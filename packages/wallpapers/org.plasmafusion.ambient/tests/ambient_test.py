@@ -256,7 +256,6 @@ check(scene.property("drifting") is True, "motion 'always' drifts again")
 
 # 3d: the picker and FusionBackdrop must accept the same picture types, or a picture shows on the
 # desktop while the glass surfaces silently fall back to the theme's wallpaper
-import re
 picker = (PKG / "contents/ui/config.qml").read_text()
 backdrop = (ROOT / "packages/common/FusionBackdrop.qml").read_text()
 canonical = ["png", "jpg", "jpeg", "webp", "avif", "jxl", "svg", "svgz", "bmp"]
