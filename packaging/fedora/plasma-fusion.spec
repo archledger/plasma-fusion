@@ -585,8 +585,9 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 # Wallpapers
 %{_datadir}/wallpapers/PlasmaFusion/
 %{_datadir}/wallpapers/PlasmaFusion-*/
-# The opt-in ambient wallpaper (the scene that settles when the desktop appears)
-%{_datadir}/wallpapers/org.plasmafusion.ambient/
+# The opt-in ambient wallpaper (the scene that settles when the desktop appears): a KPackage
+# Plasma/Wallpaper, so it lives under plasma/wallpapers/ rather than wallpapers/ (image packages)
+%{_datadir}/plasma/wallpapers/org.plasmafusion.ambient/
 # KWin window switcher and scripts (KWin 6.7 reads kwin-wayland/ and kwin/; kpackagetool6
 # installs into kwin/)
 %dir %{_datadir}/kwin

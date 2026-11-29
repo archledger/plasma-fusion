@@ -72,7 +72,7 @@ copy_tree() { # $1 source below .local/share, $2 destination below share
   TREES+=("$2")
 }
 copy_tree color-schemes color-schemes
-for t in look-and-feel desktoptheme plasmoids shells layout-templates; do
+for t in look-and-feel desktoptheme plasmoids shells layout-templates wallpapers; do
   copy_tree "plasma/$t" "plasma/$t"
 done
 copy_tree icons icons
