@@ -382,6 +382,12 @@ jobs:
             --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
             python3 packages/common/tests/backdrop_wallpaper_test.py
 
+      - name: Ambient wallpaper picture choice, style variant and the settle (offscreen Qt)
+        run: |
+          set -euo pipefail
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            python3 packages/wallpapers/org.plasmafusion.ambient/tests/ambient_test.py
+
       - name: System meters' sensors (libksysguard, a stand-in ksystemstats on a private bus)
         run: |
           set -euo pipefail
