@@ -226,17 +226,21 @@ wait_picture()
 check(scene.property("pictureReady") is True and scene_image.property("visible") is False,
       "returning to a good picture clears the failed state")
 
-# 3c: the drift — on while the setting says so and the machine is on mains, off otherwise
+# 3c: the drift — the gate, and the motion the gate produces. The drift itself is driven by the
+# render loop, which the offscreen harness does not run, so the motion is checked by giving the
+# component a time and asking it to place the canvas: that is the same function the loop calls.
 check(scene.property("motion") == "always", "motion defaults to always")
 check(scene.property("drifting") is True, "the drift runs by default")
-play()
-QTest.qWait(1000)
-moved = abs(float(scene.property("panX"))) > 1 or abs(float(scene.property("panY"))) > 1
-check(moved, f"the canvas moves (panX={scene.property('panX')}, panY={scene.property('panY')})")
-check(float(canvas.property("scale")) > float(scene.property("restScale")),
-      "the canvas breathes above its resting size")
+scene.setProperty("driftTime", 1.0)
+QMetaObject.invokeMethod(scene, "applyDrift")
+check(abs(float(scene.property("panX")) - 0.008 * 0.2571 * 1920) < 1.5,
+      f"at one second the canvas has panned (panX={scene.property('panX')})")
+check(float(scene.property("panY")) != 0 or float(scene.property("panX")) != 0,
+      "the canvas is off centre while drifting")
+check(abs(float(canvas.property("scale")) - (1.02 + 0.007 * (0.5 - 0.5 * 0.953))) < 0.002,
+      "the breath has started")
 scene.setProperty("onBattery", True)
-QTest.qWait(120)
+QTest.qWait(80)
 check(scene.property("drifting") is False, "the drift stops on battery power")
 check(scene.property("panX") == 0 and scene.property("panY") == 0, "it returns to the centre")
 check(abs(float(canvas.property("scale")) - 1.0) < 0.0001,
@@ -244,10 +248,10 @@ check(abs(float(canvas.property("scale")) - 1.0) < 0.0001,
 scene.setProperty("onBattery", False)
 for setting in ("appearance", "off"):
     scene.setProperty("motion", setting)
-    QTest.qWait(120)
+    QTest.qWait(80)
     check(scene.property("drifting") is False, f"motion '{setting}' does not drift")
 scene.setProperty("motion", "always")
-QTest.qWait(120)
+QTest.qWait(80)
 check(scene.property("drifting") is True, "motion 'always' drifts again")
 
 # 3d: the picker and FusionBackdrop must accept the same picture types, or a picture shows on the
