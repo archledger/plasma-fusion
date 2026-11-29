@@ -21,10 +21,10 @@ python3 -c 'import json, sys
 meta = json.load(open(sys.argv[1]))
 assert meta["KPackageStructure"] == "Plasma/Wallpaper", meta["KPackageStructure"]
 assert meta["KPlugin"]["Id"] == sys.argv[2], meta["KPlugin"]["Id"]' "$SRC/metadata.json" "$ID"
+# The package's QML test is not run here: it imports Kirigami and the plasma QML modules, and a
+# packaging build (Nix's sandbox in particular) has no KDE QML on QML2_IMPORT_PATH. Plugins must not
+# need Plasma to build; CI runs it where those modules exist (.github/workflows/build.yml).
 bash "$ROOT/tools/build-lib/shared-qml.sh" check "$SRC" wallpapers
-# The picture resolution, the settle and the package's own main.qml, offscreen (no display, no bus).
-QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
-  python3 -B "$SRC/tests/ambient_test.py"
 
 rm -rf "$DEST"
 mkdir -p "$DEST"
