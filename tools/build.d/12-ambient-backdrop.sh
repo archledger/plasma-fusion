@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # The ambient wallpaper org.plasmafusion.ambient (the Plasma Fusion scene that settles into place
-# when the desktop appears) into $STAGE/.local/share/wallpapers/, with the six Dusk Ridge SVGs the
+# when the desktop appears) into $STAGE/.local/share/plasma/wallpapers/ (a KPackage Plasma/Wallpaper
+# lives under plasma/wallpapers/, next to the stock QML wallpapers; the generated image wallpapers
+# live in wallpapers/ instead), with the six Dusk Ridge SVGs the
 # generator keeps in the repository and the shared QML blocks the package uses. The SVGs are
 # shipped rather than the rendered PNGs: the generator itself rasterises them through Qt, so Qt
 # draws them identically at any screen size, and the package stays a few kilobytes.
@@ -12,7 +14,7 @@ set -euo pipefail
 
 ID=org.plasmafusion.ambient
 SRC=$ROOT/packages/wallpapers/$ID
-DEST=$STAGE/.local/share/wallpapers/$ID
+DEST=$STAGE/.local/share/plasma/wallpapers/$ID
 SVG=$ROOT/generators/wallpapers/svg
 
 python3 -c 'import json, sys
