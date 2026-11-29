@@ -1,0 +1,161 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Fit a video to the screen it will be played on, for the Plasma Fusion wallpaper.
+#
+#   plasma-fusion wallpaper-video fit FILE [--width W --height H]
+#
+# A wallpaper never needs more pixels or frames than the output has: the decoder's cost follows the
+# file's own size and frame rate, and everything above the screen is work nobody sees. Measured on
+# the ThinkPad: 1080p30 costs about 15 % of a core, 4K60 about 52 %, and an 8K60 clip needs 145 %
+# and cannot keep up at all.
+#
+# The fitted copy goes to the user's cache, named after the source, the target and the frame rate,
+# and its path is printed. The original is never touched. Set the wallpaper's video to the printed
+# path. No codec is installed and nothing is written outside the user's cache.
+set -euo pipefail
+
+die() { echo "wallpaper-video: $*" >&2; exit 1; }
+
+cmd=${1:-}
+if [ "$cmd" != fit ]; then
+  sed -n '/^#   plasma-fusion wallpaper-video/,/^#$/p' "$0" | sed 's/^# \{0,1\}//'
+  exit 2
+fi
+shift
+
+[ $# -ge 1 ] || die "usage: plasma-fusion wallpaper-video fit FILE [--width W --height H]"
+src=$1
+shift
+width=""
+height=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --width) width=${2:-}; [ -n "$width" ] || die "--width needs a value"; shift 2 ;;
+    --height) height=${2:-}; [ -n "$height" ] || die "--height needs a value"; shift 2 ;;
+    *) die "unknown option '$1'" ;;
+  esac
+done
+
+[ -f "$src" ] && [ -r "$src" ] || die "'$src' is not a readable file"
+command -v ffmpeg >/dev/null || die "ffmpeg is not installed; nothing was changed"
+command -v ffprobe >/dev/null || die "ffprobe is not installed; nothing was changed"
+
+# The screen: the first enabled output's logical geometry times its scale gives the device pixels;
+# a rotated output swaps them.
+if [ -z "$width" ] || [ -z "$height" ]; then
+  screen=$( { kscreen-doctor -o 2>/dev/null || true; } | sed 's/\x1b\[[0-9;]*m//g' | python3 -c '
+import re, sys
+blocks = []
+cur = None
+for line in sys.stdin.read().splitlines():
+    if line.startswith("Output:"):
+        if cur:
+            blocks.append(cur)
+        cur = {"on": False, "w": 0, "h": 0, "scale": 1.0, "rot": 1}
+        continue
+    if cur is None:
+        continue
+    if line.strip() == "enabled":
+        cur["on"] = True
+        continue
+    m = re.search(r"Geometry:\s*\S+\s+(\d+)x(\d+)", line)
+    if m:
+        cur["w"], cur["h"] = int(m.group(1)), int(m.group(2))
+    m = re.search(r"Scale:\s*([0-9.]+)", line)
+    if m:
+        cur["scale"] = float(m.group(1))
+    m = re.search(r"Rotation:\s*(\d+)", line)
+    if m:
+        cur["rot"] = int(m.group(1))
+if cur:
+    blocks.append(cur)
+for b in blocks:
+    if b["on"] and b["w"] and b["h"]:
+        px, py = round(b["w"] * b["scale"]), round(b["h"] * b["scale"])
+        if b["rot"] in (2, 4):
+            px, py = py, px
+        print("%d %d" % (px, py))
+        break
+')
+  if [ -n "$screen" ]; then
+    width=${width:-${screen% *}}
+    height=${height:-${screen#* }}
+  fi
+fi
+[ -n "$width" ] && [ -n "$height" ] || die "could not work out the screen size (run this inside your Plasma session, or pass --width and --height)"
+
+fps=$(ffprobe -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of csv=p=0 "$src" 2>/dev/null || true)
+case $fps in
+  */*) num=${fps%/*}; den=${fps#*/}; if [ "${den:-0}" -gt 0 ] 2>/dev/null; then fps=$((num / den)); else fps=30; fi ;;
+  ''|*[!0-9]*) fps=30 ;;
+esac
+[ "$fps" -gt 0 ] 2>/dev/null || fps=30
+[ "$fps" -gt 60 ] && fps=60
+
+# An H.264 encoder that exists on this distribution; Fedora's ffmpeg-free has openh264, not x264.
+# (captured once: `ffmpeg ... | grep -q` dies of SIGPIPE under pipefail, which reads as "not found")
+enc=""
+encoders=$(ffmpeg -hide_banner -encoders 2>/dev/null || true)
+for e in libx264 libopenh264 mpeg4; do
+  case " $encoders " in *" $e "*) enc=$e; break ;; esac
+done
+[ -n "$enc" ] || die "no usable H.264 encoder in ffmpeg"
+
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/plasmafusion/wallpapers
+mkdir -p "$cache"
+key=$(printf '%s|%s|%s|%s|%s' "$src" "$(stat -c '%s-%Y' "$src")" "$width" "$height" "$fps" | sha256sum | cut -c1-16)
+base=$(basename "$src")
+out="$cache/${base%.*}-${width}x${height}-${fps}fps-${key}.mp4"
+
+source_info=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of csv=p=0 "$src" 2>/dev/null || true)
+echo "source:  $base (${source_info:-unknown})"
+echo "target:  ${width}x${height} at ${fps} fps, silent, $enc"
+# A cached file is only reused if it really is a video of the size asked for: a failed run's remnant
+# (a few hundred bytes) used to be taken for a finished job.
+if [ -s "$out" ]; then
+  have=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$out" 2>/dev/null || true)
+  have_len=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$out" 2>/dev/null || echo 0)
+  case $have_len in ''|N/A) have_len=0 ;; esac
+  if [ "$have" = "${width},${height}" ] && awk -v d="$have_len" 'BEGIN { exit !(d > 0.5) }'; then
+    echo "already fitted: $out"
+    exit 0
+  fi
+  rm -f "$out"
+fi
+echo "encoding (this takes a moment)..."
+# Cover the screen the way the wallpaper does: scale up until both sides fit, then crop the rest.
+log=$(mktemp)
+if ! ffmpeg -v error -max_error_rate 1.0 -y -i "$src" \
+    -vf "scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps}" \
+    -c:v "$enc" -pix_fmt yuv420p -crf 20 -an -movflags +faststart "$out" 2>"$log"; then
+  rm -f "$out"
+  if grep -qiE "decode|decoder|openh264|not supported|error while decoding" "$log"; then
+    echo "wallpaper-video: ffmpeg could not decode this file here. Fedora's ffmpeg-free carries no" >&2
+    echo "native H.264 decoder for every profile; a fuller ffmpeg (for example RPM Fusion's) can." >&2
+  else
+    tail -3 "$log" >&2
+  fi
+  rm -f "$log"
+  die "the original is untouched and nothing was installed"
+fi
+rm -f "$log"
+
+# ffmpeg exits 0 even when the decoder gave up on every packet and only a header was written, so
+# the output is verified rather than trusted: the right size, and a real duration.
+if ! ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$out" 2>/dev/null | grep -qx "${width},${height}"; then
+  rm -f "$out"
+  die "the fitted file did not come out at ${width}x${height}; the original is untouched"
+fi
+duration=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$out" 2>/dev/null || echo 0)
+case $duration in ''|N/A) duration=0 ;; esac
+if ! awk -v d="$duration" 'BEGIN { exit !(d > 0.5) }'; then
+  rm -f "$out"
+  echo "wallpaper-video: the encoder produced no playable frames (the decoder could not read this" >&2
+  echo "file here; Fedora's ffmpeg-free carries no native H.264 decoder for every profile)." >&2
+  die "the original is untouched and nothing was installed"
+fi
+
+echo "fitted:  $out"
+echo "Set it as the wallpaper's video: System Settings > Wallpaper > Plasma Fusion Ambient > Choose video…"

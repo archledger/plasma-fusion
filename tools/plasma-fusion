@@ -12,6 +12,8 @@
 #   plasma-fusion status             version, profile, installed parts, tested Plasma series,
 #                                    what the running KWin advertises, login check
 #   plasma-fusion restore [OPTIONS]  undo setup from a backup (--list shows them; see --help)
+#   plasma-fusion wallpaper-video fit FILE [--width W --height H]
+#                                    fit a video to this screen's pixels and frame rate, into the cache
 #   plasma-fusion drop-user-copy     move a per-user copy in ~/.local that hides the package aside
 #   plasma-fusion version
 #
@@ -481,6 +483,8 @@ case $cmd in
     case ${1:-} in -h|--help|--list) exec bash "$TOOLS/fusion-restore.sh" "$@" ;; esac
     in_session
     exec bash "$TOOLS/fusion-restore.sh" "$@" ;;
+  wallpaper-video)
+    exec bash "$TOOLS/wallpaper-video.sh" "$@" ;;
   status) status ;;
   drop-user-copy) drop_user_copy ;;
   version|--version) echo "$VERSION" ;;

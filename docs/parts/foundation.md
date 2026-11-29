@@ -146,10 +146,23 @@ under a picture of your own. It pauses on battery power, while the session is lo
 Motion, and a file that cannot be decoded leaves the scene on screen with no error dialog. Qt
 Multimedia is optional: without the module the wallpaper still loads and simply never plays the video.
 
-Codec support is the distribution's, not Fusion's. On Fedora 44 with stock packages, WebM/VP9 is
-decoded in hardware (VA-API) and is the right choice; H.264 decodes in software through openh264, so it
-works but costs CPU; HEVC does not decode at all. Fusion never installs codecs or changes the session's
-media backend. It follows the Plasma style's light or dark variant, so at rest
+A wallpaper never needs more pixels or frames than the screen has, and the decoder's cost follows the
+file, not the screen. Measured on the ThinkPad: 1080p30 costs about 15 % of a core, 4K60 about 52 %,
+and the owner's 8K60 clip needs 145 % and cannot keep up. Use
+
+```
+plasma-fusion wallpaper-video fit FILE
+```
+
+to fit a clip to the current screen before choosing it: it writes a silent copy at the output's device
+size and refresh (1920x1200 at 60 fps here) into `~/.cache/plasmafusion/wallpapers/`, prints its path,
+and never touches the original. It refuses when the file cannot be decoded locally, and it verifies
+what it wrote — an encoder can exit successfully having produced nothing.
+
+Codec support is the distribution's, not Fusion's. On Fedora 44 with stock packages, H.264 decodes in
+software through openh264, so it works but costs CPU; HEVC does not decode at all, and ffmpeg-free
+cannot decode every H.264 profile, which is what the fit command reports rather than hides. Fusion
+never installs codecs or changes the session's media backend. It follows the Plasma style's light or dark variant, so at rest
 it is the same picture as the static wallpaper on 16:10, 16:9 and portrait screens; the package
 carries those three variants only, so 21:9, 32:9, 3:2, 4:3 and 5:4 screens get the nearest variant
 cropped, not the static package's dedicated art for that shape.

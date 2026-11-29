@@ -14,7 +14,9 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   pan and breath at ten frames a second, paused on battery power, with a Motion setting for
   appearance-only or still. Its settings page accepts a picture of the user's own, or a silent looping
   video (WebM/MP4/MKV/MOV/AVI, paused on battery, when locked and with Reduce Motion; a file that
-  cannot be decoded leaves the scene), and the glass surfaces follow the picture. Opt-in; the static wallpapers and the Global Theme default are unchanged.
+  cannot be decoded leaves the scene), and the glass surfaces follow the picture. Each clip gets its
+  own player, so switching files works without a restart. `plasma-fusion wallpaper-video fit FILE`
+  fits a clip to the screen's pixels and refresh, silently, into the cache. Opt-in; the static wallpapers and the Global Theme default are unchanged.
 
 ## 0.8.1 (2026-11-17)
 
