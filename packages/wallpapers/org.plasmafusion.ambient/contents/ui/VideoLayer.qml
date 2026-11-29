@@ -26,6 +26,11 @@ Item {
 
     readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
     readonly property bool usable: player.hasVideo
+    // The clip's own pixel size, once a frame has arrived: what the decoder is actually working on,
+    // which is what decides the cost - not the screen's size.
+    readonly property int sourceWidth: Math.round(output.contentRect.width)
+    readonly property int sourceHeight: Math.round(output.contentRect.height)
+    signal frameSizeChanged
 
     signal failed(string reason)
 
@@ -74,5 +79,6 @@ Item {
         fillMode: VideoOutput.PreserveAspectCrop
         // Only draw once there is a picture: until then the scene underneath is what is shown.
         visible: layer.playing && layer.usable
+        onContentRectChanged: layer.frameSizeChanged()
     }
 }
