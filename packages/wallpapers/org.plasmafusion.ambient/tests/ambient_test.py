@@ -50,7 +50,11 @@ for aspect in ("16x9", "16x10", "portrait"):
     shutil.copy2(SVG / f"PlasmaFusion-light-{aspect}.svg", TMP / "contents/images")
     shutil.copy2(SVG / f"PlasmaFusion-dark-{aspect}.svg", TMP / "contents/images_dark")
 
+import PySide6.QtCore as QtCore  # noqa: E402
 from PySide6.QtCore import QMetaObject, QObject, QUrl  # noqa: E402
+
+qml_messages = []
+QtCore.qInstallMessageHandler(lambda mode, context, message: qml_messages.append(message))
 from PySide6.QtGui import QGuiApplication, QImage  # noqa: E402
 from PySide6.QtQuick import QQuickView  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -113,10 +117,15 @@ QImage(64, 64, QImage.Format_RGB32).save(str(picture))
 got = resolved(1920, 1080, False, QUrl.fromLocalFile(str(picture)).toString())
 check(got.endswith("/chosen.png"), f"a chosen picture wins (got {got.rsplit('/', 1)[-1]})")
 
-# 4: a picture that cannot load falls back to the packaged scene
+# 4: a picture that cannot load is shown as the packaged scene; the request is kept, and the
+#    fallback must not ping-pong between the broken file and the scene
 got = resolved(1920, 1080, False, QUrl.fromLocalFile(str(TMP / "gone.png")).toString())
-check(got.endswith("/PlasmaFusion-light-16x9.svg"),
-      f"a missing picture falls back to the scene (got {got.rsplit('/', 1)[-1]})")
+shown = scene.property("shown").toString()
+check(got.endswith("/gone.png"), f"the request is kept (got {got.rsplit('/', 1)[-1]})")
+check(shown.endswith("/PlasmaFusion-light-16x9.svg"),
+      f"a missing picture is shown as the scene (got {shown.rsplit('/', 1)[-1]})")
+check(not any("Binding loop" in m for m in qml_messages),
+      "the fallback raises no binding loop" + ("" if not qml_messages else f": {qml_messages[-1][:120]}"))
 
 # 5: the settle — at rest on load, one bounded cycle, never stacked
 show(1920, 1080)

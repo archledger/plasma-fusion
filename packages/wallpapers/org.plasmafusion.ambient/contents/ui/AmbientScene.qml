@@ -22,8 +22,15 @@ Item {
     // The package's own directory, the one holding contents/images/ and contents/images_dark/.
     property string packageDir
     property bool dark: true
-    // The file the wallpaper shows.
+    // What the wallpaper asked for: the user's picture, or the packaged scene.
     property url resolved
+    // The file on screen: the packaged scene while the requested picture cannot be loaded.
+    // A plain property set by refresh(), not a binding: the status handler below writes
+    // pictureBroken, and a binding on it would be re-entered from inside the image's own signal.
+    property url shown
+    // Set once when a requested picture fails; cleared when the request or the screen changes.
+    // It is not cleared when the scene becomes ready, or the two would take turns forever.
+    property bool pictureBroken: false
     // True only while the settle runs.
     property bool animating: false
     // Whether the session wants animation at all. main.qml leaves it bound to Motion.animate
@@ -55,9 +62,14 @@ Item {
         const folder = dark ? "images_dark" : "images";
         return toUrl(dir) + "/contents/" + folder + "/PlasmaFusion-" + variant + "-" + aspect + ".svg";
     }
+    function refresh(): void {
+        shown = pictureBroken && String(picture) !== "" ? sceneUrl() : resolved;
+    }
     function resolve(): void {
+        pictureBroken = false;
         const chosen = String(picture || "");
         resolved = chosen !== "" ? chosen : sceneUrl();
+        refresh();
     }
 
     onPictureChanged: resolve()
@@ -114,15 +126,21 @@ Item {
 
     Image {
         anchors.fill: parent
-        source: scene.resolved
+        source: scene.shown
         fillMode: Image.PreserveAspectCrop
         asynchronous: false
         sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
         sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
         onStatusChanged: {
-            const scene_ = String(scene.sceneUrl());
-            if (status === Image.Error && String(scene.resolved) !== scene_ && scene_ !== "") {
-                scene.resolved = scene_;
+            // A picture that cannot be read puts the scene back on screen. The flag only turns on
+            // here and off in resolve(), so the scene loading cannot turn it off again: that would
+            // switch the picture back on, fail, and repeat on every status change.
+            if (status === Image.Error && String(scene.resolved) !== String(scene.sceneUrl())
+                    && String(scene.resolved) !== "" && String(scene.sceneUrl()) !== "") {
+                scene.pictureBroken = true;
+                // Deferred: the error arrives while Image is still evaluating the new source, and
+                // writing the source from there is what the binding loop warning is about.
+                Qt.callLater(scene.refresh);
             }
         }
     }
