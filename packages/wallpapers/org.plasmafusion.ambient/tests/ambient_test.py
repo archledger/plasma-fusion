@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""AmbientScene picks the picture: the user's image, or the packaged scene for this screen.
+
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \\
+      python3 packages/wallpapers/org.plasmafusion.ambient/tests/ambient_test.py
+
+Builds a throw-away package from the package's own QML plus the shared Motion block (the build
+copies that in; a source checkout does not have it) and the six Dusk Ridge SVGs the build part
+installs, then checks that AmbientScene resolves:
+
+  1. the packaged scene, in the light or dark variant the style asks for;
+  2. the variant whose aspect matches the screen, including portrait and a 16:10 panel;
+  3. a picture file the user chose, and no scene at all while that picture loads;
+  4. the packaged scene again when the chosen picture cannot be loaded.
+"""
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+PKG = ROOT / "packages" / "wallpapers" / "org.plasmafusion.ambient"
+SVG = ROOT / "generators" / "wallpapers" / "svg"
+
+checks = 0
+failures = []
+
+
+def check(ok, message):
+    global checks
+    checks += 1
+    print(("PASS " if ok else "FAIL ") + message)
+    if not ok:
+        failures.append(message)
+
+
+TMP = Path(tempfile.mkdtemp(prefix="pf-ambient-"))
+for sub in ("ui", "contents/images", "contents/images_dark"):
+    (TMP / sub).mkdir(parents=True, exist_ok=True)
+for name in ("main.qml", "AmbientScene.qml"):
+    src = PKG / "contents/ui" / name
+    if src.exists():
+        shutil.copy2(src, TMP / "ui" / name)
+motion = ROOT / "packages/common/Motion.qml"
+if motion.exists():
+    shutil.copy2(motion, TMP / "ui/Motion.qml")
+for aspect in ("16x9", "16x10", "portrait"):
+    shutil.copy2(SVG / f"PlasmaFusion-light-{aspect}.svg", TMP / "contents/images")
+    shutil.copy2(SVG / f"PlasmaFusion-dark-{aspect}.svg", TMP / "contents/images_dark")
+
+from PySide6.QtCore import QUrl  # noqa: E402
+from PySide6.QtGui import QGuiApplication, QImage  # noqa: E402
+from PySide6.QtQuick import QQuickView  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+
+app = QGuiApplication(sys.argv)
+view = QQuickView()
+view.setResizeMode(QQuickView.SizeRootObjectToView)
+view.setSource(QUrl.fromLocalFile(str(TMP / "ui/AmbientScene.qml")))
+if view.status() != QQuickView.Ready:
+    print("FAIL AmbientScene.qml did not load: " + "; ".join(e.toString() for e in view.errors()))
+    sys.exit(1)
+scene = view.rootObject()
+scene.setProperty("packageDir", str(TMP))
+
+
+def show(width, height):
+    view.resize(width, height)
+    view.show()
+    QTest.qWait(50)
+
+
+def resolved(width, height, dark, picture=""):
+    show(width, height)
+    scene.setProperty("dark", dark)
+    scene.setProperty("picture", picture)
+    QTest.qWait(80)
+    value = scene.property("resolved")
+    return value.toString() if hasattr(value, "toString") else str(value or "")
+
+
+# 1 and 2: the packaged scene, variant and aspect
+cases = [
+    (1920, 1080, False, "PlasmaFusion-light-16x9.svg"),
+    (1920, 1080, True, "PlasmaFusion-dark-16x9.svg"),
+    (1920, 1200, False, "PlasmaFusion-light-16x10.svg"),
+    (1920, 1200, True, "PlasmaFusion-dark-16x10.svg"),
+    (1200, 1920, False, "PlasmaFusion-light-portrait.svg"),
+    (1200, 1920, True, "PlasmaFusion-dark-portrait.svg"),
+]
+for width, height, dark, want in cases:
+    got = resolved(width, height, dark)
+    check(got.endswith("/contents/images" + ("_dark" if dark else "") + "/" + want),
+          f"{width}x{height} dark={dark} -> {want} (got {got.rsplit('/', 1)[-1]})")
+
+# 2 (continued): more screen shapes, through the same resolution
+for width, height, want in [(1600, 1200, "PlasmaFusion-light-16x10.svg"),
+                            (3840, 1080, "PlasmaFusion-light-16x9.svg"),
+                            (1080, 3840, "PlasmaFusion-light-portrait.svg")]:
+    got = resolved(width, height, False)
+    check(got.endswith("/" + want), f"{width}x{height} -> {want} (got {got.rsplit('/', 1)[-1]})")
+
+# 3: a picture the user chose wins
+picture = TMP / "chosen.png"
+QImage(64, 64, QImage.Format_RGB32).save(str(picture))
+got = resolved(1920, 1080, False, QUrl.fromLocalFile(str(picture)).toString())
+check(got.endswith("/chosen.png"), f"a chosen picture wins (got {got.rsplit('/', 1)[-1]})")
+
+# 4: a picture that cannot load falls back to the packaged scene
+got = resolved(1920, 1080, False, QUrl.fromLocalFile(str(TMP / "gone.png")).toString())
+check(got.endswith("/PlasmaFusion-light-16x9.svg"),
+      f"a missing picture falls back to the scene (got {got.rsplit('/', 1)[-1]})")
+
+shutil.rmtree(TMP, ignore_errors=True)
+print(f"ambient_test: {checks - len(failures)}/{checks} checks passed")
+sys.exit(1 if failures else 0)

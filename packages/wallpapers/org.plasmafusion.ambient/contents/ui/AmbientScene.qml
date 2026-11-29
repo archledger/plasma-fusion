@@ -1,0 +1,76 @@
+/*
+    SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+    SPDX-License-Identifier: GPL-2.0-or-later
+
+    The picture and the settle of the ambient wallpaper. This item holds every decision and imports
+    nothing from Plasma, so tests load it directly (tests/ambient_test.py); main.qml is the thin
+    WallpaperItem that feeds it configuration.Image and the session's screen.
+
+    The picture is the user's own image when one is set, and otherwise the packaged Dusk Ridge scene
+    in the variant the Plasma style asks for (light or dark) and the aspect the screen has. A chosen
+    image that cannot be loaded falls back to the scene, never to an empty desktop.
+*/
+import QtQuick
+
+Item {
+    id: scene
+
+    // The user's picture (empty: the packaged scene).
+    property url picture
+    // The package's own directory, the one holding contents/images/ and contents/images_dark/.
+    property string packageDir
+    property bool dark: true
+    // The file the wallpaper shows.
+    property url resolved
+
+    readonly property string aspect: aspectName(width, height)
+
+    function aspectName(w, h): string {
+        if (w <= 0 || h <= 0) {
+            return "16x9";
+        }
+        if (h > w) {
+            return "portrait";
+        }
+        return w / h < 1.7 ? "16x10" : "16x9";
+    }
+    function toUrl(value): string {
+        const s = String(value || "");
+        return s.startsWith("/") ? "file://" + s : s;
+    }
+    function sceneUrl(): url {
+        const dir = String(packageDir || "").replace(/\/+$/, "");
+        if (dir === "") {
+            return "";
+        }
+        const variant = dark ? "dark" : "light";
+        const folder = dark ? "images_dark" : "images";
+        return toUrl(dir) + "/contents/" + folder + "/PlasmaFusion-" + variant + "-" + aspect + ".svg";
+    }
+    function resolve(): void {
+        const chosen = String(picture || "");
+        resolved = chosen !== "" ? chosen : sceneUrl();
+    }
+
+    onPictureChanged: resolve()
+    onDarkChanged: resolve()
+    onPackageDirChanged: resolve()
+    onWidthChanged: resolve()
+    onHeightChanged: resolve()
+    Component.onCompleted: resolve()
+
+    Image {
+        anchors.fill: parent
+        source: scene.resolved
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: false
+        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+        sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+        onStatusChanged: {
+            const scene_ = String(scene.sceneUrl());
+            if (status === Image.Error && String(scene.resolved) !== scene_ && scene_ !== "") {
+                scene.resolved = scene_;
+            }
+        }
+    }
+}
