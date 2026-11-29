@@ -17,15 +17,54 @@ import org.kde.plasma.workspace.dbus as DBus
 WallpaperItem {
     id: root
 
+    // The drift pauses while the machine runs on battery: UPower's system-wide OnBattery, not a
+    // peripheral's battery and not a charge percentage.
+    property bool onBattery: false
+
+    function readPower(): void {
+        DBus.SystemBus.asyncCall({
+            "service": "org.freedesktop.UPower",
+            "path": "/org/freedesktop/UPower",
+            "iface": "org.freedesktop.DBus.Properties",
+            "member": "Get",
+            "arguments": [new DBus.string("org.freedesktop.UPower"), new DBus.string("OnBattery")],
+            "signature": "(ss)"
+        }, reply => {
+            const value = reply.value;
+            root.onBattery = value === true || String(value) === "true";
+        }, () => {
+            // No UPower on this bus: keep drifting; the setting still applies.
+        });
+    }
+
     AmbientScene {
         id: scene
         objectName: "ambientScene"
         anchors.fill: parent
         picture: root.configuration.Image
+        motion: String(root.configuration.Motion || "always")
+        onBattery: root.onBattery
         packageDir: String(Qt.resolvedUrl("../.."))
     }
 
-    Component.onCompleted: scene.play()
+    Component.onCompleted: {
+        readPower();
+        scene.play();
+    }
+
+    DBus.SignalWatcher {
+        enabled: true
+        busType: DBus.BusType.System
+        service: "org.freedesktop.UPower"
+        path: "/org/freedesktop/UPower"
+        iface: "org.freedesktop.DBus.Properties"
+        function dbusPropertiesChanged(iface, changed, invalidated) {
+            if (changed && changed.OnBattery !== undefined) {
+                const value = changed.OnBattery;
+                root.onBattery = value === true || String(value) === "true";
+            }
+        }
+    }
 
     // The picture was chosen in System Settings: show it, and settle again.
     Connections {

@@ -38,6 +38,40 @@ ColumnLayout {
         source: root.wallpaperConfiguration.Image
     }
 
+    QQC.Label {
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        text: i18nd("plasmafusion", "Motion")
+        font.weight: Font.DemiBold
+    }
+
+    QQC.RadioButton {
+        text: i18nd("plasmafusion", "Always (paused on battery power)")
+        checked: String(root.wallpaperConfiguration.Motion || "always") === "always"
+        onClicked: {
+            root.wallpaperConfiguration.Motion = "always";
+            root.wallpaperConfiguration.writeConfig();
+        }
+    }
+
+    QQC.RadioButton {
+        text: i18nd("plasmafusion", "Only when the desktop appears")
+        checked: String(root.wallpaperConfiguration.Motion || "always") === "appearance"
+        onClicked: {
+            root.wallpaperConfiguration.Motion = "appearance";
+            root.wallpaperConfiguration.writeConfig();
+        }
+    }
+
+    QQC.RadioButton {
+        text: i18nd("plasmafusion", "Still")
+        checked: String(root.wallpaperConfiguration.Motion || "always") === "off"
+        onClicked: {
+            root.wallpaperConfiguration.Motion = "off";
+            root.wallpaperConfiguration.writeConfig();
+        }
+    }
+
     RowLayout {
         Layout.fillWidth: true
         spacing: Kirigami.Units.smallSpacing

@@ -2,15 +2,20 @@
     SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
     SPDX-License-Identifier: GPL-2.0-or-later
 
-    The picture and the settle of the ambient wallpaper. This item holds every decision and imports
-    nothing from Plasma, so tests load it directly (tests/ambient_test.py); main.qml is the thin
-    WallpaperItem that feeds it configuration.Image and the session's screen.
+    The picture, the settle and the ambient drift of the wallpaper. This item holds every decision
+    and imports nothing from Plasma, so tests load it directly (tests/ambient_test.py); main.qml is
+    the thin WallpaperItem that feeds it the configuration and the session.
 
-    Two pictures are stacked: the packaged Dusk Ridge scene (the variant the Plasma style asks for,
-    the aspect the screen has) underneath, and the user's own picture above it, shown only once it
-    has actually loaded. A picture that is missing or unreadable therefore draws nothing and the
-    scene shows through — no fallback logic, and nothing writes a source from an image's own status,
-    which is what made Qt report a binding loop on the device.
+    Two pictures are stacked on one canvas: the packaged Dusk Ridge scene underneath (the variant the
+    Plasma style asks for, the aspect the screen has), and the user's own picture above it, shown only
+    once it has actually loaded. A picture that is missing or unreadable therefore draws nothing and
+    the scene shows through.
+
+    Motion comes in two layers:
+      - the settle: one bounded push-in and fade-up when the desktop appears (`play()`);
+      - the drift: a very slow pan and breath while the wallpaper is on screen (`motion: "always"`),
+        driven by a 10 Hz timer, so the scene is alive without a decoder and without a 60 Hz shader.
+    Both stop for Reduce Motion, and the drift also stops on battery power.
 */
 import QtQuick
 import org.kde.kirigami as Kirigami
@@ -30,16 +35,31 @@ Item {
     // brightness instead, which also follows a style change while the desktop is up.
     property bool dark: Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor)
                         === Kirigami.ColorUtils.Dark
+    // "always": drift continuously; "appearance": settle only; "off": still.
+    property string motion: "always"
+    // Set by main.qml from UPower: the drift stops while the machine runs on battery.
+    property bool onBattery: false
     // True only while the settle runs.
     property bool animating: false
     // Set by the picture image when its file has loaded. A plain property, not a binding that reads
     // the sibling: a sibling's id is not yet defined while its own bindings are first evaluated.
     property bool pictureReady: false
-
     // Whether the session wants animation at all. main.qml leaves it bound to Motion.animate
     // (Plasma's animation speed / Reduce Motion); the tests set it to exercise both paths,
     // because the offscreen harness has no KDE platform theme to read the session setting from.
-    property bool animate: motion.animate
+    property bool animate: motion_.animate
+    // The drift runs while the setting asks for it, the session allows animation and the machine is
+    // on mains power.
+    readonly property bool drifting: motion === "always" && animate && !onBattery
+    // While drifting the canvas is larger than the screen so a pan of up to 0.8 % never uncovers
+    // an edge; while still it returns to 1.0, which keeps the at-rest pixels identical to the
+    // static wallpaper.
+    readonly property real restScale: 1.02
+    // Seconds since the drift started, and the pan it produces (a translate: setting x/y on an
+    // anchored item would be undone by the anchor layout on the next pass).
+    property real driftTime: 0
+    property real panX: 0
+    property real panY: 0
 
     readonly property string aspect: aspectName(width, height)
 
@@ -66,6 +86,44 @@ Item {
         return toUrl(dir) + "/contents/" + folder + "/PlasmaFusion-" + variant + "-" + aspect + ".svg";
     }
 
+    // The canvas: both pictures, panned and breathed by the drift. Kept in one item so the pan moves
+    // the user's picture too, and so the settle's scale on the root composes with it.
+    function applyDrift(): void {
+        if (!drifting) {
+            // Exactly the static wallpaper's pixels: the margin is only needed while panning.
+            panX = 0;
+            panY = 0;
+            canvas.scale = 1.0;
+            return;
+        }
+        // Slow enough to read as breathing, fast enough to see: a little over a pixel a second
+        // here is invisible, so the pan is ~4 px/s at 1920 and the breath adds ~1.4 % over 20 s.
+        const t = driftTime;
+        panX = 0.008 * Math.sin(t * 0.26) * width;
+        panY = 0.006 * Math.sin(t * 0.21 + 1.3) * height;
+        canvas.scale = restScale + 0.007 * (0.5 - 0.5 * Math.cos(t * 0.31));
+    }
+    onDriftingChanged: applyDrift()
+    onWidthChanged: applyDrift()
+    onHeightChanged: applyDrift()
+
+    // 10 Hz: a drift this slow reads smoothly at ten frames a second, and the cost is a tenth of a
+    // 60 Hz shader. Not an *Animation, so Plasma's animation speed does not scale it; `animate`
+    // gates it instead.
+    Timer {
+        interval: 100
+        repeat: true
+        running: scene.drifting
+        onTriggered: {
+            scene.driftTime += interval / 1000;
+            scene.applyDrift();
+        }
+    }
+
+    Motion {
+        id: motion_
+    }
+
     // The settle (one bounded cycle, tokens only). The scene arrives pushed in slightly and fades
     // up, then stops; while it rests this does nothing at all.
     function play(): void {
@@ -82,27 +140,23 @@ Item {
         settle.restart();
     }
 
-    Motion {
-        id: motion
-    }
-
     ParallelAnimation {
         id: settle
         NumberAnimation {
             target: scene
             property: "scale"
             to: 1.0
-            duration: motion.surface * 8
+            duration: motion_.surface * 8
             easing.type: Easing.Bezier
-            easing.bezierCurve: motion.decelerate
+            easing.bezierCurve: motion_.decelerate
         }
         NumberAnimation {
             target: scene
             property: "opacity"
             to: 1.0
-            duration: motion.surface * 8
+            duration: motion_.surface * 8
             easing.type: Easing.Bezier
-            easing.bezierCurve: motion.decelerate
+            easing.bezierCurve: motion_.decelerate
         }
         onFinished: {
             scene.scale = 1.0;
@@ -111,36 +165,45 @@ Item {
         }
     }
 
-    Image {
-        objectName: "pictureImage"
-        // Above the scene; declared first so the scene's visibility can name it.
-        z: 1
+    Item {
+        id: canvas
+        objectName: "canvas"
         anchors.fill: parent
-        // On the image itself: a property on the root that reads a sibling's status is evaluated
-        // before the sibling exists, and its binding dies with a ReferenceError.
-        readonly property bool ready: status === Image.Ready
-        readonly property bool failed: status === Image.Error
-        onReadyChanged: scene.pictureReady = ready
-        // Shown once it is really there: a missing or unsupported file paints nothing, so the scene
-        // underneath is what the user sees. Invisible images never load, hence visible, not a fade.
-        visible: ready
-        source: scene.picture
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: false
-        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
-        sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
-    }
+        scale: 1.0
+        transform: Translate {
+            x: scene.panX
+            y: scene.panY
+        }
 
-    Image {
-        objectName: "sceneImage"
-        anchors.fill: parent
-        // Nothing to draw while the user's picture is up: the settle's opacity would otherwise let
-        // the scene ghost through it, and its texture would sit in memory for nothing.
-        visible: !scene.pictureReady
-        source: scene.sceneUrl()
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: false
-        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
-        sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+        Image {
+            objectName: "pictureImage"
+            anchors.fill: parent
+            // On the image itself: a property on the root that reads a sibling's status is evaluated
+            // before the sibling exists, and its binding dies with a ReferenceError.
+            readonly property bool ready: status === Image.Ready
+            readonly property bool failed: status === Image.Error
+            // Shown once it is really there: a missing or unsupported file paints nothing, so the
+            // scene underneath is what the user sees. Invisible images never load, hence visible.
+            visible: ready
+            source: scene.picture
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: false
+            sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+            sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+            onReadyChanged: scene.pictureReady = ready
+        }
+
+        Image {
+            objectName: "sceneImage"
+            anchors.fill: parent
+            // Nothing to draw while the user's picture is up: the settle's opacity would otherwise
+            // let the scene ghost through it, and its texture would sit in memory for nothing.
+            visible: !scene.pictureReady
+            source: scene.sceneUrl()
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: false
+            sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+            sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+        }
     }
 }
