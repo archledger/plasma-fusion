@@ -133,7 +133,10 @@ it is the same picture as the static wallpaper on 16:10, 16:9 and portrait scree
 carries those three variants only, so 21:9, 32:9, 3:2, 4:3 and 5:4 screens get the nearest variant
 cropped, not the static package's dedicated art for that shape.
 
-Its settings page offers the Plasma Fusion scene or an image of the user's own. The choice is the
+Its settings page offers the Plasma Fusion scene or an image file of the user's own. Stills of any
+size are cropped to fill the screen (a portrait photo on a landscape panel loses its top and bottom,
+never stretched); an animated GIF shows its first frame only, and a video file is not accepted — it
+falls back to the scene, because moving pictures are the settle's job, not a player's. The choice is the
 wallpaper's `Image` key, which `FusionBackdrop` already reads through `org.kde.PlasmaShell.wallpaper`,
 so the launcher sheet and the Notification Centre show the same picture. A picture that cannot be
 loaded falls back to the packaged scene rather than an empty desktop.
