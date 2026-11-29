@@ -340,7 +340,7 @@ run that release's `plasma-fusion update` and log in again. A `dnf history undo`
 not enough. The older setup predates the gate and leaves its files in place. The shell still starts
 stock, since the selector is gone, but the drop-in keeps replacing the unit's launch command until
 it is removed. To remove what is left by hand, delete these files under `$XDG_CONFIG_HOME`
-(`~/.config` when it is not set), where setup wrote them:
+(`~/.config` when it is unset or empty), where setup wrote them:
 `systemd/user/plasma-plasmashell.service.d/20-plasma-fusion-notifications.conf`,
 `systemd/user/plasma-fusion-notifications-notify.service` and its link in
 `systemd/user/xdg-desktop-autostart.target.wants/`, and
