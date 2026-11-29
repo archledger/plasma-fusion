@@ -18,6 +18,10 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   cannot be decoded leaves the scene), and the glass surfaces follow the picture. Each clip gets its
   own player, so switching files works without a restart. `plasma-fusion wallpaper-video fit FILE`
   fits a clip to the screen's pixels and refresh, silently, into the cache. Opt-in; the static wallpapers and the Global Theme default are unchanged.
+- **Dynamic workspaces keep your named workspaces:** turning the optional dynamic workspaces on
+  removed the setup's empty Media and Chat, because "always keep the first" defaulted to none. It
+  now defaults to "Automatic": the workspaces there when the script starts stay, and an explicit 0
+  still keeps none.
 
 ## 0.8.1 (2026-11-17)
 
