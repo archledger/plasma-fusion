@@ -37,20 +37,20 @@ def check(ok, message):
 
 
 TMP = Path(tempfile.mkdtemp(prefix="pf-ambient-"))
-for sub in ("ui", "contents/images", "contents/images_dark"):
+for sub in ("contents/ui", "contents/images", "contents/images_dark"):
     (TMP / sub).mkdir(parents=True, exist_ok=True)
 for name in ("main.qml", "AmbientScene.qml"):
     src = PKG / "contents/ui" / name
     if src.exists():
-        shutil.copy2(src, TMP / "ui" / name)
+        shutil.copy2(src, TMP / "contents/ui" / name)
 motion = ROOT / "packages/common/Motion.qml"
 if motion.exists():
-    shutil.copy2(motion, TMP / "ui/Motion.qml")
+    shutil.copy2(motion, TMP / "contents/ui/Motion.qml")
 for aspect in ("16x9", "16x10", "portrait"):
     shutil.copy2(SVG / f"PlasmaFusion-light-{aspect}.svg", TMP / "contents/images")
     shutil.copy2(SVG / f"PlasmaFusion-dark-{aspect}.svg", TMP / "contents/images_dark")
 
-from PySide6.QtCore import QMetaObject, QUrl  # noqa: E402
+from PySide6.QtCore import QMetaObject, QObject, QUrl  # noqa: E402
 from PySide6.QtGui import QGuiApplication, QImage  # noqa: E402
 from PySide6.QtQuick import QQuickView  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -58,7 +58,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 app = QGuiApplication(sys.argv)
 view = QQuickView()
 view.setResizeMode(QQuickView.SizeRootObjectToView)
-view.setSource(QUrl.fromLocalFile(str(TMP / "ui/AmbientScene.qml")))
+view.setSource(QUrl.fromLocalFile(str(TMP / "contents/ui/AmbientScene.qml")))
 if view.status() != QQuickView.Ready:
     print("FAIL AmbientScene.qml did not load: " + "; ".join(e.toString() for e in view.errors()))
     sys.exit(1)
@@ -135,6 +135,22 @@ play()
 play()
 QTest.qWait(2600)
 check(scene.property("animating") is False, "a repeated play() does not stack or loop")
+
+# 7: the wallpaper package's own main.qml wires the scene to the configuration and plays it
+wall = QQuickView()
+wall.setResizeMode(QQuickView.SizeRootObjectToView)
+wall.setSource(QUrl.fromLocalFile(str(TMP / "contents/ui/main.qml")))
+QTest.qWait(200)
+check(wall.status() == QQuickView.Ready,
+      "main.qml loads" + ("" if wall.status() == QQuickView.Ready
+                          else ": " + "; ".join(e.toString() for e in wall.errors())))
+root = wall.rootObject()
+child = root.findChild(QObject, "ambientScene") if root is not None else None
+check(child is not None, "main.qml holds an AmbientScene")
+if child is not None:
+    check(child.property("resolved").toString().endswith("PlasmaFusion-light-16x9.svg"),
+          "the wallpaper starts on the packaged scene at the view's aspect")
+    check(child.property("animating") is True, "loading the wallpaper starts the settle")
 
 # 6: animations off (the session's Motion.animate is false): play() starts nothing, and the first
 # frame is the resting one, never a visible push-in

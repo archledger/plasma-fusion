@@ -20,6 +20,9 @@ meta = json.load(open(sys.argv[1]))
 assert meta["KPackageStructure"] == "Plasma/Wallpaper", meta["KPackageStructure"]
 assert meta["KPlugin"]["Id"] == sys.argv[2], meta["KPlugin"]["Id"]' "$SRC/metadata.json" "$ID"
 bash "$ROOT/tools/build-lib/shared-qml.sh" check "$SRC" wallpapers
+# The picture resolution, the settle and the package's own main.qml, offscreen (no display, no bus).
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+  python3 -B "$SRC/tests/ambient_test.py"
 
 rm -rf "$DEST"
 mkdir -p "$DEST"
