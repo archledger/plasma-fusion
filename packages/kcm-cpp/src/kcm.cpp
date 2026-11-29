@@ -1774,10 +1774,12 @@ bool PlasmaFusionKcm::fitWallpaperVideo(const QString &sourcePath)
         addError(output.isEmpty() ? i18nc("@info", "The video could not be fitted.") : output);
         return false;
     }
+    // The tool prints "fitted: PATH", or "already fitted: PATH" when the cache already has it; both
+    // are success. Taking everything after the first colon handles either.
     QString fitted;
     for (const QString &line : output.split(QLatin1Char('\n'))) {
-        if (line.startsWith(u"fitted:")) {
-            fitted = line.mid(QStringLiteral("fitted:").size()).trimmed();
+        if (line.startsWith(u"fitted:") || line.startsWith(u"already fitted:")) {
+            fitted = line.section(QLatin1Char(':'), 1).trimmed();
         }
     }
     if (fitted.isEmpty() || !QFileInfo::exists(fitted)) {
