@@ -551,8 +551,11 @@ if (cardDesktop !== null) {
     var here = cardPlaces(chosen, W, H);
     for (var h = 0; h < here.length; ++h) {
         // A new desktop widget's card takes exactly this rectangle (its padding is added later,
-        // inside it).
-        var widget = desktop.addWidget(here[h].card.plugin, here[h].x, here[h].y, here[h].card.width, here[h].card.height);
+        // inside it). A card of that type the desktop already has - a second application of this
+        // layout, or one the user added by hand - is kept where it is instead of duplicated.
+        var already = desktop.widgets(here[h].card.plugin);
+        var widget = already && already.length > 0 ? already[0]
+            : desktop.addWidget(here[h].card.plugin, here[h].x, here[h].y, here[h].card.width, here[h].card.height);
         if (!widget || typeof widget !== "object" || widget.type === undefined) {
             print("Plasma Fusion layout: could not add " + here[h].card.plugin);
             continue;
