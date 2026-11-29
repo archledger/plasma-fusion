@@ -289,29 +289,6 @@ KCM.SimpleKCM {
                 Layout.fillWidth: true
 
                 SectionTitle {
-                    text: i18nc("@title:group", "Video wallpaper")
-                    pal: fusionPalette
-                }
-                ColumnLayout {
-                    spacing: 0
-                    Layout.fillWidth: true
-
-                    // The wallpaper cannot do this itself: QML cannot start a process, and it cannot
-                    // even read a clip's resolution. The KCM can, and points the wallpaper at the
-                    // fitted copy it gets back.
-                    ActionRow {
-                        Layout.fillWidth: true
-                        pal: fusionPalette
-                        text: i18nc("@label", "Fit a video to this screen")
-                        description: i18nc("@info", "Scales and re-encodes a clip to this screen's pixels and frame rate, silently, then sets it as the wallpaper's video. The original is not changed.")
-                        buttonText: i18nc("@action:button", "Choose Video…")
-                        buttonIcon: "document-open"
-                        last: true
-                        onTriggered: videoPicker.open()
-                    }
-                }
-
-                SectionTitle {
                     text: i18nc("@title:group title bar buttons", "Window buttons")
                     pal: fusionPalette
                 }
@@ -441,6 +418,29 @@ KCM.SimpleKCM {
                 enabled: visible
                 spacing: 10
                 Layout.fillWidth: true
+
+                SectionTitle {
+                    text: i18nc("@title:group", "Video wallpaper")
+                    pal: fusionPalette
+                }
+                ColumnLayout {
+                    spacing: 0
+                    Layout.fillWidth: true
+
+                    // The wallpaper cannot do this itself: QML cannot start a process, and it cannot
+                    // even read a clip's resolution. The KCM can, and points the wallpaper at the
+                    // fitted copy it gets back.
+                    ActionRow {
+                        Layout.fillWidth: true
+                        pal: fusionPalette
+                        text: i18nc("@label", "Fit a video to this screen")
+                        description: i18nc("@info", "Scales and re-encodes a clip to this screen's pixels and frame rate, silently, then sets it as the wallpaper's video. The original is not changed.")
+                        buttonText: i18nc("@action:button", "Choose Video…")
+                        buttonIcon: "document-open"
+                        last: true
+                        onTriggered: videoPicker.open()
+                    }
+                }
 
                 SectionTitle {
                     text: i18nc("@title:group transparency and animations", "Glass and motion")
@@ -1196,6 +1196,6 @@ KCM.SimpleKCM {
         id: videoPicker
         title: i18nc("@title:window", "Choose a video")
         nameFilters: [i18nc("@item:inlistbox", "Videos") + " (*.mp4 *.webm *.mkv *.mov *.avi)"]
-        onAccepted: kcm.fitWallpaperVideo(selectedFile)
+        onAccepted: kcm.fitWallpaperVideo(selectedFile.toLocalFile())
     }
 }
