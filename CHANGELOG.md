@@ -10,9 +10,10 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
 ## Unreleased
 
 - New optional wallpaper, **Plasma Fusion Ambient**: the Dusk Ridge scene settles into place when the
-  desktop appears (login, unlock, a picture change) and then stays completely still. Its settings page
-  accepts a picture of the user's own, and the glass surfaces follow it. Opt-in; the static wallpapers
-  and the Global Theme default are unchanged.
+  desktop appears (login, unlock, a picture change) and then drifts slowly and continuously — a gentle
+  pan and breath at ten frames a second, paused on battery power, with a Motion setting for
+  appearance-only or still. Its settings page accepts a picture of the user's own, and the glass
+  surfaces follow it. Opt-in; the static wallpapers and the Global Theme default are unchanged.
 
 ## 0.8.1 (2026-11-17)
 

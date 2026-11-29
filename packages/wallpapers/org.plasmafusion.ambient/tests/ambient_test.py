@@ -94,8 +94,10 @@ if view.status() != QQuickView.Ready:
     sys.exit(1)
 scene = view.rootObject()
 scene.setProperty("packageDir", str(TMP))
+canvas = scene.findChild(QObject, "canvas")
 scene_image = scene.findChild(QObject, "sceneImage")
 picture_image = scene.findChild(QObject, "pictureImage")
+check(canvas is not None, "the canvas exists")
 check(scene_image is not None, "the scene image exists")
 check(picture_image is not None, "the picture image exists")
 
@@ -223,10 +225,34 @@ wait_picture()
 check(scene.property("pictureReady") is True and scene_image.property("visible") is False,
       "returning to a good picture clears the failed state")
 
+# 3c: the drift — on while the setting says so and the machine is on mains, off otherwise
+check(scene.property("motion") == "always", "motion defaults to always")
+check(scene.property("drifting") is True, "the drift runs by default")
+play()
+QTest.qWait(1000)
+moved = abs(float(scene.property("panX"))) > 1 or abs(float(scene.property("panY"))) > 1
+check(moved, f"the canvas moves (panX={scene.property('panX')}, panY={scene.property('panY')})")
+check(float(canvas.property("scale")) > float(scene.property("restScale")),
+      "the canvas breathes above its resting size")
+scene.setProperty("onBattery", True)
+QTest.qWait(120)
+check(scene.property("drifting") is False, "the drift stops on battery power")
+check(scene.property("panX") == 0 and scene.property("panY") == 0, "it returns to the centre")
+check(abs(float(canvas.property("scale")) - 1.0) < 0.0001,
+      "stopped, the canvas is exactly the static wallpaper's size")
+scene.setProperty("onBattery", False)
+for setting in ("appearance", "off"):
+    scene.setProperty("motion", setting)
+    QTest.qWait(120)
+    check(scene.property("drifting") is False, f"motion '{setting}' does not drift")
+scene.setProperty("motion", "always")
+QTest.qWait(120)
+check(scene.property("drifting") is True, "motion 'always' drifts again")
+
 # 4: the settle — at rest on load, one bounded cycle, never stacked
 scene.setProperty("picture", "")
 show(1920, 1080)
-QTest.qWait(80)
+QTest.qWait(2600)   # let the settle started above finish first
 check(scene.property("animating") is False, "at load nothing animates")
 check(abs(float(scene.property("scale")) - 1.0) < 0.001, "at load the scene is at rest")
 play()
@@ -257,6 +283,7 @@ scene.setProperty("animate", False)
 play()
 QTest.qWait(120)
 check(scene.property("animating") is False, "with animations off play() starts nothing")
+check(scene.property("drifting") is False, "with animations off nothing drifts")
 check(abs(float(scene.property("scale")) - 1.0) < 0.001, "with animations off the frame is at rest")
 check(abs(float(scene.property("opacity")) - 1.0) < 0.001, "with animations off it stays opaque")
 

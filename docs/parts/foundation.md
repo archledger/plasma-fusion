@@ -126,9 +126,19 @@ board scene.
 
 #### Ambient wallpaper
 
-`org.plasmafusion.ambient` is an optional wallpaper package: it draws the same Dusk Ridge scene and
-plays one settle when the desktop appears — at login, when the session unlocks, and when the picture
-changes — then stops and stays still. It follows the Plasma style's light or dark variant, so at rest
+`org.plasmafusion.ambient` is an optional wallpaper package: it draws the same Dusk Ridge scene, plays
+one settle when the desktop appears — at login, when the session unlocks, and when the picture changes
+— and then keeps the scene slowly alive, unless asked not to.
+
+Its Motion setting has three values. **Always** (the default) drifts the scene continuously: a pan of
+up to 0.8 % and a breath of about 1.4 % over twenty seconds, at ten frames a second, with no decoder
+and no per-frame shader. **Only when the desktop appears** plays the settle and then stays still.
+**Still** does neither. The drift pauses on battery power (UPower's system state), and everything
+stops with Reduce Motion.
+
+While drifting, the scene is two percent larger than the screen so the pan never uncovers an edge;
+whenever it stops, the canvas returns to exactly the static wallpaper's size, so the at-rest pixels
+are unchanged. It follows the Plasma style's light or dark variant, so at rest
 it is the same picture as the static wallpaper on 16:10, 16:9 and portrait screens; the package
 carries those three variants only, so 21:9, 32:9, 3:2, 4:3 and 5:4 screens get the nearest variant
 cropped, not the static package's dedicated art for that shape.
