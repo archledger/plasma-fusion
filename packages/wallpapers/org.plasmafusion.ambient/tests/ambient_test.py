@@ -164,11 +164,21 @@ cases = [
     (1600, 1200, False, "PlasmaFusion-light-16x10.svg"),
     (3840, 1080, False, "PlasmaFusion-light-16x9.svg"),
     (1080, 3840, False, "PlasmaFusion-light-portrait.svg"),
+    (2560, 1080, False, "PlasmaFusion-light-16x9.svg"),    # 21:9 -> nearest is 16:9
+    (5120, 1440, False, "PlasmaFusion-light-16x9.svg"),    # 32:9
+    (1600, 1600, False, "PlasmaFusion-light-16x10.svg"),   # 1:1 -> 16:10 by the ratio rule
+    (1280, 1024, False, "PlasmaFusion-light-16x10.svg"),   # 5:4
+    (1024, 768, False, "PlasmaFusion-light-16x10.svg"),    # 4:3
 ]
 for width, height, dark, want in cases:
     got = resolved(width, height, dark)
     check(got.endswith("/contents/images" + ("_dark" if dark else "") + "/" + want),
           f"{width}x{height} dark={dark} -> {want} (got {got.rsplit('/', 1)[-1]})")
+
+# 1b: the aspect rule itself, including the zero guard a real window can reach while resizing
+for w, h, want in [(0, 0, "16x9"), (-5, 10, "16x9"), (1600, 1600, "16x10"),
+                   (3840, 1080, "16x9"), (1080, 3840, "portrait"), (1920, 1199, "16x10")]:
+    check(scene.aspectName(w, h) == want, f"aspectName({w},{h}) -> {want} (got {scene.aspectName(w, h)})")
 
 # 2: a picture the user chose is drawn above the scene, and the scene steps out of the way
 picture = TMP / "chosen.png"
@@ -190,6 +200,29 @@ check(not any("Binding loop" in m for m in qml_messages),
 check(not any("TypeError" in m or "ReferenceError" in m for m in qml_messages),
       "no dead bindings or references" + ("" if not qml_messages else f": {qml_messages[-1][:140]}"))
 
+# 3b: A -> B -> missing -> A again: every request starts clean, so the last good picture comes back
+a_pic = TMP / "first.png"
+b_pic = TMP / "second.png"
+QImage(32, 32, QImage.Format_RGB32).save(str(a_pic))
+QImage(32, 32, QImage.Format_RGB32).fill(0xff336699)
+QImage(32, 32, QImage.Format_RGB32).save(str(b_pic))
+resolved(1920, 1080, False, QUrl.fromLocalFile(str(a_pic)).toString())
+wait_picture()
+check(scene.property("pictureReady") is True and url_of(picture_image).endswith("/first.png"),
+      "the first picture loads")
+resolved(1920, 1080, False, QUrl.fromLocalFile(str(b_pic)).toString())
+wait_picture()
+check(scene.property("pictureReady") is True and url_of(picture_image).endswith("/second.png"),
+      "a second picture replaces it")
+resolved(1920, 1080, False, QUrl.fromLocalFile(str(TMP / "gone.png")).toString())
+wait_picture()
+check(picture_image.property("failed") is True and scene_image.property("visible") is True,
+      "a missing picture falls back")
+resolved(1920, 1080, False, QUrl.fromLocalFile(str(a_pic)).toString())
+wait_picture()
+check(scene.property("pictureReady") is True and scene_image.property("visible") is False,
+      "returning to a good picture clears the failed state")
+
 # 4: the settle — at rest on load, one bounded cycle, never stacked
 scene.setProperty("picture", "")
 show(1920, 1080)
@@ -206,8 +239,18 @@ check(abs(float(scene.property("scale")) - 1.0) < 0.001, "the settle ends at res
 check(abs(float(scene.property("opacity")) - 1.0) < 0.001, "the settle ends fully opaque")
 play()
 play()
+play()
+play()
+play()
 QTest.qWait(2600)
-check(scene.property("animating") is False, "a repeated play() does not stack or loop")
+check(scene.property("animating") is False, "five play() calls do not stack or loop")
+# a picture change in the middle of a settle restarts it and still ends at rest
+play()
+QTest.qWait(200)
+scene.setProperty("picture", QUrl.fromLocalFile(str(b_pic)).toString())
+QTest.qWait(2600)
+check(scene.property("animating") is False and abs(float(scene.property("scale")) - 1.0) < 0.001,
+      "a picture change mid-settle still ends at rest")
 
 # 5: animations off: play() starts nothing, and the first frame is the resting one
 scene.setProperty("animate", False)
