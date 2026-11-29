@@ -302,6 +302,16 @@ check(scene_image.property("visible") is True, "the scene is what is shown inste
 scene.setProperty("video", QUrl())
 QTest.qWait(100)
 check(scene.property("videoFailed") is False, "clearing the video clears the failure")
+# the flag that hides the scene while a frame is on screen must not outlive the video: removing a
+# playing video used to leave the desktop black until a restart
+scene.setProperty("video", QUrl.fromLocalFile(str(clip)).toString())
+QTest.qWait(80)
+scene.setProperty("videoPlaying", True)
+QTest.qWait(50)
+scene.setProperty("video", QUrl())
+QTest.qWait(120)
+check(scene.property("videoPlaying") is False, "removing a playing video un-hides the scene")
+check(scene_image.property("visible") is True, "the scene is back")
 
 # 4: the settle — at rest on load, one bounded cycle, never stacked
 scene.setProperty("picture", "")
