@@ -107,11 +107,12 @@ Item {
     onWidthChanged: applyDrift()
     onHeightChanged: applyDrift()
 
-    // 10 Hz: a drift this slow reads smoothly at ten frames a second, and the cost is a tenth of a
-    // 60 Hz shader. Not an *Animation, so Plasma's animation speed does not scale it; `animate`
-    // gates it instead.
+    // 5 Hz. Measured on the ThinkPad against a still wallpaper (RAPL, 30 s runs, three pairs):
+    // still 0.55 W package / 0.2 % of a core; 5 Hz 1.65 W / 1.9 %; 10 Hz 2.15 W / 2.9 %. The pan
+    // moves about 4 px/s, so five frames a second looks the same and costs half a watt less. Not an
+    // *Animation, so Plasma's animation speed does not scale it; `animate` gates it instead.
     Timer {
-        interval: 100
+        interval: 200
         repeat: true
         running: scene.drifting
         onTriggered: {
