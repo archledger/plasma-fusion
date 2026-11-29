@@ -20,6 +20,7 @@
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QDBusVariant>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
@@ -1740,6 +1741,71 @@ bool PlasmaFusionKcm::runTool(const QString &program, const QStringList &argumen
         return false;
     }
     qCDebug(KCM_PLASMAFUSION) << program << arguments << output;
+    return true;
+}
+
+bool PlasmaFusionKcm::fitWallpaperVideo(const QUrl &source)
+{
+    // A wallpaper never needs more pixels or frames than the screen has, and the decoder's cost
+    // follows the file: the fit tool does the work, this only starts it and points the wallpaper at
+    // the result. Arguments are passed as a list, never through a shell.
+    const QString path = source.isLocalFile() ? source.toLocalFile() : QString();
+    if (path.isEmpty()) {
+        addError(i18nc("@info", "Choose a local video file."));
+        return false;
+    }
+    const QString tool = QStandardPaths::findExecutable(u"plasma-fusion"_s);
+    if (tool.isEmpty()) {
+        addError(i18nc("@info", "plasma-fusion was not found."));
+        return false;
+    }
+    QProcess process;
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    process.start(tool, {u"wallpaper-video"_s, u"fit"_s, path});
+    if (!process.waitForStarted(s_dbusTimeout) || !process.waitForFinished(s_toolTimeout)) {
+        process.kill();
+        process.waitForFinished(1000);
+        addError(i18nc("@info", "Fitting the video did not finish in time."));
+        return false;
+    }
+    const QString output = QString::fromLocal8Bit(process.readAll()).trimmed();
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        addError(output.isEmpty() ? i18nc("@info", "The video could not be fitted.") : output);
+        return false;
+    }
+    QString fitted;
+    for (const QString &line : output.split(QLatin1Char('\n'))) {
+        if (line.startsWith(u"fitted:")) {
+            fitted = line.mid(QStringLiteral("fitted:").size()).trimmed();
+        }
+    }
+    if (fitted.isEmpty() || !QFileInfo::exists(fitted)) {
+        addError(i18nc("@info", "The fit tool did not produce a file."));
+        return false;
+    }
+    QString escaped = fitted;
+    escaped.replace(QLatin1Char('\\'), QStringLiteral("\\\\")).replace(QLatin1Char('"'), QStringLiteral("\\\""));
+    const QString script = QStringLiteral(
+        "var ds = desktops();"
+        " for (var i = 0; i < ds.length; i++) {"
+        " var d = ds[i];"
+        " d.wallpaperPlugin = 'org.plasmafusion.ambient';"
+        " d.currentConfigGroup = ['Wallpaper', 'org.plasmafusion.ambient', 'General'];"
+        " d.writeConfig('Video', '%1');"
+        " d.writeConfig('Image', '');"
+        " d.reloadConfig();"
+        " }").arg(escaped);
+    QDBusMessage message = QDBusMessage::createMethodCall(
+        u"org.kde.plasmashell"_s, u"/PlasmaShell"_s, u"org.kde.PlasmaShell"_s, u"evaluateScript"_s);
+    QVariantList arguments;
+    arguments << script;
+    message.setArguments(arguments);
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(message, QDBus::Block, s_dbusTimeout);
+    if (reply.type() != QDBusMessage::ReplyMessage) {
+        addError(i18nc("@info", "The fitted video could not be set as the wallpaper."));
+        return false;
+    }
+    setInfoText(i18nc("@info", "The video was fitted to this screen and set as the wallpaper."));
     return true;
 }
 
