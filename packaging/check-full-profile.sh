@@ -8,7 +8,8 @@
 # the fork's kwin-devel at exactly the pin, and its %check refuses a navigation effect built
 # against another KWin; a full build's packages carry the release suffix .full and sort above
 # the stock build of the same version, also from the spec packaging/build-rpm.sh writes (#197);
-# rpmlint's filters cover the metapackage's no-binary and GPL text, and no compiled part's.
+# rpmlint's filters cover the metapackage's no-binary and those of its licence texts that give the
+# FSF's postal address, but neither a compiled part's no-binary nor another package's licence text.
 # Keeps the %{with full} gate exercised in CI without building the fork's RPMs. The pin's pf
 # suffix carries any number of digits (check-version.sh accepts pf10), so the two-digit gates
 # mirror the one-digit ones.
@@ -243,24 +244,47 @@ lintfilter "rpmlint filters the metapackage's no-binary" filtered 'plasma-fusion
 lintfilter "rpmlint still filters the shared part's no-binary" filtered 'plasma-fusion.x86_64: E: no-binary'
 lintfilter "rpmlint still reports a compiled part's no-binary" reported 'plasma-fusion-decoration.x86_64: E: no-binary'
 # The metapackage's licence texts as its file list names them, so that a change to that list
-# fails here rather than in a full build's rpmlint: each GPL text carries the FSF's postal address.
+# fails here rather than in a full build's rpmlint. rpmlint 2.8 reports incorrect-fsf-address for
+# a file whose first 2048 bytes name an FSF licence and give a postal address of the FSF (its
+# FilesCheck patterns, below); such a text must be filtered. A text without an address needs no
+# filter: the notification part's copies give the licences' web address instead.
 licences=$(rpmspec --define 'fedora 44' --with full --define 'kwin_full_pin 6.8.2-3.fc44.pf2' -P "$spec" 2>/dev/null |
-  awk '/^%files full$/{p=1; next} /^%(files|changelog)/{p=0} p && $1 == "%license" {for (i = 2; i <= NF; i++) {n = split($i, part, "/"); print part[n]}}')
-gpl=0
-for name in $licences; do
-  case $name in
-    *GPL*)
-      gpl=$((gpl + 1))
-      lintfilter "rpmlint filters the metapackage's $name" filtered "plasma-fusion-full.x86_64: E: incorrect-fsf-address /usr/share/licenses/plasma-fusion-full/$name"
+  awk '/^%files full$/{p=1; next} /^%(files|changelog)/{p=0} p && $1 == "%license" {for (i = 2; i <= NF; i++) print $i}' || true)
+texts=0
+for path in $licences; do
+  texts=$((texts + 1))
+  name=${path##*/}
+  address=$(python3 -I - "$ROOT/$path" <<'PY'
+import re
+import sys
+
+licence = re.compile(rb'(GNU((\s+(Library|Lesser|Affero))?(\s+General)?\s+Public|\s+Free\s+Documentation)\s+Licen[cs]e|(GP|FD)L)', re.IGNORECASE)
+address = re.compile(rb'(675\s+Mass\s+Ave|59\s+Temple\s+Place|02139|51\s+Franklin\s+St)', re.IGNORECASE)
+with open(sys.argv[1], "rb") as stream:
+    chunk = stream.read(2048)
+print("yes" if licence.search(chunk) and address.search(chunk) else "no")
+PY
+  ) || address="an error (python3 exited $?)"
+  case $address in
+    yes)
+      lintfilter "rpmlint filters the metapackage's $name, which gives the FSF's postal address" filtered "plasma-fusion-full.x86_64: E: incorrect-fsf-address /usr/share/licenses/plasma-fusion-full/$name"
+      ;;
+    no)
+      echo "ok   the metapackage's $name gives no postal address of the FSF, so rpmlint reports nothing for it"
+      ;;
+    *)
+      echo "FAIL the metapackage's $name could not be read from $path: $address"
+      rc=1
       ;;
   esac
 done
-if [ "$gpl" -ge 1 ]; then
-  echo "ok   the metapackage's licence texts are read from its file list ($gpl GPL)"
+if [ "$texts" -ge 1 ]; then
+  echo "ok   the metapackage's licence texts are read from its file list ($texts)"
 else
-  echo "FAIL the metapackage's file list names no GPL text: '$licences'"
+  echo "FAIL the metapackage's file list names no licence text"
   rc=1
 fi
+lintfilter "rpmlint still reports the GPL text of a package the filter does not name" reported 'plasma-fusion-notifications.x86_64: E: incorrect-fsf-address /usr/share/licenses/plasma-fusion-notifications/GPL-2.0-or-later.txt'
 # The spec as it is: with a pin of its own, the stock build still never emits the metapackage,
 # the full build emits it once with exact requires on that pin, and the record names it.
 if [ -n "$own" ]; then
