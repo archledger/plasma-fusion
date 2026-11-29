@@ -94,7 +94,7 @@ if view.status() != QQuickView.Ready:
     sys.exit(1)
 scene = view.rootObject()
 scene.setProperty("packageDir", str(TMP))
-scene.setProperty("videoLayer", False)   # a MediaPlayer blocks inside a software QQuickView
+scene.setProperty("videoLayerAllowed", False)   # a MediaPlayer blocks inside a software QQuickView
 canvas = scene.findChild(QObject, "canvas")
 scene_image = scene.findChild(QObject, "sceneImage")
 picture_image = scene.findChild(QObject, "pictureImage")

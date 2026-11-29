@@ -34,18 +34,29 @@ Item {
 
     signal failed(string reason)
 
-    onRunningChanged: {
-        if (running && String(source) !== "" && !failed_) {
-            player.play();
-        } else {
+    // Ask for playback only when it is both allowed and actually possible. Calling play() before the
+    // new media has loaded is dropped by Qt, which is why switching clips used to leave a dead
+    // wallpaper until plasmashell restarted: the request was made once, too early, and never again.
+    function syncPlayback(): void {
+        if (running && !failed_ && String(source) !== ""
+                && (player.mediaStatus === MediaPlayer.LoadedMedia
+                    || player.mediaStatus === MediaPlayer.BufferedMedia
+                    || player.mediaStatus === MediaPlayer.BufferingMedia)) {
+            if (player.playbackState !== MediaPlayer.PlayingState) {
+                player.play();
+            }
+        } else if (!running && player.playbackState === MediaPlayer.PlayingState) {
             player.pause();
         }
     }
+    onRunningChanged: syncPlayback()
     onSourceChanged: {
         failed_ = false;
-        if (running) {
-            player.play();
+        // A new file is a new load: stop the old picture, then ask again once it is ready.
+        if (player.playbackState !== MediaPlayer.StoppedState && String(source) === "") {
+            player.stop();
         }
+        syncPlayback();
     }
 
     property bool failed_: false
@@ -70,6 +81,8 @@ Item {
             if (mediaStatus === MediaPlayer.InvalidMedia) {
                 layer.fail("invalid media");
             }
+            // The moment the new file is ready, honour whatever the gates say.
+            layer.syncPlayback();
         }
     }
 
