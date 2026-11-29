@@ -6,31 +6,30 @@
     nothing from Plasma, so tests load it directly (tests/ambient_test.py); main.qml is the thin
     WallpaperItem that feeds it configuration.Image and the session's screen.
 
-    The picture is the user's own image when one is set, and otherwise the packaged Dusk Ridge scene
-    in the variant the Plasma style asks for (light or dark) and the aspect the screen has. A chosen
-    image that cannot be loaded falls back to the scene, never to an empty desktop.
+    Two pictures are stacked: the packaged Dusk Ridge scene (the variant the Plasma style asks for,
+    the aspect the screen has) underneath, and the user's own picture above it, shown only once it
+    has actually loaded. A picture that is missing or unreadable therefore draws nothing and the
+    scene shows through — no fallback logic, and nothing writes a source from an image's own status,
+    which is what made Qt report a binding loop on the device.
 */
+import QtCore
 import QtQuick
+import org.kde.kirigami as Kirigami
 
 Item {
     id: scene
 
     clip: true
 
-    // The user's picture (empty: the packaged scene).
+    // The user's picture (empty: nothing above the scene).
     property url picture
     // The package's own directory, the one holding contents/images/ and contents/images_dark/.
     property string packageDir
-    property bool dark: true
-    // What the wallpaper asked for: the user's picture, or the packaged scene.
-    property url resolved
-    // The file on screen: the packaged scene while the requested picture cannot be loaded.
-    // A plain property set by refresh(), not a binding: the status handler below writes
-    // pictureBroken, and a binding on it would be re-entered from inside the image's own signal.
-    property url shown
-    // Set once when a requested picture fails; cleared when the request or the screen changes.
-    // It is not cleared when the scene becomes ready, or the two would take turns forever.
-    property bool pictureBroken: false
+    // The Plasma style decides light or dark, the way the static image wallpaper follows it. The
+    // stock resolver lives in C++ and exposes nothing to QML, and Kirigami reports the application
+    // palette, which in a plasmashell wallpaper is not the Plasma style: it said light on a dark
+    // desktop. The style's own name is the source the Fusion styles are installed under.
+    property bool dark: styleIsDark()
     // True only while the settle runs.
     property bool animating: false
     // Whether the session wants animation at all. main.qml leaves it bound to Motion.animate
@@ -40,6 +39,27 @@ Item {
 
     readonly property string aspect: aspectName(width, height)
 
+    Component {
+        id: iniFile
+        Settings {}
+    }
+    function readIni(location: string, key: string): string {
+        const file = iniFile.createObject(scene, { location: location });
+        if (!file) {
+            return "";
+        }
+        const value = file.value(key, "");
+        file.destroy();
+        return value !== undefined && value !== null ? String(value) : "";
+    }
+    function styleIsDark(): bool {
+        const config = String(StandardPaths.writableLocation(StandardPaths.GenericConfigLocation));
+        const name = readIni(config + "/plasmarc", "Theme/name");
+        if (name !== "") {
+            return /dark/i.test(name);
+        }
+        return Kirigami.Theme.colorSet === Kirigami.Theme.Dark;
+    }
     function aspectName(w, h): string {
         if (w <= 0 || h <= 0) {
             return "16x9";
@@ -62,25 +82,9 @@ Item {
         const folder = dark ? "images_dark" : "images";
         return toUrl(dir) + "/contents/" + folder + "/PlasmaFusion-" + variant + "-" + aspect + ".svg";
     }
-    function refresh(): void {
-        shown = pictureBroken && String(picture) !== "" ? sceneUrl() : resolved;
-    }
-    function resolve(): void {
-        pictureBroken = false;
-        const chosen = String(picture || "");
-        resolved = chosen !== "" ? chosen : sceneUrl();
-        refresh();
-    }
 
-    onPictureChanged: resolve()
-    onDarkChanged: resolve()
-    onPackageDirChanged: resolve()
-    onWidthChanged: resolve()
-    onHeightChanged: resolve()
-    Component.onCompleted: resolve()
-
-    // The settle (TABLET.md/EFFECTS.md style: one bounded cycle, tokens only). The scene arrives
-    // pushed in slightly and fades up, then stops; while it rests this does nothing at all.
+    // The settle (one bounded cycle, tokens only). The scene arrives pushed in slightly and fades
+    // up, then stops; while it rests this does nothing at all.
     function play(): void {
         settle.stop();
         if (!animate) {
@@ -125,23 +129,25 @@ Item {
     }
 
     Image {
+        objectName: "sceneImage"
         anchors.fill: parent
-        source: scene.shown
+        source: scene.sceneUrl()
         fillMode: Image.PreserveAspectCrop
         asynchronous: false
         sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
         sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
-        onStatusChanged: {
-            // A picture that cannot be read puts the scene back on screen. The flag only turns on
-            // here and off in resolve(), so the scene loading cannot turn it off again: that would
-            // switch the picture back on, fail, and repeat on every status change.
-            if (status === Image.Error && String(scene.resolved) !== String(scene.sceneUrl())
-                    && String(scene.resolved) !== "" && String(scene.sceneUrl()) !== "") {
-                scene.pictureBroken = true;
-                // Deferred: the error arrives while Image is still evaluating the new source, and
-                // writing the source from there is what the binding loop warning is about.
-                Qt.callLater(scene.refresh);
-            }
-        }
+    }
+
+    Image {
+        objectName: "pictureImage"
+        anchors.fill: parent
+        // Shown only once it is really there: a missing or unsupported file stays invisible and the
+        // scene underneath is what the user sees.
+        visible: status === Image.Ready
+        source: scene.picture
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: false
+        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+        sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
     }
 }
