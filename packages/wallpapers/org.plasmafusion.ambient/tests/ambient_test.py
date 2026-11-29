@@ -50,7 +50,7 @@ for aspect in ("16x9", "16x10", "portrait"):
     shutil.copy2(SVG / f"PlasmaFusion-light-{aspect}.svg", TMP / "contents/images")
     shutil.copy2(SVG / f"PlasmaFusion-dark-{aspect}.svg", TMP / "contents/images_dark")
 
-from PySide6.QtCore import QUrl  # noqa: E402
+from PySide6.QtCore import QMetaObject, QUrl  # noqa: E402
 from PySide6.QtGui import QGuiApplication, QImage  # noqa: E402
 from PySide6.QtQuick import QQuickView  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -79,6 +79,11 @@ def resolved(width, height, dark, picture=""):
     QTest.qWait(80)
     value = scene.property("resolved")
     return value.toString() if hasattr(value, "toString") else str(value or "")
+
+
+def play():
+    QMetaObject.invokeMethod(scene, "play")
+
 
 
 # 1 and 2: the packaged scene, variant and aspect
@@ -112,6 +117,35 @@ check(got.endswith("/chosen.png"), f"a chosen picture wins (got {got.rsplit('/',
 got = resolved(1920, 1080, False, QUrl.fromLocalFile(str(TMP / "gone.png")).toString())
 check(got.endswith("/PlasmaFusion-light-16x9.svg"),
       f"a missing picture falls back to the scene (got {got.rsplit('/', 1)[-1]})")
+
+# 5: the settle — at rest on load, one bounded cycle, never stacked
+show(1920, 1080)
+QTest.qWait(80)
+check(scene.property("animating") is False, "at load nothing animates")
+check(abs(float(scene.property("scale")) - 1.0) < 0.001, "at load the scene is at rest")
+play()
+QTest.qWait(60)
+check(scene.property("animating") is True, "play() starts the settle")
+check(float(scene.property("scale")) > 1.0, "the settle starts pushed in, not at rest")
+QTest.qWait(2400)
+check(scene.property("animating") is False, "the settle ends after one cycle")
+check(abs(float(scene.property("scale")) - 1.0) < 0.001, "the settle ends at rest")
+check(abs(float(scene.property("opacity")) - 1.0) < 0.001, "the settle ends fully opaque")
+play()
+play()
+QTest.qWait(2600)
+check(scene.property("animating") is False, "a repeated play() does not stack or loop")
+
+# 6: animations off (the session's Motion.animate is false): play() starts nothing, and the first
+# frame is the resting one, never a visible push-in
+scene.setProperty("animate", False)
+check(scene.property("animate") is False, "the settle gate can be closed")
+play()
+QTest.qWait(120)
+check(scene.property("animating") is False, "with animations off play() starts nothing")
+check(abs(float(scene.property("scale")) - 1.0) < 0.001, "with animations off the frame is at rest")
+check(abs(float(scene.property("opacity")) - 1.0) < 0.001, "with animations off it stays opaque")
+
 
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"ambient_test: {checks - len(failures)}/{checks} checks passed")
