@@ -7,7 +7,8 @@
 # build with a wrong-series pin fails; a full build without a pin fails; a full build requires
 # the fork's kwin-devel at exactly the pin, and its %check refuses a navigation effect built
 # against another KWin; a full build's packages carry the release suffix .full and sort above
-# the stock build of the same version, also from the spec packaging/build-rpm.sh writes (#197).
+# the stock build of the same version, also from the spec packaging/build-rpm.sh writes (#197);
+# rpmlint's filters cover the metapackage's no-binary and GPL text, and no compiled part's.
 # Keeps the %{with full} gate exercised in CI without building the fork's RPMs. The pin's pf
 # suffix carries any number of digits (check-version.sh accepts pf10), so the two-digit gates
 # mirror the one-digit ones.
@@ -212,6 +213,39 @@ navcheck "a full build's %check accepts the navigation effect built against the 
 navcheck "a full build's %check refuses one built against the distribution's newer KWin" fail 6.8.3 --with full --define 'kwin_full_pin 6.8.2-3.fc44.pf2'
 navcheck "a full build's %check refuses one without a KWin version" fail "" --with full --define 'kwin_full_pin 6.8.2-3.fc44.pf2'
 navcheck "a stock build's %check does not compare it with a pin" absent 6.8.3 --define 'kwin_full_pin 6.8.2-3.fc44.pf2'
+# rpmlint's filters (packaging/plasma-fusion.rpmlintrc) and the metapackage: like the shared part,
+# it holds no compiled code and carries the GPL text as published, so a full build's rpmlint must
+# not report either as an error; a compiled part's no-binary is still one. CI builds no full
+# profile, so the filters are read and matched here as rpmlint 2.8 does: the pattern of each
+# addFilter line, searched in the result line without colour.
+lintfilter() { # DESC EXPECTED(filtered|reported) RESULT_LINE
+  local desc=$1 expected=$2 got
+  if python3 - "$ROOT/packaging/plasma-fusion.rpmlintrc" "$3" <<'PY'
+import re
+import sys
+
+rpmlintrc, line = sys.argv[1:]
+pattern = re.compile(r'^\s*addFilter\s*\(\s*r?[\"\'](.*)[\"\']\s*\)')
+with open(rpmlintrc, encoding="utf-8") as stream:
+    filters = [m.group(1) for m in map(pattern.match, stream.read().splitlines()) if m]
+sys.exit(0 if any(re.search(f, line) for f in filters) else 1)
+PY
+  then
+    got=filtered
+  else
+    got=reported
+  fi
+  if [ "$got" = "$expected" ]; then
+    echo "ok   $desc"
+  else
+    echo "FAIL $desc: expected $expected, got $got"
+    rc=1
+  fi
+}
+lintfilter "rpmlint filters the metapackage's no-binary" filtered 'plasma-fusion-full.x86_64: E: no-binary'
+lintfilter "rpmlint filters the metapackage's GPL text" filtered 'plasma-fusion-full.x86_64: E: incorrect-fsf-address /usr/share/licenses/plasma-fusion-full/GPL-2.0-or-later.txt'
+lintfilter "rpmlint still filters the shared part's no-binary" filtered 'plasma-fusion.x86_64: E: no-binary'
+lintfilter "rpmlint still reports a compiled part's no-binary" reported 'plasma-fusion-decoration.x86_64: E: no-binary'
 # The spec as it is: with a pin of its own, the stock build still never emits the metapackage,
 # the full build emits it once with exact requires on that pin, and the record names it.
 if [ -n "$own" ]; then

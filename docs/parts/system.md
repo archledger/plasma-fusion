@@ -251,11 +251,13 @@ requires `plasma-fusion` of the same version and release, and KDecoration or KWi
 **rpmlint**: no errors with the justified filters of `packaging/plasma-fusion.rpmlintrc`:
 `dangling-relative-symlink` for the Breeze and hicolor hand-back links (targets in a required
 package or an app's own; `%check` proves the Breeze ones resolve), `dangling-symlink` for the Flatpak
-ones, `no-binary` for the shared part (arched only because of the compiled subpackages),
-`incorrect-fsf-address` (the GPL text as published, in each package), `spelling-error 'usr'` (paths
-in `%description`). The warnings left: no manual page for `plasma-fusion`, no documentation in the
-decoration and settings packages, the two font files the Plymouth theme carries again, and a
-desktop file without its own binary (System Settings runs the module).
+ones, `no-binary` for the shared part (arched only because of the compiled subpackages) and the
+full profile's metapackage, `incorrect-fsf-address` (the GPL text as published, in each package),
+`spelling-error 'usr'` (paths in `%description`). CI builds no full profile, so
+`packaging/check-full-profile.sh` checks the metapackage's two filters. The warnings left: no
+manual page for `plasma-fusion`, no documentation in the decoration and settings packages, the two
+font files the Plymouth theme carries again, and a desktop file without its own binary (System
+Settings runs the module).
 
 ### Install, upgrade, remove (root)
 
