@@ -254,10 +254,13 @@ package or an app's own; `%check` proves the Breeze ones resolve), `dangling-sym
 ones, `no-binary` for the shared part (arched only because of the compiled subpackages) and the
 full profile's metapackage, `incorrect-fsf-address` (the GPL text as published, in each package),
 `spelling-error 'usr'` (paths in `%description`). CI builds no full profile, so
-`packaging/check-full-profile.sh` checks the metapackage's two filters. The warnings left: no
-manual page for `plasma-fusion`, no documentation in the decoration and settings packages, the two
-font files the Plymouth theme carries again, and a desktop file without its own binary (System
-Settings runs the module).
+`packaging/check-full-profile.sh` checks the metapackage's two filters. The warnings a stock build
+leaves (rpmlint 2.8.0, Fedora 44, 2026-11-29): no manual page for `plasma-fusion` and
+`plasma-fusion-quicklook`, no documentation in the copytext, decoration, quicklook and settings
+packages, the two font files the Plymouth theme carries again, and a desktop file without its own
+binary (System Settings runs the module). A full build also reports no documentation in the
+metapackage, and a full snapshot `incoherent-version-in-changelog`: its release ends in `.full`,
+the snapshot's changelog entry does not.
 
 ### Install, upgrade, remove (root)
 
