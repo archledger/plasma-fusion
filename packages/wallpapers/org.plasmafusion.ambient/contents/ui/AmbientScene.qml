@@ -126,8 +126,18 @@ Item {
     }
     onWidthChanged: applyDrift()
     onHeightChanged: applyDrift()
-    // A new video is a new chance: clear the failure the previous one reported.
-    onVideoChanged: videoFailed = false
+    // A new video is a new chance: clear the failure the previous one reported, and never leave the
+    // scene hidden by a frame the old video reported (removing a playing video used to leave the
+    // desktop black until plasmashell restarted).
+    onVideoChanged: {
+        videoFailed = false;
+        videoPlaying = false;
+    }
+    onVideoAllowedChanged: {
+        if (!videoAllowed) {
+            videoPlaying = false;
+        }
+    }
 
     // Driven by the render loop, not a timer: a slow pan stepped at five frames a second is visible
     // as stepping, and the owner asked for movement that reads as continuous. FrameAnimation ticks
@@ -222,6 +232,11 @@ Item {
             onStatusChanged: {
                 if (status === Loader.Error) {
                     scene.videoFailed = true;
+                }
+            }
+            onActiveChanged: {
+                if (!active) {
+                    scene.videoPlaying = false;
                 }
             }
             onLoaded: {
