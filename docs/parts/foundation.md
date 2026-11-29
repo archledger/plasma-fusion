@@ -138,7 +138,18 @@ stops with Reduce Motion.
 
 While drifting, the scene is two percent larger than the screen so the pan never uncovers an edge;
 whenever it stops, the canvas returns to exactly the static wallpaper's size, so the at-rest pixels
-are unchanged. It follows the Plasma style's light or dark variant, so at rest
+are unchanged.
+
+A **video** can replace the scene through "Choose video…" (WebM, MP4, MKV, MOV, AVI). It plays
+silently — no audio output exists and the audio track is disabled — loops, draws over the scene and
+under a picture of your own. It pauses on battery power, while the session is locked, and with Reduce
+Motion, and a file that cannot be decoded leaves the scene on screen with no error dialog. Qt
+Multimedia is optional: without the module the wallpaper still loads and simply never plays the video.
+
+Codec support is the distribution's, not Fusion's. On Fedora 44 with stock packages, WebM/VP9 is
+decoded in hardware (VA-API) and is the right choice; H.264 decodes in software through openh264, so it
+works but costs CPU; HEVC does not decode at all. Fusion never installs codecs or changes the session's
+media backend. It follows the Plasma style's light or dark variant, so at rest
 it is the same picture as the static wallpaper on 16:10, 16:9 and portrait screens; the package
 carries those three variants only, so 21:9, 32:9, 3:2, 4:3 and 5:4 screens get the nearest variant
 cropped, not the static package's dedicated art for that shape.

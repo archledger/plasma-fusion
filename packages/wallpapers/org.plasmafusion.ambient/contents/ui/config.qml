@@ -82,6 +82,20 @@ ColumnLayout {
         }
 
         QQC.Button {
+            text: i18nd("plasmafusion", "Choose video…")
+            onClicked: videoPicker.open()
+        }
+
+        QQC.Button {
+            text: i18nd("plasmafusion", "No video")
+            enabled: String(root.wallpaperConfiguration.Video || "") !== ""
+            onClicked: {
+                root.wallpaperConfiguration.Video = "";
+                root.wallpaperConfiguration.writeConfig();
+            }
+        }
+
+        QQC.Button {
             text: i18nd("plasmafusion", "Plasma Fusion scene")
             enabled: root.wallpaperConfiguration.Image !== ""
             onClicked: {
@@ -92,9 +106,19 @@ ColumnLayout {
     }
 
     FileDialog {
+        id: videoPicker
+        title: i18nd("plasmafusion", "Choose a silent video")
+        nameFilters: [i18nd("plasmafusion", "Videos") + " (*.webm *.mp4 *.mkv *.mov *.avi)"]
+        onAccepted: {
+            root.wallpaperConfiguration.Video = selectedFile.toString();
+            root.wallpaperConfiguration.writeConfig();
+        }
+    }
+
+    FileDialog {
         id: picker
         title: i18nd("plasmafusion", "Choose a picture")
-        nameFilters: [i18nd("plasmafusion", "Images") + " (*.png *.jpg *.jpeg *.webp *.avif *.jxl *.svg)"]
+        nameFilters: [i18nd("plasmafusion", "Images") + " (*.png *.jpg *.jpeg *.webp *.avif *.jxl *.svg *.svgz *.bmp)"]
         onAccepted: {
             root.wallpaperConfiguration.Image = selectedFile.toString();
             root.wallpaperConfiguration.writeConfig();

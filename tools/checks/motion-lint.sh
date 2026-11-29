@@ -86,7 +86,8 @@ for f in qmlscan.qml_files(paths):
         elif obj.short in TIMED:
             why = "physics animation, no duration" if obj.short == "SpringAnimation" else "no duration: Qt's default ignores the speed setting"
             findings.append((rel, obj.line, "no-duration", f"{obj.short} with {why}; set a Motion token"))
-        if obj.has("loops"):
+        # MediaPlayer's own loops is a media loop, not a UI animation: the rule does not apply.
+        if obj.has("loops") and obj.short not in ("MediaPlayer", "AnimatedImage", "Video"):
             line, value = obj.props["loops"]
             v = qmlscan.expression(value)
             if "Infinite" in v or v == "-1":
