@@ -1196,6 +1196,6 @@ KCM.SimpleKCM {
         id: videoPicker
         title: i18nc("@title:window", "Choose a video")
         nameFilters: [i18nc("@item:inlistbox", "Videos") + " (*.mp4 *.webm *.mkv *.mov *.avi)"]
-        onAccepted: kcm.fitWallpaperVideo(selectedFile.toLocalFile())
+        onAccepted: kcm.fitWallpaperVideo(String(selectedFile))
     }
 }

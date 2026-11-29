@@ -1749,7 +1749,8 @@ bool PlasmaFusionKcm::fitWallpaperVideo(const QString &sourcePath)
     // A wallpaper never needs more pixels or frames than the screen has, and the decoder's cost
     // follows the file: the fit tool does the work, this only starts it and points the wallpaper at
     // the result. Arguments are passed as a list, never through a shell.
-    const QString path = sourcePath;
+    // QML's url has no toLocalFile(): the file dialog hands over a file:// string.
+    const QString path = sourcePath.startsWith(u"file:"_s) ? QUrl(sourcePath).toLocalFile() : sourcePath;
     if (path.isEmpty()) {
         addError(i18nc("@info", "Choose a local video file."));
         return false;
