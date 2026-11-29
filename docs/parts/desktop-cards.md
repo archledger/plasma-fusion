@@ -715,3 +715,15 @@ by the lead directly.
   byte-identical before and after (M2); no warnings.
 - `c2b` (installed at 1366 x 768, then the scale raised to 1.25, 1093 x 614 logical): the card would end
   at 464 with room to 390 and draws nothing.
+
+## Moving and removing the cards
+
+Right-click a card for **Configure** and **Remove**; that works without edit mode. To move one,
+right-click the desktop and choose **Enter Edit Mode**: every card then shows its handle (drag,
+configure, add, remove) for the whole edit mode rather than only on hover, which is Plasma Fusion's
+change — stock Plasma reveals the handle only when the pointer is over the card, which reads as "the
+cards cannot be moved".
+
+Dragging is by the handle only. Plasma's desktop containment has never supported dragging a plasmoid
+by its body (its layout manager owns the geometry and starts the drag from the handle), and the
+installed Plasma 6.8 behaves the same way.

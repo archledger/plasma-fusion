@@ -543,6 +543,11 @@ ContainmentItem {
                     function onEditModeChanged(): void {
                         if (!Plasmoid.containment.corona.editMode) {
                             appletContainer.cancelEdit();
+                        } else {
+                            // Plasma Fusion: the handle (drag, configure, remove) appears on hover
+                            // in stock Plasma, which reads as "the cards cannot be moved". While
+                            // the desktop is being edited every card shows its handle instead.
+                            appletContainer.editMode = true;
                         }
                     }
                 }
