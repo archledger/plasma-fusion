@@ -63,6 +63,14 @@ Item {
     readonly property bool drifting: motion === "always" && animate && !onBattery
     // Set by the video layer: a decoded frame is on screen, so the scene underneath can step aside.
     property bool videoPlaying: false
+    // What the decoder is working on, and whether that is more than this screen needs. A wallpaper
+    // never needs more pixels than the output has: everything above it is decode work nobody sees.
+    property int videoWidth: 0
+    property int videoHeight: 0
+    readonly property int screenWidth: Math.round(width * Screen.devicePixelRatio)
+    readonly property int screenHeight: Math.round(height * Screen.devicePixelRatio)
+    readonly property bool videoOversized: videoWidth > 0 && videoHeight > 0
+        && videoWidth * videoHeight > screenWidth * screenHeight * 1.25
     // The video plays under the same gates as the drift, and only while the desktop can show it.
     readonly property bool videoAllowed: String(video) !== "" && animate && !onBattery && !locked
                          && !videoFailed
@@ -247,6 +255,10 @@ Item {
                 });
                 item.playingChanged.connect(() => {
                     scene.videoPlaying = item.playing && item.usable;
+                });
+                item.frameSizeChanged.connect(() => {
+                    scene.videoWidth = item.sourceWidth;
+                    scene.videoHeight = item.sourceHeight;
                 });
             }
         }

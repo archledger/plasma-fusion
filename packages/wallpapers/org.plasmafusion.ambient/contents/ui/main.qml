@@ -48,6 +48,19 @@ WallpaperItem {
         packageDir: String(Qt.resolvedUrl("../.."))
     }
 
+    // One line in the journal when the chosen clip is bigger than this screen: a wallpaper never
+    // needs more pixels than the output has, and the extra ones are pure decode cost.
+    Connections {
+        target: scene
+        function onVideoOversizedChanged() {
+            if (scene.videoOversized) {
+                console.warn("ambient wallpaper: the video is " + scene.videoWidth + "x" + scene.videoHeight
+                             + " on a " + scene.screenWidth + "x" + scene.screenHeight
+                             + " screen; it will cost more than it needs to. Fit it to the screen size.");
+            }
+        }
+    }
+
     Component.onCompleted: {
         readPower();
         scene.play();
