@@ -66,10 +66,9 @@ Item {
     // The video plays under the same gates as the drift, and only while the desktop can show it.
     readonly property bool videoAllowed: String(video) !== "" && animate && !onBattery && !locked
                          && !videoFailed
-    // While drifting the canvas is larger than the screen so a pan of up to 0.8 % never uncovers
-    // an edge; while still it returns to 1.0, which keeps the at-rest pixels identical to the
-    // static wallpaper.
-    readonly property real restScale: 1.02
+    // While drifting the canvas is larger than the screen so the pan never uncovers an edge; while
+    // still it returns to 1.0, which keeps the at-rest pixels identical to the static wallpaper.
+    readonly property real restScale: 1.05
     // Seconds since the drift started, and the pan it produces (a translate: setting x/y on an
     // anchored item would be undone by the anchor layout on the next pass).
     property real driftTime: 0
@@ -111,12 +110,13 @@ Item {
             canvas.scale = 1.0;
             return;
         }
-        // Slow enough to read as breathing, fast enough to see: a little over a pixel a second
-        // here is invisible, so the pan is ~4 px/s at 1920 and the breath adds ~1.4 % over 20 s.
+        // The first version moved 4 px/s, which the owner read as "it is the stock wallpaper". This
+        // is meant to be seen: the pan is about 12 px/s at 1920 over a 16 s period, and the breath
+        // adds a little over 2 % over 14 s. The canvas margin covers the pan.
         const t = driftTime;
-        panX = 0.008 * Math.sin(t * 0.26) * width;
-        panY = 0.006 * Math.sin(t * 0.21 + 1.3) * height;
-        canvas.scale = restScale + 0.007 * (0.5 - 0.5 * Math.cos(t * 0.31));
+        panX = 0.02 * Math.sin(t * 0.39) * width;
+        panY = 0.012 * Math.sin(t * 0.31 + 1.3) * height;
+        canvas.scale = restScale + 0.02 * (0.5 - 0.5 * Math.cos(t * 0.45));
     }
     onDriftingChanged: {
         if (!drifting) {

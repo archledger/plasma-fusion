@@ -233,11 +233,11 @@ check(scene.property("motion") == "always", "motion defaults to always")
 check(scene.property("drifting") is True, "the drift runs by default")
 scene.setProperty("driftTime", 1.0)
 QMetaObject.invokeMethod(scene, "applyDrift")
-check(abs(float(scene.property("panX")) - 0.008 * 0.2571 * 1920) < 1.5,
+check(abs(float(scene.property("panX")) - 0.02 * 0.3802 * 1920) < 2,
       f"at one second the canvas has panned (panX={scene.property('panX')})")
 check(float(scene.property("panY")) != 0 or float(scene.property("panX")) != 0,
       "the canvas is off centre while drifting")
-check(abs(float(canvas.property("scale")) - (1.02 + 0.007 * (0.5 - 0.5 * 0.953))) < 0.002,
+check(abs(float(canvas.property("scale")) - (1.05 + 0.02 * (0.5 - 0.5 * 0.898))) < 0.003,
       "the breath has started")
 scene.setProperty("onBattery", True)
 QTest.qWait(80)
