@@ -220,7 +220,7 @@ navcheck "a stock build's %check does not compare it with a pin" absent 6.8.3 --
 # addFilter line, searched in the result line without colour.
 lintfilter() { # DESC EXPECTED(filtered|reported) RESULT_LINE
   local desc=$1 expected=$2 got
-  if python3 - "$ROOT/packaging/plasma-fusion.rpmlintrc" "$3" <<'PY'
+  if python3 -I - "$ROOT/packaging/plasma-fusion.rpmlintrc" "$3" <<'PY'
 import re
 import sys
 
