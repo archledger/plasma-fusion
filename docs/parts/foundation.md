@@ -128,7 +128,10 @@ board scene.
 
 `org.plasmafusion.ambient` is an optional wallpaper package: it draws the same Dusk Ridge scene and
 plays one settle when the desktop appears — at login, when the session unlocks, and when the picture
-changes — then stops and stays still. At rest it is the same picture as the static wallpaper.
+changes — then stops and stays still. It follows the Plasma style's light or dark variant, so at rest
+it is the same picture as the static wallpaper on 16:10, 16:9 and portrait screens; the package
+carries those three variants only, so 21:9, 32:9, 3:2, 4:3 and 5:4 screens get the nearest variant
+cropped, not the static package's dedicated art for that shape.
 
 Its settings page offers the Plasma Fusion scene or an image of the user's own. The choice is the
 wallpaper's `Image` key, which `FusionBackdrop` already reads through `org.kde.PlasmaShell.wallpaper`,
@@ -139,7 +142,9 @@ The settle takes its duration and easing from `Motion.qml`, so Plasma's animatio
 it does not run when animations are off. The unlock trigger is `org.freedesktop.ScreenSaver`'s
 `ActiveChanged`; if a session never delivers it, the wallpaper still settles on load and on a picture
 change. Applying the Fusion layout still sets the desktop to `org.kde.image`, so the ambient wallpaper
-is chosen deliberately and a layout reset returns to the static image.
+is chosen deliberately and a layout reset returns to the static image. Removing Plasma Fusion (or a
+per-user copy of the package) while the ambient wallpaper is selected leaves the desktop black until
+another wallpaper is chosen: Plasma keeps pointing at a package that is no longer there.
 
 How the scene is made: `scene_svg()` writes the Main.dc.html SVG (sky #141a2e, bands at y 180/340,
 sun r150 at 1010,360 with the r212 orbit ring at 18 %, four ridges) and MainLight.dc.html for the
