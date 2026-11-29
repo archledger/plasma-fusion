@@ -36,7 +36,11 @@ Item {
     // Whether the video layer may be created at all. main.qml leaves it on; the offscreen test turns
     // it off, because a MediaPlayer created inside a software QQuickView blocks (there is no video
     // sink), and the gates and the fallback are what that harness can prove.
-    property bool videoLayer: true
+    property bool videoLayerAllowed: true
+    // Whether the layer is currently created. Each new clip recreates it: switching the source on a
+    // live MediaPlayer left every other clip undecoded (no picture, no CPU) until a restart, and a
+    // fresh player per file is the reliable answer, at the cost of one reload when the file changes.
+    property bool videoLayerLive: false
     // The package's own directory, the one holding contents/images/ and contents/images_dark/.
     property string packageDir
     // Light or dark follows the colour the Plasma style paints, which is the signal the stock image
@@ -140,6 +144,12 @@ Item {
     onVideoChanged: {
         videoFailed = false;
         videoPlaying = false;
+        videoLayerLive = false;
+        Qt.callLater(() => {
+            if (String(video) !== "") {
+                videoLayerLive = true;
+            }
+        });
     }
     onVideoAllowedChanged: {
         if (!videoAllowed) {
@@ -235,7 +245,7 @@ Item {
         Loader {
             objectName: "videoLayer"
             anchors.fill: parent
-            active: String(scene.video) !== "" && scene.videoLayer
+            active: String(scene.video) !== "" && scene.videoLayerAllowed && scene.videoLayerLive
             source: "VideoLayer.qml"
             onStatusChanged: {
                 if (status === Loader.Error) {
