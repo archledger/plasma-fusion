@@ -217,10 +217,11 @@ navcheck "a stock build's %check does not compare it with a pin" absent 6.8.3 --
 # it holds no compiled code and carries the GPL text as published, so a full build's rpmlint must
 # not report either as an error; a compiled part's no-binary is still one. CI builds no full
 # profile, so the filters are read and matched here as rpmlint 2.8 does: the pattern of each
-# addFilter line, searched in the result line without colour.
+# addFilter line, searched in the result line without colour. A check that cannot run fails every
+# case, the compiled part's included.
 lintfilter() { # DESC EXPECTED(filtered|reported) RESULT_LINE
   local desc=$1 expected=$2 got
-  if python3 -I - "$ROOT/packaging/plasma-fusion.rpmlintrc" "$3" <<'PY'
+  got=$(python3 -I - "$ROOT/packaging/plasma-fusion.rpmlintrc" "$3" <<'PY'
 import re
 import sys
 
@@ -228,13 +229,9 @@ rpmlintrc, line = sys.argv[1:]
 pattern = re.compile(r'^\s*addFilter\s*\(\s*r?[\"\'](.*)[\"\']\s*\)')
 with open(rpmlintrc, encoding="utf-8") as stream:
     filters = [m.group(1) for m in map(pattern.match, stream.read().splitlines()) if m]
-sys.exit(0 if any(re.search(f, line) for f in filters) else 1)
+print("filtered" if any(re.search(f, line) for f in filters) else "reported")
 PY
-  then
-    got=filtered
-  else
-    got=reported
-  fi
+  ) || got="an error (python3 exited $?)"
   if [ "$got" = "$expected" ]; then
     echo "ok   $desc"
   else
@@ -243,9 +240,27 @@ PY
   fi
 }
 lintfilter "rpmlint filters the metapackage's no-binary" filtered 'plasma-fusion-full.x86_64: E: no-binary'
-lintfilter "rpmlint filters the metapackage's GPL text" filtered 'plasma-fusion-full.x86_64: E: incorrect-fsf-address /usr/share/licenses/plasma-fusion-full/GPL-2.0-or-later.txt'
 lintfilter "rpmlint still filters the shared part's no-binary" filtered 'plasma-fusion.x86_64: E: no-binary'
 lintfilter "rpmlint still reports a compiled part's no-binary" reported 'plasma-fusion-decoration.x86_64: E: no-binary'
+# The metapackage's licence texts as its file list names them, so that a change to that list
+# fails here rather than in a full build's rpmlint: each GPL text carries the FSF's postal address.
+licences=$(rpmspec --define 'fedora 44' --with full --define 'kwin_full_pin 6.8.2-3.fc44.pf2' -P "$spec" 2>/dev/null |
+  awk '/^%files full$/{p=1; next} /^%(files|changelog)/{p=0} p && $1 == "%license" {for (i = 2; i <= NF; i++) {n = split($i, part, "/"); print part[n]}}')
+gpl=0
+for name in $licences; do
+  case $name in
+    *GPL*)
+      gpl=$((gpl + 1))
+      lintfilter "rpmlint filters the metapackage's $name" filtered "plasma-fusion-full.x86_64: E: incorrect-fsf-address /usr/share/licenses/plasma-fusion-full/$name"
+      ;;
+  esac
+done
+if [ "$gpl" -ge 1 ]; then
+  echo "ok   the metapackage's licence texts are read from its file list ($gpl GPL)"
+else
+  echo "FAIL the metapackage's file list names no GPL text: '$licences'"
+  rc=1
+fi
 # The spec as it is: with a pin of its own, the stock build still never emits the metapackage,
 # the full build emits it once with exact requires on that pin, and the record names it.
 if [ -n "$own" ]; then
