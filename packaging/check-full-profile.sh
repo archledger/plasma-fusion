@@ -8,7 +8,8 @@
 # the fork's kwin-devel at exactly the pin, and its %check refuses a navigation effect built
 # against another KWin; a full build's packages carry the release suffix .full and sort above
 # the stock build of the same version, also from the spec packaging/build-rpm.sh writes (#197);
-# rpmlint's filters cover the metapackage's no-binary and GPL text, and no compiled part's.
+# rpmlint's filters cover the metapackage's no-binary and those of its licence texts that give the
+# FSF's postal address, but neither a compiled part's no-binary nor another package's licence text.
 # Keeps the %{with full} gate exercised in CI without building the fork's RPMs. The pin's pf
 # suffix carries any number of digits (check-version.sh accepts pf10), so the two-digit gates
 # mirror the one-digit ones.
@@ -217,10 +218,11 @@ navcheck "a stock build's %check does not compare it with a pin" absent 6.8.3 --
 # it holds no compiled code and carries the GPL text as published, so a full build's rpmlint must
 # not report either as an error; a compiled part's no-binary is still one. CI builds no full
 # profile, so the filters are read and matched here as rpmlint 2.8 does: the pattern of each
-# addFilter line, searched in the result line without colour.
+# addFilter line, searched in the result line without colour. A check that cannot run fails every
+# case, the compiled part's included.
 lintfilter() { # DESC EXPECTED(filtered|reported) RESULT_LINE
   local desc=$1 expected=$2 got
-  if python3 -I - "$ROOT/packaging/plasma-fusion.rpmlintrc" "$3" <<'PY'
+  got=$(python3 -I - "$ROOT/packaging/plasma-fusion.rpmlintrc" "$3" <<'PY'
 import re
 import sys
 
@@ -228,13 +230,9 @@ rpmlintrc, line = sys.argv[1:]
 pattern = re.compile(r'^\s*addFilter\s*\(\s*r?[\"\'](.*)[\"\']\s*\)')
 with open(rpmlintrc, encoding="utf-8") as stream:
     filters = [m.group(1) for m in map(pattern.match, stream.read().splitlines()) if m]
-sys.exit(0 if any(re.search(f, line) for f in filters) else 1)
+print("filtered" if any(re.search(f, line) for f in filters) else "reported")
 PY
-  then
-    got=filtered
-  else
-    got=reported
-  fi
+  ) || got="an error (python3 exited $?)"
   if [ "$got" = "$expected" ]; then
     echo "ok   $desc"
   else
@@ -243,9 +241,50 @@ PY
   fi
 }
 lintfilter "rpmlint filters the metapackage's no-binary" filtered 'plasma-fusion-full.x86_64: E: no-binary'
-lintfilter "rpmlint filters the metapackage's GPL text" filtered 'plasma-fusion-full.x86_64: E: incorrect-fsf-address /usr/share/licenses/plasma-fusion-full/GPL-2.0-or-later.txt'
 lintfilter "rpmlint still filters the shared part's no-binary" filtered 'plasma-fusion.x86_64: E: no-binary'
 lintfilter "rpmlint still reports a compiled part's no-binary" reported 'plasma-fusion-decoration.x86_64: E: no-binary'
+# The metapackage's licence texts as its file list names them, so that a change to that list
+# fails here rather than in a full build's rpmlint. rpmlint 2.8 reports incorrect-fsf-address for
+# a file whose first 2048 bytes name an FSF licence and give a postal address of the FSF (its
+# FilesCheck patterns, below); such a text must be filtered. A text without an address needs no
+# filter: the notification part's copies give the licences' web address instead.
+licences=$(rpmspec --define 'fedora 44' --with full --define 'kwin_full_pin 6.8.2-3.fc44.pf2' -P "$spec" 2>/dev/null |
+  awk '/^%files full$/{p=1; next} /^%(files|changelog)/{p=0} p && $1 == "%license" {for (i = 2; i <= NF; i++) print $i}' || true)
+texts=0
+for path in $licences; do
+  texts=$((texts + 1))
+  name=${path##*/}
+  address=$(python3 -I - "$ROOT/$path" <<'PY'
+import re
+import sys
+
+licence = re.compile(rb'(GNU((\s+(Library|Lesser|Affero))?(\s+General)?\s+Public|\s+Free\s+Documentation)\s+Licen[cs]e|(GP|FD)L)', re.IGNORECASE)
+address = re.compile(rb'(675\s+Mass\s+Ave|59\s+Temple\s+Place|02139|51\s+Franklin\s+St)', re.IGNORECASE)
+with open(sys.argv[1], "rb") as stream:
+    chunk = stream.read(2048)
+print("yes" if licence.search(chunk) and address.search(chunk) else "no")
+PY
+  ) || address="an error (python3 exited $?)"
+  case $address in
+    yes)
+      lintfilter "rpmlint filters the metapackage's $name, which gives the FSF's postal address" filtered "plasma-fusion-full.x86_64: E: incorrect-fsf-address /usr/share/licenses/plasma-fusion-full/$name"
+      ;;
+    no)
+      echo "ok   the metapackage's $name gives no postal address of the FSF, so rpmlint reports nothing for it"
+      ;;
+    *)
+      echo "FAIL the metapackage's $name could not be read from $path: $address"
+      rc=1
+      ;;
+  esac
+done
+if [ "$texts" -ge 1 ]; then
+  echo "ok   the metapackage's licence texts are read from its file list ($texts)"
+else
+  echo "FAIL the metapackage's file list names no licence text"
+  rc=1
+fi
+lintfilter "rpmlint still reports the GPL text of a package the filter does not name" reported 'plasma-fusion-notifications.x86_64: E: incorrect-fsf-address /usr/share/licenses/plasma-fusion-notifications/GPL-2.0-or-later.txt'
 # The spec as it is: with a pin of its own, the stock build still never emits the metapackage,
 # the full build emits it once with exact requires on that pin, and the record names it.
 if [ -n "$own" ]; then
