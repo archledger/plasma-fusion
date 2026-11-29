@@ -387,7 +387,7 @@ public:
     Q_INVOKABLE void openScreenLockerSettings();
     // Fits a video to this screen with "plasma-fusion wallpaper-video fit" and sets it as the ambient
     // wallpaper's video. Returns false and says why through the usual error line.
-    Q_INVOKABLE bool fitWallpaperVideo(const QUrl &source);
+    Q_INVOKABLE bool fitWallpaperVideo(const QString &sourcePath);
 
     // The settings file (a file URL or a path). Export writes the applied settings (a change not
     // applied yet is not in it) and the panels; false, with the error shown, when it could not.
