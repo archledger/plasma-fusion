@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "archledger236@gmail.com",
+                "Name": "Wisbendji Fimerlus"
+            }
+        ],
+        "Category": "",
+        "Description": "The Plasma Fusion scene that settles into place when the desktop appears",
+        "Icon": "preferences-desktop-wallpaper",
+        "Id": "org.plasmafusion.ambient",
+        "License": "GPL-2.0-or-later",
+        "Name": "Plasma Fusion Ambient"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
