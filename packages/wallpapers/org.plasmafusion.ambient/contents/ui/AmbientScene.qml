@@ -12,7 +12,6 @@
     scene shows through — no fallback logic, and nothing writes a source from an image's own status,
     which is what made Qt report a binding loop on the device.
 */
-import QtCore
 import QtQuick
 import org.kde.kirigami as Kirigami
 
@@ -25,13 +24,18 @@ Item {
     property url picture
     // The package's own directory, the one holding contents/images/ and contents/images_dark/.
     property string packageDir
-    // The Plasma style decides light or dark, the way the static image wallpaper follows it. The
-    // stock resolver lives in C++ and exposes nothing to QML, and Kirigami reports the application
-    // palette, which in a plasmashell wallpaper is not the Plasma style: it said light on a dark
-    // desktop. The style's own name is the source the Fusion styles are installed under.
-    property bool dark: styleIsDark()
+    // Light or dark follows the colour the Plasma style paints, which is the signal the stock image
+    // wallpaper itself picks images_dark from. Kirigami.Theme has no Dark enum member (it is
+    // undefined, so `colorSet === Kirigami.Theme.Dark` is always false): compare the background's
+    // brightness instead, which also follows a style change while the desktop is up.
+    property bool dark: Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor)
+                        === Kirigami.ColorUtils.Dark
     // True only while the settle runs.
     property bool animating: false
+    // Set by the picture image when its file has loaded. A plain property, not a binding that reads
+    // the sibling: a sibling's id is not yet defined while its own bindings are first evaluated.
+    property bool pictureReady: false
+
     // Whether the session wants animation at all. main.qml leaves it bound to Motion.animate
     // (Plasma's animation speed / Reduce Motion); the tests set it to exercise both paths,
     // because the offscreen harness has no KDE platform theme to read the session setting from.
@@ -39,27 +43,6 @@ Item {
 
     readonly property string aspect: aspectName(width, height)
 
-    Component {
-        id: iniFile
-        Settings {}
-    }
-    function readIni(location: string, key: string): string {
-        const file = iniFile.createObject(scene, { location: location });
-        if (!file) {
-            return "";
-        }
-        const value = file.value(key, "");
-        file.destroy();
-        return value !== undefined && value !== null ? String(value) : "";
-    }
-    function styleIsDark(): bool {
-        const config = String(StandardPaths.writableLocation(StandardPaths.GenericConfigLocation));
-        const name = readIni(config + "/plasmarc", "Theme/name");
-        if (name !== "") {
-            return /dark/i.test(name);
-        }
-        return Kirigami.Theme.colorSet === Kirigami.Theme.Dark;
-    }
     function aspectName(w, h): string {
         if (w <= 0 || h <= 0) {
             return "16x9";
@@ -129,9 +112,19 @@ Item {
     }
 
     Image {
-        objectName: "sceneImage"
+        objectName: "pictureImage"
+        // Above the scene; declared first so the scene's visibility can name it.
+        z: 1
         anchors.fill: parent
-        source: scene.sceneUrl()
+        // On the image itself: a property on the root that reads a sibling's status is evaluated
+        // before the sibling exists, and its binding dies with a ReferenceError.
+        readonly property bool ready: status === Image.Ready
+        readonly property bool failed: status === Image.Error
+        onReadyChanged: scene.pictureReady = ready
+        // Shown once it is really there: a missing or unsupported file paints nothing, so the scene
+        // underneath is what the user sees. Invisible images never load, hence visible, not a fade.
+        visible: ready
+        source: scene.picture
         fillMode: Image.PreserveAspectCrop
         asynchronous: false
         sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
@@ -139,12 +132,12 @@ Item {
     }
 
     Image {
-        objectName: "pictureImage"
+        objectName: "sceneImage"
         anchors.fill: parent
-        // Shown only once it is really there: a missing or unsupported file stays invisible and the
-        // scene underneath is what the user sees.
-        visible: status === Image.Ready
-        source: scene.picture
+        // Nothing to draw while the user's picture is up: the settle's opacity would otherwise let
+        // the scene ghost through it, and its texture would sit in memory for nothing.
+        visible: !scene.pictureReady
+        source: scene.sceneUrl()
         fillMode: Image.PreserveAspectCrop
         asynchronous: false
         sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
