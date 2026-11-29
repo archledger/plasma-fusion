@@ -11,20 +11,16 @@
     future Plasma stops offering it, the wallpaper still settles on load and on a picture change.
 */
 import QtQuick
-import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasmoid
 import org.kde.plasma.workspace.dbus as DBus
 
 WallpaperItem {
     id: root
 
-    readonly property bool dark: Kirigami.Theme.colorSet === Kirigami.Theme.Dark
-
     AmbientScene {
         id: scene
         objectName: "ambientScene"
         anchors.fill: parent
-        dark: root.dark
         picture: root.configuration.Image
         packageDir: String(Qt.resolvedUrl("../.."))
     }

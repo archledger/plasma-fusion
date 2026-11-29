@@ -10,14 +10,18 @@ Builds a throw-away package from the package's own QML plus the shared Motion bl
 copies that in; a source checkout does not have it) and the six Dusk Ridge SVGs the build part
 installs, then checks:
 
-  1. the scene image takes the light or dark variant the style asks for, in the aspect the screen
-     has (16:9, 16:10, portrait), and the package's own main.qml loads and starts the settle;
-  2. a picture the user chose is drawn above the scene once it has loaded;
+  0. a dark background colour selects the dark scene and a light one the light scene (each in its
+     own process, because Kirigami reads the theme once per process);
+  1. the scene image takes the variant and the aspect the screen has (16:9, 16:10, portrait);
+  2. a picture the user chose is drawn above the scene, and the scene is out of the way;
   3. a picture that cannot be loaded stays invisible, so the scene underneath is what is shown,
      and no binding loop is reported;
-  4. play() runs one bounded settle, never stacks, and with animations off starts nothing.
+  4. play() runs one bounded settle, never stacks, and with animations off starts nothing;
+  5. the package's own main.qml loads, resolves the scene and starts the settle.
 """
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -25,6 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 PKG = ROOT / "packages" / "wallpapers" / "org.plasmafusion.ambient"
 SVG = ROOT / "generators" / "wallpapers" / "svg"
+PALETTE = os.environ.get("PF_AMBIENT_PALETTE")
 
 checks = 0
 failures = []
@@ -38,10 +43,14 @@ def check(ok, message):
         failures.append(message)
 
 
+def done():
+    print(f"ambient_test: {checks - len(failures)}/{checks} checks passed")
+    sys.exit(1 if failures else 0)
+
+
 TMP = Path(tempfile.mkdtemp(prefix="pf-ambient-"))
 HOME = TMP / "home"
 (HOME / ".config").mkdir(parents=True, exist_ok=True)
-import os
 os.environ["HOME"] = str(HOME)
 os.environ["XDG_CONFIG_HOME"] = str(HOME / ".config")
 for sub in ("contents/ui", "contents/images", "contents/images_dark"):
@@ -59,7 +68,7 @@ for aspect in ("16x9", "16x10", "portrait"):
 
 import PySide6.QtCore as QtCore  # noqa: E402
 from PySide6.QtCore import QMetaObject, QObject, QUrl  # noqa: E402
-from PySide6.QtGui import QGuiApplication, QImage  # noqa: E402
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QPalette  # noqa: E402
 from PySide6.QtQuick import QQuickView  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
@@ -67,6 +76,16 @@ qml_messages = []
 QtCore.qInstallMessageHandler(lambda mode, context, message: qml_messages.append(message))
 
 app = QGuiApplication(sys.argv)
+if PALETTE:
+    # Kirigami reads the theme from the application palette; set it before any QML loads.
+    palette = app.palette()
+    dark = PALETTE == "dark"
+    for role in (QPalette.Window, QPalette.Base, QPalette.Button, QPalette.AlternateBase):
+        palette.setColor(role, QColor("#0b0e13" if dark else "#efefef"))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        palette.setColor(role, QColor("#f2f2f2" if dark else "#101318"))
+    app.setPalette(palette)
+
 view = QQuickView()
 view.setResizeMode(QQuickView.SizeRootObjectToView)
 view.setSource(QUrl.fromLocalFile(str(TMP / "contents/ui/AmbientScene.qml")))
@@ -105,24 +124,34 @@ def play():
     QMetaObject.invokeMethod(scene, "play")
 
 
-# 0: the Plasma style's name decides light or dark, the way the static wallpaper follows it.
-# A fresh view per style: an explicit `dark` would release the binding the style feeds.
-def fresh_scene_source():
-    fresh = QQuickView()
-    fresh.setResizeMode(QQuickView.SizeRootObjectToView)
-    fresh.setSource(QUrl.fromLocalFile(str(TMP / "contents/ui/AmbientScene.qml")))
-    fresh.resize(1920, 1080)
-    fresh.show()
-    fresh.rootObject().setProperty("packageDir", str(TMP))
-    QTest.qWait(120)
-    return url_of(fresh.rootObject().findChild(QObject, "sceneImage"))
+def wait_picture():
+    """The picture loads off the main thread now; wait until it is ready or has failed."""
+    for _ in range(40):
+        if scene.property("pictureReady") or picture_image.property("failed"):
+            return
+        QTest.qWait(50)
 
-(HOME / ".config/plasmarc").write_text("[Theme]\nname=plasma-fusion-dark\n")
-check(fresh_scene_source().endswith("/images_dark/PlasmaFusion-dark-16x9.svg"),
-      "a dark Plasma style selects the dark scene")
-(HOME / ".config/plasmarc").write_text("[Theme]\nname=plasma-fusion-light\n")
-check(fresh_scene_source().endswith("/images/PlasmaFusion-light-16x9.svg"),
-      "a light Plasma style selects the light scene")
+
+# 0: the theme's background colour decides, in a process of its own
+if PALETTE:
+    show(1920, 1080)
+    QTest.qWait(120)
+    want = ("/images_dark/PlasmaFusion-dark-16x9.svg" if PALETTE == "dark"
+            else "/images/PlasmaFusion-light-16x9.svg")
+    got = url_of(scene_image)
+    if got.endswith(want):
+        print(f"PALETTE-{PALETTE.upper()}-OK {got.rsplit('/', 1)[-1]}")
+        done()
+    check(False, f"a {PALETTE} background selects {want.rsplit('/', 1)[-1]} (got {got.rsplit('/', 1)[-1]})")
+    done()
+
+for want, label in (("dark", "a dark background selects the dark scene"),
+                    ("light", "a light background selects the light scene")):
+    child = subprocess.run([sys.executable, str(Path(__file__).resolve())],
+                           env=dict(os.environ, PF_AMBIENT_PALETTE=want),
+                           capture_output=True, text=True, timeout=180)
+    check(child.returncode == 0 and f"PALETTE-{want.upper()}-OK" in child.stdout,
+          label + ("" if child.returncode == 0 else ": " + (child.stdout or child.stderr)[-300:]))
 
 # 1: the packaged scene, variant and aspect
 cases = [
@@ -141,21 +170,25 @@ for width, height, dark, want in cases:
     check(got.endswith("/contents/images" + ("_dark" if dark else "") + "/" + want),
           f"{width}x{height} dark={dark} -> {want} (got {got.rsplit('/', 1)[-1]})")
 
-# 2: a picture the user chose is drawn above the scene, once it has loaded
+# 2: a picture the user chose is drawn above the scene, and the scene steps out of the way
 picture = TMP / "chosen.png"
 QImage(64, 64, QImage.Format_RGB32).save(str(picture))
 resolved(1920, 1080, False, QUrl.fromLocalFile(str(picture)).toString())
+wait_picture()
 check(url_of(picture_image).endswith("/chosen.png"), "the chosen picture is the one asked for")
-check(picture_image.property("visible") is True, "a loaded picture is shown")
+check(scene.property("pictureReady") is True, "a loaded picture is ready")
+check(scene_image.property("visible") is False, "the scene is hidden under a loaded picture")
 
 # 3: a picture that cannot load stays invisible; the scene underneath is what is shown
 resolved(1920, 1080, False, QUrl.fromLocalFile(str(TMP / "gone.png")).toString())
+wait_picture()
 check(url_of(picture_image).endswith("/gone.png"), "the missing picture is still the request")
-check(picture_image.property("visible") is False, "a picture that cannot load is not shown")
-check(url_of(scene_image).endswith("/PlasmaFusion-light-16x9.svg"),
-      "the scene underneath is the trade dress")
+check(picture_image.property("failed") is True, "a picture that cannot load has failed")
+check(scene_image.property("visible") is True, "the scene is shown instead")
 check(not any("Binding loop" in m for m in qml_messages),
       "no binding loop" + ("" if not qml_messages else f": {qml_messages[-1][:140]}"))
+check(not any("TypeError" in m or "ReferenceError" in m for m in qml_messages),
+      "no dead bindings or references" + ("" if not qml_messages else f": {qml_messages[-1][:140]}"))
 
 # 4: the settle — at rest on load, one bounded cycle, never stacked
 scene.setProperty("picture", "")
@@ -176,8 +209,7 @@ play()
 QTest.qWait(2600)
 check(scene.property("animating") is False, "a repeated play() does not stack or loop")
 
-# 5: animations off (the session's Motion.animate is false): play() starts nothing, and the first
-# frame is the resting one, never a visible push-in
+# 5: animations off: play() starts nothing, and the first frame is the resting one
 scene.setProperty("animate", False)
 play()
 QTest.qWait(120)
@@ -185,7 +217,7 @@ check(scene.property("animating") is False, "with animations off play() starts n
 check(abs(float(scene.property("scale")) - 1.0) < 0.001, "with animations off the frame is at rest")
 check(abs(float(scene.property("opacity")) - 1.0) < 0.001, "with animations off it stays opaque")
 
-# 6: the wallpaper package's own main.qml wires the scene to the configuration and plays it
+# 6: the wallpaper package's own main.qml loads, resolves the scene and plays it
 wall = QQuickView()
 wall.setResizeMode(QQuickView.SizeRootObjectToView)
 wall.setSource(QUrl.fromLocalFile(str(TMP / "contents/ui/main.qml")))
@@ -203,5 +235,4 @@ if child is not None:
     check(child.property("animating") is True, "loading the wallpaper starts the settle")
 
 shutil.rmtree(TMP, ignore_errors=True)
-print(f"ambient_test: {checks - len(failures)}/{checks} checks passed")
-sys.exit(1 if failures else 0)
+done()
