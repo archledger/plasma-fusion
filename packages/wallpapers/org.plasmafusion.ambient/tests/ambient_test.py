@@ -55,7 +55,7 @@ os.environ["HOME"] = str(HOME)
 os.environ["XDG_CONFIG_HOME"] = str(HOME / ".config")
 for sub in ("contents/ui", "contents/images", "contents/images_dark"):
     (TMP / sub).mkdir(parents=True, exist_ok=True)
-for name in ("main.qml", "AmbientScene.qml"):
+for name in ("main.qml", "AmbientScene.qml", "VideoLayer.qml"):
     src = PKG / "contents/ui" / name
     if src.exists():
         shutil.copy2(src, TMP / "contents/ui" / name)
@@ -94,6 +94,7 @@ if view.status() != QQuickView.Ready:
     sys.exit(1)
 scene = view.rootObject()
 scene.setProperty("packageDir", str(TMP))
+scene.setProperty("videoLayer", False)   # a MediaPlayer blocks inside a software QQuickView
 canvas = scene.findChild(QObject, "canvas")
 scene_image = scene.findChild(QObject, "sceneImage")
 picture_image = scene.findChild(QObject, "pictureImage")
@@ -248,6 +249,55 @@ for setting in ("appearance", "off"):
 scene.setProperty("motion", "always")
 QTest.qWait(120)
 check(scene.property("drifting") is True, "motion 'always' drifts again")
+
+# 3d: the picker and FusionBackdrop must accept the same picture types, or a picture shows on the
+# desktop while the glass surfaces silently fall back to the theme's wallpaper
+import re
+picker = (PKG / "contents/ui/config.qml").read_text()
+backdrop = (ROOT / "packages/common/FusionBackdrop.qml").read_text()
+canonical = ["png", "jpg", "jpeg", "webp", "avif", "jxl", "svg", "svgz", "bmp"]
+missing_picker = [e for e in canonical if "*." + e not in picker]
+check(not missing_picker, f"the picker offers the documented set (missing {missing_picker})")
+# the regex in FusionBackdrop lists the same extensions, with jpe?g and svgz? covering two spellings
+regex_line = next((l for l in backdrop.splitlines() if "jpe?g" in l), "")
+inner = regex_line.split("(", 1)[1].split(")", 1)[0] if "(" in regex_line else ""
+covered = set()
+for alt in inner.split("|"):
+    covered.add(alt.replace("?", ""))
+    if alt == "jpe?g":
+        covered.update({"jpg", "jpeg"})
+    if alt == "svgz?":
+        covered.add("svg")
+missing_backdrop = [e for e in canonical if e not in covered]
+check(not missing_backdrop,
+      f"FusionBackdrop accepts every type the picker offers (missing {missing_backdrop})")
+
+# 3e: the video gate and its fallback. A decoder's own error cannot be provoked reliably offscreen
+# (and a missing Qt Multimedia module fails at import instead), so the failure is fed in as the layer
+# would report it; the real decode error is checked on the device.
+scene.setProperty("picture", "")
+QTest.qWait(100)
+check(scene.property("videoAllowed") is False, "no video means nothing to play")
+clip = TMP / "clip.webm"
+clip.write_bytes(b"not a video")
+scene.setProperty("video", QUrl.fromLocalFile(str(clip)).toString())
+scene.setProperty("videoFailed", False)
+check(scene.property("videoAllowed") is True, "a video with every gate open may play")
+scene.setProperty("locked", True)
+check(scene.property("videoAllowed") is False, "a locked session never plays the video")
+scene.setProperty("locked", False)
+scene.setProperty("onBattery", True)
+check(scene.property("videoAllowed") is False, "battery power stops the video")
+scene.setProperty("onBattery", False)
+scene.setProperty("animate", False)
+check(scene.property("videoAllowed") is False, "Reduce Motion stops the video")
+scene.setProperty("animate", True)
+scene.setProperty("videoFailed", True)
+check(scene.property("videoAllowed") is False, "a failed video stays off")
+check(scene_image.property("visible") is True, "the scene is what is shown instead")
+scene.setProperty("video", QUrl())
+QTest.qWait(100)
+check(scene.property("videoFailed") is False, "clearing the video clears the failure")
 
 # 4: the settle — at rest on load, one bounded cycle, never stacked
 scene.setProperty("picture", "")

@@ -20,6 +20,11 @@
       <tooltip>always: the scene drifts slowly; appearance: it settles when the desktop appears; off: it stays still.</tooltip>
       <default>always</default>
     </entry>
+    <entry name="Video" type="String">
+      <label>Video</label>
+      <tooltip>A silent, looping local video file; it plays instead of the picture while the desktop is shown.</tooltip>
+      <default></default>
+    </entry>
     <entry name="Image" type="String">
       <label>Picture</label>
       <tooltip>An image file of your own; empty shows the Plasma Fusion scene.</tooltip>

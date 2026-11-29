@@ -42,6 +42,7 @@ WallpaperItem {
         objectName: "ambientScene"
         anchors.fill: parent
         picture: root.configuration.Image
+        video: root.configuration.Video
         motion: String(root.configuration.Motion || "always")
         onBattery: root.onBattery
         packageDir: String(Qt.resolvedUrl("../.."))
@@ -82,7 +83,10 @@ WallpaperItem {
         iface: "org.freedesktop.ScreenSaver"
         // The module hands signal arguments over as typed values, not plain JavaScript ones.
         function dbusActiveChanged(active) {
-            if (String(active) === "false" || active === false) {
+            const locked = String(active) === "true" || active === true;
+            // Never decode a video behind the lock screen, and settle again when it comes back.
+            scene.locked = locked;
+            if (!locked) {
                 scene.play();
             }
         }

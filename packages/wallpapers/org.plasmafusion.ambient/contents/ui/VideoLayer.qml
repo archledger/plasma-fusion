@@ -1,0 +1,78 @@
+/*
+    SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+    SPDX-License-Identifier: GPL-2.0-or-later
+
+    A silent, looping video over the wallpaper's scene. Loaded through a Loader from AmbientScene.qml
+    precisely so that a missing Qt Multimedia module cannot take the whole wallpaper down: this file
+    is its own compilation unit, and a failed import leaves the Loader in Error with the scene still
+    on screen.
+
+    Rules that are not negotiable here:
+      - no audio: the player has no AudioOutput and its active audio track is -1, and subtitles are
+        off, so a video with sound stays silent;
+      - no autoplay: `running` is set by the wallpaper's gates (session unlocked, animations allowed,
+        mains power);
+      - a file that cannot be decoded reports `failed` and stops drawing, so the scene underneath
+        shows instead of a black rectangle.
+*/
+import QtQuick
+import QtMultimedia
+
+Item {
+    id: layer
+
+    property url source
+    property bool running: false
+
+    readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
+    readonly property bool usable: player.hasVideo
+
+    signal failed(string reason)
+
+    onRunningChanged: {
+        if (running && String(source) !== "" && !failed_) {
+            player.play();
+        } else {
+            player.pause();
+        }
+    }
+    onSourceChanged: {
+        failed_ = false;
+        if (running) {
+            player.play();
+        }
+    }
+
+    property bool failed_: false
+    function fail(reason): void {
+        if (!failed_) {
+            failed_ = true;
+            layer.failed(reason);
+        }
+    }
+
+    MediaPlayer {
+        id: player
+        source: layer.source
+        videoOutput: output
+        loops: MediaPlayer.Infinite
+        autoPlay: false
+        // Silence: no audio output exists, and the track is disabled even if the file has sound.
+        activeAudioTrack: -1
+        activeSubtitleTrack: -1
+        onErrorOccurred: (error, message) => layer.fail("error " + error + ": " + message)
+        onMediaStatusChanged: {
+            if (mediaStatus === MediaPlayer.InvalidMedia) {
+                layer.fail("invalid media");
+            }
+        }
+    }
+
+    VideoOutput {
+        id: output
+        anchors.fill: parent
+        fillMode: VideoOutput.PreserveAspectCrop
+        // Only draw once there is a picture: until then the scene underneath is what is shown.
+        visible: layer.playing && layer.usable
+    }
+}

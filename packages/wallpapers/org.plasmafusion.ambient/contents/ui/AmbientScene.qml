@@ -27,6 +27,16 @@ Item {
 
     // The user's picture (empty: nothing above the scene).
     property url picture
+    // A silent looping video; when set and allowed it plays over the scene, under the picture.
+    property url video
+    // Set by main.qml: the session is locked (the video must not decode behind the lock screen).
+    property bool locked: false
+    // A video that failed to load or decode stays off; the scene underneath is shown.
+    property bool videoFailed: false
+    // Whether the video layer may be created at all. main.qml leaves it on; the offscreen test turns
+    // it off, because a MediaPlayer created inside a software QQuickView blocks (there is no video
+    // sink), and the gates and the fallback are what that harness can prove.
+    property bool videoLayer: true
     // The package's own directory, the one holding contents/images/ and contents/images_dark/.
     property string packageDir
     // Light or dark follows the colour the Plasma style paints, which is the signal the stock image
@@ -51,6 +61,9 @@ Item {
     // The drift runs while the setting asks for it, the session allows animation and the machine is
     // on mains power.
     readonly property bool drifting: motion === "always" && animate && !onBattery
+    // The video plays under the same gates as the drift, and only while the desktop can show it.
+    readonly property bool videoAllowed: String(video) !== "" && animate && !onBattery && !locked
+                         && !videoFailed
     // While drifting the canvas is larger than the screen so a pan of up to 0.8 % never uncovers
     // an edge; while still it returns to 1.0, which keeps the at-rest pixels identical to the
     // static wallpaper.
@@ -106,6 +119,8 @@ Item {
     onDriftingChanged: applyDrift()
     onWidthChanged: applyDrift()
     onHeightChanged: applyDrift()
+    // A new video is a new chance: clear the failure the previous one reported.
+    onVideoChanged: videoFailed = false
 
     // 5 Hz. Measured on the ThinkPad against a still wallpaper (RAPL, 30 s runs, three pairs):
     // still 0.55 W package / 0.2 % of a core; 5 Hz 1.65 W / 1.9 %; 10 Hz 2.15 W / 2.9 %. The pan
@@ -192,6 +207,27 @@ Item {
             sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
             sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
             onReadyChanged: scene.pictureReady = ready
+        }
+
+        // Separate file, separate compilation unit: if Qt Multimedia is not installed, this Loader
+        // fails and the scene stays; the wallpaper does not.
+        Loader {
+            objectName: "videoLayer"
+            anchors.fill: parent
+            active: String(scene.video) !== "" && scene.videoLayer
+            source: "VideoLayer.qml"
+            onStatusChanged: {
+                if (status === Loader.Error) {
+                    scene.videoFailed = true;
+                }
+            }
+            onLoaded: {
+                item.source = Qt.binding(() => scene.video);
+                item.running = Qt.binding(() => scene.videoAllowed);
+                item.failed.connect(() => {
+                    scene.videoFailed = true;
+                });
+            }
         }
 
         Image {
