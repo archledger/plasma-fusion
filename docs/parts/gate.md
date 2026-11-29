@@ -339,11 +339,13 @@ and the notifier's wants link ("notification package missing"). Then downgrade t
 run that release's `plasma-fusion update` and log in again. A `dnf history undo` of the update is
 not enough. The older setup predates the gate and leaves its files in place. The shell still starts
 stock, since the selector is gone, but the drop-in keeps replacing the unit's launch command until
-it is removed. To remove what is left by hand: delete
-`~/.config/systemd/user/plasma-plasmashell.service.d/20-plasma-fusion-notifications.conf`,
-`~/.config/systemd/user/plasma-fusion-notifications-notify.service` and its link in
-`xdg-desktop-autostart.target.wants/`, and `~/.config/systemd/user/plasma-fusion-notifications-watch@.service`,
-then `systemctl --user daemon-reload`. Both orders were run in a Fedora 44 VM on 2026-11-28.
+it is removed. To remove what is left by hand, delete these files under `$XDG_CONFIG_HOME`
+(`~/.config` when it is not set), where setup wrote them:
+`systemd/user/plasma-plasmashell.service.d/20-plasma-fusion-notifications.conf`,
+`systemd/user/plasma-fusion-notifications-notify.service` and its link in
+`systemd/user/xdg-desktop-autostart.target.wants/`, and
+`systemd/user/plasma-fusion-notifications-watch@.service`. Then run
+`systemctl --user daemon-reload`. Both orders were run in a Fedora 44 VM on 2026-11-28.
 
 ## Verification (2026-09-30)
 
