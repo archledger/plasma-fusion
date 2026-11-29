@@ -131,19 +131,29 @@ one settle when the desktop appears — at login, when the session unlocks, and 
 — and then keeps the scene slowly alive, unless asked not to.
 
 Its Motion setting has three values. **Always** (the default) drifts the scene continuously: a pan of
-up to 0.8 % and a breath of about 1.4 % over twenty seconds, at ten frames a second, with no decoder
-and no per-frame shader. **Only when the desktop appears** plays the settle and then stays still.
-**Still** does neither. The drift pauses on battery power (UPower's system state), and everything
-stops with Reduce Motion.
+up to 2 % of the width and 1.2 % of the height over about sixteen seconds and a breath of 2 % over
+about fourteen, stepped once per composited frame (`FrameAnimation`), with no decoder and no shader.
+**Only when the desktop appears** plays the settle and then stays still. **Still** does neither.
 
-While drifting, the scene is two percent larger than the screen so the pan never uncovers an edge;
-whenever it stops, the canvas returns to exactly the static wallpaper's size, so the at-rest pixels
-are unchanged.
+The drift pauses while nobody can see it or the machine should save power: on battery power (UPower's
+system state), while the session is locked, and while a maximized or full-screen window covers the
+desktop of that screen (on the current virtual desktop and activity, not minimized; "Show desktop"
+counts as uncovered). KWin keeps repainting a covered desktop: on the ThinkPad, plasmashell used
+19.0 % of a core with the drift visible and still 16.0 % under a maximized Kate. A wallpaper has no
+containment API, so `CoverWatch.qml` reads the task manager's window list for the screen Qt reports
+for the wallpaper's own view, with the system card's rule; it is loaded through a Loader, so without
+the task manager module the wallpaper only loses the pause. Everything stops with Reduce Motion.
+
+While drifting, the canvas is 5 % larger than the screen so the pan never uncovers an edge. A pause
+eases the drift out (pan, breath and margin together, the surface token x 8 with the standard easing)
+and ends on exactly the static wallpaper's size, so the at-rest pixels are unchanged; a resume ramps
+it back in from rest (x 12) instead of jumping to the margin. A resume during the ease continues
+from where it is. With Reduce Motion there is no easing: the drift is at rest at once.
 
 A **video** can replace the scene through "Choose video…" (WebM, MP4, MKV, MOV, AVI). It plays
 silently — no audio output exists and the audio track is disabled — loops, draws over the scene and
-under a picture of your own. It pauses on battery power, while the session is locked, and with Reduce
-Motion, and a file that cannot be decoded leaves the scene on screen with no error dialog. Qt
+under a picture of your own. It pauses on battery power, while the session is locked, while a window covers the
+desktop, and with Reduce Motion, and a file that cannot be decoded leaves the scene on screen with no error dialog. Qt
 Multimedia is optional: without the module the wallpaper still loads and simply never plays the video.
 
 A wallpaper never needs more pixels or frames than the screen has, and the decoder's cost follows the
