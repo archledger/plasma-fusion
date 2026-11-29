@@ -76,6 +76,33 @@ function keepCount(value) {
     return Math.min(n, MAXIMUM - 1);
 }
 
+// KeepFirst's "Automatic" (-1, the default): the workspaces the user already had when the script
+// started stay. names: the desktops' names at the start, in KWin's order; numbered: the script's own
+// numbered names. Every desktop up to the last one whose name is not one of the script's numbered
+// names is kept: the setup's Work, Design, Media and Chat (and a user's own, and KWin's "Desktop N")
+// survive the script being turned on, while the "Workspace N" desktops an earlier run of the script
+// left at the end do not raise the count at each start. A KWin script cannot write its settings, so
+// this is taken again at every start rather than written once.
+function automaticKeep(names, numbered) {
+    let keep = 0;
+    for (let i = 0; i < names.length; ++i) {
+        if (numberOf(names[i], numbered) === 0) {
+            keep = i + 1;
+        }
+    }
+    return keepCount(keep);
+}
+
+// The count of desktops at the start that always stay: an explicit KeepFirst (0-24) as set, anything
+// else (the default -1, unset or unreadable) the automatic count.
+function firstToKeep(configured, automatic) {
+    const n = Math.floor(Number(configured));
+    if (configured !== null && configured !== undefined && configured !== "" && Number.isFinite(n) && n >= 0) {
+        return keepCount(n);
+    }
+    return keepCount(automatic);
+}
+
 // What the desktops should become. desktopIds in KWin's order, occupied one boolean each,
 // currentIds the desktop shown on each screen (all of them are kept: with per-screen desktops each
 // screen has its own), keepFirst how many desktops at the start always stay.

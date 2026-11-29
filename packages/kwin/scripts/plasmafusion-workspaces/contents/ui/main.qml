@@ -15,8 +15,10 @@ import "Workspaces.js" as Workspaces
 //
 // - Kept: a workspace with a window of the user's (every activity counts: KWin's desktops are
 //   shared by the activities), the empty one after the last occupied workspace, the one each screen
-//   shows, and the first KeepFirst workspaces (kwinrc [Script-plasmafusion-workspaces], 0-24,
-//   default 0). Workspaces.js holds the rules.
+//   shows, and the first KeepFirst workspaces (kwinrc [Script-plasmafusion-workspaces], 0-24; the
+//   default -1 is "Automatic": the workspaces the user had when the script started, up to the last
+//   one not named by the script, so turning it on never deletes Work, Design, Media or Chat).
+//   Workspaces.js holds the rules.
 // - Timing: nothing changes until a second after a desktop switch (KWin's slide effect ends its
 //   animation at once when a desktop is added or removed); removals also wait a second after a
 //   window closes and ten seconds after the script starts (a session restore brings windows back
@@ -38,13 +40,15 @@ Item {
     property var watched: ({})
     // desktop id -> the name this instance gave it: the only workspaces it renames (Workspaces.renames).
     property var owned: ({})
+    // KeepFirst's automatic count, taken from the desktops' names when the script starts.
+    property int automaticKeep: 0
 
     function log(message) {
         console.info("plasmafusion-workspaces: " + message);
     }
 
     function keepFirst() {
-        return KWin.readConfig("KeepFirst", 0);
+        return Workspaces.firstToKeep(KWin.readConfig("KeepFirst", -1), automaticKeep);
     }
 
     // The script's numbered names, translated: numbered[i] is the name of number i + 1.
@@ -256,6 +260,11 @@ Item {
 
     Component.onCompleted: {
         startedAt = Date.now();
+        const names = [];
+        for (let i = 0; i < Workspace.desktops.length; ++i) {
+            names.push(String(Workspace.desktops[i].name));
+        }
+        automaticKeep = Workspaces.automaticKeep(names, numberedNames());
         const windows = Workspace.windows;
         for (let i = 0; i < windows.length; ++i) {
             watch(windows[i]);

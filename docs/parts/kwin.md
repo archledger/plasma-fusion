@@ -127,7 +127,7 @@ Script settings (System Settings > KWin Scripts > configure, or kwinrc):
 | `[Script-plasmafusion-attach] HideDialogTitleBar` | false | board "sheet" look without a dialog title bar (also drops its shadow, see deviations) |
 | `[Script-plasmafusion-placement] RememberSize` | true | give the remembered size back too (false: only the position, with the size the window opens with) |
 | `[Script-plasmafusion-placement] IgnoreApps` | (empty) | app ids or window classes the memory leaves alone (comma-separated; `konsole` matches `org.kde.konsole`; a window matches by its app id or its class) |
-| `[Script-plasmafusion-workspaces] KeepFirst` | 0 | the first N workspaces always stay, even when empty (0-24; for example 4 keeps the setup's Work, Design, Media and Chat); applied at the next reconfigure |
+| `[Script-plasmafusion-workspaces] KeepFirst` | -1 | the first N workspaces always stay, even when empty (0-24; 0 keeps none, as GNOME). The default -1, "Automatic", keeps the workspaces there when the script starts, up to the last one not named by the script, so turning it on keeps the setup's empty Media and Chat; applied at the next reconfigure |
 
 ## Behaviour
 
@@ -540,6 +540,12 @@ issues the traps - nothing is taken from it. The rules are in `Workspaces.js`:
   (the empty one to move windows to), the one each screen shows (KWin 6.7's per-screen desktops
   give every screen its own; `currentDesktopForScreen`) and the first `KeepFirst`. KWin moves a
   window off a removed desktop rather than losing it, but the script only removes empty ones.
+- `KeepFirst` defaults to "Automatic" (-1): when the script starts it keeps every workspace up to
+  the last one whose name is not one of its own "Workspace N" names (`Workspaces.automaticKeep`).
+  A default of 0 deleted the setup's empty Media and Chat the moment the script was turned on (seen
+  on the ThinkPad). A KWin script cannot write its settings, so the count is taken again at each
+  start instead of being stored at the first; numbered workspaces an earlier run left at the end do
+  not count, so the kept set does not grow from start to start. An explicit 0-24 is used as set.
 - After removals the script's own "Workspace N" names follow their positions. Ownership is kept by
   desktop id: only a workspace this instance of the script added, and that still carries the name
   it gave, is renamed. Every other name - the setup's Work, Design, Media and Chat, a name the user
@@ -992,7 +998,8 @@ Offline (laptop):
 - `node packages/kwin/tests/workspaces.test.js` (the build runs it when node is installed): the
   dynamic workspaces' rules - which windows hold a workspace (every exclusion), the plan (GNOME's
   cases, an empty one in the middle, the shown one, each screen's shown one, `KeepFirst` and its
-  bounds, KWin's ceiling with removals making room), 5000 random states (never an occupied, shown,
+  bounds, its automatic default (named workspaces at the start kept, the script's own numbered ones
+  not, an explicit value winning), KWin's ceiling with removals making room), 5000 random states (never an occupied, shown,
   kept or the trailing empty workspace removed, one always left, a second pass a no-op), the
   timing gates, the numbered names and their ownership (a user's "Workspace 3", a name changed
   since, another desktop's id); `alive()` with an open, a closing and a destroyed window and

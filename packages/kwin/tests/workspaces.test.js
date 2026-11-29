@@ -14,7 +14,7 @@ const { pathToFileURL } = require("url");
 
 const file = path.join(__dirname, "..", "scripts", "plasmafusion-workspaces", "contents", "ui", "Workspaces.js");
 vm.runInThisContext(fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (l) => " ".repeat(l.length)), { filename: pathToFileURL(file).href });
-const { alive, candidate, counts, heldBefore, occupancy, keepCount, plan, canAdd, decide, numberOf, nameFor, renames } = globalThis;
+const { alive, candidate, counts, heldBefore, occupancy, keepCount, automaticKeep, firstToKeep, plan, canAdd, decide, numberOf, nameFor, renames } = globalThis;
 
 // A counted window's view (main.qml's windowView) on the given desktops; overrides switch single
 // properties.
@@ -99,6 +99,40 @@ assert.strictEqual(keepCount(99), 24, "KWin's ceiling less the empty one at the 
 assert.strictEqual(keepCount(-1), 0);
 assert.strictEqual(keepCount("nonsense"), 0);
 assert.strictEqual(keepCount(undefined), 0);
+
+// ---- KeepFirst "Automatic" (the default -1): the workspaces there when the script starts stay.
+// Turning the script on used to delete the setup's empty Media and Chat (KeepFirst defaulted to 0).
+{
+    const numberedNames = Array.from({ length: 25 }, (_, i) => "Workspace " + (i + 1));
+    const fusion = ["Work", "Design", "Media", "Chat"];
+    assert.strictEqual(automaticKeep(fusion, numberedNames), 4, "the setup's four named workspaces");
+    assert.strictEqual(automaticKeep(fusion.concat(["Workspace 5", "Workspace 6"]), numberedNames), 4,
+        "the script's own numbered ones left at the end by an earlier run do not raise the count");
+    assert.strictEqual(automaticKeep(["Work", "Workspace 2", "Design"], numberedNames), 3,
+        "everything up to the last named one stays");
+    assert.strictEqual(automaticKeep(["Desktop 1", "Desktop 2"], numberedNames), 2, "KWin's own names are the user's workspaces");
+    assert.strictEqual(automaticKeep(["Workspace 1"], numberedNames), 0, "only the script's names: nothing kept");
+    assert.strictEqual(automaticKeep([], numberedNames), 0);
+    assert.strictEqual(automaticKeep(Array.from({ length: 25 }, (_, i) => "N" + i), numberedNames), 24, "capped like KeepFirst");
+
+    assert.strictEqual(firstToKeep(-1, 4), 4, "the default -1 is automatic");
+    assert.strictEqual(firstToKeep("-1", 4), 4, "KWin.readConfig may answer a string");
+    assert.strictEqual(firstToKeep(undefined, 4), 4, "unset is automatic");
+    assert.strictEqual(firstToKeep("", 4), 4, "an empty value is automatic");
+    assert.strictEqual(firstToKeep("nonsense", 4), 4, "an unreadable value is automatic: it keeps more, never less");
+    assert.strictEqual(firstToKeep(0, 4), 0, "an explicit 0 keeps none (GNOME's behaviour)");
+    assert.strictEqual(firstToKeep("0", 4), 0);
+    assert.strictEqual(firstToKeep(2, 4), 2, "an explicit count wins over the automatic one");
+    assert.strictEqual(firstToKeep(99, 4), 24);
+    assert.strictEqual(firstToKeep(-1, 99), 24);
+
+    // The reported case: Work holds a window, Design, Media and Chat are empty, the script starts.
+    const keep = firstToKeep(-1, automaticKeep(fusion, numberedNames));
+    assert.deepStrictEqual(planOf("x...", ["d0"], keep), { append: false, remove: [] },
+        "enabling the script keeps the empty Media and Chat");
+    assert.deepStrictEqual(planOf("x...", ["d0"], 0), { append: false, remove: ["d3", "d2"] },
+        "with KeepFirst 0 they would go (the behaviour before the fix)");
+}
 
 // ---- occupancy: one boolean per desktop, in KWin's order
 assert.deepStrictEqual(occupancy(ids(4), [win(["d1"]), win(["d3"], { skipPager: true })]), [false, true, false, false]);
