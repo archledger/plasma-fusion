@@ -118,22 +118,29 @@ Item {
         panY = 0.006 * Math.sin(t * 0.21 + 1.3) * height;
         canvas.scale = restScale + 0.007 * (0.5 - 0.5 * Math.cos(t * 0.31));
     }
-    onDriftingChanged: applyDrift()
+    onDriftingChanged: {
+        if (!drifting) {
+            driftStart = 0;
+        }
+        applyDrift();
+    }
     onWidthChanged: applyDrift()
     onHeightChanged: applyDrift()
     // A new video is a new chance: clear the failure the previous one reported.
     onVideoChanged: videoFailed = false
 
-    // 5 Hz. Measured on the ThinkPad against a still wallpaper (RAPL, 30 s runs, three pairs):
-    // still 0.55 W package / 0.2 % of a core; 5 Hz 1.65 W / 1.9 %; 10 Hz 2.15 W / 2.9 %. The pan
-    // moves about 4 px/s, so five frames a second looks the same and costs half a watt less. Not an
-    // *Animation, so Plasma's animation speed does not scale it; `animate` gates it instead.
-    Timer {
-        interval: 200
-        repeat: true
+    // Driven by the render loop, not a timer: a slow pan stepped at five frames a second is visible
+    // as stepping, and the owner asked for movement that reads as continuous. FrameAnimation ticks
+    // once per composited frame, so the drift moves with the screen. It stops with everything else.
+    // Cost: a full-screen repaint per frame while drifting; measured in RESULTS-DEEP.md.
+    property double driftStart: 0
+    FrameAnimation {
         running: scene.drifting
         onTriggered: {
-            scene.driftTime += interval / 1000;
+            if (scene.driftStart === 0) {
+                scene.driftStart = Date.now();
+            }
+            scene.driftTime = (Date.now() - scene.driftStart) / 1000;
             scene.applyDrift();
         }
     }
