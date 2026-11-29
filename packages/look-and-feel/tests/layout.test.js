@@ -54,6 +54,16 @@ test("layout: a fresh HOME gets a top bar on every screen, adaptive, and no glas
         assert.ok(all(s, t).every((w) => glass(w) === undefined), t);
 });
 
+test("layout: a card the desktop already has is reused, not duplicated", () => {
+    const seeded = { id: 100, type: "org.plasmafusion.desktop", screen: 0, config: {},
+                     widgets: [{ id: 500, type: "org.plasmafusion.weathercard", config: {} }] };
+    const s = shell({ screens: [[1920, 1080]], files: rc(), desktops: [seeded] });
+    s.run(LAYOUT);
+    assert.strictEqual(all(s, "org.plasmafusion.weathercard").length, 1, "weather card reused");
+    assert.strictEqual(all(s, "org.plasmafusion.calendarcard").length, 1, "calendar card still added");
+    assert.strictEqual(all(s, "org.plasmafusion.weathercard")[0].id, 500, "the user's own card kept");
+});
+
 test("layout: \"Top bar on every screen\" off gives only the main screen a top bar", () => {
     const s = shell({ screens: TWO, files: rc({ EveryScreen: "false" }) });
     s.run(LAYOUT);
