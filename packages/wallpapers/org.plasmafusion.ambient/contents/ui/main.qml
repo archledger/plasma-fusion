@@ -4,7 +4,7 @@
 
     The ambient wallpaper: the Plasma Fusion scene (or the picture the user chose) settles into
     place when the desktop appears, then stays still. All the decisions live in AmbientScene.qml;
-    this file only wires it to the containment and to the session.
+    this file only wires it to the containment, to the session and to the windows over it.
 
     The settle runs at login, when the picture changes and when the session unlocks. The unlock
     signal is org.freedesktop.ScreenSaver's ActiveChanged, the same one the lock screen owns; if a
@@ -45,7 +45,18 @@ WallpaperItem {
         video: root.configuration.Video
         motion: String(root.configuration.Motion || "always")
         onBattery: root.onBattery
+        covered: coverWatch.item ? coverWatch.item.covered : false
         packageDir: String(Qt.resolvedUrl("../.."))
+    }
+
+    // A maximized or full-screen window over this screen pauses the drift and the video: KWin keeps
+    // repainting a covered desktop (measured on the ThinkPad: plasmashell 19.0 % of a core with the
+    // desktop visible, 16.0 % under a maximized window). Its own file, so a missing task manager
+    // module leaves the Loader in Error and the wallpaper as it was.
+    Loader {
+        id: coverWatch
+        objectName: "coverWatch"
+        source: "CoverWatch.qml"
     }
 
     Component.onCompleted: {

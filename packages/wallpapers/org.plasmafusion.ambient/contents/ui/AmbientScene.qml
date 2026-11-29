@@ -15,7 +15,10 @@
       - the settle: one bounded push-in and fade-up when the desktop appears (`play()`);
       - the drift: a very slow pan and breath while the wallpaper is on screen (`motion: "always"`),
         driven by a 10 Hz timer, so the scene is alive without a decoder and without a 60 Hz shader.
-    Both stop for Reduce Motion, and the drift also stops on battery power.
+    Both stop for Reduce Motion. The drift also pauses on battery power, while the session is locked
+    and while a maximized or full-screen window covers the desktop; it eases out to the static
+    wallpaper's exact pixels when it pauses and ramps back in when it resumes (with Reduce Motion
+    it is at rest at once, no easing).
 */
 import QtQuick
 import org.kde.kirigami as Kirigami
@@ -31,6 +34,9 @@ Item {
     property url video
     // Set by main.qml: the session is locked (the video must not decode behind the lock screen).
     property bool locked: false
+    // Set by main.qml: a maximized or full-screen window covers this screen's desktop, so nobody
+    // sees the wallpaper and neither the drift nor the video should cost a frame.
+    property bool covered: false
     // A video that failed to load or decode stays off; the scene underneath is shown.
     property bool videoFailed: false
     // Whether the video layer may be created at all. main.qml leaves it on; the offscreen test turns
@@ -62,14 +68,14 @@ Item {
     // (Plasma's animation speed / Reduce Motion); the tests set it to exercise both paths,
     // because the offscreen harness has no KDE platform theme to read the session setting from.
     property bool animate: motion_.animate
-    // The drift runs while the setting asks for it, the session allows animation and the machine is
-    // on mains power.
-    readonly property bool drifting: motion === "always" && animate && !onBattery
+    // The drift runs while the setting asks for it, the session allows animation, the machine is on
+    // mains power and the desktop can be seen (not locked, not covered).
+    readonly property bool drifting: motion === "always" && animate && !onBattery && !locked && !covered
     // Set by the video layer: a decoded frame is on screen, so the scene underneath can step aside.
     property bool videoPlaying: false
     // The video plays under the same gates as the drift, and only while the desktop can show it.
     readonly property bool videoAllowed: String(video) !== "" && animate && !onBattery && !locked
-                         && !videoFailed
+                         && !covered && !videoFailed
     // While drifting the canvas is larger than the screen so the pan never uncovers an edge; while
     // still it returns to 1.0, which keeps the at-rest pixels identical to the static wallpaper.
     readonly property real restScale: 1.05
@@ -78,6 +84,11 @@ Item {
     property real driftTime: 0
     property real panX: 0
     property real panY: 0
+    // How much of the drift is applied: 1 while drifting, 0 at rest. It eases between the two, so a
+    // pause (charger unplugged, a window maximized, the lock) glides back to the static wallpaper
+    // instead of jumping from up to 1.07x and ~38 px of pan, and a resume ramps up from rest instead
+    // of jumping to 1.05x. With Reduce Motion it is set, not animated.
+    property real driftAmount: 0
 
     readonly property string aspect: aspectName(width, height)
 
@@ -107,7 +118,7 @@ Item {
     // The canvas: both pictures, panned and breathed by the drift. Kept in one item so the pan moves
     // the user's picture too, and so the settle's scale on the root composes with it.
     function applyDrift(): void {
-        if (!drifting) {
+        if (driftAmount <= 0) {
             // Exactly the static wallpaper's pixels: the margin is only needed while panning.
             panX = 0;
             panY = 0;
@@ -116,17 +127,48 @@ Item {
         }
         // The first version moved 4 px/s, which the owner read as "it is the stock wallpaper". This
         // is meant to be seen: the pan is about 12 px/s at 1920 over a 16 s period, and the breath
-        // adds a little over 2 % over 14 s. The canvas margin covers the pan.
+        // adds a little over 2 % over 14 s. The canvas margin covers the pan; both scale with
+        // driftAmount, so the margin is always at least what the pan needs.
         const t = driftTime;
-        panX = 0.02 * Math.sin(t * 0.39) * width;
-        panY = 0.012 * Math.sin(t * 0.31 + 1.3) * height;
-        canvas.scale = restScale + 0.02 * (0.5 - 0.5 * Math.cos(t * 0.45));
+        const a = driftAmount;
+        panX = a * 0.02 * Math.sin(t * 0.39) * width;
+        panY = a * 0.012 * Math.sin(t * 0.31 + 1.3) * height;
+        canvas.scale = 1.0 + a * (restScale - 1.0 + 0.02 * (0.5 - 0.5 * Math.cos(t * 0.45)));
     }
-    onDriftingChanged: {
-        if (!drifting) {
+    // Moves driftAmount towards the gate: eased with the motion tokens, or at once with Reduce Motion.
+    function updateDrift(): void {
+        driftEase.stop();
+        if (!animate) {
+            driftAmount = 0;
             driftStart = 0;
+            applyDrift();
+            return;
         }
-        applyDrift();
+        const target = drifting ? 1.0 : 0.0;
+        if (driftAmount === target) {
+            return;
+        }
+        driftEase.to = target;
+        driftEase.start();
+    }
+    onDriftingChanged: updateDrift()
+    onAnimateChanged: updateDrift()
+    onDriftAmountChanged: applyDrift()
+    Component.onCompleted: updateDrift()
+    NumberAnimation {
+        id: driftEase
+        target: scene
+        property: "driftAmount"
+        // Resuming is a little slower than pausing: the movement should arrive, not start.
+        duration: scene.drifting ? motion_.surface * 12 : motion_.surface * 8
+        easing.type: motion_.standardEasing
+        onFinished: {
+            if (scene.driftAmount <= 0) {
+                // At rest: the next drift starts its pan from the centre.
+                scene.driftStart = 0;
+            }
+            scene.applyDrift();
+        }
     }
     onWidthChanged: applyDrift()
     onHeightChanged: applyDrift()
@@ -151,11 +193,12 @@ Item {
 
     // Driven by the render loop, not a timer: a slow pan stepped at five frames a second is visible
     // as stepping, and the owner asked for movement that reads as continuous. FrameAnimation ticks
-    // once per composited frame, so the drift moves with the screen. It stops with everything else.
+    // once per composited frame, so the drift moves with the screen. It keeps ticking while the drift
+    // eases out, so the movement slows into rest rather than freezing, then stops with everything else.
     // Cost: a full-screen repaint per frame while drifting; measured in RESULTS-DEEP.md.
     property double driftStart: 0
     FrameAnimation {
-        running: scene.drifting
+        running: scene.drifting || scene.driftAmount > 0
         onTriggered: {
             if (scene.driftStart === 0) {
                 scene.driftStart = Date.now();

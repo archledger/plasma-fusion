@@ -17,7 +17,9 @@ installs, then checks:
   3. a picture that cannot be loaded stays invisible, so the scene underneath is what is shown,
      and no binding loop is reported;
   4. play() runs one bounded settle, never stacks, and with animations off starts nothing;
-  5. the package's own main.qml loads, resolves the scene and starts the settle.
+  5. the package's own main.qml loads, resolves the scene and starts the settle;
+  3c. the drift's gates (battery, lock, a covering window, Reduce Motion), its ease out to the
+      static wallpaper's exact pixels and its ramp back in, and the cover watch's window count.
 """
 import os
 import shutil
@@ -55,7 +57,7 @@ os.environ["HOME"] = str(HOME)
 os.environ["XDG_CONFIG_HOME"] = str(HOME / ".config")
 for sub in ("contents/ui", "contents/images", "contents/images_dark"):
     (TMP / sub).mkdir(parents=True, exist_ok=True)
-for name in ("main.qml", "AmbientScene.qml", "VideoLayer.qml"):
+for name in ("main.qml", "AmbientScene.qml", "VideoLayer.qml", "CoverWatch.qml"):
     src = PKG / "contents/ui" / name
     if src.exists():
         shutil.copy2(src, TMP / "contents/ui" / name)
@@ -231,6 +233,20 @@ check(scene.property("pictureReady") is True and scene_image.property("visible")
 # component a time and asking it to place the canvas: that is the same function the loop calls.
 check(scene.property("motion") == "always", "motion defaults to always")
 check(scene.property("drifting") is True, "the drift runs by default")
+def drift_at_rest():
+    return (scene.property("panX") == 0 and scene.property("panY") == 0
+            and float(canvas.property("scale")) == 1.0)
+
+
+def wait_for(predicate, ms):
+    for _ in range(ms // 50):
+        if predicate():
+            return True
+        QTest.qWait(50)
+    return predicate()
+
+
+wait_for(lambda: float(scene.property("driftAmount")) == 1.0, 5000)
 scene.setProperty("driftTime", 1.0)
 QMetaObject.invokeMethod(scene, "applyDrift")
 check(abs(float(scene.property("panX")) - 0.02 * 0.3802 * 1920) < 2,
@@ -239,12 +255,48 @@ check(float(scene.property("panY")) != 0 or float(scene.property("panX")) != 0,
       "the canvas is off centre while drifting")
 check(abs(float(canvas.property("scale")) - (1.05 + 0.02 * (0.5 - 0.5 * 0.898))) < 0.003,
       "the breath has started")
+
+check(abs(float(scene.property("driftAmount")) - 1.0) < 1e-9, "a running drift is fully applied")
 scene.setProperty("onBattery", True)
 QTest.qWait(80)
 check(scene.property("drifting") is False, "the drift stops on battery power")
-check(scene.property("panX") == 0 and scene.property("panY") == 0, "it returns to the centre")
-check(abs(float(canvas.property("scale")) - 1.0) < 0.0001,
+check(float(canvas.property("scale")) > 1.03 and 0 < float(scene.property("driftAmount")) < 1,
+      f"it eases out instead of snapping (scale {float(canvas.property('scale')):.4f} after 80 ms)")
+check(wait_for(drift_at_rest, 3000), "it returns to the centre once the ease ends")
+check(float(canvas.property("scale")) == 1.0,
       "stopped, the canvas is exactly the static wallpaper's size")
+scene.setProperty("onBattery", False)
+QTest.qWait(80)
+check(scene.property("drifting") is True, "mains power drifts again")
+check(float(canvas.property("scale")) < 1.03,
+      f"the drift ramps in instead of jumping to 1.05x (scale {float(canvas.property('scale')):.4f})")
+check(wait_for(lambda: float(scene.property("driftAmount")) == 1.0, 4000), "the ramp reaches the full drift")
+check(float(canvas.property("scale")) >= 1.05, "fully ramped, the canvas has its pan margin back")
+# a pause interrupted half way resumes from where it is, without a jump in either direction
+scene.setProperty("onBattery", True)
+QTest.qWait(500)
+half = float(scene.property("driftAmount"))
+scene.setProperty("onBattery", False)
+QTest.qWait(60)
+check(0 < half < 1 and abs(float(scene.property("driftAmount")) - half) < 0.15,
+      f"a resume mid-pause continues from {half:.2f} (now {float(scene.property('driftAmount')):.2f})")
+wait_for(lambda: float(scene.property("driftAmount")) == 1.0, 4000)
+# the desktop cannot be seen: locked, or covered by a maximized / full-screen window
+for gate in ("locked", "covered"):
+    scene.setProperty(gate, True)
+    check(scene.property("drifting") is False, f"the drift pauses while {gate}")
+    check(wait_for(drift_at_rest, 3000), f"{gate}, it comes to the exact rest")
+    scene.setProperty(gate, False)
+    check(scene.property("drifting") is True, f"no longer {gate}, it drifts again")
+    wait_for(lambda: float(scene.property("driftAmount")) == 1.0, 4000)
+# Reduce Motion while drifting: at rest at once, not eased
+scene.setProperty("animate", False)
+check(drift_at_rest() and float(scene.property("driftAmount")) == 0,
+      "Reduce Motion puts the drift at the exact rest immediately")
+QTest.qWait(300)
+check(drift_at_rest(), "and it stays there")
+scene.setProperty("animate", True)
+wait_for(lambda: float(scene.property("driftAmount")) == 1.0, 4000)
 scene.setProperty("onBattery", False)
 for setting in ("appearance", "off"):
     scene.setProperty("motion", setting)
@@ -289,6 +341,9 @@ check(scene.property("videoAllowed") is True, "a video with every gate open may 
 scene.setProperty("locked", True)
 check(scene.property("videoAllowed") is False, "a locked session never plays the video")
 scene.setProperty("locked", False)
+scene.setProperty("covered", True)
+check(scene.property("videoAllowed") is False, "a covered desktop never plays the video")
+scene.setProperty("covered", False)
 scene.setProperty("onBattery", True)
 check(scene.property("videoAllowed") is False, "battery power stops the video")
 scene.setProperty("onBattery", False)
@@ -350,6 +405,52 @@ check(scene.property("drifting") is False, "with animations off nothing drifts")
 check(abs(float(scene.property("scale")) - 1.0) < 0.001, "with animations off the frame is at rest")
 check(abs(float(scene.property("opacity")) - 1.0) < 0.001, "with animations off it stays opaque")
 
+# 5b: the cover watch counts maximized and full-screen windows, and "Show desktop" is not covered.
+# Its own task manager model is replaced by a ListModel with the same roles.
+harness = TMP / "contents/ui/CoverHarness.qml"
+harness.write_text("""import QtQuick
+CoverWatch {
+    windows: ListModel {
+        id: fake
+        ListElement { IsMaximized: false; IsFullScreen: false }
+        ListElement { IsMaximized: false; IsFullScreen: false }
+    }
+    function setWindow(i, maximized, fullScreen) {
+        fake.setProperty(i, "IsMaximized", maximized);
+        fake.setProperty(i, "IsFullScreen", fullScreen);
+    }
+    function addWindow(maximized) { fake.append({ IsMaximized: maximized, IsFullScreen: false }); }
+    function removeLast() { fake.remove(fake.count - 1); }
+}
+""")
+cover_view = QQuickView()
+cover_view.setSource(QUrl.fromLocalFile(str(harness)))
+check(cover_view.status() == QQuickView.Ready,
+      "CoverWatch.qml loads" + ("" if cover_view.status() == QQuickView.Ready
+                                else ": " + "; ".join(e.toString() for e in cover_view.errors())))
+cw = cover_view.rootObject()
+if cw is not None:
+    QTest.qWait(50)
+    check(cw.property("coveringWindows") == 0 and cw.property("covered") is False,
+          "no maximized window: not covered")
+    cw.setWindow(0, True, False)
+    QTest.qWait(50)
+    check(cw.property("coveringWindows") == 1 and cw.property("covered") is True,
+          "a maximized window covers the desktop")
+    cw.setWindow(1, False, True)
+    QTest.qWait(50)
+    check(cw.property("coveringWindows") == 2, "a full-screen window counts too")
+    cw.setWindow(0, False, False)
+    cw.setWindow(1, False, False)
+    QTest.qWait(50)
+    check(cw.property("covered") is False, "restored windows uncover it")
+    cw.addWindow(True)
+    QTest.qWait(50)
+    check(cw.property("covered") is True, "a new maximized window covers it")
+    cw.removeLast()
+    QTest.qWait(50)
+    check(cw.property("covered") is False, "closing it uncovers it")
+
 # 6: the wallpaper package's own main.qml loads, resolves the scene and plays it
 wall = QQuickView()
 wall.setResizeMode(QQuickView.SizeRootObjectToView)
@@ -366,6 +467,23 @@ if child is not None:
     check(child_scene is not None and url_of(child_scene).endswith("PlasmaFusion-light-16x9.svg"),
           "the wallpaper starts on the packaged scene at the view's aspect")
     check(child.property("animating") is True, "loading the wallpaper starts the settle")
+    watch = root.findChild(QObject, "coverWatch")
+    watch_item = watch.property("item") if watch is not None else None
+    check(watch_item is not None, "main.qml loads the cover watch")
+    if watch_item is not None:
+        watch_item.setProperty("coveringWindows", 1)
+        QTest.qWait(50)
+        check(child.property("covered") is True and child.property("drifting") is False,
+              "a covering window reaches the scene and pauses the drift")
+        watch_item.setProperty("coveringWindows", 0)
+        QTest.qWait(50)
+        check(child.property("covered") is False, "and uncovering it reaches the scene too")
+# main.qml's own configuration bindings report a null configuration here (this harness has no
+# containment to hand one over), so the whole-run check covers the scene and the cover watch.
+bad = [m for m in qml_messages if ("AmbientScene.qml" in m or "CoverWatch.qml" in m)
+       and ("TypeError" in m or "ReferenceError" in m or "Binding loop" in m)]
+check(not bad, "no dead bindings, references or binding loops in the scene or the cover watch"
+      + ("" if not bad else f": {bad[-1][:160]}"))
 
 shutil.rmtree(TMP, ignore_errors=True)
 done()
