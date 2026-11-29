@@ -15,6 +15,8 @@ import QtQuick
 Item {
     id: scene
 
+    clip: true
+
     // The user's picture (empty: the packaged scene).
     property url picture
     // The package's own directory, the one holding contents/images/ and contents/images_dark/.
@@ -22,6 +24,12 @@ Item {
     property bool dark: true
     // The file the wallpaper shows.
     property url resolved
+    // True only while the settle runs.
+    property bool animating: false
+    // Whether the session wants animation at all. main.qml leaves it bound to Motion.animate
+    // (Plasma's animation speed / Reduce Motion); the tests set it to exercise both paths,
+    // because the offscreen harness has no KDE platform theme to read the session setting from.
+    property bool animate: motion.animate
 
     readonly property string aspect: aspectName(width, height)
 
@@ -58,6 +66,51 @@ Item {
     onWidthChanged: resolve()
     onHeightChanged: resolve()
     Component.onCompleted: resolve()
+
+    // The settle (TABLET.md/EFFECTS.md style: one bounded cycle, tokens only). The scene arrives
+    // pushed in slightly and fades up, then stops; while it rests this does nothing at all.
+    function play(): void {
+        settle.stop();
+        if (!animate) {
+            scale = 1.0;
+            opacity = 1.0;
+            animating = false;
+            return;
+        }
+        scale = 1.04;
+        opacity = 0.92;
+        animating = true;
+        settle.restart();
+    }
+
+    Motion {
+        id: motion
+    }
+
+    ParallelAnimation {
+        id: settle
+        NumberAnimation {
+            target: scene
+            property: "scale"
+            to: 1.0
+            duration: motion.surface * 8
+            easing.type: Easing.Bezier
+            easing.bezierCurve: motion.decelerate
+        }
+        NumberAnimation {
+            target: scene
+            property: "opacity"
+            to: 1.0
+            duration: motion.surface * 8
+            easing.type: Easing.Bezier
+            easing.bezierCurve: motion.decelerate
+        }
+        onFinished: {
+            scene.scale = 1.0;
+            scene.opacity = 1.0;
+            scene.animating = false;
+        }
+    }
 
     Image {
         anchors.fill: parent
