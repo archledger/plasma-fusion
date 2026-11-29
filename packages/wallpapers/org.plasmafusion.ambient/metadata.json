@@ -14,5 +14,9 @@
         "License": "GPL-2.0-or-later",
         "Name": "Plasma Fusion Ambient"
     },
-    "X-Plasma-API-Minimum-Version": "6.0"
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-KDE-PlasmaImageWallpaper-AccentColor": {
+        "Dark": "#2F6FDF",
+        "Light": "#2F6FDF"
+    }
 }

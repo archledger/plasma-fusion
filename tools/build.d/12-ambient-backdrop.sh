@@ -20,7 +20,8 @@ SVG=$ROOT/generators/wallpapers/svg
 python3 -c 'import json, sys
 meta = json.load(open(sys.argv[1]))
 assert meta["KPackageStructure"] == "Plasma/Wallpaper", meta["KPackageStructure"]
-assert meta["KPlugin"]["Id"] == sys.argv[2], meta["KPlugin"]["Id"]' "$SRC/metadata.json" "$ID"
+assert meta["KPlugin"]["Id"] == sys.argv[2], meta["KPlugin"]["Id"]
+assert meta["X-KDE-PlasmaImageWallpaper-AccentColor"]["Dark"] == "#2F6FDF"' "$SRC/metadata.json" "$ID"
 # The package's QML test is not run here: it imports Kirigami and the plasma QML modules, and a
 # packaging build (Nix's sandbox in particular) has no KDE QML on QML2_IMPORT_PATH. Plugins must not
 # need Plasma to build; CI runs it where those modules exist (.github/workflows/build.yml).
