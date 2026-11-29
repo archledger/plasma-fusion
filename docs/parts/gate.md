@@ -332,16 +332,19 @@ and its link in `xdg-desktop-autostart.target.wants/`, `~/.local/share/plasma-fu
 them back on). Removing "My previous desktop": delete
 `~/.local/share/plasma/look-and-feel/org.plasmafusion.previous.desktop` while another theme is active.
 
-Going back on Fedora to a release without the notification gate (0.8.1 or earlier) takes this
-order. First `sudo dnf remove plasma-fusion-notifications`, then `plasma-fusion update` in the
-session while the newer packages are still installed: their setup removes the drop-in, both units
-and the notifier's wants link ("notification package missing"). Then downgrade the other packages,
-run that release's `plasma-fusion update` and log in again. A `dnf history undo` of the update is
-not enough. The older setup predates the gate and leaves its files in place. The shell still starts
-stock, since the selector is gone, but the drop-in keeps replacing the unit's launch command until
-it is removed. To remove what is left by hand, delete these files under `$XDG_CONFIG_HOME`
-(`~/.config` when it is unset or empty), where setup wrote them:
-`systemd/user/plasma-plasmashell.service.d/20-plasma-fusion-notifications.conf`,
+On Fedora 44 and later, going back to a release without the notification gate (0.8.1 or earlier)
+takes this order. First `sudo dnf remove plasma-fusion-notifications`, then `plasma-fusion update`
+in the session while the newer packages are still installed: their setup removes the drop-in, both
+units and the notifier's wants link ("notification package missing or unsupported plasmashell
+unit"). Then downgrade all the other Plasma Fusion packages to that release in one
+`sudo dnf downgrade` that names each with the release's version (each part requires the shared
+package at the same version and release, and without a version dnf takes the highest lower one,
+which may still have the gate), then run that release's `plasma-fusion update` and log in again.
+A `dnf history undo` of the update is not enough. The older setup predates the gate and leaves its
+files in place. The shell still starts stock, since the selector is gone, but the drop-in keeps
+replacing the unit's launch command until it is removed. To remove what is left by hand, delete
+these files under `$XDG_CONFIG_HOME` (`~/.config` when it is unset or empty), where setup
+wrote them: `systemd/user/plasma-plasmashell.service.d/20-plasma-fusion-notifications.conf`,
 `systemd/user/plasma-fusion-notifications-notify.service` and its link in
 `systemd/user/xdg-desktop-autostart.target.wants/`, and
 `systemd/user/plasma-fusion-notifications-watch@.service`. Then run
