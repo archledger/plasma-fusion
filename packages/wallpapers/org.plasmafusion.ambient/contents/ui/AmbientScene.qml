@@ -61,6 +61,8 @@ Item {
     // The drift runs while the setting asks for it, the session allows animation and the machine is
     // on mains power.
     readonly property bool drifting: motion === "always" && animate && !onBattery
+    // Set by the video layer: a decoded frame is on screen, so the scene underneath can step aside.
+    property bool videoPlaying: false
     // The video plays under the same gates as the drift, and only while the desktop can show it.
     readonly property bool videoAllowed: String(video) !== "" && animate && !onBattery && !locked
                          && !videoFailed
@@ -192,23 +194,17 @@ Item {
         }
 
         Image {
-            objectName: "pictureImage"
+            objectName: "sceneImage"
             anchors.fill: parent
-            // On the image itself: a property on the root that reads a sibling's status is evaluated
-            // before the sibling exists, and its binding dies with a ReferenceError.
-            readonly property bool ready: status === Image.Ready
-            readonly property bool failed: status === Image.Error
-            // Shown once it is really there: a missing or unsupported file paints nothing, so the
-            // scene underneath is what the user sees. Invisible images never load, hence visible.
-            visible: ready
-            source: scene.picture
+            // Nothing to draw while the user's picture is up: the settle's opacity would otherwise
+            // let the scene ghost through it, and its texture would sit in memory for nothing.
+            visible: !scene.pictureReady && !scene.videoPlaying
+            source: scene.sceneUrl()
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
             sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
             sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
-            onReadyChanged: scene.pictureReady = ready
         }
-
         // Separate file, separate compilation unit: if Qt Multimedia is not installed, this Loader
         // fails and the scene stays; the wallpaper does not.
         Loader {
@@ -227,20 +223,29 @@ Item {
                 item.failed.connect(() => {
                     scene.videoFailed = true;
                 });
+                item.playingChanged.connect(() => {
+                    scene.videoPlaying = item.playing && item.usable;
+                });
             }
         }
 
         Image {
-            objectName: "sceneImage"
+            objectName: "pictureImage"
             anchors.fill: parent
-            // Nothing to draw while the user's picture is up: the settle's opacity would otherwise
-            // let the scene ghost through it, and its texture would sit in memory for nothing.
-            visible: !scene.pictureReady
-            source: scene.sceneUrl()
+            // On the image itself: a property on the root that reads a sibling's status is evaluated
+            // before the sibling exists, and its binding dies with a ReferenceError.
+            readonly property bool ready: status === Image.Ready
+            readonly property bool failed: status === Image.Error
+            // Shown once it is really there: a missing or unsupported file paints nothing, so the
+            // scene underneath is what the user sees. Invisible images never load, hence visible.
+            visible: ready
+            source: scene.picture
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
             sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
             sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+            onReadyChanged: scene.pictureReady = ready
         }
+
     }
 }
