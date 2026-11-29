@@ -7,6 +7,13 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Newest first. Each release lists the Plasma series it was tested with and the systems it supports.
 
+## Unreleased
+
+- New optional wallpaper, **Plasma Fusion Ambient**: the Dusk Ridge scene settles into place when the
+  desktop appears (login, unlock, a picture change) and then stays completely still. Its settings page
+  accepts a picture of the user's own, and the glass surfaces follow it. Opt-in; the static wallpapers
+  and the Global Theme default are unchanged.
+
 ## 0.8.1 (2026-11-17)
 
 Tested with Plasma 6.7 and 6.8: Fedora 44's Plasma 6.8.3 in the release tests, whose matrix

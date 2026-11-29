@@ -124,6 +124,23 @@ in tablet mode) and 1080x1920, 1440x2560, 2160x3840 (9:16); Plasma picks the ima
 ratio, then width (`packagefinder.cpp distance()`), so no screen shape gets a cropped picture. The ThinkPad panel (1920x1200 physical) gets the exact
 board scene.
 
+#### Ambient wallpaper
+
+`org.plasmafusion.ambient` is an optional wallpaper package: it draws the same Dusk Ridge scene and
+plays one settle when the desktop appears — at login, when the session unlocks, and when the picture
+changes — then stops and stays still. At rest it is the same picture as the static wallpaper.
+
+Its settings page offers the Plasma Fusion scene or an image of the user's own. The choice is the
+wallpaper's `Image` key, which `FusionBackdrop` already reads through `org.kde.PlasmaShell.wallpaper`,
+so the launcher sheet and the Notification Centre show the same picture. A picture that cannot be
+loaded falls back to the packaged scene rather than an empty desktop.
+
+The settle takes its duration and easing from `Motion.qml`, so Plasma's animation speed reaches it and
+it does not run when animations are off. The unlock trigger is `org.freedesktop.ScreenSaver`'s
+`ActiveChanged`; if a session never delivers it, the wallpaper still settles on load and on a picture
+change. Applying the Fusion layout still sets the desktop to `org.kde.image`, so the ambient wallpaper
+is chosen deliberately and a layout reset returns to the static image.
+
 How the scene is made: `scene_svg()` writes the Main.dc.html SVG (sky #141a2e, bands at y 180/340,
 sun r150 at 1010,360 with the r212 orbit ring at 18 %, four ridges) and MainLight.dc.html for the
 light variant. Other aspect ratios extend or crop the scene instead of stretching it: 16:9 shows 80
