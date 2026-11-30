@@ -434,7 +434,7 @@ KCM.SimpleKCM {
                         Layout.fillWidth: true
                         pal: fusionPalette
                         text: i18nc("@label", "Fit a video to this screen")
-                        description: i18nc("@info", "Scales and re-encodes a clip to this screen's pixels and frame rate, silently, then sets it as the wallpaper's video. The original is not changed.")
+                        description: i18nc("@info", "Scales and re-encodes a clip to this screen's pixels, silently, at its own frame rate up to 60 fps, then sets it as the wallpaper's video on every desktop. The original is not changed.")
                         buttonText: i18nc("@action:button", "Choose Video…")
                         buttonIcon: "document-open"
                         last: true
