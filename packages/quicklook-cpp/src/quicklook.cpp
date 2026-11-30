@@ -84,6 +84,8 @@ QuickLookItem::QuickLookItem(const QString &path, QObject *parent)
                 m_imageSize = reader.size();
                 switch (reader.transformation()) {
                 case QImageIOHandler::TransformationRotate90:
+                case QImageIOHandler::TransformationMirrorAndRotate90:
+                case QImageIOHandler::TransformationFlipAndRotate90:
                 case QImageIOHandler::TransformationRotate270:
                     m_imageSize.transpose();
                     break;

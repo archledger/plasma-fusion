@@ -26,6 +26,7 @@ private Q_SLOTS:
     void kinds();
     void imageDetails();
     void imageExifRotation();
+    void imageExifMirrorRotation();
     void text();
     void latin1();
     void truncated();
@@ -116,6 +117,15 @@ void QuickLookTest::imageExifRotation()
     // compares against is swapped: a 40x20 file is 20x40 on screen. Reading the stored size here
     // is what made a rotated photo get downscaled for no reason (63dc7fc2).
     QuickLookItem item(QFINDTESTDATA("fixtures/exif-rotate90.jpg"));
+    QVERIFY2(!item.imageSize().isEmpty(), "the fixture was not found or not read");
+    QCOMPARE(item.imageSize(), QSize(20, 40));
+}
+
+void QuickLookTest::imageExifMirrorRotation()
+{
+    // Orientation 7 mirrors horizontally and rotates 90: the axes are swapped too, and the last
+    // two cases of the switch above only looked handled while the enum names were wrong.
+    QuickLookItem item(QFINDTESTDATA("fixtures/exif-mirror-rotate90.jpg"));
     QVERIFY2(!item.imageSize().isEmpty(), "the fixture was not found or not read");
     QCOMPARE(item.imageSize(), QSize(20, 40));
 }
