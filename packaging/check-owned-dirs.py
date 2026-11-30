@@ -107,5 +107,14 @@ def main(argv):
     return 1 if missing else 0
 
 
+
+# The two cases this checker exists for. Cheap enough to assert on every run, so a change in the
+# parser cannot make a package pass silently again: a %dir entry names the directory only, while a
+# plain directory entry owns its whole tree.
+assert unowned([("/usr/share/", True), ("/usr/share/plasma-fusion/tool", False)]) == ["/usr/share/plasma-fusion"], \
+    "%dir must not own the directories below it"
+assert unowned([("/usr/share/plasma-fusion/", False), ("/usr/share/plasma-fusion/tool", False)]) == [], \
+    "a plain directory entry owns its tree"
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
