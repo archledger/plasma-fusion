@@ -35,8 +35,8 @@ DESKTOP='{"desktops": [{"screen": 0, "wallpaperPlugin": "org.kde.image", "config
 # run CASE FITTED SLEEP STATUS COMMANDS...: one module session; the stand-in plasma-fusion sleeps
 # SLEEP seconds, then prints "fitted: FITTED" (making the file) and exits with STATUS, or prints
 # a failure and exits with STATUS when it is not 0. SLEEP "gate" instead waits (up to 20 s) until
-# the stand-in shell holds a script ("fakeshell: script N waits"). LAYOUT, when set, is the
-# stand-in shell's layout.
+# the stand-in shell holds a script ("fakeshell: script N waits"), and "release" until the commands
+# create WORK/CASE/release. LAYOUT, when set, is the stand-in shell's layout.
 run() {
   local name=$1 fitted=$2 sleep=$3 status=$4
   shift 4
@@ -54,6 +54,8 @@ trap 'echo terminated >"$w/stub.terminated"; exit 143' TERM
 if [ "$sleep" = gate ]; then
   for _ in \$(seq 1 400); do grep -q "fakeshell: script [0-9]* waits" "$w/fakeshell.log" && break; sleep 0.05; done
   echo gate >"$w/stub.gate"
+elif [ "$sleep" = release ]; then
+  for _ in \$(seq 1 400); do [ -e "$w/release" ] && break; sleep 0.05; done
 else
   sleep $sleep &
   wait
@@ -140,10 +142,12 @@ expect apply "the fit ended while the shell held Apply's script" test -f "$work/
 expect apply "not busy once the fit and Apply have ended" is "$(nth apply busy 2)" false
 expect apply "the video is set" has "$(desktop apply)" "General/Video=$work/apply/cache/clip-fitted.mp4"
 
-run reload "$work/reload/cache/clip-fitted.mp4" 3 0 waitshell "get reduceMotion" \
-  "call fitWallpaperVideo /videos/clip.mp4" "sh date +%s%3N >>@W@/times" \
-  "sh kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --notify 0" "wait 800" \
-  "sh date +%s%3N >>@W@/times" "get busy" "waitidle 10000" "wait 1000" "get reduceMotion" "get errorText" "get infoText"
+# The fit ends only when the commands release it, after the change and the module's 400 ms reload
+# timer have had time to come while it runs.
+run reload "$work/reload/cache/clip-fitted.mp4" release 0 waitshell "get reduceMotion" \
+  "call fitWallpaperVideo /videos/clip.mp4" \
+  "sh kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --notify 0" "wait 1000" \
+  "get busy" "sh touch @W@/release" "waitidle 10000" "wait 1000" "get reduceMotion"
 expect reload "motion is not reduced at first" is "$(nth reload reduceMotion 1)" false
 expect reload "the change came while the fit ran" is "$(nth reload busy 1)" true
 expect reload "the page shows it once the fit has ended" is "$(nth reload reduceMotion 2)" true
