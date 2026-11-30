@@ -106,6 +106,13 @@ To undo: delete the keys (or set `plasmafusion-*Enabled=false`, `sheetEnabled=fa
 `qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript plasmafusion-snap` (same for
 `plasmafusion-attach`, `plasmafusion-placement` and `plasmafusion-workspaces`); `isScriptLoaded <id>` checks them.
 
+An upgraded script is **not** picked up by a KWin that already loaded it: the running process keeps the
+version it compiled at load, so a package update or a config-default change (for example
+`plasmafusion-workspaces`' `KeepFirst`) only takes effect at the next login, even after `reconfigure`.
+Unloading and re-enabling the script in System Settings > KWin Scripts does not change that, because
+the file on disk is re-read but the script's config defaults in the compiled KWin are not. Verify a
+script's version from its own log line after a re-login, not from the installed files alone.
+
 The Meta+Z shortcut is registered by the script under the KWin component with the action name
 `Plasma Fusion: Snap Layouts` (visible text the same). It can be invoked from anywhere, e.g. a
 decoration's maximize button: `qdbus6 org.kde.kglobalaccel /component/kwin
