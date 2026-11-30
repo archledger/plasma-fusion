@@ -115,8 +115,10 @@ re-enabling the script in System Settings > KWin Scripts (seen on the ThinkPad o
 re-enabled script still ran the old `KeepFirst` code). The JavaScript script `plasmafusion-attach` is
 different: each load gets a new script engine that reads the file again (KWin 6.8.3,
 `src/scripting/scripting.cpp`: `Script` owns its own `QJSEngine`, `DeclarativeScript` uses the shared
-`QQmlEngine`), so unloading it and enabling it again loads the update without a new login (from the
-source; not tried on a device). Verify a declarative script's version from its own log line after a
+`QQmlEngine`), so unloading it and enabling it again loads the update without a new login. On the
+ThinkPad (KWin 6.8.3-pf1, 2026-11-30) a throw-away JavaScript script loaded through `/Scripting`,
+unloaded, changed on disk and loaded again ran its new code (a version-tagged D-Bus call it makes,
+seen with `dbus-monitor`); the toggle on the KWin Scripts page itself was not tried. Verify a declarative script's version from its own log line after a
 re-login, not from the installed files alone.
 
 The Meta+Z shortcut is registered by the script under the KWin component with the action name
