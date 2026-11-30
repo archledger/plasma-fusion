@@ -739,6 +739,16 @@ configure, add, remove) for the whole edit mode rather than only on hover, which
 change — stock Plasma reveals the handle only when the pointer is over the card, which reads as "the
 cards cannot be moved".
 
+That promise has two edges stock Plasma does not deliver, and the containment now closes both: Plasma
+closes a card's handle 500 ms after the pointer leaves it even while the desktop is being edited
+(`ItemContainer::hoverLeaveEvent` in plasma-workspace 6.8.3) and when the card loses focus
+(`BasicAppletContainer`), and a card **added during** edit mode never received the "edit mode started"
+signal, so it appeared with no handle at all. A card now puts its handle back whenever it closes while
+the desktop is still being edited, and when it is created while edit mode is on; leaving edit mode
+still closes every handle. Both cases reproduced on the ThinkPad before the change: after the pointer
+crossed the weather card its handle was gone while its neighbours kept theirs, and an analog clock
+added in edit mode had none.
+
 Dragging is by the handle only. Plasma's desktop containment has never supported dragging a plasmoid
 by its body (its layout manager owns the geometry and starts the drag from the handle), and the
 installed Plasma 6.8 behaves the same way.
