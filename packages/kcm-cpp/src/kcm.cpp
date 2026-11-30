@@ -1789,17 +1789,17 @@ bool PlasmaFusionKcm::fitWallpaperVideo(const QString &sourcePath)
     QString escaped = fitted;
     escaped.replace(QLatin1Char('\\'), QStringLiteral("\\\\")).replace(QLatin1Char('"'), QStringLiteral("\\\""));
     const QString script = QStringLiteral(
-        "var ds = desktops();"
-        " for (var i = 0; i < ds.length; i++) {"
-        " var d = ds[i];"
-        " d.wallpaperPlugin = 'org.plasmafusion.ambient';"
-        " d.currentConfigGroup = ['Wallpaper', 'org.plasmafusion.ambient', 'General'];"
-        " d.writeConfig('Video', '%1');"
-        " d.writeConfig('Image', '');"
-        " d.reloadConfig();"
-        " }").arg(escaped);
-    QDBusMessage message = QDBusMessage::createMethodCall(
-        u"org.kde.plasmashell"_s, u"/PlasmaShell"_s, u"org.kde.PlasmaShell"_s, u"evaluateScript"_s);
+                               "var ds = desktops();"
+                               " for (var i = 0; i < ds.length; i++) {"
+                               " var d = ds[i];"
+                               " d.wallpaperPlugin = 'org.plasmafusion.ambient';"
+                               " d.currentConfigGroup = ['Wallpaper', 'org.plasmafusion.ambient', 'General'];"
+                               " d.writeConfig('Video', '%1');"
+                               " d.writeConfig('Image', '');"
+                               " d.reloadConfig();"
+                               " }")
+                               .arg(escaped);
+    QDBusMessage message = QDBusMessage::createMethodCall(u"org.kde.plasmashell"_s, u"/PlasmaShell"_s, u"org.kde.PlasmaShell"_s, u"evaluateScript"_s);
     QVariantList arguments;
     arguments << script;
     message.setArguments(arguments);
