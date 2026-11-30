@@ -107,9 +107,9 @@ To undo: delete the keys (or set `plasmafusion-*Enabled=false`, `sheetEnabled=fa
 `plasmafusion-attach`, `plasmafusion-placement` and `plasmafusion-workspaces`); `isScriptLoaded <id>` checks them.
 
 An upgraded **declarative** script (`plasmafusion-snap`, `plasmafusion-placement`,
-`plasmafusion-workspaces`) is **not** picked up by a KWin that already loaded it: KWin runs every
-declarative script in one shared QML engine, whose component cache keeps the version compiled at
-load, so a package update or a config-default change (for example `plasmafusion-workspaces`'
+`plasmafusion-workspaces`, and `plasmafusion-tablet` of [kwin-tablet.md](kwin-tablet.md)) is **not**
+picked up by a KWin that already loaded it: KWin runs every declarative script in one shared QML
+engine, whose component cache keeps the version compiled at load, so a package update or a config-default change (for example `plasmafusion-workspaces`'
 `KeepFirst`) only takes effect at the next login, even after `reconfigure` or after unloading and
 re-enabling the script in System Settings > KWin Scripts (seen on the ThinkPad on 2026-11-29: the
 re-enabled script still ran the old `KeepFirst` code). The JavaScript script `plasmafusion-attach` is
