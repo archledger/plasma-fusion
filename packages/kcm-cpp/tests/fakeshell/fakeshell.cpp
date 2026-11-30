@@ -8,7 +8,8 @@
 
       fakeshell SHELL_JS LAYOUT_JSON STATE_FILE
 
-    Prints "fakeshell: ready" once the name is registered.
+    Prints "fakeshell: ready" once the name is registered, and "fakeshell: script N waits D ms" when
+    it starts holding a script (scriptDelayMs in the layout).
 
     SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
     SPDX-License-Identifier: GPL-2.0-or-later
@@ -84,8 +85,15 @@ public Q_SLOTS:
     Q_SCRIPTABLE QString evaluateScript(const QString &script)
     {
         // A busy shell answers late and nothing else meanwhile, as plasmashell runs scripts on its
-        // main thread.
-        QThread::msleep(m_engine.globalObject().property(QStringLiteral("nextScriptDelay")).call().toInt());
+        // main thread. It says when it starts holding a script, so a test can act while it waits.
+        const int delay = m_engine.globalObject().property(QStringLiteral("nextScriptDelay")).call().toInt();
+        if (delay > 0) {
+            std::printf("fakeshell: script %d waits %d ms\n",
+                        m_engine.globalObject().property(QStringLiteral("state")).property(QStringLiteral("scripts")).toInt(),
+                        delay);
+            std::fflush(stdout);
+        }
+        QThread::msleep(delay);
         // A script the layout says fails (failScripts) gets an error reply, as plasmashell answers a
         // script that fails (ShellCorona::evaluateScript, plasma-workspace 6.7.5).
         if (m_engine.globalObject().property(QStringLiteral("failsScript")).call({QJSValue(script)}).toBool()) {

@@ -8,7 +8,7 @@
       set PROPERTY VALUE   true/false, integers, or text
       call METHOD [TEXT]   an invokable without arguments (resetLayout, restorePreviousDesktop, ...),
                            or with one text argument, the rest of the line (importSettings PATH)
-      waitidle             wait (max 90 s) until the module is no longer busy
+      waitidle [MS]        wait (max MS, default 90 s) until the module is no longer busy
       get PROPERTY         prints PROPERTY=value
       dump                 prints every property of the module, one per line
       sh COMMAND           runs COMMAND with bash -c and waits for it
@@ -189,7 +189,8 @@ int main(int argc, char **argv)
             spin(200);
         } else if (command == QLatin1String("waitidle")) {
             spin(200);
-            if (!waitFor(module, "busy", false, 90000)) {
+            // "waitidle MS" bounds the wait (default 90 s).
+            if (!waitFor(module, "busy", false, rest.toInt() > 0 ? rest.toInt() : 90000)) {
                 out << "kcmctl: timeout waiting for the action" << Qt::endl;
             }
         } else if (command == QLatin1String("get")) {

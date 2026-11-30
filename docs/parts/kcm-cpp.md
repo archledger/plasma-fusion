@@ -273,7 +273,12 @@ kwinrc, plasmafusionrc and the shell layout from a fusion-config.sh backup.
   or "a fit"). Apply is not blocked by a fit, and a fit that ends while Apply waits for the shell
   ends its share; the wait then puts back only its own. Until this change the wait put back the
   `busy` it had found (`true`, from the fit), so the page stayed busy for good after both ended.
-  `tests/fit-video.sh` case `apply` covers it.
+  `tests/fit-video.sh` case `apply` covers it; the fit's stand-in ends only once the stand-in shell
+  says it holds Apply's script, so the overlap does not depend on timing.
+- A change made elsewhere while the page is busy (an action or a fit) is read once it is no longer
+  busy: the reload that came meanwhile is made then. Before, it was skipped and only a later change
+  brought the page up to date (`tests/fit-video.sh` case `reload`: Reduce motion set from outside
+  during a fit).
 - Light / Dark run `plasma-apply-lookandfeel` synchronously, like the Global Theme page applies a
   theme: System Settings waits about 1-2 s.
 - "From wallpaper" asks Plasma for the colour when chosen (a read: Plasma's own accent service
