@@ -747,7 +747,11 @@ signal, so it appeared with no handle at all. A card now puts its handle back wh
 the desktop is still being edited, and when it is created while edit mode is on; leaving edit mode
 still closes every handle. Both cases reproduced on the ThinkPad before the change: after the pointer
 crossed the weather card its handle was gone while its neighbours kept theirs, and an analog clock
-added in edit mode had none.
+added in edit mode had none. The exception is a card dragged to another containment (a panel or
+another screen's desktop): the move closes the handle so that the drag image is taken without it,
+and the card keeps it closed until that drag ends, since a handle put back before the grab's
+frame would show in the image (`code/handle.js`, `tests/handle.test.js`; the drag image itself is
+not checked on a device).
 
 Dragging is by the handle only. Plasma's desktop containment has never supported dragging a plasmoid
 by its body (its layout manager owns the geometry and starts the drag from the handle), and the
