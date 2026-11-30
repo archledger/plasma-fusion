@@ -14,8 +14,8 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   pan and breath, paused on battery power, while the session is locked and while a maximized or
   full-screen window covers the desktop (it eases out to the static picture and ramps back in), with a
   Motion setting for appearance-only or still. Its settings page accepts a picture of the user's own, or a silent looping
-  video (WebM/MP4/MKV/MOV/AVI, paused on battery, when locked and with Reduce Motion; a file that
-  cannot be decoded leaves the scene), and the glass surfaces follow the picture. Each clip gets its
+  video (WebM/MP4/MKV/MOV/AVI, paused on its frame on battery, when locked, under a covering window
+  and with Reduce Motion, never replaced by the scene; a file that cannot be decoded leaves the scene), and the glass surfaces follow the picture. Each clip gets its
   own player, so switching files works without a restart. `plasma-fusion wallpaper-video fit FILE`
   fits a clip to the screen's pixels and refresh, silently, into the cache. Opt-in; the static wallpapers and the Global Theme default are unchanged.
 - **Dynamic workspaces keep your named workspaces:** turning the optional dynamic workspaces on

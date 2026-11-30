@@ -11,7 +11,10 @@
       - no audio: the player has no AudioOutput and its active audio track is -1, and subtitles are
         off, so a video with sound stays silent;
       - no autoplay: `running` is set by the wallpaper's gates (session unlocked, animations allowed,
-        mains power);
+        mains power, desktop not covered);
+      - when a gate stops it, the video is paused, not hidden: the paused frame stays on screen (the
+        first frame if it never ran), so Reduce Motion, battery power or a covering window show a
+        still of the user's video, never the packaged scene. A paused player decodes nothing more;
       - a file that cannot be decoded reports `failed` and stops drawing, so the scene underneath
         shows instead of a black rectangle.
 */
@@ -26,20 +29,31 @@ Item {
 
     readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
     readonly property bool usable: player.hasVideo
+    // A frame is on screen: playing, or paused on a frame. What the scene underneath steps aside for.
+    readonly property bool shown: usable && !failed_
+                                  && (player.playbackState === MediaPlayer.PlayingState
+                                      || player.playbackState === MediaPlayer.PausedState)
     signal failed(string reason)
 
     // Ask for playback only when it is both allowed and actually possible. Calling play() before the
     // new media has loaded is dropped by Qt, which is why switching clips used to leave a dead
     // wallpaper until plasmashell restarted: the request was made once, too early, and never again.
+    // When it is not allowed, pause instead: from the stopped state that presents the first frame
+    // and holds it (Qt 6.11 FFmpeg backend, checked on the ThinkPad), from playing it holds the
+    // current one. Either way the user's video stays the wallpaper, still.
     function syncPlayback(): void {
-        if (running && !failed_ && String(source) !== ""
+        const loaded = !failed_ && String(source) !== ""
                 && (player.mediaStatus === MediaPlayer.LoadedMedia
                     || player.mediaStatus === MediaPlayer.BufferedMedia
-                    || player.mediaStatus === MediaPlayer.BufferingMedia)) {
+                    || player.mediaStatus === MediaPlayer.BufferingMedia);
+        if (!loaded) {
+            return;
+        }
+        if (running) {
             if (player.playbackState !== MediaPlayer.PlayingState) {
                 player.play();
             }
-        } else if (!running && player.playbackState === MediaPlayer.PlayingState) {
+        } else if (player.playbackState !== MediaPlayer.PausedState) {
             player.pause();
         }
     }
@@ -84,7 +98,7 @@ Item {
         id: output
         anchors.fill: parent
         fillMode: VideoOutput.PreserveAspectCrop
-        // Only draw once there is a picture: until then the scene underneath is what is shown.
-        visible: layer.playing && layer.usable
+        // Only draw once there is a frame: until then the scene underneath is what is shown.
+        visible: layer.shown
     }
 }
