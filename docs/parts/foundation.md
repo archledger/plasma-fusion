@@ -169,8 +169,12 @@ plasma-fusion wallpaper-video fit FILE
 ```
 
 to fit a clip to the current screen before choosing it: it writes a silent copy at the output's device
-size and refresh (1920x1200 at 60 fps here) into `~/.cache/plasmafusion/wallpapers/`, prints its path,
-and never touches the original. The same action is in System Settings > Plasma Fusion > "Fit a video to
+size (1920x1200 here) and at the clip's own frame rate, capped at 60 fps (a fractional NTSC rate such as
+29.97 is kept; the output's refresh rate is not read, so a clip is never raised to it), into
+`~/.cache/plasmafusion/wallpapers/`, prints its path, and never touches the original. The size is the
+first enabled output's (or `--width` and `--height`); with several screens the settings action below
+sets that one fitted copy on every desktop, so a second screen of another size gets it scaled and
+cropped by the wallpaper. The same action is in System Settings > Plasma Fusion > "Fit a video to
 this screen": it opens the file dialog, runs the fit and points the wallpaper at the result. The fit
 runs in the background with the page busy (System Settings stays usable; a fit is stopped after 30
 minutes), and leaving the page stops it: the tool stops its encoder and removes the unfinished copy. It refuses when the file cannot be decoded locally, and it verifies

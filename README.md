@@ -96,8 +96,8 @@ as it was before).
 After an update, log out and back in once before judging a change to window management. KWin keeps
 the Plasma Fusion window scripts (snap layouts, attach, placement, dynamic workspaces, tablet) as it
 loaded them at login, so a new version or a new default takes effect only at the next login.
-Reconfiguring KWin, or turning a script off and on again under KWin Scripts in System Settings, is
-not enough ([`docs/parts/kwin.md`](docs/parts/kwin.md)).
+For snap layouts, placement and dynamic workspaces, reconfiguring KWin or turning the script off and
+on again under KWin Scripts in System Settings is not enough ([`docs/parts/kwin.md`](docs/parts/kwin.md)).
 
 ## From the sources
 
