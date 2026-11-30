@@ -12,7 +12,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 TITLES = [
-    ["Style", "Accent color", "Glass and motion", "Icons"],
+    ["Style", "Accent color", "Video wallpaper", "Glass and motion", "Icons"],
     ["Dock and top bar", "Launcher", "Desktop"],
     ["Window buttons", "Windows", "Tablet", "Touchpad gestures"],
     ["Lock & Login", "Battery"],
