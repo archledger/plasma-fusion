@@ -638,13 +638,25 @@ if child is not None:
     # The old owner (another process) gives up the name when asked, stays on the bus and answers
     # "locked" late; the new owner (this process) answers "unlocked". The late answer is about a
     # registration that is gone and must not win. The old answer is held until the new owner has
-    # answered and the wallpaper is unlocked (a handshake through files, not a delay, so the order
-    # does not depend on the machine's load).
+    # answered and the wallpaper is unlocked (a handshake through a file, not a delay, so the order
+    # does not depend on the machine's load). After its answer has gone out, the old owner calls
+    # this process: messages from one connection arrive in order, so once that call is here the
+    # late answer has been delivered and handled.
+    @ClassInfo({"D-Bus Interface": "org.plasmafusion.Test"})
+    class OldOwnerDone(QObject):
+        answered = False
+
+        @Slot()
+        def Answered(self):
+            OldOwnerDone.answered = True
+
+    old_done = OldOwnerDone()
+    session_bus.registerObject("/OldOwnerDone", old_done, QDBusConnection.ExportAllSlots)
     session_bus.unregisterService("org.freedesktop.ScreenSaver")
     old_owner = subprocess.Popen([sys.executable, "-c", """
 import os, sys, time
-from PySide6.QtCore import ClassInfo, QCoreApplication, QObject, Slot
-from PySide6.QtDBus import QDBusConnection
+from PySide6.QtCore import ClassInfo, QCoreApplication, QObject, QTimer, Slot
+from PySide6.QtDBus import QDBusConnection, QDBusMessage
 app = QCoreApplication(sys.argv)
 bus = QDBusConnection.sessionBus()
 @ClassInfo({"D-Bus Interface": "org.freedesktop.ScreenSaver"})
@@ -656,13 +668,16 @@ class Old(QObject):
         deadline = time.monotonic() + 20
         while not os.path.exists(sys.argv[2]) and time.monotonic() < deadline:
             time.sleep(0.02)
-        open(sys.argv[3], "w").close()
+        QTimer.singleShot(0, tell)
         return True
+def tell():
+    # Runs after the answer above was sent.
+    bus.call(QDBusMessage.createMethodCall(sys.argv[3], "/OldOwnerDone", "org.plasmafusion.Test", "Answered"))
 old = Old()
 bus.registerObject("/ScreenSaver", old, QDBusConnection.ExportAllSlots)
 bus.registerService("org.freedesktop.ScreenSaver")
 app.exec()
-""", str(TMP / "old-owner-asked"), str(TMP / "old-owner-release"), str(TMP / "old-owner-answered")])
+""", str(TMP / "old-owner-asked"), str(TMP / "old-owner-release"), session_bus.baseService()])
     def owned():
         ask = QDBusMessage.createMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
                                             "org.freedesktop.DBus", "NameHasOwner")
@@ -680,9 +695,10 @@ app.exec()
     check(released and wait_for(lambda: ScreenSaver.asked > asked_before and child.property("locked") is False, 5000),
           "the new screen saver is asked and its answer unlocks the wallpaper")
     (TMP / "old-owner-release").touch()
-    answered = wait_for(lambda: (TMP / "old-owner-answered").exists(), 5000)
-    QTest.qWait(500)
-    check(answered and child.property("locked") is False,
+    answered = wait_for(lambda: OldOwnerDone.answered, 5000)
+    QTest.qWait(100)
+    check(answered, "the screen saver that gave up the name has answered")
+    check(child.property("locked") is False,
           "a late answer from a screen saver that gave up the name does not overwrite the new one's")
     old_owner.terminate()
     old_owner.wait(5)
