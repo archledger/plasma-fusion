@@ -73,8 +73,12 @@ def unowned(entries):
     owned_exact, owned_tree = set(), set()
     for path, is_dir in entries:
         if path.endswith("/"):
-            owned_tree.add(path.rstrip("/"))
-            owned_exact.add(path.rstrip("/"))
+            # %dir names the directory itself and owns nothing below it; a plain directory entry
+            # (a %files path with a trailing slash) owns its whole tree.
+            p = path.rstrip("/")
+            owned_exact.add(p)
+            if not is_dir:
+                owned_tree.add(p)
         else:
             owned_exact.add(path)
     def is_owned(d):
