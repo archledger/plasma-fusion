@@ -190,6 +190,9 @@ jobs:
       - name: Full-profile spec branch (stock default, pin gating, series refusal)
         run: packaging/check-full-profile.sh
 
+      - name: Every Plasma Fusion directory the packages create is owned (none left after removal)
+        run: python3 packaging/check-owned-dirs.py
+
       - name: The patch lanes' source fetch (packaging/patches/fetch-source.sh against stand-ins, and its use in both lanes)
         run: python3 packaging/patches/test_fetch_source.py
 
