@@ -22,6 +22,7 @@ import org.kde.plasma.private.containmentlayoutmanager as ContainmentLayoutManag
 
 import "code/FolderTools.js" as FolderTools
 import "code/backdrop.js" as Backdrop
+import "code/handle.js" as Handle
 
 // Plasma Fusion desktop (TABLET2 H1): Plasma 6.7.5's Folder View containment
 // (plasma-desktop v6.7.5 containments/desktop/package), unchanged on the laptop. In tablet posture the
@@ -582,9 +583,12 @@ ContainmentItem {
                 // never sees the change above), and after the pointer leaves a card: Plasma closes
                 // the handle 500 ms after a hover ends even in edit mode
                 // (ItemContainer::hoverLeaveEvent, plasma-workspace 6.8.3), and a card losing focus
-                // closes it too (BasicAppletContainer). Leaving edit mode still closes every one.
+                // closes it too (BasicAppletContainer). Leaving edit mode still closes every one, and
+                // a card moving to another containment keeps it closed for its drag image (leaving).
+                property bool leaving: false
                 function keepHandleWhileEditing(): void {
-                    if (!appletContainer.editMode && appletsLayout.editMode && Plasmoid.containment.corona.editMode) {
+                    if (Handle.keepHandle(appletContainer.editMode, appletsLayout.editMode,
+                                          Plasmoid.containment.corona.editMode, appletContainer.leaving)) {
                         appletContainer.editMode = true;
                     }
                 }
@@ -602,6 +606,7 @@ ContainmentItem {
                     "text/x-plasmoidinstanceid": Plasmoid.containment.id+':'+appletContainer.applet.plasmoid.id
                 }
                 Drag.onDragFinished: dropEvent => {
+                    appletContainer.leaving = false
                     if (dropEvent == Qt.MoveAction) {
                         appletContainer.visible = true
                         appletContainer.applet.visible = true
@@ -625,6 +630,7 @@ ContainmentItem {
 
                     if (newCont.plasmoid !== Plasmoid) {
                         // First go out of applet edit mode, get rid of the config overlay, release mouse grabs in preparation of applet reparenting
+                        appletContainer.leaving = true;
                         cancelEdit();
                         appletsLayout.hidePlaceHolder();
                         appletContainer.grabToImage(result => {

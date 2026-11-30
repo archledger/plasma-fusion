@@ -23,6 +23,7 @@ if command -v node >/dev/null 2>&1; then
   node "$src/tests/freeside.test.js" >/dev/null
   node "$src/tests/split-request.test.js" >/dev/null
   node "$src/tests/backdrop.test.js" >/dev/null
+  node "$src/tests/handle.test.js" >/dev/null
   node "$ROOT/packages/common/tests/pairs.test.js" >/dev/null
 fi
 
