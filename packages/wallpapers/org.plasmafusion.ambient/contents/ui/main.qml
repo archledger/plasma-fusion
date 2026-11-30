@@ -50,9 +50,10 @@ WallpaperItem {
     }
 
     // A maximized or full-screen window over this screen pauses the drift and the video: KWin keeps
-    // repainting a covered desktop (measured on the ThinkPad: plasmashell 19.0 % of a core with the
-    // desktop visible, 16.0 % under a maximized window). Its own file, so a missing task manager
-    // module leaves the Loader in Error and the wallpaper as it was.
+    // repainting a covered desktop (measured on the ThinkPad under a maximized window: the drift
+    // about 10 % of a core and a 1080p30 video about 17 % before, 0.0-0.2 % with the pause;
+    // docs/parts/foundation.md). Its own file, so a missing task manager module leaves the Loader in
+    // Error and the wallpaper as it was.
     Loader {
         id: coverWatch
         objectName: "coverWatch"
