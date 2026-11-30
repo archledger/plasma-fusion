@@ -19,7 +19,8 @@ installs, then checks:
   4. play() runs one bounded settle, never stacks, and with animations off starts nothing;
   5. the package's own main.qml loads, resolves the scene and starts the settle;
   3c. the drift's gates (battery, lock, a covering window, Reduce Motion), its ease out to the
-      static wallpaper's exact pixels and its ramp back in, and the cover watch's window count.
+      static wallpaper's exact pixels and its ramp back in, and the cover watch's window count;
+  3e. the video's gates, and that a closed gate keeps the video's paused frame instead of the scene.
 """
 import os
 import shutil
@@ -356,15 +357,28 @@ check(scene_image.property("visible") is True, "the scene is what is shown inste
 scene.setProperty("video", QUrl())
 QTest.qWait(100)
 check(scene.property("videoFailed") is False, "clearing the video clears the failure")
-# the flag that hides the scene while a frame is on screen must not outlive the video: removing a
-# playing video used to leave the desktop black until a restart
+# A gate pauses the video on its frame; it never swaps the user's video for the packaged scene.
+# Reduce Motion at login (Kirigami's duration factor 0 when plasmashell starts) used to show Dusk
+# Ridge for the whole session, and so did battery power. The layer reports a frame as it would.
 scene.setProperty("video", QUrl.fromLocalFile(str(clip)).toString())
 QTest.qWait(80)
-scene.setProperty("videoPlaying", True)
+scene.setProperty("videoShown", True)
 QTest.qWait(50)
+check(scene_image.property("visible") is False, "a video frame on screen hides the scene")
+for gate, closed, opened in (("animate", False, True), ("onBattery", True, False),
+                             ("covered", True, False), ("locked", True, False)):
+    scene.setProperty(gate, closed)
+    QTest.qWait(50)
+    check(scene.property("videoAllowed") is False and scene.property("videoShown") is True
+          and scene_image.property("visible") is False,
+          f"{gate}={closed} pauses the video on its frame, the scene stays hidden")
+    scene.setProperty(gate, opened)
+    QTest.qWait(50)
+# the flag that hides the scene while a frame is on screen must not outlive the video: removing a
+# playing video used to leave the desktop black until a restart
 scene.setProperty("video", QUrl())
 QTest.qWait(120)
-check(scene.property("videoPlaying") is False, "removing a playing video un-hides the scene")
+check(scene.property("videoShown") is False, "removing a shown video un-hides the scene")
 check(scene_image.property("visible") is True, "the scene is back")
 
 # 4: the settle — at rest on load, one bounded cycle, never stacked

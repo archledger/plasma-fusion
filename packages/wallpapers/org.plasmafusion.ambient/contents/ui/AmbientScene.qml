@@ -71,9 +71,12 @@ Item {
     // The drift runs while the setting asks for it, the session allows animation, the machine is on
     // mains power and the desktop can be seen (not locked, not covered).
     readonly property bool drifting: motion === "always" && animate && !onBattery && !locked && !covered
-    // Set by the video layer: a decoded frame is on screen, so the scene underneath can step aside.
-    property bool videoPlaying: false
-    // The video plays under the same gates as the drift, and only while the desktop can show it.
+    // Set by the video layer: a frame of the video is on screen, playing or paused, so the scene
+    // underneath steps aside. A gate pauses the video on its frame; it does not bring the scene back
+    // (with Reduce Motion at login the scene used to replace the user's video for the whole session).
+    property bool videoShown: false
+    // The video plays under the same gates as the drift, and only while the desktop can show it;
+    // when a gate closes, the layer holds its frame instead.
     readonly property bool videoAllowed: String(video) !== "" && animate && !onBattery && !locked
                          && !covered && !videoFailed
     // While drifting the canvas is larger than the screen so the pan never uncovers an edge; while
@@ -177,18 +180,13 @@ Item {
     // desktop black until plasmashell restarted).
     onVideoChanged: {
         videoFailed = false;
-        videoPlaying = false;
+        videoShown = false;
         videoLayerLive = false;
         Qt.callLater(() => {
             if (String(video) !== "") {
                 videoLayerLive = true;
             }
         });
-    }
-    onVideoAllowedChanged: {
-        if (!videoAllowed) {
-            videoPlaying = false;
-        }
     }
 
     // Driven by the render loop, not a timer: a slow pan stepped at five frames a second is visible
@@ -268,7 +266,7 @@ Item {
             anchors.fill: parent
             // Nothing to draw while the user's picture is up: the settle's opacity would otherwise
             // let the scene ghost through it, and its texture would sit in memory for nothing.
-            visible: !scene.pictureReady && !scene.videoPlaying
+            visible: !scene.pictureReady && !scene.videoShown
             source: scene.sceneUrl()
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
@@ -289,7 +287,7 @@ Item {
             }
             onActiveChanged: {
                 if (!active) {
-                    scene.videoPlaying = false;
+                    scene.videoShown = false;
                 }
             }
             onLoaded: {
@@ -298,8 +296,8 @@ Item {
                 item.failed.connect(() => {
                     scene.videoFailed = true;
                 });
-                item.playingChanged.connect(() => {
-                    scene.videoPlaying = item.playing && item.usable;
+                item.shownChanged.connect(() => {
+                    scene.videoShown = item.shown;
                 });
             }
         }

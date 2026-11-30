@@ -156,7 +156,8 @@ from where it is. With Reduce Motion there is no easing: the drift is at rest at
 A **video** can replace the scene through "Choose video…" (WebM, MP4, MKV, MOV, AVI). It plays
 silently — no audio output exists and the audio track is disabled — loops, draws over the scene and
 under a picture of your own. It pauses on battery power, while the session is locked, while a window covers the
-desktop, and with Reduce Motion, and a file that cannot be decoded leaves the scene on screen with no error dialog. Qt
+desktop, and with Reduce Motion; a paused video keeps its frame on screen (the first frame if it never
+played), so the wallpaper stays your video, still. A file that cannot be decoded leaves the scene on screen with no error dialog. Qt
 Multimedia is optional: without the module the wallpaper still loads and simply never plays the video.
 
 A wallpaper never needs more pixels or frames than the screen has, and the decoder's cost follows the
