@@ -19,6 +19,9 @@
       heartbeat MS         counts a timer's ticks every MS milliseconds from now on (the event loop
                            running, as a page that does not freeze)
       beats                prints beats=N, the ticks since the last beats, and starts again
+      interrupted          leaves errno at EINTR, as a system call a signal cut short does (the fit
+                           tool ending while the event loop waits): the end of input must still end
+                           kcmctl
       # ...                comment
 
     Output lines start with "kcmctl: "; the first one names the plugin file that was loaded. Exit
@@ -36,12 +39,14 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFile>
 #include <QGuiApplication>
 #include <QMetaProperty>
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
 
+#include <cerrno>
 #include <cstdio>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -118,7 +123,17 @@ int main(int argc, char **argv)
         ++beats;
     });
 
-    QTextStream in(stdin);
+    // Standard input as a file descriptor, not as stdio's stdin: for a FILE*, Qt reads with
+    // fgetc and retries while errno is EINTR (QFSFileEnginePrivate::nativeRead, Qt 6.11), but at
+    // the end of input fgetc returns EOF at once without touching errno, so an EINTR left over
+    // from any earlier system call (the fit tool's exit signal) spun kcmctl there forever. The
+    // descriptor is read with read(2), which retries EINTR itself and returns 0 at the end.
+    QFile input;
+    if (!input.open(STDIN_FILENO, QIODevice::ReadOnly)) {
+        out << "kcmctl: cannot read the commands: " << input.errorString() << Qt::endl;
+        return 2;
+    }
+    QTextStream in(&input);
     QString line;
     while (in.readLineInto(&line)) {
         line = line.trimmed();
@@ -128,7 +143,11 @@ int main(int argc, char **argv)
         const QString command = line.section(QLatin1Char(' '), 0, 0);
         const QString rest = line.section(QLatin1Char(' '), 1);
         out << "kcmctl: > " << line << Qt::endl;
-        static const QStringList withoutModule = {QStringLiteral("wait"), QStringLiteral("sh"), QStringLiteral("beats"), QStringLiteral("quitafter")};
+        static const QStringList withoutModule = {QStringLiteral("wait"),
+                                                  QStringLiteral("sh"),
+                                                  QStringLiteral("beats"),
+                                                  QStringLiteral("quitafter"),
+                                                  QStringLiteral("interrupted")};
         if (!module && !withoutModule.contains(command)) {
             out << "kcmctl: the module is unloaded" << Qt::endl;
             continue;
@@ -187,16 +206,15 @@ int main(int argc, char **argv)
             });
         } else if (command == QLatin1String("heartbeat")) {
             heartbeat.start(rest.toInt());
+        } else if (command == QLatin1String("interrupted")) {
+            errno = EINTR;
         } else if (command == QLatin1String("beats")) {
             out << "kcmctl: beats=" << beats << Qt::endl;
             beats = 0;
         } else if (command == QLatin1String("sh")) {
-            // Plain fork and exec, not QProcess: in a sanitizer build (tools/sanitizers/run.sh) a
-            // QProcess::start can leave QTextStream unable to see the end of stdin, after which
-            // readLineInto spins in QFSFileEnginePrivate::nativeRead once the commands run out
-            // (reproduced with a minimal Qt program under libasan; the plain build is fine). The
-            // command runs the same otherwise: bash -c, our channels, the event loop turning while
-            // it runs.
+            // Plain fork and exec, not QProcess: bash -c, our channels, the event loop turning
+            // while it runs. (The end-of-input spin once blamed on QProcess here was the stale
+            // EINTR described where the commands are read.)
             const QByteArray script = rest.toLocal8Bit();
             const pid_t child = fork();
             if (child == 0) {
