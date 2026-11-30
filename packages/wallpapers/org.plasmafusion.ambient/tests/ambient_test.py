@@ -575,9 +575,11 @@ if page is not None:
 @ClassInfo({"D-Bus Interface": "org.freedesktop.ScreenSaver"})
 class ScreenSaver(QObject):
     active = True
+    asked = 0
 
     @Slot(result=bool)
     def GetActive(self):
+        ScreenSaver.asked += 1
         return ScreenSaver.active
 
 
@@ -635,10 +637,12 @@ if child is not None:
     # 6c: the screen saver is replaced while the wallpaper's question to the old one is unanswered.
     # The old owner (another process) gives up the name when asked, stays on the bus and answers
     # "locked" late; the new owner (this process) answers "unlocked". The late answer is about a
-    # registration that is gone and must not win.
+    # registration that is gone and must not win. The old answer is held until the new owner has
+    # answered and the wallpaper is unlocked (a handshake through files, not a delay, so the order
+    # does not depend on the machine's load).
     session_bus.unregisterService("org.freedesktop.ScreenSaver")
     old_owner = subprocess.Popen([sys.executable, "-c", """
-import sys, time
+import os, sys, time
 from PySide6.QtCore import ClassInfo, QCoreApplication, QObject, Slot
 from PySide6.QtDBus import QDBusConnection
 app = QCoreApplication(sys.argv)
@@ -649,13 +653,16 @@ class Old(QObject):
     def GetActive(self):
         open(sys.argv[1], "w").close()
         bus.unregisterService("org.freedesktop.ScreenSaver")
-        time.sleep(0.8)
+        deadline = time.monotonic() + 20
+        while not os.path.exists(sys.argv[2]) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        open(sys.argv[3], "w").close()
         return True
 old = Old()
 bus.registerObject("/ScreenSaver", old, QDBusConnection.ExportAllSlots)
 bus.registerService("org.freedesktop.ScreenSaver")
 app.exec()
-""", str(TMP / "old-owner-asked")])
+""", str(TMP / "old-owner-asked"), str(TMP / "old-owner-release"), str(TMP / "old-owner-answered")])
     def owned():
         ask = QDBusMessage.createMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
                                             "org.freedesktop.DBus", "NameHasOwner")
@@ -668,9 +675,14 @@ app.exec()
           "the wallpaper asks a screen saver that takes the name")
     released = wait_for(lambda: not owned(), 5000)
     ScreenSaver.active = False
+    asked_before = ScreenSaver.asked
     session_bus.registerService("org.freedesktop.ScreenSaver")
-    QTest.qWait(1500)
-    check(released and child.property("locked") is False,
+    check(released and wait_for(lambda: ScreenSaver.asked > asked_before and child.property("locked") is False, 5000),
+          "the new screen saver is asked and its answer unlocks the wallpaper")
+    (TMP / "old-owner-release").touch()
+    answered = wait_for(lambda: (TMP / "old-owner-answered").exists(), 5000)
+    QTest.qWait(500)
+    check(answered and child.property("locked") is False,
           "a late answer from a screen saver that gave up the name does not overwrite the new one's")
     old_owner.terminate()
     old_owner.wait(5)
