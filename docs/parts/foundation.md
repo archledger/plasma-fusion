@@ -138,8 +138,11 @@ about fourteen, stepped once per composited frame (`FrameAnimation`), with no de
 The drift pauses while nobody can see it or the machine should save power: on battery power (UPower's
 system state), while the session is locked, and while a maximized or full-screen window covers the
 desktop of that screen (on the current virtual desktop and activity, not minimized; "Show desktop"
-counts as uncovered). KWin keeps repainting a covered desktop: on the ThinkPad, plasmashell used
-19.0 % of a core with the drift visible and still 16.0 % under a maximized Kate. A wallpaper has no
+counts as uncovered). KWin keeps repainting a covered desktop. Measured on the ThinkPad (plasmashell
+CPU over 6 s, three runs, 1920x1200 at 60 Hz, mains power): before the pause the drift cost
+11.0-12.7 % of a core visible and 9.8-11.0 % under a maximized Kate, a 1080p30 video 17.8-19.2 % and
+16.7-17.8 %; with it both cost 0.0-0.2 % under the window, the static wallpaper's floor, and resume
+when it goes. A wallpaper has no
 containment API, so `CoverWatch.qml` reads the task manager's window list for the screen Qt reports
 for the wallpaper's own view, with the system card's rule; it is loaded through a Loader, so without
 the task manager module the wallpaper only loses the pause. Everything stops with Reduce Motion.
