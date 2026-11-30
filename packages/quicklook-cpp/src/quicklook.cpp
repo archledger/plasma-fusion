@@ -77,6 +77,11 @@ QuickLookItem::QuickLookItem(const QString &path, QObject *parent)
         } else if (isImage(mime)) {
             QImageReader reader(m_path);
             if (reader.canRead()) {
+                // The view shows the picture with autoTransform on, so the size it is compared
+                // against must be the transformed one: otherwise a JPEG rotated 90 or 270 by EXIF
+                // is measured with its axes swapped and the shrink decision is made on the wrong
+                // ones.
+                reader.setAutoTransform(true);
                 m_imageSize = reader.size();
                 m_kind = reader.imageCount() > 1 ? QStringLiteral("animation") : QStringLiteral("image");
             } else {
