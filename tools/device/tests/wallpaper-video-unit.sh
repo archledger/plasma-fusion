@@ -24,6 +24,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 TOOL=$HERE/../wallpaper-video.sh
 work=${1:-$(mktemp -d)}
 rm -rf "$work"
+mkdir -p "$work" && work=$(cd "$work" && pwd)   # absolute: the checks cd into subdirectories
 mkdir -p "$work/bin" "$work/home"
 PASS=0 FAIL=0
 ok() { PASS=$((PASS + 1)); echo "PASS $*"; }
