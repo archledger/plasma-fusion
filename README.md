@@ -94,10 +94,11 @@ package update; a notice tells you), `plasma-fusion status`, `plasma-fusion rest
 as it was before).
 
 After an update, log out and back in once before judging a change to window management. KWin keeps
-the Plasma Fusion window scripts (snap layouts, attach, placement, dynamic workspaces, tablet) as it
-loaded them at login, so a new version or a new default takes effect only at the next login.
-For snap layouts, placement and dynamic workspaces, reconfiguring KWin or turning the script off and
-on again under KWin Scripts in System Settings is not enough ([`docs/parts/kwin.md`](docs/parts/kwin.md)).
+the Plasma Fusion window scripts for snap layouts, placement, dynamic workspaces and the tablet
+posture as it loaded them at login, so a new version or a new default takes effect only at the next
+login; reconfiguring KWin or turning the script off and on again under KWin Scripts in System
+Settings is not enough. The attached-dialogs script is different: turning it off and on again there
+loads the new version without logging out ([`docs/parts/kwin.md`](docs/parts/kwin.md)).
 
 ## From the sources
 
