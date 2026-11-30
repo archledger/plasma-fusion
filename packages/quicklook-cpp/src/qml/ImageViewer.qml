@@ -21,6 +21,8 @@ Item {
         height: picture.implicitHeight,
         paintedWidth: Math.round(picture.paintedWidth),
         paintedHeight: Math.round(picture.paintedHeight),
+        boxWidth: Math.round(picture.width),
+        boxHeight: Math.round(picture.height),
         animated: item.kind === "animation"
     }) : ({})
     readonly property string extra: ""
@@ -41,9 +43,17 @@ Item {
             cache: false
             smooth: true
             mipmap: true
-            // Decoded at the size it is shown (a large photo does not need all its pixels).
-            sourceSize: Qt.size(Math.max(1, width * Screen.devicePixelRatio), Math.max(1, height * Screen.devicePixelRatio))
-            fillMode: implicitWidth > width || implicitHeight > height ? Image.PreserveAspectFit : Image.Pad
+            // Whether to scale down, from the picture's own size as the file gives it: the decoded
+            // size (implicitWidth) follows sourceSize and fillMode, so a choice made from it fed
+            // back into itself ("Binding loop detected for property fillMode") and left a drawing
+            // decoded out of proportion. A drawing (SVG) loses nothing when scaled up: it is fitted.
+            readonly property bool shrink: viewer.item.mimeType.startsWith("image/svg")
+                || viewer.item.imageSize.width > width || viewer.item.imageSize.height > height
+            // A picture that is scaled down is decoded at the size it is shown (a large photo does
+            // not need all its pixels); one that is not keeps its own.
+            sourceSize: shrink ? Qt.size(Math.max(1, width * Screen.devicePixelRatio), Math.max(1, height * Screen.devicePixelRatio))
+                               : undefined
+            fillMode: shrink ? Image.PreserveAspectFit : Image.Pad
         }
     }
     Component {

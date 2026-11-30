@@ -26,6 +26,8 @@ def png(path, w, h):
         f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
                 + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 png(s + "/picture.png", 64, 48)
+# Larger than the window: for the scaled run below.
+png(s + "/large.png", 1600, 1000)
 
 # Two frames of one pixel (black, then white), looping.
 frame = lambda data: bytes.fromhex("21f904000a000000" "2c00000000010001" "0000") + bytes.fromhex(data)
@@ -115,6 +117,9 @@ rep, _ = entry("moving.gif", "imageViewer")
 check(rep.get("status") == "ready" and rep.get("animated") is True, "moving.gif: plays as an animation")
 rep, _ = entry("drawing.svg", "imageViewer")
 check(rep.get("status") == "ready" and rep.get("paintedWidth", 0) > 0, "drawing.svg: drawn")
+check(abs(rep.get("paintedWidth", 0) / max(1, rep.get("paintedHeight", 0)) - 32 / 24) < 0.02
+      and rep.get("paintedWidth", 0) <= rep.get("boxWidth", 0) + 1 and rep.get("paintedHeight", 0) <= rep.get("boxHeight", 0) + 1,
+      "drawing.svg: fitted to the viewer with its 4:3 kept (%s)" % json.dumps(rep))
 rep, e = entry("notes.txt", "textViewer")
 check(e.get("copied") == "Hello Plasma Fusion\nsecond line \u20ac\n", "notes.txt: Copy puts the selected text on the clipboard (%r)" % e.get("copied"))
 check(rep.get("length") == len("Hello Plasma Fusion\nsecond line €\n") and rep.get("truncated") is False, "notes.txt: all of its text")
@@ -156,5 +161,36 @@ import json, sys
 e = json.load(open(sys.argv[1]))[0]
 ok = e["viewer"] == "fileViewer" and e["ready"] and e["report"].get("thumbnail") is True
 print(("PASS " if ok else "FAIL ") + "notes.txt without its viewer: the file view with KIO's thumbnail (%s)" % json.dumps(e)[:300])
+PY
+
+# Pictures at a fractional scale (4/3, the ThinkPad's 1920 x 1200 at 1440 x 900): one larger than
+# the window is scaled down into the viewer's area, the small one is not scaled up, and the choice
+# between the two settles once. On the device the choice followed the decoded size, which follows
+# the choice: "Binding loop detected for property "fillMode"" for every large picture.
+env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK/home/.cache" \
+  XDG_DATA_HOME="$WORK/home/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
+  QT_SCALE_FACTOR=1.3333333333 \
+  dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/scaled.json" "$S/picture.png" "$S/large.png" \
+  >"$WORK/scaled.log" 2>&1 || { echo "the application failed (scaled):"; cat "$WORK/scaled.log"; exit 1; }
+python3 - "$WORK/scaled.json" "$WORK/scaled.log" "$WORK/app.log" <<'PY' || first=1
+import json, sys
+r = {e["name"]: e for e in json.load(open(sys.argv[1]))}
+failed = 0
+def check(ok, what):
+    global failed
+    print(("PASS " if ok else "FAIL ") + what)
+    failed += not ok
+small = r.get("picture.png", {}).get("report", {})
+check(small.get("paintedWidth") == 64 and small.get("paintedHeight") == 48,
+      "scaled: picture.png drawn at its own 64 x 48, not scaled up (%s)" % json.dumps(small))
+big = r.get("large.png", {}).get("report", {})
+fits = (0 < big.get("paintedWidth", 0) <= big.get("boxWidth", 0) + 1
+        and 0 < big.get("paintedHeight", 0) <= big.get("boxHeight", 0) + 1)
+aspect = big.get("paintedWidth", 0) / max(1, big.get("paintedHeight", 0))
+check(fits and abs(aspect - 1.6) < 0.02, "scaled: large.png scaled down into the viewer, 16:10 kept (%s)" % json.dumps(big))
+for path in sys.argv[2:]:
+    loops = [line.strip() for line in open(path, errors="replace") if "Binding loop" in line]
+    check(not loops, "%s: no binding loop (%s)" % (path.rsplit("/", 1)[-1], loops[:2]))
+sys.exit(1 if failed else 0)
 PY
 exit "$first"
