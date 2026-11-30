@@ -14,6 +14,8 @@
 #             keeps turning (kcmctl's heartbeat), and the video is set when the fit ends;
 #   apply     Apply runs while the fit runs, and the fit ends while Apply waits for a slow shell:
 #             the page is not busy once both have ended (Apply put back the busy it found);
+#   reload    a watched setting changes while the fit runs: the page shows it once the fit ends
+#             (the reload it skipped while busy was never made again);
 #   unload    the page is left while the fit runs: the fit tool is told to stop (SIGTERM, so it can
 #             stop its encoder) and nothing is set;
 #   fails     the fit tool fails: its message is the page's error and the desktop is unchanged.
@@ -32,7 +34,9 @@ DESKTOP='{"desktops": [{"screen": 0, "wallpaperPlugin": "org.kde.image", "config
 
 # run CASE FITTED SLEEP STATUS COMMANDS...: one module session; the stand-in plasma-fusion sleeps
 # SLEEP seconds, then prints "fitted: FITTED" (making the file) and exits with STATUS, or prints
-# a failure and exits with STATUS when it is not 0. LAYOUT, when set, is the stand-in shell's layout.
+# a failure and exits with STATUS when it is not 0. SLEEP "gate" instead waits (up to 20 s) until
+# the stand-in shell holds a script ("fakeshell: script N waits"). LAYOUT, when set, is the
+# stand-in shell's layout.
 run() {
   local name=$1 fitted=$2 sleep=$3 status=$4
   shift 4
@@ -47,8 +51,13 @@ run() {
 printf '%s\n' "\$@" >"$w/stub.args"
 echo \$\$ >"$w/stub.pid"
 trap 'echo terminated >"$w/stub.terminated"; exit 143' TERM
-sleep $sleep &
-wait
+if [ "$sleep" = gate ]; then
+  for _ in \$(seq 1 400); do grep -q "fakeshell: script [0-9]* waits" "$w/fakeshell.log" && break; sleep 0.05; done
+  echo gate >"$w/stub.gate"
+else
+  sleep $sleep &
+  wait
+fi
 fitted=\$(cat "$w/fitted.path")
 echo "source:  clip.mp4 (h264,3840,2160)"
 if [ $status -ne 0 ]; then
@@ -119,16 +128,25 @@ expect async "not busy once it ends" is "$(nth async busy 3)" false
 expect async "the video is set when it ends" is "$(desktop async)" "$(set_to "$work/async/cache/clip-fitted.mp4")"
 expect async "the page says so" has "$(value async infoText)" "set as the wallpaper"
 
-# The fit ends 0.5 s in; from its second script on the shell answers 1.5 s late, so Apply (dock
-# magnification changed, a script to the shell) is still waiting when the fit's finish runs in its
-# loop. A bounded wait, not waitidle: the old code stayed busy for good.
+# From its second script on the shell answers 1.5 s late; the fit ends only once the shell holds
+# Apply's script (dock magnification changed), so its finish runs inside Apply's wait. The wait for
+# the page to be idle is bounded: the old code stayed busy for good.
 SLOW='{"scriptDelayMs": 1500, "slowFrom": 2, "panels": [{"location": "bottom", "widgets": ["org.plasmafusion.dock"]}], "desktops": [{"screen": 0, "wallpaperPlugin": "org.kde.image", "config": {"Wallpaper/org.kde.image/General/Image": "file:///old.png"}}]}'
-LAYOUT=$SLOW run apply "$work/apply/cache/clip-fitted.mp4" 0.5 0 waitshell \
+LAYOUT=$SLOW run apply "$work/apply/cache/clip-fitted.mp4" gate 0 waitshell \
   "call fitWallpaperVideo /videos/clip.mp4" "get busy" "set magnify false" save \
-  "wait 6000" "get busy" "get infoText"
+  "waitidle 10000" "get busy" "get infoText"
 expect apply "the page is busy while the fit runs" is "$(nth apply busy 1)" true
+expect apply "the fit ended while the shell held Apply's script" test -f "$work/apply/stub.gate"
 expect apply "not busy once the fit and Apply have ended" is "$(nth apply busy 2)" false
 expect apply "the video is set" has "$(desktop apply)" "General/Video=$work/apply/cache/clip-fitted.mp4"
+
+run reload "$work/reload/cache/clip-fitted.mp4" 3 0 waitshell "get reduceMotion" \
+  "call fitWallpaperVideo /videos/clip.mp4" "sh date +%s%3N >>@W@/times" \
+  "sh kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --notify 0" "wait 800" \
+  "sh date +%s%3N >>@W@/times" "get busy" "waitidle 10000" "wait 1000" "get reduceMotion" "get errorText" "get infoText"
+expect reload "motion is not reduced at first" is "$(nth reload reduceMotion 1)" false
+expect reload "the change came while the fit ran" is "$(nth reload busy 1)" true
+expect reload "the page shows it once the fit has ended" is "$(nth reload reduceMotion 2)" true
 
 run unload "$work/unload/cache/clip-fitted.mp4" 30 0 waitshell "call fitWallpaperVideo /videos/clip.mp4" "wait 300" \
   unload "wait 1500"

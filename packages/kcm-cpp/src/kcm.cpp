@@ -152,7 +152,12 @@ PlasmaFusionKcm::PlasmaFusionKcm(QObject *parent, const KPluginMetaData &metaDat
     m_reloadTimer.setInterval(400);
     connect(&m_reloadTimer, &QTimer::timeout, this, [this] {
         updateEnvironment();
-        if (m_saving || busy() || isSaveNeeded()) {
+        if (busy()) {
+            // Read again when the action or the fit ends (busyMayHaveChanged).
+            m_reloadDeferred = true;
+            return;
+        }
+        if (m_saving || isSaveNeeded()) {
             return;
         }
         State state = m_current;
@@ -1044,6 +1049,10 @@ void PlasmaFusionKcm::busyMayHaveChanged(bool before)
         return;
     }
     Q_EMIT busyChanged();
+    if (!busy() && m_reloadDeferred) {
+        m_reloadDeferred = false;
+        m_reloadTimer.start();
+    }
     if (!busy() && !m_saving && m_shellStateDeferred) {
         m_shellStateDeferred = false;
         requestShellState();
