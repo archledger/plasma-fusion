@@ -27,7 +27,9 @@ installs, then checks:
       configuration (after a switch from another wallpaper that is the other plugin's);
   6b. main.qml reads the lock state when it starts (a shell restarted while the session is locked
       kept playing behind the lock screen), and a later ActiveChanged still wins. This runs on a
-      private session bus the test starts, with a stand-in org.freedesktop.ScreenSaver.
+      private session bus the test starts, with a stand-in org.freedesktop.ScreenSaver;
+  6c. a screen saver that gives up the name and answers late does not overwrite the state its
+      replacement gave (a second process plays the old owner).
 """
 import atexit
 import os
@@ -630,6 +632,48 @@ if child is not None:
     check(wait_for(lambda: child.property("locked") is True, 2000), "and locking again")
     active_changed(False)
     wait_for(lambda: child.property("locked") is False, 2000)
+    # 6c: the screen saver is replaced while the wallpaper's question to the old one is unanswered.
+    # The old owner (another process) gives up the name when asked, stays on the bus and answers
+    # "locked" late; the new owner (this process) answers "unlocked". The late answer is about a
+    # registration that is gone and must not win.
+    session_bus.unregisterService("org.freedesktop.ScreenSaver")
+    old_owner = subprocess.Popen([sys.executable, "-c", """
+import sys, time
+from PySide6.QtCore import ClassInfo, QCoreApplication, QObject, Slot
+from PySide6.QtDBus import QDBusConnection
+app = QCoreApplication(sys.argv)
+bus = QDBusConnection.sessionBus()
+@ClassInfo({"D-Bus Interface": "org.freedesktop.ScreenSaver"})
+class Old(QObject):
+    @Slot(result=bool)
+    def GetActive(self):
+        open(sys.argv[1], "w").close()
+        bus.unregisterService("org.freedesktop.ScreenSaver")
+        time.sleep(0.8)
+        return True
+old = Old()
+bus.registerObject("/ScreenSaver", old, QDBusConnection.ExportAllSlots)
+bus.registerService("org.freedesktop.ScreenSaver")
+app.exec()
+""", str(TMP / "old-owner-asked")])
+    def owned():
+        ask = QDBusMessage.createMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                            "org.freedesktop.DBus", "NameHasOwner")
+        ask.setArguments(["org.freedesktop.ScreenSaver"])
+        reply = session_bus.call(ask)
+        return bool(reply.arguments()) and reply.arguments()[0] is True
+
+    # It lets go of the name as soon as the wallpaper asks it; then this process takes it back.
+    check(wait_for(lambda: (TMP / "old-owner-asked").exists(), 5000),
+          "the wallpaper asks a screen saver that takes the name")
+    released = wait_for(lambda: not owned(), 5000)
+    ScreenSaver.active = False
+    session_bus.registerService("org.freedesktop.ScreenSaver")
+    QTest.qWait(1500)
+    check(released and child.property("locked") is False,
+          "a late answer from a screen saver that gave up the name does not overwrite the new one's")
+    old_owner.terminate()
+    old_owner.wait(5)
 # main.qml's own configuration bindings report a null configuration here (this harness has no
 # containment to hand one over), so the whole-run check covers the scene and the cover watch.
 bad = [m for m in qml_messages if ("AmbientScene.qml" in m or "CoverWatch.qml" in m)

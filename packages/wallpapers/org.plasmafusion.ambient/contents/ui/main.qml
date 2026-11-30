@@ -91,7 +91,8 @@ WallpaperItem {
     // shell restarted behind the lock screen) asks for the state, or it would play the video and
     // the drift behind the lock until the next unlock (measured on the ThinkPad: 6-8 % of a core).
     // The question is asked whenever the screen saver appears on the bus, as the system card does.
-    // An answer that comes after a newer ActiveChanged is older news and is dropped.
+    // An answer that comes after a newer ActiveChanged or a change of registration is older news
+    // and is dropped.
     property int lockSignals: 0
     function readLockState(): void {
         if (!screenSaverService.registered) {
@@ -115,8 +116,13 @@ WallpaperItem {
         id: screenSaverService
         busType: DBus.BusType.Session
         watchedService: "org.freedesktop.ScreenSaver"
-        // Asked only while the service is there, so the call never starts one.
-        onRegisteredChanged: root.readLockState()
+        // Asked only while the service is there, so the call never starts one. A new registration
+        // is newer news too: an answer still coming from the screen saver that gave up the name
+        // (it can stay on the bus and answer late) must not overwrite the new one's.
+        onRegisteredChanged: {
+            root.lockSignals++;
+            root.readLockState();
+        }
         Component.onCompleted: root.readLockState()
     }
 
