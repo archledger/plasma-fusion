@@ -661,6 +661,9 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %license LICENSES/GPL-2.0-or-later.txt
 %doc packages/navigation-cpp/README.md
 %{_datadir}/kwin/effects/plasmafusion_navigation/
+# The module's parent, so that removing the package does not leave it behind
+# (packaging/check-owned-dirs.py).
+%dir %{_qt6_qmldir}/org/plasmafusion
 %{_qt6_qmldir}/org/plasmafusion/navigation/
 %{_datadir}/plasma-fusion/built-against/navigation
 
