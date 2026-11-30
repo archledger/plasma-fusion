@@ -155,6 +155,12 @@ Item {
         driftEase.start();
     }
     onDriftingChanged: updateDrift()
+    // Still chosen while a settle runs: it ends at rest now rather than finishing the push-in.
+    onMotionChanged: {
+        if (motion === "off" && animating) {
+            play();
+        }
+    }
     onAnimateChanged: updateDrift()
     onDriftAmountChanged: applyDrift()
     Component.onCompleted: updateDrift()
@@ -211,10 +217,11 @@ Item {
     }
 
     // The settle (one bounded cycle, tokens only). The scene arrives pushed in slightly and fades
-    // up, then stops; while it rests this does nothing at all.
+    // up, then stops; while it rests this does nothing at all. Still ("off") plays no settle either,
+    // as its settings page and the docs say: neither the settle nor the drift.
     function play(): void {
         settle.stop();
-        if (!animate) {
+        if (!animate || motion === "off") {
             scale = 1.0;
             opacity = 1.0;
             animating = false;
