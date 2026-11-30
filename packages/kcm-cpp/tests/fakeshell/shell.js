@@ -30,9 +30,13 @@
 //   slowFrom          just started), from the slowFrom-th script on (default 1: every script)
 //   failScripts       a script holding this text gets an error reply instead (a shell whose script
 //                     fails or times out), as plasmashell answers a failing script
+//   desktops          [{ screen, wallpaperPlugin, config }]: the desktops desktops() lists, with
+//                     their wallpaper plugin and configuration ("Group/Group/key" to a value); when
+//                     there are any, the state file ends with one line per desktop:
+//                     "desktop 0 org.kde.image{Wallpaper/org.kde.image/General/Image=...}"
 
 var state = { panels: [], nextId: 100, known: [], failAdd: [], insert: "x", listDelayMs: 0, showOpacity: false, showHeight: false, showHiding: false, showConfig: false,
-              scriptDelayMs: 0, slowFrom: 1, scripts: 0, failScripts: "" };
+              scriptDelayMs: 0, slowFrom: 1, scripts: 0, failScripts: "", desktops: [] };
 var knownWidgetTypes = [];
 var screenCount = 1;
 
@@ -78,6 +82,10 @@ function loadLayout(text) {
     state.scriptDelayMs = layout.scriptDelayMs || 0;
     state.slowFrom = layout.slowFrom || 1;
     state.failScripts = layout.failScripts || "";
+    state.desktops = (layout.desktops || []).map(function (d) {
+        return { id: state.nextId++, screen: d.screen === undefined ? 0 : d.screen,
+                 wallpaperPlugin: d.wallpaperPlugin || "org.kde.image", config: d.config || {} };
+    });
     knownWidgetTypes = state.known.slice();
     screenCount = layout.screens !== undefined ? layout.screens : state.panels.reduce(function (n, p) {
         return Math.max(n, p.screen + 1);
@@ -195,8 +203,27 @@ function panels() {
     return state.panels.map(panelObject);
 }
 
+function desktopObject(desktop) {
+    var o = {
+        get id() { return desktop.id; },
+        get screen() { return desktop.screen; },
+        get wallpaperPlugin() { return desktop.wallpaperPlugin; },
+        set wallpaperPlugin(plugin) { desktop.wallpaperPlugin = String(plugin); },
+        currentConfigGroup: [],
+        readConfig: function (key, fallback) {
+            var v = desktop.config[o.currentConfigGroup.join("/") + "/" + key];
+            return v === undefined ? fallback : v;
+        },
+        writeConfig: function (key, value) {
+            desktop.config[o.currentConfigGroup.join("/") + "/" + key] = value;
+        },
+        reloadConfig: function () {}
+    };
+    return o;
+}
+
 function desktops() {
-    return [];
+    return state.desktops.map(desktopObject);
 }
 
 function print(text) {
@@ -218,5 +245,8 @@ function dumpLayout() {
             }
             return name + "{" + keys.map(function (k) { return k + "=" + w.config[k]; }).join(",") + "}";
         }).join(" ");
-    }).join("\n") + "\n";
+    }).concat(state.desktops.map(function (d) {
+        var keys = Object.keys(d.config).sort();
+        return "desktop " + d.screen + " " + d.wallpaperPlugin + "{" + keys.map(function (k) { return k + "=" + d.config[k]; }).join(",") + "}";
+    })).join("\n") + "\n";
 }

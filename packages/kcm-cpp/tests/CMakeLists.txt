@@ -7,7 +7,8 @@
 # fuzz-kcmctl.sh runs it with random configuration files and commands, saving included, still in a
 # scratch HOME and with stand-ins for the programs the module starts. meters-switch.sh turns the
 # system meters switch on and off against fakeshell, a stand-in Plasma shell, and shell-panels.sh
-# changes the panels against it; run-power-tier.sh runs the module with the power service against
+# changes the panels against it, and fit-video.sh fits a video for the wallpaper against it with a
+# stand-in plasma-fusion; run-power-tier.sh runs the module with the power service against
 # a stand-in plasmashell, run-reset-layout.sh its layout reset, run-settings-file.sh its settings
 # file (export and import) and run-gestures.sh its touchpad gestures.
 
@@ -41,6 +42,13 @@ if(DBUS_RUN_SESSION)
              COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/shell-panels.sh" $<TARGET_FILE:kcmctl> $<TARGET_FILE:fakeshell>
                      "${CMAKE_BINARY_DIR}/bin" "${CMAKE_CURRENT_BINARY_DIR}/kcmctl-panels")
     set_tests_properties(kcmctl-panels PROPERTIES TIMEOUT 300)
+    # "Fit a video to this screen" against the stand-in shell and a stand-in plasma-fusion
+    # (fit-video.sh): a quote or a crafted name in the fitted path, the page not freezing while the
+    # fit runs, leaving the page stopping it, and a failing fit.
+    add_test(NAME kcmctl-fitvideo
+             COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/fit-video.sh" $<TARGET_FILE:kcmctl> $<TARGET_FILE:fakeshell>
+                     "${CMAKE_BINARY_DIR}/bin" "${CMAKE_CURRENT_BINARY_DIR}/kcmctl-fitvideo")
+    set_tests_properties(kcmctl-fitvideo PROPERTIES TIMEOUT 300)
     # The module with the power service at a held tier (run-power-tier.sh): a stand-in plasmashell
     # and KWin from packages/powerfx/tests, which need node and python3's GObject bindings.
     find_program(NODE_EXECUTABLE node)

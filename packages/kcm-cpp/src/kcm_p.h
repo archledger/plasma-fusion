@@ -62,6 +62,11 @@ inline constexpr int s_dbusTimeout = 5000;
 // the page reported an error for it. The page waits without freezing (evaluateShellScript).
 inline constexpr int s_shellTimeout = 25000;
 inline constexpr int s_toolTimeout = 60000;
+// A video fit (wallpaper-video fit) encodes the whole clip in software: minutes for a long or 4K one
+// on a laptop. It runs without blocking the page, so the limit only catches a fit that hangs.
+inline constexpr int s_fitTimeout = 30 * 60 * 1000;
+// After SIGTERM the fit tool stops its encoder and removes the unfinished file; then SIGKILL.
+inline constexpr int s_fitStopGrace = 3000;
 
 inline QDBusMessage shellScriptMessage(const QString &script)
 {

@@ -27,6 +27,7 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <memory>
 
 using namespace Qt::StringLiterals;
 using namespace PlasmaFusion;
@@ -91,6 +92,14 @@ QString PlasmaFusion::jsString(const QString &value)
             break;
         case '\n':
             out += u"\\n"_s;
+            break;
+        // Line and paragraph separators end a string literal for QJSEngine (Qt 6.11.2), which
+        // plasmashell runs desktop scripts in.
+        case 0x2028:
+            out += u"\\u2028"_s;
+            break;
+        case 0x2029:
+            out += u"\\u2029"_s;
             break;
         default:
             if (c.unicode() < 0x20) {
@@ -224,7 +233,12 @@ PlasmaFusionKcm::PlasmaFusionKcm(QObject *parent, const KPluginMetaData &metaDat
     }
 }
 
-PlasmaFusionKcm::~PlasmaFusionKcm() = default;
+PlasmaFusionKcm::~PlasmaFusionKcm()
+{
+    // Leaving the page (System Settings deletes the module) stops a fit still running: QProcess's
+    // own destructor would SIGKILL the tool and leave its encoder running.
+    stopWallpaperVideoFit();
+}
 
 template<typename T>
 void PlasmaFusionKcm::setField(T State::*field, T value)
@@ -1760,19 +1774,77 @@ bool PlasmaFusionKcm::fitWallpaperVideo(const QString &sourcePath)
         addError(i18nc("@info", "plasma-fusion was not found."));
         return false;
     }
-    QProcess process;
-    process.setProcessChannelMode(QProcess::MergedChannels);
-    process.start(tool, {u"wallpaper-video"_s, u"fit"_s, path});
-    if (!process.waitForStarted(s_dbusTimeout) || !process.waitForFinished(s_toolTimeout)) {
-        process.kill();
-        process.waitForFinished(1000);
-        addError(i18nc("@info", "Fitting the video did not finish in time."));
+    if (m_fitProcess) {
+        addError(i18nc("@info", "A video is already being fitted."));
         return false;
     }
-    const QString output = QString::fromLocal8Bit(process.readAll()).trimmed();
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+    // Encoding takes from seconds to minutes: the page keeps working (busy) and the result is
+    // handled when the tool ends. Waiting here froze System Settings for the whole encode and
+    // killed any encode longer than a minute.
+    auto *process = new QProcess(this);
+    m_fitProcess = process;
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    auto *deadline = new QTimer(process);
+    deadline->setSingleShot(true);
+    auto timedOut = std::make_shared<bool>(false);
+    connect(deadline, &QTimer::timeout, process, [process, timedOut] {
+        *timedOut = true;
+        process->terminate();
+        QTimer::singleShot(s_fitStopGrace, process, [process] {
+            process->kill();
+        });
+    });
+    connect(process, &QProcess::finished, this, [this, process, timedOut] {
+        finishWallpaperVideoFit(process, *timedOut);
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            addError(i18nc("@info", "plasma-fusion could not be started."));
+            process->deleteLater();
+            setBusy(false);
+        }
+    });
+    setErrorText(QString());
+    setBusy(true);
+    setInfoText(i18nc("@info", "Fitting the video to this screen…"));
+    process->start(tool, {u"wallpaper-video"_s, u"fit"_s, path});
+    deadline->start(s_fitTimeout);
+    return true;
+}
+
+void PlasmaFusionKcm::stopWallpaperVideoFit()
+{
+    QProcess *process = m_fitProcess;
+    if (!process) {
+        return;
+    }
+    m_fitProcess = nullptr;
+    process->disconnect(this);
+    // SIGTERM first: the tool then stops its encoder and removes the unfinished file.
+    process->terminate();
+    if (!process->waitForFinished(s_fitStopGrace)) {
+        process->kill();
+        process->waitForFinished(1000);
+    }
+    delete process;
+}
+
+void PlasmaFusionKcm::finishWallpaperVideoFit(QProcess *process, bool timedOut)
+{
+    process->deleteLater();
+    if (m_fitProcess == process) {
+        m_fitProcess = nullptr;
+    }
+    setBusy(false);
+    setInfoText({});
+    if (timedOut) {
+        addError(i18nc("@info", "Fitting the video did not finish in time."));
+        return;
+    }
+    const QString output = QString::fromLocal8Bit(process->readAll()).trimmed();
+    if (process->exitStatus() != QProcess::NormalExit || process->exitCode() != 0) {
         addError(output.isEmpty() ? i18nc("@info", "The video could not be fitted.") : output);
-        return false;
+        return;
     }
     // The tool prints "fitted: PATH", or "already fitted: PATH" when the cache already has it; both
     // are success. Taking everything after the first colon handles either.
@@ -1784,21 +1856,21 @@ bool PlasmaFusionKcm::fitWallpaperVideo(const QString &sourcePath)
     }
     if (fitted.isEmpty() || !QFileInfo::exists(fitted)) {
         addError(i18nc("@info", "The fit tool did not produce a file."));
-        return false;
+        return;
     }
-    QString escaped = fitted;
-    escaped.replace(QLatin1Char('\\'), QStringLiteral("\\\\")).replace(QLatin1Char('"'), QStringLiteral("\\\""));
+    // The path is data: a JavaScript string literal (jsString), never text between quotes of the
+    // script. A quote in a file name broke the script, and a crafted name could add statements.
     const QString script = QStringLiteral(
                                "var ds = desktops();"
                                " for (var i = 0; i < ds.length; i++) {"
                                " var d = ds[i];"
                                " d.wallpaperPlugin = 'org.plasmafusion.ambient';"
                                " d.currentConfigGroup = ['Wallpaper', 'org.plasmafusion.ambient', 'General'];"
-                               " d.writeConfig('Video', '%1');"
+                               " d.writeConfig('Video', %1);"
                                " d.writeConfig('Image', '');"
                                " d.reloadConfig();"
                                " }")
-                               .arg(escaped);
+                               .arg(jsString(fitted));
     QDBusMessage message = QDBusMessage::createMethodCall(u"org.kde.plasmashell"_s, u"/PlasmaShell"_s, u"org.kde.PlasmaShell"_s, u"evaluateScript"_s);
     QVariantList arguments;
     arguments << script;
@@ -1806,10 +1878,9 @@ bool PlasmaFusionKcm::fitWallpaperVideo(const QString &sourcePath)
     const QDBusMessage reply = QDBusConnection::sessionBus().call(message, QDBus::Block, s_dbusTimeout);
     if (reply.type() != QDBusMessage::ReplyMessage) {
         addError(i18nc("@info", "The fitted video could not be set as the wallpaper."));
-        return false;
+        return;
     }
     setInfoText(i18nc("@info", "The video was fitted to this screen and set as the wallpaper."));
-    return true;
 }
 
 bool PlasmaFusionKcm::applyStyle(int style)
