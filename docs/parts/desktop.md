@@ -177,6 +177,18 @@ the notification. `scen-home3.sh` (H2): a 70 px drag does nothing, a 300 px swip
 sheet with the search focused and the keyboard visible (KWin `VirtualKeyboard` visible and active),
 page flicks and taps unchanged.
 
+## Card contrast floor (2026-11-30)
+
+The applet container in `main.qml` draws a rounded underlay (the style's card radius, 18) under a
+widget's frame when the widget has the standard background and the wallpaper is not Plasma Fusion's
+own art; `root.fusionArtWallpaper` reads the containment's `wallpaper` item (its plugin and its
+`Image` / `Video` keys, in the binding, so a change of picture is followed at once).
+`code/backdrop.js` holds the rule and the colours, `tests/backdrop.test.js` (node, in
+`76-desktop.sh`) the cases and the contrast check against `gen_plasma_style.py` and the cards'
+`CardPalette.qml`. The underlay is a child of the container itself, not of the content item: a child
+declared in the container goes to the content item, which is inset by the frame's margins. Why and
+what it measured: docs/parts/desktop-cards.md.
+
 ## Open (TABLET2 H1/H2 remainder)
 
 - Folders, a widget stack per page; dragging an app across pages.
