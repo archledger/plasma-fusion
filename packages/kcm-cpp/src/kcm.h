@@ -509,6 +509,8 @@ private:
     void addError(const QString &text);
     void setInfoText(const QString &text);
     void setBusy(bool busy);
+    void setFitProcess(QProcess *process);
+    void busyMayHaveChanged(bool before);
     void onConfigChanged(const KConfigGroup &group, const QByteArrayList &names);
 
     bool applyStyle(int style);
@@ -620,9 +622,12 @@ private:
     int m_desktopCount = 1;
     int m_desktopRows = 2;
     int m_previousDesktopRows = 2;
+    // An action or a wait for the shell holds the page busy (setBusy); busy() is that or a running
+    // fit. The fit keeps its own share: a wait that puts back the busy it found must not undo the
+    // end of a fit that finished meanwhile.
     bool m_busy = false;
     bool m_saving = false;
-    // The running "wallpaper-video fit", if any (fitWallpaperVideo).
+    // The running "wallpaper-video fit", if any (fitWallpaperVideo); set through setFitProcess.
     QPointer<QProcess> m_fitProcess;
     void finishWallpaperVideoFit(QProcess *process, bool timedOut);
     void stopWallpaperVideoFit();

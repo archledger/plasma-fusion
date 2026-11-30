@@ -730,7 +730,7 @@ void PlasmaFusionKcm::requestShellState()
         if (request != m_shellRequest) {
             return;
         }
-        if (m_saving || m_busy) {
+        if (m_saving || busy()) {
             // Inside Apply or an action (waiting in evaluateShellScript): the state may already be
             // older than the change being made.
             m_shellStateDeferred = true;
@@ -1220,7 +1220,7 @@ bool PlasmaFusionKcm::applyDesktop(const State &before, const State &after)
 
 void PlasmaFusionKcm::restorePreviousDesktop()
 {
-    if (m_busy || !m_previousDesktopAvailable) {
+    if (busy() || !m_previousDesktopAvailable) {
         return;
     }
     setBusy(true);
@@ -1257,7 +1257,7 @@ QJsonObject PlasmaFusionKcm::widgetShortcuts(bool *ok)
 
 void PlasmaFusionKcm::resetLayout()
 {
-    if (m_busy || !m_shellRunning) {
+    if (busy() || !m_shellRunning) {
         return;
     }
     setBusy(true);

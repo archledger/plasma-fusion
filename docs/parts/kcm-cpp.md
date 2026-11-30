@@ -269,6 +269,11 @@ kwinrc, plasmafusionrc and the shell layout from a fusion-config.sh backup.
   the page opens and the meters' placement are asynchronous and use the same 25 s. A shell state
   answer that arrives while Apply or an action is running is read again after it. D-Bus calls to
   KWin and kglobalaccel keep 5 s.
+- A running video fit keeps the page busy on its own share (`busy` is "an action or a shell wait"
+  or "a fit"). Apply is not blocked by a fit, and a fit that ends while Apply waits for the shell
+  ends its share; the wait then puts back only its own. Until this change the wait put back the
+  `busy` it had found (`true`, from the fit), so the page stayed busy for good after both ended.
+  `tests/fit-video.sh` case `apply` covers it.
 - Light / Dark run `plasma-apply-lookandfeel` synchronously, like the Global Theme page applies a
   theme: System Settings waits about 1-2 s.
 - "From wallpaper" asks Plasma for the colour when chosen (a read: Plasma's own accent service

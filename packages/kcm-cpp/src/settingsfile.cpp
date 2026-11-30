@@ -473,7 +473,7 @@ bool PlasmaFusionKcm::settingsFileAvailable() const
 
 bool PlasmaFusionKcm::exportSettings(const QString &location)
 {
-    if (m_busy) {
+    if (busy()) {
         return false;
     }
     setErrorText(QString());
@@ -548,7 +548,7 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
 
 void PlasmaFusionKcm::importSettings(const QString &location)
 {
-    if (m_busy) {
+    if (busy()) {
         return;
     }
     setErrorText(QString());
