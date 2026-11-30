@@ -578,6 +578,19 @@ ContainmentItem {
                     }
                 }
 
+                // Plasma Fusion: the same for a card added while the desktop is being edited (it
+                // never sees the change above), and after the pointer leaves a card: Plasma closes
+                // the handle 500 ms after a hover ends even in edit mode
+                // (ItemContainer::hoverLeaveEvent, plasma-workspace 6.8.3), and a card losing focus
+                // closes it too (BasicAppletContainer). Leaving edit mode still closes every one.
+                function keepHandleWhileEditing(): void {
+                    if (!appletContainer.editMode && appletsLayout.editMode && Plasmoid.containment.corona.editMode) {
+                        appletContainer.editMode = true;
+                    }
+                }
+                Component.onCompleted: Qt.callLater(keepHandleWhileEditing)
+                onEditModeChanged: Qt.callLater(keepHandleWhileEditing)
+
                 onAppletChanged: {
                     applet.visible = true
                 }
