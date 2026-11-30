@@ -20,8 +20,13 @@ installs, then checks:
   5. the package's own main.qml loads, resolves the scene and starts the settle;
   3c. the drift's gates (battery, lock, a covering window, Reduce Motion), its ease out to the
       static wallpaper's exact pixels and its ramp back in, and the cover watch's window count;
-  3e. the video's gates, and that a closed gate keeps the video's paused frame instead of the scene.
+  3e. the video's gates, and that a closed gate keeps the video's paused frame instead of the scene;
+  4b. Still plays no settle, and choosing Still during one ends it at rest;
+  6b. main.qml reads the lock state when it starts (a shell restarted while the session is locked
+      kept playing behind the lock screen), and a later ActiveChanged still wins. This runs on a
+      private session bus the test starts, with a stand-in org.freedesktop.ScreenSaver.
 """
+import atexit
 import os
 import shutil
 import subprocess
@@ -69,8 +74,17 @@ for aspect in ("16x9", "16x10", "portrait"):
     shutil.copy2(SVG / f"PlasmaFusion-light-{aspect}.svg", TMP / "contents/images")
     shutil.copy2(SVG / f"PlasmaFusion-dark-{aspect}.svg", TMP / "contents/images_dark")
 
+# A private session bus with nothing activated on it (the repository's test bus configuration), so
+# the stand-in screen saver below is the only one, whatever session runs the test.
+BUS_CONF = ROOT / "packages/kwin/tests/offscreen/session-bus.conf"
+bus = subprocess.Popen(["dbus-daemon", f"--config-file={BUS_CONF}", "--nofork", "--print-address=1"],
+                       stdout=subprocess.PIPE, text=True)
+os.environ["DBUS_SESSION_BUS_ADDRESS"] = bus.stdout.readline().strip()
+atexit.register(bus.terminate)
+
 import PySide6.QtCore as QtCore  # noqa: E402
-from PySide6.QtCore import QMetaObject, QObject, QUrl  # noqa: E402
+from PySide6.QtCore import ClassInfo, QMetaObject, QObject, QUrl, Slot  # noqa: E402
+from PySide6.QtDBus import QDBusConnection, QDBusMessage  # noqa: E402
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPalette  # noqa: E402
 from PySide6.QtQuick import QQuickView  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -410,6 +424,25 @@ QTest.qWait(2600)
 check(scene.property("animating") is False and abs(float(scene.property("scale")) - 1.0) < 0.001,
       "a picture change mid-settle still ends at rest")
 
+# 4b: Still is still: no settle at login, unlock or a picture change (the docs promise "neither"),
+# and choosing Still while a settle runs ends it at rest. The other two settings keep the settle.
+scene.setProperty("motion", "off")
+play()
+QTest.qWait(60)
+check(scene.property("animating") is False, "with Still, play() starts no settle")
+check(abs(float(scene.property("scale")) - 1.0) < 0.001 and abs(float(scene.property("opacity")) - 1.0) < 0.001,
+      "with Still the scene is at rest and opaque")
+scene.setProperty("motion", "appearance")
+play()
+QTest.qWait(60)
+check(scene.property("animating") is True, "'Only when the desktop appears' still settles")
+scene.setProperty("motion", "off")
+QTest.qWait(60)
+check(scene.property("animating") is False and abs(float(scene.property("scale")) - 1.0) < 0.001
+      and abs(float(scene.property("opacity")) - 1.0) < 0.001,
+      "choosing Still during a settle ends it at rest")
+scene.setProperty("motion", "always")
+
 # 5: animations off: play() starts nothing, and the first frame is the resting one
 scene.setProperty("animate", False)
 play()
@@ -465,7 +498,31 @@ if cw is not None:
     QTest.qWait(50)
     check(cw.property("covered") is False, "closing it uncovers it")
 
-# 6: the wallpaper package's own main.qml loads, resolves the scene and plays it
+# 6: the wallpaper package's own main.qml loads, resolves the scene and plays it. A stand-in screen
+# saver on the private bus says the session is locked, as after a shell restart behind the lock.
+@ClassInfo({"D-Bus Interface": "org.freedesktop.ScreenSaver"})
+class ScreenSaver(QObject):
+    active = True
+
+    @Slot(result=bool)
+    def GetActive(self):
+        return ScreenSaver.active
+
+
+session_bus = QDBusConnection.sessionBus()
+saver = ScreenSaver()
+check(session_bus.registerObject("/ScreenSaver", saver, QDBusConnection.ExportAllSlots)
+      and session_bus.registerService("org.freedesktop.ScreenSaver"),
+      "the stand-in screen saver is on the private bus")
+
+
+def active_changed(active):
+    ScreenSaver.active = active
+    message = QDBusMessage.createSignal("/ScreenSaver", "org.freedesktop.ScreenSaver", "ActiveChanged")
+    message.setArguments([active])
+    session_bus.send(message)
+
+
 wall = QQuickView()
 wall.setResizeMode(QQuickView.SizeRootObjectToView)
 wall.setSource(QUrl.fromLocalFile(str(TMP / "contents/ui/main.qml")))
@@ -492,6 +549,17 @@ if child is not None:
         watch_item.setProperty("coveringWindows", 0)
         QTest.qWait(50)
         check(child.property("covered") is False, "and uncovering it reaches the scene too")
+    # 6b: started while the session is locked, the wallpaper knows it without waiting for a signal
+    check(wait_for(lambda: child.property("locked") is True, 2000),
+          "a wallpaper started while the session is locked reads it as locked")
+    check(child.property("videoAllowed") is False and child.property("drifting") is False,
+          "and neither the video nor the drift may run behind the lock screen")
+    active_changed(False)
+    check(wait_for(lambda: child.property("locked") is False, 2000), "unlocking reaches it")
+    active_changed(True)
+    check(wait_for(lambda: child.property("locked") is True, 2000), "and locking again")
+    active_changed(False)
+    wait_for(lambda: child.property("locked") is False, 2000)
 # main.qml's own configuration bindings report a null configuration here (this harness has no
 # containment to hand one over), so the whole-run check covers the scene and the cover watch.
 bad = [m for m in qml_messages if ("AmbientScene.qml" in m or "CoverWatch.qml" in m)

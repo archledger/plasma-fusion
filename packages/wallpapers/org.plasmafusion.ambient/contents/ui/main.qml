@@ -87,6 +87,39 @@ WallpaperItem {
         }
     }
 
+    // ActiveChanged only reports changes: a wallpaper made while the session is already locked (a
+    // shell restarted behind the lock screen) asks for the state, or it would play the video and
+    // the drift behind the lock until the next unlock (measured on the ThinkPad: 6-8 % of a core).
+    // The question is asked whenever the screen saver appears on the bus, as the system card does.
+    // An answer that comes after a newer ActiveChanged is older news and is dropped.
+    property int lockSignals: 0
+    function readLockState(): void {
+        if (!screenSaverService.registered) {
+            return;
+        }
+        const asked = lockSignals;
+        DBus.SessionBus.asyncCall({
+            "service": "org.freedesktop.ScreenSaver",
+            "path": "/ScreenSaver",
+            "iface": "org.freedesktop.ScreenSaver",
+            "member": "GetActive"
+        }, reply => {
+            if (asked === root.lockSignals) {
+                scene.locked = reply.value === true || String(reply.value) === "true";
+            }
+        }, () => {
+            // No answer: the signal below still reports the next change.
+        });
+    }
+    DBus.DBusServiceWatcher {
+        id: screenSaverService
+        busType: DBus.BusType.Session
+        watchedService: "org.freedesktop.ScreenSaver"
+        // Asked only while the service is there, so the call never starts one.
+        onRegisteredChanged: root.readLockState()
+        Component.onCompleted: root.readLockState()
+    }
+
     DBus.SignalWatcher {
         enabled: true
         busType: DBus.BusType.Session
@@ -96,6 +129,7 @@ WallpaperItem {
         // The module hands signal arguments over as typed values, not plain JavaScript ones.
         function dbusActiveChanged(active) {
             const locked = String(active) === "true" || active === true;
+            root.lockSignals++;
             // Never decode a video behind the lock screen, and settle again when it comes back.
             scene.locked = locked;
             if (!locked) {
