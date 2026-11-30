@@ -31,10 +31,15 @@ function text(value) {
     return value === undefined || value === null ? "" : String(value).trim();
 }
 
-// A Plasma Fusion wallpaper package, by name or by a path or URL inside one ("PlasmaFusion",
-// "/usr/share/wallpapers/PlasmaFusion-Glacier/", "file:///.../PlasmaFusion/contents/images/x.png").
+// A Plasma Fusion wallpaper package, by name or by a path or URL inside an installed one
+// ("PlasmaFusion", "/usr/share/wallpapers/PlasmaFusion-Glacier/",
+// "file:///.../wallpapers/PlasmaFusion/contents/images/x.png"). Packages live in a wallpapers/
+// directory (/usr/share/wallpapers, ~/.local/share/wallpapers); a folder of the user's own that is
+// called PlasmaFusion holds the user's pictures, which may be bright anywhere.
 function isFusionPackage(image) {
-    return /(^|\/)PlasmaFusion(-[A-Za-z]+)?(\/|$)/.test(text(image));
+    const value = text(image);
+    return /^PlasmaFusion(-[A-Za-z]+)?$/.test(value)
+        || /\/wallpapers\/PlasmaFusion(-[A-Za-z]+)?(\/|$)/.test(value);
 }
 
 // Whether the wallpaper is Plasma Fusion's own art, the backgrounds the card colours are checked

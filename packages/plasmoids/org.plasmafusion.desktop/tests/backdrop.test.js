@@ -43,6 +43,15 @@ assert.strictEqual(isFusionArt("org.kde.slideshow", {}), false, "slideshow");
 assert.strictEqual(isFusionArt("org.kde.color", { Color: "255,255,255" }), false, "plain colour");
 assert.strictEqual(isFusionArt("", {}), false, "no wallpaper item yet: the safe side");
 assert.strictEqual(isFusionPackage("PlasmaFusion-NightGrid"), true);
+// Only an installed wallpaper package counts: a user's own folder that happens to be called
+// PlasmaFusion holds the user's pictures, which may be white.
+assert.strictEqual(isFusionArt(image, { Image: "/home/u/Pictures/PlasmaFusion/white.png" }), false,
+                   "a picture in a user folder named PlasmaFusion");
+assert.strictEqual(isFusionArt(image, { Image: "file:///home/u/PlasmaFusion-Shots/white.png" }), false,
+                   "a picture in a user folder named like a package");
+assert.strictEqual(isFusionArt(image, { Image: "file:///home/u/.local/share/wallpapers/PlasmaFusion-Glacier/contents/images/1920x1200.png" }),
+                   true, "a per-user package's image");
+assert.strictEqual(isFusionPackage("/home/u/Pictures/PlasmaFusion"), false, "a folder outside wallpapers/");
 
 // --- The style and palette values the floor is computed for --------------------------------------
 const style = fs.readFileSync(path.join(root, "generators", "plasma-style", "gen_plasma_style.py"), "utf8");
