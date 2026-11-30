@@ -12,6 +12,8 @@
 #             whole name as its video and the statement never runs;
 #   async     the fit takes 2 s: the call returns at once, the page is busy meanwhile, the event loop
 #             keeps turning (kcmctl's heartbeat), and the video is set when the fit ends;
+#   apply     Apply runs while the fit runs, and the fit ends while Apply waits for a slow shell:
+#             the page is not busy once both have ended (Apply put back the busy it found);
 #   unload    the page is left while the fit runs: the fit tool is told to stop (SIGTERM, so it can
 #             stop its encoder) and nothing is set;
 #   fails     the fit tool fails: its message is the page's error and the desktop is unchanged.
@@ -30,14 +32,14 @@ DESKTOP='{"desktops": [{"screen": 0, "wallpaperPlugin": "org.kde.image", "config
 
 # run CASE FITTED SLEEP STATUS COMMANDS...: one module session; the stand-in plasma-fusion sleeps
 # SLEEP seconds, then prints "fitted: FITTED" (making the file) and exits with STATUS, or prints
-# a failure and exits with STATUS when it is not 0.
+# a failure and exits with STATUS when it is not 0. LAYOUT, when set, is the stand-in shell's layout.
 run() {
   local name=$1 fitted=$2 sleep=$3 status=$4
   shift 4
   local w=$work/$name
   mkdir -p "$w/home" "$w/config" "$w/data" "$w/cache" "$w/state" "$w/runtime" "$w/bin"
   chmod 700 "$w/runtime"
-  printf '%s\n' "$DESKTOP" >"$w/layout.json"
+  printf '%s\n' "${LAYOUT:-$DESKTOP}" >"$w/layout.json"
   printf '%s' "$fitted" >"$w/fitted.path"
   printf '%s\n' "$@" >"$w/commands"
   cat >"$w/bin/plasma-fusion" <<EOF
@@ -116,6 +118,17 @@ expect async "the event loop turns while the fit runs ($(nth async beats 2) beat
 expect async "not busy once it ends" is "$(nth async busy 3)" false
 expect async "the video is set when it ends" is "$(desktop async)" "$(set_to "$work/async/cache/clip-fitted.mp4")"
 expect async "the page says so" has "$(value async infoText)" "set as the wallpaper"
+
+# The fit ends 0.5 s in; from its second script on the shell answers 1.5 s late, so Apply (dock
+# magnification changed, a script to the shell) is still waiting when the fit's finish runs in its
+# loop. A bounded wait, not waitidle: the old code stayed busy for good.
+SLOW='{"scriptDelayMs": 1500, "slowFrom": 2, "panels": [{"location": "bottom", "widgets": ["org.plasmafusion.dock"]}], "desktops": [{"screen": 0, "wallpaperPlugin": "org.kde.image", "config": {"Wallpaper/org.kde.image/General/Image": "file:///old.png"}}]}'
+LAYOUT=$SLOW run apply "$work/apply/cache/clip-fitted.mp4" 0.5 0 waitshell \
+  "call fitWallpaperVideo /videos/clip.mp4" "get busy" "set magnify false" save \
+  "wait 6000" "get busy" "get infoText"
+expect apply "the page is busy while the fit runs" is "$(nth apply busy 1)" true
+expect apply "not busy once the fit and Apply have ended" is "$(nth apply busy 2)" false
+expect apply "the video is set" has "$(desktop apply)" "General/Video=$work/apply/cache/clip-fitted.mp4"
 
 run unload "$work/unload/cache/clip-fitted.mp4" 30 0 waitshell "call fitWallpaperVideo /videos/clip.mp4" "wait 300" \
   unload "wait 1500"

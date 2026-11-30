@@ -152,7 +152,7 @@ PlasmaFusionKcm::PlasmaFusionKcm(QObject *parent, const KPluginMetaData &metaDat
     m_reloadTimer.setInterval(400);
     connect(&m_reloadTimer, &QTimer::timeout, this, [this] {
         updateEnvironment();
-        if (m_saving || m_busy || isSaveNeeded()) {
+        if (m_saving || busy() || isSaveNeeded()) {
             return;
         }
         State state = m_current;
@@ -947,7 +947,7 @@ bool PlasmaFusionKcm::fusionLookAndFeel() const
 
 bool PlasmaFusionKcm::busy() const
 {
-    return m_busy;
+    return m_busy || !m_fitProcess.isNull();
 }
 
 void PlasmaFusionKcm::setSchemeAccent()
@@ -1026,9 +1026,25 @@ void PlasmaFusionKcm::setBusy(bool busy)
     if (busy == m_busy) {
         return;
     }
+    const bool before = this->busy();
     m_busy = busy;
+    busyMayHaveChanged(before);
+}
+
+void PlasmaFusionKcm::setFitProcess(QProcess *process)
+{
+    const bool before = busy();
+    m_fitProcess = process;
+    busyMayHaveChanged(before);
+}
+
+void PlasmaFusionKcm::busyMayHaveChanged(bool before)
+{
+    if (busy() == before) {
+        return;
+    }
     Q_EMIT busyChanged();
-    if (!busy && !m_saving && m_shellStateDeferred) {
+    if (!busy() && !m_saving && m_shellStateDeferred) {
         m_shellStateDeferred = false;
         requestShellState();
     }
@@ -1782,7 +1798,6 @@ bool PlasmaFusionKcm::fitWallpaperVideo(const QString &sourcePath)
     // handled when the tool ends. Waiting here froze System Settings for the whole encode and
     // killed any encode longer than a minute.
     auto *process = new QProcess(this);
-    m_fitProcess = process;
     process->setProcessChannelMode(QProcess::MergedChannels);
     auto *deadline = new QTimer(process);
     deadline->setSingleShot(true);
@@ -1802,11 +1817,13 @@ bool PlasmaFusionKcm::fitWallpaperVideo(const QString &sourcePath)
             addError(i18nc("@info", "plasma-fusion could not be started."));
             process->deleteLater();
             setInfoText(QString());
-            setBusy(false);
+            if (m_fitProcess == process) {
+                setFitProcess(nullptr);
+            }
         }
     });
     setErrorText(QString());
-    setBusy(true);
+    setFitProcess(process);
     setInfoText(i18nc("@info", "Fitting the video to this screen…"));
     process->start(tool, {u"wallpaper-video"_s, u"fit"_s, path});
     deadline->start(s_fitTimeout);
@@ -1834,9 +1851,8 @@ void PlasmaFusionKcm::finishWallpaperVideoFit(QProcess *process, bool timedOut)
 {
     process->deleteLater();
     if (m_fitProcess == process) {
-        m_fitProcess = nullptr;
+        setFitProcess(nullptr);
     }
-    setBusy(false);
     setInfoText({});
     if (timedOut) {
         addError(i18nc("@info", "Fitting the video did not finish in time."));
