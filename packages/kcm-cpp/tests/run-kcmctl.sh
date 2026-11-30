@@ -8,7 +8,10 @@
 # (session-bus.conf) and without display variables, so it reads and changes nothing of a real
 # session. Fails when the module does not load from PLUGIN_DIR, when kcmctl fails, or when the
 # properties are not read. The sh command runs too, as the meters and panels tests use it: kcmctl
-# must still see the end of its input afterwards (once spun forever in a sanitizer build).
+# must still see the end of its input afterwards. So must it with errno left at EINTR by the last
+# command (interrupted), as a signal leaves it: kcmctl read stdin through stdio, where Qt retries
+# fgetc while errno is EINTR and fgetc at the end of input does not touch errno, and it spun forever
+# after the commands of the asynchronous video fit in the sanitizer build (kcmctl-fitvideo).
 #
 #   run-kcmctl.sh KCMCTL PLUGIN_DIR WORKDIR
 set -euo pipefail
@@ -41,4 +44,14 @@ if [ "$values" -lt 40 ]; then
   echo "FAIL: $values property values read (two dumps should give more than 40)"
   exit 1
 fi
-echo "PASS: module loaded from $plugins, $values property values read"
+
+# A hang here is the failure: give it 30 s (each command takes milliseconds), not ctest's limit.
+status=0
+printf '%s\n' waitshell "get busy" interrupted |
+  timeout 30 dbus-run-session --config-file="$here/session-bus.conf" -- "$kcmctl" >"$work/eintr.log" 2>&1 || status=$?
+cat "$work/eintr.log"
+if [ "$status" -ne 0 ]; then
+  echo "FAIL: kcmctl did not end at the end of its input with errno left at EINTR (status $status, 124 = timeout)"
+  exit 1
+fi
+echo "PASS: module loaded from $plugins, $values property values read; the end of input ends kcmctl with errno at EINTR"
