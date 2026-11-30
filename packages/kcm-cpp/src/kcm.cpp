@@ -1801,6 +1801,7 @@ bool PlasmaFusionKcm::fitWallpaperVideo(const QString &sourcePath)
         if (error == QProcess::FailedToStart) {
             addError(i18nc("@info", "plasma-fusion could not be started."));
             process->deleteLater();
+            setInfoText(QString());
             setBusy(false);
         }
     });
