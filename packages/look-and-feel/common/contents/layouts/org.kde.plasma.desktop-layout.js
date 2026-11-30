@@ -492,12 +492,18 @@ function cardPlaces(cards, width, height) {
     }
     return places;
 }
-function geometries(places) {
+// `existing` is the value the key has now: a card the desktop already had (places[i].reused) keeps
+// its entry there, the place the user dragged it to, and gets the layout's place only for a shape
+// it has none for.
+function geometries(places, existing) {
     var value = "";
     for (var i = 0; i < places.length; ++i) {
         if (places[i].widget) {
-            value += "Applet-" + places[i].widget.id + ":" + places[i].x + "," + places[i].y + ","
-                   + places[i].card.width + "," + places[i].card.height + ",0;";
+            var kept = places[i].reused
+                ? new RegExp("(^|;)(Applet-" + places[i].widget.id + ":[^;]*;)").exec(existing || "") : null;
+            value += kept ? kept[2]
+                : "Applet-" + places[i].widget.id + ":" + places[i].x + "," + places[i].y + ","
+                  + places[i].card.width + "," + places[i].card.height + ",0;";
         }
     }
     return value;
@@ -552,9 +558,11 @@ if (cardDesktop !== null) {
     for (var h = 0; h < here.length; ++h) {
         // A new desktop widget's card takes exactly this rectangle (its padding is added later,
         // inside it). A card of that type the desktop already has - a second application of this
-        // layout, or one the user added by hand - is kept where it is instead of duplicated.
+        // layout, or one the user added by hand - is kept where it is, with its own settings,
+        // instead of duplicated.
         var already = desktop.widgets(here[h].card.plugin);
-        var widget = already && already.length > 0 ? already[0]
+        here[h].reused = !!(already && already.length > 0);
+        var widget = here[h].reused ? already[0]
             : desktop.addWidget(here[h].card.plugin, here[h].x, here[h].y, here[h].card.width, here[h].card.height);
         if (!widget || typeof widget !== "object" || widget.type === undefined) {
             print("Plasma Fusion layout: could not add " + here[h].card.plugin);
@@ -565,7 +573,7 @@ if (cardDesktop !== null) {
         if (here[h].card.plugin === "org.plasmafusion.systemcard") {
             withGlass(widget);
         }
-        if (here[h].card.monitor && here[h].card.plugin === "org.kde.plasma.systemmonitor") {
+        if (here[h].card.monitor && here[h].card.plugin === "org.kde.plasma.systemmonitor" && !here[h].reused) {
             configure(widget, MONITOR_CONFIG);
         }
     }
@@ -579,6 +587,7 @@ if (cardDesktop !== null) {
             for (var n = 0; n < here.length; ++n) {
                 if (here[n].card === p[i].card) {
                     p[i].widget = here[n].widget;
+                    p[i].reused = here[n].reused;
                 }
             }
         }
@@ -588,7 +597,10 @@ if (cardDesktop !== null) {
     var shapes = [[landscape[0], landscape[1]], [landscape[1], landscape[0]], [1440, 900], [900, 1440]];
     desktop.currentConfigGroup = [];
     for (var sh = 0; sh < shapes.length; ++sh) {
-        var value = geometries(placesFor(shapes[sh][0], shapes[sh][1]));
+        var key = "ItemGeometries-" + shapes[sh][0] + "x" + shapes[sh][1];
+        var fallbackKey = sh === 0 ? "ItemGeometriesHorizontal" : sh === 1 ? "ItemGeometriesVertical" : "";
+        var existing = String(desktop.readConfig(key, "") || (fallbackKey ? desktop.readConfig(fallbackKey, "") : "") || "");
+        var value = geometries(placesFor(shapes[sh][0], shapes[sh][1]), existing);
         desktop.writeConfig("ItemGeometries-" + shapes[sh][0] + "x" + shapes[sh][1], value);
         if (sh === 0) {
             desktop.writeConfig("ItemGeometriesHorizontal", value);
