@@ -22,6 +22,9 @@ installs, then checks:
       static wallpaper's exact pixels and its ramp back in, and the cover watch's window count;
   3e. the video's gates, and that a closed gate keeps the video's paused frame instead of the scene;
   4b. Still plays no settle, and choosing Still during one ends it at rest;
+  5c. the settings page keeps its choices in cfg_Image, cfg_Video and cfg_Motion, which Plasma's
+      dialog applies to the wallpaper being configured, and never writes the running wallpaper's
+      configuration (after a switch from another wallpaper that is the other plugin's);
   6b. main.qml reads the lock state when it starts (a shell restarted while the session is locked
       kept playing behind the lock screen), and a later ActiveChanged still wins. This runs on a
       private session bus the test starts, with a stand-in org.freedesktop.ScreenSaver.
@@ -63,7 +66,7 @@ os.environ["HOME"] = str(HOME)
 os.environ["XDG_CONFIG_HOME"] = str(HOME / ".config")
 for sub in ("contents/ui", "contents/images", "contents/images_dark"):
     (TMP / sub).mkdir(parents=True, exist_ok=True)
-for name in ("main.qml", "AmbientScene.qml", "VideoLayer.qml", "CoverWatch.qml"):
+for name in ("main.qml", "AmbientScene.qml", "VideoLayer.qml", "CoverWatch.qml", "config.qml"):
     src = PKG / "contents/ui" / name
     if src.exists():
         shutil.copy2(src, TMP / "contents/ui" / name)
@@ -497,6 +500,73 @@ if cw is not None:
     cw.removeLast()
     QTest.qWait(50)
     check(cw.property("covered") is False, "closing it uncovers it")
+
+# 5c: the settings page. Plasma 6.8's ConfigurationContainmentAppearance.qml gives the page the
+# RUNNING wallpaper's configuration as wallpaperConfiguration and, on Apply, copies the page's cfg_*
+# properties into the configuration of the plugin chosen in the dialog. After switching from the
+# stock image wallpaper the running one is org.kde.image's, so a page writing there lost every choice
+# on the first Apply (and changed the image wallpaper's picture meanwhile).
+page_harness = TMP / "contents/ui/ConfigHarness.qml"
+page_harness.write_text("""import QtQuick
+Item {
+    id: harness
+    width: 600; height: 500
+    // The running wallpaper's configuration (org.kde.image's, before Apply), as the dialog injects it.
+    property var running: ({ Image: "file:///usr/share/wallpapers/Next/", writeConfig: function () { harness.written = true; } })
+    property bool written: false
+    property Item page: pageLoader.item
+    Loader {
+        id: pageLoader
+        anchors.fill: parent
+        Component.onCompleted: setSource("config.qml", { wallpaperConfiguration: harness.running, cfg_Image: "",
+                                                         cfg_Video: "", cfg_Motion: "always" })
+    }
+    // Clicks the control showing this text (the untranslated text: no catalogue is loaded here).
+    function click(text) {
+        const stack = [pageLoader.item];
+        while (stack.length > 0) {
+            const item = stack.pop();
+            if (item.text === text && typeof item.clicked === "function") {
+                item.clicked();
+                return true;
+            }
+            for (let i = 0; i < item.children.length; ++i) {
+                stack.push(item.children[i]);
+            }
+        }
+        return false;
+    }
+}
+""")
+# plasmashell gives its QML KLocalizedContext's i18nd; the stand-in returns the text untranslated.
+class Localized(QObject):
+    @Slot(str, str, result=str)
+    def i18nd(self, domain, text):
+        return text
+
+
+localized = Localized()
+page_view = QQuickView()
+page_view.rootContext().setContextObject(localized)
+page_view.setSource(QUrl.fromLocalFile(str(page_harness)))
+QTest.qWait(100)
+page_root = page_view.rootObject()
+page = page_root.property("page") if page_root is not None else None
+check(page is not None, "the settings page loads" + ("" if page is not None else ": " + "; ".join(
+    e.toString() for e in page_view.errors()) + " " + "; ".join(qml_messages[-3:])))
+if page is not None:
+    check(page.property("cfg_Motion") == "always" and page.property("cfg_Image") == "" and page.property("cfg_Video") == "",
+          "the page declares cfg_Motion, cfg_Image and cfg_Video for the dialog")
+    clicked = page_root.click("Still")
+    QTest.qWait(50)
+    check(clicked and page.property("cfg_Motion") == "off", "Still is kept in cfg_Motion until Apply")
+    page_root.click("Only when the desktop appears")
+    QTest.qWait(50)
+    check(page.property("cfg_Motion") == "appearance", "and so is 'Only when the desktop appears'")
+    page_root.click("Plasma Fusion scene")
+    page_root.click("No video")
+    QTest.qWait(50)
+    check(page_root.property("written") is False, "the running wallpaper's configuration is never written")
 
 # 6: the wallpaper package's own main.qml loads, resolves the scene and plays it. A stand-in screen
 # saver on the private bus says the session is locked, as after a shell restart behind the lock.

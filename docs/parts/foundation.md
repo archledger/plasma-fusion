@@ -188,7 +188,11 @@ never stretched); an animated GIF shows its first frame only, and a video file i
 falls back to the scene, because moving pictures are the settle's job, not a player's. The choice is the
 wallpaper's `Image` key, which `FusionBackdrop` already reads through `org.kde.PlasmaShell.wallpaper`,
 so the launcher sheet and the Notification Centre show the same picture. A picture that cannot be
-loaded falls back to the packaged scene rather than an empty desktop.
+loaded falls back to the packaged scene rather than an empty desktop. The page's choices (picture, video,
+motion) take effect on Apply, like every wallpaper's: they are the page's `cfg_Image`, `cfg_Video` and
+`cfg_Motion`, which Plasma's dialog writes to the wallpaper chosen in it. A page that wrote the running
+wallpaper's configuration lost them when the desktop was switched to this wallpaper in the same
+dialog, because the running one was still the previous plugin.
 
 The settle takes its duration and easing from `Motion.qml`, so Plasma's animation speed reaches it and
 it does not run when animations are off, nor with **Still** (choosing Still during a settle ends it at
@@ -196,7 +200,8 @@ rest). The unlock trigger is `org.freedesktop.ScreenSaver`'s `ActiveChanged`; if
 delivers it, the wallpaper still settles on load and on a picture change. The signal only reports
 changes, so the wallpaper also asks `GetActive` when it starts and whenever the screen saver appears
 on the bus: a shell restarted while the session is locked used to keep playing the video behind the
-lock screen (6.3-7.6 % of a core on the ThinkPad, against 0.0 % for a shell locked after it started). Applying the Fusion layout still sets the desktop to `org.kde.image`, so the ambient wallpaper
+lock screen (6.3-7.6 % of a core on the ThinkPad, against 0.0 % for a shell locked after it started).
+Applying the Fusion layout still sets the desktop to `org.kde.image`, so the ambient wallpaper
 is chosen deliberately and a layout reset returns to the static image. Removing Plasma Fusion (or a
 per-user copy of the package) while the ambient wallpaper is selected leaves the desktop black until
 another wallpaper is chosen: Plasma keeps pointing at a package that is no longer there.
