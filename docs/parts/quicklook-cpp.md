@@ -118,17 +118,21 @@ with its QML modules). The main package recommends it (Arch: optdepends).
   files, next/previous round, another selection, relative paths and file: URLs, remote ones left
   out), a text file's thumbnail asked for once by the file view and dropped from the store with
   the next selection (skipped without kio-extras' text thumbnailer).
-- `quicklook-viewers` (`tests/run-viewers.sh`, ctest with dbus-run-session; 30 checks, all pass):
+- `quicklook-viewers` (`tests/run-viewers.sh`, ctest with dbus-run-session; 34 checks, all pass):
   the program offscreen with `--test-report` shows eleven samples in turn and reports what each
   viewer showed, again in a window 240 px wider and, for the PDF, after a zoom and the window
-  narrowed back: the PNG at 64 x 48, a two-frame GIF playing, the SVG drawn, the text's length and
+  narrowed back: the PNG at 64 x 48, a two-frame GIF playing, the SVG drawn and fitted with its 4:3
+  kept, the text's length and
   its 2 lines, the text view's selection copied to the clipboard, Python highlighting, the PDF's one
   page ("1 page") as wide as the window when shown and after the resize (560 and 800 px) and a zoom
   kept when the window narrows, the WAV's 1000 ms, the folder's "3 items", the ZIP in the file view,
   an OpenDocument text's thumbnail of its first page (KIO, from kio-extras), the missing file; a
   second run with `--test-unavailable text` (the text viewer taken as missing) shows the text file's
-  KIO thumbnail in the file view. CI installs the run-time modules from the line in
-  `tests/CMakeLists.txt`.
+  KIO thumbnail in the file view; a third at the scale 4/3 shows the 64 x 48 PNG not scaled up
+  and a 1600 x 1000 PNG scaled down into the viewer with 16:10 kept, and no run may log a binding
+  loop (2026-11-30: choosing the fit from the decoded size looped on `fillMode` for every large
+  picture and SVG on the ThinkPad, and stretched the SVG to the viewer's shape). CI installs the
+  run-time modules from the line in `tests/CMakeLists.txt`.
 - Both pass with `-Werror` and under AddressSanitizer and UndefinedBehaviorSanitizer with leak
   detection (`tools/sanitizers/run.sh`); `packaging/build-rpm.sh --compiled` builds the package
   with rpmlint at 0 errors (Fedora 44 container, 2026-10-15).
