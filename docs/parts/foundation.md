@@ -171,7 +171,9 @@ plasma-fusion wallpaper-video fit FILE
 to fit a clip to the current screen before choosing it: it writes a silent copy at the output's device
 size and refresh (1920x1200 at 60 fps here) into `~/.cache/plasmafusion/wallpapers/`, prints its path,
 and never touches the original. The same action is in System Settings > Plasma Fusion > "Fit a video to
-this screen": it opens the file dialog, runs the fit and points the wallpaper at the result. It refuses when the file cannot be decoded locally, and it verifies
+this screen": it opens the file dialog, runs the fit and points the wallpaper at the result. The fit
+runs in the background with the page busy (System Settings stays usable; a fit is stopped after 30
+minutes), and leaving the page stops it: the tool stops its encoder and removes the unfinished copy. It refuses when the file cannot be decoded locally, and it verifies
 what it wrote — an encoder can exit successfully having produced nothing.
 
 Codec support is the distribution's, not Fusion's. On Fedora 44 with stock packages, H.264 decodes in

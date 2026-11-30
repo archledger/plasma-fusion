@@ -438,6 +438,8 @@ KCM.SimpleKCM {
                         buttonText: i18nc("@action:button", "Choose Video…")
                         buttonIcon: "document-open"
                         last: true
+                        // One fit at a time; the busy indicator shows while it encodes.
+                        enabled: !kcm.busy
                         onTriggered: videoPicker.open()
                     }
                 }

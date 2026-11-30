@@ -14,6 +14,7 @@
 #include <QColor>
 #include <QDeadlineTimer>
 #include <QJsonObject>
+#include <QPointer>
 #include <QSet>
 #include <QSize>
 #include <QString>
@@ -22,6 +23,7 @@
 
 class QDBusPendingCallWatcher;
 class QDBusServiceWatcher;
+class QProcess;
 
 /*
     Everything on the page is read from the session when the module loads and written only when
@@ -386,7 +388,9 @@ public:
     // System Settings > Screen Locking (kcm_screenlocker): the clock and media card keys.
     Q_INVOKABLE void openScreenLockerSettings();
     // Fits a video to this screen with "plasma-fusion wallpaper-video fit" and sets it as the ambient
-    // wallpaper's video. Returns false and says why through the usual error line.
+    // wallpaper's video. The fit runs in the background with the page busy (encoding takes from
+    // seconds to minutes); it is stopped when the page goes. Returns whether it started; the result
+    // comes through the usual error and info lines.
     Q_INVOKABLE bool fitWallpaperVideo(const QString &sourcePath);
 
     // The settings file (a file URL or a path). Export writes the applied settings (a change not
@@ -618,6 +622,10 @@ private:
     int m_previousDesktopRows = 2;
     bool m_busy = false;
     bool m_saving = false;
+    // The running "wallpaper-video fit", if any (fitWallpaperVideo).
+    QPointer<QProcess> m_fitProcess;
+    void finishWallpaperVideoFit(QProcess *process, bool timedOut);
+    void stopWallpaperVideoFit();
     QString m_errorText;
     QString m_infoText;
     int m_shellRequest = 0;
