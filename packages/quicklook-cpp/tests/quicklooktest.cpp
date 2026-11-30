@@ -25,6 +25,7 @@ private Q_SLOTS:
     void kinds_data();
     void kinds();
     void imageDetails();
+    void imageExifRotation();
     void text();
     void latin1();
     void truncated();
@@ -107,6 +108,16 @@ void QuickLookTest::imageDetails()
     QCOMPARE(item.imageSize(), QSize(40, 30));
     QVERIFY2(item.details().contains(QStringLiteral("40 × 30")), qPrintable(item.details()));
     QVERIFY2(item.details().contains(QStringLiteral("Modified")), qPrintable(item.details()));
+}
+
+void QuickLookTest::imageExifRotation()
+{
+    // EXIF Orientation 6 means the picture is shown rotated 90 degrees, so the size the view
+    // compares against is swapped: a 40x20 file is 20x40 on screen. Reading the stored size here
+    // is what made a rotated photo get downscaled for no reason (63dc7fc2).
+    QuickLookItem item(QFINDTESTDATA("fixtures/exif-rotate90.jpg"));
+    QVERIFY2(!item.imageSize().isEmpty(), "the fixture was not found or not read");
+    QCOMPARE(item.imageSize(), QSize(20, 40));
 }
 
 void QuickLookTest::text()
