@@ -93,6 +93,12 @@ Afterwards, per account: `plasma-fusion setup` (other users), `plasma-fusion upd
 package update; a notice tells you), `plasma-fusion status`, `plasma-fusion restore` (your desktop
 as it was before).
 
+After an update, log out and back in once before judging a change to window management. KWin keeps
+the Plasma Fusion window scripts (snap layouts, attach, placement, dynamic workspaces, tablet) as it
+loaded them at login, so a new version or a new default takes effect only at the next login.
+Reconfiguring KWin, or turning a script off and on again under KWin Scripts in System Settings, is
+not enough ([`docs/parts/kwin.md`](docs/parts/kwin.md)).
+
 ## From the sources
 
 For development, or to try the current state: Fedora 44 KDE (Plasma 6.7) and a few minutes. Apart from the build's Python modules,
