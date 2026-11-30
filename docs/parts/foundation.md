@@ -207,6 +207,9 @@ delivers it, the wallpaper still settles on load and on a picture change. The si
 changes, so the wallpaper also asks `GetActive` when it starts and whenever the screen saver appears
 on the bus: a shell restarted while the session is locked used to keep playing the video behind the
 lock screen (6.3-7.6 % of a core on the ThinkPad, against 0.0 % for a shell locked after it started).
+An answer that arrives after a newer `ActiveChanged`, or after the name changed owner, is dropped: a
+screen saver that gives up the name can still answer late, and its state is no longer the session's
+(`ambient_test.py` 6c plays that old owner in a second process).
 Applying the Fusion layout still sets the desktop to `org.kde.image`, so the ambient wallpaper
 is chosen deliberately and a layout reset returns to the static image. Removing Plasma Fusion (or a
 per-user copy of the package) while the ambient wallpaper is selected leaves the desktop black until
