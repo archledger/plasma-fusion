@@ -21,6 +21,7 @@ import org.kde.private.desktopcontainment.folder as Folder
 import org.kde.plasma.private.containmentlayoutmanager as ContainmentLayoutManager
 
 import "code/FolderTools.js" as FolderTools
+import "code/backdrop.js" as Backdrop
 
 // Plasma Fusion desktop (TABLET2 H1): Plasma 6.7.5's Folder View containment
 // (plasma-desktop v6.7.5 containments/desktop/package), unchanged on the laptop. In tablet posture the
@@ -78,6 +79,13 @@ ContainmentItem {
         area: root.availableScreenRect ?? Qt.rect(0, 0, 1440, 900)
     }
     readonly property bool tabletHome: isContainment && tabletState.tablet
+    // Plasma Fusion: the card colours are checked over Plasma Fusion's own wallpapers only; over
+    // anything else (a picture, a video, a colour, another plugin) the cards get an underlay that
+    // keeps their text at 4.5:1 or more (code/backdrop.js, docs/parts/desktop-cards.md). The keys are
+    // read here, in the binding, so a change of picture or video re-evaluates it.
+    readonly property var wallpaperConfig: root.wallpaper ? root.wallpaper.configuration : null
+    readonly property bool fusionArtWallpaper: Backdrop.isFusionArt(root.wallpaper ? root.wallpaper.pluginName : "",
+        wallpaperConfig ? { "Image": wallpaperConfig.Image, "Video": wallpaperConfig.Video } : null)
     // The cards' bounding rectangle in the drop area's coordinates (empty without cards).
     property rect cardsRect: Qt.rect(0, 0, 0, 0)
     function updateCardsRect(): void {
@@ -537,6 +545,24 @@ ContainmentItem {
                     : ContainmentLayoutManager.ItemContainer.AfterPressAndHold
 
                 configOverlaySource: "ConfigOverlay.qml"
+
+                // Plasma Fusion: the contrast floor under a card's translucent frame when the
+                // wallpaper is not Plasma Fusion's own art (code/backdrop.js). The card's own colour,
+                // its radius, between the wallpaper blur (drawn by the containment, below) and the
+                // frame; the text set it matches is the card's (CardPalette.dark: this colour set).
+                Rectangle {
+                    readonly property var floor: Backdrop.underlay(root.fusionArtWallpaper,
+                        Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Dark)
+                    // On the container itself: a child declared here goes to the content item,
+                    // which is inset by the frame's margins (the first device test showed that).
+                    parent: appletContainer
+                    z: -1
+                    anchors.fill: parent
+                    radius: Backdrop.cardRadius()
+                    color: Qt.rgba(floor[0] / 255, floor[1] / 255, floor[2] / 255, floor[3])
+                    visible: floor[3] > 0 && !!appletContainer.applet
+                             && (appletContainer.applet.plasmoid.effectiveBackgroundHints & PlasmaCore.Types.StandardBackground) !== 0
+                }
 
                 Connections {
                     target: appletsLayout

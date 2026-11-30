@@ -57,6 +57,21 @@ font is used. The dark or light text set follows the colour scheme's Window back
 BasicAppletContainer gives cards with a standard background); the today circle takes the scheme's
 Selection colour (#2f6fdf in both Fusion schemes), so a user accent colour still applies.
 
+**Over a wallpaper that is not Plasma Fusion's (2026-11-30).** The text colours are checked over the
+shipped wallpapers only (`check_contrast.py --surfaces`). The frame alone lets a bright picture
+through: on the ThinkPad, with Fedora 44's light wallpaper set as the ambient wallpaper's picture,
+the dark card surface measured #565d53-#646b6e and the weekday initials and weekend days (#8f98b3)
+1.89:1, the labels 2.37-2.97:1, the days 4.23:1. The desktop containment therefore puts an underlay
+of the card's own colour under the frame (dark #0e1222 at 0.80, light white at 0.95; with the frame,
+0.904 and 0.981) whenever the wallpaper is not Plasma Fusion art: a picture or a video in the
+ambient wallpaper, a picture other than a `PlasmaFusion*` package in the stock image wallpaper, or
+any other wallpaper plugin. Every card text colour then keeps 4.5:1 over white (dark cards) and over
+black (light cards); measured on the same picture: weekday/weekend 5.40:1, labels 6.76-7.03:1, body
+10.77:1, days 12.07:1. On Plasma Fusion's own wallpapers nothing is drawn and the card stays
+frosted. The rule, the values and the check against the style generator and `CardPalette.qml` are
+in the containment (`code/backdrop.js`, `tests/backdrop.test.js`, docs/parts/desktop.md). A video
+counts as the user's own wallpaper even when it is dark: its frames are not known in advance.
+
 Measured in the virtual sessions against the renders at 1:1 (`compare-board-dark.png`,
 `compare-board-light.png`): text sizes, weights, colours, the calendar grid pitch (23 px) and the
 bars match; every card is 6 px right of and 0-6 px higher than the board card, and the calendar
