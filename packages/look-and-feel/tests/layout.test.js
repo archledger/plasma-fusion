@@ -64,6 +64,46 @@ test("layout: a card the desktop already has is reused, not duplicated", () => {
     assert.strictEqual(all(s, "org.plasmafusion.weathercard")[0].id, 500, "the user's own card kept");
 });
 
+test("layout: a reused card keeps the place the user gave it", () => {
+    const moved = "Applet-500:40,60,192,128,0;";
+    const seeded = { id: 100, type: "org.plasmafusion.desktop", screen: 0,
+                     config: { "": { "ItemGeometries-1920x1080": moved, "ItemGeometriesHorizontal": moved } },
+                     widgets: [{ id: 500, type: "org.plasmafusion.weathercard", config: {} }] };
+    const s = shell({ screens: [[1920, 1080]], files: rc(), desktops: [seeded] });
+    s.run(LAYOUT);
+    const geometries = s.desktops[0].config[""];
+    for (const key of ["ItemGeometries-1920x1080", "ItemGeometriesHorizontal"])
+        assert.ok(geometries[key].indexOf(moved) !== -1, key + " keeps the moved card: " + geometries[key]);
+    const calendar = all(s, "org.plasmafusion.calendarcard")[0];
+    assert.ok(geometries["ItemGeometries-1920x1080"].indexOf("Applet-" + calendar.id + ":") !== -1,
+              "the card added now gets its place");
+    // A shape the user never arranged the card in gets the layout's place for it.
+    assert.ok(/Applet-500:/.test(geometries["ItemGeometries-1080x1920"]), "the other orientation has a place for it");
+});
+
+test("layout: a reused system monitor keeps its own sensors", () => {
+    const mine = { "Appearance": { chartFace: "org.kde.ksysguard.piechart", title: "GPU" },
+                   "Sensors": { highPrioritySensorIds: '["gpu/all/usage"]' } };
+    const seeded = { id: 100, type: "org.plasmafusion.desktop", screen: 0, config: {},
+                     widgets: [{ id: 501, type: "org.kde.plasma.systemmonitor", config: JSON.parse(JSON.stringify(mine)) }] };
+    const s = shell({ screens: [[1920, 1080]], files: rc(), desktops: [seeded],
+                      extra: ["org.kde.plasma.systemmonitor"], without: ["org.plasmafusion.systemcard"] });
+    s.run(LAYOUT);
+    const monitors = all(s, "org.kde.plasma.systemmonitor");
+    assert.strictEqual(monitors.length, 1, "the monitor is reused");
+    assert.deepStrictEqual(monitors[0].config["Appearance"], mine["Appearance"], "its face and title are the user's");
+    assert.deepStrictEqual(monitors[0].config["Sensors"], mine["Sensors"], "its sensors are the user's");
+});
+
+test("layout: a system monitor added by the layout gets the CPU and memory preset", () => {
+    const s = shell({ screens: [[1920, 1080]], files: rc(), extra: ["org.kde.plasma.systemmonitor"],
+                      without: ["org.plasmafusion.systemcard"] });
+    s.run(LAYOUT);
+    const monitors = all(s, "org.kde.plasma.systemmonitor");
+    assert.strictEqual(monitors.length, 1);
+    assert.strictEqual(monitors[0].config["Appearance"].chartFace, "org.kde.ksysguard.horizontalbars");
+});
+
 test("layout: \"Top bar on every screen\" off gives only the main screen a top bar", () => {
     const s = shell({ screens: TWO, files: rc({ EveryScreen: "false" }) });
     s.run(LAYOUT);

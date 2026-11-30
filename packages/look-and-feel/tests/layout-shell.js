@@ -30,9 +30,9 @@ function shell(options) {
     const opts = options || {};
     const screens = opts.screens || [[1920, 1080]];
     const files = opts.files || {};
-    // The widgets plasmashell knows (opts.without: ones not installed; opts.failAdd: ones it cannot
+    // The widgets plasmashell knows (opts.extra: more installed ones; opts.without: ones not installed; opts.failAdd: ones it cannot
     // make, addWidget giving an Error as plasma-workspace 6.7.5's Containment::addWidget does).
-    const known = KNOWN.filter((t) => (opts.without || []).indexOf(t) === -1);
+    const known = KNOWN.concat(opts.extra || []).filter((t) => (opts.without || []).indexOf(t) === -1);
     const failAdd = opts.failAdd || [];
     const panels = opts.panels || [];
     const desktops = opts.desktops || screens.map((s, i) => ({ id: 100 + i, type: "org.plasmafusion.desktop", screen: i, config: {}, widgets: [] }));
