@@ -65,7 +65,7 @@ function createSession() {
     return { active: false, generation: 0, master: null, masterKey: "",
              masterFloat: null, masterTile: null,
              stack: [], savedFloats: {}, dividerX: 0, output: null, desktop: null,
-             activity: "" };
+             activity: "", policy: "master-stack" };
 }
 
 // A window that keeps itself out of the taskbar or the window switcher is not one the user
@@ -420,6 +420,27 @@ function layoutDwindle(candidates, area, dividerX, gap) {
         floated.push(pending.splice(worst, 1)[0]);
     }
     return { placed: [], floated: floated };
+}
+
+// The session's one dispatch point. Missing policy is the legacy master/stack
+// session; an explicit policy never changes the native anchor or membership.
+function layoutForSession(session, area, dividerX, gap) {
+    if (session.policy === "dwindle") {
+        return layoutDwindle(session.stack, area, dividerX, gap);
+    }
+    return layoutStack(session.stack, area, dividerX, gap);
+}
+
+function setSessionPolicy(session, policy) {
+    if (!session || !session.active || (policy !== "master-stack" && policy !== "dwindle")) {
+        return "refused";
+    }
+    const current = session.policy === "dwindle" ? "dwindle" : "master-stack";
+    if (current === policy) {
+        return "unchanged";
+    }
+    session.policy = policy;
+    return "changed";
 }
 
 // ---------------------------------------------------------------- the focus order

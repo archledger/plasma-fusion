@@ -18,6 +18,7 @@ const file = path.join(__dirname, "..", "scripts", "plasmafusion-placement", "co
 vm.runInThisContext(fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (l) => " ".repeat(l.length)), { filename: pathToFileURL(file).href });
 const { masterFraction, masterTileRect, stackRects, feasibleInCell, createSession,
         eligibleForMaster, stackCandidates, dormantCandidates, eligibleDormant, layoutStack, layoutDwindle,
+        layoutForSession, setSessionPolicy,
         focusOrder, nextInCycle, previousInCycle, saveFloats, onWorkspace, desktopMatches,
         sameView, floatRestores, isOwnCell, cellSlack, onMasterTile, tileFitShort, settleAgain,
         admitAgain, touchesScreen, sameRect, alive, staleCellLanding } = globalThis;
@@ -77,6 +78,35 @@ assert.ok(!feasibleInCell({ width: 100, height: 150 }, { width: 200, height: 100
     assert.strictEqual(s.master, null);
     assert.strictEqual(s.stack.length, 0);
     assert.strictEqual(s.activity, "", "the session records its activity");
+    assert.strictEqual(s.policy, "master-stack", "the existing layout is the default");
+}
+
+// One coordinator dispatches both pure layouts without changing the native anchor,
+// membership or generation. A legacy session has the old master/stack policy.
+{
+    const area = rect(0, 34, 1440, 866);
+    const master = windowWith({ internalId: "master" });
+    const output = { name: "Virtual-1" };
+    const session = createSession();
+    session.active = true;
+    session.master = master;
+    session.generation = 7;
+    session.output = output;
+    session.stack = ["a", "b", "c"].map(id => windowWith({ internalId: id }));
+    delete session.policy;
+    assert.deepStrictEqual(layoutForSession(session, area, 700, 8), layoutStack(session.stack, area, 700, 8));
+    assert.strictEqual(setSessionPolicy(session, "dwindle"), "changed");
+    assert.deepStrictEqual(layoutForSession(session, area, 700, 8), layoutDwindle(session.stack, area, 700, 8));
+    assert.strictEqual(session.master, master);
+    assert.strictEqual(session.generation, 7);
+    assert.strictEqual(session.output, output);
+    assert.deepStrictEqual(session.stack.map(w => w.internalId), ["a", "b", "c"]);
+    assert.strictEqual(setSessionPolicy(session, "dwindle"), "unchanged");
+    assert.strictEqual(setSessionPolicy(session, "master-stack"), "changed");
+    assert.strictEqual(setSessionPolicy(session, "unknown"), "refused");
+    const inactive = createSession();
+    assert.strictEqual(setSessionPolicy(inactive, "dwindle"), "refused");
+    assert.strictEqual(inactive.policy, "master-stack");
 }
 
 assert.ok(eligibleForMaster(windowWith()));

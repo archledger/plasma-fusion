@@ -1571,17 +1571,35 @@ Item {
             }
         }
 
+        // An explicit layout selection acts only on the session of the view it is invoked on
+        // (the desktop, the activity and the active window's output, read as the toggle reads
+        // them). It keeps the native anchor and ordered membership; only a real policy change
+        // causes geometry work or a provider revision.
+        function selectPolicy(policy) {
+            if (!session.active || !Tiling.sameView(session, Workspace.currentDesktop,
+                                                    String(Workspace.currentActivity),
+                                                    viewOutput(Workspace.activeWindow))) {
+                return "refused";
+            }
+            const result = Tiling.setSessionPolicy(session, policy);
+            if (result === "changed") {
+                relayout();
+                reportSession();
+            }
+            return result;
+        }
+
         // The layout provider is told where a session starts or ends: on or off, and the view
         // it tiles as a bar names one - the desktop's id, the activity, the output's name.
         // Only a live session's view is read; both resets hand in a session that is off, so
         // the script's teardown reads nothing of KWin here (see going).
         function reportSession() {
             if (!session.active) {
-                layoutProvider.setSession(false, "", "", "");
+                layoutProvider.setSession(false, "", "", "", "");
                 return;
             }
             layoutProvider.setSession(true, String(session.desktop.id), String(session.activity),
-                                      String(session.output.name));
+                                      String(session.output.name), session.policy);
         }
 
         // Whether the session's master has left its tile. The native layer releases the
@@ -1781,7 +1799,7 @@ Item {
                 session.masterTile = { x: tile.x, y: tile.y, width: tile.width, height: tile.height };
             }
             const gap = tilingStackGap();
-            const result = Tiling.layoutStack(session.stack, area, session.dividerX, gap);
+            const result = Tiling.layoutForSession(session, area, session.dividerX, gap);
             // The tiler's own writes: while these run, a geometry change is not the user's
             // hand (the manual-move detach reads this).
             const wasPlacing = placing;
@@ -2112,6 +2130,18 @@ Item {
         text: i18n("Toggle dynamic tiling on this workspace")
         sequence: ""
         onActivated: tiler.toggle()
+    }
+    ShortcutHandler {
+        name: "Plasma Fusion: Use Master/Stack Layout"
+        text: i18n("Use the master-and-stack layout for this tiling session")
+        sequence: ""
+        onActivated: tiler.selectPolicy("master-stack")
+    }
+    ShortcutHandler {
+        name: "Plasma Fusion: Use Dwindle Layout"
+        text: i18n("Use the dwindle layout for this tiling session")
+        sequence: ""
+        onActivated: tiler.selectPolicy("dwindle")
     }
     ShortcutHandler {
         name: "Plasma Fusion: Tile Focus Master"

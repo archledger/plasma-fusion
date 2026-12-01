@@ -285,6 +285,20 @@ for problem in list(native_stack.property("problems").toVariant() or []):
     failures.append("native stack: " + str(problem))
 retire(native_stack, "native stack")
 
+# Explicit policy selection through the real script: the view it acts on, launch and reflow,
+# focus independence, manual detachment, the switch back, untoggle, closing and manually
+# releasing the native anchor, and the provider's policy revisions.
+dwindle = run_harness({"scenario": "dwindle"})
+for problem in list(dwindle.property("problems").toVariant() or []):
+    failures.append("dwindle: " + str(problem))
+retire(dwindle, "dwindle")
+
+# The native placement/refusal/reentrancy matrix also runs under dwindle.
+native_stack_dwindle = run_harness({"nativeStackProbe": True, "nativeStackPolicy": "dwindle"})
+for problem in list(native_stack_dwindle.property("problems").toVariant() or []):
+    failures.append("native stack dwindle: " + str(problem))
+retire(native_stack_dwindle, "native stack dwindle")
+
 # A run against a writer that refuses the provider registration as the fork does while another
 # provider holds its slot or the writer is busy (a null QUuid's text): the memory stays disabled
 # for the session and takes no other transport, and a toggle starts no tree. The harness checks
@@ -625,6 +639,10 @@ def run_unload(name, initial):
 
 run_unload("unload", {"scenario": "unload"})
 run_unload("unload (vacated)", {"scenario": "unload", "unloadVacated": True})
+# The same unload with dwindle selected: the native teardown is unchanged and the offline
+# provider names no layout (the dwindle scenario checks that a later enable starts on
+# master/stack).
+run_unload("unload dwindle", {"scenario": "unload", "initialPolicy": "dwindle"})
 
 # Windows an earlier instance left with a native record (plasma-fusion#175), found when the
 # script starts: where the fork lets the current provider end the record, it does - back to
