@@ -229,13 +229,18 @@ Item {
         // window of the app, a move of the master, a re-check of the work area): the window
         // stays where it stands, its record is held, the tree ends.
         function detach(w) {
+            release(w);
+            treeAlive = false;
+            treeChanged();
+        }
+        // The release alone: the window leaves its tile now, the tree's end follows in a queued
+        // call (detach delivers both at once).
+        function release(w) {
             const id = String(w.internalId);
             const held = heldRecords;
             held[id] = { target: landings[id] || plain(masterRect), floating: floatings[id], placedByUser: false };
             heldRecords = held;
             vacate();
-            treeAlive = false;
-            treeChanged();
         }
         // The user's own move or resize of a released window ended: the native record takes
         // its mark, and the window says so.
@@ -635,6 +640,15 @@ Item {
         if (scenario === "dwindle") {
             try {
                 runDwindle();
+            } catch (e) {
+                fail("harness threw: " + e);
+                done = true;
+            }
+            return;
+        }
+        if (scenario === "dwindle-reentry") {
+            try {
+                runDwindleReentry();
             } catch (e) {
                 fail("harness threw: " + e);
                 done = true;
@@ -4149,13 +4163,118 @@ Item {
         // move of the master) ends the session the same way.
         const admissions = calls("admitTile").length;
         providerBefore = providerState();
-        facade.detach(master);
+        facade.release(master);
+        // Released, the tree's end still queued: the session is ending (vacated, as a window that
+        // opens now finds it), and a selection in that moment changes nothing.
+        const others = ws.windows.filter(w => w !== master);
+        const inGap = others.map(w => facade.plain(w.frameGeometry));
+        useMaster.activated();
+        if (provider.revision !== providerBefore.revision || provider.policy !== "dwindle") {
+            fail("dwindle: a selection between the anchor's release and the tree's end changes nothing (revision moved "
+                 + (provider.revision - providerBefore.revision) + ", policy " + JSON.stringify(provider.policy) + ")");
+        }
+        for (let i = 0; i < others.length; ++i) {
+            if (!facade.same(others[i].frameGeometry, inGap[i])) {
+                fail("dwindle: a selection between the anchor's release and the tree's end moves no window ("
+                     + others[i].internalId + " to " + JSON.stringify(others[i].frameGeometry) + ")");
+            }
+        }
+        facade.treeAlive = false;
+        facade.treeChanged();
         expectProvider("dwindle: a manual action on the native anchor", providerBefore, 1, { active: false, policy: "" });
         expectRect(winA, manual, "a manual action on the native anchor leaves the manual window alone");
         expectRect(winB, originalB, "a manual action on the native anchor restores a managed float");
         expectRect(winC, originalC, "a manual action on the native anchor restores another managed float");
         if (calls("admitTile").length !== admissions) {
             fail("dwindle: a manual action on the native anchor never promotes a replacement");
+        }
+        done = true;
+    }
+
+    // Reentry inside the selection's own pass. Selecting dwindle lays the members out again, and a
+    // write of that pass can reach a handler that lays them out (a member minimized) or ends the
+    // session (the anchor released) before the selection reports. The outer pass then stops,
+    // nothing stale lands after the nested work, and the provider moves once, to the state that
+    // holds at the end.
+    function runDwindleReentry() {
+        const ws = KWinStubs.Workspace;
+        const masterKey = setup();
+        if (masterKey === "") {
+            return;
+        }
+        const useDwindle = shortcutNamed("Plasma Fusion: Use Dwindle Layout");
+        if (!useDwindle) {
+            fail("dwindle reentry: the dwindle action is registered");
+            done = true;
+            return;
+        }
+        const expectRect = (w, expected, why) => {
+            if (!facade.same(w.frameGeometry, expected)) {
+                fail("dwindle reentry: " + why + " (got " + JSON.stringify(w.frameGeometry) + ", wanted " + JSON.stringify(expected) + ")");
+            }
+        };
+        const winC = mk({ internalId: "c", resourceClass: "org.fusion.mail", desktopFileName: "org.fusion.mail.desktop",
+                          frameGeometry: Qt.rect(300, 500, 260, 260) });
+        winC.desktops = [firstDesktop];
+        winC.output = ws.activeScreen;
+        tileShortcut.activated();
+        ws.windows = [winC].concat(ws.windows);
+        ws.windowAdded(winC);
+        expectRect(winA, Qt.rect(704, 34, 736, 285), "three master/stack rows before the selection");
+
+        // A member minimized by the first write of the selection's pass.
+        let minimizeArmed = true;
+        const minimizeB = function () {
+            if (minimizeArmed) {
+                minimizeArmed = false;
+                winB.minimized = true;
+            }
+        };
+        winA.frameGeometryChanged.connect(minimizeB);
+        let before = providerState();
+        useDwindle.activated();
+        winA.frameGeometryChanged.disconnect(minimizeB);
+        if (minimizeArmed) {
+            fail("dwindle reentry: the selection's pass wrote the first member");
+        }
+        expectProvider("dwindle reentry: a member minimized inside the selection", before, 1, { active: true, policy: "dwindle" });
+        expectRect(winA, Qt.rect(704, 34, 736, 429), "the nested pass gives the first member its two-member cell");
+        expectRect(winC, Qt.rect(704, 471, 736, 429), "the nested pass gives the last member the other half");
+        winB.minimized = false;
+        const cells = [Qt.rect(704, 34, 736, 429), Qt.rect(704, 471, 364, 429), Qt.rect(1076, 471, 364, 429)];
+        const taken = cells.map(cell => [winA, winB, winC].filter(w => facade.same(w.frameGeometry, cell)).length);
+        if (JSON.stringify(taken) !== JSON.stringify([1, 1, 1])) {
+            fail("dwindle reentry: the restored member rejoins and the three dwindle cells are taken once each (got "
+                 + JSON.stringify([winA, winB, winC].map(w => facade.plain(w.frameGeometry))) + ")");
+        }
+
+        // The anchor released by the first write of the selection's pass of a fresh session.
+        tileShortcut.activated();
+        const floats = [winA, winB, winC].map(w => facade.plain(w.frameGeometry));
+        tileShortcut.activated();
+        if (provider.policy !== "master-stack") {
+            fail("dwindle reentry: the fresh session starts on master/stack");
+        }
+        let releaseArmed = true;
+        const releaseAnchor = function () {
+            if (releaseArmed) {
+                releaseArmed = false;
+                facade.detach(master);
+            }
+        };
+        winA.frameGeometryChanged.connect(releaseAnchor);
+        before = providerState();
+        const admissions = calls("admitTile").length;
+        useDwindle.activated();
+        winA.frameGeometryChanged.disconnect(releaseAnchor);
+        if (releaseArmed) {
+            fail("dwindle reentry: the fresh selection's pass wrote the first member");
+        }
+        expectProvider("dwindle reentry: the anchor released inside the selection", before, 1, { active: false, policy: "" });
+        [winA, winB, winC].forEach((w, i) => expectRect(w, floats[i], "the teardown inside the selection leaves "
+                                                          + w.internalId + " on its float, with no stale cell after it"));
+        if (calls("admitTile").length !== admissions) {
+            fail("dwindle reentry: the teardown inside the selection promotes no member");
         }
         done = true;
     }

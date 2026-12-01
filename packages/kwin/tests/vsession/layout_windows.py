@@ -10,9 +10,10 @@
     layout_windows.py phase NAME SPEC_JSON
         Record every window and output as OUT/phase-NAME.json and check SPEC_JSON (see check());
         PASS and FAIL lines go to OUT/checks.txt.
-    layout_windows.py memory
+    layout_windows.py memory [RECORDED_JSON]
         Check that no rectangle in plasmafusion-placementrc is an automatic cell that an earlier
-        phase recorded.
+        phase recorded, and that each app of RECORDED_JSON ({app: phase}) has a record equal to
+        its frame in that phase.
 
 Rectangles are logical pixels. At a fractional scale KWin rounds frames to device pixels, so
 every comparison allows one logical pixel either way.
@@ -213,8 +214,10 @@ def check(name, spec):
     (out_dir() / ("phase-" + name + ".json")).write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
 
 
-def memory():
-    """No automatic cell is placement memory: the records are genuine user geometry only."""
+def memory(recorded):
+    """No automatic cell is placement memory, and each app in RECORDED ({app: phase}) has a record
+    equal to its frame in that phase: the user's geometry is recorded, so an empty or unread
+    memory does not pass."""
     cells = []
     for path in sorted(out_dir().glob("phase-*.json")):
         cells += [(path.stem, app, cell) for app, cell in json.loads(path.read_text(encoding="utf-8"))["cells"].items()]
@@ -233,6 +236,13 @@ def memory():
                  for phase, app, cell in cells if near(rect, cell)]
     verdict(not hits and bool(cells), "placement memory holds no automatic cell",
             "%d record(s), %d cell(s) compared%s" % (len(apps), len(cells), "; " + "; ".join(hits) if hits else ""))
+    for app, phase in recorded.items():
+        key = app if "." in app else os.environ.get("LW_APP_PREFIX", "") + app
+        r = apps.get(key) or {}
+        rect = [r.get("x"), r.get("y"), r.get("width"), r.get("height")] if r else None
+        frame = (window(load_phase(phase)["state"], app) or {}).get("frame")
+        verdict(rect is not None and near(rect, frame), "placement memory records " + app + " as it stood in phase " + phase,
+                "record %s, frame %s" % (rect, frame))
 
 
 def open_window(app_id, title, minimum, seconds):
@@ -265,8 +275,8 @@ def main(argv):
     if len(argv) == 3 and argv[0] == "phase":
         check(argv[1], json.loads(argv[2]))
         return 0
-    if argv == ["memory"]:
-        memory()
+    if argv[:1] == ["memory"] and len(argv) <= 2:
+        memory(json.loads(argv[1]) if len(argv) == 2 else {})
         return 0
     raise SystemExit(__doc__)
 

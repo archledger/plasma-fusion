@@ -53,6 +53,21 @@ function feasibleInCell(minSize, cell) {
     return minSize.width <= cell.width && minSize.height <= cell.height;
 }
 
+// The smallest frame KWin lets a window have: its client minimum (minSize) plus its decoration,
+// which KWin adds back when it constrains a frame through its client size. A cell between the
+// two would be clamped larger and land off its cell. Without a client geometry the decoration
+// is unknown and the client minimum stands.
+function minimumFrameSize(w) {
+    const min = w.minSize;
+    const frame = w.frameGeometry;
+    const client = w.clientGeometry;
+    if (!frame || !client) {
+        return { width: min.width, height: min.height };
+    }
+    return { width: min.width + Math.max(0, frame.width - client.width),
+             height: min.height + Math.max(0, frame.height - client.height) };
+}
+
 // ---------------------------------------------------------------- the session
 
 // The tiler's session state (one at a time; the controller holds one tree).
@@ -328,15 +343,15 @@ function layoutStack(candidates, area, dividerX, gap) {
     const floated = [];
     while (pending.length > 0) {
         const cells = stackRects(area, dividerX, gap, pending.length);
-        // The worst fit leaves first: the tallest minimum (the column constrains height; a
+        // The worst fit leaves first: the tallest minimum frame (the column constrains height; a
         // window too wide for the column is never feasible and leaves as soon as it is the
         // worst - or the only - misfit, which it always eventually is).
         let worst = -1;
         for (let i = 0; i < pending.length; ++i) {
-            if (feasibleInCell(pending[i].minSize, cells[i])) {
+            if (feasibleInCell(minimumFrameSize(pending[i]), cells[i])) {
                 continue;
             }
-            if (worst < 0 || pending[i].minSize.height > pending[worst].minSize.height) {
+            if (worst < 0 || minimumFrameSize(pending[i]).height > minimumFrameSize(pending[worst]).height) {
                 worst = i;
             }
         }
@@ -401,10 +416,13 @@ function layoutDwindle(candidates, area, dividerX, gap) {
         let worst = -1;
         let worstScore = 1;
         for (let i = 0; i < pending.length; ++i) {
-            if (feasibleInCell(pending[i].minSize, cells[i])) {
+            // Halving the newest leaf on both axes reaches cells without area; no client takes one,
+            // whatever minimum it reports (dwindleFitScore makes it the worst fit).
+            const minimum = minimumFrameSize(pending[i]);
+            if (cells[i].width > 0 && cells[i].height > 0 && feasibleInCell(minimum, cells[i])) {
                 continue;
             }
-            const score = dwindleFitScore(pending[i].minSize, cells[i]);
+            const score = dwindleFitScore(minimum, cells[i]);
             if (score > worstScore) {
                 worst = i;
                 worstScore = score;

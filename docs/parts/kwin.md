@@ -2161,9 +2161,17 @@ A session lays out its members other than the anchor with one of two policies:
   `Tiling.stackRects`, top to bottom in session order.
 - **Dwindle**: the same column area, split once more for each further member. The newest leaf
   is halved, side by side when it is at least 1.2 times as wide as it is tall and one above the
-  other otherwise (`Tiling.layoutDwindle`). A member whose minimum size does not fit its cell
-  floats, the worst fit first (the largest ratio of minimum size to cell, the earliest on a
-  tie), and the rest are laid out again in the larger cells.
+  other otherwise (`Tiling.layoutDwindle`). A member whose cell is too small floats, the worst
+  fit first (the largest ratio of minimum frame to cell, the earliest on a tie), and the rest
+  are laid out again in the larger cells. A cell without area, which deep halving reaches, fits
+  no member.
+
+Under both policies a cell fits a member when it holds the member's smallest frame: its client
+minimum (`minSize`) plus its decoration (`Tiling.minimumFrameSize`, from the frame and client
+geometry), because KWin constrains a frame through its client size. A cell between the client
+minimum and that frame would be clamped larger, land off its cell and read as the user's hand,
+which would record it as the app's place (2026-12-01; until then the client minimum alone was
+compared, and master/stack read it the same way).
 
 "Plasma Fusion: Use Master/Stack Layout" and "Plasma Fusion: Use Dwindle Layout" select the
 policy of the session on the view they are invoked on: the desktop, the activity and the active
@@ -2187,8 +2195,11 @@ Tests: the pure rules in `tiling.test.js` (`layoutDwindle` with exact cells for 
 windows, the aspect rule, feasibility and order; `layoutForSession`, `setSessionPolicy`); the real
 script offscreen in `tiling_lifecycle_test.py` (the `dwindle` run: the view a selection acts on,
 launch and reflow, focus, manual detach, the switch back, untoggle, closing and manually releasing
-the anchor; the native stack matrix under both policies; an unload with dwindle selected); and a
-private Wayland session, `packages/kwin/tests/vsession/scenario-adaptive-tiling.sh`. On the
+the anchor, a selection between the anchor's release and the tree's end; the native stack matrix
+with dwindle selected after each enable, whose reentry hooks fire in the enable pass; the
+`dwindle-reentry` run, a member minimized and the anchor released inside the selection's own
+pass; an unload with dwindle selected); and a private Wayland session,
+`packages/kwin/tests/vsession/scenario-adaptive-tiling.sh`. On the
 ThinkPad with kwin 6.8.3-1.fc44.pf1 at scale 1 (2026-12-01) that scenario fails 8 checks against
 the earlier script (the two actions and the dwindle cells) and passes all 87 with the policies.
 That KWin build has no `placeStackWindow`, so the hardware run placed the stack through the

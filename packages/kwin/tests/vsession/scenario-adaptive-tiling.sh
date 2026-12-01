@@ -15,7 +15,8 @@
 #   5. maximize and full screen of the anchor come back to the same column;
 #   6. a member that KWin quick tiles stays where KWin tiled it;
 #   7. the untoggle returns the managed windows to their floats;
-#   8. placement memory holds no automatic cell, and the script logged no error.
+#   8. placement memory holds the dragged window's place and no automatic cell, and the script
+#      logged no error.
 # Every phase is recorded as out/phase-NAME.json with a screenshot; layout_windows.py phase
 # checks it. The layout actions are invoked by name and need no key in this private HOME.
 # Run: tools/vsession/remote.sh adaptive-1 packages/kwin/tests/vsession/scenario-adaptive-tiling.sh SEED 1440x900 480
@@ -169,7 +170,8 @@ phase p9-untoggled '{"same": {"alpha": "p1-float", "beta": "p5-dragged", "gamma"
 
 # ---- 8. placement memory, the script's log, KWin still answering
 sleep 4 # the memory coalesces its writes for about 2 s
-python3 "$LW" memory 2>>"$OUT/errors.log"
+# The dragged window's place is the user's and is recorded; no automatic cell is.
+python3 "$LW" memory '{"beta": "p5-dragged"}' 2>>"$OUT/errors.log"
 grep -a 'plasmafusion-placement' "$KLOG" >"$OUT/placement-journal.log" || true
 errors=$(grep -acE 'TypeError|ReferenceError|Error:' "$OUT/placement-journal.log" || true)
 [ "$errors" = 0 ] && pass "the placement script logged no error" || fail "the placement script logged $errors error line(s)"

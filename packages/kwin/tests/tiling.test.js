@@ -18,7 +18,7 @@ const file = path.join(__dirname, "..", "scripts", "plasmafusion-placement", "co
 vm.runInThisContext(fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (l) => " ".repeat(l.length)), { filename: pathToFileURL(file).href });
 const { masterFraction, masterTileRect, stackRects, feasibleInCell, createSession,
         eligibleForMaster, stackCandidates, dormantCandidates, eligibleDormant, layoutStack, layoutDwindle,
-        layoutForSession, setSessionPolicy,
+        layoutForSession, setSessionPolicy, minimumFrameSize,
         focusOrder, nextInCycle, previousInCycle, saveFloats, onWorkspace, desktopMatches,
         sameView, floatRestores, isOwnCell, cellSlack, onMasterTile, tileFitShort, settleAgain,
         admitAgain, touchesScreen, sameRect, alive, staleCellLanding } = globalThis;
@@ -273,6 +273,46 @@ assert.ok(!eligibleForMaster(null), "no window refused");
     const tiny = layoutDwindle(exact, rect(0, 0, 1, 1), 0, 8);
     assert.deepStrictEqual(tiny.placed, [], "two minimum-size windows never get negative or overlapping cells");
     assert.deepStrictEqual(tiny.floated, exact);
+
+    // A client with no minimum (an X11 window without size hints reports 0x0) still gets no cell
+    // without area. Dwindle halves the newest leaf on both axes: at 14 members the fixture's
+    // last split leaves two 4x0 cells.
+    const hintless = Array.from({ length: 14 }, (_, i) => windowWith({ internalId: "h" + i, minSize: { width: 0, height: 0 } }));
+    const deep = layoutDwindle(hintless, area, 700, 8);
+    assert.strictEqual(deep.placed.length + deep.floated.length, hintless.length, "every member is placed or floats");
+    assert.ok(deep.placed.length > 0, "the members that have room are placed");
+    for (const p of deep.placed) {
+        assert.ok(p.rect.width > 0 && p.rect.height > 0, "no cell without area is handed out (" + JSON.stringify(p.rect) + ")");
+    }
+    for (let i = 0; i < deep.placed.length; ++i) {
+        for (let j = i + 1; j < deep.placed.length; ++j) {
+            const a = deep.placed[i].rect;
+            const b = deep.placed[j].rect;
+            assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x
+                      || a.y + a.height <= b.y || b.y + b.height <= a.y, "no overlapping cells");
+        }
+    }
+}
+
+// Feasibility is the smallest frame KWin allows: the client minimum plus the decoration, since KWin
+// constrains a frame through its client size. A cell between the two would be clamped larger,
+// land off its cell and read as the user's hand. Both layouts read the same rule.
+{
+    const area = rect(0, 34, 1440, 866);
+    const decorated = (id, minHeight) => windowWith({ internalId: id, minSize: { width: 200, height: minHeight },
+        frameGeometry: rect(100, 100, 420, 350), clientGeometry: rect(100, 150, 420, 300) });
+    for (const layout of [layoutStack, layoutDwindle]) {
+        const result = layout([decorated("tall", 400), decorated("plain", 150)], area, 700, 8);
+        assert.deepStrictEqual(result.floated.map(w => w.internalId), ["tall"],
+            layout.name + ": a 400 client minimum under a 50 title bar does not fit a 429 cell");
+        assert.deepStrictEqual(result.placed.map(p => p.window.internalId), ["plain"]);
+    }
+    // Without a client geometry the decoration is unknown and the client minimum stands.
+    const bare = windowWith({ internalId: "bare", minSize: { width: 200, height: 400 } });
+    assert.deepStrictEqual(layoutDwindle([bare, windowWith({ internalId: "x" })], area, 700, 8).floated, [],
+        "a window with no client geometry keeps the client minimum");
+    assert.deepStrictEqual(minimumFrameSize(decorated("m", 150)), { width: 200, height: 200 }, "the title bar is added");
+    assert.deepStrictEqual(minimumFrameSize(bare), { width: 200, height: 400 }, "nothing is added without a client geometry");
 }
 
 // ---------------------------------------------------------------- the focus cycle

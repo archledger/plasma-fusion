@@ -293,11 +293,20 @@ for problem in list(dwindle.property("problems").toVariant() or []):
     failures.append("dwindle: " + str(problem))
 retire(dwindle, "dwindle")
 
-# The native placement/refusal/reentrancy matrix also runs under dwindle.
+# The native placement and refusal matrix with dwindle selected after every enable. Its one-shot
+# reentry hooks fire in the enable pass, which lays out master/stack; reentry inside the
+# selection's own pass is the next run's.
 native_stack_dwindle = run_harness({"nativeStackProbe": True, "nativeStackPolicy": "dwindle"})
 for problem in list(native_stack_dwindle.property("problems").toVariant() or []):
     failures.append("native stack dwindle: " + str(problem))
 retire(native_stack_dwindle, "native stack dwindle")
+
+# Reentry inside the selection's own pass: a member minimized, then the anchor released, by the
+# pass's first write. The outer pass stops, nothing stale lands, the provider moves once.
+dwindle_reentry = run_harness({"scenario": "dwindle-reentry"})
+for problem in list(dwindle_reentry.property("problems").toVariant() or []):
+    failures.append("dwindle reentry: " + str(problem))
+retire(dwindle_reentry, "dwindle reentry")
 
 # A run against a writer that refuses the provider registration as the fork does while another
 # provider holds its slot or the writer is busy (a null QUuid's text): the memory stays disabled

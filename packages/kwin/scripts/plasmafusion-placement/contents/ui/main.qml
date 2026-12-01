@@ -1573,12 +1573,13 @@ Item {
 
         // An explicit layout selection acts only on the session of the view it is invoked on
         // (the desktop, the activity and the active window's output, read as the toggle reads
-        // them). It keeps the native anchor and ordered membership; only a real policy change
-        // causes geometry work or a provider revision.
+        // them), and not on a session whose master has left its tile: that session is ending
+        // (vacated). It keeps the native anchor and ordered membership; only a real policy
+        // change causes geometry work or a provider revision.
         function selectPolicy(policy) {
-            if (!session.active || !Tiling.sameView(session, Workspace.currentDesktop,
-                                                    String(Workspace.currentActivity),
-                                                    viewOutput(Workspace.activeWindow))) {
+            if (!session.active || vacated() || !Tiling.sameView(session, Workspace.currentDesktop,
+                                                                 String(Workspace.currentActivity),
+                                                                 viewOutput(Workspace.activeWindow))) {
                 return "refused";
             }
             const result = Tiling.setSessionPolicy(session, policy);
