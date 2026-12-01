@@ -352,6 +352,76 @@ function layoutStack(candidates, area, dividerX, gap) {
     return { placed: [], floated: floated };
 }
 
+// ---------------------------------------------------------------- the dwindle layout
+
+// Split the newest remaining leaf. Near-square cells split horizontally so the
+// layout does not manufacture narrow columns that ordinary applications cannot use.
+function splitDwindle(rect, gap) {
+    if (rect.width >= rect.height * 1.2) {
+        const first = Math.max(0, Math.floor((rect.width - gap) / 2));
+        const secondX = rect.x + first + gap;
+        return [
+            { x: rect.x, y: rect.y, width: first, height: rect.height },
+            { x: secondX, y: rect.y, width: Math.max(0, rect.x + rect.width - secondX), height: rect.height },
+        ];
+    }
+    const first = Math.max(0, Math.floor((rect.height - gap) / 2));
+    const secondY = rect.y + first + gap;
+    return [
+        { x: rect.x, y: rect.y, width: rect.width, height: first },
+        { x: rect.x, y: secondY, width: rect.width, height: Math.max(0, rect.y + rect.height - secondY) },
+    ];
+}
+
+function dwindleCells(area, dividerX, gap, count) {
+    const x = dividerX + Math.ceil(gap / 2);
+    const cells = [{ x: x, y: area.y, width: Math.max(0, area.x + area.width - x), height: area.height }];
+    while (cells.length < count) {
+        const latest = cells.pop();
+        const halves = splitDwindle(latest, gap);
+        cells.push(halves[0], halves[1]);
+    }
+    return cells;
+}
+
+function dwindleFitScore(minSize, cell) {
+    if (cell.width <= 0 || cell.height <= 0) {
+        return Infinity;
+    }
+    return Math.max(minSize.width / cell.width, minSize.height / cell.height);
+}
+
+// Same result shape as layoutStack: the coordinator can apply either policy
+// without learning a second provenance or restoration path.
+function layoutDwindle(candidates, area, dividerX, gap) {
+    const pending = candidates.slice();
+    const floated = [];
+    while (pending.length > 0) {
+        const cells = dwindleCells(area, dividerX, gap, pending.length);
+        let worst = -1;
+        let worstScore = 1;
+        for (let i = 0; i < pending.length; ++i) {
+            if (feasibleInCell(pending[i].minSize, cells[i])) {
+                continue;
+            }
+            const score = dwindleFitScore(pending[i].minSize, cells[i]);
+            if (score > worstScore) {
+                worst = i;
+                worstScore = score;
+            }
+        }
+        if (worst < 0) {
+            const placed = [];
+            for (let i = 0; i < pending.length; ++i) {
+                placed.push({ window: pending[i], rect: cells[i] });
+            }
+            return { placed: placed, floated: floated };
+        }
+        floated.push(pending.splice(worst, 1)[0]);
+    }
+    return { placed: [], floated: floated };
+}
+
 // ---------------------------------------------------------------- the focus order
 
 // The focus cycle: master -> stack top-to-bottom -> master.
