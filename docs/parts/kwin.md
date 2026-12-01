@@ -2168,10 +2168,11 @@ A session lays out its members other than the anchor with one of two policies:
 
 Under both policies a cell fits a member when it holds the member's smallest frame: its client
 minimum (`minSize`) plus its decoration (`Tiling.minimumFrameSize`, from the frame and client
-geometry), because KWin constrains a frame through its client size. A cell between the client
-minimum and that frame would be clamped larger, land off its cell and read as the user's hand,
-which would record it as the app's place (2026-12-01; until then the client minimum alone was
-compared, and master/stack read it the same way).
+geometry), because KWin constrains a frame through its client size. In a cell between the client
+minimum and that frame KWin clamps the frame larger: a Wayland client's later commit lands off
+the cell, reads as the user's hand and is recorded as the app's place, and an X11 frame, clamped
+at once while the tiler places it, overflows its cell (2026-12-01; until then both layouts
+compared the client minimum alone).
 
 "Plasma Fusion: Use Master/Stack Layout" and "Plasma Fusion: Use Dwindle Layout" select the
 policy of the session on the view they are invoked on: the desktop, the activity and the active
@@ -2192,16 +2193,19 @@ unchanged. A caller of `setSession` that names no policy has a master/stack sess
 6.12's enforced signatures an omitted typed string arrives as `"undefined"`.
 
 Tests: the pure rules in `tiling.test.js` (`layoutDwindle` with exact cells for one to four
-windows, the aspect rule, feasibility and order; `layoutForSession`, `setSessionPolicy`); the real
-script offscreen in `tiling_lifecycle_test.py` (the `dwindle` run: the view a selection acts on,
-launch and reflow, focus, manual detach, the switch back, untoggle, closing and manually releasing
-the anchor, a selection between the anchor's release and the tree's end; the native stack matrix
-with dwindle selected after each enable, whose reentry hooks fire in the enable pass; the
-`dwindle-reentry` run, a member minimized and the anchor released inside the selection's own
-pass; an unload with dwindle selected); and a private Wayland session,
-`packages/kwin/tests/vsession/scenario-adaptive-tiling.sh`. On the
-ThinkPad with kwin 6.8.3-1.fc44.pf1 at scale 1 (2026-12-01) that scenario fails 8 checks against
-the earlier script (the two actions and the dwindle cells) and passes all 87 with the policies.
+windows, the aspect rule, cells without area, feasibility and order; `minimumFrameSize`;
+`layoutForSession`, `setSessionPolicy`); the real script offscreen in `tiling_lifecycle_test.py`
+(the `dwindle` run: the view a selection acts on, launch and reflow, focus, manual detach, the
+switch back, untoggle, closing and manually releasing the anchor, a selection between the
+anchor's release and the tree's end; the native stack matrix with dwindle selected after each
+enable, whose reentry hooks fire in the enable pass; the `dwindle-reentry` run, a member
+minimized and the anchor released inside the selection's own pass; the `frame-minimum` run, a
+member whose title bar makes it too tall for its cell; an unload with dwindle selected); and a
+private Wayland session, `packages/kwin/tests/vsession/scenario-adaptive-tiling.sh`. On the
+ThinkPad with kwin 6.8.3-1.fc44.pf1 at scale 1 (2026-12-01) the scenario failed 8 of its 87
+checks against the earlier script (the two actions and the dwindle cells) and passed all 87 with
+the policies; with the dragged window's record added (88 checks) it passed all 88 against the
+script as described here.
 That KWin build has no `placeStackWindow`, so the hardware run placed the stack through the
 script's direct frame writes; native stack placement is covered offscreen only. At scale
 1.333333 the build's native admission refused the test windows in a private session, with or

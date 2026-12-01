@@ -522,6 +522,9 @@ Item {
             property string desktopFileName: ""
             property string caption: ""
             property var minSize: ({ width: 1, height: 1 })
+            // The client area under the decoration (Window.clientGeometry). Null: no decoration
+            // is known, and the client minimum is the frame minimum (Tiling.minimumFrameSize).
+            property var clientGeometry: null
             // The user's interactive move or resize in progress, and its end.
             property bool move: false
             property bool resize: false
@@ -649,6 +652,15 @@ Item {
         if (scenario === "dwindle-reentry") {
             try {
                 runDwindleReentry();
+            } catch (e) {
+                fail("harness threw: " + e);
+                done = true;
+            }
+            return;
+        }
+        if (scenario === "frame-minimum") {
+            try {
+                runFrameMinimum();
             } catch (e) {
                 fail("harness threw: " + e);
                 done = true;
@@ -4187,6 +4199,39 @@ Item {
         expectRect(winC, originalC, "a manual action on the native anchor restores another managed float");
         if (calls("admitTile").length !== admissions) {
             fail("dwindle: a manual action on the native anchor never promotes a replacement");
+        }
+        done = true;
+    }
+
+    // The frame-minimum rule through the real script: a member whose client minimum fits its cell
+    // but whose title bar makes its smallest frame taller gets no cell under either layout and
+    // stays where it floats; the other member takes the whole column.
+    function runFrameMinimum() {
+        const masterKey = setup();
+        if (masterKey === "") {
+            return;
+        }
+        const useDwindle = shortcutNamed("Plasma Fusion: Use Dwindle Layout");
+        const floatB = facade.plain(winB.frameGeometry);
+        winB.minSize = { width: 200, height: 400 };
+        winB.clientGeometry = Qt.rect(floatB.x, floatB.y + 50, floatB.width, floatB.height - 50);
+        const expectRect = (w, expected, why) => {
+            if (!facade.same(w.frameGeometry, expected)) {
+                fail("frame minimum: " + why + " (got " + JSON.stringify(w.frameGeometry) + ", wanted " + JSON.stringify(expected) + ")");
+            }
+        };
+        tileShortcut.activated();
+        if (!master.tile) {
+            fail("frame minimum: the session starts");
+        }
+        expectRect(winA, Qt.rect(704, 34, 736, 866), "master/stack: the member that fits takes the column");
+        expectRect(winB, floatB, "master/stack: a 400 client minimum under a 50 title bar gets no 429 cell");
+        if (!useDwindle) {
+            fail("frame minimum: the dwindle action is registered");
+        } else {
+            useDwindle.activated();
+            expectRect(winA, Qt.rect(704, 34, 736, 866), "dwindle: the member that fits keeps the column");
+            expectRect(winB, floatB, "dwindle: the tall member still gets no cell");
         }
         done = true;
     }

@@ -308,6 +308,13 @@ for problem in list(dwindle_reentry.property("problems").toVariant() or []):
     failures.append("dwindle reentry: " + str(problem))
 retire(dwindle_reentry, "dwindle reentry")
 
+# The frame-minimum rule through the real script: a member whose title bar makes its smallest
+# frame taller than its cell gets no cell under either layout.
+frame_minimum = run_harness({"scenario": "frame-minimum"})
+for problem in list(frame_minimum.property("problems").toVariant() or []):
+    failures.append("frame minimum: " + str(problem))
+retire(frame_minimum, "frame minimum")
+
 # A run against a writer that refuses the provider registration as the fork does while another
 # provider holds its slot or the writer is busy (a null QUuid's text): the memory stays disabled
 # for the session and takes no other transport, and a toggle starts no tree. The harness checks
