@@ -23,7 +23,7 @@ case $VARIANT in
 esac
 mkdir -p "$S/.config" "$S/.local/share/applications" "$S/pfk"
 rsync -a --delete "$STAGE/.local/share/" "$S/.local/share/" --exclude applications
-cp "$HERE/fakeinput.py" "$HERE/manywindows.py" "$S/pfk/"
+cp "$HERE/fakeinput.py" "$HERE/manywindows.py" "$HERE/layout_windows.py" "$S/pfk/"
 PY=$(ssh -o BatchMode=yes "${PFV_HOST:-thinkpad-fedora}" 'readlink -f /usr/bin/python3')
 cat > "$S/.local/share/applications/pfk-fakeinput.desktop" <<D
 [Desktop Entry]
