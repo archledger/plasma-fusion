@@ -2207,9 +2207,12 @@ checks against the earlier script (the two actions and the dwindle cells) and pa
 the policies; with the dragged window's record added (88 checks) it passed all 88 against the
 script as described here.
 That KWin build has no `placeStackWindow`, so the hardware run placed the stack through the
-script's direct frame writes; native stack placement is covered offscreen only. At scale
-1.333333 the build's native admission refused the test windows in a private session, with or
-without the policies (`docs/DEFERRED.md`).
+script's direct frame writes; native stack placement is covered offscreen only. The scenario
+sets the Plasma Fusion decoration, which snaps its title bar to the output's pixels; at scale
+1.333333 (1920x1200, the ThinkPad panel's own) it passed all 89 checks with the decoration check,
+every frame within one logical pixel of the scale 1 run. With the seed's Aurorae theme, whose
+50 px title bar is off the output's pixels at 133%, the native admission refuses every test
+window (`docs/DEFERRED.md`).
 
 ### Shortcuts (sequence-less; the user assigns them)
 
