@@ -21,9 +21,10 @@
 # checks it. The layout actions are invoked by name and need no key in this private HOME.
 # Run: tools/vsession/remote.sh adaptive-1 packages/kwin/tests/vsession/scenario-adaptive-tiling.sh SEED 1440x900 480
 #      SEED is a make-seed.sh seed (layout_windows.py in ~/pfk) with the tools tree at ~/pf-tools.
-#      At PFV_SCALE=1.333333 the native admission of kwin 6.8.3-1.fc44.pf1 answers 7 (ineligible)
-#      for these windows in a private session (2026-12-01, 1440x900 and 1920x1200), so no session
-#      starts there; the checks still allow one logical pixel for a fractional scale.
+#      PFV_SCALE=1.333333 with 1920x1200 is the ThinkPad's own 1440x900 at 133%; the checks allow
+#      one logical pixel for a fractional scale. A decoration whose title bar is off the output's
+#      pixels (the seed's Aurorae SVG theme: 50 px, 66.67 device pixels at 133%) leaves the native
+#      admission no reachable frame, so it answers 7 and no session starts.
 exec 2>&1
 export OUT
 # -E: the ERR trap also fires inside helper functions.
@@ -92,12 +93,19 @@ print(gx, gy, round(gx + ax + x - fx), round(gy + ay + y - fy))' $frame $area "$
   pfinput "drag $gx $gy $tx $ty 20 0.02 0.3 0.3"
 }
 
-# ---- the script, enabled in this private HOME only, with the layout settings the checks use
+# ---- the script, enabled in this private HOME only, with the layout settings the checks use, and
+# the decoration a Fusion session uses: it snaps its title bar to the output's pixels, which the
+# native admission needs at a fractional scale (the seed's Aurorae SVG theme does not).
+kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key library org.plasmafusion.decoration
+kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme --delete
 kwriteconfig6 --file kwinrc --group Plugins --key plasmafusion-placementEnabled true
 kwriteconfig6 --file kwinrc --group Script-plasmafusion-placement --key MasterFraction 0.5
 kwriteconfig6 --file kwinrc --group Script-plasmafusion-placement --key StackGap 8
 qdbus org.kde.KWin /KWin reconfigure
 sleep 3
+deco=$(qdbus org.kde.KWin /KWin supportInformation 2>>"$OUT/errors.log" | grep -m1 '^Plugin: ' || true)
+[ "$deco" = "Plugin: org.plasmafusion.decoration" ] && pass "the decoration is Plasma Fusion's" ||
+  fail "the decoration is not Plasma Fusion's: $deco"
 loaded=$(qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded plasmafusion-placement)
 [ "$loaded" = true ] && pass "the placement script is loaded" || fail "the placement script is not loaded"
 qdbus org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.shortcutNames >"$OUT/shortcuts.txt" 2>>"$OUT/errors.log" || true

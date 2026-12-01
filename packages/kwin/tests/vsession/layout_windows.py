@@ -32,9 +32,9 @@ var list = workspace.windowList(), out = {windows: [], outputs: []};
 for (var i = 0; i < list.length; ++i) {
     var w = list[i];
     if (!w.normalWindow || w.deleted) { continue; }
-    var g = w.frameGeometry, m = w.minSize;
+    var g = w.frameGeometry, c = w.clientGeometry, m = w.minSize;
     out.windows.push({cls: String(w.resourceClass), caption: String(w.caption), id: String(w.internalId),
-        frame: [g.x, g.y, g.width, g.height], min: [m.width, m.height], tiled: !!w.tile,
+        frame: [g.x, g.y, g.width, g.height], client: [c.x, c.y, c.width, c.height], min: [m.width, m.height], tiled: !!w.tile,
         maximize: w.maximizeMode, fullScreen: w.fullScreen, minimized: w.minimized,
         active: workspace.activeWindow === w, output: w.output ? String(w.output.name) : ""});
 }
