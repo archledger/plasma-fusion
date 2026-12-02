@@ -33,6 +33,9 @@ podman run --rm --security-opt label=disable -v "$PWD:$PWD:ro" -v "$PWD/build:/o
 `--deps PART` installs what a part needs (the tools, the build requirements of
 `packaging/fedora/plasma-fusion.spec` without the compiled parts, and for `cpp:PACKAGE` the spec
 with them, through `dnf builddep`).
+For `scripts` it also installs `procps-ng` for `/usr/bin/ps`, which the base Fedora 44 image lacks.
+`packages/powerfx/tests/offline.sh` uses `ps` to inspect the power service and its monitor
+processes.
 The parts are `scripts` (Python, shell and JavaScript in one pass, about 4 minutes) and
 `cpp:decoration-cpp`, `cpp:kcm-cpp`, `cpp:navigation-cpp`, `cpp:quicklook-cpp`, `cpp:copytext-cpp`,
 `cpp:notifications-cpp`

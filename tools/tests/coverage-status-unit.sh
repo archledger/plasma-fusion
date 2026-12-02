@@ -4,7 +4,9 @@
 #
 # coverage_status.sh against stand-in tables: all green exits 0 silently, one failed row exits 1
 # with the row on one line, several failures keep their grouping, a missing table is a usage
-# error. The regression test for the coverage job's failed-row contract (2026-10-13).
+# error. The regression test for the coverage job's failed-row contract (2026-10-13). With a
+# stand-in dnf, coverage.sh --deps scripts must install procps-ng: the power tiers tests call ps,
+# which the Fedora 44 container lacks (2026-12-02).
 #
 #   tools/tests/coverage-status-unit.sh
 set -euo pipefail
@@ -48,5 +50,15 @@ bash "$HERE/coverage_status.sh" >/dev/null 2>&1
 rc=$?
 set -e
 [ "$rc" = 2 ] && pass "no argument: exit 2" || fail "no argument: exit $rc"
+
+mkdir "$WORK/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/dnf.log"\n' "$WORK" >"$WORK/bin/dnf"
+chmod +x "$WORK/bin/dnf"
+PATH="$WORK/bin:$PATH" bash "$HERE/coverage.sh" --deps scripts >/dev/null 2>&1 \
+  || fail "coverage.sh --deps scripts with a stand-in dnf failed"
+awk '$1 == "install" { for (i = 2; i <= NF; i++) if ($i == "procps-ng") found = 1 }
+  END { exit !found }' "$WORK/dnf.log" \
+  && pass "--deps scripts installs procps-ng (ps for the power tiers tests)" \
+  || fail "--deps scripts does not install procps-ng: $(cat "$WORK/dnf.log")"
 
 echo "coverage-status: $checks checks passed"
