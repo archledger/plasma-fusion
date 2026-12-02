@@ -4240,9 +4240,23 @@ Item {
         if (!useDwindle) {
             fail("frame minimum: the dwindle action is registered");
         } else {
+            const providerBefore = providerState();
             useDwindle.activated();
+            expectProvider("frame minimum: the dwindle selection", providerBefore, 1, { active: true, policy: "dwindle" });
             expectRect(winA, Qt.rect(704, 34, 736, 866), "dwindle: the member that fits keeps the column");
             expectRect(winB, floatB, "dwindle: the tall member still gets no cell");
+            const ws = KWinStubs.Workspace;
+            const floatT = Qt.rect(300, 200, 300, 460);
+            const winT = mk({ internalId: "tall", resourceClass: "org.fusion.tall",
+                              desktopFileName: "org.fusion.tall.desktop", frameGeometry: floatT,
+                              minSize: { width: 200, height: 400 },
+                              clientGeometry: Qt.rect(300, 250, 300, 410) });
+            winT.desktops = [firstDesktop];
+            winT.output = ws.activeScreen;
+            ws.windows = [winT].concat(ws.windows);
+            ws.windowAdded(winT);
+            expectRect(winT, floatT, "dwindle: a fresh 400 client minimum under a 50 title bar gets no 429 cell");
+            expectRect(winA, Qt.rect(704, 34, 736, 866), "dwindle: the member that fits keeps the column beside the fresh one");
         }
         done = true;
     }
