@@ -74,7 +74,7 @@ if [ "$DEPS" = 1 ]; then
         dnf builddep -y -q --without compiled "$ROOT/packaging/fedora/plasma-fusion.spec"
         dnf install -y -q git-core python3-coverage kcov nodejs \
           ShellCheck desktop-file-utils libxml2 kf6-kconfig glib2 python3-gobject gtk3 gtk4 \
-          dbus-daemon dbus-tools systemd libXcursor
+          dbus-daemon dbus-tools systemd libXcursor procps-ng
         ;;
       cpp:*)
         dnf install -y -q dnf-plugins-core rpm-build gcovr dbus-daemon python3 git-core
