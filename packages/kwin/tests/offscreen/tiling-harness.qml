@@ -4046,7 +4046,20 @@ Item {
         if (created.width !== 0.4 || created.x !== 0 || created.y !== 0 || created.height !== 1) {
             fail("dwindle: the native anchor keeps the configured master fraction");
         }
-        const anchor = facade.plain(facade.masterRect);
+        // A policy switch keeps the admitted anchor: the same live tree, the master still owned on
+        // its leaf, and no admission, release or restore of its own.
+        const anchorOps = ["admitTile", "releaseTile", "restoreWindow"];
+        const anchorBaseline = anchorOps.map(op => calls(op).length);
+        const expectAnchorKept = why => {
+            const counts = anchorOps.map(op => calls(op).length);
+            if (calls("createTile").length !== 1 || !facade.treeAlive || facade.owned !== master || master.tile !== facade.leaf
+                    || counts.some((n, i) => n !== anchorBaseline[i])) {
+                fail("dwindle: " + why + " (trees " + calls("createTile").length + ", tree alive " + facade.treeAlive
+                     + ", owner " + (facade.owned ? facade.owned.internalId : "none") + ", master on its leaf "
+                     + (master.tile === facade.leaf) + ", " + anchorOps.map((op, i) => op + " " + counts[i] + "/"
+                     + anchorBaseline[i]).join(", ") + ")");
+            }
+        };
         const winC = launch("c", "org.fusion.mail", Qt.rect(300, 500, 260, 260));
         const originalC = facade.plain(Qt.rect(300, 500, 260, 260));
         // The default policy is the existing master/stack column (layoutStack's three rows).
@@ -4074,9 +4087,7 @@ Item {
         let providerBefore = providerState();
         useDwindle.activated();
         expectProvider("dwindle: explicit selection", providerBefore, 1, { active: true, policy: "dwindle" });
-        if (calls("createTile").length !== 1 || !facade.same(facade.masterRect, anchor)) {
-            fail("dwindle: policy selection creates no tree and does not retarget the native anchor");
-        }
+        expectAnchorKept("policy selection creates no tree and keeps the admitted native anchor");
         expectRect(winA, Qt.rect(704, 34, 736, 429), "the first stack window keeps the top cell");
         expectRect(winB, Qt.rect(704, 471, 364, 429), "the second splits the newest leaf left");
         expectRect(winC, Qt.rect(1076, 471, 364, 429), "the third splits the newest leaf right");
@@ -4113,9 +4124,7 @@ Item {
         expectRect(winC, Qt.rect(704, 255, 736, 208), "master/stack again: the second row");
         expectRect(winD, Qt.rect(704, 471, 736, 209), "master/stack again: the third row");
         expectRect(winE, Qt.rect(704, 688, 736, 212), "master/stack again: the fourth row");
-        if (calls("createTile").length !== 1 || !facade.same(facade.masterRect, anchor)) {
-            fail("dwindle: switching back keeps the same native anchor and tree");
-        }
+        expectAnchorKept("switching back keeps the same native anchor and tree");
         providerBefore = providerState();
         tileShortcut.activated();
         expectProvider("dwindle: disable", providerBefore, 1, { active: false, policy: "" });
