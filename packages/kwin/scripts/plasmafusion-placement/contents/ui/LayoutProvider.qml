@@ -44,6 +44,8 @@ QtObject {
     property string desktopId: ""
     property string activityId: ""
     property string outputName: ""
+    // The active session's selected layout; empty while no session is reported.
+    property string policy: ""
 
     // A public lifetime label, not a credential: drawn fresh for every provider lifetime, so a
     // refused or absent backend cannot share one (as the layout probe draws its own).
@@ -413,16 +415,21 @@ QtObject {
         identityReady = unique;
     }
 
-    // A session started or ended; nothing moves when nothing changed.
-    function setSession(on: bool, desktop: string, activity: string, output: string): void {
+    // A session started or ended; nothing moves when nothing changed. The policy is the layout
+    // the tiler dispatches: dwindle when named, master/stack otherwise. A caller that names
+    // none is a master/stack session: under enforced signatures the omitted string arrives as
+    // "undefined", not undefined (Qt 6.12).
+    function setSession(on: bool, desktop: string, activity: string, output: string, policyName: string): void {
+        const selected = !on ? "" : (policyName === "dwindle" ? "dwindle" : "master-stack");
         if (!online || (active === on && desktopId === desktop && activityId === activity
-                        && outputName === output)) {
+                        && outputName === output && policy === selected)) {
             return;
         }
         active = on;
         desktopId = desktop;
         activityId = activity;
         outputName = output;
+        policy = selected;
         revision += 1;
     }
 
@@ -1268,6 +1275,7 @@ QtObject {
         desktopId = "";
         activityId = "";
         outputName = "";
+        policy = "";
         identityReady = false;
         selfOwner = "";
         // A read or a publication in flight ends here, and its answers reach nothing; the last

@@ -17,7 +17,8 @@ const { pathToFileURL } = require("url");
 const file = path.join(__dirname, "..", "scripts", "plasmafusion-placement", "contents", "ui", "Tiling.js");
 vm.runInThisContext(fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (l) => " ".repeat(l.length)), { filename: pathToFileURL(file).href });
 const { masterFraction, masterTileRect, stackRects, feasibleInCell, createSession,
-        eligibleForMaster, stackCandidates, dormantCandidates, eligibleDormant, layoutStack,
+        eligibleForMaster, stackCandidates, dormantCandidates, eligibleDormant, layoutStack, layoutDwindle,
+        layoutForSession, setSessionPolicy, minimumFrameSize,
         focusOrder, nextInCycle, previousInCycle, saveFloats, onWorkspace, desktopMatches,
         sameView, floatRestores, isOwnCell, cellSlack, onMasterTile, tileFitShort, settleAgain,
         admitAgain, touchesScreen, sameRect, alive, staleCellLanding } = globalThis;
@@ -77,6 +78,35 @@ assert.ok(!feasibleInCell({ width: 100, height: 150 }, { width: 200, height: 100
     assert.strictEqual(s.master, null);
     assert.strictEqual(s.stack.length, 0);
     assert.strictEqual(s.activity, "", "the session records its activity");
+    assert.strictEqual(s.policy, "master-stack", "the existing layout is the default");
+}
+
+// One coordinator dispatches both pure layouts without changing the native anchor,
+// membership or generation. A legacy session has the old master/stack policy.
+{
+    const area = rect(0, 34, 1440, 866);
+    const master = windowWith({ internalId: "master" });
+    const output = { name: "Virtual-1" };
+    const session = createSession();
+    session.active = true;
+    session.master = master;
+    session.generation = 7;
+    session.output = output;
+    session.stack = ["a", "b", "c"].map(id => windowWith({ internalId: id }));
+    delete session.policy;
+    assert.deepStrictEqual(layoutForSession(session, area, 700, 8), layoutStack(session.stack, area, 700, 8));
+    assert.strictEqual(setSessionPolicy(session, "dwindle"), "changed");
+    assert.deepStrictEqual(layoutForSession(session, area, 700, 8), layoutDwindle(session.stack, area, 700, 8));
+    assert.strictEqual(session.master, master);
+    assert.strictEqual(session.generation, 7);
+    assert.strictEqual(session.output, output);
+    assert.deepStrictEqual(session.stack.map(w => w.internalId), ["a", "b", "c"]);
+    assert.strictEqual(setSessionPolicy(session, "dwindle"), "unchanged");
+    assert.strictEqual(setSessionPolicy(session, "master-stack"), "changed");
+    assert.strictEqual(setSessionPolicy(session, "unknown"), "refused");
+    const inactive = createSession();
+    assert.strictEqual(setSessionPolicy(inactive, "dwindle"), "refused");
+    assert.strictEqual(inactive.policy, "master-stack");
 }
 
 assert.ok(eligibleForMaster(windowWith()));
@@ -173,6 +203,116 @@ assert.ok(!eligibleForMaster(null), "no window refused");
     const r2 = layoutStack([wide, two[0]], area, 500, 8);
     assert.strictEqual(r2.placed.length, 1, "the other one still places");
     assert.strictEqual(r2.floated[0], wide, "the hopeless one floats");
+}
+
+// ---------------------------------------------------------------- the dwindle layout
+
+{
+    const candidates = ["a", "b", "c", "d"].map(id => windowWith({ internalId: id, focus: id === "a" }));
+    const area = rect(0, 34, 1440, 866);
+    const expected = [
+        [rect(704, 34, 736, 866)],
+        [rect(704, 34, 736, 429), rect(704, 471, 736, 429)],
+        [rect(704, 34, 736, 429), rect(704, 471, 364, 429), rect(1076, 471, 364, 429)],
+        [rect(704, 34, 736, 429), rect(704, 471, 364, 429),
+         rect(1076, 471, 364, 210), rect(1076, 689, 364, 211)],
+    ];
+    for (let count = 1; count <= expected.length; ++count) {
+        const result = layoutDwindle(candidates.slice(0, count), area, 700, 8);
+        assert.deepStrictEqual(result.floated, [], "all default fixtures fit");
+        assert.deepStrictEqual(result.placed.map(p => p.window.internalId), candidates.slice(0, count).map(w => w.internalId));
+        assert.deepStrictEqual(result.placed.map(p => p.rect), expected[count - 1], "deterministic cells for " + count);
+        for (const cell of result.placed) {
+            assert.ok(cell.rect.width > 0 && cell.rect.height > 0, "positive cells");
+        }
+        for (let i = 0; i < result.placed.length; ++i) {
+            for (let j = i + 1; j < result.placed.length; ++j) {
+                const a = result.placed[i].rect;
+                const b = result.placed[j].rect;
+                assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x
+                          || a.y + a.height <= b.y || b.y + b.height <= a.y, "no overlapping cells");
+            }
+        }
+    }
+    assert.deepStrictEqual(layoutDwindle([], area, 700, 8), { placed: [], floated: [] });
+    const geometry = result => JSON.stringify(result.placed.map(p => ({ id: p.window.internalId, rect: p.rect })));
+    const before = geometry(layoutDwindle(candidates, area, 700, 8));
+    candidates[0].focus = false;
+    candidates[1].focus = true;
+    assert.strictEqual(geometry(layoutDwindle(candidates, area, 700, 8)), before,
+        "focus-like metadata never changes geometry or order");
+}
+
+// Dwindle refuses a cell the client cannot take, then retries the others in the
+// larger cells left by the worst fit. There is no corrective geometry loop.
+{
+    const area = rect(0, 34, 1440, 866);
+    const tooWide = windowWith({ internalId: "wide", minSize: { width: 737, height: 1 } });
+    const refused = layoutDwindle([tooWide], area, 700, 8);
+    assert.deepStrictEqual(refused.placed, []);
+    assert.deepStrictEqual(refused.floated, [tooWide]);
+
+    const candidates = [
+        windowWith({ internalId: "a", minSize: { width: 700, height: 100 } }),
+        windowWith({ internalId: "b", minSize: { width: 500, height: 100 } }),
+        windowWith({ internalId: "c", minSize: { width: 500, height: 100 } }),
+    ];
+    const result = layoutDwindle(candidates, area, 700, 8);
+    assert.deepStrictEqual(result.placed.map(p => p.window.internalId), ["a", "c"],
+        "the earliest worst fit floats, and the other two fit on retry");
+    assert.deepStrictEqual(result.floated.map(w => w.internalId), ["b"]);
+
+    const exact = [windowWith({ internalId: "a" }), windowWith({ internalId: "b" })];
+    assert.deepStrictEqual(layoutDwindle(exact, rect(0, 0, 1200, 1000), 0, 0).placed.map(p => p.rect),
+        [rect(0, 0, 600, 1000), rect(600, 0, 600, 1000)], "exactly 1.2 splits vertically");
+    assert.deepStrictEqual(layoutDwindle(exact, rect(0, 0, 1199, 1000), 0, 0).placed.map(p => p.rect),
+        [rect(0, 0, 1199, 500), rect(0, 500, 1199, 500)], "a near-square splits horizontally");
+
+    assert.deepStrictEqual(layoutDwindle([windowWith({})], rect(0, 0, 1, 1), 0, 0).placed.length, 1,
+        "a minimum-size window still fits its tiny whole cell without a gap");
+    const tiny = layoutDwindle(exact, rect(0, 0, 1, 1), 0, 8);
+    assert.deepStrictEqual(tiny.placed, [], "two minimum-size windows never get negative or overlapping cells");
+    assert.deepStrictEqual(tiny.floated, exact);
+
+    // A client with no minimum (an X11 window without size hints reports 0x0) still gets no cell
+    // without area. Dwindle halves the newest leaf on both axes: at 14 members the fixture's
+    // last split leaves two 4x0 cells.
+    const hintless = Array.from({ length: 14 }, (_, i) => windowWith({ internalId: "h" + i, minSize: { width: 0, height: 0 } }));
+    const deep = layoutDwindle(hintless, area, 700, 8);
+    assert.strictEqual(deep.placed.length + deep.floated.length, hintless.length, "every member is placed or floats");
+    assert.ok(deep.placed.length > 0, "the members that have room are placed");
+    for (const p of deep.placed) {
+        assert.ok(p.rect.width > 0 && p.rect.height > 0, "no cell without area is handed out (" + JSON.stringify(p.rect) + ")");
+    }
+    for (let i = 0; i < deep.placed.length; ++i) {
+        for (let j = i + 1; j < deep.placed.length; ++j) {
+            const a = deep.placed[i].rect;
+            const b = deep.placed[j].rect;
+            assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x
+                      || a.y + a.height <= b.y || b.y + b.height <= a.y, "no overlapping cells");
+        }
+    }
+}
+
+// Feasibility is the smallest frame KWin allows: the client minimum plus the decoration, since KWin
+// constrains a frame through its client size. A cell between the two would be clamped larger,
+// land off its cell and read as the user's hand. Both layouts read the same rule.
+{
+    const area = rect(0, 34, 1440, 866);
+    const decorated = (id, minHeight) => windowWith({ internalId: id, minSize: { width: 200, height: minHeight },
+        frameGeometry: rect(100, 100, 420, 350), clientGeometry: rect(100, 150, 420, 300) });
+    for (const layout of [layoutStack, layoutDwindle]) {
+        const result = layout([decorated("tall", 400), decorated("plain", 150)], area, 700, 8);
+        assert.deepStrictEqual(result.floated.map(w => w.internalId), ["tall"],
+            layout.name + ": a 400 client minimum under a 50 title bar does not fit a 429 cell");
+        assert.deepStrictEqual(result.placed.map(p => p.window.internalId), ["plain"]);
+    }
+    // Without a client geometry the decoration is unknown and the client minimum stands.
+    const bare = windowWith({ internalId: "bare", minSize: { width: 200, height: 400 } });
+    assert.deepStrictEqual(layoutDwindle([bare, windowWith({ internalId: "x" })], area, 700, 8).floated, [],
+        "a window with no client geometry keeps the client minimum");
+    assert.deepStrictEqual(minimumFrameSize(decorated("m", 150)), { width: 200, height: 200 }, "the title bar is added");
+    assert.deepStrictEqual(minimumFrameSize(bare), { width: 200, height: 400 }, "nothing is added without a client geometry");
 }
 
 // ---------------------------------------------------------------- the focus cycle

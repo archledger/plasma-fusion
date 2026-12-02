@@ -2153,11 +2153,74 @@ deliberately defers.
   restore a saved float only while it still lands on a screen the session has, so a stale
   absolute rectangle cannot drag a window offscreen over the evacuation.
 
+### Layout policies (2026-12-01)
+
+A session lays out its members other than the anchor with one of two policies:
+
+- **Master/stack**, the default and the only layout before 2026-12-01: the column of
+  `Tiling.stackRects`, top to bottom in session order.
+- **Dwindle**: the same column area, split once more for each further member. The newest leaf
+  is halved, side by side when it is at least 1.2 times as wide as it is tall and one above the
+  other otherwise (`Tiling.layoutDwindle`). A member whose cell is too small floats, the worst
+  fit first (the largest ratio of minimum frame to cell, the earliest on a tie), and the rest
+  are laid out again in the larger cells. A cell without area, which deep halving reaches, fits
+  no member.
+
+Under both policies a cell fits a member when it holds the member's smallest frame: its client
+minimum (`minSize`) plus its decoration (`Tiling.minimumFrameSize`, from the frame and client
+geometry), because KWin constrains a frame through its client size. In a cell between the client
+minimum and that frame KWin clamps the frame larger: a Wayland client's later commit lands off
+the cell, reads as the user's hand and is recorded as the app's place, and an X11 frame, clamped
+at once while the tiler places it, overflows its cell (2026-12-01; until then both layouts
+compared the client minimum alone).
+
+"Plasma Fusion: Use Master/Stack Layout" and "Plasma Fusion: Use Dwindle Layout" select the
+policy of the session on the view they are invoked on: the desktop, the activity and the active
+window's output, read as the toggle reads them. From another view they change nothing. A
+selection keeps the anchor, its native tile at the configured `MasterFraction`, the members and
+their order. The native tile stays where admission put it, because the controller answers busy
+to a change while it owns the window, so dwindle splits only the area to the anchor's right.
+Only a real change lays the members out again and moves the layout provider's revision. Focus
+moves no frame under either policy. A member the user moves, quick tiles or minimizes leaves the
+stack as before, and closing the anchor or a manual action on it ends the session through the
+native path, with no member promoted in its place.
+
+The policy is session state. A new session starts on master/stack; the selection ends with the
+session (untoggle, native teardown, unload) and is written to no file. The layout provider
+reports it as its `policy` property, `""` while no session is reported and after retirement. It
+belongs to the provider's state, not to the frames sent to the bars, so their D-Bus format is
+unchanged. A caller of `setSession` that names no policy has a master/stack session: under Qt
+6.12's enforced signatures an omitted typed string arrives as `"undefined"`.
+
+Tests: the pure rules in `tiling.test.js` (`layoutDwindle` with exact cells for one to four
+windows, the aspect rule, cells without area, feasibility and order; `minimumFrameSize`;
+`layoutForSession`, `setSessionPolicy`); the real script offscreen in `tiling_lifecycle_test.py`
+(the `dwindle` run: the view a selection acts on, launch and reflow, focus, manual detach, the
+switch back, untoggle, closing and manually releasing the anchor, a selection between the
+anchor's release and the tree's end; the native stack matrix with dwindle selected after each
+enable, whose reentry hooks fire in the enable pass; the `dwindle-reentry` run, a member
+minimized and the anchor released inside the selection's own pass; the `frame-minimum` run, a
+member whose title bar makes it too tall for its cell; an unload with dwindle selected); and a
+private Wayland session, `packages/kwin/tests/vsession/scenario-adaptive-tiling.sh`. On the
+ThinkPad with kwin 6.8.3-1.fc44.pf1 at scale 1 (2026-12-01) the scenario failed 8 of its 87
+checks against the earlier script (the two actions and the dwindle cells) and passed all 87 with
+the policies; with the dragged window's record added (88 checks) it passed all 88 against the
+script as described here.
+That KWin build has no `placeStackWindow`, so the hardware run placed the stack through the
+script's direct frame writes; native stack placement is covered offscreen only. The scenario
+sets the Plasma Fusion decoration, which snaps its title bar to the output's pixels; at scale
+1.333333 (1920x1200, the ThinkPad panel's own) it passed all 89 checks with the decoration check,
+every frame within one logical pixel of the scale 1 run. With the seed's Aurorae theme, whose
+50 px title bar is off the output's pixels at 133%, the native admission refuses every test
+window (`docs/DEFERRED.md`).
+
 ### Shortcuts (sequence-less; the user assigns them)
 
 | Name | Action |
 |---|---|
 | Plasma Fusion: Tile Workspace | toggle on/off |
+| Plasma Fusion: Use Master/Stack Layout | the session on this view lays out its stack as master/stack (the default) |
+| Plasma Fusion: Use Dwindle Layout | the session on this view lays out its stack as dwindle |
 | Plasma Fusion: Tile Focus Master | focus the master |
 | Plasma Fusion: Tile Focus Next | next in the cycle (master → stack → master) |
 | Plasma Fusion: Tile Focus Previous | previous in the cycle |
@@ -2179,8 +2242,10 @@ where the script reads.
 The layout math lives in a `.pragma library` with node tests (`tiling.test.js`): the fraction
 clamp, the endpoint-rounded stack column, the per-window feasibility check, the layout
 separation (feasible placed, infeasible floated, the column re-filled between just the
-feasible), the session structure, the focus cycle, the float save, the one workspace rule
-(`onWorkspace` - the candidates, the managed windows and the leavers read it), the
+feasible), the dwindle layout (`layoutDwindle`), the session's layout dispatch and selection
+(`layoutForSession`, `setSessionPolicy`), the session structure, the focus cycle, the float
+save, the one workspace rule (`onWorkspace` - the candidates, the managed windows and the
+leavers read it), the
 minimized-before members (`dormantCandidates`, and `eligibleDormant` - the one rule the
 toggle-on scan and the live add of an already-minimized window read), the reflow float
 restores (`floatRestores`), the toggle's view comparison (`sameView`), the own-cell test

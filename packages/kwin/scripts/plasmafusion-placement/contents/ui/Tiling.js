@@ -53,6 +53,21 @@ function feasibleInCell(minSize, cell) {
     return minSize.width <= cell.width && minSize.height <= cell.height;
 }
 
+// The smallest frame KWin lets a window have: its client minimum (minSize) plus its decoration,
+// which KWin adds back when it constrains a frame through its client size. A cell between the
+// two would be clamped larger and land off its cell. Without a client geometry the decoration
+// is unknown and the client minimum stands.
+function minimumFrameSize(w) {
+    const min = w.minSize;
+    const frame = w.frameGeometry;
+    const client = w.clientGeometry;
+    if (!frame || !client) {
+        return { width: min.width, height: min.height };
+    }
+    return { width: min.width + Math.max(0, frame.width - client.width),
+             height: min.height + Math.max(0, frame.height - client.height) };
+}
+
 // ---------------------------------------------------------------- the session
 
 // The tiler's session state (one at a time; the controller holds one tree).
@@ -65,7 +80,7 @@ function createSession() {
     return { active: false, generation: 0, master: null, masterKey: "",
              masterFloat: null, masterTile: null,
              stack: [], savedFloats: {}, dividerX: 0, output: null, desktop: null,
-             activity: "" };
+             activity: "", policy: "master-stack" };
 }
 
 // A window that keeps itself out of the taskbar or the window switcher is not one the user
@@ -328,15 +343,15 @@ function layoutStack(candidates, area, dividerX, gap) {
     const floated = [];
     while (pending.length > 0) {
         const cells = stackRects(area, dividerX, gap, pending.length);
-        // The worst fit leaves first: the tallest minimum (the column constrains height; a
+        // The worst fit leaves first: the tallest minimum frame (the column constrains height; a
         // window too wide for the column is never feasible and leaves as soon as it is the
         // worst - or the only - misfit, which it always eventually is).
         let worst = -1;
         for (let i = 0; i < pending.length; ++i) {
-            if (feasibleInCell(pending[i].minSize, cells[i])) {
+            if (feasibleInCell(minimumFrameSize(pending[i]), cells[i])) {
                 continue;
             }
-            if (worst < 0 || pending[i].minSize.height > pending[worst].minSize.height) {
+            if (worst < 0 || minimumFrameSize(pending[i]).height > minimumFrameSize(pending[worst]).height) {
                 worst = i;
             }
         }
@@ -350,6 +365,100 @@ function layoutStack(candidates, area, dividerX, gap) {
         floated.push(pending.splice(worst, 1)[0]);
     }
     return { placed: [], floated: floated };
+}
+
+// ---------------------------------------------------------------- the dwindle layout
+
+// Split the newest remaining leaf. Near-square cells split horizontally so the
+// layout does not manufacture narrow columns that ordinary applications cannot use.
+function splitDwindle(rect, gap) {
+    if (rect.width >= rect.height * 1.2) {
+        const first = Math.max(0, Math.floor((rect.width - gap) / 2));
+        const secondX = rect.x + first + gap;
+        return [
+            { x: rect.x, y: rect.y, width: first, height: rect.height },
+            { x: secondX, y: rect.y, width: Math.max(0, rect.x + rect.width - secondX), height: rect.height },
+        ];
+    }
+    const first = Math.max(0, Math.floor((rect.height - gap) / 2));
+    const secondY = rect.y + first + gap;
+    return [
+        { x: rect.x, y: rect.y, width: rect.width, height: first },
+        { x: rect.x, y: secondY, width: rect.width, height: Math.max(0, rect.y + rect.height - secondY) },
+    ];
+}
+
+function dwindleCells(area, dividerX, gap, count) {
+    const x = dividerX + Math.ceil(gap / 2);
+    const cells = [{ x: x, y: area.y, width: Math.max(0, area.x + area.width - x), height: area.height }];
+    while (cells.length < count) {
+        const latest = cells.pop();
+        const halves = splitDwindle(latest, gap);
+        cells.push(halves[0], halves[1]);
+    }
+    return cells;
+}
+
+function dwindleFitScore(minSize, cell) {
+    if (cell.width <= 0 || cell.height <= 0) {
+        return Infinity;
+    }
+    return Math.max(minSize.width / cell.width, minSize.height / cell.height);
+}
+
+// Same result shape as layoutStack: the coordinator can apply either policy
+// without learning a second provenance or restoration path.
+function layoutDwindle(candidates, area, dividerX, gap) {
+    const pending = candidates.slice();
+    const floated = [];
+    while (pending.length > 0) {
+        const cells = dwindleCells(area, dividerX, gap, pending.length);
+        let worst = -1;
+        let worstScore = 1;
+        for (let i = 0; i < pending.length; ++i) {
+            // Halving the newest leaf on both axes reaches cells without area; no client takes one,
+            // whatever minimum it reports (dwindleFitScore makes it the worst fit).
+            const minimum = minimumFrameSize(pending[i]);
+            if (cells[i].width > 0 && cells[i].height > 0 && feasibleInCell(minimum, cells[i])) {
+                continue;
+            }
+            const score = dwindleFitScore(minimum, cells[i]);
+            if (score > worstScore) {
+                worst = i;
+                worstScore = score;
+            }
+        }
+        if (worst < 0) {
+            const placed = [];
+            for (let i = 0; i < pending.length; ++i) {
+                placed.push({ window: pending[i], rect: cells[i] });
+            }
+            return { placed: placed, floated: floated };
+        }
+        floated.push(pending.splice(worst, 1)[0]);
+    }
+    return { placed: [], floated: floated };
+}
+
+// The session's one dispatch point. Missing policy is the legacy master/stack
+// session; an explicit policy never changes the native anchor or membership.
+function layoutForSession(session, area, dividerX, gap) {
+    if (session.policy === "dwindle") {
+        return layoutDwindle(session.stack, area, dividerX, gap);
+    }
+    return layoutStack(session.stack, area, dividerX, gap);
+}
+
+function setSessionPolicy(session, policy) {
+    if (!session || !session.active || (policy !== "master-stack" && policy !== "dwindle")) {
+        return "refused";
+    }
+    const current = session.policy === "dwindle" ? "dwindle" : "master-stack";
+    if (current === policy) {
+        return "unchanged";
+    }
+    session.policy = policy;
+    return "changed";
 }
 
 // ---------------------------------------------------------------- the focus order
