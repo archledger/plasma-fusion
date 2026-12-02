@@ -4160,57 +4160,68 @@ Item {
         ws.windows = ws.windows.filter(w => w !== closing);
         ws.windowRemoved(closing);
         closing.destroy();
-        facade.treeAlive = false;
-        facade.treeChanged();
-        expectProvider("dwindle: closing the native anchor", providerBefore, 1, { active: false, policy: "" });
-        for (let i = 0; i < bystanders.length; ++i) {
-            if (!facade.same(bystanders[i].frameGeometry, stoodBefore[i])) {
-                fail("dwindle: closing the native anchor returns " + bystanders[i].internalId + " to where it stood (got "
-                     + JSON.stringify(bystanders[i].frameGeometry) + ", wanted " + JSON.stringify(stoodBefore[i]) + ")");
-            }
-        }
-        if (calls("createTile").length !== treesAtClose || calls("admitTile").length !== admissionsAtClose) {
-            fail("dwindle: closing the native anchor never promotes a replacement");
-        }
-        ws.activeWindow = master;
+        // The tree's end arrives after the closed window is gone, as in KWin: QML destroys the
+        // object only once this script block has returned.
+        steps = [
+            { name: "the closed anchor's destruction", until: () => Date.now() - stepSince >= 200, run: function () {
+                if (closing.internalId !== undefined) {
+                    fail("dwindle: the closed anchor is destroyed before the tree's end (still reads "
+                         + JSON.stringify(closing.internalId) + ")");
+                }
+                facade.treeAlive = false;
+                facade.treeChanged();
+                expectProvider("dwindle: closing the native anchor", providerBefore, 1, { active: false, policy: "" });
+                for (let i = 0; i < bystanders.length; ++i) {
+                    if (!facade.same(bystanders[i].frameGeometry, stoodBefore[i])) {
+                        fail("dwindle: closing the native anchor returns " + bystanders[i].internalId + " to where it stood (got "
+                             + JSON.stringify(bystanders[i].frameGeometry) + ", wanted " + JSON.stringify(stoodBefore[i]) + ")");
+                    }
+                }
+                if (calls("createTile").length !== treesAtClose || calls("admitTile").length !== admissionsAtClose) {
+                    fail("dwindle: closing the native anchor never promotes a replacement");
+                }
+                ws.activeWindow = master;
 
-        tileShortcut.activated();
-        if (provider.policy !== "master-stack") {
-            fail("dwindle: a later enable resets to master/stack");
-        }
-        providerBefore = providerState();
-        useDwindle.activated();
-        expectProvider("dwindle: the fresh session's selection", providerBefore, 1, { active: true, policy: "dwindle" });
-        // A manual action on the native anchor (the native layer's detach-only release, as a
-        // move of the master) ends the session the same way.
-        const admissions = calls("admitTile").length;
-        providerBefore = providerState();
-        facade.release(master);
-        // Released, the tree's end still queued: the session is ending (vacated, as a window that
-        // opens now finds it), and a selection in that moment changes nothing.
-        const others = ws.windows.filter(w => w !== master);
-        const inGap = others.map(w => facade.plain(w.frameGeometry));
-        useMaster.activated();
-        if (provider.revision !== providerBefore.revision || provider.policy !== "dwindle") {
-            fail("dwindle: a selection between the anchor's release and the tree's end changes nothing (revision moved "
-                 + (provider.revision - providerBefore.revision) + ", policy " + JSON.stringify(provider.policy) + ")");
-        }
-        for (let i = 0; i < others.length; ++i) {
-            if (!facade.same(others[i].frameGeometry, inGap[i])) {
-                fail("dwindle: a selection between the anchor's release and the tree's end moves no window ("
-                     + others[i].internalId + " to " + JSON.stringify(others[i].frameGeometry) + ")");
-            }
-        }
-        facade.treeAlive = false;
-        facade.treeChanged();
-        expectProvider("dwindle: a manual action on the native anchor", providerBefore, 1, { active: false, policy: "" });
-        expectRect(winA, manual, "a manual action on the native anchor leaves the manual window alone");
-        expectRect(winB, originalB, "a manual action on the native anchor restores a managed float");
-        expectRect(winC, originalC, "a manual action on the native anchor restores another managed float");
-        if (calls("admitTile").length !== admissions) {
-            fail("dwindle: a manual action on the native anchor never promotes a replacement");
-        }
-        done = true;
+                tileShortcut.activated();
+                if (provider.policy !== "master-stack") {
+                    fail("dwindle: a later enable resets to master/stack");
+                }
+                providerBefore = providerState();
+                useDwindle.activated();
+                expectProvider("dwindle: the fresh session's selection", providerBefore, 1, { active: true, policy: "dwindle" });
+                // A manual action on the native anchor (the native layer's detach-only release, as a
+                // move of the master) ends the session the same way.
+                const admissions = calls("admitTile").length;
+                providerBefore = providerState();
+                facade.release(master);
+                // Released, the tree's end still queued: the session is ending (vacated, as a window that
+                // opens now finds it), and a selection in that moment changes nothing.
+                const others = ws.windows.filter(w => w !== master);
+                const inGap = others.map(w => facade.plain(w.frameGeometry));
+                useMaster.activated();
+                if (provider.revision !== providerBefore.revision || provider.policy !== "dwindle") {
+                    fail("dwindle: a selection between the anchor's release and the tree's end changes nothing (revision moved "
+                         + (provider.revision - providerBefore.revision) + ", policy " + JSON.stringify(provider.policy) + ")");
+                }
+                for (let i = 0; i < others.length; ++i) {
+                    if (!facade.same(others[i].frameGeometry, inGap[i])) {
+                        fail("dwindle: a selection between the anchor's release and the tree's end moves no window ("
+                             + others[i].internalId + " to " + JSON.stringify(others[i].frameGeometry) + ")");
+                    }
+                }
+                facade.treeAlive = false;
+                facade.treeChanged();
+                expectProvider("dwindle: a manual action on the native anchor", providerBefore, 1, { active: false, policy: "" });
+                expectRect(winA, manual, "a manual action on the native anchor leaves the manual window alone");
+                expectRect(winB, originalB, "a manual action on the native anchor restores a managed float");
+                expectRect(winC, originalC, "a manual action on the native anchor restores another managed float");
+                if (calls("admitTile").length !== admissions) {
+                    fail("dwindle: a manual action on the native anchor never promotes a replacement");
+                }
+            } }
+        ];
+        stepSince = Date.now();
+        stepper.start();
     }
 
     // The frame-minimum rule through the real script: a member whose client minimum fits its cell
