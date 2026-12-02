@@ -288,7 +288,10 @@ retire(native_stack, "native stack")
 # Explicit policy selection through the real script: the view it acts on, launch and reflow,
 # focus independence, manual detachment, the switch back, untoggle, closing and manually
 # releasing the native anchor, and the provider's policy revisions.
+before = len(messages)
 dwindle = run_harness({"scenario": "dwindle"})
+thrown = [m for m in messages[before:] if "TypeError" in m or "ReferenceError" in m]
+check(not thrown, "dwindle: nothing threw, got %s" % thrown)
 for problem in list(dwindle.property("problems").toVariant() or []):
     failures.append("dwindle: " + str(problem))
 retire(dwindle, "dwindle")
@@ -296,21 +299,30 @@ retire(dwindle, "dwindle")
 # The native placement and refusal matrix with dwindle selected after every enable. Its one-shot
 # reentry hooks fire in the enable pass, which lays out master/stack; reentry inside the
 # selection's own pass is the next run's.
+before = len(messages)
 native_stack_dwindle = run_harness({"nativeStackProbe": True, "nativeStackPolicy": "dwindle"})
+thrown = [m for m in messages[before:] if "TypeError" in m or "ReferenceError" in m]
+check(not thrown, "native stack dwindle: nothing threw, got %s" % thrown)
 for problem in list(native_stack_dwindle.property("problems").toVariant() or []):
     failures.append("native stack dwindle: " + str(problem))
 retire(native_stack_dwindle, "native stack dwindle")
 
 # Reentry inside the selection's own pass: a member minimized, then the anchor released, by the
 # pass's first write. The outer pass stops, nothing stale lands, the provider moves once.
+before = len(messages)
 dwindle_reentry = run_harness({"scenario": "dwindle-reentry"})
+thrown = [m for m in messages[before:] if "TypeError" in m or "ReferenceError" in m]
+check(not thrown, "dwindle reentry: nothing threw, got %s" % thrown)
 for problem in list(dwindle_reentry.property("problems").toVariant() or []):
     failures.append("dwindle reentry: " + str(problem))
 retire(dwindle_reentry, "dwindle reentry")
 
 # The frame-minimum rule through the real script: a member whose title bar makes its smallest
 # frame taller than its cell gets no cell under either layout.
+before = len(messages)
 frame_minimum = run_harness({"scenario": "frame-minimum"})
+thrown = [m for m in messages[before:] if "TypeError" in m or "ReferenceError" in m]
+check(not thrown, "frame minimum: nothing threw, got %s" % thrown)
 for problem in list(frame_minimum.property("problems").toVariant() or []):
     failures.append("frame minimum: " + str(problem))
 retire(frame_minimum, "frame minimum")
