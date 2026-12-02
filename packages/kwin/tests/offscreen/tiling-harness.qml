@@ -4012,6 +4012,7 @@ Item {
         const ws = KWinStubs.Workspace;
         const masterKey = setup();
         if (masterKey === "") {
+            done = true;
             return;
         }
         const useDwindle = shortcutNamed("Plasma Fusion: Use Dwindle Layout");
@@ -4209,6 +4210,7 @@ Item {
     function runFrameMinimum() {
         const masterKey = setup();
         if (masterKey === "") {
+            done = true;
             return;
         }
         const useDwindle = shortcutNamed("Plasma Fusion: Use Dwindle Layout");
@@ -4245,6 +4247,7 @@ Item {
         const ws = KWinStubs.Workspace;
         const masterKey = setup();
         if (masterKey === "") {
+            done = true;
             return;
         }
         const useDwindle = shortcutNamed("Plasma Fusion: Use Dwindle Layout");
