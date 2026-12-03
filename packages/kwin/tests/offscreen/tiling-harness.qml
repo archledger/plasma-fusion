@@ -667,6 +667,15 @@ Item {
             }
             return;
         }
+        if (scenario === "stack-open-settlement") {
+            try {
+                runStackOpenSettlement();
+            } catch (e) {
+                fail("harness threw: " + e);
+                done = true;
+            }
+            return;
+        }
         if (scenario === "unload") {
             try {
                 runUnload();
@@ -4270,6 +4279,98 @@ Item {
             expectRect(winA, Qt.rect(704, 34, 736, 866), "dwindle: the member that fits keeps the column beside the fresh one");
         }
         done = true;
+    }
+
+    function runStackOpenSettlement() {
+        const ws = KWinStubs.Workspace;
+        if (setup() === "") {
+            done = true;
+            return;
+        }
+        // Keep the setup's adopted windows off this view. Only the three new windows enter the
+        // real open-settling timer, before the workspace is tiled.
+        winA.desktops = winB.desktops = [{ id: 22 }];
+        const work = Qt.rect(0, 0, 1440, 453);
+        ws.activeScreen.geometry = work;
+        ws.outputAreas = { "Virtual-1": work };
+        master.frameGeometry = Qt.rect(510, 51, 420, 350);
+        const masterFloat = master.frameGeometry;
+        facade.masterRect = Qt.rect(4, 4, 714, 445);
+        facade.landOnAdmit = true;
+        facade.fitRect = Qt.rect(4, 4, 714, 443.75);
+        const fixtures = [
+            { id: "one", floating: Qt.rect(540, 60.4375, 420, 350), cell: Qt.rect(722, 231, 718, 222),
+              landed: Qt.rect(722, 231, 717.75, 221.75) },
+            { id: "two", floating: Qt.rect(570, 69.875, 420, 350), cell: Qt.rect(722, 0, 718, 223),
+              landed: Qt.rect(722, 0, 717.75, 223.25) },
+            { id: "three", floating: Qt.rect(600, 79.3125, 420, 350) }
+        ];
+        for (const fixture of fixtures) {
+            const r = fixture.floating;
+            fixture.app = "org.fusion." + fixture.id;
+            fixture.window = mk({ internalId: fixture.id, resourceClass: fixture.app,
+                                  minSize: { width: 150, height: 150 },
+                                  frameGeometry: r, requestedGeometry: r,
+                                  clientGeometry: Qt.rect(r.x, r.y + 50, r.width, r.height - 50) });
+            fixture.window.desktops = [firstDesktop];
+            fixture.window.output = master.output;
+            ws.windows = ws.windows.filter(w => w !== master).concat([fixture.window, master]);
+            ws.windowAdded(fixture.window);
+        }
+        const placements = [];
+        facade.placeStackWindow = function (generation, window, cell, token) {
+            placements.push(String(window.internalId));
+            window.requestedGeometry = cell;
+            return 0; // Accepted; the client has not committed the frame yet.
+        };
+        const stackRecords = () => calls("record").filter(call => fixtures.some(f => f.id === call.window));
+        const framesIntact = () => fixtures.every(f => facade.same(f.window.frameGeometry, f.floating));
+        const floatsRecorded = () => fixtures.every(f => stackRecords().some(
+            call => call.window === f.id && facade.same(call, facade.image(f.floating))));
+        const writerIntact = () => stackRecords().length === fixtures.length && fixtures.every(
+            f => facade.same(facade.entries[f.app] || {}, facade.image(f.floating)));
+
+        tileShortcut.activated();
+        if (!master.tile || placements.join(",") !== "two,one" || !framesIntact()
+                || !fixtures.every(f => facade.same(f.window.requestedGeometry, f.cell || f.floating))
+                || stackRecords().length !== 0) {
+            fail("compact admission must stage only the two feasible cells while all three frames still float"
+                 + " (placements: " + placements.join(",") + ")");
+            ws.outputAreas = ({});
+            done = true;
+            return;
+        }
+        steps = [{
+            name: "the open timer submits the three original floats before either cell commits",
+            until: floatsRecorded,
+            run: function () {
+                // Each 150 px client minimum plus its 50 px title fits in a two-way cell,
+                // but not in a three-way cell. The third window must never be placed.
+                if (!floatsRecorded() || !framesIntact() || !writerIntact()) {
+                    fail("the open timer did not record only the original floats while the requests were pending");
+                } else if (placements.join(",") !== "two,one") {
+                    fail("the open timer reflowed the pending stack (placements: " + placements.join(",") + ")");
+                } else {
+                    for (const f of fixtures.filter(f => f.landed)) {
+                        const r = f.landed;
+                        f.window.clientGeometry = Qt.rect(r.x, r.y + 50, r.width, r.height - 50);
+                        f.window.frameGeometry = r;
+                        f.window.requestedGeometry = r;
+                    }
+                    if (!writerIntact() || placements.join(",") !== "two,one") {
+                        fail("a snapped cell commit reflowed the stack or wrote a cell as a float");
+                    }
+                    tileShortcut.activated();
+                    if (master.tile || !facade.same(master.frameGeometry, masterFloat)
+                            || !framesIntact() || !writerIntact() || placements.join(",") !== "two,one") {
+                        fail("untile did not restore the exact floats with the writer unchanged");
+                    }
+                }
+                ws.outputAreas = ({});
+            }
+        }];
+        stepSince = Date.now();
+        stepper.start();
     }
 
     // Reentry inside the selection's own pass. Selecting dwindle lays the members out again, and a

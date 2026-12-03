@@ -285,6 +285,17 @@ for problem in list(native_stack.property("problems").toVariant() or []):
     failures.append("native stack: " + str(problem))
 retire(native_stack, "native stack")
 
+before = len(messages)
+stack_open = run_harness({"scenario": "stack-open-settlement"})
+for problem in list(stack_open.property("problems").toVariant() or []):
+    failures.append("stack open settlement: " + str(problem))
+journal = messages[before:]
+check(not any("TypeError" in m or "ReferenceError" in m for m in journal),
+      "stack open settlement: nothing threw")
+check(not any("a member was moved by hand" in m for m in journal),
+      "stack open settlement: the open timer and snapped commits did not detach a member")
+retire(stack_open, "stack open settlement")
+
 # Explicit policy selection through the real script: the view it acts on, launch and reflow,
 # focus independence, manual detachment, the switch back, untoggle, closing and manually
 # releasing the native anchor, and the provider's policy revisions.
