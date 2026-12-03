@@ -3,6 +3,8 @@
     SPDX-License-Identifier: GPL-2.0-or-later
 */
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import org.kde.kwin
 import "Placement.js" as Placement
@@ -688,6 +690,7 @@ Item {
             maximizeRequested: w.maximizeMode
         };
         const onGeometry = function () {
+            tiler.observeMasterWidth(entry);
             root.geometryChanged(key);
         };
         entry.onGeometry = onGeometry;
@@ -702,7 +705,7 @@ Item {
             if (entry.maximizeRequested === -1) {
                 entry.maximizeRequested = w.maximizeMode;
             }
-            root.geometryChanged(key);
+            onGeometry();
         };
         entry.onAboutToMaximize = onAboutToMaximize;
         entry.onMaximized = onMaximized;
@@ -715,6 +718,10 @@ Item {
         if (w.requestedGeometryChanged) {
             w.requestedGeometryChanged.connect(onGeometry);
             entry.onRequested = true;
+        }
+        if (tiler.canResizeWidth) {
+            entry.onFullScreen = () => tiler.observeMasterWidth(entry);
+            w.fullScreenChanged.connect(entry.onFullScreen);
         }
         watched[key] = entry;
         trackWithWriter(w);
@@ -796,6 +803,9 @@ Item {
         }
         if (entry.onMaximized) {
             w.maximizedChanged.disconnect(entry.onMaximized);
+        }
+        if (entry.onFullScreen) {
+            w.fullScreenChanged.disconnect(entry.onFullScreen);
         }
     }
 
@@ -897,6 +907,8 @@ Item {
         // The facade (present only on the fork with TransientTilingApi).
         property var api: null
         property bool apiAvailable: false
+        readonly property bool canResizeWidth: root.nativeWriter && apiAvailable && !!api
+                                              && typeof api.resizeMasterWidth === "function"
         // window internalId -> {w, handler}: the minimize watch the tiler keeps on every
         // session member. The set doubles as the live membership list: floated and closed
         // windows are unwatched, minimized ones stay watched for the rejoin.
@@ -1379,19 +1391,17 @@ Item {
             start(null);
         }
 
-        // The master's right edge from the facade when it answers, else the configured
-        // fraction of the work area (the tree's first moments). Read at every relayout: the
-        // tile is relative to the output's root, so the native layer rescales it when the
-        // area changes, and the stack column follows the master instead of a stale stored x.
-        function masterRightEdge(area) {
-            if (apiAvailable && api) {
-                const master = api.masterWindowRect();
-                if (master && master.width > 0) {
-                    return master.x + master.width;
-                }
+        // The current native cell is also used to return a released master to its float,
+        // even when an unsettled width request keeps the stack on the previous divider.
+        function readMasterCell(owner: var): var {
+            const tile = apiAvailable && api ? api.masterWindowRect() : null;
+            if (!tile || !Number.isFinite(tile.x) || !Number.isFinite(tile.y)
+                    || !Number.isFinite(tile.width) || !Number.isFinite(tile.height)
+                    || tile.width <= 0 || tile.height <= 0) {
+                return null;
             }
-            const fraction = Tiling.masterFraction({ masterFraction: tilingMasterFraction() });
-            return area.x + Math.round(area.width * fraction);
+            owner.masterTile = { x: tile.x, y: tile.y, width: tile.width, height: tile.height };
+            return owner.masterTile;
         }
 
         // Lay out the invoked view. `invoked` is the view captured when the shortcut fired
@@ -1482,6 +1492,11 @@ Item {
                     return;
                 }
                 session.generation = gen;
+                if (canResizeWidth) {
+                    session.width = { tile: w.tile, initial: fraction, accepted: fraction,
+                                      alternate: fraction <= 0.5 ? 0.6 : 0.4,
+                                      pinned: false, receipt: null, call: null };
+                }
             } else {
                 log("tiling: the native facade is not available; the tiler needs the fork");
                 tell("refused", "unavailable");
@@ -1572,15 +1587,17 @@ Item {
             }
         }
 
-        // An explicit layout selection acts only on the session of the view it is invoked on
-        // (the desktop, the activity and the active window's output, read as the toggle reads
-        // them), and not on a session whose master has left its tile: that session is ending
-        // (vacated). It keeps the native anchor and ordered membership; only a real policy
+        // The session owns the current desktop, activity and active window's output together.
+        function onActiveView(): bool {
+            return session.active && !vacated() && Tiling.sameView(session, Workspace.currentDesktop,
+                                                                   String(Workspace.currentActivity),
+                                                                   viewOutput(Workspace.activeWindow));
+        }
+
+        // The selection keeps the native anchor and ordered membership. Only a real policy
         // change causes geometry work or a provider revision.
         function selectPolicy(policy) {
-            if (!session.active || vacated() || !Tiling.sameView(session, Workspace.currentDesktop,
-                                                                 String(Workspace.currentActivity),
-                                                                 viewOutput(Workspace.activeWindow))) {
+            if (!onActiveView()) {
                 return "refused";
             }
             const result = Tiling.setSessionPolicy(session, policy);
@@ -1589,6 +1606,91 @@ Item {
                 reportSession();
             }
             return result;
+        }
+
+        function widthOwnerIsCurrent(owner: var): bool {
+            // The master and generation are fixed once this session object becomes active.
+            return !root.going && session === owner && owner.active && owner.generation > 0
+                    && Tiling.alive(owner.master) && !!owner.width.tile
+                    && owner.master.tile === owner.width.tile;
+        }
+
+        function toggleMasterWidth(): void {
+            const owner = session;
+            const width = owner.width;
+            if (!canResizeWidth || !width || width.call || !widthOwnerIsCurrent(owner)
+                    || !onActiveView()) {
+                return;
+            }
+            const fraction = width.accepted === width.initial ? width.alternate : width.initial;
+            const wasPinned = width.pinned;
+            const call = { relayout: false };
+            width.pinned = true;
+            width.call = call;
+            let reply;
+            try {
+                reply = api.resizeMasterWidth(owner.generation, owner.master, fraction, root.providerToken);
+            } catch (e) {
+                root.log("tiling: the master width request failed: " + e);
+            } finally {
+                width.call = null;
+            }
+            if (!widthOwnerIsCurrent(owner)) {
+                return;
+            }
+            switch (reply?.result) { // TransientTileController::Result
+            case 0: // Accepted
+                width.accepted = fraction;
+                width.receipt = reply.target || null;
+                break;
+            case -1: // No native controller
+            case 1: // InvalidContext
+            case 2: // InvalidGeometry
+            case 3: // Busy
+            case 4: // StaleGeneration
+            case 5: // GenerationExhausted
+            case 7: // Ineligible
+            case 8: // Refused
+                width.pinned = wasPinned;
+                break;
+            default:
+                // Superseded (6) can leave a staged cell. An unknown outcome cannot establish
+                // that the old receipt still belongs to the current native cell either.
+                width.receipt = null;
+            }
+            // A synchronous delivery ran before we had the receipt. Read again after the call,
+            // when native stack placement is no longer busy with the width mutation.
+            reflowMasterWidth(owner, root.watched[String(owner.master.internalId)], true, call.relayout);
+        }
+
+        function observeMasterWidth(entry: var): void {
+            const owner = session;
+            if (owner.width && owner.width.receipt && entry.w === owner.master) {
+                reflowMasterWidth(owner, entry, false, false);
+            }
+        }
+
+        function reflowMasterWidth(owner: var, entry: var, refreshCell: bool, deferred: bool): void {
+            const width = owner.width;
+            if (width.call || !widthOwnerIsCurrent(owner)) {
+                return;
+            }
+            const master = owner.master;
+            const receipt = width.receipt;
+            const settled = receipt && entry && !master.fullScreen && master.maximizeMode === 0
+                    && entry.maximizeRequested === 0
+                    && Placement.same(receipt, root.requestedRect(master))
+                    && Placement.same(receipt, root.frameRect(master));
+            const tile = settled || refreshCell ? readMasterCell(owner) : null;
+            let moved = false;
+            if (settled && tile) {
+                width.receipt = null;
+                width.pinned = false;
+                moved = owner.dividerX !== tile.x + tile.width;
+            }
+            if (moved || deferred) {
+                relayout(tile);
+            }
         }
 
         // The layout provider is told where a session starts or ends: on or off, and the view
@@ -1785,20 +1887,29 @@ Item {
             log("tiling: off");
         }
 
-        function relayout() {
+        function relayout(knownCell: var) {
             if (!session.active) {
                 return;
             }
             const layoutSession = session;
+            const width = layoutSession.width;
+            if (width && width.call) {
+                // An unrelated membership or screen event may run inside a native notification.
+                // Placing there would get Busy and take still-live members out of the stack.
+                width.call.relayout = true;
+                return;
+            }
             const pass = {};
             stackLayoutPass = pass;
             const area = Workspace.clientArea(Workspace.MaximizeArea, session.output, session.desktop);
-            session.dividerX = masterRightEdge(area);
-            // The tile's rectangle as the native layer has it now: where the master stands
-            // until someone moves it (releaseMaster reads it after a native teardown).
-            const tile = apiAvailable && api ? api.masterWindowRect() : null;
-            if (tile && tile.width > 0) {
-                session.masterTile = { x: tile.x, y: tile.y, width: tile.width, height: tile.height };
+            const tile = knownCell || readMasterCell(layoutSession);
+            if (!width || !width.pinned) {
+                if (tile) {
+                    layoutSession.dividerX = tile.x + tile.width;
+                } else {
+                    const fraction = Tiling.masterFraction({ masterFraction: root.tilingMasterFraction() });
+                    layoutSession.dividerX = area.x + Math.round(area.width * fraction);
+                }
             }
             const gap = tilingStackGap();
             const result = Tiling.layoutForSession(session, area, session.dividerX, gap);
@@ -2144,6 +2255,15 @@ Item {
         text: i18n("Use the dwindle layout for this tiling session")
         sequence: ""
         onActivated: tiler.selectPolicy("dwindle")
+    }
+    Loader {
+        active: tiler.canResizeWidth
+        sourceComponent: ShortcutHandler {
+            name: "Plasma Fusion: Toggle Master Column Width"
+            text: i18n("Toggle the width of the tiling master column")
+            sequence: ""
+            onActivated: tiler.toggleMasterWidth()
+        }
     }
     ShortcutHandler {
         name: "Plasma Fusion: Tile Focus Master"

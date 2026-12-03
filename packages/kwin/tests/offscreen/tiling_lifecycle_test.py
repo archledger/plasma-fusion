@@ -280,6 +280,17 @@ check((interim_counts or {}).get("createTile") == 2 and (interim_counts or {}).g
       "interim facade: one refused admission, one session started and restored, got %s" % interim_counts)
 retire(interim, "interim facade")
 
+for width_lane in ("master-stack", "dwindle", "older", "wide start"):
+    before = len(messages)
+    config.settings["MasterFraction"] = 0.7 if width_lane == "wide start" else 0.4
+    width_run = run_harness({"scenario": "master-width", "widthLane": width_lane})
+    for problem in list(width_run.property("problems").toVariant() or []):
+        failures.append("master width (%s): %s" % (width_lane, problem))
+    thrown = [m for m in messages[before:] if "TypeError" in m or "ReferenceError" in m]
+    check(not thrown, "master width (%s): nothing threw, got %s" % (width_lane, thrown))
+    retire(width_run, "master width (%s)" % width_lane)
+config.settings["MasterFraction"] = 0.4
+
 native_stack = run_harness({"nativeStackProbe": True})
 for problem in list(native_stack.property("problems").toVariant() or []):
     failures.append("native stack: " + str(problem))
