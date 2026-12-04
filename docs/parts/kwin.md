@@ -2208,6 +2208,12 @@ Floating choice. A fork without those methods, or one that declines a call befor
 the same geometry paths as the legacy untoggle. Teardown and late-stack recovery keep their
 ordinary restoration paths.
 
+KWin starts the transition after accepting the new frame. At normal Plasma animation speed,
+windows ease from their last displayed pose over 250 ms. While a transition is running, pointer
+and touch coordinates follow the presented frame. Manual window moves and resizes stay direct,
+as do layout changes at Instant speed. With multiple outputs, KWin uses direct placement if
+either end of the transition extends outside the owning output.
+
 The provider still reports the live policy internally. An online, capable view may also report
 `desktopLayout` (`floating`, `master-stack`, or `dwindle`) even when `tiled` is false. A version-1
 set with `scope: "desktop"` chooses the desktop preference through the same prepared popup and
