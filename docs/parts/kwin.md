@@ -2202,7 +2202,11 @@ the native teardown and float restoration. Manual detach leaves that window floa
 unbound width shortcut changes the split while the stack has members. Automatic full/split
 changes use the same native receipt as the shortcut; pending configures leave the stack in place.
 If KWin refuses the last window's full-width target, it returns to its saved float. Selecting
-Floating restores the owned windows through the same paths as the legacy untoggle.
+Floating restores the owned windows. On a fork with layout transitions, the provider opts the
+persistent native generation in before admission and uses scoped restoration calls for an explicit
+Floating choice. A fork without those methods, or one that declines a call before dispatch, uses
+the same geometry paths as the legacy untoggle. Teardown and late-stack recovery keep their
+ordinary restoration paths.
 
 The provider still reports the live policy internally. An online, capable view may also report
 `desktopLayout` (`floating`, `master-stack`, or `dwindle`) even when `tiled` is false. A version-1

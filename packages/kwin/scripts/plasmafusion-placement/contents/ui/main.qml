@@ -1624,6 +1624,9 @@ Item {
                 const gen = result.generation;
                 let admitResult = -1;
                 try {
+                    if (persistent && typeof api.enableLayoutTransitions === "function") {
+                        api.enableLayoutTransitions(gen, providerToken);
+                    }
                     const key = appIdOf(w);
                     // The place the native layer admits the window from is the one the memory has
                     // for its app: this window's, from here on (recordForAdmission). Do not record a
@@ -1748,7 +1751,7 @@ Item {
                 cancelPendingStart();
                 if (request.mode === "floating") {
                     if (session.active && Tiling.desktopMatches(session.desktop, request.desktop)) {
-                        untoggleKeepingFocus(request.window || Workspace.activeWindow);
+                        untoggleKeepingFocus(request.window || Workspace.activeWindow, true);
                     }
                 } else {
                     for (const key in manualFloats) {
@@ -1840,6 +1843,9 @@ Item {
                 if (!vacated() && (session.persistent || request)) {
                     const converting = !session.persistent;
                     session.persistent = true;
+                    if (converting && typeof api.enableLayoutTransitions === "function") {
+                        api.enableLayoutTransitions(session.generation, providerToken);
+                    }
                     const changedPolicy = Tiling.setSessionPolicy(session, policy) === "changed";
                     const newcomers = Tiling.stackCandidates(Workspace.stackingOrder, session.master, desktop, activity, output)
                         .filter(c => !manages(c) && !holds(c) && !nativeKeeps(c)
@@ -1879,7 +1885,7 @@ Item {
                 return;
             }
             if (session.active) {
-                untoggleKeepingFocus(preferred, desktop);
+                untoggleKeepingFocus(preferred, false, desktop);
             }
             const viewCurrent = () => !root.going && Workspace.screens.indexOf(output) >= 0
                 && viewOutput(Workspace.activeWindow) === output
@@ -1916,13 +1922,13 @@ Item {
 
         // The native restore raises its window. Put focus back only when that action took it
         // and the original focus still belongs to the same visible view.
-        function untoggleKeepingFocus(focus: var, targetDesktop: var): void {
+        function untoggleKeepingFocus(focus: var, animateRestore = false, targetDesktop = null): void {
             const previous = session.master;
             const previousDesktop = session.desktop;
             const output = viewOutput(focus) || (targetDesktop ? Workspace.activeScreen : null);
             const desktop = targetDesktop || (output ? Workspace.currentDesktopForScreen(output) : null);
             const activity = String(Workspace.currentActivity);
-            untoggle();
+            untoggle(undefined, animateRestore);
             const switchedToPrevious = !!previousDesktop && !!desktop
                     && !Tiling.desktopMatches(Workspace.currentDesktopForScreen(output), desktop)
                     && Tiling.desktopMatches(Workspace.currentDesktopForScreen(output), previousDesktop)
@@ -2262,7 +2268,7 @@ Item {
 
         // members: what stackMembers() gave (the script's teardown reads it before the
         // members' watches go); the watches as they are otherwise.
-        function restoreStackFloats(members) {
+        function restoreStackFloats(members, animateRestore = false) {
             const list = members || stackMembers();
             placing = true;
             const screens = screenRects();
@@ -2271,7 +2277,12 @@ Item {
                 const w = list[i].w;
                 const saved = session.savedFloats[id];
                 if (Tiling.alive(w) && saved && Placement.onScreen(saved, screens)) {
-                    w.frameGeometry = Qt.rect(saved.x, saved.y, saved.width, saved.height);
+                    const frame = Qt.rect(saved.x, saved.y, saved.width, saved.height);
+                    if (!animateRestore || !session.persistent || !session.generation
+                            || typeof api?.restoreLayoutStackWindow !== "function"
+                            || !api.restoreLayoutStackWindow(session.generation, w, frame, providerToken)) {
+                        w.frameGeometry = frame;
+                    }
                     expectReturn(id, saved);
                 }
                 // The restored window's own late commits of a cell must not record: the
@@ -2287,7 +2298,7 @@ Item {
 
         // members: the stack's members as the script's teardown read them (teardown);
         // the members' watches otherwise.
-        function untoggle(members) {
+        function untoggle(members, animateRestore = false) {
             if (!session.active) {
                 return;
             }
@@ -2303,9 +2314,10 @@ Item {
                 }
                 return;
             }
-            restoreStackFloats(members);
+            restoreStackFloats(members, animateRestore);
             const master = session.master;
             const generation = session.generation;
+            const animateMaster = animateRestore && session.persistent && generation > 0;
             const entry = root.watched[String(master.internalId)];
             if (entry) {
                 entry.detachedMaster = "";
@@ -2325,7 +2337,10 @@ Item {
             // restores an owned window, and a released one stays where it stands.
             try {
                 if (apiAvailable && api && Tiling.alive(master)) {
-                    api.restoreWindow(master);
+                    if (!animateMaster || typeof api.restoreLayoutMasterWindow !== "function"
+                            || !api.restoreLayoutMasterWindow(generation, master, providerToken)) {
+                        api.restoreWindow(master);
+                    }
                 }
             } finally {
                 // Release the tree whatever the restore did (a tree left behind blocks every

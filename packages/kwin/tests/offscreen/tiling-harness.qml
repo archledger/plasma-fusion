@@ -135,6 +135,9 @@ Item {
     QtObject {
         id: facade
         property var placeStackWindow: null
+        property var enableLayoutTransitions: null
+        property var restoreLayoutStackWindow: null
+        property var restoreLayoutMasterWindow: null
         property var resizeMasterWidth: null
         property bool refuseCreate: false
         property bool refuseAdmit: false
@@ -2474,10 +2477,15 @@ Item {
                     fail("empty desktop should report " + expected + ": " + canonical(frame));
                 }
             };
-            if (scenario === "desktop-layout-write" || scenario === "desktop-layout-lifecycle") {
+            if (scenario === "desktop-layout-write" || scenario === "desktop-layout-lifecycle"
+                    || scenario.startsWith("desktop-layout-motion-")) {
                 expectLayout(query(1), "floating");
                 const choose = (request, mode, handle) =>
                     setTo(5, "c5", request, mode, handle, { scope: "desktop" });
+                if (scenario === "desktop-layout-motion-convert") {
+                    runDesktopLifecycle(query, choose, prepareFrom, read, popup, second);
+                    return;
+                }
                 const handle = prepareFrom(5, "c5", 2, null, popup);
                 if (completionOf(5)?.target !== false) {
                     fail("empty desktop prepare must report no target");
@@ -2485,7 +2493,7 @@ Item {
                 const set = choose(3, "dwindle", handle);
                 expectLayout(read([set])[5], "dwindle");
                 decided("empty desktop accepts Dwindle", 5, doneSet);
-                if (scenario === "desktop-layout-lifecycle") {
+                if (scenario !== "desktop-layout-write") {
                     runDesktopLifecycle(query, choose, prepareFrom, read, popup, second);
                     return;
                 }
@@ -3016,6 +3024,37 @@ Item {
         let resizeCalls = 0;
         facade.useTileRect = true;
         facade.landOnAdmit = true;
+        facade.enableLayoutTransitions = (generation, token) => {
+            facadeCalls = facadeCalls.concat([{op: "enableLayoutTransitions", generation: generation}]);
+            expect(generation === facade.nextGeneration && token === facade.grantedToken,
+                   "motion authorization is scoped to the prepared generation and provider");
+            return true;
+        };
+        const restoreWithMotion = scenario === "desktop-layout-motion-restore";
+        const refuseMotionRestore = scenario === "desktop-layout-motion-refuse";
+        let stackRestores = 0;
+        let masterRestores = 0;
+        if (restoreWithMotion || refuseMotionRestore) {
+            facade.restoreLayoutStackWindow = (generation, w, frame, token) => {
+                ++stackRestores;
+                expect(generation === facade.nextGeneration && w === b
+                       && token === facade.grantedToken && facade.same(frame, floatB),
+                       "a stack restore identifies the live generation, peer, and exact saved float");
+                if (restoreWithMotion) {
+                    commit(w, frame);
+                }
+                return restoreWithMotion;
+            };
+            facade.restoreLayoutMasterWindow = (generation, w, token) => {
+                ++masterRestores;
+                expect(generation === facade.nextGeneration && w === a && token === facade.grantedToken,
+                       "a master restore identifies the live generation and owned window");
+                if (restoreWithMotion) {
+                    facade.restoreWindow(w);
+                }
+                return restoreWithMotion;
+            };
+        }
         facade.resizeMasterWidth = (generation, w, fraction, token) => {
             expect(generation === facade.nextGeneration && w === facade.owned
                    && token === facade.grantedToken, "resize keeps the native ownership fence");
@@ -3071,10 +3110,31 @@ Item {
             ws.windowActivated(w);
         };
         const remoteAdmissions = () => calls("admitTile").filter(call => call.window === "desktop-remote").length;
+        if (scenario === "desktop-layout-motion-convert") {
+            shortcutNamed("Plasma Fusion: Tile Workspace").activated();
+            const generation = facade.nextGeneration;
+            expect(facade.owned === a && calls("enableLayoutTransitions").length === 0,
+                   "a shortcut-only session starts without automatic transition opt-in");
+            read([choose(3, "dwindle", prepare(5, "c5", 2, a, popup))]);
+            expect(facade.owned === a && facade.nextGeneration === generation
+                   && calls("enableLayoutTransitions").length === 1,
+                   "converting to a per-desktop layout opts the existing generation in");
+            read([choose(5, "dwindle", prepare(5, "c5", 4, a, popup))]);
+            expect(calls("enableLayoutTransitions").length === 1,
+                   "reselecting the persistent layout does not opt the generation in again");
+            read([choose(7, "floating", prepare(5, "c5", 6, a, popup))]);
+            done = true;
+            return;
+        }
         steps = [
             { run: () => {
                 expect(facade.owned === a && facade.same(a.frameGeometry, full),
                        "the first window fills the work area below the panel");
+                const operations = facadeCalls.map(call => call.op);
+                const enable = operations.indexOf("enableLayoutTransitions");
+                expect(enable > operations.indexOf("createTile")
+                       && enable < operations.indexOf("admitTile"),
+                       "a persistent generation opts into motion between preparation and admission");
                 a.requestedGeometry = a.frameGeometry;
                 hold = true;
                 busy = 1000;
@@ -3096,6 +3156,14 @@ Item {
                 commit(a, split);
                 expect(rectIs(b.frameGeometry, 580, 34, 860, 866),
                        "the second window fills the right column once the master commits");
+                if (restoreWithMotion || refuseMotionRestore) {
+                    read([choose(5, "floating", prepare(5, "c5", 4, b, popup))]);
+                    expect(stackRestores === 1 && masterRestores === 1 && facade.same(b.frameGeometry, floatB)
+                           && facade.same(a.frameGeometry, floatA),
+                           "explicit Floating attempts scoped master and stack restores and keeps both exact floats");
+                    steps = [];
+                    return;
+                }
                 a.fullScreen = true;
                 script.admitRetryMillis = 20;
                 script.settleRetryLimit = 2;
