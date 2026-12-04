@@ -10,9 +10,9 @@ const vm = require("node:vm");
 
 const file = path.join(__dirname, "..", "scripts", "plasmafusion-placement", "contents", "ui", "Dwindle.js");
 const source = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, "");
-const { insert, remove, arrange, planInsertion, planEntry } = vm.runInThisContext(`(() => {
+const { insert, remove, arrange, planInsertion, planEntry, overflowDesktop } = vm.runInThisContext(`(() => {
     ${source}
-    return { insert, remove, arrange, planInsertion, planEntry };
+    return { insert, remove, arrange, planInsertion, planEntry, overflowDesktop };
 })()`, { filename: file });
 
 const rect = (x, y, width, height) => ({ x, y, width, height });
@@ -99,6 +99,20 @@ assert.deepEqual(planEntry(["a", "b", "c"], "b", area, gap, () => ({ width: 1, h
 assert.equal(planEntry(["firefox", "kate", "impossible"], "firefox", work, gap, id => minimums[id]),
     null, "a refused entry cannot expose a partial layout");
 assert.deepEqual(planEntry([], null, work, gap, id => minimums[id]), { tree: null, cells: [] });
+
+const desktops = [
+    { id: "before", mode: "dwindle", output: "panel", empty: true, area },
+    { id: "current", mode: "dwindle", output: "panel", empty: false, area },
+    { id: "floating", mode: "floating", output: "panel", empty: true, area },
+    { id: "other-output", mode: "dwindle", output: "external", empty: true, area },
+    { id: "taken", mode: "dwindle", output: "panel", empty: false, area },
+    { id: "narrow", mode: "dwindle", output: "panel", empty: true, area: rect(0, 0, 500, 800) },
+    { id: "after", mode: "dwindle", output: "panel", empty: true, area },
+];
+assert.equal(overflowDesktop(desktops, "current", "panel", { width: 600, height: 700 }), "after");
+assert.equal(overflowDesktop(desktops.slice(0, -1), "current", "panel", { width: 600, height: 700 }), "before");
+assert.equal(overflowDesktop(desktops, "current", "panel", { width: 1001, height: 700 }), null);
+assert.equal(overflowDesktop(desktops, "gone", "panel", { width: 600, height: 700 }), null);
 
 const randomArea = rect(0, 0, 1920, 1166);
 let root = null;

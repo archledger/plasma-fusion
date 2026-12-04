@@ -220,3 +220,18 @@ function planEntry(ids, focusedId, area, gap, minimumFor) {
     }
     return plan;
 }
+
+function overflowDesktop(desktops, sourceId, output, minimum) {
+    const source = desktops.findIndex(desktop => desktop.id === sourceId);
+    if (source < 0) {
+        return null;
+    }
+    for (let offset = 1; offset < desktops.length; offset++) {
+        const desktop = desktops[(source + offset) % desktops.length];
+        if (desktop.mode === "dwindle" && desktop.output === output && desktop.empty
+                && fits(desktop.area, minimum)) {
+            return desktop.id;
+        }
+    }
+    return null;
+}

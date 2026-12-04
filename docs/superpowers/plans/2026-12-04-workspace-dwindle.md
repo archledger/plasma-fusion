@@ -32,7 +32,7 @@ dispatch. Only expose the new mode where the required placement contract is avai
 - A newly launched window and a window displaced by output removal require different restores.
 - Background overflow must not switch the desktop or take keyboard focus.
 
-### 1. Pure workspace split tree
+### Task 1: Pure workspace split tree
 
 Add `packages/kwin/scripts/plasmafusion-placement/contents/ui/Dwindle.js`, its Node test and
 test registration in `tools/build.d/80-kwin.sh`. Nodes are either `{id}` leaves or
@@ -47,7 +47,7 @@ test registration in `tools/build.d/80-kwin.sh`. Nodes are either `{id}` leaves 
 - [x] Verify focus on either side, removal, relayout after aspect change, deterministic rounding
   and existing JavaScript/build checks.
 
-### 2. Effective minimums and pure admission
+### Task 2: Effective minimums and pure admission
 
 Use the split tree from step 1. Extend admission to return a complete feasible layout or a
 failure before any visible change.
@@ -64,7 +64,7 @@ failure before any visible change.
   plan or `null`. Use a deterministic insertion order with the focused window first.
 - [x] Run the focused and full KWin Node checks.
 
-### 3. Placement lifecycle and mode switches
+### Task 3: Placement lifecycle and mode switches
 
 Use the layout planner from step 2 in `plasmafusion-placement`; use the existing top-bar request
 path. In the 6.8.4 fork, `placeStackWindow()` refuses to move the anchor and checks its provider,
@@ -82,7 +82,7 @@ anchor; keep the existing Master/Stack controller for its current callers.
   fallback on older backends. Do not publish a new mode choice before placement succeeds.
 - [ ] Verify staged QML/build, KWin affected tests and fractional VM replays.
 
-### 4. Incoming overflow
+### Task 4: Incoming overflow
 
 - [ ] Test an eligible empty destination, no destination, minimum larger than the whole
   output, foreground vs background focus, destination becoming occupied, and late
@@ -93,7 +93,7 @@ anchor; keep the existing Master/Stack controller for its current callers.
 - [ ] Run staged suites, REUSE and affected lint, then repeat admission and exact restoration
   in an isolated 6.8.4 Plasma session with synthetic and mixed-minimum real apps.
 
-### 5. Stress qualification
+### Task 5: Stress qualification
 
 - [x] Run 1,200 seeded tree operations and 1,440 mixed-minimum admission attempts with
   landscape and portrait work areas. Check unique membership, minimum frames, bounds,
