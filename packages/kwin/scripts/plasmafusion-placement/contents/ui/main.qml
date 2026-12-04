@@ -6,6 +6,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtCore
 import org.kde.kwin
 import "Placement.js" as Placement
 import "Tiling.js" as Tiling
@@ -55,6 +56,11 @@ Item {
     // app id -> {x, y, width, height}: the memory file's [Windows] group, one JSON entry.
     property var apps: ({})
     property bool loaded: false
+    onLoadedChanged: {
+        if (loaded && nativeWriter) {
+            Qt.callLater(tiler.reconcilePreferred);
+        }
+    }
     property int revision: 0 // bumped by every memory change
     property int sentRevision: 0 // the revision the last write carried
     property int sendingRevision: -1
@@ -77,6 +83,27 @@ Item {
     readonly property string memoryFile: "plasmafusion-placementrc"
     readonly property string memoryGroup: "Windows"
     readonly property string memoryKey: "windows"
+
+    Settings {
+        id: layoutSettings
+
+        location: String(StandardPaths.writableLocation(StandardPaths.GenericConfigLocation))
+                  + "/plasmafusion-layouts.ini"
+        category: "DesktopLayouts"
+    }
+
+    function desktopLayout(desktopId: string): string {
+        const saved = layoutSettings.value(desktopId, "floating");
+        return Tiling.isDesktopLayout(saved) ? saved : "floating";
+    }
+
+    function setDesktopLayout(desktopId: string, mode: string): void {
+        if (desktopLayout(desktopId) !== mode) {
+            layoutSettings.setValue(desktopId, mode);
+            layoutSettings.sync();
+            layoutProvider.revision += 1;
+        }
+    }
 
     function log(message) {
         console.info("plasmafusion-placement: " + message);
@@ -436,6 +463,19 @@ Item {
         onTriggered: tiler.retryStart()
     }
 
+    Timer {
+        id: preferredWidthRetry
+        property var owner: null
+        onTriggered: {
+            if (tiler.session === owner) {
+                tiler.relayout();
+            }
+            if (!running) {
+                owner = null;
+            }
+        }
+    }
+
     function changed() {
         revision++;
         if (!nativeWriter && !sending) {
@@ -636,12 +676,13 @@ Item {
     // another window's. On hardware the master's app had opened a second window, that window
     // was closed where it stood, and every later toggle on the master was refused (8) until
     // the master moved. A toggle is the user's choice of this window, so its place is the
-    // app's from then on. Not in the window's quiet second, and not while another window of
-    // the app is open: the admission refuses that anyway, and the memory stays as it is.
-    function recordForAdmission(w) {
+    // app's from then on. Automatic admission checks the settled float even in the quiet
+    // second. Another window sharing the key prevents admission and leaves the memory alone.
+    function recordForAdmission(w, automatic) {
         const entry = watched[String(w.internalId)];
         const id = appIdOf(w);
-        if (!entry || !loaded || id === "" || entry.held || Date.now() < entry.quietUntil || hasOtherWindow(id, w)) {
+        if (!entry || !loaded || id === "" || entry.held || hasOtherWindow(id, w)
+                || (Date.now() < entry.quietUntil && !automatic)) {
             return;
         }
         reconcileKeyWithWriter(id);
@@ -662,8 +703,14 @@ Item {
         // The late answer to a cell the tiler took back is neither the window's place nor the
         // end of its way: its float is asked for again (tiler.returnFromStaleCell), in the
         // quiet second or not.
+        const awaitingFloat = entry.autotileOnSettle || tiler.returning[key];
         if (tiler.returnFromStaleCell(entry.w)) {
             return;
+        }
+        if (awaitingFloat && tiler.canResizeWidth
+                && Placement.settled(requestedRect(entry.w), frameRect(entry.w))) {
+            entry.autotileOnSettle = false;
+            Qt.callLater(tiler.reconcilePreferred);
         }
         if (!loaded || Date.now() < entry.quietUntil) {
             return;
@@ -687,7 +734,7 @@ Item {
         // maximizedChanged.
         const entry = {
             w: w, quietUntil: 0, settleSkip: false, held: w.moveable === false,
-            maximizeRequested: w.maximizeMode
+            maximizeRequested: w.maximizeMode, autotileOnSettle: restoreAllowed && tiler.canResizeWidth
         };
         const onGeometry = function () {
             tiler.observeMasterWidth(entry);
@@ -722,6 +769,42 @@ Item {
         if (tiler.canResizeWidth) {
             entry.onFullScreen = () => tiler.observeMasterWidth(entry);
             w.fullScreenChanged.connect(entry.onFullScreen);
+            entry.onOutput = () => {
+                if (entry.unfitTarget) {
+                    entry.autotileOnSettle = true;
+                    Qt.callLater(tiler.reconcilePreferred);
+                }
+            };
+            w.outputChanged.connect(entry.onOutput);
+            if (w.interactiveMoveResizeStarted) {
+                entry.onUserMove = () => {
+                    if (tiler.session.persistent && tiler.session.master === w) {
+                        entry.userMoveSession = tiler.session;
+                    }
+                };
+                w.interactiveMoveResizeStarted.connect(entry.onUserMove);
+                entry.onDragFinished = () => {
+                    if (entry.userMoveSession === tiler.session && !tiler.vacated()) {
+                        entry.userMoveSession = null;
+                    }
+                };
+                w.interactiveMoveResizeFinished.connect(entry.onDragFinished);
+            }
+            if (w.transientRestorationCompleted) {
+                entry.onRestored = () => {
+                    // A native explicit restore bypasses untoggle(). A compositor-driven
+                    // release instead goes through settleWindow and emits no such signal.
+                    const owner = tiler.session;
+                    if (owner.persistent && owner.master === w) {
+                        tiler.manualFloats[key] = String(owner.desktop.id);
+                    } else if (entry.detachedMaster) {
+                        tiler.manualFloats[key] = entry.detachedMaster;
+                    }
+                    entry.detachedMaster = "";
+                    Qt.callLater(tiler.reconcilePreferred);
+                };
+                w.transientRestorationCompleted.connect(entry.onRestored);
+            }
         }
         watched[key] = entry;
         trackWithWriter(w);
@@ -783,6 +866,9 @@ Item {
         if (restoreAllowed) {
             settling.push(w);
             settle.restart();
+            if (tiler.canResizeWidth) {
+                Qt.callLater(tiler.reconcilePreferred);
+            }
         }
     }
 
@@ -806,11 +892,20 @@ Item {
         }
         if (entry.onFullScreen) {
             w.fullScreenChanged.disconnect(entry.onFullScreen);
+            w.outputChanged.disconnect(entry.onOutput);
+        }
+        if (entry.onUserMove) {
+            w.interactiveMoveResizeStarted.disconnect(entry.onUserMove);
+            w.interactiveMoveResizeFinished.disconnect(entry.onDragFinished);
+        }
+        if (entry.onRestored) {
+            w.transientRestorationCompleted.disconnect(entry.onRestored);
         }
     }
 
     function windowClosed(w) {
         const key = String(w.internalId);
+        delete tiler.manualFloats[key];
         const entry = watched[key];
         if (!entry) {
             return;
@@ -818,8 +913,8 @@ Item {
         // The tiler: a closed managed window leaves the layout. The close record is skipped
         // for it (invariant 7 again - the stack cell it died in is not the app's floating
         // place), so the managed verdict is taken before the removal erases it.
-        const wasManaged = tiler.session.active
-                && (w === tiler.session.master || tiler.manages(w));
+        const wasManaged = entry.closedMaster || (tiler.session.active
+                && (w === tiler.session.master || tiler.manages(w)));
         if (tiler.session.active) {
             tiler.removeWindow(w);
         }
@@ -853,6 +948,14 @@ Item {
             if (w) {
                 root.windowClosed(w);
             }
+            if (!tiler.session.active && tiler.canResizeWidth) {
+                Qt.callLater(tiler.reconcilePreferred);
+            }
+        }
+        function onWindowActivated(w) {
+            if (tiler.canResizeWidth && Tiling.alive(w) && w.normalWindow) {
+                Qt.callLater(tiler.reconcilePreferred);
+            }
         }
         function onScreensChanged() {
             // The output geometry moved (a screen changed): the master's tile is relative to
@@ -860,7 +963,15 @@ Item {
             // follows the master's new right edge instead of the stale stored one.
             if (tiler.session.active) {
                 tiler.relayout();
+            } else if (tiler.canResizeWidth) {
+                Qt.callLater(tiler.reconcilePreferred);
             }
+        }
+        function onCurrentDesktopChanged() {
+            Qt.callLater(tiler.reconcilePreferred);
+        }
+        function onCurrentActivityChanged() {
+            Qt.callLater(tiler.reconcilePreferred);
         }
     }
 
@@ -892,6 +1003,7 @@ Item {
                         ? tiler.session.savedFloats[sid] : null;
                 root.record(w, root.appIdOf(w), floatRect || undefined);
             }
+            tiler.reconcilePreferred();
         }
     }
 
@@ -948,6 +1060,7 @@ Item {
         // A start whose admission was refused for a state that passes, to be tried again:
         // {invoked: the view the shortcut was invoked on, attempts}.
         property var pendingStart: null
+        property var manualFloats: ({})
 
         function detectApi() {
             try {
@@ -1001,6 +1114,26 @@ Item {
             const float = session.masterFloat;
             const tile = session.masterTile;
             const output = session.output;
+            const persistent = session.persistent;
+            if (persistent && Tiling.alive(master) && managesDesktop(master)) {
+                const key = String(master.internalId);
+                const entry = root.watched[key];
+                const desktopId = String(session.desktop.id);
+                if (master.move || master.resize || master.tile || entry?.userMoveSession === session) {
+                    manualFloats[key] = desktopId;
+                } else if (entry) {
+                    entry.detachedMaster = desktopId;
+                }
+                if (entry) {
+                    entry.userMoveSession = null;
+                }
+            }
+            if (!Tiling.alive(master) && master?.internalId !== undefined) {
+                const entry = root.watched[String(master.internalId)];
+                if (entry) {
+                    entry.closedMaster = true;
+                }
+            }
             restoreStackFloats(members);
             disconnectMinimizeHandlers();
             session = Tiling.createSession();
@@ -1009,6 +1142,9 @@ Item {
             reportSession();
             log("tiling: off (native teardown)");
             releaseMaster(master, float, tile, output);
+            if (persistent && !root.going) {
+                Qt.callLater(reconcilePreferred);
+            }
         }
 
         // The master after a native teardown. The explicit restore is returning it to its
@@ -1121,6 +1257,8 @@ Item {
         function disconnectAll() {
             settleRetry.stop();
             admitRetry.stop();
+            preferredWidthRetry.stop();
+            preferredWidthRetry.owner = null;
             pendingStart = null;
             for (const id in released) {
                 forget(id);
@@ -1260,6 +1398,9 @@ Item {
                     // memory reads its settings to record (see going).
                     if (!root.going) {
                         root.record(entry.w, root.appIdOf(entry.w));
+                        if (canResizeWidth) {
+                            Qt.callLater(reconcilePreferred);
+                        }
                     }
                 } else if (result !== 1) {
                     log("tiling: a released master's record was not settled (" + result + ")");
@@ -1447,8 +1588,19 @@ Item {
             // output's, stacking order top first.
             // A released master whose record is not settled yet is left alone: it is on its
             // way back to its float, and a cell would be one more automatic rectangle for it.
-            const candidates = Tiling.stackCandidates(Workspace.stackingOrder, w, desktop, activity, output)
+            let candidates = Tiling.stackCandidates(Workspace.stackingOrder, w, desktop, activity, output)
                 .filter(c => !holds(c) && !nativeKeeps(c));
+            const persistent = invoked?.policy !== undefined;
+            const desktopId = persistent ? String(desktop.id) : "";
+            const fraction = Tiling.masterFraction({ masterFraction: tilingMasterFraction() });
+            if (persistent) {
+                candidates = candidates.filter(c => fitsPreferredPeer(w, c, output, desktop, fraction));
+            }
+            const allocation = persistent && candidates.length === 0 ? 1 : fraction;
+            if (allocation === 1 && refusedFullTarget(w, output, desktop)) {
+                tell("refused", "known-unfit-target");
+                return;
+            }
             // The master's float, as it is before the admission: where the tiler returns it
             // after a native teardown that did not, on a fork build that does not say where
             // (releaseMaster).
@@ -1462,8 +1614,7 @@ Item {
 
             // The native admission first (invariant 8: before any stack write).
             if (apiAvailable && api) {
-                const fraction = Tiling.masterFraction({ masterFraction: tilingMasterFraction() });
-                const tileRect = Tiling.masterTileRect(fraction);
+                const tileRect = Tiling.masterTileRect(allocation);
                 const result = api.createTile(output, desktop, Qt.rect(tileRect.x, tileRect.y, tileRect.width, tileRect.height));
                 if (!result || result.result !== 0) { // 0 = Accepted
                     log("tiling: the tree was refused");
@@ -1480,7 +1631,7 @@ Item {
                     // is nobody's choice, and admission answers busy. A fork build without
                     // floatingFrame cannot distinguish this from a window the user placed there.
                     if (typeof api.floatingFrame === "function" && !nativeKeeps(w)) {
-                        root.recordForAdmission(w);
+                        root.recordForAdmission(w, persistent);
                     }
                     admitting = w;
                     admitResult = api.admitTile(gen, w, key, providerToken);
@@ -1505,9 +1656,14 @@ Item {
                 }
                 session.generation = gen;
                 if (canResizeWidth) {
+                    // Admission can dispatch a Wayland configure before the client commits it.
+                    const receipt = persistent ? root.requestedRect(w) : null;
+                    const pending = receipt && !Placement.same(receipt, root.frameRect(w));
                     session.width = { tile: w.tile, initial: fraction, accepted: fraction,
+                                      allocation: allocation, automaticPending: !!pending,
+                                      retryWidth: 0, retries: 0,
                                       alternate: fraction <= 0.5 ? 0.6 : 0.4,
-                                      pinned: false, receipt: null, call: null };
+                                      pinned: !!pending, receipt: pending ? receipt : null, call: null };
                 }
             } else {
                 log("tiling: the native facade is not available; the tiler needs the fork");
@@ -1516,8 +1672,17 @@ Item {
             }
 
             session.active = true;
+            session.persistent = persistent;
+            if (persistent) {
+                session.policy = invoked.policy;
+            }
             session.master = w;
             session.masterKey = appIdOf(w);
+            const entry = root.watched[String(w.internalId)];
+            if (entry) {
+                entry.detachedMaster = "";
+                entry.userMoveSession = null;
+            }
             session.masterFloat = masterFloat;
             session.output = output;
             session.desktop = desktop;
@@ -1526,7 +1691,6 @@ Item {
             session.savedFloats = {};
 
             // Save every candidate's float, then layout (the divider follows the master).
-            const area = Workspace.clientArea(Workspace.MaximizeArea, output, desktop);
             // The cells of this session are its members' own from here on: a late answer to
             // an earlier session's cell lands on a window this one manages (their entries
             // go; a window this session does not take keeps its own).
@@ -1546,7 +1710,8 @@ Item {
             // windowAdded - it was there all along - and without a watch it would float over
             // the managed layout until the next relayout never comes for it.
             const dormant = Tiling.dormantCandidates(Workspace.stackingOrder, w, desktop, activity, output)
-                .filter(c => !holds(c) && !nativeKeeps(c));
+                .filter(c => !holds(c) && !nativeKeeps(c)
+                    && (!persistent || manualFloats[String(c.internalId)] !== desktopId));
             for (let i = 0; i < dormant.length; ++i) {
                 const g = floatEntering(dormant[i]);
                 session.savedFloats[String(dormant[i].internalId)] =
@@ -1572,6 +1737,30 @@ Item {
         // Focus goes to the app right after the first attempt, as toggle() gives it back to the
         // window the shortcut was pressed in.
         function applyMode(request, done) {
+            if (request.scope === "desktop") {
+                const id = String(request.desktop.id);
+                root.setDesktopLayout(id, request.mode);
+                cancelPendingStart();
+                if (request.mode === "floating") {
+                    if (session.active && Tiling.desktopMatches(session.desktop, request.desktop)) {
+                        untoggleKeepingFocus(request.window || Workspace.activeWindow);
+                    }
+                } else {
+                    for (const key in manualFloats) {
+                        if (manualFloats[key] === id) {
+                            delete manualFloats[key];
+                        }
+                    }
+                    for (const key in root.watched) {
+                        if (root.watched[key].unfitTarget?.desktopId === id) {
+                            root.watched[key].unfitTarget = null;
+                        }
+                    }
+                    reconcilePreferred(request);
+                }
+                done("done");
+                return;
+            }
             const here = session.active
                 && Tiling.sameView(session, request.desktop, request.activity, request.output);
             if (request.mode === "floating") {
@@ -1599,6 +1788,130 @@ Item {
             }
         }
 
+        function fitsPreferredSplit(master: var, stack: var, output: var, desktop: var, fraction: real): bool {
+            const area = Workspace.clientArea(Workspace.MaximizeArea, output, desktop);
+            const width = Math.round(area.width * fraction);
+            const masterMin = Tiling.minimumFrameSize(master);
+            const stackMin = Tiling.minimumFrameSize(stack);
+            return masterMin.width <= width && masterMin.height <= area.height
+                && stackMin.width <= area.width - width - Math.ceil(tilingStackGap() / 2)
+                && stackMin.height <= area.height;
+        }
+
+        function fitsPreferredPeer(master: var, peer: var, output: var, desktop: var, fraction: real): bool {
+            return manualFloats[String(peer.internalId)] !== String(desktop.id)
+                && !holds(peer) && !nativeKeeps(peer)
+                && fitsPreferredSplit(master, peer, output, desktop, fraction);
+        }
+
+        function refusedFullTarget(w: var, output: var, desktop: var): bool {
+            const refused = root.watched[String(w.internalId)]?.unfitTarget;
+            return !!refused && refused.desktopId === String(desktop.id) && refused.output === output
+                && Tiling.sameRect(refused.area, Workspace.clientArea(Workspace.MaximizeArea, output, desktop))
+                && refused.maxWidth === w.maxSize?.width && refused.maxHeight === w.maxSize?.height
+                && refused.minWidth === w.minSize.width && refused.minHeight === w.minSize.height;
+        }
+
+        function reconcilePreferred(request: var): void {
+            if (root.going || !root.loaded || !canResizeWidth || admitting || pendingStart) {
+                return;
+            }
+            const focused = Workspace.activeWindow;
+            const output = request?.output || viewOutput(focused);
+            if (!output || Workspace.screens.indexOf(output) < 0) {
+                return;
+            }
+            const desktop = Workspace.currentDesktopForScreen(output);
+            const activity = String(Workspace.currentActivity);
+            if (!desktop) {
+                return;
+            }
+            const desktopId = String(desktop.id);
+            const policy = root.desktopLayout(desktopId);
+            if (policy === "floating") {
+                return;
+            }
+            if (session.active && Tiling.sameView(session, desktop, activity, output)) {
+                if (!vacated() && (session.persistent || request)) {
+                    const converting = !session.persistent;
+                    session.persistent = true;
+                    if (Tiling.setSessionPolicy(session, policy) === "changed" || converting) {
+                        relayout();
+                        reportSession();
+                    }
+                }
+                return;
+            }
+            const candidates = Tiling.stackCandidates(Workspace.stackingOrder, null, desktop, activity, output);
+            const fraction = Tiling.masterFraction({ masterFraction: tilingMasterFraction() });
+            const ready = w => candidates.indexOf(w) >= 0 && manualFloats[String(w.internalId)] !== desktopId
+                && Tiling.eligibleForMaster(w) && Tiling.onWorkspace(w, desktop, activity, output)
+                && (!refusedFullTarget(w, output, desktop)
+                    || candidates.some(c => c !== w && fitsPreferredPeer(w, c, output, desktop, fraction)))
+                && !hasOtherWindow(appIdOf(w), w)
+                && !holds(w) && !nativeKeeps(w) && !onStaleCell(w)
+                && Placement.settled(root.requestedRect(w), root.frameRect(w));
+            const preferred = request?.window || focused;
+            const ordered = ready(preferred) ? [preferred].concat(candidates.filter(w => w !== preferred)) : candidates;
+            if (!ordered.some(ready)) {
+                return;
+            }
+            if (session.active) {
+                untoggleKeepingFocus(focused);
+            }
+            const viewCurrent = () => !root.going && Workspace.screens.indexOf(output) >= 0
+                && viewOutput(Workspace.activeWindow) === output
+                && Tiling.desktopMatches(Workspace.currentDesktopForScreen(output), desktop)
+                && String(Workspace.currentActivity) === activity
+                && root.desktopLayout(desktopId) === policy;
+            let next = 0;
+            const tryNext = () => {
+                if (!viewCurrent()) {
+                    if (!root.going) {
+                        Qt.callLater(reconcilePreferred);
+                    }
+                    return;
+                }
+                if (session.active || admitting || pendingStart) {
+                    return;
+                }
+                while (next < ordered.length) {
+                    const w = ordered[next++];
+                    if (ready(w)) {
+                        start({ window: w, desktop: desktop, activity: activity, output: output, policy: policy,
+                                check: () => viewCurrent() && ready(w) ? "" : "view-changed",
+                                outcome: (result, reason) => {
+                                    if (result === "refused" && reason !== "cancelled") {
+                                        Qt.callLater(tryNext);
+                                    }
+                                } });
+                        break;
+                    }
+                }
+            };
+            tryNext();
+        }
+
+        // The native restore raises its window. Put focus back only when that action took it
+        // and the original focus still belongs to the same visible view.
+        function untoggleKeepingFocus(focus: var): void {
+            const previous = session.master;
+            const output = viewOutput(focus);
+            const desktop = output ? Workspace.currentDesktopForScreen(output) : null;
+            const activity = String(Workspace.currentActivity);
+            untoggle();
+            if (Tiling.alive(focus) && focus !== previous && Workspace.activeWindow === previous
+                    && focus.output === output && !focus.minimized && !focus.hidden
+                    && Workspace.screens.indexOf(output) >= 0
+                    && Tiling.desktopMatches(Workspace.currentDesktopForScreen(output), desktop)
+                    && String(Workspace.currentActivity) === activity
+                    && (focus.onAllDesktops
+                        || (focus.desktops || []).some(d => Tiling.desktopMatches(d, desktop)))
+                    && (!(focus.activities || []).length || (focus.activities || []).includes(activity))) {
+                Workspace.activeWindow = focus;
+            }
+        }
+
         // The session owns the current desktop, activity and active window's output together.
         function onActiveView(): bool {
             return session.active && !vacated() && Tiling.sameView(session, Workspace.currentDesktop,
@@ -1614,6 +1927,9 @@ Item {
             }
             const result = Tiling.setSessionPolicy(session, policy);
             if (result === "changed") {
+                if (session.persistent) {
+                    root.setDesktopLayout(String(session.desktop.id), policy);
+                }
                 relayout();
                 reportSession();
             }
@@ -1631,10 +1947,19 @@ Item {
             const owner = session;
             const width = owner.width;
             if (!canResizeWidth || !width || width.call || !widthOwnerIsCurrent(owner)
-                    || !onActiveView()) {
+                    || !onActiveView() || (owner.persistent && (owner.stack.length === 0 || width.automaticPending))) {
                 return;
             }
             const fraction = width.accepted === width.initial ? width.alternate : width.initial;
+            resizeMasterWidth(owner, fraction, false);
+        }
+
+        function resizeMasterWidth(owner: var, fraction: real, automatic: bool): void {
+            const width = owner.width;
+            if (automatic && width.retryWidth !== fraction) {
+                width.retryWidth = fraction;
+                width.retries = 0;
+            }
             const wasPinned = width.pinned;
             const call = { relayout: false };
             width.pinned = true;
@@ -1652,8 +1977,13 @@ Item {
             }
             switch (reply?.result) { // TransientTileController::Result
             case 0: // Accepted
-                width.accepted = fraction;
+                if (!automatic) {
+                    width.accepted = fraction;
+                }
+                width.allocation = fraction;
+                width.retries = 0;
                 width.receipt = reply.target || null;
+                width.automaticPending = automatic && !!width.receipt;
                 break;
             case -1: // No native controller
             case 1: // InvalidContext
@@ -1664,6 +1994,30 @@ Item {
             case 7: // Ineligible
             case 8: // Refused
                 width.pinned = wasPinned;
+                // shortcut: Qt has no state-only configure completion signal for KWin
+                // scripts. While the automatic resize is pending, back off after a short
+                // retry burst. A Busy shortcut press still queues nothing.
+                const busyWithSizeConflict = automatic && reply?.result === 3
+                    && !currentMasterSizeFits(owner.master);
+                if (busyWithSizeConflict) {
+                    Qt.callLater(floatUnfitMaster, owner);
+                } else if (automatic && reply?.result === 3) {
+                    preferredWidthRetry.interval = width.retries < root.settleRetryLimit
+                        ? root.admitRetryMillis : 1000;
+                    width.retries = Math.min(width.retries + 1, root.settleRetryLimit);
+                    preferredWidthRetry.owner = owner;
+                    preferredWidthRetry.restart();
+                }
+                if (automatic && (reply?.result === 7 || reply?.result === 8)) {
+                    if (fraction === 1) {
+                        Qt.callLater(floatUnfitMaster, owner);
+                    } else if (width.allocation === 1) {
+                        // No stack cell was assigned: keep these windows where they float.
+                        for (const w of owner.stack.slice()) {
+                            detachWindow(w, false);
+                        }
+                    }
+                }
                 break;
             case 6: // Superseded
                 // Superseded can leave a staged cell; keep pinned until a later accepted resize settles.
@@ -1680,9 +2034,53 @@ Item {
 
         function observeMasterWidth(entry: var): void {
             const owner = session;
-            if (owner.width && owner.width.receipt && entry.w === owner.master) {
-                reflowMasterWidth(owner, entry, false, false);
+            if (!owner.width || entry.w !== owner.master) {
+                return;
             }
+            if (owner.width.receipt) {
+                reflowMasterWidth(owner, entry, false, false);
+            } else if (owner.persistent && !owner.width.call
+                       && owner.width.allocation !== (owner.stack.length > 0 ? owner.width.accepted : 1)) {
+                Qt.callLater(resumePreferredWidth, owner);
+            }
+        }
+
+        function resumePreferredWidth(owner: var): void {
+            if (session === owner && !root.going
+                    && !(preferredWidthRetry.running && preferredWidthRetry.owner === owner)) {
+                owner.width.retries = 0;
+                relayout();
+            }
+        }
+
+        function floatUnfitMaster(owner: var): void {
+            if (!widthOwnerIsCurrent(owner) || (owner.stack.length !== 0 && currentMasterSizeFits(owner.master))) {
+                return;
+            }
+            const entry = root.watched[String(owner.master.internalId)];
+            if (entry) {
+                const master = owner.master;
+                entry.unfitTarget = { desktopId: String(owner.desktop.id), output: owner.output,
+                    area: Workspace.clientArea(Workspace.MaximizeArea, owner.output, owner.desktop),
+                    maxWidth: master.maxSize?.width, maxHeight: master.maxSize?.height,
+                    minWidth: master.minSize.width, minHeight: master.minSize.height };
+            }
+            untoggleKeepingFocus(Workspace.activeWindow);
+        }
+
+        function currentMasterSizeFits(master: var): bool {
+            const client = master.clientGeometry;
+            const frame = root.frameRect(master);
+            const target = root.requestedRect(master) || frame;
+            const width = target.width - (client ? Math.max(0, frame.width - client.width) : 0);
+            const height = target.height - (client ? Math.max(0, frame.height - client.height) : 0);
+            const max = master.maxSize;
+            const min = master.minSize;
+            // Match XdgToplevelWindow's tolerance for fractional frame arithmetic.
+            const scale = master.output?.devicePixelRatio || 1;
+            const slack = 1 / (1024 * scale);
+            return (!max || (width - max.width < slack && height - max.height < slack))
+                && min.width - width < slack && min.height - height < slack;
         }
 
         function reflowMasterWidth(owner: var, entry: var, refreshCell: bool, deferred: bool): void {
@@ -1701,7 +2099,8 @@ Item {
             if (settled && tile) {
                 width.receipt = null;
                 width.pinned = false;
-                moved = owner.dividerX !== tile.x + tile.width;
+                moved = width.automaticPending || owner.dividerX !== tile.x + tile.width;
+                width.automaticPending = false;
             }
             if (moved || deferred) {
                 relayout(tile);
@@ -1876,6 +2275,10 @@ Item {
             restoreStackFloats(members);
             const master = session.master;
             const generation = session.generation;
+            const entry = root.watched[String(master.internalId)];
+            if (entry) {
+                entry.detachedMaster = "";
+            }
             // The session is over before the native layer is told: releasing the tree reports
             // treeChanged with no live tree, and onTreeChanged would read that as a native
             // teardown of the session this untoggle is still ending.
@@ -1915,6 +2318,22 @@ Item {
                 width.call.relayout = true;
                 return;
             }
+            if (layoutSession.persistent && width) {
+                if (width.automaticPending) {
+                    return;
+                }
+                const desired = layoutSession.stack.length > 0 ? width.accepted : 1;
+                if (desired !== width.allocation) {
+                    const entry = root.watched[String(layoutSession.master.internalId)];
+                    if (!width.pinned && widthOwnerIsCurrent(layoutSession)
+                            && !layoutSession.master.fullScreen && layoutSession.master.maximizeMode === 0
+                            && entry?.maximizeRequested === 0
+                            && !(preferredWidthRetry.running && preferredWidthRetry.owner === layoutSession)) {
+                        resizeMasterWidth(layoutSession, desired, true);
+                    }
+                    return;
+                }
+            }
             const pass = {};
             stackLayoutPass = pass;
             const area = Workspace.clientArea(Workspace.MaximizeArea, session.output, session.desktop);
@@ -1937,6 +2356,16 @@ Item {
                 applyStackLayout(result, layoutSession, pass);
             } finally {
                 placing = wasPlacing;
+            }
+            if (session === layoutSession && layoutSession.persistent
+                    && width.allocation !== 1 && layoutSession.stack.length === 0) {
+                Qt.callLater(expandIfAlone, layoutSession);
+            }
+        }
+
+        function expandIfAlone(owner: var): void {
+            if (session === owner && owner.stack.length === 0 && !root.going) {
+                relayout();
             }
         }
 
@@ -2071,7 +2500,10 @@ Item {
             if (!session.active || !w || manages(w) || holds(w)) {
                 return false;
             }
-            if (!managesDesktop(w)) {
+            if (!managesDesktop(w) || (session.persistent
+                    && (manualFloats[String(w.internalId)] === String(session.desktop.id)
+                    || !fitsPreferredSplit(session.master, w, session.output, session.desktop,
+                                          session.width.accepted)))) {
                 return false;
             }
             const id = String(w.internalId);
@@ -2116,13 +2548,17 @@ Item {
                 return false;
             }
             const id = String(w.internalId);
+            const cell = tiler.cellRects[id];
+            if (tiler.session.persistent && !cell) {
+                return Boolean(w.move || w.resize || w.tile || w.fullScreen || w.maximizeMode !== 0);
+            }
             const frame = frameRect(w);
             const slack = landingSlack();
-            if (Tiling.isOwnCell(tiler.cellRects[id], frame, slack)) {
+            if (Tiling.isOwnCell(cell, frame, slack)) {
                 return false;
             }
             const requested = requestedRect(w);
-            if (!w.move && !w.resize && (!requested || Tiling.isOwnCell(tiler.cellRects[id], requested, slack))) {
+            if (!w.move && !w.resize && (!requested || Tiling.isOwnCell(cell, requested, slack))) {
                 const priors = tiler.priorCellRects[id];
                 if (priors) {
                     const now = Date.now();
@@ -2152,6 +2588,9 @@ Item {
         // cell refills) and the move stands - the caller records it as the floating
         // placement the window now is.
         function detachManual(w) {
+            if (session.persistent) {
+                manualFloats[String(w.internalId)] = String(session.desktop.id);
+            }
             detachWindow(w, false);
             relayout();
         }
@@ -2345,6 +2784,7 @@ Item {
         id: layoutProvider
         objectName: "layoutProvider"
         nativeCapable: root.nativeWriter && root.loaded && tiler.apiAvailable
+        desktopLayoutFor: tiler.canResizeWidth ? root.desktopLayout : null
         // A bar's set is refused busy while a start is retried (applier: Component.onCompleted).
         startPending: tiler.pendingStart !== null
     }

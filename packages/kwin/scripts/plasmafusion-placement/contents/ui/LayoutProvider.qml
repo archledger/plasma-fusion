@@ -27,6 +27,7 @@ QtObject {
     // The native verdict, bound by the script: a registered provider, its memory loaded and the
     // tiler's facade complete. Anything less never reports ready.
     property bool nativeCapable: false
+    property var desktopLayoutFor: null
 
     // Written by start(), setSession(), retire() and a change of the verdict alone.
     // Whether the provider serves its state: from start() until retire().
@@ -110,7 +111,7 @@ QtObject {
     // shell's unique connection. The reads are bounded as the probe's - at most 16 widgets,
     // requests of at most 2048 characters, a consumer label of 1 to 128 characters and a request
     // number of 1 to 2147483646 - copy only the fields the intents need (the epoch and the view's
-    // two ids, which a prepare names, and a set's mode and handle), and carry widget data as JSON,
+    // two ids, which a prepare names, and a set's mode, scope and handle), and carry widget data as JSON,
     // never as code. With the rows, the script says when it started, for the call's length, and
     // which widgets it saw: their ids, those whose request field is empty (a withdrawn request),
     // and whether there were more than it reads. A widget is gone, or its request withdrawn, only
@@ -130,7 +131,7 @@ QtObject {
         + "||!Number.isInteger(q.request)||q.request<=0||q.request>2147483646)return;"
         + "var v=q.view;"
         + "rows.push({id:w.id,consumer:q.consumer,request:q.request,version:q.version,"
-        + "intent:q.intent,outputName:q.outputName,epoch:q.epoch,mode:q.mode,handle:q.handle,"
+        + "intent:q.intent,outputName:q.outputName,epoch:q.epoch,mode:q.mode,handle:q.handle,scope:q.scope,"
         + "view:v!==null&&typeof v==='object'?{desktopId:v.desktopId,activityId:v.activityId}:v});"
         + "}catch(e){} }); });"
         + "print(JSON.stringify({start:start,rows:rows,widgets:widgets,empty:empty,"
@@ -695,7 +696,7 @@ QtObject {
     function payloadOf(row: var): string {
         return JSON.stringify(row.intent === "prepare"
             ? [row.intent, row.outputName, row.epoch, row.view.desktopId, row.view.activityId]
-            : [row.intent, row.outputName, row.mode, row.handle]);
+            : [row.intent, row.outputName, row.mode, row.handle, row.scope]);
     }
 
     // A prepare handled for the first time. Refused, before any capture and in this order, when
@@ -783,7 +784,8 @@ QtObject {
             return refusal("set", "stale-context");
         }
         if (!capable || shellPid <= 0 || shellPidOwner !== replyOwner
-                || typeof applier !== "function") {
+                || typeof applier !== "function"
+                || (row.scope === "desktop" && typeof desktopLayoutFor !== "function")) {
             slot = null;
             return refusal("set", "unavailable");
         }
@@ -836,8 +838,8 @@ QtObject {
         // A tiler that throws would leave the read unfinished and every bar unanswered: the set
         // is refused instead, unless the tiler had already answered it.
         try {
-            applier({ mode: row.mode, window: s.window, output: s.output, desktop: s.desktop,
-                      activity: s.activity, check: check }, done);
+            applier({ mode: row.mode, scope: row.scope, window: s.window, output: s.output,
+                      desktop: s.desktop, activity: s.activity, check: check }, done);
         } catch (e) {
             console.warn("plasmafusion-placement: layout provider: a set could not be applied: "
                          + e);
@@ -982,12 +984,14 @@ QtObject {
         }
         // A set names the mode and the handle its prepare's completion gave.
         if (row.intent === "set") {
-            if ((row.mode !== "tiled" && row.mode !== "floating") || typeof row.handle !== "string"
+            const modeValid = row.scope === "desktop" ? Tiling.isDesktopLayout(row.mode)
+                : row.scope === undefined && (row.mode === "tiled" || row.mode === "floating");
+            if (!modeValid || typeof row.handle !== "string"
                     || row.handle.length < 1 || row.handle.length > 128) {
                 return Object.assign(identity, { reason: "malformed" });
             }
             return Object.assign(identity, { intent: "set", outputName: row.outputName,
-                                             mode: row.mode, handle: row.handle });
+                                             mode: row.mode, handle: row.handle, scope: row.scope });
         }
         // A prepare names the frozen context the bar holds: the lifetime and the view of its
         // answer.
@@ -1065,6 +1069,9 @@ QtObject {
         frame.view = view;
         frame.tiled = active && view !== null && view.desktopId === desktopId
             && view.activityId === activityId && view.outputName === outputName;
+        if (capable && view !== null && typeof desktopLayoutFor === "function") {
+            frame.desktopLayout = desktopLayoutFor(view.desktopId);
+        }
         // An intent's frames add its completion, decided once, and while its preparation lasts
         // that preparation's handle and validity; a query's frames stay as they were.
         if (row.completion !== undefined) {

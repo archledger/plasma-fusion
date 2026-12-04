@@ -30,8 +30,9 @@ import org.kde.plasma.core as PlasmaCore
 Item {
     id: control
 
-    // The layout state's mode: unknown, unavailable, floating or tiled.
+    // The confirmed mode from the layout state.
     required property string mode
+    property bool desktopLayouts: false
     // The window's metrics (one per window, passed down from its root).
     required property FusionMetrics metrics
     // The pill's text colour.
@@ -63,13 +64,16 @@ Item {
     // A press on the control while its menu is open: the user's close.
     signal menuDismissed()
 
-    readonly property bool available: mode === "tiled" || mode === "floating"
-    readonly property bool tiled: mode === "tiled"
+    readonly property bool available: tiled || mode === "floating"
+    readonly property bool tiled: mode === "tiled" || mode === "master-stack" || mode === "dwindle"
+    readonly property string modeText: mode === "master-stack" ? masterStackText : mode === "dwindle" ? dwindleText
+        : tiled ? tiledText : floatingText
     readonly property real glyphSize: metrics.px(14)
     readonly property real gap: metrics.px(6)
-    // The label's box is as wide as the wider of the two labels, so a change of mode never
+    // The label's box fits the widest available label, so a change of mode never
     // changes the pill's width (as the time's box, BACKLOG M8).
-    readonly property real labelWidth: Math.ceil(Math.max(tiledMetrics.advanceWidth, floatingMetrics.advanceWidth))
+    readonly property real labelWidth: Math.ceil(Math.max(floatingMetrics.advanceWidth,
+        desktopLayouts ? Math.max(masterStackMetrics.advanceWidth, dwindleMetrics.advanceWidth) : tiledMetrics.advanceWidth))
     // The widths at levels 0 and 1, whatever the mode and level: the width budget's measures.
     readonly property real fullWidth: glyphSize + gap + labelWidth
     readonly property real compactWidth: glyphSize
@@ -81,6 +85,8 @@ Item {
     readonly property string tiledText: i18nc("@info layout control, the windows of this workspace are tiled", "Tiled")
     readonly property string floatingText: i18nc("@info layout control, the windows of this workspace are not tiled",
                                                   "Floating")
+    readonly property string masterStackText: i18nc("@info workspace layout with a master column and vertical stack", "Master/Stack")
+    readonly property string dwindleText: i18nc("@info workspace layout with a recursively split stack", "Dwindle")
     readonly property string changedText: i18nc("@info:status layout control, the workspace changed under the choice",
                                                  "The workspace changed")
     readonly property string genericText: i18nc("@info:status layout control, a choice failed", "Couldn't change the layout")
@@ -95,8 +101,10 @@ Item {
     activeFocusOnTab: interactive && visible
 
     Accessible.role: interactive ? Accessible.ButtonDropDown : Accessible.StaticText
-    Accessible.name: tiled ? i18nc("@info accessible name of the layout control", "Dynamic tiling: Tiled")
-                           : i18nc("@info accessible name of the layout control", "Dynamic tiling: Floating")
+    Accessible.name: desktopLayouts ? i18nc("@info accessible name of the layout control, %1 is the layout",
+                                             "Workspace layout: %1", modeText)
+        : tiled ? i18nc("@info accessible name of the layout control", "Dynamic tiling: Tiled")
+                : i18nc("@info accessible name of the layout control", "Dynamic tiling: Floating")
     Accessible.description: tip.subText
 
     // The read-only control has no focus: one taken while it was interactive goes when the
@@ -135,7 +143,7 @@ Item {
     // a prepare with no choice queued, and `inMenu` words an unconfirmed outcome for the open
     // menu, where a new choice still prepares again, or for the pill.
     function outcomeText(reason: string, mode: string, inMenu: bool): string {
-        const tiledChoice = mode === "tiled";
+        const tiledChoice = mode === "tiled" || mode === "master-stack" || mode === "dwindle";
         switch (reason) {
         case "":
             return "";
@@ -203,6 +211,16 @@ Item {
         text: control.tiledText
     }
     TextMetrics {
+        id: masterStackMetrics
+        font: label.font
+        text: control.masterStackText
+    }
+    TextMetrics {
+        id: dwindleMetrics
+        font: label.font
+        text: control.dwindleText
+    }
+    TextMetrics {
         id: floatingMetrics
         font: label.font
         text: control.floatingText
@@ -233,7 +251,7 @@ Item {
         location: control.location
         // Not over its open menu, as the date's is not over the calendar.
         active: !(control.interactive && control.menuOpen)
-        mainText: control.tiled ? control.tiledText : control.floatingText
+        mainText: control.modeText
         subText: control.interactive && control.pending ? control.waitingText
                : control.interactive && d.notice !== "" ? d.notice
                : control.tiled ? i18nc("@info:tooltip layout control", "The dynamic tiler arranges this workspace's windows")
@@ -336,7 +354,7 @@ Item {
             px: control.px
             weight: 600
             color: control.color
-            text: control.tiled ? control.tiledText : control.floatingText
+            text: control.modeText
         }
     }
 }

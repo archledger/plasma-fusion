@@ -351,7 +351,13 @@ is not announced. The pop-up's and the menu's bindings are checked as text.
 
 ### The layout action (`LayoutState.qml`)
 
-The layout menu's Floating and Tiled choices (P6 of `tasks/workspace-layout-control/todo.md`)
+On a provider that advertises `desktopLayout`, the menu chooses Floating, Master/Stack, or
+Dwindle for the current virtual desktop. The provider confirms that saved choice even when
+there are no windows. These sets include `scope: "desktop"` and keep the same popup, prepared
+handle and view checks; an empty desktop needs no app target. Older compatible providers
+still offer the session-only Floating and Tiled choices described below.
+
+The legacy layout menu's Floating and Tiled choices (P6 of `tasks/workspace-layout-control/todo.md`)
 reach the provider's prepared target and desired mode
 ([kwin.md](kwin.md#the-layout-providers-state)) through the layout state, which makes every
 decision. The layout menu and the pill's interactive control ("Workspace layout control" and "The
@@ -584,6 +590,10 @@ without actions, in the cases that leave one, and nothing else.
 
 ### Workspace layout control (`LayoutControl.qml`)
 
+With desktop layouts available, the pill labels the confirmed choice and measures the widest
+of the three translated labels. In compact mode its accessible name and tooltip still name
+the choice. A pending request keeps the last confirmed label until the provider answers.
+
 The control that shows the bar's workspace layout state (P4 of
 `tasks/workspace-layout-control/todo.md`) and, once its owner makes it interactive, opens the
 layout menu (P6, "The layout menu" below). Its owner passes in the state's `mode`, the window's
@@ -710,6 +720,9 @@ clearing by an empty outcome; no announcement in the source; and the control tur
 again, P4's in every check, its focus gone and its pending look, opener's look and notice hidden.
 
 ### The layout menu (`LayoutMenu.qml`)
+
+The desktop layout menu uses the same radio-row design with Floating, Master/Stack and
+Dwindle. The provider's confirmed choice keeps the check while a new choice is pending.
 
 The menu the layout control opens (P6), the Floating and Tiled choices for the bar's view and a
 status line for their outcome. `main.qml` shows it in an applet pop-up of its own, as the provider

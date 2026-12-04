@@ -555,7 +555,8 @@ issues the traps - nothing is taken from it. The rules are in `Workspaces.js`:
   named "Workspace N" for its position (Fusion's word, the `plasmafusion` catalogue).
 - Every other empty workspace is removed, except the one right after the last occupied workspace
   (the empty one to move windows to), the one each screen shows (KWin 6.7's per-screen desktops
-  give every screen its own; `currentDesktopForScreen`) and the first `KeepFirst`. KWin moves a
+  give every screen its own; `currentDesktopForScreen`), an opted-in Master/Stack or Dwindle
+  desktop, and the first `KeepFirst`. KWin moves a
   window off a removed desktop rather than losing it, but the script only removes empty ones.
 - `KeepFirst` defaults to "Automatic" (-1): when the script starts it keeps every workspace up to
   the last one whose name is not one of its own "Workspace N" names (`Workspaces.automaticKeep`).
@@ -2181,17 +2182,33 @@ policy of the session on the view they are invoked on: the desktop, the activity
 window's output, read as the toggle reads them. From another view they change nothing. A
 selection keeps the anchor, its current native tile, the members and their order. Selecting a
 layout does not resize the master; dwindle splits only the area to the anchor's right.
-Only a real change lays the members out again and moves the layout provider's revision. Focus
-moves no frame under either policy. A member the user moves, quick tiles or minimizes leaves the
-stack as before, and closing the anchor or a manual action on it ends the session through the
-native path, with no member promoted in its place.
+Only a real change lays the members out again and moves the layout provider's revision. The
+policy shortcuts also update the saved choice when the current session comes from an opted-in
+desktop. Within the same view, focus moves no frame under either policy. A member the user
+moves, quick tiles or minimizes leaves the stack as before. In a shortcut-only session closing
+the anchor or a manual action on it ends the session through the native path.
 
-The policy is session state. A new session starts on master/stack; the selection ends with the
-session (untoggle, native teardown, unload) and is written to no file. The layout provider
-reports it as its `policy` property, `""` while no session is reported and after retirement. It
-belongs to the provider's state, not to the frames sent to the bars, so their D-Bus format is
-unchanged. A caller of `setSession` that names no policy has a master/stack session: under Qt
-6.12's enforced signatures an omitted typed string arrives as `"undefined"`.
+The shortcut-only session starts on master/stack and its selection ends with the session.
+There is also a desktop preference, chosen in the top bar on a fork with the placement writer
+and owned-width API. The script stores it in `$XDG_CONFIG_HOME/plasmafusion-layouts.ini`,
+under `DesktopLayouts`, keyed by the stable virtual desktop ID. An unset desktop is Floating.
+The desktop choice is independent of the native tree and stays through an empty desktop,
+switching views and a compositor restart.
+
+An opted-in session gives a lone master the full width of KWin's usable work area, with the
+native tile's padding and fractional pixel fit. It splits when an eligible stack member fits,
+and grows back when the stack empties. Closing the master can admit a surviving window after
+the native teardown and float restoration. Manual detach leaves that window floating. The
+unbound width shortcut changes the split while the stack has members. Automatic full/split
+changes use the same native receipt as the shortcut; pending configures leave the stack in place.
+If KWin refuses the last window's full-width target, it returns to its saved float. Selecting
+Floating restores the owned windows through the same paths as the legacy untoggle.
+
+The provider still reports the live policy internally. An online, capable view may also report
+`desktopLayout` (`floating`, `master-stack`, or `dwindle`) even when `tiled` is false. A version-1
+set with `scope: "desktop"` chooses the desktop preference through the same prepared popup and
+handle checks, with or without an app target. The legacy unscoped Floating/Tiled sets remain
+session-local. A caller of `setSession` that names no policy still has a master/stack session.
 
 Tests: the pure rules in `tiling.test.js` (`layoutDwindle` with exact cells for one to four
 windows, the aspect rule, cells without area, feasibility and order; `minimumFrameSize`;

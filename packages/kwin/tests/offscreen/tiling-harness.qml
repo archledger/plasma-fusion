@@ -150,6 +150,9 @@ Item {
         // whose size already fits needs no configure): the mock then moves the window inside
         // admitTile.
         property bool landOnAdmit: false
+        property bool useTileRect: false
+        property bool holdAdmission: false
+        property bool holdRestore: false
         property bool treeAlive: false
         property int nextGeneration: 0
         property rect masterRect: Qt.rect(0, 34, 700, 866)
@@ -373,6 +376,10 @@ Item {
             }
             nextGeneration += 1;
             treeAlive = true;
+            if (useTileRect) {
+                const area = KWinStubs.Workspace.clientArea(KWinStubs.Workspace.MaximizeArea, output, desktop);
+                masterRect = Qt.rect(area.x, area.y, Math.round(area.width * rect.width), area.height);
+            }
             tileOutput = output && output.name !== undefined ? output : null;
             harness.facadeCalls = harness.facadeCalls.concat([{ op: "createTile", generation: nextGeneration,
                                                                 output: output && output.name !== undefined ? String(output.name) : "",
@@ -416,8 +423,14 @@ Item {
             ownedKey = key;
             w.tile = leaf;
             if (landOnAdmit) {
-                w.frameGeometry = fitRect.width > 0 ? fitRect : masterRect;
-                landings[String(w.internalId)] = plain(w.frameGeometry);
+                const target = fitRect.width > 0 ? fitRect : masterRect;
+                if (useTileRect) {
+                    w.requestedGeometry = target;
+                }
+                if (!holdAdmission) {
+                    w.frameGeometry = target;
+                    landings[String(w.internalId)] = plain(w.frameGeometry);
+                }
             }
             return 0; // Accepted
         }
@@ -435,17 +448,33 @@ Item {
             // record. (The mock used to leave the window on the tile; the script's guard
             // against recording that rectangle then hid what a real restore does.)
             const back = floatings[String(w.internalId)];
-            delete floatings[String(w.internalId)];
+            const delayed = back && holdRestore;
+            holdRestore = false;
+            if (!delayed) {
+                delete floatings[String(w.internalId)];
+            }
             if (owned === w) {
                 vacate();
             }
             if (back) {
-                w.frameGeometry = Qt.rect(back.x, back.y, back.width, back.height);
+                const frame = Qt.rect(back.x, back.y, back.width, back.height);
+                if (useTileRect) {
+                    w.requestedGeometry = frame;
+                }
+                if (!delayed) {
+                    w.frameGeometry = frame;
+                }
             }
             KWinStubs.Workspace.activeWindow = w;
             if (onRestore) {
                 onRestore();
             }
+        }
+        function finishHeldRestore(w) {
+            const back = floatings[String(w.internalId)];
+            w.frameGeometry = Qt.rect(back.x, back.y, back.width, back.height);
+            delete floatings[String(w.internalId)];
+            w.transientRestorationCompleted(w.frameGeometry);
         }
     }
 
@@ -524,13 +553,16 @@ Item {
             property string desktopFileName: ""
             property string caption: ""
             property var minSize: ({ width: 1, height: 1 })
+            property var maxSize: ({ width: 2147483647, height: 2147483647 })
             // The client area under the decoration (Window.clientGeometry). Null: no decoration
             // is known, and the client minimum is the frame minimum (Tiling.minimumFrameSize).
             property var clientGeometry: null
             // The user's interactive move or resize in progress, and its end.
             property bool move: false
             property bool resize: false
+            signal interactiveMoveResizeStarted()
             signal interactiveMoveResizeFinished()
+            signal transientRestorationCompleted(rect restoredFrame)
             // KWin's request for the window (the fork's Window.requestedGeometry, with its
             // requestedGeometryChanged); null: the script reads no request and takes every
             // frame as settled.
@@ -597,7 +629,7 @@ Item {
             }
             return;
         }
-        if (scenario === "set") {
+        if (scenario === "set" || scenario.startsWith("desktop-layout-")) {
             try {
                 runSet();
             } catch (e) {
@@ -2309,6 +2341,10 @@ Item {
     // replaced the record - nor a query reusing its number. Tiled between the master's release
     // and the tree's end, handled as on an untiled view.
     function runSet() {
+        if (scenario.startsWith("desktop-layout-")) {
+            // Advertise the owned-width API without accepting any geometry request on an empty view.
+            facade.resizeMasterWidth = () => ({ result: 3 });
+        }
         if (setup() === "") {
             done = true;
             return;
@@ -2385,8 +2421,12 @@ Item {
                 p.wake.activated();
             }
             p.shellLookup.finished([owner]);
-            p.reader.finished([JSON.stringify({ start: Date.now(), rows: all, widgets: all.map(r => r.id), empty: [],
-                                                truncated: false })]);
+            const answer = scenario.startsWith("desktop-layout-")
+                ? runReaderScript(p.readerScript, [all.map(row => ({ type: p.requestApplet, id: row.id,
+                                                                    text: JSON.stringify(row) }))], true)
+                : JSON.stringify({ start: Date.now(), rows: all, widgets: all.map(r => r.id), empty: [],
+                                   truncated: false });
+            p.reader.finished([answer]);
             return holdPublication ? null : framesSince(from);
         };
         const completionOf = id => {
@@ -2425,6 +2465,56 @@ Item {
         p.shellPidLookup.finished([shellPid]);
         p.reader.finished([JSON.stringify({ start: Date.now(), rows: [], widgets: [], empty: [], truncated: false })]);
         settle();
+        if (scenario.startsWith("desktop-layout-")) {
+            ws.windows = [];
+            focus(null);
+            const query = request => read([ask(5, "c5", request, "query")])[5];
+            const expectLayout = (frame, expected) => {
+                if (frame?.desktopLayout !== expected || frame.tiled !== false) {
+                    fail("empty desktop should report " + expected + ": " + canonical(frame));
+                }
+            };
+            if (scenario === "desktop-layout-write" || scenario === "desktop-layout-lifecycle") {
+                expectLayout(query(1), "floating");
+                const choose = (request, mode, handle) =>
+                    setTo(5, "c5", request, mode, handle, { scope: "desktop" });
+                const handle = prepareFrom(5, "c5", 2, null, popup);
+                if (completionOf(5)?.target !== false) {
+                    fail("empty desktop prepare must report no target");
+                }
+                const set = choose(3, "dwindle", handle);
+                expectLayout(read([set])[5], "dwindle");
+                decided("empty desktop accepts Dwindle", 5, doneSet);
+                if (scenario === "desktop-layout-lifecycle") {
+                    runDesktopLifecycle(query, choose, prepareFrom, read, popup, second);
+                    return;
+                }
+                const revision = p.revision;
+                read([set]);
+                if (p.revision !== revision) {
+                    fail("replaying a desktop choice must not advance the revision");
+                }
+                const stale = prepareFrom(5, "c5", 4, null, popup);
+                ws.currentDesktop = otherDesktop;
+                p.viewsMoved();
+                read([choose(5, "master-stack", stale)]);
+                decided("a prepared choice cannot cross desktops", 5, refusedSet("stale-context"));
+                expectLayout(query(6), "floating");
+                ws.currentDesktop = firstDesktop;
+                p.viewsMoved();
+                expectLayout(query(7), "dwindle");
+            } else {
+                expectLayout(query(1), scenario === "desktop-layout-read" ? "dwindle" : "floating");
+                ws.currentDesktop = otherDesktop;
+                p.viewsMoved();
+                expectLayout(query(2), "floating");
+            }
+            if (calls("createTile").length !== 0) {
+                fail("changing or reading the layout of an empty desktop must not create a tree");
+            }
+            done = true;
+            return;
+        }
         let frames = null;
         let from = 0;
         let h = "";
@@ -2899,6 +2989,281 @@ Item {
                         || !frames[6] || frames[6].tiled !== false) {
                     fail("set: terminal transfer refusal reports A's teardown and leaves both bars Floating");
                 }
+            } }
+        ];
+        stepSince = Date.now();
+        stepper.start();
+    }
+
+    function runDesktopLifecycle(query, choose, prepare, read, popup, second) {
+        const ws = KWinStubs.Workspace;
+        const expect = (condition, message) => {
+            if (!condition) {
+                fail("desktop layout: " + message);
+            }
+        };
+        const floatA = winA.frameGeometry;
+        const floatB = winB.frameGeometry;
+        const full = Qt.rect(0, 34, 1440, 866);
+        const split = Qt.rect(0, 34, 576, 866);
+        const commit = (w, frame) => {
+            w.requestedGeometry = frame;
+            w.frameGeometry = frame;
+        };
+        let hold = false;
+        let refuseFull = 0;
+        let busy = 0;
+        let resizeCalls = 0;
+        facade.useTileRect = true;
+        facade.landOnAdmit = true;
+        facade.resizeMasterWidth = (generation, w, fraction, token) => {
+            expect(generation === facade.nextGeneration && w === facade.owned
+                   && token === facade.grantedToken, "resize keeps the native ownership fence");
+            ++resizeCalls;
+            if (busy > 0) {
+                --busy;
+                return { result: 3 };
+            }
+            if (w.fullScreen) {
+                return { result: 3 };
+            }
+            if (fraction === 1 && refuseFull) {
+                return { result: refuseFull };
+            }
+            facade.masterRect = Qt.rect(0, 34, Math.round(1440 * fraction), 866);
+            w.requestedGeometry = facade.masterRect;
+            if (!hold) {
+                commit(w, facade.masterRect);
+            }
+            return { result: 0, target: facade.plain(facade.masterRect) };
+        };
+        const open = (id, frame, output, appId) => {
+            const w = mk({ internalId: id, desktopFileName: appId || "org.fusion." + id + ".desktop",
+                           frameGeometry: frame, requestedGeometry: frame });
+            w.output = output || ws.activeScreen;
+            w.desktops = [firstDesktop];
+            ws.windows = ws.windows.concat([w]);
+            if (!output) {
+                ws.activeWindow = w;
+            }
+            ws.windowAdded(w);
+            return w;
+        };
+        const close = (w, treeFirst) => {
+            const masterClosed = facade.owned === w;
+            w.deleted = true;
+            ws.windows = ws.windows.filter(candidate => candidate !== w);
+            if (masterClosed && treeFirst) {
+                facade.releaseTile(facade.nextGeneration);
+            }
+            ws.windowRemoved(w);
+            if (masterClosed && !treeFirst) {
+                facade.releaseTile(facade.nextGeneration);
+            }
+            facade.dropRecord(w);
+        };
+        const a = open("desktop-a", floatA);
+        let b, c, d, alternate, refused, remote, duplicate, capped, peer, replacement;
+        const cappedFloat = Qt.rect(1560, 200, 400, 360);
+        const activate = w => {
+            ws.activeWindow = w;
+            ws.windowActivated(w);
+        };
+        const remoteAdmissions = () => calls("admitTile").filter(call => call.window === "desktop-remote").length;
+        steps = [
+            { run: () => {
+                expect(facade.owned === a && facade.same(a.frameGeometry, full),
+                       "the first window fills the work area below the panel");
+                a.requestedGeometry = a.frameGeometry;
+                hold = true;
+                busy = 1000;
+                script.admitRetryMillis = 20;
+                script.settleRetryLimit = 2;
+                b = open("desktop-b", floatB);
+            } },
+            { name: "a state-only configure outlasts the quick retry budget",
+              until: () => Date.now() - stepSince >= 180, run: () => {
+                expect(resizeCalls >= 3 && facade.same(a.requestedGeometry, full),
+                       "Busy did not change the master's requested or committed frame");
+                busy = 0;
+            } },
+            { name: "a late state-only commit allows a split with no geometry signal",
+              until: () => facade.same(a.requestedGeometry, split), run: () => {
+                expect(facade.same(b.frameGeometry, floatB), "the second window waits for the split configure");
+                expect(facade.same(a.requestedGeometry, split), "automatic split retries a focus-only Busy");
+                hold = false;
+                commit(a, split);
+                expect(rectIs(b.frameGeometry, 580, 34, 860, 866),
+                       "the second window fills the right column once the master commits");
+                a.fullScreen = true;
+                script.admitRetryMillis = 20;
+                script.settleRetryLimit = 2;
+                close(b, false);
+            } },
+            { name: "the fullscreen master outlasts the automatic Busy budget",
+              until: () => Date.now() - stepSince >= 180, run: () => {
+                a.fullScreen = false;
+            } },
+            { name: "leaving fullscreen resumes the full-width request",
+              until: () => facade.same(a.frameGeometry, full), run: () => {
+                expect(facade.same(a.frameGeometry, full), "closing the stack expands the master");
+                c = open("desktop-c", floatB);
+                close(a, true);
+            } },
+            { run: () => {
+                expect(facade.owned === c && facade.same(c.frameGeometry, full),
+                       "closing the master promotes the survivor into the full work area");
+                c.requestedGeometry = c.frameGeometry;
+                d = open("desktop-d", floatA);
+            } },
+            { run: () => {
+                d.minSize = Qt.size(700, 200);
+                shortcutNamed("Plasma Fusion: Toggle Master Column Width").activated();
+            } },
+            { run: () => {
+                expect(facade.same(c.frameGeometry, full) && facade.same(d.frameGeometry, floatA),
+                       "floating the last stack member for its minimum makes the master fill the work area");
+                shortcutNamed("Plasma Fusion: Use Master/Stack Layout").activated();
+                expect(query(4)?.desktopLayout === "master-stack",
+                       "a shortcut selecting the persistent session's policy updates the confirmed choice");
+                read([choose(6, "floating", prepare(5, "c5", 5, d, popup))]);
+                expect(ws.activeWindow === d, "choosing Floating preserves the prepared window's focus");
+                expect(facade.same(c.frameGeometry, floatB) && facade.same(d.frameGeometry, floatA),
+                       "Floating restores the promoted master and stack's exact saved frames");
+                d.minSize = Qt.size(0, 0);
+                facade.holdAdmission = true;
+                read([choose(8, "master-stack", prepare(5, "c5", 7, null, popup))]);
+            } },
+            { run: () => {
+                const current = facade.owned;
+                expect(current === d || current === c, "existing windows tile again");
+                const peer = current === c ? d : c;
+                const float = current === c ? floatA : floatB;
+                expect(facade.same(peer.frameGeometry, float), "initial split waits for the admitted master to commit");
+                // A peer's ordinary configure must not be mistaken for a manual move while
+                // it still has no assigned cell.
+                peer.frameGeometry = Qt.rect(float.x, float.y, float.width + 5, float.height);
+                if (current) {
+                    commit(current, split);
+                    expect(rectIs(peer.frameGeometry, 580, 34, 860, 866),
+                           "a peer that committed while waiting still joins the split");
+                }
+                close(peer, false);
+                if (current) {
+                    close(current, false);
+                }
+                const frame = query(9);
+                expect(frame?.desktopLayout === "master-stack" && frame.tiled === false,
+                       "closing every window retains the selected policy");
+                facade.holdAdmission = false;
+                facade.admitAnswers = [8];
+                alternate = open("desktop-alternate", floatA);
+                refused = open("desktop-refused", floatB);
+            } },
+            { run: () => {
+                expect(facade.owned === alternate, "an automatic admission refusal tries another eligible window");
+                close(refused, false);
+                remote = open("desktop-remote", Qt.rect(1480, 80, 620, 420), second);
+                script.admitRetryMillis = 80;
+                facade.admitAnswers = [7];
+                activate(remote);
+            } },
+            { name: "focus-only admission on the other output", until: () => provider.startPending, run: () => {
+                expect(remoteAdmissions() === 1 && ws.activeWindow === remote,
+                       "the focused output tries an existing window without switching focus");
+                activate(alternate);
+            } },
+            { name: "obsolete admission retires and reconciles the new output",
+              until: () => facade.owned === alternate, run: () => {
+                expect(remoteAdmissions() === 1, "the old output's automatic start may not retry after focus leaves");
+                facade.holdRestore = true;
+                activate(remote);
+            } },
+            { name: "focus-only transfer to the other output", until: () => facade.owned === remote, run: () => {
+                expect(ws.activeWindow === remote && remoteAdmissions() === 2,
+                       "the second view acquires the tree while preserving its focus");
+                activate(alternate);
+            } },
+            { run: () => {
+                expect(facade.owned === remote, "the old master cannot be readmitted during its held float restore");
+                facade.finishHeldRestore(alternate);
+            } },
+            { name: "restoration completion wakes the foreground output",
+              until: () => facade.owned === alternate, run: () => {
+                expect(ws.activeWindow === alternate, "foreground admission resumes without another focus event");
+                activate(remote);
+            } },
+            { name: "the other output can take the tree back", until: () => facade.owned === remote, run: () => {
+                duplicate = open("desktop-duplicate", Qt.rect(1480, 80, 620, 420), second, remote.desktopFileName);
+                close(duplicate, false);
+            } },
+            { name: "the duplicate releases the native tree", until: () => !facade.treeAlive, run: () => {
+                commit(remote, remote.frameGeometry);
+            } },
+            { name: "automatic tiling resumes after the key conflict ends",
+              until: () => facade.owned === remote, run: () => {
+                expect(remoteAdmissions() === 4, "a temporary key conflict does not become a manual float");
+                remote.move = true;
+                remote.interactiveMoveResizeStarted();
+                facade.userDragEnded(remote);
+                facade.detach(remote);
+                commit(remote, remote.frameGeometry);
+            } },
+            { name: "a compositor release does not cancel tiling",
+              until: () => facade.owned === remote, run: () => {
+                expect(remoteAdmissions() === 5, "a compositor-driven release is not a manual float");
+                remote.move = true;
+                remote.interactiveMoveResizeStarted();
+                facade.detach(remote);
+                commit(remote, Qt.rect(1570, 180, 500, 320));
+                facade.userDragEnded(remote);
+            } },
+            { run: () => {
+                expect(facade.owned === null && rectIs(remote.frameGeometry, 1570, 180, 500, 320)
+                       && remoteAdmissions() === 5, "a deliberate drag leaves the master floating without readmission");
+                capped = open("desktop-capped", cappedFloat, second);
+                activate(capped);
+            } },
+            { name: "a new eligible app fills the active output", until: () => facade.owned === capped, run: () => {
+                peer = open("desktop-peer", Qt.rect(1900, 260, 330, 350), second);
+                shortcutNamed("Plasma Fusion: Toggle Master Column Width").activated();
+                capped.maxSize = Qt.size(863, 1000);
+                refuseFull = 3; // The old wide target is infeasible too.
+                close(peer, false);
+            } },
+            { run: () => {
+                expect(facade.owned === null && facade.same(capped.frameGeometry, cappedFloat),
+                       "a refused full-width target returns the master to its saved float");
+                replacement = open("desktop-replacement", Qt.rect(1900, 260, 330, 350), second);
+            } },
+            { name: "a new peer allows the previously refused master a feasible split",
+              until: () => facade.owned === capped, run: () => {
+                expect(capped.frameGeometry.width === 576,
+                       "a full-width refusal does not prevent a feasible split on the same output");
+                refuseFull = 7; // This time the old 576 px target still fits.
+                close(replacement, false);
+            } },
+            { run: () => {
+                expect(facade.owned === null && facade.same(capped.frameGeometry, cappedFloat),
+                       "only the infeasible full-width target is blocked again");
+                alternate.output = second;
+                ws.outputAreas = { "Virtual-1": Qt.rect(0, 34, 600, 866) };
+                capped.output = ws.activeScreen;
+                commit(capped, Qt.rect(120, 200, 400, 360));
+            } },
+            { name: "another output is not blocked by the refused target",
+              until: () => facade.owned === capped, run: () => {
+                expect(capped.frameGeometry.width === 600,
+                       "the previously refused window fills the narrower work area");
+                alternate.output = ws.activeScreen;
+                const handle = prepare(5, "c5", 10, alternate, popup);
+                facade.onRestore = () => {
+                    alternate.normalWindow = false;
+                    alternate.desktops = [ws.desktops[1]];
+                };
+                read([choose(11, "floating", handle)]);
+                expect(ws.activeWindow !== alternate && ws.currentDesktop === firstDesktop,
+                       "Floating must not reactivate a dialog that left the captured desktop");
             } }
         ];
         stepSince = Date.now();
