@@ -100,41 +100,23 @@ function plannedSplit(first, second, wide, preferred, gap) {
     };
 }
 
-function placeFitted(node, rect, gap, cells) {
+function placeFitted(node, rect, gap, cells, scaleCut = false) {
     if (node.id !== undefined) {
         cells.push({ id: node.id, rect: rect });
         return;
     }
     const low = span(node.first.minimum, node.wide);
     const high = span(rect, node.wide) - gap - span(node.second.minimum, node.wide);
-    const cut = Math.max(low, Math.min(node.preferred, high));
+    const preferred = scaleCut
+        ? Math.floor(node.preferred * (span(rect, node.wide) - gap) / (span(node.rect, node.wide) - gap))
+        : node.preferred;
+    const cut = Math.max(low, Math.min(preferred, high));
     const [first, second] = splitRects(rect, node.wide, cut, gap);
-    placeFitted(node.first, first, gap, cells);
-    placeFitted(node.second, second, gap, cells);
+    placeFitted(node.first, first, gap, cells, scaleCut);
+    placeFitted(node.second, second, gap, cells, scaleCut);
 }
 
-function planInsertion(tree, currentCells, focusedId, newId, area, gap, minimumFor) {
-    const nextTree = insert(tree, focusedId, newId);
-    if (!nextTree) {
-        return null;
-    }
-    const minima = new Map();
-    for (const { id } of currentCells.concat({ id: newId })) {
-        const minimum = minimumFor(id);
-        if (!minimum || !Number.isFinite(minimum.width) || !Number.isFinite(minimum.height)) {
-            return null;
-        }
-        minima.set(id, {
-            width: Math.max(1, minimum.width),
-            height: Math.max(1, minimum.height),
-        });
-    }
-    const incoming = { id: newId, minimum: minima.get(newId) };
-    if (!tree) {
-        return currentCells.length === 0 && fits(area, incoming.minimum)
-            ? { tree: nextTree, cells: [{ id: newId, rect: area }] } : null;
-    }
-
+function describeRoute(tree, currentCells, focusedId, area, gap, minimumFor) {
     const route = [];
     let index = 0;
     // Preserve the geometry of siblings outside the first ancestor that can absorb the split.
@@ -146,7 +128,11 @@ function planInsertion(tree, currentCells, focusedId, newId, area, gap, minimumF
                 return null;
             }
             const { id, rect } = cell;
-            const leaf = { id: id, rect: rect, minimum: minima.get(id), start: start, end: index };
+            const minimum = minimumFor(id);
+            if (!minimum || !Number.isFinite(minimum.width) || !Number.isFinite(minimum.height)) {
+                return null;
+            }
+            const leaf = { id: id, rect: rect, minimum: minimum, start: start, end: index };
             if (id === focusedId) {
                 route.push({ node: leaf });
             }
@@ -176,7 +162,33 @@ function planInsertion(tree, currentCells, focusedId, newId, area, gap, minimumF
         return split;
     }
     const root = describe(tree);
-    if (!root || index !== currentCells.length || !sameRect(root.rect, area)) {
+    return root && index === currentCells.length && sameRect(root.rect, area) && route.length
+        ? route : null;
+}
+
+function planInsertion(tree, currentCells, focusedId, newId, area, gap, minimumFor) {
+    const nextTree = insert(tree, focusedId, newId);
+    if (!nextTree) {
+        return null;
+    }
+    const minima = new Map();
+    for (const { id } of currentCells.concat({ id: newId })) {
+        const minimum = minimumFor(id);
+        if (!minimum || !Number.isFinite(minimum.width) || !Number.isFinite(minimum.height)) {
+            return null;
+        }
+        minima.set(id, {
+            width: Math.max(1, minimum.width),
+            height: Math.max(1, minimum.height),
+        });
+    }
+    const incoming = { id: newId, minimum: minima.get(newId) };
+    if (!tree) {
+        return currentCells.length === 0 && fits(area, incoming.minimum)
+            ? { tree: nextTree, cells: [{ id: newId, rect: area }] } : null;
+    }
+    const route = describeRoute(tree, currentCells, focusedId, area, gap, id => minima.get(id));
+    if (!route) {
         return null;
     }
     const focus = route[0].node;
@@ -204,6 +216,45 @@ function planInsertion(tree, currentCells, focusedId, newId, area, gap, minimumF
         }
     }
     return null;
+}
+
+function planRemoval(tree, currentCells, id, area, gap, minimumFor) {
+    if (!tree) {
+        return null;
+    }
+    const route = describeRoute(tree, currentCells, id, area, gap, minimumFor);
+    if (!route) {
+        return null;
+    }
+    if (route.length === 1) {
+        return { tree: null, cells: [] };
+    }
+    const { node, focusInFirst } = route[1];
+    const sibling = focusInFirst ? node.second : node.first;
+    if (!fits(node.rect, sibling.minimum)) {
+        return null;
+    }
+    const replacement = [];
+    placeFitted(sibling, node.rect, gap, replacement);
+    const cells = currentCells.slice(0, node.start).concat(replacement, currentCells.slice(node.end));
+    if (!cells.every(cell => fits(cell.rect, minimumFor(cell.id) ?? { width: Infinity, height: Infinity }))) {
+        return null;
+    }
+    return { tree: remove(tree, id), cells: cells };
+}
+
+function resizeCells(tree, currentCells, oldArea, area, gap, minimumFor) {
+    if (!tree) {
+        return [];
+    }
+    const route = describeRoute(tree, currentCells, currentCells[0]?.id, oldArea, gap, minimumFor);
+    const root = route?.[route.length - 1].node;
+    if (!root || !fits(area, root.minimum)) {
+        return null;
+    }
+    const cells = [];
+    placeFitted(root, area, gap, cells, true);
+    return cells;
 }
 
 function planEntry(ids, focusedId, area, gap, minimumFor) {

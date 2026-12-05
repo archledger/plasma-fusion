@@ -357,6 +357,13 @@ there are no windows. These sets include `scope: "desktop"` and keep the same po
 handle and view checks; an empty desktop needs no app target. Older compatible providers
 still offer the session-only Floating and Tiled choices described below.
 
+With a workspace-aware backend, the provider checks that the existing windows fit before it
+confirms a tiled choice. Switching between the two tiled layouts keeps the original Floating
+frames. A refusal keeps the current choice; move a window to another desktop or make room
+before retrying. Only a newly opened Dwindle window can move to an empty Dwindle desktop as
+overflow; background launches announce that desktop with a switch action and leave the current
+view in place.
+
 The legacy layout menu's Floating and Tiled choices (P6 of `tasks/workspace-layout-control/todo.md`)
 reach the provider's prepared target and desired mode
 ([kwin.md](kwin.md#the-layout-providers-state)) through the layout state, which makes every

@@ -10,9 +10,9 @@ const vm = require("node:vm");
 
 const file = path.join(__dirname, "..", "scripts", "plasmafusion-placement", "contents", "ui", "Dwindle.js");
 const source = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, "");
-const { insert, remove, arrange, planInsertion, planEntry, overflowDesktop } = vm.runInThisContext(`(() => {
+const { insert, remove, arrange, planInsertion, planEntry, planRemoval, overflowDesktop } = vm.runInThisContext(`(() => {
     ${source}
-    return { insert, remove, arrange, planInsertion, planEntry, overflowDesktop };
+    return { insert, remove, arrange, planInsertion, planEntry, planRemoval, overflowDesktop };
 })()`, { filename: file });
 
 const rect = (x, y, width, height) => ({ x, y, width, height });
@@ -69,6 +69,10 @@ assert.deepEqual(rebalance.cells, [
     { id: "kate", rect: rect(962, 349, 958, 307) },
     { id: "monitor", rect: rect(962, 664, 958, 536) },
 ]);
+assert.deepEqual(planRemoval(rebalance.tree, rebalance.cells, "monitor", work, gap, id => minimums[id])?.cells, [
+    { id: "firefox", rect: rect(962, 34, 958, 307) },
+    { id: "kate", rect: rect(962, 349, 958, 851) },
+], "closing the large app expands its sibling without moving the unrelated tile");
 assert.equal(planInsertion(old, oldCells, "kate", "impossible", work, gap, id => minimums[id]), null);
 assert.equal(JSON.stringify({ tree: old, cells: oldCells }), saved, "no admission modifies its input");
 

@@ -50,7 +50,15 @@ QtObject {
             && p.y < s.geometry.y + s.geometry.height) || activeScreen;
     }
     function currentDesktopForScreen(o) { return (o && outputDesktops[o.name]) || currentDesktop; }
+    function setCurrentDesktopForScreen(desktop, output) {
+        if (output === activeScreen) {
+            currentDesktop = desktop;
+        }
+    }
     function clientArea(option, a, b) {
+        if (b && b._destroyed) {
+            throw new TypeError("Passing incompatible arguments to C++ functions from JavaScript is not allowed.");
+        }
         const output = b ? a : (a ? a.output : null);
         return (output && outputAreas[output.name]) || (b && desktopAreas[b.id]) || maximizeArea;
     }

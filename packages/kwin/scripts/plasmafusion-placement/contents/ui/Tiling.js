@@ -57,6 +57,19 @@ function feasibleInCell(minSize, cell) {
     return minSize.width <= cell.width && minSize.height <= cell.height;
 }
 
+function planWorkspaceMasterStack(ids, focusedId, area, gap, fraction, minimumFor) {
+    const ordered = ids.includes(focusedId) ? [focusedId, ...ids.filter(id => id !== focusedId)] : ids;
+    if (ordered.length === 0) {
+        return { tree: null, cells: [] };
+    }
+    const dividerX = area.x + Math.round(area.width * fraction);
+    const master = ordered.length === 1 ? area
+        : { x: area.x, y: area.y, width: dividerX - area.x - Math.ceil(gap / 2), height: area.height };
+    const rects = [master, ...stackRects(area, dividerX, gap, ordered.length - 1)];
+    const cells = ordered.map((id, i) => ({ id: id, rect: rects[i] }));
+    return cells.every(cell => feasibleInCell(minimumFor(cell.id), cell.rect)) ? { tree: null, cells: cells } : null;
+}
+
 // The smallest frame KWin lets a window have: its client minimum (minSize) plus its decoration,
 // which KWin adds back when it constrains a frame through its client size. A cell between the
 // two would be clamped larger and land off its cell. Without a client geometry the decoration
