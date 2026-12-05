@@ -3128,6 +3128,39 @@ Item {
                 if (!facade.same(m2.frameGeometry, Qt.rect(1500, 100, 400, 300))) {
                     fail("returning a desktop to Floating must restore windows on all outputs: " + m2.frameGeometry);
                 }
+                // Sibling refusal keeps policy and primary output intact without partial commit.
+                choose(74, "dwindle", d2);
+                const m2BeforeRefusal = Qt.rect(m2.frameGeometry.x, m2.frameGeometry.y,
+                                                m2.frameGeometry.width, m2.frameGeometry.height);
+                m2.minSize = { width: 1500, height: 100 };
+                const d2BeforeRefusal = Qt.rect(d2.frameGeometry.x, d2.frameGeometry.y,
+                                                d2.frameGeometry.width, d2.frameGeometry.height);
+                const siblingRefused = choose(76, "master-stack", d2);
+                if (completionOf(5)?.result !== "refused" || siblingRefused?.desktopLayout !== "dwindle"
+                        || !facade.same(d2.frameGeometry, d2BeforeRefusal)
+                        || !facade.same(m2.frameGeometry, m2BeforeRefusal)) {
+                    fail("sibling refusal must leave policy and every output unchanged: "
+                         + canonical(siblingRefused));
+                }
+                m2.minSize = { width: 1, height: 1 };
+                // Superseded deferred batch settlement + terminal Floating restore mismatch guard.
+                facade.deferNextWorkspaceCommit = true;
+                choose(78, "master-stack", d2);
+                const rev1 = facade.deferredWorkspaceRevision;
+                choose(80, "dwindle", d2);
+                facade.workspaceLayoutStatuses[rev1] = 1;
+                facade.workspaceLayoutSettled(rev1);
+                expectLayout(choose(82, "floating", d2), "floating");
+                choose(84, "dwindle", d2);
+                facade.deferNextWorkspaceCommit = true;
+                facade.deferWorkspaceRestore = true;
+                expectLayout(choose(86, "floating", d2), "floating");
+                facade.workspaceLayoutStatuses[facade.deferredWorkspaceRevision] = 2;
+                facade.workspaceLayoutMismatch(facade.deferredWorkspaceRevision, d2.frameGeometry);
+                if (query(88)?.desktopLayout !== "floating"
+                        || !facade.same(d2.frameGeometry, Qt.rect(520, 140, 420, 300))) {
+                    fail("terminal restore mismatch must terminate non-recursively in Floating");
+                }
                 m2.deleted = true;
                 ws.windows = ws.windows.filter(window => window !== m2);
                 ws.windowRemoved(m2);
@@ -3135,6 +3168,34 @@ Item {
                 ws.outputAreas = ({});
                 ws.outputDesktops = ({});
                 ws.screensChanged();
+                // 8b. Overflow mismatch rolls newcomer desktop and frame back without clearing destination policy.
+                choose(90, "dwindle", d2);
+                d2.minSize = { width: 1000, height: 600 };
+                const overflowMismatch = mk({ internalId: "workspace-dwindle-ovf-mismatch",
+                                              minSize: { width: 600, height: 600 },
+                                              frameGeometry: Qt.rect(130, 150, 620, 620),
+                                              requestedGeometry: Qt.rect(130, 150, 620, 620) });
+                overflowMismatch.desktops = [firstDesktop];
+                overflowMismatch.output = ws.activeScreen;
+                ws.windows = ws.windows.concat([overflowMismatch]);
+                facade.mismatchedNextWorkspaceCommit = true;
+                ws.windowAdded(overflowMismatch);
+                if (overflowMismatch.desktops[0] !== firstDesktop
+                        || !facade.same(overflowMismatch.frameGeometry, Qt.rect(130, 150, 620, 620))) {
+                    fail("overflow mismatch must restore newcomer to source desktop and float: desk="
+                         + overflowMismatch.desktops[0]?.id + " geom=" + overflowMismatch.frameGeometry);
+                }
+                ws.currentDesktop = otherDesktop;
+                p.viewsMoved();
+                if (query(92)?.desktopLayout !== "dwindle") {
+                    fail("overflow mismatch rollback must not erase destination desktop layout");
+                }
+                ws.currentDesktop = firstDesktop;
+                p.viewsMoved();
+                overflowMismatch.deleted = true;
+                ws.windows = ws.windows.filter(window => window !== overflowMismatch);
+                ws.windowRemoved(overflowMismatch);
+                d2.minSize = { width: 1, height: 1 };
                 // 9. Closing an all-activities window removes it from every activity view.
                 d2.activities = ["a"];
                 d2.activitiesChanged();
@@ -3153,7 +3214,7 @@ Item {
                 ws.windows = ws.windows.concat([allAct, bAct]);
                 ws.windowAdded(allAct);
                 ws.windowAdded(bAct);
-                choose(74, "dwindle", d2);
+                choose(94, "dwindle", d2);
                 ws.currentActivity = "b";
                 ws.currentActivityChanged();
                 steps = [

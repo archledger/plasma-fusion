@@ -2142,7 +2142,8 @@ Item {
             const before = root.frameRect(w);
             windows[id] = { window: w, floating: remembered || cloneRect(before) };
             const next = { desktop: destination, activity: source.activity, output: output, windows: windows,
-                           tree: plan.tree, cells: plan.cells, focused: id, mode: "dwindle", area: area };
+                           tree: plan.tree, cells: plan.cells, focused: id, mode: "dwindle", area: area,
+                           overflowSource: source.desktop };
             const follows = Workspace.activeWindow === w;
             workspaceDwindleDispatch = next;
             try {
@@ -2266,8 +2267,13 @@ Item {
         }
 
         function onWorkspaceLayoutSettled(revision: var): void {
-            const batch = workspaceDwindleBatches[String(revision)];
-            if (!batch || String(batch.view.pendingRevision) !== String(revision)) {
+            const rev = String(revision);
+            const batch = workspaceDwindleBatches[rev];
+            if (!batch) {
+                return;
+            }
+            if (String(batch.view.pendingRevision) !== rev) {
+                delete workspaceDwindleBatches[rev];
                 return;
             }
             finishWorkspaceLayoutBatch(batch);
@@ -2322,7 +2328,26 @@ Item {
                     width: rect.width, height: rect.height
                 };
             };
-            const fallbackFloating = (sourceWindows, sourceOrdering, notify) => {
+            const applyFloatingDirect = (targetDesktop, restoreCells, sourceWindows) => {
+                if (restoreCells.length === 0) {
+                    return true;
+                }
+                const frames = restoreCells.map(cell => {
+                    const r = cell.rect;
+                    return { id: cell.id, frame: Qt.rect(r.x, r.y, r.width, r.height) };
+                });
+                if (api.applyWorkspaceLayout(view.output, targetDesktop, frames, true, providerToken) === 0) {
+                    return true;
+                }
+                for (const frameItem of frames) {
+                    const member = sourceWindows[frameItem.id];
+                    if (Tiling.alive(member?.window)) {
+                        member.window.frameGeometry = frameItem.frame;
+                    }
+                }
+                return false;
+            };
+            const fallbackFloating = (sourceWindows, sourceOrdering, notify, direct) => {
                 const ordered = (sourceOrdering || []).slice();
                 const seen = Object.create(null);
                 for (const cell of ordered) {
@@ -2343,6 +2368,42 @@ Item {
                         root.watched[id].quietUntil = Date.now() + root.quietMillis;
                     }
                 }
+                if (view.overflowSource) {
+                    delete workspaceDwindleSettled[key];
+                    delete workspaceDwindleViews[key];
+                    applyFloatingDirect(liveDesktop, restoreCells, liveWindows);
+                    for (const id of ids) {
+                        const w = liveWindows[id].window;
+                        if (Tiling.alive(w)) {
+                            workspaceDwindleDispatch = view;
+                            try {
+                                w.desktops = [view.overflowSource];
+                            } finally {
+                                workspaceDwindleDispatch = null;
+                            }
+                            if (Tiling.onWorkspace(w, view.overflowSource, view.activity, view.output)) {
+                                markWorkspaceDeclined(w, view.overflowSource, view.output);
+                            }
+                        }
+                    }
+                    if (notify) {
+                        notifyWorkspaceLayout(i18n("The new window does not fit this layout. Make room or move it to another desktop."));
+                    }
+                    reportSession();
+                    return;
+                }
+                if (view.restoreOnly) {
+                    if (direct) {
+                        applyFloatingDirect(liveDesktop, restoreCells, liveWindows);
+                    } else if (ids.length > 0) {
+                        const submitted = submitWorkspaceDwindle(view, restoreCells, true,
+                            { fallback: null, terminal: true });
+                        if (submitted !== 0 && submitted !== 6) {
+                            applyFloatingDirect(liveDesktop, restoreCells, liveWindows);
+                        }
+                    }
+                    return;
+                }
                 view.windows = liveWindows;
                 view.mode = "floating";
                 view.tree = null;
@@ -2351,8 +2412,19 @@ Item {
                 view.settled = null;
                 delete workspaceDwindleSettled[key];
                 delete workspaceDwindleViews[key];
-                const accepted = ids.length === 0 || submitWorkspaceDwindle(
-                    view, restoreCells, true, { fallback: null, terminal: true }) === 0;
+                let accepted = ids.length === 0;
+                if (!accepted) {
+                    if (direct) {
+                        accepted = applyFloatingDirect(liveDesktop, restoreCells, liveWindows);
+                    } else {
+                        const submitted = submitWorkspaceDwindle(
+                            view, restoreCells, true, { fallback: null, terminal: true });
+                        if (submitted === 6) {
+                            return;
+                        }
+                        accepted = submitted === 0;
+                    }
+                }
                 if (!accepted || notify) {
                     notifyWorkspaceLayout(i18n("A window did not accept its tiled size. Make room or choose another layout before retrying."));
                 }
@@ -2362,7 +2434,7 @@ Item {
             const batchWindows = batch.windows || view.windows || {};
             const batchOrdering = batch.cells || view.cells || [];
             if (batch.terminal) {
-                fallbackFloating(batchWindows, batchOrdering, true);
+                fallbackFloating(batchWindows, batchOrdering, !view.restoreOnly, true);
                 return;
             }
             const previous = batch.previous;
@@ -2393,13 +2465,14 @@ Item {
                         for (const id of prevIds) {
                             merged[id] = prevLiveWindows[id];
                         }
-                        fallbackFloating(merged, prevOrdering.concat(batchOrdering), true);
+                        fallbackFloating(merged, prevOrdering.concat(batchOrdering), true, false);
                         return;
                     }
                     const newcomerIds = collectLiveIds(batchWindows, batchOrdering, true)
                         .filter(id => !prevLiveWindows[id]);
                     if (newcomerIds.length > 0) {
-                        const newcomerFrames = [];
+                        const newcomerWindows = Object.create(null);
+                        const newcomerCells = [];
                         for (const id of newcomerIds) {
                             const member = batchWindows[id];
                             const rect = floatingRectFor(member);
@@ -2407,15 +2480,18 @@ Item {
                                 root.watched[id].quietUntil = Date.now() + root.quietMillis;
                             }
                             markWorkspaceDeclined(member.window, liveDesktop, view.output);
-                            newcomerFrames.push({ id: id, frame: Qt.rect(rect.x, rect.y, rect.width, rect.height) });
+                            newcomerWindows[id] = { window: member.window, floating: rect };
+                            newcomerCells.push({ id: id, rect: rect });
                         }
-                        if (api.applyWorkspaceLayout(view.output, liveDesktop, newcomerFrames, true, providerToken) !== 0) {
-                            for (const frameItem of newcomerFrames) {
-                                const member = batchWindows[frameItem.id];
-                                if (Tiling.alive(member?.window)) {
-                                    member.window.frameGeometry = frameItem.frame;
-                                }
-                            }
+                        const newcomerRestoreView = {
+                            desktop: liveDesktop, activity: view.activity, output: view.output,
+                            windows: newcomerWindows, tree: null, cells: newcomerCells,
+                            mode: "floating", pendingRevision: 0, restoreOnly: true
+                        };
+                        const restoreStatus = submitWorkspaceDwindle(
+                            newcomerRestoreView, newcomerCells, true, { fallback: null, terminal: true });
+                        if (restoreStatus !== 0 && restoreStatus !== 6) {
+                            applyFloatingDirect(liveDesktop, newcomerCells, newcomerWindows);
                         }
                     }
                     view.windows = prevLiveWindows;
@@ -2436,7 +2512,7 @@ Item {
                         for (const id of prevIds) {
                             merged[id] = prevLiveWindows[id];
                         }
-                        fallbackFloating(merged, prevOrdering.concat(batchOrdering), true);
+                        fallbackFloating(merged, prevOrdering.concat(batchOrdering), true, false);
                         return;
                     }
                     root.setDesktopLayout(String(liveDesktop.id), view.mode);
@@ -2451,7 +2527,7 @@ Item {
                     merged[id] = batchWindows[id];
                 }
             }
-            fallbackFloating(merged, (previous?.cells || []).concat(batchOrdering), false);
+            fallbackFloating(merged, (previous?.cells || []).concat(batchOrdering), !!view.overflowSource, false);
         }
 
         function finishWorkspaceLayoutBatch(batch: var): void {
@@ -2466,6 +2542,7 @@ Item {
                 return;
             }
             batch.view.pendingRevision = 0;
+            delete batch.view.overflowSource;
             const key = workspaceDwindleKey(liveDesktop, batch.view.activity, batch.view.output);
             if (batch.restore || workspaceDwindleViews[key] !== batch.view) {
                 return;
@@ -2524,18 +2601,14 @@ Item {
             }
         }
 
-        function applyWorkspaceMode(request: var, done: var): void {
-            const desktopId = String(request.desktop.id);
-            if (request.scope === "desktop") {
-                for (const id of Object.keys(workspaceDeclined)) {
-                    if (workspaceDeclined[id]?.desktopId === desktopId) {
-                        delete workspaceDeclined[id];
-                    }
-                }
-            }
-            const key = workspaceDwindleKey(request.desktop, request.activity, request.output);
+        function planWorkspaceModeOutput(desktop: var, activity: string, output: var, mode: string,
+                                         focusWindow: var, incoming: var, remembered: var): var {
+            const key = workspaceDwindleKey(desktop, activity, output);
             const view = workspaceDwindleViews[key];
-            if (request.mode === "floating" && view) {
+            if (mode === "floating") {
+                if (!view) {
+                    return { ok: true, skip: true, key: key, view: null };
+                }
                 const screens = root.screenRects();
                 const area = workspaceArea(view.output, view.desktop);
                 const restores = [];
@@ -2551,89 +2624,154 @@ Item {
                         width: saved.width, height: saved.height
                     };
                     restores.push({ id: id, rect: rect });
-                    if (root.watched[id]) {
-                        root.watched[id].quietUntil = Date.now() + root.quietMillis;
+                }
+                return { ok: true, skip: false, key: key, view: view, mode: mode, restores: restores };
+            }
+            if (view?.mode === mode) {
+                return { ok: true, skip: true, key: key, view: view };
+            }
+            if (session.active && Tiling.sameView(session, desktop, activity, output)) {
+                return { ok: false, reason: "layout-busy" };
+            }
+            const windows = Object.create(null);
+            if (view?.windows) {
+                for (const id in view.windows) {
+                    const entry = view.windows[id];
+                    if (entry && Tiling.alive(entry.window)
+                            && Tiling.onWorkspace(entry.window, desktop, activity, output)) {
+                        windows[id] = { window: entry.window, floating: cloneRect(entry.floating) };
                     }
-                }
-                if (submitWorkspaceDwindle(view, restores, true, { fallback: null, terminal: true }) !== 0) {
-                    done("refused", "restore-refused");
-                    return;
-                }
-                delete workspaceDwindleSettled[key];
-                delete workspaceDwindleViews[key];
-            } else if (request.mode !== "floating" && view?.mode !== request.mode) {
-                if (session.active && Tiling.sameView(session, request.desktop, request.activity, request.output)) {
-                    done("refused", "layout-busy");
-                    return;
-                }
-                if (!view) {
-                    delete workspaceDwindleSettled[key];
-                }
-                const windows = Object.create(null);
-                if (view?.windows) {
-                    for (const id in view.windows) {
-                        const entry = view.windows[id];
-                        if (entry && Tiling.alive(entry.window)
-                                && Tiling.onWorkspace(entry.window, request.desktop, request.activity, request.output)) {
-                            windows[id] = { window: entry.window, floating: cloneRect(entry.floating) };
-                        }
-                    }
-                }
-                const candidates = Tiling.stackCandidates(Workspace.stackingOrder, null, request.desktop,
-                                                          request.activity, request.output);
-                for (const w of candidates) {
-                    const id = String(w.internalId);
-                    if (windows[id]) {
-                        continue;
-                    }
-                    const frame = root.frameRect(w);
-                    if (!Placement.settled(root.requestedRect(w), frame)) {
-                        done("refused", "layout-busy");
-                        return;
-                    }
-                    windows[id] = { window: w, floating: w === request.incoming && request.remembered
-                        ? cloneRect(request.remembered) : cloneRect(frame) };
-                }
-                const area = workspaceArea(request.output, request.desktop);
-                const focused = Tiling.alive(request.window) ? String(request.window.internalId) : "";
-                const minimumFor = id => workspaceMinimum(windows[id].window);
-                const fraction = Tiling.masterFraction({ masterFraction: tilingMasterFraction() });
-                const plan = request.mode === "dwindle"
-                    ? Dwindle.planEntry(Object.keys(windows), focused, area, tilingStackGap(), minimumFor)
-                    : Tiling.planWorkspaceMasterStack(Object.keys(windows), focused, area, tilingStackGap(),
-                          fraction, minimumFor);
-                if (!plan) {
-                    if (request.scope === "desktop") {
-                        notifyWorkspaceLayout(i18n("Some windows do not fit this layout. Make room or move a window to another desktop, then try again."));
-                    }
-                    done("refused", "windows-do-not-fit");
-                    return;
-                }
-                if (view?.pendingRevision && typeof api.workspaceLayoutStatus === "function"
-                        && api.workspaceLayoutStatus(Number(view.pendingRevision)) === 1) {
-                    onWorkspaceLayoutSettled(view.pendingRevision);
-                }
-                const next = { desktop: request.desktop, activity: request.activity, output: request.output,
-                               windows: windows, tree: plan.tree, cells: plan.cells, focused: focused,
-                               mode: request.mode, fraction: fraction, area: area,
-                               settled: view?.settled || null };
-                if (submitWorkspaceDwindle(next, plan.cells, false, !view ? { fallback: null } : null) !== 0) {
-                    done("refused", "admission-refused");
-                    return;
-                }
-                if (plan.cells.length > 0) {
-                    workspaceDwindleViews[key] = next;
-                } else {
-                    delete workspaceDwindleSettled[key];
-                    delete workspaceDwindleViews[key];
                 }
             }
-            root.setDesktopLayout(desktopId, request.mode);
-            if (request.scope === "desktop") {
-                if (request.mode === "floating" && session.active
-                        && Tiling.desktopMatches(session.desktop, request.desktop)) {
-                    untoggleKeepingFocus(request.window || Workspace.activeWindow, true);
+            const candidates = Tiling.stackCandidates(Workspace.stackingOrder, null, desktop, activity, output);
+            for (const w of candidates) {
+                const id = String(w.internalId);
+                if (windows[id]) {
+                    continue;
                 }
+                const frame = root.frameRect(w);
+                if (!Placement.settled(root.requestedRect(w), frame)) {
+                    return { ok: false, reason: "layout-busy" };
+                }
+                windows[id] = { window: w, floating: w === incoming && remembered
+                    ? cloneRect(remembered) : cloneRect(frame) };
+            }
+            const area = workspaceArea(output, desktop);
+            const focused = Tiling.alive(focusWindow) ? String(focusWindow.internalId) : "";
+            const minimumFor = id => workspaceMinimum(windows[id].window);
+            const fraction = Tiling.masterFraction({ masterFraction: tilingMasterFraction() });
+            const plan = mode === "dwindle"
+                ? Dwindle.planEntry(Object.keys(windows), focused, area, tilingStackGap(), minimumFor)
+                : Tiling.planWorkspaceMasterStack(Object.keys(windows), focused, area, tilingStackGap(),
+                      fraction, minimumFor);
+            if (!plan) {
+                return { ok: false, reason: "windows-do-not-fit" };
+            }
+            return {
+                ok: true, skip: false, key: key, view: view, mode: mode,
+                priorSnapshot: view ? (view.settled || workspaceLayoutSnapshot(view)) : null,
+                priorHadSettled: Object.prototype.hasOwnProperty.call(workspaceDwindleSettled, key),
+                next: { desktop: desktop, activity: activity, output: output, windows: windows,
+                        tree: plan.tree, cells: plan.cells, focused: focused, mode: mode,
+                        fraction: fraction, area: area, settled: view?.settled || null }
+            };
+        }
+
+        function commitWorkspacePlanOutput(entry: var): var {
+            if (entry.skip) {
+                return { reason: "", recovered: false };
+            }
+            if (entry.mode === "floating") {
+                for (const item of entry.restores) {
+                    if (root.watched[item.id]) {
+                        root.watched[item.id].quietUntil = Date.now() + root.quietMillis;
+                    }
+                }
+                const status = submitWorkspaceDwindle(entry.view, entry.restores, true,
+                        { fallback: null, terminal: true });
+                if (status !== 0) {
+                    return { reason: "restore-refused", recovered: status === 6 };
+                }
+                delete workspaceDwindleSettled[entry.key];
+                delete workspaceDwindleViews[entry.key];
+                return { reason: "", recovered: false };
+            }
+            if (!entry.view) {
+                delete workspaceDwindleSettled[entry.key];
+            } else if (entry.view.pendingRevision && typeof api.workspaceLayoutStatus === "function"
+                    && api.workspaceLayoutStatus(Number(entry.view.pendingRevision)) === 1) {
+                onWorkspaceLayoutSettled(entry.view.pendingRevision);
+            }
+            const status = submitWorkspaceDwindle(entry.next, entry.next.cells, false,
+                    !entry.view ? { fallback: null } : null);
+            if (status !== 0) {
+                return { reason: "admission-refused", recovered: status === 6 };
+            }
+            if (entry.next.cells.length > 0) {
+                workspaceDwindleViews[entry.key] = entry.next;
+            } else {
+                delete workspaceDwindleSettled[entry.key];
+                delete workspaceDwindleViews[entry.key];
+            }
+            return { reason: "", recovered: false };
+        }
+
+        function rollbackWorkspacePlanOutputs(applied: var, desktop: var, activity: string, forceFloating = false): void {
+            for (let i = applied.length - 1; i >= 0; --i) {
+                const entry = applied[i];
+                if (forceFloating && entry.mode !== "floating") {
+                    const cells = Object.keys(entry.next.windows).map(id => ({
+                        id: id, rect: cloneRect(entry.next.windows[id].floating)
+                    }));
+                    if (cells.length > 0) {
+                        submitWorkspaceDwindle(entry.next, cells, true, { fallback: null, terminal: true });
+                    }
+                    delete workspaceDwindleSettled[entry.key];
+                    delete workspaceDwindleViews[entry.key];
+                } else if (entry.mode === "floating" && entry.view) {
+                    workspaceDwindleViews[entry.key] = entry.view;
+                    if (entry.view.settled) {
+                        workspaceDwindleSettled[entry.key] = entry.view.settled;
+                    }
+                    submitWorkspaceDwindle(entry.view, entry.view.cells, false, { fallback: null });
+                } else if (entry.priorSnapshot && entry.priorSnapshot.mode !== "floating") {
+                    const restored = {
+                        desktop: desktop, activity: activity, output: entry.view.output,
+                        windows: cloneWorkspaceWindows(entry.priorSnapshot.windows),
+                        tree: entry.priorSnapshot.tree,
+                        cells: entry.priorSnapshot.cells.map(c => ({ id: c.id, rect: cloneRect(c.rect) })),
+                        focused: entry.priorSnapshot.focused, mode: entry.priorSnapshot.mode,
+                        fraction: entry.priorSnapshot.fraction, area: cloneRect(entry.priorSnapshot.area),
+                        settled: entry.priorSnapshot
+                    };
+                    workspaceDwindleViews[entry.key] = restored;
+                    workspaceDwindleSettled[entry.key] = entry.priorSnapshot;
+                    submitWorkspaceDwindle(restored, restored.cells, false, { fallback: null });
+                } else {
+                    const cells = Object.keys(entry.next.windows).map(id => ({
+                        id: id, rect: cloneRect(entry.next.windows[id].floating)
+                    }));
+                    if (cells.length > 0) {
+                        submitWorkspaceDwindle(entry.next, cells, true, { fallback: null, terminal: true });
+                    }
+                    delete workspaceDwindleSettled[entry.key];
+                    delete workspaceDwindleViews[entry.key];
+                }
+            }
+        }
+
+        function applyWorkspaceMode(request: var, done: var): void {
+            const desktopId = String(request.desktop.id);
+            const priorPolicy = root.desktopLayout(desktopId);
+            if (request.scope === "desktop") {
+                for (const id of Object.keys(workspaceDeclined)) {
+                    if (workspaceDeclined[id]?.desktopId === desktopId) {
+                        delete workspaceDeclined[id];
+                    }
+                }
+            }
+            const targetOutputs = [request.output];
+            if (request.scope === "desktop") {
                 for (const otherOutput of Workspace.screens) {
                     if (otherOutput === request.output) {
                         continue;
@@ -2642,17 +2780,56 @@ Item {
                     const otherView = workspaceDwindleViews[otherKey];
                     if (request.mode === "floating") {
                         if (otherView) {
-                            applyWorkspaceMode({ desktop: request.desktop, activity: request.activity,
-                                                 output: otherOutput, mode: "floating", window: null,
-                                                 scope: "reconcile" }, () => {});
+                            targetOutputs.push(otherOutput);
                         }
                     } else if ((otherView && otherView.mode !== request.mode)
                             || (!otherView && Tiling.desktopMatches(Workspace.currentDesktopForScreen(otherOutput), request.desktop))) {
-                        applyWorkspaceMode({ desktop: request.desktop, activity: request.activity,
-                                             output: otherOutput, mode: request.mode, window: null,
-                                             scope: "reconcile" }, () => {});
+                        targetOutputs.push(otherOutput);
                     }
                 }
+            }
+            const plans = [];
+            for (let i = 0; i < targetOutputs.length; ++i) {
+                const output = targetOutputs[i];
+                const focusWindow = i === 0 ? request.window : null;
+                const incoming = i === 0 ? request.incoming : null;
+                const remembered = i === 0 ? request.remembered : null;
+                const planned = planWorkspaceModeOutput(request.desktop, request.activity, output,
+                    request.mode, focusWindow, incoming, remembered);
+                if (!planned.ok) {
+                    if (planned.reason === "windows-do-not-fit" && request.scope === "desktop") {
+                        notifyWorkspaceLayout(i18n("Some windows do not fit this layout. Make room or move a window to another desktop, then try again."));
+                    }
+                    done("refused", planned.reason);
+                    return;
+                }
+                plans.push(planned);
+            }
+            const applied = [];
+            for (const entry of plans) {
+                const outcome = commitWorkspacePlanOutput(entry);
+                if (outcome.reason !== "") {
+                    if (outcome.recovered) {
+                        if (applied.length > 0) {
+                            rollbackWorkspacePlanOutputs(applied, request.desktop, request.activity,
+                                    root.desktopLayout(desktopId) === "floating");
+                        }
+                    } else {
+                        rollbackWorkspacePlanOutputs(applied, request.desktop, request.activity, false);
+                        root.setDesktopLayout(desktopId, priorPolicy);
+                    }
+                    reportSession();
+                    done("refused", outcome.reason);
+                    return;
+                }
+                if (!entry.skip) {
+                    applied.push(entry);
+                }
+            }
+            root.setDesktopLayout(desktopId, request.mode);
+            if (request.scope === "desktop" && request.mode === "floating" && session.active
+                    && Tiling.desktopMatches(session.desktop, request.desktop)) {
+                untoggleKeepingFocus(request.window || Workspace.activeWindow, true);
             }
             reportSession();
             done("done");
