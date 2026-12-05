@@ -1,0 +1,188 @@
+// SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const file = path.join(__dirname, "..", "scripts", "plasmafusion-placement", "contents", "ui", "Dwindle.js");
+const source = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, "");
+const { insert, remove, arrange, planInsertion, planEntry, planRemoval, overflowDesktop } = vm.runInThisContext(`(() => {
+    ${source}
+    return { insert, remove, arrange, planInsertion, planEntry, planRemoval, overflowDesktop };
+})()`, { filename: file });
+
+const rect = (x, y, width, height) => ({ x, y, width, height });
+const area = rect(0, 0, 1000, 800);
+const gap = 8;
+const first = insert(null, null, "a");
+const two = insert(first, "a", "b");
+const left = insert(two, "a", "c");
+const right = insert(two, "b", "c");
+const cells = [
+    { id: "a", rect: rect(0, 0, 496, 800) },
+    { id: "b", rect: rect(504, 0, 496, 800) },
+];
+
+assert.deepEqual(arrange(first, area, gap), [{ id: "a", rect: area }]);
+assert.deepEqual(arrange(left, area, gap), [
+    { id: "a", rect: rect(0, 0, 496, 396) },
+    { id: "c", rect: rect(0, 404, 496, 396) },
+    cells[1],
+]);
+assert.deepEqual(arrange(right, area, gap), [
+    cells[0],
+    { id: "b", rect: rect(504, 0, 496, 396) },
+    { id: "c", rect: rect(504, 404, 496, 396) },
+]);
+assert.deepEqual(arrange(two, area, gap), cells, "both insertions leave the prior tree usable");
+assert.deepEqual(arrange(remove(left, "a"), area, gap), [{ id: "c", rect: cells[0].rect }, cells[1]]);
+assert.deepEqual(arrange(remove(left, "b"), area, gap), [
+    { id: "a", rect: cells[0].rect },
+    { id: "c", rect: cells[1].rect },
+], "the surviving split expands and recomputes its orientation");
+assert.deepEqual(arrange(two, rect(10, 20, 800, 1001), gap), [
+    { id: "a", rect: rect(10, 20, 800, 496) },
+    { id: "b", rect: rect(10, 524, 800, 497) },
+]);
+assert.deepEqual(arrange(remove(first, "a"), area, gap), []);
+assert.equal(insert(two, "missing", "c"), null);
+assert.equal(insert(two, "a", "b"), null);
+assert.equal(arrange(two, rect(0, 0, 8, 6), gap), null, "no zero-area tile");
+
+const work = rect(962, 34, 958, 1166);
+const minimums = {
+    firefox: { width: 501, height: 121 },
+    kate: { width: 553, height: 307 },
+    monitor: { width: 612, height: 536 },
+    impossible: { width: 959, height: 100 },
+};
+const old = insert(insert(null, null, "firefox"), "firefox", "kate");
+const oldCells = arrange(old, work, gap);
+const saved = JSON.stringify({ tree: old, cells: oldCells });
+const rebalance = planInsertion(old, oldCells, "kate", "monitor", work, gap, id => minimums[id]);
+assert.deepEqual(rebalance.cells, [
+    { id: "firefox", rect: rect(962, 34, 958, 307) },
+    { id: "kate", rect: rect(962, 349, 958, 307) },
+    { id: "monitor", rect: rect(962, 664, 958, 536) },
+]);
+assert.deepEqual(planRemoval(rebalance.tree, rebalance.cells, "monitor", work, gap, id => minimums[id])?.cells, [
+    { id: "firefox", rect: rect(962, 34, 958, 307) },
+    { id: "kate", rect: rect(962, 349, 958, 851) },
+], "closing the large app expands its sibling without moving the unrelated tile");
+assert.equal(planInsertion(old, oldCells, "kate", "impossible", work, gap, id => minimums[id]), null);
+assert.equal(JSON.stringify({ tree: old, cells: oldCells }), saved, "no admission modifies its input");
+
+const uneven = planInsertion(first, arrange(first, area, gap), "a", "b", area, gap, id =>
+    id === "a" ? { width: 601, height: 300 } : { width: 301, height: 300 });
+assert.deepEqual(uneven.cells, [
+    { id: "a", rect: rect(0, 0, 601, 800) },
+    { id: "b", rect: rect(609, 0, 391, 800) },
+]);
+const rotated = planInsertion(first, arrange(first, area, gap), "a", "b", area, gap,
+    () => ({ width: 501, height: 300 }));
+assert.deepEqual(rotated.cells, [
+    { id: "a", rect: rect(0, 0, 1000, 396) },
+    { id: "b", rect: rect(0, 404, 1000, 396) },
+]);
+assert.equal(planInsertion(old, oldCells, "kate", "monitor", rect(962, 34, 958, 1000), gap,
+    id => minimums[id]), null, "reject placements measured against the previous work area");
+assert.equal(planInsertion(old, oldCells.slice(0, 1), "kate", "monitor", work, gap,
+    id => minimums[id]), null, "a missing current frame cannot authorize a split");
+assert.equal(planInsertion(old, oldCells.slice().reverse(), "kate", "monitor", work, gap,
+    id => minimums[id]), null, "frames must match the current tree's order");
+
+assert.deepEqual(planEntry(["a", "b", "c"], "b", area, gap, () => ({ width: 1, height: 1 })).cells, [
+    { id: "b", rect: rect(0, 0, 496, 800) },
+    { id: "a", rect: rect(504, 0, 496, 396) },
+    { id: "c", rect: rect(504, 404, 496, 396) },
+]);
+assert.equal(planEntry(["firefox", "kate", "impossible"], "firefox", work, gap, id => minimums[id]),
+    null, "a refused entry cannot expose a partial layout");
+assert.deepEqual(planEntry([], null, work, gap, id => minimums[id]), { tree: null, cells: [] });
+
+const desktops = [
+    { id: "before", mode: "dwindle", output: "panel", empty: true, area },
+    { id: "current", mode: "dwindle", output: "panel", empty: false, area },
+    { id: "floating", mode: "floating", output: "panel", empty: true, area },
+    { id: "other-output", mode: "dwindle", output: "external", empty: true, area },
+    { id: "taken", mode: "dwindle", output: "panel", empty: false, area },
+    { id: "narrow", mode: "dwindle", output: "panel", empty: true, area: rect(0, 0, 500, 800) },
+    { id: "after", mode: "dwindle", output: "panel", empty: true, area },
+];
+assert.equal(overflowDesktop(desktops, "current", "panel", { width: 600, height: 700 }), "after");
+assert.equal(overflowDesktop(desktops.slice(0, -1), "current", "panel", { width: 600, height: 700 }), "before");
+assert.equal(overflowDesktop(desktops, "current", "panel", { width: 1001, height: 700 }), null);
+assert.equal(overflowDesktop(desktops, "gone", "panel", { width: 600, height: 700 }), null);
+
+const randomArea = rect(0, 0, 1920, 1166);
+let root = null;
+let members = [];
+let seed = 0xd11d1e;
+function random(limit) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 12) % limit;
+}
+function intersects(a, b) {
+    return a.x < b.x + b.width && b.x < a.x + a.width
+        && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+for (let i = 0; i < 1200; i++) {
+    if (members.length === 0 || (members.length < 12 && random(2) === 0)) {
+        const id = `window-${i}`;
+        const next = insert(root, members[random(members.length || 1)], id);
+        assert.ok(next);
+        if (arrange(next, randomArea, gap)) {
+            root = next;
+            members.push(id);
+        }
+    } else {
+        const [id] = members.splice(random(members.length), 1);
+        root = remove(root, id);
+    }
+    const layout = arrange(root, randomArea, gap);
+    assert.deepEqual(layout.map(cell => cell.id).sort(), members.slice().sort(), `step ${i} membership`);
+    layout.forEach(({ rect: a }, j) => {
+        assert.ok(a.width > 0 && a.height > 0 && a.x >= 0 && a.y >= 0);
+        assert.ok(a.x + a.width <= randomArea.width && a.y + a.height <= randomArea.height);
+        assert.ok(layout.slice(0, j).every(({ rect: b }) => !intersects(a, b)), `step ${i} overlap`);
+    });
+}
+
+let accepted = 0;
+let rejected = 0;
+for (let burst = 0; burst < 80; burst++) {
+    const bounds = burst % 2 ? rect(5, 34, 1912, 1166) : rect(8, 29, 1100.5, 1470.25);
+    const limits = new Map();
+    let layout = { tree: null, cells: [] };
+    for (let i = 0; i < 18; i++) {
+        const id = `burst-${burst}-${i}`;
+        limits.set(id, { width: 140 + random(650), height: 100 + random(530) });
+        const focus = layout.cells[random(layout.cells.length || 1)]?.id ?? null;
+        const snapshot = JSON.stringify(layout);
+        const next = planInsertion(layout.tree, layout.cells, focus, id, bounds, gap, name => limits.get(name));
+        assert.equal(JSON.stringify(layout), snapshot, `${id}: admission must not write back into prior state`);
+        if (!next) {
+            rejected++;
+            continue;
+        }
+        accepted++;
+        assert.deepEqual(next.cells.map(cell => cell.id).filter(name => name !== id), layout.cells.map(cell => cell.id));
+        assert.equal(new Set(next.cells.map(cell => cell.id)).size, layout.cells.length + 1);
+        next.cells.forEach(({ id: name, rect: a }, j) => {
+            const min = limits.get(name);
+            assert.ok(a.width >= min.width && a.height >= min.height, `${name}: minimum frame`);
+            assert.ok(a.x >= bounds.x && a.y >= bounds.y);
+            assert.ok(a.x + a.width <= bounds.x + bounds.width && a.y + a.height <= bounds.y + bounds.height);
+            assert.ok(next.cells.slice(0, j).every(({ rect: b }) => !intersects(a, b)), `${name}: overlap`);
+        });
+        layout = next;
+    }
+}
+assert.equal(accepted + rejected, 1440);
+assert.ok(accepted && rejected, "stress run exercises both admission outcomes");
+console.log(`Dwindle admission stress: ${accepted} accepted, ${rejected} rejected`);
+console.log("dwindle.test.js: ok");

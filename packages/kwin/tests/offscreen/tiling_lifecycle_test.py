@@ -102,6 +102,8 @@ if sys.argv[2:] == ["desktop-layout"]:
         for outcome in ("restore", "refuse", "convert"):
             subprocess.run([*command, f"desktop-layout-motion-{outcome}"],
                            env=dict(env, XDG_CONFIG_HOME=str(config_dir / outcome)), timeout=30, check=True)
+        subprocess.run([*command, "desktop-layout-workspace-dwindle"],
+                       env=dict(env, XDG_CONFIG_HOME=str(config_dir / "workspace-dwindle")), timeout=30, check=True)
     sys.exit(0)
 
 failures = []
@@ -230,6 +232,10 @@ def retire(instance, name):
 if len(sys.argv) == 3 and sys.argv[2].startswith("desktop-layout-"):
     scenario = sys.argv[2]
     before = len(messages)
+    if scenario == "desktop-layout-workspace-dwindle":
+        config_dir = Path(os.environ["XDG_CONFIG_HOME"])
+        config_dir.mkdir(parents=True, exist_ok=True)
+        (config_dir / "plasmafusion-layouts.ini").write_text("[DesktopLayouts]\n12=dwindle\n")
     instance = run_harness({"scenario": scenario})
     for problem in list(instance.property("problems").toVariant() or []):
         failures.append(str(problem))

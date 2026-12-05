@@ -621,4 +621,20 @@ assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, -1].filter(admitAgain), [3, 7
         "a look-alike output object is not the session's output");
 }
 
+{
+    assert.strictEqual(planWorkspaceMasterStack(["a", "b", "c"], "a", { x: 0, y: 0, width: 1000, height: 5 }, 8, 0.4, () => ({ width: 1, height: 1 })), null,
+        "workspace Master/Stack rejects short work areas whose stack rows would go non-positive or out of bounds");
+    assert.strictEqual(planWorkspaceMasterStack(["a", "b"], "a", { x: 0, y: 0, width: 4, height: 800 }, 8, 0.5, () => ({ width: 1, height: 1 })), null,
+        "workspace Master/Stack rejects narrow work areas with non-positive master/stack width");
+    assert.strictEqual(planWorkspaceMasterStack(["a"], "a", { x: 0, y: 0, width: 0, height: 800 }, 8, 0.4, () => ({ width: 1, height: 1 })), null,
+        "workspace Master/Stack rejects zero-sized work area");
+    const valid = planWorkspaceMasterStack(["a", "b", "c"], "b", { x: 10, y: 34, width: 1000, height: 600 }, 8, 0.4, () => ({ width: 50, height: 40 }));
+    assert.ok(valid && valid.cells.length === 3 && valid.cells[0].id === "b", "workspace Master/Stack plans valid focused master + stack");
+    for (const cell of valid.cells) {
+        const r = cell.rect;
+        assert.ok(r.width > 0 && r.height > 0 && r.x >= 10 && r.y >= 34 && r.x + r.width <= 1010 && r.y + r.height <= 634,
+            "every planned cell stays strictly inside the work area");
+    }
+}
+
 console.log("tiling.test.js: ok");
