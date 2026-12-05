@@ -829,8 +829,9 @@ QtObject {
                     || (s.activity !== "" && Workspace.activities.indexOf(s.activity) < 0)) {
                 return "view-changed";
             }
-            if (!Tiling.eligibleForMaster(s.window)
-                    || !Tiling.onWorkspace(s.window, s.desktop, s.activity, s.output)) {
+            if ((row.scope !== "desktop" || s.window !== null)
+                    && (!Tiling.eligibleForMaster(s.window)
+                        || !Tiling.onWorkspace(s.window, s.desktop, s.activity, s.output))) {
                 return "target-departed";
             }
             return "";

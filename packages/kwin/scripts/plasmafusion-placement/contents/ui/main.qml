@@ -1738,6 +1738,11 @@ Item {
         // window the shortcut was pressed in.
         function applyMode(request, done) {
             if (request.scope === "desktop") {
+                const problem = typeof request.check === "function" ? request.check() : "";
+                if (problem !== "") {
+                    done("refused", problem);
+                    return;
+                }
                 const id = String(request.desktop.id);
                 root.setDesktopLayout(id, request.mode);
                 cancelPendingStart();

@@ -3264,6 +3264,14 @@ Item {
                 read([choose(11, "floating", handle)]);
                 expect(ws.activeWindow !== alternate && ws.currentDesktop === firstDesktop,
                        "Floating must not reactivate a dialog that left the captured desktop");
+                let checkRefusal = "";
+                provider.applier({
+                    mode: "dwindle", scope: "desktop", window: alternate,
+                    output: ws.activeScreen, desktop: firstDesktop, activity: "a",
+                    check: () => "target-departed"
+                }, (result, reason) => { checkRefusal = result + ":" + reason; });
+                expect(checkRefusal === "refused:target-departed" && query(12)?.desktopLayout === "floating",
+                       "desktop layout refuses when request.check rejects before committing");
             } }
         ];
         stepSince = Date.now();
