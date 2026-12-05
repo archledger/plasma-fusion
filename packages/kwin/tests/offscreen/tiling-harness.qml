@@ -3236,6 +3236,227 @@ Item {
                         if (!facade.same(d2.frameGeometry, ws.maximizeArea)) {
                             fail("d2 on activity a must expand after allAct closed on activity b");
                         }
+                        bAct.deleted = true;
+                        ws.windows = ws.windows.filter(window => window !== bAct);
+                        ws.windowRemoved(bAct);
+                        d2.activities = [];
+                        d2.activitiesChanged();
+
+                        // 10a. Declined tiled newcomer suppresses remembered Floating restore; Floating still uses it.
+                        const memEntries = facade.entries;
+                        memEntries["org.fusion.declined-mem"] = { x: 100, y: 120, width: 420, height: 300 };
+                        facade.entries = memEntries;
+                        const occ = mk({ internalId: "workspace-dwindle-occ",
+                                         frameGeometry: Qt.rect(60, 60, 300, 220),
+                                         requestedGeometry: Qt.rect(60, 60, 300, 220) });
+                        occ.desktops = [otherDesktop];
+                        occ.output = ws.activeScreen;
+                        ws.windows = ws.windows.concat([occ]);
+                        d2.minSize = { width: 1000, height: 600 };
+                        const declMem = mk({ internalId: "workspace-dwindle-decl-mem",
+                                             desktopFileName: "org.fusion.declined-mem",
+                                             minSize: { width: 600, height: 600 },
+                                             frameGeometry: Qt.rect(600, 300, 420, 300),
+                                             requestedGeometry: Qt.rect(600, 300, 420, 300) });
+                        declMem.desktops = [firstDesktop];
+                        declMem.output = ws.activeScreen;
+                        ws.windows = ws.windows.concat([declMem]);
+                        ws.windowAdded(declMem);
+                        if (!facade.same(declMem.frameGeometry, Qt.rect(600, 300, 420, 300))) {
+                            fail("declined workspace newcomer must not overwrite tiles with remembered restore: "
+                                 + declMem.frameGeometry);
+                        }
+                        declMem.deleted = true;
+                        ws.windows = ws.windows.filter(window => window !== declMem);
+                        ws.windowRemoved(declMem);
+                        d2.minSize = { width: 1, height: 1 };
+                        expectLayout(choose(96, "floating", d2), "floating");
+                        const floatMem = mk({ internalId: "workspace-dwindle-float-mem",
+                                              desktopFileName: "org.fusion.declined-mem",
+                                              frameGeometry: Qt.rect(600, 300, 420, 300),
+                                              requestedGeometry: Qt.rect(600, 300, 420, 300) });
+                        floatMem.desktops = [firstDesktop];
+                        floatMem.output = ws.activeScreen;
+                        ws.windows = ws.windows.concat([floatMem]);
+                        ws.windowAdded(floatMem);
+                        if (floatMem.frameGeometry.x !== 100 || floatMem.frameGeometry.y !== 120) {
+                            fail("Floating desktop must still run remembered open restore: " + floatMem.frameGeometry);
+                        }
+                        for (const tmp of [floatMem, occ]) {
+                            tmp.deleted = true;
+                            ws.windows = ws.windows.filter(window => window !== tmp);
+                            ws.windowRemoved(tmp);
+                        }
+
+                        // 10b. Moving an existing window onto a visible tiled desktop enrolls it cleanly.
+                        if (choose(98, "dwindle", d2)?.desktopLayout !== "dwindle") {
+                            fail("firstDesktop must enter dwindle before moving window");
+                        }
+                        const moved = mk({ internalId: "workspace-dwindle-moved-in",
+                                           frameGeometry: Qt.rect(200, 140, 360, 240),
+                                           requestedGeometry: Qt.rect(200, 140, 360, 240) });
+                        moved.desktops = [otherDesktop];
+                        moved.output = ws.activeScreen;
+                        ws.windows = ws.windows.concat([moved]);
+                        ws.windowAdded(moved);
+                        moved.desktops = [firstDesktop];
+                        moved.desktopsChanged();
+                    } },
+                    { name: "desktop reassignment reconciles destination tiled view and completes remaining edge tests",
+                      until: () => ws.windows.some(w => String(w.internalId) === "workspace-dwindle-moved-in")
+                          && ws.windows.find(w => String(w.internalId) === "workspace-dwindle-moved-in").frameGeometry.width === 716
+                          && d2.frameGeometry.width === 716,
+                      run: () => {
+                        const moved = ws.windows.find(w => String(w.internalId) === "workspace-dwindle-moved-in");
+                        moved.deleted = true;
+                        ws.windows = ws.windows.filter(window => window !== moved);
+                        ws.windowRemoved(moved);
+
+                        // 10c. Mismatch for an older batch during active dispatch is deferred and drained.
+                        ws.screens = [ws.activeScreen, second];
+                        ws.outputAreas = { "Virtual-2": Qt.rect(1440, 34, 1440, 866) };
+                        ws.outputDesktops = { "Virtual-1": firstDesktop, "Virtual-2": otherDesktop };
+                        ws.screensChanged();
+                        const sec2 = mk({ internalId: "workspace-dwindle-sec2",
+                                          frameGeometry: Qt.rect(1500, 100, 400, 300),
+                                          requestedGeometry: Qt.rect(1500, 100, 400, 300) });
+                        sec2.desktops = [otherDesktop];
+                        sec2.output = second;
+                        ws.windows = ws.windows.concat([sec2]);
+                        ws.windowAdded(sec2);
+                        facade.deferNextWorkspaceCommit = true;
+                        choose(100, "master-stack", d2);
+                        const revOld = facade.deferredWorkspaceRevision;
+                        const realDetailed = facade.applyWorkspaceLayoutDetailed;
+                        let injectedMismatch = false;
+                        facade.applyWorkspaceLayoutDetailed = (output, desktop, cells, restoring, token) => {
+                            if (!injectedMismatch && output === second) {
+                                injectedMismatch = true;
+                                facade.workspaceLayoutStatuses[revOld] = 2;
+                                facade.workspaceLayoutMismatch(revOld, d2.frameGeometry);
+                            }
+                            return realDetailed(output, desktop, cells, restoring, token);
+                        };
+                        const secRes = choose(102, "dwindle", sec2);
+                        facade.applyWorkspaceLayoutDetailed = realDetailed;
+                        if (secRes?.desktopLayout !== "dwindle" || !facade.same(sec2.frameGeometry, Qt.rect(1440, 34, 1440, 866))
+                                || query(104)?.desktopLayout !== "dwindle" || !facade.same(d2.frameGeometry, ws.maximizeArea)) {
+                            fail("deferred mismatch during active dispatch must drain cleanly after outer dispatch: sec="
+                                 + canonical(secRes) + " d2=" + d2.frameGeometry);
+                        }
+
+                        // 10d. Superseded status (3) clears batch immediately and ignores late mismatch.
+                        let forceSuperseded = true;
+                        facade.applyWorkspaceLayoutDetailed = (output, desktop, cells, restoring, token) => {
+                            const ans = realDetailed(output, desktop, cells, restoring, token);
+                            if (forceSuperseded && ans.result === 0) {
+                                forceSuperseded = false;
+                                facade.workspaceLayoutStatuses[ans.revision] = 3;
+                                facade.deferredWorkspaceRevision = ans.revision;
+                            }
+                            return ans;
+                        };
+                        choose(106, "master-stack", sec2);
+                        facade.applyWorkspaceLayoutDetailed = realDetailed;
+                        const supRev = facade.deferredWorkspaceRevision;
+                        facade.workspaceLayoutMismatch(supRev, sec2.frameGeometry);
+                        if (!facade.same(sec2.frameGeometry, Qt.rect(1440, 34, 1440, 866))) {
+                            fail("superseded batch must be removed immediately and ignore late mismatch: " + sec2.frameGeometry);
+                        }
+
+                        // 10e. Output removal preserves settled Floating baseline and restores clamped Floating on switch.
+                        ws.outputDesktops = { "Virtual-1": firstDesktop, "Virtual-2": firstDesktop };
+                        sec2.desktops = [firstDesktop];
+                        sec2.desktopsChanged();
+                        sec2.deleted = true;
+                        ws.windows = ws.windows.filter(window => window !== sec2);
+                        ws.windowRemoved(sec2);
+                        const offWin = mk({ internalId: "workspace-dwindle-off-out",
+                                            frameGeometry: Qt.rect(1900, 100, 400, 300),
+                                            requestedGeometry: Qt.rect(1900, 100, 400, 300) });
+                        offWin.desktops = [firstDesktop];
+                        offWin.output = second;
+                        ws.windows = ws.windows.concat([offWin]);
+                        ws.windowAdded(offWin);
+                        expectLayout(choose(108, "floating", d2), "floating");
+                        if (choose(110, "dwindle", d2)?.desktopLayout !== "dwindle") {
+                            fail("desktop must enter dwindle across both outputs");
+                        }
+                        ws.screens = [ws.activeScreen];
+                        ws.outputAreas = ({});
+                        ws.outputDesktops = ({});
+                        ws.screensChanged();
+                        offWin.output = ws.activeScreen;
+                        offWin.outputChanged();
+                        expectLayout(choose(112, "floating", d2), "floating");
+                        if (offWin.frameGeometry.width !== 400 || offWin.frameGeometry.height !== 300
+                                || offWin.frameGeometry.x < 0 || offWin.frameGeometry.x + offWin.frameGeometry.width > 1440) {
+                            fail("unplugged output Floating restore must preserve baseline size clamped onto surviving screen: "
+                                 + offWin.frameGeometry);
+                        }
+                        offWin.deleted = true;
+                        ws.windows = ws.windows.filter(window => window !== offWin);
+                        ws.windowRemoved(offWin);
+
+                        // 10f. Unsettled initial view rolls back to captured Floating frames instead of keeping unsettled cells.
+                        ws.screens = [ws.activeScreen, second];
+                        ws.outputAreas = { "Virtual-2": Qt.rect(1440, 34, 1440, 866) };
+                        ws.outputDesktops = { "Virtual-1": firstDesktop, "Virtual-2": firstDesktop };
+                        ws.screensChanged();
+                        d2.frameGeometry = Qt.rect(520, 140, 420, 300);
+                        d2.requestedGeometry = Qt.rect(520, 140, 420, 300);
+                        const p2 = mk({ internalId: "workspace-dwindle-unsettled-rb",
+                                        frameGeometry: Qt.rect(1500, 100, 400, 300),
+                                        requestedGeometry: Qt.rect(1500, 100, 400, 300) });
+                        p2.desktops = [firstDesktop];
+                        p2.output = second;
+                        ws.windows = ws.windows.concat([p2]);
+                        ws.windowAdded(p2);
+                        facade.deferNextWorkspaceCommit = true;
+                        choose(114, "dwindle", d2);
+                        let failSecond = true;
+                        facade.applyWorkspaceLayoutDetailed = (output, desktop, cells, restoring, token) => {
+                            if (failSecond && output === second) {
+                                failSecond = false;
+                                return { result: 2, revision: 0 };
+                            }
+                            return realDetailed(output, desktop, cells, restoring, token);
+                        };
+                        choose(116, "master-stack", d2);
+                        facade.applyWorkspaceLayoutDetailed = realDetailed;
+                        if (!facade.same(d2.frameGeometry, Qt.rect(520, 140, 420, 300))) {
+                            fail("refused switch from unsettled tiled view must roll back to captured Floating frame: "
+                                 + d2.frameGeometry);
+                        }
+                        choose(118, "floating", d2);
+                        p2.deleted = true;
+                        ws.windows = ws.windows.filter(window => window !== p2);
+                        ws.windowRemoved(p2);
+                        ws.screens = [ws.activeScreen];
+                        ws.outputAreas = ({});
+                        ws.outputDesktops = ({});
+                        ws.screensChanged();
+
+                        // 10g. Pending detailed Floating restore retains original Floating baseline across re-tiling.
+                        d2.frameGeometry = Qt.rect(520, 140, 420, 300);
+                        d2.requestedGeometry = Qt.rect(520, 140, 420, 300);
+                        if (choose(120, "dwindle", d2)?.desktopLayout !== "dwindle") {
+                            fail("desktop must enter dwindle before deferred Floating restore");
+                        }
+                        facade.deferNextWorkspaceCommit = true;
+                        facade.deferWorkspaceRestore = true;
+                        expectLayout(choose(122, "floating", d2), "floating");
+                        const floatRev = facade.deferredWorkspaceRevision;
+                        d2.frameGeometry = Qt.rect(0, 34, 1440, 866);
+                        if (choose(124, "dwindle", d2)?.desktopLayout !== "dwindle") {
+                            fail("desktop must re-enter dwindle while Floating restore is pending");
+                        }
+                        facade.workspaceLayoutStatuses[floatRev] = 3;
+                        expectLayout(choose(126, "floating", d2), "floating");
+                        if (!facade.same(d2.frameGeometry, Qt.rect(520, 140, 420, 300))) {
+                            fail("pending Floating restore baseline must survive immediate re-tiling before settle: "
+                                 + d2.frameGeometry);
+                        }
                     } }
                 ];
                 stepSince = Date.now();
