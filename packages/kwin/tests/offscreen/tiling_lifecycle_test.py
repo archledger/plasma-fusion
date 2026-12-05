@@ -99,6 +99,9 @@ if sys.argv[2:] == ["desktop-layout"]:
                        env=dict(env, XDG_CONFIG_HOME=str(config_dir / "fresh")), timeout=30, check=True)
         subprocess.run([*command, "desktop-layout-lifecycle"],
                        env=dict(env, XDG_CONFIG_HOME=str(config_dir / "lifecycle")), timeout=30, check=True)
+        for outcome in ("restore", "refuse", "convert"):
+            subprocess.run([*command, f"desktop-layout-motion-{outcome}"],
+                           env=dict(env, XDG_CONFIG_HOME=str(config_dir / outcome)), timeout=30, check=True)
     sys.exit(0)
 
 failures = []
