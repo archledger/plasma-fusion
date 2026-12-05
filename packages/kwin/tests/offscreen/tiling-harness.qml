@@ -4305,7 +4305,7 @@ Item {
         ws.screensChanged();
         expect(matches(winD, manualRectD), "manual move during pending configure detaches the stack member");
         winD.requestedGeometry = null;
-        press(0, 0.4);
+        press(6, 0.4);
         ws.screensChanged();
         facade.unsettledAnswers = 1;
         const finalCalls = calls("resizeMasterWidth").length;

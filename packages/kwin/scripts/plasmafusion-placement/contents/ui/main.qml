@@ -1399,8 +1399,9 @@ Item {
 
         // The current native cell is also used to return a released master to its float,
         // even when an unsettled width request keeps the stack on the previous divider.
-        // Do not overwrite session.masterTile while a width receipt is still pending: the
-        // master window still stands on the previous cell until that receipt settles.
+        // Do not overwrite session.masterTile while width state remains pinned (pending
+        // receipt or Superseded staged cell): master stays on its last settled cell until
+        // a width receipt actually settles.
         function readMasterCell(owner: var, updateMasterTile: bool): var {
             const tile = apiAvailable && api ? api.masterWindowRect() : null;
             if (!tile || !Number.isFinite(tile.x) || !Number.isFinite(tile.y)
@@ -1695,7 +1696,7 @@ Item {
                     && entry.maximizeRequested === 0
                     && Placement.same(receipt, root.requestedRect(master))
                     && Placement.same(receipt, root.frameRect(master));
-            const tile = settled || refreshCell ? readMasterCell(owner, Boolean(settled || !width.receipt)) : null;
+            const tile = settled || refreshCell ? readMasterCell(owner, Boolean(settled || !width.pinned)) : null;
             let moved = false;
             if (settled && tile) {
                 width.receipt = null;
@@ -1917,7 +1918,7 @@ Item {
             const pass = {};
             stackLayoutPass = pass;
             const area = Workspace.clientArea(Workspace.MaximizeArea, session.output, session.desktop);
-            const tile = knownCell || readMasterCell(layoutSession, !width || !width.receipt);
+            const tile = knownCell || readMasterCell(layoutSession, !width || !width.pinned);
             if (!width || !width.pinned) {
                 if (tile) {
                     layoutSession.dividerX = tile.x + tile.width;
