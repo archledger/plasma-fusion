@@ -4091,6 +4091,16 @@ Item {
             return 0;
         };
         setup();
+        let winC = null;
+        if (widthLane === "dwindle") {
+            winC = mk({ internalId: "c", resourceClass: "org.fusion.mail",
+                        desktopFileName: "org.fusion.mail.desktop",
+                        frameGeometry: Qt.rect(820, 520, 260, 260) });
+            winC.desktops = [firstDesktop];
+            winC.output = ws.activeScreen;
+            ws.windows = [winC].concat(ws.windows);
+            ws.windowAdded(winC);
+        }
         const shortcut = shortcutNamed("Plasma Fusion: Toggle Master Column Width");
         if (widthLane === "older") {
             expect(!shortcut, "width action must not register without capability and writer");
@@ -4103,10 +4113,20 @@ Item {
             return;
         }
         expect(shortcut.sequence === "" && shortcut.text.length > 0, "width action has a label and no default key");
-        const floats = [master, winA, winB].map(w => facade.plain(w.frameGeometry));
+        const memberList = winC ? [master, winA, winB, winC] : [master, winA, winB];
+        const stackCount = winC ? 3 : 2;
+        const floats = memberList.map(w => facade.plain(w.frameGeometry));
         const stackWrites = () => calls("placeStackWindow").length;
         const matches = (w, r) => facade.same(w.frameGeometry, r);
         const expectSplit = (edge, where) => {
+            if (widthLane === "dwindle") {
+                const expected = edge === 576
+                    ? [Qt.rect(580, 34, 860, 429), Qt.rect(580, 471, 426, 429), Qt.rect(1014, 471, 426, 429)]
+                    : [Qt.rect(868, 34, 572, 429), Qt.rect(868, 471, 282, 429), Qt.rect(1158, 471, 282, 429)];
+                expect(matches(winA, expected[0]) && matches(winB, expected[1]) && matches(winC, expected[2]),
+                       where + ": dwindle places all three members cleanly");
+                return;
+            }
             expect(winA.frameGeometry.x === edge + 4 && winB.frameGeometry.x === edge + 4
                 && winA.frameGeometry.width === 1440 - edge - 4
                 && winB.frameGeometry.width === 1440 - edge - 4, where + ": both members keep the correct split");
@@ -4165,12 +4185,12 @@ Item {
             ws.screensChanged();
             expect(stackWrites() === before, "screen events cannot place stack windows while native is busy");
         });
-        expect(stackWrites() === before + 2, "nested screen notifications are deferred as one stack pass");
+        expect(stackWrites() === before + stackCount, "nested screen notifications are deferred as one stack pass");
         expectSplit(576, "first-call supersession with a staged leaf");
         before = stackWrites();
         press(3, 0.6);
         press("throw", 0.6, () => ws.screensChanged());
-        expect(stackWrites() === before + 2, "a throwing native call releases and flushes the in-call gate");
+        expect(stackWrites() === before + stackCount, "a throwing native call releases and flushes the in-call gate");
         before = stackWrites();
         press(0, 0.6);
         commit(wide);
@@ -4192,8 +4212,15 @@ Item {
         master.requestedGeometry = wide;
         expect(stackWrites() === before, "matching committed frame and different request cannot settle");
         master.requestedGeometry = target;
-        expect(stackWrites() === before + 2, "a late matching request settles the receipt kept through Busy");
+        expect(stackWrites() === before + stackCount, "a late matching request settles the receipt kept through Busy");
         expectSplit(864, "state before committed geometry");
+
+        facade.masterRect = narrow;
+        press("throw", 0.4, () => ws.screensChanged());
+        expectSplit(576, "throwing from an unpinned state must not pin future relayouts");
+        facade.masterRect = wide;
+        ws.screensChanged();
+        expectSplit(864, "restore split before fullscreen test");
 
         before = stackWrites();
         press(0, 0.4);
@@ -4201,7 +4228,7 @@ Item {
         commit(narrow);
         expect(stackWrites() === before, "matching geometry during fullscreen cannot settle");
         master.fullScreen = false;
-        expect(stackWrites() === before + 2, "fullscreen state alone permits exactly one pass");
+        expect(stackWrites() === before + stackCount, "fullscreen state alone permits exactly one pass");
         expectSplit(576, "geometry before fullscreen state");
 
         before = stackWrites();
@@ -4215,16 +4242,23 @@ Item {
         expect(stackWrites() === before, "the committed maximize still blocks settlement");
         master.maximizeMode = 0;
         master.maximizedChanged();
-        expect(stackWrites() === before + 2, "ordinary requested and committed maximize modes settle once");
+        expect(stackWrites() === before + stackCount, "ordinary requested and committed maximize modes settle once");
         expectSplit(864, "maximize return");
 
+        const supersededCellA = facade.plain(winA.frameGeometry);
         before = stackWrites();
         press(0, 0.4, () => {
             commit(narrow);
             ws.screensChanged();
         });
-        expect(stackWrites() === before + 2, "synchronous settlement and a nested relayout share one pass");
+        expect(stackWrites() === before + stackCount, "synchronous settlement and a nested relayout share one pass");
         expectSplit(576, "synchronous narrow receipt");
+        const currentCellA = facade.plain(winA.frameGeometry);
+        winA.requestedGeometry = currentCellA;
+        winA.frameGeometry = supersededCellA;
+        ws.screensChanged();
+        expectSplit(576, "late commit of superseded stack cell keeps membership");
+        winA.requestedGeometry = null;
         press(0, 0.6);
         press(6, 0.4);
         before = stackWrites();
@@ -4243,18 +4277,34 @@ Item {
             tileShortcut.activated();
         });
         expect(stackWrites() === before, "a deferred pass is dropped when its session ends inside native");
-        expect([master, winA, winB].every((w, i) => matches(w, floats[i])),
-               "untoggle restores all three exact floats with the receipt still pending");
+        expect(memberList.every((w, i) => matches(w, floats[i])),
+               "untoggle restores all exact floats with the receipt still pending");
         facade.masterRect = narrow;
         tileShortcut.activated();
         expect(calls("createTile").length === 2 && facade.owned === master, "the same master starts a new generation");
+        if (widthLane === "dwindle") {
+            shortcutNamed("Plasma Fusion: Use Dwindle Layout").activated();
+        }
         before = stackWrites();
         commit(target);
         expect(stackWrites() === before, "late geometry from the old session cannot reflow the new session");
         expectSplit(576, "new session");
         press(0, 0.6, () => commit(target));
-        expect(stackWrites() === before + 2, "the new receipt works even with the same master and target");
+        expect(stackWrites() === before + stackCount, "the new receipt works even with the same master and target");
         expectSplit(864, "new receipt");
+        const winD = mk({ internalId: "d", resourceClass: "org.fusion.notes",
+                          desktopFileName: "org.fusion.notes.desktop",
+                          frameGeometry: Qt.rect(120, 160, 320, 260) });
+        winD.desktops = [firstDesktop];
+        winD.output = ws.activeScreen;
+        ws.windows = [winD].concat(ws.windows);
+        ws.windowAdded(winD);
+        const manualRectD = Qt.rect(200, 200, 400, 300);
+        winD.requestedGeometry = facade.plain(winD.frameGeometry);
+        winD.frameGeometry = manualRectD;
+        ws.screensChanged();
+        expect(matches(winD, manualRectD), "manual move during pending configure detaches the stack member");
+        winD.requestedGeometry = null;
         const finalCalls = calls("resizeMasterWidth").length;
         facade.release(master);
         shortcut.activated();

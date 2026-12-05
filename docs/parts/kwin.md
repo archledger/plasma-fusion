@@ -2592,7 +2592,7 @@ quick-tile/manual precedence.
 
 ### Deliberately deferred
 
-Runtime master-width adjust and full-width-master (the re-admission dance); swap
+Full-width-master (the re-admission dance); swap
 (release → settle → re-admit); multiple masters; simultaneous per-workspace sessions;
 divider dragging; session memory across toggle/restart; X11 (the native layer refuses
 admission); settings UI; auto-tiling rules; a separate tiler package.

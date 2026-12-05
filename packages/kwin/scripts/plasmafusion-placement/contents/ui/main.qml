@@ -917,6 +917,11 @@ Item {
         // a geometry change landing there, to the output's pixel, is the tiler's own write
         // arriving; anything else is the user's hand moving a stack window.
         property var cellRects: ({})
+        // Cells previously assigned to each window before a newer relayout superseded them,
+        // so a client committing an older configure while the newer request is pending is not
+        // misread as a manual move. Kept for root.staleCellMillis and cleared on session end or
+        // member detach.
+        property var priorCellRects: ({})
         // True while the tiler writes its own placements (the relayout, the float restores):
         // those writes must not read as the user's manual moves.
         property bool placing: false
@@ -1000,6 +1005,7 @@ Item {
             disconnectMinimizeHandlers();
             session = Tiling.createSession();
             cellRects = {};
+            priorCellRects = {};
             reportSession();
             log("tiling: off (native teardown)");
             releaseMaster(master, float, tile, output);
@@ -1653,9 +1659,12 @@ Item {
             case 8: // Refused
                 width.pinned = wasPinned;
                 break;
+            case 6: // Superseded
+                // Superseded can leave a staged cell; keep pinned until a later accepted resize settles.
+                width.receipt = null;
+                break;
             default:
-                // Superseded (6) can leave a staged cell. An unknown outcome cannot establish
-                // that the old receipt still belongs to the current native cell either.
+                width.pinned = wasPinned;
                 width.receipt = null;
             }
             // A synchronous delivery ran before we had the receipt. Read again after the call,
@@ -1867,6 +1876,7 @@ Item {
             disconnectMinimizeHandlers();
             session = Tiling.createSession();
             cellRects = {};
+            priorCellRects = {};
             reportSession();
             // The master's native restore: the Window Restore action (Meta+Backspace's path)
             // for that window, through the facade - the scripting Workspace has no slot for
@@ -1938,9 +1948,18 @@ Item {
                 const id = String(w.internalId);
                 const cell = Qt.rect(p.rect.x, p.rect.y, p.rect.width, p.rect.height);
                 const oldCell = cellRects[id];
+                const priorSnapshot = priorCellRects[id] ? priorCellRects[id].slice() : null;
                 // A nested relayout or teardown can run after the geometry has changed,
                 // before the facade returns. It needs to know which cell we just asked for.
                 cellRects[id] = p.rect;
+                if (oldCell && !Tiling.sameRect(oldCell, p.rect)) {
+                    const now = Date.now();
+                    const priors = (priorCellRects[id] || []).filter(entry =>
+                        now <= entry.until && !Tiling.sameRect(entry.cell, p.rect) && !Tiling.sameRect(entry.cell, oldCell)
+                    );
+                    priors.push({ cell: oldCell, until: now + root.staleCellMillis });
+                    priorCellRects[id] = priors;
+                }
                 let answer = 0; // TransientTileController::Result::Accepted
                 if (api && typeof api.placeStackWindow === "function") {
                     answer = api.placeStackWindow(layoutSession.generation, w, cell, providerToken);
@@ -1958,6 +1977,7 @@ Item {
                 }
                 if (!Tiling.alive(w)) {
                     delete cellRects[id];
+                    delete priorCellRects[id];
                     continue;
                 }
                 if (answer !== 0) {
@@ -1965,6 +1985,11 @@ Item {
                         cellRects[id] = oldCell;
                     } else {
                         delete cellRects[id];
+                    }
+                    if (priorSnapshot) {
+                        priorCellRects[id] = priorSnapshot;
+                    } else {
+                        delete priorCellRects[id];
                     }
                     // A native refusal is not permission to make an unmarked cell write.
                     // Superseded (6) means a newer request won: equal geometry does not
@@ -2027,6 +2052,7 @@ Item {
             if (!keepFloat) {
                 delete session.savedFloats[String(w.internalId)];
                 delete cellRects[String(w.internalId)];
+                delete priorCellRects[String(w.internalId)];
                 unwatchMinimize(w);
             }
         }
@@ -2080,9 +2106,28 @@ Item {
         // holds stack cells only, so including the master here would read its full-area frame
         // as a move and relayout the stack to nothing.
         function manualMoveOf(w) {
-            return tiler.session.active && !tiler.placing && tiler.manages(w)
-                    && w !== tiler.session.master
-                    && !Tiling.isOwnCell(tiler.cellRects[String(w.internalId)], frameRect(w), landingSlack());
+            if (!tiler.session.active || tiler.placing || !tiler.manages(w) || w === tiler.session.master) {
+                return false;
+            }
+            const id = String(w.internalId);
+            const frame = frameRect(w);
+            const slack = landingSlack();
+            if (Tiling.isOwnCell(tiler.cellRects[id], frame, slack)) {
+                return false;
+            }
+            const requested = requestedRect(w);
+            if (!w.move && !w.resize && (!requested || Tiling.isOwnCell(tiler.cellRects[id], requested, slack))) {
+                const priors = tiler.priorCellRects[id];
+                if (priors) {
+                    const now = Date.now();
+                    for (let i = priors.length - 1; i >= 0; --i) {
+                        if (now <= priors[i].until && Tiling.isOwnCell(priors[i].cell, frame, slack)) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
         }
 
         // How far a landed frame may be from its cell: the largest slack over the outputs. A
