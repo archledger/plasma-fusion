@@ -794,7 +794,7 @@ Item {
                 entry.onWorkspaceMinimized = () => {
                     if (!root.going && !w.minimized && tiler.canPlaceWorkspaceDwindle
                             && !tiler.workspaceDwindleOwns(w)) {
-                        tiler.addWorkspaceDwindleWindow(w, null);
+                        tiler.addWorkspaceDwindleWindow(w, null, false);
                     }
                 };
                 w.minimizedChanged.connect(entry.onWorkspaceMinimized);
@@ -854,7 +854,7 @@ Item {
         // the stack placement.
         // Not a session whose master has left its tile: that session is over, only the
         // notice is still on its way (tiler.vacated), and its stack is about to go back.
-        if (restoreAllowed && tiler.addWorkspaceDwindleWindow(w, remembered)) {
+        if (restoreAllowed && tiler.addWorkspaceDwindleWindow(w, remembered, true)) {
             return;
         }
         const declinedByWorkspace = restoreAllowed && tiler.workspaceDeclinedWindow(w);
@@ -1886,6 +1886,19 @@ Item {
             };
         }
 
+        function clearWorkspaceDeclinedFor(desktop: var, output: var): void {
+            if (!desktop || !output) {
+                return;
+            }
+            const desktopId = String(desktop.id);
+            for (const id of Object.keys(workspaceDeclined)) {
+                const record = workspaceDeclined[id];
+                if (record && record.desktopId === desktopId && record.output === output) {
+                    delete workspaceDeclined[id];
+                }
+            }
+        }
+
         function preserveWorkspaceBaselines(view: var, liveDesktop: var): void {
             if (!view?.windows || !liveDesktop) {
                 return;
@@ -1899,7 +1912,8 @@ Item {
                         desktopId: desktopId,
                         activity: view.activity,
                         floating: cloneRect(member.floating),
-                        pendingRevision: ""
+                        pendingRevision: "",
+                        fromRestore: false
                     };
                 }
             }
@@ -1937,7 +1951,7 @@ Item {
                     if (batch?.restore) {
                         for (const id of Object.keys(workspaceFloatingBaselines)) {
                             if (workspaceFloatingBaselines[id]?.pendingRevision === rev) {
-                                delete workspaceFloatingBaselines[id];
+                                workspaceFloatingBaselines[id].pendingRevision = "";
                             }
                         }
                     }
@@ -1963,8 +1977,11 @@ Item {
                 const view = workspaceDwindleViews[key];
                 const liveDesktop = resolveLiveDesktop(view?.desktop);
                 if (!isWorkspaceViewLive(view)) {
-                    if (view && liveDesktop && !Workspace.screens.includes(view.output)) {
-                        preserveWorkspaceBaselines(view, liveDesktop);
+                    if (view && liveDesktop) {
+                        clearWorkspaceDeclinedFor(liveDesktop, view.output);
+                        if (!Workspace.screens.includes(view.output)) {
+                            preserveWorkspaceBaselines(view, liveDesktop);
+                        }
                     }
                     delete workspaceDwindleViews[key];
                     delete workspaceDwindleSettled[key];
@@ -2054,14 +2071,15 @@ Item {
                 reportSession();
             }
             if (canPlaceWorkspaceDwindle && Tiling.eligibleForStack(w)
+                    && !w.onAllDesktops && w.desktops && w.desktops.length === 1
                     && w.output && Workspace.screens.includes(w.output)) {
-                const destDesktop = Workspace.currentDesktopForScreen(w.output);
+                const destDesktop = resolveLiveDesktop(w.desktops[0]);
                 const activity = String(Workspace.currentActivity);
                 if (destDesktop && Tiling.onWorkspace(w, destDesktop, activity, w.output)
                         && root.desktopLayout(String(destDesktop.id)) !== "floating") {
                     const destKey = workspaceDwindleKey(destDesktop, activity, w.output);
                     if (!workspaceDwindleViews[destKey]?.windows[id]) {
-                        Qt.callLater(reconcilePreferred, { output: w.output });
+                        Qt.callLater(reconcilePreferred, { output: w.output, desktop: destDesktop });
                     }
                 }
             }
@@ -2085,27 +2103,46 @@ Item {
                 return;
             }
             pruneWorkspaceDwindleViews();
+            const gap = tilingStackGap();
             for (const view of Object.values(workspaceDwindleViews)) {
                 if (view.activity !== String(Workspace.currentActivity)) {
                     continue;
                 }
                 const area = workspaceArea(view.output, view.desktop);
-                if (!view.needsRefit && Tiling.sameRect(area, view.area)) {
+                if (!view.needsRefit && Tiling.sameRect(area, view.area) && view.gap === gap) {
                     continue;
                 }
                 const minimumFor = id => workspaceMinimum(view.windows[id].window);
                 const ids = view.cells.map(cell => cell.id);
                 const plan = view.mode === "master-stack"
-                    ? Tiling.planWorkspaceMasterStack(ids, ids[0], area, tilingStackGap(), view.fraction, minimumFor)
-                    : view.needsRefit
-                        ? Dwindle.planEntry(ids, view.focused, area, tilingStackGap(), minimumFor)
+                    ? Tiling.planWorkspaceMasterStack(ids, ids[0], area, gap, view.fraction, minimumFor)
+                    : view.needsRefit || view.gap !== gap
+                        ? Dwindle.planEntry(ids, view.focused, area, gap, minimumFor)
                         : { tree: view.tree, cells: Dwindle.resizeCells(view.tree, view.cells, view.area,
-                              area, tilingStackGap(), minimumFor) };
-                if (plan?.cells && submitWorkspaceDwindle(view, plan.cells, false) === 0) {
+                              area, gap, minimumFor) };
+                if (plan?.cells) {
+                    const prevTree = view.tree;
+                    const prevCells = view.cells;
+                    const prevArea = view.area;
+                    const prevGap = view.gap;
+                    const prevNeedsRefit = view.needsRefit;
                     view.tree = plan.tree;
                     view.cells = plan.cells;
                     view.area = area;
+                    view.gap = gap;
                     view.needsRefit = false;
+                    const res = submitWorkspaceDwindle(view, plan.cells, false);
+                    if (res !== 0) {
+                        if (res !== 6 || view.cells === plan.cells) {
+                            view.tree = prevTree;
+                            view.cells = prevCells;
+                            view.area = prevArea;
+                            view.gap = prevGap;
+                            view.needsRefit = prevNeedsRefit;
+                        }
+                    } else if (!Tiling.sameRect(area, prevArea) || prevGap !== gap) {
+                        clearWorkspaceDeclinedFor(view.desktop, view.output);
+                    }
                 }
             }
         }
@@ -2130,18 +2167,24 @@ Item {
             const area = workspaceArea(view.output, view.desktop);
             const plan = Tiling.planWorkspaceMasterStack(order, id, area, tilingStackGap(), view.fraction,
                 member => workspaceMinimum(view.windows[member].window));
-            if (plan && submitWorkspaceDwindle(view, plan.cells, false) === 0) {
+            if (plan) {
+                const prevCells = view.cells;
                 view.cells = plan.cells;
+                const res = submitWorkspaceDwindle(view, plan.cells, false);
+                if (res !== 0 && (res !== 6 || view.cells === plan.cells)) {
+                    view.cells = prevCells;
+                }
             }
         }
 
-        function addWorkspaceDwindleWindow(w: var, remembered: var): bool {
+        function addWorkspaceDwindleWindow(w: var, remembered: var, allowOverflow = true): bool {
             const output = w.output;
             const desktop = output && !w.onAllDesktops && w.desktops && w.desktops.length === 1
                 ? resolveLiveDesktop(w.desktops[0]) : null;
             const activity = String(Workspace.currentActivity);
             if (!root.loaded || !canPlaceWorkspaceDwindle || workspaceDwindleDispatch || !desktop
                     || !Tiling.eligibleForStack(w)
+                    || holds(w) || nativeKeeps(w)
                     || !Tiling.onWorkspace(w, desktop, activity, output)) {
                 return false;
             }
@@ -2171,30 +2214,46 @@ Item {
                 return true;
             }
             const area = workspaceArea(output, desktop);
-            if (view.needsRefit || !Tiling.sameRect(area, view.area)) {
+            const gap = tilingStackGap();
+            if (view.needsRefit || !Tiling.sameRect(area, view.area) || view.gap !== gap) {
                 refitWorkspaceLayouts();
-                if (view.needsRefit || !Tiling.sameRect(area, view.area)) {
+                if (view.needsRefit || !Tiling.sameRect(area, view.area) || view.gap !== gap) {
                     return declineWorkspaceWindow(w, desktop, output);
                 }
             }
             const focused = view.windows[view.focused] ? view.focused : view.cells[0]?.id ?? null;
             const minimumFor = member => workspaceMinimum(member === id ? w : view.windows[member].window);
             const plan = view.mode === "dwindle"
-                ? Dwindle.planInsertion(view.tree, view.cells, focused, id, area, tilingStackGap(), minimumFor)
+                ? Dwindle.planInsertion(view.tree, view.cells, focused, id, area, gap, minimumFor)
                 : Tiling.planWorkspaceMasterStack(view.cells.map(cell => cell.id).concat(id), view.cells[0]?.id,
-                      area, tilingStackGap(), view.fraction, minimumFor);
+                      area, gap, view.fraction, minimumFor);
             if (!plan) {
-                return overflowWorkspaceWindow(w, remembered, view);
+                return allowOverflow
+                    ? overflowWorkspaceWindow(w, remembered, view)
+                    : declineWorkspaceWindow(w, desktop, output);
             }
             const savedBaseline = workspaceFloatingBaselines[id];
             const validBaseline = savedBaseline && savedBaseline.desktopId === String(desktop.id)
                 && savedBaseline.activity === activity ? savedBaseline : null;
+            const prevTree = view.tree;
+            const prevCells = view.cells;
+            const prevFocused = view.focused;
             view.windows[id] = { window: w,
                 floating: validBaseline ? cloneRect(validBaseline.floating) : (remembered || cloneRect(root.frameRect(w))) };
+            view.tree = plan.tree;
+            view.cells = plan.cells;
+            if (Workspace.activeWindow === w || !view.focused) {
+                view.focused = id;
+            }
             const result = submitWorkspaceDwindle(view, plan.cells, false);
             if (result !== 0) {
                 log("tiling: workspace admission was refused (" + result + ")");
-                delete view.windows[id];
+                if (result !== 6 || view.cells === plan.cells) {
+                    delete view.windows[id];
+                    view.tree = prevTree;
+                    view.cells = prevCells;
+                    view.focused = prevFocused;
+                }
                 // Superseded means a newer request owns the newcomer. Do not run the
                 // ordinary remembered-placement fallback over that request.
                 if (result === 6 || !Tiling.alive(w) || !Tiling.onWorkspace(w, desktop, activity, output)) {
@@ -2204,11 +2263,6 @@ Item {
             }
             if (validBaseline) {
                 delete workspaceFloatingBaselines[id];
-            }
-            view.tree = plan.tree;
-            view.cells = plan.cells;
-            if (Workspace.activeWindow === w || !view.focused) {
-                view.focused = id;
             }
             delete workspaceDeclined[id];
             reportSession();
@@ -2270,7 +2324,7 @@ Item {
             windows[id] = { window: w, floating: remembered || cloneRect(before) };
             const next = { desktop: destination, activity: source.activity, output: output, windows: windows,
                            tree: plan.tree, cells: plan.cells, focused: id, mode: "dwindle", area: area,
-                           overflowSource: source.desktop };
+                           gap: tilingStackGap(), overflowSource: source.desktop };
             const follows = Workspace.activeWindow === w;
             workspaceDwindleDispatch = next;
             try {
@@ -2337,6 +2391,7 @@ Item {
                 delete view.windows[id];
                 view.tree = null;
                 view.cells = [];
+                clearWorkspaceDeclinedFor(liveDesktop, view.output);
                 delete workspaceDwindleViews[key];
                 delete workspaceDwindleSettled[key];
                 return true;
@@ -2349,23 +2404,27 @@ Item {
                 view.tree = Dwindle.remove(view.tree, id);
                 view.cells = remaining;
                 view.needsRefit = true;
+                clearWorkspaceDeclinedFor(liveDesktop, view.output);
                 return true;
             }
+            const gap = tilingStackGap();
             const collapsed = view.mode === "dwindle"
-                ? Dwindle.planRemoval(view.tree, view.cells, id, area, tilingStackGap(), minimumFor) : null;
+                ? Dwindle.planRemoval(view.tree, view.cells, id, area, gap, minimumFor) : null;
             delete view.windows[id];
             view.tree = collapsed ? collapsed.tree : Dwindle.remove(view.tree, id);
             view.cells = remaining;
             const cells = view.mode === "dwindle" ? collapsed?.cells
                 : Tiling.planWorkspaceMasterStack(view.cells.map(cell => cell.id), view.cells[0]?.id,
-                      area, tilingStackGap(), view.fraction, minimumFor)?.cells;
+                      area, gap, view.fraction, minimumFor)?.cells;
             view.needsRefit = !cells || submitWorkspaceDwindle(view, cells, false) !== 0;
             if (!view.needsRefit) {
                 view.cells = cells;
                 view.area = area;
+                view.gap = gap;
             } else {
                 Qt.callLater(refitWorkspaceLayouts);
             }
+            clearWorkspaceDeclinedFor(liveDesktop, view.output);
             return true;
         }
 
@@ -2433,7 +2492,8 @@ Item {
             return { mode: view.mode, tree: view.tree,
                      cells: (view.cells || []).map(cell => ({ id: cell.id, rect: cloneRect(cell.rect) })),
                      windows: cloneWorkspaceWindows(view.windows),
-                     focused: view.focused, fraction: view.fraction, area: cloneRect(view.area) };
+                     focused: view.focused, fraction: view.fraction, area: cloneRect(view.area),
+                     gap: view.gap !== undefined ? view.gap : tilingStackGap() };
         }
 
         function recoverWorkspaceLayoutBatch(batch: var): void {
@@ -2507,13 +2567,17 @@ Item {
                 return false;
             };
             const fallbackFloating = (sourceWindows, sourceOrdering, notify, direct) => {
-                const ordered = (sourceOrdering || []).slice();
+                const ordered = [];
                 const seen = Object.create(null);
-                for (const cell of ordered) {
-                    seen[cell.id] = true;
+                for (const cell of (sourceOrdering || [])) {
+                    if (cell && cell.id && !seen[cell.id]) {
+                        seen[cell.id] = true;
+                        ordered.push(cell);
+                    }
                 }
                 for (const id of Object.keys(sourceWindows || {})) {
                     if (!seen[id]) {
+                        seen[id] = true;
                         ordered.push({ id: id });
                     }
                 }
@@ -2528,22 +2592,44 @@ Item {
                     }
                 }
                 if (view.overflowSource) {
+                    const sourceDesktop = resolveLiveDesktop(view.overflowSource);
                     delete workspaceDwindleSettled[key];
                     delete workspaceDwindleViews[key];
-                    applyFloatingDirect(liveDesktop, restoreCells, liveWindows);
-                    for (const id of ids) {
-                        const w = liveWindows[id].window;
-                        if (Tiling.alive(w)) {
-                            workspaceDwindleDispatch = view;
-                            try {
-                                w.desktops = [view.overflowSource];
-                            } finally {
-                                workspaceDwindleDispatch = null;
-                                drainEarlyWorkspaceMismatches();
+                    const returnedWindows = Object.create(null);
+                    const returnedCells = [];
+                    if (sourceDesktop) {
+                        for (let i = 0; i < ids.length; ++i) {
+                            const id = ids[i];
+                            const w = liveWindows[id].window;
+                            if (Tiling.alive(w)) {
+                                workspaceDwindleDispatch = view;
+                                try {
+                                    w.desktops = [sourceDesktop];
+                                } finally {
+                                    workspaceDwindleDispatch = null;
+                                    drainEarlyWorkspaceMismatches();
+                                }
+                                if (Tiling.onWorkspace(w, sourceDesktop, view.activity, view.output)) {
+                                    markWorkspaceDeclined(w, sourceDesktop, view.output);
+                                    returnedWindows[id] = liveWindows[id];
+                                    returnedCells.push(restoreCells[i]);
+                                }
                             }
-                            if (Tiling.onWorkspace(w, view.overflowSource, view.activity, view.output)) {
-                                markWorkspaceDeclined(w, view.overflowSource, view.output);
-                            }
+                        }
+                    }
+                    const restoreTarget = sourceDesktop || liveDesktop;
+                    const finalWindows = sourceDesktop ? returnedWindows : liveWindows;
+                    const finalCells = sourceDesktop ? returnedCells : restoreCells;
+                    if (finalCells.length > 0) {
+                        const overflowRestoreView = {
+                            desktop: restoreTarget, activity: view.activity, output: view.output,
+                            windows: finalWindows, tree: null, cells: finalCells,
+                            mode: "floating", pendingRevision: 0, restoreOnly: true
+                        };
+                        const submitted = submitWorkspaceDwindle(
+                            overflowRestoreView, finalCells, true, { fallback: null, terminal: true });
+                        if (submitted !== 0 && submitted !== 6) {
+                            applyFloatingDirect(restoreTarget, finalCells, finalWindows);
                         }
                     }
                     if (notify) {
@@ -2585,18 +2671,103 @@ Item {
                         if (submitted === 6) {
                             return;
                         }
-                        accepted = submitted === 0;
+                        accepted = submitted === 0 || applyFloatingDirect(liveDesktop, restoreCells, liveWindows);
+                    }
+                }
+                if (!accepted) {
+                    const desktopId = String(liveDesktop.id);
+                    for (const id of ids) {
+                        const member = liveWindows[id];
+                        if (member && Tiling.alive(member.window)) {
+                            workspaceFloatingBaselines[id] = {
+                                window: member.window,
+                                desktopId: desktopId,
+                                activity: view.activity,
+                                floating: cloneRect(member.floating),
+                                pendingRevision: "",
+                                fromRestore: true
+                            };
+                        }
                     }
                 }
                 if (!accepted || notify) {
                     notifyWorkspaceLayout(i18n("A window did not accept its tiled size. Make room or choose another layout before retrying."));
                 }
                 root.setDesktopLayout(String(liveDesktop.id), "floating");
+                for (const otherKey of Object.keys(workspaceDwindleViews)) {
+                    const other = workspaceDwindleViews[otherKey];
+                    if (!other || other === view || other.activity !== view.activity
+                            || !Tiling.desktopMatches(other.desktop, liveDesktop)) {
+                        continue;
+                    }
+                    delete workspaceDwindleSettled[otherKey];
+                    delete workspaceDwindleViews[otherKey];
+                    const otherIds = collectLiveIds(other.windows || {}, other.cells || [], true);
+                    const otherWindows = Object.create(null);
+                    const otherArea = workspaceArea(other.output, liveDesktop);
+                    const otherCells = [];
+                    for (const id of otherIds) {
+                        const member = other.windows[id];
+                        otherWindows[id] = { window: member.window, floating: cloneRect(member.floating) };
+                        const rect = member.floating;
+                        const visible = Placement.onScreen(rect, screens) || Workspace.screens.length === 0;
+                        otherCells.push({
+                            id: id,
+                            rect: visible ? cloneRect(rect) : {
+                                x: Tiling.clamp(rect.x, otherArea.x, otherArea.x + Math.max(0, otherArea.width - rect.width)),
+                                y: Tiling.clamp(rect.y, otherArea.y, otherArea.y + Math.max(0, otherArea.height - rect.height)),
+                                width: rect.width, height: rect.height
+                            }
+                        });
+                        if (root.watched[id]) {
+                            root.watched[id].quietUntil = Date.now() + root.quietMillis;
+                        }
+                    }
+                    if (otherCells.length > 0 && Workspace.screens.includes(other.output)) {
+                        const restoreOther = {
+                            desktop: liveDesktop, activity: other.activity, output: other.output,
+                            windows: otherWindows, tree: null, cells: otherCells,
+                            mode: "floating", pendingRevision: 0, restoreOnly: true
+                        };
+                        const submitted = submitWorkspaceDwindle(
+                            restoreOther, otherCells, true, { fallback: null, terminal: true });
+                        if (submitted === 0 && restoreOther.pendingRevision) {
+                            const rev = String(restoreOther.pendingRevision);
+                            const desktopId = String(liveDesktop.id);
+                            for (const id of otherIds) {
+                                const member = otherWindows[id];
+                                if (member && Tiling.alive(member.window)) {
+                                    workspaceFloatingBaselines[id] = {
+                                        window: member.window,
+                                        desktopId: desktopId,
+                                        activity: other.activity,
+                                        floating: cloneRect(member.floating),
+                                        pendingRevision: rev,
+                                        fromRestore: true
+                                    };
+                                }
+                            }
+                        } else if (submitted !== 0 && submitted !== 6) {
+                            const frames = otherCells.map(cell => ({
+                                id: cell.id,
+                                frame: Qt.rect(cell.rect.x, cell.rect.y, cell.rect.width, cell.rect.height)
+                            }));
+                            if (api.applyWorkspaceLayout(other.output, liveDesktop, frames, true, providerToken) !== 0) {
+                                for (const frameItem of frames) {
+                                    const member = otherWindows[frameItem.id];
+                                    if (Tiling.alive(member?.window)) {
+                                        member.window.frameGeometry = frameItem.frame;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 reportSession();
             };
             const batchWindows = batch.windows || view.windows || {};
             const batchOrdering = batch.cells || view.cells || [];
-            if (batch.terminal) {
+            if (batch.terminal || batch.isRecovery) {
                 fallbackFloating(batchWindows, batchOrdering, !view.restoreOnly, true);
                 return;
             }
@@ -2662,11 +2833,12 @@ Item {
                     view.tree = plan.tree ?? null;
                     view.cells = plan.cells;
                     view.area = area;
+                    view.gap = tilingStackGap();
                     view.focused = prevIds.includes(previous.focused) ? previous.focused : prevIds[0];
                     view.settled = previous;
                     workspaceDwindleSettled[key] = previous;
                     const recoveryResult = submitWorkspaceDwindle(
-                        view, plan.cells, false, { fallback: null, terminal: false });
+                        view, plan.cells, false, { fallback: null, terminal: false, isRecovery: true });
                     if (recoveryResult === 6) {
                         return;
                     }
@@ -2680,6 +2852,13 @@ Item {
                     }
                     root.setDesktopLayout(String(liveDesktop.id), view.mode);
                     workspaceDwindleViews[key] = view;
+                    for (const other of Object.values(workspaceDwindleViews)) {
+                        if (other && other !== view && other.activity === view.activity
+                                && Tiling.desktopMatches(other.desktop, liveDesktop)
+                                && other.mode !== view.mode) {
+                            Qt.callLater(reconcilePreferred, { output: other.output, desktop: liveDesktop });
+                        }
+                    }
                     reportSession();
                     return;
                 }
@@ -2778,7 +2957,8 @@ Item {
                 const batch = { revision: revision, view: view, previous: previous, restore: restore,
                                 windows: cloneWorkspaceWindows(view.windows),
                                 cells: cells.map(cell => ({ id: cell.id, rect: cloneRect(cell.rect) })),
-                                terminal: Boolean(options && options.terminal) };
+                                terminal: Boolean(options && options.terminal),
+                                isRecovery: Boolean(options && options.isRecovery) };
                 workspaceDwindleBatches[revision] = batch;
                 view.pendingRevision = revision;
                 const status = api.workspaceLayoutStatus(answer.revision);
@@ -2894,7 +3074,7 @@ Item {
             const candidates = Tiling.stackCandidates(Workspace.stackingOrder, null, desktop, activity, output);
             for (const w of candidates) {
                 const id = String(w.internalId);
-                if (windows[id]) {
+                if (windows[id] || holds(w) || nativeKeeps(w)) {
                     continue;
                 }
                 let baseline = workspaceFloatingBaselines[id];
@@ -2908,15 +3088,14 @@ Item {
                         }
                         baseline = workspaceFloatingBaselines[id];
                     } else if (st === 3 || st === -1) {
-                        delete workspaceFloatingBaselines[id];
-                        baseline = null;
+                        baseline.pendingRevision = "";
                     }
                 }
                 const validBaseline = baseline && baseline.desktopId === String(desktop.id)
                     && baseline.activity === activity ? baseline : null;
                 const frame = root.frameRect(w);
                 if (!Placement.settled(root.requestedRect(w), frame)
-                        && !(validBaseline && validBaseline.pendingRevision !== "")) {
+                        && !(validBaseline && validBaseline.fromRestore)) {
                     return { ok: false, reason: "layout-busy" };
                 }
                 if (validBaseline) {
@@ -2932,9 +3111,10 @@ Item {
             const focused = Tiling.alive(focusWindow) ? String(focusWindow.internalId) : "";
             const minimumFor = id => workspaceMinimum(windows[id].window);
             const fraction = Tiling.masterFraction({ masterFraction: tilingMasterFraction() });
+            const gap = tilingStackGap();
             const plan = mode === "dwindle"
-                ? Dwindle.planEntry(Object.keys(windows), focused, area, tilingStackGap(), minimumFor)
-                : Tiling.planWorkspaceMasterStack(Object.keys(windows), focused, area, tilingStackGap(),
+                ? Dwindle.planEntry(Object.keys(windows), focused, area, gap, minimumFor)
+                : Tiling.planWorkspaceMasterStack(Object.keys(windows), focused, area, gap,
                       fraction, minimumFor);
             if (!plan) {
                 return { ok: false, reason: "windows-do-not-fit" };
@@ -2946,7 +3126,7 @@ Item {
                 consumedBaselines: consumedBaselines,
                 next: { desktop: desktop, activity: activity, output: output, windows: windows,
                         tree: plan.tree, cells: plan.cells, focused: focused, mode: mode,
-                        fraction: fraction, area: area, settled: settledSnapshot }
+                        fraction: fraction, area: area, gap: gap, settled: settledSnapshot }
             };
         }
 
@@ -2976,7 +3156,8 @@ Item {
                             desktopId: desktopId,
                             activity: entry.view.activity,
                             floating: cloneRect(member.floating),
-                            pendingRevision: rev
+                            pendingRevision: rev,
+                            fromRestore: true
                         };
                     } else {
                         delete workspaceFloatingBaselines[item.id];
@@ -3010,6 +3191,62 @@ Item {
         }
 
         function rollbackWorkspacePlanOutputs(applied: var, desktop: var, activity: string, forceFloating = false): void {
+            const fallbackRollbackFloating = (targetView, cells) => {
+                delete workspaceDwindleSettled[workspaceDwindleKey(desktop, activity, targetView.output)];
+                delete workspaceDwindleViews[workspaceDwindleKey(desktop, activity, targetView.output)];
+                if (cells.length === 0) {
+                    return;
+                }
+                const res = submitWorkspaceDwindle(targetView, cells, true, { fallback: null, terminal: true });
+                const desktopId = String(desktop.id);
+                if (res === 6) {
+                    return;
+                }
+                if (res === 0) {
+                    const rev = targetView.pendingRevision ? String(targetView.pendingRevision) : "";
+                    if (rev) {
+                        for (const c of cells) {
+                            const member = targetView.windows[c.id];
+                            if (member && Tiling.alive(member.window)) {
+                                workspaceFloatingBaselines[c.id] = {
+                                    window: member.window,
+                                    desktopId: desktopId,
+                                    activity: activity,
+                                    floating: cloneRect(member.floating),
+                                    pendingRevision: rev,
+                                    fromRestore: true
+                                };
+                            }
+                        }
+                    }
+                    return;
+                }
+                const frames = cells.map(c => ({
+                    id: c.id,
+                    frame: Qt.rect(c.rect.x, c.rect.y, c.rect.width, c.rect.height)
+                }));
+                if (api.applyWorkspaceLayout(targetView.output, desktop, frames, true, providerToken) !== 0) {
+                    for (const frameItem of frames) {
+                        const member = targetView.windows[frameItem.id];
+                        if (Tiling.alive(member?.window)) {
+                            member.window.frameGeometry = frameItem.frame;
+                        }
+                    }
+                    for (const c of cells) {
+                        const member = targetView.windows[c.id];
+                        if (member && Tiling.alive(member.window)) {
+                            workspaceFloatingBaselines[c.id] = {
+                                window: member.window,
+                                desktopId: desktopId,
+                                activity: activity,
+                                floating: cloneRect(member.floating),
+                                pendingRevision: "",
+                                fromRestore: true
+                            };
+                        }
+                    }
+                }
+            };
             for (let i = applied.length - 1; i >= 0; --i) {
                 const entry = applied[i];
                 if (entry.mode === "floating") {
@@ -3029,17 +3266,24 @@ Item {
                                     desktopId: b.desktopId,
                                     activity: b.activity,
                                     floating: cloneRect(b.floating),
-                                    pendingRevision: ""
+                                    pendingRevision: "",
+                                    fromRestore: false
                                 };
                             }
                         }
                     }
                     if (entry.priorView) {
-                        workspaceDwindleViews[entry.key] = entry.priorView;
-                        if (entry.priorView.settled) {
-                            workspaceDwindleSettled[entry.key] = entry.priorView.settled;
+                        const res = submitWorkspaceDwindle(entry.priorView, entry.priorView.cells, false, { fallback: null });
+                        if (res === 0) {
+                            workspaceDwindleViews[entry.key] = entry.priorView;
+                            if (entry.priorView.settled) {
+                                workspaceDwindleSettled[entry.key] = entry.priorView.settled;
+                            }
+                        } else if (res !== 6) {
+                            entry.priorView.needsRefit = true;
+                            workspaceDwindleViews[entry.key] = entry.priorView;
+                            Qt.callLater(refitWorkspaceLayouts);
                         }
-                        submitWorkspaceDwindle(entry.priorView, entry.priorView.cells, false, { fallback: null });
                     }
                 } else if (!forceFloating && entry.priorSnapshot && entry.priorSnapshot.mode !== "floating") {
                     const restored = {
@@ -3049,35 +3293,23 @@ Item {
                         cells: entry.priorSnapshot.cells.map(c => ({ id: c.id, rect: cloneRect(c.rect) })),
                         focused: entry.priorSnapshot.focused, mode: entry.priorSnapshot.mode,
                         fraction: entry.priorSnapshot.fraction, area: cloneRect(entry.priorSnapshot.area),
+                        gap: entry.priorSnapshot.gap !== undefined ? entry.priorSnapshot.gap : tilingStackGap(),
                         settled: entry.priorSnapshot
                     };
-                    workspaceDwindleViews[entry.key] = restored;
-                    workspaceDwindleSettled[entry.key] = entry.priorSnapshot;
-                    submitWorkspaceDwindle(restored, restored.cells, false, { fallback: null });
+                    const res = submitWorkspaceDwindle(restored, restored.cells, false, { fallback: null });
+                    if (res === 0) {
+                        workspaceDwindleViews[entry.key] = restored;
+                        workspaceDwindleSettled[entry.key] = entry.priorSnapshot;
+                    } else if (res !== 6) {
+                        restored.needsRefit = true;
+                        workspaceDwindleViews[entry.key] = restored;
+                        Qt.callLater(refitWorkspaceLayouts);
+                    }
                 } else {
                     const cells = Object.keys(entry.next.windows).map(id => ({
                         id: id, rect: cloneRect(entry.next.windows[id].floating)
                     }));
-                    delete workspaceDwindleSettled[entry.key];
-                    delete workspaceDwindleViews[entry.key];
-                    if (cells.length > 0
-                            && submitWorkspaceDwindle(entry.next, cells, true, { fallback: null, terminal: true }) === 0
-                            && entry.next.pendingRevision) {
-                        const rev = String(entry.next.pendingRevision);
-                        const desktopId = String(desktop.id);
-                        for (const c of cells) {
-                            const member = entry.next.windows[c.id];
-                            if (member && Tiling.alive(member.window)) {
-                                workspaceFloatingBaselines[c.id] = {
-                                    window: member.window,
-                                    desktopId: desktopId,
-                                    activity: activity,
-                                    floating: cloneRect(member.floating),
-                                    pendingRevision: rev
-                                };
-                            }
-                        }
-                    }
+                    fallbackRollbackFloating(entry.next, cells);
                 }
             }
         }
@@ -3252,7 +3484,8 @@ Item {
             if (!output || Workspace.screens.indexOf(output) < 0) {
                 return;
             }
-            const desktop = Workspace.currentDesktopForScreen(output);
+            const desktop = (request?.desktop ? resolveLiveDesktop(request.desktop) : null)
+                || Workspace.currentDesktopForScreen(output);
             const activity = String(Workspace.currentActivity);
             if (!desktop) {
                 return;
@@ -3277,13 +3510,14 @@ Item {
                 }
                 const newcomers = Tiling.stackCandidates(Workspace.stackingOrder, null, desktop, activity, output)
                     .filter(c => !existing.windows[String(c.internalId)]
+                        && !holds(c) && !nativeKeeps(c)
                         && !isWorkspaceDeclined(c, desktop, output)
                         && Placement.settled(root.requestedRect(c), root.frameRect(c)));
                 for (let i = 0; i < newcomers.length; ++i) {
                     if (workspaceDwindleViews[key] !== existing) {
                         break;
                     }
-                    addWorkspaceDwindleWindow(newcomers[i], null);
+                    addWorkspaceDwindleWindow(newcomers[i], null, false);
                 }
                 refitWorkspaceLayouts();
                 reportSession();
@@ -3602,6 +3836,11 @@ Item {
         // Only a live session's view is read; both resets hand in a session that is off, so
         // the script's teardown reads nothing of KWin here (see going).
         function reportSession() {
+            // Teardown runs while the script context is being destroyed, and the provider is
+            // already retired. Reading KWin objects here can crash the compositor.
+            if (root.going) {
+                return;
+            }
             pruneWorkspaceDwindleViews();
             for (const view of Object.values(workspaceDwindleViews)) {
                 if (!view.pendingRevision) {

@@ -602,7 +602,9 @@ rows the workspaces are added and removed in KWin's linear order and the grid re
 On a backend with `applyWorkspaceLayout`, the placement provider plans all eligible frames
 before applying a desktop layout. Dwindle splits the focused leaf and uses decorated minimums
 to try an unequal split, the alternate axis, and then space from an ancestor. Closing a window
-expands its sibling into the vacated parent while keeping other branches in place.
+expands its sibling into the vacated parent when the sibling's decorated minimum fits there,
+while keeping other branches in place. When it does not fit, the survivor keeps its cell until
+a later refit succeeds.
 Master/Stack keeps one configurable master and equal stack rows; a lone window fills the work
 area. Assign **Plasma Fusion: Promote Window to Master** to swap the focused stack window
 with the master.

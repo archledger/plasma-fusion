@@ -76,7 +76,7 @@ function fits(rect, minimum) {
 
 function sameCoordinate(a, b) {
     return Number.isFinite(a) && Number.isFinite(b)
-        && Math.abs(a - b) <= Number.EPSILON * 8 * Math.max(1, Math.abs(a), Math.abs(b));
+        && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 }
 
 function sameRect(a, b) {
@@ -149,7 +149,9 @@ function describeRoute(tree, currentCells, focusedId, area, gap, minimumFor) {
         const b = second.rect;
         const wide = b.x > a.x;
         const split = plannedSplit(first, second, wide, span(a, wide), gap);
-        split.rect = { x: a.x, y: a.y, width: b.x + b.width - a.x, height: b.y + b.height - a.y };
+        split.rect = wide
+            ? { x: a.x, y: a.y, width: a.width + gap + b.width, height: a.height }
+            : { x: a.x, y: a.y, width: a.width, height: a.height + gap + b.height };
         const [expectedFirst, expectedSecond] = splitRects(split.rect, wide, split.preferred, gap);
         if (!sameRect(a, expectedFirst) || !sameRect(b, expectedSecond)) {
             return null;

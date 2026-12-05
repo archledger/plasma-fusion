@@ -21,6 +21,11 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+_scenario_config_dir = None
+if len(sys.argv) == 3 and sys.argv[2] == "desktop-layout-workspace-dwindle":
+    _scenario_config_dir = TemporaryDirectory(prefix="fusion-workspace-dwindle-")
+    os.environ["XDG_CONFIG_HOME"] = _scenario_config_dir.name
+
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer, QUrl, Slot, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlContext, QQmlEngine

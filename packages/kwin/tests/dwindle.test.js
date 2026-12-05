@@ -185,4 +185,15 @@ for (let burst = 0; burst < 80; burst++) {
 assert.equal(accepted + rejected, 1440);
 assert.ok(accepted && rejected, "stress run exercises both admission outcomes");
 console.log(`Dwindle admission stress: ${accepted} accepted, ${rejected} rejected`);
+
+// Fractional outputs: parent reconstruction stays inside tolerance after a clamped split.
+{
+    const fracArea = rect(1920, 0, 1000.8, 1000);
+    const fracMin = { a: { width: 900, height: 100 }, b: { width: 50, height: 100 }, c: { width: 40, height: 100 } };
+    const firstFrac = planEntry(["a", "b"], "a", fracArea, gap, id => fracMin[id]);
+    assert.ok(firstFrac, "fractional entry must fit");
+    const secondFrac = planInsertion(firstFrac.tree, firstFrac.cells, "b", "c", fracArea, gap, id => fracMin[id]);
+    assert.ok(secondFrac, "fractional insertion must still recognize snapshot and split second leaf");
+}
+
 console.log("dwindle.test.js: ok");
