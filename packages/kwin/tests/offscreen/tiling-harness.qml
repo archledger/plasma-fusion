@@ -80,6 +80,7 @@ Item {
     property var snapshot: ({})
     property var script: null
     property var tileShortcut: null
+    property string widthLane: ""
     property var stackWindows: []
     property var master: null
     property var winA: null
@@ -100,7 +101,7 @@ Item {
             return null;
         }
         for (let i = 0; i < script.data.length; ++i) {
-            const child = script.data[i];
+            const child = script.data[i]?.item || script.data[i];
             if (child && child.name === name) {
                 return child;
             }
@@ -134,6 +135,7 @@ Item {
     QtObject {
         id: facade
         property var placeStackWindow: null
+        property var resizeMasterWidth: null
         property bool refuseCreate: false
         property bool refuseAdmit: false
         // The token the mock grants, as the fork writes one (a braced UUID), and what
@@ -550,6 +552,15 @@ Item {
     }
 
     Component.onCompleted: {
+        if (scenario === "master-width") {
+            try {
+                runMasterWidth();
+            } catch (e) {
+                fail("master width threw: " + e);
+                done = true;
+            }
+            return;
+        }
         if (scenario === "publication") {
             try {
                 runPublication();
@@ -3697,6 +3708,9 @@ Item {
     // longest delayed call (flush and readRetry, 2 s) that the writer heard nothing but the
     // registration, read-only calls included; the driver reads the calls again after the run.
     function runRefusedProvider() {
+        facade.resizeMasterWidth = function () {
+            fail("a refused writer cannot request width");
+        };
         facade.providerAnswer = "{00000000-0000-0000-0000-000000000000}";
         setupView();
         const floatA = facade.plain(winA.frameGeometry);
@@ -3721,6 +3735,9 @@ Item {
             fail("refused-provider: the script was not made");
             done = true;
             return;
+        }
+        if (shortcutNamed("Plasma Fusion: Toggle Master Column Width")) {
+            fail("a refused writer cannot register the width action even with the capability");
         }
         trackProvider();
         // The legacy transport's calls: the script's evaluateScript DBusCalls.
@@ -4013,6 +4030,296 @@ Item {
                 }
             } }
         ];
+        stepSince = Date.now();
+        stepper.start();
+    }
+
+    function runMasterWidth() {
+        const ws = KWinStubs.Workspace;
+        const narrow = Qt.rect(0, 34, 576, 866);
+        const wide = Qt.rect(0, 34, 864, 866);
+        const widerStart = Qt.rect(0, 34, 1008, 866);
+        // The effective frame need not equal the leaf: use a different origin and size.
+        const target = Qt.rect(1, 35, 862, 864);
+        let answer;
+        let insideResize = false;
+        let nested;
+        const expect = (condition, message) => {
+            if (!condition) {
+                fail(message);
+            }
+        };
+        facade.masterRect = widthLane === "wide start" ? widerStart : narrow;
+        facade.landOnAdmit = true;
+        if (widthLane !== "older") {
+            facade.resizeMasterWidth = function (generation, window, fraction, token) {
+                facadeCalls = facadeCalls.concat([{ op: "resizeMasterWidth", generation: generation,
+                                                    window: window.internalId, fraction: fraction,
+                                                    token: token }]);
+                expect(!insideResize, "a synchronous signal must not enter the width API again");
+                expect(window === master && window === facade.owned && generation === facade.nextGeneration
+                       && token === facade.grantedToken, "resize must address the admitted generation, window and writer");
+                insideResize = true;
+                try {
+                    if (answer === 0 || answer === 6) {
+                        facade.masterRect = { 0.4: narrow, 0.6: wide, 0.7: widerStart }[fraction];
+                    }
+                    if (nested) {
+                        const notify = nested;
+                        nested = null;
+                        notify();
+                    }
+                    if (answer === "throw") {
+                        throw new Error("width call failed unexpectedly");
+                    }
+                    if (answer === 0) {
+                        return { result: 0, target: facade.plain(fraction === 0.6 ? target : facade.masterRect) };
+                    }
+                    return { result: answer };
+                } finally {
+                    insideResize = false;
+                }
+            };
+        }
+        facade.placeStackWindow = function (generation, w, cell) {
+            facadeCalls = facadeCalls.concat([{ op: "placeStackWindow", window: w.internalId }]);
+            if (insideResize) {
+                fail("a nested stack pass must wait until the width call returns");
+                return 3;
+            }
+            w.frameGeometry = cell;
+            return 0;
+        };
+        setup();
+        let winC = null;
+        if (widthLane === "dwindle") {
+            winC = mk({ internalId: "c", resourceClass: "org.fusion.mail",
+                        desktopFileName: "org.fusion.mail.desktop",
+                        frameGeometry: Qt.rect(820, 520, 260, 260) });
+            winC.desktops = [firstDesktop];
+            winC.output = ws.activeScreen;
+            ws.windows = [winC].concat(ws.windows);
+            ws.windowAdded(winC);
+        }
+        const shortcut = shortcutNamed("Plasma Fusion: Toggle Master Column Width");
+        if (widthLane === "older") {
+            expect(!shortcut, "width action must not register without capability and writer");
+            done = true;
+            return;
+        }
+        if (!shortcut) {
+            fail("capable writer must register the width action");
+            done = true;
+            return;
+        }
+        expect(shortcut.sequence === "" && shortcut.text.length > 0, "width action has a label and no default key");
+        const memberList = winC ? [master, winA, winB, winC] : [master, winA, winB];
+        const stackCount = winC ? 3 : 2;
+        const floats = memberList.map(w => facade.plain(w.frameGeometry));
+        const stackWrites = () => calls("placeStackWindow").length;
+        const matches = (w, r) => facade.same(w.frameGeometry, r);
+        const expectSplit = (edge, where) => {
+            if (widthLane === "dwindle") {
+                const expected = edge === 576
+                    ? [Qt.rect(580, 34, 860, 429), Qt.rect(580, 471, 426, 429), Qt.rect(1014, 471, 426, 429)]
+                    : [Qt.rect(868, 34, 572, 429), Qt.rect(868, 471, 282, 429), Qt.rect(1158, 471, 282, 429)];
+                expect(matches(winA, expected[0]) && matches(winB, expected[1]) && matches(winC, expected[2]),
+                       where + ": dwindle places all three members cleanly");
+                return;
+            }
+            expect(winA.frameGeometry.x === edge + 4 && winB.frameGeometry.x === edge + 4
+                && winA.frameGeometry.width === 1440 - edge - 4
+                && winB.frameGeometry.width === 1440 - edge - 4, where + ": both members keep the correct split");
+        };
+        const commit = r => {
+            master.requestedGeometry = r;
+            master.frameGeometry = r;
+        };
+        const press = (result, fraction, notify) => {
+            const count = calls("resizeMasterWidth").length;
+            answer = result;
+            nested = notify;
+            shortcut.activated();
+            const callsNow = calls("resizeMasterWidth");
+            expect(callsNow.length === count + 1 && callsNow[count]?.fraction === fraction,
+                   "one explicit press should request " + fraction + " (result " + result + ")");
+        };
+
+        shortcut.activated();
+        expect(calls("resizeMasterWidth").length === 0, "an untiled view cannot request width");
+        tileShortcut.activated();
+        if (widthLane === "wide start") {
+            expect(calls("createTile")[0]?.width === 0.7, "the alternate uses the wider admission fraction");
+            press(0, 0.4, () => commit(narrow));
+            expectSplit(576, "40% alternate after a 70% start");
+            press(0, 0.7, () => commit(widerStart));
+            expectSplit(1008, "return to the exact wider start");
+            done = true;
+            return;
+        }
+        expect(calls("createTile")[0]?.width === 0.4, "the initial fraction is the admission fraction");
+        if (widthLane === "dwindle") {
+            shortcutNamed("Plasma Fusion: Use Dwindle Layout").activated();
+        }
+        ws.activeWindow = winA;
+        ws.currentActivity = "b";
+        shortcut.activated();
+        expect(calls("resizeMasterWidth").length === 0, "another view cannot request width");
+        ws.currentActivity = "a";
+        ws.currentDesktop = { id: 12 };
+        shortcut.activated();
+        expect(calls("resizeMasterWidth").length === 0, "another desktop cannot request width");
+        ws.currentDesktop = firstDesktop;
+        const otherScreenWindow = mk({ internalId: "other-screen", output: { name: "Virtual-2" } });
+        ws.activeWindow = otherScreenWindow;
+        shortcut.activated();
+        expect(calls("resizeMasterWidth").length === 0, "another output cannot request width");
+        ws.activeWindow = winA;
+        expectSplit(576, "admission");
+
+        const recordCount = calls("record").length;
+        let before = stackWrites();
+        press(6, 0.6, () => {
+            shortcut.activated();
+            ws.screensChanged();
+            ws.screensChanged();
+            expect(stackWrites() === before, "screen events cannot place stack windows while native is busy");
+        });
+        expect(stackWrites() === before + stackCount, "nested screen notifications are deferred as one stack pass");
+        expectSplit(576, "first-call supersession with a staged leaf");
+        before = stackWrites();
+        press(3, 0.6);
+        press("throw", 0.6, () => ws.screensChanged());
+        expect(stackWrites() === before + stackCount, "a throwing native call releases and flushes the in-call gate");
+        before = stackWrites();
+        press(0, 0.6);
+        commit(wide);
+        expectSplit(576, "native cell is not the accepted target");
+        const close = Qt.rect(target.x, target.y, target.width, target.height + 0.0005);
+        commit(close);
+        expect(stackWrites() === before, "almost exact is not a settled receipt");
+        press(0, 0.4, () => commit(narrow));
+        expect(stackWrites() === before, "settling at the applied split does not rewrite the stack");
+        expectSplit(576, "second preset");
+
+        press(0, 0.6);
+        master.fullScreen = true;
+        master.requestedGeometry = null;
+        master.fullScreen = false;
+        master.frameGeometry = target;
+        expect(stackWrites() === before, "missing requested geometry prevents settlement");
+        press(3, 0.4);
+        master.requestedGeometry = wide;
+        expect(stackWrites() === before, "matching committed frame and different request cannot settle");
+        master.requestedGeometry = target;
+        expect(stackWrites() === before + stackCount, "a late matching request settles the receipt kept through Busy");
+        expectSplit(864, "state before committed geometry");
+
+        facade.masterRect = narrow;
+        press("throw", 0.4, () => ws.screensChanged());
+        expectSplit(576, "throwing from an unpinned state must not pin future relayouts");
+        facade.masterRect = wide;
+        ws.screensChanged();
+        expectSplit(864, "restore split before fullscreen test");
+
+        before = stackWrites();
+        press(0, 0.4);
+        master.fullScreen = true;
+        commit(narrow);
+        expect(stackWrites() === before, "matching geometry during fullscreen cannot settle");
+        master.fullScreen = false;
+        expect(stackWrites() === before + stackCount, "fullscreen state alone permits exactly one pass");
+        expectSplit(576, "geometry before fullscreen state");
+
+        before = stackWrites();
+        press(0, 0.6);
+        master.maximizedAboutToChange(1);
+        commit(target);
+        expect(stackWrites() === before, "a pending maximize blocks matching geometry");
+        master.maximizeMode = 1;
+        master.maximizedChanged();
+        master.maximizedAboutToChange(0);
+        expect(stackWrites() === before, "the committed maximize still blocks settlement");
+        master.maximizeMode = 0;
+        master.maximizedChanged();
+        expect(stackWrites() === before + stackCount, "ordinary requested and committed maximize modes settle once");
+        expectSplit(864, "maximize return");
+
+        const supersededCellA = facade.plain(winA.frameGeometry);
+        before = stackWrites();
+        press(0, 0.4, () => {
+            commit(narrow);
+            ws.screensChanged();
+        });
+        expect(stackWrites() === before + stackCount, "synchronous settlement and a nested relayout share one pass");
+        expectSplit(576, "synchronous narrow receipt");
+        const currentCellA = facade.plain(winA.frameGeometry);
+        winA.requestedGeometry = currentCellA;
+        winA.frameGeometry = supersededCellA;
+        ws.screensChanged();
+        expectSplit(576, "late commit of superseded stack cell keeps membership");
+        winA.requestedGeometry = null;
+        press(0, 0.6);
+        press(6, 0.4);
+        before = stackWrites();
+        commit(target);
+        expect(stackWrites() === before, "supersession discards the earlier accepted receipt");
+        expectSplit(576, "obsolete receipt after supersession");
+        expect(ws.activeWindow === winA, "the width action preserves the active member");
+        expect(calls("record").length === recordCount, "width and mode changes cannot record a float");
+
+        press(0, 0.4);
+        press(0, 0.6);
+        ws.activeWindow = master;
+        before = stackWrites();
+        press(6, 0.4, () => {
+            ws.screensChanged();
+            tileShortcut.activated();
+        });
+        expect(stackWrites() === before, "a deferred pass is dropped when its session ends inside native");
+        expect(memberList.every((w, i) => matches(w, floats[i])),
+               "untoggle restores all exact floats with the receipt still pending");
+        facade.masterRect = narrow;
+        tileShortcut.activated();
+        expect(calls("createTile").length === 2 && facade.owned === master, "the same master starts a new generation");
+        if (widthLane === "dwindle") {
+            shortcutNamed("Plasma Fusion: Use Dwindle Layout").activated();
+        }
+        before = stackWrites();
+        commit(target);
+        expect(stackWrites() === before, "late geometry from the old session cannot reflow the new session");
+        expectSplit(576, "new session");
+        press(0, 0.6, () => commit(target));
+        expect(stackWrites() === before + stackCount, "the new receipt works even with the same master and target");
+        expectSplit(864, "new receipt");
+        const winD = mk({ internalId: "d", resourceClass: "org.fusion.notes",
+                          desktopFileName: "org.fusion.notes.desktop",
+                          frameGeometry: Qt.rect(120, 160, 320, 260) });
+        winD.desktops = [firstDesktop];
+        winD.output = ws.activeScreen;
+        ws.windows = [winD].concat(ws.windows);
+        ws.windowAdded(winD);
+        const manualRectD = Qt.rect(200, 200, 400, 300);
+        winD.requestedGeometry = facade.plain(winD.frameGeometry);
+        winD.frameGeometry = manualRectD;
+        ws.screensChanged();
+        expect(matches(winD, manualRectD), "manual move during pending configure detaches the stack member");
+        winD.requestedGeometry = null;
+        press(6, 0.4);
+        ws.screensChanged();
+        facade.unsettledAnswers = 1;
+        const finalCalls = calls("resizeMasterWidth").length;
+        facade.release(master);
+        shortcut.activated();
+        expect(calls("resizeMasterWidth").length === finalCalls,
+               "a vacated master cannot request width while its tree is ending");
+        facade.treeAlive = false;
+        facade.treeChanged();
+        steps = [{ name: "no width retries", until: () => Date.now() - stepSince >= 300, run: () => {
+            expect(calls("resizeMasterWidth").length === finalCalls, "no deferred callback retries native resize");
+            expect(matches(master, floats[0]),
+                   "native teardown with pending width receipt restores master from previous cell");
+        } }];
         stepSince = Date.now();
         stepper.start();
     }

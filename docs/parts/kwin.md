@@ -2131,11 +2131,11 @@ deliberately defers.
   screen over to the old session's view, so `start()` lays out the captured view, not
   whatever the teardown left current, and the focus goes back to the window the shortcut was
   invoked on.
-- **The divider follows the master**: the stack column's left edge is the master's placed
-  right edge, read from the facade at every relayout (the tile is relative to the output's
-  root, so the native layer rescales it when the geometry changes; a screens change also
-  forces a relayout). A strut change that does not touch the screens heals at the next
-  membership event.
+- **The divider follows the master**: the stack column starts at the master's native cell
+  edge, read from the facade at each relayout. The tile is relative to the output's root,
+  so the native layer rescales it when the geometry changes; a screens change also forces a
+  relayout. A strut change without a screens change heals at the next membership event.
+  After a shortcut width request the divider stays put until that request settles.
 - **Infeasible windows float**: a window whose minimum size exceeds its cell is left
   floating (the defined safe state), not squeezed or dropped - and it stops being managed:
   the tiler never wrote its geometry, its moves are placement memory again, and the untoggle
@@ -2179,9 +2179,8 @@ compared the client minimum alone).
 "Plasma Fusion: Use Master/Stack Layout" and "Plasma Fusion: Use Dwindle Layout" select the
 policy of the session on the view they are invoked on: the desktop, the activity and the active
 window's output, read as the toggle reads them. From another view they change nothing. A
-selection keeps the anchor, its native tile at the configured `MasterFraction`, the members and
-their order. The native tile stays where admission put it, because the controller answers busy
-to a change while it owns the window, so dwindle splits only the area to the anchor's right.
+selection keeps the anchor, its current native tile, the members and their order. Selecting a
+layout does not resize the master; dwindle splits only the area to the anchor's right.
 Only a real change lays the members out again and moves the layout provider's revision. Focus
 moves no frame under either policy. A member the user moves, quick tiles or minimizes leaves the
 stack as before, and closing the anchor or a manual action on it ends the session through the
@@ -2225,10 +2224,23 @@ window (`docs/DEFERRED.md`).
 | Plasma Fusion: Tile Workspace | toggle on/off |
 | Plasma Fusion: Use Master/Stack Layout | the session on this view lays out its stack as master/stack (the default) |
 | Plasma Fusion: Use Dwindle Layout | the session on this view lays out its stack as dwindle |
+| Plasma Fusion: Toggle Master Column Width | toggle the admitted master between its starting width and the alternate on this view |
 | Plasma Fusion: Tile Focus Master | focus the master |
 | Plasma Fusion: Tile Focus Next | next in the cycle (master → stack → master) |
 | Plasma Fusion: Tile Focus Previous | previous in the cycle |
 | Plasma Fusion: Refresh Layout Controls | the bars ask for a read of their requests; it needs no key ("The layout provider's state") |
+
+Assign **Toggle the width of the tiling master column** in **System Settings → Keyboard →
+Shortcuts**, under KWin. It is unbound by default and appears only when KWin provides the
+native `resizeMasterWidth` API and the placement script registers as the native writer.
+Stock KWin and older forks do not register the action.
+
+The starting width is the session's `MasterFraction` when the master was admitted. The
+alternate is 60% if the starting width is at most 50%, otherwise 40%. Each press switches
+from the last width KWin accepted, even if the client committed a different size. The
+divider moves only when the master's committed and requested frames both match the accepted
+target in ordinary window mode. The action preserves focus, applies to either layout, and
+does not change the configured fraction or the floats restored when the session ends.
 
 ### Config (`kwinrc [Script-plasmafusion-placement]`)
 
@@ -2580,7 +2592,7 @@ quick-tile/manual precedence.
 
 ### Deliberately deferred
 
-Runtime master-width adjust and full-width-master (the re-admission dance); swap
+Full-width-master (the re-admission dance); swap
 (release → settle → re-admit); multiple masters; simultaneous per-workspace sessions;
 divider dragging; session memory across toggle/restart; X11 (the native layer refuses
 admission); settings UI; auto-tiling rules; a separate tiler package.
