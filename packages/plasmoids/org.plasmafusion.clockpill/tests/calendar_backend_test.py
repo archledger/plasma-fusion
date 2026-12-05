@@ -1125,6 +1125,29 @@ for why, tiled, mode, target in (("Floating with no target", False, "floating", 
            "layout action: T7 a queued choice, %s, is sent on the prepare's ready frame (%s)" % (why, bar.last()))
     bar.done()
 
+for mode in ("master-stack", "dwindle"):
+    bar = Bar(tiled=False, desktopLayout="dwindle")
+    before = bar.get("mode")
+    reached = bar.to_preparing(mode)
+    taken = reached and bar.take(bar.frame(1, tiled=False, desktopLayout="dwindle",
+                                          **ready(target=False)), lambda: bar.state() == "setting")
+    sent = bar.last()
+    expect(before == "dwindle" and taken and sent.get("scope") == "desktop" and sent.get("mode") == mode
+           and bar.get("mode") == "dwindle" and not bar.said,
+           f"layout action: empty Dwindle stays confirmed while sending a desktop-scoped {mode} choice")
+    frame_after = bar.frame(2, tiled=False, desktopLayout="floating", view=dict(VIEW, desktopId="desktop-2"),
+                            **refusal("set", "stale-context"))
+    expect(taken and bar.take(frame_after, lambda: bar.get("mode") == "floating"),
+           "layout action: a pushed desktop switch cannot confirm the old choice on the new desktop")
+    bar.done()
+
+bar = Bar(tiled=False, desktopLayout="dwindle")
+bar.deliver(bar.frame(2, tiled=False, desktopLayout="unknown-policy"))
+QTest.qWait(20)
+expect(bar.get("mode") == "dwindle" and bar.get("revision") == 1,
+       "layout state: a malformed desktop layout cannot replace a confirmed choice")
+bar.done()
+
 # T8, T9: with no choice queued the action is prepared with the prepare's handle and target;
 # Tiled is blocked, and the prepare's reason presented, only with no target on a floating view. A
 # queued Tiled that is blocked is dropped.

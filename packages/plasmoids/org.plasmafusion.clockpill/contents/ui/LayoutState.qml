@@ -39,6 +39,7 @@ Item {
     readonly property bool capable: d.answer !== null && d.answer.capable
     readonly property var view: d.answer !== null ? d.answer.view : null
     readonly property bool tiled: d.answer !== null && d.answer.tiled
+    readonly property bool desktopLayouts: d.answer !== null && d.answer.desktopLayout !== undefined
     readonly property string refusal: d.refusal
     readonly property string epoch: d.bound !== null ? d.bound.epoch : ""
     readonly property int revision: d.revision
@@ -47,7 +48,8 @@ Item {
     // replaces, so it starts unknown; an intent keeps it until its own first frame or its
     // deadline, so the mode stays on screen while the menu waits for the provider.
     readonly property string mode: d.answer === null ? "unknown"
-        : !capable || view === null ? "unavailable" : tiled ? "tiled" : "floating"
+        : !capable || view === null ? "unavailable"
+        : desktopLayouts ? d.answer.desktopLayout : tiled ? "tiled" : "floating"
 
     // The layout action. It is available while a mode shows and the answering lifetime has not
     // refused the intents as the bar sends them, which it would do to every further choice too.
@@ -259,6 +261,7 @@ Item {
         }
         const view = d.answer.view;
         d.frozen = { epoch: d.bound.epoch, outputName: d.requestedOutput,
+                     desktopLayouts: d.answer.desktopLayout !== undefined,
                      view: { desktopId: view.desktopId, activityId: view.activityId } };
         // The new action has sent nothing: what is still out is an earlier action's (T35).
         d.own = false;
@@ -277,11 +280,12 @@ Item {
         }
     }
 
-    // The user's choice, tiled or floating: queued with a prepare while nothing is prepared, and
+    // The user's choice: queued with a prepare while nothing is prepared, and
     // sent once prepared. A choice while one is queued or a set is out, Tiled while it is blocked,
     // and anything that names no mode are ignored (T36).
     function choose(mode: string): void {
-        if (mode !== "tiled" && mode !== "floating") {
+        if (mode !== "floating" && (d.frozen?.desktopLayouts
+                ? mode !== "master-stack" && mode !== "dwindle" : mode !== "tiled")) {
             return;
         }
         if (d.action === "open") {
@@ -333,14 +337,18 @@ Item {
     // The set for `mode` with the prepare's handle. The menu stays open until the provider has read
     // it: a close first would end the preparation the handle names.
     function sendSet(mode: string, handle: string): bool {
-        const outputName = d.frozen.outputName;
-        return intend({ intent: "set", outputName: outputName, mode: mode, handle: handle }, mode);
+        const request = { intent: "set", outputName: d.frozen.outputName, mode: mode, handle: handle };
+        if (d.frozen.desktopLayouts) {
+            request.scope = "desktop";
+        }
+        return intend(request, mode);
     }
 
     // What a prepared action can send: Floating, or Tiled with an app to tile or on a tiled view.
     // Re-selecting the mode shown is sent too: the provider decides, not a mode that may lag it.
     function sendable(mode: string, target: bool, answer: var): bool {
-        return mode === "floating" || target || (answer !== null && answer.tiled);
+        return mode === "floating" || target
+            || (answer !== null && (answer.tiled || answer.desktopLayout !== undefined));
     }
 
     // The action's decisions read the state itself, never the properties bound to it: a call can
@@ -368,7 +376,8 @@ Item {
     }
 
     function floatingView(answer: var): bool {
-        return answer !== null && answer.capable && answer.view !== null && !answer.tiled;
+        return answer !== null && answer.capable && answer.view !== null && !answer.tiled
+            && answer.desktopLayout === undefined;
     }
 
     // Where the action is left once `answer` leaves nothing to act on - no mode shown, or a
@@ -484,17 +493,22 @@ Item {
         }
         if (frame.status === "offline") {
             return frame.capable === false && frame.view === null && frame.tiled === false
-                && frame.refused === undefined ? frame : null;
+                && frame.refused === undefined && frame.desktopLayout === undefined ? frame : null;
         }
         if (frame.status !== "online") {
             return null;
         }
         if (frame.refused !== undefined) {
             return typeof frame.refused === "string" && frame.refused.length > 0
-                && frame.refused.length <= 64 ? frame : null;
+                && frame.refused.length <= 64 && frame.desktopLayout === undefined ? frame : null;
         }
         if (typeof frame.capable !== "boolean" || typeof frame.tiled !== "boolean" || !ownView(frame.view)
                 || (frame.tiled && (!frame.capable || frame.view === null))) {
+            return null;
+        }
+        if (frame.desktopLayout !== undefined && (!frame.capable || frame.view === null
+                || (frame.desktopLayout !== "floating" && frame.desktopLayout !== "master-stack"
+                    && frame.desktopLayout !== "dwindle"))) {
             return null;
         }
         return frame;
@@ -599,7 +613,7 @@ Item {
             return;
         }
         const answer = frame.refused !== undefined ? null
-            : { capable: frame.capable, view: frame.view, tiled: frame.tiled };
+            : { capable: frame.capable, view: frame.view, tiled: frame.tiled, desktopLayout: frame.desktopLayout };
         d.revision = frame.revision;
         d.taken = true;
         const before = d.action;

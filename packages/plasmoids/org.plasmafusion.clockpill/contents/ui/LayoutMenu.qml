@@ -31,6 +31,7 @@ FocusScope {
 
     // The layout state's mode: the confirmed row is that mode's.
     required property string mode
+    property bool desktopLayouts: false
     // Tiled needs an app window to tile, and the prepare found none on a floating view.
     property bool tiledBlocked: false
     // The choice queued or sent, and whether one is awaited: the rows then wait, the chosen one
@@ -47,7 +48,7 @@ FocusScope {
 
     // An input that counts: the first prepares.
     signal inputReported()
-    // A choice, tiled or floating.
+    // A choice from the visible rows.
     signal chosen(string mode)
     // Escape: the user's close.
     signal closeRequested()
@@ -73,7 +74,7 @@ FocusScope {
     readonly property color hoverFill: Qt.rgba(textColor.r, textColor.g, textColor.b, 0.07)
 
     // The rows in order, for the keys that move between them.
-    readonly property var rowItems: [floatingRow, tiledRow]
+    readonly property var rowItems: desktopLayouts ? [floatingRow, masterStackRow, dwindleRow] : [floatingRow, tiledRow]
     readonly property var navigationKeys: [Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End, Qt.Key_Tab, Qt.Key_Backtab]
     readonly property var choosingKeys: [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_Select]
 
@@ -104,7 +105,7 @@ FocusScope {
     // reason for the pointer. A row focused already would keep the reason it had (QQuickItem), so
     // its focus is taken first.
     function focusConfirmed(byKeyboard: bool): void {
-        const row = menu.mode === "tiled" ? tiledRow : floatingRow;
+        const row = menu.rowItems.find(item => item.mode === menu.mode) || floatingRow;
         row.focus = false;
         row.forceActiveFocus(byKeyboard ? Qt.TabFocusReason : Qt.MouseFocusReason);
     }
@@ -176,7 +177,20 @@ FocusScope {
         MenuRow {
             id: tiledRow
             mode: "tiled"
+            visible: !menu.desktopLayouts
             text: i18nc("@item:inmenu layout menu, the dynamic tiler arranges this workspace's windows", "Tiled")
+        }
+        MenuRow {
+            id: masterStackRow
+            mode: "master-stack"
+            visible: menu.desktopLayouts
+            text: i18nc("@item:inmenu workspace layout with a master column and vertical stack", "Master/Stack")
+        }
+        MenuRow {
+            id: dwindleRow
+            mode: "dwindle"
+            visible: menu.desktopLayouts
+            text: i18nc("@item:inmenu workspace layout with a recursively split stack", "Dwindle")
         }
     }
 

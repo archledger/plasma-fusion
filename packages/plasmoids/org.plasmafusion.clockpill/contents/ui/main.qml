@@ -702,6 +702,7 @@ PlasmoidItem {
                 anchors.verticalCenter: parent.verticalCenter
                 mode: layoutState.mode
                 level: root.layoutLevel
+                desktopLayouts: layoutState.desktopLayouts
                 metrics: m
                 color: root.textColor
                 location: Plasmoid.location
@@ -983,6 +984,7 @@ PlasmoidItem {
             focus: true
             sourceComponent: LayoutMenu {
                 mode: layoutState.mode
+                desktopLayouts: layoutState.desktopLayouts
                 tiledBlocked: layoutState.tiledBlocked
                 choice: layoutState.actionChoice
                 pending: layoutState.actionPending

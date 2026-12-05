@@ -142,6 +142,10 @@ assert.deepStrictEqual(occupancy(ids(2), []), [false, false]);
 assert.deepStrictEqual(occupancy(ids(2), [win(undefined)]), [false, false], "a window without a desktop list");
 
 // ---- plan: one empty desktop at the end, other empty ones go (GNOME's WorkspaceTracker)
+assert.deepStrictEqual(plan(ids(4), [true, false, false, false], ["d0"], 0,
+                            id => id === "d3" ? "dwindle" : "floating"),
+                       { append: false, remove: ["d2"] },
+                       "an opted-in desktop stays after the last window closes and the user switches away");
 assert.deepStrictEqual(planOf("x", ["d0"]), { append: true, remove: [] }, "the last desktop filled: one is added");
 assert.deepStrictEqual(planOf("x.", ["d0"]), { append: false, remove: [] }, "steady state");
 assert.deepStrictEqual(planOf("x..", ["d0"]), { append: false, remove: ["d2"] }, "a second empty one at the end goes");

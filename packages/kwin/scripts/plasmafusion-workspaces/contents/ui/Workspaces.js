@@ -110,7 +110,7 @@ function firstToKeep(configured, automatic) {
 //   remove: the ids of the empty desktops to remove, last first.
 // Kept besides those: the empty desktop right after the last occupied one (the one to move windows
 // to) and the first keepFirst desktops.
-function plan(desktopIds, occupied, currentIds, keepFirst) {
+function plan(desktopIds, occupied, currentIds, keepFirst, savedLayout) {
     const n = desktopIds.length;
     const keep = keepCount(keepFirst);
     let lastOccupied = -1;
@@ -128,6 +128,10 @@ function plan(desktopIds, occupied, currentIds, keepFirst) {
     for (let i = n - 1; i >= 0; --i) {
         const id = desktopIds[i];
         if (occupied[i] || i < keep || i === trailing || current[id]) {
+            continue;
+        }
+        const layout = savedLayout ? savedLayout(id) : "";
+        if (layout === "master-stack" || layout === "dwindle") {
             continue;
         }
         remove.push(id);

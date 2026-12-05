@@ -16,7 +16,10 @@ tree's .local/share/kwin.
 """
 import os
 import re
+import subprocess
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer, QUrl, Slot, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
@@ -81,6 +84,22 @@ class KWinScript(QObject):
 here = os.path.dirname(os.path.abspath(__file__))
 repo = os.path.abspath(os.path.join(here, "..", "..", "..", ".."))
 packages_kwin = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(repo, "packages", "kwin")
+
+if sys.argv[2:] == ["desktop-layout"]:
+    with TemporaryDirectory(prefix="fusion-desktop-layout-") as directory:
+        config_dir = Path(directory)
+        env = dict(os.environ, XDG_CONFIG_HOME=directory)
+        command = [sys.executable, __file__, packages_kwin]
+        subprocess.run([*command, "desktop-layout-write"], env=env, timeout=30, check=True)
+        settings = config_dir / "plasmafusion-layouts.ini"
+        assert "11=dwindle" in settings.read_text(), "Dwindle was not written to the settings file"
+        settings.write_text(settings.read_text() + "12=invalid\n")
+        subprocess.run([*command, "desktop-layout-read"], env=env, timeout=30, check=True)
+        subprocess.run([*command, "desktop-layout-fresh"],
+                       env=dict(env, XDG_CONFIG_HOME=str(config_dir / "fresh")), timeout=30, check=True)
+        subprocess.run([*command, "desktop-layout-lifecycle"],
+                       env=dict(env, XDG_CONFIG_HOME=str(config_dir / "lifecycle")), timeout=30, check=True)
+    sys.exit(0)
 
 failures = []
 
@@ -203,6 +222,23 @@ def retire(instance, name):
     app.processEvents()
     thrown = [message for message in messages[before_retire:] if "TypeError" in message]
     check(not thrown, "%s: the script went without a throw, got %s" % (name, thrown))
+
+
+if len(sys.argv) == 3 and sys.argv[2].startswith("desktop-layout-"):
+    scenario = sys.argv[2]
+    before = len(messages)
+    instance = run_harness({"scenario": scenario})
+    for problem in list(instance.property("problems").toVariant() or []):
+        failures.append(str(problem))
+    instance.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    thrown = [m for m in messages[before:] if "TypeError" in m or "ReferenceError" in m]
+    check(not thrown, f"{scenario}: the script went without a throw, got {thrown}")
+    if failures:
+        sys.exit("\n".join(failures))
+    print(f"{scenario}: ok")
+    sys.exit(0)
 
 
 harness = run_harness()
@@ -725,4 +761,5 @@ if failures:
     for failure in failures:
         print("FAIL tiling_lifecycle_test.py: " + failure)
     sys.exit(1)
+subprocess.run([sys.executable, __file__, packages_kwin, "desktop-layout"], timeout=130, check=True)
 print("tiling_lifecycle_test.py: ok")

@@ -27,6 +27,10 @@ function masterTileRect(fraction) {
     return { x: 0, y: 0, width: fraction, height: 1 };
 }
 
+function isDesktopLayout(mode) {
+    return mode === "floating" || mode === "master-stack" || mode === "dwindle";
+}
+
 // The stack column's absolute rects (endpoint-rounded, gap between cells, outer flush).
 // area: the work area {x, y, width, height}; dividerX: the absolute divider x;
 // gap: the pixel gap between stack cells; count: the number of stack windows.

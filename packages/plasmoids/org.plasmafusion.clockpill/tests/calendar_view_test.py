@@ -184,6 +184,7 @@ Item {
         id: control
         mode: MODE
         level: LEVEL
+        Component.onCompleted: if (NAMED) this.desktopLayouts = true
         metrics: metrics
         color: "#141827"
     }
@@ -206,10 +207,11 @@ def expect(condition, message):
         print("FAIL", message)
 
 
-def control_fixture(mode, level=0, rtl=False):
+def control_fixture(mode, level=0, rtl=False, named=False):
     """A fixture holding one control, kept with its component (an object dies with it)."""
     component = QQmlComponent(view.engine())
     component.setData(CONTROL_FIXTURE.replace("MODE", json.dumps(mode)).replace("LEVEL", str(level))
+                      .replace("NAMED", json.dumps(named))
                       .replace("RTL", "true" if rtl else "false").encode(),
                       QUrl.fromLocalFile(str(ui / "LayoutControlFixture.qml")))
     fixture = component.create()
@@ -886,6 +888,7 @@ Item {
     LayoutMenu {
         id: menu
         mode: MODE
+        Component.onCompleted: if (NAMED) this.desktopLayouts = true
         touch: TOUCH
         location: PlasmaCore.Types.LOCATION
         onInputReported: fixture.inputs += 1
@@ -901,11 +904,12 @@ take_focus(menu_view)
 shown_menu = []
 
 
-def menu_fixture(mode, touch=False, location="TopEdge"):
+def menu_fixture(mode, touch=False, location="TopEdge", named=False):
     """A menu in the menu's window, alone there: the one shown before leaves the window."""
     if shown_menu and shown_menu[-1] is not None:
         shown_menu[-1].setParentItem(None)
-    made = window_fixture(menu_view, MENU_FIXTURE.replace("MODE", json.dumps(mode)).replace("TOUCH", "true" if touch else "false")
+    made = window_fixture(menu_view, MENU_FIXTURE.replace("MODE", json.dumps(mode)).replace("NAMED", json.dumps(named))
+                          .replace("TOUCH", "true" if touch else "false")
                           .replace("LOCATION", location), "LayoutMenuFixture.qml")
     shown_menu.append(made)
     return made, prop(made, "menu")
@@ -1229,7 +1233,51 @@ expect(rcheck_at is not None and rlabel_at is not None and near(rcheck_at.x(), i
        and evaluated(rstatus, "effectiveHorizontalAlignment === Text.AlignRight") is True,
        "right to left, the check leads on the left, and the labels and the status line keep to the right")
 QGuiApplication.setLayoutDirection(Qt.LeftToRight)
+named_fixture, named_menu = menu_fixture("master-stack", named=True)
+named_modes = ("floating", "master-stack", "dwindle")
+named_rows = {mode: child(named_menu, "layoutMenu-" + mode) for mode in named_modes}
+evaluated(named_menu, "focusConfirmed(true)")
+QTest.qWait(10)
+expect(all(shown(row) for row in named_rows.values()) and focused(named_menu, named_rows) == "master-stack"
+       and [mode for mode, row in named_rows.items() if evaluated(row, "Accessible.checked")] == ["master-stack"],
+       "the three desktop choices are visible with only the confirmed choice focused and checked")
+QTest.keyClick(menu_view, Qt.Key_End)
+QTest.keyClick(menu_view, Qt.Key_Return)
+expect(focused(named_menu, named_rows) == "dwindle" and listed(named_fixture, "choices") == ["dwindle"]
+       and evaluated(named_rows["master-stack"], "Accessible.checked") is True,
+       "End and Enter submit Dwindle without changing the confirmed choice")
+for mode in named_modes:
+    QTest.mouseClick(menu_view, Qt.LeftButton, Qt.NoModifier, centre(named_rows[mode]))
+expect(listed(named_fixture, "choices") == ["dwindle", *named_modes],
+       "each desktop layout row submits its own mode on click")
 print(f"Layout menu: {control_checks - interactive_checks} checks, {control_failures - interactive_failures} failures")
+
+long_master = "Master column and vertical window stack"
+translations["Master/Stack"] = long_master
+_, named_control = control_fixture("master-stack", rtl=True, named=True)
+translations.clear()
+if named_control is not None:
+    named_label = child(named_control, "layoutLabel")
+    QTest.qWait(10)
+    full_width = named_control.width()
+    measured = prop(named_label, "text")
+    glyph = child(named_control, "layoutGlyph")
+    sizes = [(named_control.width(), span(glyph, named_control), span(named_label, named_control))]
+    labels_fit = measured == long_master and drawn(named_control, True, 0)
+    for mode in ("floating", "dwindle"):
+        named_control.setProperty("mode", mode)
+        QTest.qWait(10)
+        sizes.append((named_control.width(), span(glyph, named_control), span(named_label, named_control)))
+        labels_fit = labels_fit and near(named_control.width(), full_width) and drawn(named_control, True, 0)
+    named_control.setProperty("level", 1)
+    QTest.qWait(10)
+    accessible_name = evaluated(named_control, "Accessible.name")
+    compact = drawn(named_control, True, 1)
+    expect(labels_fit and accessible_name == "Workspace layout: Dwindle" and compact,
+           f"desktop labels reserve the longest translation and name Dwindle in compact mode "
+           f"(label={measured!r}, sizes={sizes}, fit={labels_fit}, name={accessible_name!r}, compact={compact})")
+else:
+    expect(False, "the desktop layout control loads")
 
 for _, item in fixtures:
     item.deleteLater()

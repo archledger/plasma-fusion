@@ -4,6 +4,7 @@
 */
 
 import QtQuick
+import QtCore
 import org.kde.kwin
 import "Workspaces.js" as Workspaces
 
@@ -42,6 +43,14 @@ Item {
     property var owned: ({})
     // KeepFirst's automatic count, taken from the desktops' names when the script starts.
     property int automaticKeep: 0
+
+    Settings {
+        id: layoutSettings
+
+        location: String(StandardPaths.writableLocation(StandardPaths.GenericConfigLocation))
+                  + "/plasmafusion-layouts.ini"
+        category: "DesktopLayouts"
+    }
 
     function log(message) {
         console.info("plasmafusion-workspaces: " + message);
@@ -124,7 +133,10 @@ Item {
             views.push(windowView(windows[i]));
         }
         const occupied = Workspaces.occupancy(ids, views);
-        const wanted = Workspaces.plan(ids, occupied, currentIds(), keepFirst());
+        // Opting in to tiling keeps an empty desktop even after the user switches away.
+        layoutSettings.sync();
+        const wanted = Workspaces.plan(ids, occupied, currentIds(), keepFirst(),
+                                       id => layoutSettings.value(id, "floating"));
         const now = Date.now();
         const decision = Workspaces.decide(wanted, {
             now: now,
