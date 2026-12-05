@@ -4305,6 +4305,9 @@ Item {
         ws.screensChanged();
         expect(matches(winD, manualRectD), "manual move during pending configure detaches the stack member");
         winD.requestedGeometry = null;
+        press(0, 0.4);
+        ws.screensChanged();
+        facade.unsettledAnswers = 1;
         const finalCalls = calls("resizeMasterWidth").length;
         facade.release(master);
         shortcut.activated();
@@ -4314,6 +4317,8 @@ Item {
         facade.treeChanged();
         steps = [{ name: "no width retries", until: () => Date.now() - stepSince >= 300, run: () => {
             expect(calls("resizeMasterWidth").length === finalCalls, "no deferred callback retries native resize");
+            expect(matches(master, floats[0]),
+                   "native teardown with pending width receipt restores master from previous cell");
         } }];
         stepSince = Date.now();
         stepper.start();

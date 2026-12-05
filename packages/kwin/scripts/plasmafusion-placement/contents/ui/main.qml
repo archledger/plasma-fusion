@@ -1399,15 +1399,20 @@ Item {
 
         // The current native cell is also used to return a released master to its float,
         // even when an unsettled width request keeps the stack on the previous divider.
-        function readMasterCell(owner: var): var {
+        // Do not overwrite session.masterTile while a width receipt is still pending: the
+        // master window still stands on the previous cell until that receipt settles.
+        function readMasterCell(owner: var, updateMasterTile: bool): var {
             const tile = apiAvailable && api ? api.masterWindowRect() : null;
             if (!tile || !Number.isFinite(tile.x) || !Number.isFinite(tile.y)
                     || !Number.isFinite(tile.width) || !Number.isFinite(tile.height)
                     || tile.width <= 0 || tile.height <= 0) {
                 return null;
             }
-            owner.masterTile = { x: tile.x, y: tile.y, width: tile.width, height: tile.height };
-            return owner.masterTile;
+            const rect = { x: tile.x, y: tile.y, width: tile.width, height: tile.height };
+            if (updateMasterTile) {
+                owner.masterTile = rect;
+            }
+            return rect;
         }
 
         // Lay out the invoked view. `invoked` is the view captured when the shortcut fired
@@ -1690,7 +1695,7 @@ Item {
                     && entry.maximizeRequested === 0
                     && Placement.same(receipt, root.requestedRect(master))
                     && Placement.same(receipt, root.frameRect(master));
-            const tile = settled || refreshCell ? readMasterCell(owner) : null;
+            const tile = settled || refreshCell ? readMasterCell(owner, Boolean(settled || !width.receipt)) : null;
             let moved = false;
             if (settled && tile) {
                 width.receipt = null;
@@ -1912,7 +1917,7 @@ Item {
             const pass = {};
             stackLayoutPass = pass;
             const area = Workspace.clientArea(Workspace.MaximizeArea, session.output, session.desktop);
-            const tile = knownCell || readMasterCell(layoutSession);
+            const tile = knownCell || readMasterCell(layoutSession, !width || !width.receipt);
             if (!width || !width.pinned) {
                 if (tile) {
                     layoutSession.dividerX = tile.x + tile.width;
