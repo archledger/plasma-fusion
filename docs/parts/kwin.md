@@ -2074,9 +2074,11 @@ deliberately defers.
   one rejoining on restore with its pre-tiling float kept; a window that joins live keeps
   the settle pass: one second after it opens, the memory records its saved float (never the
   cell it sits at - invariant 7 keeps automatic rectangles out), so its next open has a
-  placement even if the user never moves it, and the memory's ignore policy still decides
-  whether anything is recorded (an ignored app's joined window records nothing, settle pass
-  included); the provider's `record()` skips
+  placement even if the user never moves it. The timer can run before the client commits
+  an accepted placement, when the frame still shows its old float. A record carrying that
+  saved float skips manual-move detection; geometry changes still check for a move. The
+  memory's ignore policy still decides whether anything is recorded (an ignored app's
+  joined window records nothing, settle pass included); the provider's `record()` skips
   managed windows and the close of a managed window records nothing (invariant 7: automatic
   rectangles never enter placement memory), and the tiler's own float restores quiet the
   window for the restore's settling second, so a client's late commit of a cell cannot
@@ -2200,7 +2202,9 @@ switch back, untoggle, closing and manually releasing the anchor, a selection be
 anchor's release and the tree's end; the native stack matrix with dwindle selected after each
 enable, whose reentry hooks fire in the enable pass; the `dwindle-reentry` run, a member
 minimized and the anchor released inside the selection's own pass; the `frame-minimum` run, a
-member whose title bar makes it too tall for its cell; an unload with dwindle selected); and a
+member whose title bar makes it too tall for its cell; `stack-open-settlement`, two feasible
+stack placements still pending when the open timer records their floats, followed by snapped
+commits and exact untile; an unload with dwindle selected); and a
 private Wayland session, `packages/kwin/tests/vsession/scenario-adaptive-tiling.sh`. On the
 ThinkPad with kwin 6.8.3-1.fc44.pf1 at scale 1 (2026-12-01) the scenario failed 8 of its 87
 checks against the earlier script (the two actions and the dwindle cells) and passed all 87 with

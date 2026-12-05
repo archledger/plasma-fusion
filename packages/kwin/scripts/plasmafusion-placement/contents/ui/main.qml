@@ -542,8 +542,9 @@ Item {
         // cell and the untoggle would overwrite its move. The tiler's own writes never read
         // as this hand: they run under placing, and they land on the cell the layout assigned,
         // to the output's pixel (the synchronous write and the client's late commit of it
-        // alike; Tiling.isOwnCell).
-        if (tiler.manualMoveOf(w)) {
+        // alike; Tiling.isOwnCell). A settle pass carrying the saved float can run before
+        // the client commits its cell, when the old frame says nothing about a manual move.
+        if (!floatRect && tiler.manualMoveOf(w)) {
             tiler.detachManual(w);
             log("tiling: a member was moved by hand; it floats");
         }
