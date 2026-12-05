@@ -10,9 +10,9 @@ const vm = require("node:vm");
 
 const file = path.join(__dirname, "..", "scripts", "plasmafusion-placement", "contents", "ui", "Dwindle.js");
 const source = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, "");
-const { insert, remove, arrange, planInsertion, planEntry, planRemoval, overflowDesktop } = vm.runInThisContext(`(() => {
+const { insert, remove, arrange, planInsertion, planEntry, planRemoval, resizeCells, overflowDesktop } = vm.runInThisContext(`(() => {
     ${source}
-    return { insert, remove, arrange, planInsertion, planEntry, planRemoval, overflowDesktop };
+    return { insert, remove, arrange, planInsertion, planEntry, planRemoval, resizeCells, overflowDesktop };
 })()`, { filename: file });
 
 const rect = (x, y, width, height) => ({ x, y, width, height });
@@ -194,6 +194,19 @@ console.log(`Dwindle admission stress: ${accepted} accepted, ${rejected} rejecte
     assert.ok(firstFrac, "fractional entry must fit");
     const secondFrac = planInsertion(firstFrac.tree, firstFrac.cells, "b", "c", fracArea, gap, id => fracMin[id]);
     assert.ok(secondFrac, "fractional insertion must still recognize snapshot and split second leaf");
+}
+
+// Resizing from landscape to portrait flips split orientation while preserving leaf order.
+{
+    const land = rect(0, 0, 1000, 800);
+    const port = rect(0, 0, 800, 1000);
+    const minSame = () => ({ width: 200, height: 200 });
+    const initial = planEntry(["a", "b"], "a", land, gap, minSame);
+    assert.ok(initial.cells[1].rect.x > initial.cells[0].rect.x, "landscape starts side-by-side");
+    const resized = resizeCells(initial.tree, initial.cells, land, port, gap, minSame);
+    assert.ok(resized && resized.length === 2);
+    assert.deepEqual(resized.map(c => c.id), ["a", "b"]);
+    assert.ok(resized[1].rect.y > resized[0].rect.y, "portrait refit flips to stacked top/bottom");
 }
 
 console.log("dwindle.test.js: ok");

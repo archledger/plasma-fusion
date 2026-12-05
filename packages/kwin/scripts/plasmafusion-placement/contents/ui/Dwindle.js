@@ -251,12 +251,50 @@ function resizeCells(tree, currentCells, oldArea, area, gap, minimumFor) {
     }
     const route = describeRoute(tree, currentCells, currentCells[0]?.id, oldArea, gap, minimumFor);
     const root = route?.[route.length - 1].node;
-    if (!root || !fits(area, root.minimum)) {
+    if (!root) {
         return null;
     }
-    const cells = [];
-    placeFitted(root, area, gap, cells, true);
-    return cells;
+    function refitNode(node, rect) {
+        if (node.id !== undefined) {
+            return fits(rect, node.minimum) ? [{ id: node.id, rect: rect }] : null;
+        }
+        const preferredAxis = rect.width > rect.height;
+        for (const wide of [preferredAxis, !preferredAxis]) {
+            const avail = span(rect, wide) - gap;
+            if (avail < 2) {
+                continue;
+            }
+            const oldAvail = span(node.rect, wide) - gap;
+            const baseCut = wide === node.wide && oldAvail > 0
+                ? Math.floor(node.preferred * avail / oldAvail)
+                : halfCut(rect, wide, gap);
+            const low = span(node.first.minimum, wide);
+            const high = avail - span(node.second.minimum, wide);
+            const cuts = [];
+            if (low <= high) {
+                cuts.push(Math.max(low, Math.min(baseCut, high)));
+            }
+            cuts.push(baseCut, low, high);
+            const tried = [];
+            for (const raw of cuts) {
+                if (!Number.isFinite(raw) || raw < 1 || raw >= avail || tried.includes(raw)) {
+                    continue;
+                }
+                tried.push(raw);
+                const [firstRect, secondRect] = splitRects(rect, wide, raw, gap);
+                const left = refitNode(node.first, firstRect);
+                if (!left) {
+                    continue;
+                }
+                const right = refitNode(node.second, secondRect);
+                if (right) {
+                    return left.concat(right);
+                }
+            }
+        }
+        return null;
+    }
+    return refitNode(root, area);
 }
 
 function planEntry(ids, focusedId, area, gap, minimumFor) {

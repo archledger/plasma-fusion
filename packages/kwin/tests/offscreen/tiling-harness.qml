@@ -3739,6 +3739,65 @@ Item {
                         ws.outputAreas = ({});
                         ws.outputDesktops = ({});
                         ws.screensChanged();
+
+                        // 10o. User drag detaches workspace-tiled window, survives refit, and updates Floating baseline.
+                        d2.frameGeometry = Qt.rect(520, 140, 420, 300);
+                        d2.requestedGeometry = Qt.rect(520, 140, 420, 300);
+                        const dragPeer = mk({ internalId: "workspace-dwindle-drag-peer",
+                                              frameGeometry: Qt.rect(70, 90, 380, 260),
+                                              requestedGeometry: Qt.rect(70, 90, 380, 260) });
+                        dragPeer.desktops = [firstDesktop];
+                        dragPeer.output = ws.activeScreen;
+                        ws.windows = ws.windows.concat([dragPeer]);
+                        ws.windowAdded(dragPeer);
+                        if (choose(154, "dwindle", d2)?.desktopLayout !== "dwindle"
+                                || dragPeer.frameGeometry.width !== 716) {
+                            fail("desktop must tile d2 and dragPeer before manual drag test");
+                        }
+                        dragPeer.interactiveMoveResizeStarted();
+                        dragPeer.frameGeometry = Qt.rect(240, 180, 460, 320);
+                        dragPeer.requestedGeometry = Qt.rect(240, 180, 460, 320);
+                        dragPeer.interactiveMoveResizeFinished();
+                        if (!facade.same(d2.frameGeometry, ws.maximizeArea)
+                                || !facade.same(dragPeer.frameGeometry, Qt.rect(240, 180, 460, 320))) {
+                            fail("dragging a workspace member must detach it and expand survivor: d2="
+                                 + d2.frameGeometry + " dragPeer=" + dragPeer.frameGeometry);
+                        }
+                        ws.maximizeArea = Qt.rect(0, 34, 1400, 866);
+                        ws.virtualScreenGeometryChanged();
+                        if (!facade.same(d2.frameGeometry, Qt.rect(0, 34, 1400, 866))
+                                || !facade.same(dragPeer.frameGeometry, Qt.rect(240, 180, 460, 320))) {
+                            fail("subsequent refit must not overwrite manually dragged window: dragPeer="
+                                 + dragPeer.frameGeometry);
+                        }
+                        ws.maximizeArea = Qt.rect(0, 34, 1440, 866);
+                        ws.virtualScreenGeometryChanged();
+                        expectLayout(choose(156, "floating", d2), "floating");
+                        if (!facade.same(dragPeer.frameGeometry, Qt.rect(240, 180, 460, 320))) {
+                            fail("switching to Floating must preserve dragged geometry instead of pre-drag baseline: "
+                                 + dragPeer.frameGeometry);
+                        }
+
+                        // 10p. Landscape-to-portrait geometry refit flips workspace Dwindle split orientation.
+                        if (choose(158, "dwindle", d2)?.desktopLayout !== "dwindle"
+                                || dragPeer.frameGeometry.x <= d2.frameGeometry.x) {
+                            fail("explicit layout switch must re-enroll previously dragged peer side-by-side: "
+                                 + d2.frameGeometry + " / " + dragPeer.frameGeometry);
+                        }
+                        ws.activeScreen.geometry = Qt.rect(0, 0, 800, 1000);
+                        ws.maximizeArea = Qt.rect(0, 34, 800, 966);
+                        ws.virtualScreenGeometryChanged();
+                        if (dragPeer.frameGeometry.y <= d2.frameGeometry.y) {
+                            fail("portrait work-area refit must flip Dwindle split vertically: d2="
+                                 + d2.frameGeometry + " dragPeer=" + dragPeer.frameGeometry);
+                        }
+                        expectLayout(choose(160, "floating", d2), "floating");
+                        ws.activeScreen.geometry = Qt.rect(0, 0, 1440, 900);
+                        ws.maximizeArea = Qt.rect(0, 34, 1440, 866);
+                        ws.virtualScreenGeometryChanged();
+                        dragPeer.deleted = true;
+                        ws.windows = ws.windows.filter(window => window !== dragPeer);
+                        ws.windowRemoved(dragPeer);
                     } }
                 ];
                 stepSince = Date.now();
