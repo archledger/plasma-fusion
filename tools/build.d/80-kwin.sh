@@ -70,6 +70,7 @@ test -f "$SRC/scripts/plasmafusion-workspaces/contents/ui/main.qml"
 if command -v node >/dev/null 2>&1; then
   node "$ROOT/packages/kwin/tests/placement.test.js" >/dev/null
   node "$ROOT/packages/kwin/tests/tiling.test.js" >/dev/null
+  node "$ROOT/packages/kwin/tests/dwindle.test.js" >/dev/null
   node "$ROOT/packages/kwin/tests/snap-groups.test.js" >/dev/null
   node "$ROOT/packages/kwin/tests/snap-cycle.test.js" >/dev/null
   node "$ROOT/packages/kwin/tests/snap-directional.test.js" >/dev/null

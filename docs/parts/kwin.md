@@ -597,6 +597,38 @@ Known limits: a workspace that holds another activity's window stays; a window w
 names a workspace that was removed (empty) comes back on the shown one, as in GNOME; with several
 rows the workspaces are added and removed in KWin's linear order and the grid reflows.
 
+## Independent workspace layouts
+
+On a backend with `applyWorkspaceLayout`, the placement provider plans all eligible frames
+before applying a desktop layout. Dwindle splits the focused leaf and uses decorated minimums
+to try an unequal split, the alternate axis, and then space from an ancestor. Closing a window
+expands its sibling into the vacated parent when the sibling's decorated minimum fits there,
+while keeping other branches in place. When it does not fit, the survivor keeps its cell until
+a later refit succeeds.
+Master/Stack keeps one configurable master and equal stack rows; a lone window fills the work
+area. Assign **Plasma Fusion: Promote Window to Master** to swap the focused stack window
+with the master.
+
+Both layouts share the Floating frames captured on entry. A rejected switch leaves the saved
+policy and existing placements in place. For a new Dwindle window that cannot fit, the provider
+looks once through the existing desktops for an empty Dwindle desktop on the same output
+that can fit the window alone. KWin's activation decision determines whether the view follows
+it; background launches announce the destination with a switch action. The provider never
+creates a desktop for overflow. Without a feasible destination, it tells the user to make room
+or choose a desktop.
+
+KWin checks every submitted member before dispatch and fences later Wayland commits by geometry
+request generation. An accepted workspace batch has a settlement revision; it is not settled until
+every member commits its assigned frame. A client acknowledging the current configure but
+committing a different frame makes recovery return to the last settled layout, or to the original
+Floating frames when the tiling attempt never settled. Commits from older requests and newer user
+moves do not trigger that recovery. Dispatch and client settlement are separate results.
+
+The `dwindle.test.js` planner tests include the measured mixed-minimum case.
+The offscreen lifecycle test covers the desktop policy, switching, exact restoration, focus,
+overflow, and mismatched current commits through the placement provider and top-bar request
+contract.
+
 ## Dynamic-tiling feasibility (2026-10-23)
 
 The following paragraphs retain development checkpoints on their identified source baselines.
