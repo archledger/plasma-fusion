@@ -3561,7 +3561,185 @@ Item {
                             && Math.min(aWin.frameGeometry.width, bWin.frameGeometry.width) === 572
                             && Math.max(aWin.frameGeometry.width, bWin.frameGeometry.width) === 860;
                       },
-                      run: () => {} }
+                      run: () => {
+                        for (const tmpId of ["workspace-dwindle-move-noncur", "workspace-dwindle-bg-target"]) {
+                            const w = ws.windows.find(item => String(item.internalId) === tmpId);
+                            if (w) {
+                                w.deleted = true;
+                                ws.windows = ws.windows.filter(item => item !== w);
+                                ws.windowRemoved(w);
+                            }
+                        }
+
+                        // 10k. Maximize/fullscreen detaches member preserving baseline and re-admits on exit.
+                        d2.frameGeometry = Qt.rect(520, 140, 420, 300);
+                        d2.requestedGeometry = Qt.rect(520, 140, 420, 300);
+                        const fsPeer = mk({ internalId: "workspace-dwindle-fs-peer",
+                                            frameGeometry: Qt.rect(80, 90, 360, 260),
+                                            requestedGeometry: Qt.rect(80, 90, 360, 260) });
+                        fsPeer.desktops = [firstDesktop];
+                        fsPeer.output = ws.activeScreen;
+                        ws.windows = ws.windows.concat([fsPeer]);
+                        ws.windowAdded(fsPeer);
+                        if (choose(138, "dwindle", d2)?.desktopLayout !== "dwindle"
+                                || fsPeer.frameGeometry.width !== 716) {
+                            fail("firstDesktop must tile d2 and fsPeer before maximize test");
+                        }
+                        fsPeer.maximizeMode = 3;
+                        fsPeer.maximizedChanged();
+                        if (!facade.same(d2.frameGeometry, ws.maximizeArea)) {
+                            fail("maximizing a member must detach it and expand survivor: " + d2.frameGeometry);
+                        }
+                        fsPeer.maximizeMode = 0;
+                        fsPeer.maximizedChanged();
+                    } },
+                    { name: "unmaximizing re-admits detached member and completes activity/pending/sibling tests",
+                      until: () => {
+                        const fsPeer = ws.windows.find(w => String(w.internalId) === "workspace-dwindle-fs-peer");
+                        return !!fsPeer && fsPeer.frameGeometry.width === 716 && d2.frameGeometry.width === 716;
+                      },
+                      run: () => {
+                        const fsPeer = ws.windows.find(w => String(w.internalId) === "workspace-dwindle-fs-peer");
+                        fsPeer.fullScreen = true;
+                        fsPeer.fullScreenChanged();
+                        if (!facade.same(d2.frameGeometry, ws.maximizeArea)) {
+                            fail("fullscreening a member must detach it and expand survivor");
+                        }
+                        expectLayout(choose(140, "floating", d2), "floating");
+                        fsPeer.fullScreen = false;
+                        fsPeer.fullScreenChanged();
+                        if (!facade.same(fsPeer.frameGeometry, Qt.rect(80, 90, 360, 260))) {
+                            fail("returning desktop to Floating after fullscreen detach must keep saved Floating frame: "
+                                 + fsPeer.frameGeometry);
+                        }
+                        fsPeer.deleted = true;
+                        ws.windows = ws.windows.filter(window => window !== fsPeer);
+                        ws.windowRemoved(fsPeer);
+
+                        // 10l. All-activities baseline & activity-scoped decline/unminimize across activities.
+                        const allA = mk({ internalId: "workspace-dwindle-all-act-base",
+                                          activities: [],
+                                          desktopFileName: "org.fusion.pending-rec",
+                                          frameGeometry: Qt.rect(90, 110, 410, 290),
+                                          requestedGeometry: Qt.rect(90, 110, 410, 290) });
+                        allA.desktops = [firstDesktop];
+                        allA.output = ws.activeScreen;
+                        const blockerA = mk({ internalId: "workspace-dwindle-blocker-a",
+                                              activities: ["a"],
+                                              minSize: { width: 1000, height: 600 },
+                                              frameGeometry: Qt.rect(20, 40, 1020, 620),
+                                              requestedGeometry: Qt.rect(20, 40, 1020, 620) });
+                        blockerA.desktops = [firstDesktop];
+                        blockerA.output = ws.activeScreen;
+                        ws.windows = ws.windows.concat([allA, blockerA]);
+                        ws.windowAdded(allA);
+                        ws.windowAdded(blockerA);
+                        d2.activities = ["b"];
+                        d2.activitiesChanged();
+                        ws.currentActivity = "a";
+                        ws.currentActivityChanged();
+                        if (choose(142, "dwindle", allA)?.desktopLayout !== "dwindle") {
+                            fail("activity a must enter dwindle with allA and blockerA");
+                        }
+                        const declinedB = mk({ internalId: "workspace-dwindle-declined-act",
+                                               activities: [],
+                                               minimized: true,
+                                               minSize: { width: 600, height: 600 },
+                                               frameGeometry: Qt.rect(140, 140, 620, 620),
+                                               requestedGeometry: Qt.rect(140, 140, 620, 620) });
+                        declinedB.desktops = [firstDesktop];
+                        declinedB.output = ws.activeScreen;
+                        ws.windows = ws.windows.concat([declinedB]);
+                        ws.windowAdded(declinedB);
+                        declinedB.minimized = false;
+                        declinedB.minimizedChanged();
+                        if (declinedB.frameGeometry.width === 716) {
+                            fail("declinedB must be declined in full activity a");
+                        }
+                        ws.currentActivity = "b";
+                        ws.currentActivityChanged();
+                    } },
+                    { name: "activity b preserves all-activities baseline and allows unminimize admission",
+                      until: () => {
+                        const allA = ws.windows.find(w => String(w.internalId) === "workspace-dwindle-all-act-base");
+                        const declinedB = ws.windows.find(w => String(w.internalId) === "workspace-dwindle-declined-act");
+                        return !!allA && !!declinedB
+                            && !facade.same(allA.frameGeometry, Qt.rect(90, 110, 410, 290))
+                            && !facade.same(declinedB.frameGeometry, Qt.rect(140, 140, 620, 620));
+                      },
+                      run: () => {
+                        const allA = ws.windows.find(w => String(w.internalId) === "workspace-dwindle-all-act-base");
+                        const declinedB = ws.windows.find(w => String(w.internalId) === "workspace-dwindle-declined-act");
+                        const blockerA = ws.windows.find(w => String(w.internalId) === "workspace-dwindle-blocker-a");
+                        for (const tmp of [declinedB, blockerA]) {
+                            tmp.deleted = true;
+                            ws.windows = ws.windows.filter(window => window !== tmp);
+                            ws.windowRemoved(tmp);
+                        }
+                        const chooseAct = (number, mode, target, actId) => {
+                            const extra = { view: { desktopId: String(firstDesktop.id), activityId: actId } };
+                            const handle = prepareFrom(5, "c5", number, target, popup, extra);
+                            return read([setTo(5, "c5", number + 1, mode, handle,
+                                Object.assign({ scope: "desktop" }, extra))])[5];
+                        };
+                        const resFloatB = chooseAct(144, "floating", allA, "b");
+                        if (resFloatB?.desktopLayout !== "floating"
+                                || !facade.same(allA.frameGeometry, Qt.rect(90, 110, 410, 290))) {
+                            fail("returning all-activities window to Floating from activity b must restore original baseline: "
+                                 + allA.frameGeometry + " res=" + canonical(resFloatB));
+                        }
+
+                        // 10m. Pending Floating restore suppresses placement record past quietMillis.
+                        ws.currentActivity = "a";
+                        ws.currentActivityChanged();
+                        p.viewsMoved();
+                        if (choose(146, "dwindle", allA)?.desktopLayout !== "dwindle") {
+                            fail("activity a must re-enter dwindle for pending-restore record guard test");
+                        }
+                        facade.deferNextWorkspaceCommit = true;
+                        facade.deferWorkspaceRestore = true;
+                        expectLayout(choose(148, "floating", allA), "floating");
+                        const pendingRestoreRev = facade.deferredWorkspaceRevision;
+                        allA.frameGeometry = Qt.rect(0, 34, 1440, 866);
+                        allA.requestedGeometry = Qt.rect(0, 34, 1440, 866);
+                        script.record(allA, "org.fusion.pending-rec");
+                        if (script.apps["org.fusion.pending-rec"]) {
+                            fail("pending Floating restore must suppress placement record of tiled frame");
+                        }
+                        facade.workspaceLayoutStatuses[pendingRestoreRev] = 1;
+                        facade.workspaceLayoutSettled(pendingRestoreRev);
+
+                        // 10n. Sibling output showing another desktop still tiles windows on request.desktop.
+                        d2.activities = [];
+                        d2.activitiesChanged();
+                        allA.deleted = true;
+                        ws.windows = ws.windows.filter(window => window !== allA);
+                        ws.windowRemoved(allA);
+                        ws.screens = [ws.activeScreen, second];
+                        ws.outputAreas = { "Virtual-2": Qt.rect(1440, 34, 1440, 866) };
+                        ws.outputDesktops = { "Virtual-1": firstDesktop, "Virtual-2": otherDesktop };
+                        ws.screensChanged();
+                        const hiddenSib = mk({ internalId: "workspace-dwindle-hidden-sib",
+                                               frameGeometry: Qt.rect(1500, 100, 400, 300),
+                                               requestedGeometry: Qt.rect(1500, 100, 400, 300) });
+                        hiddenSib.desktops = [firstDesktop];
+                        hiddenSib.output = second;
+                        ws.windows = ws.windows.concat([hiddenSib]);
+                        ws.windowAdded(hiddenSib);
+                        if (choose(150, "dwindle", d2)?.desktopLayout !== "dwindle"
+                                || !facade.same(hiddenSib.frameGeometry, Qt.rect(1440, 34, 1440, 866))) {
+                            fail("sibling output showing another desktop must still tile windows assigned to request.desktop: "
+                                 + hiddenSib.frameGeometry);
+                        }
+                        expectLayout(choose(152, "floating", d2), "floating");
+                        hiddenSib.deleted = true;
+                        ws.windows = ws.windows.filter(window => window !== hiddenSib);
+                        ws.windowRemoved(hiddenSib);
+                        ws.screens = [ws.activeScreen];
+                        ws.outputAreas = ({});
+                        ws.outputDesktops = ({});
+                        ws.screensChanged();
+                    } }
                 ];
                 stepSince = Date.now();
                 stepper.start();
