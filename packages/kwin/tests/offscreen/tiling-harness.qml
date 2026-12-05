@@ -3064,6 +3064,7 @@ Item {
         };
         const a = open("desktop-a", floatA);
         let b, c, d, alternate, refused, remote, duplicate, capped, peer, replacement;
+        let transferRestoreRan = false;
         const cappedFloat = Qt.rect(1560, 200, 400, 360);
         const activate = w => {
             ws.activeWindow = w;
@@ -3082,7 +3083,7 @@ Item {
                 b = open("desktop-b", floatB);
             } },
             { name: "a state-only configure outlasts the quick retry budget",
-              until: () => Date.now() - stepSince >= 180, run: () => {
+              until: () => resizeCalls >= 3 && Date.now() - stepSince >= 180, run: () => {
                 expect(resizeCalls >= 3 && facade.same(a.requestedGeometry, full),
                        "Busy did not change the master's requested or committed frame");
                 busy = 0;
@@ -3257,13 +3258,19 @@ Item {
                        "the previously refused window fills the narrower work area");
                 alternate.output = ws.activeScreen;
                 const handle = prepare(5, "c5", 10, alternate, popup);
+                let restoreMoved = false;
                 facade.onRestore = () => {
                     alternate.normalWindow = false;
                     alternate.desktops = [ws.desktops[1]];
+                    restoreMoved = true;
                 };
-                read([choose(11, "floating", handle)]);
+                const restoreFrames = read([choose(11, "floating", handle)]);
+                expect(restoreFrames[5]?.completion?.result === "done" && restoreMoved
+                       && alternate.desktops[0] === ws.desktops[1],
+                       "Floating reached restore callback cleanly");
                 expect(ws.activeWindow !== alternate && ws.currentDesktop === firstDesktop,
                        "Floating must not reactivate a dialog that left the captured desktop");
+                facade.onRestore = null;
                 let checkRefusal = "";
                 provider.applier({
                     mode: "dwindle", scope: "desktop", window: alternate,
@@ -3272,6 +3279,52 @@ Item {
                 }, (result, reason) => { checkRefusal = result + ":" + reason; });
                 expect(checkRefusal === "refused:target-departed" && query(12)?.desktopLayout === "floating",
                        "desktop layout refuses when request.check rejects before committing");
+                alternate.normalWindow = true;
+                alternate.output = second;
+                ws.outputAreas = ({});
+                ws.screensChanged();
+                refuseFull = 0;
+                capped.desktops = [firstDesktop];
+                capped.output = ws.activeScreen;
+                capped.maxSize = Qt.size(10000, 10000);
+                read([choose(14, "master-stack", prepare(5, "c5", 13, capped, popup))]);
+            } },
+            { name: "persistent session on active view", until: () => facade.owned === capped, run: () => {
+                // Move alternate onto firstDesktop without windowAdded and activate it.
+                alternate.output = ws.activeScreen;
+                alternate.desktops = [firstDesktop];
+                activate(alternate);
+            } },
+            { name: "same-view reconcile enrolls cross-desktop arrival",
+              until: () => rectIs(alternate.frameGeometry, 580, 34, 860, 866), run: () => {
+                expect(rectIs(alternate.frameGeometry, 580, 34, 860, 866),
+                       "cross-desktop arrival without windowAdded splits on the active persistent view");
+                // Switch to second desktop; let LayoutProvider.viewsMoved update before prepare().
+                ws.currentDesktop = ws.desktops[1];
+                ws.currentDesktopChanged();
+                alternate.desktops = [ws.desktops[1]];
+                commit(alternate, alternate.frameGeometry);
+                activate(alternate);
+            } },
+            { name: "layout menu prepares second desktop after switch",
+              until: () => query(15)?.view?.desktopId === "12", run: () => {
+                expect(facade.owned === capped,
+                       "original persistent session stays active on first desktop before transfer");
+                facade.onRestore = () => {
+                    transferRestoreRan = true;
+                    ws.currentDesktop = firstDesktop;
+                    ws.currentDesktopChanged();
+                };
+                read([choose(17, "master-stack",
+                             prepare(5, "c5", 16, alternate, popup,
+                                     { view: { desktopId: String(ws.desktops[1].id), activityId: "a" } }))]);
+            } },
+            { name: "transfer preserves target desktop and focus across restore",
+              until: () => facade.owned === alternate, run: () => {
+                facade.onRestore = null;
+                expect(transferRestoreRan && ws.currentDesktop === ws.desktops[1]
+                       && ws.activeWindow === alternate,
+                       "session transfer restores target desktop and focus when old master restore switches desktops");
             } }
         ];
         stepSince = Date.now();

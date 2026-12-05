@@ -1840,9 +1840,26 @@ Item {
                 if (!vacated() && (session.persistent || request)) {
                     const converting = !session.persistent;
                     session.persistent = true;
-                    if (Tiling.setSessionPolicy(session, policy) === "changed" || converting) {
-                        relayout();
-                        reportSession();
+                    const changedPolicy = Tiling.setSessionPolicy(session, policy) === "changed";
+                    const newcomers = Tiling.stackCandidates(Workspace.stackingOrder, session.master, desktop, activity, output)
+                        .filter(c => !manages(c) && !holds(c) && !nativeKeeps(c)
+                            && manualFloats[String(c.internalId)] !== desktopId);
+                    let enrolled = false;
+                    for (let i = 0; i < newcomers.length; ++i) {
+                        if (!session.active || vacated()) {
+                            break;
+                        }
+                        if (addWindow(newcomers[i], null)) {
+                            enrolled = true;
+                        }
+                    }
+                    if (session.active && !vacated()) {
+                        if ((changedPolicy || converting) && !enrolled) {
+                            relayout();
+                        }
+                        if (changedPolicy || converting || enrolled) {
+                            reportSession();
+                        }
                     }
                 }
                 return;
@@ -1862,7 +1879,7 @@ Item {
                 return;
             }
             if (session.active) {
-                untoggleKeepingFocus(focused);
+                untoggleKeepingFocus(preferred, desktop);
             }
             const viewCurrent = () => !root.going && Workspace.screens.indexOf(output) >= 0
                 && viewOutput(Workspace.activeWindow) === output
@@ -1899,12 +1916,21 @@ Item {
 
         // The native restore raises its window. Put focus back only when that action took it
         // and the original focus still belongs to the same visible view.
-        function untoggleKeepingFocus(focus: var): void {
+        function untoggleKeepingFocus(focus: var, targetDesktop: var): void {
             const previous = session.master;
-            const output = viewOutput(focus);
-            const desktop = output ? Workspace.currentDesktopForScreen(output) : null;
+            const previousDesktop = session.desktop;
+            const output = viewOutput(focus) || (targetDesktop ? Workspace.activeScreen : null);
+            const desktop = targetDesktop || (output ? Workspace.currentDesktopForScreen(output) : null);
             const activity = String(Workspace.currentActivity);
             untoggle();
+            const switchedToPrevious = !!previousDesktop && !!desktop
+                    && !Tiling.desktopMatches(Workspace.currentDesktopForScreen(output), desktop)
+                    && Tiling.desktopMatches(Workspace.currentDesktopForScreen(output), previousDesktop)
+                    && Workspace.desktops.some(d => Tiling.desktopMatches(d, desktop));
+            if (switchedToPrevious && Workspace.screens.indexOf(output) >= 0
+                    && String(Workspace.currentActivity) === activity) {
+                Workspace.currentDesktop = desktop;
+            }
             if (Tiling.alive(focus) && focus !== previous && Workspace.activeWindow === previous
                     && focus.output === output && !focus.minimized && !focus.hidden
                     && Workspace.screens.indexOf(output) >= 0

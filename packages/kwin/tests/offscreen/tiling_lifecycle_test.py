@@ -226,11 +226,15 @@ def retire(instance, name):
 
 if len(sys.argv) == 3 and sys.argv[2].startswith("desktop-layout-"):
     scenario = sys.argv[2]
+    before = len(messages)
     instance = run_harness({"scenario": scenario})
     for problem in list(instance.property("problems").toVariant() or []):
         failures.append(str(problem))
     instance.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    thrown = [m for m in messages[before:] if "TypeError" in m or "ReferenceError" in m]
+    check(not thrown, f"{scenario}: the script went without a throw, got {thrown}")
     if failures:
         sys.exit("\n".join(failures))
     print(f"{scenario}: ok")
