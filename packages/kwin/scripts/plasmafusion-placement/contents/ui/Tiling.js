@@ -58,16 +58,48 @@ function feasibleInCell(minSize, cell) {
 }
 
 function planWorkspaceMasterStack(ids, focusedId, area, gap, fraction, minimumFor) {
+    if (!area || area.width <= 0 || area.height <= 0) {
+        return null;
+    }
     const ordered = ids.includes(focusedId) ? [focusedId, ...ids.filter(id => id !== focusedId)] : ids;
     if (ordered.length === 0) {
         return { tree: null, cells: [] };
     }
-    const dividerX = area.x + Math.round(area.width * fraction);
-    const master = ordered.length === 1 ? area
-        : { x: area.x, y: area.y, width: dividerX - area.x - Math.ceil(gap / 2), height: area.height };
-    const rects = [master, ...stackRects(area, dividerX, gap, ordered.length - 1)];
+    let rects;
+    if (ordered.length === 1) {
+        rects = [{ x: area.x, y: area.y, width: area.width, height: area.height }];
+    } else {
+        const halfGap = Math.ceil(gap / 2);
+        const dividerX = area.x + Math.round(area.width * fraction);
+        const masterWidth = dividerX - area.x - halfGap;
+        const stackX = dividerX + halfGap;
+        const stackWidth = area.x + area.width - stackX;
+        if (masterWidth <= 0 || stackWidth <= 0) {
+            return null;
+        }
+        const stackCount = ordered.length - 1;
+        rects = [{ x: area.x, y: area.y, width: masterWidth, height: area.height }];
+        for (let i = 0; i < stackCount; ++i) {
+            const y0 = area.y + Math.round((area.height * i) / stackCount);
+            const y1 = i === stackCount - 1 ? area.y + area.height
+                : area.y + Math.round((area.height * (i + 1)) / stackCount);
+            const topGap = i === 0 ? 0 : halfGap;
+            const bottomGap = i === stackCount - 1 ? 0 : halfGap;
+            const y = y0 + topGap;
+            const height = y1 - y0 - topGap - bottomGap;
+            if (height <= 0 || y < area.y || y + height > area.y + area.height) {
+                return null;
+            }
+            rects.push({ x: stackX, y: y, width: stackWidth, height: height });
+        }
+    }
+    const inBounds = rect => rect.width > 0 && rect.height > 0
+        && rect.x >= area.x && rect.y >= area.y
+        && rect.x + rect.width <= area.x + area.width
+        && rect.y + rect.height <= area.y + area.height;
     const cells = ordered.map((id, i) => ({ id: id, rect: rects[i] }));
-    return cells.every(cell => feasibleInCell(minimumFor(cell.id), cell.rect)) ? { tree: null, cells: cells } : null;
+    return cells.every(cell => inBounds(cell.rect) && feasibleInCell(minimumFor(cell.id), cell.rect))
+        ? { tree: null, cells: cells } : null;
 }
 
 // The smallest frame KWin lets a window have: its client minimum (minSize) plus its decoration,

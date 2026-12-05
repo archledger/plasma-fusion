@@ -2506,7 +2506,8 @@ Item {
                 });
                 facade.applyWorkspaceLayout = (output, desktop, cells, restoring, token) => {
                     facadeCalls = facadeCalls.concat([{ op: "applyWorkspaceLayout", restoring: restoring }]);
-                    if (output !== ws.activeScreen || !ws.desktops.includes(desktop)
+                    if (!ws.screens.includes(output)
+                            || !ws.desktops.some(d => String(d.id) === String(desktop.id))
                             || token !== facade.grantedToken) {
                         fail("workspace plan must apply to the prepared output and desktop");
                         return 8;
@@ -2960,7 +2961,224 @@ Item {
                     fail("moving the last window off a tiled desktop and deleting it must not break firstDesktop: "
                          + canonical(afterEphemeral2Delete));
                 }
-                done = true;
+                e2.deleted = true;
+                ws.windows = ws.windows.filter(window => window !== e2);
+                ws.windowRemoved(e2);
+                // 1. Desktop wrapper replacement keeps live workspace views intact (Desktop wrapper refresh).
+                choose(54, "dwindle", d2);
+                const wrappedFirst = { id: firstDesktop.id, name: firstDesktop.name };
+                const wrappedOther = { id: otherDesktop.id, name: otherDesktop.name };
+                ws.desktops = [wrappedFirst, wrappedOther];
+                ws.currentDesktop = wrappedFirst;
+                ws.desktopsChanged();
+                ws.maximizeArea = Qt.rect(0, 34, 1280, 866);
+                ws.virtualScreenGeometryChanged();
+                const afterWrapperRefresh = query(56);
+                if (afterWrapperRefresh?.desktopLayout !== "dwindle" || !afterWrapperRefresh.tiled
+                        || d2.frameGeometry.width !== 636 || c2.frameGeometry.width !== 636) {
+                    fail("refreshing desktop wrappers must preserve live workspace views: "
+                         + canonical(afterWrapperRefresh));
+                }
+                ws.maximizeArea = Qt.rect(0, 34, 1440, 866);
+                ws.desktops = [firstDesktop, otherDesktop];
+                ws.currentDesktop = firstDesktop;
+                ws.desktopsChanged();
+                ws.virtualScreenGeometryChanged();
+                // 2. Snapshot isolation + newcomer admission mismatch restores only newcomer and keeps settled view.
+                const newMismatch = mk({ internalId: "workspace-dwindle-new-mismatch",
+                                         frameGeometry: Qt.rect(90, 120, 360, 260),
+                                         requestedGeometry: Qt.rect(90, 120, 360, 260) });
+                newMismatch.desktops = [firstDesktop];
+                newMismatch.output = ws.activeScreen;
+                ws.windows = ws.windows.concat([newMismatch]);
+                facade.mismatchedNextWorkspaceCommit = true;
+                ws.windowAdded(newMismatch);
+                if (!facade.same(newMismatch.frameGeometry, Qt.rect(90, 120, 360, 260))
+                        || query(58)?.desktopLayout !== "dwindle"
+                        || !facade.same(d2.frameGeometry, Qt.rect(0, 34, 716, 866))
+                        || !facade.same(c2.frameGeometry, Qt.rect(724, 34, 716, 866))) {
+                    fail("newcomer mismatch must restore newcomer's float and recover previous settled dwindle: "
+                         + newMismatch.frameGeometry + " / " + d2.frameGeometry + " / " + c2.frameGeometry);
+                }
+                newMismatch.deleted = true;
+                ws.windows = ws.windows.filter(window => window !== newMismatch);
+                ws.windowRemoved(newMismatch);
+                // 3. Infeasible settled tiled fallback during mismatch recovery falls back cleanly to Floating.
+                facade.mismatchedNextWorkspaceCommit = true;
+                c2.minSize = { width: 100, height: 100 };
+                const bumpOnMismatch = r => {
+                    c2.minSize = { width: 1500, height: 100 };
+                };
+                facade.workspaceLayoutMismatch.connect(bumpOnMismatch);
+                choose(60, "master-stack", d2);
+                facade.workspaceLayoutMismatch.disconnect(bumpOnMismatch);
+                const afterInfeasibleRecovery = query(62);
+                if (afterInfeasibleRecovery?.desktopLayout !== "floating" || afterInfeasibleRecovery.tiled !== false
+                        || !facade.same(c2.frameGeometry, Qt.rect(40, 100, 420, 300))
+                        || !facade.same(d2.frameGeometry, Qt.rect(520, 140, 420, 300))) {
+                    fail("infeasible settled fallback on mismatch must cleanly restore Floating: "
+                         + canonical(afterInfeasibleRecovery));
+                }
+                c2.minSize = { width: 1, height: 1 };
+                // 4. activitiesChanged detaches a member that left the view's activity.
+                choose(64, "dwindle", d2);
+                c2.activities = ["b"];
+                c2.activitiesChanged();
+                if (!facade.same(d2.frameGeometry, ws.maximizeArea)) {
+                    fail("moving a member to another activity must detach it and expand the survivor");
+                }
+                c2.deleted = true;
+                ws.windows = ws.windows.filter(window => window !== c2);
+                ws.windowRemoved(c2);
+                // 5. Previously-minimized unowned window joins tiled view when unminimized.
+                const minWin = mk({ internalId: "workspace-dwindle-unminimize",
+                                    minimized: true,
+                                    frameGeometry: Qt.rect(100, 100, 320, 240),
+                                    requestedGeometry: Qt.rect(100, 100, 320, 240) });
+                minWin.desktops = [firstDesktop];
+                minWin.output = ws.activeScreen;
+                ws.windows = ws.windows.concat([minWin]);
+                ws.windowAdded(minWin);
+                minWin.minimized = false;
+                minWin.minimizedChanged();
+                if (d2.frameGeometry.width !== 716 || minWin.frameGeometry.width !== 716) {
+                    fail("unminimizing an unowned window on a tiled desktop must enroll it in the layout");
+                }
+                minWin.deleted = true;
+                ws.windows = ws.windows.filter(window => window !== minWin);
+                ws.windowRemoved(minWin);
+                // 6. Overflow vacancy check ignores windows on other outputs or other activities.
+                foreground.deleted = true;
+                ws.windows = ws.windows.filter(window => window !== foreground);
+                ws.windowRemoved(foreground);
+                const otherOutWin = mk({ internalId: "workspace-dwindle-other-out",
+                                         frameGeometry: Qt.rect(1500, 100, 320, 240),
+                                         requestedGeometry: Qt.rect(1500, 100, 320, 240) });
+                otherOutWin.desktops = [otherDesktop];
+                otherOutWin.output = second;
+                const otherActWin = mk({ internalId: "workspace-dwindle-other-act",
+                                         activities: ["b"],
+                                         frameGeometry: Qt.rect(120, 120, 320, 240),
+                                         requestedGeometry: Qt.rect(120, 120, 320, 240) });
+                otherActWin.desktops = [otherDesktop];
+                otherActWin.output = ws.activeScreen;
+                ws.windows = ws.windows.concat([otherOutWin, otherActWin]);
+                d2.minSize = { width: 1000, height: 600 };
+                const scopedOverflow = mk({ internalId: "workspace-dwindle-scoped-overflow",
+                                            minSize: { width: 600, height: 600 },
+                                            frameGeometry: Qt.rect(80, 80, 620, 620),
+                                            requestedGeometry: Qt.rect(80, 80, 620, 620) });
+                scopedOverflow.desktops = [firstDesktop];
+                scopedOverflow.output = ws.activeScreen;
+                ws.windows = ws.windows.concat([scopedOverflow]);
+                ws.windowAdded(scopedOverflow);
+                if (scopedOverflow.desktops[0] !== otherDesktop
+                        || !facade.same(scopedOverflow.frameGeometry, ws.maximizeArea)) {
+                    fail("overflow must ignore occupants on other outputs or activities: desk="
+                         + scopedOverflow.desktops[0]?.id + " geom=" + scopedOverflow.frameGeometry);
+                }
+                for (const tmp of [scopedOverflow, otherOutWin, otherActWin]) {
+                    tmp.deleted = true;
+                    ws.windows = ws.windows.filter(window => window !== tmp);
+                    ws.windowRemoved(tmp);
+                }
+                d2.minSize = { width: 1, height: 1 };
+                // 7. Background launches assigned to a non-current tiled desktop are admitted there.
+                const bg1 = mk({ internalId: "workspace-dwindle-bg-1",
+                                 frameGeometry: Qt.rect(110, 110, 360, 240),
+                                 requestedGeometry: Qt.rect(110, 110, 360, 240) });
+                bg1.desktops = [otherDesktop];
+                bg1.output = ws.activeScreen;
+                ws.windows = ws.windows.concat([bg1]);
+                ws.windowAdded(bg1);
+                const bg2 = mk({ internalId: "workspace-dwindle-bg-2",
+                                 frameGeometry: Qt.rect(210, 140, 360, 240),
+                                 requestedGeometry: Qt.rect(210, 140, 360, 240) });
+                bg2.desktops = [otherDesktop];
+                bg2.output = ws.activeScreen;
+                ws.windows = ws.windows.concat([bg2]);
+                ws.windowAdded(bg2);
+                if (ws.currentDesktop !== firstDesktop || bg1.frameGeometry.width !== 716
+                        || bg2.frameGeometry.width !== 716) {
+                    fail("background launches assigned to a non-current tiled desktop must tile there without stealing focus: bg1="
+                         + bg1.frameGeometry + " bg2=" + bg2.frameGeometry + " cur=" + ws.currentDesktop?.id);
+                }
+                for (const tmp of [bg1, bg2]) {
+                    tmp.deleted = true;
+                    ws.windows = ws.windows.filter(window => window !== tmp);
+                    ws.windowRemoved(tmp);
+                }
+                // 8. Multi-output desktop policy changes reconcile sibling outputs cleanly.
+                ws.screens = [ws.activeScreen, second];
+                ws.outputAreas = { "Virtual-2": Qt.rect(1440, 34, 1440, 866) };
+                ws.outputDesktops = { "Virtual-1": firstDesktop, "Virtual-2": firstDesktop };
+                ws.screensChanged();
+                const m2 = mk({ internalId: "workspace-dwindle-multi-out",
+                                frameGeometry: Qt.rect(1500, 100, 400, 300),
+                                requestedGeometry: Qt.rect(1500, 100, 400, 300) });
+                m2.desktops = [firstDesktop];
+                m2.output = second;
+                ws.windows = ws.windows.concat([m2]);
+                ws.windowAdded(m2);
+                choose(70, "master-stack", d2);
+                if (!facade.same(m2.frameGeometry, Qt.rect(1440, 34, 1440, 866))) {
+                    fail("changing desktop policy must reconcile the second output's view: " + m2.frameGeometry);
+                }
+                choose(72, "floating", d2);
+                if (!facade.same(m2.frameGeometry, Qt.rect(1500, 100, 400, 300))) {
+                    fail("returning a desktop to Floating must restore windows on all outputs: " + m2.frameGeometry);
+                }
+                m2.deleted = true;
+                ws.windows = ws.windows.filter(window => window !== m2);
+                ws.windowRemoved(m2);
+                ws.screens = [ws.activeScreen];
+                ws.outputAreas = ({});
+                ws.outputDesktops = ({});
+                ws.screensChanged();
+                // 9. Closing an all-activities window removes it from every activity view.
+                d2.activities = ["a"];
+                d2.activitiesChanged();
+                const allAct = mk({ internalId: "workspace-dwindle-all-act",
+                                    activities: [],
+                                    frameGeometry: Qt.rect(60, 80, 360, 260),
+                                    requestedGeometry: Qt.rect(60, 80, 360, 260) });
+                allAct.desktops = [firstDesktop];
+                allAct.output = ws.activeScreen;
+                const bAct = mk({ internalId: "workspace-dwindle-b-act",
+                                  activities: ["b"],
+                                  frameGeometry: Qt.rect(500, 120, 360, 260),
+                                  requestedGeometry: Qt.rect(500, 120, 360, 260) });
+                bAct.desktops = [firstDesktop];
+                bAct.output = ws.activeScreen;
+                ws.windows = ws.windows.concat([allAct, bAct]);
+                ws.windowAdded(allAct);
+                ws.windowAdded(bAct);
+                choose(74, "dwindle", d2);
+                ws.currentActivity = "b";
+                ws.currentActivityChanged();
+                steps = [
+                    { name: "activity b reconciles into dwindle",
+                      until: () => bAct.frameGeometry.width === 716 && allAct.frameGeometry.width === 716,
+                      run: () => {
+                        allAct.deleted = true;
+                        ws.windows = ws.windows.filter(window => window !== allAct);
+                        ws.windowRemoved(allAct);
+                        if (!facade.same(bAct.frameGeometry, ws.maximizeArea)) {
+                            fail("closing allAct on activity b must expand bAct cleanly: bAct=" + bAct.frameGeometry);
+                        }
+                        ws.currentActivity = "a";
+                        ws.currentActivityChanged();
+                    } },
+                    { name: "activity a reflects removal of closed all-activities window",
+                      until: () => facade.same(d2.frameGeometry, ws.maximizeArea),
+                      run: () => {
+                        if (!facade.same(d2.frameGeometry, ws.maximizeArea)) {
+                            fail("d2 on activity a must expand after allAct closed on activity b");
+                        }
+                    } }
+                ];
+                stepSince = Date.now();
+                stepper.start();
                 return;
             }
             if (scenario === "desktop-layout-write" || scenario === "desktop-layout-lifecycle"
