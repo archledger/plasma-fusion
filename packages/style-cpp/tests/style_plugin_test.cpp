@@ -13,6 +13,7 @@
 #include <QApplication>
 #include <QByteArrayView>
 #include <QCoreApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QLibraryInfo>
 #include <QPalette>
@@ -191,10 +192,12 @@ void StylePluginTest::testDarkLightPolarityFromPalette()
     QVERIFY(!PlasmaFusion::StyleConfig::isDarkOption(&opt));
 
     // Null option safely falls back to application palette without crashing.
-    QPalette appLight = qApp->palette();
+    const QPalette originalAppPalette = qApp->palette();
+    QPalette appLight = originalAppPalette;
     appLight.setColor(QPalette::Window, QColor(255, 255, 255));
     qApp->setPalette(appLight);
     QVERIFY(!PlasmaFusion::StyleConfig::isDarkOption(nullptr));
+    qApp->setPalette(originalAppPalette);
 }
 
 void StylePluginTest::testAccentGradientStopsContrast()
@@ -235,6 +238,24 @@ void StylePluginTest::testAccentGradientStopsContrast()
     const auto darkOnBlack = PlasmaFusion::StyleConfig::accentGradientStops(QColor(17, 34, 68), Qt::black);
     QVERIFY(PlasmaFusion::StyleConfig::contrastRatio(darkOnBlack.top, Qt::black) >= 4.5);
     QVERIFY(PlasmaFusion::StyleConfig::contrastRatio(darkOnBlack.bottom, Qt::black) >= 4.5);
+
+    // Light accent (l > 0.85) over mid-gray fg where both poles pass: must keep both stops on the
+    // light side without clamping bounds inversion (std::clamp UB) or flipping bottom to near-black.
+    const QColor midGrayLightSide(118, 118, 118);
+    const auto whiteOnMidGray = PlasmaFusion::StyleConfig::accentGradientStops(Qt::white, midGrayLightSide);
+    QVERIFY(PlasmaFusion::StyleConfig::contrastRatio(whiteOnMidGray.top, midGrayLightSide) >= 4.5);
+    QVERIFY(PlasmaFusion::StyleConfig::contrastRatio(whiteOnMidGray.bottom, midGrayLightSide) >= 4.5);
+    QVERIFY(PlasmaFusion::StyleConfig::relativeLuminance(whiteOnMidGray.top) > PlasmaFusion::StyleConfig::relativeLuminance(midGrayLightSide));
+    QVERIFY(PlasmaFusion::StyleConfig::relativeLuminance(whiteOnMidGray.bottom) > PlasmaFusion::StyleConfig::relativeLuminance(midGrayLightSide));
+
+    // Dark accent (l < 0.05) over mid-gray fg at minContrast 3.0: must keep both stops on the dark
+    // side without clamping bounds inversion (std::clamp UB).
+    const QColor midGrayDarkSide(112, 112, 112);
+    const auto blackOnMidGray = PlasmaFusion::StyleConfig::accentGradientStops(Qt::black, midGrayDarkSide, 3.0);
+    QVERIFY(PlasmaFusion::StyleConfig::contrastRatio(blackOnMidGray.top, midGrayDarkSide) >= 3.0);
+    QVERIFY(PlasmaFusion::StyleConfig::contrastRatio(blackOnMidGray.bottom, midGrayDarkSide) >= 3.0);
+    QVERIFY(PlasmaFusion::StyleConfig::relativeLuminance(blackOnMidGray.top) < PlasmaFusion::StyleConfig::relativeLuminance(midGrayDarkSide));
+    QVERIFY(PlasmaFusion::StyleConfig::relativeLuminance(blackOnMidGray.bottom) < PlasmaFusion::StyleConfig::relativeLuminance(midGrayDarkSide));
 }
 
 int main(int argc, char *argv[])
@@ -243,7 +264,12 @@ int main(int argc, char *argv[])
     if (!tempConfig.isValid()) {
         return 1;
     }
-    qputenv("XDG_CONFIG_HOME", tempConfig.path().toUtf8());
+    const QDir tempDir(tempConfig.path());
+    if (!tempDir.mkdir(QStringLiteral("config")) || !tempDir.mkdir(QStringLiteral("xdg-system"))) {
+        return 1;
+    }
+    qputenv("XDG_CONFIG_HOME", tempDir.filePath(QStringLiteral("config")).toUtf8());
+    qputenv("XDG_CONFIG_DIRS", tempDir.filePath(QStringLiteral("xdg-system")).toUtf8());
     qunsetenv("KDE_COLOR_SCHEME_PATH");
 
     if (argc >= 2 && QByteArrayView(argv[1]) == "--probe-plugin-fallback") {

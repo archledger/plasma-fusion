@@ -166,7 +166,7 @@ bool StyleConfig::isDarkOption(const QStyleOption *option)
     QColor windowColor;
     if (option) {
         windowColor = option->palette.color(QPalette::Active, QPalette::Window);
-    } else if (QCoreApplication::instance()) {
+    } else if (qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
         windowColor = QGuiApplication::palette().color(QPalette::Active, QPalette::Window);
     } else {
         windowColor = QPalette().color(QPalette::Active, QPalette::Window);
@@ -213,6 +213,7 @@ AccentGradient StyleConfig::accentGradientStops(const QColor &accent, const QCol
 
     const bool moveDarker = contrastRatio(Qt::black, fg) >= contrastRatio(Qt::white, fg);
     const QColor safeBase = clampLuminanceForContrast(base, fg, minContrast, moveDarker);
+    const bool darkBase = relativeLuminance(safeBase) <= relativeLuminance(fg);
 
     float h = 0.0f;
     float s = 0.0f;
@@ -221,17 +222,17 @@ AccentGradient StyleConfig::accentGradientStops(const QColor &accent, const QCol
     safeBase.getHslF(&h, &s, &l, &a);
     h = std::max(0.0f, h);
 
-    if (moveDarker) {
+    if (darkBase) {
         const float bottomL = std::clamp(l - 0.04f, std::min(l, 0.05f), l);
         const QColor bottom = clampLuminanceForContrast(QColor::fromHslF(h, s, bottomL).toRgb(), fg, minContrast, true);
-        const float topTarget = std::clamp(l + 0.03f, l, 0.85f);
+        const float topTarget = std::clamp(l + 0.03f, l, std::max(l, 0.85f));
         const QColor top = clampCeilingLightness(h, s, l, topTarget, fg, minContrast);
         return {top, bottom};
     }
 
     const float topL = std::clamp(l + 0.03f, l, std::max(l, 0.95f));
     const QColor top = clampLuminanceForContrast(QColor::fromHslF(h, s, topL).toRgb(), fg, minContrast, false);
-    const float bottomTarget = std::clamp(l - 0.04f, 0.05f, l);
+    const float bottomTarget = std::clamp(l - 0.04f, std::min(l, 0.05f), l);
     const QColor bottom = clampCeilingLightness(h, s, l, bottomTarget, fg, minContrast);
     return {top, bottom};
 }
