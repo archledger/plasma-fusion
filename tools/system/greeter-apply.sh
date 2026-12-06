@@ -701,10 +701,10 @@ greeter_style_installed() {
   local d sys_def=/usr/lib64/qt6/plugins:/usr/lib/qt6/plugins:/usr/lib/x86_64-linux-gnu/qt6/plugins:/run/current-system/sw/lib/qt-6/plugins
   local -a dirs=() sys=()
   if [ -n "$OUTPUT" ] || [ "$(id -u)" -ne 0 ]; then
-    [ -z "$OUTPUT" ] || IFS=: read -r -a dirs <<<"${QT_PLUGIN_PATH:-}"
-    IFS=: read -r -a sys <<<"${PF_GREETER_SYSTEM_PLUGINS-$sys_def}"
+    [ -z "$OUTPUT" ] || IFS=: read -r -a dirs <<<"${QT_PLUGIN_PATH:-}" || true
+    IFS=: read -r -a sys <<<"${PF_GREETER_SYSTEM_PLUGINS-$sys_def}" || true
   else
-    IFS=: read -r -a sys <<<"$sys_def"
+    IFS=: read -r -a sys <<<"$sys_def" || true
   fi
   for d in "${dirs[@]}" "${sys[@]}"; do
     [ -n "$d" ] && [ -f "$d/styles/plasmafusionstyle.so" ] && return 0
@@ -734,7 +734,7 @@ greeter_style_pkg_version() { # qt | kf -> prints upstream version or nothing
   if [ "$kind" = qt ]; then
     rpm_pkg=qt6-qtbase pac_pkg=qt6-base dpkg_re='installed (qt6-base|qt6-qtbase)=' nix_re='qtbase-6\.[0-9]'
   else
-    rpm_pkg=kf6-kconfig pac_pkg=kconfig dpkg_re='installed (kf6-kconfig|kconfig)=' nix_re='(kf6-kconfig|kconfig)-[0-9]'
+    rpm_pkg=kf6-kconfig pac_pkg=kconfig dpkg_re='installed (kf6-kconfig|kconfig)=' nix_re='(kf6-kconfig|kconfig)-[6-9]\.[0-9]'
   fi
   if command -v rpm >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" rpm -q --qf '%{VERSION}\n' "$rpm_pkg" 2>/dev/null) && [ -n "$out" ]; then
     IFS= read -r v <<<"$out"
@@ -743,7 +743,9 @@ greeter_style_pkg_version() { # qt | kf -> prints upstream version or nothing
   elif command -v dpkg-query >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" dpkg-query -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n' 2>/dev/null); then
     while IFS= read -r line; do
       if [[ $line =~ ^$dpkg_re ]]; then
-        v=${line#*=}; v=${v#*:}; [[ $v != *-* ]] || v=${v%-*}; break
+        v=${line#*=}; v=${v#*:}; [[ $v != *-* ]] || v=${v%-*}
+        if [ "$kind" = kf ] && [[ ! $v =~ ^[6-9]\.[0-9] ]]; then v=''; continue; fi
+        break
       fi
     done <<<"$out"
   elif { prog=$(command -v nix-store 2>/dev/null) || { [ -x "$nosw/bin/nix-store" ] && prog=$nosw/bin/nix-store; }; } &&
@@ -771,7 +773,9 @@ greeter_style_abi_ok() {
       qt=*) built_qt=${line#qt=} ;;
     esac
   done <"$rec"
-  if ! [[ $built_kf =~ $ver_re || $built_qt =~ $ver_re ]]; then
+  if { [ -z "$built_kf" ] && [ -z "$built_qt" ]; } ||
+     { [ -n "$built_kf" ] && ! [[ $built_kf =~ $ver_re ]]; } ||
+     { [ -n "$built_qt" ] && ! [[ $built_qt =~ $ver_re ]]; }; then
     GREETER_STYLE_WHY="built-against/style record is unreadable"
     return 1
   fi

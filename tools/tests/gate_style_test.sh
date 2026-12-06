@@ -17,10 +17,8 @@ if [ -n "${1:-}" ]; then
   BASE=$(realpath -m -- "$1")
   rm -rf "${BASE:?}"
   mkdir -p "$BASE"
-  KEEP=1
 else
   BASE=$(mktemp -d "${TMPDIR:-/tmp}/pf-gate-style-test.XXXXXX")
-  KEEP=0
   trap 'rm -rf -- "$BASE"' EXIT
 fi
 
@@ -66,49 +64,94 @@ chmod +x "$GBIN/plasma-apply-colorscheme"
 GPLUGINS=$BASE/greeter-plugins
 mkdir -p "$GPLUGINS/styles"
 
+SYSBIN=$BASE/sysbin
+mkdir -p "$SYSBIN"
+[ /bin -ef /usr/bin ] || find /bin -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -exec ln -s -t "$SYSBIN" {} +
+find /usr/bin -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -exec ln -sf -t "$SYSBIN" {} +
+rm -f "$SYSBIN/rpm" "$SYSBIN/pacman" "$SYSBIN/dpkg-query" "$SYSBIN/nix-store"
+
+NIXBIN=$BASE/nix-bin
+mkdir -p "$NIXBIN"
+cat >"$NIXBIN/nix-store" <<'EOF'
+#!/bin/bash
+printf '%s\n' \
+  /nix/store/00000000000000000000000000000000-qtbase-5.15.19 \
+  /nix/store/11111111111111111111111111111111-qtbase-6.12.1 \
+  /nix/store/22222222222222222222222222222222-kconfig-5.116.0 \
+  /nix/store/33333333333333333333333333333333-kconfig-6.32.0
+EOF
+chmod +x "$NIXBIN/nix-store"
+
 # 2a. Missing plugin -> Breeze fallback (never writes non-existent PlasmaFusion)
 OUT_MISS=$BASE/greeter-out-miss
+rc_miss=0
 env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
   QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
   PF_GREETER_KF_VERSION=6.32.0 PF_GREETER_QT_VERSION=6.12.1 \
   bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_MISS" --data-dir "$GDATA" \
-  >"$BASE/greeter-miss.log" 2>&1 || true
+  >"$BASE/greeter-miss.log" 2>&1 || rc_miss=$?
 ws_miss=$(kreadconfig6 --file "$OUT_MISS/config/kdeglobals" --group KDE --key widgetStyle --default unset)
-check "greeter-apply: missing plasmafusionstyle.so falls back to Breeze" [ "$ws_miss" = Breeze ]
+check "greeter-apply: missing plasmafusionstyle.so falls back to Breeze" test "$rc_miss" = 0 -a "$ws_miss" = Breeze
 
 # 2b. Plugin present + mismatched built-against/style -> Breeze fallback
 : >"$GPLUGINS/styles/plasmafusionstyle.so"
 printf 'kf=6.30.0\nqt=6.11.0\n' >"$GDATA/plasma-fusion/built-against/style"
 OUT_STALE=$BASE/greeter-out-stale
+rc_stale=0
 env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
   QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
   PF_GREETER_KF_VERSION=6.32.0 PF_GREETER_QT_VERSION=6.12.1 \
   bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_STALE" --data-dir "$GDATA" \
-  >"$BASE/greeter-stale.log" 2>&1 || true
+  >"$BASE/greeter-stale.log" 2>&1 || rc_stale=$?
 ws_stale=$(kreadconfig6 --file "$OUT_STALE/config/kdeglobals" --group KDE --key widgetStyle --default unset)
-check "greeter-apply: stale built-against/style falls back to Breeze" [ "$ws_stale" = Breeze ]
+check "greeter-apply: stale built-against/style falls back to Breeze" test "$rc_stale" = 0 -a "$ws_stale" = Breeze
 
 # 2c. Plugin present + matching built-against/style -> PlasmaFusion
 printf 'kf=6.32.0\nqt=6.12.1\n' >"$GDATA/plasma-fusion/built-against/style"
 OUT_OK=$BASE/greeter-out-ok
+rc_ok=0
 env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
   QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
   PF_GREETER_KF_VERSION=6.32.0 PF_GREETER_QT_VERSION=6.12.1 \
   bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_OK" --data-dir "$GDATA" \
-  >"$BASE/greeter-ok.log" 2>&1 || true
+  >"$BASE/greeter-ok.log" 2>&1 || rc_ok=$?
 ws_ok=$(kreadconfig6 --file "$OUT_OK/config/kdeglobals" --group KDE --key widgetStyle --default unset)
-check "greeter-apply: verified plasmafusionstyle.so writes PlasmaFusion" [ "$ws_ok" = PlasmaFusion ]
+check "greeter-apply: verified plasmafusionstyle.so writes PlasmaFusion" test "$rc_ok" = 0 -a "$ws_ok" = PlasmaFusion
 
 # 2d. Even with defaults declaring PlasmaFusion, missing/stale plugin forces Breeze
-sed -i 's/^widgetStyle=.*/widgetStyle=PlasmaFusion/' "$GDATA/plasma/look-and-feel/org.plasmafusion.dark.desktop/contents/defaults"
 OUT_PROBE=$BASE/greeter-out-probe
+rc_probe=0
 env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
   QT_PLUGIN_PATH="$BASE/empty-plugins" PF_GREETER_SYSTEM_PLUGINS="" \
   PF_GREETER_KF_VERSION=6.32.0 PF_GREETER_QT_VERSION=6.12.1 \
   bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_PROBE" --data-dir "$GDATA" \
-  >"$BASE/greeter-probe.log" 2>&1 || true
+  >"$BASE/greeter-probe.log" 2>&1 || rc_probe=$?
 ws_probe=$(kreadconfig6 --file "$OUT_PROBE/config/kdeglobals" --group KDE --key widgetStyle --default unset)
-check "greeter-apply: defaults=PlasmaFusion with missing plugin falls back to Breeze" [ "$ws_probe" = Breeze ]
+check "greeter-apply: defaults=PlasmaFusion with missing plugin falls back to Breeze" test "$rc_probe" = 0 -a "$ws_probe" = Breeze
+
+# 2e. NixOS closure with kconfig-5.116.0 before kconfig-6.32.0 selects KF6 6.32.0
+OUT_NIX=$BASE/greeter-out-nix
+rc_gnix=0
+env -i PATH="$NIXBIN:$GBIN:$SYSBIN" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
+  QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
+  bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_NIX" --data-dir "$GDATA" \
+  >"$BASE/greeter-nix.log" 2>&1 || rc_gnix=$?
+ws_gnix=$(kreadconfig6 --file "$OUT_NIX/config/kdeglobals" --group KDE --key widgetStyle --default unset)
+check "greeter-apply: Nix closure ignores kconfig-5.116.0 and selects 6.32.0" test "$rc_gnix" = 0 -a "$ws_gnix" = PlasmaFusion
+
+# 2f. Partial malformed built-against/style record (valid kf, invalid qt) is rejected
+printf 'kf=6.32.0\nqt=bad-ver\n' >"$GDATA/plasma-fusion/built-against/style"
+OUT_BAD=$BASE/greeter-out-bad
+rc_gbad=0
+env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
+  QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
+  PF_GREETER_KF_VERSION=6.32.0 PF_GREETER_QT_VERSION=6.12.1 \
+  bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_BAD" --data-dir "$GDATA" \
+  >"$BASE/greeter-bad.log" 2>&1 || rc_gbad=$?
+ws_gbad=$(kreadconfig6 --file "$OUT_BAD/config/kdeglobals" --group KDE --key widgetStyle --default unset)
+check "greeter-apply: partial malformed built-against/style falls back as unreadable" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "unreadable" "$3"' _ "$rc_gbad" "$ws_gbad" "$BASE/greeter-bad.log"
+printf 'kf=6.32.0\nqt=6.12.1\n' >"$GDATA/plasma-fusion/built-against/style"
 
 # 3. fusion-config.sh snapshot/apply helper + real fusion-restore.sh end-to-end
 RBIN=$BASE/restore-bin
@@ -167,12 +210,14 @@ after_apply=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_CUST/.config" XDG_CONFIG_DIRS="
 check "fusion-config: applies PlasmaFusion when verified" test "$fc_apply_rc" = 0 -a "$after_apply" = PlasmaFusion
 
 backup_dir=$(find "$H_CUST/.local/state/plasma-fusion" -maxdepth 1 -type d -name 'backup-*' | head -n 1 || true)
+restore_rc=1
 if [ -n "$backup_dir" ]; then
+  restore_rc=0
   env -i PATH="$RBIN:$PATH" LC_ALL=C.UTF-8 HOME="$H_CUST" XDG_CONFIG_HOME="$H_CUST/.config" XDG_STATE_HOME="$H_CUST/.local/state" \
-    bash "$REPO/tools/device/fusion-restore.sh" "$backup_dir" >"$BASE/restore-custom.log" 2>&1 || true
+    bash "$REPO/tools/device/fusion-restore.sh" "$backup_dir" >"$BASE/restore-custom.log" 2>&1 || restore_rc=$?
 fi
 after_restore=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_CUST/.config" XDG_CONFIG_DIRS="$H_CUST/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
-check "fusion-restore: restores original user widgetStyle=Fusion" [ "$after_restore" = Fusion ]
+check "fusion-restore: restores original user widgetStyle=Fusion" test "$restore_rc" = 0 -a "$after_restore" = Fusion
 
 # 3b. Partial/missing kdeglobals prior snapshot (widgetstyle unset -> kdedefaults leftover PlasmaFusion)
 # ensures fusion-restore.sh never leaves PlasmaFusion active (falls back to Breeze or unset).
@@ -184,10 +229,11 @@ printf 'created=20261206T000000Z\nlookandfeel=\nautomatic=\nwidgetstyle=\nvarian
   >"$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z/info"
 printf '{"data":[]}\n' >"$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z/desktops.json"
 printf 'absent kdeglobals\n' >"$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z/manifest"
+restore_unset_rc=0
 env -i PATH="$RBIN:$PATH" LC_ALL=C.UTF-8 HOME="$H_UNSET" XDG_CONFIG_HOME="$H_UNSET/.config" XDG_STATE_HOME="$H_UNSET/.local/state" \
-  bash "$REPO/tools/device/fusion-restore.sh" "$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z" >"$BASE/restore-unset.log" 2>&1 || true
+  bash "$REPO/tools/device/fusion-restore.sh" "$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z" >"$BASE/restore-unset.log" 2>&1 || restore_unset_rc=$?
 after_unset=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_UNSET/.config" XDG_CONFIG_DIRS="$H_UNSET/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
-check "fusion-restore: clears leftover PlasmaFusion back to Breeze when unset before" [ "$after_unset" = Breeze ]
+check "fusion-restore: clears leftover PlasmaFusion back to Breeze when unset before" test "$restore_unset_rc" = 0 -a "$after_unset" = Breeze
 
 # 3c. fusion-config apply_widget_style falls back cleanly to Breeze with warning when plugin absent
 H_FALL=$BASE/home-fallback
@@ -205,6 +251,41 @@ env -i PATH="$RBIN:$PATH" LC_ALL=C.UTF-8 HOME="$H_FALL" XDG_CONFIG_HOME="$H_FALL
 after_fall=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_FALL/.config" XDG_CONFIG_DIRS="$H_FALL/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
 check "fusion-config: missing plugin writes Breeze fallback with warning" \
   bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "warning:" "$3"' _ "$fc_fall_rc" "$after_fall" "$BASE/fc-fall.log"
+
+# 3d. fusion-config NixOS closure with kconfig-5.116.0 before kconfig-6.32.0 selects 6.32.0
+H_FC_NIX=$BASE/home-fc-nix
+mkdir -p "$H_FC_NIX/.config/kdedefaults"
+kwriteconfig6 --file "$H_FC_NIX/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+fc_nix_rc=0
+env -i PATH="$NIXBIN:$SYSBIN" LC_ALL=C.UTF-8 HOME="$H_FC_NIX" XDG_CONFIG_HOME="$H_FC_NIX/.config" XDG_STATE_HOME="$H_FC_NIX/.local/state" \
+  XDG_CONFIG_DIRS="$H_FC_NIX/.config/kdedefaults" XDG_DATA_DIRS="$BASE/fc-data" QT_PLUGIN_PATH="$BASE/fc-plug" PF_STYLE_SYSTEM_PLUGINS="" \
+  bash -c '
+  set -euo pipefail
+  . "$1"
+  CONFIG=$XDG_CONFIG_HOME DRY=0 CHANGES=0
+  apply_widget_style
+  ' _ "$FC_LIB" >"$BASE/fc-nix.log" 2>&1 || fc_nix_rc=$?
+after_fc_nix=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_FC_NIX/.config" XDG_CONFIG_DIRS="$H_FC_NIX/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
+check "fusion-config: Nix closure ignores kconfig-5.116.0 and selects 6.32.0" test "$fc_nix_rc" = 0 -a "$after_fc_nix" = PlasmaFusion
+
+# 3e. fusion-config rejects partial malformed built-against/style record
+printf 'kf=bad-ver\nqt=6.12.1\n' >"$BASE/fc-data/plasma-fusion/built-against/style"
+H_FC_BAD=$BASE/home-fc-bad
+mkdir -p "$H_FC_BAD/.config/kdedefaults"
+kwriteconfig6 --file "$H_FC_BAD/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+fc_bad_rc=0
+env -i PATH="$RBIN:$PATH" LC_ALL=C.UTF-8 HOME="$H_FC_BAD" XDG_CONFIG_HOME="$H_FC_BAD/.config" XDG_STATE_HOME="$H_FC_BAD/.local/state" \
+  XDG_CONFIG_DIRS="$H_FC_BAD/.config/kdedefaults" XDG_DATA_DIRS="$BASE/fc-data" QT_PLUGIN_PATH="$BASE/fc-plug" PF_STYLE_SYSTEM_PLUGINS="" \
+  PF_STYLE_KF_VERSION=6.32.0 PF_STYLE_QT_VERSION=6.12.1 bash -c '
+  set -euo pipefail
+  . "$1"
+  CONFIG=$XDG_CONFIG_HOME DRY=0 CHANGES=0
+  apply_widget_style
+  ' _ "$FC_LIB" >"$BASE/fc-bad.log" 2>&1 || fc_bad_rc=$?
+after_fc_bad=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_FC_BAD/.config" XDG_CONFIG_DIRS="$H_FC_BAD/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
+check "fusion-config: partial malformed built-against/style falls back as unreadable" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "unreadable" "$3"' _ "$fc_bad_rc" "$after_fc_bad" "$BASE/fc-bad.log"
+printf 'kf=6.32.0\nqt=6.12.1\n' >"$BASE/fc-data/plasma-fusion/built-against/style"
 
 # 4. plasma-fusion-gate.sh style ABI mismatch, missing plugin, and deploy restore
 G_HOME=$BASE/gate-home
@@ -225,6 +306,7 @@ kwriteconfig6 --file "$G_HOME/.config/kdedefaults/kwinrc" --group org.kde.kdecor
 
 cat >"$G_BIN/rpm" <<'EOF'
 #!/bin/bash
+[ -z "${PF_GATE_ROOT:-}" ] || echo "$*" >>"$PF_GATE_ROOT/rpm-calls"
 qf=$3
 shift 3
 for p in "$@"; do
@@ -253,6 +335,13 @@ run_gate() {
 run_gate deploy >"$BASE/gate-deploy1.log" 2>&1
 ws_g1=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
 check "gate: verified deploy activates PlasmaFusion widgetStyle" [ "$ws_g1" = PlasmaFusion ]
+check "gate: deploy populates style-kf-cache without PF_GATE_KF_VERSION" [ -f "$G_HOME/.local/state/plasma-fusion/gate/style-kf-cache" ]
+
+rpm_before=$(wc -l <"$G_ROOT/rpm-calls")
+run_gate login >"$BASE/gate-login-cached.log" 2>&1
+rpm_after=$(wc -l <"$G_ROOT/rpm-calls")
+ws_cached=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+check "gate: cached login reuses style-kf-cache without spawning rpm" test "$rpm_after" = "$rpm_before" -a "$ws_cached" = PlasmaFusion
 
 printf 'kf=6.30.0\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/style"
 run_gate login >"$BASE/gate-login-abi.log" 2>&1
@@ -266,6 +355,59 @@ run_gate deploy >"$BASE/gate-deploy2.log" 2>&1
 ws_g3=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
 check "gate: deploy once KF ABI matches restores PlasmaFusion widgetStyle" [ "$ws_g3" = PlasmaFusion ]
 
-[ "$KEEP" = 1 ] || true
+# 4b. Inactive & un-held style with mismatched built-against/style must NOT invoke rpm or set versions=changed
+G_HOME_OFF=$BASE/gate-home-inactive
+mkdir -p "$G_HOME_OFF/.config/kdedefaults" "$G_HOME_OFF/.local/state/plasma-fusion"
+kwriteconfig6 --file "$G_HOME_OFF/.config/kdeglobals" --group KDE --key LookAndFeelPackage org.plasmafusion.dark.desktop
+kwriteconfig6 --file "$G_HOME_OFF/.config/kdeglobals" --group KDE --key widgetStyle Fusion
+kwriteconfig6 --file "$G_HOME_OFF/.config/kdedefaults/kwinrc" --group org.kde.kdecoration2 --key library org.plasmafusion.decoration
+env -i HOME="$G_HOME_OFF" PATH="$G_BIN:$PATH" XDG_RUNTIME_DIR="$BASE" XDG_DATA_DIRS="$G_DATA" \
+  XDG_CONFIG_DIRS="$G_HOME_OFF/.config/kdedefaults" PF_GATE_RPM="$G_BIN/rpm" PF_GATE_ROOT="$G_ROOT" \
+  QT_PLUGIN_PATH="$G_PLUG" PF_GATE_SYSTEM_PLUGINS="" \
+  bash "$REPO/tools/device/gate/plasma-fusion-gate.sh" deploy </dev/null >"$BASE/gate-inactive-deploy.log" 2>&1
+rm -f "$G_HOME_OFF/.local/state/plasma-fusion/gate/style-kf-cache"
+printf 'kf=6.30.0\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/style"
+rpm_off_before=$(wc -l <"$G_ROOT/rpm-calls")
+env -i HOME="$G_HOME_OFF" PATH="$G_BIN:$PATH" XDG_RUNTIME_DIR="$BASE" XDG_DATA_DIRS="$G_DATA" \
+  XDG_CONFIG_DIRS="$G_HOME_OFF/.config/kdedefaults" PF_GATE_RPM="$G_BIN/rpm" PF_GATE_ROOT="$G_ROOT" \
+  QT_PLUGIN_PATH="$G_PLUG" PF_GATE_SYSTEM_PLUGINS="" \
+  bash "$REPO/tools/device/gate/plasma-fusion-gate.sh" check </dev/null >"$BASE/gate-inactive-check.log" 2>&1
+env -i HOME="$G_HOME_OFF" PATH="$G_BIN:$PATH" XDG_RUNTIME_DIR="$BASE" XDG_DATA_DIRS="$G_DATA" \
+  XDG_CONFIG_DIRS="$G_HOME_OFF/.config/kdedefaults" PF_GATE_RPM="$G_BIN/rpm" PF_GATE_ROOT="$G_ROOT" \
+  QT_PLUGIN_PATH="$G_PLUG" PF_GATE_SYSTEM_PLUGINS="" \
+  bash "$REPO/tools/device/gate/plasma-fusion-gate.sh" login </dev/null >"$BASE/gate-inactive-login.log" 2>&1
+rpm_off_after=$(wc -l <"$G_ROOT/rpm-calls")
+ws_off=$(XDG_CONFIG_HOME="$G_HOME_OFF/.config" XDG_CONFIG_DIRS="$G_HOME_OFF/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+check "gate: inactive un-held style with mismatched record skips rpm and avoids versions=changed" \
+  bash -c '[ "$1" = "$2" ] && [ "$3" = Fusion ] && ! grep -q "versions=changed" "$4" && { [ ! -e "$5" ] || ! grep -q "^versions=changed" "$5"; }' \
+  _ "$rpm_off_before" "$rpm_off_after" "$ws_off" "$BASE/gate-inactive-check.log" "$G_HOME_OFF/.local/state/plasma-fusion/gate/status"
+
+# 4c. Partial malformed built-against/style record rejected by gate
+printf 'kf=6.32.0\nqt=bad-ver\n' >"$G_DATA/plasma-fusion/built-against/style"
+run_gate login >"$BASE/gate-login-bad.log" 2>&1
+ws_g4=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+check "gate: partial malformed built-against/style falls back to Breeze as unreadable" \
+  bash -c '[ "$1" = Breeze ] && grep -q "unreadable" "$2"' _ "$ws_g4" "$G_HOME/.local/state/plasma-fusion/gate.log"
+
+# 4d. Breeze Global Theme with no Fusion parts held + mismatched built-against/style avoids versions=changed and rpm
+G_HOME_BRZ=$BASE/gate-home-breeze
+mkdir -p "$G_HOME_BRZ/.config/kdedefaults" "$G_HOME_BRZ/.local/state/plasma-fusion"
+kwriteconfig6 --file "$G_HOME_BRZ/.config/kdeglobals" --group KDE --key LookAndFeelPackage org.kde.breeze.desktop
+kwriteconfig6 --file "$G_HOME_BRZ/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle Breeze
+printf 'kf=6.30.0\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/style"
+rpm_brz_before=$(wc -l <"$G_ROOT/rpm-calls")
+env -i HOME="$G_HOME_BRZ" PATH="$G_BIN:$PATH" XDG_RUNTIME_DIR="$BASE" XDG_DATA_DIRS="$G_DATA" \
+  XDG_CONFIG_DIRS="$G_HOME_BRZ/.config/kdedefaults" PF_GATE_RPM="$G_BIN/rpm" PF_GATE_ROOT="$G_ROOT" \
+  QT_PLUGIN_PATH="$G_PLUG" PF_GATE_SYSTEM_PLUGINS="" \
+  bash "$REPO/tools/device/gate/plasma-fusion-gate.sh" check </dev/null >"$BASE/gate-breeze-check.log" 2>&1
+env -i HOME="$G_HOME_BRZ" PATH="$G_BIN:$PATH" XDG_RUNTIME_DIR="$BASE" XDG_DATA_DIRS="$G_DATA" \
+  XDG_CONFIG_DIRS="$G_HOME_BRZ/.config/kdedefaults" PF_GATE_RPM="$G_BIN/rpm" PF_GATE_ROOT="$G_ROOT" \
+  QT_PLUGIN_PATH="$G_PLUG" PF_GATE_SYSTEM_PLUGINS="" \
+  bash "$REPO/tools/device/gate/plasma-fusion-gate.sh" login </dev/null >"$BASE/gate-breeze-login.log" 2>&1
+rpm_brz_after=$(wc -l <"$G_ROOT/rpm-calls")
+check "gate: Breeze Global Theme with mismatched style record skips rpm and avoids versions=changed" \
+  bash -c '[ "$1" = "$2" ] && grep -q "versions=not-needed" "$3" && [ ! -e "$4" ]' \
+  _ "$rpm_brz_before" "$rpm_brz_after" "$BASE/gate-breeze-check.log" "$G_HOME_BRZ/.local/state/plasma-fusion/gate/status"
+
 echo "gate_style_test: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

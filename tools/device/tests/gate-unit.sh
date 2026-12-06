@@ -1172,6 +1172,82 @@ gate login
 check "s5: custom user widgetStyle stays Fusion" [ "$(keff kdeglobals KDE widgetStyle)" = Fusion ]
 check "s5: style record cleared after custom choice" bash -c '! grep -q "^style" "$1" 2>/dev/null' _ "$H/.local/state/plasma-fusion/gate/off"
 unset PF_GATE_KF_VERSION
+
+# s6: style-kf-cache is populated on deploy and reused on cached login/check without PF_GATE_KF_VERSION.
+cp "$BASE/versions" "$BASE/s6-versions"
+echo 'kf6-kconfig=6.31.0' >>"$BASE/s6-versions"
+cat >"$BASE/s6-rpm" <<'EOF'
+#!/bin/bash
+d=$(dirname "$0")
+v=$d/s6-versions
+echo "$*" >>"$d/s6-rpm-calls"
+qf=$3
+shift 3
+rc=0
+for p in "$@"; do
+  line=$(grep -m1 "^$p=" "$v")
+  if [ -n "$line" ]; then
+    case $qf in
+      *'%{NAME}='*) echo "$line" ;;
+      *) echo "${line#*=}" ;;
+    esac
+  else
+    echo "package $p is not installed"
+    rc=$((rc + 1))
+  fi
+done
+exit $rc
+EOF
+chmod +x "$BASE/s6-rpm"
+make_home "$BASE/s6"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+XDGDATA=$BASE/style-data:$BASE/xdg-data
+RPM=$BASE/s6-rpm
+gate deploy >/dev/null 2>&1
+check "s6: deploy populates style-kf-cache without PF_GATE_KF_VERSION" [ -f "$H/.local/state/plasma-fusion/gate/style-kf-cache" ]
+check "s6: deploy keeps PlasmaFusion active via real rpm probe" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+n=$(wc -l <"$BASE/s6-rpm-calls")
+gate login
+check "s6: cached login reuses style-kf-cache without spawning rpm" [ "$(wc -l <"$BASE/s6-rpm-calls")" = "$n" ]
+check "s6: cached login keeps PlasmaFusion active" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+gate check >/dev/null 2>&1
+check "s6: cached check reuses style-kf-cache without spawning rpm" [ "$(wc -l <"$BASE/s6-rpm-calls")" = "$n" ]
+RPM=$BASE/fake-rpm
+
+# s7: NixOS closure with kconfig-5.116.0 before kconfig-6.32.0 selects KF6 6.32.0 without env overrides.
+make_home "$BASE/s7"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+mkdir -p "$BASE/s7-data/plasma-fusion/built-against"
+printf 'kf=6.32.0\nqt=6.12.1\n' >"$BASE/s7-data/plasma-fusion/built-against/style"
+XDGDATA=$BASE/s7-data:$BASE/xdg-data
+RPM='' FAKEBIN='' ROOT=$BASE/root-nix-kf
+nix_system 1 6.6.6 qtbase-5.15.19 qtbase-6.12.1 qtdeclarative-6.12.1 kconfig-5.116.0 kconfig-6.32.0
+gate deploy >/dev/null 2>&1
+check "s7: NixOS ignores kconfig-5.116.0 and keeps PlasmaFusion for 6.32.0" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+check "s7: NixOS deploy populates style-kf-cache" [ -f "$H/.local/state/plasma-fusion/gate/style-kf-cache" ]
+n=$(wc -l <"$ROOT/nix-calls")
+gate login
+check "s7: NixOS cached login skips nix-store" [ "$(wc -l <"$ROOT/nix-calls")" = "$n" ]
+check "s7: NixOS cached login keeps PlasmaFusion" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
+
+# s8: inactive and un-held style with mismatched built-against/style does not run rpm or set versions=changed.
+make_home "$BASE/s8"
+kw kdeglobals KDE widgetStyle Fusion
+mkdir -p "$BASE/s8-data/plasma-fusion/built-against"
+printf 'kf=6.30.0\nqt=6.11.2\n' >"$BASE/s8-data/plasma-fusion/built-against/style"
+XDGDATA=$BASE/s8-data:$BASE/xdg-data
+RPM=$BASE/s6-rpm
+gate deploy >/dev/null 2>&1
+rm -f "$H/.local/state/plasma-fusion/gate/style-kf-cache"
+n=$(wc -l <"$BASE/s6-rpm-calls")
+gate check >"$BASE/s8.check.log" 2>&1
+gate login
+check "s8: inactive un-held style skips rpm ABI probe" [ "$(wc -l <"$BASE/s6-rpm-calls")" = "$n" ]
+check "s8: inactive un-held style keeps Fusion" [ "$(keff kdeglobals KDE widgetStyle)" = Fusion ]
+check "s8: inactive un-held style check does not report versions=changed" not grep -q 'versions=changed' "$BASE/s8.check.log"
+check "s8: inactive un-held style status does not record versions=changed" bash -c '[ ! -e "$1" ] || ! grep -q "^versions=changed" "$1"' _ "$H/.local/state/plasma-fusion/gate/status"
+RPM=$BASE/fake-rpm
 XDGDATA=
 
 t=${EPOCHREALTIME/[.,]/}

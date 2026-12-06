@@ -672,22 +672,22 @@ cpp_decoration_installed() {
   return 1
 }
 cpp_style_installed() {
-  local d dirs sys
-  IFS=: read -r -a dirs <<<"${QT_PLUGIN_PATH:-}"
-  IFS=: read -r -a sys <<<"${PF_STYLE_SYSTEM_PLUGINS-/usr/lib64/qt6/plugins:/usr/lib/qt6/plugins:/usr/lib/x86_64-linux-gnu/qt6/plugins:/run/current-system/sw/lib/qt-6/plugins}"
+  local d dirs=() sys=()
+  IFS=: read -r -a dirs <<<"${QT_PLUGIN_PATH:-}" || true
+  IFS=: read -r -a sys <<<"${PF_STYLE_SYSTEM_PLUGINS-/usr/lib64/qt6/plugins:/usr/lib/qt6/plugins:/usr/lib/x86_64-linux-gnu/qt6/plugins:/run/current-system/sw/lib/qt-6/plugins}" || true
   for d in "${dirs[@]}" "${sys[@]}"; do
     [ -n "$d" ] && [ -f "$d/styles/plasmafusionstyle.so" ] && return 0
   done
   return 1
 }
 style_record() {
-  local d dirs
+  local d dirs=()
   if [ "${PF_STYLE_RECORD+set}" = set ]; then
     [ -n "$PF_STYLE_RECORD" ] && [ -f "$PF_STYLE_RECORD" ] || return 1
     REPLY=$PF_STYLE_RECORD
     return 0
   fi
-  IFS=: read -r -a dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  IFS=: read -r -a dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" || true
   for d in "${dirs[@]}"; do
     [ -n "$d" ] && [ -f "$d/plasma-fusion/built-against/style" ] && { REPLY=$d/plasma-fusion/built-against/style; return 0; }
   done
@@ -700,7 +700,7 @@ style_pkg_version() {
   if [ "$kind" = qt ]; then
     rpm_pkg=qt6-qtbase pac_pkg=qt6-base dpkg_re='installed (qt6-base|qt6-qtbase)=' nix_re='qtbase-6\.[0-9]'
   else
-    rpm_pkg=kf6-kconfig pac_pkg=kconfig dpkg_re='installed (kf6-kconfig|kconfig)=' nix_re='(kf6-kconfig|kconfig)-[0-9]'
+    rpm_pkg=kf6-kconfig pac_pkg=kconfig dpkg_re='installed (kf6-kconfig|kconfig)=' nix_re='(kf6-kconfig|kconfig)-[6-9]\.[0-9]'
   fi
   if command -v rpm >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" rpm -q --qf '%{VERSION}\n' "$rpm_pkg" 2>/dev/null) && [ -n "$out" ]; then
     IFS= read -r v <<<"$out"
@@ -709,7 +709,9 @@ style_pkg_version() {
   elif command -v dpkg-query >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" dpkg-query -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n' 2>/dev/null); then
     while IFS= read -r line; do
       if [[ $line =~ ^$dpkg_re ]]; then
-        v=${line#*=}; v=${v#*:}; [[ $v != *-* ]] || v=${v%-*}; break
+        v=${line#*=}; v=${v#*:}; [[ $v != *-* ]] || v=${v%-*}
+        if [ "$kind" = kf ] && [[ ! $v =~ ^[6-9]\.[0-9] ]]; then v=''; continue; fi
+        break
       fi
     done <<<"$out"
   elif { prog=$(command -v nix-store 2>/dev/null) || { [ -x "$nosw/bin/nix-store" ] && prog=$nosw/bin/nix-store; }; } &&
@@ -736,7 +738,9 @@ style_abi_ok() {
       qt=*) built_qt=${line#qt=} ;;
     esac
   done <"$rec"
-  if ! [[ $built_kf =~ $ver_re || $built_qt =~ $ver_re ]]; then
+  if { [ -z "$built_kf" ] && [ -z "$built_qt" ]; } ||
+     { [ -n "$built_kf" ] && ! [[ $built_kf =~ $ver_re ]]; } ||
+     { [ -n "$built_qt" ] && ! [[ $built_qt =~ $ver_re ]]; }; then
     STYLE_ABI_WHY="built-against/style record is unreadable"
     return 1
   fi

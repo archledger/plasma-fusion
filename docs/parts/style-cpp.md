@@ -32,10 +32,10 @@ Loaded by Qt Widgets applications and Kirigami/Qt Quick Controls 2 apps running 
 | `src/CMakeLists.txt` | Builds `plasmafusionstylecore` (STATIC) and Qt style plugin module `plasmafusionstyle` (`PREFIX ""`), installs plugin + `plugin.json` |
 | `src/plugin.{h,cpp}`, `src/plugin.json` | `StylePlugin` (`QStylePlugin`) returning `new PlasmaFusion::Style()` for key `"PlasmaFusion"` (case-insensitive) |
 | `src/config.{h,cpp}` | `StyleConfig`: `KConfigWatcher` watching `plasmafusionrc` (`KConfig::NoGlobals`) and `kdeglobals`, `GlassTier` (`Full` / `Reduced` / `Solid`), clamped `AnimationDurationFactor` (`[0.0, 10.0]`), WCAG `4.5:1` luminance/contrast clamping for accent gradient stops |
-| `src/style.{h,cpp}` | `Style` (`QProxyStyle`): constructs base `"Breeze"` with `"Fusion"` fallback; overrides `pixelMetric`, `styleHint`, `sizeFromContents`, `subControlRect`, `subElementRect`, `polish`/`unpolish`, `drawPrimitive`, `drawControl`, `drawComplexControl` |
-| `src/paint.{h,cpp}` | Sculpted `10 px` control painting (buttons, inputs, combo boxes, spin boxes, tabs, indicators, scrollbars, progress capsules), `2 px` focus halo (`PE_FrameFocusRect`, `CE_FocusFrame` at `11 px` compact / `13 px` standard radius), top rim crescent lighting, soft accent row selection |
+| `src/style.{h,cpp}` | `Style` (`QProxyStyle`): constructs base `"Breeze"` with `"Fusion"` fallback; installs `BaseAppEventFilter` (`src/style.cpp`); overrides `polish`/`unpolish`, `eventFilter`, `pixelMetric`, `styleHint`, `sizeFromContents`, `drawPrimitive`, `drawControl`, `drawComplexControl` (delegating `subControlRect`/`subElementRect` to the base style) |
+| `src/paint.{h,cpp}` | Sculpted `10 px` rounded surfaces (buttons, line edits, combo boxes, spin boxes), `7 px` tab hover wash with `3 px` (`1.5 px` radius) active indicator, `20 px` indicators and `6 px` progress/slider capsules, scrollbars, `2 px` focus halo (`PE_FrameFocusRect`, `CE_FocusFrame` at `11 px` compact / `13 px` standard radius), top rim crescent lighting, soft accent row selection (grouped frames delegate to the base style) |
 | `src/animations.{h,cpp}` | `TransitionRegistry`: per-widget transitions (`Hover`, `Focus`, `Toggle`, `Scrollbar`) with cubic-Bezier `(0.22, 1.0, 0.36, 1.0)` easing, scaled by `AnimationDurationFactor`, `QPointer<QWidget>` lifetime safety and optional companion `QFocusFrame` updates |
-| `src/popup.{h,cpp}` | `PopupHelper`: handles `QMenu` (excluding `QTornOffMenu` / `Qt::Tool`), `QComboBoxPrivateContainer`, and tooltip windows (`QTipLabel` / framed `Qt::ToolTip`); `14 px` floating popups (`8 px` tooltips), dual-layer triple-box Gaussian `KWindowShadow`, live `KWindowEffects::enableBlurBehind`, `BaseAppEventFilter` + `SavedWidgetState` cleanup on unpolish |
+| `src/popup.{h,cpp}` | `PopupHelper`: handles `QMenu` (excluding `QTornOffMenu` / `Qt::Tool`), `QComboBoxPrivateContainer`, and tooltip windows (`QTipLabel` / framed `Qt::ToolTip`); `14 px` floating popups (`8 px` tooltips), dual-layer triple-box Gaussian `KWindowShadow`, live `KWindowEffects::enableBlurBehind`, `BaseAppEventFilter` bypass query + `SavedWidgetState` cleanup on unpolish |
 | `tests/` | `style_plugin_test.cpp`, `controls_render_test.cpp`, `popup_blur_shadow_test.cpp`, `session-bus.conf`, `CMakeLists.txt` |
 
 ## Architecture and visual behavior
@@ -59,8 +59,11 @@ minimal container or offscreen environments). Key metric and style-hint override
 
 ### Controls, contrast, and typography (`src/paint.cpp`, `src/config.cpp`)
 
-- Sculpted `10 px` rounded surfaces for push/tool buttons, line/text inputs, combo boxes, spin
-  boxes, tab shapes, and grouped frames with directional top rim highlight and subtle inset shadows.
+- Sculpted `10 px` rounded surfaces for push/tool buttons, line edits, combo boxes, and spin
+  boxes with directional top rim highlight and subtle inset shadows; tab shapes
+  (`CE_TabBarTabShape`) draw a `7 px` hover wash, `1 px` baseline hairline, and `3 px`
+  (`1.5 px` radius) active indicator, while `PE_Frame` / `PE_FrameGroupBox` delegate to the base
+  style.
 - `StyleConfig` resolves palette tokens across `PlasmaFusionDark`, `PlasmaFusionLight`, and
   arbitrary system color schemes (including high contrast). Primary accent gradient stops are
   luminance-clamped against dark or light button ink so foreground contrast stays at or above
@@ -92,8 +95,10 @@ companion `QFocusFrame` repaints.
   triple box-blur Gaussian matching `packages/decoration-cpp/src/shadow.cpp`, keyed by dark/light
   polarity and radius (`14 px` vs `8 px`), attached to `win` and cleaned up when hidden/unpolished.
 - **Breeze filter cleanup & unpolish:** `PopupHelper` detaches conflicting Breeze shadow/blur filters
-  on styled popups and saves prior `WA_TranslucentBackground` / mask / auto-fill / palette state in
-  `SavedWidgetState` so `unpolish()` restores widgets cleanly if styles switch live.
+  on styled popups, clears any prior widget mask via `clearMask()`, and saves prior
+  `WA_TranslucentBackground`, `WA_NoSystemBackground`, `WA_OpaquePaintEvent`, `WA_Hover`,
+  `autoFillBackground`, `WA_SetPalette`, `QPalette`, and destroyed connection in `SavedWidgetState`
+  so `unpolish()` restores widgets cleanly if styles switch live.
 
 ## Build and verification
 

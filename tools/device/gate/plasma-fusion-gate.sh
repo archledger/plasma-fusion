@@ -141,8 +141,8 @@ DBSVC=$DBSVC_DIR/org.kde.LogoutPrompt.service
 SAVED_DBSVC=$GATE/saved/org.kde.LogoutPrompt.service
 T0=${EPOCHREALTIME/[.,]/}
 
-LINES=()
-say() { LINES+=("$*"); }
+LOG_LINES=()
+say() { LOG_LINES+=("$*"); }
 
 # ---------- configuration files ----------
 
@@ -472,9 +472,13 @@ current_kf_version() {
   [ -n "$db" ] || return 1
   db_tool "$db" || return 1
   prog=$REPLY
-  if [ "$MODE" != deploy ] && [ -n "${STAMP:-}" ]; then
+  if [ -z "${STAMP:-}" ]; then
+    db_stamp "$db"
+    STAMP=$REPLY
+  fi
+  if [ -n "${STAMP:-}" ]; then
     key=$db\|$STAMP
-    if [ -f "$GATE/style-kf-cache" ]; then
+    if [ "$MODE" != deploy ] && [ -f "$GATE/style-kf-cache" ]; then
       { IFS= read -r cached_key; IFS= read -r cached_v; } <"$GATE/style-kf-cache" 2>/dev/null || true
       if [ "$cached_key" = "$key" ]; then
         REPLY=$cached_v
@@ -495,7 +499,9 @@ current_kf_version() {
       while IFS= read -r line; do
         case $line in
           "installed kf6-kconfig="* | "installed kconfig="*)
-            v=${line#*=}; v=${v#*:}; [[ $v != *-* ]] || v=${v%-*}; break ;;
+            v=${line#*=}; v=${v#*:}; [[ $v != *-* ]] || v=${v%-*}
+            [[ $v == [6-9].[0-9]* ]] && break
+            v='' ;;
         esac
       done <<<"$out" ;;
     nix)
@@ -503,7 +509,7 @@ current_kf_version() {
       while IFS= read -r line; do
         line=${line##*/}; line=${line#*-}
         case $line in
-          kf6-kconfig-[0-9]* | kconfig-[0-9]*)
+          kf6-kconfig-[6-9].[0-9]* | kconfig-[6-9].[0-9]*)
             v=${line#*config-}; v=${v%%-*}; break ;;
         esac
       done <<<"$out" ;;
@@ -511,7 +517,7 @@ current_kf_version() {
   if [ "$db" = rpm ] && [ -n "$out" ]; then
     IFS= read -r v <<<"$out"
   fi
-  if [ "$DRY" = 0 ] && [ -n "${STAMP:-}" ] && [ -n "$key" ]; then
+  if [ "$DRY" = 0 ] && [ -n "${STAMP:-}" ] && [ -n "$key" ] && [ -n "$v" ]; then
     [ -d "$GATE" ] || mkdir -p "$GATE" 2>/dev/null
     printf '%s\n%s\n' "$key" "$v" >"$GATE/style-kf-cache.tmp" 2>/dev/null &&
       mv -f "$GATE/style-kf-cache.tmp" "$GATE/style-kf-cache" 2>/dev/null || true
@@ -532,7 +538,9 @@ style_abi_ok() {
       qt=*) built_qt=${line#qt=} ;;
     esac
   done <"$rec"
-  if ! [[ $built_kf =~ $ver_re || $built_qt =~ $ver_re ]]; then
+  if { [ -z "$built_kf" ] && [ -z "$built_qt" ]; } ||
+     { [ -n "$built_kf" ] && ! [[ $built_kf =~ $ver_re ]]; } ||
+     { [ -n "$built_qt" ] && ! [[ $built_qt =~ $ver_re ]]; }; then
     STYLE_ABI_WHY="built-against/style record is unreadable"
     return 1
   fi
@@ -1026,6 +1034,7 @@ read_cache() {
   cache_list
   [ "$list" = "$REPLY" ] || return 1
   for p in "${PACKAGES[@]}"; do [ -n "${got[$p]-}" ] || return 1; CUR[$p]=${got[$p]}; done
+  STAMP=$stamp
   return 0
 }
 # CUR from the first package database that knows one of its packages: VERS_STATE ok, with DB,
@@ -1271,7 +1280,7 @@ evaluate() { # the decision for every part; deploy only turns parts back on
         say "  decoration: $CPP_DECO is still not installed; the title bars stay Aurorae"
         continue
       fi
-    elif [ "$p" = style ] && [ "$need_upd" = 0 ]; then
+    elif [ "$p" = style ] && [ "$need_upd" = 0 ] && { part_on style || rec_has style; }; then
       if ! cpp_style_installed; then
         if part_on style; then
           missing=1
@@ -1325,7 +1334,7 @@ finish_log() {
   [ -d "$ROOT" ] || mkdir -p "$ROOT" 2>/dev/null || return 0
   {
     printf '%s %s: %s (%s ms)\n' "$ts" "$MODE" "$SUMMARY" "$ms"
-    for l in "${LINES[@]}"; do printf '%s   %s\n' "$ts" "$l"; done
+    for l in "${LOG_LINES[@]}"; do printf '%s   %s\n' "$ts" "$l"; done
   } >>"$LOG" 2>/dev/null
   # Keep it small; looking at the size on every twentieth run is enough.
   [ $((RANDOM % 20)) = 0 ] || return 0
@@ -1415,7 +1424,7 @@ run_check() {
   [ ${#WHY[@]} -eq 0 ] || { printf -v j '%s; ' "${WHY[@]}"; say "why: ${j%; }"; }
   if [ "$MODE" = check ]; then
     printf '%s\n' "$SUMMARY"
-    printf '%s\n' "${LINES[@]}"
+    printf '%s\n' "${LOG_LINES[@]}"
   fi
 }
 
@@ -1497,7 +1506,7 @@ run_deploy() {
   write_status
   if [ ${#DID[@]} -gt 0 ]; then printf -v SUMMARY '%s; ' "${DID[@]}"; SUMMARY=${SUMMARY%; }; else SUMMARY="nothing to turn back on"; fi
   echo "  login check: $SUMMARY"
-  [ ${#LINES[@]} -eq 0 ] || printf '  %s\n' "${LINES[@]}"
+  [ ${#LOG_LINES[@]} -eq 0 ] || printf '  %s\n' "${LOG_LINES[@]}"
   [ "$DRY" = 1 ] || finish_log
   return "$rc"
 }
