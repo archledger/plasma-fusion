@@ -73,12 +73,11 @@ PlasmaCore.Dialog {
             antialiasing: true
         }
 
-        Rectangle {
+        FusionSpecularRim {
             objectName: "namePillRim"
-            x: 5
-            y: 1
-            width: Math.max(0, parent.width - 10)
-            height: 1
+            anchors.fill: parent
+            radius: parent.radius
+            inset: 1
             color: pill.pal.tipRim
         }
 

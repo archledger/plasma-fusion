@@ -200,7 +200,7 @@ FocusScope {
         const prevIndex = _lastChipIndex;
         const prevView = view;
         const nextView = chips[index].view || "category";
-        const dir = index >= prevIndex ? 1 : -1;
+        const dir = (nextView === "home" && prevView !== "home") || index < prevIndex ? -1 : 1;
         _lastChipIndex = index;
         chipIndex = index;
         chipKey = chips[index].key;

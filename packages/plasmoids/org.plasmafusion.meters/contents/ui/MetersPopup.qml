@@ -276,11 +276,10 @@ FocusScope {
                         easing.bezierCurve: motion.tactileCurve
                     }
                 }
-                Rectangle {
-                    x: Math.max(6, Math.round(parent.radius * 0.45))
-                    y: 1
-                    width: Math.max(0, parent.width - 2 * x)
-                    height: 1
+                FusionSpecularRim {
+                    objectName: "monitorButtonRim"
+                    anchors.fill: parent
+                    radius: parent.radius
                     color: card.dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.85)
                     visible: !monitorButton.down
                 }

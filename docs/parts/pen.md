@@ -80,8 +80,10 @@ The layout script puts the widget between the tray and quick settings when it is
 - **Header**: 44 px icon well with the pen glyph, "Pen" and the pen's name ("Lenovo Integrated Pen"
   for the X13 Yoga's digitizer), gear button (settings).
 - **Tiles** (3 columns, 10 px apart, `(372 - 20) / 3` = 117.33 x 96 at the default size), in the
-  order of `actions`, styled with vertical surface gradients, `1 px` top specular rims, and `0.95`
-  tactile press compression via `Motion.tactileCurve` (`0 ms` when `Motion.reduced`):
+  order of `actions`, styled with vertical surface gradients (primary accent stops `#3271df` ->
+  `#2864cc` for default sapphire and WCAG `>= 4.55:1` contrast-clamped stops for custom accents),
+  curved `1 px` `FusionSpecularRim` crescents, and `0.95` tactile press compression via
+  `Motion.tactileCurve` (`0 ms` when `Motion.reduced`):
   - New note (primary, accent fill): copies `Note.xopp` (found with `StandardPaths.locate`, so an
     RPM install's `/usr/share` copy works too) to `~/Documents/Notes/Note YYYY-MM-DD HHMM.xopp`
     (` (2)`, ` (3)` … when the name exists) and starts Xournal++ with

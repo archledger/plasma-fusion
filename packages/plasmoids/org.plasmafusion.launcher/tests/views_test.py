@@ -125,6 +125,7 @@ def _contrast(a, b):
 
 LUXURY_HARNESS = """
 import QtQuick
+import QtQuick.Shapes
 import QtQuick.Window
 import org.kde.plasma.core as PlasmaCore
 
@@ -156,11 +157,23 @@ Window {
         function isFavorite(id) { return true }
     }
 
+    ListModel {
+        id: recentDocsProbeModel
+        ListElement {
+            display: "Notes.txt"
+            description: "/Documents"
+            favoriteId: "doc:notes.txt"
+            url: "doc:notes.txt"
+        }
+        function trigger(i, a, b) { return false }
+        function isFavorite(id) { return false }
+    }
+
     QtObject {
         id: mockLauncher
         property rect availableScreenRect: Qt.rect(0, 0, 1440, 900)
         property var favoritesModel: pinnedAppsModel
-        property var recentDocsModel: emptyModel
+        property var recentDocsModel: recentDocsProbeModel
         property var recentAppsModel: emptyModel
         property var frequentAppsModel: emptyModel
         property var placesModel: emptyModel
@@ -173,7 +186,7 @@ Window {
             { key: "places", label: "Places", row: -1, view: "places" }
         ]
         property bool designLabels: false
-        property bool showRecommended: false
+        property bool showRecommended: true
         property bool menuOpen: true
         property string searchText: ""
         function close() { launcherWin.visible = false }
@@ -208,6 +221,34 @@ Window {
         launcher: mockLauncher
         pal: pal
         metrics: metrics
+    }
+    RoundButton {
+        id: roundNormalProbe
+        x: 684
+        y: 16
+        pal: pal
+        glyph: "power"
+        text: "Sleep"
+    }
+    RoundButton {
+        id: roundDangerProbe
+        x: 684
+        y: 64
+        pal: pal
+        glyph: "power"
+        text: "Shut Down"
+        danger: true
+    }
+    Chip {
+        id: circleChipProbe
+        x: 684
+        y: 112
+        width: 30
+        height: 30
+        pal: pal
+        metrics: metrics
+        text: ""
+        selected: false
     }
 
     function find(item, pred) {
@@ -276,6 +317,120 @@ Window {
         return "true";
     }
 
+    function goToView(v) {
+        card.view = v;
+        return "true";
+    }
+
+    function goHomeNow() {
+        card.goHome();
+        return "true";
+    }
+
+    function _findRimChild(bg) {
+        if (!bg || !bg.children) return null;
+        for (let i = 0; i < bg.children.length; ++i) {
+            const c = bg.children[i];
+            if (!c) continue;
+            if (c.objectName && c.objectName.indexOf("Rim") !== -1) return c;
+            if (c.y === 1 && c.height === 1) return c;
+            for (let j = 0; j < (c.children ? c.children.length : 0); ++j) {
+                const gc = c.children[j];
+                if (gc && gc.preferredRendererType !== undefined) return c;
+            }
+        }
+        return null;
+    }
+
+    function _inspectRim(rim, parentRect, borderOverride) {
+        if (!rim || !parentRect) return { exists: false };
+        const pr = parentRect.radius !== undefined ? parentRect.radius : 0;
+        const pb = borderOverride !== undefined ? borderOverride
+                 : (parentRect.border && parentRect.border.width > 0 && parentRect.border.color && parentRect.border.color.a > 0.001)
+                 ? parentRect.border.width : 0;
+        let shapeChild = null;
+        if (rim.children) {
+            for (let i = 0; i < rim.children.length; ++i) {
+                const c = rim.children[i];
+                if (c && c.preferredRendererType !== undefined) {
+                    shapeChild = c;
+                    break;
+                }
+            }
+        }
+        const isShape = rim.preferredRendererType !== undefined || shapeChild !== null;
+        const sc = shapeChild || (rim.preferredRendererType !== undefined ? rim : null);
+        const curveRenderer = isShape && sc.preferredRendererType === Shape.CurveRenderer;
+        let pathStr = "";
+        if (sc && sc.data) {
+            for (let i = 0; i < sc.data.length; ++i) {
+                const sp = sc.data[i];
+                if (sp && sp.pathElements && sp.pathElements.length > 0 && sp.pathElements[0].path !== undefined) {
+                    pathStr = String(sp.pathElements[0].path);
+                    break;
+                }
+            }
+        }
+        const rimInset = rim.inset !== undefined ? rim.inset : 0;
+        const effX = sc ? rim.x + sc.x : rim.x;
+        const effY = sc ? rim.y + sc.y : rim.y;
+        const effW = sc ? sc.width : rim.width;
+        const effR = Math.max(0, (rim.radius !== undefined ? rim.radius : 0) - rimInset);
+        const chordMin = pr > 0.5 ? Math.ceil(pr - Math.sqrt(Math.max(0, 2 * pr - 1))) : 0;
+        const inside = isShape
+            ? (effX >= pb - 0.01 && effY >= pb - 0.01 && effX + effW <= parentRect.width - pb + 0.01
+               && effR <= Math.max(0, pr - pb) + 0.01 && rimInset >= pb - 0.01
+               && curveRenderer && pathStr.indexOf("A ") !== -1)
+            : (rim.x >= chordMin + pb - 0.01 && rim.x + rim.width <= parentRect.width - chordMin - pb + 0.01 && rim.y >= pb);
+        return {
+            exists: true,
+            visible: rim.visible,
+            isShape: isShape,
+            curveRenderer: curveRenderer,
+            hasArc: pathStr.indexOf("A ") !== -1,
+            x: effX,
+            y: effY,
+            width: effW,
+            height: rim.height,
+            inset: rimInset,
+            radius: effR,
+            parentRadius: pr,
+            borderWidth: pb,
+            chordMin: chordMin,
+            inside: inside
+        };
+    }
+
+    function rimSuiteInfo() {
+        const chips = [];
+        (function walkChips(it) {
+            if (!it) return;
+            if (it.drawnHeight !== undefined && it.selected !== undefined && it.visible) chips.push(it);
+            for (let i = 0; i < (it.children ? it.children.length : 0); ++i) walkChips(it.children[i]);
+        })(card);
+        const chipSel = chips.find(c => c.selected) || chips[0];
+        const chipUnsel = chips.find(c => !c.selected) || chips[0];
+        const pillBtn = find(card, i => i.back !== undefined && i.visible && i.width > 0);
+
+        const tile = find(card, i => i.calendarTile !== undefined && i.visible && i.width > 0);
+        if (card.primaryGrid()) card.primaryGrid().focusFirst();
+        const tileBg = tile ? find(tile, i => i.shown !== undefined && i.radius === 14) : null;
+
+        const docRim = find(card, i => i.objectName === "docTypeTileRim" && i.visible);
+        const typeTile = docRim ? docRim.parent : null;
+
+        return JSON.stringify({
+            roundNormal: _inspectRim(_findRimChild(roundNormalProbe.background), roundNormalProbe.background),
+            roundDanger: _inspectRim(_findRimChild(roundDangerProbe.background), roundDangerProbe.background),
+            chipSelected: chipSel ? _inspectRim(_findRimChild(chipSel.background), chipSel.background) : { exists: false },
+            chipUnselected: chipUnsel ? _inspectRim(_findRimChild(chipUnsel.background), chipUnsel.background) : { exists: false },
+            circleChip: _inspectRim(_findRimChild(circleChipProbe.background), circleChipProbe.background),
+            pillButton: pillBtn ? _inspectRim(_findRimChild(pillBtn.background), pillBtn.background) : { exists: false },
+            appTile: tileBg ? _inspectRim(_findRimChild(tileBg), tileBg) : { exists: false },
+            docTile: docRim && typeTile ? _inspectRim(docRim, typeTile, 0) : { exists: false }
+        });
+    }
+
     function firstChipInfo() {
         const c = find(card, i => i.selected !== undefined && i.visible && i.width > 0);
         if (!c) return "{}";
@@ -334,6 +489,9 @@ def run_luxury_factor(factor, stage_dir):
             card_src = (package / "contents/ui/LauncherCard.qml").read_text(encoding="utf-8")
             tile_src = (package / "contents/ui/AppTile.qml").read_text(encoding="utf-8")
             chip_src = (package / "contents/ui/Chip.qml").read_text(encoding="utf-8")
+            round_src = (package / "contents/ui/RoundButton.qml").read_text(encoding="utf-8")
+            pill_src = (package / "contents/ui/PillButton.qml").read_text(encoding="utf-8")
+            doc_src = (package / "contents/ui/DocItem.qml").read_text(encoding="utf-8")
             check("launcherWindow.visible = false;" in main_src,
                   "main.qml close() sets launcherWindow.visible = false synchronously")
             check("emphasizedCurve" in win_src and "motion.toggle" in win_src,
@@ -344,6 +502,11 @@ def run_luxury_factor(factor, stage_dir):
                   "AppTile.qml binds tactileCurve and compresses at 0.95")
             check("tactileCurve" in chip_src and "0.95" in chip_src,
                   "Chip.qml binds tactileCurve and compresses at 0.95")
+            check("FusionSpecularRim" in round_src or "Shape.CurveRenderer" in round_src,
+                  "RoundButton.qml uses Shape.CurveRenderer top crescent")
+            for label, src in (("Chip", chip_src), ("PillButton", pill_src), ("AppTile", tile_src), ("DocItem", doc_src)):
+                has_rim = ("FusionSpecularRim" in src or "Shape.CurveRenderer" in src)
+                check(has_rim, f"{label}.qml uses curved FusionSpecularRim crescent")
 
         # FusionColors Light contrast and clamped custom accent
         cinfo = jcall("colorInfo")
@@ -404,8 +567,8 @@ def run_luxury_factor(factor, stage_dir):
         if factor == 1:
             QTest.qWait(30)
             vs_mid = jcall("cardMotionState")
-            check(abs(vs_mid["viewSlideOffset"]) > 0.1,
-                  f"factor 1: LauncherCard view switch slides via standardCurve ({vs_mid})")
+            check(vs_mid["viewSlideOffset"] > 0.1,
+                  f"factor 1: LauncherCard chip 0->1 slides forward via standardCurve ({vs_mid})")
             QTest.qWait(200)
             vs_end = jcall("cardMotionState")
             check(abs(vs_end["viewSlideOffset"]) < 0.1,
@@ -416,6 +579,46 @@ def run_luxury_factor(factor, stage_dir):
                   f"factor 0: LauncherCard view switch snaps synchronously ({vs_red})")
         jcall("switchToChip", 0)
         QTest.qWait(200 if factor == 1 else 20)
+
+        # goHome() from "apps" and "recent" must slide backwards (-1, negative offset -> 0)
+        for vname in ("apps", "recent"):
+            jcall("goToView", vname)
+            QTest.qWait(200 if factor == 1 else 20)
+            jcall("goHomeNow")
+            if factor == 1:
+                QTest.qWait(25)
+                gh_mid = jcall("cardMotionState")
+                check(gh_mid["viewSlideOffset"] < -0.1,
+                      f"factor 1: goHome() from {vname} slides backwards (-1) ({gh_mid})")
+                QTest.qWait(200)
+                gh_end = jcall("cardMotionState")
+                check(abs(gh_end["viewSlideOffset"]) < 0.1,
+                      f"factor 1: goHome() from {vname} settles to 0 ({gh_end})")
+            else:
+                gh_red = jcall("cardMotionState")
+                check(abs(gh_red["viewSlideOffset"]) < 0.01,
+                      f"factor 0: goHome() from {vname} snaps synchronously ({gh_red})")
+
+        # Specular rim containment & curved Shape assertions in both Light & Dark
+        host.requestActivate()
+        QTest.qWaitForWindowExposed(host)
+        tl_pt = jcall("firstTileInfo")
+        QTest.mouseMove(host, QPoint(tl_pt["x"], tl_pt["y"]))
+        QTest.qWait(40)
+        for dark_flag, mode_name in ((False, "Light"), (True, "Dark")):
+            host.setProperty("darkMode", dark_flag)
+            QTest.qWait(40)
+            rims = jcall("rimSuiteInfo")
+            for k in ("roundNormal", "roundDanger"):
+                r = rims[k]
+                check(r["exists"] and r["visible"] and r["isShape"] and r["curveRenderer"] and r["hasArc"] and r["inside"],
+                      f"factor {factor} ({mode_name}): {k} renders curved Shape crescent inside circle ({r})")
+            for k in ("chipSelected", "chipUnselected", "circleChip", "pillButton", "appTile", "docTile"):
+                r = rims[k]
+                check(r["exists"] and r["visible"] and r["inside"],
+                      f"factor {factor} ({mode_name}): {k} specular rim stays inside rounded bounds ({r})")
+        host.setProperty("darkMode", False)
+        QTest.qWait(20)
 
         # Chip and AppTile 0.95 press scale
         ch = jcall("firstChipInfo")

@@ -14,6 +14,7 @@ app icons, and the build checks durations and accessible names.
 | `packages/common/FusionBackdrop.qml` | the "Tinted" glass material: a cached, blurred wallpaper plus a tint | EFFECTS 3.1, TABLET 4.1 |
 | `packages/common/FusionIconTile.qml` | an app icon with a neutral Fusion tile behind icons that have no Fusion tile | ADAPTIVE 5.4, fix 27 |
 | `packages/common/FusionShadow.qml` (+ `shaders/fusionshadow.frag`) | the soft drop shadow of a rounded box, one small shader; replaces QtQuick.Effects RectangularShadow | STRESS-1, 2026-10-01 |
+| `packages/common/FusionSpecularRim.qml` | curved top-edge specular crescent (`Shape.CurveRenderer`) hugging rounded/circular silhouettes | Stage 1 Luxury UI |
 | `packages/common/FusionWheelGuard.qml` | scroll safety: a page scroll passing over a wheel control does not change it | survey U8, 0.5.0 |
 | `tools/build-lib/shared-qml.sh` | copies the blocks a package uses into it at build time | |
 | `tools/checks/motion-lint.sh` | literal durations, endless loops, animations without a duration | EFFECTS 6.2 |
@@ -249,6 +250,14 @@ screen rebuilds its pages on every rotation, so plasmashell grew 0.4 MiB per rot
 rotations: 357 -> 494 MiB) and per posture flip. With FusionShadow the same runs stay flat after the
 first rotations' warm-up; screenshots of the home screen, launcher, dock and controls match the old
 ones (mean difference below 1.2 of 255 per channel).
+
+## FusionSpecularRim
+
+Curved top-edge specular crescent drawn with `QtQuick.Shapes` (`Shape.CurveRenderer`) so rounded
+pills, tiles, and circular buttons get an anti-aliased `1 px` top rim with zero horizontal corner
+protrusion. Auto-insets inside visible parent `Rectangle` borders (`inset`, overridable for sibling
+ring overlays) and adjusts the crescent radius accordingly. Used across launcher, dock, topbar,
+livechips, meters, and pen controls.
 
 ## FusionLaunchZoom (TABLET2 M1, 2026-10-01)
 

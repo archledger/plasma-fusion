@@ -264,13 +264,11 @@ FocusScope {
             radius: 8
             color: row.confirmed ? menu.chosenFill : row.hovered ? menu.hoverFill : "transparent"
 
-            Rectangle {
+            FusionSpecularRim {
                 objectName: "layoutMenuRim-" + row.mode
                 visible: (row.confirmed || row.hovered) && !row.down
-                x: 6
-                y: 1
-                width: Math.max(0, parent.width - 12)
-                height: 1
+                anchors.fill: parent
+                radius: parent.radius
                 color: menu.dark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.90)
             }
 

@@ -61,13 +61,12 @@ T.AbstractButton {
             }
         }
 
-        Rectangle {
-            x: Math.max(4, parent.radius * 0.45)
-            y: 1
-            width: Math.max(0, parent.width - 2 * x)
-            height: 1
-            radius: 0.5
-            color: chip.selected ? Qt.rgba(1, 1, 1, 0.24) : chip.pal.chipRim
+        FusionSpecularRim {
+            objectName: "chipRim"
+            anchors.fill: parent
+            radius: parent.radius
+            inset: parent.border.width
+            color: chip.selected ? Qt.rgba(1, 1, 1, 0.24) : (chip.pal ? chip.pal.chipRim : "transparent")
             visible: !chip.down
         }
 

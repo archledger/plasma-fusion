@@ -595,11 +595,10 @@ PlasmoidItem {
                         }
                     }
 
-                    Rectangle {
-                        x: 4
-                        y: 1
-                        width: Math.max(0, parent.width - 8)
-                        height: 1
+                    FusionSpecularRim {
+                        objectName: "appnameLogoRim"
+                        anchors.fill: parent
+                        radius: parent.radius
                         color: accent.dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.85)
                         visible: !logoButton.pressed && (logoButton.containsMouse || root.launcherOpen)
                     }
@@ -698,11 +697,11 @@ PlasmoidItem {
                     }
                 }
 
-                Rectangle {
-                    x: Math.max(6, Math.round(parent.radius * 0.45))
-                    y: 1
-                    width: Math.max(0, parent.width - 2 * x)
-                    height: 1
+                FusionSpecularRim {
+                    objectName: "windowPillRim"
+                    anchors.fill: parent
+                    radius: parent.radius
+                    inset: parent.border.width
                     color: accent.dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.85)
                     visible: !pillArea.pressed
                 }

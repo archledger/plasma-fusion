@@ -195,11 +195,10 @@ FocusScope {
                 enabled: card.motion.animate
                 ColorAnimation { duration: card.motion.hover }
             }
-            Rectangle {
-                x: Math.max(6, Math.round(parent.radius * 0.45))
-                y: 1
-                width: Math.max(0, parent.width - 2 * x)
-                height: 1
+            FusionSpecularRim {
+                objectName: "windowCardRowRim"
+                anchors.fill: parent
+                radius: parent.radius
                 color: Qt.rgba(1, 1, 1, 0.14)
                 visible: (rowButton.hovered || rowButton.down) && card.ink.r > 0.5
             }

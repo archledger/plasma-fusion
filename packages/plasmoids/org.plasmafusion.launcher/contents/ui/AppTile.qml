@@ -90,14 +90,14 @@ Item {
             GradientStop { position: 1.0; color: tileHoverBg.shown ? tile.grid.pal.tileHoverBottom : "transparent" }
         }
 
-        Rectangle {
+        FusionSpecularRim {
+            objectName: "appTileRim"
             visible: tileHoverBg.shown
-            x: 8
-            y: 1
-            width: Math.max(0, parent.width - 16)
-            height: 1
-            color: tile.grid ? tile.grid.pal.chipRim : "transparent"
-            opacity: tile.grid && !tile.grid.pal.dark ? 0.85 : 0.75
+            anchors.fill: parent
+            radius: parent.radius
+            inset: parent.border.width
+            color: tile.grid && tile.grid.pal ? tile.grid.pal.chipRim : "transparent"
+            opacity: tile.grid && tile.grid.pal && !tile.grid.pal.dark ? 0.85 : 0.75
         }
 
         FocusRing {

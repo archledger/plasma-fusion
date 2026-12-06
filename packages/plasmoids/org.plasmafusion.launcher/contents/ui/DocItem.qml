@@ -93,11 +93,10 @@ Item {
             color: "#ffffff"
         }
 
-        Rectangle {
-            x: 4
-            y: 1
-            width: Math.max(0, parent.width - 8)
-            height: 1
+        FusionSpecularRim {
+            objectName: "docTypeTileRim"
+            anchors.fill: parent
+            radius: parent.radius
             color: Qt.rgba(1, 1, 1, 0.24)
         }
     }

@@ -45,12 +45,12 @@ T.AbstractButton {
             GradientStop { position: 1.0; color: pill.hovered || pill.down ? pill.pal.pillHoverBottom : pill.pal.pillBottom }
         }
 
-        Rectangle {
-            x: Math.max(4, parent.radius * 0.45)
-            y: 1
-            width: Math.max(0, parent.width - 2 * x)
-            height: 1
-            color: pill.pal.chipRim
+        FusionSpecularRim {
+            objectName: "pillButtonRim"
+            anchors.fill: parent
+            radius: parent.radius
+            inset: parent.border.width
+            color: pill.pal ? pill.pal.chipRim : "transparent"
             visible: !pill.down
         }
 

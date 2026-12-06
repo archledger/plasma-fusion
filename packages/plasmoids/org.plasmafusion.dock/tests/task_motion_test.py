@@ -36,6 +36,7 @@ os.environ.setdefault("QT_QUICK_BACKEND", "software")
 ROOT = Path(__file__).resolve().parents[4]
 DOCK_DIR = ROOT / "packages" / "plasmoids" / "org.plasmafusion.dock"
 COMMON_SHADOW = ROOT / "packages" / "common" / "FusionShadow.qml"
+COMMON_RIM = ROOT / "packages" / "common" / "FusionSpecularRim.qml"
 
 
 def as_py_list(value):
@@ -52,6 +53,7 @@ def curves_match(got, want):
 
 TASK_HARNESS = """
 import QtQuick
+import QtQuick.Shapes
 import QtQuick.Window
 
 Window {
@@ -94,6 +96,13 @@ Window {
         motion: motion
         text: "Start"
         description: "Open launcher"
+    }
+
+    NamePill {
+        id: namePill
+        visible: false
+        pal: pal
+        text: "Konsole"
     }
 
     TaskItem {
@@ -144,14 +153,92 @@ Window {
         return null;
     }
 
+    function inspectRim(rim, borderOverride) {
+        if (!rim || !rim.parent) return { exists: false };
+        const p = rim.parent;
+        const pr = p.radius !== undefined ? p.radius : 0;
+        const autoBorder = (p.border && p.border.width > 0 && p.border.color && p.border.color.a > 0.001)
+                         ? p.border.width : 0;
+        const pb = borderOverride !== undefined ? borderOverride : autoBorder;
+        let shapeChild = null;
+        if (rim.children) {
+            for (let i = 0; i < rim.children.length; ++i) {
+                const c = rim.children[i];
+                if (c && c.preferredRendererType !== undefined) {
+                    shapeChild = c;
+                    break;
+                }
+            }
+        }
+        const isShape = rim.preferredRendererType !== undefined || shapeChild !== null;
+        const sc = shapeChild || (rim.preferredRendererType !== undefined ? rim : null);
+        const curveRenderer = isShape && sc.preferredRendererType === Shape.CurveRenderer;
+        let pathStr = "";
+        if (sc && sc.data) {
+            for (let i = 0; i < sc.data.length; ++i) {
+                const sp = sc.data[i];
+                if (sp && sp.pathElements && sp.pathElements.length > 0 && sp.pathElements[0].path !== undefined) {
+                    pathStr = String(sp.pathElements[0].path);
+                    break;
+                }
+            }
+        }
+        const rimInset = rim.inset !== undefined ? rim.inset : 0;
+        const effX = sc ? rim.x + sc.x : rim.x;
+        const effY = sc ? rim.y + sc.y : rim.y;
+        const effW = sc ? sc.width : rim.width;
+        const effR = Math.max(0, (rim.radius !== undefined ? rim.radius : 0) - rimInset);
+        const chordMin = pr > 0.5 ? Math.ceil(pr - Math.sqrt(Math.max(0, 2 * pr - 1))) : 0;
+        const inside = isShape
+            ? (effX >= pb - 0.01 && effY >= pb - 0.01 && effX + effW <= p.width - pb + 0.01
+               && effR <= Math.max(0, pr - pb) + 0.01 && rimInset >= pb - 0.01
+               && curveRenderer && pathStr.indexOf("A ") !== -1)
+            : (rim.x >= chordMin + pb - 0.01 && rim.x + rim.width <= p.width - chordMin - pb + 0.01 && rim.y >= pb);
+        return {
+            exists: true,
+            visible: rim.visible,
+            isShape: isShape,
+            curveRenderer: curveRenderer,
+            hasArc: pathStr.indexOf("A ") !== -1,
+            x: effX,
+            y: effY,
+            width: effW,
+            height: rim.height,
+            inset: rimInset,
+            radius: effR,
+            parentRadius: pr,
+            borderWidth: pb,
+            chordMin: chordMin,
+            inside: inside
+        };
+    }
+
     function buttonInfo() {
         const face = button.face;
         const rim = findByName(face, "dockButtonRim");
+        const activeBorder = (button.active || button.dropHighlight > 0) ? 1 : (face.border ? face.border.width : 0);
         return JSON.stringify({
             scale: face.scale,
             rimVisible: rim ? rim.visible : false,
-            rimHeight: rim ? rim.height : 0
+            rimHeight: rim ? rim.height : 0,
+            rim: inspectRim(rim, activeBorder),
+            topColor: face.gradient && face.gradient.stops.length >= 2 ? face.gradient.stops[0].color.toString() : "",
+            bottomColor: face.gradient && face.gradient.stops.length >= 2 ? face.gradient.stops[1].color.toString() : "",
+            restTop: pal.buttonGradientTop.toString(),
+            restBottom: pal.buttonGradientBottom.toString(),
+            hoverTop: pal.buttonHoverTop.toString(),
+            hoverBottom: pal.buttonHoverBottom.toString()
         });
+    }
+
+    function namePillRimInfo() {
+        const rim = findByName(namePill.mainItem, "namePillRim");
+        return JSON.stringify(inspectRim(rim, 1));
+    }
+
+    function setButtonState(hov, act) {
+        button.hovered = hov;
+        button.active = act;
     }
 
     function shadowInfo() {
@@ -294,16 +381,26 @@ def run_factor(factor, stage_home):
         check("Math.min(2" in task_src, "TaskItem.qml caps isStartup lift at Math.min(2, ...)")
         check("tactileCurve" in btn_src and "bezierEasing" in btn_src,
               "DockButton.qml pressScale uses bezierEasing + tactileCurve")
+        check(btn_src.count("ColorAnimation") >= 2 and "button.motion.hover" in btn_src,
+              "DockButton.qml restores smooth ColorAnimation on both gradient stops via button.motion.hover")
         check("tipRim" in pill_src or "topRim" in pill_src, "NamePill.qml renders luxury top specular rim")
         check("QtQuick.Effects" not in shadow_code and "RectangularShadow" not in shadow_code and "ShaderEffect" in shadow_code,
               "FusionShadow.qml uses pure ShaderEffect (no RectangularShadow)")
+        check(COMMON_RIM.is_file() and "Shape.CurveRenderer" in COMMON_RIM.read_text(encoding="utf-8"),
+              "Canonical FusionSpecularRim.qml exists and uses Shape.CurveRenderer")
 
-        # FusionShadow parity across canonical source and every staged plasmoid copy
+        # FusionShadow and FusionSpecularRim parity across canonical source and staged copies
         staged_shadows = list((stage_home / ".local/share/plasma").rglob("FusionShadow.qml"))
         check(len(staged_shadows) >= 1, f"found {len(staged_shadows)} staged FusionShadow.qml copies")
         for copy in staged_shadows:
             check(filecmp.cmp(COMMON_SHADOW, copy, shallow=False),
                   f"FusionShadow.qml matches {copy.relative_to(stage_home)}")
+        staged_rims = list((stage_home / ".local/share/plasma").rglob("FusionSpecularRim.qml"))
+        check(len(staged_rims) >= 1, f"found {len(staged_rims)} staged FusionSpecularRim.qml copies")
+        if COMMON_RIM.is_file():
+            for copy in staged_rims:
+                check(filecmp.cmp(COMMON_RIM, copy, shallow=False),
+                      f"FusionSpecularRim.qml matches {copy.relative_to(stage_home)}")
 
     app = QGuiApplication(sys.argv[:1])
     _keep = app
@@ -345,12 +442,41 @@ def run_factor(factor, stage_home):
         info = call_json("taskInfo")
         check(info["tnum"] is True, f"factor {factor}: TaskItem unread badge sets tnum=1")
 
-        # DockButton rim & press scale (0.94)
+        # DockButton rim containment, hover ColorAnimation, & press scale (0.94)
         win.setProperty("darkMode", False)
         QTest.qWait(20)
         b_info = call_json("buttonInfo")
-        check(b_info["rimVisible"] and b_info["rimHeight"] > 0,
-              f"factor {factor}: DockButton Light has visible top specular rim ({b_info})")
+        check(b_info["rimVisible"] and b_info["rimHeight"] > 0 and b_info["rim"]["inside"],
+              f"factor {factor}: DockButton Light specular rim stays inside rounded border ({b_info['rim']})")
+        np_rim = call_json("namePillRimInfo")
+        check(np_rim["exists"] and np_rim["inside"],
+              f"factor {factor}: NamePill specular rim stays inside rounded border ({np_rim})")
+
+        QMetaObject.invokeMethod(win, "setButtonState", Qt.DirectConnection, Q_ARG("QVariant", False), Q_ARG("QVariant", True))
+        QTest.qWait(120 if factor == 1 else 10)
+        b_act = call_json("buttonInfo")
+        check(b_act["rim"]["inside"],
+              f"factor {factor}: DockButton active specular rim stays inside activeRing ({b_act['rim']})")
+        QMetaObject.invokeMethod(win, "setButtonState", Qt.DirectConnection, Q_ARG("QVariant", False), Q_ARG("QVariant", False))
+        QTest.qWait(120 if factor == 1 else 10)
+
+        QMetaObject.invokeMethod(win, "setButtonState", Qt.DirectConnection, Q_ARG("QVariant", True), Q_ARG("QVariant", False))
+        if factor == 1:
+            QTest.qWait(35)
+            b_hov_mid = call_json("buttonInfo")
+            check(b_hov_mid["topColor"] != b_hov_mid["restTop"] and b_hov_mid["topColor"] != b_hov_mid["hoverTop"]
+                  and b_hov_mid["bottomColor"] != b_hov_mid["restBottom"] and b_hov_mid["bottomColor"] != b_hov_mid["hoverBottom"],
+                  f"factor 1: DockButton hover gradient smoothly animates via ColorAnimation ({b_hov_mid})")
+            QTest.qWait(140)
+            b_hov_end = call_json("buttonInfo")
+            check(b_hov_end["topColor"] == b_hov_end["hoverTop"] and b_hov_end["bottomColor"] == b_hov_end["hoverBottom"],
+                  f"factor 1: DockButton hover gradient settles to hover stops ({b_hov_end})")
+        else:
+            b_hov_imm = call_json("buttonInfo")
+            check(b_hov_imm["topColor"] == b_hov_imm["hoverTop"] and b_hov_imm["bottomColor"] == b_hov_imm["hoverBottom"],
+                  f"factor 0: DockButton hover gradient snaps synchronously ({b_hov_imm})")
+        QMetaObject.invokeMethod(win, "setButtonState", Qt.DirectConnection, Q_ARG("QVariant", False), Q_ARG("QVariant", False))
+        QTest.qWait(140 if factor == 1 else 10)
 
         bx, by = call_json("buttonCenter")
         QTest.mousePress(win, Qt.LeftButton, Qt.NoModifier, QPoint(bx, by))

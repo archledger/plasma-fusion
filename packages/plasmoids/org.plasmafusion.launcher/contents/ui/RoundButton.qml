@@ -61,12 +61,12 @@ T.AbstractButton {
             }
         }
 
-        Rectangle {
-            x: Math.round(parent.width * 0.24)
-            y: 1
-            width: Math.max(0, parent.width - 2 * x)
-            height: 1
-            color: button.danger ? Qt.rgba(1, 1, 1, 0.24) : button.pal.chipRim
+        FusionSpecularRim {
+            objectName: "roundButtonRim"
+            anchors.fill: parent
+            radius: parent.radius
+            inset: parent.border.width
+            color: button.danger ? Qt.rgba(1, 1, 1, 0.24) : (button.pal ? button.pal.chipRim : "transparent")
             visible: !button.down
         }
 

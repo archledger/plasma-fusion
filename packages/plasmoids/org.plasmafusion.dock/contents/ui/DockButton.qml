@@ -96,12 +96,20 @@ Item {
                 color: (button.active || button.dropHighlight > 0) ? button.pal.activeFill
                      : mouse.pressed ? button.pal.buttonPressedTop
                      : (button.hovered ? button.pal.buttonHoverTop : button.pal.buttonGradientTop)
+                Behavior on color {
+                    enabled: button.motion.animate
+                    ColorAnimation { duration: button.motion.hover }
+                }
             }
             GradientStop {
                 position: 1.0
                 color: (button.active || button.dropHighlight > 0) ? button.pal.activeFill
                      : mouse.pressed ? button.pal.buttonPressedBottom
                      : (button.hovered ? button.pal.buttonHoverBottom : button.pal.buttonGradientBottom)
+                Behavior on color {
+                    enabled: button.motion.animate
+                    ColorAnimation { duration: button.motion.hover }
+                }
             }
         }
         // Press feedback: 0.94 (TABLET 4.4).
@@ -115,12 +123,11 @@ Item {
             }
         }
 
-        Rectangle {
+        FusionSpecularRim {
             objectName: "dockButtonRim"
-            x: Math.max(4, Math.round(parent.radius * 0.4))
-            y: 1
-            width: Math.max(0, parent.width - 2 * x)
-            height: 1
+            anchors.fill: parent
+            radius: parent.radius
+            inset: 1
             color: (button.active || button.dropHighlight > 0) ? Qt.rgba(1, 1, 1, 0.22) : button.pal.buttonRim
             visible: !mouse.pressed
         }

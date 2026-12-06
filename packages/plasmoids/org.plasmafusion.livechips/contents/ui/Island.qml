@@ -325,12 +325,11 @@ PlasmaCore.Dialog {
                 }
             }
 
-            Rectangle {
+            FusionSpecularRim {
                 objectName: "islandRim"
-                x: Math.max(6, Math.round(parent.radius * 0.45))
-                y: 1
-                width: Math.max(0, parent.width - 2 * x)
-                height: 1
+                anchors.fill: parent
+                radius: parent.radius
+                inset: parent.border.color.a > 0 ? parent.border.width : 0
                 color: Qt.rgba(1, 1, 1, island.mode === "dots" ? 0.16 : 0.18)
                 z: 2
             }
@@ -426,12 +425,11 @@ PlasmaCore.Dialog {
             border.color: island.keyLine
             visible: island.bubbleShown
 
-            Rectangle {
+            FusionSpecularRim {
                 objectName: "islandBubbleRim"
-                x: 6
-                y: 1
-                width: Math.max(0, parent.width - 12)
-                height: 1
+                anchors.fill: parent
+                radius: parent.radius
+                inset: parent.border.color.a > 0 ? parent.border.width : 0
                 color: Qt.rgba(1, 1, 1, 0.18)
                 z: 2
             }

@@ -57,12 +57,11 @@ ColumnLayout {
                                             : Qt.darker(button.fill, 1.08))
             }
         }
-        Rectangle {
-            x: Math.max(6, Math.round(parent.radius * 0.45))
-            y: 1
-            width: Math.max(0, parent.width - 2 * x)
-            height: 1
-            color: Qt.rgba(1, 1, 1, button.ink === "#1b2031" ? 0.38 : 0.18)
+        FusionSpecularRim {
+            objectName: "islandButtonRim"
+            anchors.fill: parent
+            radius: parent.radius
+            color: Qt.rgba(1, 1, 1, Qt.colorEqual(button.ink, "#1b2031") ? 0.38 : 0.18)
             visible: !mouse.pressed
         }
         activeFocusOnTab: true
