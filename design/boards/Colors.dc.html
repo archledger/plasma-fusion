@@ -15,7 +15,7 @@ svg{display:block;flex-shrink:0}
 a{color:#8ab8ff}a:hover{color:#b9d4ff}
 </style>
 </helmet>
-<div style="width:1440px;height:1440px;box-sizing:border-box;padding:56px;display:flex;flex-direction:column;gap:24px;background:#10142a;color:#e8ebf4;font-size:13px">
+<div style="width:1440px;height:1440px;box-sizing:border-box;padding:56px;display:flex;flex-direction:column;gap:20px;background:#10142a;color:#e8ebf4;font-size:13px">
 
 <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:40px">
 <div style="display:flex;flex-direction:column;gap:10px">
@@ -31,9 +31,9 @@ a{color:#8ab8ff}a:hover{color:#b9d4ff}
 </div>
 </div>
 
-<div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:24px;flex-grow:1">
+<div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:24px">
 <sc-for list="{{schemes}}" as="sc" hint-placeholder-count="2">
-<section style="box-sizing:border-box;padding:24px 26px;border-radius:24px;background:#171c33;border:1px solid rgba(255,255,255,0.07);display:flex;flex-direction:column;gap:4px">
+<section style="box-sizing:border-box;padding:24px 26px;border-radius:24px;background:#171c33;border:1px solid rgba(255,255,255,0.12);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22), 0 0 0 1px rgba(0,0,0,0.40), 0 20px 46px rgba(0,0,0,0.48), 0 4px 11px rgba(0,0,0,0.34);display:flex;flex-direction:column;gap:4px">
 <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px">
 <h2 style="margin:0;font-size:20px;font-weight:800">{{sc.name}}</h2>
 <span style="font-size:12px;color:#a3abc2">Accent fill #2F6FDF in both</span>
@@ -42,8 +42,8 @@ a{color:#8ab8ff}a:hover{color:#b9d4ff}
 <span>Sample</span><span>Role · KDE section</span><span>Text / background</span><span style="text-align:right">Ratio</span>
 </div>
 <sc-for list="{{sc.rows}}" as="r" hint-placeholder-count="21">
-<div style="display:grid;grid-template-columns:132px minmax(0, 1fr) 150px 64px;gap:12px;align-items:center;height:42px;padding:0 4px;border-top:1px solid rgba(255,255,255,0.05)">
-<span style="height:32px;border-radius:8px;display:flex;align-items:center;padding-left:12px;font-weight:800;font-size:13px;border:1px solid rgba(255,255,255,0.08);background: {{r.bg}};color: {{r.fg}};box-shadow: {{r.ring}}">{{r.sample}}</span>
+<div style="display:grid;grid-template-columns:132px minmax(0, 1fr) 150px 64px;gap:12px;align-items:center;height:40px;padding:0 4px;border-top:1px solid rgba(255,255,255,0.05)">
+<span style="height:30px;border-radius:8px;display:flex;align-items:center;padding-left:12px;font-weight:800;font-size:13px;border:1px solid rgba(255,255,255,0.08);background: {{r.bg}};color: {{r.fg}};box-shadow: {{r.ring}}">{{r.sample}}</span>
 <div style="display:flex;flex-direction:column;gap:1px;min-width:0">
 <span style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{r.role}}</span>
 <span style="font-size:11px;font-family:ui-monospace,Menlo,monospace;color:#8f98b3">{{r.kde}}</span>
@@ -55,6 +55,25 @@ a{color:#8ab8ff}a:hover{color:#b9d4ff}
 </section>
 </sc-for>
 </div>
+
+<section style="box-sizing:border-box;padding:14px 18px;border-radius:18px;background:#171c33;border:1px solid rgba(255,255,255,0.12);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22), 0 0 0 1px rgba(0,0,0,0.40), 0 18px 44px rgba(0,0,0,0.48), 0 3px 10px rgba(0,0,0,0.34);display:grid;grid-template-columns:repeat(4, minmax(0, 1fr));gap:14px">
+<div style="display:flex;align-items:center;gap:10px;min-width:0">
+<span style="height:32px;padding:0 12px;border-radius:10px;background:linear-gradient(180deg,#3271DF 0%,#2864CC 100%);color:#ffffff;font-weight:800;font-size:12px;display:flex;align-items:center;box-shadow:inset 0 1px 0 rgba(255,255,255,0.24);flex-shrink:0">Primary</span>
+<div style="display:flex;flex-direction:column;gap:1px;min-width:0"><span style="font-size:11.5px;font-weight:700">#3271DF to #2864CC</span><span style="font-size:11px;color:#8ab8ff">4.6:1 .. 5.5:1 AA</span></div>
+</div>
+<div style="display:flex;align-items:center;gap:10px;min-width:0">
+<span style="height:32px;padding:0 12px;border-radius:10px;background:linear-gradient(180deg,#D3424A 0%,#BA3038 100%);color:#ffffff;font-weight:800;font-size:12px;display:flex;align-items:center;box-shadow:inset 0 1px 0 rgba(255,255,255,0.24);flex-shrink:0">Delete</span>
+<div style="display:flex;flex-direction:column;gap:1px;min-width:0"><span style="font-size:11.5px;font-weight:700">#D3424A to #BA3038</span><span style="font-size:11px;color:#8ab8ff">4.5:1 .. 5.9:1 AA</span></div>
+</div>
+<div style="display:flex;align-items:center;gap:10px;min-width:0">
+<span style="height:32px;padding:0 12px;border-radius:10px;background:linear-gradient(180deg,#FFFFFF 0%,#F1F4F9 100%);color:#141827;font-weight:800;font-size:12px;display:flex;align-items:center;border:1px solid rgba(20,24,39,0.09);box-shadow:inset 0 1px 0 rgba(255,255,255,0.95), 0 2px 6px rgba(20,24,39,0.08);flex-shrink:0">Secondary</span>
+<div style="display:flex;flex-direction:column;gap:1px;min-width:0"><span style="font-size:11.5px;font-weight:700">#FFFFFF to #F1F4F9</span><span style="font-size:11px;color:#7fd99c">#454D63 7.6:1 AAA</span></div>
+</div>
+<div style="display:flex;align-items:center;gap:10px;min-width:0">
+<span style="height:32px;padding:0 12px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,0.94) 0%,#F4F6FC 100%);color:#454D63;font-weight:800;font-size:12px;display:flex;align-items:center;border:1px solid rgba(20,24,39,0.09);box-shadow:inset 0 1px 0 rgba(255,255,255,0.95), 0 2px 6px rgba(20,24,39,0.08);flex-shrink:0">Light tile</span>
+<div style="display:flex;flex-direction:column;gap:1px;min-width:0"><span style="font-size:11.5px;font-weight:700">#F4F6FC / #454D63</span><span style="font-size:11px;color:#7fd99c">7.8:1 (16.3:1 #141827)</span></div>
+</div>
+</section>
 
 <div style="display:flex;gap:24px;font-size:12.5px;line-height:1.5;color:#b8bfd3">
 <span style="flex:1">Soft selection rows are a 20% (dark) or 12% (light) tint of the accent over the window colour; ratios are measured against the blended result.</span>
