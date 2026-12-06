@@ -54,22 +54,34 @@ staged tree is byte-identical to the one before, except `FusionMetrics.qml` itse
 ```
 Motion { id: motion }
 Behavior on color { enabled: motion.animate; ColorAnimation { duration: motion.hover } }
-NumberAnimation { duration: motion.popupIn; easing.type: Easing.Bezier; easing.bezierCurve: motion.decelerate }
-NumberAnimation { duration: motion.popupOut; easing.type: motion.exitEasing }
+NumberAnimation { duration: motion.popupIn; easing.type: motion.bezierEasing; easing.bezierCurve: motion.emphasizedCurve }
+NumberAnimation { duration: motion.popupOut; easing.type: motion.bezierEasing; easing.bezierCurve: motion.exitCurve }
 SequentialAnimation { loops: motion.loops(3); NumberAnimation { duration: motion.pulse } ... }
 ```
 
 | Token | At factor 1 | Definition | Easing |
 |---|---|---|---|
 | `press` | 0 | state change in the same frame | |
-| `pressScale` | 80 | `shortDuration × 0.8` | `standardEasing` (OutCubic) |
-| `hover` | 100 | `shortDuration` | `standardEasing` |
-| `toggle` | 150 | `shortDuration × 1.5` | `standardEasing` |
-| `popupIn` | 200 | `longDuration` | `Easing.Bezier` with `decelerate` = [0, 0, 0, 1, 1, 1] |
-| `popupOut` | 150 | `longDuration × 0.75` | `exitEasing` (InCubic) |
-| `surface` | 250 | `longDuration × 1.25` (lock prompt: `scaled(surface, 1.2)` = 300) | `standardEasing` |
+| `pressScale` | 80 | `shortDuration × 0.8` | `standardEasing` (OutCubic) or `tactileCurve` |
+| `hover` | 100 | `shortDuration` | `standardEasing` or `tactileCurve` |
+| `toggle` | 150 | `shortDuration × 1.5` | `standardEasing` or `standardCurve` |
+| `popupIn` | 200 | `longDuration` | `bezierEasing` (`Easing.Bezier`) with `emphasizedCurve` (`decelerate`) = `[0.16, 1.0, 0.30, 1.0, 1, 1]` |
+| `popupOut` | 150 | `longDuration × 0.75` | `exitEasing` (InCubic) or `exitCurve` |
+| `surface` | 250 | `longDuration × 1.25` (lock prompt: `scaled(surface, 1.2)` = 300) | `standardEasing` or `emphasizedCurve` |
 | `pulse` | 500 | `longDuration × 2.5`, one half of the dock's startup pulse | |
 | `max` | 400 | `veryLongDuration`, the upper bound for anything user-triggered | |
+
+Cubic-Bezier curve tokens (`easing.type: motion.bezierEasing`, i.e. `Easing.Bezier`):
+
+| Curve token | 6-element spline | Role |
+|---|---|---|
+| `standardCurve` | `[0.22, 1.0, 0.36, 1.0, 1, 1]` | crisp launch and settle for switches, tabs, pills, dock zoom, active highlights |
+| `emphasizedCurve` (`decelerate`) | `[0.16, 1.0, 0.30, 1.0, 1, 1]` | weighted entrance for popups, launcher card, Quick Settings pages, Dynamic Island expansion |
+| `exitCurve` | `[0.40, 0.0, 1.0, 1.0, 1, 1]` | brisk accelerated close when dismissing popups and outgoing sheets |
+| `tactileCurve` | `[0.25, 0.9, 0.35, 1.0, 1, 1]` | snappy micro-interactions: hover, `pressScale`, thumb pill-stretch, focus halo entry |
+
+`standardEasing` (`Easing.OutCubic`) and `exitEasing` (`Easing.InCubic`) remain preserved for existing callers.
+Test: `packages/common/tests/motion_tokens_test.py` (offscreen PySide6).
 
 `unit` is `Kirigami.Units.longDuration` (200 ms × the user's `AnimationDurationFactor`, at least 1);
 `reduced` is `unit <= 1` (exactly factor 0, "Instant"), `animate` is its opposite. When `reduced`, every

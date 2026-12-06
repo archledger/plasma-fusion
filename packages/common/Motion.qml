@@ -47,11 +47,16 @@ QtObject {
     readonly property int pulse: reduced ? 0 : Math.round(Kirigami.Units.longDuration * 2.5)
     readonly property int max: reduced ? 0 : Kirigami.Units.veryLongDuration
 
-    // Easing. popupIn uses `decelerate` (easing.type: Easing.Bezier); closing uses exitEasing;
-    // hover, toggle, press and surface use standardEasing. No bounce or overshoot.
+    // Easing. Cubic-Bezier curve tokens pair with `bezierEasing` (Easing.Bezier);
+    // `standardEasing` and `exitEasing` remain preserved for existing callers. No bounce or overshoot.
     readonly property int standardEasing: Easing.OutCubic
     readonly property int exitEasing: Easing.InCubic
-    readonly property var decelerate: [0, 0, 0, 1, 1, 1]
+    readonly property int bezierEasing: Easing.Bezier
+    readonly property var standardCurve: [0.22, 1.0, 0.36, 1.0, 1, 1]
+    readonly property var emphasizedCurve: [0.16, 1.0, 0.30, 1.0, 1, 1]
+    readonly property var exitCurve: [0.40, 0.0, 1.0, 1.0, 1, 1]
+    readonly property var tactileCurve: [0.25, 0.9, 0.35, 1.0, 1, 1]
+    readonly property var decelerate: emphasizedCurve
 
     // A token times a ratio (for example the lock prompt: scaled(surface, 1.2) = 300 ms), never
     // longer than `max`.
