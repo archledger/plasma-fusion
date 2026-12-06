@@ -85,7 +85,32 @@ ColumnLayout {
             Layout.preferredHeight: page.tablet ? Math.max(44, page.metrics.px(34)) : page.metrics.px(34)
             Layout.preferredWidth: chipRow.implicitWidth + page.metrics.px(24)
             radius: height / 2
-            color: chipHover.hovered ? page.pal.overlay(0.1) : page.pal.overlay(0.07)
+            border.width: 1
+            border.color: page.pal.borderSubtle
+            gradient: Gradient {
+                GradientStop {
+                    position: 0.0
+                    color: chipHover.hovered ? page.pal.buttonHoverTop : page.pal.buttonRestTop
+                    Behavior on color {
+                        enabled: page.pal.motion.animate
+                        ColorAnimation { duration: page.pal.motion.hover }
+                    }
+                }
+                GradientStop {
+                    position: 1.0
+                    color: chipHover.hovered ? page.pal.buttonHoverBottom : page.pal.buttonRestBottom
+                    Behavior on color {
+                        enabled: page.pal.motion.animate
+                        ColorAnimation { duration: page.pal.motion.hover }
+                    }
+                }
+            }
+            SpecularRim {
+                objectName: "battery-chip-rim"
+                anchors.fill: parent
+                radius: parent.radius
+                color: page.pal.rimColor(page.pal.controlRimAlpha)
+            }
             Accessible.role: Accessible.Button
             Accessible.name: i18nc("@action:button %1 battery charge", "Battery %1%, power settings", page.backend.battery.percent)
             Accessible.onPressAction: page.backend.battery.openSettings()
@@ -1282,7 +1307,19 @@ ColumnLayout {
         Layout.preferredHeight: mediaColumn.implicitHeight + page.metrics.px(12)
         visible: page.backend.media.available
         radius: 16
-        color: page.pal.overlay(0.06)
+        border.width: 1
+        border.color: page.pal.borderSubtle
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: page.pal.cardSurfaceTop }
+            GradientStop { position: 1.0; color: page.pal.cardSurfaceBottom }
+        }
+
+        SpecularRim {
+            objectName: "media-card-rim"
+            anchors.fill: parent
+            radius: parent.radius
+            color: page.pal.rimColor(page.pal.surfaceRimAlpha)
+        }
 
         // The position once when the sheet opens and when playback starts or stops (a player paused
         // while the sheet was closed), then every second while it plays (MPRIS reports it on request).
@@ -1435,6 +1472,7 @@ ColumnLayout {
                 metrics: page.metrics
                 px: 11
                 color: page.pal.secondary
+                font.features: { "tnum": 1 }
                 text: mediaCard.clock(seekSlider.dragging ? seekSlider.value * page.backend.media.length : page.backend.media.position)
             }
             FusionSlider {
@@ -1473,6 +1511,7 @@ ColumnLayout {
                 metrics: page.metrics
                 px: 11
                 color: page.pal.secondary
+                font.features: { "tnum": 1 }
                 text: mediaCard.clock(page.backend.media.length)
             }
         }

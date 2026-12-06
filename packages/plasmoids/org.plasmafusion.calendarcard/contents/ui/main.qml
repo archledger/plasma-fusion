@@ -240,7 +240,20 @@ PlasmoidItem {
                 height: m.px(22)
                 radius: 7
                 antialiasing: true
+                scale: chevron.pressed ? 0.94 : 1
                 color: chevron.pressed ? cardPalette.tint(0.16) : chevron.containsMouse ? cardPalette.tint(0.10) : "transparent"
+                Behavior on color {
+                    enabled: cardPalette.motion.animate
+                    ColorAnimation { duration: cardPalette.motion.hover }
+                }
+                Behavior on scale {
+                    enabled: cardPalette.motion.animate
+                    NumberAnimation {
+                        duration: cardPalette.motion.pressScale
+                        easing.type: cardPalette.motion.bezierEasing
+                        easing.bezierCurve: cardPalette.motion.tactileCurve
+                    }
+                }
             }
             LineGlyph {
                 anchors.centerIn: parent
@@ -283,6 +296,7 @@ PlasmoidItem {
                     Layout.fillWidth: true
                     px: 13
                     weight: 800
+                    tabular: true
                     text: root.monthTitle
                     Accessible.role: Accessible.Heading
                     Accessible.name: text
@@ -468,8 +482,35 @@ PlasmoidItem {
                                 height: cell.circle
                                 radius: width / 2
                                 antialiasing: true
-                                color: cell.today ? cardPalette.accent
-                                                  : cell.pressed ? cardPalette.tint(0.16) : cardPalette.tint(0.10)
+                                scale: cell.pressed ? 0.94 : 1
+                                Behavior on scale {
+                                    enabled: cardPalette.motion.animate
+                                    NumberAnimation {
+                                        duration: cardPalette.motion.pressScale
+                                        easing.type: cardPalette.motion.bezierEasing
+                                        easing.bezierCurve: cardPalette.motion.tactileCurve
+                                    }
+                                }
+                                gradient: Gradient {
+                                    GradientStop {
+                                        position: 0.0
+                                        color: cell.today ? (cell.pressed ? cardPalette.accentPress : (cell.containsMouse ? cardPalette.accentHoverTop : cardPalette.accentTop))
+                                                          : (cell.pressed ? cardPalette.tint(0.16) : cardPalette.tint(0.10))
+                                        Behavior on color {
+                                            enabled: cardPalette.motion.animate
+                                            ColorAnimation { duration: cardPalette.motion.hover }
+                                        }
+                                    }
+                                    GradientStop {
+                                        position: 1.0
+                                        color: cell.today ? (cell.pressed ? cardPalette.accentPress : (cell.containsMouse ? cardPalette.accentHoverBottom : cardPalette.accentBottom))
+                                                          : (cell.pressed ? cardPalette.tint(0.16) : cardPalette.tint(0.10))
+                                        Behavior on color {
+                                            enabled: cardPalette.motion.animate
+                                            ColorAnimation { duration: cardPalette.motion.hover }
+                                        }
+                                    }
+                                }
                             }
                             Rectangle {
                                 visible: cell.isCursor
@@ -489,6 +530,7 @@ PlasmoidItem {
                                 anchors.centerIn: parent
                                 px: 11.5
                                 weight: cell.today ? 800 : 500
+                                tabular: true
                                 elide: Text.ElideNone
                                 color: cell.today ? cardPalette.accentText
                                                   : cell.weekend ? cardPalette.tertiary : cardPalette.day

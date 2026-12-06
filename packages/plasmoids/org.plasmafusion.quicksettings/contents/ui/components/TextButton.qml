@@ -12,6 +12,7 @@ T.AbstractButton {
     required property FusionPalette pal
     required property FusionMetrics metrics
     property bool primary: false
+    property bool destructive: false
     // The drawn shape keeps the text size's height while the target may be 44 px tall in touch
     // mode; the radius follows the shape, so an enlarged target does not turn a button into a pill
     // (IconButton keeps its circle the same way).
@@ -23,8 +24,8 @@ T.AbstractButton {
     property real sidePadding: metrics.px(12)
     property real fontSize: 12
     property int fontWeight: Font.Bold
-    property color fill: primary ? pal.accent : pal.overlay(0.1)
-    property color textColor: primary ? pal.accentText : pal.text
+    property color fill: primary ? pal.primaryBottom : (destructive ? pal.dangerBottom : pal.buttonRestBottom)
+    property color textColor: (primary || destructive) ? pal.accentText : pal.text
     property string iconPath: ""
     // The ring also when an owner moves a keyboard selection over the button without focusing it
     // (the clipboard sheet's row actions, chosen with the arrow keys on the list).
@@ -39,31 +40,131 @@ T.AbstractButton {
     Accessible.name: text
     Accessible.role: Accessible.Button
     opacity: enabled ? 1 : 0.5
+    scale: button.down ? 0.97 : 1
+    Behavior on scale {
+        enabled: button.pal.motion.animate
+        NumberAnimation {
+            duration: button.pal.motion.pressScale
+            easing.type: button.pal.motion.bezierEasing
+            easing.bezierCurve: button.pal.motion.tactileCurve
+        }
+    }
 
     Keys.onReturnPressed: button.clicked()
     Keys.onEnterPressed: button.clicked()
 
-    background: Rectangle {
-        // The drawing, not the target: touch mode's 44 px box keeps a text-height pill inside.
-        anchors.verticalCenter: parent.verticalCenter
-        width: parent.width
-        height: button.drawnHeight
-        radius: button.radius
-        color: {
-            if (button.primary) {
-                return button.down ? Qt.darker(button.fill, 1.12) : (button.hovered ? Qt.lighter(button.fill, 1.1) : button.fill);
-            }
-            if (button.down) {
-                return Qt.rgba(button.fill.r, button.fill.g, button.fill.b, Math.min(1, button.fill.a + 0.08));
-            }
-            return button.hovered ? Qt.rgba(button.fill.r, button.fill.g, button.fill.b, Math.min(1, button.fill.a + 0.05)) : button.fill;
+    background: Item {
+        id: bgItem
+        readonly property bool isDefaultRest: !button.primary && !button.destructive && Qt.colorEqual(button.fill, button.pal.buttonRestBottom)
+        readonly property bool isClearAllLight: !button.primary && !button.destructive && !button.pal.dark && Qt.colorEqual(button.fill, button.pal.clearAllFill)
+
+        Rectangle {
+            x: 0
+            y: (button.height - button.drawnHeight) / 2 + 1
+            width: parent.width
+            height: button.drawnHeight
+            radius: button.radius
+            color: button.pal.contactShadow
+            visible: !button.pal.dark && !button.down && button.fill.a > 0.01
         }
-        Behavior on color {
-            enabled: button.pal.motion.animate
-            ColorAnimation { duration: button.pal.motion.hover }
+
+        Rectangle {
+            // The drawing, not the target: touch mode's 44 px box keeps a text-height pill inside.
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width
+            height: button.drawnHeight
+            radius: button.radius
+            border.width: (button.primary || button.destructive || button.fill.a <= 0.01) ? 0 : 1
+            border.color: button.pal.borderSubtle
+            gradient: Gradient {
+                GradientStop {
+                    position: 0.0
+                    color: {
+                        if (button.primary) {
+                            return button.down ? button.pal.primaryPress : (button.hovered ? button.pal.primaryHoverTop : button.pal.primaryTop);
+                        }
+                        if (button.destructive) {
+                            return button.down ? button.pal.dangerPress : (button.hovered ? button.pal.dangerHoverTop : button.pal.dangerTop);
+                        }
+                        if (bgItem.isDefaultRest) {
+                            return button.down ? button.pal.buttonPressFill : (button.hovered ? button.pal.buttonHoverTop : button.pal.buttonRestTop);
+                        }
+                        if (bgItem.isClearAllLight) {
+                            return button.down ? "#e8edf7" : "#ffffff";
+                        }
+                        if (button.down) {
+                            return Qt.rgba(button.fill.r, button.fill.g, button.fill.b, Math.min(1, button.fill.a + 0.08));
+                        }
+                        const hoverAlpha = button.hovered ? Math.min(1, button.fill.a + 0.05) : button.fill.a;
+                        return Qt.tint(Qt.rgba(button.fill.r, button.fill.g, button.fill.b, hoverAlpha),
+                                       Qt.rgba(1, 1, 1, button.pal.dark ? 0.04 : 0.14));
+                    }
+                    Behavior on color {
+                        enabled: button.pal.motion.animate
+                        ColorAnimation { duration: button.pal.motion.hover }
+                    }
+                }
+                GradientStop {
+                    position: 1.0
+                    color: {
+                        if (button.primary) {
+                            return button.down ? button.pal.primaryPress : (button.hovered ? button.pal.primaryHoverBottom : button.pal.primaryBottom);
+                        }
+                        if (button.destructive) {
+                            return button.down ? button.pal.dangerPress : (button.hovered ? button.pal.dangerHoverBottom : button.pal.dangerBottom);
+                        }
+                        if (bgItem.isDefaultRest) {
+                            return button.down ? button.pal.buttonPressFill : (button.hovered ? button.pal.buttonHoverBottom : button.pal.buttonRestBottom);
+                        }
+                        if (bgItem.isClearAllLight) {
+                            return button.down ? "#e8edf7" : (button.hovered ? "#edf1fa" : "#f4f6fc");
+                        }
+                        if (button.down) {
+                            return Qt.rgba(button.fill.r, button.fill.g, button.fill.b, Math.min(1, button.fill.a + 0.08));
+                        }
+                        return button.hovered ? Qt.rgba(button.fill.r, button.fill.g, button.fill.b, Math.min(1, button.fill.a + 0.05)) : button.fill;
+                    }
+                    Behavior on color {
+                        enabled: button.pal.motion.animate
+                        ColorAnimation { duration: button.pal.motion.hover }
+                    }
+                }
+            }
+        }
+
+        SpecularRim {
+            objectName: "button-rim"
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width
+            height: button.drawnHeight
+            radius: button.radius
+            color: button.pal.rimColor((button.primary || button.destructive) ? 0.28 : button.pal.controlRimAlpha)
+            opacity: (!button.down && button.fill.a > 0.01) ? 1 : 0
+            Behavior on opacity {
+                enabled: button.pal.motion.animate
+                NumberAnimation { duration: button.pal.motion.pressScale }
+            }
+        }
+
+        SpecularRim {
+            objectName: "button-press-inset"
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width
+            height: button.drawnHeight
+            radius: button.radius
+            thickness: 1.5
+            color: button.pal.innerPressShadow
+            opacity: button.down ? 1 : 0
+            Behavior on opacity {
+                enabled: button.pal.motion.animate
+                NumberAnimation { duration: button.pal.motion.pressScale }
+            }
         }
 
         FocusRing {
+            y: (button.height - button.drawnHeight) / 2
+            width: parent.width
+            height: button.drawnHeight
             baseRadius: button.radius
             ringColor: button.pal.focus
             shown: button.visualFocus || button.highlighted

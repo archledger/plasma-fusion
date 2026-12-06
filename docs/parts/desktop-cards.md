@@ -756,3 +756,24 @@ not checked on a device).
 Dragging is by the handle only. Plasma's desktop containment has never supported dragging a plasmoid
 by its body (its layout manager owns the geometry and starts the drag from the handle), and the
 installed Plasma 6.8 behaves the same way.
+
+## Luxury card palette, motion and glass parity
+
+- **Shared `CardPalette.qml` Light contrast & accent stops**: Light `label` and `tertiary` rise from
+  `#5b6278` / `#6b7288` to `#454d63`, so all five card text roles (`text`, `day`, `body`, `label`,
+  `tertiary`) stay at or above `5.36:1` over the Light frosted card fill (`rgba(255, 255, 255, 0.62)`)
+  against bright Dusk Ridge backdrop tones while keeping `backdrop.test.js` syntax intact. Shared
+  contrast clamping (`accentTop`, `accentBottom`, `accentHoverTop`, `accentHoverBottom`,
+  `accentPress`) keeps white text readable over custom bright accent colours and drives
+  `calendarcard`'s today circle.
+- **Stage 1 motion tokens and tabular numerals**: `CardPalette.qml` embeds `Motion` (synced by
+  `tools/build-lib/shared-qml.sh`) so `weathercard` (`SetupButton` press scale + temperature opacity
+  fade), `calendarcard` (`ChevronButton` and cell hover/press transitions) and `systemcard` (meter
+  glide using `cardPalette.motion.popupIn` and `standardCurve`, removing raw
+  `Kirigami.Units.longDuration` / `Easing.OutCubic`) respond uniformly to `AnimationDurationFactor=0`.
+  `tabular: true` (`tnum`) is enabled on `weathercard` temperature and condition/high-low rows and on
+  `calendarcard` month title and day numbers (joining `systemcard`).
+- **System card `glass` wiring**: `systemcard/contents/config/main.xml` and `ConfigGeneral.qml` now
+  declare and preserve the hidden `glass` key (`default: "full"`), and `systemcard/contents/ui/main.qml`
+  binds `cardPalette.glass: Plasmoid.configuration.glass`, satisfying
+  `packages/common/tests/backdrop_glass_test.py` and `config_page_keys_test.py`.

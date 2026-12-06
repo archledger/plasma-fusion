@@ -29,6 +29,15 @@ MouseArea {
     Accessible.name: text
     Accessible.onPressAction: button.triggered()
     onClicked: button.triggered()
+    scale: button.pressed ? 0.97 : 1
+    Behavior on scale {
+        enabled: button.pal.motion.animate
+        NumberAnimation {
+            duration: button.pal.motion.pressScale
+            easing.type: button.pal.motion.bezierEasing
+            easing.bezierCurve: button.pal.motion.tactileCurve
+        }
+    }
     Keys.onPressed: event => {
         if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_Select].indexOf(event.key) !== -1) {
             button.triggered();
@@ -40,7 +49,13 @@ MouseArea {
         anchors.fill: parent
         radius: 10
         antialiasing: true
+        border.width: 1
+        border.color: button.pal.borderSubtle
         color: button.pressed ? button.pal.tint(0.18) : button.containsMouse ? button.pal.tint(0.14) : button.pal.tint(0.09)
+        Behavior on color {
+            enabled: button.pal.motion.animate
+            ColorAnimation { duration: button.pal.motion.hover }
+        }
     }
 
     Row {

@@ -81,6 +81,7 @@ ColumnLayout {
                     metrics: page.metrics
                     horizontalAlignment: Text.AlignRight
                     color: page.pal.secondary
+                    font.features: { "tnum": 1 }
                     text: i18nc("@info brightness percentage", "%1%", Math.round(displaySlider.value * 100))
                 }
             }
@@ -133,6 +134,7 @@ ColumnLayout {
                 metrics: page.metrics
                 horizontalAlignment: Text.AlignRight
                 color: page.pal.secondary
+                font.features: { "tnum": 1 }
                 text: Math.round(keyboardSlider.value) === 0 ? i18nc("@info keyboard backlight", "Off")
                     : i18nc("@info brightness percentage", "%1%", Math.round(keyboardSlider.value / keyboardSlider.to * 100))
             }

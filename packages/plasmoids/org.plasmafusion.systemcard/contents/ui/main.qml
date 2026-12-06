@@ -12,7 +12,6 @@ import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasma5support as P5Support
 import org.kde.plasma.workspace.dbus as DBus
 import org.kde.ksysguard.sensors as Sensors
-import org.kde.kirigami as Kirigami
 import org.kde.kwindowsystem
 import org.kde.taskmanager as TaskManager
 
@@ -192,9 +191,9 @@ PlasmoidItem {
     }
     onUpdateIntervalChanged: console.debug(log, "interval", updateInterval, "tier", powerTier, "at", Date.now())
     readonly property int rateLimit: catchingUp ? 0 : updateInterval
-    // A glide only while the card is seen, after the catch-up, and with animations on
-    // (AnimationDurationFactor 0 makes longDuration 1 ms).
-    readonly property bool glideAllowed: sampling && !catchingUp && Kirigami.Units.longDuration > 1
+    // A glide only while the card is seen and after the catch-up (reduced motion check lives
+    // on cardPalette.motion inside the card view).
+    readonly property bool glideAllowed: sampling && !catchingUp
 
     Sensors.Sensor {
         id: cpuSensor
@@ -290,7 +289,10 @@ PlasmoidItem {
             value: card.visible && card.Window.window !== null && card.Window.window.visible
         }
 
-        CardPalette { id: cardPalette }
+        CardPalette {
+            id: cardPalette
+            glass: Plasmoid.configuration.glass
+        }
 
         // Where the card ends on the desktop (see "Room on the desktop"): read again whenever
         // the card or its place changes.
@@ -372,7 +374,7 @@ PlasmoidItem {
                     const jump = Math.abs(meter.fraction - shownFraction) >= 0.1;
                     shownFraction = meter.fraction;
                     glide.stop();
-                    if (root.glideAllowed && jump && bar.width > 0) {
+                    if (root.glideAllowed && cardPalette.motion.animate && jump && bar.width > 0) {
                         glide.to = target;
                         glide.start();
                     } else {
@@ -398,8 +400,9 @@ PlasmoidItem {
                     id: glide
                     target: bar
                     property: "width"
-                    duration: Kirigami.Units.longDuration
-                    easing.type: Easing.OutCubic
+                    duration: cardPalette.motion.popupIn
+                    easing.type: cardPalette.motion.bezierEasing
+                    easing.bezierCurve: cardPalette.motion.standardCurve
                 }
             }
         }

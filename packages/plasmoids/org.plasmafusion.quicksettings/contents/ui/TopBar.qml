@@ -173,6 +173,10 @@ Item {
                 color: layoutBadge.hovered ? bar.pal.overlay(0.08) : "transparent"
                 border.width: 1
                 border.color: bar.pal.overlay(0.18)
+                Behavior on color {
+                    enabled: bar.pal.motion.animate
+                    ColorAnimation { duration: bar.pal.motion.hover }
+                }
                 FocusRing {
                     baseRadius: 6
                     ringColor: bar.pal.focus
@@ -274,6 +278,17 @@ Item {
                     radius: height / 2
                     color: bar.backend.tabletPolicy && bar.backend.tabletPolicy.oskVisible ? bar.pal.accent
                          : bar.pal.overlay(keyboardButton.down ? 0.16 : keyboardButton.hovered ? 0.12 : 0.08)
+                    Behavior on color {
+                        enabled: bar.pal.motion.animate
+                        ColorAnimation { duration: bar.pal.motion.hover }
+                    }
+                    SpecularRim {
+                        objectName: "topbar-keyboard-rim"
+                        anchors.fill: parent
+                        radius: parent.radius
+                        color: bar.pal.rimColor(bar.pal.controlRimAlpha)
+                        visible: !keyboardButton.down
+                    }
                     FocusRing {
                         baseRadius: parent.radius
                         ringColor: bar.pal.focus
@@ -315,6 +330,15 @@ Item {
             onClicked: bar.pillClicked()
 
             background: Item {
+                scale: pill.down ? 0.97 : 1
+                Behavior on scale {
+                    enabled: bar.pal.motion.animate
+                    NumberAnimation {
+                        duration: bar.pal.motion.pressScale
+                        easing.type: bar.pal.motion.bezierEasing
+                        easing.bezierCurve: bar.pal.motion.tactileCurve
+                    }
+                }
                 Rectangle {
                     anchors.centerIn: parent
                     width: parent.width
@@ -326,6 +350,13 @@ Item {
                     Behavior on color {
                         enabled: bar.pal.motion.animate
                         ColorAnimation { duration: bar.pal.motion.hover }
+                    }
+                    SpecularRim {
+                        objectName: "topbar-pill-rim"
+                        anchors.fill: parent
+                        radius: parent.radius
+                        color: bar.pal.rimColor(bar.pal.controlRimAlpha)
+                        visible: !pill.down
                     }
                     FocusRing {
                         baseRadius: parent.radius
@@ -528,6 +559,19 @@ Item {
                     height: bar.rowHeight
                     radius: height / 2
                     color: bellButton.hovered || (bar.tablet && bellButton.down) ? bar.pal.overlay(bellButton.down ? 0.14 : 0.08) : "transparent"
+                    scale: bellButton.down ? 0.96 : 1
+                    Behavior on color {
+                        enabled: bar.pal.motion.animate
+                        ColorAnimation { duration: bar.pal.motion.hover }
+                    }
+                    Behavior on scale {
+                        enabled: bar.pal.motion.animate
+                        NumberAnimation {
+                            duration: bar.pal.motion.pressScale
+                            easing.type: bar.pal.motion.bezierEasing
+                            easing.bezierCurve: bar.pal.motion.tactileCurve
+                        }
+                    }
                     FocusRing {
                         baseRadius: parent.radius
                         ringColor: bar.pal.focus
@@ -617,6 +661,19 @@ Item {
         background: Rectangle {
             radius: 8
             color: iconButton.hovered ? iconButton.pal.overlay(iconButton.down ? 0.14 : 0.08) : "transparent"
+            scale: iconButton.down ? 0.96 : 1
+            Behavior on color {
+                enabled: iconButton.pal.motion.animate
+                ColorAnimation { duration: iconButton.pal.motion.hover }
+            }
+            Behavior on scale {
+                enabled: iconButton.pal.motion.animate
+                NumberAnimation {
+                    duration: iconButton.pal.motion.pressScale
+                    easing.type: iconButton.pal.motion.bezierEasing
+                    easing.bezierCurve: iconButton.pal.motion.tactileCurve
+                }
+            }
             FocusRing {
                 baseRadius: 8
                 ringColor: iconButton.pal.focus

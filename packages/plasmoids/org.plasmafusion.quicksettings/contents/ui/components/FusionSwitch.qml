@@ -34,22 +34,72 @@ T.Switch {
         width: control.trackWidth
         height: control.trackHeight
         radius: height / 2
-        color: control.checked ? control.pal.accent : control.pal.overlay(control.hovered ? 0.26 : 0.2)
-        Behavior on color {
-            enabled: control.pal.motion.animate
-            ColorAnimation { duration: control.pal.motion.hover }
+        border.width: control.checked ? 0 : 1
+        border.color: control.pal.borderSubtle
+        gradient: Gradient {
+            GradientStop {
+                position: 0.0
+                color: control.checked
+                     ? (control.hovered ? control.pal.primaryHoverTop : control.pal.primaryTop)
+                     : control.pal.overlay(control.hovered ? 0.26 : 0.2)
+                Behavior on color {
+                    enabled: control.pal.motion.animate
+                    ColorAnimation { duration: control.pal.motion.hover }
+                }
+            }
+            GradientStop {
+                position: 1.0
+                color: control.checked
+                     ? (control.hovered ? control.pal.primaryHoverBottom : control.pal.primaryBottom)
+                     : control.pal.overlay(control.hovered ? 0.26 : 0.2)
+                Behavior on color {
+                    enabled: control.pal.motion.animate
+                    ColorAnimation { duration: control.pal.motion.hover }
+                }
+            }
+        }
+
+        SpecularRim {
+            objectName: "switch-rim"
+            anchors.fill: parent
+            radius: parent.radius
+            color: control.pal.rimColor(control.checked ? 0.26 : control.pal.controlRimAlpha * 0.65)
+        }
+
+        readonly property real baseThumb: height - 4
+
+        FusionShadow {
+            anchors.fill: thumb
+            offset.y: 1.5
+            blur: 4
+            radius: thumb.radius
+            color: control.pal.knobShadow
         }
 
         Rectangle {
+            id: thumb
+            objectName: "switch-thumb"
             x: control.checked ? parent.width - width - 2 : 2
             y: 2
-            width: parent.height - 4
-            height: width
-            radius: width / 2
+            width: parent.baseThumb + (control.down ? 4 : 0)
+            height: parent.baseThumb
+            radius: height / 2
             color: "#ffffff"
+            Behavior on width {
+                enabled: control.pal.motion.animate
+                NumberAnimation {
+                    duration: control.pal.motion.pressScale
+                    easing.type: control.pal.motion.bezierEasing
+                    easing.bezierCurve: control.pal.motion.tactileCurve
+                }
+            }
             Behavior on x {
                 enabled: control.pal.motion.animate
-                NumberAnimation { duration: control.pal.motion.toggle; easing.type: control.pal.motion.standardEasing }
+                NumberAnimation {
+                    duration: control.pal.motion.toggle
+                    easing.type: control.pal.motion.bezierEasing
+                    easing.bezierCurve: control.pal.motion.standardCurve
+                }
             }
         }
 

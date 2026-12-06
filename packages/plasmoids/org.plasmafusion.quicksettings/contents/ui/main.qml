@@ -715,6 +715,11 @@ PlasmoidItem {
         property: "tablet"
         value: tabletState.tablet
     }
+    Binding {
+        target: backend.pal
+        property: "glass"
+        value: Plasmoid.configuration.glass
+    }
 
     TopBar {
         id: topBar
@@ -979,6 +984,7 @@ PlasmoidItem {
                 // Qualified: inside a component an unqualified `backend` is the property itself.
                 backend: root.qsBackend
                 open: root.popupOpen
+                glass: Plasmoid.configuration.glass
                 tablet: tabletState.tablet
                 touch: tabletState.tablet || m.touch
                 outerWidth: root.outerWidth

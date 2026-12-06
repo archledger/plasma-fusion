@@ -98,6 +98,7 @@ T.Slider {
     // bar's drag counts as pressed, and wheel and key steps count until the input pauses (600 ms):
     // they set `value` themselves, so without that the owner's binding would stay broken.
     readonly property bool dragging: pressed || barDrag.pressed || nudge.running
+    readonly property bool barDragActive: barDrag.pressed
     Timer {
         id: nudge
         interval: 600
@@ -124,8 +125,33 @@ T.Slider {
                               : Math.max(parent.height, slider.handle.x - slider.leftPadding + slider.handle.width / 2)
             height: parent.height
             radius: height / 2
-            color: slider.bar ? slider.pal.accent : slider.pal.accentSoft
             opacity: slider.dimmed ? 0.5 : 1
+            gradient: Gradient {
+                GradientStop {
+                    position: 0.0
+                    color: slider.bar ? slider.pal.primaryTop : Qt.tint(slider.pal.accentSoft, Qt.rgba(1, 1, 1, 0.14))
+                }
+                GradientStop {
+                    position: 1.0
+                    color: slider.bar ? slider.pal.primaryBottom : slider.pal.accentSoft
+                }
+            }
+            Behavior on width {
+                enabled: slider.bar && slider.pal.motion.animate && slider.lastStep !== 0 && !slider.pressed && !slider.barDragActive
+                NumberAnimation {
+                    duration: slider.pal.motion.hover
+                    easing.type: slider.pal.motion.bezierEasing
+                    easing.bezierCurve: slider.pal.motion.standardCurve
+                }
+            }
+        }
+        SpecularRim {
+            objectName: "slider-bar-rim"
+            visible: slider.bar && parent.width > 8
+            width: Math.max(parent.height, slider.visualPosition * parent.width)
+            height: parent.height
+            radius: height / 2
+            color: slider.pal.rimColor(0.28)
         }
         FocusRing {
             visible: slider.bar
@@ -141,6 +167,14 @@ T.Slider {
         y: slider.topPadding + (slider.availableHeight - height) / 2
         width: slider.bar ? 0 : slider.knobSize
         height: slider.bar ? 0 : slider.knobSize
+        Behavior on x {
+            enabled: slider.pal.motion.animate && slider.lastStep !== 0 && !slider.pressed && !slider.barDragActive
+            NumberAnimation {
+                duration: slider.pal.motion.hover
+                easing.type: slider.pal.motion.bezierEasing
+                easing.bezierCurve: slider.pal.motion.standardCurve
+            }
+        }
 
         FusionShadow {
             anchors.fill: knob
@@ -151,13 +185,18 @@ T.Slider {
         }
         Rectangle {
             id: knob
+            objectName: "slider-knob"
             anchors.fill: parent
             radius: width / 2
             color: slider.pal.knob
-            scale: slider.pressed ? 1.08 : 1
+            scale: slider.pressed ? 0.94 : (slider.hovered ? 1.08 : 1)
             Behavior on scale {
                 enabled: slider.pal.motion.animate
-                NumberAnimation { duration: slider.pal.motion.pressScale }
+                NumberAnimation {
+                    duration: slider.pal.motion.pressScale
+                    easing.type: slider.pal.motion.bezierEasing
+                    easing.bezierCurve: slider.pal.motion.tactileCurve
+                }
             }
         }
         FocusRing {

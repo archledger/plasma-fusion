@@ -233,6 +233,7 @@ ColumnLayout {
                         text: page.signalText(activeCard.model.Signal || 0)
                         color: page.pal.activeCardStats
                         px: 11.5
+                        font.features: { "tnum": 1 }
                     }
                     FText {
                         pal: page.pal
@@ -241,6 +242,7 @@ ColumnLayout {
                         text: "↓ " + page.formatRate(activeCard.rxSpeed)
                         color: page.pal.activeCardStats
                         px: 11.5
+                        font.features: { "tnum": 1 }
                     }
                     FText {
                         pal: page.pal
@@ -249,6 +251,7 @@ ColumnLayout {
                         text: "↑ " + page.formatRate(activeCard.txSpeed)
                         color: page.pal.activeCardStats
                         px: 11.5
+                        font.features: { "tnum": 1 }
                     }
                 }
             }
