@@ -60,7 +60,7 @@ fi
 # A full build's packages sort above the stock build's of the same version. Both Copr projects
 # build the same source package, against different KWins; without the suffix their packages have
 # the same version-release, so a machine that switches from the stock profile keeps the stock
-# project's six, and with both projects enabled dnf can take either (#197).
+# project's seven, and with both projects enabled dnf can take either (#197).
 suffix() { # SPEC PIN DESC: the stock and the full build's release, their order, the requires
   local spec=$1 pin=$2 stock full order version reqs how desc
   # The dist tag as a build can have it: from the system's macros (mock, Copr, build-rpm.sh) and
@@ -90,12 +90,12 @@ suffix() { # SPEC PIN DESC: the stock and the full build's release, their order,
     fi
     version=$(rpmspec --define 'fedora 44' -q --srpm --qf '%{VERSION}' "$spec" 2>/dev/null)
     reqs=$(rpmspec "${args[@]}" --with full -q --requires "$spec" 2>/dev/null |
-      grep -cxE "plasma-fusion(-decoration|-settings|-navigation|-quicklook|-copytext)? = ${version//./\\.}-${full//./\\.}" ||
+      grep -cxE "plasma-fusion(-decoration|-settings|-navigation|-quicklook|-copytext|-style)? = ${version//./\\.}-${full//./\\.}" ||
       true)
-    if [ "$reqs" = 6 ]; then
-      echo "ok   $desc: the metapackage requires the six at the full build's release"
+    if [ "$reqs" = 7 ]; then
+      echo "ok   $desc: the metapackage requires the seven at the full build's release"
     else
-      echo "FAIL $desc: the metapackage's requires on the six at $version-$full: found x$reqs of 6"
+      echo "FAIL $desc: the metapackage's requires on the seven at $version-$full: found x$reqs of 7"
       rc=1
     fi
   done

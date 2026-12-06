@@ -21,7 +21,7 @@ if [[ ${1:-} == --spec-only ]]; then
     fi
   done
   names=$(rpmspec --define 'fedora 43' -q --rpms --qf '%{NAME}\n' "$spec")
-  for part in decoration settings navigation quicklook copytext; do
+  for part in decoration settings style navigation quicklook copytext; do
     if ! grep -Fxq "plasma-fusion-$part" <<<"$names"; then
       echo "FAIL: the Fedora 43 build lost plasma-fusion-$part" >&2
       exit 1
@@ -62,7 +62,7 @@ done
 test "${#notifications[@]}" = 1
 dnf install -y -q "${rpms[@]}" >/dev/null
 rpm -q plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook \
-  plasma-fusion-copytext
+  plasma-fusion-copytext plasma-fusion-style
 test "$(plasma-fusion version)" = "$(tr -d '[:space:]' <"$ROOT/VERSION")"
 bash "$ROOT/tools/tests/packages/parts.sh"
 bash "$ROOT/tools/tests/packages/qml-imports.sh"

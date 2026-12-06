@@ -6,7 +6,7 @@
 # compiled part installed its record of what it was built against, and `plasma-fusion status` names
 # each one as installed, with that record.
 set -euo pipefail
-parts=(decoration settings navigation quicklook copytext)
+parts=(decoration settings style navigation quicklook copytext)
 status=$(plasma-fusion status)
 printf '%s\n' "$status" | sed -n '1,/tested with Plasma/p'
 for p in "${parts[@]}"; do

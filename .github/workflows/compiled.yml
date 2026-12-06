@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# The compiled parts (navigation effect, window decoration, settings module) against the KWin,
+# The compiled parts (navigation effect, window decoration, settings module, widget style, quick
+# look, copy text, notifications) against the KWin,
 # KDecoration and KDE Frameworks that Fedora 44 ships: build requirements from the spec
 # (dnf builddep packaging/fedora/plasma-fusion.spec), configure, build and the parts' tests. A Plasma update in Fedora that breaks one
 # of them shows up here. Compiler warnings fail the build (CXXFLAGS=-Werror on top of KDE's warning
@@ -21,6 +22,7 @@ on:
       - "packages/quicklook-cpp/**"
       - "packages/copytext-cpp/**"
       - "packages/notifications-cpp/**"
+      - "packages/style-cpp/**"
       - "packages/color-schemes/*.colors"
       - "tools/tests/ctest-required.sh"
       - "tools/device/gate/plasma-fusion-gate.sh"
@@ -35,6 +37,7 @@ on:
       - "packages/quicklook-cpp/**"
       - "packages/copytext-cpp/**"
       - "packages/notifications-cpp/**"
+      - "packages/style-cpp/**"
       - "packages/color-schemes/*.colors"
       - "tools/tests/ctest-required.sh"
       - "tools/device/gate/plasma-fusion-gate.sh"
@@ -62,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [navigation-cpp, decoration-cpp, kcm-cpp, quicklook-cpp, copytext-cpp, notifications-cpp]
+        package: [navigation-cpp, decoration-cpp, kcm-cpp, quicklook-cpp, copytext-cpp, notifications-cpp, style-cpp]
         plasma: [stable, beta]
     steps:
       - name: Install git, builddep, D-Bus and the power-tier test's tools (checkout runs inside the container)
@@ -86,6 +89,10 @@ jobs:
         if: matrix.package == 'quicklook-cpp'
         run: |
           sed -n 's/^# viewers test needs: //p' packages/quicklook-cpp/tests/CMakeLists.txt | xargs dnf install -y -q
+
+      - name: Install the QML style and Breeze runtime plugins Style's tests load
+        if: matrix.package == 'style-cpp'
+        run: dnf install -y -q kf6-kirigami kf6-qqc2-desktop-style plasma-breeze-qt6
 
       - name: Configure, build and test
         env:

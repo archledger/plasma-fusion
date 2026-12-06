@@ -2,13 +2,13 @@
 
 Three pieces:
 
-1. **The packages** (one source, one version, six packages on every channel): `plasma-fusion`,
+1. **The packages** (one source, one version, seven packages on every channel): `plasma-fusion`,
    everything of Plasma Fusion that all users can share (themes, widgets, icons, fonts, KWin
    scripts, the helpers, the setup tools and the `plasma-fusion` command), and the compiled parts
    `plasma-fusion-decoration`, `plasma-fusion-settings`, `plasma-fusion-navigation`,
-   `plasma-fusion-quicklook` and `plasma-fusion-copytext`. Fedora
+   `plasma-fusion-quicklook`, `plasma-fusion-copytext` and `plasma-fusion-style`. Fedora
    (Copr), Arch (AUR), Ubuntu (PPA), KDE neon and Debian testing (release `.deb`s) and NixOS (flake
-   or module) build them from the same files; the full profile adds a Fedora-only seventh, the
+   or module) build them from the same files; the full profile adds a Fedora-only eighth, the
    `plasma-fusion-full` metapackage (section 1); the installer (docs/parts/installer.md) picks the
    channel.
 2. **Login greeter styling** (`tools/system/greeter-apply.sh`, `greeter-restore.sh`): Plasma Fusion
@@ -36,7 +36,7 @@ per-user step is `plasma-fusion setup` (`tools/device/fusion-config.sh`; not own
 | `packaging/tested-plasma.txt` | the Plasma series this version was tested with (`6.7`); the login check records no other series as tested (gate.md) |
 | `packaging/fedora/plasma-fusion.spec` | the Fedora spec Copr builds (`.packit.yaml`) |
 | `packaging/arch/PKGBUILD` | the AUR package (split: `plasma-fusion` any, the compiled parts x86_64), from the signed tag; a pacman hook names the compiled part due for a rebuild after a kwin or kdecoration upgrade |
-| `packaging/debian/`, `packaging/build-deb.sh` | one source package, six binaries; `--target ubuntu:SERIES` (PPA, `X.Y.Z-0ppa1~SERIES1`), `neon`, `debian:testing` (`X.Y.Z-1~TARGET1`) or `plain` (`X.Y.Z-1`, the shared part for other Debian-family systems); `--source` makes the unsigned source package for Launchpad. Each build writes its own changelog entry (the target's version) above the release entries, dated from the source (`SOURCE_DATE_EPOCH`, else the commit's time), or a second after the newest release entry when that one is as late or later: the newest entry must be the newest (lintian's `latest-changelog-entry-without-new-date`, #180). The navigation package depends on the KWin series it was built against (`kwin-wayland (>= built, << next minor~)`) |
+| `packaging/debian/`, `packaging/build-deb.sh` | one source package, seven binaries; `--target ubuntu:SERIES` (PPA, `X.Y.Z-0ppa1~SERIES1`), `neon`, `debian:testing` (`X.Y.Z-1~TARGET1`) or `plain` (`X.Y.Z-1`, the shared part for other Debian-family systems); `--source` makes the unsigned source package for Launchpad. Each build writes its own changelog entry (the target's version) above the release entries, dated from the source (`SOURCE_DATE_EPOCH`, else the commit's time), or a second after the newest release entry when that one is as late or later: the newest entry must be the newest (lintian's `latest-changelog-entry-without-new-date`, #180). The navigation package depends on the KWin series it was built against (`kwin-wayland (>= built, << next minor~)`) |
 | `packaging/nix/`, `flake.nix` | the Nix packages and the NixOS module (nixos.md) |
 | `packaging/stamp-installer.sh` | the release's installer (installer.md) |
 
@@ -127,11 +127,11 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
   (each dirty test build sorts newer than the one before). Example:
   `0.2.0~281.gitcde5bb0-1.fc44`. A snapshot gets its own changelog entry.
 * Without `--compiled` it builds the shared part only (`rpmbuild --without compiled`; the build
-  workflow does this); with it all six packages (KWin, KDecoration and KDE Frameworks development
+  workflow does this); with it all seven packages (KWin, KDecoration and KDE Frameworks development
   packages needed: `dnf builddep packaging/fedora/plasma-fusion.spec`), and from Fedora 44 on the
   optional `plasma-fusion-notifications`, which neither profile pulls in (the `notifications`
   build option, off on Fedora 43: [notifications-cpp.md](notifications-cpp.md)).
-* A seventh package, the full profile's `plasma-fusion-full` metapackage, is built only by the
+* An eighth package, the full profile's `plasma-fusion-full` metapackage, is built only by the
   full profile's own Copr project, never by the stock repository: it needs `--with full` and
   `%global kwin_full_pin <the fork tag's exact EVR>` (for example `6.8.2-3.fc44.pf2`; the pin's
   pf suffix carries any number of digits, so `pf10` is as valid as `pf2`). A full build with the
@@ -147,7 +147,7 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
   the pin's upstream version. `packaging/check-full-profile.sh` checks both.
 * A full build's packages sort above the stock project's builds of the same version: its dist tag
   is `.fc44.full` (`%global dist %{?dist}.full`), so they are `X.Y.Z-1.fc44.full`, and a machine
-  that switches from the stock profile has the six replaced by the full project's builds (#197).
+  that switches from the stock profile has the seven replaced by the full project's builds (#197).
   The suffix is in the dist tag rather than after it on the Release line, which keeps
   `%{?dist}` at its end: `build-rpm.sh` rewrites the line to `RELEASE%{?dist}`, and Packit's
   source packages find the dist tag only there. `packaging/check-full-profile.sh` checks the
@@ -160,11 +160,11 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
   build host is recorded as `reproducible`.
 * `%build` runs `tools/build.sh` into `_stage/` (no display, `QT_QPA_PLATFORM=offscreen`, session
   variables removed), the Plymouth generator and `packages/sddm-theme/build.sh` into `_sddm/`;
-  the installer takes its `_sddm/plasmafusion` child. With the compiled parts, it runs five CMake builds
+  the installer takes its `_sddm/plasmafusion` child. With the compiled parts, it runs six CMake builds
   (the settings page's, Quick Look's and copy text's overlay's QML get a time stamp derived from
   their sources, kcm-cpp.md).
-* `%install` runs `packaging/install-tree.sh` and `cmake --install` of the five parts; then every
-  QML/JS file of all six packages gets a time derived from its content, before the clamp date.
+* `%install` runs `packaging/install-tree.sh` and `cmake --install` of the six parts; then every
+  QML/JS file of all packages gets a time derived from its content, before the clamp date.
   Qt's QML disk caches (`~/.cache/kwin/qmlcache`, `~/.cache/plasmashell/qmlcache`, ...) reuse a
   compiled file while its source's time is unchanged, and the clamp to the `%changelog` day gave
   0.3.0 and 0.3.1 equal times: after updating from 0.3.0, KWin and plasmashell kept running 0.3.0's
@@ -257,7 +257,7 @@ full profile's metapackage, `incorrect-fsf-address` (the GPL text as published, 
 `packaging/check-full-profile.sh` checks the metapackage's filters, with its licence texts read
 from the spec's file list and from the texts themselves. The warnings a stock build
 leaves (rpmlint 2.8.0, Fedora 44, 2026-11-29): no manual page for `plasma-fusion` and
-`plasma-fusion-quicklook`, no documentation in the copytext, decoration, quicklook and settings
+`plasma-fusion-quicklook`, no documentation in the copytext, decoration, quicklook, settings and style
 packages, a font and its OFL text that the Plymouth theme carries again, and a desktop file without
 its own binary (System Settings runs the module). A full build also reports no documentation in
 the metapackage, and `incoherent-version-in-changelog`: its release ends in `.full`, its changelog

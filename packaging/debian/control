@@ -68,8 +68,8 @@ Depends: ${misc:Depends},
          qml6-module-qtcore,
          systemd,
          librsvg2-bin | python3-pyside6.qtsvg
-Recommends: plasma-fusion-decoration, plasma-fusion-settings, plasma-fusion-quicklook, plasma-fusion-copytext, libnotify-bin,
-            powerdevil, plasma-nm, plasma-pa, bluedevil, tesseract-ocr
+Recommends: plasma-fusion-decoration, plasma-fusion-settings, plasma-fusion-quicklook, plasma-fusion-copytext,
+            plasma-fusion-style, libnotify-bin, powerdevil, plasma-nm, plasma-pa, bluedevil, tesseract-ocr
 Suggests: plasma-fusion-navigation, xournalpp, kate, konsole, python3-pyside6.qtsvg
 Description: Plasma Fusion desktop for KDE Plasma 6 (themes, widgets, icons, fonts)
  Plasma Fusion is a desktop for KDE Plasma 6 in a dark and a light variant:
@@ -140,3 +140,12 @@ Description: Plasma Fusion tablet navigation gestures (KWin effect)
  for the dock, swipe up and hold for the app switcher, or swipe along the bottom
  edge for the previous app. Built against one KWin release series; it is
  rebuilt for each.
+
+Package: plasma-fusion-style
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, plasma-fusion (>= ${source:Upstream-Version}), kde-style-breeze
+Description: Plasma Fusion widget style plugin for Qt 6 applications
+ The Plasma Fusion Qt 6 widget style plugin (PlasmaFusion): sculpted controls,
+ contrast-clamped accent shading, smooth transitions, translucent 14 px floating
+ menus and popups with Gaussian shadows and live Glass blur, and 8 px tooltips
+ for Qt Widgets and Kirigami/Qt Quick Controls 2 applications.

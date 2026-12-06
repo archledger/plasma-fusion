@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# The Plasma Fusion full profile for Arch Linux (ADR 0001): a metapackage that pins the six
+# The Plasma Fusion full profile for Arch Linux (ADR 0001): a metapackage that pins the seven
 # plasma-fusion packages together with the fork's kwin at one exact version. Depends on
 # kwin-fusion from the AUR; the stock AUR plasma-fusion package never pulls this in.
 #
@@ -23,6 +23,7 @@ depends=("plasma-fusion=${pkgver}"
          "plasma-fusion-navigation=${pkgver}"
          "plasma-fusion-quicklook=${pkgver}"
          "plasma-fusion-copytext=${pkgver}"
+         "plasma-fusion-style=${pkgver}"
          "kwin-fusion=${_kwin_upstream}.pf${_kwin_pf}")
 install=plasma-fusion-full.install
 source=("plasma-fusion-full.install")

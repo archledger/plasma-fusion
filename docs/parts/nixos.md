@@ -1,7 +1,7 @@
 # Part: NixOS
 
 Plasma Fusion on NixOS through a Nix package and a NixOS module in `packaging/nix/`: the shared
-part (what `tools/build.sh` stages) and the five compiled parts, built from the system's own
+part (what `tools/build.sh` stages) and the six compiled parts, built from the system's own
 `kdePackages`, so every `nixos-rebuild` builds them against the KWin it ships.
 
 ## Requirements
@@ -15,7 +15,7 @@ do not support (`find_package(KWin 6.7)`; 6.7-only QML interfaces), so until a N
 
 | File | What |
 |---|---|
-| `packaging/nix/plasma-fusion.nix` | `{ pkgs, src, version }` → `plasma-fusion` (the shared part), `plasma-fusion-decoration`, `plasma-fusion-settings`, `plasma-fusion-navigation`, `plasma-fusion-quicklook` (a program: wrapped with the QML modules of its viewers), `plasma-fusion-copytext` (a program, not wrapped: KWin gives its screenshot permission to the executable its desktop file names; a link to the shared package's `plasma-fusion-copytext` beside it, where it hands the area over; docs/parts/copytext-cpp.md) |
+| `packaging/nix/plasma-fusion.nix` | `{ pkgs, src, version }` -> `plasma-fusion` (the shared part), `plasma-fusion-decoration`, `plasma-fusion-settings`, `plasma-fusion-navigation`, `plasma-fusion-quicklook` (a program: wrapped with the QML modules of its viewers), `plasma-fusion-copytext` (a program, not wrapped: KWin gives its screenshot permission to the executable its desktop file names; a link to the shared package's `plasma-fusion-copytext` beside it, where it hands the area over; docs/parts/copytext-cpp.md), `plasma-fusion-style` (the Qt 6 `PlasmaFusion` widget style plugin with `kdePackages.breeze` runtime dependency; docs/parts/style-cpp.md) |
 | `packaging/nix/module.nix` | `programs.plasma-fusion = { enable; src; compiledParts; plymouth; sddm; }`; with `compiledParts`, copy text's overlay in `services.dbus.packages` too (the session bus starts it on the first copy text); with `sddm`, SDDM's theme `plasmafusion` and `[Theme] CursorTheme=PlasmaFusion-cursors` (needs `services.displayManager.sddm.enable`) |
 
 The shared package is installed by `packaging/install-tree.sh`, as on every channel
@@ -23,7 +23,7 @@ The shared package is installed by `packaging/install-tree.sh`, as on every chan
 `$out/bin/plasma-fusion`, with the paths set for NixOS: the charge limit's polkit action and the
 quick settings tile name the helper's store path (pkexec matches the action's `exec.path`), the
 icon names handed back to Breeze and hicolor and the on-screen keyboard's desktop file point into
-`/run/current-system/sw/share`, and the Plymouth theme names its store path. All six packages take
+`/run/current-system/sw/share`, and the Plymouth theme names its store path. All seven packages take
 their version from `VERSION`. The per-user
 templates (`share/plasma-fusion/config`) and the setup scripts (`share/plasma-fusion/tools`) come
 along; `fusion-config.sh` finds the templates through `XDG_DATA_DIRS`, and the helpers through
@@ -62,7 +62,7 @@ With flakes, add the input and the module (pin a tag once releases exist):
 
 `flake.nix` also offers the packages (`packages.<system>.{plasma-fusion, plasma-fusion-decoration,
 plasma-fusion-settings, plasma-fusion-navigation, plasma-fusion-quicklook,
-plasma-fusion-copytext}`), and `nix flake check` builds them. Its own `nixpkgs` input follows nixos-unstable; with `follows` the system's nixpkgs is used instead.
+plasma-fusion-copytext, plasma-fusion-style}`), and `nix flake check` builds them. Its own `nixpkgs` input follows nixos-unstable; with `follows` the system's nixpkgs is used instead.
 
 Without flakes, in the system configuration, for example `/etc/nixos/plasma-fusion.nix` imported from
 `configuration.nix`, with the source pinned to a commit:

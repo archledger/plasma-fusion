@@ -134,6 +134,7 @@ Depends: plasma-fusion (= 0.7.0),
          plasma-fusion-navigation (= 0.7.0),
          plasma-fusion-quicklook (= 0.7.0),
          plasma-fusion-copytext (= 0.7.0),
+         plasma-fusion-style (= 0.7.0),
          kwin-fusion (= ${binary:Version}),
          ${misc:Depends},
 Description: The Plasma Fusion full profile: the desktop with the pinned KWin fork

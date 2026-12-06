@@ -11,10 +11,10 @@
 #   fresh (default)  a system without Plasma Fusion: install.sh --full (the plan, the packages,
 #                    the lock, the record, the setup), a new login (status, the login check, both
 #                    gated features and the tiler on the fork, no crash), --full-restore (the
-#                    stock KWin again, the six packages kept), a new login (status, the features'
+#                    stock KWin again, the seven packages kept), a new login (status, the features'
 #                    fallbacks on stock KWin, no crash), then uninstall.
 #   switch           the stock profile first - the published installer and the public Copr
-#                    project (lane-env.sh) - then install.sh --full on top of it (the six
+#                    project (lane-env.sh) - then install.sh --full on top of it (the seven
 #                    packages move to the full project's builds, whose release sorts above the
 #                    stock project's, #197; the setup is updated, not redone), the same
 #                    checks on the fork, and uninstall on the full system, which returns
@@ -25,7 +25,7 @@
 #   update           the last release's full profile first - the published installer's --full,
 #                    from the live project - then the VM moves to the stamped project (a
 #                    candidate's; the live one holds the release it starts from) and this tree's
-#                    installer runs update: one rpm transaction takes the metapackage, the six
+#                    installer runs update: one rpm transaction takes the metapackage, the seven
 #                    packages and, when the pin moves, the KWin packages, and the lock comes back
 #                    at the new pin (ADR 0001's security-cadence round, docs/RELEASING.md step 2).
 #                    Then the same checks on the new fork, and uninstall on the full system, as in
@@ -79,8 +79,8 @@ if [ "$mode" = update ] && [ "$FULL_REPO" = "$LIVE" ]; then
   exit 2
 fi
 rm -rf "$OUT" && mkdir -p "$OUT"
-SIX="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
-SIX="$SIX plasma-fusion-quicklook plasma-fusion-copytext"
+SEVEN="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
+SEVEN="$SEVEN plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
 KWIN="kwin kwin-common kwin-libs"
 vm() { bash "$HERE/vm.sh" "$@"; }
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$OUT/steps.log"; }
@@ -214,7 +214,7 @@ kwinlog() { # FILE
   guest kwinlog >"$OUT/$1" 2>&1 || { log "FAIL: the journal of the session's KWin could not be read ($1)"; exit 1; }
 }
 
-# The package side of the full profile. FILE: facts; ID: the Copr repository the six came from
+# The package side of the full profile. FILE: facts; ID: the Copr repository the seven came from
 # (default the stamped project's); the stock KWin it replaced: STOCK[].
 declare -A STOCK
 check_full_packages() { # FILE [ID]
@@ -237,9 +237,9 @@ check_full_packages() { # FILE [ID]
     want "$p is locked at the pin" "$(fact "$f" lock "$p")" "$pin"
     want "the restore record keeps the stock $p" "$(fact "$f" record "$p")" "${STOCK[$p]}"
   done
-  for p in $SIX; do want "$p is the metapackage's build" "$(fact "$f" pkg "$p")" "$meta"; done
+  for p in $SEVEN; do want "$p is the metapackage's build" "$(fact "$f" pkg "$p")" "$meta"; done
   # The version alone does not say whose build it is: the stock project can build the same one.
-  for p in $SIX; do
+  for p in $SEVEN; do
     want "$p comes from the full profile's repository" "$(fact "$f" from "$p")" "$id"
   done
   want "the lock list could be read" "$(fact "$f" locklist)" ok
@@ -255,11 +255,11 @@ lock_holds() { # FILE
   hasnot "the lock leaves the solver nothing to skip" "$1" 'Problem|Skipping packages|No matching repositories'
 }
 # The update in one rpm transaction (the facts' tid lines: rpm's INSTALLTID, the same for every
-# package of one transaction): the metapackage, the six packages and, when the pin moves, the
+# package of one transaction): the metapackage, the seven packages and, when the pin moves, the
 # KWin packages, under one id that no package had before. With the pin unchanged the KWin
 # packages stay as they were.
 one_transaction() { # BEFORE AFTER
-  local p t moved="plasma-fusion-full $SIX" others=''
+  local p t moved="plasma-fusion-full $SEVEN" others=''
   [ "$(fact "$1" pin)" = "$(fact "$2" pin)" ] || moved="$KWIN $moved"
   t=$(fact "$2" tid plasma-fusion-full)
   if [ -z "$t" ]; then
@@ -273,10 +273,10 @@ one_transaction() { # BEFORE AFTER
     for p in $KWIN; do want "$p stays as it was (the pin did not move)" "$(fact "$2" tid "$p")" "$(fact "$1" tid "$p")"; done
   fi
 }
-# The package side after the way back. FILE: facts; SIX_EVR: what the six packages must be
+# The package side after the way back. FILE: facts; SEVEN_EVR: what the seven packages must be
 # (none after an uninstall).
 check_stock_packages() {
-  local f=$1 six=$2 p
+  local f=$1 seven=$2 p
   # No lock line means no lock only when the list itself was read.
   want "the lock list could be read" "$(fact "$f" locklist)" ok
   for p in $KWIN; do
@@ -286,7 +286,7 @@ check_stock_packages() {
   want "plasma-fusion-full is gone" "$(fact "$f" pkg plasma-fusion-full)" none
   want "the full profile's repository is gone" "$(fact "$f" repo)" no
   want "the restore record is gone" "$(fact "$f" recordfile)" no
-  for p in $SIX; do want "$p" "$(fact "$f" pkg "$p")" "$six"; done
+  for p in $SEVEN; do want "$p" "$(fact "$f" pkg "$p")" "$seven"; done
 }
 # The switcher, held open by a real Alt (a shortcut called over the bus shows none): three
 # windows, a screenshot while it is held (for the eye; nothing reads it), and another of the
@@ -476,12 +476,12 @@ else
   rc=$?
   log "  rc=$rc $(grep -c . "$OUT/10-dry-run.log") lines"
   [ "$rc" = 0 ] || { log "FAIL: dry run"; exit "$rc"; }
-  # The lock goes first, one dnf command moves the six packages with the metapackage (which pulls
+  # The lock goes first, one dnf command moves the seven packages with the metapackage (which pulls
   # the new pin), and the lock comes back: nothing is installed apart.
   steps=$(grep -a -o -E 'dnf -y (versionlock delete|upgrade --refresh|versionlock add|install) ' "$OUT/10-dry-run.log" |
     sed -E 's/^dnf -y //; s/ $//' | paste -sd, -)
   want "the plan: the lock off, one upgrade, the lock on" "$steps" "versionlock delete,upgrade --refresh,versionlock add"
-  hasf "the plan's upgrade takes the six packages and the metapackage" 10-dry-run.log "dnf -y upgrade --refresh $SIX plasma-fusion-full"
+  hasf "the plan's upgrade takes the seven packages and the metapackage" 10-dry-run.log "dnf -y upgrade --refresh $SEVEN plasma-fusion-full"
   facts 10-facts.txt
   same "the dry run changed nothing" 10-facts.txt 07-facts.txt
   phase "the dry run"

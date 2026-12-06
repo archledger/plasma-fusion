@@ -23,7 +23,7 @@ come up; a plan that enables another Copr project than the stamped one. In updat
 last release's full profile, the live project's, to a candidate's): a move that leaves the live
 project, enables no candidate project or takes the lock; an update plan that keeps the lock or
 installs apart, or whose dry run changes something; an update in two transactions, that leaves
-the KWin packages or the lock at the old pin, loses the restore record, takes the six from the
+the KWin packages or the lock at the old pin, loses the restore record, takes the seven from the
 live project or ends at another pin than the stamp's; a lock that does not hold after it; a login
 after it in safe mode; and a stamp without a pin. Not every check of the lane has a fault: its
 plumbing (the copies into the VM, a collector that cannot count), the plan's wording and update's
@@ -56,32 +56,34 @@ LIVE_ID=copr:copr.fedorainfracloud.org:archledger:plasma-fusion-full
 updated() { [ "$(get updated no)" = yes ]; }
 # The upstream version of an EVR; FAKE_STOCK newer than the pin's is Fedora's KWin past the pin (#198).
 up() { local e=${1#*:}; echo "${e%%-*}"; }
-SIX="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext"
+SEVEN="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
 facts() {
-  local installed p kwin=$STOCK six=none full=no meta=$META pin=$PIN tag=v6.8.2-pf3
+  local installed p kwin=$STOCK seven=none full=no meta=$META pin=$PIN tag=v6.8.2-pf3
   installed=$(get installed stock)
   case $installed in
-    six) six=$RELEASED ;;
-    full) kwin=$PIN six=$META full=yes ;;
-    released-full) kwin=$OLD_PIN six=$RELEASED full=yes meta=$RELEASED pin=$OLD_PIN tag=$OLD_TAG ;;
-    restored) six=$META ;;
+    six) seven=$RELEASED ;;
+    full) kwin=$PIN seven=$META full=yes ;;
+    released-full) kwin=$OLD_PIN seven=$RELEASED full=yes meta=$RELEASED pin=$OLD_PIN tag=$OLD_TAG ;;
+    restored) seven=$META ;;
   esac
   [ "$FAULT" = update-old-kwin ] && [ "$installed" = full ] && updated && kwin=$OLD_PIN
   [ "$FAULT" = restore-keeps-fork ] && [ "$installed" = restored ] && kwin=$PIN
-  [ "$FAULT" = restore-takes-six ] && [ "$installed" = restored ] && six=none
-  [ "$FAULT" = six-old ] && [ "$installed" = full ] && six=$RELEASED
+  [ "$FAULT" = restore-takes-six ] && [ "$installed" = restored ] && seven=none
+  [ "$FAULT" = six-old ] && [ "$installed" = full ] && seven=$RELEASED
   for p in kwin kwin-common kwin-libs; do
     if [ "$FAULT" = half-fork ] && [ "$p" = kwin-common ]; then echo "pkg $p $STOCK"; else echo "pkg $p $kwin"; fi
   done
   if [ "$full" = yes ]; then echo "pkg plasma-fusion-full $meta"; else echo "pkg plasma-fusion-full none"; fi
-  for p in $SIX; do
+  for p in $SEVEN; do
     if [ "$FAULT" = uninstall-keeps-package ] && [ "$installed" = gone ] && [ "$p" = plasma-fusion-settings ]; then
       echo "pkg $p $META"
+    elif [ "$FAULT" = six-old ] && [ "$installed" = full ] && [ "$p" = plasma-fusion-quicklook ]; then
+      echo "pkg $p $RELEASED"
     else
-      echo "pkg $p $six"
+      echo "pkg $p $seven"
     fi
   done
-  # The repository each of the six came from (the guest's dnf repoquery --installed): the full
+  # The repository each of the seven came from (the guest's dnf repoquery --installed): the full
   # profile's project, named on the command line as the real guest gets it, or the stock one.
   local repo from stock_id=copr:copr.fedorainfracloud.org:archledger:plasma-fusion
   repo=$(printf '%s\n' "${1:-}" | sed -n 's/.*full-guest\.sh facts \([^ ]*\).*/\1/p')
@@ -93,7 +95,7 @@ facts() {
     six | restored) from=$stock_id ;;
     *) from= ;;
   esac
-  [ -z "$from" ] || for p in $SIX; do echo "from $p $from"; done
+  [ -z "$from" ] || for p in $SEVEN; do echo "from $p $from"; done
   # rpm's transaction ids: the stock system's, the stock profile's, the release's --full, a --full
   # or an update (the KWin packages stay where the pin does not move), the restore, the uninstall.
   local tk=100 ts=''
@@ -106,12 +108,12 @@ facts() {
     restored) tk=400 ts=300 ;;
     gone) tk=500 ;;
   esac
-  # update-split: the metapackage with the KWin it pulls, the six packages in a transaction apart.
+  # update-split: the metapackage with the KWin it pulls, the seven packages in a transaction apart.
   local tm=$ts
   [ "$FAULT" != update-split ] || ! updated || ts=301
   for p in kwin kwin-common kwin-libs; do echo "tid $p $tk"; done
   [ "$full" != yes ] || echo "tid plasma-fusion-full $tm"
-  [ -z "$ts" ] || for p in $SIX; do echo "tid $p $ts"; done
+  [ -z "$ts" ] || for p in $SEVEN; do echo "tid $p $ts"; done
   if [ "$FAULT" = locklist-failed ] && [ "$installed" = restored ]; then echo "locklist failed"; else echo "locklist ok"; fi
   if [ "$full" = yes ]; then
     local lockpin=$kwin
@@ -246,7 +248,7 @@ case "$cmd" in
         [ "$FAULT" != dry-changes ] || put installed full
         echo "  sudo tee /var/lib/plasma-fusion/full-restore.txt   (records the stock KWin for --full-restore)"
         echo "  sudo dnf -y copr enable ${PLAN_REPO:-archledger/plasma-fusion-full} fedora-44-x86_64"
-        echo "  sudo dnf -y install plasma-fusion-full   (the six packages + the pinned KWin; replaces the stock KWin)"
+        echo "  sudo dnf -y install plasma-fusion-full   (the seven packages + the pinned KWin; replaces the stock KWin)"
         echo "  sudo dnf -y versionlock add kwin kwin-common kwin-libs   (the pin)"
         echo "  note: the fork takes KWin security fixes on its weekly cadence, which can lag Fedora by days." ;;
       *'install.sh --full --yes'*) put installed full ;;
@@ -270,7 +272,7 @@ case "$cmd" in
         [ "$FAULT" != update-dry-changes ] || { put installed full; put updated yes; }
         [ "$FAULT" = update-plan-no-unlock ] ||
           echo "  sudo dnf -y versionlock delete kwin kwin-common kwin-libs   (the pin goes first: it would hold KWin at the old fork)"
-        echo "  sudo dnf -y upgrade --refresh $SIX plasma-fusion-full   (the metapackage pulls the new pin)"
+        echo "  sudo dnf -y upgrade --refresh $SEVEN plasma-fusion-full   (the metapackage pulls the new pin)"
         [ "$FAULT" != update-plan-apart ] || echo "  sudo dnf -y install plasma-fusion-extra   (new in this release)"
         echo "  sudo dnf -y versionlock add kwin kwin-common kwin-libs   (the pin again, at the new fork)"
         echo "  plasma-fusion update   (as you, in this session; it backs up first)" ;;
@@ -475,7 +477,7 @@ class FullLaneTest(unittest.TestCase):
         self.assertIn("ok   the release's project is gone: no", result.stdout)
         # The update: the new pin, locked, from the candidate's project, in one transaction.
         self.assertIn("ok   the plan: the lock off, one upgrade, the lock on", result.stdout)
-        self.assertIn("ok   one rpm transaction took the update (10 packages); others: (none)", result.stdout)
+        self.assertIn("ok   one rpm transaction took the update (11 packages); others: (none)", result.stdout)
         self.assertIn("ok   kwin is locked at the pin: 6.8.2-3.fc44.pf3", result.stdout)
         self.assertIn("ok   plasma-fusion comes from the full profile's repository: "
                       "copr:copr.fedorainfracloud.org:archledger:plasma-fusion-full-candidates", result.stdout)
@@ -487,12 +489,12 @@ class FullLaneTest(unittest.TestCase):
         self.assertFalse(self.preserved)
 
     def test_update_without_a_new_pin_leaves_the_kwin_packages(self):
-        # A release without a new fork tag: the six and the metapackage move, the KWin packages
+        # A release without a new fork tag: the seven and the metapackage move, the KWin packages
         # stay in the transaction they came with.
         env = {**self.CAND, "FAKE_OLD_PIN": "6.8.2-3.fc44.pf3"}
         result, _ = self.run_lane("none", "update", env_extra=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("ok   one rpm transaction took the update (7 packages); others: (none)", result.stdout)
+        self.assertIn("ok   one rpm transaction took the update (8 packages); others: (none)", result.stdout)
         self.assertIn("ok   kwin-libs stays as it was (the pin did not move): 200", result.stdout)
 
     def test_update_from_the_live_project_is_refused_before_a_vm_starts(self):
@@ -520,13 +522,13 @@ class FullLaneTest(unittest.TestCase):
 
     def test_update_in_two_transactions(self):
         result = self.rejected("update-split", "FAIL: the full profile's packages after the update", "update", self.CAND)
-        self.assertIn("FAIL one rpm transaction took the update (10 packages); others: 'plasma-fusion plasma-fusion-decoration",
+        self.assertIn("FAIL one rpm transaction took the update (11 packages); others: 'plasma-fusion plasma-fusion-decoration",
                       result.stdout)
 
     def test_update_that_leaves_kwin_at_the_old_pin(self):
         result = self.rejected("update-old-kwin", "FAIL: the full profile's packages after the update", "update", self.CAND)
         self.assertIn("FAIL kwin is the pinned fork: '6.8.1-1.fc44.pf2', expected '6.8.2-3.fc44.pf3'", result.stdout)
-        self.assertIn("FAIL one rpm transaction took the update (10 packages); others: 'kwin kwin-common kwin-libs'",
+        self.assertIn("FAIL one rpm transaction took the update (11 packages); others: 'kwin kwin-common kwin-libs'",
                       result.stdout)
 
     def test_update_that_leaves_the_lock_at_the_old_pin(self):
@@ -645,7 +647,7 @@ class FullLaneTest(unittest.TestCase):
 
     def test_six_packages_from_the_stock_project(self):
         # The two projects can build the same version: after a switch from the stock profile
-        # the six must still be the full project's builds, not only its version (#197).
+        # the seven must still be the full project's builds, not only its version (#197).
         result = self.rejected("six-from-stock", "FAIL: the full profile's packages")
         self.assertIn("FAIL plasma-fusion-navigation comes from the full profile's repository: "
                       "'copr:copr.fedorainfracloud.org:archledger:plasma-fusion'", result.stdout)

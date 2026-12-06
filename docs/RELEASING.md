@@ -1,7 +1,7 @@
 # Releasing Plasma Fusion
 
 One version (`VERSION`), one signed tag `vX.Y.Z`, one source tarball; every channel builds the same
-six packages from it (docs/parts/system.md). Steps marked **owner** need the release key or an
+seven packages from it (docs/parts/system.md). Steps marked **owner** need the release key or an
 account; the rest can be done by a maintainer or an agent and are recorded in the project ledger.
 
 The release key: F350 5339 8E3C 80FE 2089 1B82 C10B 8492 BD7F 30C6 (ed25519, expires 2028-07-02;
@@ -65,7 +65,7 @@ users, and a candidate there would reach them: its version sorts above the last 
   (`sudo dnf copr remove archledger/plasma-fusion-full`, then
   `sudo dnf copr enable archledger/plasma-fusion-full-candidates fedora-44-x86_64`) and updates
   with the candidate's `install.sh update`. That must be one dnf transaction (the KWin packages,
-  the metapackage and the six packages together), ending with the version lock at the new pin:
+  the metapackage and the seven packages together), ending with the version lock at the new pin:
   ADR 0001's security-cadence round. `PF_FULL_REPO=archledger/plasma-fusion-full-candidates
   tools/tests/release-vm/fulltest.sh fedora44lane update` runs it, with these steps and checks
   (docs/parts/release-tests.md).

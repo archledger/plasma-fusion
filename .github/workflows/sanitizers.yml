@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# The compiled parts (navigation effect, window decoration, settings module) built with
+# The compiled parts (navigation effect, window decoration, settings module, widget style, quick
+# look, copy text, notifications) built with
 # AddressSanitizer and UndefinedBehaviorSanitizer against Fedora 44's Plasma, and their tests
 # (ctest) run so that a memory error, a leak or undefined behaviour fails the job
 # (tools/sanitizers/run.sh, which also runs locally in a Fedora 44 container). The tests include
@@ -19,6 +20,7 @@ on:
       - "packages/quicklook-cpp/**"
       - "packages/copytext-cpp/**"
       - "packages/notifications-cpp/**"
+      - "packages/style-cpp/**"
       - "packages/color-schemes/*.colors"
       - "tools/sanitizers/**"
       - "tools/tests/ctest-required.sh"
@@ -32,6 +34,7 @@ on:
       - "packages/quicklook-cpp/**"
       - "packages/copytext-cpp/**"
       - "packages/notifications-cpp/**"
+      - "packages/style-cpp/**"
       - "packages/color-schemes/*.colors"
       - "tools/sanitizers/**"
       - "tools/tests/ctest-required.sh"
@@ -57,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [navigation-cpp, decoration-cpp, kcm-cpp, quicklook-cpp, copytext-cpp, notifications-cpp]
+        package: [navigation-cpp, decoration-cpp, kcm-cpp, quicklook-cpp, copytext-cpp, notifications-cpp, style-cpp]
         # Random scenes (decoration) and rounds (settings module) of the weekly and manual runs.
         include:
           - package: decoration-cpp
@@ -79,6 +82,10 @@ jobs:
         if: matrix.package == 'quicklook-cpp'
         run: |
           sed -n 's/^# viewers test needs: //p' packages/quicklook-cpp/tests/CMakeLists.txt | xargs dnf install -y -q
+
+      - name: Install the QML style and Breeze runtime plugins Style's tests load
+        if: matrix.package == 'style-cpp'
+        run: dnf install -y -q kf6-kirigami kf6-qqc2-desktop-style plasma-breeze-qt6
 
       - name: Build and test with the sanitizers
         env:

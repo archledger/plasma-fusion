@@ -29,10 +29,10 @@ stage/home/                      a HOME tree: .local/share, .local/libexec, .con
         |
         +--> per user:   tools/device/fusion-config.sh --install stage/home
         |                (backup, copy into ~/.local, configure the session, login check)
-        +--> system:     packaging/ -> six packages per channel (Copr, AUR, PPA, .debs, Nix),
+        +--> system:     packaging/ -> seven packages per channel (Copr, AUR, PPA, .debs, Nix),
                          installed by scripts/install.sh; each user runs plasma-fusion setup
 
-packages/{decoration,kcm,navigation}-cpp/  (C++, CMake)  -> their own RPMs, against KDE's libraries
+packages/{decoration,kcm,navigation,quicklook,copytext,style}-cpp/  (C++, CMake)  -> their own packages, against KDE's libraries
 tools/system/  (run as root)   login greeter styling, boot splash install
 ```
 
@@ -113,7 +113,7 @@ and writes only below `$STAGE` (default `stage/home`), in the paths the naming t
   with `packaging/install-tree.sh` under `/usr/share` and the helper directory, with the polkit
   action and the `plasma-fusion` command. The compiled parts (`plasma-fusion-decoration`,
   `plasma-fusion-settings`, `plasma-fusion-navigation`, `plasma-fusion-quicklook`,
-  `plasma-fusion-copytext`) come from the same source, installed into Qt's plugin directories
+  `plasma-fusion-copytext`, `plasma-fusion-style`) come from the same source, installed into Qt's plugin directories
   (Quick Look: a program and a service menu; copy text: a program in the helper directory and its
   D-Bus service). `scripts/install.sh` picks the channel; each user runs
   `plasma-fusion setup` once ([`parts/system.md`](parts/system.md),

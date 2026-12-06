@@ -16,7 +16,7 @@ settings:
       - any-glob-to-any-file: ["packages/kcm-cpp/**"]
 theme:
   - changed-files:
-      - any-glob-to-any-file: ["generators/plasma-style/**", "generators/wallpapers/**", "generators/fonts/**", "generators/look-and-feel/**", "packages/color-schemes/**", "packages/gtk/**", "packages/konsole/**", "packages/ktexteditor/**"]
+      - any-glob-to-any-file: ["generators/plasma-style/**", "generators/wallpapers/**", "generators/fonts/**", "generators/look-and-feel/**", "packages/color-schemes/**", "packages/gtk/**", "packages/konsole/**", "packages/ktexteditor/**", "packages/style-cpp/**"]
 boot:
   - changed-files:
       - any-glob-to-any-file: ["generators/plymouth/**", "packages/plymouth/**", "tools/system/plymouth-*"]

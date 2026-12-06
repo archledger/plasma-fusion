@@ -539,5 +539,13 @@ has "26 the optional notification build record is reported" \
   "notifications: installed, built against source-plasma-workspace=6.8.3 plasma-workspace=6.8.3 qt=6.11.2"
 hasnot "26 the build record is not a claim that the copy is active" "notifications: active"
 
+# 27. the compiled style part's built-against record
+nobuilt
+run absent 6.8.3
+has "27 without built-against/style status reports style as not installed" "  style: not installed"
+built style kf=6.32.0 qt=6.11.2
+run absent 6.8.3
+has "27 style build record is reported" "  style: installed, built against kf=6.32.0 qt=6.11.2"
+
 echo "status-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

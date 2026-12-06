@@ -159,9 +159,11 @@ make_release() { # DIR [SIGNING_FP]: the .deb sets of the release
            plasma-fusion_${V}-1~neon1_all.deb plasma-fusion-decoration_${V}-1~neon1_amd64.deb \
            plasma-fusion-settings_${V}-1~neon1_amd64.deb plasma-fusion-navigation_${V}-1~neon1_amd64.deb \
            plasma-fusion-quicklook_${V}-1~neon1_amd64.deb plasma-fusion-copytext_${V}-1~neon1_amd64.deb \
+           plasma-fusion-style_${V}-1~neon1_amd64.deb \
            plasma-fusion_${V}-1~testing1_all.deb plasma-fusion-decoration_${V}-1~testing1_amd64.deb \
            plasma-fusion-settings_${V}-1~testing1_amd64.deb plasma-fusion-navigation_${V}-1~testing1_amd64.deb \
-           plasma-fusion-quicklook_${V}-1~testing1_amd64.deb plasma-fusion-copytext_${V}-1~testing1_amd64.deb; do
+           plasma-fusion-quicklook_${V}-1~testing1_amd64.deb plasma-fusion-copytext_${V}-1~testing1_amd64.deb \
+           plasma-fusion-style_${V}-1~testing1_amd64.deb; do
     echo "$f contents" >"$d/$f"
   done
   (cd "$d" && sha256sum ./*.deb | sed 's| \./| |' >SHA256SUMS)
@@ -248,13 +250,13 @@ for SHNAME in "${shells[@]}"; do
   run "$sh" $FED -- --dry-run
   expect "Fedora 44 dry run exits 0" [ "$RC" = 0 ]
   expect "  plans the Copr chroot" has_out "dnf -y copr enable archledger/plasma-fusion fedora-44-x86_64"
-  expect "  plans all six packages" has_out "dnf -y install plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext"
+  expect "  plans all seven packages" has_out "dnf -y install plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
   expect "  changes nothing" no_change
   # Fedora 44 install
   run "$sh" $FED -- --yes --light
   expect "Fedora 44 install exits 0" [ "$RC" = 0 ]
   expect "  enables Copr through sudo" has_log "sudo dnf -y copr enable archledger/plasma-fusion fedora-44-x86_64"
-  expect "  installs the packages in one transaction" has_log "dnf -y install plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext"
+  expect "  installs the packages in one transaction" has_log "dnf -y install plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
   expect "  runs the setup as the user with the flag" has_log "plasma-fusion setup --light"
   expect "  setup is not run through sudo" bash -c '! grep -q "^sudo plasma-fusion" <<<"$0"' "$LOG"
   # no terminal and no --yes
@@ -292,19 +294,19 @@ for SHNAME in "${shells[@]}"; do
   VERSIONS="$P675 plasma-fusion=0.2.0" run "$sh" $FED -- update --yes
   expect "update upgrades through dnf" has_log "dnf -y upgrade --refresh plasma-fusion"
   expect "  then plasma-fusion update" has_log "plasma-fusion update"
-  # an update from a release before Quick Look and copy text: the four installed are upgraded, the
-  # two new ones installed (dnf would refuse to upgrade them)
+  # an update from a release before Quick Look, copy text and widget style: the four installed
+  # are upgraded, the three new ones installed (dnf would refuse to upgrade them)
   P4="plasma-fusion=0.5.0 plasma-fusion-decoration=0.5.0 plasma-fusion-settings=0.5.0 plasma-fusion-navigation=0.5.0"
   VERSIONS="$P675 $P4" run "$sh" $FED -- update --dry-run
   expect "an update plans the upgrade of the installed packages" has_out "dnf -y upgrade --refresh plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
-  expect "  and the new ones apart" has_out "dnf -y install plasma-fusion-quicklook plasma-fusion-copytext   (new in this release)"
+  expect "  and the new ones apart" has_out "dnf -y install plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style   (new in this release)"
   VERSIONS="$P675 $P4" run "$sh" $FED -- update --yes
   expect "an update from 0.5.0 exits 0" [ "$RC" = 0 ]
   expect "  upgrades the four installed" has_log "dnf -y upgrade --refresh plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
-  expect "  installs Quick Look and copy text" has_log "dnf -y install plasma-fusion-quicklook plasma-fusion-copytext"
+  expect "  installs Quick Look, copy text and widget style" has_log "dnf -y install plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
   expect "  then plasma-fusion update" has_log "plasma-fusion update"
-  VERSIONS="$P675 $P4 plasma-fusion-quicklook=0.6.0 plasma-fusion-copytext=0.6.0" run "$sh" $FED -- update --yes
-  expect "an update with every package installed only upgrades" has_log "dnf -y upgrade --refresh plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext"
+  VERSIONS="$P675 $P4 plasma-fusion-quicklook=0.6.0 plasma-fusion-copytext=0.6.0 plasma-fusion-style=0.9.0" run "$sh" $FED -- update --yes
+  expect "an update with every package installed only upgrades" has_log "dnf -y upgrade --refresh plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
   expect "  and installs nothing" bash -c '! grep -q "^dnf -y install" <<<"$0"' "$LOG"
   VERSIONS="$P675 plasma-fusion=0.2.0" run "$sh" $FED -- update --light --yes
   expect "update refuses setup options" [ "$RC" = 3 ]
@@ -559,7 +561,7 @@ for SHNAME in "${shells[@]}"; do
   VERSIONS=$FULLV KWIN_RUNNING=6.8.2-3.fc44.pf3 EXTRA_ENV="PLASMA_FUSION_DEV_FULL_REPO=$CAND" run "$sh" $FED -- --full-restore --yes
   expect "--full-restore removes the candidates project when that is the one it was given" has_log "dnf -y copr remove $CAND"
   expect "  and reports the stock KWin" has_out "stock again (6.8.2-3.fc44)"
-  expect "  the six stay installed" has_out "stay"
+  expect "  the seven stay installed" has_out "stay"
   expect "  exits 0" [ "$RC" = 0 ]
   # the recorded EVRs are the restore's target (ADR 0001): the machine returns to the stock
   # KWin it had, not to whatever the repositories offer now - this pair proves the write and
@@ -670,7 +672,7 @@ for SHNAME in "${shells[@]}"; do
   VERSIONS="$P675 plasma-fusion=0.2.0 plasma-fusion-decoration=0.2.0 plasma-fusion-settings=0.2.0 plasma-fusion-navigation=0.2.0 plasma-fusion-full=0.2.0 kwin=+6.8.2-3.fc44.pf3" KWIN_RUNNING=6.8.2-3.fc44.pf3 \
     run "$sh" $FED -- update --yes
   expect "a full-profile update deletes the lock first" has_log "dnf -y versionlock delete kwin kwin-common kwin-libs"
-  expect "  upgrades the metapackage with the six" has_log "dnf -y upgrade --refresh plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-full"
+  expect "  upgrades the metapackage with the installed packages" has_log "dnf -y upgrade --refresh plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-full"
   expect "  and re-locks after the transaction" bash -c 'u=$(grep -n "^dnf -y upgrade --refresh plasma-fusion" <<<"$0" | cut -d: -f1); l=$(grep -n "^dnf -y versionlock add kwin" <<<"$0" | cut -d: -f1); [ -n "$u" ] && [ -n "$l" ] && [ "$l" -gt "$u" ]' "$LOG"
   VERSIONS=$FULLV KWIN_RUNNING=6.8.2-3.fc44.pf3 EXTRA_ENV="FAKE_NO_SYNC=1" run "$sh" $FED -- --full-restore --yes
   expect "a KWin left on the fork after restore fails honestly" [ "$RC" = 1 ]
@@ -679,7 +681,7 @@ for SHNAME in "${shells[@]}"; do
   VERSIONS=$FULLV KWIN_RUNNING=6.8.2-3.fc44.pf3 run "$sh" $FED -- uninstall --yes --package-only
   expect "uninstall returns KWin to stock first" has_log "dnf -y distro-sync kwin kwin-common kwin-libs"
   expect "  removing the metapackage" has_log "dnf -y remove --no-autoremove plasma-fusion-full"
-  expect "  before the six go" bash -c 's=$(grep -n "^dnf -y distro-sync" <<<"$0" | cut -d: -f1); r=$(grep -n "^dnf -y remove plasma-fusion$" <<<"$0" | tail -n1 | cut -d: -f1); [ -n "$s" ] && [ -n "$r" ] && [ "$s" -lt "$r" ]' "$LOG"
+  expect "  before the packages go" bash -c 's=$(grep -n "^dnf -y distro-sync" <<<"$0" | cut -d: -f1); r=$(grep -n "^dnf -y remove plasma-fusion$" <<<"$0" | tail -n1 | cut -d: -f1); [ -n "$s" ] && [ -n "$r" ] && [ "$s" -lt "$r" ]' "$LOG"
   # status reports the profile
   VERSIONS=$FULLV KWIN_RUNNING=6.8.2-3.fc44.pf3 run "$sh" $FED -- status
   expect "status says the full profile" has_out "profile: full"
@@ -878,7 +880,7 @@ for SHNAME in "${shells[@]}"; do
   EXTRA_ENV="$FULLQ" run "$sh" $AUR -- --dry-run
   expect "Arch: no profile question" noq
   run "$sh" $AUR -- --yes
-  expect "Arch builds the AUR packages with yay" has_log "yay -S --needed --noconfirm plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext"
+  expect "Arch builds the AUR packages with yay" has_log "yay -S --needed --noconfirm plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
   expect "  without sudo around yay" bash -c '! grep -q "^sudo yay" <<<"$0"' "$LOG"
   osr endeavouros arch "" "" "EndeavourOS"
   run "$sh" pacman sudo busctl id -- --yes
@@ -892,8 +894,8 @@ for SHNAME in "${shells[@]}"; do
   run "$sh" $DEB -- --yes
   expect "Kubuntu 26.10 adds the PPA" has_log "add-apt-repository -y ppa:archledger/plasma-fusion"
   expect "  and offers the boot splash step there too" has_out "plymouth-install.sh --select"
-  expect "  and installs the six packages" has_log "apt-get install -y plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext"
-  expect "  waiting for dpkg's lock as apt does" has_log "plasma-fusion-copytext -o DPkg::Lock::Timeout=600"
+  expect "  and installs the seven packages" has_log "apt-get install -y plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
+  expect "  waiting for dpkg's lock as apt does" has_log "plasma-fusion-style -o DPkg::Lock::Timeout=600"
   # an update holding apt's lists (no wait for that lock): tried again, 15 s apart
   APT_UPDATE_FAILS=2 run "$sh" $DEB sleep -- --yes
   expect "a failed apt-get update is tried again" bash -c '[ "$(grep -c "^apt-get update" <<<"$0")" = 3 ] && [ "$(grep -c "^sleep 15" <<<"$0")" = 2 ]' "$LOG"
@@ -903,10 +905,10 @@ for SHNAME in "${shells[@]}"; do
   expect "  nothing installed" bash -c '! grep -q "^apt-get install" <<<"$0"' "$LOG"
   VERSIONS="$P675 plasma-fusion=0.2.0 plasma-fusion-decoration=0.2.0" run "$sh" $DEB -- uninstall --yes --package-only
   expect "a PPA uninstall removes the installed packages, waiting for dpkg's lock" has_log "apt-get remove -y plasma-fusion plasma-fusion-decoration -o DPkg::Lock::Timeout=600"
-  # an update from a release before Quick Look and copy text (apt's --only-upgrade would skip them)
+  # an update from a release before Quick Look, copy text and widget style (apt's --only-upgrade would skip them)
   VERSIONS="$P675 $P4" run "$sh" $DEB -- update --yes
   expect "a PPA update upgrades the four installed" has_log "apt-get install -y --only-upgrade plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
-  expect "  and installs the new ones" has_log "apt-get install -y plasma-fusion-quicklook plasma-fusion-copytext"
+  expect "  and installs the new ones" has_log "apt-get install -y plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
   expect "  both waiting for dpkg's lock" bash -c '[ "$(grep -c "^apt-get install -y .* -o DPkg::Lock::Timeout=600$" <<<"$0")" = 2 ]' "$LOG"
   APT_SIM='Inst plasma-workspace [4:6.7.5-0ubuntu1] (4:6.8.0-0ubuntu1 Ubuntu:26.10 [amd64])\n' run "$sh" $DEB -- --yes
   expect "a PPA install that would upgrade part of Plasma is refused" [ "$RC" = 3 ]
@@ -924,8 +926,8 @@ for SHNAME in "${shells[@]}"; do
   osr neon "ubuntu debian" 24.04 noble "KDE neon User Edition"
   RELEASE=$BASE/rel-good run "$sh" $DEB -- --yes
   expect "neon installs the neon .deb set" has_log "plasma-fusion-navigation_${V}-1~neon1_amd64.deb"
-  expect "  all six in one apt call" bash -c 'grep -c "^apt-get install -y .*plasma-fusion_.*~neon1_all.deb.*decoration.*settings.*navigation.*quicklook.*copytext" <<<"$0" | grep -q 1' "$LOG"
-  expect "  waiting for dpkg's lock" bash -c 'grep -q "^apt-get install -y .*copytext.* -o DPkg::Lock::Timeout=600$" <<<"$0"' "$LOG"
+  expect "  all seven in one apt call" bash -c 'grep -c "^apt-get install -y .*plasma-fusion_.*~neon1_all.deb.*decoration.*settings.*navigation.*quicklook.*copytext.*style" <<<"$0" | grep -q 1' "$LOG"
+  expect "  waiting for dpkg's lock" bash -c 'grep -q "^apt-get install -y .*style.* -o DPkg::Lock::Timeout=600$" <<<"$0"' "$LOG"
   expect "  says the signature verified" has_out "signature verified"
   # a neon still at Plasma 6.7.5 while the release was built for 6.8.0: apt would upgrade KWin and
   # libplasma with it and keep plasmashell 6.7.5 (2026-10-18)
@@ -959,7 +961,7 @@ for SHNAME in "${shells[@]}"; do
   osr pika "ubuntu debian" 26.10 stonking "Another derivative"
   RELEASE=$BASE/rel-good run "$sh" $DEB -- --yes
   expect "another derivative gets the shared part only" has_log "plasma-fusion_${V}-1_all.deb"
-  expect "  and is told what is left out" has_out "no build of the compiled parts (the window decoration, settings page, tablet gestures, Quick Look and copy text's selection)"
+  expect "  and is told what is left out" has_out "no build of the compiled parts (the window decoration, settings page, tablet gestures, Quick Look, copy text's selection and widget style)"
   osr debian "" 13 trixie "Debian GNU/Linux 13"
   VERSIONS="plasma-workspace=6.3.6 kwin=6.3.6" RELEASE=$BASE/rel-good run "$sh" $DEB -- --dry-run
   expect "Debian 13 (Plasma 6.3) is refused" [ "$RC" = 3 ]

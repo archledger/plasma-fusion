@@ -9,8 +9,8 @@ stock profile is unchanged by any of it.
 
 ## What the profile is
 
-The `plasma-fusion-full` metapackage pins the six Plasma Fusion packages together with the
-maintained KWin fork (`kwin`, `kwin-common`, `kwin-libs`) at one exact EVR — the pin — so a
+The `plasma-fusion-full` metapackage pins the seven Plasma Fusion packages together with the
+maintained KWin fork (`kwin`, `kwin-common`, `kwin-libs`) at one exact EVR (the pin), so a
 distribution update can never half-upgrade the set. The fork ships in its own Copr project;
 enabling the stock repository never offers a KWin replacement.
 
@@ -30,7 +30,7 @@ repository's builds never emit it, even with the pin present in the spec.
 
 | Piece | State |
 |---|---|
-| `plasma-fusion-full` subpackage (spec) | built only `--with full`, on the pin's Fedora release, with the pin set; never in the stock repository's builds. A full build compiles the parts against the pinned fork (`kwin-devel = <pin>`, not the newest `kwin-devel`: Fedora's 6.8.3 would win over `6.8.2-3.fc44.pf5`, #191); the decoration's KDecoration3 headers stay Fedora's (`cmake(KDecoration3) >= 6.7`), so its record can name a KDecoration newer than the pin, and `plasma-fusion status` compares it with the installed KDecoration (#194); its `%check` refuses a navigation effect built against another KWin. Its packages' dist tag is `.fc44.full` (`X.Y.Z-1.fc44.full`): they sort above the stock project's builds of the same version, so a switch from the stock profile replaces the six (#197) |
+| `plasma-fusion-full` subpackage (spec) | built only `--with full`, on the pin's Fedora release, with the pin set; never in the stock repository's builds. A full build compiles the parts against the pinned fork (`kwin-devel = <pin>`, not the newest `kwin-devel`: Fedora's 6.8.3 would win over `6.8.2-3.fc44.pf5`, #191); the decoration's KDecoration3 headers stay Fedora's (`cmake(KDecoration3) >= 6.7`), so its record can name a KDecoration newer than the pin, and `plasma-fusion status` compares it with the installed KDecoration (#194); its `%check` refuses a navigation effect built against another KWin. Its packages' dist tag is `.fc44.full` (`X.Y.Z-1.fc44.full`): they sort above the stock project's builds of the same version, so a switch from the stock profile replaces the seven (#197) |
 | The fork's RPMs (from `archledger/kwin` tags, distag `.pfN`) | `packaging/fedora/kwin-fusion.spec` and `build-fork-rpm.sh` on the fork's main branch (archledger/kwin#29, #31: the source package carries the tag's number, as Copr rebuilds it from its spec alone); built in the full Copr project from the signed tags `v6.8.2-pf3`, `pf4` and `pf5`, and `v6.8.3-pf1` (its candidate's own source package, built in the candidates project first) |
 | The full Copr project (`archledger/plasma-fusion-full`) | live: the fork's KWin builds and Plasma Fusion's packages built `--with full`; unlisted while the candidates were tested |
 | The candidates project (`archledger/plasma-fusion-full-candidates`) | a fork of the full project, unlisted, for test builds only: a new fork tag and each candidate of a full-profile release are built there and tested from there (`fulltest.sh` with `PF_FULL_REPO`, the installer stamped `--full-repo`), so the live project, which has users, never carries a candidate (issue #178; [RELEASING.md](RELEASING.md), steps 1 and 2) |
@@ -40,7 +40,7 @@ repository's builds never emit it, even with the pin present in the spec.
 | Arch: `plasma-fusion-full` PKGBUILD | scaffolded in `packaging/arch/plasma-fusion-full.PKGBUILD` (+ its `.install` scriptlet, registered with `install=`) — the metapackage with the exact-version pins and the IgnorePkg guidance in the messages pacman shows |
 | Debian-family: `kwin-fusion` control | scaffolded in `packaging/debian/control-fusion` — kwin-fusion/kwin-common-fusion/kwin-libs-fusion (each provides/conflicts/replaces its stock counterpart, kwin included) + plasma-fusion-full; every Build-Depends name verified to exist in Debian testing |
 | NixOS: `kwin-fusion.nix` | scaffolded in `packaging/nix/kwin-fusion.nix` — the fork's KWin derivation from the nixpkgs dependency set; evaluates against the repository's pinned nixpkgs |
-| NixOS: `plasma-fusion-full.nix` | scaffolded in `packaging/nix/plasma-fusion-full.nix` — a `symlinkJoin` metapackage whose closure carries the seven packages (verified: all seven in its references), plus the `systemPackages` list |
+| NixOS: `plasma-fusion-full.nix` | scaffolded in `packaging/nix/plasma-fusion-full.nix`: a `symlinkJoin` metapackage whose closure carries all eight packages (the seven Plasma Fusion packages plus the pinned KWin), alongside the `systemPackages` list |
 
 Each lane's scaffolding is packaging-only: it builds and installs, but the qualification lanes
 (install, restore, login check, no crash) per ADR 0001 must pass per lane before it ships.
@@ -65,6 +65,6 @@ Each lane's scaffolding is packaging-only: it builds and installs, but the quali
 5. A security-cadence round: publisher integration → new tag → Copr rebuild → one `dnf update`
    transaction on a full-profile machine. Done with the real `v6.8.2-pf4`: a Fedora 44 VM on the
    pf3 candidate ran `install.sh update`, which was one dnf transaction (the KWin packages to
-   `pf4`, the metapackage and the six packages to the pf4 candidate) and left the version lock at
+   `pf4`, the metapackage and the six stock-released packages at the time to the pf4 candidate) and left the version lock at
    `pf4`. `tools/tests/release-vm/fulltest.sh NAME update` runs this round from the last
    release's full profile to a candidate's (RELEASING.md, step 2).
