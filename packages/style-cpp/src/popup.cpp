@@ -9,9 +9,10 @@
 #include <KWindowEffects>
 
 #include <QAbstractItemView>
-#include <QCoreApplication>
+#include <QAbstractSlider>
 #include <QEvent>
 #include <QFontMetrics>
+#include <QFrame>
 #include <QGuiApplication>
 #include <QImage>
 #include <QMenu>
@@ -130,6 +131,80 @@ KWindowShadowTile::Ptr makeTile(const QImage &image)
     return tile;
 }
 
+bool isPopupMenu(const QWidget *widget)
+{
+    return widget && qobject_cast<const QMenu *>(widget) != nullptr && !widget->inherits("QTornOffMenu") && widget->windowType() != Qt::Tool;
+}
+
+void paintPopupSurfaceImpl(QPainter *painter, const QRect &rawRect, const PopupTokens &tokens, bool fillBackground)
+{
+    if (!painter || rawRect.width() < 2 || rawRect.height() < 2) {
+        return;
+    }
+
+    const QRectF borderRect = QRectF(rawRect).adjusted(0.5, 0.5, -0.5, -0.5);
+    const qreal r = std::clamp(tokens.radius - 0.5, 0.0, std::min(borderRect.width(), borderRect.height()) * 0.5);
+
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    if (fillBackground) {
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(tokens.background);
+        painter->drawRoundedRect(borderRect, r, r);
+    }
+
+    if (hasPaint(tokens.topRim)) {
+        const QRectF rimRect = QRectF(rawRect).adjusted(1.0, 1.0, -1.0, -1.0);
+        const qreal rimR = std::max<qreal>(0.0, r - 0.5);
+        drawTopCrescent(painter, rimRect, rimR, tokens.topRim, 1.0);
+    }
+
+    if (hasPaint(tokens.border)) {
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(tokens.border, 1.0));
+        painter->drawRoundedRect(borderRect, r, r);
+    }
+
+    painter->restore();
+}
+
+QFont sectionFontFor(const QFont &baseFont)
+{
+    QFont secFont = baseFont;
+    secFont.setBold(true);
+    if (secFont.pointSizeF() > 0.0) {
+        secFont.setPointSizeF(std::max(8.0, secFont.pointSizeF() - 1.0));
+    } else if (secFont.pixelSize() > 0) {
+        secFont.setPixelSize(std::max(10, secFont.pixelSize() - 1));
+    }
+    return secFont;
+}
+
+int menuItemIconSlotWidth(const QProxyStyle *style, const QStyleOptionMenuItem *option, const QWidget *widget, int *iconExtentOut = nullptr)
+{
+    const int iconExtent = style ? style->pixelMetric(QStyle::PM_SmallIconSize, option, widget) : 16;
+    if (iconExtentOut) {
+        *iconExtentOut = iconExtent;
+    }
+    if (option && (option->maxIconWidth > 0 || !option->icon.isNull())) {
+        return std::max(option->maxIconWidth, iconExtent);
+    }
+    return 0;
+}
+
+void splitMenuItemText(const QString &text, QString *label, QString *shortcut)
+{
+    const int tabIdx = text.indexOf(QLatin1Char('\t'));
+    if (tabIdx >= 0) {
+        *label = text.left(tabIdx);
+        *shortcut = text.mid(tabIdx + 1);
+    } else {
+        *label = text;
+        shortcut->clear();
+    }
+}
+
 } // namespace
 
 PopupHelper::PopupHelper(const StyleConfig *config, QStyle *baseStyle, QObject *parent)
@@ -149,24 +224,16 @@ PopupHelper::~PopupHelper()
     const auto entries = m_entries.values();
     m_entries.clear();
     for (PopupEntry *entry : entries) {
-        if (entry->widget) {
-            entry->widget->removeEventFilter(this);
-            for (QAbstractItemView *view : entry->widget->findChildren<QAbstractItemView *>()) {
-                view->removeEventFilter(this);
-                if (view->viewport()) {
-                    view->viewport()->removeEventFilter(this);
-                }
-            }
-        }
-        if (entry->window) {
-            entry->window->removeEventFilter(this);
-        }
-        if (entry->shadow) {
-            entry->shadow->destroy();
-            delete entry->shadow.data();
-        }
-        delete entry;
+        cleanupEntry(entry, entry && entry->widget != nullptr);
     }
+    const QList<const QObject *> remainingKeys = m_savedStates.keys();
+    for (const QObject *key : remainingKeys) {
+        if (auto *widget = qobject_cast<QWidget *>(const_cast<QObject *>(key))) {
+            widget->removeEventFilter(this);
+            restoreWidgetState(widget);
+        }
+    }
+    m_savedStates.clear();
     m_tileCache.clear();
 }
 
@@ -182,12 +249,23 @@ bool PopupHelper::isComboPopupContainer(const QWidget *widget)
 
 bool PopupHelper::isTooltipPopup(const QWidget *widget)
 {
-    return widget && (widget->inherits("QTipLabel") || (widget->isWindow() && widget->windowType() == Qt::ToolTip));
+    if (!widget) {
+        return false;
+    }
+    if (widget->inherits("QTipLabel")) {
+        return true;
+    }
+    if (widget->isWindow() && widget->windowType() == Qt::ToolTip) {
+        if (const auto *frame = qobject_cast<const QFrame *>(widget)) {
+            return frame->frameShape() != QFrame::NoFrame;
+        }
+    }
+    return false;
 }
 
 bool PopupHelper::isManagedPopup(const QWidget *widget)
 {
-    return widget && (qobject_cast<const QMenu *>(widget) != nullptr || isComboPopupContainer(widget) || isTooltipPopup(widget));
+    return widget && (isPopupMenu(widget) || isComboPopupContainer(widget) || isTooltipPopup(widget));
 }
 
 QWidget *PopupHelper::comboPopupContainerFor(const QWidget *widget)
@@ -322,14 +400,104 @@ void PopupHelper::detachBaseFilters(QObject *target) const
             target->removeEventFilter(child);
         }
     }
-    if (QCoreApplication *app = QCoreApplication::instance()) {
-        app->removeEventFilter(m_baseStyle.data());
-        for (QObject *child : children) {
-            if (child) {
-                app->removeEventFilter(child);
-            }
+}
+
+void PopupHelper::saveWidgetState(QWidget *widget)
+{
+    if (!widget) {
+        return;
+    }
+    const QObject *key = widget;
+    if (m_savedStates.contains(key)) {
+        return;
+    }
+    SavedWidgetState state;
+    state.translucentBackground = widget->testAttribute(Qt::WA_TranslucentBackground);
+    state.noSystemBackground = widget->testAttribute(Qt::WA_NoSystemBackground);
+    state.opaquePaintEvent = widget->testAttribute(Qt::WA_OpaquePaintEvent);
+    state.autoFillBackground = widget->autoFillBackground();
+    state.hover = widget->testAttribute(Qt::WA_Hover);
+    state.hadSetPalette = widget->testAttribute(Qt::WA_SetPalette);
+    if (state.hadSetPalette) {
+        state.palette = widget->palette();
+    }
+    state.destroyedConn = connect(widget, &QObject::destroyed, this, [this, key]() {
+        m_savedStates.remove(key);
+    });
+    m_savedStates.insert(key, state);
+}
+
+void PopupHelper::restoreWidgetState(QWidget *widget)
+{
+    if (!widget) {
+        return;
+    }
+    auto it = m_savedStates.find(static_cast<const QObject *>(widget));
+    if (it == m_savedStates.end()) {
+        return;
+    }
+    const SavedWidgetState state = it.value();
+    m_savedStates.erase(it);
+    disconnect(state.destroyedConn);
+
+    widget->setAttribute(Qt::WA_TranslucentBackground, state.translucentBackground);
+    widget->setAttribute(Qt::WA_NoSystemBackground, state.noSystemBackground);
+    widget->setAttribute(Qt::WA_OpaquePaintEvent, state.opaquePaintEvent);
+    widget->setAttribute(Qt::WA_Hover, state.hover);
+    widget->setAutoFillBackground(state.autoFillBackground);
+    if (state.paletteOverridden) {
+        const bool prevUpdating = m_updatingPalette;
+        m_updatingPalette = true;
+        widget->setPalette(state.hadSetPalette ? state.palette : QPalette());
+        m_updatingPalette = prevUpdating;
+    }
+}
+
+void PopupHelper::destroyShadow(PopupEntry *entry, bool deleteObject)
+{
+    if (!entry || !entry->shadow) {
+        if (entry) {
+            entry->shadowActive = false;
+        }
+        return;
+    }
+    entry->shadowActive = false;
+    if (entry->shadow->isCreated()) {
+        entry->shadow->destroy();
+    }
+    if (deleteObject) {
+        delete entry->shadow.data();
+        entry->shadow.clear();
+    }
+}
+
+void PopupHelper::cleanupEntry(PopupEntry *entry, bool widgetAlive)
+{
+    if (!entry) {
+        return;
+    }
+    disconnect(entry->destroyedConn);
+    if (entry->window) {
+        entry->window->removeEventFilter(this);
+        if (widgetAlive && entry->blurEnabled) {
+            KWindowEffects::enableBlurBehind(entry->window, false);
         }
     }
+    destroyShadow(entry, true);
+    if (widgetAlive && entry->widget) {
+        QWidget *w = entry->widget.data();
+        w->removeEventFilter(this);
+        if (isComboPopupContainer(w)) {
+            for (QWidget *child : w->findChildren<QWidget *>()) {
+                if (child) {
+                    child->removeEventFilter(this);
+                    restoreWidgetState(child);
+                }
+            }
+        }
+        restoreWidgetState(w);
+    }
+    delete entry;
 }
 
 void PopupHelper::applyPopupAttributes(QWidget *widget)
@@ -337,6 +505,7 @@ void PopupHelper::applyPopupAttributes(QWidget *widget)
     if (!widget) {
         return;
     }
+    saveWidgetState(widget);
     widget->setAttribute(Qt::WA_TranslucentBackground, true);
     widget->setAttribute(Qt::WA_NoSystemBackground, true);
     widget->setAutoFillBackground(false);
@@ -358,18 +527,24 @@ void PopupHelper::configureComboChild(QWidget *child)
     }
     detachBaseFilters(child);
     if (auto *view = qobject_cast<QAbstractItemView *>(child)) {
+        saveWidgetState(view);
         view->setAutoFillBackground(false);
         view->setAttribute(Qt::WA_NoSystemBackground, true);
         view->removeEventFilter(this);
         view->installEventFilter(this);
         if (QScrollBar *vsb = view->verticalScrollBar()) {
+            saveWidgetState(vsb);
             vsb->setAutoFillBackground(false);
+            vsb->setAttribute(Qt::WA_Hover, true);
         }
         if (QScrollBar *hsb = view->horizontalScrollBar()) {
+            saveWidgetState(hsb);
             hsb->setAutoFillBackground(false);
+            hsb->setAttribute(Qt::WA_Hover, true);
         }
         if (QWidget *vp = view->viewport()) {
             detachBaseFilters(vp);
+            saveWidgetState(vp);
             vp->setAutoFillBackground(false);
             vp->setAttribute(Qt::WA_NoSystemBackground, true);
             vp->setAttribute(Qt::WA_OpaquePaintEvent, false);
@@ -381,17 +556,25 @@ void PopupHelper::configureComboChild(QWidget *child)
             vpPal.setColor(QPalette::All, QPalette::Base, Qt::transparent);
             vpPal.setColor(QPalette::All, QPalette::Window, Qt::transparent);
             if (!m_updatingPalette && vp->palette() != vpPal) {
+                const bool prevUpdating = m_updatingPalette;
                 m_updatingPalette = true;
                 vp->setPalette(vpPal);
-                m_updatingPalette = false;
+                m_updatingPalette = prevUpdating;
+            }
+            if (auto it = m_savedStates.find(static_cast<const QObject *>(vp)); it != m_savedStates.end()) {
+                it->paletteOverridden = true;
             }
         }
     } else if (child->parentWidget() && qobject_cast<const QAbstractItemView *>(child->parentWidget()) != nullptr) {
         // viewport() passed directly during polish()
         configureComboChild(child->parentWidget());
     } else if (child->inherits("QComboBoxPrivateScroller")) {
+        saveWidgetState(child);
         child->setAutoFillBackground(false);
         child->setAttribute(Qt::WA_NoSystemBackground, true);
+    } else if (qobject_cast<QAbstractSlider *>(child) != nullptr) {
+        saveWidgetState(child);
+        child->setAttribute(Qt::WA_Hover, true);
     }
 }
 
@@ -407,16 +590,11 @@ void PopupHelper::registerWidget(QWidget *widget)
         entry = new PopupEntry;
         entry->widget = widget;
         m_entries.insert(key, entry);
-        connect(widget, &QObject::destroyed, this, [this, key]() {
-            PopupEntry *dead = m_entries.take(key);
-            if (!dead) {
-                return;
+        entry->destroyedConn = connect(widget, &QObject::destroyed, this, [this, key]() {
+            if (PopupEntry *dead = m_entries.take(key)) {
+                dead->destroyedConn = {};
+                cleanupEntry(dead, false);
             }
-            if (dead->shadow) {
-                dead->shadow->destroy();
-                delete dead->shadow.data();
-            }
-            delete dead;
         });
     }
 
@@ -427,7 +605,7 @@ void PopupHelper::registerWidget(QWidget *widget)
     widget->installEventFilter(this);
 
     if (widget->windowHandle()) {
-        syncWindowEffects(entry, true);
+        syncWindowEffects(entry, widget->isVisible());
     }
 }
 
@@ -437,34 +615,45 @@ void PopupHelper::unregisterWidget(QWidget *widget)
         return;
     }
     const QObject *key = widget;
-    PopupEntry *entry = m_entries.take(key);
-    if (!entry) {
-        widget->removeEventFilter(this);
+    if (PopupEntry *entry = m_entries.take(key)) {
+        cleanupEntry(entry, true);
         return;
     }
 
     widget->removeEventFilter(this);
-    if (isComboPopupContainer(widget)) {
-        for (QAbstractItemView *view : widget->findChildren<QAbstractItemView *>()) {
-            view->removeEventFilter(this);
-            if (view->viewport()) {
-                view->viewport()->removeEventFilter(this);
+    restoreWidgetState(widget);
+    if (auto *view = qobject_cast<QAbstractItemView *>(widget)) {
+        for (QWidget *sub : {view->viewport(), static_cast<QWidget *>(view->verticalScrollBar()), static_cast<QWidget *>(view->horizontalScrollBar())}) {
+            if (sub) {
+                sub->removeEventFilter(this);
+                restoreWidgetState(sub);
             }
         }
     }
-    if (entry->window) {
-        entry->window->removeEventFilter(this);
-    }
-    if (entry->shadow) {
-        entry->shadow->destroy();
-        delete entry->shadow.data();
-    }
-    delete entry;
 }
 
 bool PopupHelper::isRegistered(const QWidget *widget) const
 {
     return widget && m_entries.contains(static_cast<const QObject *>(widget));
+}
+
+bool PopupHelper::hasSavedState(const QWidget *widget) const
+{
+    return widget && m_savedStates.contains(static_cast<const QObject *>(widget));
+}
+
+bool PopupHelper::shouldBypassBaseAppFilter(const QObject *watched) const
+{
+    if (!watched) {
+        return false;
+    }
+    if (const auto *win = qobject_cast<const QWindow *>(watched)) {
+        return entryForWindow(win) != nullptr;
+    }
+    if (const auto *w = qobject_cast<const QWidget *>(watched)) {
+        return isManagedPopup(w) || isComboPopupChild(w) || isRegistered(w);
+    }
+    return false;
 }
 
 bool PopupHelper::isBlurEnabled(const QWidget *widget) const
@@ -483,6 +672,17 @@ KWindowShadow *PopupHelper::shadowFor(const QWidget *widget) const
 {
     const PopupEntry *entry = widget ? m_entries.value(static_cast<const QObject *>(widget), nullptr) : nullptr;
     return entry ? entry->shadow.data() : nullptr;
+}
+
+bool PopupHelper::isShadowActive(const QWidget *widget) const
+{
+    const PopupEntry *entry = widget ? m_entries.value(static_cast<const QObject *>(widget), nullptr) : nullptr;
+    return entry ? entry->shadowActive : false;
+}
+
+int PopupHelper::shadowCreationCount() const
+{
+    return m_shadowCreationCount;
 }
 
 int PopupHelper::cachedTileSetCount() const
@@ -519,11 +719,9 @@ bool PopupHelper::eventFilter(QObject *watched, QEvent *event)
         if (event->type() == QEvent::PlatformSurface) {
             const auto *surfaceEvent = static_cast<QPlatformSurfaceEvent *>(event);
             if (surfaceEvent->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
-                if (entry->shadow && entry->shadow->isCreated()) {
-                    entry->shadow->destroy();
-                }
+                destroyShadow(entry, false);
             } else if (surfaceEvent->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated) {
-                syncWindowEffects(entry, true);
+                syncWindowEffects(entry, entry->widget->isVisible());
             }
         }
         return QObject::eventFilter(watched, event);
@@ -538,10 +736,14 @@ bool PopupHelper::eventFilter(QObject *watched, QEvent *event)
         switch (event->type()) {
         case QEvent::Paint:
             break;
+        case QEvent::Hide:
+            destroyShadow(entry, false);
+            break;
         case QEvent::WinIdChange:
         case QEvent::Show:
             applyPopupAttributes(widget);
-            syncWindowEffects(entry, true);
+            detachBaseFilters(widget);
+            syncWindowEffects(entry, widget->isVisible());
             break;
         case QEvent::Resize:
             if (!widget->mask().isEmpty()) {
@@ -553,7 +755,10 @@ bool PopupHelper::eventFilter(QObject *watched, QEvent *event)
         case QEvent::StyleChange:
             if (!m_updatingPalette) {
                 applyPopupAttributes(widget);
-                syncWindowEffects(entry, true);
+                if (event->type() == QEvent::StyleChange) {
+                    detachBaseFilters(widget);
+                }
+                syncWindowEffects(entry, widget->isVisible());
             }
             break;
         case QEvent::ChildAdded:
@@ -569,7 +774,7 @@ bool PopupHelper::eventFilter(QObject *watched, QEvent *event)
             if (!m_updatingPalette) {
                 configureComboChild(widget);
                 if (PopupEntry *containerEntry = m_entries.value(static_cast<const QObject *>(container), nullptr)) {
-                    syncWindowEffects(containerEntry, true);
+                    syncWindowEffects(containerEntry, container->isVisible());
                 }
             }
         }
@@ -586,13 +791,10 @@ void PopupHelper::syncWindowEffects(PopupEntry *entry, bool createShadow)
 
     QWidget *widget = entry->widget.data();
     QWindow *win = widget->windowHandle();
-    if (entry->window && entry->window != win) {
+    const bool newWindow = (entry->window != win);
+    if (entry->window && newWindow) {
         entry->window->removeEventFilter(this);
-        if (entry->shadow) {
-            entry->shadow->destroy();
-            delete entry->shadow.data();
-            entry->shadow.clear();
-        }
+        destroyShadow(entry, true);
     }
     entry->window = win;
     if (!win) {
@@ -601,17 +803,20 @@ void PopupHelper::syncWindowEffects(PopupEntry *entry, bool createShadow)
         return;
     }
 
-    detachBaseFilters(widget);
-    detachBaseFilters(win);
-    win->removeEventFilter(this);
-    win->installEventFilter(this);
+    if (newWindow) {
+        detachBaseFilters(win);
+        win->removeEventFilter(this);
+        win->installEventFilter(this);
+    }
 
-    // Clear any stale non-PlasmaFusion shadow (e.g. if widget switched style at runtime).
-    const QList<KWindowShadow *> existingShadows = win->findChildren<KWindowShadow *>();
-    for (KWindowShadow *other : existingShadows) {
-        if (other && other != entry->shadow.data() && other->objectName() != QLatin1String("PlasmaFusionPopupShadow")) {
-            other->destroy();
-            other->deleteLater();
+    if (newWindow || createShadow) {
+        // Clear any stale non-PlasmaFusion shadow (e.g. if widget switched style at runtime).
+        const QList<KWindowShadow *> existingShadows = win->findChildren<KWindowShadow *>();
+        for (KWindowShadow *other : existingShadows) {
+            if (other && other != entry->shadow.data() && other->objectName() != QLatin1String("PlasmaFusionPopupShadow")) {
+                other->destroy();
+                other->deleteLater();
+            }
         }
     }
 
@@ -622,25 +827,27 @@ void PopupHelper::syncWindowEffects(PopupEntry *entry, bool createShadow)
     const int radius = isTip ? 8 : 14;
 
     const QRegion region = pt.shouldBlur ? roundedBlurRegion(QRect(QPoint(0, 0), widget->size()), radius) : QRegion();
-    KWindowEffects::enableBlurBehind(win, pt.shouldBlur, region);
+    if (win->handle() != nullptr) {
+        KWindowEffects::enableBlurBehind(win, pt.shouldBlur, region);
+    }
     entry->blurEnabled = pt.shouldBlur;
     entry->blurRegion = region;
 
-    if (!createShadow && !entry->shadow) {
+    const bool readyForShadow = widget->isVisible() && win->handle() != nullptr;
+    if (!readyForShadow) {
+        destroyShadow(entry, false);
+        return;
+    }
+
+    const bool wasActive = entry->shadowActive;
+    if (!createShadow && !wasActive) {
         return;
     }
 
     const bool profileChanged = !entry->shadow || entry->shadow->window() != win || entry->shadowDark != pt.dark || entry->shadowRadius != radius;
     if (profileChanged) {
-        if (entry->shadow) {
-            if (entry->shadow->isCreated()) {
-                entry->shadow->destroy();
-            }
-            if (entry->shadow->parent() != win) {
-                delete entry->shadow.data();
-                entry->shadow.clear();
-            }
-        }
+        const bool deleteExisting = entry->shadow && entry->shadow->parent() != win;
+        destroyShadow(entry, deleteExisting);
         if (!entry->shadow) {
             auto *shadow = new KWindowShadow(win);
             shadow->setObjectName(QStringLiteral("PlasmaFusionPopupShadow"));
@@ -662,8 +869,10 @@ void PopupHelper::syncWindowEffects(PopupEntry *entry, bool createShadow)
         entry->shadowRadius = radius;
     }
 
-    if (entry->shadow && !entry->shadow->isCreated()) {
+    if (entry->shadow && !entry->shadowActive) {
         entry->shadow->create();
+        entry->shadowActive = true;
+        ++m_shadowCreationCount;
     }
 }
 
@@ -676,6 +885,9 @@ void PopupHelper::updateAllPopups()
             continue;
         }
         syncWindowEffects(entry, false);
+        if (!entry->widget->isVisible()) {
+            continue;
+        }
         entry->widget->update();
         if (isComboPopupContainer(entry->widget.data())) {
             for (QAbstractItemView *view : entry->widget->findChildren<QAbstractItemView *>()) {
@@ -767,60 +979,12 @@ const PopupHelper::ShadowTileSet &PopupHelper::tileSetFor(bool dark, int radius)
 
 void drawPopupSurface(QPainter *painter, const QRect &rawRect, const PopupTokens &tokens)
 {
-    if (!painter || rawRect.width() < 2 || rawRect.height() < 2) {
-        return;
-    }
-
-    const QRectF borderRect = QRectF(rawRect).adjusted(0.5, 0.5, -0.5, -0.5);
-    const qreal r = std::clamp(tokens.radius - 0.5, 0.0, std::min(borderRect.width(), borderRect.height()) * 0.5);
-
-    painter->save();
-    painter->setRenderHint(QPainter::Antialiasing, true);
-
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(tokens.background);
-    painter->drawRoundedRect(borderRect, r, r);
-
-    if (hasPaint(tokens.topRim)) {
-        const QRectF rimRect = QRectF(rawRect).adjusted(1.0, 1.0, -1.0, -1.0);
-        const qreal rimR = std::max<qreal>(0.0, r - 0.5);
-        drawTopCrescent(painter, rimRect, rimR, tokens.topRim, 1.0);
-    }
-
-    if (hasPaint(tokens.border)) {
-        painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(tokens.border, 1.0));
-        painter->drawRoundedRect(borderRect, r, r);
-    }
-
-    painter->restore();
+    paintPopupSurfaceImpl(painter, rawRect, tokens, true);
 }
 
 void drawPopupFrame(QPainter *painter, const QRect &rawRect, const PopupTokens &tokens)
 {
-    if (!painter || rawRect.width() < 2 || rawRect.height() < 2) {
-        return;
-    }
-
-    const QRectF borderRect = QRectF(rawRect).adjusted(0.5, 0.5, -0.5, -0.5);
-    const qreal r = std::clamp(tokens.radius - 0.5, 0.0, std::min(borderRect.width(), borderRect.height()) * 0.5);
-
-    painter->save();
-    painter->setRenderHint(QPainter::Antialiasing, true);
-
-    if (hasPaint(tokens.topRim)) {
-        const QRectF rimRect = QRectF(rawRect).adjusted(1.0, 1.0, -1.0, -1.0);
-        const qreal rimR = std::max<qreal>(0.0, r - 0.5);
-        drawTopCrescent(painter, rimRect, rimR, tokens.topRim, 1.0);
-    }
-
-    if (hasPaint(tokens.border)) {
-        painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(tokens.border, 1.0));
-        painter->drawRoundedRect(borderRect, r, r);
-    }
-
-    painter->restore();
+    paintPopupSurfaceImpl(painter, rawRect, tokens, false);
 }
 
 bool drawMenuItem(const QProxyStyle *style, const QStyleOptionMenuItem *option, QPainter *painter, const QWidget *widget, const StyleConfig *config)
@@ -850,10 +1014,7 @@ bool drawMenuItem(const QProxyStyle *style, const QStyleOptionMenuItem *option, 
             painter->restore();
         } else {
             painter->save();
-            QFont secFont = option->font;
-            secFont.setBold(true);
-            secFont.setPointSizeF(std::max(8.0, secFont.pointSizeF() - 1.0));
-            painter->setFont(secFont);
+            painter->setFont(sectionFontFor(option->font));
             painter->setPen(pt.mutedText);
             const QRect textRect = option->rect.adjusted(10, 0, -10, 0);
             painter->drawText(textRect, Qt::AlignVCenter | (option->direction == Qt::RightToLeft ? Qt::AlignRight : Qt::AlignLeft), option->text);
@@ -886,8 +1047,8 @@ bool drawMenuItem(const QProxyStyle *style, const QStyleOptionMenuItem *option, 
     constexpr int hPad = 10;
     const bool hasCheckCol = option->menuHasCheckableItems || option->checkType != QStyleOptionMenuItem::NotCheckable;
     const int checkColW = hasCheckCol ? 20 : 0;
-    const int iconExtent = style ? style->pixelMetric(QStyle::PM_SmallIconSize, option, widget) : 16;
-    const int iconSlotW = option->maxIconWidth > 0 ? std::max(option->maxIconWidth, iconExtent) : 0;
+    int iconExtent = 16;
+    const int iconSlotW = menuItemIconSlotWidth(style, option, widget, &iconExtent);
     const int iconColW = iconSlotW > 0 ? iconSlotW + 6 : 0;
     constexpr int arrowColW = 16;
 
@@ -938,13 +1099,9 @@ bool drawMenuItem(const QProxyStyle *style, const QStyleOptionMenuItem *option, 
         drawChevron(painter, QRectF(arrowRect), 10.0, rtl ? 3 : 2, fg, 1.7);
     }
 
-    QString labelText = option->text;
+    QString labelText;
     QString shortcutText;
-    const int tabIdx = option->text.indexOf(QLatin1Char('\t'));
-    if (tabIdx >= 0) {
-        labelText = option->text.left(tabIdx);
-        shortcutText = option->text.mid(tabIdx + 1);
-    }
+    splitMenuItemText(option->text, &labelText, &shortcutText);
 
     QFont itemFont = option->font;
     if (option->menuItemType == QStyleOptionMenuItem::DefaultItem) {
@@ -1015,7 +1172,7 @@ bool drawMenuTearoff(QPainter *painter, const QStyleOptionMenuItem *option, cons
     return true;
 }
 
-QSize menuItemSizeFromContents(const QStyleOptionMenuItem *option, const QSize &contentsSize)
+QSize menuItemSizeFromContents(const QProxyStyle *style, const QStyleOptionMenuItem *option, const QSize &contentsSize, const QWidget *widget)
 {
     if (!option) {
         return contentsSize;
@@ -1024,7 +1181,9 @@ QSize menuItemSizeFromContents(const QStyleOptionMenuItem *option, const QSize &
         if (option->text.isEmpty() && option->icon.isNull()) {
             return QSize(16, 9);
         }
-        return QSize(std::max(contentsSize.width() + 24, 80), std::max(contentsSize.height() + 8, 28));
+        const QFontMetrics secFm(sectionFontFor(option->font));
+        return QSize(std::max({contentsSize.width() + 24, secFm.horizontalAdvance(option->text) + 20, 80}),
+                     std::max({contentsSize.height() + 8, secFm.height() + 8, 28}));
     }
     if (option->menuItemType == QStyleOptionMenuItem::Scroller) {
         return QSize(std::max(contentsSize.width(), 40), std::max(contentsSize.height(), 20));
@@ -1039,18 +1198,16 @@ QSize menuItemSizeFromContents(const QStyleOptionMenuItem *option, const QSize &
     }
     const QFontMetrics fm(itemFont);
 
-    QString labelText = option->text;
+    QString labelText;
     QString shortcutText;
-    const int tabIdx = option->text.indexOf(QLatin1Char('\t'));
-    if (tabIdx >= 0) {
-        labelText = option->text.left(tabIdx);
-        shortcutText = option->text.mid(tabIdx + 1);
-    }
+    splitMenuItemText(option->text, &labelText, &shortcutText);
 
     const int checkColW = (option->menuHasCheckableItems || option->checkType != QStyleOptionMenuItem::NotCheckable) ? 20 : 0;
-    const int iconColW = option->maxIconWidth > 0 ? option->maxIconWidth + 6 : 0;
+    const int iconSlotW = menuItemIconSlotWidth(style, option, widget);
+    const int iconColW = iconSlotW > 0 ? iconSlotW + 6 : 0;
     const int labelW = fm.size(Qt::TextShowMnemonic, labelText).width();
-    const int shortcutW = shortcutText.isEmpty() ? 0 : (16 + fm.horizontalAdvance(shortcutText));
+    const int scWidth = shortcutText.isEmpty() ? 0 : std::max(option->reservedShortcutWidth, fm.horizontalAdvance(shortcutText));
+    const int shortcutW = shortcutText.isEmpty() ? 0 : (16 + scWidth);
     const int totalW = 10 + checkColW + iconColW + labelW + shortcutW + 16 + 10;
     const int totalH = std::max({32, contentsSize.height(), fm.height() + 10});
     return QSize(std::max(totalW, contentsSize.width()), totalH);

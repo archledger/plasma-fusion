@@ -12,6 +12,7 @@
 #include <QAbstractItemView>
 #include <QAbstractSlider>
 #include <QAbstractSpinBox>
+#include <QApplication>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QEvent>
@@ -37,6 +38,34 @@ bool isFusionControlWidget(const QWidget *widget)
         || qobject_cast<const QComboBox *>(widget) != nullptr || qobject_cast<const QAbstractSpinBox *>(widget) != nullptr
         || qobject_cast<const QAbstractSlider *>(widget) != nullptr || qobject_cast<const QTabBar *>(widget) != nullptr;
 }
+
+// Scoped forwarder preserving Breeze::Style's qApp-level event filter for non-popup widgets
+// while preventing Breeze from painting 4 px corners onto managed translucent popups.
+class BaseAppEventFilter : public QObject
+{
+public:
+    BaseAppEventFilter(QStyle *baseStyle, PopupHelper *popups, QObject *parent)
+        : QObject(parent)
+        , m_baseStyle(baseStyle)
+        , m_popups(popups)
+    {
+    }
+
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (!m_baseStyle || !watched) {
+            return false;
+        }
+        if (m_popups && m_popups->shouldBypassBaseAppFilter(watched)) {
+            return false;
+        }
+        return static_cast<QObject *>(m_baseStyle.data())->eventFilter(watched, event);
+    }
+
+private:
+    QPointer<QStyle> m_baseStyle;
+    QPointer<PopupHelper> m_popups;
+};
 
 } // namespace
 
@@ -65,9 +94,11 @@ Style::Style(BaseSelection selection)
     , m_config(new StyleConfig(this))
     , m_transitions(new TransitionRegistry(m_config, this))
     , m_popups(new PopupHelper(m_config, selection.style, this))
+    , m_baseAppFilter(selection.style ? new BaseAppEventFilter(selection.style, m_popups, this) : nullptr)
 {
-    if (QCoreApplication *app = QCoreApplication::instance(); app && selection.style) {
+    if (QCoreApplication *app = QCoreApplication::instance(); app && selection.style && m_baseAppFilter) {
         app->removeEventFilter(selection.style);
+        app->installEventFilter(m_baseAppFilter);
     }
     connect(m_config, &StyleConfig::glassChanged, this, &Style::glassTierChanged);
     connect(m_config, &StyleConfig::animationFactorChanged, this, &Style::animationFactorChanged);
@@ -75,6 +106,9 @@ Style::Style(BaseSelection selection)
 
 Style::~Style()
 {
+    if (QCoreApplication *app = QCoreApplication::instance(); app && m_baseAppFilter) {
+        app->removeEventFilter(m_baseAppFilter);
+    }
     if (m_focusFrame) {
         m_focusFrame->setWidget(nullptr);
         delete m_focusFrame.data();
@@ -111,6 +145,24 @@ qreal Style::animationFactor() const
     return m_config->animationFactor();
 }
 
+void Style::polish(QApplication *app)
+{
+    QProxyStyle::polish(app);
+    if (app && baseStyle() && m_baseAppFilter) {
+        app->removeEventFilter(baseStyle());
+        app->removeEventFilter(m_baseAppFilter);
+        app->installEventFilter(m_baseAppFilter);
+    }
+}
+
+void Style::unpolish(QApplication *app)
+{
+    if (app && m_baseAppFilter) {
+        app->removeEventFilter(m_baseAppFilter);
+    }
+    QProxyStyle::unpolish(app);
+}
+
 void Style::polish(QWidget *widget)
 {
     if (!widget) {
@@ -125,9 +177,6 @@ void Style::polish(QWidget *widget)
             m_popups->registerWidget(container);
         }
         m_popups->configureComboChild(widget);
-        if (qobject_cast<QAbstractSlider *>(widget) != nullptr) {
-            widget->setAttribute(Qt::WA_Hover, true);
-        }
         return;
     }
 
@@ -166,7 +215,8 @@ void Style::unpolish(QWidget *widget)
         m_focusFrame->setWidget(nullptr);
         m_focusFrame->hide();
     }
-    const bool isPopup = PopupHelper::isManagedPopup(widget) || PopupHelper::isComboPopupChild(widget) || m_popups->isRegistered(widget);
+    const bool isPopup =
+        PopupHelper::isManagedPopup(widget) || PopupHelper::isComboPopupChild(widget) || m_popups->isRegistered(widget) || m_popups->hasSavedState(widget);
     m_popups->unregisterWidget(widget);
     if (!isPopup) {
         QProxyStyle::unpolish(widget);
@@ -255,7 +305,7 @@ QSize Style::sizeFromContents(ContentsType ct, const QStyleOption *opt, const QS
 {
     if (ct == CT_MenuItem) {
         if (const auto *mOpt = qstyleoption_cast<const QStyleOptionMenuItem *>(opt)) {
-            return menuItemSizeFromContents(mOpt, contentsSize);
+            return menuItemSizeFromContents(this, mOpt, contentsSize, widget);
         }
     }
     return QProxyStyle::sizeFromContents(ct, opt, contentsSize, widget);

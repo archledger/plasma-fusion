@@ -9,7 +9,9 @@
 #include <QColor>
 #include <QHash>
 #include <QMargins>
+#include <QMetaObject>
 #include <QObject>
+#include <QPalette>
 #include <QPointer>
 #include <QRegion>
 #include <QSize>
@@ -73,9 +75,13 @@ public:
     void unregisterWidget(QWidget *widget);
 
     bool isRegistered(const QWidget *widget) const;
+    bool hasSavedState(const QWidget *widget) const;
+    bool shouldBypassBaseAppFilter(const QObject *watched) const;
     bool isBlurEnabled(const QWidget *widget) const;
     QRegion blurRegion(const QWidget *widget) const;
     KWindowShadow *shadowFor(const QWidget *widget) const;
+    bool isShadowActive(const QWidget *widget) const;
+    int shadowCreationCount() const;
     int cachedTileSetCount() const;
 
 protected:
@@ -94,17 +100,35 @@ private:
         KWindowShadowTile::Ptr left;
     };
 
+    struct SavedWidgetState {
+        bool translucentBackground = false;
+        bool noSystemBackground = false;
+        bool opaquePaintEvent = false;
+        bool autoFillBackground = false;
+        bool hover = false;
+        bool hadSetPalette = false;
+        bool paletteOverridden = false;
+        QPalette palette;
+        QMetaObject::Connection destroyedConn;
+    };
+
     struct PopupEntry {
         QPointer<QWidget> widget;
         QPointer<QWindow> window;
         QPointer<KWindowShadow> shadow;
+        QMetaObject::Connection destroyedConn;
         bool blurEnabled = false;
         QRegion blurRegion;
         bool shadowDark = true;
         int shadowRadius = 14;
+        bool shadowActive = false;
     };
 
     void detachBaseFilters(QObject *target) const;
+    void saveWidgetState(QWidget *widget);
+    void restoreWidgetState(QWidget *widget);
+    void destroyShadow(PopupEntry *entry, bool deleteObject);
+    void cleanupEntry(PopupEntry *entry, bool widgetAlive);
     void applyPopupAttributes(QWidget *widget);
     void syncWindowEffects(PopupEntry *entry, bool createShadow);
     void updateAllPopups();
@@ -115,7 +139,9 @@ private:
     const StyleConfig *m_config = nullptr;
     QPointer<QStyle> m_baseStyle;
     QHash<const QObject *, PopupEntry *> m_entries;
+    QHash<const QObject *, SavedWidgetState> m_savedStates;
     QHash<int, ShadowTileSet> m_tileCache;
+    int m_shadowCreationCount = 0;
     bool m_updatingPalette = false;
 };
 
@@ -124,6 +150,6 @@ void drawPopupFrame(QPainter *painter, const QRect &rawRect, const PopupTokens &
 bool drawMenuItem(const QProxyStyle *style, const QStyleOptionMenuItem *option, QPainter *painter, const QWidget *widget, const StyleConfig *config);
 bool drawMenuScroller(QPainter *painter, const QStyleOptionMenuItem *option, const QWidget *widget, const StyleConfig *config);
 bool drawMenuTearoff(QPainter *painter, const QStyleOptionMenuItem *option, const QWidget *widget, const StyleConfig *config);
-QSize menuItemSizeFromContents(const QStyleOptionMenuItem *option, const QSize &contentsSize);
+QSize menuItemSizeFromContents(const QProxyStyle *style, const QStyleOptionMenuItem *option, const QSize &contentsSize, const QWidget *widget = nullptr);
 
 } // namespace PlasmaFusion

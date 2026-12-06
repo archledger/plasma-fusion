@@ -15,6 +15,7 @@
 #include <QComboBox>
 #include <QFocusFrame>
 #include <QFontMetrics>
+#include <QFrame>
 #include <QLinearGradient>
 #include <QPaintDevice>
 #include <QPainter>
@@ -274,7 +275,7 @@ void drawButtonPanel(QPainter *painter,
     if (rawRect.width() < 2 || rawRect.height() < 2) {
         return;
     }
-    const ControlTokens t = resolveControlTokens(option, config);
+    const ControlTokens t = resolveControlTokens(option, config, widget);
     const bool enabled = option->state.testFlag(QStyle::State_Enabled);
     const bool sunken = option->state.testFlag(QStyle::State_Sunken);
     const bool stateOn = option->state.testFlag(QStyle::State_On);
@@ -803,7 +804,7 @@ bool drawPrimitiveElement(const QProxyStyle *style,
         if (widgetHasFocusFrame) {
             return true;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         if (isItemViewWidget(widget)) {
             const QRectF r = QRectF(option->rect).adjusted(1.0, 1.0, -1.0, -1.0);
             drawFocusRing(painter, r, 6.0, t.focusColor, 2.0);
@@ -828,7 +829,7 @@ bool drawPrimitiveElement(const QProxyStyle *style,
         if (isEmbeddedEdit(widget)) {
             return true;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         drawLineEditSurface(painter, option->rect, option, t, true);
         return true;
     }
@@ -837,13 +838,13 @@ bool drawPrimitiveElement(const QProxyStyle *style,
         if (isEmbeddedEdit(widget)) {
             return true;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         drawLineEditBorder(painter, option->rect, option, widget, t, transitions);
         return true;
     }
 
     case QStyle::PE_IndicatorCheckBox: {
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         const bool enabled = option->state.testFlag(QStyle::State_Enabled);
         const bool hovered = enabled && option->state.testFlag(QStyle::State_MouseOver);
         const bool on = option->state.testFlag(QStyle::State_On);
@@ -909,7 +910,7 @@ bool drawPrimitiveElement(const QProxyStyle *style,
     }
 
     case QStyle::PE_IndicatorRadioButton: {
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         const bool enabled = option->state.testFlag(QStyle::State_Enabled);
         const bool hovered = enabled && option->state.testFlag(QStyle::State_MouseOver);
         const bool on = option->state.testFlag(QStyle::State_On);
@@ -963,7 +964,7 @@ bool drawPrimitiveElement(const QProxyStyle *style,
     }
 
     case QStyle::PE_FrameTabBarBase: {
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         const auto *baseOpt = qstyleoption_cast<const QStyleOptionTabBarBase *>(option);
         const QTabBar::Shape shape = baseOpt ? baseOpt->shape : QTabBar::RoundedNorth;
         painter->save();
@@ -1089,7 +1090,7 @@ bool drawControlElement(const QProxyStyle *style,
         }
         drawPrimitiveElement(style, QStyle::PE_PanelButtonCommand, btnOpt, painter, widget, config, transitions, widgetHasFocusFrame);
         if (btnOpt->features.testFlag(QStyleOptionButton::HasMenu)) {
-            const ControlTokens t = resolveControlTokens(option, config);
+            const ControlTokens t = resolveControlTokens(option, config, widget);
             const bool isPrimary = usesPrimaryButtonFill(btnOpt);
             const QColor arrowColor = !btnOpt->state.testFlag(QStyle::State_Enabled) ? t.disabledText : (isPrimary ? t.accentText : t.text);
             const int menuW = style ? style->pixelMetric(QStyle::PM_MenuButtonIndicator, btnOpt, widget) : 14;
@@ -1110,7 +1111,7 @@ bool drawControlElement(const QProxyStyle *style,
         }
         QStyleOptionButton copy(*btnOpt);
         if (usesPrimaryButtonFill(btnOpt) && btnOpt->state.testFlag(QStyle::State_Enabled)) {
-            const ControlTokens t = resolveControlTokens(option, config);
+            const ControlTokens t = resolveControlTokens(option, config, widget);
             copy.palette.setColor(QPalette::All, QPalette::ButtonText, t.accentText);
             copy.palette.setColor(QPalette::All, QPalette::WindowText, t.accentText);
         }
@@ -1125,7 +1126,7 @@ bool drawControlElement(const QProxyStyle *style,
         if (focusT <= 0.01) {
             return true;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, target ? target : widget);
         const QColor ringColor = withAlpha(t.focusColor, focusT);
         const bool compactControl = target && (target->inherits("QCheckBox") || target->inherits("QRadioButton") || target->inherits("QSlider"));
         const qreal radius = compactControl ? 11.0 : 13.0;
@@ -1139,7 +1140,7 @@ bool drawControlElement(const QProxyStyle *style,
         if (!pbOpt) {
             return false;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         const bool enabled = pbOpt->state.testFlag(QStyle::State_Enabled);
         const bool showText = pbOpt->textVisible && !pbOpt->text.isEmpty() && pbOpt->rect.height() > 14;
         const bool rtl = pbOpt->direction == Qt::RightToLeft;
@@ -1173,7 +1174,7 @@ bool drawControlElement(const QProxyStyle *style,
     }
 
     case QStyle::CE_ProgressBarGroove: {
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         drawProgressCapsule(painter, QRectF(option->rect), nullptr, t, true, false);
         return true;
     }
@@ -1183,7 +1184,7 @@ bool drawControlElement(const QProxyStyle *style,
         if (!pbOpt) {
             return false;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         drawProgressCapsule(painter, QRectF(option->rect), pbOpt, t, false, true);
         return true;
     }
@@ -1193,7 +1194,7 @@ bool drawControlElement(const QProxyStyle *style,
         if (!pbOpt || !pbOpt->textVisible || pbOpt->text.isEmpty()) {
             return true;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         painter->save();
         painter->setPen(pbOpt->state.testFlag(QStyle::State_Enabled) ? t.mutedText : t.disabledText);
         painter->drawText(pbOpt->rect, Qt::AlignCenter, pbOpt->text);
@@ -1216,7 +1217,7 @@ bool drawControlElement(const QProxyStyle *style,
         if (!tabOpt) {
             return false;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         const bool enabled = tabOpt->state.testFlag(QStyle::State_Enabled);
         const bool selected = tabOpt->state.testFlag(QStyle::State_Selected);
         const bool hovered = enabled && tabOpt->state.testFlag(QStyle::State_MouseOver);
@@ -1268,7 +1269,7 @@ bool drawControlElement(const QProxyStyle *style,
         if (!tabOpt || !style || !style->baseStyle()) {
             return false;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         const bool selected = tabOpt->state.testFlag(QStyle::State_Selected);
         const bool enabled = tabOpt->state.testFlag(QStyle::State_Enabled);
         QStyleOptionTab copy(*tabOpt);
@@ -1309,11 +1310,20 @@ bool drawControlElement(const QProxyStyle *style,
     }
 
     case QStyle::CE_ShapedFrame: {
-        if (PopupHelper::isTooltipPopup(widget)) {
+        if (widget && widget->inherits("QTipLabel")) {
             return true;
         }
         if (PopupHelper::isComboPopupContainer(widget)) {
             const PopupTokens pt = PopupHelper::resolveTokens(option, widget, config, false);
+            drawPopupSurface(painter, option->rect, pt);
+            return true;
+        }
+        if (PopupHelper::isTooltipPopup(widget)) {
+            const auto *frameOpt = qstyleoption_cast<const QStyleOptionFrame *>(option);
+            if (frameOpt && frameOpt->frameShape == QFrame::NoFrame) {
+                return false;
+            }
+            const PopupTokens pt = PopupHelper::resolveTokens(option, widget, config, true);
             drawPopupSurface(painter, option->rect, pt);
             return true;
         }
@@ -1338,7 +1348,7 @@ bool drawControlElement(const QProxyStyle *style,
     case QStyle::CE_ScrollBarSlider: {
         const auto *slOpt = qstyleoption_cast<const QStyleOptionSlider *>(option);
         const Qt::Orientation orient = slOpt ? slOpt->orientation : Qt::Vertical;
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         drawScrollBarThumb(painter, option->rect, orient, option, widget, t, transitions);
         return true;
     }
@@ -1385,7 +1395,7 @@ bool drawComplexControlElement(const QProxyStyle *style,
         labelOpt.rect = buttonRect;
         if (style->baseStyle()) {
             if (tbOpt->state.testFlag(QStyle::State_On) && tbOpt->state.testFlag(QStyle::State_Enabled)) {
-                const ControlTokens t = resolveControlTokens(option, config);
+                const ControlTokens t = resolveControlTokens(option, config, widget);
                 labelOpt.palette.setColor(QPalette::All, QPalette::ButtonText, t.accentText);
                 labelOpt.palette.setColor(QPalette::All, QPalette::WindowText, t.accentText);
             }
@@ -1393,7 +1403,7 @@ bool drawComplexControlElement(const QProxyStyle *style,
         }
 
         if (tbOpt->subControls.testFlag(QStyle::SC_ToolButtonMenu) && !menuRect.isEmpty()) {
-            const ControlTokens t = resolveControlTokens(option, config);
+            const ControlTokens t = resolveControlTokens(option, config, widget);
             const QColor arrowColor =
                 tbOpt->state.testFlag(QStyle::State_Enabled) ? (tbOpt->state.testFlag(QStyle::State_On) ? t.accentText : t.text) : t.disabledText;
             drawChevron(painter, QRectF(menuRect), 10.0, 0, arrowColor, 1.6);
@@ -1406,7 +1416,7 @@ bool drawComplexControlElement(const QProxyStyle *style,
         if (!cbOpt || !style) {
             return false;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         if (cbOpt->frame) {
             if (cbOpt->editable) {
                 drawLineEditSurface(painter, cbOpt->rect, cbOpt, t, true);
@@ -1428,7 +1438,7 @@ bool drawComplexControlElement(const QProxyStyle *style,
         if (!sbOpt || !style) {
             return false;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         if (sbOpt->frame) {
             drawLineEditSurface(painter, sbOpt->rect, sbOpt, t, true);
         }
@@ -1508,7 +1518,7 @@ bool drawComplexControlElement(const QProxyStyle *style,
         if (!slOpt || !style) {
             return false;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         const bool enabled = slOpt->state.testFlag(QStyle::State_Enabled);
         const bool horizontal = slOpt->orientation == Qt::Horizontal;
 
@@ -1599,7 +1609,7 @@ bool drawComplexControlElement(const QProxyStyle *style,
         if (sliderRect.isEmpty()) {
             sliderRect = slOpt->rect;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         drawScrollBarThumb(painter, sliderRect, slOpt->orientation, option, widget, t, transitions);
         return true;
     }

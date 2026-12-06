@@ -10,6 +10,7 @@
 #include <QProxyStyle>
 #include <QString>
 
+class QApplication;
 class QFocusFrame;
 
 namespace PlasmaFusion
@@ -37,6 +38,10 @@ public:
     int glassTier() const;
     qreal animationFactor() const;
 
+    using QProxyStyle::polish;
+    using QProxyStyle::unpolish;
+    void polish(QApplication *app) override;
+    void unpolish(QApplication *app) override;
     void polish(QWidget *widget) override;
     void unpolish(QWidget *widget) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -69,6 +74,7 @@ private:
     StyleConfig *m_config = nullptr;
     TransitionRegistry *m_transitions = nullptr;
     PopupHelper *m_popups = nullptr;
+    QObject *m_baseAppFilter = nullptr;
     QPointer<QFocusFrame> m_focusFrame;
 };
 
