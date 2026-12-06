@@ -104,11 +104,12 @@ rather than forcing a frame.
 [`packages/style-cpp/`](style-cpp.md):
 
 - **Sculpted controls and stops:** `10 px` corners on buttons, entries, dropdowns, and spin buttons
-  (keeping `.circular`, `.pill`, `.flat`, `.linked` inner seams, and flat `headerbar` buttons
-  intact), vertical gradient shading with `1 px` top inner specular highlight (`inset 0 1px 0`) and
-  contact shadows on secondary, Sapphire primary (`#3271DF -> #2864CC`), and destructive
-  (`#D3424A -> #BA3038`) buttons plus checked switch tracks, and `inset 0 1px 3px` depression when
-  pressed.
+  (keeping `.circular`, `.pill`, `.flat`, `.osd`, `.linked` inner seams and Breeze `border-style`
+  rules, flat `headerbar` buttons, `windowcontrols button`, `menubutton` variants, `spinbutton`
+  step buttons, and `button:link`/`.link` intact), vertical gradient shading with `1 px` top inner
+  specular highlight (`inset 0 1px 0`) and contact shadows on secondary, Sapphire primary
+  (`#3271DF -> #2864CC`), and destructive (`#D3424A -> #BA3038`) buttons plus checked switch
+  tracks, and `inset 0 1px 3px` depression when pressed.
 - **Pop-overs and menus:** `14 px` rounded containers (`8 px` menu items and tooltips) with top
   specular rims and dual ambient (`0 18px 44px`) plus contact (`0 3px 10px`) shadow elevation.
 - **Focus rings and transitions:** `2 px solid` focus rings with `outline-offset: 2px`, plus

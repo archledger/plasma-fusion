@@ -291,14 +291,16 @@ Fusion values.
 
 What the CSS does (`design/boards/Controls.dc.html` and [`packages/style-cpp/`](style-cpp.md)):
 - GTK 3 (Breeze GTK theme): `10 px` corners on text/image/toggle buttons, combo boxes, entries
-  and spin buttons, with the joined edges of linked groups squared again; `6 px` check boxes; `8 px`
-  tooltips; sculpted vertical gradient shading with `1 px` inner top specular highlight
-  (`inset 0 1px 0`) and contact drop shadow on secondary buttons, primary (`suggested-action`,
-  `#3271DF` to `#2864CC`) and destructive (`destructive-action`, `#D3424A` to `#BA3038`) buttons,
-  and active switch tracks (with depressed `inset 0 1px 3px` shadow on `:active`, and flat rest
-  preservation inside `headerbar`); menus and pop-overs `14 px` with `6 px` padding, top specular
-  rims, dual ambient (`0 18px 44px`) plus contact (`0 3px 10px`) shadow elevation, `32 px` items
-  with `8 px` corners and a soft accent hover (`#5b9dff` at `16 %`, accent-tinted text), separators
+  and spin buttons (preserving `spinbutton` step buttons, `button:link`/`.link`, `.titlebutton`,
+  and squaring the joined edges of linked groups); `6 px` check boxes; `8 px` tooltips; sculpted
+  vertical gradient shading with `1 px` inner top specular highlight (`inset 0 1px 0`) and contact
+  drop shadow on secondary buttons, primary (`suggested-action`, `#3271DF` to `#2864CC`) and
+  destructive (`destructive-action`, `#D3424A` to `#BA3038`) buttons, and active switch tracks (with
+  depressed `inset 0 1px 3px` shadow on `:active`, flat rest/hover/active preservation inside
+  `headerbar`, and inline `spinbutton`/link buttons left unsculpted); menus and pop-overs `14 px`
+  with `6 px` padding, top specular rims, dual ambient (`0 18px 44px`) plus contact (`0 3px 10px`)
+  shadow elevation, `32 px` items (`menuitem` and `modelbutton`) with `8 px` corners, transparent
+  hover borders, and a soft accent hover (`#5b9dff` at `16 %`, accent-tinted text), separators
   inset `8 px`; white switch and slider knobs; switch "on" track, slider fill and progress fill in
   the accent (disabled controls keep Breeze's look); keyboard focus ring `2 px solid` in the focus
   colour with a `2 px` gap (`outline-offset: 2px`); subtle inner depth shadow on entries, plus focus
@@ -313,14 +315,16 @@ What the CSS does (`design/boards/Controls.dc.html` and [`packages/style-cpp/`](
   as the matching `--*-color` variables at user priority, so GNOME apps get the exact `#2F6FDF`
   accent (not the nearest of libadwaita's nine accents) and the Fusion surfaces; `10 px` sculpted
   corners on buttons, entries, dropdowns, and spin buttons (preserving `.circular`, `.pill`,
-  `.flat`, `.linked` inner seams, and flat `headerbar` buttons); matching vertical shading, top
-  specular highlights, contact shadows, and `:active` depression on secondary, primary, and
-  destructive buttons plus checked switches; white `switch slider` and `scale slider` knobs;
-  `14 px` `popover > contents` floating elevation (top specular hairline plus dual ambient + contact
-  shadows) with `8 px` `modelbutton` items and soft accent hover; `2 px solid` `:focus-visible`
-  focus rings (`outline-offset: 2px`); and matching `100 ms` / `150 ms`
-  `cubic-bezier(0.22, 1, 0.36, 1)` CSS transitions honoring `gtk-enable-animations`. Plain GTK 4
-  applications drawn with Breeze get the same sculpted controls and accent fills as GTK 3.
+  `.flat`, `.osd`, `.linked` inner seams and Breeze `border-style` rules without `border`
+  shorthands, flat `headerbar` buttons, `windowcontrols button`, `menubutton` variants, `spinbutton`
+  step buttons, and `button:link`/`.link`); matching vertical shading, top specular highlights,
+  contact shadows, and `:active` depression on secondary, primary, and destructive buttons (plus
+  `menubutton.suggested-action`/`.destructive-action`) and checked switches; white `switch slider`
+  and `scale slider` knobs; `14 px` `popover > contents` floating elevation (top specular hairline
+  plus dual ambient + contact shadows) with `8 px` `modelbutton` items and soft accent hover;
+  `2 px solid` `:focus-visible` focus rings (`outline-offset: 2px`); and matching `100 ms` /
+  `150 ms` `cubic-bezier(0.22, 1, 0.36, 1)` CSS transitions honoring `gtk-enable-animations`. Plain
+  GTK 4 applications drawn with Breeze get the same sculpted controls and accent fills as GTK 3.
 
 Rules for applying it to an existing HOME: if `gtk.css` exists and has other lines, append
 `@import 'plasma-fusion.css';` after its `@import 'colors.css';` instead of replacing the file, and
@@ -508,8 +512,10 @@ Offline:
   renders with their colours.
 - `packages/gtk/check_css.py 3.0|4.0 …` (GTK 3.24.52 and 4.22.5 parsers; a deliberate error is
   reported, the shipped files parse clean) and `python3 packages/gtk/tests/check_luxury_css.py`
-  (Stage 2 visual stops, sculpted corners, dual-shadow elevation, focus rings, cubic-Bezier
-  transitions without `@media`, and WCAG >= 4.5:1 contrast across Dark and Light).
+  (CSS specificity cascade resolution for header bars, window controls, menu buttons, spin buttons,
+  link buttons, and `.linked` groups; GTK 3 live `GtkStyleContext` check; Stage 2 visual stops,
+  sculpted corners, dual-shadow elevation, focus rings, cubic-Bezier transitions without `@media`,
+  and WCAG >= 4.5:1 contrast across Dark, Light, and High Contrast).
 - Wallpapers: pixel comparison with the board renders (see above); `gen_wallpapers.py check-svg`;
   reproducible build (two runs, identical SHA-256).
 

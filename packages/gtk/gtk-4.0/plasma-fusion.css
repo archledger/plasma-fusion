@@ -89,12 +89,12 @@
 }
 
 /* --- corners: 10 px sculpted controls, squared linked seams, 6 px checkboxes ---------------- */
-button.text-button:not(.flat):not(.circular):not(.pill),
-button.image-button:not(.flat):not(.circular):not(.pill),
-button.toggle:not(.flat):not(.circular):not(.pill),
+button.text-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down),
+button.image-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down),
+button.toggle:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down),
 button.combo:not(.flat),
-dropdown > button:not(.flat),
-menubutton > button:not(.flat):not(.circular):not(.pill),
+dropdown:not(.flat) > button:not(.flat),
+menubutton:not(.flat):not(.circular):not(.pill):not(.osd) > button:not(.flat):not(.circular):not(.pill):not(.osd),
 entry,
 spinbutton:not(.vertical) {
   border-radius: 10px;
@@ -107,26 +107,29 @@ spinbutton:not(.vertical) > entry {
 }
 
 .linked:not(.vertical) > button:not(:first-child),
+.linked:not(.vertical) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(:first-child),
 .linked:not(.vertical) > entry:not(:first-child),
 .linked:not(.vertical) > spinbutton:not(.vertical):not(:first-child),
 .linked:not(.vertical) > dropdown:not(:first-child) > button,
-.linked:not(.vertical) > menubutton:not(:first-child) > button,
+.linked:not(.vertical) > menubutton:not(:first-child) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down),
 .linked:not(.vertical) > combobox:not(:first-child) > box > button.combo {
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
 }
 
 .linked:not(.vertical) > button:not(:last-child),
+.linked:not(.vertical) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(:last-child),
 .linked:not(.vertical) > entry:not(:last-child),
 .linked:not(.vertical) > spinbutton:not(.vertical):not(:last-child),
 .linked:not(.vertical) > dropdown:not(:last-child) > button,
-.linked:not(.vertical) > menubutton:not(:last-child) > button,
+.linked:not(.vertical) > menubutton:not(:last-child) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down),
 .linked:not(.vertical) > combobox:not(:last-child) > box > button.combo {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
 
 .linked.vertical > button:not(:first-child),
+.linked.vertical > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(:first-child),
 .linked.vertical > entry:not(:first-child),
 .linked.vertical > spinbutton:not(:first-child) {
   border-top-left-radius: 0;
@@ -134,10 +137,16 @@ spinbutton:not(.vertical) > entry {
 }
 
 .linked.vertical > button:not(:last-child),
+.linked.vertical > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(:last-child),
 .linked.vertical > entry:not(:last-child),
 .linked.vertical > spinbutton:not(:last-child) {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
+}
+
+menubutton.circular:not(.titlebutton) > button:not(.flat):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down),
+menubutton.pill:not(.titlebutton) > button:not(.flat):not(.circular):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down) {
+  border-radius: 9999px;
 }
 
 check {
@@ -176,64 +185,206 @@ scrollbar slider {
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* --- sculpted secondary buttons: subtle vertical shading, top rim, contact shadow ---------- */
-button.text-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.suggested-action):not(.destructive-action):not(:disabled),
-button.image-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.suggested-action):not(.destructive-action):not(:disabled),
-button.toggle:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.suggested-action):not(.destructive-action):not(:disabled),
+/* --- sculpted secondary buttons (border-color only so Breeze .linked border-style stays intact) */
+button.text-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled),
+button.image-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled),
+button.toggle:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled),
 button.combo:not(.flat):not(:disabled),
-dropdown > button:not(.flat):not(:disabled),
-menubutton > button:not(.flat):not(.circular):not(.pill):not(.osd):not(:disabled) {
+dropdown:not(.flat) > button:not(.flat):not(:disabled),
+menubutton:not(.flat):not(.circular):not(.pill):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(:disabled) {
   color: @theme_button_foreground_normal_breeze;
   background-color: @theme_button_background_normal_breeze;
   background-image: linear-gradient(to bottom, shade(@theme_button_background_normal_breeze, 1.16), shade(@theme_button_background_normal_breeze, 0.96));
-  border: 1px solid alpha(@theme_fg_color_breeze, 0.14);
+  border-color: alpha(@theme_fg_color_breeze, 0.14);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(0, 0, 0, 0.20);
 }
 
-button.text-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.suggested-action):not(.destructive-action):hover:not(:active):not(:checked):not(:disabled),
-button.image-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.suggested-action):not(.destructive-action):hover:not(:active):not(:checked):not(:disabled),
-button.toggle:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.suggested-action):not(.destructive-action):hover:not(:active):not(:checked):not(:disabled),
-button.combo:not(.flat):hover:not(:active):not(:checked):not(:disabled),
-dropdown > button:not(.flat):hover:not(:active):not(:checked):not(:disabled),
-menubutton > button:not(.flat):not(.circular):not(.pill):not(.osd):hover:not(:active):not(:checked):not(:disabled) {
+button.text-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):hover:not(:disabled),
+button.image-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):hover:not(:disabled),
+button.toggle:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):hover:not(:disabled),
+button.combo:not(.flat):hover:not(:disabled),
+dropdown:not(.flat) > button:not(.flat):hover:not(:disabled),
+menubutton:not(.flat):not(.circular):not(.pill):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):hover:not(:disabled) {
   background-image: linear-gradient(to bottom, shade(@theme_button_background_normal_breeze, 1.24), shade(@theme_button_background_normal_breeze, 0.98));
   border-color: alpha(@theme_fg_color_breeze, 0.28);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 1px 2px rgba(0, 0, 0, 0.22);
 }
 
-button.text-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.suggested-action):not(.destructive-action):active:not(:disabled),
-button.image-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.suggested-action):not(.destructive-action):active:not(:disabled),
-button.toggle:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.suggested-action):not(.destructive-action):active:not(:disabled),
-button.toggle:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.suggested-action):not(.destructive-action):checked:not(:disabled),
+button.text-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):active:not(:disabled),
+button.image-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):active:not(:disabled),
+button.toggle:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):active:not(:disabled),
+button.toggle:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):checked:not(:disabled),
 button.combo:not(.flat):active:not(:disabled),
 button.combo:not(.flat):checked:not(:disabled),
-dropdown > button:not(.flat):active:not(:disabled),
-dropdown > button:not(.flat):checked:not(:disabled),
-menubutton > button:not(.flat):not(.circular):not(.pill):not(.osd):active:not(:disabled),
-menubutton > button:not(.flat):not(.circular):not(.pill):not(.osd):checked:not(:disabled) {
+dropdown:not(.flat) > button:not(.flat):active:not(:disabled),
+dropdown:not(.flat) > button:not(.flat):checked:not(:disabled),
+menubutton:not(.flat):not(.circular):not(.pill):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):active:not(:disabled),
+menubutton:not(.flat):not(.circular):not(.pill):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):checked:not(:disabled) {
   background-color: shade(@theme_button_background_normal_breeze, 0.88);
   background-image: none;
   border-color: alpha(@theme_fg_color_breeze, 0.28);
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.26);
 }
 
-headerbar button:not(.suggested-action):not(.destructive-action):not(.raised):not(:hover):not(:active):not(:checked) {
+/* --- headerbar flat buttons (preserve windowcontrols & .raised/.suggested/.destructive) ------ */
+headerbar button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled),
+headerbar button.text-button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled),
+headerbar button.image-button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled),
+headerbar button.toggle:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled),
+headerbar button.combo:not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled),
+headerbar dropdown:not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled),
+headerbar menubutton:not(.circular):not(.pill):not(.osd):not(.suggested-action):not(.destructive-action):not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled) {
+  color: inherit;
   background-color: transparent;
   background-image: none;
   border-color: transparent;
   box-shadow: none;
 }
 
-headerbar button:not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:active):not(:checked) {
+headerbar button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:disabled),
+headerbar button.text-button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:disabled),
+headerbar button.image-button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:disabled),
+headerbar button.toggle:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:disabled),
+headerbar button.combo:not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:disabled),
+headerbar dropdown:not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:disabled),
+headerbar menubutton:not(.circular):not(.pill):not(.osd):not(.suggested-action):not(.destructive-action):not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:disabled) {
+  color: inherit;
   background-color: alpha(@theme_fg_color_breeze, 0.08);
   background-image: none;
   border-color: alpha(@theme_fg_color_breeze, 0.12);
   box-shadow: none;
 }
 
+headerbar button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):active:not(:disabled),
+headerbar button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):checked:not(:disabled),
+headerbar button.text-button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):active:not(:disabled),
+headerbar button.text-button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):checked:not(:disabled),
+headerbar button.image-button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):active:not(:disabled),
+headerbar button.image-button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):checked:not(:disabled),
+headerbar button.toggle:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):active:not(:disabled),
+headerbar button.toggle:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):checked:not(:disabled),
+headerbar button.combo:not(.suggested-action):not(.destructive-action):not(.raised):active:not(:disabled),
+headerbar button.combo:not(.suggested-action):not(.destructive-action):not(.raised):checked:not(:disabled),
+headerbar dropdown:not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):active:not(:disabled),
+headerbar dropdown:not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):checked:not(:disabled),
+headerbar menubutton:not(.circular):not(.pill):not(.osd):not(.suggested-action):not(.destructive-action):not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):active:not(:disabled),
+headerbar menubutton:not(.circular):not(.pill):not(.osd):not(.suggested-action):not(.destructive-action):not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):checked:not(:disabled) {
+  color: inherit;
+  background-color: alpha(@theme_fg_color_breeze, 0.14);
+  background-image: none;
+  border-color: alpha(@theme_fg_color_breeze, 0.16);
+  box-shadow: none;
+}
+
+headerbar menubutton.raised:not(.flat):not(.circular):not(.pill):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled) {
+  color: @theme_button_foreground_normal_breeze;
+  background-color: @theme_button_background_normal_breeze;
+  background-image: linear-gradient(to bottom, shade(@theme_button_background_normal_breeze, 1.16), shade(@theme_button_background_normal_breeze, 0.96));
+  border-color: alpha(@theme_fg_color_breeze, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(0, 0, 0, 0.20);
+}
+
+headerbar menubutton.raised:not(.flat):not(.circular):not(.pill):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):hover:not(:disabled) {
+  background-image: linear-gradient(to bottom, shade(@theme_button_background_normal_breeze, 1.24), shade(@theme_button_background_normal_breeze, 0.98));
+  border-color: alpha(@theme_fg_color_breeze, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+headerbar menubutton.raised:not(.flat):not(.circular):not(.pill):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):active:not(:disabled),
+headerbar menubutton.raised:not(.flat):not(.circular):not(.pill):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):checked:not(:disabled) {
+  background-color: shade(@theme_button_background_normal_breeze, 0.88);
+  background-image: none;
+  border-color: alpha(@theme_fg_color_breeze, 0.28);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.26);
+}
+
+/* --- menubutton flat / circular / pill / osd variants (ancestor classes in GTK 4) -------- */
+menubutton.flat:not(.circular):not(.pill):not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled) {
+  border-radius: 6px;
+}
+
+menubutton.flat:not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled) {
+  color: inherit;
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+menubutton.flat:not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:disabled) {
+  color: inherit;
+  background-color: alpha(@theme_fg_color_breeze, 0.08);
+  background-image: none;
+  border-color: alpha(@theme_fg_color_breeze, 0.12);
+  box-shadow: none;
+}
+
+menubutton.flat:not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):active:not(:disabled),
+menubutton.flat:not(.raised) > button:not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):checked:not(:disabled) {
+  color: inherit;
+  background-color: alpha(@theme_fg_color_breeze, 0.14);
+  background-image: none;
+  border-color: alpha(@theme_fg_color_breeze, 0.16);
+  box-shadow: none;
+}
+
+menubutton.circular:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled),
+menubutton.pill:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.circular):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled) {
+  color: inherit;
+  background-color: alpha(@theme_fg_color_breeze, 0.10);
+  background-image: none;
+  border-color: alpha(@theme_fg_color_breeze, 0.14);
+  box-shadow: none;
+}
+
+menubutton.circular:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):hover:not(:disabled),
+menubutton.pill:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.circular):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):hover:not(:disabled) {
+  background-color: alpha(@theme_fg_color_breeze, 0.16);
+  background-image: none;
+  border-color: alpha(@theme_fg_color_breeze, 0.22);
+  box-shadow: none;
+}
+
+menubutton.circular:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):active:not(:disabled),
+menubutton.circular:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):checked:not(:disabled),
+menubutton.pill:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.circular):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):active:not(:disabled),
+menubutton.pill:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.circular):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):checked:not(:disabled) {
+  background-color: alpha(@theme_fg_color_breeze, 0.22);
+  background-image: none;
+  border-color: alpha(@theme_fg_color_breeze, 0.24);
+  box-shadow: none;
+}
+
+menubutton.osd:not(.flat):not(.circular):not(.pill):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.circular):not(.pill):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled) {
+  border-radius: 6px;
+}
+
+menubutton.osd:not(.flat):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled) {
+  color: #ffffff;
+  background-color: rgba(20, 24, 39, 0.78);
+  background-image: none;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+}
+
+menubutton.osd:not(.flat):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):hover:not(:disabled) {
+  background-color: rgba(20, 24, 39, 0.88);
+  background-image: none;
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: none;
+}
+
+menubutton.osd:not(.flat):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):active:not(:disabled),
+menubutton.osd:not(.flat):not(.suggested-action):not(.destructive-action) > button:not(.flat):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):checked:not(:disabled) {
+  background-color: rgba(20, 24, 39, 0.94);
+  background-image: none;
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: none;
+}
+
 /* --- primary and destructive buttons: sculpted vertical shading with white text ------------ */
 button.suggested-action:not(.flat):not(:disabled),
-menubutton.suggested-action:not(.flat) > button:not(:disabled) {
+menubutton.suggested-action:not(.flat):not(.destructive-action) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.destructive-action):not(:disabled) {
   background-color: #2f6fdf;
   background-image: linear-gradient(to bottom, #3271df, #2864cc);
   border-color: #2864cc;
@@ -242,8 +393,8 @@ menubutton.suggested-action:not(.flat) > button:not(:disabled) {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 1px 2px rgba(0, 0, 0, 0.24);
 }
 
-button.suggested-action:not(.flat):hover:not(:active):not(:checked):not(:disabled),
-menubutton.suggested-action:not(.flat) > button:hover:not(:active):not(:checked):not(:disabled) {
+button.suggested-action:not(.flat):hover:not(:disabled),
+menubutton.suggested-action:not(.flat):not(.destructive-action) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.destructive-action):hover:not(:disabled) {
   background-image: linear-gradient(to bottom, #3271df, #2864cc);
   border-color: alpha(#ffffff, 0.26);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 2px 5px rgba(0, 0, 0, 0.24);
@@ -251,8 +402,8 @@ menubutton.suggested-action:not(.flat) > button:hover:not(:active):not(:checked)
 
 button.suggested-action:not(.flat):active:not(:disabled),
 button.suggested-action:not(.flat):checked:not(:disabled),
-menubutton.suggested-action:not(.flat) > button:active:not(:disabled),
-menubutton.suggested-action:not(.flat) > button:checked:not(:disabled) {
+menubutton.suggested-action:not(.flat):not(.destructive-action) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.destructive-action):active:not(:disabled),
+menubutton.suggested-action:not(.flat):not(.destructive-action) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.destructive-action):checked:not(:disabled) {
   background-color: #2052ab;
   background-image: linear-gradient(to bottom, #265ec2, #1f50a6);
   border-color: #1c4896;
@@ -260,7 +411,7 @@ menubutton.suggested-action:not(.flat) > button:checked:not(:disabled) {
 }
 
 button.destructive-action:not(.flat):not(:disabled),
-menubutton.destructive-action:not(.flat) > button:not(:disabled) {
+menubutton.destructive-action:not(.flat):not(.suggested-action) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(:disabled) {
   background-color: #c93a42;
   background-image: linear-gradient(to bottom, #d3424a, #ba3038);
   border-color: #ba3038;
@@ -269,8 +420,8 @@ menubutton.destructive-action:not(.flat) > button:not(:disabled) {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 1px 2px rgba(0, 0, 0, 0.24);
 }
 
-button.destructive-action:not(.flat):hover:not(:active):not(:checked):not(:disabled),
-menubutton.destructive-action:not(.flat) > button:hover:not(:active):not(:checked):not(:disabled) {
+button.destructive-action:not(.flat):hover:not(:disabled),
+menubutton.destructive-action:not(.flat):not(.suggested-action) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):hover:not(:disabled) {
   background-image: linear-gradient(to bottom, #d3424a, #ba3038);
   border-color: alpha(#ffffff, 0.26);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 2px 5px rgba(0, 0, 0, 0.24);
@@ -278,8 +429,8 @@ menubutton.destructive-action:not(.flat) > button:hover:not(:active):not(:checke
 
 button.destructive-action:not(.flat):active:not(:disabled),
 button.destructive-action:not(.flat):checked:not(:disabled),
-menubutton.destructive-action:not(.flat) > button:active:not(:disabled),
-menubutton.destructive-action:not(.flat) > button:checked:not(:disabled) {
+menubutton.destructive-action:not(.flat):not(.suggested-action) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):active:not(:disabled),
+menubutton.destructive-action:not(.flat):not(.suggested-action) > button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):checked:not(:disabled) {
   background-color: #94262c;
   background-image: linear-gradient(to bottom, #a9353b, #94262c);
   border-color: #842127;
@@ -295,6 +446,89 @@ menubutton.destructive-action > button:disabled {
   border-color: alpha(@theme_fg_color_breeze, 0.07);
   box-shadow: none;
   color: @insensitive_fg_color_breeze;
+}
+
+/* --- windowcontrols & spinbutton buttons: never sculpted, never 10 px --------------------- */
+windowcontrols button.image-button:not(.close):not(.maximize):not(.minimize):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled),
+windowcontrols button.text-button:not(.close):not(.maximize):not(.minimize):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled),
+windowcontrols button.toggle:not(.close):not(.maximize):not(.minimize):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled),
+headerbar windowcontrols button.image-button:not(.close):not(.maximize):not(.minimize):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):not(:disabled) {
+  border-radius: 5px;
+  color: inherit;
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+windowcontrols button.image-button:not(.close):not(.maximize):not(.minimize):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:disabled),
+windowcontrols button.text-button:not(.close):not(.maximize):not(.minimize):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:disabled),
+windowcontrols button.toggle:not(.close):not(.maximize):not(.minimize):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:disabled),
+headerbar windowcontrols button.image-button:not(.close):not(.maximize):not(.minimize):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):hover:not(:disabled) {
+  border-radius: 5px;
+  color: inherit;
+  background-color: alpha(@theme_fg_color_breeze, 0.08);
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+windowcontrols button.image-button:not(.close):not(.maximize):not(.minimize):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):active:not(:disabled),
+windowcontrols button.text-button:not(.close):not(.maximize):not(.minimize):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):active:not(:disabled),
+windowcontrols button.toggle:not(.close):not(.maximize):not(.minimize):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):active:not(:disabled),
+headerbar windowcontrols button.image-button:not(.close):not(.maximize):not(.minimize):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(.raised):active:not(:disabled) {
+  border-radius: 5px;
+  color: inherit;
+  background-color: alpha(@theme_fg_color_breeze, 0.14);
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+spinbutton:not(.vertical) button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled),
+spinbutton:not(.vertical) button.image-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled),
+spinbutton:not(.vertical) button.text-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled),
+spinbutton:not(.vertical) button.toggle:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled) {
+  border-radius: 0;
+  color: @theme_text_color_breeze;
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+spinbutton:not(.vertical) button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):hover:not(:disabled),
+spinbutton:not(.vertical) button.image-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):hover:not(:disabled),
+spinbutton:not(.vertical) button.text-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):hover:not(:disabled),
+spinbutton:not(.vertical) button.toggle:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):hover:not(:disabled) {
+  border-radius: 0;
+  color: @link_color_breeze;
+  background-color: alpha(@theme_fg_color_breeze, 0.06);
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+spinbutton:not(.vertical) button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):active:not(:disabled),
+spinbutton:not(.vertical) button.image-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):active:not(:disabled),
+spinbutton:not(.vertical) button.text-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):active:not(:disabled),
+spinbutton:not(.vertical) button.toggle:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):active:not(:disabled) {
+  border-radius: 0;
+  color: @link_color_breeze;
+  background-color: alpha(@theme_fg_color_breeze, 0.12);
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+spinbutton.vertical button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled),
+spinbutton.vertical button.image-button:not(.flat):not(.circular):not(.pill):not(.osd):not(.titlebutton):not(.link):not(:link):not(:visited):not(.close):not(.maximize):not(.minimize):not(.up):not(.down):not(.suggested-action):not(.destructive-action):not(:disabled) {
+  border-radius: 0;
+  color: @theme_text_color_breeze;
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 /* --- switches and accent fills: sculpted Sapphire track, white knob, slider and progress --- */
@@ -380,6 +614,7 @@ popover.menu modelbutton {
 popover.menu modelbutton:hover,
 popover.menu modelbutton:selected {
   border-color: transparent;
+  border-radius: 8px;
   background-color: alpha(@theme_button_decoration_hover_breeze, 0.16);
   color: mix(@link_color_breeze, @theme_text_color_breeze, 0.3);
 }

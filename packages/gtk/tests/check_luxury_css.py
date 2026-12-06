@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Verify GTK 3 and GTK 4 Plasma Fusion CSS alignment, transitions, syntax, and contrast."""
+"""Verify GTK 3 and GTK 4 Plasma Fusion CSS cascade, alignment, transitions, and contrast."""
 import colorsys
 import os
 import re
@@ -17,10 +17,46 @@ SCHEMES_DIR = os.path.join(ROOT, 'packages', 'color-schemes')
 GTK3_CSS = os.path.join(GTK_DIR, 'gtk-3.0', 'plasma-fusion.css')
 GTK4_CSS = os.path.join(GTK_DIR, 'gtk-4.0', 'plasma-fusion.css')
 ENTRY_CSS = os.path.join(GTK_DIR, 'gtk.css')
+BREEZE_GTK3_CSS = '/usr/share/themes/Breeze/gtk-3.0/gtk.css'
 
 BEZIER = 'cubic-bezier(0.22, 1, 0.36, 1)'
 PRIMARY_STOPS = ('#3271df', '#2864cc')
 DESTRUCTIVE_STOPS = ('#d3424a', '#ba3038')
+IDENT_RE = re.compile(r'[A-Za-z_-][A-Za-z0-9_-]*')
+
+
+class CssNode:
+    """Simulated widget node in a GTK CSS tree path for cascade resolution."""
+
+    def __init__(self, tag, classes=(), states=(), node_id=None):
+        self.tag = tag
+        self.classes = frozenset(classes)
+        self.states = frozenset(states)
+        self.node_id = node_id
+
+
+class CompoundSelector:
+    """Parsed CSS compound selector (type, ids, classes, attrs, pseudos, :not()s)."""
+
+    def __init__(self, tag=None, ids=(), classes=(), attrs=(), pseudos=(), nots=(), pseudo_elems=()):
+        self.tag = tag
+        self.ids = tuple(ids)
+        self.classes = tuple(classes)
+        self.attrs = tuple(attrs)
+        self.pseudos = tuple(pseudos)
+        self.nots = tuple(nots)
+        self.pseudo_elems = tuple(pseudo_elems)
+
+    def specificity(self):
+        a = len(self.ids)
+        b = len(self.classes) + len(self.attrs) + len(self.pseudos)
+        c = (1 if self.tag and self.tag != '*' else 0) + len(self.pseudo_elems)
+        for neg in self.nots:
+            na, nb, nc = neg.specificity()
+            a += na
+            b += nb
+            c += nc
+        return (a, b, c)
 
 
 def strip_comments(text):
@@ -118,8 +154,259 @@ def split_top_level(text, sep):
     return parts
 
 
+def parse_compound(sel, pos, allow_not=True):
+    """Parse a single CSS compound selector starting at pos; return (CompoundSelector, new_pos)."""
+    n = len(sel)
+    tag = None
+    ids = []
+    classes = []
+    attrs = []
+    pseudos = []
+    nots = []
+    pseudo_elems = []
+
+    if pos < n and sel[pos] == '*':
+        tag = '*'
+        pos += 1
+    elif pos < n and (sel[pos].isalpha() or sel[pos] in ('_', '-')):
+        m = IDENT_RE.match(sel, pos)
+        tag = m.group(0)
+        pos = m.end()
+
+    start_pos = pos
+    while pos < n:
+        ch = sel[pos]
+        if ch.isspace() or ch in ('>', '+', '~'):
+            break
+        if ch == '#':
+            m = IDENT_RE.match(sel, pos + 1)
+            if not m:
+                raise AssertionError('Invalid ID selector in %r at %d' % (sel, pos))
+            ids.append(m.group(0))
+            pos = m.end()
+        elif ch == '.':
+            m = IDENT_RE.match(sel, pos + 1)
+            if not m:
+                raise AssertionError('Invalid class selector in %r at %d' % (sel, pos))
+            classes.append(m.group(0))
+            pos = m.end()
+        elif ch == '[':
+            end = sel.find(']', pos + 1)
+            if end < 0:
+                raise AssertionError('Unclosed attribute selector in %r' % sel)
+            attrs.append(sel[pos + 1:end].strip())
+            pos = end + 1
+        elif ch == ':':
+            if pos + 1 < n and sel[pos + 1] == ':':
+                m = IDENT_RE.match(sel, pos + 2)
+                if not m:
+                    raise AssertionError('Invalid pseudo-element in %r at %d' % (sel, pos))
+                pseudo_elems.append('::' + m.group(0))
+                pos = m.end()
+                continue
+            m = IDENT_RE.match(sel, pos + 1)
+            if not m:
+                raise AssertionError('Invalid pseudo-class in %r at %d' % (sel, pos))
+            pname = m.group(0)
+            pos = m.end()
+            if pos < n and sel[pos] == '(':
+                depth = 1
+                arg_start = pos + 1
+                pos += 1
+                while pos < n and depth > 0:
+                    if sel[pos] == '(':
+                        depth += 1
+                    elif sel[pos] == ')':
+                        depth -= 1
+                    pos += 1
+                if depth != 0:
+                    raise AssertionError('Unclosed %s( in %r' % (pname, sel))
+                arg = sel[arg_start:pos - 1].strip()
+                if pname == 'not':
+                    if not allow_not:
+                        raise AssertionError('Nested :not() is invalid in GTK CSS: %r' % sel)
+                    if not arg or ',' in arg or any(c in arg for c in ('>', '+', '~', ' ')):
+                        raise AssertionError('GTK CSS :not() requires single simple selector: %r' % sel)
+                    inner, end_inner = parse_compound(arg, 0, allow_not=False)
+                    if end_inner != len(arg):
+                        raise AssertionError('Trailing tokens inside :not(): %r' % sel)
+                    nots.append(inner)
+                else:
+                    pseudos.append(':%s(%s)' % (pname, arg))
+            else:
+                pseudos.append(':' + pname)
+        else:
+            raise AssertionError('Unexpected token %r in selector %r at %d' % (ch, sel, pos))
+
+    if tag is None and pos == start_pos:
+        raise AssertionError('Empty compound selector in %r at %d' % (sel, pos))
+    return CompoundSelector(tag, ids, classes, attrs, pseudos, nots, pseudo_elems), pos
+
+
+def parse_selector(sel):
+    """Parse a complex CSS selector into [(combinator, CompoundSelector), ...]."""
+    s = sel.strip()
+    n = len(s)
+    pos = 0
+    chain = []
+    comb = None
+    while pos < n:
+        comp, pos = parse_compound(s, pos)
+        chain.append((comb, comp))
+        while pos < n and s[pos].isspace():
+            pos += 1
+        if pos >= n:
+            break
+        if s[pos] in ('>', '+', '~'):
+            comb = s[pos]
+            pos += 1
+            while pos < n and s[pos].isspace():
+                pos += 1
+            if pos >= n:
+                raise AssertionError('Trailing combinator in selector %r' % sel)
+        else:
+            comb = ' '
+    if not chain:
+        raise AssertionError('Empty selector')
+    return chain
+
+
+def selector_specificity(parsed):
+    """Return CSS (a, b, c) specificity tuple for a parsed selector."""
+    a = b = c = 0
+    for _, comp in parsed:
+        ca, cb, cc = comp.specificity()
+        a += ca
+        b += cb
+        c += cc
+    return (a, b, c)
+
+
+def compound_matches(comp, node):
+    """Return True if CompoundSelector matches CssNode."""
+    if comp.tag is not None and comp.tag != '*' and comp.tag != node.tag:
+        return False
+    if any(i != node.node_id for i in comp.ids):
+        return False
+    if any(c not in node.classes for c in comp.classes):
+        return False
+    if any(p not in node.states for p in comp.pseudos):
+        return False
+    for neg in comp.nots:
+        if compound_matches(neg, node):
+            return False
+    return True
+
+
+def selector_matches(parsed, path):
+    """Match a parsed complex selector right-to-left against a widget path [ancestor..., target]."""
+    def match_at(sel_idx, node_idx):
+        comb, comp = parsed[sel_idx]
+        if not compound_matches(comp, path[node_idx]):
+            return False
+        if sel_idx == 0:
+            return True
+        if comb == '>':
+            return node_idx > 0 and match_at(sel_idx - 1, node_idx - 1)
+        if comb == ' ':
+            for j in range(node_idx - 1, -1, -1):
+                if match_at(sel_idx - 1, j):
+                    return True
+            return False
+        raise AssertionError('Unsupported combinator %r in widget path matcher' % comb)
+
+    return bool(path) and match_at(len(parsed) - 1, len(path) - 1)
+
+
+def expand_box_values(vals):
+    """Expand 1..4 CSS box values to (top, right, bottom, left)."""
+    if len(vals) == 1:
+        return (vals[0], vals[0], vals[0], vals[0])
+    if len(vals) == 2:
+        return (vals[0], vals[1], vals[0], vals[1])
+    if len(vals) == 3:
+        return (vals[0], vals[1], vals[2], vals[1])
+    return (vals[0], vals[1], vals[2], vals[3])
+
+
+def apply_decl(resolved, prop, val):
+    """Apply a CSS declaration into resolved properties, expanding shorthands."""
+    resolved[prop] = val
+    if prop == 'border-radius':
+        parts = split_top_level(val, ' ')
+        tl, tr, br, bl = expand_box_values([p.strip() for p in parts if p.strip()])
+        resolved['border-top-left-radius'] = tl
+        resolved['border-top-right-radius'] = tr
+        resolved['border-bottom-right-radius'] = br
+        resolved['border-bottom-left-radius'] = bl
+    elif prop in ('border-style', 'border-width', 'border-color'):
+        suffix = prop.split('-', 1)[1]
+        parts = [p.strip() for p in split_top_level(val, ' ') if p.strip()]
+        t, r, b, l = expand_box_values(parts)
+        resolved['border-top-' + suffix] = t
+        resolved['border-right-' + suffix] = r
+        resolved['border-bottom-' + suffix] = b
+        resolved['border-left-' + suffix] = l
+    elif prop == 'border':
+        tokens = [p.strip() for p in split_top_level(val, ' ') if p.strip()]
+        styles = {'none', 'hidden', 'dotted', 'dashed', 'solid', 'double', 'groove', 'ridge', 'inset', 'outset'}
+        width, style, color = '0', 'none', None
+        for tok in tokens:
+            if tok in styles:
+                style = tok
+            elif tok == '0' or re.fullmatch(r'\d+(?:\.\d+)?(?:px|em|rem|mm|pt)', tok):
+                width = tok
+            else:
+                color = tok
+        for side in ('top', 'right', 'bottom', 'left'):
+            resolved['border-%s-width' % side] = width
+            resolved['border-%s-style' % side] = style
+            if color is not None:
+                resolved['border-%s-color' % side] = color
+    elif prop == 'background':
+        low = val.strip().lower()
+        if low in ('none', 'transparent'):
+            resolved['background-color'] = 'transparent'
+            resolved['background-image'] = 'none'
+        elif 'linear-gradient(' in low or 'radial-gradient(' in low or 'url(' in low:
+            resolved['background-image'] = val
+        else:
+            resolved['background-color'] = val
+            resolved['background-image'] = 'none'
+    elif prop == 'outline':
+        tokens = [p.strip() for p in split_top_level(val, ' ') if p.strip()]
+        for tok in tokens:
+            if tok in ('solid', 'dashed', 'dotted', 'none'):
+                resolved['outline-style'] = tok
+            elif re.fullmatch(r'\d+(?:\.\d+)?(?:px|em|rem)', tok):
+                resolved['outline-width'] = tok
+            else:
+                resolved['outline-color'] = tok
+
+
+def resolve_widget(rules, path):
+    """Resolve matching CSS rules for path by exact (a, b, c) specificity and source order."""
+    matches = []
+    for idx, (sels, decls) in enumerate(rules):
+        best = None
+        for sel in sels:
+            parsed = parse_selector(sel)
+            if selector_matches(parsed, path):
+                spec = selector_specificity(parsed)
+                if best is None or spec > best[0]:
+                    best = (spec, sel)
+        if best is not None:
+            matches.append((best[0], idx, best[1], decls))
+    matches.sort(key=lambda item: (item[0], item[1]))
+    resolved = {}
+    for _, _, _, decls in matches:
+        for k, v in decls.items():
+            apply_decl(resolved, k, v)
+    return resolved, matches
+
+
 def parse_css(text, label):
-    """Parse stripped CSS into (defines_dict, rules_list) and validate declaration syntax."""
+    """Parse stripped CSS into (defines_dict, rules_list) and validate declaration & selector syntax."""
     defines = {}
     rules = []
     pos = 0
@@ -182,23 +469,11 @@ def parse_css(text, label):
                 raise AssertionError('%s: empty value for %s in %r' % (label, prop_name, sel_raw))
             decls[prop_name] = val_text
         selectors = [s.strip() for s in split_top_level(sel_raw, ',') if s.strip()]
+        for s in selectors:
+            parse_selector(s)
         rules.append((selectors, decls))
         pos = end
     return defines, rules
-
-
-def find_rules(rules, predicate):
-    """Return rule dicts whose selectors satisfy predicate(selector)."""
-    return [decls for sels, decls in rules if any(predicate(s) for s in sels)]
-
-
-def merged_props(rules, selector):
-    """Merge declarations in cascade order for an exact selector string."""
-    out = {}
-    for sels, decls in rules:
-        if selector in sels:
-            out.update(decls)
-    return out
 
 
 def parse_scheme_colors(path):
@@ -379,24 +654,339 @@ def assert_transition(decls, expected_ms, ctx):
         raise AssertionError('%s: missing %s transition duration (got %r)' % (ctx, expected_ms, combined.strip()))
 
 
-def strip_not_clauses(sel):
-    """Strip :not(...) pseudo-classes so positive state checks ignore negations."""
-    return re.sub(r':not\([^)]*\)', '', sel)
+def assert_is_flat_rest(props, ctx):
+    """Verify cascade-resolved properties represent an unsculpted flat resting surface."""
+    bg = props.get('background-color', 'transparent')
+    if bg != 'transparent':
+        raise AssertionError('%s: expected transparent resting background-color, got %r' % (ctx, bg))
+    bimg = props.get('background-image', 'none')
+    if bimg != 'none':
+        raise AssertionError('%s: expected background-image: none at rest, got %r' % (ctx, bimg))
+    bc = props.get('border-color', 'transparent')
+    if bc != 'transparent':
+        raise AssertionError('%s: expected transparent resting border-color, got %r' % (ctx, bc))
+    sh = props.get('box-shadow', 'none')
+    if sh != 'none':
+        raise AssertionError('%s: expected box-shadow: none at rest, got %r' % (ctx, sh))
 
 
-def is_resting_state(sel):
-    """Return True when selector does not require :hover, :active, :checked, :focus, or :disabled."""
-    core = strip_not_clauses(sel)
-    return not any(st in core for st in (':hover', ':active', ':checked', ':focus', ':disabled'))
+def assert_is_flat_hover(props, ctx):
+    """Verify cascade-resolved headerbar/flat hover uses subtle wash without sculpted gradient."""
+    bimg = props.get('background-image', 'none')
+    if bimg != 'none':
+        raise AssertionError('%s: expected background-image: none on flat hover, got %r' % (ctx, bimg))
+    sh = props.get('box-shadow', 'none')
+    if sh != 'none':
+        raise AssertionError('%s: expected box-shadow: none on flat hover, got %r' % (ctx, sh))
+    assert_contains_all(props.get('background-color', ''), ('alpha(@theme_fg_color_breeze, 0.08)',), ctx)
 
 
-def has_state(sel, state):
-    """Return True when selector explicitly matches a positive pseudo-state."""
-    return state in strip_not_clauses(sel)
+def assert_is_flat_active(props, ctx):
+    """Verify cascade-resolved headerbar/flat active/checked uses subtle wash without sculpted shadow."""
+    bimg = props.get('background-image', 'none')
+    if bimg != 'none':
+        raise AssertionError('%s: expected background-image: none on flat active/checked, got %r' % (ctx, bimg))
+    sh = props.get('box-shadow', 'none')
+    if sh != 'none':
+        raise AssertionError('%s: expected box-shadow: none on flat active/checked, got %r' % (ctx, sh))
+    assert_contains_all(props.get('background-color', ''), ('alpha(@theme_fg_color_breeze, 0.14)',), ctx)
+
+
+def assert_is_sculpted_secondary(rules, path, ctx):
+    """Verify widget path resolves to sculpted secondary button styling across states."""
+    rest, _ = resolve_widget(rules, path)
+    assert_contains_all(rest.get('background-image', ''), ('linear-gradient',), '%s rest shading' % ctx)
+    assert_contains_all(rest.get('box-shadow', ''), ('inset 0 1px 0', '0 1px 2px'), '%s rest rim/shadow' % ctx)
+
+    last = path[-1]
+    hov_path = [*path[:-1], CssNode(last.tag, last.classes, last.states | {':hover'}, last.node_id)]
+    hov, _ = resolve_widget(rules, hov_path)
+    assert_contains_all(hov.get('background-image', ''), ('linear-gradient',), '%s hover shading' % ctx)
+    assert_contains_all(hov.get('box-shadow', ''), ('inset 0 1px 0', '0 1px 2px'), '%s hover rim/shadow' % ctx)
+
+    act_path = [*path[:-1], CssNode(last.tag, last.classes, last.states | {':hover', ':active'}, last.node_id)]
+    act, _ = resolve_widget(rules, act_path)
+    assert_contains_all(act.get('box-shadow', ''), ('inset 0 1px 3px',), '%s active depression' % ctx)
+
+
+def assert_is_sculpted_primary_or_destructive(rules, path, stops, ctx):
+    """Verify widget path resolves to primary or destructive sculpted stops across states."""
+    rest, _ = resolve_widget(rules, path)
+    assert_contains_all(rest.get('background-image', ''), ('linear-gradient', *stops), '%s rest stops' % ctx)
+    assert_contains_all(rest.get('box-shadow', ''), ('inset 0 1px 0',), '%s rest rim' % ctx)
+    if rest.get('color', '').lower() != '#ffffff':
+        raise AssertionError('%s: expected #ffffff foreground, got %r' % (ctx, rest.get('color')))
+    if rest.get('font-weight') != '800':
+        raise AssertionError('%s: expected font-weight 800, got %r' % (ctx, rest.get('font-weight')))
+
+    last = path[-1]
+    hov_path = [*path[:-1], CssNode(last.tag, last.classes, last.states | {':hover'}, last.node_id)]
+    hov, _ = resolve_widget(rules, hov_path)
+    assert_contains_all(hov.get('background-image', ''), ('linear-gradient', *stops), '%s hover stops' % ctx)
+
+    act_path = [*path[:-1], CssNode(last.tag, last.classes, last.states | {':hover', ':active'}, last.node_id)]
+    act, _ = resolve_widget(rules, act_path)
+    assert_contains_all(act.get('box-shadow', ''), ('inset 0 1px 3px',), '%s active depression' % ctx)
+
+
+def assert_not_sculpted_and_not_10px(rules, path, ctx):
+    """Verify widget path does not receive sculpted button gradient/shadow or 10px corners."""
+    for extra in ((), (':hover',), (':active',)):
+        last = path[-1]
+        cur_path = [*path[:-1], CssNode(last.tag, last.classes, last.states | set(extra), last.node_id)]
+        props, _ = resolve_widget(rules, cur_path)
+        for corner in ('border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius'):
+            if props.get(corner) == '10px':
+                raise AssertionError('%s%s: must not inherit 10px %s' % (ctx, ''.join(extra), corner))
+        if 'linear-gradient' in props.get('background-image', ''):
+            raise AssertionError('%s%s: must not receive sculpted linear-gradient (%r)' % (ctx, ''.join(extra), props['background-image']))
+        if 'inset 0 1px 0' in props.get('box-shadow', '') or '0 1px 2px' in props.get('box-shadow', ''):
+            raise AssertionError('%s%s: must not receive sculpted box-shadow (%r)' % (ctx, ''.join(extra), props['box-shadow']))
+
+
+def verify_cascade_contracts(label, rules, is_gtk4):
+    """Verify exact CSS specificity cascade winners across real widget hierarchies."""
+    # 1. Ordinary sculpted buttons (secondary, primary, destructive, text+image, combo)
+    for cls_set in (('text-button',), ('image-button',), ('toggle',), ('text-button', 'image-button')):
+        path = [CssNode('window'), CssNode('box'), CssNode('button', cls_set)]
+        assert_is_sculpted_secondary(rules, path, '%s regular button.%s' % (label, '.'.join(cls_set)))
+        p_rest, _ = resolve_widget(rules, path)
+        if p_rest.get('border-radius') != '10px':
+            raise AssertionError('%s regular button.%s: expected 10px radius, got %r' % (label, '.'.join(cls_set), p_rest.get('border-radius')))
+
+    for kind, stops in (('suggested-action', PRIMARY_STOPS), ('destructive-action', DESTRUCTIVE_STOPS)):
+        path = [CssNode('window'), CssNode('box'), CssNode('button', ('text-button', kind))]
+        assert_is_sculpted_primary_or_destructive(rules, path, stops, '%s button.%s' % (label, kind))
+
+    # 2. Headerbar flat buttons vs raised/suggested-action/destructive-action
+    hdr_variants = [
+        [CssNode('window'), CssNode('headerbar'), CssNode('button', ('text-button',))],
+        [CssNode('window'), CssNode('headerbar'), CssNode('button', ('image-button',))],
+        [CssNode('window'), CssNode('headerbar'), CssNode('button', ('toggle',))],
+        [CssNode('window'), CssNode('headerbar'), CssNode('button', ('text-button', 'image-button'))],
+        [CssNode('window'), CssNode('headerbar'), CssNode('button', ('toggle', 'popup'))],
+    ]
+    if is_gtk4:
+        hdr_variants.append([CssNode('window'), CssNode('headerbar'), CssNode('menubutton'), CssNode('button', ('toggle', 'image-button'))])
+        hdr_variants.append([
+            CssNode('window'), CssNode('headerbar'), CssNode('menubutton', ('flat',)), CssNode('button', ('toggle', 'image-button')),
+        ])
+
+    for path in hdr_variants:
+        desc = '%s %s' % (label, ' > '.join(n.tag + ('.' + '.'.join(sorted(n.classes)) if n.classes else '') for n in path[1:]))
+        rest, _ = resolve_widget(rules, path)
+        assert_is_flat_rest(rest, desc + ' rest')
+        if rest.get('color') != 'inherit':
+            raise AssertionError('%s rest: expected color: inherit, got %r' % (desc, rest.get('color')))
+
+        last = path[-1]
+        hov, _ = resolve_widget(rules, [*path[:-1], CssNode(last.tag, last.classes, last.states | {':hover'})])
+        assert_is_flat_hover(hov, desc + ' :hover')
+
+        act, _ = resolve_widget(rules, [*path[:-1], CssNode(last.tag, last.classes, last.states | {':hover', ':active'})])
+        assert_is_flat_active(act, desc + ' :active')
+
+        chk, _ = resolve_widget(rules, [*path[:-1], CssNode(last.tag, last.classes, last.states | {':checked'})])
+        assert_is_flat_active(chk, desc + ' :checked')
+
+    # Headerbar tagged raised / primary / destructive buttons remain sculpted
+    assert_is_sculpted_secondary(
+        rules,
+        [CssNode('window'), CssNode('headerbar'), CssNode('button', ('text-button', 'raised'))],
+        '%s headerbar button.raised' % label,
+    )
+    assert_is_sculpted_primary_or_destructive(
+        rules,
+        [CssNode('window'), CssNode('headerbar'), CssNode('button', ('text-button', 'suggested-action'))],
+        PRIMARY_STOPS,
+        '%s headerbar button.suggested-action' % label,
+    )
+    assert_is_sculpted_primary_or_destructive(
+        rules,
+        [CssNode('window'), CssNode('headerbar'), CssNode('button', ('text-button', 'destructive-action'))],
+        DESTRUCTIVE_STOPS,
+        '%s headerbar button.destructive-action' % label,
+    )
+
+    if is_gtk4:
+        assert_is_sculpted_secondary(
+            rules,
+            [CssNode('window'), CssNode('headerbar'), CssNode('menubutton', ('raised',)), CssNode('button', ('toggle', 'image-button'))],
+            '%s headerbar menubutton.raised > button' % label,
+        )
+        assert_is_sculpted_primary_or_destructive(
+            rules,
+            [CssNode('window'), CssNode('headerbar'), CssNode('menubutton', ('suggested-action',)), CssNode('button', ('toggle', 'image-button'))],
+            PRIMARY_STOPS,
+            '%s headerbar menubutton.suggested-action > button' % label,
+        )
+        assert_is_sculpted_primary_or_destructive(
+            rules,
+            [CssNode('window'), CssNode('headerbar'), CssNode('menubutton', ('destructive-action',)), CssNode('button', ('toggle', 'image-button'))],
+            DESTRUCTIVE_STOPS,
+            '%s headerbar menubutton.destructive-action > button' % label,
+        )
+
+        # 3. GTK 4 windowcontrols button (both plain .image-button and .close/.maximize/.minimize)
+        assert_not_sculpted_and_not_10px(
+            rules,
+            [CssNode('window'), CssNode('headerbar'), CssNode('windowcontrols'), CssNode('button', ('image-button',))],
+            '%s headerbar windowcontrols button.image-button' % label,
+        )
+        for wc_cls in ('close', 'maximize', 'minimize'):
+            wc_path = [CssNode('window'), CssNode('headerbar'), CssNode('windowcontrols'), CssNode('button', ('image-button', wc_cls))]
+            wc_props, wc_matches = resolve_widget(rules, wc_path)
+            assert_not_sculpted_and_not_10px(rules, wc_path, '%s windowcontrols button.%s' % (label, wc_cls))
+            if 'background-image' in wc_props or 'background-color' in wc_props:
+                raise AssertionError('%s windowcontrols button.%s must not override Breeze icon/bg (%r)' % (label, wc_cls, wc_matches))
+
+        # 4. GTK 4 menubutton ancestor classes (.suggested-action, .destructive-action, .flat, .circular, .pill, .osd)
+        assert_is_sculpted_primary_or_destructive(
+            rules,
+            [CssNode('window'), CssNode('box'), CssNode('menubutton', ('suggested-action',)), CssNode('button', ('toggle', 'image-button'))],
+            PRIMARY_STOPS,
+            '%s menubutton.suggested-action > button.toggle.image-button' % label,
+        )
+        assert_is_sculpted_primary_or_destructive(
+            rules,
+            [CssNode('window'), CssNode('box'), CssNode('menubutton', ('destructive-action',)), CssNode('button', ('toggle', 'image-button'))],
+            DESTRUCTIVE_STOPS,
+            '%s menubutton.destructive-action > button.toggle.image-button' % label,
+        )
+
+        mb_flat_path = [CssNode('window'), CssNode('box'), CssNode('menubutton', ('flat',)), CssNode('button', ('toggle', 'image-button'))]
+        mb_flat_rest, _ = resolve_widget(rules, mb_flat_path)
+        assert_is_flat_rest(mb_flat_rest, '%s menubutton.flat > button rest' % label)
+        if mb_flat_rest.get('border-radius') == '10px':
+            raise AssertionError('%s menubutton.flat > button must not get 10px radius' % label)
+        mb_flat_hov, _ = resolve_widget(rules, [*mb_flat_path[:-1], CssNode('button', ('toggle', 'image-button'), (':hover',))])
+        assert_is_flat_hover(mb_flat_hov, '%s menubutton.flat > button :hover' % label)
+
+        for shape_cls in ('circular', 'pill'):
+            mb_shape_path = [CssNode('window'), CssNode('box'), CssNode('menubutton', (shape_cls,)), CssNode('button', ('toggle', 'image-button'))]
+            assert_not_sculpted_and_not_10px(rules, mb_shape_path, '%s menubutton.%s > button' % (label, shape_cls))
+            mb_shape_props, _ = resolve_widget(rules, mb_shape_path)
+            if mb_shape_props.get('border-radius') != '9999px':
+                raise AssertionError('%s menubutton.%s > button must keep 9999px radius, got %r' % (label, shape_cls, mb_shape_props.get('border-radius')))
+
+        mb_osd_path = [CssNode('window'), CssNode('box'), CssNode('menubutton', ('osd',)), CssNode('button', ('toggle', 'image-button'))]
+        assert_not_sculpted_and_not_10px(rules, mb_osd_path, '%s menubutton.osd > button' % label)
+        mb_osd_props, _ = resolve_widget(rules, mb_osd_path)
+        if mb_osd_props.get('color', '').lower() != '#ffffff' or 'rgba(20, 24, 39' not in mb_osd_props.get('background-color', ''):
+            raise AssertionError('%s menubutton.osd > button must use dark translucent OSD fill and white ink' % label)
+
+        mb_osd_circ = [CssNode('window'), CssNode('box'), CssNode('menubutton', ('osd', 'circular')), CssNode('button', ('toggle', 'image-button'))]
+        mb_osd_circ_props, _ = resolve_widget(rules, mb_osd_circ)
+        if mb_osd_circ_props.get('border-radius') != '9999px':
+            raise AssertionError('%s menubutton.osd.circular > button must keep 9999px radius' % label)
+
+        for shape_cls in ('circular', 'pill'):
+            mb_pri_shape = [
+                CssNode('window'), CssNode('box'), CssNode('menubutton', (shape_cls, 'suggested-action')), CssNode('button', ('toggle',)),
+            ]
+            assert_is_sculpted_primary_or_destructive(rules, mb_pri_shape, PRIMARY_STOPS, '%s menubutton.%s.suggested-action' % (label, shape_cls))
+            mb_ps_props, _ = resolve_widget(rules, mb_pri_shape)
+            if mb_ps_props.get('border-radius') != '9999px':
+                raise AssertionError('%s menubutton.%s.suggested-action must keep 9999px radius' % (label, shape_cls))
+
+        mb_flat_pri = [CssNode('window'), CssNode('box'), CssNode('menubutton', ('flat', 'suggested-action')), CssNode('button', ('toggle',))]
+        mb_fp_props, _ = resolve_widget(rules, mb_flat_pri)
+        assert_is_flat_rest(mb_fp_props, '%s menubutton.flat.suggested-action rest' % label)
+
+        hdr_dd = [CssNode('window'), CssNode('headerbar'), CssNode('dropdown'), CssNode('button', ('toggle',))]
+        hdr_dd_props, _ = resolve_widget(rules, hdr_dd)
+        assert_is_flat_rest(hdr_dd_props, '%s headerbar dropdown > button' % label)
+
+        linked_mb = [CssNode('window'), CssNode('box', ('linked', 'horizontal')), CssNode('menubutton'), CssNode('button', ('toggle',))]
+        lmb_props, _ = resolve_widget(rules, linked_mb)
+        for corner in ('border-top-left-radius', 'border-bottom-left-radius', 'border-top-right-radius', 'border-bottom-right-radius'):
+            if lmb_props.get(corner) != '0':
+                raise AssertionError('%s .linked > menubutton middle button must square %s to 0' % (label, corner))
+
+        # Standalone menubutton > button outside headerbar stays sculpted secondary
+        assert_is_sculpted_secondary(
+            rules,
+            [CssNode('window'), CssNode('box'), CssNode('menubutton'), CssNode('button', ('toggle', 'image-button'))],
+            '%s menubutton > button.toggle.image-button' % label,
+        )
+    else:
+        # GTK 3 titlebutton preservation
+        tb_path = [CssNode('window'), CssNode('headerbar'), CssNode('button', ('image-button', 'titlebutton', 'close'))]
+        tb_props, tb_matches = resolve_widget(rules, tb_path)
+        assert_not_sculpted_and_not_10px(rules, tb_path, '%s headerbar button.titlebutton.close' % label)
+        if 'background-image' in tb_props or 'background-color' in tb_props:
+            raise AssertionError('%s button.titlebutton.close must not override Breeze icon/bg (%r)' % (label, tb_matches))
+
+    # 5. Spinbutton step buttons and link buttons excluded from sculpted boxes and 10px corners
+    assert_not_sculpted_and_not_10px(
+        rules,
+        [CssNode('window'), CssNode('spinbutton', ('horizontal',)), CssNode('button', ('image-button',))],
+        '%s spinbutton:not(.vertical) button.image-button' % label,
+    )
+    assert_not_sculpted_and_not_10px(
+        rules,
+        [CssNode('window'), CssNode('spinbutton', ('vertical',)), CssNode('button', ('image-button',))],
+        '%s spinbutton.vertical button.image-button' % label,
+    )
+    assert_not_sculpted_and_not_10px(
+        rules,
+        [CssNode('window'), CssNode('spinbutton', ('horizontal',)), CssNode('button', ('image-button', 'up'))],
+        '%s spinbutton:not(.vertical) button.image-button.up' % label,
+    )
+    assert_not_sculpted_and_not_10px(
+        rules,
+        [CssNode('window'), CssNode('box'), CssNode('button', ('text-button', 'link'))],
+        '%s button.text-button.link' % label,
+    )
+    assert_not_sculpted_and_not_10px(
+        rules,
+        [CssNode('window'), CssNode('box'), CssNode('button', ('text-button',), (':link',))],
+        '%s button.text-button:link' % label,
+    )
+    assert_not_sculpted_and_not_10px(
+        rules,
+        [CssNode('window'), CssNode('box'), CssNode('button', ('text-button',), (':visited',))],
+        '%s button.text-button:visited' % label,
+    )
+
+    # 6. .linked inner seams & corner squaring
+    h_linked_mid = [CssNode('window'), CssNode('box', ('linked', 'horizontal')), CssNode('button', ('text-button',))]
+    h_props, h_matches = resolve_widget(rules, h_linked_mid)
+    for corner in ('border-top-left-radius', 'border-bottom-left-radius', 'border-top-right-radius', 'border-bottom-right-radius'):
+        if h_props.get(corner) != '0':
+            raise AssertionError('%s .linked horizontal middle button must square %s to 0, got %r' % (label, corner, h_props.get(corner)))
+
+    h_first = [CssNode('window'), CssNode('box', ('linked', 'horizontal')), CssNode('button', ('text-button',), (':first-child',))]
+    hf_props, _ = resolve_widget(rules, h_first)
+    if hf_props.get('border-top-left-radius') != '10px' or hf_props.get('border-top-right-radius') != '0':
+        raise AssertionError('%s .linked horizontal first button corners wrong: %r' % (label, hf_props))
+
+    v_linked_mid = [CssNode('window'), CssNode('box', ('linked', 'vertical')), CssNode('button', ('text-button',))]
+    v_props, v_matches = resolve_widget(rules, v_linked_mid)
+    for corner in ('border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius'):
+        if v_props.get(corner) != '0':
+            raise AssertionError('%s .linked vertical middle button must square %s to 0, got %r' % (label, corner, v_props.get(corner)))
+
+    for dir_name, matches in (('horizontal', h_matches), ('vertical', v_matches)):
+        for _, _, sel, decls in matches:
+            if 'border' in decls or 'border-style' in decls:
+                raise AssertionError('%s .linked %s button matched rule %r setting border/border-style shorthand' % (label, dir_name, sel))
+            if 'border-right-style' in decls or 'border-bottom-style' in decls:
+                raise AssertionError('%s .linked %s button matched rule %r overriding inner border-*-style' % (label, dir_name, sel))
+
+    if is_gtk4:
+        # Check secondary vs primary vs destructive border sizing consistency (neither sets border-width/style)
+        sec_props, _ = resolve_widget(rules, [CssNode('window'), CssNode('button', ('text-button',))])
+        pri_props, _ = resolve_widget(rules, [CssNode('window'), CssNode('button', ('text-button', 'suggested-action'))])
+        des_props, _ = resolve_widget(rules, [CssNode('window'), CssNode('button', ('text-button', 'destructive-action'))])
+        for role_name, rprops in (('secondary', sec_props), ('primary', pri_props), ('destructive', des_props)):
+            for bprop in ('border', 'border-style', 'border-width', 'border-top-style', 'border-top-width'):
+                if bprop in rprops:
+                    raise AssertionError('%s %s button must not set %s (breaks Breeze .linked / libadwaita sizing)' % (label, role_name, bprop))
 
 
 def verify_common_contracts(label, raw_css, defines, rules, is_gtk4):
-    """Assert visual tokens, corners, rims, elevation, focus rings, and transitions."""
+    """Assert visual tokens, corners, rims, elevation, focus rings, transitions, cascade, and contrast."""
     stripped = strip_comments(raw_css)
     check_balanced(stripped, label)
 
@@ -405,194 +995,169 @@ def verify_common_contracts(label, raw_css, defines, rules, is_gtk4):
     if is_gtk4 and '-gtk-outline-radius' in stripped:
         raise AssertionError('%s: GTK 4 CSS must not use -gtk-outline-radius' % label)
 
-    # 1. Primary & destructive gradient stops + specular rim + active depression
-    primary_rules = [
-        d for d in find_rules(rules, lambda s: 'button.suggested-action:not(.flat)' in s and is_resting_state(s))
-        if 'background-image' in d
-    ]
-    if not primary_rules:
-        raise AssertionError('%s: missing primary button.suggested-action rule' % label)
-    primary_bg = primary_rules[0].get('background-image', primary_rules[0].get('background', ''))
-    assert_contains_all(primary_bg, ('linear-gradient', *PRIMARY_STOPS), '%s primary button' % label)
-    assert_contains_all(primary_rules[0].get('box-shadow', ''), ('inset 0 1px 0',), '%s primary specular rim' % label)
+    # Cascade winner checks across all button, headerbar, windowcontrols, menubutton, spinbutton, link, and linked cases
+    verify_cascade_contracts(label, rules, is_gtk4)
 
-    destructive_rules = [
-        d for d in find_rules(rules, lambda s: 'button.destructive-action:not(.flat)' in s and is_resting_state(s))
-        if 'background-image' in d
-    ]
-    if not destructive_rules:
-        raise AssertionError('%s: missing destructive button.destructive-action rule' % label)
-    destructive_bg = destructive_rules[0].get('background-image', destructive_rules[0].get('background', ''))
-    assert_contains_all(destructive_bg, ('linear-gradient', *DESTRUCTIVE_STOPS), '%s destructive button' % label)
-    assert_contains_all(destructive_rules[0].get('box-shadow', ''), ('inset 0 1px 0',), '%s destructive specular rim' % label)
-
-    for kind in ('suggested-action', 'destructive-action'):
-        act_rules = find_rules(rules, lambda s, k=kind: ('button.%s:not(.flat)' % k) in s and has_state(s, ':active'))
-        if not act_rules or 'inset 0 1px 3px' not in act_rules[0].get('box-shadow', ''):
-            raise AssertionError('%s: missing pressed inset shadow on %s:active' % (label, kind))
-
-    # 2. Secondary sculpted buttons (vertical gradient, specular rim, contact shadow, pressed state)
-    sec_rules = [
-        d for d in find_rules(rules, lambda s: 'button.text-button:not(.flat)' in s and is_resting_state(s))
-        if 'background-image' in d
-    ]
-    if not sec_rules:
-        raise AssertionError('%s: missing sculpted secondary button shading rule' % label)
-    sec_props = sec_rules[0]
-    assert_contains_all(sec_props.get('background-image', ''), ('linear-gradient',), '%s secondary button shading' % label)
-    assert_contains_all(sec_props.get('box-shadow', ''), ('inset 0 1px 0', '0 1px 2px'), '%s secondary button rim and contact shadow' % label)
-
-    sec_active = [
-        d for d in find_rules(rules, lambda s: 'button.text-button:not(.flat)' in s and has_state(s, ':active'))
-        if 'box-shadow' in d
-    ]
-    if not sec_active or 'inset 0 1px 3px' not in sec_active[0].get('box-shadow', ''):
-        raise AssertionError('%s: missing pressed inset shadow on secondary button:active' % label)
-
-    # 3. Active switch track shading + specular rim + white knob shadow
-    sw_checked = find_rules(rules, lambda s: 'switch:checked:not(:disabled)' in s and not has_state(s, ':hover'))
-    if not sw_checked:
-        raise AssertionError('%s: missing switch:checked:not(:disabled) rule' % label)
-    sw_bg = sw_checked[0].get('background-image', sw_checked[0].get('background', ''))
+    # Active switch track shading + specular rim + white knob shadow
+    sw_checked, _ = resolve_widget(rules, [CssNode('window'), CssNode('switch', states=(':checked',))])
+    sw_bg = sw_checked.get('background-image', sw_checked.get('background', ''))
     assert_contains_all(sw_bg, ('linear-gradient', *PRIMARY_STOPS), '%s checked switch' % label)
-    assert_contains_all(sw_checked[0].get('box-shadow', ''), ('inset 0 1px 0',), '%s checked switch rim' % label)
+    assert_contains_all(sw_checked.get('box-shadow', ''), ('inset 0 1px 0',), '%s checked switch rim' % label)
 
-    sw_slider = merged_props(rules, 'switch slider')
+    sw_slider, _ = resolve_widget(rules, [CssNode('window'), CssNode('switch'), CssNode('slider')])
     if sw_slider.get('background-color', '').lower() != '#ffffff' or '0 1px 3px' not in sw_slider.get('box-shadow', ''):
         raise AssertionError('%s: switch slider must stay white with contact shadow' % label)
 
-    # 4. 10 px corners on sculpted buttons, entries, spinbuttons
-    for needle in ('button.text-button:not(.flat)', 'entry', 'spinbutton:not(.vertical)'):
-        corner_rules = find_rules(rules, lambda s, n=needle: n in s and is_resting_state(s))
-        if not any(r.get('border-radius') == '10px' for r in corner_rules):
-            raise AssertionError('%s: missing 10px border-radius for %s' % (label, needle))
+    # 10 px corners on entries and spinbuttons
+    for node in (CssNode('entry'), CssNode('spinbutton', ('horizontal',))):
+        cprops, _ = resolve_widget(rules, [CssNode('window'), node])
+        if cprops.get('border-radius') != '10px':
+            raise AssertionError('%s: %s must have 10px border-radius, got %r' % (label, node.tag, cprops.get('border-radius')))
 
-    # 5. 14 px popover / menu elevation, dual ambient + contact shadow, top specular hairline
+    # 14 px popover / menu elevation, dual ambient + contact shadow, top specular hairline
     if is_gtk4:
-        pop_props = merged_props(rules, 'popover > contents')
+        pop_props, _ = resolve_widget(rules, [CssNode('popover'), CssNode('contents')])
         assert_contains_all(pop_props.get('border-radius', ''), ('14px',), '%s popover > contents radius' % label)
+        if pop_props.get('padding') != '6px':
+            raise AssertionError('%s: popover > contents must have padding: 6px, got %r' % (label, pop_props.get('padding')))
         assert_contains_all(
             pop_props.get('box-shadow', ''),
             ('inset 0 1px 0', '0 18px 44px', '0 3px 10px'),
             '%s popover > contents rim & dual shadow' % label,
         )
-        item_props = merged_props(rules, 'popover.menu modelbutton')
+        item_props, _ = resolve_widget(rules, [CssNode('popover', ('menu',)), CssNode('modelbutton')])
         if item_props.get('border-radius') != '8px':
             raise AssertionError('%s: popover.menu modelbutton must keep 8px radius' % label)
         assert_transition(item_props, '100ms', '%s popover.menu modelbutton' % label)
+        item_hov, _ = resolve_widget(rules, [CssNode('popover', ('menu',)), CssNode('modelbutton', states=(':hover',))])
+        if item_hov.get('border-color') != 'transparent':
+            raise AssertionError('%s: popover.menu modelbutton:hover must keep border-color: transparent' % label)
     else:
-        menu_props = merged_props(rules, 'menu')
+        menu_props, _ = resolve_widget(rules, [CssNode('menu')])
         assert_contains_all(menu_props.get('border-radius', ''), ('14px',), '%s menu radius' % label)
         assert_contains_all(menu_props.get('box-shadow', ''), ('inset 0 1px 0',), '%s menu specular rim' % label)
-        pop_props = merged_props(rules, 'popover.background')
+
+        pop_props, _ = resolve_widget(rules, [CssNode('popover', ('background',))])
         assert_contains_all(pop_props.get('border-radius', ''), ('14px',), '%s popover.background radius' % label)
+        if pop_props.get('padding') != '6px':
+            raise AssertionError('%s: popover.background must align padding: 6px with GTK 4, got %r' % (label, pop_props.get('padding')))
         assert_contains_all(
             pop_props.get('box-shadow', ''),
             ('inset 0 1px 0', '0 18px 44px', '0 3px 10px'),
             '%s popover.background rim & dual shadow' % label,
         )
-        dec_props = merged_props(rules, '.popup decoration')
+        dec_props, _ = resolve_widget(rules, [CssNode('window', ('popup',)), CssNode('decoration')])
         assert_contains_all(
             dec_props.get('box-shadow', ''),
             ('0 18px 44px', '0 3px 10px'),
             '%s .popup decoration dual shadow' % label,
         )
-        item_props = merged_props(rules, 'menu menuitem')
+        item_props, _ = resolve_widget(rules, [CssNode('menu'), CssNode('menuitem')])
         if item_props.get('border-radius') != '8px':
             raise AssertionError('%s: menu menuitem must keep 8px radius' % label)
         assert_transition(item_props, '100ms', '%s menu menuitem' % label)
 
-    # 6. 2 px offset Sapphire focus rings
-    focus_sel = 'button:focus:focus-visible' if is_gtk4 else 'button:focus'
-    focus_props = merged_props(rules, focus_sel)
-    outline_str = focus_props.get('outline', '')
-    has_2px_solid = ('2px solid' in outline_str) or (
-        focus_props.get('outline-style') == 'solid' and focus_props.get('outline-width') == '2px'
-    )
-    if not has_2px_solid:
-        raise AssertionError('%s: %s must define 2px solid focus ring (got %r)' % (label, focus_sel, focus_props))
-    if focus_props.get('outline-offset') != '2px':
-        raise AssertionError('%s: %s must define outline-offset: 2px' % (label, focus_sel))
-    if '@theme_button_decoration_focus_breeze' not in (outline_str + focus_props.get('outline-color', '')):
-        raise AssertionError('%s: %s must use @theme_button_decoration_focus_breeze' % (label, focus_sel))
+        for p_path, p_desc in (
+            ([CssNode('popover', ('menu',)), CssNode('modelbutton', states=(':hover',))], 'popover.menu modelbutton:hover'),
+            ([CssNode('popover'), CssNode('modelbutton', ('flat',), (':hover',))], 'popover modelbutton.flat:hover'),
+        ):
+            mhov, _ = resolve_widget(rules, p_path)
+            if mhov.get('border-color') != 'transparent':
+                raise AssertionError('%s: %s must set border-color: transparent (got %r)' % (label, p_desc, mhov.get('border-color')))
+            if mhov.get('border-radius') != '8px':
+                raise AssertionError('%s: %s must keep border-radius: 8px (got %r)' % (label, p_desc, mhov.get('border-radius')))
 
-    # 7. Cubic-Bezier transitions on buttons, focus rings, switches, indicators, entries
-    btn_trans = merged_props(rules, 'button')
+    # 2 px offset Sapphire focus rings
+    focus_states = (':focus', ':focus-visible') if is_gtk4 else (':focus',)
+    focus_props, _ = resolve_widget(rules, [CssNode('window'), CssNode('button', ('text-button',), focus_states)])
+    has_2px_solid = focus_props.get('outline-style') == 'solid' and focus_props.get('outline-width') == '2px'
+    if not has_2px_solid:
+        raise AssertionError('%s: focused button must define 2px solid focus ring (got %r)' % (label, focus_props))
+    if focus_props.get('outline-offset') != '2px':
+        raise AssertionError('%s: focused button must define outline-offset: 2px' % label)
+    if '@theme_button_decoration_focus_breeze' not in focus_props.get('outline-color', ''):
+        raise AssertionError('%s: focused button must use @theme_button_decoration_focus_breeze' % label)
+
+    # Cubic-Bezier transitions on buttons, focus rings, switches, indicators, entries
+    btn_trans, _ = resolve_widget(rules, [CssNode('window'), CssNode('button')])
     assert_transition(btn_trans, '100ms', '%s button' % label)
     assert_contains_all(btn_trans.get('transition', ''), ('outline-color', 'outline-offset'), '%s button focus transition' % label)
 
-    entry_trans = merged_props(rules, 'entry')
+    entry_trans, _ = resolve_widget(rules, [CssNode('window'), CssNode('entry')])
     assert_transition(entry_trans, '100ms', '%s entry' % label)
 
-    sw_trans = merged_props(rules, 'switch')
+    sw_trans, _ = resolve_widget(rules, [CssNode('window'), CssNode('switch')])
     assert_transition(sw_trans, '150ms', '%s switch' % label)
     assert_transition(sw_slider, '150ms', '%s switch slider' % label)
 
-    chk_trans = merged_props(rules, 'check')
+    chk_trans, _ = resolve_widget(rules, [CssNode('window'), CssNode('check')])
     assert_transition(chk_trans, '150ms', '%s check' % label)
 
-    # 8. WCAG >= 4.5:1 contrast across Dark and Light color schemes
+    # WCAG >= 4.5:1 contrast across Dark, Light, and HighContrast color schemes
     verify_contrast(label, defines, rules, is_gtk4)
 
 
 def assert_stops_contrast(fg_rgba, stops, env, defines, ctx):
     """Assert every background stop achieves >= 4.5:1 WCAG contrast against fg_rgba."""
     for stop in stops:
-        r = contrast_ratio(fg_rgba, eval_css_color(stop, env, defines))
-        if r < 4.5:
-            raise AssertionError('%s stop %s contrast %.2f < 4.5' % (ctx, stop, r))
+        rgba = eval_css_color(stop, env, defines)
+        if rgba[3] < 1.0:
+            for backdrop_name, backdrop in (('dark', (0.0, 0.0, 0.0, 1.0)), ('light', (255.0, 255.0, 255.0, 1.0))):
+                r = contrast_ratio(fg_rgba, over_rgba(rgba, backdrop))
+                if r < 4.5:
+                    raise AssertionError('%s stop %s over %s contrast %.2f < 4.5' % (ctx, stop, backdrop_name, r))
+        else:
+            r = contrast_ratio(fg_rgba, rgba)
+            if r < 4.5:
+                raise AssertionError('%s stop %s contrast %.2f < 4.5' % (ctx, stop, r))
 
 
 def verify_contrast(label, defines, rules, is_gtk4):
-    """Verify >= 4.5:1 contrast for button, destructive, entry, and menu text colors."""
+    """Verify >= 4.5:1 contrast across Dark, Light, and HighContrast schemes using resolved rules."""
     schemes = (
         ('Dark', os.path.join(SCHEMES_DIR, 'PlasmaFusionDark.colors')),
         ('Light', os.path.join(SCHEMES_DIR, 'PlasmaFusionLight.colors')),
+        ('HighContrast', os.path.join(SCHEMES_DIR, 'PlasmaFusionHighContrast.colors')),
     )
 
     for sname, spath in schemes:
         env = breeze_env_from_scheme(spath)
 
-        # Primary and destructive button stops vs foreground (rest, hover, active)
-        for kind, role_name in (('suggested-action', 'primary'), ('destructive-action', 'destructive')):
-            base_rule = [
-                d for d in find_rules(rules, lambda s, k=kind: ('button.%s:not(.flat)' % k) in s and is_resting_state(s))
-                if 'background-image' in d
-            ][0]
-            base_fg = eval_css_color(base_rule['color'], env, defines)
-            assert_stops_contrast(base_fg, extract_gradient_stops(base_rule['background-image']), env, defines, '%s (%s) %s' % (label, sname, role_name))
+        # Primary, destructive, and secondary buttons (resolved across rest, hover, active)
+        button_targets = [
+            ('primary', [CssNode('window'), CssNode('button', ('text-button', 'suggested-action'))]),
+            ('destructive', [CssNode('window'), CssNode('button', ('text-button', 'destructive-action'))]),
+            ('secondary', [CssNode('window'), CssNode('button', ('text-button',))]),
+        ]
+        if is_gtk4:
+            button_targets.extend([
+                ('menubutton-primary', [CssNode('window'), CssNode('menubutton', ('suggested-action',)), CssNode('button', ('toggle', 'image-button'))]),
+                ('menubutton-destructive', [CssNode('window'), CssNode('menubutton', ('destructive-action',)), CssNode('button', ('toggle', 'image-button'))]),
+                ('menubutton-osd', [CssNode('window'), CssNode('menubutton', ('osd',)), CssNode('button', ('toggle', 'image-button'))]),
+            ])
 
-            for state in (':hover', ':active'):
-                state_rules = [
-                    d for d in find_rules(rules, lambda s, k=kind, st=state: ('button.%s:not(.flat)' % k) in s and has_state(s, st))
-                    if 'background-image' in d or 'background-color' in d
-                ]
-                if state_rules:
-                    st = state_rules[0]
-                    st_fg = eval_css_color(st.get('color', base_rule['color']), env, defines)
-                    stops = extract_gradient_stops(st['background-image']) if 'background-image' in st else [st['background-color']]
-                    assert_stops_contrast(st_fg, stops, env, defines, '%s (%s) %s%s' % (label, sname, role_name, state))
+        for role_name, base_path in button_targets:
+            base_props, _ = resolve_widget(rules, base_path)
+            base_fg = eval_css_color(base_props['color'], env, defines)
+            for st_name, extra in (('rest', ()), ('hover', (':hover',)), ('active', (':hover', ':active'))):
+                last = base_path[-1]
+                cur_path = [*base_path[:-1], CssNode(last.tag, last.classes, last.states | set(extra))]
+                st_props, _ = resolve_widget(rules, cur_path)
+                st_fg = eval_css_color(st_props.get('color', base_props['color']), env, defines)
+                bimg = st_props.get('background-image', 'none')
+                stops = extract_gradient_stops(bimg) if bimg != 'none' else [st_props['background-color']]
+                assert_stops_contrast(st_fg, stops, env, defines, '%s (%s) %s %s' % (label, sname, role_name, st_name))
 
-        # Secondary button resting, hover, and active/checked fills vs button foreground
-        btn_fg = env['theme_button_foreground_normal_breeze']
-        sec_rest = [
-            d for d in find_rules(rules, lambda s: 'button.text-button:not(.flat)' in s and is_resting_state(s))
-            if 'background-image' in d
-        ][0]
-        assert_stops_contrast(btn_fg, extract_gradient_stops(sec_rest['background-image']), env, defines, '%s (%s) secondary rest' % (label, sname))
-
-        sec_hov = [
-            d for d in find_rules(rules, lambda s: 'button.text-button:not(.flat)' in s and has_state(s, ':hover'))
-            if 'background-image' in d
-        ][0]
-        assert_stops_contrast(btn_fg, extract_gradient_stops(sec_hov['background-image']), env, defines, '%s (%s) secondary hover' % (label, sname))
-
-        sec_act = [
-            d for d in find_rules(rules, lambda s: 'button.text-button:not(.flat)' in s and has_state(s, ':active'))
-            if 'background-color' in d or 'background-image' in d
-        ][0]
-        act_stops = extract_gradient_stops(sec_act['background-image']) if 'background-image' in sec_act else [sec_act['background-color']]
-        assert_stops_contrast(btn_fg, act_stops, env, defines, '%s (%s) secondary active' % (label, sname))
+        # Headerbar flat buttons (rest, hover, active) against headerbar surface
+        hdr_bg = env['theme_header_background_breeze']
+        hdr_fg = env['theme_header_foreground_breeze']
+        for st_name, extra in (('rest', ()), ('hover', (':hover',)), ('active', (':hover', ':active'))):
+            hprops, _ = resolve_widget(rules, [CssNode('window'), CssNode('headerbar'), CssNode('button', ('text-button',), extra)])
+            bg_expr = hprops.get('background-color', 'transparent')
+            cell_bg = hdr_bg if bg_expr == 'transparent' else over_rgba(eval_css_color(bg_expr, env, defines), hdr_bg)
+            r_hdr = contrast_ratio(hdr_fg, cell_bg)
+            if r_hdr < 4.5:
+                raise AssertionError('%s (%s) headerbar %s contrast %.2f < 4.5' % (label, sname, st_name, r_hdr))
 
         # Entry text vs entry surface
         entry_fg = env['theme_text_color_breeze']
@@ -602,27 +1167,122 @@ def verify_contrast(label, defines, rules, is_gtk4):
             raise AssertionError('%s (%s) entry contrast %.2f < 4.5' % (label, sname, r_entry))
 
         # Menu/popover text and hover item text vs menu/popover surface
-        pop_bg_expr = merged_props(rules, 'popover > contents').get('background-color', '@popover_bg_color') if is_gtk4 else merged_props(
-            rules, 'menu'
-        )['background-color']
-        pop_bg = eval_css_color(pop_bg_expr, env, defines)
+        if is_gtk4:
+            pop_props, _ = resolve_widget(rules, [CssNode('popover'), CssNode('contents')])
+            pop_bg = eval_css_color(pop_props['background-color'], env, defines)
+            hover_paths = (
+                ('popover.menu modelbutton:hover', [CssNode('popover', ('menu',)), CssNode('modelbutton', states=(':hover',))]),
+            )
+        else:
+            pop_props, _ = resolve_widget(rules, [CssNode('menu')])
+            pop_bg = eval_css_color(pop_props['background-color'], env, defines)
+            hover_paths = (
+                ('menu menuitem:hover', [CssNode('menu'), CssNode('menuitem', states=(':hover',))]),
+                ('popover.menu modelbutton:hover', [CssNode('popover', ('menu',)), CssNode('modelbutton', states=(':hover',))]),
+                ('popover modelbutton.flat:hover', [CssNode('popover'), CssNode('modelbutton', ('flat',), (':hover',))]),
+            )
+
         r_menu = contrast_ratio(entry_fg, pop_bg)
         if r_menu < 4.5:
             raise AssertionError('%s (%s) menu surface contrast %.2f < 4.5' % (label, sname, r_menu))
 
-        hover_sel = 'popover.menu modelbutton:hover' if is_gtk4 else 'menu menuitem:hover'
-        hover_props = merged_props(rules, hover_sel)
-        hover_fg = eval_css_color(hover_props['color'], env, defines)
-        hover_tint = eval_css_color(hover_props['background-color'], env, defines)
-        hover_bg = over_rgba(hover_tint, pop_bg)
-        r_hover = contrast_ratio(hover_fg, hover_bg)
-        if r_hover < 4.5:
-            raise AssertionError('%s (%s) %s contrast %.2f < 4.5' % (label, sname, hover_sel, r_hover))
+        for hdesc, hpath in hover_paths:
+            hprops, _ = resolve_widget(rules, hpath)
+            hover_fg = eval_css_color(hprops['color'], env, defines)
+            hover_tint = eval_css_color(hprops['background-color'], env, defines)
+            hover_bg = over_rgba(hover_tint, pop_bg)
+            r_hover = contrast_ratio(hover_fg, hover_bg)
+            if r_hover < 4.5:
+                raise AssertionError('%s (%s) %s contrast %.2f < 4.5' % (label, sname, hdesc, r_hover))
 
         # Focus ring >= 3.0:1 against window background
         r_focus = contrast_ratio(env['theme_button_decoration_focus_breeze'], env['theme_bg_color_breeze'])
         if r_focus < 3.0:
             raise AssertionError('%s (%s) focus ring contrast %.2f < 3.0' % (label, sname, r_focus))
+
+
+def verify_gtk3_live_style_context():
+    """Evaluate gtk-3.0/plasma-fusion.css through real GTK 3 GtkStyleContext + Breeze if available."""
+    try:
+        import gi
+        gi.require_version('Gtk', '3.0')
+        from gi.repository import Gtk
+    except (ImportError, ValueError, AttributeError):
+        return False
+
+    env = breeze_env_from_scheme(os.path.join(SCHEMES_DIR, 'PlasmaFusionDark.colors'))
+    color_lines = [
+        '@define-color %s rgb(%d, %d, %d);' % (k, int(v[0]), int(v[1]), int(v[2]))
+        for k, v in sorted(env.items())
+    ]
+    p_colors = Gtk.CssProvider()
+    p_colors.load_from_data('\n'.join(color_lines).encode('utf-8'))
+
+    p_user = Gtk.CssProvider()
+    p_user.load_from_path(GTK3_CSS)
+
+    p_theme = None
+    if os.path.exists(BREEZE_GTK3_CSS):
+        p_theme = Gtk.CssProvider()
+        p_theme.load_from_path(BREEZE_GTK3_CSS)
+
+    def eval_gtk3(nodes, state=Gtk.StateFlags.NORMAL):
+        path = Gtk.WidgetPath()
+        ctx = Gtk.StyleContext()
+        for tag, classes in nodes:
+            idx = path.append_type(Gtk.Button if tag == 'button' else Gtk.Widget)
+            path.iter_set_object_name(idx, tag)
+            for cls in classes:
+                path.iter_add_class(idx, cls)
+        ctx.set_path(path)
+        ctx.set_state(state)
+        if p_theme is not None:
+            ctx.add_provider(p_theme, Gtk.STYLE_PROVIDER_PRIORITY_THEME)
+        ctx.add_provider(p_colors, Gtk.STYLE_PROVIDER_PRIORITY_USER - 1)
+        ctx.add_provider(p_user, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        return ctx.get_property('background-color', state), ctx.get_property('border-top-color', state)
+
+    reg_bg, _ = eval_gtk3([('window', ()), ('button', ('text-button',))])
+    if reg_bg.alpha <= 0.5:
+        raise AssertionError('GTK 3 live StyleContext: regular button.text-button must be opaque, got %s' % reg_bg.to_string())
+
+    for cls_set in (('text-button',), ('image-button',), ('toggle',), ('toggle', 'popup'), ('image-button', 'titlebutton', 'close')):
+        hbg, hbc = eval_gtk3([('window', ()), ('headerbar', ()), ('button', cls_set)])
+        if hbg.alpha != 0.0 or hbc.alpha != 0.0:
+            raise AssertionError(
+                'GTK 3 live StyleContext: headerbar button.%s must have transparent rest bg/border, got bg=%s border=%s'
+                % ('.'.join(cls_set), hbg.to_string(), hbc.to_string())
+            )
+
+    hhov_bg, _ = eval_gtk3([('window', ()), ('headerbar', ()), ('button', ('text-button',))], state=Gtk.StateFlags.PRELIGHT)
+    if not (0.0 < hhov_bg.alpha < 0.2):
+        raise AssertionError('GTK 3 live StyleContext: headerbar button:hover expected subtle wash, got %s' % hhov_bg.to_string())
+
+    hraised_bg, _ = eval_gtk3([('window', ()), ('headerbar', ()), ('button', ('text-button', 'raised'))])
+    if hraised_bg.alpha <= 0.5:
+        raise AssertionError('GTK 3 live StyleContext: headerbar button.raised must stay sculpted, got %s' % hraised_bg.to_string())
+
+    hpri_bg, _ = eval_gtk3([('window', ()), ('headerbar', ()), ('button', ('text-button', 'suggested-action'))])
+    if abs(hpri_bg.red * 255 - 47) > 1 or abs(hpri_bg.blue * 255 - 223) > 1:
+        raise AssertionError('GTK 3 live StyleContext: headerbar button.suggested-action expected #2f6fdf, got %s' % hpri_bg.to_string())
+
+    for pop_nodes in (
+        [('window', ()), ('popover', ('menu',)), ('modelbutton', ())],
+        [('window', ()), ('popover', ()), ('modelbutton', ('flat',))],
+    ):
+        _, mb_bc = eval_gtk3(pop_nodes, state=Gtk.StateFlags.PRELIGHT)
+        if mb_bc.alpha != 0.0:
+            raise AssertionError('GTK 3 live StyleContext: %s:hover must have transparent border-color, got %s' % (pop_nodes, mb_bc.to_string()))
+
+    sb_bg, _ = eval_gtk3([('window', ()), ('spinbutton', ('horizontal',)), ('button', ('image-button',))])
+    if sb_bg.alpha != 0.0:
+        raise AssertionError('GTK 3 live StyleContext: spinbutton step button must stay transparent, got %s' % sb_bg.to_string())
+
+    lnk_bg, _ = eval_gtk3([('window', ()), ('button', ('text-button', 'link'))], state=Gtk.StateFlags.LINK)
+    if lnk_bg.alpha != 0.0:
+        raise AssertionError('GTK 3 live StyleContext: button.link must stay transparent, got %s' % lnk_bg.to_string())
+
+    return True
 
 
 def main():
@@ -641,9 +1301,10 @@ def main():
     verify_common_contracts('gtk-3.0/plasma-fusion.css', raw3, def3, rules3, is_gtk4=False)
     verify_common_contracts('gtk-4.0/plasma-fusion.css', raw4, def4, rules4, is_gtk4=True)
 
+    live3 = verify_gtk3_live_style_context()
     rc3 = run_check_css('3.0', GTK3_CSS)
     rc4 = run_check_css('4.0', GTK4_CSS)
-    print('check_luxury_css: ok (gtk-3.0 rc=%d, gtk-4.0 rc=%d)' % (rc3, rc4))
+    print('check_luxury_css: ok (gtk-3.0 rc=%d live=%s, gtk-4.0 rc=%d)' % (rc3, live3, rc4))
     return 0
 
 
