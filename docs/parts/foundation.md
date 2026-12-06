@@ -567,8 +567,8 @@ aspect ratios and startup backgrounds), `session-dark/`, `session-light/` (every
 - **Device setup (lead, `tools/device/fusion-config.sh` and `fusion-restore.sh`)** — **open:** write
   `~/.config/plasma-workspace/env/plasma-fusion.sh` with `export QT_NO_SYNTHESIZED_BOLD=1` (see
   Fonts, "Synthetic bold"), back up/restore it like the other files, and tell the user to log out and
-  in. Without it every bold Qt label and the 800 window titles are drawn a third heavier than the
-  design.
+  in. Without it every bold Qt label (>= 700, while Stage 1 moved window titles to 600 SemiBold) is
+  drawn a third heavier than the design.
 - **Global Theme / device setup (lookandfeel, `tools/device/fusion-config.sh`)** — all done by
   that part as of the review (checked in the integrated review runs `rfd-1`/`rfd-2`):
   - own `contents/logout/` readable in Light (done);

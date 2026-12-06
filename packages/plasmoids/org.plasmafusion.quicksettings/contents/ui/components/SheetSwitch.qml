@@ -39,10 +39,11 @@ Rectangle {
         }
     }
 
-    SpecularRim {
+    FusionSpecularRim {
         objectName: "sheet-switch-rim"
         anchors.fill: parent
         radius: parent.radius
+        inset: parent.border.color.a > 0 ? parent.border.width : 0
         color: sheetSwitch.pal.rimColor(sheetSwitch.pal.surfaceRimAlpha)
         opacity: sheetSwitch.anyDown ? 0 : 1
         Behavior on opacity {
@@ -71,10 +72,11 @@ Rectangle {
                 easing.bezierCurve: sheetSwitch.pal.motion.standardCurve
             }
         }
-        SpecularRim {
+        FusionSpecularRim {
             objectName: "sheet-switch-pill-rim"
             anchors.fill: parent
             radius: 18
+            inset: parent.border.width
             color: sheetSwitch.pal.rimColor(sheetSwitch.pal.controlRimAlpha)
         }
     }

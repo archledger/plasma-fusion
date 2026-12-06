@@ -1559,10 +1559,12 @@ reduced motion synchronous:
   `clampContrastBg()` preserving at least `4.55:1` contrast against `#ffffff` (`accentText`) for
   any custom `Kirigami.Theme.highlightColor` across rest, hover and press stops. `glass` syncs from
   `Plasmoid.configuration.glass` on both `Backend.pal` and `PopupContent.pal`.
-- **Specular rims and tactile surfaces (`SpecularRim.qml`)**: `Tile`, `TextButton`, `IconButton`,
+- **Specular rims and tactile surfaces (`FusionSpecularRim.qml`)**: `Tile`, `TextButton`, `IconButton`,
   `FusionSwitch`, `SheetSwitch`, `FusionSlider` (tablet bar), `NotificationCard`, `batteryChip`,
-  `mediaCard` and `TopBar` pills draw vertical gradients with a clipped top crescent specular rim
-  (`QtQuick.Shapes`) that hugs rounded corners without side or bottom bleed. On press, `Tile`,
+  `mediaCard` and `TopBar` pills draw vertical gradients with the shared curved top crescent
+  specular rim (`packages/common/FusionSpecularRim.qml`, `QtQuick.Shapes` `Shape.CurveRenderer`,
+  inset inside bordered `1 px` controls) that hugs rounded corners without side or bottom bleed.
+  On press, `Tile`,
   `TextButton`, `IconButton` and `SheetSwitch` compress to `scale: 0.97` (`Motion.pressScale` /
   `tactileCurve`), swap the top rim for a subtle inner press shadow, and restore cleanly;
   `FusionSwitch` elongates its circular thumb by `+4 px` on press and snaps back on release.
@@ -1580,6 +1582,6 @@ reduced motion synchronous:
   `WifiPage` signal and link rates, `NotificationCard` job `%1%` and relative timestamps, and
   `QuickSettingsMain` media seek clocks (alongside existing `TopBar` and `batteryChip` readouts).
 
-Verification: `tests/luxury_motion_test.py` (93 Factor=1 checks and 91 Factor=0 checks, 0
+Verification: `tests/luxury_motion_test.py` (120 Factor=1 checks and 115 Factor=0 checks, 0
 warnings) and extended `tests/pages_test.py` (57 checks, including `DisplayPage` touch targets and
 tabular numerals).

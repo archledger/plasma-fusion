@@ -67,7 +67,7 @@ undo the user's font size or cursor at every switch. `tools/device/fusion-config
 once instead (section 1b, marker `plasmafusionrc [Setup] FontsAndCursor=done`; `--fonts` sets
 them again): kdeglobals [General] font, menuFont, toolBarFont
 `Manrope,9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0` (13 px), smallestReadableFont
-`Manrope,9,-1,5,400,…` (12 px), [WM] activeFont `Manrope,10.5,-1,5,800,…` (14 px ExtraBold), and
+`Manrope,9,-1,5,400,…` (12 px), [WM] activeFont `Manrope,10.5,-1,5,600,…` (14 px SemiBold), and
 the cursor theme PlasmaFusion-cursors through `plasma-apply-cursortheme`. Sessions configured by
 an earlier version keep Manrope in `kdedefaults` (a theme apply never clears that file), and
 KConfig does not write a user key equal to it, so nothing changes for them. The Qt 6.11 font

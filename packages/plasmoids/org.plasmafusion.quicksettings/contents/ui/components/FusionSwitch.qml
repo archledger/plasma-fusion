@@ -59,10 +59,11 @@ T.Switch {
             }
         }
 
-        SpecularRim {
+        FusionSpecularRim {
             objectName: "switch-rim"
             anchors.fill: parent
             radius: parent.radius
+            inset: parent.border.width
             color: control.pal.rimColor(control.checked ? 0.26 : control.pal.controlRimAlpha * 0.65)
         }
 

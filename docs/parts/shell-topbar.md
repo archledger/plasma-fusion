@@ -1140,7 +1140,8 @@ the lead directly.
   text colour) and the focus rings follow the user's accent; the pill's colour, the dots' width and
   colour animate with `Motion` tokens (`WorkspaceDots` morphs via `standardCurve`, snapping at `0 ms`
   when `Motion.reduced`). `clockpill` pill and `LayoutMenu` rows carry `1 px` top specular rims, and
-  `WorldClocks` and `CalendarView` live time/date strings enable tabular numerals (`tnum`).
+  `WorldClocks` and `CalendarView` live time/date strings enable tabular numerals (`tnum`), and Light
+  `CalendarView` secondary/tertiary labels use `#454d63` (`>= 7.3:1` WCAG AA contrast on frosted pop-ups).
 - Settings page: the three combo boxes take their index from the model itself (`indexOfValue()` is -1
   until the model is read, which left them on their first entry); the combo, text field and spin box
   have accessible names.

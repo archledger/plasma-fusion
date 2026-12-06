@@ -75,6 +75,42 @@ def check(condition, message):
 
 
 check(root.property("selectedDate").date() == now.date(), "opens on today's selected day")
+
+
+def _lin(channel):
+    return channel / 12.92 if channel <= 0.03928 else ((channel + 0.055) / 1.055) ** 2.4
+
+
+def _rel_lum(rgb):
+    return 0.2126 * _lin(rgb[0]) + 0.7152 * _lin(rgb[1]) + 0.0722 * _lin(rgb[2])
+
+
+def _hex_rgb(hx):
+    s = hx.lstrip("#")
+    return tuple(int(s[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+
+
+def _over_glass(fg_hex, alpha, bg_hex):
+    f, b = _hex_rgb(fg_hex), _hex_rgb(bg_hex)
+    return tuple(f[i] * alpha + b[i] * (1.0 - alpha) for i in range(3))
+
+
+def _contrast_ratio(fg_rgb, bg_rgb):
+    l1, l2 = _rel_lum(fg_rgb), _rel_lum(bg_rgb)
+    if l1 < l2:
+        l1, l2 = l2, l1
+    return (l1 + 0.05) / (l2 + 0.05)
+
+
+for _prop in ("tertiary", "secondary"):
+    _col = root.property(_prop)
+    _rgb = (_col.redF(), _col.greenF(), _col.blueF())
+    for _bg_label, _bg_hex in (("Dusk Ridge sky #5a7fd6", "#5a7fd6"), ("Dusk Ridge amber #f2a65a", "#f2a65a")):
+        _ratio = _contrast_ratio(_rgb, _over_glass("#ffffff", 0.88, _bg_hex))
+        check(_ratio >= 4.5,
+              f"Light CalendarView.{_prop} ({_col.name()}) >= 4.5:1 over 0.88 white on {_bg_label} ({_ratio:.2f}:1)")
+    check(_col.name().lower() == "#454d63",
+          f"Light CalendarView.{_prop} matches canonical #454d63 (got {_col.name()})")
 QTest.keyClick(view, Qt.Key_Right)
 check(root.property("selectedDate").date() == now.date().addDays(1), "Right moves the selected day, not an entire month")
 QTest.keyClick(view, Qt.Key_Down)

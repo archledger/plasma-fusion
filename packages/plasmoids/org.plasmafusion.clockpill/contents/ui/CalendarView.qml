@@ -89,8 +89,8 @@ FocusScope {
 
     // Board colours (Main / MainLight calendar and weather cards).
     readonly property color textColor: Kirigami.Theme.textColor
-    readonly property color secondary: dark ? "#a3abc2" : "#5b6278"
-    readonly property color tertiary: dark ? "#8f98b3" : "#6b7288"
+    readonly property color secondary: dark ? "#a3abc2" : "#454d63"
+    readonly property color tertiary: dark ? "#8f98b3" : "#454d63"
     readonly property color dayColor: dark ? "#dfe3ee" : "#2a3044"
     // The user's accent (decision 3).
     FusionAccent {

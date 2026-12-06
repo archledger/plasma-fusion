@@ -69,6 +69,7 @@ T.AbstractButton {
         }
 
         Rectangle {
+            id: pillSurface
             // The drawing, not the target: touch mode's 44 px box keeps a text-height pill inside.
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width
@@ -132,12 +133,13 @@ T.AbstractButton {
             }
         }
 
-        SpecularRim {
+        FusionSpecularRim {
             objectName: "button-rim"
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width
             height: button.drawnHeight
             radius: button.radius
+            inset: pillSurface.border.width
             color: button.pal.rimColor((button.primary || button.destructive) ? 0.28 : button.pal.controlRimAlpha)
             opacity: (!button.down && button.fill.a > 0.01) ? 1 : 0
             Behavior on opacity {
@@ -146,12 +148,13 @@ T.AbstractButton {
             }
         }
 
-        SpecularRim {
+        FusionSpecularRim {
             objectName: "button-press-inset"
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width
             height: button.drawnHeight
             radius: button.radius
+            inset: pillSurface.border.width
             thickness: 1.5
             color: button.pal.innerPressShadow
             opacity: (button.down && button.fill.a > 0.01) ? 1 : 0

@@ -145,7 +145,7 @@ T.Slider {
                 }
             }
 
-            SpecularRim {
+            FusionSpecularRim {
                 objectName: "slider-bar-rim"
                 anchors.fill: parent
                 radius: parent.radius

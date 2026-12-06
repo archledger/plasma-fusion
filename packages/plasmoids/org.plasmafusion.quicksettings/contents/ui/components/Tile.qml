@@ -186,10 +186,11 @@ Item {
             }
         }
 
-        SpecularRim {
+        FusionSpecularRim {
             objectName: "specular-rim"
             anchors.fill: parent
             radius: tile.radius
+            inset: surface.border.width
             color: tile.pal.rimColor(tile.checked ? 0.28 : tile.pal.surfaceRimAlpha)
             opacity: tile.pressed ? 0 : 1
             Behavior on opacity {
@@ -198,10 +199,11 @@ Item {
             }
         }
 
-        SpecularRim {
+        FusionSpecularRim {
             objectName: "press-inset"
             anchors.fill: parent
             radius: tile.radius
+            inset: surface.border.width
             thickness: 1.5
             color: tile.pal.innerPressShadow
             opacity: tile.pressed ? 1 : 0

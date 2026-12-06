@@ -194,10 +194,11 @@ Rectangle {
         }
     }
 
-    SpecularRim {
+    FusionSpecularRim {
         objectName: "notification-card-rim"
         anchors.fill: parent
         radius: card.radius
+        inset: card.border.color.a > 0 ? card.border.width : 0
         color: card.pal.rimColor(card.pal.surfaceRimAlpha)
         visible: card.usingDefaultSurface || !card.pal.dark
     }

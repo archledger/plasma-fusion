@@ -282,11 +282,11 @@ Item {
                         enabled: bar.pal.motion.animate
                         ColorAnimation { duration: bar.pal.motion.hover }
                     }
-                    SpecularRim {
+                    FusionSpecularRim {
                         objectName: "topbar-keyboard-rim"
                         anchors.fill: parent
                         radius: parent.radius
-                        color: bar.pal.rimColor(bar.pal.controlRimAlpha)
+                        color: bar.pal.rimColor((bar.backend.tabletPolicy && bar.backend.tabletPolicy.oskVisible) ? 0.28 : bar.pal.controlRimAlpha)
                         visible: !keyboardButton.down
                     }
                     FocusRing {
@@ -351,10 +351,11 @@ Item {
                         enabled: bar.pal.motion.animate
                         ColorAnimation { duration: bar.pal.motion.hover }
                     }
-                    SpecularRim {
+                    FusionSpecularRim {
                         objectName: "topbar-pill-rim"
                         anchors.fill: parent
                         radius: parent.radius
+                        inset: parent.border.color.a > 0 ? parent.border.width : 0
                         color: bar.pal.rimColor(bar.pal.controlRimAlpha)
                         visible: !pill.down
                     }

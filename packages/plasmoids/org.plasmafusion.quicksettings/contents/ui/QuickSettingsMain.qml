@@ -105,10 +105,11 @@ ColumnLayout {
                     }
                 }
             }
-            SpecularRim {
+            FusionSpecularRim {
                 objectName: "battery-chip-rim"
                 anchors.fill: parent
                 radius: parent.radius
+                inset: parent.border.width
                 color: page.pal.rimColor(page.pal.controlRimAlpha)
             }
             Accessible.role: Accessible.Button
@@ -1314,10 +1315,11 @@ ColumnLayout {
             GradientStop { position: 1.0; color: page.pal.cardSurfaceBottom }
         }
 
-        SpecularRim {
+        FusionSpecularRim {
             objectName: "media-card-rim"
             anchors.fill: parent
             radius: parent.radius
+            inset: parent.border.width
             color: page.pal.rimColor(page.pal.surfaceRimAlpha)
         }
 

@@ -575,8 +575,8 @@ def menubaritem(v):
     for that accent). Dark: the board's white on a white .10 pill (about 14:1). Light: the
     board's grey pill would give white on light grey (1.3:1), so the light pill is the accent
     (Selection background), on which the Selection foreground is readable by definition,
-    darkened by the light boards' ink at .10 (hover) and .18 (open menu): white on it is
-    5.4:1 and 6.0:1.
+    darkened by a vertical gradient of the light boards' ink at .08/.14 (hover) and .16/.22
+    (open menu): white on it is 5.2:1 to 5.7:1 and 5.9:1 to 6.4:1.
     """
     doc = Doc("widgets/menubaritem")
     stretch_hint(doc)

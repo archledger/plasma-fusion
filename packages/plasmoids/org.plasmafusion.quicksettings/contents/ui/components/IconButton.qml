@@ -65,6 +65,7 @@ T.AbstractButton {
         }
 
         Rectangle {
+            id: circleSurface
             x: bgItem.circleX
             y: bgItem.circleY
             width: bgItem.circleWidth
@@ -108,13 +109,14 @@ T.AbstractButton {
             }
         }
 
-        SpecularRim {
+        FusionSpecularRim {
             objectName: "icon-button-rim"
             x: bgItem.circleX
             y: bgItem.circleY
             width: bgItem.circleWidth
             height: bgItem.circleHeight
             radius: height / 2
+            inset: circleSurface.border.width
             color: button.pal.rimColor(button.toggleOn ? 0.28 : button.pal.controlRimAlpha)
             opacity: (!button.down && bgItem.hasSurface) ? 1 : 0
             Behavior on opacity {

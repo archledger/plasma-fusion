@@ -255,8 +255,8 @@ ones (mean difference below 1.2 of 255 per channel).
 
 Curved top-edge specular crescent drawn with `QtQuick.Shapes` (`Shape.CurveRenderer`) so rounded
 pills, tiles, and circular buttons get an anti-aliased `1 px` top rim with zero horizontal corner
-protrusion. Auto-insets inside visible parent `Rectangle` borders (`inset`, overridable for sibling
-ring overlays) and adjusts the crescent radius accordingly. Used across launcher, dock, topbar,
+protrusion. Supports `inset` (`anchors.margins`, defaulting to `0`) for bordered `1 px` controls,
+adjusting the crescent radius accordingly. Used across launcher, dock, topbar, quicksettings,
 livechips, meters, and pen controls.
 
 ## FusionLaunchZoom (TABLET2 M1, 2026-10-01)

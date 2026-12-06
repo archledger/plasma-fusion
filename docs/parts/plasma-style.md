@@ -125,7 +125,7 @@ fit, alignment center, thickness (height) 88, hiding dodgewindows, opacity trans
   An applet with `Plasmoid.constraintHints: Plasmoid.CanFillArea` (the containment then gives it
   no top/bottom margins) gets all 88 rows and can grow icons into the headroom; its visible dock
   starts at y 16 of its own height.
-- Dock shadow 0 18 44 at .35 (light rgba(20,24,39,.14)) is a KWin window shadow computed for the
+- Dock shadow (0 18 44 rgba(0,0,0,.48) + 0 3 10 rgba(0,0,0,.34); light 0 18 44 rgba(20,24,39,.15) + 0 3 10 rgba(20,24,39,.09)) is a KWin window shadow computed for the
   72 px dock, not for the panel window: `shadow-hint-top-margin` is 21 (37 - 16 headroom).
   PanelShadows is one shadow set for all panels and the full-width top bar only ever receives the
   `shadow-bottom` tile, so that tile is transparent and the dock's bottom shadow is carried by two

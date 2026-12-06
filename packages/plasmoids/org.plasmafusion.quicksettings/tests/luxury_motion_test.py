@@ -21,11 +21,14 @@ Verifies (both AnimationDurationFactor=1 and AnimationDurationFactor=0):
 """
 
 import argparse
+import filecmp
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
+import time
 
 os.environ["QT_QPA_OFFSCREEN_NO_GLX"] = "1"
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
@@ -68,6 +71,93 @@ def over(fg_hex, alpha, bg_hex):
             fg * alpha + bg * (1.0 - alpha),
             fb * alpha + bb * (1.0 - alpha))
 
+
+RIM_HELPERS = """
+    function _findShapeChild(item) {
+        if (!item) return null;
+        if (item.preferredRendererType !== undefined) return item;
+        const children = item.children || [];
+        for (let i = 0; i < children.length; ++i) {
+            const hit = _findShapeChild(children[i]);
+            if (hit) return hit;
+        }
+        return null;
+    }
+
+    function _findRimHostRect(rim) {
+        if (!rim || !rim.parent) return null;
+        if (rim.parent.radius !== undefined) return rim.parent;
+        const siblings = rim.parent.children || [];
+        for (let i = 0; i < siblings.length; ++i) {
+            const c = siblings[i];
+            if (c && c !== rim && c.radius !== undefined
+                    && Math.abs(c.x - rim.x) < 0.5 && Math.abs(c.y - rim.y) < 0.5
+                    && Math.abs(c.width - rim.width) < 0.5 && Math.abs(c.height - rim.height) < 0.5
+                    && c.gradient && c.gradient.stops && c.gradient.stops.length > 0) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    function inspectRim(containerName, rimName, expectedBorder) {
+        const container = findByName(root, containerName);
+        const rim = rimName ? findByName(container, rimName) : null;
+        if (!rim) return { exists: false, inside: false, reason: "missing rim" };
+        const hostRect = _findRimHostRect(rim);
+        if (!hostRect) return { exists: false, inside: false, reason: "missing hostRect" };
+        const sc = _findShapeChild(rim);
+        const curveRenderer = !!(sc && sc.preferredRendererType === Shape.CurveRenderer);
+        let pathStr = "";
+        if (sc && sc.data) {
+            for (let i = 0; i < sc.data.length; ++i) {
+                const sp = sc.data[i];
+                if (sp && sp.pathElements && sp.pathElements.length > 0 && sp.pathElements[0].path !== undefined) {
+                    pathStr = String(sp.pathElements[0].path);
+                    break;
+                }
+            }
+        }
+        const pb = expectedBorder;
+        const rimInset = rim.inset !== undefined ? Number(rim.inset) : -1;
+        const sOrigin = sc ? sc.mapToItem(hostRect, 0, 0) : rim.mapToItem(hostRect, 0, 0);
+        const effW = sc ? sc.width : rim.width;
+        const effH = sc ? sc.height : rim.height;
+        const effR = rimInset >= 0 ? Math.max(0, (rim.radius || 0) - rimInset) : (rim.radius || 0);
+        const hostR = hostRect.radius !== undefined ? hostRect.radius : 0;
+        const sizeReady = hostRect.width > 2 && hostRect.height > 2;
+        const boundsOk = !sizeReady || (
+                    Math.abs(sOrigin.x - pb) < 0.01
+                    && Math.abs(sOrigin.y - pb) < 0.01
+                    && effW <= hostRect.width - 2 * pb + 0.01
+                    && effH <= hostRect.height - 2 * pb + 0.01
+                    && effR <= Math.max(0, hostR - pb) + 0.01);
+        const inside = rimInset >= 0
+                    && Math.abs(rimInset - pb) < 0.01
+                    && boundsOk
+                    && curveRenderer
+                    && (!sizeReady || pathStr.indexOf("A ") !== -1);
+        return {
+            exists: true,
+            visible: rim.visible,
+            inset: rimInset,
+            expectedBorder: pb,
+            sx: sOrigin.x,
+            sy: sOrigin.y,
+            sw: effW,
+            sh: effH,
+            hw: hostRect.width,
+            hh: hostRect.height,
+            effR: effR,
+            hostR: hostR,
+            curveRenderer: curveRenderer,
+            hasArc: pathStr.indexOf("A ") !== -1,
+            path: pathStr,
+            alpha: rim.color ? rim.color.a : -1,
+            inside: inside
+        };
+    }
+"""
 
 CONTROLS_HARNESS = """
 import QtQuick
@@ -169,6 +259,7 @@ Item {
             pw: rim.parent.width
         };
     }
+%(rim_helpers)s
 
     function _findGradStops(item) {
         if (!item) return null;
@@ -406,6 +497,7 @@ Item {
 
 POPUP_HARNESS = """
 import QtQuick
+import QtQuick.Shapes
 import org.kde.kirigami as Kirigami
 import "%(ui)s"
 import "%(ui)s/components"
@@ -453,7 +545,7 @@ Item {
         }
         return hits;
     }
-
+%(rim_helpers)s
     Binding { target: backend.pal; property: "glass"; value: "full" }
 
     Backend {
@@ -520,6 +612,22 @@ def run_factor(stage_home, factor):
         if not ok:
             failures.append(msg)
 
+    if factor == 1:
+        qs_pkg = ROOT / "packages/plasmoids/org.plasmafusion.quicksettings"
+        common_rim = ROOT / "packages/common/FusionSpecularRim.qml"
+        staged_rim = ui / "components/FusionSpecularRim.qml"
+        check(not (qs_pkg / "contents/ui/components/SpecularRim.qml").exists()
+              and not (ui / "components/SpecularRim.qml").exists(),
+              "quicksettings removes local SpecularRim.qml in source and stage")
+        check(staged_rim.is_file() and filecmp.cmp(common_rim, staged_rim, shallow=False),
+              "staged quicksettings FusionSpecularRim.qml matches canonical packages/common/FusionSpecularRim.qml")
+        stale_refs = []
+        for qml_file in sorted((qs_pkg / "contents").rglob("*.qml")):
+            txt = qml_file.read_text(encoding="utf-8")
+            if re.search(r"(?<!Fusion)\bSpecularRim\b", txt):
+                stale_refs.append(str(qml_file.relative_to(qs_pkg)))
+        check(not stale_refs, f"quicksettings source has zero stale SpecularRim references ({stale_refs})")
+
     def items(item: QQuickItem):
         yield item
         for ch in item.childItems():
@@ -581,7 +689,7 @@ def run_factor(stage_home, factor):
 
     def load_qml(qml_text):
         tmp = tempfile.NamedTemporaryFile("w", suffix=".qml", delete=False)
-        tmp.write(qml_text % {"ui": ui.as_uri()})
+        tmp.write(qml_text % {"ui": ui.as_uri(), "rim_helpers": RIM_HELPERS})
         tmp.close()
         view = QQuickView()
         view.engine().warnings.connect(lambda errs: qml_warnings.extend(e.toString() for e in errs))
@@ -782,6 +890,52 @@ def run_factor(stage_home, factor):
     check(bool(bar_info and bar_info["ok"]),
           f"factor {factor}: slider-bar-rim lives inside dimmed fill bar ({bar_info})")
 
+    # Canonical FusionSpecularRim containment & inset checks across bordered/borderless/circular controls
+    for cname, rname, expected_border, label in (
+        ("lightTile", "specular-rim", 1, "Light unchecked Tile specular-rim"),
+        ("brightCheckedTile", "specular-rim", 0, "Checked Tile specular-rim"),
+        ("secondaryBtn", "button-rim", 1, "Secondary TextButton button-rim"),
+        ("primaryBtn", "button-rim", 0, "Primary TextButton button-rim"),
+        ("iconBtn", "icon-button-rim", 1, "Circular IconButton icon-button-rim"),
+        ("fusionSwitch", "switch-rim", 1, "Checked FusionSwitch switch-rim" if sw.property("checked") else "Unchecked FusionSwitch switch-rim"),
+        ("sheetSwitch", "sheet-switch-rim", 1, "SheetSwitch outer sheet-switch-rim"),
+        ("sheetSwitch", "sheet-switch-pill-rim", 1, "Light SheetSwitch active pill rim"),
+        ("dimBarSlider", "slider-bar-rim", 0, "Borderless FusionSlider tablet bar rim"),
+        ("jobCard", "notification-card-rim", 1, "NotificationCard notification-card-rim"),
+    ):
+        if cname == "fusionSwitch":
+            expected_border = 0 if sw.property("checked") else 1
+        rinfo = js_call(root, "inspectRim", cname, rname, expected_border)
+        check(bool(rinfo and rinfo["inside"]),
+              f"factor {factor}: {label} uses FusionSpecularRim with inset={expected_border} inside bounds ({rinfo})")
+        if cname == "iconBtn":
+            arcs = (rinfo or {}).get("path", "").split("A ")
+            check(len(arcs) >= 3 and " L " not in arcs[1],
+                  f"factor {factor}: circular IconButton uses flatTop circle guard without degenerate L ({arcs[1] if len(arcs) > 1 else ''})")
+
+    # Press inset on bordered Tile & TextButton must also stay inside 1 px border; unchecked FusionSwitch = inset 1
+    QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, tile_center)
+    QTest.qWait(120 if factor == 1 else 20)
+    tile_press_info = js_call(root, "inspectRim", "lightTile", "press-inset", 1)
+    check(bool(tile_press_info and tile_press_info["inside"]),
+          f"factor {factor}: Light Tile press-inset stays inside 1 px border ({tile_press_info})")
+    QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, tile_center)
+    QTest.qWait(140 if factor == 1 else 20)
+
+    QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, pt_center(sec_btn))
+    QTest.qWait(120 if factor == 1 else 20)
+    sec_press_info = js_call(root, "inspectRim", "secondaryBtn", "button-press-inset", 1)
+    check(bool(sec_press_info and sec_press_info["inside"]),
+          f"factor {factor}: Secondary TextButton button-press-inset stays inside 1 px border ({sec_press_info})")
+    QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, pt_center(sec_btn))
+    QTest.qWait(140 if factor == 1 else 20)
+
+    QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, pt_center(sw))
+    QTest.qWait(120 if factor == 1 else 10)
+    sw_off_info = js_call(root, "inspectRim", "fusionSwitch", "switch-rim", 1)
+    check(bool(sw_off_info and sw_off_info["inside"]),
+          f"factor {factor}: Unchecked FusionSwitch switch-rim insets 1 px inside border ({sw_off_info})")
+
     view.close()
 
     # ---- 2. PopupContent choreography, TopBar, QuickSettingsMain & Factor=0 snap ----
@@ -806,6 +960,49 @@ def run_factor(stage_home, factor):
     seek_count = js_call(proot, "countTnumText", "popupContent", "0:00")
     check(seek_count is not None and int(seek_count) >= 2,
           f"factor {factor}: QuickSettingsMain media seek timestamps use tnum=1 (count={seek_count})")
+
+    # TopBar & QuickSettingsMain FusionSpecularRim containment and keyboardButton OSK active rim alpha
+    pill_closed = js_call(proot, "inspectRim", "topBar", "topbar-pill-rim", 0)
+    check(bool(pill_closed and pill_closed["inside"] and pill_closed["hasArc"]),
+          f"factor {factor}: closed TopBar pill rim uses FusionSpecularRim with inset=0 ({pill_closed})")
+    top_bar.setProperty("popupOpen", True)
+    QTest.qWait(20)
+    pill_open = js_call(proot, "inspectRim", "topBar", "topbar-pill-rim", 1)
+    check(bool(pill_open and pill_open["inside"] and pill_open["hasArc"]),
+          f"factor {factor}: open TopBar pill rim insets 1 px inside pillOpenEdge border ({pill_open})")
+    top_bar.setProperty("popupOpen", False)
+    QTest.qWait(10)
+
+    started_tp = time.monotonic()
+    while backend.property("tabletPolicy") is None and time.monotonic() - started_tp < 2.0:
+        QTest.qWait(10)
+    tp = backend.property("tabletPolicy")
+    check(tp is not None, f"factor {factor}: Backend tabletPolicy loaded for TopBar keyboardButton check")
+    if tp is not None:
+        top_bar.setProperty("tablet", True)
+        tp.setProperty("oskAvailable", True)
+        tp.setProperty("oskVisible", False)
+        QTest.qWait(20)
+        kb_off = js_call(proot, "inspectRim", "topBar", "topbar-keyboard-rim", 0)
+        pal_rim_alpha = float(evaluated(top_bar, "pal.controlRimAlpha"))
+        check(bool(kb_off and kb_off["inside"] and kb_off["hasArc"] and abs(kb_off["alpha"] - pal_rim_alpha) < 0.02),
+              f"factor {factor}: TopBar keyboardButton (oskVisible=false) uses inset=0 and controlRimAlpha ({kb_off})")
+        tp.setProperty("oskVisible", True)
+        QTest.qWait(20)
+        kb_on = js_call(proot, "inspectRim", "topBar", "topbar-keyboard-rim", 0)
+        check(bool(kb_on and kb_on["inside"] and kb_on["hasArc"] and abs(kb_on["alpha"] - 0.28) < 0.02),
+              f"factor {factor}: TopBar keyboardButton (oskVisible=true) lowers rim alpha to 0.28 ({kb_on})")
+        tp.setProperty("oskVisible", False)
+        tp.setProperty("oskAvailable", False)
+        top_bar.setProperty("tablet", False)
+        QTest.qWait(10)
+
+    if main_page is not None:
+        for rname, label in (("battery-chip-rim", "QuickSettingsMain batteryChip"),
+                             ("media-card-rim", "QuickSettingsMain mediaCard")):
+            info = js_call(proot, "inspectRim", "popupContent", rname, 1)
+            check(bool(info and info["inside"]),
+                  f"factor {factor}: {label} {rname} uses FusionSpecularRim with inset=1 ({info})")
 
     if main_page and page_area and sub_loader and clip_loader:
         # Initial state clean
