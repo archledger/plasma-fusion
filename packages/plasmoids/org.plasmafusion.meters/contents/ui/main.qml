@@ -529,6 +529,15 @@ PlasmoidItem {
                 enabled: motion.animate
                 ColorAnimation { duration: motion.hover }
             }
+
+            Rectangle {
+                x: Math.max(6, Math.round(parent.radius * 0.45))
+                y: 1
+                width: Math.max(0, parent.width - 2 * x)
+                height: 1
+                color: root.dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.85)
+                visible: !pill.pressed
+            }
         }
 
         Row {

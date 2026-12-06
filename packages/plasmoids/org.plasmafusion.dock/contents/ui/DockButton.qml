@@ -88,25 +88,41 @@ Item {
         height: button.tile
         radius: Math.round(button.tile * 13 / 48)
         antialiasing: true
-        color: {
-            if (button.active || button.dropHighlight > 0) {
-                return button.pal.activeFill;
+        border.width: (button.active || button.dropHighlight > 0) ? 0 : 1
+        border.color: button.pal.buttonBorder
+        gradient: Gradient {
+            GradientStop {
+                position: 0.0
+                color: (button.active || button.dropHighlight > 0) ? button.pal.activeFill
+                     : mouse.pressed ? button.pal.buttonPressedTop
+                     : (button.hovered ? button.pal.buttonHoverTop : button.pal.buttonGradientTop)
             }
-            if (mouse.pressed) {
-                return button.pal.buttonPressed;
+            GradientStop {
+                position: 1.0
+                color: (button.active || button.dropHighlight > 0) ? button.pal.activeFill
+                     : mouse.pressed ? button.pal.buttonPressedBottom
+                     : (button.hovered ? button.pal.buttonHoverBottom : button.pal.buttonGradientBottom)
             }
-            return button.hovered ? button.pal.buttonHover : button.pal.buttonFill;
-        }
-
-        Behavior on color {
-            enabled: button.motion.animate
-            ColorAnimation { duration: button.motion.hover }
         }
         // Press feedback: 0.94 (TABLET 4.4).
         scale: mouse.pressed ? 0.94 : 1
         Behavior on scale {
             enabled: button.motion.animate
-            NumberAnimation { duration: button.motion.pressScale; easing.type: button.motion.standardEasing }
+            NumberAnimation {
+                duration: button.motion.pressScale
+                easing.type: button.motion.bezierEasing
+                easing.bezierCurve: button.motion.tactileCurve
+            }
+        }
+
+        Rectangle {
+            objectName: "dockButtonRim"
+            x: Math.max(4, Math.round(parent.radius * 0.4))
+            y: 1
+            width: Math.max(0, parent.width - 2 * x)
+            height: 1
+            color: (button.active || button.dropHighlight > 0) ? Qt.rgba(1, 1, 1, 0.22) : button.pal.buttonRim
+            visible: !mouse.pressed
         }
     }
 

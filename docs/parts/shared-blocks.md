@@ -234,10 +234,12 @@ is active. An icon given as a file path or a `QIcon` without `iconName` counts a
 
 The soft drop shadow under tiles, knobs and dock icons: an Item that fills the shadowed item, with
 `offset`, `blur` (falloff width outside the box, px), `spread` (grows the box, px) and `radius`
-(corner radius), drawn by one `ShaderEffect` (`shaders/fusionshadow.frag`: the rounded-box signed
-distance, alpha 1 inside and `(1 - smoothstep(0, blur, d))^2` outside). Used by the launcher's
-AppTile and TabletSheet tiles, the tablet home screen's tiles, the dock's TaskItem and the quick
-settings' FusionSlider knob, in place of QtQuick.Effects' `RectangularShadow`.
+(corner radius), plus optional dual-layer contact shadow properties (`contactOffset`,
+`contactBlur`, `contactSpread`, `contactColor`, defaulting to transparent so single-layer callers
+pay no extra draw pass), drawn by `ShaderEffect` (`shaders/fusionshadow.frag`: the rounded-box
+signed distance, alpha 1 inside and `(1 - smoothstep(0, blur, d))^2` outside). Used by the
+launcher's AppTile and TabletSheet tiles, the tablet home screen's tiles, the dock's TaskItem and
+the quick settings' FusionSlider knob, in place of QtQuick.Effects' `RectangularShadow`.
 
 Why: Qt 6.11.2's `RectangularShadow` keeps about 6 KiB for every destroyed instance. A plain Qt
 window that creates and destroys 200 of them 300 times grew from 168 to 335 MiB, while Rectangle,

@@ -134,6 +134,7 @@ Item {
                 font.family: part.island.metrics.displayFamily
                 font.weight: Font.DemiBold
                 font.pixelSize: part.island.metrics.font(13)
+                font.features: { "tnum": 1 }
             }
             // Plasma's notice: a level (Plasma's label for it, as one screen of several or a
             // player, in the island's second colour; the 96 px bar, the tick at 100 % past it, the
@@ -149,6 +150,7 @@ Item {
                 font.family: part.island.metrics.displayFamily
                 font.weight: Font.DemiBold
                 font.pixelSize: part.island.metrics.font(13)
+                font.features: { "tnum": 1 }
             }
             Item {
                 // the board's 10 px after the label (the row's 4 on both sides)
@@ -202,6 +204,7 @@ Item {
                 font.family: part.island.metrics.displayFamily
                 font.weight: Font.DemiBold
                 font.pixelSize: part.island.metrics.font(13)
+                font.features: { "tnum": 1 }
             }
             // The music's levels in the cover's colour (still: no endless animation).
             Row {

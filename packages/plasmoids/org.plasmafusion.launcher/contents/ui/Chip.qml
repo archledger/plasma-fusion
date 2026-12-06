@@ -5,6 +5,7 @@
 
 import QtQuick
 import QtQuick.Templates as T
+import org.kde.kirigami as Kirigami
 
 // Category chip: a 30 px pill, 14 px side padding, 12 px text (800 when selected, 700 otherwise),
 // scaled with the user's text size. In touch mode the target is at least 44 x 44 (ADAPTIVE 5.3)
@@ -35,8 +36,40 @@ T.AbstractButton {
         width: chip.drawnWidth
         height: chip.drawnHeight
         radius: chip.drawnHeight / 2
-        color: chip.selected ? chip.pal.accent : (chip.hovered ? chip.pal.chipHover : chip.pal.chip)
+        border.width: chip.selected ? 0 : 1
+        border.color: chip.pal.chipBorder
         antialiasing: true
+        scale: chip.down ? 0.95 : 1
+        Behavior on scale {
+            enabled: chip.pal !== null && chip.pal.motion.animate
+            NumberAnimation {
+                duration: chip.pal ? chip.pal.motion.pressScale : Kirigami.Units.veryShortDuration
+                easing.type: chip.pal ? chip.pal.motion.bezierEasing : Easing.OutCubic
+                easing.bezierCurve: chip.pal ? chip.pal.motion.tactileCurve : [0.25, 0.9, 0.35, 1.0, 1, 1]
+            }
+        }
+        gradient: Gradient {
+            GradientStop {
+                position: 0.0
+                color: chip.selected ? chip.pal.accentTop
+                     : (chip.hovered ? chip.pal.chipHoverTop : chip.pal.chipTop)
+            }
+            GradientStop {
+                position: 1.0
+                color: chip.selected ? chip.pal.accentBottom
+                     : (chip.hovered ? chip.pal.chipHoverBottom : chip.pal.chipBottom)
+            }
+        }
+
+        Rectangle {
+            x: Math.max(4, parent.radius * 0.45)
+            y: 1
+            width: Math.max(0, parent.width - 2 * x)
+            height: 1
+            radius: 0.5
+            color: chip.selected ? Qt.rgba(1, 1, 1, 0.24) : chip.pal.chipRim
+            visible: !chip.down
+        }
 
         FocusRing {
             visible: chip.showFocus

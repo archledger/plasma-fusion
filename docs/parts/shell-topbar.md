@@ -1138,7 +1138,9 @@ the lead directly.
   only the full date.
 - **Accent and Motion**: the open pill (accent at 35 %, 1 px edge), today's disc (`accent.fill` with its
   text colour) and the focus rings follow the user's accent; the pill's colour, the dots' width and
-  colour animate with `Motion` tokens.
+  colour animate with `Motion` tokens (`WorkspaceDots` morphs via `standardCurve`, snapping at `0 ms`
+  when `Motion.reduced`). `clockpill` pill and `LayoutMenu` rows carry `1 px` top specular rims, and
+  `WorldClocks` and `CalendarView` live time/date strings enable tabular numerals (`tnum`).
 - Settings page: the three combo boxes take their index from the model itself (`indexOfValue()` is -1
   until the model is read, which left them on their first entry); the combo, text field and spin box
   have accessible names.
@@ -1171,7 +1173,9 @@ built by the lead directly.
   least 44 x 44). The hit area is the whole bar's height and reaches the screen corner (measured:
   x 0-122, 44 tall in landscape). A tap or a 24 px pull-down (TouchScreen) opens the window card;
   with no active window the pill shows the Fusion mark and "Desktop" and opens the launcher.
-  `Plasmoid.CanFillArea`, `Motion` tokens for the press scale and colours, `FusionAccent` for the open
+  `Plasmoid.CanFillArea`, `Motion` tokens (`tactileCurve` on logo button and window pill press scales,
+  `standardCurve` on `WindowCard` switch glide, `1 px` top specular rims on pill and buttons),
+  `tabular: true` (`tnum`) on live window titles via `FusionText`, `FusionAccent` for the open
   state and the focus ring. On the laptop the button and the name stay as they were; their click area
   now also covers the bar's height and the corner.
 - **Window card** (`WindowCard.qml`, built on first open in an asynchronous `Loader`): 320 px, a 56 px

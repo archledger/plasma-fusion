@@ -13,6 +13,10 @@ T.AbstractButton {
     required property FusionMetrics metrics
     required property FusionAccent tint
     required property color ink
+    Motion {
+        id: fallbackMotion
+    }
+    property Motion motion: fallbackMotion
     property string iconPath: ""
     property string subtitle: ""
     property bool primary: false
@@ -28,8 +32,45 @@ T.AbstractButton {
 
     background: Rectangle {
         radius: tile.metrics.px(16)
-        color: tile.primary ? tile.tint.fill : Qt.rgba(tile.ink.r, tile.ink.g, tile.ink.b, tile.down ? 0.16 : tile.hovered ? 0.12 : 0.08)
-        opacity: tile.primary && tile.down ? 0.85 : 1
+        border.width: !tile.primary && !tile.tint.dark ? 1 : 0
+        border.color: Qt.rgba(20 / 255, 24 / 255, 39 / 255, 0.09)
+        opacity: tile.primary && tile.down ? 0.88 : 1
+        scale: tile.down ? 0.95 : 1
+        Behavior on scale {
+            enabled: tile.motion.animate
+            NumberAnimation {
+                duration: tile.motion.pressScale
+                easing.type: tile.motion.bezierEasing
+                easing.bezierCurve: tile.motion.tactileCurve
+            }
+        }
+        gradient: Gradient {
+            GradientStop {
+                position: 0.0
+                color: tile.primary ? Qt.tint(tile.tint.fill, Qt.rgba(1, 1, 1, 0.08))
+                     : (tile.tint.dark ? Qt.rgba(1, 1, 1, tile.down ? 0.17 : tile.hovered ? 0.14 : 0.10)
+                                       : (tile.down ? Qt.rgba(232 / 255, 237 / 255, 247 / 255, 0.94)
+                                                    : tile.hovered ? Qt.rgba(1, 1, 1, 0.98) : Qt.rgba(1, 1, 1, 0.92)))
+            }
+            GradientStop {
+                position: 1.0
+                color: tile.primary ? Qt.darker(tile.tint.fill, 1.08)
+                     : (tile.tint.dark ? Qt.rgba(1, 1, 1, tile.down ? 0.13 : tile.hovered ? 0.10 : 0.07)
+                                       : (tile.down ? Qt.rgba(224 / 255, 231 / 255, 245 / 255, 0.90)
+                                                    : tile.hovered ? Qt.rgba(237 / 255, 241 / 255, 250 / 255, 0.94) : Qt.rgba(244 / 255, 246 / 255, 252 / 255, 0.88)))
+            }
+        }
+
+        Rectangle {
+            objectName: "penTileRim"
+            x: 8
+            y: 1
+            width: Math.max(0, parent.width - 16)
+            height: 1
+            color: tile.primary ? Qt.rgba(1, 1, 1, 0.24)
+                 : (tile.tint.dark ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(1, 1, 1, 0.95))
+            visible: !tile.down
+        }
 
         Rectangle {
             anchors.fill: parent

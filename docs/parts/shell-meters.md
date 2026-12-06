@@ -104,7 +104,10 @@ its blue bar (#5b9dff) and "51% in use"; download and upload rates; the CPU temp
 core") where there is a reading; a full-width "Open System Monitor" button (32 px, ink .08, the
 keyboard focus when the pop-up opens). Bars at a warning level take the warning colour. It shows
 every value, whichever meters are in the bar, and its rows never change its height (a value not
-there yet keeps its row). Esc closes it, as does a click outside. Built on its first open. It
+there yet keeps its row). Live `Figure` and `Note` telemetry rows (`cores`, `%1% in use`, rates)
+use tabular figures (`tnum`), both the bar pill and `Open System Monitor` button carry top specular
+rims, and the button compresses at `0.96` via `tactileCurve`. Esc closes it, as does a click
+outside. Built on its first open. It
 opens only under a pill shown in a window on a screen (`meters.js` `popupOpens`): the widget's
 shortcut while the width budget or tablet posture took the meters out of the bar does nothing,
 rather than leave an "open" state that nothing shows and that keeps every sensor subscribed.

@@ -581,9 +581,27 @@ PlasmoidItem {
                     antialiasing: true
                     color: logoButton.pressed || root.launcherOpen ? root.tint(0.16)
                          : logoButton.containsMouse ? root.tint(0.10) : "transparent"
+                    scale: logoButton.pressed ? 0.94 : 1
                     Behavior on color {
                         enabled: motion.animate
                         ColorAnimation { duration: motion.hover }
+                    }
+                    Behavior on scale {
+                        enabled: motion.animate
+                        NumberAnimation {
+                            duration: motion.pressScale
+                            easing.type: motion.bezierEasing
+                            easing.bezierCurve: motion.tactileCurve
+                        }
+                    }
+
+                    Rectangle {
+                        x: 4
+                        y: 1
+                        width: Math.max(0, parent.width - 8)
+                        height: 1
+                        color: accent.dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.85)
+                        visible: !logoButton.pressed && (logoButton.containsMouse || root.launcherOpen)
                     }
 
                     FusionLogo {
@@ -627,6 +645,7 @@ PlasmoidItem {
             metrics: m
             px: root.tablet ? 14 : 13
             weight: 800
+            tabular: true
             color: Kirigami.Theme.textColor
             text: root.shownName
             elide: Text.ElideRight
@@ -672,7 +691,20 @@ PlasmoidItem {
                 }
                 Behavior on scale {
                     enabled: motion.animate
-                    NumberAnimation { duration: motion.pressScale; easing.type: motion.standardEasing }
+                    NumberAnimation {
+                        duration: motion.pressScale
+                        easing.type: motion.bezierEasing
+                        easing.bezierCurve: motion.tactileCurve
+                    }
+                }
+
+                Rectangle {
+                    x: Math.max(6, Math.round(parent.radius * 0.45))
+                    y: 1
+                    width: Math.max(0, parent.width - 2 * x)
+                    height: 1
+                    color: accent.dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.85)
+                    visible: !pillArea.pressed
                 }
 
                 Row {
@@ -704,6 +736,7 @@ PlasmoidItem {
                         metrics: m
                         px: 14
                         weight: 800
+                        tabular: true
                         color: Kirigami.Theme.textColor
                         text: root.shownName
                         elide: Text.ElideRight

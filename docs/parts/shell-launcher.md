@@ -67,6 +67,16 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
 - Functions on the applet item: `open(mode, argument)` (modes as above; `open("search", "text")`
   pre-fills the search), `close()`, `toggle()`. The dock's Search button can use
   `launcherApplet.open("search")` when it finds the applet, or the D-Bus call above.
+- The desktop card (`LauncherWindow.qml`, `LauncherCard.qml`) keeps `PlasmaCore.Dialog.StandardBackground`,
+  `hideOnWindowDeactivate: true`, and synchronous `close()` (`launcherWindow.visible = false`).
+  Opening animates `LauncherWindow.opacity` (`0 -> 1`) and an unclipped `LauncherCard` reveal (`+8 px`
+  `Translate` + `opacity`) over `Motion.toggle` (`150 ms`) with `emphasizedCurve`, settling within the
+  `300 ms` `launcher_settled_ms` budget (`0 ms` snap when `Motion.reduced`). View switches (`chip`, `All apps`,
+  `More`, search) slide `8 px` via `Motion.toggle` and `standardCurve`; `AppTile`, `Chip`, `PillButton`,
+  and `RoundButton` compress on press (`0.95` on tiles/chips) via `tactileCurve`. Light mode
+  (`FusionColors.qml`) enforces `>= 4.5:1` contrast (`#454d63` muted/placeholder text and contrast-clamped
+  custom accent stops) with luminous vertical gradients and top specular rims across chips, buttons, and
+  tile hover plates, plus dual-layer ambient + contact `FusionShadow` under app tiles.
 - The search field is focused whenever the card opens, so "Start" and "Search" both land in search.
 - Closing cancels pending presentation requests, not the prewarmed card or sheet. A newer open
   request or posture change invalidates old output replies; completing an old load cannot reopen

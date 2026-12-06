@@ -118,6 +118,7 @@ FocusScope {
         color: card.secondary
         Layout.fillWidth: true
         elide: Text.ElideRight
+        font.features: { "tnum": 1 }
     }
     // A 5 px bar, radius 2.5, on a .10 track (the system card's); a whole-pixel width, stepped.
     component Bar: Rectangle {
@@ -262,9 +263,26 @@ FocusScope {
             background: Rectangle {
                 radius: height / 2
                 color: card.tint(monitorButton.down ? 0.16 : monitorButton.hovered ? 0.12 : 0.08)
+                scale: monitorButton.down ? 0.96 : 1
                 Behavior on color {
                     enabled: motion.animate
                     ColorAnimation { duration: motion.hover }
+                }
+                Behavior on scale {
+                    enabled: motion.animate
+                    NumberAnimation {
+                        duration: motion.pressScale
+                        easing.type: motion.bezierEasing
+                        easing.bezierCurve: motion.tactileCurve
+                    }
+                }
+                Rectangle {
+                    x: Math.max(6, Math.round(parent.radius * 0.45))
+                    y: 1
+                    width: Math.max(0, parent.width - 2 * x)
+                    height: 1
+                    color: card.dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.85)
+                    visible: !monitorButton.down
                 }
                 // Keyboard focus: 2 px, 2 px outside.
                 Rectangle {

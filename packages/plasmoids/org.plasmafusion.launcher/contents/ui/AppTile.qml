@@ -6,6 +6,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PC3
 
 import "../code/launcher.js" as Launcher
@@ -52,6 +53,16 @@ Item {
 
     width: grid ? grid.cellWidth - grid.gap : 102
     height: grid ? grid.cellHeight - grid.gap : 84
+    property real pressScale: mouse.pressed ? 0.95 : 1
+    scale: pressScale
+    Behavior on pressScale {
+        enabled: tile.grid !== null && tile.grid.pal !== null && tile.grid.pal.motion.animate
+        NumberAnimation {
+            duration: tile.grid && tile.grid.pal ? tile.grid.pal.motion.pressScale : Kirigami.Units.veryShortDuration
+            easing.type: tile.grid && tile.grid.pal ? tile.grid.pal.motion.bezierEasing : Easing.OutCubic
+            easing.bezierCurve: tile.grid && tile.grid.pal ? tile.grid.pal.motion.tactileCurve : [0.25, 0.9, 0.35, 1.0, 1, 1]
+        }
+    }
 
     Accessible.role: Accessible.Button
     Accessible.name: label
@@ -66,10 +77,28 @@ Item {
     PC3.ToolTip.delay: 700
 
     Rectangle {
+        id: tileHoverBg
+        readonly property bool shown: (tile.hovered || tile.keyboardCurrent) && tile.grid !== null
         anchors.fill: parent
         radius: 14
         antialiasing: true
-        color: (tile.hovered || tile.keyboardCurrent) && tile.grid ? tile.grid.pal.tileHover : "transparent"
+        color: "transparent"
+        border.width: shown ? 1 : 0
+        border.color: shown ? tile.grid.pal.tileHoverBorder : "transparent"
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: tileHoverBg.shown ? tile.grid.pal.tileHoverTop : "transparent" }
+            GradientStop { position: 1.0; color: tileHoverBg.shown ? tile.grid.pal.tileHoverBottom : "transparent" }
+        }
+
+        Rectangle {
+            visible: tileHoverBg.shown
+            x: 8
+            y: 1
+            width: Math.max(0, parent.width - 16)
+            height: 1
+            color: tile.grid ? tile.grid.pal.chipRim : "transparent"
+            opacity: tile.grid && !tile.grid.pal.dark ? 0.85 : 0.75
+        }
 
         FocusRing {
             anchors.margins: 0
@@ -80,13 +109,16 @@ Item {
         }
     }
 
-    // Drop shadow 0 3 6 rgba(0,0,0,0.3) under the tile shape (radius 0.234 x size, as the dock).
+    // Dual-layer ambient + contact drop shadow under the tile shape (radius 0.234 x size, as the dock).
     FusionShadow {
         anchors.fill: icon
         offset.y: 3
         blur: 6
         radius: 0.234 * icon.size
         color: tile.grid ? tile.grid.pal.iconShadow : "transparent"
+        contactOffset: Qt.point(0, 1)
+        contactBlur: 2
+        contactColor: tile.grid ? tile.grid.pal.iconContactShadow : "transparent"
     }
     FusionIconTile {
         id: icon

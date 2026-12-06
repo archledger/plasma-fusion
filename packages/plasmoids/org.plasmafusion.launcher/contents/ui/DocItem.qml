@@ -92,6 +92,14 @@ Item {
             size: 18
             color: "#ffffff"
         }
+
+        Rectangle {
+            x: 4
+            y: 1
+            width: Math.max(0, parent.width - 8)
+            height: 1
+            color: Qt.rgba(1, 1, 1, 0.24)
+        }
     }
 
     Column {

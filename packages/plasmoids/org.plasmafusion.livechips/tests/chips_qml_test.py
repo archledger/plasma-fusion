@@ -28,6 +28,7 @@
 """
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -52,11 +53,19 @@ def subst(text, args):
 class I18n(QObject):
     """The i18n functions of a plasmoid's QML (KLocalizedContext), untranslated."""
 
+    @Slot(str, result=str)
+    def i18n(self, text):
+        return text
+
     @Slot(str, str, result=str)
     @Slot(str, str, "QVariant", result=str)
     @Slot(str, str, "QVariant", "QVariant", result=str)
     def i18nc(self, context, text, *args):
         return subst(text, args)
+
+    @Slot(str, str, str, int, result=str)
+    def i18ncp(self, context, singular, plural, n):
+        return subst(singular if n == 1 else plural, [n])
 
     @Slot(str, str, str, result=str)
     @Slot(str, str, str, "QVariant", result=str)
@@ -781,6 +790,9 @@ def main():
 
         # ---- the status items, on a private bus
         status_items(root, i18n)
+
+        # ---- Stage 1 Task 6 luxury motion curves, tabular numerals, and rims across livechips, clockpill, meters, appname, pen
+        shell_luxury_checks(stage, root, i18n)
         del app
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -788,5 +800,528 @@ def main():
     return 1 if failed else 0
 
 
+TNUM_LIVECHIPS_HARNESS = """import QtQuick
+import QtQuick.Layouts
+import QtQuick.Window
+Window {
+    id: host
+    width: 520
+    height: 520
+    visible: true
+    property var content: ({ mode: "compact", items: ["recording"], dots: ["camera"] })
+    property var recordingObj: ({ time: "01:23" })
+    property var keepAwakeObj: ({ hours: 1, minutes: 30, total: 90 })
+    property var mediaObj: QtObject {
+        property string identity: "VLC"
+        property string track: "Nocturne"
+        property string artist: "Chopin"
+        property string artUrl: ""
+        property string iconName: "audio-x-generic"
+        property bool playing: false
+        property real position: 42000000
+        property real length: 180000000
+        property bool canPrevious: true
+        property bool canPlayPause: true
+        property bool canNext: true
+        function updatePosition() {}
+    }
+    FusionMetrics { id: m }
+    Island {
+        id: island
+        metrics: m
+        dark: true
+        barHidden: true
+        screenGeometry: Qt.rect(0, 0, 1440, 900)
+        content: host.content
+        rows: []
+        recording: host.recordingObj
+        keepAwakeLeft: host.keepAwakeObj
+        media: host.mediaObj
+    }
+    ChipRow {
+        id: chipRow
+        metrics: m
+        dark: true
+        capsule: ({ kinds: ["microphone"], tintKind: "microphone" })
+        recording: host.recordingObj
+        keepAwakeOn: true
+        keepAwakeLeft: host.keepAwakeObj
+        panelOpen: false
+    }
+    InUsePanel {
+        id: panel
+        metrics: m
+        dark: true
+        microphoneApps: []
+        cameraApps: []
+        cameraNames: []
+        cameraInUse: false
+        portalSessions: []
+        logins: [{ id: "1", user: "ada", host: "10.0.0.5", ssh: true, since: 1700000000000 }]
+    }
+    function probeTnum(rootItem, patterns) {
+        const hits = [];
+        function walk(it) {
+            if (it && it.text !== undefined && it.font !== undefined) {
+                const txt = String(it.text);
+                for (const p of patterns) {
+                    if (txt.indexOf(p) !== -1) {
+                        hits.push({ text: txt, tnum: !!(it.font.features && it.font.features["tnum"] === 1) });
+                        break;
+                    }
+                }
+            }
+            const ch = it && it.children ? it.children : [];
+            for (let i = 0; i < ch.length; ++i) walk(ch[i]);
+        }
+        walk(rootItem);
+        return JSON.stringify(hits);
+    }
+    function checkAllTnum() {
+        island.open("recording");
+        const recIsland = JSON.parse(probeTnum(island.mainItem, ["01:23"]));
+        island.open("music");
+        const musIsland = JSON.parse(probeTnum(island.mainItem, ["0:42", "-2:18"]));
+        const chipHits = JSON.parse(probeTnum(chipRow, ["01:23", "1 h 30 min"]));
+        const panelHits = JSON.parse(probeTnum(panel, ["10.0.0.5"]));
+        return JSON.stringify({ recIsland: recIsland, musIsland: musIsland, chipHits: chipHits, panelHits: panelHits });
+    }
+}
+"""
+
+WORKSPACE_DOTS_HARNESS = """import QtQuick
+import QtQuick.Window
+Window {
+    id: host
+    width: 220
+    height: 60
+    visible: true
+    property int activeIdx: 0
+    Motion { id: motion }
+    WorkspaceDots {
+        id: dots
+        motion: motion
+        count: 3
+        currentIndex: host.activeIdx
+        names: ["One", "Two", "Three"]
+        activeColor: "#e8ebf4"
+        inkColor: "#ffffff"
+        focusColor: "#8ab8ff"
+    }
+    function dotWidths() {
+        const ws = [];
+        function walk(it) {
+            if (it && it.radius === 3 && it.height === 6 && (Math.abs(it.width - 18) < 9 || Math.abs(it.width - 6) < 9)) {
+                ws.push(it.width);
+            }
+            const ch = it && it.children ? it.children : [];
+            for (let i = 0; i < ch.length; ++i) walk(ch[i]);
+        }
+        walk(dots);
+        return JSON.stringify(ws);
+    }
+}
+"""
+
+CLOCK_TNUM_HARNESS = """import QtQuick
+import QtQuick.Window
+Window {
+    id: host
+    width: 420
+    height: 520
+    visible: true
+    FusionMetrics { id: m }
+    WorldClocks {
+        id: world
+        metrics: m
+        textColor: "#e8ebf4"
+        secondaryColor: "#8f98b3"
+        zones: ["Local"]
+    }
+    function clockTnums() {
+        const res = [];
+        function walk(it) {
+            if (it && it.font !== undefined && it.px !== undefined && it.weight === 400 && String(it.text) !== "Local time") {
+                res.push({ text: String(it.text), px: it.px, tnum: !!(it.font.features && it.font.features["tnum"] === 1) });
+            }
+            const ch = it && it.children ? it.children : [];
+            for (let i = 0; i < ch.length; ++i) walk(ch[i]);
+        }
+        walk(world);
+        return JSON.stringify(res);
+    }
+}
+"""
+
+METERS_TNUM_HARNESS = """import QtQuick
+import QtQuick.Window
+Window {
+    id: host
+    width: 340
+    height: 440
+    visible: true
+    Readings {
+        id: mockReadings
+    }
+    QtObject {
+        id: hostMock
+        property real cpuPercent: 42
+        property int cpuLevel: 0
+        property real memoryPercent: 65
+        property int memoryLevel: 0
+        property real downRate: 1024
+        property real upRate: 512
+        property real degrees: 55
+        property int temperatureLevel: 0
+        property bool temperatureSeen: true
+        function percentText(v) { return Math.round(v) + "%" }
+        function rateText(v, s) { return v + " B/s" }
+        function degreesText(v) { return Math.round(v) + "°C" }
+        function accessibleName(k) { return k }
+        function openSystemMonitor() {}
+    }
+    MetersPopup {
+        id: popup
+        host: hostMock
+        readings: mockReadings
+    }
+    function noteTnums() {
+        const res = [];
+        function walk(it) {
+            if (it && it.text !== undefined && it.font !== undefined) {
+                const t = String(it.text);
+                if (t.indexOf("42%") !== -1 || t.indexOf("65") !== -1 || t.indexOf("in use") !== -1 || it.px === 11.5) {
+                    res.push({ text: t, px: it.px !== undefined ? it.px : -1, tnum: !!(it.font.features && it.font.features["tnum"] === 1) });
+                }
+            }
+            const ch = it && it.children ? it.children : [];
+            for (let i = 0; i < ch.length; ++i) walk(ch[i]);
+        }
+        walk(popup);
+        return JSON.stringify(res);
+    }
+}
+"""
+
+APPNAME_PEN_HARNESS = """import QtQuick
+import QtQuick.Window
+Window {
+    id: host
+    width: 300
+    height: 200
+    visible: true
+    FusionMetrics { id: m }
+    Motion { id: motion }
+    FusionText {
+        id: liveTitle
+        metrics: m
+        tabular: true
+        text: "Build [12/24]"
+    }
+    function hasTabularProp() {
+        return JSON.stringify({
+            hasTabular: liveTitle.tabular !== undefined,
+            tnum: !!(liveTitle.font.features && liveTitle.font.features["tnum"] === 1)
+        });
+    }
+}
+"""
+
+PEN_TILE_HARNESS = """import QtQuick
+import QtQuick.Window
+Window {
+    id: host
+    width: 300
+    height: 220
+    visible: true
+    FusionMetrics { id: m }
+    FusionAccent { id: accent }
+    Motion { id: motion }
+    PenTile {
+        id: pTile
+        width: 117
+        metrics: m
+        tint: accent
+        ink: "#e8ebf4"
+        text: "New note"
+        subtitle: "Xournal++"
+        primary: true
+    }
+    PenTile {
+        id: sTile
+        x: 130
+        width: 117
+        metrics: m
+        tint: accent
+        ink: "#e8ebf4"
+        text: "Snip"
+        subtitle: "Drag to copy"
+        primary: false
+    }
+    function centerOf(tile) {
+        const pt = tile.mapToItem(host.contentItem, tile.width / 2, tile.height / 2);
+        return JSON.stringify([Math.round(pt.x), Math.round(pt.y)]);
+    }
+    function scaleOf(tile) {
+        return tile.background ? tile.background.scale : tile.scale;
+    }
+    function rimCount(tile) {
+        let count = 0;
+        function walk(it) {
+            if (it && it.objectName === "penTileRim" && it.visible) count += 1;
+            const ch = it && it.children ? it.children : [];
+            for (let i = 0; i < ch.length; ++i) walk(ch[i]);
+        }
+        walk(tile);
+        return count;
+    }
+    function info() {
+        return JSON.stringify({
+            pRim: rimCount(pTile),
+            sRim: rimCount(sTile),
+            pScale: scaleOf(pTile),
+            sScale: scaleOf(sTile),
+            pCenter: JSON.parse(centerOf(pTile))
+        });
+    }
+}
+"""
+
+
+def run_reduced_luxury(stage):
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+    from PySide6.QtQuick import QQuickWindow  # noqa: F401
+    app = QGuiApplication.instance() or QGuiApplication(sys.argv[:1])
+    _keep = app
+    i18n = I18n()
+
+    livechips_ui = Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.livechips/contents/ui"
+    clockpill_ui = Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.clockpill/contents/ui"
+
+    # Island expand/collapse synchronous snap at AnimationDurationFactor=0
+    isl_qml = """import QtQuick
+import QtQuick.Window
+Window {
+    id: h
+    width: 500
+    height: 300
+    visible: true
+    FusionMetrics { id: m }
+    Island {
+        id: island
+        metrics: m
+        dark: true
+        barHidden: true
+        screenGeometry: Qt.rect(0, 0, 1440, 900)
+        content: ({ mode: "compact", items: ["privacy"], dots: ["camera"] })
+        rows: [{ app: "Firefox", kinds: ["camera"], action: "mute", microphones: [0], session: "", login: "" }]
+        recording: null
+        keepAwakeLeft: null
+        media: null
+    }
+    function expandAndCheck() {
+        island.open("privacy");
+    }
+    function bodySize() {
+        const body = island.mainItem.children[0];
+        return JSON.stringify({ w: body.width, tw: island.targetWidth, h: body.height, th: island.targetHeight });
+    }
+    function collapseAndCheck() {
+        island.close();
+    }
+}
+"""
+    with tempfile.NamedTemporaryFile(dir=livechips_ui, suffix="_red_isl.qml", mode="w", delete=False) as tf:
+        tf.write(isl_qml)
+        p_isl = Path(tf.name)
+    with tempfile.NamedTemporaryFile(dir=clockpill_ui, suffix="_red_dots.qml", mode="w", delete=False) as tf:
+        tf.write(WORKSPACE_DOTS_HARNESS)
+        p_dots = Path(tf.name)
+    try:
+        eng1 = QQmlEngine()
+        eng1.rootContext().setContextObject(i18n)
+        c1 = QQmlComponent(eng1, QUrl.fromLocalFile(str(p_isl)))
+        h1 = c1.create()
+        if h1 is None:
+            print("FAIL reduced island failed to load:", [e.toString() for e in c1.errors()])
+            return 1
+        wait(40)
+        QMetaObject.invokeMethod(h1, "expandAndCheck", Qt.DirectConnection)
+        wait(15)
+        ex = json.loads(QMetaObject.invokeMethod(h1, "bodySize", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        if abs(ex["w"] - ex["tw"]) > 0.5 or abs(ex["h"] - ex["th"]) > 0.5 or ex["tw"] < 300:
+            print("FAIL reduced island expand did not snap synchronously:", ex)
+            return 1
+        QMetaObject.invokeMethod(h1, "collapseAndCheck", Qt.DirectConnection)
+        wait(15)
+        co = json.loads(QMetaObject.invokeMethod(h1, "bodySize", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        if abs(co["w"] - co["tw"]) > 0.5 or abs(co["h"] - co["th"]) > 0.5:
+            print("FAIL reduced island collapse did not snap synchronously:", co)
+            return 1
+
+        eng2 = QQmlEngine()
+        eng2.rootContext().setContextObject(i18n)
+        c2 = QQmlComponent(eng2, QUrl.fromLocalFile(str(p_dots)))
+        h2 = c2.create()
+        if h2 is None:
+            print("FAIL reduced WorkspaceDots failed to load:", [e.toString() for e in c2.errors()])
+            return 1
+        h2.setProperty("activeIdx", 1)
+        ws = json.loads(QMetaObject.invokeMethod(h2, "dotWidths", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        if ws != [6, 18, 6]:
+            print("FAIL reduced WorkspaceDots did not snap synchronously:", ws)
+            return 1
+    finally:
+        p_isl.unlink(missing_ok=True)
+        p_dots.unlink(missing_ok=True)
+    return 0
+
+
+def shell_luxury_checks(stage, root, i18n):
+    pkg_base = Path(stage).parents[1] / "packages" / "plasmoids"
+    island_src = (pkg_base / "org.plasmafusion.livechips/contents/ui/Island.qml").read_text(encoding="utf-8")
+    dots_src = (pkg_base / "org.plasmafusion.clockpill/contents/ui/WorkspaceDots.qml").read_text(encoding="utf-8")
+    appname_src = (pkg_base / "org.plasmafusion.appname/contents/ui/main.qml").read_text(encoding="utf-8")
+    pen_src = (pkg_base / "org.plasmafusion.pen/contents/ui/PenTile.qml").read_text(encoding="utf-8")
+
+    check("emphasizedCurve" in island_src and "exitCurve" in island_src and "bezierEasing" in island_src,
+          "Island.qml binds bezierEasing + emphasizedCurve/exitCurve")
+    check("islandRim" in island_src or "topRim" in island_src, "Island.qml renders luxury top specular rim")
+    check("standardCurve" in dots_src and "bezierEasing" in dots_src and "Easing.OutCubic" not in dots_src,
+          "WorkspaceDots.qml binds bezierEasing + standardCurve with zero Easing.OutCubic")
+    check("tactileCurve" in appname_src, "appname/main.qml binds tactileCurve")
+    check("tactileCurve" in pen_src and "0.95" in pen_src, "PenTile.qml binds tactileCurve and 0.95 press scale")
+
+    # 1. Runtime livechips tabular numerals (IslandPart, IslandOpened, ChipRow, InUsePanel)
+    eng = QQmlEngine()
+    eng.rootContext().setContextObject(i18n)
+    p_live = Path(root) / "contents/ui/tnum_livechips_harness.qml"
+    p_live.write_text(TNUM_LIVECHIPS_HARNESS, encoding="utf-8")
+    comp = QQmlComponent(eng, QUrl.fromLocalFile(str(p_live)))
+    h = comp.create()
+    check(h is not None, "livechips tnum harness loaded cleanly: %s" % [e.toString() for e in comp.errors()])
+    if h is not None:
+        wait(100)
+        res = json.loads(QMetaObject.invokeMethod(h, "checkAllTnum", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        check(res["recIsland"] and all(x["tnum"] for x in res["recIsland"]),
+              "livechips Island recording timer sets tnum=1 (%s)" % res["recIsland"])
+        check(len(res["musIsland"]) >= 2 and all(x["tnum"] for x in res["musIsland"]),
+              "livechips IslandOpened music position/remaining set tnum=1 (%s)" % res["musIsland"])
+        check(len(res["chipHits"]) >= 2 and all(x["tnum"] for x in res["chipHits"]),
+              "livechips ChipRow keep-awake & recording timers set tnum=1 (%s)" % res["chipHits"])
+        check(len(res["panelHits"]) >= 1 and all(x["tnum"] for x in res["panelHits"]),
+              "livechips InUsePanel SSH IP/time subtitle sets tnum=1 (%s)" % res["panelHits"])
+        h.close()
+        h.deleteLater()
+        wait(20)
+    p_live.unlink(missing_ok=True)
+
+    # 2. Runtime clockpill WorldClocks + CalendarView tabular numerals + WorkspaceDots
+    clock_ui = Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.clockpill/contents/ui"
+    with tempfile.NamedTemporaryFile(dir=clock_ui, suffix="_tnum.qml", mode="w", delete=False) as tf:
+        tf.write(CLOCK_TNUM_HARNESS)
+        p_clk = Path(tf.name)
+    try:
+        eng_c = QQmlEngine()
+        eng_c.rootContext().setContextObject(i18n)
+        c_clk = QQmlComponent(eng_c, QUrl.fromLocalFile(str(p_clk)))
+        h_clk = c_clk.create()
+        check(h_clk is not None, "clockpill WorldClocks harness loaded cleanly: %s" % [e.toString() for e in c_clk.errors()])
+        if h_clk is not None:
+            wait(50)
+            ct = json.loads(QMetaObject.invokeMethod(h_clk, "clockTnums", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+            check(len(ct) >= 2 and all(x["tnum"] for x in ct),
+                  "clockpill WorldClocks time & date labels set tnum=1 (%s)" % ct)
+            h_clk.close()
+            h_clk.deleteLater()
+            wait(20)
+    finally:
+        p_clk.unlink(missing_ok=True)
+
+    # 3. Runtime meters live Notes tabular numerals
+    meters_ui = Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.meters/contents/ui"
+    with tempfile.NamedTemporaryFile(dir=meters_ui, suffix="_tnum.qml", mode="w", delete=False) as tf:
+        tf.write(METERS_TNUM_HARNESS)
+        p_met = Path(tf.name)
+    try:
+        eng_m = QQmlEngine()
+        eng_m.rootContext().setContextObject(i18n)
+        c_met = QQmlComponent(eng_m, QUrl.fromLocalFile(str(p_met)))
+        h_met = c_met.create()
+        check(h_met is not None, "meters popup harness loaded cleanly: %s" % [e.toString() for e in c_met.errors()])
+        if h_met is not None:
+            wait(50)
+            mt = json.loads(QMetaObject.invokeMethod(h_met, "noteTnums", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+            check(len(mt) >= 2 and all(x["tnum"] for x in mt),
+                  "meters MetersPopup cores & %% in use Notes set tnum=1 (%s)" % mt)
+            h_met.close()
+            h_met.deleteLater()
+            wait(20)
+    finally:
+        p_met.unlink(missing_ok=True)
+
+    # 4. Runtime appname FusionText tabular support + live main.qml usage
+    appname_ui = Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.appname/contents/ui"
+    with tempfile.NamedTemporaryFile(dir=appname_ui, suffix="_tnum.qml", mode="w", delete=False) as tf:
+        tf.write(APPNAME_PEN_HARNESS)
+        p_app = Path(tf.name)
+    try:
+        eng_a = QQmlEngine()
+        eng_a.rootContext().setContextObject(i18n)
+        c_app = QQmlComponent(eng_a, QUrl.fromLocalFile(str(p_app)))
+        h_app = c_app.create()
+        check(h_app is not None, "appname FusionText harness loaded cleanly: %s" % [e.toString() for e in c_app.errors()])
+        if h_app is not None:
+            wait(20)
+            at = json.loads(QMetaObject.invokeMethod(h_app, "hasTabularProp", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+            check(at["hasTabular"] and at["tnum"], "appname FusionText supports tabular:true (tnum=1): %s" % at)
+            h_app.close()
+            h_app.deleteLater()
+            wait(20)
+    finally:
+        p_app.unlink(missing_ok=True)
+    check("tabular: true" in appname_src or '"tnum": 1' in appname_src,
+          "appname main.qml sets tabular numerals on live window titles")
+
+    # 5. Runtime PenTile luxury top rim and 0.95 press scale
+    pen_ui = Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.pen/contents/ui"
+    with tempfile.NamedTemporaryFile(dir=pen_ui, suffix="_pen_tile.qml", mode="w", delete=False) as tf:
+        tf.write(PEN_TILE_HARNESS)
+        p_pen = Path(tf.name)
+    try:
+        eng_p = QQmlEngine()
+        eng_p.rootContext().setContextObject(i18n)
+        c_pen = QQmlComponent(eng_p, QUrl.fromLocalFile(str(p_pen)))
+        h_pen = c_pen.create()
+        check(h_pen is not None, "PenTile harness loaded cleanly: %s" % [e.toString() for e in c_pen.errors()])
+        if h_pen is not None:
+            h_pen.requestActivate()
+            QTest.qWaitForWindowExposed(h_pen)
+            QTest.qWait(40)
+            pi = json.loads(QMetaObject.invokeMethod(h_pen, "info", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+            check(pi["pRim"] >= 1 and pi["sRim"] >= 1, "PenTile renders top specular rim on primary & secondary (%s)" % pi)
+            cx, cy = pi["pCenter"]
+            QTest.mousePress(h_pen, Qt.LeftButton, Qt.NoModifier, QPoint(cx, cy))
+            QTest.qWait(220)
+            pi_down = json.loads(QMetaObject.invokeMethod(h_pen, "info", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+            check(abs(pi_down["pScale"] - 0.95) < 0.01, "PenTile compresses to 0.95 on press (%s)" % pi_down)
+            QTest.mouseRelease(h_pen, Qt.LeftButton, Qt.NoModifier, QPoint(cx, cy))
+            QTest.qWait(220)
+            h_pen.close()
+            h_pen.deleteLater()
+            wait(20)
+    finally:
+        p_pen.unlink(missing_ok=True)
+
+    # 6. Subprocess reduced motion check (AnimationDurationFactor=0) for Island & WorkspaceDots
+    with tempfile.TemporaryDirectory(prefix="pf-chips-red-") as cfg:
+        (Path(cfg) / "kdeglobals").write_text("[KDE]\nAnimationDurationFactor=0\n", encoding="utf-8")
+        env = dict(os.environ, XDG_CONFIG_HOME=cfg, QT_QUICK_CONTROLS_STYLE="org.kde.desktop")
+        proc = subprocess.run([sys.executable, __file__, "--reduced-luxury", stage], env=env, check=False)
+        check(proc.returncode == 0, "Island and WorkspaceDots snap synchronously at AnimationDurationFactor=0")
+
+
 if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "--reduced-luxury":
+        sys.exit(run_reduced_luxury(os.path.abspath(sys.argv[2])))
     sys.exit(main())

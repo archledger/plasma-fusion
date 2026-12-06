@@ -264,6 +264,7 @@ FocusScope {
             display: true
             px: 24
             weight: 600
+            font.features: { "tnum": 1 }
             color: view.textColor
             text: Qt.locale().toString(view.now, Formats.longDateWithoutWeekday(Qt.locale().dateFormat(Locale.LongFormat)))
             elide: Text.ElideRight
@@ -287,6 +288,7 @@ FocusScope {
                 metrics: m
                 px: view.touch ? 17 : 13
                 weight: 800
+                font.features: { "tnum": 1 }
                 color: view.textColor
                 text: Qt.locale().standaloneMonthName(view.shown.getMonth(), Locale.LongFormat) + " " + view.shown.getFullYear()
                 elide: Text.ElideRight
@@ -522,6 +524,7 @@ FocusScope {
                         Layout.fillWidth: true
                         metrics: m
                         px: 11.5
+                        font.features: { "tnum": 1 }
                         color: view.secondary
                         text: modelData.isAllDay ? i18nc("@info", "All day")
                             : Qt.formatTime(modelData.startDateTime, Qt.locale().timeFormat(Locale.ShortFormat))

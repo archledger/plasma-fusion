@@ -5,6 +5,7 @@
 
 import QtQuick
 import QtQuick.Templates as T
+import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PC3
 
 // Footer session button: 38 px circle with an 18 px glyph (`size`: 44 in the tablet sheet); the
@@ -36,8 +37,38 @@ T.AbstractButton {
         radius: button.size / 2
         antialiasing: true
         opacity: button.enabled ? 1 : 0.45
-        color: button.danger ? (button.hovered || button.down ? button.pal.dangerHover : button.pal.danger)
-                             : (button.hovered || button.down ? button.pal.roundHover : button.pal.round)
+        border.width: !button.danger && !button.pal.dark ? 1 : 0
+        border.color: button.pal.roundBorder
+        scale: button.down ? 0.94 : 1
+        Behavior on scale {
+            enabled: button.pal !== null && button.pal.motion.animate
+            NumberAnimation {
+                duration: button.pal ? button.pal.motion.pressScale : Kirigami.Units.veryShortDuration
+                easing.type: button.pal ? button.pal.motion.bezierEasing : Easing.OutCubic
+                easing.bezierCurve: button.pal ? button.pal.motion.tactileCurve : [0.25, 0.9, 0.35, 1.0, 1, 1]
+            }
+        }
+        gradient: Gradient {
+            GradientStop {
+                position: 0.0
+                color: button.danger ? (button.hovered || button.down ? button.pal.dangerHoverTop : button.pal.dangerTop)
+                                     : (button.hovered || button.down ? button.pal.roundHoverTop : button.pal.roundTop)
+            }
+            GradientStop {
+                position: 1.0
+                color: button.danger ? (button.hovered || button.down ? button.pal.dangerHoverBottom : button.pal.dangerBottom)
+                                     : (button.hovered || button.down ? button.pal.roundHoverBottom : button.pal.roundBottom)
+            }
+        }
+
+        Rectangle {
+            x: Math.round(parent.width * 0.24)
+            y: 1
+            width: Math.max(0, parent.width - 2 * x)
+            height: 1
+            color: button.danger ? Qt.rgba(1, 1, 1, 0.24) : button.pal.chipRim
+            visible: !button.down
+        }
 
         FocusRing {
             visible: button.visualFocus

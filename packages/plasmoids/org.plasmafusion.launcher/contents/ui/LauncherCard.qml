@@ -22,12 +22,89 @@ FocusScope {
     property FusionMetrics metrics
     property real cornerRadius: 22
 
+    Motion {
+        id: fallbackMotion
+    }
+    readonly property Motion activeMotion: pal ? pal.motion : fallbackMotion
+    property real revealOffset: 0
+    property real revealOpacity: 1
+    property real viewSlideOffset: 0
+    property real viewSlideFrom: 8
+    property bool _suppressViewSlide: false
+    property int _lastChipIndex: 0
+
+    opacity: revealOpacity
+    transform: Translate {
+        y: card.revealOffset
+    }
+
+    function playReveal(): void {
+        if (activeMotion.animate) {
+            revealOffset = 8;
+            revealOpacity = 0;
+            revealAnim.restart();
+        } else {
+            revealAnim.stop();
+            revealOffset = 0;
+            revealOpacity = 1;
+        }
+    }
+
+    function triggerViewSlide(direction: int): void {
+        if (_suppressViewSlide) {
+            return;
+        }
+        if (activeMotion.animate) {
+            viewSlideFrom = 8 * direction;
+            viewSlideOffset = viewSlideFrom;
+            viewSlideAnim.restart();
+        } else {
+            viewSlideAnim.stop();
+            viewSlideOffset = 0;
+        }
+    }
+
+    ParallelAnimation {
+        id: revealAnim
+        NumberAnimation {
+            target: card
+            property: "revealOffset"
+            from: 8
+            to: 0
+            duration: card.activeMotion.toggle
+            easing.type: card.activeMotion.bezierEasing
+            easing.bezierCurve: card.activeMotion.emphasizedCurve
+        }
+        NumberAnimation {
+            target: card
+            property: "revealOpacity"
+            from: 0
+            to: 1
+            duration: card.activeMotion.toggle
+            easing.type: card.activeMotion.bezierEasing
+            easing.bezierCurve: card.activeMotion.emphasizedCurve
+        }
+    }
+
+    NumberAnimation {
+        id: viewSlideAnim
+        target: card
+        property: "viewSlideOffset"
+        from: card.viewSlideFrom
+        to: 0
+        duration: card.activeMotion.toggle
+        easing.type: card.activeMotion.bezierEasing
+        easing.bezierCurve: card.activeMotion.standardCurve
+    }
+
     readonly property int inset: 25
     readonly property int innerWidth: width - 2 * inset
 
     // home | history (recently and often used apps) | places | category | apps | recent (files)
     property string view: "home"
     property int chipIndex: 0
+    onViewChanged: triggerViewSlide(view === "home" ? -1 : 1)
+    onSearchingChanged: triggerViewSlide(searching ? 1 : -1)
     // The chosen chip's key. The launcher rebuilds its chips when the menu changes (hiding or
     // removing the last app of a category takes that category's chip away), so the index is found
     // again by key; a category that is gone gives way to "All", the home view.
@@ -74,11 +151,15 @@ FocusScope {
     readonly property int pinnedRows: Math.max(1, Math.min(maxPinnedRows, Math.floor((bodyHeight - gridY - (recommendedFits ? recommendedHeight : 0) + 4) / rowPitch)))
 
     function reset() {
+        _suppressViewSlide = true;
         search.clear();
         launchWhenReady = false;
         view = "home";
         chipIndex = 0;
+        _lastChipIndex = 0;
         chipKey = "all";
+        viewSlideAnim.stop();
+        viewSlideOffset = 0;
         for (const g of [pinnedGrid, docGrid, mainGrid, recentGrid, recentAppsGrid, frequentGrid, placesGrid, foldersGrid]) {
             g.currentIndex = -1;
             g.keyboardNavigation = false;
@@ -88,10 +169,13 @@ FocusScope {
         results.keyboardNavigation = false;
         results.resetPointer();
         search.input.forceActiveFocus(Qt.OtherFocusReason);
+        _suppressViewSlide = false;
     }
 
     function openMode(mode: string, argument: string) {
+        _suppressViewSlide = true;
         reset();
+        _suppressViewSlide = true;
         if (mode === "apps" || mode === "recent") {
             view = mode;
         } else if (mode === "history" || mode === "places") {
@@ -105,15 +189,27 @@ FocusScope {
             search.text = argument;
             search.input.cursorPosition = argument.length;
         }
+        _suppressViewSlide = false;
     }
 
     function selectChip(index: int) {
         if (index < 0 || index >= chips.length) {
             return;
         }
+        const wasSuppressed = _suppressViewSlide;
+        const prevIndex = _lastChipIndex;
+        const prevView = view;
+        const nextView = chips[index].view || "category";
+        const dir = index >= prevIndex ? 1 : -1;
+        _lastChipIndex = index;
         chipIndex = index;
         chipKey = chips[index].key;
-        view = chips[index].view || "category";
+        _suppressViewSlide = true;
+        view = nextView;
+        _suppressViewSlide = wasSuppressed;
+        if (nextView !== prevView || index !== prevIndex) {
+            triggerViewSlide(dir);
+        }
         for (const g of [mainGrid, recentAppsGrid, frequentGrid, placesGrid, foldersGrid]) {
             g.currentIndex = -1;
             g.positionViewAtBeginning();
@@ -436,8 +532,15 @@ FocusScope {
             onObjectRemoved: (index, object) => moreMenu.removeMenuItem(object)
         }
 
-        // "Pinned" / "All apps" / "Recommended" header of the view.
-        SectionHeader {
+        Item {
+            id: viewPane
+            anchors.fill: parent
+            transform: Translate {
+                x: card.viewSlideOffset
+            }
+
+            // "Pinned" / "All apps" / "Recommended" header of the view.
+            SectionHeader {
             id: topHeader
             y: card.headerY
             width: parent.width
@@ -824,6 +927,7 @@ FocusScope {
             onTyped: text => card.typeIntoSearch(text)
             Keys.onTabPressed: card.focusFooter()
             Keys.onBacktabPressed: card.focusSearch()
+        }
         }
     }
 

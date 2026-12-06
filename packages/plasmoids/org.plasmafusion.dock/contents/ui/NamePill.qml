@@ -73,6 +73,15 @@ PlasmaCore.Dialog {
             antialiasing: true
         }
 
+        Rectangle {
+            objectName: "namePillRim"
+            x: 5
+            y: 1
+            width: Math.max(0, parent.width - 10)
+            height: 1
+            color: pill.pal.tipRim
+        }
+
         Text {
             id: label
             anchors.centerIn: parent

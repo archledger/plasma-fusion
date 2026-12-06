@@ -5,6 +5,7 @@
 
 import QtQuick
 import QtQuick.Templates as T
+import org.kde.kirigami as Kirigami
 
 // "All apps >" / "More >" / "< Back": 26 px pill, 12 px bold text and a 14 px chevron.
 T.AbstractButton {
@@ -27,8 +28,31 @@ T.AbstractButton {
 
     background: Rectangle {
         radius: height / 2
-        color: pill.hovered || pill.down ? pill.pal.pillHover : pill.pal.pill
+        border.width: pill.pal.dark ? 0 : 1
+        border.color: pill.pal.chipBorder
         antialiasing: true
+        scale: pill.down ? 0.96 : 1
+        Behavior on scale {
+            enabled: pill.pal !== null && pill.pal.motion.animate
+            NumberAnimation {
+                duration: pill.pal ? pill.pal.motion.pressScale : Kirigami.Units.veryShortDuration
+                easing.type: pill.pal ? pill.pal.motion.bezierEasing : Easing.OutCubic
+                easing.bezierCurve: pill.pal ? pill.pal.motion.tactileCurve : [0.25, 0.9, 0.35, 1.0, 1, 1]
+            }
+        }
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: pill.hovered || pill.down ? pill.pal.pillHoverTop : pill.pal.pillTop }
+            GradientStop { position: 1.0; color: pill.hovered || pill.down ? pill.pal.pillHoverBottom : pill.pal.pillBottom }
+        }
+
+        Rectangle {
+            x: Math.max(4, parent.radius * 0.45)
+            y: 1
+            width: Math.max(0, parent.width - 2 * x)
+            height: 1
+            color: pill.pal.chipRim
+            visible: !pill.down
+        }
 
         FocusRing {
             visible: pill.visualFocus
