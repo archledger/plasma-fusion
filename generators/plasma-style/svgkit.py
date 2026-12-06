@@ -8,8 +8,10 @@ size of its element, so every cell element here carries an invisible rectangle
 that pins its bounds to the full cell, whatever is painted inside it.
 
 Shapes are rounded rectangles described by layers:
-  Fill(inset, paint)            region of the shape shrunk by `inset`
-  Ring(inset, width, paint)     band between shrink `inset` and `inset + width`
+  Fill(inset, paint)                    region of the shape shrunk by `inset`
+  LinearFill(inset, top_paint, bot)     vertical linear gradient fill shrunk by `inset`
+  Ring(inset, width, paint)             band between shrink `inset` and `inset + width`
+  TopRim(inset, width, paint, cells)    directional top-edge highlight in top cells only
 All geometry is analytic (quarter-circle arcs), no strokes, so the cells stay
 crisp and their bounds are exact.
 """
@@ -36,6 +38,10 @@ class RGBA:
         a = round(self.a * extra_alpha, 4)
         return f'style="fill:#{self.r:02x}{self.g:02x}{self.b:02x};fill-opacity:{a}"'
 
+    def stop_attrs(self, extra_alpha=1.0):
+        a = round(self.a * extra_alpha, 4)
+        return f'style="stop-color:#{self.r:02x}{self.g:02x}{self.b:02x};stop-opacity:{a}"'
+
 
 @dataclass(frozen=True)
 class Scheme:
@@ -46,6 +52,10 @@ class Scheme:
     def attrs(self, extra_alpha=1.0):
         a = round(self.a * extra_alpha, 4)
         return f'class="{self.cls}" style="fill:currentColor;fill-opacity:{a}"'
+
+    def stop_attrs(self, extra_alpha=1.0):
+        a = round(self.a * extra_alpha, 4)
+        return f'class="{self.cls}" style="stop-color:currentColor;stop-opacity:{a}"'
 
 
 def fmt(v):
@@ -67,10 +77,25 @@ class Fill:
 
 
 @dataclass
+class LinearFill:
+    inset: float
+    top_paint: object
+    bottom_paint: object
+
+
+@dataclass
 class Ring:
     inset: float
     width: float
     paint: object
+
+
+@dataclass
+class TopRim:
+    inset: float
+    width: float
+    paint: object
+    cells: tuple = ("topleft", "top", "topright")
 
 
 def _rr_polygon(x0, y0, x1, y1, r, steps=32):
@@ -170,6 +195,63 @@ def rr_full_path(x0, y0, x1, y1, r):
             f"V{fmt(y0 + r)}A{fmt(r)},{fmt(r)} 0 0 1 {fmt(x0 + r)},{fmt(y0)}Z")
 
 
+def _top_rim_path(shape, d, w, cell, corner):
+    """Directional top-edge highlight path clipped to a top cell (tapers cleanly to side tangents)."""
+    x0, y0, x1, y1, r = shape
+    x0, y0, x1, y1 = x0 + d, y0 + d, x1 - d, y1 - d
+    rd = max(0.0, r - d)
+    cx0, cy0, cx1, cy1 = cell
+    ax0, ay0, ax1, ay1 = max(x0, cx0), max(y0, cy0), min(x1, cx1), min(y1, cy1)
+    if ax1 - ax0 <= 1e-6 or ay1 - ay0 <= 1e-6 or w <= 1e-6:
+        return ""
+    if corner is None or rd <= 1e-6:
+        yb = min(ay1, y0 + w)
+        if yb - ay0 <= 1e-6:
+            return ""
+        return f"M{fmt(ax0)},{fmt(ay0)}H{fmt(ax1)}V{fmt(yb)}H{fmt(ax0)}Z"
+    if corner not in ("topleft", "topright"):
+        return ""
+    fits = {"topleft": x0 + rd <= ax1 + 1e-9 and y0 + rd <= ay1 + 1e-9,
+            "topright": x1 - rd >= ax0 - 1e-9 and y0 + rd <= ay1 + 1e-9}[corner]
+    if fits and ay0 <= y0 + 1e-9 and y0 + w < ay1 - 1e-9:
+        if corner == "topleft":
+            if y0 + rd + w <= ay1 + 1e-9:
+                return (f"M{fmt(x0)},{fmt(y0 + rd + w)}V{fmt(y0 + rd)}"
+                        f"A{fmt(rd)},{fmt(rd)} 0 0 1 {fmt(x0 + rd)},{fmt(y0)}"
+                        f"H{fmt(ax1)}V{fmt(y0 + w)}H{fmt(x0 + rd)}"
+                        f"A{fmt(rd)},{fmt(rd)} 0 0 0 {fmt(x0)},{fmt(y0 + rd + w)}Z")
+            dy = ay1 - (y0 + rd + w)
+            dx = math.sqrt(max(0.0, rd * rd - dy * dy))
+            xh = max(x0, x0 + rd - dx)
+            return (f"M{fmt(x0)},{fmt(ay1)}V{fmt(y0 + rd)}"
+                    f"A{fmt(rd)},{fmt(rd)} 0 0 1 {fmt(x0 + rd)},{fmt(y0)}"
+                    f"H{fmt(ax1)}V{fmt(y0 + w)}H{fmt(x0 + rd)}"
+                    f"A{fmt(rd)},{fmt(rd)} 0 0 0 {fmt(xh)},{fmt(ay1)}Z")
+        if y0 + rd + w <= ay1 + 1e-9:
+            return (f"M{fmt(ax0)},{fmt(y0)}H{fmt(x1 - rd)}"
+                    f"A{fmt(rd)},{fmt(rd)} 0 0 1 {fmt(x1)},{fmt(y0 + rd)}"
+                    f"V{fmt(y0 + rd + w)}"
+                    f"A{fmt(rd)},{fmt(rd)} 0 0 0 {fmt(x1 - rd)},{fmt(y0 + w)}"
+                    f"H{fmt(ax0)}Z")
+        dy = ay1 - (y0 + rd + w)
+        dx = math.sqrt(max(0.0, rd * rd - dy * dy))
+        xh = min(x1, x1 - rd + dx)
+        return (f"M{fmt(ax0)},{fmt(y0)}H{fmt(x1 - rd)}"
+                f"A{fmt(rd)},{fmt(rd)} 0 0 1 {fmt(x1)},{fmt(y0 + rd)}"
+                f"V{fmt(ay1)}H{fmt(xh)}"
+                f"A{fmt(rd)},{fmt(rd)} 0 0 0 {fmt(x1 - rd)},{fmt(y0 + w)}"
+                f"H{fmt(ax0)}Z")
+    op = _clip(_rr_polygon(x0, y0, x1, y1, rd, steps=64), cx0, cy0, cx1, cy1)
+    if len(op) < 3:
+        return ""
+    od = "M" + " L".join(f"{fmt(round(px, 4))},{fmt(round(py, 4))}" for px, py in op) + "Z"
+    ip = _clip(_rr_polygon(x0, y0 + w, x1, y1 + w, rd, steps=64), cx0, cy0, cx1, cy1)
+    if len(ip) < 3:
+        return od
+    id_ = "M" + " L".join(f"{fmt(round(px, 4))},{fmt(round(py, 4))}" for px, py in ip) + "Z"
+    return od + id_
+
+
 def circle_path(cx, cy, r):
     return (f"M{fmt(cx - r)},{fmt(cy)}A{fmt(r)},{fmt(r)} 0 1 1 {fmt(cx + r)},{fmt(cy)}"
             f"A{fmt(r)},{fmt(r)} 0 1 1 {fmt(cx - r)},{fmt(cy)}Z")
@@ -202,6 +284,8 @@ class Doc:
     def __init__(self, title):
         self.title = title
         self.parts = []
+        self.defs = []
+        self.gradients = {}
         self.y = 0          # top of the current row
         self.x = 0          # next x in the current row
         self.row_h = 0
@@ -249,6 +333,26 @@ class Doc:
             self.uses_scheme = True
         return paint.attrs(extra_alpha)
 
+    def linear_gradient(self, y0, y1, top_paint, bottom_paint):
+        """Register (or reuse) a deterministic vertical linearGradient in <defs>."""
+        y1 = max(y0 + 1e-3, y1)
+        key = (fmt(y0), fmt(y1), top_paint, bottom_paint)
+        gid = self.gradients.get(key)
+        if gid is not None:
+            return gid
+        gid = self.reg(f"lg-{len(self.gradients)}")
+        self.gradients[key] = gid
+        if isinstance(top_paint, Scheme) or isinstance(bottom_paint, Scheme):
+            self.uses_scheme = True
+        self.defs.append(
+            f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" '
+            f'x1="0" y1="{fmt(y0)}" x2="0" y2="{fmt(y1)}">'
+            f'<stop offset="0" {top_paint.stop_attrs()}/>'
+            f'<stop offset="1" {bottom_paint.stop_attrs()}/>'
+            '</linearGradient>'
+        )
+        return gid
+
     def render(self):
         w = max(self.width, 16)
         h = self.y + self.row_h + 12
@@ -266,7 +370,10 @@ class Doc:
         style = ""
         if self.uses_scheme:
             style = f'<style type="text/css" id="current-color-scheme">{DEFAULT_STYLE}</style>\n'
-        return head + style + "\n".join(self.parts) + "\n</svg>\n"
+        defs = ""
+        if self.defs:
+            defs = "<defs>\n" + "\n".join(self.defs) + "\n</defs>\n"
+        return head + style + defs + "\n".join(self.parts) + "\n</svg>\n"
 
 
 def bounds_rect(x, y, w, h):
@@ -317,7 +424,7 @@ class Frame:
 def frame_cells(fr):
     if fr.cells:
         return fr.cells
-    ext = max([fr.radius, 1] + [(l.inset + l.width) if isinstance(l, Ring) else l.inset for l in fr.layers])
+    ext = max([fr.radius, 1] + [(l.inset + l.width) if isinstance(l, (Ring, TopRim)) else l.inset for l in fr.layers])
     ext = math.ceil(ext)
     t, r, b, l = fr.insets
     return (t + ext, r + ext, b + ext, l + ext)
@@ -347,7 +454,18 @@ def add_frame(doc, fr, layers=None, id_prefix=None):
         corner = name if name in CORNERS else None
         body = [bounds_rect(cell[0], cell[1], cell[2] - cell[0], cell[3] - cell[1])]
         for lay in layers:
-            if isinstance(lay, Fill):
+            if isinstance(lay, TopRim):
+                if name in lay.cells:
+                    d = _top_rim_path(shape, lay.inset, lay.width, cell, corner)
+                    if d:
+                        body.append(f'<path {doc.paint_attrs(lay.paint)} fill-rule="evenodd" d="{d}"/>')
+            elif isinstance(lay, LinearFill):
+                d = rr_cell_path(shape, lay.inset, cell, corner)
+                if d:
+                    gid = doc.linear_gradient(shape[1] + lay.inset, shape[3] - lay.inset,
+                                              lay.top_paint, lay.bottom_paint)
+                    body.append(f'<path style="fill:url(#{gid})" d="{d}"/>')
+            elif isinstance(lay, Fill):
                 d = rr_cell_path(shape, lay.inset, cell, corner)
                 if d:
                     body.append(f'<path {doc.paint_attrs(lay.paint)} d="{d}"/>')
@@ -425,9 +543,32 @@ def colorize(cov, color, alpha):
     return img
 
 
-def window_shadow(r, dy, blur, alpha, color, spread=0, corner="extended", wide=0, headroom=0, clear_r=None):
+def _normalize_shadow_layers(layers, dy, blur, spread, alpha):
+    if layers is None:
+        return [(dy, blur, spread, alpha)]
+    out = []
+    for item in layers:
+        if isinstance(item, dict):
+            out.append((item.get("dy", 0), item.get("blur", 0), item.get("spread", 0), item["alpha"]))
+        elif len(item) == 3:
+            l_dy, l_blur, l_alpha = item
+            out.append((l_dy, l_blur, 0, l_alpha))
+        elif len(item) == 4:
+            out.append(tuple(item))
+        else:
+            raise ValueError(f"invalid shadow layer spec: {item!r}")
+    if not out:
+        raise ValueError("layers must not be empty")
+    return out
+
+
+def shadow_tiles(r, dy=0, blur=0, alpha=0.0, color=(0, 0, 0), spread=0,
+                 corner="extended", wide=0, headroom=0, clear_r=None, layers=None):
     """Tiles and paddings for a KWindowShadow (or a 'shadow' frame).
 
+    Accepts either single-layer (dy, blur, alpha, spread) arguments or `layers`,
+    a sequence of (dy, blur, spread, alpha) specs composited cleanly via alpha
+    over before cropping `shadow-*` tiles.
     corner="extended": corner tiles reach c=r px into the window so the shadow
     follows the rounded corner (KWin shadows). corner="frame": corner tiles are
     exactly padding-sized, as FrameSvg expects for a 'shadow' prefix frame.
@@ -439,17 +580,29 @@ def window_shadow(r, dy, blur, alpha, color, spread=0, corner="extended", wide=0
     radius (for example a launcher prefix sharing the pop-up's shadow tiles).
     Returns (pads, tiles) with pads = dict(top, bottom, left, right).
     """
-    sigma = blur / 2.0
-    reach = int(math.ceil(2.5 * sigma)) + spread
-    pad_t, pad_b = max(0, reach - dy), reach + dy
-    pad_l = pad_r = reach
+    norm = _normalize_shadow_layers(layers, dy, blur, spread, alpha)
+    reaches = [int(math.ceil(2.5 * (l_blur / 2.0))) + l_spread for _, l_blur, l_spread, _ in norm]
+    max_reach = max(reaches)
+    pad_t = max(max(0, reach - l_dy) for (l_dy, _, _, _), reach in zip(norm, reaches))
+    pad_b = max(reach + l_dy for (l_dy, _, _, _), reach in zip(norm, reaches))
+    pad_l = pad_r = max_reach
     c = int(math.ceil(max(r, clear_r or 0))) if corner == "extended" else 0
     cw = max(c, wide)
-    bw = 2 * cw + 2 * reach + 8
-    bh = 2 * c + 2 * reach + 8
+    bw = 2 * cw + 2 * max_reach + 8
+    bh = 2 * c + 2 * max_reach + 8
     W, H = pad_l + bw + pad_r, pad_t + bh + pad_b
     box = (pad_l, pad_t, pad_l + bw, pad_t + bh)
-    img = colorize(shadow_coverage((W, H), box, r, dy, blur, spread, clear_r), color, alpha)
+    if len(norm) == 1:
+        l_dy, l_blur, l_spread, l_alpha = norm[0]
+        img = colorize(shadow_coverage((W, H), box, r, l_dy, l_blur, l_spread, clear_r), color, l_alpha)
+    else:
+        inv_total = Image.new("L", (W, H), 255)
+        for l_dy, l_blur, l_spread, l_alpha in norm:
+            cov = shadow_coverage((W, H), box, r, l_dy, l_blur, l_spread, clear_r)
+            inv_i = cov.point(lambda v, a=l_alpha: max(0, min(255, int(round(255.0 - v * a)))))
+            inv_total = ImageChops.multiply(inv_total, inv_i)
+        img = Image.new("RGBA", (W, H), (*color, 0))
+        img.putalpha(ImageChops.invert(inv_total))
     mx, my = W // 2, H // 2
 
     def crop(x0, y0, x1, y1):
@@ -467,6 +620,11 @@ def window_shadow(r, dy, blur, alpha, color, spread=0, corner="extended", wide=0
     }
     pads = dict(top=pad_t - headroom, bottom=pad_b, left=pad_l, right=pad_r)
     return pads, tiles
+
+
+def window_shadow(*args, **kwargs):
+    """Backwards-compatible alias for shadow_tiles."""
+    return shadow_tiles(*args, **kwargs)
 
 
 def png_data_uri(img):

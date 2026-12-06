@@ -2,7 +2,7 @@
 
 Status: built and checked in private virtual sessions on the ThinkPad (1440x900 at scale 1, and
 1920x1200 at scale 4/3), dark and light; reviewed and fixed in an integrated session with every
-part (see "Review" at the end). Last edited 2026-09-29.
+part (see "Review" at the end); Stage 1 luxury surfaces updated 2026-12-05. Last edited 2026-12-05.
 
 ## What it is
 
@@ -22,9 +22,9 @@ control colours come from the active Fusion colour scheme, surface fills are fix
 | Path | What |
 |---|---|
 | `generators/plasma-style/gen_plasma_style.py` | tokens (every value names its board) and one builder per SVG file |
-| `generators/plasma-style/svgkit.py` | nine-slice frame writer (analytic arcs, clipped corners), hints, masks, pre-rendered CSS box-shadows (Pillow) |
+| `generators/plasma-style/svgkit.py` | nine-slice frame writer (analytic arcs, clipped corners, `TopRim`, `LinearFill`), hints, masks, dual-layer Pillow shadows (`shadow_tiles`) |
 | `tools/build.d/20-plasma-style.sh` | writes `$STAGE/.local/share/plasma/desktoptheme/plasma-fusion-{dark,light}/` |
-| `generators/plasma-style/tests/` | test tooling only (not installed): `validate.py`, `coverage.py`, `run-harness.sh` + `harness.qml` (offscreen KSvg/PC3 render), `make-seed.sh` + `vsession-scenario.sh` + `vsession-dock-scenario.sh` + `pstest-plasmoid/` (virtual-session screenshots), `make-integrated-seed.sh` + `vsession-integrated.sh` (all parts with the Global Theme layout), `render-test-wallpapers.py`, `sidebyside.py` |
+| `generators/plasma-style/tests/` | test tooling only (not installed): `test_luxury_surfaces.py`, `test_intrinsic_size.py`, `validate.py`, `coverage.py`, `run-harness.sh` + `harness.qml` (offscreen KSvg/PC3 render), `make-seed.sh` + `vsession-scenario.sh` + `vsession-dock-scenario.sh` + `pstest-plasmoid/` (virtual-session screenshots), `make-integrated-seed.sh` + `vsession-integrated.sh` (all parts with the Global Theme layout), `render-test-wallpapers.py`, `sidebyside.py` |
 
 Generated per variant (36 SVG files):
 
@@ -51,9 +51,11 @@ These files are named-element atlases, not whole-image artwork: a viewer display
 SVG will use the smaller intrinsic size. Consumers drawing a named item at its natural element
 size or a frame at an explicit size retain the same geometry.
 
+`python3 generators/plasma-style/tests/test_luxury_surfaces.py` and
 `QT_QPA_PLATFORM=offscreen python3 generators/plasma-style/tests/test_intrinsic_size.py`
-checks the bounded frame default, standalone documents, and identical named-element bounds
-and pixels when rendered at explicit sizes.
+check directional top rims, vertical gradient definitions, dual-layer contact shadows, byte-identical
+determinism, bounded frame defaults, standalone documents, and identical named-element bounds and
+pixels when rendered at explicit sizes.
 
 ## Build, install, apply
 
@@ -80,16 +82,16 @@ enabled=true`.
 
 | Surface | Dark | Light | Shape |
 |---|---|---|---|
-| Top bar, `panel-background` prefix `north` | rgba(9,12,24,.58), bottom edge white .06 | rgba(250,251,255,.74), edge rgba(20,24,39,.06) | square, 1 px cells, margins t/b 4, l/r 6 |
-| Dock, prefix `south` | rgba(14,18,34,.60), edge white .10 | white .72 (board .70, see STYLE-1), edge ink .10 | radius 24, 16 px transparent headroom (contract below); `--south-frame plain`: a plain bar, headroom above it (STYLE-1) |
+| Top bar, `panel-background` prefix `north` | rgba(9,12,24,.58), bottom edge white .08 | rgba(250,251,255,.74), edge rgba(20,24,39,.08) | square, 1 px cells, margins t/b 4, l/r 6 (no top rim) |
+| Dock, prefix `south` | rgba(14,18,34,.60), edge white .12, top rim white .22 (.14 solid) | white .72 (board .70, see STYLE-1), edge ink .13, top rim white .92 (.75 solid) | radius 24, 16 px transparent headroom (contract below); `--south-frame plain`: a plain bar, headroom above it (STYLE-1) |
 | Vertical panels, prefixes `west`, `east` | as dock | as dock | radius 24, no headroom, margins 8 |
 | Unprefixed panel frame (a panel before its edge is known, or without an edge) | as dock | as dock | radius 6 in 6 px cells, margins 8 (see the Review section) |
-| Pop-ups, `dialogs/background` | rgba(22,27,46,.88), edge white .12 | white .88, edge ink .12 | radius 22, margins 14 |
-| Pop-up shadow (KWin tiles) | 0 18 44 rgba(0,0,0,.45) | 0 18 44 rgba(20,24,39,.16) | clipped inside the shape |
-| Plasma tooltips, `widgets/tooltip` | rgba(22,27,46,.90), edge white .12 | white .90, edge ink .12 | radius 16, margins 6 (+ DefaultToolTip's 8 = the board's 14), shadow 0 18 44 (Popups rich tooltip) |
-| PC3 ToolTip, `solid/widgets/tooltip` | #0c0f1c, edge white .12 | #1b2031, no edge | radius 8, own `shadow` frame; the fill is the colour set's background (`ColorScheme-Background`): the Tooltip set gives these colours, and PC3 Menu and the ComboBox pop-up, which draw this file since Plasma 6.8, get their own set's background (white in Light) under their own text |
-| Desktop widget cards, `widgets/background` `blurred-*` | rgba(14,18,34,.52), edge white .10 | white .62, edge ink .10 | radius 18, margins 14, `blurred-mask-*` for the wallpaper blur |
-| PC3 Menu/Popup, widgets without blur (unprefixed `widgets/background`) | rgba(22,27,46,.96) | white .96 | radius 18 |
+| Pop-ups, `dialogs/background` | rgba(22,27,46,.88), edge white .12, top rim white .22 (.14 solid) | white .88, edge ink .13, top rim white .92 (.75 solid) | radius 22, margins 14 |
+| Pop-up / Dock / Widget shadow (KWin tiles) | 0 18 44 rgba(0,0,0,.48) + 0 3 10 rgba(0,0,0,.34) | 0 18 44 rgba(20,24,39,.15) + 0 3 10 rgba(20,24,39,.09) | dual-layer ambient + contact, clipped inside the shape |
+| Plasma tooltips, `widgets/tooltip` | rgba(22,27,46,.90), edge white .12, top rim white .22 | white .90, edge ink .13, top rim white .92 | radius 16, margins 6 (+ DefaultToolTip's 8 = the board's 14), dual shadow |
+| PC3 ToolTip, `solid/widgets/tooltip` | #0c0f1c, edge white .12, top rim white .14 | #1b2031, ColorScheme-Text .13 edge, top rim white .22 | radius 8, own dual-layer `shadow` frame (4/12 + 1/4); the fill is the colour set's background (`ColorScheme-Background`) |
+| Desktop widget cards, `widgets/background` `blurred-*` | rgba(14,18,34,.52), edge white .12, top rim white .22 | white .62, edge ink .13, top rim white .92 | radius 18, margins 14, `blurred-mask-*` for the wallpaper blur, dual-layer `shadow-*` tiles |
+| PC3 Menu/Popup, widgets without blur (unprefixed `widgets/background`) | rgba(22,27,46,.96) (`1.0` in `solid/`) | white .96 (`1.0` in `solid/`) | radius 18 |
 
 ("ink" = rgb(20,24,39), the light boards' tint colour.) Blur masks (`mask-*`) follow each shape;
 their corner radius is 3 px larger so KWin's 1-bit blur region stays inside the anti-aliased edge
@@ -164,8 +166,11 @@ colour scheme so accent changes follow: `ColorScheme-Highlight` (accent #2F6FDF)
 ButtonFocus` (focus ring: #8ab8ff dark, #2f6fdf light), `ColorScheme-Text` at low alpha (neutral
 tints, as the Popups board's rgba(255,255,255,.1) buttons), `ColorScheme-HighlightedText` (check).
 
-- Buttons: neutral fill (text .10, both variants: Popups boards rgba(255,255,255,.1) / rgba(20,24,39,.1)), pressed/checked accent .30/.20, hover +.06 and a
-  1 px edge, focus ring; flat tool buttons radius 8 (hover .10, checked accent .24/.16).
+- Buttons: Dark uses a `ColorScheme-Text` vertical gradient (0.11 -> 0.07), 0.12 edge, 0.16 top
+  specular rim, and 0 1 2 .28 contact shadow; Light uses luminous white-glass (#ffffff -> #f1f4f9),
+  ink .14 edge, white .95 top specular rim, and 0 2 6 .08 contact shadow; pressed/checked overlays
+  accent .30/.20 with a dark inner top depression rim; hover lifts fill and edge; focus ring; flat
+  tool buttons radius 8 (hover gradient, checked accent .24/.16).
 - Text fields: faint fill, 1 px edge, hover stronger edge, focus 1.5 px accent border + 3 px soft
   accent halo (Controls "Search" field).
 - List highlight / current item (`viewitem`): accent .20 / selected .30 / selected+hover .38,
@@ -432,3 +437,29 @@ Every accent-coloured element of the style takes its colour from the colour sche
 (`ColorScheme-Highlight`, `ColorScheme-ButtonFocus`, and `ColorScheme-HighlightedText` on accent
 fills); the generated files contain no fixed accent value outside the `current-color-scheme`
 stylesheet (checked with a grep of both packages for #2f6fdf and #8ab8ff).
+
+## Stage 1 luxury surfaces (2026-12-05)
+
+- **Directional top specular rims (`svgkit.TopRim`):** Analytic / clipped top-edge highlight layer
+  rendered into `topleft`, `top`, and `topright` cells only (zero bleed into side or bottom cells),
+  respecting frame `insets` (such as `south` dock headroom). Applied across floating pop-ups, docks,
+  tooltips, desktop widget cards, buttons, raised frames, and task tiles (`north` top bar keeps a
+  bottom hairline only).
+- **Vertical linear gradients (`svgkit.LinearFill` & `Doc.linear_gradient`):** Emits deterministic,
+  deduplicated `<linearGradient id="lg-N" gradientUnits="userSpaceOnUse">` definitions supporting
+  both `RGBA` and `Scheme` stops. Used for Dark/Light button fills, task tiles, switch and meter
+  tracks, action buttons, and scheme-linked accent vertical shading (`ColorScheme-Highlight` base
+  under subtle white/black vertical tinting with zero hardcoded accent colors).
+- **Dual-layer ambient + contact shadows (`svgkit.shadow_tiles(..., layers=...)`):** Composites
+  multiple `(dy, blur, spread, alpha)` shadow passes via coverage-space alpha compositing before
+  cropping `shadow-*` tiles (`dialogs/background`, `widgets/panel-background`, `widgets/tooltip`,
+  `widgets/background`, `solid/widgets/tooltip`, and `widgets/button`). `window_shadow` remains as
+  a backwards-compatible alias.
+- **Glass selector mapping:** `(Full, Reduced) -> translucent/`, root no-blur fallback, and
+  `Solid -> solid/` (where `panel-background` resolves to `solid/` under `GlassReduced` via
+  `kcm-cpp`, and `solid/` applies reduced-glare top rims `.14` Dark / `.75` Light with opaque
+  `fill-opacity:1` surfaces).
+- **Tests:** `generators/plasma-style/tests/test_luxury_surfaces.py` verifies `TopRim` cell
+  isolation, `LinearFill` gradient deduplication and ramp continuity, dual-layer contact row
+  luminance attenuation, selector parity, Light/HighContrast contrast floors, and byte-identical
+  SHA-256 determinism across repeated builds.
