@@ -225,11 +225,20 @@ def parse_compound(sel, pos, allow_not=True):
                 if pname == 'not':
                     if not allow_not:
                         raise AssertionError('Nested :not() is invalid in GTK CSS: %r' % sel)
-                    if not arg or ',' in arg or any(c in arg for c in ('>', '+', '~', ' ')):
+                    if not arg or ',' in arg or any(c.isspace() or c in ('>', '+', '~') for c in arg):
                         raise AssertionError('GTK CSS :not() requires single simple selector: %r' % sel)
                     inner, end_inner = parse_compound(arg, 0, allow_not=False)
                     if end_inner != len(arg):
                         raise AssertionError('Trailing tokens inside :not(): %r' % sel)
+                    simple_count = (
+                        (1 if inner.tag is not None else 0)
+                        + len(inner.ids)
+                        + len(inner.classes)
+                        + len(inner.attrs)
+                        + len(inner.pseudos)
+                    )
+                    if simple_count != 1 or inner.pseudo_elems:
+                        raise AssertionError('GTK CSS :not() requires exactly one simple selector: %r' % sel)
                     nots.append(inner)
                 else:
                     pseudos.append(':%s(%s)' % (pname, arg))
@@ -744,6 +753,49 @@ def assert_not_sculpted_and_not_10px(rules, path, ctx):
             raise AssertionError('%s%s: must not receive sculpted box-shadow (%r)' % (ctx, ''.join(extra), props['box-shadow']))
 
 
+def assert_disabled_shape(rules, path, expected_radius, ctx):
+    """Verify :disabled widget keeps expected border-radius and never receives sculpted fills."""
+    last = path[-1]
+    cur_path = [*path[:-1], CssNode(last.tag, last.classes, last.states | {':disabled'}, last.node_id)]
+    props, _ = resolve_widget(rules, cur_path)
+    for corner in ('border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius'):
+        if props.get(corner) != expected_radius:
+            raise AssertionError('%s:disabled: expected %s %s, got %r' % (ctx, corner, expected_radius, props.get(corner)))
+    if 'linear-gradient' in props.get('background-image', ''):
+        raise AssertionError('%s:disabled: must not receive sculpted linear-gradient (%r)' % (ctx, props['background-image']))
+    if 'inset 0 1px 0' in props.get('box-shadow', '') or '0 1px 2px' in props.get('box-shadow', ''):
+        raise AssertionError('%s:disabled: must not receive sculpted box-shadow (%r)' % (ctx, props['box-shadow']))
+
+
+def assert_linked_corners(rules, dir_cls, make_child_nodes, ctx):
+    """Verify .linked outer corners stay 10px while inner seam corners square to 0."""
+    box_node = CssNode('box', ('linked', dir_cls))
+    expected_map = {
+        'horizontal': {
+            'first': (('10px', '0', '0', '10px'), (':first-child',)),
+            'middle': (('0', '0', '0', '0'), ()),
+            'last': (('0', '10px', '10px', '0'), (':last-child',)),
+        },
+        'vertical': {
+            'first': (('10px', '10px', '0', '0'), (':first-child',)),
+            'middle': (('0', '0', '0', '0'), ()),
+            'last': (('0', '0', '10px', '10px'), (':last-child',)),
+        },
+    }
+    corners = ('border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius')
+    for pos_name, (exp, pos_states) in expected_map[dir_cls].items():
+        path = [CssNode('window'), box_node, *make_child_nodes(pos_states)]
+        props, matches = resolve_widget(rules, path)
+        got = tuple(props.get(c) for c in corners)
+        if got != exp:
+            raise AssertionError('%s (%s %s) corners expected %r, got %r' % (ctx, dir_cls, pos_name, exp, got))
+        for _, _, sel, decls in matches:
+            if 'border' in decls or 'border-style' in decls:
+                raise AssertionError('%s (%s %s) matched rule %r setting border/border-style shorthand' % (ctx, dir_cls, pos_name, sel))
+            if 'border-right-style' in decls or 'border-bottom-style' in decls:
+                raise AssertionError('%s (%s %s) matched rule %r overriding inner border-*-style' % (ctx, dir_cls, pos_name, sel))
+
+
 def verify_cascade_contracts(label, rules, is_gtk4):
     """Verify exact CSS specificity cascade winners across real widget hierarchies."""
     # 1. Ordinary sculpted buttons (secondary, primary, destructive, text+image, combo)
@@ -903,11 +955,45 @@ def verify_cascade_contracts(label, rules, is_gtk4):
             if lmb_props.get(corner) != '0':
                 raise AssertionError('%s .linked > menubutton middle button must square %s to 0' % (label, corner))
 
-        # Standalone menubutton > button outside headerbar stays sculpted secondary
+        # Standalone dropdown & menubutton > button outside headerbar stay sculpted secondary; dropdown.flat stays flat
         assert_is_sculpted_secondary(
             rules,
             [CssNode('window'), CssNode('box'), CssNode('menubutton'), CssNode('button', ('toggle', 'image-button'))],
             '%s menubutton > button.toggle.image-button' % label,
+        )
+        dd_path = [CssNode('window'), CssNode('box'), CssNode('dropdown'), CssNode('button', ('toggle',))]
+        assert_is_sculpted_secondary(rules, dd_path, '%s dropdown > button.toggle' % label)
+        dd_rest, _ = resolve_widget(rules, dd_path)
+        if dd_rest.get('border-radius') != '10px':
+            raise AssertionError('%s dropdown > button.toggle expected 10px radius, got %r' % (label, dd_rest.get('border-radius')))
+
+        dd_flat_path = [CssNode('window'), CssNode('box'), CssNode('dropdown', ('flat',)), CssNode('button', ('toggle',))]
+        dd_flat_rest, _ = resolve_widget(rules, dd_flat_path)
+        assert_is_flat_rest(dd_flat_rest, '%s dropdown.flat > button.toggle rest' % label)
+        if dd_flat_rest.get('border-radius') != '6px':
+            raise AssertionError('%s dropdown.flat > button.toggle expected 6px radius, got %r' % (label, dd_flat_rest.get('border-radius')))
+        dd_flat_hov, _ = resolve_widget(rules, [*dd_flat_path[:-1], CssNode('button', ('toggle',), (':hover',))])
+        assert_is_flat_hover(dd_flat_hov, '%s dropdown.flat > button.toggle :hover' % label)
+        dd_flat_act, _ = resolve_widget(rules, [*dd_flat_path[:-1], CssNode('button', ('toggle',), (':hover', ':active'))])
+        assert_is_flat_active(dd_flat_act, '%s dropdown.flat > button.toggle :active' % label)
+        dd_flat_chk, _ = resolve_widget(rules, [*dd_flat_path[:-1], CssNode('button', ('toggle',), (':checked',))])
+        assert_is_flat_active(dd_flat_chk, '%s dropdown.flat > button.toggle :checked' % label)
+
+        dd_flat_pri = [CssNode('window'), CssNode('box'), CssNode('dropdown', ('flat', 'suggested-action')), CssNode('button', ('toggle',))]
+        dd_fp_props, _ = resolve_widget(rules, dd_flat_pri)
+        assert_is_flat_rest(dd_fp_props, '%s dropdown.flat.suggested-action rest' % label)
+        if dd_fp_props.get('border-radius') != '6px':
+            raise AssertionError('%s dropdown.flat.suggested-action expected 6px radius, got %r' % (label, dd_fp_props.get('border-radius')))
+
+        # Disabled shape invariance for non-10px button variants
+        assert_disabled_shape(rules, mb_osd_path, '6px', '%s menubutton.osd > button.toggle' % label)
+        assert_disabled_shape(rules, mb_flat_path, '6px', '%s menubutton.flat > button.toggle' % label)
+        assert_disabled_shape(rules, dd_flat_path, '6px', '%s dropdown.flat > button.toggle' % label)
+        assert_disabled_shape(
+            rules,
+            [CssNode('window'), CssNode('headerbar'), CssNode('windowcontrols'), CssNode('button', ('image-button',))],
+            '5px',
+            '%s windowcontrols button.image-button' % label,
         )
     else:
         # GTK 3 titlebutton preservation
@@ -918,16 +1004,12 @@ def verify_cascade_contracts(label, rules, is_gtk4):
             raise AssertionError('%s button.titlebutton.close must not override Breeze icon/bg (%r)' % (label, tb_matches))
 
     # 5. Spinbutton step buttons and link buttons excluded from sculpted boxes and 10px corners
-    assert_not_sculpted_and_not_10px(
-        rules,
-        [CssNode('window'), CssNode('spinbutton', ('horizontal',)), CssNode('button', ('image-button',))],
-        '%s spinbutton:not(.vertical) button.image-button' % label,
-    )
-    assert_not_sculpted_and_not_10px(
-        rules,
-        [CssNode('window'), CssNode('spinbutton', ('vertical',)), CssNode('button', ('image-button',))],
-        '%s spinbutton.vertical button.image-button' % label,
-    )
+    sb_horiz = [CssNode('window'), CssNode('spinbutton', ('horizontal',)), CssNode('button', ('image-button',))]
+    sb_vert = [CssNode('window'), CssNode('spinbutton', ('vertical',)), CssNode('button', ('image-button',))]
+    assert_not_sculpted_and_not_10px(rules, sb_horiz, '%s spinbutton:not(.vertical) button.image-button' % label)
+    assert_not_sculpted_and_not_10px(rules, sb_vert, '%s spinbutton.vertical button.image-button' % label)
+    assert_disabled_shape(rules, sb_horiz, '0', '%s spinbutton:not(.vertical) button.image-button' % label)
+    assert_disabled_shape(rules, sb_vert, '0', '%s spinbutton.vertical button.image-button' % label)
     assert_not_sculpted_and_not_10px(
         rules,
         [CssNode('window'), CssNode('spinbutton', ('horizontal',)), CssNode('button', ('image-button', 'up'))],
@@ -949,30 +1031,33 @@ def verify_cascade_contracts(label, rules, is_gtk4):
         '%s button.text-button:visited' % label,
     )
 
-    # 6. .linked inner seams & corner squaring
-    h_linked_mid = [CssNode('window'), CssNode('box', ('linked', 'horizontal')), CssNode('button', ('text-button',))]
-    h_props, h_matches = resolve_widget(rules, h_linked_mid)
-    for corner in ('border-top-left-radius', 'border-bottom-left-radius', 'border-top-right-radius', 'border-bottom-right-radius'):
-        if h_props.get(corner) != '0':
-            raise AssertionError('%s .linked horizontal middle button must square %s to 0, got %r' % (label, corner, h_props.get(corner)))
-
-    h_first = [CssNode('window'), CssNode('box', ('linked', 'horizontal')), CssNode('button', ('text-button',), (':first-child',))]
-    hf_props, _ = resolve_widget(rules, h_first)
-    if hf_props.get('border-top-left-radius') != '10px' or hf_props.get('border-top-right-radius') != '0':
-        raise AssertionError('%s .linked horizontal first button corners wrong: %r' % (label, hf_props))
-
-    v_linked_mid = [CssNode('window'), CssNode('box', ('linked', 'vertical')), CssNode('button', ('text-button',))]
-    v_props, v_matches = resolve_widget(rules, v_linked_mid)
-    for corner in ('border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius'):
-        if v_props.get(corner) != '0':
-            raise AssertionError('%s .linked vertical middle button must square %s to 0, got %r' % (label, corner, v_props.get(corner)))
-
-    for dir_name, matches in (('horizontal', h_matches), ('vertical', v_matches)):
-        for _, _, sel, decls in matches:
-            if 'border' in decls or 'border-style' in decls:
-                raise AssertionError('%s .linked %s button matched rule %r setting border/border-style shorthand' % (label, dir_name, sel))
-            if 'border-right-style' in decls or 'border-bottom-style' in decls:
-                raise AssertionError('%s .linked %s button matched rule %r overriding inner border-*-style' % (label, dir_name, sel))
+    # 6. .linked inner seams & corner squaring (buttons, combobox, and GTK 4 dropdown / menubutton)
+    for dir_cls in ('horizontal', 'vertical'):
+        assert_linked_corners(
+            rules,
+            dir_cls,
+            lambda st: [CssNode('button', ('text-button',), st)],
+            '%s .linked > button.text-button' % label,
+        )
+        assert_linked_corners(
+            rules,
+            dir_cls,
+            lambda st: [CssNode('combobox', states=st), CssNode('box'), CssNode('button', ('combo', 'toggle'))],
+            '%s .linked > combobox > box > button.combo.toggle' % label,
+        )
+        if is_gtk4:
+            assert_linked_corners(
+                rules,
+                dir_cls,
+                lambda st: [CssNode('dropdown', states=st), CssNode('button', ('toggle',))],
+                '%s .linked > dropdown > button.toggle' % label,
+            )
+            assert_linked_corners(
+                rules,
+                dir_cls,
+                lambda st: [CssNode('menubutton', states=st), CssNode('button', ('toggle',))],
+                '%s .linked > menubutton > button.toggle' % label,
+            )
 
     if is_gtk4:
         # Check secondary vs primary vs destructive border sizing consistency (neither sets border-width/style)
@@ -1201,6 +1286,25 @@ def verify_contrast(label, defines, rules, is_gtk4):
             raise AssertionError('%s (%s) focus ring contrast %.2f < 3.0' % (label, sname, r_focus))
 
 
+def verify_parser_contracts():
+    """Verify selector parser enforces GTK 3.24 single-simple-selector :not() rules."""
+    for valid_sel in ('button:not(.flat)', 'button:not(:disabled)', 'button:not(label)', 'button:not(#id)'):
+        parse_selector(valid_sel)
+    for invalid_sel in (
+        'button:not(.a.b)',
+        'button:not(button.flat)',
+        'button:not(.flat:hover)',
+        'button:not(::before)',
+        'button:not(.a, .b)',
+        'button:not()',
+    ):
+        try:
+            parse_selector(invalid_sel)
+        except AssertionError:
+            continue
+        raise AssertionError('Expected parse_selector to reject compound/invalid :not() in %r' % invalid_sel)
+
+
 def verify_gtk3_live_style_context():
     """Evaluate gtk-3.0/plasma-fusion.css through real GTK 3 GtkStyleContext + Breeze if available."""
     try:
@@ -1208,6 +1312,8 @@ def verify_gtk3_live_style_context():
         gi.require_version('Gtk', '3.0')
         from gi.repository import Gtk
     except (ImportError, ValueError, AttributeError):
+        return False
+    if not Gtk.init_check([])[0]:
         return False
 
     env = breeze_env_from_scheme(os.path.join(SCHEMES_DIR, 'PlasmaFusionDark.colors'))
@@ -1226,12 +1332,21 @@ def verify_gtk3_live_style_context():
         p_theme = Gtk.CssProvider()
         p_theme.load_from_path(BREEZE_GTK3_CSS)
 
-    def eval_gtk3(nodes, state=Gtk.StateFlags.NORMAL):
+    def eval_gtk3_ctx(nodes, state=Gtk.StateFlags.NORMAL):
         path = Gtk.WidgetPath()
         ctx = Gtk.StyleContext()
-        for tag, classes in nodes:
-            idx = path.append_type(Gtk.Button if tag == 'button' else Gtk.Widget)
-            path.iter_set_object_name(idx, tag)
+        for node in nodes:
+            if len(node) == 2:
+                tag, classes = node
+                idx = path.append_type(Gtk.Button if tag == 'button' else Gtk.Widget)
+                path.iter_set_object_name(idx, tag)
+            else:
+                tag, classes, sib_tags, sib_idx = node
+                sibs = Gtk.WidgetPath()
+                for st in sib_tags:
+                    s_idx = sibs.append_type(Gtk.Button if st == 'button' else Gtk.Widget)
+                    sibs.iter_set_object_name(s_idx, st)
+                idx = path.append_with_siblings(sibs, sib_idx)
             for cls in classes:
                 path.iter_add_class(idx, cls)
         ctx.set_path(path)
@@ -1240,6 +1355,10 @@ def verify_gtk3_live_style_context():
             ctx.add_provider(p_theme, Gtk.STYLE_PROVIDER_PRIORITY_THEME)
         ctx.add_provider(p_colors, Gtk.STYLE_PROVIDER_PRIORITY_USER - 1)
         ctx.add_provider(p_user, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        return ctx
+
+    def eval_gtk3(nodes, state=Gtk.StateFlags.NORMAL):
+        ctx = eval_gtk3_ctx(nodes, state)
         return ctx.get_property('background-color', state), ctx.get_property('border-top-color', state)
 
     reg_bg, _ = eval_gtk3([('window', ()), ('button', ('text-button',))])
@@ -1278,14 +1397,72 @@ def verify_gtk3_live_style_context():
     if sb_bg.alpha != 0.0:
         raise AssertionError('GTK 3 live StyleContext: spinbutton step button must stay transparent, got %s' % sb_bg.to_string())
 
+    sb_dis_ctx = eval_gtk3_ctx([('window', ()), ('spinbutton', ('horizontal',)), ('button', ('image-button',))], state=Gtk.StateFlags.INSENSITIVE)
+    if sb_dis_ctx.get_property('border-radius', Gtk.StateFlags.INSENSITIVE) != 0:
+        raise AssertionError('GTK 3 live StyleContext: disabled spinbutton step button must keep border-radius 0')
+
     lnk_bg, _ = eval_gtk3([('window', ()), ('button', ('text-button', 'link'))], state=Gtk.StateFlags.LINK)
     if lnk_bg.alpha != 0.0:
         raise AssertionError('GTK 3 live StyleContext: button.link must stay transparent, got %s' % lnk_bg.to_string())
+
+    # .linked > combobox > box > button.combo.toggle (horizontal and vertical sibling paths)
+    for dir_cls in ('horizontal', 'vertical'):
+        for sib_idx, expected_tl in ((0, 10), (1, 0), (2, 0)):
+            cb_ctx = eval_gtk3_ctx([
+                ('window', ()),
+                ('box', ('linked', dir_cls)),
+                ('combobox', (), ('combobox', 'combobox', 'combobox'), sib_idx),
+                ('box', ()),
+                ('button', ('combo', 'toggle')),
+            ])
+            rad = cb_ctx.get_property('border-radius', Gtk.StateFlags.NORMAL)
+            if rad != expected_tl:
+                raise AssertionError(
+                    'GTK 3 live StyleContext: .linked.%s > combobox[%d/3] > box > button.combo.toggle expected radius %d, got %r'
+                    % (dir_cls, sib_idx + 1, expected_tl, rad)
+                )
+
+    # Real GtkComboBoxText (plain and with-entry) inside horizontal and vertical .linked GtkBox
+    for with_entry in (False, True):
+        for orient, dir_cls in ((Gtk.Orientation.HORIZONTAL, 'horizontal'), (Gtk.Orientation.VERTICAL, 'vertical')):
+            win = Gtk.Window()
+            box = Gtk.Box(orientation=orient)
+            box.get_style_context().add_class('linked')
+            cb = Gtk.ComboBoxText.new_with_entry() if with_entry else Gtk.ComboBoxText()
+            cb.append_text('Item')
+            cb.set_active(0)
+            box.pack_start(Gtk.Button(label='A'), False, False, 0)
+            box.pack_start(cb, False, False, 0)
+            box.pack_start(Gtk.Button(label='B'), False, False, 0)
+            win.add(box)
+            box.show_all()
+            found = []
+
+            def collect_controls(widget):
+                if isinstance(widget, (Gtk.Button, Gtk.Entry)):
+                    sc = widget.get_style_context()
+                    if p_theme is not None:
+                        sc.add_provider(p_theme, Gtk.STYLE_PROVIDER_PRIORITY_THEME)
+                    sc.add_provider(p_colors, Gtk.STYLE_PROVIDER_PRIORITY_USER - 1)
+                    sc.add_provider(p_user, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+                    found.append(sc.get_property('border-radius', Gtk.StateFlags.NORMAL))
+                elif isinstance(widget, Gtk.Container):
+                    widget.forall(collect_controls)
+
+            cb.forall(collect_controls)
+            win.destroy()
+            if not found or any(r != 0 for r in found):
+                raise AssertionError(
+                    'GTK 3 live GtkComboBox (entry=%s) inside .linked %s box expected border-radius 0, got %r'
+                    % (with_entry, dir_cls, found)
+                )
 
     return True
 
 
 def main():
+    verify_parser_contracts()
+
     with open(ENTRY_CSS, encoding='utf-8') as f:
         entry_stripped = strip_comments(f.read())
     assert_contains_all(entry_stripped, ("@import 'colors.css';", "@import 'plasma-fusion.css';"), 'gtk.css')
