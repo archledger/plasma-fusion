@@ -616,6 +616,7 @@ make_backup() {
     echo "created=$stamp"
     echo "lookandfeel=$(kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage)"
     echo "automatic=$(kreadconfig6 --file kdeglobals --group KDE --key AutomaticLookAndFeel)"
+    echo "widgetstyle=$(kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)"
     echo "variant=$VARIANT"
     echo "config-version=$PREV_VERSION"
   } >"$BACKUP/info"
@@ -669,6 +670,112 @@ cpp_decoration_installed() {
     [ -n "$d" ] && [ -f "$d/org.kde.kdecoration3/org.plasmafusion.decoration.so" ] && return 0
   done
   return 1
+}
+cpp_style_installed() {
+  local d dirs sys
+  IFS=: read -r -a dirs <<<"${QT_PLUGIN_PATH:-}"
+  IFS=: read -r -a sys <<<"${PF_STYLE_SYSTEM_PLUGINS-/usr/lib64/qt6/plugins:/usr/lib/qt6/plugins:/usr/lib/x86_64-linux-gnu/qt6/plugins:/run/current-system/sw/lib/qt-6/plugins}"
+  for d in "${dirs[@]}" "${sys[@]}"; do
+    [ -n "$d" ] && [ -f "$d/styles/plasmafusionstyle.so" ] && return 0
+  done
+  return 1
+}
+style_record() {
+  local d dirs
+  if [ "${PF_STYLE_RECORD+set}" = set ]; then
+    [ -n "$PF_STYLE_RECORD" ] && [ -f "$PF_STYLE_RECORD" ] || return 1
+    REPLY=$PF_STYLE_RECORD
+    return 0
+  fi
+  IFS=: read -r -a dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  for d in "${dirs[@]}"; do
+    [ -n "$d" ] && [ -f "$d/plasma-fusion/built-against/style" ] && { REPLY=$d/plasma-fusion/built-against/style; return 0; }
+  done
+  return 1
+}
+style_pkg_version() {
+  local kind=$1 rpm_pkg pac_pkg dpkg_re nix_re out line n v='' prog='' nosw=/run/current-system/sw
+  local -a tmo=()
+  command -v timeout >/dev/null 2>&1 && tmo=(timeout 3)
+  if [ "$kind" = qt ]; then
+    rpm_pkg=qt6-qtbase pac_pkg=qt6-base dpkg_re='installed (qt6-base|qt6-qtbase)=' nix_re='qtbase-6\.[0-9]'
+  else
+    rpm_pkg=kf6-kconfig pac_pkg=kconfig dpkg_re='installed (kf6-kconfig|kconfig)=' nix_re='(kf6-kconfig|kconfig)-[0-9]'
+  fi
+  if command -v rpm >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" rpm -q --qf '%{VERSION}\n' "$rpm_pkg" 2>/dev/null) && [ -n "$out" ]; then
+    IFS= read -r v <<<"$out"
+  elif command -v pacman >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" pacman -Q "$pac_pkg" 2>/dev/null) && [ -n "$out" ]; then
+    v=${out#* }; v=${v#*:}; v=${v%%-*}
+  elif command -v dpkg-query >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" dpkg-query -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n' 2>/dev/null); then
+    while IFS= read -r line; do
+      if [[ $line =~ ^$dpkg_re ]]; then
+        v=${line#*=}; v=${v#*:}; [[ $v != *-* ]] || v=${v%-*}; break
+      fi
+    done <<<"$out"
+  elif { prog=$(command -v nix-store 2>/dev/null) || { [ -x "$nosw/bin/nix-store" ] && prog=$nosw/bin/nix-store; }; } &&
+      out=$(LC_ALL=C "${tmo[@]}" "$prog" --query --requisites "$nosw" 2>/dev/null); then
+    while IFS= read -r line; do
+      line=${line##*/}; line=${line#*-}
+      if [[ $line =~ ^$nix_re ]]; then
+        n=${line%%-[0-9]*}
+        v=${line#"$n"-}; v=${v%%-*}
+        break
+      fi
+    done <<<"$out"
+  fi
+  [ -z "$v" ] || printf '%s\n' "$v"
+}
+style_abi_ok() {
+  local rec line built_kf='' built_qt='' live_kf='' live_qt='' ver_re='^[0-9]+(\.[0-9]+)*$'
+  STYLE_ABI_WHY=''
+  style_record || return 0
+  rec=$REPLY
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in
+      kf=*) built_kf=${line#kf=} ;;
+      qt=*) built_qt=${line#qt=} ;;
+    esac
+  done <"$rec"
+  if ! [[ $built_kf =~ $ver_re || $built_qt =~ $ver_re ]]; then
+    STYLE_ABI_WHY="built-against/style record is unreadable"
+    return 1
+  fi
+  live_qt=${PF_STYLE_QT_VERSION:-}
+  [ -n "$live_qt" ] || [ -z "$built_qt" ] || live_qt=$(style_pkg_version qt) || true
+  if [ -n "$built_qt" ] && [ -n "$live_qt" ] && [ "$built_qt" != "$live_qt" ]; then
+    STYLE_ABI_WHY="built against Qt $built_qt, installed Qt is $live_qt"
+    return 1
+  fi
+  live_kf=${PF_STYLE_KF_VERSION:-}
+  [ -n "$live_kf" ] || [ -z "$built_kf" ] || live_kf=$(style_pkg_version kf) || true
+  if [ -n "$built_kf" ] && [ -n "$live_kf" ] && [ "$built_kf" != "$live_kf" ]; then
+    STYLE_ABI_WHY="built against KF $built_kf, installed KF is $live_kf"
+    return 1
+  fi
+  return 0
+}
+apply_widget_style() {
+  local cur_eff want=PlasmaFusion why=''
+  cur_eff=$(kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+  if cpp_style_installed && style_abi_ok; then
+    note "widget style: PlasmaFusion"
+    if [ "$cur_eff" != "$want" ]; then
+      set_key kdeglobals KDE widgetStyle "$want"
+    fi
+  else
+    if ! cpp_style_installed; then
+      why="plasmafusionstyle.so not found"
+    else
+      why=${STYLE_ABI_WHY:-ABI mismatch}
+    fi
+    note "warning: widget style PlasmaFusion unavailable ($why); falling back to Breeze"
+    if [ "$cur_eff" != Breeze ]; then
+      set_key kdeglobals KDE widgetStyle Breeze
+    else
+      read_key kdeglobals KDE widgetStyle
+      [ "$REPLY" = "$UNSET" ] || [ "$REPLY" = Breeze ] || set_key kdeglobals KDE widgetStyle Breeze
+    fi
+  fi
 }
 read_key() {
   local g groups=() part
@@ -2365,6 +2472,7 @@ if [ "$keep_cpp_deco" = 1 ]; then
   set_key kwinrc org.kde.kdecoration2 library org.plasmafusion.decoration
   set_key kwinrc org.kde.kdecoration2 theme ""
 fi
+apply_widget_style
 # Written before the (last) restart, which is what applies it.
 if has_name org.kde.plasmashell && fusion_layout_present; then
   if ensure_floating_applets && [ -z "$restart_why" ]; then

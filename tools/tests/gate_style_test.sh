@@ -1,0 +1,271 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# End-to-end tests for Stage 2 Task 4:
+#   - LookAndFeel dark & light defaults specify [kdeglobals][KDE] widgetStyle=PlasmaFusion
+#   - plasma-fusion-gate.sh handles missing plasmafusionstyle.so, built-against/style ABI mismatch,
+#     deploy restore, and independent decoration vs style recovery
+#   - greeter-apply.sh (--greeter plasmalogin --output) probes plasmafusionstyle.so + built-against
+#     before applying PlasmaFusion, falling back cleanly to Breeze when absent or stale
+#   - fusion-config.sh widgetStyle probe/snapshot + fusion-restore.sh original widgetStyle restore
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+if [ -n "${1:-}" ]; then
+  BASE=$(realpath -m -- "$1")
+  rm -rf "${BASE:?}"
+  mkdir -p "$BASE"
+  KEEP=1
+else
+  BASE=$(mktemp -d "${TMPDIR:-/tmp}/pf-gate-style-test.XXXXXX")
+  KEEP=0
+  trap 'rm -rf -- "$BASE"' EXIT
+fi
+
+PASS=0
+FAIL=0
+ok() { PASS=$((PASS + 1)); echo "PASS $*"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL $*"; }
+check() {
+  local d=$1
+  shift
+  if "$@"; then ok "$d"; else bad "$d"; fi
+}
+
+# 1. LookAndFeel defaults in Dark and Light packages
+for variant in dark light; do
+  def=$REPO/packages/look-and-feel/org.plasmafusion.$variant.desktop/contents/defaults
+  got=$(awk '/^\[kdeglobals\]\[KDE\]$/{s=1; next} /^\[/{s=0} s && /^widgetStyle=/{print substr($0,13); exit}' "$def")
+  check "defaults ($variant): widgetStyle=PlasmaFusion" [ "$got" = PlasmaFusion ]
+done
+
+# 2. greeter-apply.sh plasmalogin --output probes plasmafusionstyle.so and built-against/style
+GDATA=$BASE/greeter-data
+mkdir -p "$GDATA/plasma/look-and-feel" "$GDATA/plasma-fusion/built-against" "$GDATA/plasma-fusion/backgrounds" \
+  "$GDATA/icons/PlasmaFusion-Dark" "$GDATA/icons/PlasmaFusion-cursors" "$GDATA/fonts/plasma-fusion" \
+  "$GDATA/plasma/desktoptheme/plasma-fusion-dark" "$GDATA/color-schemes"
+cp -a "$REPO/packages/look-and-feel/org.plasmafusion.dark.desktop" "$GDATA/plasma/look-and-feel/"
+cp -a "$REPO/packages/look-and-feel/org.plasmafusion.light.desktop" "$GDATA/plasma/look-and-feel/"
+: >"$GDATA/icons/PlasmaFusion-Dark/index.theme"
+: >"$GDATA/icons/PlasmaFusion-cursors/index.theme"
+: >"$GDATA/plasma-fusion/backgrounds/dusk-ridge-dark-login.png"
+: >"$GDATA/fonts/plasma-fusion/Manrope-Regular.ttf"
+printf '{"KPlugin":{"Id":"plasma-fusion-dark"}}\n' >"$GDATA/plasma/desktoptheme/plasma-fusion-dark/metadata.json"
+printf '[General]\nColorScheme=PlasmaFusionDark\n\n[Colors:Window]\nBackgroundNormal=26,28,34\n' >"$GDATA/color-schemes/PlasmaFusionDark.colors"
+
+GBIN=$BASE/greeter-bin
+mkdir -p "$GBIN"
+cat >"$GBIN/plasma-apply-colorscheme" <<'EOF'
+#!/bin/bash
+kwriteconfig6 --file kdeglobals --group Colors:Window --key BackgroundNormal 26,28,34
+EOF
+chmod +x "$GBIN/plasma-apply-colorscheme"
+
+GPLUGINS=$BASE/greeter-plugins
+mkdir -p "$GPLUGINS/styles"
+
+# 2a. Missing plugin -> Breeze fallback (never writes non-existent PlasmaFusion)
+OUT_MISS=$BASE/greeter-out-miss
+env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
+  QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
+  PF_GREETER_KF_VERSION=6.32.0 PF_GREETER_QT_VERSION=6.12.1 \
+  bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_MISS" --data-dir "$GDATA" \
+  >"$BASE/greeter-miss.log" 2>&1 || true
+ws_miss=$(kreadconfig6 --file "$OUT_MISS/config/kdeglobals" --group KDE --key widgetStyle --default unset)
+check "greeter-apply: missing plasmafusionstyle.so falls back to Breeze" [ "$ws_miss" = Breeze ]
+
+# 2b. Plugin present + mismatched built-against/style -> Breeze fallback
+: >"$GPLUGINS/styles/plasmafusionstyle.so"
+printf 'kf=6.30.0\nqt=6.11.0\n' >"$GDATA/plasma-fusion/built-against/style"
+OUT_STALE=$BASE/greeter-out-stale
+env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
+  QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
+  PF_GREETER_KF_VERSION=6.32.0 PF_GREETER_QT_VERSION=6.12.1 \
+  bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_STALE" --data-dir "$GDATA" \
+  >"$BASE/greeter-stale.log" 2>&1 || true
+ws_stale=$(kreadconfig6 --file "$OUT_STALE/config/kdeglobals" --group KDE --key widgetStyle --default unset)
+check "greeter-apply: stale built-against/style falls back to Breeze" [ "$ws_stale" = Breeze ]
+
+# 2c. Plugin present + matching built-against/style -> PlasmaFusion
+printf 'kf=6.32.0\nqt=6.12.1\n' >"$GDATA/plasma-fusion/built-against/style"
+OUT_OK=$BASE/greeter-out-ok
+env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
+  QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
+  PF_GREETER_KF_VERSION=6.32.0 PF_GREETER_QT_VERSION=6.12.1 \
+  bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_OK" --data-dir "$GDATA" \
+  >"$BASE/greeter-ok.log" 2>&1 || true
+ws_ok=$(kreadconfig6 --file "$OUT_OK/config/kdeglobals" --group KDE --key widgetStyle --default unset)
+check "greeter-apply: verified plasmafusionstyle.so writes PlasmaFusion" [ "$ws_ok" = PlasmaFusion ]
+
+# 2d. Even with defaults declaring PlasmaFusion, missing/stale plugin forces Breeze
+sed -i 's/^widgetStyle=.*/widgetStyle=PlasmaFusion/' "$GDATA/plasma/look-and-feel/org.plasmafusion.dark.desktop/contents/defaults"
+OUT_PROBE=$BASE/greeter-out-probe
+env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
+  QT_PLUGIN_PATH="$BASE/empty-plugins" PF_GREETER_SYSTEM_PLUGINS="" \
+  PF_GREETER_KF_VERSION=6.32.0 PF_GREETER_QT_VERSION=6.12.1 \
+  bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_PROBE" --data-dir "$GDATA" \
+  >"$BASE/greeter-probe.log" 2>&1 || true
+ws_probe=$(kreadconfig6 --file "$OUT_PROBE/config/kdeglobals" --group KDE --key widgetStyle --default unset)
+check "greeter-apply: defaults=PlasmaFusion with missing plugin falls back to Breeze" [ "$ws_probe" = Breeze ]
+
+# 3. fusion-config.sh snapshot/apply helper + real fusion-restore.sh end-to-end
+RBIN=$BASE/restore-bin
+mkdir -p "$RBIN"
+TRUE_BIN=$(type -P true)
+for t in kquitapp6 setsid sleep fc-cache dbus-send; do
+  ln -sf "$TRUE_BIN" "$RBIN/$t"
+done
+cat >"$RBIN/busctl" <<'EOF'
+#!/bin/bash
+case "$*" in
+  *'NameHasOwner s org.kde.plasmashell') echo 'b false' ;;
+  *'NameHasOwner s org.kde.KWin') echo 'b false' ;;
+  *shortcutNames) echo 'as 0' ;;
+esac
+EOF
+cat >"$RBIN/systemctl" <<'EOF'
+#!/bin/bash
+exit 0
+EOF
+chmod +x "$RBIN/busctl" "$RBIN/systemctl"
+
+FC_LIB=$BASE/fc-lib.sh
+{
+  grep -m1 '^UNSET=' "$REPO/tools/device/fusion-config.sh"
+  for fn in note read_key show set_key make_backup cpp_style_installed style_record style_pkg_version style_abi_ok apply_widget_style; do
+    awk -v n="$fn" '
+      $0 ~ "^" n "\\(\\) \\{" { on = 1; print; if ($0 ~ /\}[[:space:]]*$/) exit; next }
+      on { print } on && /^}/ { exit }' "$REPO/tools/device/fusion-config.sh"
+  done
+} >"$FC_LIB"
+
+# 3a. Prior user widgetStyle=Fusion -> backup -> PlasmaFusion -> fusion-restore.sh restores Fusion
+H_CUST=$BASE/home-custom
+mkdir -p "$H_CUST/.config/kdedefaults" "$H_CUST/.local/state/plasma-fusion" "$BASE/fc-plug/styles" "$BASE/fc-data/plasma-fusion/built-against"
+: >"$BASE/fc-plug/styles/plasmafusionstyle.so"
+printf 'kf=6.32.0\nqt=6.12.1\n' >"$BASE/fc-data/plasma-fusion/built-against/style"
+kwriteconfig6 --file "$H_CUST/.config/kdeglobals" --group KDE --key widgetStyle Fusion
+fc_apply_rc=0
+env -i PATH="$RBIN:$PATH" LC_ALL=C.UTF-8 HOME="$H_CUST" XDG_CONFIG_HOME="$H_CUST/.config" XDG_STATE_HOME="$H_CUST/.local/state" \
+  XDG_DATA_DIRS="$BASE/fc-data" QT_PLUGIN_PATH="$BASE/fc-plug" PF_STYLE_SYSTEM_PLUGINS="" \
+  PF_STYLE_KF_VERSION=6.32.0 PF_STYLE_QT_VERSION=6.12.1 bash -c '
+  set -euo pipefail
+  . "$1"
+  CONFIG=$XDG_CONFIG_HOME STATE=$XDG_STATE_HOME/plasma-fusion VARIANT=Dark PREV_VERSION=0.6.0 DRY=0 CHANGES=0
+  BACKUP_FILES=(kdeglobals kwinrc) BACKUP_DIRS=(kdedefaults) BACKUP_HOME=()
+  say() { printf "%s\n" "$*"; }
+  bus_json() { printf "{\"data\":[]}\n"; }
+  bus() { printf "u 1\n"; }
+  make_backup
+  kwriteconfig6 --file "$CONFIG/kdeglobals" --group KDE --key widgetStyle --delete
+  kwriteconfig6 --file "$CONFIG/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+  apply_widget_style
+  ' _ "$FC_LIB" >"$BASE/fc-custom.log" 2>&1 || fc_apply_rc=$?
+after_apply=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_CUST/.config" XDG_CONFIG_DIRS="$H_CUST/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
+check "fusion-config: applies PlasmaFusion when verified" test "$fc_apply_rc" = 0 -a "$after_apply" = PlasmaFusion
+
+backup_dir=$(find "$H_CUST/.local/state/plasma-fusion" -maxdepth 1 -type d -name 'backup-*' | head -n 1 || true)
+if [ -n "$backup_dir" ]; then
+  env -i PATH="$RBIN:$PATH" LC_ALL=C.UTF-8 HOME="$H_CUST" XDG_CONFIG_HOME="$H_CUST/.config" XDG_STATE_HOME="$H_CUST/.local/state" \
+    bash "$REPO/tools/device/fusion-restore.sh" "$backup_dir" >"$BASE/restore-custom.log" 2>&1 || true
+fi
+after_restore=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_CUST/.config" XDG_CONFIG_DIRS="$H_CUST/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
+check "fusion-restore: restores original user widgetStyle=Fusion" [ "$after_restore" = Fusion ]
+
+# 3b. Partial/missing kdeglobals prior snapshot (widgetstyle unset -> kdedefaults leftover PlasmaFusion)
+# ensures fusion-restore.sh never leaves PlasmaFusion active (falls back to Breeze or unset).
+H_UNSET=$BASE/home-unset
+mkdir -p "$H_UNSET/.config/kdedefaults" "$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z/config"
+kwriteconfig6 --file "$H_UNSET/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+kwriteconfig6 --file "$H_UNSET/.config/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+printf 'created=20261206T000000Z\nlookandfeel=\nautomatic=\nwidgetstyle=\nvariant=Dark\nconfig-version=0.6.0\n' \
+  >"$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z/info"
+printf '{"data":[]}\n' >"$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z/desktops.json"
+printf 'absent kdeglobals\n' >"$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z/manifest"
+env -i PATH="$RBIN:$PATH" LC_ALL=C.UTF-8 HOME="$H_UNSET" XDG_CONFIG_HOME="$H_UNSET/.config" XDG_STATE_HOME="$H_UNSET/.local/state" \
+  bash "$REPO/tools/device/fusion-restore.sh" "$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z" >"$BASE/restore-unset.log" 2>&1 || true
+after_unset=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_UNSET/.config" XDG_CONFIG_DIRS="$H_UNSET/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
+check "fusion-restore: clears leftover PlasmaFusion back to Breeze when unset before" [ "$after_unset" = Breeze ]
+
+# 3c. fusion-config apply_widget_style falls back cleanly to Breeze with warning when plugin absent
+H_FALL=$BASE/home-fallback
+mkdir -p "$H_FALL/.config/kdedefaults"
+kwriteconfig6 --file "$H_FALL/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+fc_fall_rc=0
+env -i PATH="$RBIN:$PATH" LC_ALL=C.UTF-8 HOME="$H_FALL" XDG_CONFIG_HOME="$H_FALL/.config" XDG_STATE_HOME="$H_FALL/.local/state" \
+  XDG_CONFIG_DIRS="$H_FALL/.config/kdedefaults" XDG_DATA_DIRS="$BASE/fc-data" QT_PLUGIN_PATH="$BASE/empty-plugins" PF_STYLE_SYSTEM_PLUGINS="" \
+  PF_STYLE_KF_VERSION=6.32.0 PF_STYLE_QT_VERSION=6.12.1 bash -c '
+  set -euo pipefail
+  . "$1"
+  CONFIG=$XDG_CONFIG_HOME DRY=0 CHANGES=0
+  apply_widget_style
+  ' _ "$FC_LIB" >"$BASE/fc-fall.log" 2>&1 || fc_fall_rc=$?
+after_fall=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_FALL/.config" XDG_CONFIG_DIRS="$H_FALL/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
+check "fusion-config: missing plugin writes Breeze fallback with warning" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "warning:" "$3"' _ "$fc_fall_rc" "$after_fall" "$BASE/fc-fall.log"
+
+# 4. plasma-fusion-gate.sh style ABI mismatch, missing plugin, and deploy restore
+G_HOME=$BASE/gate-home
+G_ROOT=$BASE/gate-root
+G_PLUG=$BASE/gate-plugins
+G_DATA=$BASE/gate-data
+G_BIN=$BASE/gate-bin
+mkdir -p "$G_HOME/.config/kdedefaults" "$G_HOME/.local/state/plasma-fusion" \
+  "$G_ROOT/usr/lib/sysimage/rpm" "$G_PLUG/styles" "$G_PLUG/org.kde.kdecoration3" \
+  "$G_DATA/plasma-fusion/built-against" "$G_BIN"
+: >"$G_ROOT/usr/lib/sysimage/rpm/rpmdb.sqlite"
+: >"$G_PLUG/styles/plasmafusionstyle.so"
+: >"$G_PLUG/org.kde.kdecoration3/org.plasmafusion.decoration.so"
+printf 'kf=6.32.0\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/style"
+kwriteconfig6 --file "$G_HOME/.config/kdeglobals" --group KDE --key LookAndFeelPackage org.plasmafusion.dark.desktop
+kwriteconfig6 --file "$G_HOME/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+kwriteconfig6 --file "$G_HOME/.config/kdedefaults/kwinrc" --group org.kde.kdecoration2 --key library org.plasmafusion.decoration
+
+cat >"$G_BIN/rpm" <<'EOF'
+#!/bin/bash
+qf=$3
+shift 3
+for p in "$@"; do
+  ver=
+  case $p in
+    qt6-qtbase|qt6-qtdeclarative) ver=6.12.1 ;;
+    kf6-kconfig) ver=6.32.0 ;;
+    plasma-workspace|plasma-desktop|kwin|kscreenlocker|libplasma|kdecoration) ver=6.7.5 ;;
+  esac
+  [ -n "$ver" ] || continue
+  case $qf in
+    *'%{NAME}='*) echo "$p=$ver" ;;
+    *) echo "$ver" ;;
+  esac
+done
+EOF
+chmod +x "$G_BIN/rpm"
+
+run_gate() {
+  env -i HOME="$G_HOME" PATH="$G_BIN:$PATH" XDG_RUNTIME_DIR="$BASE" XDG_DATA_DIRS="$G_DATA" \
+    XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" PF_GATE_RPM="$G_BIN/rpm" PF_GATE_ROOT="$G_ROOT" \
+    QT_PLUGIN_PATH="$G_PLUG" PF_GATE_SYSTEM_PLUGINS="" \
+    bash "$REPO/tools/device/gate/plasma-fusion-gate.sh" "$@" </dev/null
+}
+
+run_gate deploy >"$BASE/gate-deploy1.log" 2>&1
+ws_g1=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+check "gate: verified deploy activates PlasmaFusion widgetStyle" [ "$ws_g1" = PlasmaFusion ]
+
+printf 'kf=6.30.0\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/style"
+run_gate login >"$BASE/gate-login-abi.log" 2>&1
+ws_g2=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+deco_g2=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kwinrc --group org.kde.kdecoration2 --key library)
+check "gate: KF ABI mismatch falls back widgetStyle to Breeze independently of decoration" \
+  test "$ws_g2" = Breeze -a "$deco_g2" = org.plasmafusion.decoration
+
+printf 'kf=6.32.0\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/style"
+run_gate deploy >"$BASE/gate-deploy2.log" 2>&1
+ws_g3=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+check "gate: deploy once KF ABI matches restores PlasmaFusion widgetStyle" [ "$ws_g3" = PlasmaFusion ]
+
+[ "$KEEP" = 1 ] || true
+echo "gate_style_test: $PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]

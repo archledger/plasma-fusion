@@ -100,15 +100,17 @@ DARK=org.plasmafusion.dark.desktop
 LIGHT=org.plasmafusion.light.desktop
 LOCKSHELL=org.plasmafusion.lockshell
 CPP_DECO=org.plasmafusion.decoration
+CPP_STYLE=PlasmaFusion
 AURORAE=org.kde.kwin.aurorae.v2
 BREEZE_DECO=org.kde.breeze
+BREEZE_STYLE=Breeze
 SWITCHER=org.plasmafusion.switcher
 KWIN_SWITCHER=thumbnail_grid
 # The Plasma Fusion desktop and what it falls back to (the plasmashell layout file's containments).
 DESKTOP=org.plasmafusion.desktop
 FOLDER=org.kde.plasma.folder
 APPLETSRC=plasma-org.kde.plasma.desktop-appletsrc
-PARTS=(lockscreen decoration navigation desktop snap attach placement workspaces outline switcher tablet inputmethod powerfx pengarage)
+PARTS=(lockscreen decoration style navigation desktop snap attach placement workspaces outline switcher tablet inputmethod powerfx pengarage)
 # The on-screen keyboard values the Fusion keyboard policy writes (quick settings, fusion-config.sh):
 # empty (keyboard off in laptop posture) and plasma-keyboard's desktop file in a system data
 # directory (/usr/share/applications on Fedora). Any other input method is the user's.
@@ -155,6 +157,7 @@ WANT='KDE|LookAndFeelPackage
 KDE|AutomaticLookAndFeel
 KDE|DefaultLightLookAndFeel
 KDE|DefaultDarkLookAndFeel
+KDE|widgetStyle
 General|ColorScheme
 Colors:Window|BackgroundNormal
 Decoration|ButtonStyle
@@ -336,7 +339,7 @@ ini_edit() { # FILE OPS... (each "group<TAB>key<TAB>state")
 RECS=()
 RECS_CHANGED=0
 valid_part() {
-  case $1 in lockscreen | decoration | navigation | desktop | snap | attach | placement | workspaces | outline | switcher | tablet | inputmethod | powerfx | pengarage) return 0 ;; esac
+  case $1 in lockscreen | decoration | style | navigation | desktop | snap | attach | placement | workspaces | outline | switcher | tablet | inputmethod | powerfx | pengarage) return 0 ;; esac
   return 1
 }
 load_recs() {
@@ -435,6 +438,119 @@ cpp_deco_installed() {
   done
   return 1
 }
+cpp_style_installed() {
+  local d dirs sys
+  IFS=: read -r -a dirs <<<"${QT_PLUGIN_PATH:-}"
+  IFS=: read -r -a sys <<<"${PF_GATE_SYSTEM_PLUGINS-/usr/lib64/qt6/plugins:/usr/lib/qt6/plugins:/usr/lib/x86_64-linux-gnu/qt6/plugins:/run/current-system/sw/lib/qt-6/plugins}"
+  for d in "${dirs[@]}" "${sys[@]}"; do
+    [ -n "$d" ] && [ -f "$d/styles/plasmafusionstyle.so" ] && return 0
+  done
+  return 1
+}
+style_record() {
+  local d dirs
+  if [ "${PF_GATE_STYLE_RECORD+set}" = set ]; then
+    [ -n "$PF_GATE_STYLE_RECORD" ] && [ -f "$PF_GATE_STYLE_RECORD" ] || return 1
+    REPLY=$PF_GATE_STYLE_RECORD
+    return 0
+  fi
+  if [ -n "${XDG_DATA_DIRS:-}" ]; then
+    IFS=: read -r -a dirs <<<"$XDG_DATA_DIRS"
+    for d in "${dirs[@]}"; do
+      [ -n "$d" ] && [ -f "$d/plasma-fusion/built-against/style" ] && { REPLY=$d/plasma-fusion/built-against/style; return 0; }
+    done
+    return 1
+  fi
+  for d in "$SYSROOT/usr/local/share" "$SYSROOT/usr/share"; do
+    [ -f "$d/plasma-fusion/built-against/style" ] && { REPLY=$d/plasma-fusion/built-against/style; return 0; }
+  done
+  return 1
+}
+current_kf_version() {
+  local db=${DB:-} prog out line v='' cached_key='' cached_v='' key=''
+  REPLY=
+  [ -n "$db" ] || return 1
+  db_tool "$db" || return 1
+  prog=$REPLY
+  if [ "$MODE" != deploy ] && [ -n "${STAMP:-}" ]; then
+    key=$db\|$STAMP
+    if [ -f "$GATE/style-kf-cache" ]; then
+      { IFS= read -r cached_key; IFS= read -r cached_v; } <"$GATE/style-kf-cache" 2>/dev/null || true
+      if [ "$cached_key" = "$key" ]; then
+        REPLY=$cached_v
+        [ -n "$REPLY" ]
+        return $?
+      fi
+    fi
+  fi
+  case $db in
+    rpm) out=$(LC_ALL=C timeout 3 "$prog" -q --qf '%{VERSION}\n' kf6-kconfig 2>/dev/null) || out='' ;;
+    pacman)
+      out=$(LC_ALL=C timeout 3 "$prog" -Q kconfig 2>/dev/null) || out=''
+      if [ -n "$out" ]; then
+        v=${out#* }; v=${v#*:}; v=${v%%-*}
+      fi ;;
+    dpkg)
+      out=$(LC_ALL=C timeout 3 "$prog" -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n' 2>/dev/null) || out=''
+      while IFS= read -r line; do
+        case $line in
+          "installed kf6-kconfig="* | "installed kconfig="*)
+            v=${line#*=}; v=${v#*:}; [[ $v != *-* ]] || v=${v%-*}; break ;;
+        esac
+      done <<<"$out" ;;
+    nix)
+      out=$(LC_ALL=C timeout 3 "$prog" --query --requisites "$NIX_SW" 2>/dev/null) || out=''
+      while IFS= read -r line; do
+        line=${line##*/}; line=${line#*-}
+        case $line in
+          kf6-kconfig-[0-9]* | kconfig-[0-9]*)
+            v=${line#*config-}; v=${v%%-*}; break ;;
+        esac
+      done <<<"$out" ;;
+  esac
+  if [ "$db" = rpm ] && [ -n "$out" ]; then
+    IFS= read -r v <<<"$out"
+  fi
+  if [ "$DRY" = 0 ] && [ -n "${STAMP:-}" ] && [ -n "$key" ]; then
+    [ -d "$GATE" ] || mkdir -p "$GATE" 2>/dev/null
+    printf '%s\n%s\n' "$key" "$v" >"$GATE/style-kf-cache.tmp" 2>/dev/null &&
+      mv -f "$GATE/style-kf-cache.tmp" "$GATE/style-kf-cache" 2>/dev/null || true
+  fi
+  REPLY=$v
+  [ -n "$REPLY" ]
+}
+STYLE_ABI_WHY=
+STYLE_OK=1
+style_abi_ok() {
+  local rec line built_kf='' built_qt='' live_kf='' live_qt='' ver_re='^[0-9]+(\.[0-9]+)*$'
+  STYLE_ABI_WHY=''
+  style_record || return 0
+  rec=$REPLY
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in
+      kf=*) built_kf=${line#kf=} ;;
+      qt=*) built_qt=${line#qt=} ;;
+    esac
+  done <"$rec"
+  if ! [[ $built_kf =~ $ver_re || $built_qt =~ $ver_re ]]; then
+    STYLE_ABI_WHY="built-against/style record is unreadable"
+    return 1
+  fi
+  live_qt=${PF_GATE_QT_VERSION:-${CUR[qt6-qtbase]:-${CUR[qt6-base]:-${CUR[qtbase]:-}}}}
+  if [ -n "$built_qt" ] && [ -n "$live_qt" ] && [ "$live_qt" != absent ] && [ "$built_qt" != "$live_qt" ]; then
+    STYLE_ABI_WHY="style built against Qt $built_qt, installed Qt is $live_qt"
+    return 1
+  fi
+  live_kf=${PF_GATE_KF_VERSION:-}
+  if [ -z "$live_kf" ] && [ -n "$built_kf" ]; then
+    current_kf_version && live_kf=$REPLY || live_kf=''
+  fi
+  if [ -n "$built_kf" ] && [ -n "$live_kf" ] && [ "$built_kf" != "$live_kf" ]; then
+    STYLE_ABI_WHY="style built against KF $built_kf, installed KF is $live_kf"
+    return 1
+  fi
+  return 0
+}
 
 desktop_installed() {
   local d dirs
@@ -459,6 +575,7 @@ part_on() {
   case $1 in
     lockscreen) [ -f "$DROPIN" ] ;;
     decoration) eff kwinrc org.kde.kdecoration2 library && [ "$REPLY" = "$CPP_DECO" ] ;;
+    style) eff kdeglobals KDE widgetStyle && [ "$REPLY" = "$CPP_STYLE" ] ;;
     snap) eff kwinrc Plugins plasmafusion-snapEnabled && [ "$REPLY" = true ] ;;
     attach) eff kwinrc Plugins plasmafusion-attachEnabled && [ "$REPLY" = true ] ;;
     placement) eff kwinrc Plugins plasmafusion-placementEnabled && [ "$REPLY" = true ] ;;
@@ -533,6 +650,17 @@ off_decoration() {
   fi
   DID+=("decoration: $CPP_DECO -> $theme")
 }
+off_style() {
+  local before defstyle=''
+  lower kdeglobals KDE widgetStyle && defstyle=$REPLY
+  eff kdeglobals KDE widgetStyle && before="=$REPLY" || before=-
+  if [ "$defstyle" = "$BREEZE_STYLE" ] && [ "$FUSION" = 0 ]; then
+    set_rec style "$1" kdeglobals KDE widgetStyle - "$before"
+  else
+    set_rec style "$1" kdeglobals KDE widgetStyle "=$BREEZE_STYLE" "$before"
+  fi
+  DID+=("style: $CPP_STYLE -> $BREEZE_STYLE")
+}
 off_tablet() {
   # Written as false, not removed: the script's EnabledByDefault is not this check's to know.
   set_rec tablet "$1" kwinrc Plugins plasmafusion-tabletEnabled =false
@@ -592,7 +720,7 @@ off_switcher() {
 # because every Global Theme apply (also the automatic light/dark switch) rewrites them.
 restore_keys() { # PART [relaxed]
   local r f cur lib theme ok=1
-  if [ "${2:-}" = relaxed ]; then
+  if [ "${2:-}" = relaxed ] && [ "$1" = decoration ]; then
     eff kwinrc org.kde.kdecoration2 library; lib=$REPLY
     eff kwinrc org.kde.kdecoration2 theme; theme=$REPLY
     ok=0
@@ -610,7 +738,28 @@ restore_keys() { # PART [relaxed]
       say "  decoration: left as $lib ${theme:+($theme)}, changed since it was switched"
     elif ! cpp_deco_installed; then
       say "  decoration: $CPP_DECO is not installed; the title bars stay $theme"
-      ok=0
+      return 0
+    fi
+  elif [ "${2:-}" = relaxed ] && [ "$1" = style ]; then
+    eff kdeglobals KDE widgetStyle; lib=$REPLY
+    ok=0
+    for r in "${RECS[@]}"; do
+      IFS=$'\t' read -r -a f <<<"$r"
+      [ "${f[0]}" = style ] && [ "${f[5]}" = widgetStyle ] || continue
+      if [ "${f[7]}" != - ]; then
+        ustate kdeglobals KDE widgetStyle && [ "$REPLY" = "${f[7]}" ] && ok=1
+      elif [ "$lib" = "$BREEZE_STYLE" ]; then
+        ok=1
+      fi
+    done
+    if [ "$ok" = 0 ]; then
+      say "  style: left as ${lib:-<default>}, changed since it was switched"
+    elif ! cpp_style_installed; then
+      say "  style: $CPP_STYLE is not installed; widget style stays ${lib:-$BREEZE_STYLE}"
+      return 0
+    elif ! style_abi_ok; then
+      say "  style: $CPP_STYLE (${STYLE_ABI_WHY:-ABI mismatch}); widget style stays ${lib:-$BREEZE_STYLE}"
+      return 0
     fi
   fi
   for r in "${RECS[@]}"; do
@@ -618,7 +767,7 @@ restore_keys() { # PART [relaxed]
     [ "${f[0]}" = "$1" ] && [ "${f[2]}" = key ] || continue
     ustate "${f[3]}" "${f[4]}" "${f[5]}"
     cur=$REPLY
-    if [ "${2:-}" = relaxed ] && [[ ${f[5]} =~ ^(library|theme)$ ]]; then
+    if [ "${2:-}" = relaxed ] && { { [ "$1" = decoration ] && [[ ${f[5]} =~ ^(library|theme)$ ]]; } || { [ "$1" = style ] && [ "${f[5]}" = widgetStyle ]; }; }; then
       [ "$ok" = 1 ] || continue
       # Back to the effective value from before: leave it to kdedefaults when that gives it.
       if [[ ${f[8]} == =* ]] && ! { lower "${f[3]}" "${f[4]}" "${f[5]}" && [ "=$REPLY" = "${f[8]}" ]; }; then
@@ -670,7 +819,7 @@ restore_part() {
   local n=${#WRITES[@]} nops=${#FILEOPS[@]}
   case $1 in
     lockscreen) restore_lockscreen ;;
-    decoration) restore_keys decoration relaxed ;;
+    decoration | style) restore_keys "$1" relaxed ;;
     powerfx | pengarage) restore_link "$1" ;;
     *) restore_keys "$1" ;;
   esac
@@ -1037,6 +1186,7 @@ queue_notification() {
     case $d in
       lockscreen) what+=("Plasma's own lock screen") ;;
       decoration) what+=("the Aurorae title bars") ;;
+      style) what+=("the Breeze widget style") ;;
       navigation) what+=("KWin's own edges instead of the tablet gestures") ;;
       desktop) what+=("Folder View instead of the tablet home screen") ;;
     esac
@@ -1091,11 +1241,13 @@ read_theme() {
 
 evaluate() { # the decision for every part; deploy only turns parts back on
   local p need_upd need_theme missing risky=0
+  STYLE_OK=1
+  STYLE_ABI_WHY=''
   read_theme
   if [ "$MODE" = deploy ]; then
     UPDATE_OK=1 LOCK_OK=1
   else
-    for p in lockscreen decoration navigation desktop; do part_on "$p" || rec_has "$p" && risky=1; done
+    for p in lockscreen decoration style navigation desktop; do part_on "$p" || rec_has "$p" && risky=1; done
     [ "$risky" = 1 ] && check_versions
     { [ -f "$DROPIN" ] || rec_has lockscreen; } && check_lock
   fi
@@ -1103,21 +1255,34 @@ evaluate() { # the decision for every part; deploy only turns parts back on
     need_upd=0 need_theme=0
     case $p in
       lockscreen) [ "${LOCK_OK:-1}" = 1 ] || need_upd=1 ;;
-      decoration | navigation | desktop) [ "${UPDATE_OK:-1}" = 1 ] || need_upd=1 ;;
+      decoration | style | navigation | desktop) [ "${UPDATE_OK:-1}" = 1 ] || need_upd=1 ;;
     esac
-    [ "$p" != decoration ] && [ "$FUSION" = 0 ] && need_theme=1
+    [ "$p" != decoration ] && [ "$p" != style ] && [ "$FUSION" = 0 ] && need_theme=1
     # The compiled decoration named (by the user or by the Global Theme's defaults) but not
     # installed: KWin would fall back to its built-in default, so the matching Aurorae theme is
     # chosen instead, without a notification. While the plugin is missing the record stays, and the
     # compiled title bars come back at the first login after it is installed again.
-    # The same for the desktop: a containment naming a missing package would show an error.
+    # The same for the compiled widget style and the desktop package.
     missing=0
-    if [ "$p" = decoration ] && [ "$need_upd" = 0 ] && [ "$MODE" != deploy ] && ! cpp_deco_installed; then
+    if [ "$p" = decoration ] && [ "$need_upd" = 0 ] && ! cpp_deco_installed; then
       if part_on decoration; then
         missing=1
       elif rec_has decoration; then
         say "  decoration: $CPP_DECO is still not installed; the title bars stay Aurorae"
         continue
+      fi
+    elif [ "$p" = style ] && [ "$need_upd" = 0 ]; then
+      if ! cpp_style_installed; then
+        if part_on style; then
+          missing=1
+        elif rec_has style; then
+          say "  style: $CPP_STYLE is still not installed; widget style stays $BREEZE_STYLE"
+          continue
+        fi
+      elif ! style_abi_ok; then
+        STYLE_OK=0
+        [ -z "$STYLE_ABI_WHY" ] || WHY+=("$STYLE_ABI_WHY")
+        need_upd=1
       fi
     elif [ "$p" = desktop ] && [ "$need_upd" = 0 ] && [ "$MODE" != deploy ] && ! desktop_installed; then
       if part_on desktop; then
@@ -1132,10 +1297,11 @@ evaluate() { # the decision for every part; deploy only turns parts back on
     elif [ "$need_upd" = 1 ]; then
       if part_on "$p"; then
         "off_$p" update
-        [ "$p" = decoration ] || [ "$FUSION" = 1 ] && UPD_OFF+=("$p")
+        { [ "$p" = decoration ] || [ "$p" = style ] || [ "$FUSION" = 1 ]; } && UPD_OFF+=("$p")
       elif rec_has "$p"; then
         # Held off from an earlier login: still worth one notification per change.
-        [ "$p" = decoration ] || [ "$FUSION" = 1 ] && UPD_OFF+=("$p")
+        { [ "$p" = decoration ] || [ "$p" = style ] || [ "$FUSION" = 1 ]; } && UPD_OFF+=("$p")
+        [ "$p" = style ] && [ "$STYLE_OK" = 0 ] && say "  style: $CPP_STYLE (${STYLE_ABI_WHY:-ABI mismatch}); widget style stays $BREEZE_STYLE"
       fi
     elif [ "$need_theme" = 1 ]; then
       [ "$MODE" = deploy ] && continue
@@ -1175,7 +1341,7 @@ write_status() {
   local s p held=() vers=tested old=
   [ "$DRY" = 0 ] || return 0
   for p in "${PARTS[@]}"; do rec_has "$p" && held+=("$p"); done
-  [ "${UPDATE_OK:-1}" = 1 ] && [ "${LOCK_OK:-1}" = 1 ] || vers=changed
+  [ "${UPDATE_OK:-1}" = 1 ] && [ "${LOCK_OK:-1}" = 1 ] && [ "${STYLE_OK:-1}" = 1 ] || vers=changed
   printf -v s 'format=%s\nlookandfeel=%s\nversions=%s\nheld=%s\n' "$FORMAT" "$LNF" "$vers" "${held[*]}"
   if [ -f "$GATE/status" ]; then
     IFS= read -r -d '' old <"$GATE/status"
@@ -1218,7 +1384,7 @@ run_check() {
   do_writes
   do_fileops
   save_recs
-  if [ "${UPDATE_OK:-1}" = 1 ] && [ "${LOCK_OK:-1}" = 1 ]; then
+  if [ "${UPDATE_OK:-1}" = 1 ] && [ "${LOCK_OK:-1}" = 1 ] && [ "${STYLE_OK:-1}" = 1 ]; then
     if [ "$DRY" = 0 ] && { [ -e "$GATE/notified" ] || [ -e "$GATE/notify" ]; }; then
       rm -f "$GATE/notified" "$GATE/notify"
     fi
@@ -1236,6 +1402,7 @@ run_check() {
   write_status
   local vers=not-needed lock='' j
   [ -z "$UPDATE_OK" ] || { [ "$UPDATE_OK" = 1 ] && vers=tested || vers=changed; }
+  [ "${STYLE_OK:-1}" = 1 ] || vers=changed
   [ -z "$LOCK_OK" ] || { [ "$LOCK_OK" = 1 ] && lock=" lock=tested" || lock=" lock=changed"; }
   [ "$VERS_FAKED" = 0 ] || vers+=" (fake versions)"
   if [ ${#DID[@]} -gt 0 ]; then

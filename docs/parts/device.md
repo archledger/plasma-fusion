@@ -14,8 +14,8 @@ EFFECTS 8.3 (install side). The login check itself is described in `gate.md`; th
 
 | Script | Change |
 |---|---|
-| `tools/device/fusion-config.sh` | in-place layout migration; the Windows-style shortcut set; `--pen`, `--pen-garage`, `--screens`, `--shortcuts`, `--keep-shortcuts`; text rendering; GTK file dialogs; the power service; `[TabBox] DelayTime`; the tablet KWin script; the on-screen keyboard key; tooltip delay 300 ms; `FusionConfigVersion` with the upgrade rule and a change list |
-| `tools/device/fusion-restore.sh` | undoes all of the above (pen, services, keyboard key, shortcuts, files below `~/.local`, blur) |
+| `tools/device/fusion-config.sh` | in-place layout migration; the Windows-style shortcut set; `--pen`, `--pen-garage`, `--screens`, `--shortcuts`, `--keep-shortcuts`; text rendering; GTK file dialogs; the power service; `[TabBox] DelayTime`; the tablet KWin script; the on-screen keyboard key; tooltip delay 300 ms; `FusionConfigVersion` with the upgrade rule and a change list; probes `plasmafusionstyle.so` and `built-against/style` before applying `PlasmaFusion` `widgetStyle` (with `Breeze` fallback) and saves prior `widgetstyle=` in backup `info` |
+| `tools/device/fusion-restore.sh` | undoes all of the above (pen, services, keyboard key, shortcuts, `widgetStyle`, files below `~/.local`, blur) |
 | `tools/device/gate/plasma-fusion-gate.sh` | four more Fusion-only parts: `tablet`, `inputmethod`, `powerfx`, `pengarage` |
 | `tools/device/backup-profile.sh` | never starts a Qt program without the session's display; more files |
 | `tools/device/restore-profile.sh` | knows the new Plasma Fusion paths |

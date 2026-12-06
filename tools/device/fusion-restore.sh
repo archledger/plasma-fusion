@@ -122,6 +122,7 @@ fi
 BACKUP=${BACKUP%/}
 [ -f "$BACKUP/manifest" ] && [ -f "$BACKUP/info" ] || die "$BACKUP is not a fusion-config.sh backup"
 lnf=$(sed -n 's/^lookandfeel=//p' "$BACKUP/info")
+prev_widget_style=$(sed -n 's/^widgetstyle=//p' "$BACKUP/info" | head -n 1 || true)
 echo "Restoring from $BACKUP (Global Theme before: ${lnf:-<default>})"
 [ "$DRY" = 1 ] && echo "Dry run: nothing is changed."
 
@@ -332,6 +333,32 @@ while read -r state path; do
       ;;
   esac
 done <"$BACKUP/manifest"
+
+cur_ws=
+if [ "$DRY" = 0 ]; then
+  cur_ws=$(kreadconfig6 --file "$CONFIG/kdeglobals" --group KDE --key widgetStyle 2>/dev/null || true)
+  [ -n "$cur_ws" ] || cur_ws=$(kreadconfig6 --file "$CONFIG/kdedefaults/kdeglobals" --group KDE --key widgetStyle 2>/dev/null || true)
+else
+  if grep -qx "present kdeglobals" "$BACKUP/manifest"; then
+    cur_ws=$(kreadconfig6 --file "$BACKUP/config/kdeglobals" --group KDE --key widgetStyle 2>/dev/null || true)
+  fi
+  if [ -z "$cur_ws" ]; then
+    if grep -qx "present kdedefaults" "$BACKUP/manifest"; then
+      cur_ws=$(kreadconfig6 --file "$BACKUP/config/kdedefaults/kdeglobals" --group KDE --key widgetStyle 2>/dev/null || true)
+    elif ! grep -qx "absent kdedefaults" "$BACKUP/manifest"; then
+      cur_ws=$(kreadconfig6 --file "$CONFIG/kdedefaults/kdeglobals" --group KDE --key widgetStyle 2>/dev/null || true)
+    fi
+  fi
+fi
+if [ -n "$prev_widget_style" ]; then
+  if [ "$cur_ws" != "$prev_widget_style" ]; then
+    note "restore [KDE] widgetStyle=$prev_widget_style"
+    run kwriteconfig6 --file "$CONFIG/kdeglobals" --group KDE --key widgetStyle "$prev_widget_style"
+  fi
+elif [ "$cur_ws" = PlasmaFusion ]; then
+  note "clear [KDE] widgetStyle=PlasmaFusion (fallback to Breeze)"
+  run kwriteconfig6 --file "$CONFIG/kdeglobals" --group KDE --key widgetStyle Breeze
+fi
 
 # 3a. Widget shortcuts left on widgets the restored layout does not have. kglobalaccel keeps a
 #     widget's "activate widget N" action and its key after the widget is gone; the records above

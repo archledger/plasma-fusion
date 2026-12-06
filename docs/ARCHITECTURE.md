@@ -72,14 +72,15 @@ files: icon themes ([`parts/icons.md`](parts/icons.md)), cursor themes
 
 ### Compiled parts
 
-Four C++ plugins and two C++ programs, each with a CMake project, built in a Fedora 44 container
-(`tools/container/`) or by the `compiled` workflow ([`parts/ci.md`](parts/ci.md)). The decoration
-and the settings module have test tools in their `tests/` directories (an offline renderer, scripted
-private sessions):
+Five C++ plugins and two C++ programs, each with a CMake project, built in a Fedora 44 container
+(`tools/container/`) or by the `compiled` workflow ([`parts/ci.md`](parts/ci.md)). The decoration,
+widget style, and settings module have test tools in their `tests/` directories (an offline renderer,
+offscreen widget/QML renders, scripted private sessions):
 
 | Part | Loaded by | Bound to | Page |
 |---|---|---|---|
 | `packages/decoration-cpp`: KDecoration3 window decoration "Plasma Fusion" | KWin | KDecoration3 6.7 | [`decoration-cpp.md`](parts/decoration-cpp.md) |
+| `packages/style-cpp`: QProxyStyle Qt Widgets / QQC2 style "PlasmaFusion" | Qt Widgets apps, Kirigami (`qqc2-desktop-style`) | Qt 6, KF6 Config (`built-against/style`) | [`style-cpp.md`](parts/style-cpp.md) |
 | `packages/kcm-cpp`: settings module `kcm_plasmafusion` | System Settings | KDE Frameworks | [`kcm-cpp.md`](parts/kcm-cpp.md) |
 | `packages/navigation-cpp`: tablet gestures, a KWin effect derived from Plasma Mobile's task switcher | KWin | KWin's internal library, exact version | [`packages/navigation-cpp/README.md`](../packages/navigation-cpp/README.md) |
 | `packages/quicklook-cpp`: Quick Look, `plasma-fusion-quicklook` (a program; its service menu) | Dolphin (Space, context menu), the desktop's context menu | KDE Frameworks | [`quicklook-cpp.md`](parts/quicklook-cpp.md) |

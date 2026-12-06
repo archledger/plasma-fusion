@@ -208,7 +208,7 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
 | `/usr/share/plasma-fusion/docs/` | `README.md`, `docs/PLAN.md`, `docs/parts/*.md` | `%doc` |
 | `/usr/bin/plasma-fusion` | `tools/plasma-fusion` | `setup`, `update`, `status`, `restore`, `drop-user-copy`, `version` (device.md) |
 | `/usr/share/plasma-fusion/{version,tested-plasma.txt,items.txt}` | `VERSION`, `packaging/tested-plasma.txt`, install-tree.sh | the version, the tested Plasma series (login check), the package's top-level entries (`drop-user-copy`) |
-| `/usr/share/plasma-fusion/built-against/{decoration,settings,navigation,quicklook,copytext}` | the compiled parts' CMake | one per installed compiled part |
+| `/usr/share/plasma-fusion/built-against/{decoration,style,settings,navigation,quicklook,copytext}` | the compiled parts' CMake | one per installed compiled part |
 | `/usr/share/licenses/plasma-fusion/{GPL-2.0-or-later,CC-BY-SA-4.0}.txt` | `packaging/LICENSES/` | `%license` |
 
 Not in the RPM: per-user files (`~/.config/gtk-*`, the lock-screen systemd drop-in, kdeglobals and
@@ -374,7 +374,9 @@ is refused), must be at most 1 MiB and must parse as KWin's output configuration
 
 Values come from the installed Global Theme's `contents/defaults` (one source of truth):
 colour scheme `PlasmaFusionDark`, Plasma style `plasma-fusion-dark`, icons `PlasmaFusion-Dark`,
-cursors `PlasmaFusion-cursors`, widget style `Breeze`, fonts `font`, `menuFont`, `toolBarFont`
+cursors `PlasmaFusion-cursors`, widget style `PlasmaFusion` when Qt 6 `styles/plasmafusionstyle.so`
+is installed and `built-against/style` matches the installed KF6/Qt6 versions (falling back to
+`Breeze` when absent or ABI-stale), fonts `font`, `menuFont`, `toolBarFont`
 (Manrope 9.75 pt = 13 px) and `smallestReadableFont` (Manrope 9 pt).
 
 As the greeter user (`setpriv --reuid=plasmalogin --regid=… --init-groups --no-new-privs`, like the
