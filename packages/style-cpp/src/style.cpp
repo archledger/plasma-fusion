@@ -27,14 +27,7 @@ namespace PlasmaFusion
 namespace
 {
 
-bool isInteractiveStyledWidget(const QWidget *widget)
-{
-    return qobject_cast<const QAbstractButton *>(widget) != nullptr || qobject_cast<const QLineEdit *>(widget) != nullptr
-        || qobject_cast<const QComboBox *>(widget) != nullptr || qobject_cast<const QAbstractSpinBox *>(widget) != nullptr
-        || qobject_cast<const QAbstractSlider *>(widget) != nullptr || qobject_cast<const QTabBar *>(widget) != nullptr;
-}
-
-bool isFocusableControl(const QWidget *widget)
+bool isFusionControlWidget(const QWidget *widget)
 {
     return qobject_cast<const QAbstractButton *>(widget) != nullptr || qobject_cast<const QLineEdit *>(widget) != nullptr
         || qobject_cast<const QComboBox *>(widget) != nullptr || qobject_cast<const QAbstractSpinBox *>(widget) != nullptr
@@ -112,10 +105,8 @@ void Style::polish(QWidget *widget)
         return;
     }
 
-    if (isInteractiveStyledWidget(widget)) {
+    if (isFusionControlWidget(widget)) {
         widget->setAttribute(Qt::WA_Hover, true);
-    }
-    if (isFocusableControl(widget)) {
         widget->removeEventFilter(this);
         widget->installEventFilter(this);
         if (widget->hasFocus() && widget->isVisible()) {
@@ -135,6 +126,9 @@ void Style::unpolish(QWidget *widget)
 {
     if (widget) {
         widget->removeEventFilter(this);
+        if (m_transitions) {
+            m_transitions->setCompanion(widget, nullptr);
+        }
         if (m_focusFrame && m_focusFrame->widget() == widget) {
             m_focusFrame->setWidget(nullptr);
             m_focusFrame->hide();
@@ -266,10 +260,13 @@ void Style::updateFocusFrame(QWidget *target, bool focused)
         if (m_focusFrame->widget() != target) {
             m_focusFrame->setWidget(target);
         }
+        m_transitions->setCompanion(target, m_focusFrame.data());
+        m_transitions->progress(target, TransitionKind::Focus, true);
         m_focusFrame->show();
         m_focusFrame->raise();
         m_focusFrame->update();
     } else if (m_focusFrame && m_focusFrame->widget() == target) {
+        m_transitions->setCompanion(target, nullptr);
         m_focusFrame->setWidget(nullptr);
         m_focusFrame->hide();
         m_transitions->progress(target, TransitionKind::Focus, false);

@@ -51,6 +51,9 @@ public:
     // Current transition value without creating or mutating state.
     qreal currentValue(const QWidget *widget, TransitionKind kind, qreal fallback = 0.0) const;
 
+    // Optional sibling widget (such as QFocusFrame) to update alongside widget during animation ticks.
+    void setCompanion(const QWidget *widget, QWidget *companion);
+
     bool hasActiveAnimation(const QWidget *widget = nullptr) const;
     int trackedWidgetCount() const;
 
@@ -64,6 +67,7 @@ private:
 
     struct WidgetEntry {
         QPointer<QWidget> widget;
+        QPointer<QWidget> companion;
         Channel channels[4];
     };
 

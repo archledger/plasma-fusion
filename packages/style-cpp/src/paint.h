@@ -23,7 +23,6 @@ class TransitionRegistry;
 struct ControlTokens {
     bool dark = true;
     bool highContrast = false;
-    bool solidGlass = false;
 
     QColor windowBg;
     QColor baseBg;

@@ -98,6 +98,19 @@ qreal TransitionRegistry::currentValue(const QWidget *widget, TransitionKind kin
     return ch.initialized ? ch.value : fallback;
 }
 
+void TransitionRegistry::setCompanion(const QWidget *widget, QWidget *companion)
+{
+    if (!widget) {
+        return;
+    }
+    if (companion) {
+        WidgetEntry *entry = ensureEntry(const_cast<QWidget *>(widget));
+        entry->companion = companion;
+    } else if (WidgetEntry *entry = m_entries.value(static_cast<const QObject *>(widget), nullptr)) {
+        entry->companion = nullptr;
+    }
+}
+
 bool TransitionRegistry::hasActiveAnimation(const QWidget *widget) const
 {
     if (widget) {
@@ -176,6 +189,9 @@ qreal TransitionRegistry::driveChannel(QWidget *widget, TransitionKind kind, boo
             if (entry->widget) {
                 entry->widget->update();
             }
+            if (entry->companion) {
+                entry->companion->update();
+            }
         });
     } else {
         ch.animation->stop();
@@ -234,8 +250,13 @@ void TransitionRegistry::snapAllRunningAnimations()
                 updated = true;
             }
         }
-        if (updated && entry->widget) {
-            entry->widget->update();
+        if (updated) {
+            if (entry->widget) {
+                entry->widget->update();
+            }
+            if (entry->companion) {
+                entry->companion->update();
+            }
         }
     }
 }

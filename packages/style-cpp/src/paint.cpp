@@ -33,6 +33,7 @@
 #include <QStyleOptionTabBarBase>
 #include <QStyleOptionToolButton>
 #include <QStyleOptionViewItem>
+#include <QTabBar>
 #include <QWidget>
 
 #include <algorithm>
@@ -356,15 +357,33 @@ bool isItemViewWidget(const QWidget *widget)
     return widget->parentWidget() && qobject_cast<const QAbstractItemView *>(widget->parentWidget()) != nullptr;
 }
 
+QWidget *transitionTargetWidget(const QWidget *widget, bool allowTabBar = false)
+{
+    // Multi-part containers (item views, tab bars) share one QWidget* across multiple painted
+    // sub-elements; keying TransitionRegistry on them would collide across parts and trigger repaints.
+    if (!widget || isItemViewWidget(widget)) {
+        return nullptr;
+    }
+    if (!allowTabBar && qobject_cast<const QTabBar *>(widget) != nullptr) {
+        return nullptr;
+    }
+    return const_cast<QWidget *>(widget);
+}
+
+struct ButtonPaintOptions {
+    bool isPrimary = false;
+    bool flat = false;
+    bool isToolButton = false;
+    bool treatStateOnAsPrimary = true;
+};
+
 void drawButtonPanel(QPainter *painter,
                      const QRect &rawRect,
                      const QStyleOption *option,
                      const QWidget *widget,
                      const StyleConfig *config,
                      TransitionRegistry *transitions,
-                     bool isPrimary,
-                     bool flat,
-                     bool isToolButton)
+                     const ButtonPaintOptions &opts)
 {
     if (rawRect.width() < 2 || rawRect.height() < 2) {
         return;
@@ -372,12 +391,14 @@ void drawButtonPanel(QPainter *painter,
     const ControlTokens t = resolveControlTokens(option, config);
     const bool enabled = option->state.testFlag(QStyle::State_Enabled);
     const bool sunken = option->state.testFlag(QStyle::State_Sunken);
-    const bool checked = option->state.testFlag(QStyle::State_On);
+    const bool stateOn = option->state.testFlag(QStyle::State_On);
+    const bool activeToggle = opts.treatStateOnAsPrimary && stateOn;
+    const bool openPopupSurface = !opts.treatStateOnAsPrimary && stateOn;
     const bool hovered = enabled && option->state.testFlag(QStyle::State_MouseOver);
 
-    const qreal hoverT = transitions ? transitions->progress(const_cast<QWidget *>(widget), TransitionKind::Hover, hovered) : (hovered ? 1.0 : 0.0);
+    const qreal hoverT = transitions ? transitions->progress(transitionTargetWidget(widget), TransitionKind::Hover, hovered) : (hovered ? 1.0 : 0.0);
 
-    if (flat && !hovered && !sunken && !checked) {
+    if (opts.flat && !hovered && !sunken && !activeToggle) {
         return;
     }
 
@@ -395,7 +416,7 @@ void drawButtonPanel(QPainter *painter,
     QColor rimColor(Qt::transparent);
     QColor insetShadow(Qt::transparent);
 
-    if (isPrimary || checked) {
+    if (opts.isPrimary || activeToggle) {
         topFill = t.primaryStops.top;
         botFill = t.primaryStops.bottom;
         if (hoverT > 0.0 && !sunken && !t.highContrast) {
@@ -412,7 +433,7 @@ void drawButtonPanel(QPainter *painter,
             rimColor = withAlpha(Qt::white, 0.24 + 0.08 * hoverT);
         }
         borderColor = t.highContrast ? t.focusColor : (t.dark ? withAlpha(Qt::white, 0.14 + 0.08 * hoverT) : withAlpha(s_ink, 0.14 + 0.06 * hoverT));
-    } else if (flat && isToolButton) {
+    } else if (opts.flat && opts.isToolButton) {
         const QColor restBg = Qt::transparent;
         const QColor hoverBg = t.dark ? withAlpha(Qt::white, 0.11) : withAlpha(s_ink, 0.07);
         const QColor pressBg = t.dark ? withAlpha(Qt::white, 0.06) : withAlpha(s_ink, 0.12);
@@ -427,40 +448,42 @@ void drawButtonPanel(QPainter *painter,
             rimColor = withAlpha(Qt::white, (t.dark ? 0.18 : 0.70) * hoverT);
         }
     } else {
+        const qreal effectiveHoverT = openPopupSurface ? std::max(hoverT, 1.0) : hoverT;
+        const bool depressed = sunken && !openPopupSurface;
         if (t.highContrast) {
-            topFill = sunken ? darkenColor(t.buttonBg, 0.25) : t.buttonBg;
+            topFill = depressed ? darkenColor(t.buttonBg, 0.25) : t.buttonBg;
             botFill = topFill;
-            borderColor = hoverT > 0.5 ? t.hoverAccent : withAlpha(Qt::white, 0.60);
+            borderColor = (openPopupSurface || effectiveHoverT > 0.5) ? t.hoverAccent : withAlpha(Qt::white, 0.60);
         } else if (t.dark) {
             const QColor restTop = mixColors(t.buttonBg, Qt::white, 0.05);
             const QColor restBot = mixColors(t.buttonBg, Qt::black, 0.06);
             const QColor hovTop = mixColors(t.buttonBg, Qt::white, 0.11);
             const QColor hovBot = t.buttonBg;
-            if (sunken) {
+            if (depressed) {
                 topFill = mixColors(t.buttonBg, Qt::black, 0.18);
                 botFill = topFill;
                 insetShadow = QColor(0, 0, 0, 82);
             } else {
-                topFill = mixColors(restTop, hovTop, hoverT);
-                botFill = mixColors(restBot, hovBot, hoverT);
-                rimColor = withAlpha(Qt::white, 0.16 + 0.06 * hoverT);
+                topFill = mixColors(restTop, hovTop, effectiveHoverT);
+                botFill = mixColors(restBot, hovBot, effectiveHoverT);
+                rimColor = withAlpha(Qt::white, 0.16 + 0.06 * effectiveHoverT);
             }
-            borderColor = mixColors(t.border, t.borderStrong, hoverT);
+            borderColor = openPopupSurface ? mixColors(t.borderStrong, t.focusColor, 0.75) : mixColors(t.border, t.borderStrong, effectiveHoverT);
         } else {
             const QColor restTop = mixColors(t.buttonBg, Qt::white, 0.90);
             const QColor restBot = t.buttonBg;
             const QColor hovTop = mixColors(t.buttonBg, Qt::white, 0.65);
             const QColor hovBot = mixColors(t.buttonBg, s_ink, 0.04);
-            if (sunken) {
+            if (depressed) {
                 topFill = mixColors(t.buttonBg, s_ink, 0.10);
                 botFill = topFill;
                 insetShadow = QColor(20, 24, 39, 36);
             } else {
-                topFill = mixColors(restTop, hovTop, hoverT);
-                botFill = mixColors(restBot, hovBot, hoverT);
+                topFill = mixColors(restTop, hovTop, effectiveHoverT);
+                botFill = mixColors(restBot, hovBot, effectiveHoverT);
                 rimColor = withAlpha(Qt::white, 0.95);
             }
-            borderColor = mixColors(t.border, t.borderStrong, hoverT);
+            borderColor = openPopupSurface ? mixColors(t.borderStrong, t.focusColor, 0.75) : mixColors(t.border, t.borderStrong, effectiveHoverT);
         }
     }
 
@@ -502,7 +525,7 @@ void drawLineEditBorder(QPainter *painter,
     const bool enabled = option->state.testFlag(QStyle::State_Enabled);
     const bool hovered = enabled && option->state.testFlag(QStyle::State_MouseOver);
     const bool focused = enabled && option->state.testFlag(QStyle::State_HasFocus);
-    const qreal hoverT = transitions ? transitions->progress(const_cast<QWidget *>(widget), TransitionKind::Hover, hovered) : (hovered ? 1.0 : 0.0);
+    const qreal hoverT = transitions ? transitions->progress(transitionTargetWidget(widget), TransitionKind::Hover, hovered) : (hovered ? 1.0 : 0.0);
 
     const qreal borderW = focused ? 1.5 : 1.0;
     const QRectF rect = QRectF(rawRect).adjusted(borderW * 0.5, borderW * 0.5, -borderW * 0.5, -borderW * 0.5);
@@ -576,7 +599,7 @@ void drawScrollBarThumb(QPainter *painter,
     const bool hovered =
         enabled && (option->state.testFlag(QStyle::State_MouseOver) || sunken || (slOpt && slOpt->activeSubControls.testFlag(QStyle::SC_ScrollBarSlider)));
 
-    const qreal hoverT = transitions ? transitions->progress(const_cast<QWidget *>(widget), TransitionKind::Scrollbar, hovered) : (hovered ? 1.0 : 0.0);
+    const qreal hoverT = transitions ? transitions->progress(transitionTargetWidget(widget), TransitionKind::Scrollbar, hovered) : (hovered ? 1.0 : 0.0);
 
     const qreal thickness = 4.0 + 2.0 * hoverT;
     QColor fill = mixColors(t.scrollThumbRest, t.scrollThumbHover, hoverT);
@@ -607,7 +630,7 @@ void drawScrollBarThumb(QPainter *painter,
 
 } // namespace
 
-ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig *config)
+ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig *)
 {
     ControlTokens t;
     t.dark = StyleConfig::isDarkOption(option);
@@ -637,16 +660,14 @@ ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig
     t.highContrast = (t.windowBg.rgb() == QColor(Qt::black).rgb() && t.text.rgb() == QColor(Qt::white).rgb())
         || (StyleConfig::contrastRatio(t.windowBg, t.text) >= 19.0
             && (t.windowBg.rgb() == QColor(Qt::black).rgb() || t.windowBg.rgb() == QColor(Qt::white).rgb()));
-    t.solidGlass = (config && config->isSolidGlass()) || t.highContrast;
 
     t.primaryStops = StyleConfig::accentGradientStops(t.accent, t.accentText, 4.5);
 
     const bool schemeMatches = schemeMatchesOptionPalette(pal);
     if (schemeMatches) {
         const KColorScheme btnScheme(QPalette::Active, KColorScheme::Button);
-        const KColorScheme selScheme(QPalette::Active, KColorScheme::Selection);
         const QColor kFocus = btnScheme.decoration(KColorScheme::FocusColor).color();
-        const QColor kHover = selScheme.decoration(KColorScheme::HoverColor).color();
+        const QColor kHover = btnScheme.decoration(KColorScheme::HoverColor).color();
         t.focusColor = kFocus.isValid() ? kFocus : t.accent;
         t.hoverAccent = kHover.isValid() ? kHover : t.accent;
     } else {
@@ -657,7 +678,10 @@ ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig
             t.focusColor = ensureContrast(t.accent, t.windowBg, t.highContrast ? 4.5 : 3.0, t.dark);
         }
     }
-    t.focusColor = ensureContrast(t.focusColor, t.windowBg, 3.0, t.dark);
+    t.focusColor = ensureContrast(t.focusColor, t.windowBg, t.highContrast ? 4.5 : 3.0, t.dark);
+    if (t.highContrast) {
+        t.hoverAccent = ensureContrast(t.hoverAccent, t.windowBg, 4.5, t.dark);
+    }
 
     if (t.highContrast) {
         t.border = withAlpha(Qt::white, 0.55);
@@ -718,13 +742,13 @@ bool drawPrimitiveElement(const QProxyStyle *style,
         const auto *btnOpt = qstyleoption_cast<const QStyleOptionButton *>(option);
         const bool flat = btnOpt && btnOpt->features.testFlag(QStyleOptionButton::Flat);
         const bool isDefault = btnOpt && btnOpt->features.testFlag(QStyleOptionButton::DefaultButton);
-        drawButtonPanel(painter, option->rect, option, widget, config, transitions, isDefault && !flat, flat, false);
+        drawButtonPanel(painter, option->rect, option, widget, config, transitions, {isDefault && !flat, flat, false, true});
         return true;
     }
 
     case QStyle::PE_PanelButtonTool: {
         const bool autoRaise = option->state.testFlag(QStyle::State_AutoRaise);
-        drawButtonPanel(painter, option->rect, option, widget, config, transitions, false, autoRaise, true);
+        drawButtonPanel(painter, option->rect, option, widget, config, transitions, {false, autoRaise, true, true});
         return true;
     }
 
@@ -757,11 +781,10 @@ bool drawPrimitiveElement(const QProxyStyle *style,
     }
 
     case QStyle::PE_PanelLineEdit: {
-        const ControlTokens t = resolveControlTokens(option, config);
         if (isEmbeddedEdit(widget)) {
-            painter->fillRect(option->rect, option->state.testFlag(QStyle::State_Enabled) ? t.baseBg : t.disabledFill);
             return true;
         }
+        const ControlTokens t = resolveControlTokens(option, config);
         drawLineEditSurface(painter, option->rect, option, t, true);
         return true;
     }
@@ -782,9 +805,10 @@ bool drawPrimitiveElement(const QProxyStyle *style,
         const bool on = option->state.testFlag(QStyle::State_On);
         const bool mixed = option->state.testFlag(QStyle::State_NoChange);
         const bool active = on || mixed;
+        QWidget *animWidget = transitionTargetWidget(widget);
 
-        const qreal hoverT = transitions ? transitions->progress(const_cast<QWidget *>(widget), TransitionKind::Hover, hovered) : (hovered ? 1.0 : 0.0);
-        const qreal toggleT = transitions ? transitions->progress(const_cast<QWidget *>(widget), TransitionKind::Toggle, active) : (active ? 1.0 : 0.0);
+        const qreal hoverT = transitions ? transitions->progress(animWidget, TransitionKind::Hover, hovered) : (hovered ? 1.0 : 0.0);
+        const qreal toggleT = transitions ? transitions->progress(animWidget, TransitionKind::Toggle, active) : (active ? 1.0 : 0.0);
 
         const QRectF optionRect(option->rect);
         const qreal side = std::min(optionRect.width(), optionRect.height());
@@ -845,9 +869,10 @@ bool drawPrimitiveElement(const QProxyStyle *style,
         const bool enabled = option->state.testFlag(QStyle::State_Enabled);
         const bool hovered = enabled && option->state.testFlag(QStyle::State_MouseOver);
         const bool on = option->state.testFlag(QStyle::State_On);
+        QWidget *animWidget = transitionTargetWidget(widget);
 
-        const qreal hoverT = transitions ? transitions->progress(const_cast<QWidget *>(widget), TransitionKind::Hover, hovered) : (hovered ? 1.0 : 0.0);
-        const qreal toggleT = transitions ? transitions->progress(const_cast<QWidget *>(widget), TransitionKind::Toggle, on) : (on ? 1.0 : 0.0);
+        const qreal hoverT = transitions ? transitions->progress(animWidget, TransitionKind::Hover, hovered) : (hovered ? 1.0 : 0.0);
+        const qreal toggleT = transitions ? transitions->progress(animWidget, TransitionKind::Toggle, on) : (on ? 1.0 : 0.0);
 
         const QRectF optionRect(option->rect);
         const qreal side = std::min(optionRect.width(), optionRect.height());
@@ -1043,6 +1068,7 @@ bool drawControlElement(const QProxyStyle *style,
         if (usesPrimaryButtonFill(btnOpt) && btnOpt->state.testFlag(QStyle::State_Enabled)) {
             const ControlTokens t = resolveControlTokens(option, config);
             copy.palette.setColor(QPalette::All, QPalette::ButtonText, t.accentText);
+            copy.palette.setColor(QPalette::All, QPalette::WindowText, t.accentText);
         }
         style->baseStyle()->drawControl(QStyle::CE_PushButtonLabel, &copy, painter, widget);
         return true;
@@ -1150,7 +1176,7 @@ bool drawControlElement(const QProxyStyle *style,
         const bool enabled = tabOpt->state.testFlag(QStyle::State_Enabled);
         const bool selected = tabOpt->state.testFlag(QStyle::State_Selected);
         const bool hovered = enabled && tabOpt->state.testFlag(QStyle::State_MouseOver);
-        const qreal hoverT = transitions ? transitions->progress(const_cast<QWidget *>(widget), TransitionKind::Hover, hovered) : (hovered ? 1.0 : 0.0);
+        const qreal hoverT = transitions ? transitions->progress(transitionTargetWidget(widget), TransitionKind::Hover, hovered) : (hovered ? 1.0 : 0.0);
 
         const QRectF r(tabOpt->rect);
         painter->save();
@@ -1283,6 +1309,7 @@ bool drawComplexControlElement(const QProxyStyle *style,
             if (tbOpt->state.testFlag(QStyle::State_On) && tbOpt->state.testFlag(QStyle::State_Enabled)) {
                 const ControlTokens t = resolveControlTokens(option, config);
                 labelOpt.palette.setColor(QPalette::All, QPalette::ButtonText, t.accentText);
+                labelOpt.palette.setColor(QPalette::All, QPalette::WindowText, t.accentText);
             }
             style->baseStyle()->drawControl(QStyle::CE_ToolButtonLabel, &labelOpt, painter, widget);
         }
@@ -1307,7 +1334,7 @@ bool drawComplexControlElement(const QProxyStyle *style,
                 drawLineEditSurface(painter, cbOpt->rect, cbOpt, t, true);
                 drawLineEditBorder(painter, cbOpt->rect, cbOpt, widget, t, transitions);
             } else {
-                drawButtonPanel(painter, cbOpt->rect, cbOpt, widget, config, transitions, false, false, false);
+                drawButtonPanel(painter, cbOpt->rect, cbOpt, widget, config, transitions, {false, false, false, false});
             }
         }
         if (cbOpt->subControls.testFlag(QStyle::SC_ComboBoxArrow)) {
@@ -1331,23 +1358,46 @@ bool drawComplexControlElement(const QProxyStyle *style,
         const QRect upRect = style->subControlRect(QStyle::CC_SpinBox, sbOpt, QStyle::SC_SpinBoxUp, widget);
         const QRect downRect = style->subControlRect(QStyle::CC_SpinBox, sbOpt, QStyle::SC_SpinBoxDown, widget);
         const QRect editRect = style->subControlRect(QStyle::CC_SpinBox, sbOpt, QStyle::SC_SpinBoxEditField, widget);
-        const bool rtl = sbOpt->direction == Qt::RightToLeft;
         const bool enabled = sbOpt->state.testFlag(QStyle::State_Enabled);
 
         const QRectF upRectF(upRect);
         const QRectF downRectF(downRect);
-        const qreal dividerX = rtl ? std::max(upRectF.right(), downRectF.right()) : std::min(upRectF.left(), downRectF.left());
-        const qreal midY = QRectF(sbOpt->rect).center().y();
+        const QRectF editRectF(editRect);
         const QRectF fullBox = QRectF(sbOpt->rect).adjusted(1.0, 1.0, -1.0, -1.0);
 
         if (sbOpt->frame && !upRect.isEmpty() && !downRect.isEmpty() && !editRect.isEmpty()) {
+            const QPointF upCenter = upRectF.center();
+            const QPointF downCenter = downRectF.center();
+            const QPointF editCenter = editRectF.center();
+            const bool sideBySide = std::abs(upCenter.x() - downCenter.x()) > std::abs(upCenter.y() - downCenter.y());
+            const bool splitAcrossEdit =
+                sideBySide && editCenter.x() > std::min(upCenter.x(), downCenter.x()) && editCenter.x() < std::max(upCenter.x(), downCenter.x());
+
             painter->save();
             painter->setPen(QPen(t.border, 1.0));
-            painter->drawLine(QPointF(dividerX, fullBox.top()), QPointF(dividerX, fullBox.bottom()));
-            if (rtl) {
-                painter->drawLine(QPointF(fullBox.left(), midY), QPointF(dividerX, midY));
+            if (splitAcrossEdit) {
+                const QRectF &leftBtn = (upCenter.x() < downCenter.x()) ? upRectF : downRectF;
+                const QRectF &rightBtn = (upCenter.x() < downCenter.x()) ? downRectF : upRectF;
+                const qreal leftDividerX = (leftBtn.right() + editRectF.left()) * 0.5;
+                const qreal rightDividerX = (editRectF.right() + rightBtn.left()) * 0.5;
+                painter->drawLine(QPointF(leftDividerX, fullBox.top()), QPointF(leftDividerX, fullBox.bottom()));
+                painter->drawLine(QPointF(rightDividerX, fullBox.top()), QPointF(rightDividerX, fullBox.bottom()));
             } else {
-                painter->drawLine(QPointF(dividerX, midY), QPointF(fullBox.right(), midY));
+                const bool buttonsOnLeft = std::max(upCenter.x(), downCenter.x()) < editCenter.x();
+                const qreal editDividerX = buttonsOnLeft ? (std::max(upRectF.right(), downRectF.right()) + editRectF.left()) * 0.5
+                                                         : (editRectF.right() + std::min(upRectF.left(), downRectF.left())) * 0.5;
+                painter->drawLine(QPointF(editDividerX, fullBox.top()), QPointF(editDividerX, fullBox.bottom()));
+                if (sideBySide) {
+                    const qreal btnDividerX = (std::min(upRectF.right(), downRectF.right()) + std::max(upRectF.left(), downRectF.left())) * 0.5;
+                    painter->drawLine(QPointF(btnDividerX, fullBox.top()), QPointF(btnDividerX, fullBox.bottom()));
+                } else {
+                    const qreal midY = (std::min(upRectF.bottom(), downRectF.bottom()) + std::max(upRectF.top(), downRectF.top())) * 0.5;
+                    if (buttonsOnLeft) {
+                        painter->drawLine(QPointF(fullBox.left(), midY), QPointF(editDividerX, midY));
+                    } else {
+                        painter->drawLine(QPointF(editDividerX, midY), QPointF(fullBox.right(), midY));
+                    }
+                }
             }
             painter->restore();
         }
@@ -1433,7 +1483,7 @@ bool drawComplexControlElement(const QProxyStyle *style,
             const bool hovered = enabled && slOpt->activeSubControls.testFlag(QStyle::SC_SliderHandle) && slOpt->state.testFlag(QStyle::State_MouseOver);
             const bool sunken = enabled && slOpt->state.testFlag(QStyle::State_Sunken) && slOpt->activeSubControls.testFlag(QStyle::SC_SliderHandle);
 
-            const qreal hoverT = transitions ? transitions->progress(const_cast<QWidget *>(widget), TransitionKind::Hover, hovered) : (hovered ? 1.0 : 0.0);
+            const qreal hoverT = transitions ? transitions->progress(transitionTargetWidget(widget), TransitionKind::Hover, hovered) : (hovered ? 1.0 : 0.0);
 
             const qreal baseSide = std::min(handleRaw.width(), handleRaw.height());
             const qreal maxKnob = std::max(8.0, baseSide - 1.0);
