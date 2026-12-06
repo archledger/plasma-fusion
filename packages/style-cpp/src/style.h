@@ -6,11 +6,16 @@
 
 #include "config.h"
 
+#include <QPointer>
 #include <QProxyStyle>
 #include <QString>
 
+class QFocusFrame;
+
 namespace PlasmaFusion
 {
+
+class TransitionRegistry;
 
 // QProxyStyle delegating base widget layout/fallbacks to Breeze (or Fusion if Breeze is absent).
 class Style : public QProxyStyle
@@ -26,8 +31,20 @@ public:
 
     QString baseStyleName() const;
     StyleConfig *config() const;
+    TransitionRegistry *transitions() const;
     int glassTier() const;
     qreal animationFactor() const;
+
+    void polish(QWidget *widget) override;
+    void unpolish(QWidget *widget) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+    int pixelMetric(PixelMetric metric, const QStyleOption *option = nullptr, const QWidget *widget = nullptr) const override;
+    int styleHint(StyleHint hint, const QStyleOption *option = nullptr, const QWidget *widget = nullptr, QStyleHintReturn *returnData = nullptr) const override;
+
+    void drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget = nullptr) const override;
+    void drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget = nullptr) const override;
+    void drawComplexControl(ComplexControl control, const QStyleOptionComplex *option, QPainter *painter, const QWidget *widget = nullptr) const override;
 
 Q_SIGNALS:
     void glassTierChanged();
@@ -41,9 +58,14 @@ private:
 
     explicit Style(BaseSelection selection);
     static BaseSelection selectBaseStyle(const QString &preferredBase);
+    QWidget *focusTargetForWidget(QWidget *widget) const;
+    void updateFocusFrame(QWidget *target, bool focused);
+    bool widgetHasFocusFrame(const QWidget *widget) const;
 
     QString m_baseStyleName;
     StyleConfig *m_config = nullptr;
+    TransitionRegistry *m_transitions = nullptr;
+    QPointer<QFocusFrame> m_focusFrame;
 };
 
 } // namespace PlasmaFusion

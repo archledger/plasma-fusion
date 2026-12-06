@@ -2,8 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 add_library(plasmafusionstylecore STATIC
+    animations.cpp
+    animations.h
     config.cpp
     config.h
+    paint.cpp
+    paint.h
     style.cpp
     style.h
 )
