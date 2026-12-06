@@ -15,7 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PySide6.QtCore import QByteArray, QRectF  # noqa: E402
-from PySide6.QtGui import QGuiApplication, QImage, QPainter  # noqa: E402
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter  # noqa: E402
 from PySide6.QtSvg import QSvgRenderer  # noqa: E402
 
 import gen_plasma_style as generator  # noqa: E402
@@ -66,6 +66,54 @@ def _srgb_lum(rgb):
 def _contrast(fg, bg):
     la, lb = _srgb_lum(fg), _srgb_lum(bg)
     return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def _render_element(svg_text, element_id, bg_rgba=None):
+    renderer = QSvgRenderer(QByteArray(svg_text.encode()))
+    if not renderer.isValid():
+        raise AssertionError(f"invalid SVG when rendering {element_id}")
+    bounds = renderer.boundsOnElement(element_id)
+    w = max(1, int(round(bounds.width())))
+    h = max(1, int(round(bounds.height())))
+    img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+    if bg_rgba is None:
+        img.fill(0)
+    else:
+        img.fill(QColor(*bg_rgba))
+    painter = QPainter(img)
+    renderer.render(painter, element_id, QRectF(0, 0, bounds.width(), bounds.height()))
+    painter.end()
+    return img
+
+
+def _gradient_stops_for_cell(svg_text, cell_id):
+    root = ET.fromstring(svg_text)
+    target = None
+    for elem in root.iter(f"{SVG_NS}g"):
+        if elem.attrib.get("id") == cell_id:
+            target = elem
+            break
+    if target is None:
+        raise AssertionError(f"missing cell {cell_id}")
+    gid = None
+    for child in target:
+        m = re.search(r"url\(#([^)]+)\)", child.attrib.get("style", ""))
+        if m:
+            gid = m.group(1)
+            break
+    if gid is None:
+        raise AssertionError(f"no gradient fill in {cell_id}")
+    for grad in root.iter(f"{SVG_NS}linearGradient"):
+        if grad.attrib.get("id") == gid:
+            stops = []
+            for stop in grad.findall(f"{SVG_NS}stop"):
+                style = stop.attrib.get("style", "")
+                cls = stop.attrib.get("class", "")
+                op_m = re.search(r"stop-opacity:\s*([0-9.]+)", style)
+                col_m = re.search(r"stop-color:\s*(#[0-9a-fA-F]{6}|currentColor)", style)
+                stops.append((cls, col_m.group(1).lower() if col_m else "", float(op_m.group(1)) if op_m else 1.0))
+            return stops
+    raise AssertionError(f"missing linearGradient #{gid}")
 
 
 class TopRimTests(unittest.TestCase):
@@ -161,6 +209,27 @@ class LinearFillTests(unittest.TestCase):
         self.assertGreater(top_r, mid_r)
         self.assertGreater(mid_r, bot_r)
 
+    def test_linear_fill_renders_scheme_accent_pixels(self):
+        doc = Doc("scheme-render")
+        add_frame(doc, Frame("f", 10, [LinearFill(0, Scheme("ColorScheme-Highlight", 1.0), Scheme("ColorScheme-Highlight", 0.8))]))
+        svg = doc.render()
+        img = _render_element(svg, "f-center")
+        c = img.pixelColor(img.width() // 2, img.height() // 2)
+        self.assertGreater(c.alpha(), 200)
+        self.assertGreater(c.blue(), c.red() + 100)
+
+        # Verify dynamic stylesheet substitution propagates onto <stop> currentColor
+        custom_svg = svg.replace(".ColorScheme-Highlight { color:#2f6fdf; }", ".ColorScheme-Highlight { color:#22aa66; }")
+        c_custom = _render_element(custom_svg, "f-center").pixelColor(img.width() // 2, img.height() // 2)
+        self.assertGreater(c_custom.green(), c_custom.red() + 100)
+
+        # Verify generated Dark widgets/button.svg pressed-center resolves scheme accent (#2f6fdf)
+        btn_svg = generator.button(generator.VARIANTS["dark"])
+        btn_img = _render_element(btn_svg, "pressed-center")
+        bc = btn_img.pixelColor(btn_img.width() // 2, btn_img.height() // 2)
+        self.assertGreater(bc.alpha(), 50)
+        self.assertGreater(bc.blue(), bc.red() + 100)
+
 
 class ShadowTilesTests(unittest.TestCase):
     def test_dual_layer_shadow_stronger_contact_row_than_ambient_only(self):
@@ -224,16 +293,28 @@ class GeneratorLuxuryIntegrationTests(unittest.TestCase):
                     for hexcol in ("#2f6fdf", "#8ab8ff", "#3271df", "#2864cc"):
                         self.assertNotIn(hexcol, stripped.lower(), f"hardcoded {hexcol} in {base_dir.name}/{rel}")
 
-            # Light button normal uses luminous white-glass stops (#ffffff -> #f1f4f9 range)
+            # Light button normal uses luminous white-glass stops from generated gradient and meets AA contrast
             light_btn = (light_dir / "widgets/button.svg").read_text(encoding="utf-8")
-            self.assertIn("#ffffff", light_btn.lower())
-            self.assertIn("#f1f4f9", light_btn.lower())
-            self.assertGreaterEqual(_contrast((20, 24, 39), (241, 244, 249)), 4.5)
-            self.assertGreaterEqual(_contrast((69, 77, 99), (241, 244, 249)), 4.5)
+            light_stops = _gradient_stops_for_cell(light_btn, "normal-center")
+            self.assertEqual([s[1] for s in light_stops], ["#ffffff", "#f1f4f9"])
+            light_img = _render_element(light_btn, "normal-bottom", bg_rgba=(255, 255, 255, 255))
+            lc = light_img.pixelColor(light_img.width() // 2, light_img.height() - 2)
+            light_bg = (lc.red(), lc.green(), lc.blue())
+            self.assertGreaterEqual(_contrast((20, 24, 39), light_bg), 4.5)
+            self.assertGreaterEqual(_contrast((69, 77, 99), light_bg), 4.5)
 
-            # High-contrast dark button normal over black maintains >= 7.0:1 AAA contrast
-            hc_btn_bg = tuple(int(round(255 * 0.11)) for _ in range(3))
-            self.assertGreaterEqual(_contrast((255, 255, 255), hc_btn_bg), 7.0)
+            # High-contrast dark button normal read from generated widgets/button.svg maintains >= 7.0:1 AAA over black
+            dark_btn = (dark_dir / "widgets/button.svg").read_text(encoding="utf-8")
+            dark_stops = _gradient_stops_for_cell(dark_btn, "normal-center")
+            self.assertTrue(all(cls == "ColorScheme-Text" and col == "currentcolor" for cls, col, _ in dark_stops))
+            for _, _, stop_alpha in dark_stops:
+                hc_bg = tuple(int(round(255 * stop_alpha)) for _ in range(3))
+                self.assertGreaterEqual(_contrast((255, 255, 255), hc_bg), 7.0)
+            hc_btn_svg = dark_btn.replace(".ColorScheme-Text { color:#e8ebf4; }", ".ColorScheme-Text { color:#ffffff; }")
+            for cell_id in ("normal-top", "normal-center", "normal-bottom"):
+                hc_img = _render_element(hc_btn_svg, cell_id, bg_rgba=(0, 0, 0, 255))
+                hc_px = hc_img.pixelColor(hc_img.width() // 2, hc_img.height() // 2)
+                self.assertGreaterEqual(_contrast((255, 255, 255), (hc_px.red(), hc_px.green(), hc_px.blue())), 7.0, cell_id)
 
             # widgets/background carries dual-layer shadow tiles and solid/ is opaque (fill-opacity:1)
             for base_dir in (dark_dir, light_dir):
