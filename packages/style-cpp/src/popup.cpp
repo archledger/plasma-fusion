@@ -1,0 +1,1059 @@
+/*
+    SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+#include "popup.h"
+
+#include "paint.h"
+
+#include <KWindowEffects>
+
+#include <QAbstractItemView>
+#include <QCoreApplication>
+#include <QEvent>
+#include <QFontMetrics>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMenu>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPalette>
+#include <QPlatformSurfaceEvent>
+#include <QProxyStyle>
+#include <QRectF>
+#include <QScrollBar>
+#include <QStyle>
+#include <QStyleOption>
+#include <QStyleOptionMenuItem>
+#include <QWidget>
+#include <QWindow>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace PlasmaFusion
+{
+
+namespace
+{
+
+const QColor s_ink(20, 24, 39); // #141827
+
+// Triple box-blur Gaussian matching packages/decoration-cpp/src/shadow.cpp.
+std::vector<int> boxesForGauss(qreal sigma, int n)
+{
+    const qreal wIdeal = std::sqrt((12.0 * sigma * sigma / n) + 1.0);
+    int wl = int(std::floor(wIdeal));
+    if (wl % 2 == 0) {
+        --wl;
+    }
+    wl = std::max(1, wl);
+    const int wu = wl + 2;
+    const qreal mIdeal = (12.0 * sigma * sigma - n * wl * wl - 4.0 * n * wl - 3.0 * n) / (-4.0 * wl - 4.0);
+    const int m = std::clamp(int(std::round(mIdeal)), 0, n);
+    std::vector<int> sizes;
+    sizes.reserve(size_t(n));
+    for (int i = 0; i < n; ++i) {
+        sizes.push_back(i < m ? wl : wu);
+    }
+    return sizes;
+}
+
+void boxLine(const float *src, float *dst, int count, int stride, int radius)
+{
+    const float scale = 1.0f / float(2 * radius + 1);
+    float acc = 0.0f;
+    for (int i = 0; i <= radius && i < count; ++i) {
+        acc += src[i * stride];
+    }
+    for (int i = 0; i < count; ++i) {
+        dst[i * stride] = acc * scale;
+        const int add = i + radius + 1;
+        const int sub = i - radius;
+        if (add < count) {
+            acc += src[add * stride];
+        }
+        if (sub >= 0) {
+            acc -= src[sub * stride];
+        }
+    }
+}
+
+void gaussianBlur(std::vector<float> &buf, int w, int h, qreal sigma)
+{
+    if (sigma <= 0.0) {
+        return;
+    }
+    std::vector<float> tmp(buf.size());
+    for (int size : boxesForGauss(sigma, 3)) {
+        const int radius = (size - 1) / 2;
+        if (radius <= 0) {
+            continue;
+        }
+        for (int y = 0; y < h; ++y) {
+            boxLine(buf.data() + y * w, tmp.data() + y * w, w, 1, radius);
+        }
+        for (int x = 0; x < w; ++x) {
+            boxLine(tmp.data() + x, buf.data() + x, h, w, radius);
+        }
+    }
+}
+
+std::vector<float> renderLayerMask(int w, int h, const QRectF &frame, qreal radius, int dy, int blur)
+{
+    QImage mask(w, h, QImage::Format_Alpha8);
+    mask.fill(0);
+    {
+        QPainter painter(&mask);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::black);
+        painter.drawRoundedRect(frame.translated(0.0, dy), radius, radius);
+    }
+
+    std::vector<float> buf(size_t(w) * size_t(h));
+    for (int y = 0; y < h; ++y) {
+        const uchar *line = mask.constScanLine(y);
+        for (int x = 0; x < w; ++x) {
+            buf[size_t(y) * w + x] = line[x] / 255.0f;
+        }
+    }
+    gaussianBlur(buf, w, h, std::max(0, blur) / 2.0);
+    return buf;
+}
+
+KWindowShadowTile::Ptr makeTile(const QImage &image)
+{
+    auto tile = KWindowShadowTile::Ptr::create();
+    tile->setImage(image);
+    return tile;
+}
+
+} // namespace
+
+PopupHelper::PopupHelper(const StyleConfig *config, QStyle *baseStyle, QObject *parent)
+    : QObject(parent)
+    , m_config(config)
+    , m_baseStyle(baseStyle)
+{
+    if (m_config) {
+        connect(m_config, &StyleConfig::glassChanged, this, [this](StyleConfig::GlassTier) {
+            updateAllPopups();
+        });
+    }
+}
+
+PopupHelper::~PopupHelper()
+{
+    const auto entries = m_entries.values();
+    m_entries.clear();
+    for (PopupEntry *entry : entries) {
+        if (entry->widget) {
+            entry->widget->removeEventFilter(this);
+            for (QAbstractItemView *view : entry->widget->findChildren<QAbstractItemView *>()) {
+                view->removeEventFilter(this);
+                if (view->viewport()) {
+                    view->viewport()->removeEventFilter(this);
+                }
+            }
+        }
+        if (entry->window) {
+            entry->window->removeEventFilter(this);
+        }
+        if (entry->shadow) {
+            entry->shadow->destroy();
+            delete entry->shadow.data();
+        }
+        delete entry;
+    }
+    m_tileCache.clear();
+}
+
+void PopupHelper::setBaseStyle(QStyle *baseStyle)
+{
+    m_baseStyle = baseStyle;
+}
+
+bool PopupHelper::isComboPopupContainer(const QWidget *widget)
+{
+    return widget && widget->inherits("QComboBoxPrivateContainer");
+}
+
+bool PopupHelper::isTooltipPopup(const QWidget *widget)
+{
+    return widget && (widget->inherits("QTipLabel") || (widget->isWindow() && widget->windowType() == Qt::ToolTip));
+}
+
+bool PopupHelper::isManagedPopup(const QWidget *widget)
+{
+    return widget && (qobject_cast<const QMenu *>(widget) != nullptr || isComboPopupContainer(widget) || isTooltipPopup(widget));
+}
+
+QWidget *PopupHelper::comboPopupContainerFor(const QWidget *widget)
+{
+    for (const QWidget *cur = widget; cur; cur = cur->parentWidget()) {
+        if (isComboPopupContainer(cur)) {
+            return const_cast<QWidget *>(cur);
+        }
+    }
+    return nullptr;
+}
+
+bool PopupHelper::isComboPopupChild(const QWidget *widget)
+{
+    if (!widget || isComboPopupContainer(widget)) {
+        return false;
+    }
+    return comboPopupContainerFor(widget->parentWidget()) != nullptr;
+}
+
+QRegion PopupHelper::roundedBlurRegion(const QRect &rect, int radius)
+{
+    if (rect.width() <= 0 || rect.height() <= 0) {
+        return {};
+    }
+    const int r = std::clamp(radius, 0, std::min(rect.width(), rect.height()) / 2);
+    if (r <= 0) {
+        return QRegion(rect);
+    }
+
+    QRegion region;
+    for (int y = 0; y < r; ++y) {
+        const qreal dy = r - (y + 0.5);
+        const qreal dx = std::sqrt(std::max(0.0, qreal(r) * r - dy * dy));
+        const int inset = std::clamp(int(std::ceil(r - dx)), 0, rect.width() / 2);
+        const int stripW = rect.width() - 2 * inset;
+        if (stripW > 0) {
+            region += QRect(rect.x() + inset, rect.y() + y, stripW, 1);
+            region += QRect(rect.x() + inset, rect.y() + rect.height() - 1 - y, stripW, 1);
+        }
+    }
+    if (rect.height() > 2 * r) {
+        region += QRect(rect.x(), rect.y() + r, rect.width(), rect.height() - 2 * r);
+    }
+    return region;
+}
+
+PopupTokens PopupHelper::resolveTokens(const QStyleOption *option, const QWidget *widget, const StyleConfig *config, bool isTooltip)
+{
+    const ControlTokens t = resolveControlTokens(option, config, widget);
+    const StyleConfig::GlassTier glass = config ? config->glass() : StyleConfig::GlassTier::Full;
+
+    PopupTokens pt;
+    pt.radius = isTooltip ? 8.0 : 14.0;
+
+    if (isTooltip) {
+        const QPalette pal = option ? option->palette : QPalette();
+        QColor tipBg = pal.color(QPalette::Active, QPalette::ToolTipBase);
+        if (!tipBg.isValid() || tipBg.alpha() == 0) {
+            tipBg = t.windowBg;
+        }
+        tipBg.setAlpha(255);
+        QColor tipText = pal.color(QPalette::Active, QPalette::ToolTipText);
+        if (!tipText.isValid()) {
+            tipText = t.text;
+        }
+        tipText.setAlpha(255);
+
+        const bool tipDark = qGray(tipBg.rgb()) < 128;
+        const bool tipHC = t.highContrast
+            || (StyleConfig::contrastRatio(tipBg, tipText) >= 19.0 && (tipBg.rgb() == QColor(Qt::black).rgb() || tipBg.rgb() == QColor(Qt::white).rgb()));
+        const bool solid = (glass == StyleConfig::GlassTier::Solid) || tipHC;
+
+        pt.dark = tipDark;
+        pt.highContrast = tipHC;
+        pt.solid = solid;
+        pt.shouldBlur = !solid;
+        pt.opaqueBg = tipBg;
+        pt.background = tipBg;
+        pt.background.setAlphaF(solid ? 1.0 : (glass == StyleConfig::GlassTier::Reduced ? 0.96 : 0.94));
+        pt.border = tipHC ? mixColors(tipBg, tipText, 0.65) : (tipDark ? withAlpha(Qt::white, 0.12) : withAlpha(s_ink, 0.14));
+        pt.topRim = solid ? QColor(Qt::transparent)
+                          : (tipDark ? withAlpha(Qt::white, glass == StyleConfig::GlassTier::Reduced ? 0.18 : 0.22)
+                                     : withAlpha(Qt::white, glass == StyleConfig::GlassTier::Reduced ? 0.84 : 0.92));
+        pt.text = ensureContrast(tipText, tipBg, 4.5, tipDark);
+        pt.mutedText = pt.text;
+        pt.disabledText = t.disabledText;
+        pt.selectedBg = t.selectedRowBg;
+        pt.selectedText = t.selectedRowText;
+        pt.hoverBg = tipDark ? withAlpha(Qt::white, 0.06) : withAlpha(s_ink, 0.05);
+        return pt;
+    }
+
+    const bool solid = (glass == StyleConfig::GlassTier::Solid) || t.highContrast;
+    pt.dark = t.dark;
+    pt.highContrast = t.highContrast;
+    pt.solid = solid;
+    pt.shouldBlur = !solid;
+
+    QColor opaqueBase = t.highContrast ? t.windowBg : mixColors(t.windowBg, t.baseBg, 0.25);
+    opaqueBase.setAlpha(255);
+    pt.opaqueBg = opaqueBase;
+
+    pt.background = opaqueBase;
+    if (!solid) {
+        pt.background.setAlphaF(glass == StyleConfig::GlassTier::Reduced ? 0.94 : 0.88);
+    }
+
+    pt.border = t.highContrast ? mixColors(opaqueBase, t.text, 0.65) : t.border;
+    pt.topRim = solid ? QColor(Qt::transparent)
+                      : (t.dark ? withAlpha(Qt::white, glass == StyleConfig::GlassTier::Reduced ? 0.18 : 0.22)
+                                : withAlpha(Qt::white, glass == StyleConfig::GlassTier::Reduced ? 0.84 : 0.92));
+    const bool preferLighter = StyleConfig::relativeLuminance(opaqueBase) < 0.18;
+    pt.text = ensureContrast(t.text, opaqueBase, 4.5, preferLighter);
+    pt.mutedText = ensureContrast(t.mutedText, opaqueBase, 4.5, preferLighter);
+    pt.disabledText = t.disabledText;
+    pt.selectedBg = t.selectedRowBg;
+    pt.selectedText = t.selectedRowText;
+    pt.hoverBg = t.dark ? withAlpha(Qt::white, 0.06) : withAlpha(s_ink, 0.05);
+    return pt;
+}
+
+void PopupHelper::detachBaseFilters(QObject *target) const
+{
+    if (!m_baseStyle || !target) {
+        return;
+    }
+    target->removeEventFilter(m_baseStyle.data());
+    const QList<QObject *> children = m_baseStyle->findChildren<QObject *>();
+    for (QObject *child : children) {
+        if (child) {
+            target->removeEventFilter(child);
+        }
+    }
+    if (QCoreApplication *app = QCoreApplication::instance()) {
+        app->removeEventFilter(m_baseStyle.data());
+        for (QObject *child : children) {
+            if (child) {
+                app->removeEventFilter(child);
+            }
+        }
+    }
+}
+
+void PopupHelper::applyPopupAttributes(QWidget *widget)
+{
+    if (!widget) {
+        return;
+    }
+    widget->setAttribute(Qt::WA_TranslucentBackground, true);
+    widget->setAttribute(Qt::WA_NoSystemBackground, true);
+    widget->setAutoFillBackground(false);
+    if (!widget->mask().isEmpty()) {
+        widget->clearMask();
+    }
+    if (isComboPopupContainer(widget)) {
+        const QList<QAbstractItemView *> views = widget->findChildren<QAbstractItemView *>();
+        for (QAbstractItemView *view : views) {
+            configureComboChild(view);
+        }
+    }
+}
+
+void PopupHelper::configureComboChild(QWidget *child)
+{
+    if (!child) {
+        return;
+    }
+    detachBaseFilters(child);
+    if (auto *view = qobject_cast<QAbstractItemView *>(child)) {
+        view->setAutoFillBackground(false);
+        view->setAttribute(Qt::WA_NoSystemBackground, true);
+        view->removeEventFilter(this);
+        view->installEventFilter(this);
+        if (QScrollBar *vsb = view->verticalScrollBar()) {
+            vsb->setAutoFillBackground(false);
+        }
+        if (QScrollBar *hsb = view->horizontalScrollBar()) {
+            hsb->setAutoFillBackground(false);
+        }
+        if (QWidget *vp = view->viewport()) {
+            detachBaseFilters(vp);
+            vp->setAutoFillBackground(false);
+            vp->setAttribute(Qt::WA_NoSystemBackground, true);
+            vp->setAttribute(Qt::WA_OpaquePaintEvent, false);
+            vp->setAttribute(Qt::WA_Hover, true);
+            vp->removeEventFilter(this);
+            vp->installEventFilter(this);
+
+            QPalette vpPal = view->palette();
+            vpPal.setColor(QPalette::All, QPalette::Base, Qt::transparent);
+            vpPal.setColor(QPalette::All, QPalette::Window, Qt::transparent);
+            if (!m_updatingPalette && vp->palette() != vpPal) {
+                m_updatingPalette = true;
+                vp->setPalette(vpPal);
+                m_updatingPalette = false;
+            }
+        }
+    } else if (child->parentWidget() && qobject_cast<const QAbstractItemView *>(child->parentWidget()) != nullptr) {
+        // viewport() passed directly during polish()
+        configureComboChild(child->parentWidget());
+    } else if (child->inherits("QComboBoxPrivateScroller")) {
+        child->setAutoFillBackground(false);
+        child->setAttribute(Qt::WA_NoSystemBackground, true);
+    }
+}
+
+void PopupHelper::registerWidget(QWidget *widget)
+{
+    if (!widget || !isManagedPopup(widget)) {
+        return;
+    }
+
+    const QObject *key = widget;
+    PopupEntry *entry = m_entries.value(key, nullptr);
+    if (!entry) {
+        entry = new PopupEntry;
+        entry->widget = widget;
+        m_entries.insert(key, entry);
+        connect(widget, &QObject::destroyed, this, [this, key]() {
+            PopupEntry *dead = m_entries.take(key);
+            if (!dead) {
+                return;
+            }
+            if (dead->shadow) {
+                dead->shadow->destroy();
+                delete dead->shadow.data();
+            }
+            delete dead;
+        });
+    }
+
+    applyPopupAttributes(widget);
+    detachBaseFilters(widget);
+
+    widget->removeEventFilter(this);
+    widget->installEventFilter(this);
+
+    if (widget->windowHandle()) {
+        syncWindowEffects(entry, true);
+    }
+}
+
+void PopupHelper::unregisterWidget(QWidget *widget)
+{
+    if (!widget) {
+        return;
+    }
+    const QObject *key = widget;
+    PopupEntry *entry = m_entries.take(key);
+    if (!entry) {
+        widget->removeEventFilter(this);
+        return;
+    }
+
+    widget->removeEventFilter(this);
+    if (isComboPopupContainer(widget)) {
+        for (QAbstractItemView *view : widget->findChildren<QAbstractItemView *>()) {
+            view->removeEventFilter(this);
+            if (view->viewport()) {
+                view->viewport()->removeEventFilter(this);
+            }
+        }
+    }
+    if (entry->window) {
+        entry->window->removeEventFilter(this);
+    }
+    if (entry->shadow) {
+        entry->shadow->destroy();
+        delete entry->shadow.data();
+    }
+    delete entry;
+}
+
+bool PopupHelper::isRegistered(const QWidget *widget) const
+{
+    return widget && m_entries.contains(static_cast<const QObject *>(widget));
+}
+
+bool PopupHelper::isBlurEnabled(const QWidget *widget) const
+{
+    const PopupEntry *entry = widget ? m_entries.value(static_cast<const QObject *>(widget), nullptr) : nullptr;
+    return entry ? entry->blurEnabled : false;
+}
+
+QRegion PopupHelper::blurRegion(const QWidget *widget) const
+{
+    const PopupEntry *entry = widget ? m_entries.value(static_cast<const QObject *>(widget), nullptr) : nullptr;
+    return entry ? entry->blurRegion : QRegion();
+}
+
+KWindowShadow *PopupHelper::shadowFor(const QWidget *widget) const
+{
+    const PopupEntry *entry = widget ? m_entries.value(static_cast<const QObject *>(widget), nullptr) : nullptr;
+    return entry ? entry->shadow.data() : nullptr;
+}
+
+int PopupHelper::cachedTileSetCount() const
+{
+    return m_tileCache.size();
+}
+
+PopupHelper::PopupEntry *PopupHelper::entryForWindow(const QWindow *window) const
+{
+    if (!window) {
+        return nullptr;
+    }
+    for (PopupEntry *entry : std::as_const(m_entries)) {
+        if (entry->window == window) {
+            return entry;
+        }
+    }
+    return nullptr;
+}
+
+QWidget *PopupHelper::comboContainerForChild(const QWidget *child) const
+{
+    QWidget *container = comboPopupContainerFor(child);
+    return (container && isRegistered(container)) ? container : nullptr;
+}
+
+bool PopupHelper::eventFilter(QObject *watched, QEvent *event)
+{
+    if (auto *window = qobject_cast<QWindow *>(watched)) {
+        PopupEntry *entry = entryForWindow(window);
+        if (!entry || !entry->widget) {
+            return QObject::eventFilter(watched, event);
+        }
+        if (event->type() == QEvent::PlatformSurface) {
+            const auto *surfaceEvent = static_cast<QPlatformSurfaceEvent *>(event);
+            if (surfaceEvent->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
+                if (entry->shadow && entry->shadow->isCreated()) {
+                    entry->shadow->destroy();
+                }
+            } else if (surfaceEvent->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated) {
+                syncWindowEffects(entry, true);
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+    auto *widget = qobject_cast<QWidget *>(watched);
+    if (!widget) {
+        return QObject::eventFilter(watched, event);
+    }
+
+    if (PopupEntry *entry = m_entries.value(static_cast<const QObject *>(widget), nullptr)) {
+        switch (event->type()) {
+        case QEvent::Paint:
+            break;
+        case QEvent::WinIdChange:
+        case QEvent::Show:
+            applyPopupAttributes(widget);
+            syncWindowEffects(entry, true);
+            break;
+        case QEvent::Resize:
+            if (!widget->mask().isEmpty()) {
+                widget->clearMask();
+            }
+            syncWindowEffects(entry, false);
+            break;
+        case QEvent::PaletteChange:
+        case QEvent::StyleChange:
+            if (!m_updatingPalette) {
+                applyPopupAttributes(widget);
+                syncWindowEffects(entry, true);
+            }
+            break;
+        case QEvent::ChildAdded:
+            if (isComboPopupContainer(widget)) {
+                applyPopupAttributes(widget);
+            }
+            break;
+        default:
+            break;
+        }
+    } else if (QWidget *container = comboContainerForChild(widget)) {
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange || event->type() == QEvent::Show) {
+            if (!m_updatingPalette) {
+                configureComboChild(widget);
+                if (PopupEntry *containerEntry = m_entries.value(static_cast<const QObject *>(container), nullptr)) {
+                    syncWindowEffects(containerEntry, true);
+                }
+            }
+        }
+    }
+
+    return QObject::eventFilter(watched, event);
+}
+
+void PopupHelper::syncWindowEffects(PopupEntry *entry, bool createShadow)
+{
+    if (!entry || !entry->widget) {
+        return;
+    }
+
+    QWidget *widget = entry->widget.data();
+    QWindow *win = widget->windowHandle();
+    if (entry->window && entry->window != win) {
+        entry->window->removeEventFilter(this);
+        if (entry->shadow) {
+            entry->shadow->destroy();
+            delete entry->shadow.data();
+            entry->shadow.clear();
+        }
+    }
+    entry->window = win;
+    if (!win) {
+        entry->blurEnabled = false;
+        entry->blurRegion = QRegion();
+        return;
+    }
+
+    detachBaseFilters(widget);
+    detachBaseFilters(win);
+    win->removeEventFilter(this);
+    win->installEventFilter(this);
+
+    // Clear any stale non-PlasmaFusion shadow (e.g. if widget switched style at runtime).
+    const QList<KWindowShadow *> existingShadows = win->findChildren<KWindowShadow *>();
+    for (KWindowShadow *other : existingShadows) {
+        if (other && other != entry->shadow.data() && other->objectName() != QLatin1String("PlasmaFusionPopupShadow")) {
+            other->destroy();
+            other->deleteLater();
+        }
+    }
+
+    QStyleOption opt;
+    opt.initFrom(widget);
+    const bool isTip = isTooltipPopup(widget);
+    const PopupTokens pt = resolveTokens(&opt, widget, m_config, isTip);
+    const int radius = isTip ? 8 : 14;
+
+    const QRegion region = pt.shouldBlur ? roundedBlurRegion(QRect(QPoint(0, 0), widget->size()), radius) : QRegion();
+    KWindowEffects::enableBlurBehind(win, pt.shouldBlur, region);
+    entry->blurEnabled = pt.shouldBlur;
+    entry->blurRegion = region;
+
+    if (!createShadow && !entry->shadow) {
+        return;
+    }
+
+    const bool profileChanged = !entry->shadow || entry->shadow->window() != win || entry->shadowDark != pt.dark || entry->shadowRadius != radius;
+    if (profileChanged) {
+        if (entry->shadow) {
+            if (entry->shadow->isCreated()) {
+                entry->shadow->destroy();
+            }
+            if (entry->shadow->parent() != win) {
+                delete entry->shadow.data();
+                entry->shadow.clear();
+            }
+        }
+        if (!entry->shadow) {
+            auto *shadow = new KWindowShadow(win);
+            shadow->setObjectName(QStringLiteral("PlasmaFusionPopupShadow"));
+            entry->shadow = shadow;
+        }
+
+        const ShadowTileSet &tiles = tileSetFor(pt.dark, radius);
+        entry->shadow->setTopLeftTile(tiles.topLeft);
+        entry->shadow->setTopTile(tiles.top);
+        entry->shadow->setTopRightTile(tiles.topRight);
+        entry->shadow->setRightTile(tiles.right);
+        entry->shadow->setBottomRightTile(tiles.bottomRight);
+        entry->shadow->setBottomTile(tiles.bottom);
+        entry->shadow->setBottomLeftTile(tiles.bottomLeft);
+        entry->shadow->setLeftTile(tiles.left);
+        entry->shadow->setPadding(tiles.padding);
+        entry->shadow->setWindow(win);
+        entry->shadowDark = pt.dark;
+        entry->shadowRadius = radius;
+    }
+
+    if (entry->shadow && !entry->shadow->isCreated()) {
+        entry->shadow->create();
+    }
+}
+
+void PopupHelper::updateAllPopups()
+{
+    const QList<const QObject *> keys = m_entries.keys();
+    for (const QObject *key : keys) {
+        PopupEntry *entry = m_entries.value(key, nullptr);
+        if (!entry || !entry->widget) {
+            continue;
+        }
+        syncWindowEffects(entry, false);
+        entry->widget->update();
+        if (isComboPopupContainer(entry->widget.data())) {
+            for (QAbstractItemView *view : entry->widget->findChildren<QAbstractItemView *>()) {
+                view->update();
+                if (view->viewport()) {
+                    view->viewport()->update();
+                }
+            }
+        }
+    }
+}
+
+const PopupHelper::ShadowTileSet &PopupHelper::tileSetFor(bool dark, int radius)
+{
+    const int cacheKey = (dark ? 100 : 0) + radius;
+    auto it = m_tileCache.constFind(cacheKey);
+    if (it != m_tileCache.constEnd()) {
+        return *it;
+    }
+
+    const bool isTip = (radius <= 8);
+    const QColor shadowColor = dark ? QColor(Qt::black) : s_ink;
+    const qreal ambientOpacity = isTip ? (dark ? 0.30 : 0.12) : (dark ? 0.48 : 0.15);
+    const int ambientBlur = isTip ? 12 : 44;
+    const int ambientDy = isTip ? 4 : 18;
+    const qreal contactOpacity = isTip ? (dark ? 0.22 : 0.08) : (dark ? 0.34 : 0.09);
+    const int contactBlur = isTip ? 4 : 10;
+    const int contactDy = isTip ? 1 : 3;
+
+    const int reach1 = int(std::ceil(3.0 * (ambientBlur / 2.0)));
+    const int reach2 = int(std::ceil(3.0 * (contactBlur / 2.0)));
+    const int maxReach = std::max(reach1, reach2);
+    const int maxDy = std::max(std::abs(ambientDy), std::abs(contactDy));
+
+    const int padL = maxReach;
+    const int padR = maxReach;
+    const int padT = std::max({0, reach1 - ambientDy, reach2 - contactDy});
+    const int padB = std::max({0, reach1 + ambientDy, reach2 + contactDy});
+
+    const int c = radius;
+    const int box = 2 * (maxReach + maxDy + c + 2) + 1;
+    const int w = padL + box + padR;
+    const int h = padT + box + padB;
+    const QRectF frame(padL, padT, box, box);
+
+    const std::vector<float> buf1 = renderLayerMask(w, h, frame, radius, ambientDy, ambientBlur);
+    const std::vector<float> buf2 = renderLayerMask(w, h, frame, radius, contactDy, contactBlur);
+
+    QImage image(w, h, QImage::Format_ARGB32_Premultiplied);
+    const qreal r = shadowColor.redF();
+    const qreal g = shadowColor.greenF();
+    const qreal b = shadowColor.blueF();
+    for (int y = 0; y < h; ++y) {
+        auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const size_t idx = size_t(y) * w + x;
+            const qreal a1 = std::clamp<qreal>(buf1[idx] * ambientOpacity, 0.0, 1.0);
+            const qreal a2 = std::clamp<qreal>(buf2[idx] * contactOpacity, 0.0, 1.0);
+            const qreal a = 1.0 - (1.0 - a1) * (1.0 - a2);
+            line[x] = qRgba(int(std::lround(r * a * 255.0)), int(std::lround(g * a * 255.0)), int(std::lround(b * a * 255.0)), int(std::lround(a * 255.0)));
+        }
+    }
+
+    // Cut out the popup interior cleanly so translucent surfaces never double-darken.
+    {
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::black);
+        painter.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+        painter.drawRoundedRect(frame, radius, radius);
+    }
+
+    const int mx = w / 2;
+    const int my = h / 2;
+    ShadowTileSet set;
+    set.padding = QMargins(padL, padT, padR, padB);
+    set.topLeft = makeTile(image.copy(0, 0, padL + c, padT + c));
+    set.top = makeTile(image.copy(mx, 0, 1, padT));
+    set.topRight = makeTile(image.copy(w - padR - c, 0, padR + c, padT + c));
+    set.right = makeTile(image.copy(w - padR, my, padR, 1));
+    set.bottomRight = makeTile(image.copy(w - padR - c, h - padB - c, padR + c, padB + c));
+    set.bottom = makeTile(image.copy(mx, h - padB, 1, padB));
+    set.bottomLeft = makeTile(image.copy(0, h - padB - c, padL + c, padB + c));
+    set.left = makeTile(image.copy(0, my, padL, 1));
+
+    return *m_tileCache.insert(cacheKey, set);
+}
+
+void drawPopupSurface(QPainter *painter, const QRect &rawRect, const PopupTokens &tokens)
+{
+    if (!painter || rawRect.width() < 2 || rawRect.height() < 2) {
+        return;
+    }
+
+    const QRectF borderRect = QRectF(rawRect).adjusted(0.5, 0.5, -0.5, -0.5);
+    const qreal r = std::clamp(tokens.radius - 0.5, 0.0, std::min(borderRect.width(), borderRect.height()) * 0.5);
+
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(tokens.background);
+    painter->drawRoundedRect(borderRect, r, r);
+
+    if (hasPaint(tokens.topRim)) {
+        const QRectF rimRect = QRectF(rawRect).adjusted(1.0, 1.0, -1.0, -1.0);
+        const qreal rimR = std::max<qreal>(0.0, r - 0.5);
+        drawTopCrescent(painter, rimRect, rimR, tokens.topRim, 1.0);
+    }
+
+    if (hasPaint(tokens.border)) {
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(tokens.border, 1.0));
+        painter->drawRoundedRect(borderRect, r, r);
+    }
+
+    painter->restore();
+}
+
+void drawPopupFrame(QPainter *painter, const QRect &rawRect, const PopupTokens &tokens)
+{
+    if (!painter || rawRect.width() < 2 || rawRect.height() < 2) {
+        return;
+    }
+
+    const QRectF borderRect = QRectF(rawRect).adjusted(0.5, 0.5, -0.5, -0.5);
+    const qreal r = std::clamp(tokens.radius - 0.5, 0.0, std::min(borderRect.width(), borderRect.height()) * 0.5);
+
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    if (hasPaint(tokens.topRim)) {
+        const QRectF rimRect = QRectF(rawRect).adjusted(1.0, 1.0, -1.0, -1.0);
+        const qreal rimR = std::max<qreal>(0.0, r - 0.5);
+        drawTopCrescent(painter, rimRect, rimR, tokens.topRim, 1.0);
+    }
+
+    if (hasPaint(tokens.border)) {
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(tokens.border, 1.0));
+        painter->drawRoundedRect(borderRect, r, r);
+    }
+
+    painter->restore();
+}
+
+bool drawMenuItem(const QProxyStyle *style, const QStyleOptionMenuItem *option, QPainter *painter, const QWidget *widget, const StyleConfig *config)
+{
+    if (!option || !painter) {
+        return false;
+    }
+    if (option->menuItemType == QStyleOptionMenuItem::EmptyArea) {
+        return true;
+    }
+    if (option->menuItemType == QStyleOptionMenuItem::Scroller) {
+        return drawMenuScroller(painter, option, widget, config);
+    }
+    if (option->menuItemType == QStyleOptionMenuItem::TearOff) {
+        return drawMenuTearoff(painter, option, widget, config);
+    }
+
+    const PopupTokens pt = PopupHelper::resolveTokens(option, widget, config, false);
+
+    if (option->menuItemType == QStyleOptionMenuItem::Separator) {
+        const QRectF r(option->rect);
+        if (option->text.isEmpty() && option->icon.isNull()) {
+            const qreal y = std::floor(r.center().y()) + 0.5;
+            painter->save();
+            painter->setPen(QPen(pt.border, 1.0));
+            painter->drawLine(QPointF(r.left() + 8.0, y), QPointF(r.right() - 8.0, y));
+            painter->restore();
+        } else {
+            painter->save();
+            QFont secFont = option->font;
+            secFont.setBold(true);
+            secFont.setPointSizeF(std::max(8.0, secFont.pointSizeF() - 1.0));
+            painter->setFont(secFont);
+            painter->setPen(pt.mutedText);
+            const QRect textRect = option->rect.adjusted(10, 0, -10, 0);
+            painter->drawText(textRect, Qt::AlignVCenter | (option->direction == Qt::RightToLeft ? Qt::AlignRight : Qt::AlignLeft), option->text);
+            painter->restore();
+        }
+        return true;
+    }
+
+    const bool enabled = option->state.testFlag(QStyle::State_Enabled);
+    const bool selected = enabled && option->state.testFlag(QStyle::State_Selected);
+    const bool rtl = option->direction == Qt::RightToLeft;
+
+    QColor effectiveBg = pt.opaqueBg;
+    if (selected) {
+        const QRectF pillRect = QRectF(option->rect).adjusted(0.0, 1.0, 0.0, -1.0);
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(pt.selectedBg);
+        painter->drawRoundedRect(pillRect, 8.0, 8.0);
+        painter->restore();
+
+        effectiveBg = pt.selectedBg.alpha() == 255 ? pt.selectedBg : mixColors(pt.opaqueBg, pt.selectedBg, pt.selectedBg.alphaF());
+    }
+
+    const bool preferLighter = StyleConfig::relativeLuminance(effectiveBg) < 0.18;
+    const QColor fg = !enabled ? pt.disabledText : ensureContrast(selected ? pt.selectedText : pt.text, effectiveBg, 4.5, preferLighter);
+    const QColor shortcutFg = !enabled ? pt.disabledText : (selected ? fg : ensureContrast(pt.mutedText, effectiveBg, 4.5, preferLighter));
+
+    constexpr int hPad = 10;
+    const bool hasCheckCol = option->menuHasCheckableItems || option->checkType != QStyleOptionMenuItem::NotCheckable;
+    const int checkColW = hasCheckCol ? 20 : 0;
+    const int iconExtent = style ? style->pixelMetric(QStyle::PM_SmallIconSize, option, widget) : 16;
+    const int iconSlotW = option->maxIconWidth > 0 ? std::max(option->maxIconWidth, iconExtent) : 0;
+    const int iconColW = iconSlotW > 0 ? iconSlotW + 6 : 0;
+    constexpr int arrowColW = 16;
+
+    int x = option->rect.left() + hPad;
+    if (hasCheckCol) {
+        const QRect checkRect = QStyle::visualRect(option->direction, option->rect, QRect(x, option->rect.top(), 16, option->rect.height()));
+        if (option->checked) {
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing, true);
+            if (option->checkType == QStyleOptionMenuItem::Exclusive) {
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(fg);
+                painter->drawEllipse(QRectF(checkRect).center(), 3.2, 3.2);
+            } else {
+                const QPointF c = QRectF(checkRect).center();
+                QPainterPath mark;
+                mark.moveTo(c.x() - 4.2, c.y() + 0.2);
+                mark.lineTo(c.x() - 1.2, c.y() + 3.4);
+                mark.lineTo(c.x() + 4.4, c.y() - 3.2);
+                painter->setPen(QPen(fg, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                painter->setBrush(Qt::NoBrush);
+                painter->drawPath(mark);
+            }
+            painter->restore();
+        }
+        x += checkColW;
+    }
+
+    if (iconColW > 0) {
+        const QRect iconRect = QStyle::visualRect(option->direction, option->rect, QRect(x, option->rect.top(), iconSlotW, option->rect.height()));
+        if (!option->icon.isNull()) {
+            const QIcon::Mode mode = !enabled ? QIcon::Disabled : (selected ? QIcon::Active : QIcon::Normal);
+            const QIcon::State state = option->checked ? QIcon::On : QIcon::Off;
+            const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
+            const QPixmap pix = option->icon.pixmap(QSize(iconExtent, iconExtent), dpr, mode, state);
+            const QSize logicalSize = pix.deviceIndependentSize().toSize();
+            const QPoint topLeft(iconRect.center().x() - logicalSize.width() / 2, iconRect.center().y() - logicalSize.height() / 2);
+            painter->drawPixmap(topLeft, pix);
+        }
+        x += iconColW;
+    }
+
+    int rightX = option->rect.right() + 1 - hPad;
+    const QRect arrowRect = QStyle::visualRect(option->direction, option->rect, QRect(rightX - 12, option->rect.top(), 12, option->rect.height()));
+    rightX -= arrowColW;
+
+    if (option->menuItemType == QStyleOptionMenuItem::SubMenu) {
+        drawChevron(painter, QRectF(arrowRect), 10.0, rtl ? 3 : 2, fg, 1.7);
+    }
+
+    QString labelText = option->text;
+    QString shortcutText;
+    const int tabIdx = option->text.indexOf(QLatin1Char('\t'));
+    if (tabIdx >= 0) {
+        labelText = option->text.left(tabIdx);
+        shortcutText = option->text.mid(tabIdx + 1);
+    }
+
+    QFont itemFont = option->font;
+    if (option->menuItemType == QStyleOptionMenuItem::DefaultItem) {
+        itemFont.setBold(true);
+    }
+
+    if (!shortcutText.isEmpty()) {
+        const int scWidth = std::max(option->reservedShortcutWidth, QFontMetrics(itemFont).horizontalAdvance(shortcutText));
+        const QRect scRect = QStyle::visualRect(option->direction, option->rect, QRect(rightX - scWidth, option->rect.top(), scWidth, option->rect.height()));
+        rightX -= (scWidth + 12);
+
+        painter->save();
+        painter->setFont(itemFont);
+        painter->setPen(shortcutFg);
+        painter->drawText(scRect, Qt::AlignVCenter | (rtl ? Qt::AlignLeft : Qt::AlignRight), shortcutText);
+        painter->restore();
+    }
+
+    const int labelW = std::max(0, rightX - x);
+    if (labelW > 0 && !labelText.isEmpty()) {
+        const QRect labelRect = QStyle::visualRect(option->direction, option->rect, QRect(x, option->rect.top(), labelW, option->rect.height()));
+        const int mnemonicFlag = (!style || style->styleHint(QStyle::SH_UnderlineShortcut, option, widget)) ? Qt::TextShowMnemonic : Qt::TextHideMnemonic;
+        painter->save();
+        painter->setFont(itemFont);
+        painter->setPen(fg);
+        painter->drawText(labelRect, Qt::AlignVCenter | Qt::TextSingleLine | mnemonicFlag | (rtl ? Qt::AlignRight : Qt::AlignLeft), labelText);
+        painter->restore();
+    }
+
+    return true;
+}
+
+bool drawMenuScroller(QPainter *painter, const QStyleOptionMenuItem *option, const QWidget *widget, const StyleConfig *config)
+{
+    if (!option || !painter) {
+        return false;
+    }
+    const PopupTokens pt = PopupHelper::resolveTokens(option, widget, config, false);
+    const bool enabled = option->state.testFlag(QStyle::State_Enabled);
+    const bool selected = enabled && option->state.testFlag(QStyle::State_Selected);
+
+    if (selected) {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(pt.hoverBg);
+        painter->drawRoundedRect(QRectF(option->rect).adjusted(2.0, 1.0, -2.0, -1.0), 6.0, 6.0);
+        painter->restore();
+    }
+
+    const int dir = option->state.testFlag(QStyle::State_UpArrow) ? 1 : 0;
+    drawChevron(painter, QRectF(option->rect), 10.0, dir, enabled ? pt.text : pt.disabledText, 1.7);
+    return true;
+}
+
+bool drawMenuTearoff(QPainter *painter, const QStyleOptionMenuItem *option, const QWidget *widget, const StyleConfig *config)
+{
+    if (!option || !painter) {
+        return false;
+    }
+    const PopupTokens pt = PopupHelper::resolveTokens(option, widget, config, false);
+    painter->save();
+    QPen pen(pt.border, 1.0, Qt::DashLine);
+    painter->setPen(pen);
+    const qreal y = std::floor(QRectF(option->rect).center().y()) + 0.5;
+    painter->drawLine(QPointF(option->rect.left() + 8.0, y), QPointF(option->rect.right() - 8.0, y));
+    painter->restore();
+    return true;
+}
+
+QSize menuItemSizeFromContents(const QStyleOptionMenuItem *option, const QSize &contentsSize)
+{
+    if (!option) {
+        return contentsSize;
+    }
+    if (option->menuItemType == QStyleOptionMenuItem::Separator) {
+        if (option->text.isEmpty() && option->icon.isNull()) {
+            return QSize(16, 9);
+        }
+        return QSize(std::max(contentsSize.width() + 24, 80), std::max(contentsSize.height() + 8, 28));
+    }
+    if (option->menuItemType == QStyleOptionMenuItem::Scroller) {
+        return QSize(std::max(contentsSize.width(), 40), std::max(contentsSize.height(), 20));
+    }
+    if (option->menuItemType == QStyleOptionMenuItem::TearOff) {
+        return QSize(std::max(contentsSize.width(), 40), 12);
+    }
+
+    QFont itemFont = option->font;
+    if (option->menuItemType == QStyleOptionMenuItem::DefaultItem) {
+        itemFont.setBold(true);
+    }
+    const QFontMetrics fm(itemFont);
+
+    QString labelText = option->text;
+    QString shortcutText;
+    const int tabIdx = option->text.indexOf(QLatin1Char('\t'));
+    if (tabIdx >= 0) {
+        labelText = option->text.left(tabIdx);
+        shortcutText = option->text.mid(tabIdx + 1);
+    }
+
+    const int checkColW = (option->menuHasCheckableItems || option->checkType != QStyleOptionMenuItem::NotCheckable) ? 20 : 0;
+    const int iconColW = option->maxIconWidth > 0 ? option->maxIconWidth + 6 : 0;
+    const int labelW = fm.size(Qt::TextShowMnemonic, labelText).width();
+    const int shortcutW = shortcutText.isEmpty() ? 0 : (16 + fm.horizontalAdvance(shortcutText));
+    const int totalW = 10 + checkColW + iconColW + labelW + shortcutW + 16 + 10;
+    const int totalH = std::max({32, contentsSize.height(), fm.height() + 10});
+    return QSize(std::max(totalW, contentsSize.width()), totalH);
+}
+
+} // namespace PlasmaFusion

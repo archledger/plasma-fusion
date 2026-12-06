@@ -8,6 +8,8 @@ add_library(plasmafusionstylecore STATIC
     config.h
     paint.cpp
     paint.h
+    popup.cpp
+    popup.h
     style.cpp
     style.h
 )
@@ -21,6 +23,7 @@ target_link_libraries(plasmafusionstylecore PUBLIC
     Qt6::Widgets
     KF6::ConfigCore
     KF6::ColorScheme
+    KF6::WindowSystem
 )
 
 add_library(plasmafusionstyle MODULE

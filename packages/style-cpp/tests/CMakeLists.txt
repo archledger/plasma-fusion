@@ -34,12 +34,28 @@ target_link_libraries(controls_render_test PRIVATE
 )
 add_dependencies(controls_render_test plasmafusionstyle)
 
+add_executable(popup_blur_shadow_test popup_blur_shadow_test.cpp)
+target_compile_definitions(popup_blur_shadow_test PRIVATE
+    PF_BUILD_PLUGIN_DIR="${CMAKE_BINARY_DIR}/bin"
+    PF_COLOR_SCHEMES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../color-schemes"
+)
+target_link_libraries(popup_blur_shadow_test PRIVATE
+    plasmafusionstylecore
+    Qt6::Test
+    Qt6::Widgets
+    KF6::ConfigCore
+    KF6::ColorScheme
+    KF6::WindowSystem
+)
+add_dependencies(popup_blur_shadow_test plasmafusionstyle)
+
 find_program(DBUS_RUN_SESSION dbus-run-session)
 find_program(TIMEOUT_EXECUTABLE timeout)
 if(DBUS_RUN_SESSION)
     foreach(test_spec
             "style-plugin|style_plugin_test|"
-            "controls-render|controls_render_test|QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
+            "controls-render|controls_render_test|QT_QUICK_CONTROLS_STYLE=org.kde.desktop"
+            "popup-blur-shadow|popup_blur_shadow_test|")
         string(REPLACE "|" ";" spec_parts "${test_spec}")
         list(GET spec_parts 0 test_name)
         list(GET spec_parts 1 test_target)

@@ -11,6 +11,7 @@
 
 class QPainter;
 class QProxyStyle;
+class QRectF;
 class QStyleOption;
 class QStyleOptionComplex;
 class QWidget;
@@ -48,7 +49,14 @@ struct ControlTokens {
     QColor scrollThumbPress;
 };
 
-ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig *config);
+ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig *config, const QWidget *widget = nullptr);
+
+bool hasPaint(const QColor &c);
+QColor withAlpha(const QColor &c, qreal alpha);
+QColor mixColors(const QColor &a, const QColor &b, qreal t);
+QColor ensureContrast(const QColor &fg, const QColor &bg, qreal minContrast, bool preferLighter);
+void drawTopCrescent(QPainter *painter, const QRectF &rect, qreal radius, const QColor &color, qreal thickness = 1.0);
+void drawChevron(QPainter *painter, const QRectF &box, qreal size, int direction, const QColor &color, qreal stroke = 1.8);
 
 bool drawPrimitiveElement(const QProxyStyle *style,
                           QStyle::PrimitiveElement element,

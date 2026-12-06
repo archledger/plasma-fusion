@@ -6,16 +6,20 @@
 
 #include "animations.h"
 #include "paint.h"
+#include "popup.h"
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAbstractSlider>
 #include <QAbstractSpinBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QEvent>
 #include <QFocusFrame>
+#include <QFrame>
 #include <QLineEdit>
 #include <QStyleFactory>
+#include <QStyleOptionMenuItem>
 #include <QTabBar>
 #include <QWidget>
 
@@ -60,7 +64,11 @@ Style::Style(BaseSelection selection)
     , m_baseStyleName(std::move(selection.name))
     , m_config(new StyleConfig(this))
     , m_transitions(new TransitionRegistry(m_config, this))
+    , m_popups(new PopupHelper(m_config, selection.style, this))
 {
+    if (QCoreApplication *app = QCoreApplication::instance(); app && selection.style) {
+        app->removeEventFilter(selection.style);
+    }
     connect(m_config, &StyleConfig::glassChanged, this, &Style::glassTierChanged);
     connect(m_config, &StyleConfig::animationFactorChanged, this, &Style::animationFactorChanged);
 }
@@ -88,6 +96,11 @@ TransitionRegistry *Style::transitions() const
     return m_transitions;
 }
 
+PopupHelper *Style::popups() const
+{
+    return m_popups;
+}
+
 int Style::glassTier() const
 {
     return int(m_config->glass());
@@ -100,8 +113,26 @@ qreal Style::animationFactor() const
 
 void Style::polish(QWidget *widget)
 {
+    if (!widget) {
+        return;
+    }
+    if (PopupHelper::isManagedPopup(widget)) {
+        m_popups->registerWidget(widget);
+        return;
+    }
+    if (PopupHelper::isComboPopupChild(widget)) {
+        if (QWidget *container = PopupHelper::comboPopupContainerFor(widget)) {
+            m_popups->registerWidget(container);
+        }
+        m_popups->configureComboChild(widget);
+        if (qobject_cast<QAbstractSlider *>(widget) != nullptr) {
+            widget->setAttribute(Qt::WA_Hover, true);
+        }
+        return;
+    }
+
     QProxyStyle::polish(widget);
-    if (!widget || qobject_cast<QFocusFrame *>(widget) != nullptr) {
+    if (qobject_cast<QFocusFrame *>(widget) != nullptr) {
         return;
     }
 
@@ -124,17 +155,22 @@ void Style::polish(QWidget *widget)
 
 void Style::unpolish(QWidget *widget)
 {
-    if (widget) {
-        widget->removeEventFilter(this);
-        if (m_transitions) {
-            m_transitions->setCompanion(widget, nullptr);
-        }
-        if (m_focusFrame && m_focusFrame->widget() == widget) {
-            m_focusFrame->setWidget(nullptr);
-            m_focusFrame->hide();
-        }
+    if (!widget) {
+        return;
     }
-    QProxyStyle::unpolish(widget);
+    widget->removeEventFilter(this);
+    if (m_transitions) {
+        m_transitions->setCompanion(widget, nullptr);
+    }
+    if (m_focusFrame && m_focusFrame->widget() == widget) {
+        m_focusFrame->setWidget(nullptr);
+        m_focusFrame->hide();
+    }
+    const bool isPopup = PopupHelper::isManagedPopup(widget) || PopupHelper::isComboPopupChild(widget) || m_popups->isRegistered(widget);
+    m_popups->unregisterWidget(widget);
+    if (!isPopup) {
+        QProxyStyle::unpolish(widget);
+    }
 }
 
 bool Style::eventFilter(QObject *watched, QEvent *event)
@@ -172,6 +208,18 @@ int Style::pixelMetric(PixelMetric metric, const QStyleOption *option, const QWi
     case PM_FocusFrameHMargin:
     case PM_FocusFrameVMargin:
         return 4;
+    case PM_MenuPanelWidth:
+        return 0;
+    case PM_MenuHMargin:
+    case PM_MenuVMargin:
+        return 6;
+    case PM_ToolTipLabelFrameWidth:
+        return 5;
+    case PM_DefaultFrameWidth:
+        if (PopupHelper::isComboPopupContainer(widget)) {
+            return 6;
+        }
+        return QProxyStyle::pixelMetric(metric, option, widget);
     case PM_IndicatorWidth:
     case PM_IndicatorHeight:
     case PM_ExclusiveIndicatorWidth:
@@ -190,9 +238,27 @@ int Style::styleHint(StyleHint hint, const QStyleOption *option, const QWidget *
     switch (hint) {
     case SH_FocusFrame_AboveWidget:
         return 1;
+    case SH_Menu_Mask:
+    case SH_ToolTip_Mask:
+    case SH_ComboBox_Popup:
+        return 0;
+    case SH_ToolTipLabel_Opacity:
+        return 255;
+    case SH_ComboBox_PopupFrameStyle:
+        return QFrame::StyledPanel | QFrame::Plain;
     default:
         return QProxyStyle::styleHint(hint, option, widget, returnData);
     }
+}
+
+QSize Style::sizeFromContents(ContentsType ct, const QStyleOption *opt, const QSize &contentsSize, const QWidget *widget) const
+{
+    if (ct == CT_MenuItem) {
+        if (const auto *mOpt = qstyleoption_cast<const QStyleOptionMenuItem *>(opt)) {
+            return menuItemSizeFromContents(mOpt, contentsSize);
+        }
+    }
+    return QProxyStyle::sizeFromContents(ct, opt, contentsSize, widget);
 }
 
 void Style::drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const

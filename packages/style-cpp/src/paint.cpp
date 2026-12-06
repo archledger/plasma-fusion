@@ -5,6 +5,7 @@
 #include "paint.h"
 
 #include "animations.h"
+#include "popup.h"
 
 #include <KColorScheme>
 
@@ -51,74 +52,11 @@ const QColor s_darkFocusSapphire(138, 184, 255); // #8ab8ff
 const QColor s_darkSoftRowText(207, 224, 255); // #cfe0ff
 const QColor s_lightSoftRowText(29, 79, 176); // #1d4fb0
 
-bool hasPaint(const QColor &c)
-{
-    return c.isValid() && c.alpha() > 0;
-}
-
-QColor withAlpha(const QColor &c, qreal alpha)
-{
-    QColor out = c.toRgb();
-    out.setAlphaF(std::clamp(alpha, 0.0, 1.0));
-    return out;
-}
-
-QColor mixColors(const QColor &a, const QColor &b, qreal t)
-{
-    const qreal k = std::clamp(t, 0.0, 1.0);
-    if (k <= 0.0) {
-        return a;
-    }
-    if (k >= 1.0) {
-        return b;
-    }
-    const QColor ca = a.toRgb();
-    const QColor cb = b.toRgb();
-    return QColor::fromRgbF(ca.redF() + (cb.redF() - ca.redF()) * k,
-                            ca.greenF() + (cb.greenF() - ca.greenF()) * k,
-                            ca.blueF() + (cb.blueF() - ca.blueF()) * k,
-                            ca.alphaF() + (cb.alphaF() - ca.alphaF()) * k);
-}
-
 QColor darkenColor(const QColor &c, qreal amount)
 {
     const QColor rgb = c.toRgb();
     const qreal factor = std::clamp(1.0 - amount, 0.0, 1.0);
     return QColor::fromRgbF(rgb.redF() * factor, rgb.greenF() * factor, rgb.blueF() * factor, rgb.alphaF());
-}
-
-QColor ensureContrast(const QColor &fg, const QColor &bg, qreal minContrast, bool preferLighter)
-{
-    if (StyleConfig::contrastRatio(fg, bg) >= minContrast) {
-        return fg;
-    }
-    float h = 0.0f;
-    float s = 0.0f;
-    float l = 0.0f;
-    float a = 1.0f;
-    fg.toRgb().getHslF(&h, &s, &l, &a);
-    h = std::max(0.0f, h);
-
-    const float poleL = preferLighter ? 1.0f : 0.0f;
-    const QColor pole = QColor::fromHslF(h, s, poleL).toRgb();
-    if (StyleConfig::contrastRatio(pole, bg) < minContrast) {
-        return StyleConfig::contrastRatio(Qt::white, bg) >= StyleConfig::contrastRatio(Qt::black, bg) ? QColor(Qt::white) : QColor(Qt::black);
-    }
-
-    float pass = poleL;
-    float fail = l;
-    QColor best = pole;
-    for (int i = 0; i < 16; ++i) {
-        const float mid = 0.5f * (pass + fail);
-        const QColor probe = QColor::fromHslF(h, s, mid).toRgb();
-        if (StyleConfig::contrastRatio(probe, bg) >= minContrast) {
-            pass = mid;
-            best = probe;
-        } else {
-            fail = mid;
-        }
-    }
-    return best;
 }
 
 bool schemeMatchesOptionPalette(const QPalette &palette)
@@ -159,31 +97,6 @@ QPainterPath roundedPathSelective(const QRectF &r, qreal radius, bool tl, bool t
     return p;
 }
 
-void drawTopCrescent(QPainter *painter, const QRectF &rect, qreal radius, const QColor &color, qreal thickness = 1.0)
-{
-    if (!hasPaint(color) || thickness <= 0.0 || rect.width() <= 2.0 || rect.height() <= 2.0) {
-        return;
-    }
-    const qreal r = std::clamp(radius, 0.0, std::min(rect.width(), rect.height()) * 0.5);
-    painter->save();
-    painter->setRenderHint(QPainter::Antialiasing, true);
-
-    QPainterPath clip;
-    clip.addRoundedRect(rect, r, r);
-    painter->setClipPath(clip, Qt::IntersectClip);
-    painter->setClipRect(QRectF(rect.left() - 1.0, rect.top() - 1.0, rect.width() + 2.0, std::max(r + thickness + 1.0, thickness * 2.0)), Qt::IntersectClip);
-
-    QPainterPath crescent;
-    crescent.addRoundedRect(rect, r, r);
-    crescent.addRoundedRect(rect.translated(0.0, thickness), r, r);
-    crescent.setFillRule(Qt::OddEvenFill);
-
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(color);
-    painter->drawPath(crescent);
-    painter->restore();
-}
-
 void drawCircleTopCrescent(QPainter *painter, const QRectF &circle, const QColor &color, qreal thickness = 1.0)
 {
     if (!hasPaint(color) || thickness <= 0.0 || circle.width() <= 2.0 || circle.height() <= 2.0) {
@@ -204,33 +117,6 @@ void drawCircleTopCrescent(QPainter *painter, const QRectF &circle, const QColor
     painter->setPen(Qt::NoPen);
     painter->setBrush(color);
     painter->drawPath(crescent);
-    painter->restore();
-}
-
-void drawChevron(QPainter *painter, const QRectF &box, qreal size, int direction, const QColor &color, qreal stroke = 1.8)
-{
-    // direction: 0 = down, 1 = up
-    if (box.isEmpty() || !hasPaint(color)) {
-        return;
-    }
-    painter->save();
-    painter->setRenderHint(QPainter::Antialiasing, true);
-    const QPointF c = box.center();
-    const qreal rx = size * 0.34;
-    const qreal ry = size * 0.18;
-    QPainterPath path;
-    if (direction == 0) {
-        path.moveTo(c.x() - rx, c.y() - ry);
-        path.lineTo(c.x(), c.y() + ry);
-        path.lineTo(c.x() + rx, c.y() - ry);
-    } else {
-        path.moveTo(c.x() - rx, c.y() + ry);
-        path.lineTo(c.x(), c.y() - ry);
-        path.lineTo(c.x() + rx, c.y() + ry);
-    }
-    painter->setPen(QPen(color, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter->setBrush(Qt::NoBrush);
-    painter->drawPath(path);
     painter->restore();
 }
 
@@ -630,12 +516,152 @@ void drawScrollBarThumb(QPainter *painter,
 
 } // namespace
 
-ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig *)
+bool hasPaint(const QColor &c)
+{
+    return c.isValid() && c.alpha() > 0;
+}
+
+QColor withAlpha(const QColor &c, qreal alpha)
+{
+    QColor out = c.toRgb();
+    out.setAlphaF(std::clamp(alpha, 0.0, 1.0));
+    return out;
+}
+
+QColor mixColors(const QColor &a, const QColor &b, qreal t)
+{
+    const qreal k = std::clamp(t, 0.0, 1.0);
+    if (k <= 0.0) {
+        return a;
+    }
+    if (k >= 1.0) {
+        return b;
+    }
+    const QColor ca = a.toRgb();
+    const QColor cb = b.toRgb();
+    return QColor::fromRgbF(ca.redF() + (cb.redF() - ca.redF()) * k,
+                            ca.greenF() + (cb.greenF() - ca.greenF()) * k,
+                            ca.blueF() + (cb.blueF() - ca.blueF()) * k,
+                            ca.alphaF() + (cb.alphaF() - ca.alphaF()) * k);
+}
+
+QColor ensureContrast(const QColor &fg, const QColor &bg, qreal minContrast, bool preferLighter)
+{
+    if (StyleConfig::contrastRatio(fg, bg) >= minContrast) {
+        return fg;
+    }
+    float h = 0.0f;
+    float s = 0.0f;
+    float l = 0.0f;
+    float a = 1.0f;
+    fg.toRgb().getHslF(&h, &s, &l, &a);
+    h = std::max(0.0f, h);
+
+    const float poleL = preferLighter ? 1.0f : 0.0f;
+    const QColor pole = QColor::fromHslF(h, s, poleL).toRgb();
+    if (StyleConfig::contrastRatio(pole, bg) < minContrast) {
+        return StyleConfig::contrastRatio(Qt::white, bg) >= StyleConfig::contrastRatio(Qt::black, bg) ? QColor(Qt::white) : QColor(Qt::black);
+    }
+
+    float pass = poleL;
+    float fail = l;
+    QColor best = pole;
+    for (int i = 0; i < 16; ++i) {
+        const float mid = 0.5f * (pass + fail);
+        const QColor probe = QColor::fromHslF(h, s, mid).toRgb();
+        if (StyleConfig::contrastRatio(probe, bg) >= minContrast) {
+            pass = mid;
+            best = probe;
+        } else {
+            fail = mid;
+        }
+    }
+    return best;
+}
+
+void drawTopCrescent(QPainter *painter, const QRectF &rect, qreal radius, const QColor &color, qreal thickness)
+{
+    if (!hasPaint(color) || thickness <= 0.0 || rect.width() <= 2.0 || rect.height() <= 2.0) {
+        return;
+    }
+    const qreal r = std::clamp(radius, 0.0, std::min(rect.width(), rect.height()) * 0.5);
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    QPainterPath clip;
+    clip.addRoundedRect(rect, r, r);
+    painter->setClipPath(clip, Qt::IntersectClip);
+    painter->setClipRect(QRectF(rect.left() - 1.0, rect.top() - 1.0, rect.width() + 2.0, std::max(r + thickness + 1.0, thickness * 2.0)), Qt::IntersectClip);
+
+    QPainterPath crescent;
+    crescent.addRoundedRect(rect, r, r);
+    crescent.addRoundedRect(rect.translated(0.0, thickness), r, r);
+    crescent.setFillRule(Qt::OddEvenFill);
+
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(color);
+    painter->drawPath(crescent);
+    painter->restore();
+}
+
+void drawChevron(QPainter *painter, const QRectF &box, qreal size, int direction, const QColor &color, qreal stroke)
+{
+    // direction: 0 = down, 1 = up, 2 = right, 3 = left
+    if (box.isEmpty() || !hasPaint(color)) {
+        return;
+    }
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    const QPointF c = box.center();
+    const qreal rx = size * 0.34;
+    const qreal ry = size * 0.18;
+    QPainterPath path;
+    switch (direction) {
+    case 0:
+        path.moveTo(c.x() - rx, c.y() - ry);
+        path.lineTo(c.x(), c.y() + ry);
+        path.lineTo(c.x() + rx, c.y() - ry);
+        break;
+    case 1:
+        path.moveTo(c.x() - rx, c.y() + ry);
+        path.lineTo(c.x(), c.y() - ry);
+        path.lineTo(c.x() + rx, c.y() + ry);
+        break;
+    case 2:
+        path.moveTo(c.x() - ry, c.y() - rx);
+        path.lineTo(c.x() + ry, c.y());
+        path.lineTo(c.x() - ry, c.y() + rx);
+        break;
+    default:
+        path.moveTo(c.x() + ry, c.y() - rx);
+        path.lineTo(c.x() - ry, c.y());
+        path.lineTo(c.x() + ry, c.y() + rx);
+        break;
+    }
+    painter->setPen(QPen(color, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPath(path);
+    painter->restore();
+}
+
+ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig *, const QWidget *widget)
 {
     ControlTokens t;
-    t.dark = StyleConfig::isDarkOption(option);
+    QPalette pal = option ? option->palette : QPalette();
+    const QWidget *paletteSource = widget;
+    if (!paletteSource && option) {
+        paletteSource = qobject_cast<const QWidget *>(option->styleObject);
+    }
+    if (paletteSource && pal.color(QPalette::Active, QPalette::Window).alpha() == 0 && paletteSource->window() && paletteSource->window() != paletteSource) {
+        const QPalette winPal = paletteSource->window()->palette();
+        if (winPal.color(QPalette::Active, QPalette::Window).alpha() > 0) {
+            pal = winPal;
+        }
+    }
 
-    const QPalette pal = option ? option->palette : QPalette();
+    QStyleOption palOpt;
+    palOpt.palette = pal;
+    t.dark = option ? StyleConfig::isDarkOption(&palOpt) : StyleConfig::isDarkOption(nullptr);
     const QColor fallbackWindow = t.dark ? QColor(27, 32, 49) : QColor(255, 255, 255);
     const QColor fallbackBase = t.dark ? QColor(31, 37, 64) : QColor(255, 255, 255);
     const QColor fallbackButton = t.dark ? QColor(38, 45, 76) : QColor(238, 240, 245);
@@ -738,6 +764,24 @@ bool drawPrimitiveElement(const QProxyStyle *style,
     }
 
     switch (element) {
+    case QStyle::PE_PanelMenu: {
+        const PopupTokens pt = PopupHelper::resolveTokens(option, widget, config, false);
+        drawPopupSurface(painter, option->rect, pt);
+        return true;
+    }
+
+    case QStyle::PE_FrameMenu: {
+        const PopupTokens pt = PopupHelper::resolveTokens(option, widget, config, false);
+        drawPopupFrame(painter, option->rect, pt);
+        return true;
+    }
+
+    case QStyle::PE_PanelTipLabel: {
+        const PopupTokens pt = PopupHelper::resolveTokens(option, widget, config, true);
+        drawPopupSurface(painter, option->rect, pt);
+        return true;
+    }
+
     case QStyle::PE_PanelButtonCommand: {
         const auto *btnOpt = qstyleoption_cast<const QStyleOptionButton *>(option);
         const bool flat = btnOpt && btnOpt->features.testFlag(QStyleOptionButton::Flat);
@@ -940,7 +984,7 @@ bool drawPrimitiveElement(const QProxyStyle *style,
             return true;
         }
 
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         const bool rtl = option->direction == Qt::RightToLeft;
         const QStyleOptionViewItem::ViewItemPosition pos = vOpt ? vOpt->viewItemPosition : QStyleOptionViewItem::OnlyOne;
 
@@ -1248,14 +1292,48 @@ bool drawControlElement(const QProxyStyle *style,
         if (!vOpt || !style || !style->baseStyle()) {
             return false;
         }
-        const ControlTokens t = resolveControlTokens(option, config);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
         QStyleOptionViewItem copy(*vOpt);
+        if (copy.palette.color(QPalette::Active, QPalette::Window).alpha() == 0 && widget && widget->window() && widget->window() != widget) {
+            const QPalette winPal = widget->window()->palette();
+            if (winPal.color(QPalette::Active, QPalette::Window).alpha() > 0) {
+                copy.palette.setColor(QPalette::All, QPalette::Window, winPal.color(QPalette::Active, QPalette::Window));
+                copy.palette.setColor(QPalette::All, QPalette::Base, winPal.color(QPalette::Active, QPalette::Base));
+            }
+        }
         if (copy.state.testFlag(QStyle::State_Selected) && !t.highContrast) {
             copy.palette.setColor(QPalette::All, QPalette::HighlightedText, t.selectedRowText);
         }
         style->baseStyle()->drawControl(QStyle::CE_ItemViewItem, &copy, painter, widget);
         return true;
     }
+
+    case QStyle::CE_ShapedFrame: {
+        if (PopupHelper::isTooltipPopup(widget)) {
+            return true;
+        }
+        if (PopupHelper::isComboPopupContainer(widget)) {
+            const PopupTokens pt = PopupHelper::resolveTokens(option, widget, config, false);
+            drawPopupSurface(painter, option->rect, pt);
+            return true;
+        }
+        if (PopupHelper::isComboPopupChild(widget)) {
+            return true;
+        }
+        return false;
+    }
+
+    case QStyle::CE_MenuEmptyArea:
+        return true;
+
+    case QStyle::CE_MenuItem:
+        return drawMenuItem(style, qstyleoption_cast<const QStyleOptionMenuItem *>(option), painter, widget, config);
+
+    case QStyle::CE_MenuScroller:
+        return drawMenuScroller(painter, qstyleoption_cast<const QStyleOptionMenuItem *>(option), widget, config);
+
+    case QStyle::CE_MenuTearoff:
+        return drawMenuTearoff(painter, qstyleoption_cast<const QStyleOptionMenuItem *>(option), widget, config);
 
     case QStyle::CE_ScrollBarSlider: {
         const auto *slOpt = qstyleoption_cast<const QStyleOptionSlider *>(option);

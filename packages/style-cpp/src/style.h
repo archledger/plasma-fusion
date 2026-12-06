@@ -15,6 +15,7 @@ class QFocusFrame;
 namespace PlasmaFusion
 {
 
+class PopupHelper;
 class TransitionRegistry;
 
 // QProxyStyle delegating base widget layout/fallbacks to Breeze (or Fusion if Breeze is absent).
@@ -32,6 +33,7 @@ public:
     QString baseStyleName() const;
     StyleConfig *config() const;
     TransitionRegistry *transitions() const;
+    PopupHelper *popups() const;
     int glassTier() const;
     qreal animationFactor() const;
 
@@ -41,6 +43,7 @@ public:
 
     int pixelMetric(PixelMetric metric, const QStyleOption *option = nullptr, const QWidget *widget = nullptr) const override;
     int styleHint(StyleHint hint, const QStyleOption *option = nullptr, const QWidget *widget = nullptr, QStyleHintReturn *returnData = nullptr) const override;
+    QSize sizeFromContents(ContentsType ct, const QStyleOption *opt, const QSize &contentsSize, const QWidget *widget = nullptr) const override;
 
     void drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget = nullptr) const override;
     void drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget = nullptr) const override;
@@ -65,6 +68,7 @@ private:
     QString m_baseStyleName;
     StyleConfig *m_config = nullptr;
     TransitionRegistry *m_transitions = nullptr;
+    PopupHelper *m_popups = nullptr;
     QPointer<QFocusFrame> m_focusFrame;
 };
 
