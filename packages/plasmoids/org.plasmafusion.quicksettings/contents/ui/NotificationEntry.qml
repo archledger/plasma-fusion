@@ -29,8 +29,8 @@ ColumnLayout {
     // Backend.notif.
     required property var notif
     property double now: Date.now()
-    property color surface: pal.overlay(0.06)
-    property color edge: pal.overlay(0.08)
+    property color surface: pal.cardSurfaceBottom
+    property color edge: pal.borderSubtle
     property bool stackEdges: false
     // The Centre's card menu (a long press, a right click, the Menu key on a card).
     property bool menus: false

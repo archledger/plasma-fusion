@@ -154,7 +154,7 @@ T.AbstractButton {
             radius: button.radius
             thickness: 1.5
             color: button.pal.innerPressShadow
-            opacity: button.down ? 1 : 0
+            opacity: (button.down && button.fill.a > 0.01) ? 1 : 0
             Behavior on opacity {
                 enabled: button.pal.motion.animate
                 NumberAnimation { duration: button.pal.motion.pressScale }

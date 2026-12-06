@@ -144,14 +144,14 @@ T.Slider {
                     easing.bezierCurve: slider.pal.motion.standardCurve
                 }
             }
-        }
-        SpecularRim {
-            objectName: "slider-bar-rim"
-            visible: slider.bar && parent.width > 8
-            width: Math.max(parent.height, slider.visualPosition * parent.width)
-            height: parent.height
-            radius: height / 2
-            color: slider.pal.rimColor(0.28)
+
+            SpecularRim {
+                objectName: "slider-bar-rim"
+                anchors.fill: parent
+                radius: parent.radius
+                visible: slider.bar && parent.width > 8
+                color: slider.pal.rimColor(0.28)
+            }
         }
         FocusRing {
             visible: slider.bar

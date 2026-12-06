@@ -55,7 +55,7 @@ assert.strictEqual(isFusionPackage("/home/u/Pictures/PlasmaFusion"), false, "a f
 
 // --- The style and palette values the floor is computed for --------------------------------------
 const style = fs.readFileSync(path.join(root, "generators", "plasma-style", "gen_plasma_style.py"), "utf8");
-const widgets = [...style.matchAll(/^\s*widget=dict\(fill=([^,]+(?:, \d+, \d+\))?|WHITE), a=([\d.]+), edge=[^)]*\), radius=(\d+)\)/gm)];
+const widgets = [...style.matchAll(/^\s*widget=dict\(fill=([^,]+(?:, \d+, \d+\))?|WHITE), a=([\d.]+), edge=[^)]*\), radius=(\d+)[,)]/gm)];
 assert.strictEqual(widgets.length, 2, "gen_plasma_style.py: expected the dark and the light `widget` entries");
 const parseFill = (s) => (s.trim() === "WHITE" ? [255, 255, 255] : s.replace(/[()\s]/g, "").split(",").map(Number));
 const [darkStyle, lightStyle] = widgets.map((m) => ({ fill: parseFill(m[1]), a: Number(m[2]), radius: Number(m[3]) }));

@@ -120,11 +120,54 @@ Item {
         accentSoft: "#5b9dff"
     }
 
+    FusionPalette {
+        id: tabletPal
+        objectName: "tabletPal"
+        dark: false
+        tablet: true
+    }
+
     readonly property int kirigamiLong: Kirigami.Units.longDuration
 
     function findGradStops(name) {
         const target = findByName(root, name);
         return _findGradStops(target);
+    }
+
+    function cardGradStops(entryName) {
+        const entry = findByName(root, entryName);
+        const card = _findCard(entry);
+        return card ? _findGradStops(card) : null;
+    }
+
+    function _findCard(item) {
+        if (!item) return null;
+        if (typeof item.surface !== "undefined" && typeof item.edge !== "undefined" && typeof item.radius !== "undefined") {
+            return item;
+        }
+        const children = item.children || [];
+        for (let i = 0; i < children.length; ++i) {
+            const hit = _findCard(children[i]);
+            if (hit) return hit;
+        }
+        return null;
+    }
+
+    function pressInsetOpacity(name) {
+        const inset = findByName(findByName(root, name), "button-press-inset");
+        return inset ? inset.opacity : -1;
+    }
+
+    function checkDimBarRim(name) {
+        const s = findByName(root, name);
+        const rim = findByName(s, "slider-bar-rim");
+        if (!rim || !rim.parent) return { ok: false, op: -1 };
+        return {
+            ok: Math.abs(rim.parent.opacity - 0.5) < 0.01 && Math.abs(rim.width - rim.parent.width) < 0.5,
+            op: rim.parent.opacity,
+            rw: rim.width,
+            pw: rim.parent.width
+        };
     }
 
     function _findGradStops(item) {
@@ -306,6 +349,58 @@ Item {
             killable: false
         })
     }
+
+    TextButton {
+        id: transparentBtn
+        objectName: "transparentBtn"
+        x: 360; y: 150; width: 120; height: 36
+        pal: pal
+        metrics: metrics
+        fill: "transparent"
+        text: "Link"
+    }
+
+    FusionSlider {
+        id: dimBarSlider
+        objectName: "dimBarSlider"
+        x: 260; y: 260; width: 220; height: 44
+        pal: tabletPal
+        dimmed: true
+        value: 0.5
+        stepSize: 0.1
+        Accessible.name: "Dimmed bar"
+    }
+
+    NotificationEntry {
+        id: notifEntry
+        objectName: "notifEntry"
+        x: 16; y: 520; width: 324
+        pal: pal
+        metrics: metrics
+        index: 0
+        now: 1700000180000
+        notif: QtObject {
+            readonly property int revision: 0
+            function lastInGroup(i, r) { return false; }
+            function invokeAction() {}
+            function reply() {}
+            function openUrl() {}
+            function openFolder() {}
+            function close() {}
+        }
+        model: ({
+            applicationName: "Mail",
+            summary: "New message",
+            body: "Sheet surface check",
+            created: new Date(1700000000000),
+            updated: new Date(1700000000000),
+            closable: true,
+            configurable: false,
+            actionNames: [],
+            actionLabels: [],
+            urls: []
+        })
+    }
 }
 """
 
@@ -431,7 +526,7 @@ def run_factor(stage_home, factor):
             yield from items(ch)
 
     def find_name(root, name):
-        return next((i for i in items(root) if i.objectName() == name), None)
+        return root.findChild(QQuickItem, name)
 
     def evaluated(item, expr):
         ctx = qmlContext(item)
@@ -664,6 +759,28 @@ def run_factor(stage_home, factor):
           f"factor {factor}: NotificationCard job percentage uses tabular numerals (tnum=1)")
     check(bool(js_call(root, "hasTnumForText", "jobCard", "min ago", False)),
           f"factor {factor}: NotificationCard timestamp uses tabular numerals (tnum=1)")
+
+    # NotificationEntry default (as NotificationList instantiates it): Light elevated #ffffff -> #f4f6fc
+    entry_stops = js_call(root, "cardGradStops", "notifEntry")
+    check(entry_stops is not None and entry_stops["top"].lower() == "#ffffff"
+          and entry_stops["bottom"].lower() == "#f4f6fc",
+          f"factor {factor}: NotificationEntry in Light sheet resolves to #ffffff -> #f4f6fc ({entry_stops})")
+
+    # Transparent TextButton press must not render button-press-inset or rim
+    trans_btn = find_name(root, "transparentBtn")
+    QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, pt_center(trans_btn))
+    QTest.qWait(120 if factor == 1 else 20)
+    inset_op = js_call(root, "pressInsetOpacity", "transparentBtn")
+    check(trans_btn.scale() < 0.99 and js_call(root, "countVisibleRims", "transparentBtn") == 0
+          and inset_op is not None and float(inset_op) <= 0.01,
+          f"factor {factor}: Transparent TextButton paints zero rim or press inset when pressed (scale={trans_btn.scale():.3f}, insetOp={inset_op})")
+    QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, pt_center(trans_btn))
+    QTest.qWait(80 if factor == 1 else 10)
+
+    # Dimmed bar FusionSlider: slider-bar-rim is parented to fill bar and inherits 0.5 dimmed opacity
+    bar_info = js_call(root, "checkDimBarRim", "dimBarSlider")
+    check(bool(bar_info and bar_info["ok"]),
+          f"factor {factor}: slider-bar-rim lives inside dimmed fill bar ({bar_info})")
 
     view.close()
 
