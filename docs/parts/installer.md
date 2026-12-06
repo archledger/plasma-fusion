@@ -48,8 +48,9 @@ The key is in the repository as `.github/release-signing-key.asc`; it also signs
 
 `update` upgrades the packages that are installed and installs those a later release added (Quick
 Look and copy text's selection came after 0.5.0, and the widget style came in Stage 2): dnf refuses to upgrade a package that is not
-installed, and apt's `--only-upgrade` skips it, so on Copr and the PPA the new ones are installed
-apart; the AUR and the release `.deb`s install the whole set either way.
+installed, and apt's `--only-upgrade` skips it, so on stock Copr and the PPA the new ones are installed
+apart (on the full profile `plasma-fusion-full` pulls any new split packages inside its single
+upgrade transaction); the AUR and the release `.deb`s install the whole set either way.
 
 The release stamps the lists: `PF_COPR_FEDORA` (Fedora releases), `PF_PPA_SERIES`, `PF_DEB_TARGETS`
 (`neon testing`), `PF_PLASMA_SERIES` (`packaging/tested-plasma.txt`) and `PF_FULL_FEDORA` (the
@@ -108,7 +109,8 @@ Already on the full profile, `--full` says so and does nothing. A fork KWin with
 
 `update` on a full system moves the pin with the metapackage in one transaction (ADR 0001's
 within-series path): the version lock goes first (it would hold KWin at the old fork while the
-new metapackage requires the new one), the upgrade takes the seven with `plasma-fusion-full`, and
+new metapackage requires the new one), the upgrade takes the installed packages with
+`plasma-fusion-full` (pulling any newly added split packages such as `plasma-fusion-style`), and
 the lock comes back at the newly installed fork.
 
 When the restore below changes KWin's upstream version (the stock KWin is another version than the

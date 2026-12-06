@@ -663,17 +663,38 @@ for SHNAME in "${shells[@]}"; do
   FEDORA=44
   # update on a full profile moves the pin with the metapackage: the lock goes first (it
   # would hold KWin at the old fork while the new metapackage requires the new one), and is
-  # re-applied at the new EVR after the transaction
+  # re-applied at the new EVR after the transaction. Any new split packages in the release are
+  # pulled by plasma-fusion-full in that same transaction, never installed apart.
   VERSIONS="$P675 plasma-fusion=0.2.0 plasma-fusion-decoration=0.2.0 plasma-fusion-settings=0.2.0 plasma-fusion-navigation=0.2.0 plasma-fusion-full=0.2.0 kwin=+6.8.2-3.fc44.pf3" KWIN_RUNNING=6.8.2-3.fc44.pf3 \
     run "$sh" $FED -- update --dry-run
   expect "a full-profile update plans the lock refresh around it" has_out "dnf -y versionlock delete kwin kwin-common kwin-libs"
   expect "  the metapackage in the upgrade" has_out "dnf -y upgrade --refresh plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-full"
+  expect "  without a separate dnf install for new split packages" hasnt_out "dnf -y install"
   expect "  and the lock back at the new pin" has_out "dnf -y versionlock add kwin kwin-common kwin-libs"
   VERSIONS="$P675 plasma-fusion=0.2.0 plasma-fusion-decoration=0.2.0 plasma-fusion-settings=0.2.0 plasma-fusion-navigation=0.2.0 plasma-fusion-full=0.2.0 kwin=+6.8.2-3.fc44.pf3" KWIN_RUNNING=6.8.2-3.fc44.pf3 \
     run "$sh" $FED -- update --yes
   expect "a full-profile update deletes the lock first" has_log "dnf -y versionlock delete kwin kwin-common kwin-libs"
   expect "  upgrades the metapackage with the installed packages" has_log "dnf -y upgrade --refresh plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-full"
+  expect "  without a separate dnf install" bash -c '! grep -q "^dnf -y install" <<<"$0"' "$LOG"
   expect "  and re-locks after the transaction" bash -c 'u=$(grep -n "^dnf -y upgrade --refresh plasma-fusion" <<<"$0" | cut -d: -f1); l=$(grep -n "^dnf -y versionlock add kwin" <<<"$0" | cut -d: -f1); [ -n "$u" ] && [ -n "$l" ] && [ "$l" -gt "$u" ]' "$LOG"
+  # upgrading a 6-package full profile (e.g. 0.8.1 without plasma-fusion-style) pulls the 7th
+  # through plasma-fusion-full in that single transaction, while a stock update installs it apart
+  P6="plasma-fusion=0.8.1 plasma-fusion-decoration=0.8.1 plasma-fusion-settings=0.8.1 plasma-fusion-navigation=0.8.1 plasma-fusion-quicklook=0.8.1 plasma-fusion-copytext=0.8.1"
+  VERSIONS="$P675 $P6 plasma-fusion-full=0.8.1 kwin=+6.8.2-3.fc44.pf3" KWIN_RUNNING=6.8.2-3.fc44.pf3 \
+    run "$sh" $FED -- update --dry-run
+  expect "a 6-package full-profile update plans only lock off, single upgrade with metapackage, lock on" \
+    bash -c 'steps=$(grep -oE "dnf -y (versionlock delete|upgrade --refresh|versionlock add|install) " <<<"$0" | sed -E "s/^dnf -y //; s/ $//" | paste -sd, -); [ "$steps" = "versionlock delete,upgrade --refresh,versionlock add" ]' "$OUT"
+  expect "  upgrading the 6 installed packages with plasma-fusion-full" \
+    has_out "dnf -y upgrade --refresh plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-full"
+  expect "  and does not plan a separate install for plasma-fusion-style" hasnt_out "dnf -y install"
+  VERSIONS="$P675 $P6 plasma-fusion-full=0.8.1 kwin=+6.8.2-3.fc44.pf3" KWIN_RUNNING=6.8.2-3.fc44.pf3 \
+    run "$sh" $FED -- update --yes
+  expect "a 6-package full-profile update runs no separate dnf install" bash -c '! grep -q "^dnf -y install" <<<"$0"' "$LOG"
+  expect "  and upgrades the 6 packages + metapackage in one transaction" \
+    has_log "dnf -y upgrade --refresh plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-full"
+  VERSIONS="$P675 $P6" run "$sh" $FED -- update --dry-run
+  expect "a 6-package stock update still plans a separate install for plasma-fusion-style" \
+    has_out "dnf -y install plasma-fusion-style   (new in this release)"
   VERSIONS=$FULLV KWIN_RUNNING=6.8.2-3.fc44.pf3 EXTRA_ENV="FAKE_NO_SYNC=1" run "$sh" $FED -- --full-restore --yes
   expect "a KWin left on the fork after restore fails honestly" [ "$RC" = 1 ]
   expect "  naming what to check" has_out "still the fork (6.8.2-3.fc44.pf3)"

@@ -79,8 +79,9 @@ if [ "$mode" = update ] && [ "$FULL_REPO" = "$LIVE" ]; then
   exit 2
 fi
 rm -rf "$OUT" && mkdir -p "$OUT"
-SEVEN="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
-SEVEN="$SEVEN plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
+SIX="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
+SIX="$SIX plasma-fusion-quicklook plasma-fusion-copytext"
+SEVEN="$SIX plasma-fusion-style"
 KWIN="kwin kwin-common kwin-libs"
 vm() { bash "$HERE/vm.sh" "$@"; }
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$OUT/steps.log"; }
@@ -214,11 +215,12 @@ kwinlog() { # FILE
   guest kwinlog >"$OUT/$1" 2>&1 || { log "FAIL: the journal of the session's KWin could not be read ($1)"; exit 1; }
 }
 
-# The package side of the full profile. FILE: facts; ID: the Copr repository the seven came from
-# (default the stamped project's); the stock KWin it replaced: STOCK[].
+# The package side of the full profile. FILE: facts; ID: the Copr repository the packages came
+# from (default the stamped project's); PKGS: expected package list (default $SEVEN); the stock
+# KWin it replaced: STOCK[].
 declare -A STOCK
-check_full_packages() { # FILE [ID]
-  local f=$1 id=${2:-$FULL_ID} pin meta p
+check_full_packages() { # FILE [ID] [PKGS]
+  local f=$1 id=${2:-$FULL_ID} pkgs=${3:-$SEVEN} pin meta p
   pin=$(fact "$f" pin) meta=$(fact "$f" pkg plasma-fusion-full)
   if is_fork "$pin"; then
     log "  ok   the metapackage's record names the pin: $pin (fork tag $(fact "$f" tag))"
@@ -237,9 +239,9 @@ check_full_packages() { # FILE [ID]
     want "$p is locked at the pin" "$(fact "$f" lock "$p")" "$pin"
     want "the restore record keeps the stock $p" "$(fact "$f" record "$p")" "${STOCK[$p]}"
   done
-  for p in $SEVEN; do want "$p is the metapackage's build" "$(fact "$f" pkg "$p")" "$meta"; done
+  for p in $pkgs; do want "$p is the metapackage's build" "$(fact "$f" pkg "$p")" "$meta"; done
   # The version alone does not say whose build it is: the stock project can build the same one.
-  for p in $SEVEN; do
+  for p in $pkgs; do
     want "$p comes from the full profile's repository" "$(fact "$f" from "$p")" "$id"
   done
   want "the lock list could be read" "$(fact "$f" locklist)" ok
@@ -406,7 +408,10 @@ if [ "$mode" = update ]; then
   log "  rc=$rc"
   [ "$rc" = 0 ] || { log "FAIL: the release's --full"; tail -n 30 "$OUT/05-release-install.log"; exit "$rc"; }
   facts 06-facts.txt "$LIVE"
-  check_full_packages 06-facts.txt "$LIVE_ID"
+  # Live 0.8.1 shipped 6 split packages (no plasma-fusion-style); newer releases ship all 7.
+  live_pkgs=$SEVEN
+  [ "$(fact 06-facts.txt pkg plasma-fusion-style)" != none ] || live_pkgs=$SIX
+  check_full_packages 06-facts.txt "$LIVE_ID" "$live_pkgs"
   relogin
   shot 06-release-full
   status 06-release-status.log
@@ -476,12 +481,12 @@ else
   rc=$?
   log "  rc=$rc $(grep -c . "$OUT/10-dry-run.log") lines"
   [ "$rc" = 0 ] || { log "FAIL: dry run"; exit "$rc"; }
-  # The lock goes first, one dnf command moves the seven packages with the metapackage (which pulls
-  # the new pin), and the lock comes back: nothing is installed apart.
+  # The lock goes first, one dnf command moves the installed packages with the metapackage (which
+  # pulls any new split packages and the new pin), and the lock comes back: nothing is installed apart.
   steps=$(grep -a -o -E 'dnf -y (versionlock delete|upgrade --refresh|versionlock add|install) ' "$OUT/10-dry-run.log" |
     sed -E 's/^dnf -y //; s/ $//' | paste -sd, -)
   want "the plan: the lock off, one upgrade, the lock on" "$steps" "versionlock delete,upgrade --refresh,versionlock add"
-  hasf "the plan's upgrade takes the seven packages and the metapackage" 10-dry-run.log "dnf -y upgrade --refresh $SEVEN plasma-fusion-full"
+  hasf "the plan's upgrade takes the installed packages and the metapackage" 10-dry-run.log "dnf -y upgrade --refresh $live_pkgs plasma-fusion-full"
   facts 10-facts.txt
   same "the dry run changed nothing" 10-facts.txt 07-facts.txt
   phase "the dry run"

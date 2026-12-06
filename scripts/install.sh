@@ -486,7 +486,6 @@ plan() {
       elif [ "$MODE" = update ] && full_meta_installed; then
         echo "  sudo dnf -y versionlock delete $FULL_KWIN_PKGS   (the pin goes first: it would hold KWin at the old fork)"
         echo "  sudo dnf -y upgrade --refresh $HAVE_PKGS plasma-fusion-full   (the metapackage pulls the new pin)"
-        [ -z "$NEW_PKGS" ] || echo "  sudo dnf -y install $NEW_PKGS   (new in this release)"
         echo "  sudo dnf -y versionlock add $FULL_KWIN_PKGS   (the pin again, at the new fork)"
       elif [ "$MODE" = update ]; then
         echo "  sudo dnf -y upgrade --refresh $HAVE_PKGS"
@@ -1029,11 +1028,14 @@ main() {
           # The pin moves with the metapackage (ADR 0001's one-transaction update): the lock
           # goes first - it would hold KWin at the old fork while the new metapackage requires
           # the new one - and comes back at the newly installed EVR after the transaction.
+          # plasma-fusion-full requires every split package in the release, so any NEW_PKGS join
+          # this same RPM transaction instead of running a separate dnf install.
           say "updating the full profile (the pin moves with the metapackage)"
           # shellcheck disable=SC2086 # one spec per package
           $SUDO dnf -y versionlock delete $FULL_KWIN_PKGS ||
             die "could not remove the version lock; run: sudo dnf -y versionlock delete $FULL_KWIN_PKGS"
-          { $SUDO dnf -y upgrade --refresh $HAVE_PKGS plasma-fusion-full && { [ -z "$NEW_PKGS" ] || $SUDO dnf -y install $NEW_PKGS; }; } ||
+          # shellcheck disable=SC2086 # package list splits on purpose
+          $SUDO dnf -y upgrade --refresh $HAVE_PKGS plasma-fusion-full ||
             die "dnf could not update the full profile (the lock is already gone; re-apply it or restore: sudo dnf -y versionlock add $FULL_KWIN_PKGS)."
           # shellcheck disable=SC2086 # one lock per package, right after the transaction
           $SUDO dnf -y versionlock add $FULL_KWIN_PKGS ||

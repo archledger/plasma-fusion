@@ -40,7 +40,7 @@ repository's builds never emit it, even with the pin present in the spec.
 | Arch: `plasma-fusion-full` PKGBUILD | scaffolded in `packaging/arch/plasma-fusion-full.PKGBUILD` (+ its `.install` scriptlet, registered with `install=`) — the metapackage with the exact-version pins and the IgnorePkg guidance in the messages pacman shows |
 | Debian-family: `kwin-fusion` control | scaffolded in `packaging/debian/control-fusion` — kwin-fusion/kwin-common-fusion/kwin-libs-fusion (each provides/conflicts/replaces its stock counterpart, kwin included) + plasma-fusion-full; every Build-Depends name verified to exist in Debian testing |
 | NixOS: `kwin-fusion.nix` | scaffolded in `packaging/nix/kwin-fusion.nix` — the fork's KWin derivation from the nixpkgs dependency set; evaluates against the repository's pinned nixpkgs |
-| NixOS: `plasma-fusion-full.nix` | scaffolded in `packaging/nix/plasma-fusion-full.nix`: a `symlinkJoin` metapackage whose closure carries all eight packages (the seven Plasma Fusion packages plus the pinned KWin), alongside the `systemPackages` list |
+| NixOS: `plasma-fusion-full.nix` | scaffolded in `packaging/nix/plasma-fusion-full.nix`: a `symlinkJoin` metapackage whose closure carries the seven Plasma Fusion packages, Breeze (`kdePackages.breeze`), and the pinned KWin, alongside the `systemPackages` list |
 
 Each lane's scaffolding is packaging-only: it builds and installs, but the qualification lanes
 (install, restore, login check, no crash) per ADR 0001 must pass per lane before it ships.
