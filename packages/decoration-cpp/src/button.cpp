@@ -62,6 +62,7 @@ void paintGlyph(QPainter *painter, Glyph glyph, const QPointF &center, qreal siz
     painter->setBrush(Qt::NoBrush);
     painter->drawPath(path);
 }
+
 void paintCircleCrescent(QPainter *painter, const QRectF &circle, qreal thickness, const QColor &color)
 {
     if (thickness <= 0 || color.alpha() == 0) {
@@ -477,25 +478,6 @@ void Button::paintDot(QPainter *painter) const
     paintGlyph(painter, glyph(), dot.center(), m.dotGlyph * dot.width() / m.dot, 2.4, glyphColor, 1.0 / deco->devicePixel());
 }
 
-void paintCircleCrescent(QPainter *painter, const QRectF &circle, qreal thickness, const QColor &color)
-{
-    if (thickness <= 0 || color.alpha() == 0) {
-        return;
-    }
-    painter->save();
-    QPainterPath clip;
-    clip.addEllipse(circle);
-    painter->setClipPath(clip, Qt::IntersectClip);
-    painter->setClipRect(QRectF(circle.left() - 1, circle.top() - 1, circle.width() + 2, circle.height() * 0.5 + thickness), Qt::IntersectClip);
-    QPainterPath crescent;
-    crescent.addEllipse(circle);
-    crescent.addEllipse(circle.translated(0, thickness));
-    crescent.setFillRule(Qt::OddEvenFill);
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(color);
-    painter->drawPath(crescent);
-    painter->restore();
-}
 } // namespace PlasmaFusion
 
 #include "moc_button.cpp"

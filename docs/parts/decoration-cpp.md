@@ -271,9 +271,9 @@ take effect (cause not investigated); the one-rule file works on both window typ
   logical pixel (`Shadow::elementSize` takes the tile sizes from the `DecorationShadow` geometry,
   `NinePatchOpenGL` samples it with `GL_LINEAR`, and there is no device-pixel-ratio path in
   kdecoration's `DecorationShadow`), so neither an @2x image nor a vector shadow can be handed to
-  KWin. The shadow is a Gaussian of sigma 45 (30 inactive) logical px, and its frame cut-out lies
-  1 px inside the window, under it; measured, the upscaling costs nothing visible (section "DECO-1
-  measurements").
+  KWin. The shadow uses a dual-layer Gaussian of sigma 23 ambient / 5.5 contact (14 inactive)
+  logical px, and its frame cut-out lies 1 px inside the window, under it; measured, the upscaling
+  costs nothing visible (section "DECO-1 measurements").
 
 ## Verification
 
