@@ -26,6 +26,8 @@
     kwinrc there for each scene (kdeglobals should be the colour scheme, for the accent ring).
 */
 
+#include "../src/shadow.h"
+
 #include <KDecoration3/DecoratedWindow>
 #include <KDecoration3/Decoration>
 #include <KDecoration3/DecorationButton>
@@ -42,10 +44,12 @@
 #include <KPluginMetaData>
 #include <KSharedConfig>
 
+#include <QAbstractAnimation>
 #include <QCommandLineParser>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDir>
+#include <QEasingCurve>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QFontDatabase>
@@ -61,6 +65,7 @@
 #include <QRandomGenerator>
 #include <QTextStream>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -669,17 +674,40 @@ struct ShadowCheck {
     qreal total = 1; // plugin image sampled at 2x vs exact 2x: what a 200 % screen shows
 };
 
-ShadowCheck checkShadowAt2x(const QImage &plugin, const QMarginsF &pad, qreal opacity, const QString &prefix)
+std::vector<float>
+exactDualShadow(int w, int h, const QRectF &grown, qreal radius, qreal sigma1, qreal dy1, qreal opacity1, qreal sigma2, qreal dy2, qreal opacity2)
 {
-    // Geometry of the plugin's image (shadow.cpp): frame box x box at (ext, ext - dy), shape =
-    // frame grown by the 1 px outline (outer radius 14), moved down by dy; sigma = 90 / 2.
+    std::vector<float> res = exactShadow(w, h, grown.translated(0, dy1), radius, sigma1, opacity1);
+    if (opacity2 > 0) {
+        const std::vector<float> c = exactShadow(w, h, grown.translated(0, dy2), radius, sigma2, opacity2);
+        for (size_t i = 0; i < res.size(); ++i) {
+            res[i] = 1.0f - (1.0f - res[i]) * (1.0f - c[i]);
+        }
+    }
+    return res;
+}
+
+ShadowCheck checkShadowAt2x(const QImage &plugin,
+                            const QMarginsF &pad,
+                            qreal opacityAmbient,
+                            qreal blurAmbient,
+                            qreal dyAmbient,
+                            qreal opacityContact,
+                            qreal blurContact,
+                            qreal dyContact,
+                            const QString &prefix)
+{
+    // Geometry of the plugin's image (shadow.cpp): frame at (pad.left(), pad.top(), boxW, boxH),
+    // shape = frame grown by the 1 px outline (outer radius 14), composited from ambient + contact.
     const int w = plugin.width(), h = plugin.height();
     const qreal ext = pad.left();
-    const qreal dy = pad.bottom() - pad.left();
-    const qreal box = w - 2 * ext;
-    const QRectF frame(ext, ext - dy, box, box);
+    const qreal boxW = w - pad.left() - pad.right();
+    const qreal boxH = h - pad.top() - pad.bottom();
+    const QRectF frame(pad.left(), pad.top(), boxW, boxH);
     const QRectF grown = frame.adjusted(-1, -1, 1, 1);
-    const qreal radius = 14, sigma = 45;
+    const qreal radius = 14;
+    const qreal sigma1 = blurAmbient / 2.0;
+    const qreal sigma2 = blurContact / 2.0;
     std::vector<float> pluginAlpha(size_t(w) * h);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
@@ -687,7 +715,7 @@ ShadowCheck checkShadowAt2x(const QImage &plugin, const QMarginsF &pad, qreal op
         }
     }
     ShadowCheck r;
-    const std::vector<float> ref1 = exactShadow(w, h, grown.translated(0, dy), radius, sigma, opacity);
+    const std::vector<float> ref1 = exactDualShadow(w, h, grown, radius, sigma1, dyAmbient, opacityAmbient, sigma2, dyContact, opacityContact);
     r.at1x = 0;
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
@@ -699,7 +727,8 @@ ShadowCheck checkShadowAt2x(const QImage &plugin, const QMarginsF &pad, qreal op
     const qreal k = 2;
     const int W = int(w * k), H = int(h * k);
     const QRectF grown2(grown.x() * k, grown.y() * k, grown.width() * k, grown.height() * k);
-    const std::vector<float> ref2 = exactShadow(W, H, grown2.translated(0, dy * k), radius * k, sigma * k, opacity);
+    const std::vector<float> ref2 =
+        exactDualShadow(W, H, grown2, radius * k, sigma1 * k, dyAmbient * k, opacityAmbient, sigma2 * k, dyContact * k, opacityContact);
     r.upscale = 0;
     r.total = 0;
     // evidence: the bottom-left corner at 200 %, 2x zoom: KWin's sampling of the plugin image,
@@ -1391,7 +1420,7 @@ int main(int argc, char **argv)
     parser.addOption({QStringLiteral("font"),
                       QStringLiteral("title font (QFont string)"),
                       QStringLiteral("font"),
-                      QStringLiteral("Manrope,10.5,-1,5,800,0,0,0,0,0,0,0,0,0,0,1,,0,0")});
+                      QStringLiteral("Manrope,10.5,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0")});
     parser.addOption({QStringLiteral("fuzz"), QStringLiteral("run random scenes instead of the checks (--scenes, --seed)")});
     parser.addOption({QStringLiteral("scenes"), QStringLiteral("number of random scenes (default: PF_FUZZ_COUNT, else 200)"), QStringLiteral("n")});
     parser.addOption({QStringLiteral("seed"), QStringLiteral("seed of the random scenes (default: PF_FUZZ_SEED, else 1)"), QStringLiteral("n")});
@@ -1767,24 +1796,149 @@ int main(int argc, char **argv)
                         QStringLiteral("resize band %1 px (board 8)").arg(in.deco->resizeOnlyBorders().left()));
                 h.check(bool(in.deco->shadow()), QStringLiteral("active shadow present"));
                 if (const auto shadow = in.deco->shadow()) {
-                    // The bottom profile under the middle of the window against the CSS model
-                    // (Gaussian, sigma = blur / 2, shape = frame + 1 px outline moved down by dy).
+                    // Dual-layer CSS Gaussian model under the middle of the window:
+                    // ambient (blur 46, dy 20, 48 % dark / 15 % light) + contact (blur 11, dy 4, 34 % / 9 %).
                     const QImage img = shadow->shadow();
                     const QMarginsF pad = shadow->padding();
                     const int col = int(shadow->innerShadowRect().x());
                     const qreal frameBottom = img.height() - pad.bottom();
                     const bool dark = in.window->palette().color(QPalette::Window).lightness() < 128;
-                    const qreal opacity = dark ? 0.55 : 0.22;
-                    const qreal sigma = 45;
-                    const qreal shapeBottom = frameBottom + 1 + 34;
+                    const qreal ambientOpacity = dark ? 0.48 : 0.15;
+                    const qreal contactOpacity = dark ? 0.34 : 0.09;
+                    const qreal ambientSigma = 23.0;
+                    const qreal contactSigma = 5.5;
+                    const qreal ambientBottom = frameBottom + 1 + 20;
+                    const qreal contactBottom = frameBottom + 1 + 4;
                     qreal worst = 0;
                     for (int row = int(frameBottom); row < img.height(); ++row) {
                         const qreal y = row + 0.5;
-                        const qreal model = opacity * 0.5 * std::erfc((y - shapeBottom) / (sigma * std::sqrt(2.0)));
+                        const qreal a1 = ambientOpacity * 0.5 * std::erfc((y - ambientBottom) / (ambientSigma * std::sqrt(2.0)));
+                        const qreal a2 = contactOpacity * 0.5 * std::erfc((y - contactBottom) / (contactSigma * std::sqrt(2.0)));
+                        const qreal model = 1.0 - (1.0 - a1) * (1.0 - a2);
                         const qreal got = qAlpha(img.pixel(col, row)) / 255.0;
                         worst = std::max(worst, std::abs(got - model));
                     }
-                    h.check(worst < 0.02, QStringLiteral("shadow below the window within %1 alpha of the CSS Gaussian").arg(worst, 0, 'f', 4));
+                    h.check(worst < 0.02,
+                            QStringLiteral("dual-layer active shadow below the window within %1 alpha of the CSS Gaussian").arg(worst, 0, 'f', 4));
+
+                    // Contact shadow band directly beneath the window must exceed ambient-only alpha.
+                    const int contactRow = int(frameBottom) + 2;
+                    const qreal contactY = contactRow + 0.5;
+                    const qreal ambientOnly = ambientOpacity * 0.5 * std::erfc((contactY - ambientBottom) / (ambientSigma * std::sqrt(2.0)));
+                    const qreal gotContact = qAlpha(img.pixel(col, contactRow)) / 255.0;
+                    h.check(
+                        gotContact > ambientOnly + (dark ? 0.08 : 0.02),
+                        QStringLiteral("active shadow contact band at +2 px (%1 > ambient-only %2)").arg(gotContact, 0, 'f', 4).arg(ambientOnly, 0, 'f', 4));
+                }
+                // Top-edge specular hairline on active floating window (both paintTitle and composited frame at y == outline),
+                // plus button micro-shading on active Close.
+                {
+                    const qreal midX = w / 2.0;
+                    const int px = int(std::round(midX * scale));
+                    const int midY = std::max(4, int(std::round(5.0 * scale)));
+                    const QImage titleImg = h.paintTitle(in.deco, scale);
+                    const QColor topPx = titleImg.pixelColor(px, 0);
+                    const QColor midPx = titleImg.pixelColor(px, midY);
+                    const int topSum = topPx.red() + topPx.green() + topPx.blue();
+                    const int midSum = midPx.red() + midPx.green() + midPx.blue();
+                    const bool dark = in.window->palette().color(QPalette::Window).lightness() < 128;
+                    h.check(topSum > midSum + (dark ? 60 : 18),
+                            QStringLiteral("active floating window paints top specular hairline (%1 sum %2 > interior %3 sum %4)")
+                                .arg(topPx.name())
+                                .arg(topSum)
+                                .arg(midPx.name())
+                                .arg(midSum));
+
+                    // Composite check: outer BorderOutline at frame.top - outline, specular rim at y == outline (frame.top).
+                    QImage comp(QSize(int(std::ceil((w + 40) * scale)), int(std::ceil((in.deco->size().height() + 40) * scale))),
+                                QImage::Format_ARGB32_Premultiplied);
+                    comp.setDevicePixelRatio(scale);
+                    comp.fill(dark ? QColor(16, 20, 42) : QColor(221, 230, 244));
+                    {
+                        QPainter cp(&comp);
+                        cp.setRenderHint(QPainter::SmoothPixmapTransform);
+                        composite(cp, in.deco, QPointF(20, 20), h.clientColor);
+                    }
+                    const int cx = int(std::round((20.0 + midX) * scale));
+                    const int yRim = int(std::round(20.0 * scale));
+                    const int yInt = int(std::round(25.0 * scale));
+                    const QColor compRim = comp.pixelColor(cx, yRim);
+                    const QColor compInt = comp.pixelColor(cx, yInt);
+                    h.check(
+                        compRim.red() + compRim.green() + compRim.blue() > compInt.red() + compInt.green() + compInt.blue() + (dark ? 60 : 18),
+                        QStringLiteral("composited active floating window has top specular rim at y==outline (%1 vs %2)").arg(compRim.name(), compInt.name()));
+
+                    // Active Close button vertical micro-shading: top interior brighter than bottom interior.
+                    const QPointF closeC = h.buttonCenter(in.deco, DecorationButtonType::Close);
+                    const int closeX = int(std::round(closeC.x() * scale));
+                    const int closeTopY = int(std::round((closeC.y() - 9.0) * scale));
+                    const int closeBotY = int(std::round((closeC.y() + 9.0) * scale));
+                    const QColor cTop = titleImg.pixelColor(closeX, closeTopY);
+                    const QColor cBot = titleImg.pixelColor(closeX, closeBotY);
+                    h.check(cTop.red() + cTop.green() + cTop.blue() > cBot.red() + cBot.green() + cBot.blue() + 6,
+                            QStringLiteral("active close button vertical micro-shading (%1 > %2)").arg(cTop.name(), cBot.name()));
+
+                    // Hover Maximize button vertical micro-shading (#3271DF -> #2864CC) + top glint.
+                    const QPointF maxC = h.buttonCenter(in.deco, DecorationButtonType::Maximize);
+                    h.hover(in.deco, maxC);
+                    wait(260);
+                    const QImage hoverImg = h.paintTitle(in.deco, scale);
+                    const int maxX = int(std::round(maxC.x() * scale));
+                    const int maxTopY = int(std::round((maxC.y() - 9.0) * scale));
+                    const int maxBotY = int(std::round((maxC.y() + 9.0) * scale));
+                    const int maxGlintY = int(std::floor((maxC.y() - 14.0) * scale + 0.5));
+                    const QColor mTop = hoverImg.pixelColor(maxX, maxTopY);
+                    const QColor mBot = hoverImg.pixelColor(maxX, maxBotY);
+                    const QColor mGlint = hoverImg.pixelColor(maxX, maxGlintY);
+                    h.check(mTop.red() + mTop.green() + mTop.blue() > mBot.red() + mBot.green() + mBot.blue() + 12,
+                            QStringLiteral("hovered maximize vertical gradient (%1 > %2)").arg(mTop.name(), mBot.name()));
+                    h.check(mGlint.red() + mGlint.green() + mGlint.blue() > mTop.red() + mTop.green() + mTop.blue(),
+                            QStringLiteral("hovered maximize inner top glint (%1 > %2)").arg(mGlint.name(), mTop.name()));
+                    h.leave(in.deco);
+
+                    // Inactive transition interpolation and final fade-out of top specular rim.
+                    const auto activeShadow = in.deco->shadow();
+                    in.state->active = false;
+                    Q_EMIT in.window->w()->activeChanged(false);
+                    wait(40);
+                    const QImage midFadeImg = h.paintTitle(in.deco, scale);
+                    const int fadeTop = midFadeImg.pixelColor(px, 0).red() + midFadeImg.pixelColor(px, 0).green() + midFadeImg.pixelColor(px, 0).blue();
+                    const int fadeMid =
+                        midFadeImg.pixelColor(px, midY).red() + midFadeImg.pixelColor(px, midY).green() + midFadeImg.pixelColor(px, midY).blue();
+                    h.check(fadeTop > fadeMid && fadeTop < topSum,
+                            QStringLiteral("specular rim interpolates during active->inactive transition (top %1, mid %2, activeTop %3)")
+                                .arg(fadeTop)
+                                .arg(fadeMid)
+                                .arg(topSum));
+                    wait(260);
+                    const QImage inactImg = h.paintTitle(in.deco, scale);
+                    const QColor inactTop = inactImg.pixelColor(px, 0);
+                    const QColor inactMid = inactImg.pixelColor(px, midY);
+                    h.check(std::abs(inactTop.red() - inactMid.red()) <= 1 && std::abs(inactTop.green() - inactMid.green()) <= 1
+                                && std::abs(inactTop.blue() - inactMid.blue()) <= 1,
+                            QStringLiteral("inactive window top specular rim fades to 0 (%1 vs %2)").arg(inactTop.name(), inactMid.name()));
+
+                    // Inactive window recessed shadow check (blur 28, dy 10, 26 % dark / 9 % light).
+                    const auto inactShadow = in.deco->shadow();
+                    h.check(bool(inactShadow) && activeShadow && inactShadow->shadow() != activeShadow->shadow(),
+                            QStringLiteral("inactive shadow differs from active dual-layer shadow"));
+                    if (inactShadow) {
+                        const QImage simg = inactShadow->shadow();
+                        const QMarginsF spad = inactShadow->padding();
+                        const int scol = int(inactShadow->innerShadowRect().x());
+                        const qreal sframeBottom = simg.height() - spad.bottom();
+                        const qreal sop = dark ? 0.26 : 0.09;
+                        const qreal ssigma = 14.0;
+                        const qreal sshapeBottom = sframeBottom + 1 + 10;
+                        qreal sworst = 0;
+                        for (int row = int(sframeBottom); row < simg.height(); ++row) {
+                            const qreal y = row + 0.5;
+                            const qreal model = sop * 0.5 * std::erfc((y - sshapeBottom) / (ssigma * std::sqrt(2.0)));
+                            const qreal got = qAlpha(simg.pixel(scol, row)) / 255.0;
+                            sworst = std::max(sworst, std::abs(got - model));
+                        }
+                        h.check(sworst < 0.02, QStringLiteral("inactive shadow within %1 alpha of CSS 0 10 28 px").arg(sworst, 0, 'f', 4));
+                    }
                 }
                 h.destroy(in);
             }
@@ -1796,6 +1950,13 @@ int main(int argc, char **argv)
                         QStringLiteral("maximized title bar %1 (board 40)").arg(mx.deco->borderTop()));
                 h.check(!mx.deco->shadow() && mx.deco->borderOutline().isNull() && mx.deco->borderRadius().bottomLeft() == 0,
                         QStringLiteral("maximized: no shadow, no outline, square"));
+                const QImage mxImg = h.paintTitle(mx.deco, scale);
+                const int mxX = int(std::round(mx.deco->size().width() / 2.0 * scale));
+                const int mxMidY = std::max(4, int(std::round(5.0 * scale)));
+                const QColor mxTop = mxImg.pixelColor(mxX, 0);
+                const QColor mxMid = mxImg.pixelColor(mxX, mxMidY);
+                h.check(std::abs(mxTop.red() - mxMid.red()) <= 1 && std::abs(mxTop.green() - mxMid.green()) <= 1 && std::abs(mxTop.blue() - mxMid.blue()) <= 1,
+                        QStringLiteral("maximized window suppresses top specular rim (%1 vs %2)").arg(mxTop.name(), mxMid.name()));
                 h.destroy(mx);
             }
             auto padded = h.create(base(scale), false, QRectF(0, 0, 0.5, 1));
@@ -1804,7 +1965,40 @@ int main(int argc, char **argv)
                 const BorderRadius o = padded.deco->borderOutline().radius();
                 h.check(r.bottomLeft() > 12 && r.bottomRight() == 0 && o.topLeft() == 0 && o.topRight() == 0 && o.bottomLeft() > 12 && o.bottomRight() == 0,
                         QStringLiteral("left tile with gaps: only the outer bottom corner is round"));
+                const QImage tImg = h.paintTitle(padded.deco, scale);
+                const int tx = int(std::round(padded.deco->size().width() / 2.0 * scale));
+                const int ty = std::max(4, int(std::round(5.0 * scale)));
+                const QColor tTop = tImg.pixelColor(tx, 0);
+                const QColor tMid = tImg.pixelColor(tx, ty);
+                h.check(std::abs(tTop.red() - tMid.red()) <= 1 && std::abs(tTop.green() - tMid.green()) <= 1 && std::abs(tTop.blue() - tMid.blue()) <= 1,
+                        QStringLiteral("padded tile suppresses top specular rim (%1 vs %2)").arg(tTop.name(), tMid.name()));
                 h.destroy(padded);
+            }
+            {
+                auto flushSt = base(scale);
+                flushSt->edges = Qt::LeftEdge | Qt::TopEdge | Qt::BottomEdge;
+                auto flush = h.create(std::move(flushSt));
+                if (flush.deco) {
+                    const QImage fImg = h.paintTitle(flush.deco, scale);
+                    const int fx = int(std::round(flush.deco->size().width() / 2.0 * scale));
+                    const int fy = std::max(4, int(std::round(5.0 * scale)));
+                    const QColor fTop = fImg.pixelColor(fx, 0);
+                    const QColor fMid = fImg.pixelColor(fx, fy);
+                    h.check(std::abs(fTop.red() - fMid.red()) <= 1 && std::abs(fTop.green() - fMid.green()) <= 1 && std::abs(fTop.blue() - fMid.blue()) <= 1,
+                            QStringLiteral("flush tiled window suppresses top specular rim (%1 vs %2)").arg(fTop.name(), fMid.name()));
+                    h.destroy(flush);
+                }
+            }
+            auto quarter = h.create(base(scale), false, QRectF(0.5, 0.5, 0.5, 0.5));
+            if (quarter.deco) {
+                const QImage qImg = h.paintTitle(quarter.deco, scale);
+                const int qx = int(std::round(quarter.deco->size().width() / 2.0 * scale));
+                const int qy = std::max(4, int(std::round(5.0 * scale)));
+                const QColor qTop = qImg.pixelColor(qx, 0);
+                const QColor qMid = qImg.pixelColor(qx, qy);
+                h.check(std::abs(qTop.red() - qMid.red()) <= 1 && std::abs(qTop.green() - qMid.green()) <= 1 && std::abs(qTop.blue() - qMid.blue()) <= 1,
+                        QStringLiteral("quarter tile adjacent to top tile suppresses top specular rim (%1 vs %2)").arg(qTop.name(), qMid.name()));
+                h.destroy(quarter);
             }
             auto tool = h.create(base(scale), true);
             if (tool.deco) {
@@ -2324,6 +2518,131 @@ int main(int argc, char **argv)
         }
     }
 
+    // Motion curve and AnimationDurationFactor=0 checks, plus default SemiBold (600) title font check
+    // and direct ShadowParams::key() / renderShadow() dual-layer unit checks.
+    {
+        PlasmaFusion::ShadowParams single;
+        single.opacity = 0.48;
+        single.blur = 46;
+        single.dy = 20;
+
+        PlasmaFusion::ShadowParams dual = single;
+        dual.contactBlur = 11;
+        dual.contactDy = 4;
+        dual.contactOpacity = 0.34;
+
+        PlasmaFusion::ShadowParams dualAltBlur = dual;
+        dualAltBlur.contactBlur = 12;
+
+        PlasmaFusion::ShadowParams dualAltDy = dual;
+        dualAltDy.contactDy = 6;
+
+        PlasmaFusion::ShadowParams dualAltOpacity = dual;
+        dualAltOpacity.contactOpacity = 0.18;
+
+        PlasmaFusion::ShadowParams inactive = single;
+        inactive.opacity = 0.26;
+        inactive.blur = 28;
+        inactive.dy = 10;
+
+        h.check(single.key() != dual.key() && dual.key() != dualAltBlur.key() && dual.key() != dualAltDy.key() && dual.key() != dualAltOpacity.key()
+                    && dual.key() != inactive.key() && single.key() != inactive.key(),
+                QStringLiteral("ShadowParams::key() distinguishes single vs dual, contactBlur/Dy/Opacity, and active vs inactive"));
+
+        const PlasmaFusion::ShadowImage singleImg = PlasmaFusion::renderShadow(single);
+        const PlasmaFusion::ShadowImage dualImg = PlasmaFusion::renderShadow(dual);
+        const int sCol = int(singleImg.innerRect.x());
+        const int dCol = int(dualImg.innerRect.x());
+        const int sContactRow = int(singleImg.image.height() - singleImg.padding.bottom()) + 2;
+        const int dContactRow = int(dualImg.image.height() - dualImg.padding.bottom()) + 2;
+        const int sAlpha = qAlpha(singleImg.image.pixel(sCol, sContactRow));
+        const int dAlpha = qAlpha(dualImg.image.pixel(dCol, dContactRow));
+        h.check(dAlpha > sAlpha + 20,
+                QStringLiteral("renderShadow dual-layer renders stronger contact band beneath window (%1 vs single %2)").arg(dAlpha).arg(sAlpha));
+    }
+
+    {
+        if (!parser.isSet(QStringLiteral("font"))) {
+            h.check(s_font.weight() == QFont::DemiBold, QStringLiteral("default title font weight is SemiBold (600), got %1").arg(int(s_font.weight())));
+        }
+        writeConfig(QStringLiteral("RightGlyphs"), -1, true);
+        wait(5);
+        auto in = h.create(base(1));
+        if (in.deco) {
+            const qreal outCubicAt25 = QEasingCurve(QEasingCurve::OutCubic).valueForProgress(0.25);
+            const auto anims = in.deco->findChildren<QVariantAnimation *>();
+            bool allBezier = anims.size() >= 5;
+            qreal worstProgress = 1.0;
+            for (const QVariantAnimation *anim : anims) {
+                const QEasingCurve curve = anim->easingCurve();
+                const qreal at25 = curve.valueForProgress(0.25);
+                worstProgress = std::min(worstProgress, at25);
+                if (curve.type() != QEasingCurve::BezierSpline || at25 <= 0.65 || at25 <= outCubicAt25) {
+                    allBezier = false;
+                }
+            }
+            h.check(allBezier,
+                    QStringLiteral("all %1 Decoration and Button animations use calibrated Bezier curve (t=0.25 -> %2 > 0.65 > OutCubic %3)")
+                        .arg(anims.size())
+                        .arg(worstProgress, 0, 'f', 4)
+                        .arg(outCubicAt25, 0, 'f', 4));
+
+            // AnimationDurationFactor=0: active/inactive and button hover/press must snap with zero running animations.
+            {
+                KConfig globals(QStringLiteral("kdeglobals"), KConfig::NoGlobals);
+                KConfigGroup kde(&globals, QStringLiteral("KDE"));
+                kde.writeEntry("AnimationDurationFactor", 0.0);
+                globals.sync();
+            }
+            wait(5);
+            Q_EMIT h.settings->reconfigured();
+            wait(5);
+            in.state->active = false;
+            Q_EMIT in.window->w()->activeChanged(false);
+            bool anyRunning = false;
+            for (const QVariantAnimation *anim : anims) {
+                if (anim->state() == QAbstractAnimation::Running) {
+                    anyRunning = true;
+                }
+            }
+            const QImage snappedImg = h.paintTitle(in.deco, 1);
+            const QColor expectedInactive = KColorScheme(QPalette::Inactive, KColorScheme::Header, h.scheme).background().color();
+            const QColor gotSnap = snappedImg.pixelColor(325, 5);
+            const QColor gotSnapTop = snappedImg.pixelColor(325, 0);
+            h.check(!anyRunning && std::abs(gotSnap.red() - expectedInactive.red()) <= 1 && std::abs(gotSnap.blue() - expectedInactive.blue()) <= 1
+                        && std::abs(gotSnapTop.red() - gotSnap.red()) <= 1,
+                    QStringLiteral("AnimationDurationFactor=0 snaps active->inactive immediately (running=%1, got=%2, expected=%3)")
+                        .arg(anyRunning)
+                        .arg(gotSnap.name(), expectedInactive.name()));
+
+            const QPointF maxC = h.buttonCenter(in.deco, DecorationButtonType::Maximize);
+            h.hover(in.deco, maxC);
+            bool buttonRunning = false;
+            for (const QVariantAnimation *anim : anims) {
+                if (anim->state() == QAbstractAnimation::Running) {
+                    buttonRunning = true;
+                }
+            }
+            const QImage btnSnapImg = h.paintTitle(in.deco, 1);
+            const QColor gotMax = btnSnapImg.pixelColor(int(std::round(maxC.x())), int(std::round(maxC.y() + 8)));
+            const QColor accent = in.window->palette().color(QPalette::Active, QPalette::Highlight);
+            h.check(!buttonRunning && std::abs(gotMax.blue() - accent.blue()) <= 25 && gotMax.blue() > gotMax.red() + 40,
+                    QStringLiteral("AnimationDurationFactor=0 snaps button hover immediately (running=%1, color=%2, accent=%3)")
+                        .arg(buttonRunning)
+                        .arg(gotMax.name(), accent.name()));
+
+            {
+                KConfig globals(QStringLiteral("kdeglobals"), KConfig::NoGlobals);
+                KConfigGroup kde(&globals, QStringLiteral("KDE"));
+                kde.deleteEntry("AnimationDurationFactor");
+                globals.sync();
+            }
+            wait(5);
+            Q_EMIT h.settings->reconfigured();
+            h.destroy(in);
+        }
+    }
+
     // The shadow on a 200 % screen. KWin 6.7.5 draws a decoration shadow image at one image pixel
     // per logical pixel (Shadow::elementSize, GL_LINEAR nine-patch; no device-pixel-ratio path), so
     // at 200 % it samples the 1x image. Compare that with an exact Gaussian rendered at 2x.
@@ -2333,10 +2652,11 @@ int main(int argc, char **argv)
         auto in = h.create(base(1));
         if (in.deco && in.deco->shadow()) {
             const bool dark = in.window->palette().color(QPalette::Window).lightness() < 128;
-            const qreal opacity = dark ? 0.55 : 0.22;
+            const qreal opacityAmbient = dark ? 0.48 : 0.15;
+            const qreal opacityContact = dark ? 0.34 : 0.09;
             const QImage plugin = in.deco->shadow()->shadow();
             const QMarginsF pad = in.deco->shadow()->padding();
-            const ShadowCheck result = checkShadowAt2x(plugin, pad, opacity, h.outDir + QStringLiteral("/") + h.name);
+            const ShadowCheck result = checkShadowAt2x(plugin, pad, opacityAmbient, 46, 20, opacityContact, 11, 4, h.outDir + QStringLiteral("/") + h.name);
             h.check(result.upscale < 0.004,
                     QStringLiteral("200 %: upscaling alone (exact 1x shadow sampled like KWin vs exact 2x) differs by at most %1 alpha (%2/255)")
                         .arg(result.upscale, 0, 'f', 4)

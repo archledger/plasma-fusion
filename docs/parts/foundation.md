@@ -64,7 +64,7 @@ System Settings in the virtual session):
 | `[General] toolBarFont` | `Manrope,9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0` | 13 px |
 | `[General] smallestReadableFont` | `Manrope,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0` | 12 px |
 | `[General] fixed` | `Noto Sans Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0` | Fedora default |
-| `[WM] activeFont` | `Manrope,10.5,-1,5,800,0,0,0,0,0,0,0,0,0,0,1,,0,0` | 14 px ExtraBold |
+| `[WM] activeFont` | `Manrope,10.5,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0` | 14 px SemiBold |
 
 Write them with `kwriteconfig6 --notify --file kdeglobals --group General --key font '…'`; with
 `--notify` kde-gtk-config also moves GTK to Manrope (`gtk-font-name=Manrope, 10`). The Global Theme
@@ -92,9 +92,9 @@ Synthetic bold. Qt 6.11.2 adds a synthetic emboldening on top of the named Bold/
 instances of these variable fonts for any text of weight 700 or more drawn below 64 px (measured;
 the likely cause is that FreeType reports the light default instance's style flags, so Qt sees a
 non-bold face). With Manrope that makes every bold label in Qt applications (Dolphin's
-breadcrumb, KCM headings, `QFont::setBold`) and the 800 window-title font about a third heavier
+breadcrumb, KCM headings, `QFont::setBold`) and legacy 800 window titles about a third heavier
 than the real Bold/ExtraBold (ink measured at 13-14 px: +38 % for 700, +33 % for 800; identical at
-64 px and above). Fedora's variable Noto Sans is affected the same way. Qt's own switch
+64 px and above; Stage 1 moved `[WM] activeFont` to 600 SemiBold). Fedora's variable Noto Sans is affected the same way. Qt's own switch
 `QT_NO_SYNTHESIZED_BOLD=1` turns this off; with it the named instances render exactly as the
 variation axis does, and bold text in System Settings and Dolphin matches the board's weights
 (verified in the review session, `review-bold-synthetic.png`). It has to be in the session

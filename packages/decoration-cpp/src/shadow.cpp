@@ -10,6 +10,7 @@
 #include <QPainter>
 #include <QPainterPath>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -106,15 +107,42 @@ void gaussianBlur(std::vector<float> &buf, int w, int h, qreal sigma)
     }
 }
 
+std::vector<float> renderLayerMask(int w, int h, const QRectF &frame, qreal outline, qreal outerRadius, int dy, int blur, bool tl, bool tr, bool br, bool bl)
+{
+    QImage mask(w, h, QImage::Format_Alpha8);
+    mask.fill(0);
+    {
+        QPainter painter(&mask);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::black);
+        const QRectF shape = frame.adjusted(-outline, -outline, outline, outline).translated(0, dy);
+        painter.drawPath(roundedPath(shape, outerRadius, tl, tr, br, bl));
+    }
+
+    std::vector<float> buf(size_t(w) * size_t(h));
+    for (int y = 0; y < h; ++y) {
+        const uchar *line = mask.constScanLine(y);
+        for (int x = 0; x < w; ++x) {
+            buf[size_t(y) * w + x] = line[x] / 255.0f;
+        }
+    }
+    gaussianBlur(buf, w, h, std::max(0, blur) / 2.0);
+    return buf;
+}
+
 } // namespace
 
 QString ShadowParams::key() const
 {
-    return QStringLiteral("%1/%2/%3/%4/%5/%6/%7%8%9%10")
+    return QStringLiteral("%1/%2/%3/%4/%5/%6/%7/%8/%9/%10%11%12%13")
         .arg(color.name(QColor::HexRgb))
         .arg(opacity, 0, 'f', 4)
         .arg(blur)
         .arg(dy)
+        .arg(contactOpacity, 0, 'f', 4)
+        .arg(contactBlur)
+        .arg(contactDy)
         .arg(frameRadius, 0, 'f', 3)
         .arg(outline, 0, 'f', 3)
         .arg(int(topLeft))
@@ -125,47 +153,48 @@ QString ShadowParams::key() const
 
 ShadowImage renderShadow(const ShadowParams &p)
 {
-    const qreal sigma = p.blur / 2.0;
-    const int ext = int(std::ceil(3 * sigma)); // reach of the blur: beyond it the shadow is < 0.2 %
+    const qreal opacity = std::clamp<qreal>(p.opacity * p.color.alphaF(), 0, 1);
+    const qreal contactOpacity = std::clamp<qreal>(p.contactOpacity * p.color.alphaF(), 0, 1);
+    const bool hasPrimary = opacity > 0;
+    const bool hasContact = contactOpacity > 0;
+    const int reach1 = hasPrimary ? int(std::ceil(3 * (std::max(0, p.blur) / 2.0))) : 0;
+    const int reach2 = hasContact ? int(std::ceil(3 * (std::max(0, p.contactBlur) / 2.0))) : 0;
+    const int outExt = int(std::ceil(std::max<qreal>(0, p.outline)));
     const qreal outerRadius = p.frameRadius + p.outline;
+
+    const int padL = std::max(reach1, reach2) + outExt;
+    const int padR = padL;
+    const int padT = std::max({0, hasPrimary ? reach1 + outExt - p.dy : 0, hasContact ? reach2 + outExt - p.contactDy : 0});
+    const int padB = std::max({0, hasPrimary ? reach1 + outExt + p.dy : 0, hasContact ? reach2 + outExt + p.contactDy : 0});
+
     // The frame in the image: large enough that the middle of each side is past every corner's
     // influence, so KWin can stretch the centre row / column.
-    const int box = 2 * (ext + int(std::ceil(outerRadius)) + 2) + 1;
-    const int dy = std::clamp(p.dy, -ext + 1, ext - 1);
-    const int w = 2 * ext + box;
-    const int h = 2 * ext + box;
-    const QRectF frame(ext, ext - dy, box, box);
+    const int maxReach = std::max(reach1, reach2);
+    const int maxDy = std::max(hasPrimary ? std::abs(p.dy) : 0, hasContact ? std::abs(p.contactDy) : 0);
+    const int box = 2 * (maxReach + maxDy + int(std::ceil(outerRadius)) + 2) + 1;
+    const int w = padL + box + padR;
+    const int h = padT + box + padB;
+    const QRectF frame(padL, padT, box, box);
 
-    // Shape: frame + outline, moved down by dy.
-    QImage mask(w, h, QImage::Format_Alpha8);
-    mask.fill(0);
-    {
-        QPainter painter(&mask);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(Qt::black);
-        const QRectF shape = frame.adjusted(-p.outline, -p.outline, p.outline, p.outline).translated(0, dy);
-        painter.drawPath(roundedPath(shape, outerRadius, p.topLeft, p.topRight, p.bottomRight, p.bottomLeft));
-    }
-
-    std::vector<float> buf(size_t(w) * size_t(h));
-    for (int y = 0; y < h; ++y) {
-        const uchar *line = mask.constScanLine(y);
-        for (int x = 0; x < w; ++x) {
-            buf[size_t(y) * w + x] = line[x] / 255.0f;
-        }
-    }
-    gaussianBlur(buf, w, h, sigma);
+    const std::vector<float> buf1 = hasPrimary
+        ? renderLayerMask(w, h, frame, p.outline, outerRadius, p.dy, p.blur, p.topLeft, p.topRight, p.bottomRight, p.bottomLeft)
+        : std::vector<float>();
+    const std::vector<float> buf2 = hasContact
+        ? renderLayerMask(w, h, frame, p.outline, outerRadius, p.contactDy, p.contactBlur, p.topLeft, p.topRight, p.bottomRight, p.bottomLeft)
+        : std::vector<float>();
 
     QImage image(w, h, QImage::Format_ARGB32_Premultiplied);
     const qreal r = p.color.redF();
     const qreal g = p.color.greenF();
     const qreal b = p.color.blueF();
-    const qreal opacity = std::clamp<qreal>(p.opacity * p.color.alphaF(), 0, 1);
     for (int y = 0; y < h; ++y) {
         auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
         for (int x = 0; x < w; ++x) {
-            const qreal a = std::clamp<qreal>(buf[size_t(y) * w + x] * opacity, 0, 1);
+            const size_t idx = size_t(y) * w + x;
+            const qreal a1 = hasPrimary ? std::clamp<qreal>(buf1[idx] * opacity, 0, 1) : 0.0;
+            const qreal a2 = hasContact ? std::clamp<qreal>(buf2[idx] * contactOpacity, 0, 1) : 0.0;
+            // Porter-Duff SourceOver of two same-color shadow layers: 1 - (1 - a1) * (1 - a2).
+            const qreal a = 1.0 - (1.0 - a1) * (1.0 - a2);
             line[x] = qRgba(int(std::lround(r * a * 255)), int(std::lround(g * a * 255)), int(std::lround(b * a * 255)), int(std::lround(a * 255)));
         }
     }
@@ -182,8 +211,8 @@ ShadowImage renderShadow(const ShadowParams &p)
 
     ShadowImage result;
     result.image = image;
-    result.padding = QMarginsF(ext, ext - dy, ext, ext + dy);
-    result.innerRect = QRectF(ext + box / 2, ext - dy + box / 2, 1, 1);
+    result.padding = QMarginsF(padL, padT, padR, padB);
+    result.innerRect = QRectF(padL + box / 2, padT + box / 2, 1, 1);
     return result;
 }
 

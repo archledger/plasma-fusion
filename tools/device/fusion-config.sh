@@ -54,7 +54,7 @@
 # What it sets (see docs/parts/lookandfeel.md for the reasons):
 #   Fonts, cursor      first run only (plasmafusionrc [Setup] FontsAndCursor): kdeglobals
 #                      [General] font, menuFont, toolBarFont Manrope 9.75, smallestReadableFont
-#                      Manrope 9, [WM] activeFont Manrope ExtraBold 10.5; cursor theme
+#                      Manrope 9, [WM] activeFont Manrope SemiBold 10.5; cursor theme
 #                      PlasmaFusion-cursors (plasma-apply-cursortheme). The Global Themes carry
 #                      neither, so light/dark switches keep the user's own fonts and cursor.
 #   Global Theme       plasma-apply-lookandfeel -a org.plasmafusion.{dark,light}.desktop
@@ -158,10 +158,10 @@ TABBOX_DELAY=120
 # (0918220 to d4afee8), which wrote no version.
 CONFIG_VERSION=2
 # Fonts and cursor (set once, see section 1b). Manrope 13 px for text, menus and toolbars,
-# 12 px for the smallest readable text, window titles Manrope ExtraBold 14 px.
+# 12 px for the smallest readable text, window titles Manrope SemiBold 14 px.
 UI_FONT=Manrope,9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
 SMALL_FONT=Manrope,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
-TITLE_FONT=Manrope,10.5,-1,5,800,0,0,0,0,0,0,0,0,0,0,1,,0,0
+TITLE_FONT=Manrope,10.5,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0
 CURSOR_THEME=PlasmaFusion-cursors
 NOTIFICATION_TIMEOUT=5000
 # Qt key codes (modifiers | key).

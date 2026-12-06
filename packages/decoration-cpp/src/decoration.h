@@ -10,6 +10,7 @@
 #include <KDecoration3/Decoration>
 #include <KDecoration3/DecorationButton>
 
+#include <QEasingCurve>
 #include <QFont>
 #include <QList>
 #include <QPointer>
@@ -81,6 +82,7 @@ public:
         return m_groupHover;
     }
     int animationDuration(int base) const;
+    static QEasingCurve standardEasing();
     bool isToolWindow() const;
     // KWin's TabletModeManager reports tablet mode: touch-sized title bars (TABLET.md 4.9)
     bool isTablet() const

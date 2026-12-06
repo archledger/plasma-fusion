@@ -41,7 +41,7 @@ sleep 10
 # afterwards (reproduced: tests/vsession notes in docs/parts/decoration-cpp.md). Put the theme's
 # fonts into ~/.config/kdeglobals itself (without the kdedefaults layer, or kwriteconfig6 skips
 # values equal to it) and ask for a font re-read the way the Fonts settings page does.
-env -u XDG_CONFIG_DIRS kwriteconfig6 --file kdeglobals --group WM --key activeFont "Manrope,10.5,-1,5,800,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+env -u XDG_CONFIG_DIRS kwriteconfig6 --file kdeglobals --group WM --key activeFont "Manrope,10.5,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0"
 env -u XDG_CONFIG_DIRS kwriteconfig6 --file kdeglobals --group General --key font "Manrope,9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
 dbus-send --session --type=signal /KDEPlatformTheme org.kde.KDEPlatformTheme.refreshFonts
 sleep 1

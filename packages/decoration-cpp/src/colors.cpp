@@ -10,6 +10,10 @@
 
 #include <QPalette>
 
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
 namespace PlasmaFusion
 {
 
@@ -19,10 +23,60 @@ using KDecoration3::ColorRole;
 namespace
 {
 const QColor s_ink(20, 24, 39); // #141827, light-scheme text; light boards tint with rgba(20,24,39,a)
+const QColor s_defaultAccent(47, 111, 223); // #2f6fdf
+const QColor s_defaultAccentTop(50, 113, 223); // #3271df
+const QColor s_defaultAccentBottom(40, 100, 204); // #2864cc
 
 QColor valid(const QColor &c, const QColor &fallback)
 {
     return c.isValid() ? c : fallback;
+}
+
+qreal linearChannel(qreal v)
+{
+    return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+}
+
+qreal contrastWithWhite(const QColor &c)
+{
+    const qreal l = 0.2126 * linearChannel(c.redF()) + 0.7152 * linearChannel(c.greenF()) + 0.0722 * linearChannel(c.blueF());
+    return 1.05 / (l + 0.05);
+}
+
+std::pair<QColor, QColor> verticalAccentStops(const QColor &accent)
+{
+    if (accent.rgb() == s_defaultAccent.rgb()) {
+        return {s_defaultAccentTop, s_defaultAccentBottom};
+    }
+    float h = 0;
+    float s = 0;
+    float l = 0;
+    float a = 1;
+    accent.getHslF(&h, &s, &l, &a);
+    if (h < 0) {
+        h = 0;
+    }
+    const QColor bottom = QColor::fromHslF(h, s, std::clamp(l - 0.04f, 0.05f, 1.0f));
+    if (contrastWithWhite(accent) < 4.5) {
+        // Custom accent is already near the AA ceiling against white glyphs: avoid lifting the top stop.
+        return {accent, bottom};
+    }
+    QColor top = QColor::fromHslF(h, s, std::clamp(l + 0.03f, 0.0f, 0.85f));
+    if (contrastWithWhite(top) < 4.5) {
+        float lo = l;
+        float hi = std::clamp(l + 0.03f, 0.0f, 0.85f);
+        for (int i = 0; i < 8; ++i) {
+            const float mid = 0.5f * (lo + hi);
+            const QColor probe = QColor::fromHslF(h, s, mid);
+            if (contrastWithWhite(probe) >= 4.5) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        top = QColor::fromHslF(h, s, lo);
+    }
+    return {top, bottom};
 }
 
 // The 3 px ring of a hovered button is the scheme's DecorationHover (#5b9dff next to the #2f6fdf
@@ -81,14 +135,17 @@ Colors Colors::fromWindow(const KDecoration3::DecoratedWindow *window)
     c.textInactive = valid(c.textInactive, c.textActive);
     c.windowActive = valid(palette.color(QPalette::Active, QPalette::Window), c.titleActive);
     c.windowInactive = valid(palette.color(QPalette::Inactive, QPalette::Window), c.windowActive);
-    c.accent = valid(palette.color(QPalette::Active, QPalette::Highlight), QColor(47, 111, 223));
+    c.accent = valid(palette.color(QPalette::Active, QPalette::Highlight), s_defaultAccent);
     c.accent.setAlpha(255);
+    const auto [accentTop, accentBottom] = verticalAccentStops(c.accent);
+    c.accentTop = accentTop;
+    c.accentBottom = accentBottom;
 
     c.dark = qGray(c.titleActive.rgb()) < 128;
     c.accentRing = withAlpha(hoverColor(c.accent), 0.30);
     c.glyphActive = c.textActive;
     if (c.dark) {
-        // Main.dc.html:94-96, 145-147; Windows.dc.html:120, spec 6
+        // Main.dc.html:94-96, 145-147; Windows.dc.html:120, spec 5 & 6
         c.tint = Qt::white;
         c.glyphInactive = QColor(163, 171, 194); // #a3abc2
         c.dot = QColor(136, 145, 170); // #8891aa
@@ -96,9 +153,13 @@ Colors Colors::fromWindow(const KDecoration3::DecoratedWindow *window)
         c.fillActive = 0.10;
         c.fillInactive = 0.07;
         c.fillDisabled = 0.05;
+        c.edgeActiveOpacity = 0.12;
+        c.edgeInactiveOpacity = 0.08;
+        c.topRimOpacity = 0.22;
         c.shadow = Qt::black;
-        c.shadowActiveOpacity = 0.55;
-        c.shadowInactiveOpacity = 0.35;
+        c.shadowActiveOpacity = 0.48;
+        c.shadowContactActiveOpacity = 0.34;
+        c.shadowInactiveOpacity = 0.26;
     } else {
         // MainLight.dc.html:76, 94-96, 138, 145-147
         c.tint = s_ink;
@@ -108,19 +169,22 @@ Colors Colors::fromWindow(const KDecoration3::DecoratedWindow *window)
         c.fillActive = 0.10;
         c.fillInactive = 0.07;
         c.fillDisabled = 0.04;
+        c.edgeActiveOpacity = 0.13;
+        c.edgeInactiveOpacity = 0.09;
+        c.topRimOpacity = 0.92;
         c.shadow = s_ink;
-        c.shadowActiveOpacity = 0.22;
-        c.shadowInactiveOpacity = 0.14;
+        c.shadowActiveOpacity = 0.15;
+        c.shadowContactActiveOpacity = 0.09;
+        c.shadowInactiveOpacity = 0.09;
     }
     return c;
 }
 
 QColor Colors::edge(bool active) const
 {
-    // Windows.dc.html spec 5: 1 px white line at 12-14 %: 0.14 active, 0.08 inactive (Main.dc.html:76),
-    // drawn over the window background like the CSS border, so it is opaque.
+    // Windows.dc.html spec 5 / MainLight.dc.html: 1 px outer occlusion border, opaque over the window background.
     const QColor base = active ? windowActive : windowInactive;
-    QColor e = mix(QColor(base.red(), base.green(), base.blue()), tint, active ? 0.14 : 0.08);
+    QColor e = mix(QColor(base.red(), base.green(), base.blue()), tint, active ? edgeActiveOpacity : edgeInactiveOpacity);
     e.setAlpha(255);
     return e;
 }
