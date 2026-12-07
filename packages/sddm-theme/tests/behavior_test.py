@@ -18,7 +18,8 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="pf-sddm-config-")
 
 from PySide6.QtCore import (  # noqa: E402
-    QAbstractListModel, QMetaObject, QModelIndex, QObject, QPoint, Property, Qt, QUrl, Signal, Slot,
+    QAbstractListModel, QDate, QLocale, QMetaObject, QModelIndex, QObject, QPoint, Property, Qt,
+    QUrl, Signal, Slot,
 )
 from PySide6.QtGui import (  # noqa: E402
     QAccessible, QAccessibleActionInterface, QColor, QGuiApplication, QImage, QInputMethod,
@@ -308,6 +309,9 @@ def main():
         check(password.hasActiveFocus() and
               any(item.property("text") == "Password" and item.isVisible() for item in walk(root)),
               "the initially focused password field has a visible prompt")
+        check(QQmlExpression(qmlContext(password), password,
+                             "verticalAlignment === TextInput.AlignVCenter").evaluate()[0] is True,
+              "the password field centers text and dots vertically")
         switcher = next(item for item in walk(root) if item.property("choiceCount") is not None)
         person0 = find(root, account_name)
         check(QQmlExpression(qmlContext(person0), person0, "Accessible.selected").evaluate()[0],
@@ -320,6 +324,37 @@ def main():
         check(not QQmlExpression(qmlContext(other_tile), other_tile,
                                 "Accessible.selected").evaluate()[0],
               "Other user is not selected when the remembered account is chosen")
+
+        # Clicking userTile and otherTile via their child MouseArea must switch users with zero
+        # ReferenceError warnings (the child MouseArea must qualify userTile / otherTile).
+        warnings_before_clicks = len(warnings)
+        person1_pos = not_selected.mapToScene(not_selected.boundingRect().center()).toPoint()
+        QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, person1_pos)
+        QTest.qWait(20)
+        check(root.property("loginName") == "user1" and not card.property("promptName"),
+              "clicking a user tile selects that account")
+
+        max_scroll = max(0, switcher.property("contentWidth") - switcher.width())
+        switcher.setProperty("contentX", max_scroll)
+        QTest.qWait(20)
+        switcher_rect = switcher.mapRectToScene(switcher.boundingRect())
+        other_center = other_tile.mapToScene(other_tile.boundingRect().center())
+        check(switcher_rect.contains(other_center),
+              "scrolling the user strip brings Other user into view")
+        QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, other_center.toPoint())
+        QTest.qWait(20)
+        check(card.property("promptName") is True and root.property("loginName") == "",
+              "clicking Other user switches to the username prompt")
+        check(not any("ReferenceError" in w for w in warnings[warnings_before_clicks:]),
+              "clicking user tiles emits no ReferenceError")
+
+        switcher.setProperty("contentX", 0)
+        QTest.qWait(20)
+        person0_pos = person0.mapToScene(person0.boundingRect().center()).toPoint()
+        QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, person0_pos)
+        QTest.qWait(20)
+        check(root.property("loginName") == "user0" and not card.property("promptName"),
+              "clicking the first user tile restores the initial account")
 
         no_password = root.findChild(QObject, "noPasswordLabel")
         passwordless = find(root, "Person 6")
@@ -1036,6 +1071,47 @@ def main():
             view_d.close()
             view_d.setSource(QUrl())
             app.processEvents()
+        # Locale-aware date formatting across locales and in a non-English default locale (de_DE).
+        orig_locale = QLocale()
+        try:
+            QLocale.setDefault(QLocale("de_DE"))
+            view_de = QQuickView()
+            view_de.engine().addImportPath(stubs["nokeyboard"])
+            for name, obj in (("sddm", proxy), ("keyboard", keyboard), ("config", config),
+                              ("userModel", empty_users), ("sessionModel", sessions),
+                              ("screenModel", Screen(0)), ("primaryScreen", True)):
+                view_de.rootContext().setContextProperty(name, obj)
+            view_de.setResizeMode(QQuickView.SizeRootObjectToView)
+            view_de.setSource(QUrl.fromLocalFile(str(Path(tmp) / "plasmafusion/Main.qml")))
+            check(view_de.status() == QQuickView.Ready, "the German-locale theme loads")
+            if view_de.status() == QQuickView.Ready:
+                view_de.resize(1440, 900)
+                view_de.show()
+                QTest.qWait(50)
+                root_de = view_de.rootObject()
+                date_item = root_de.findChild(QObject, "dateText")
+                expected_de = QLocale("de_DE").toString(QDate.currentDate(), "dddd, d. MMMM")
+                actual_de = date_item.property("text") if date_item is not None else ""
+                check(date_item is not None and actual_de == expected_de,
+                      f"date header uses localized Qt.locale() formatting in de_DE (got {actual_de!r})")
+                for loc_name, want_fmt in (
+                    ("en_GB", "dddd, d MMMM"),
+                    ("en_US", "dddd, MMMM d"),
+                    ("de_DE", "dddd, d. MMMM"),
+                    ("es_ES", "dddd, d 'de' MMMM"),
+                    ("ja_JP", "M月d日dddd"),
+                    ("hu_HU", "MMMM d., dddd"),
+                ):
+                    got = QQmlExpression(
+                        qmlContext(root_de), root_de,
+                        f'dateFormatWithoutYear(Qt.locale("{loc_name}"))'
+                    ).evaluate()[0]
+                    check(got == want_fmt, f"dateFormatWithoutYear({loc_name}) == {want_fmt!r} (got {got!r})")
+                view_de.close()
+                view_de.setSource(QUrl())
+                app.processEvents()
+        finally:
+            QLocale.setDefault(orig_locale)
     print(f"SDDM behavior: {checks - failures}/{checks} passed")
     return 1 if failures else 0
 

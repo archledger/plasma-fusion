@@ -200,7 +200,7 @@ Flickable {
                     }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: switchTo()
+                        onClicked: userTile.switchTo()
                     }
                     Keys.onReturnPressed: switchTo()
                     Keys.onEnterPressed: switchTo()
@@ -280,7 +280,7 @@ Flickable {
                 }
                 MouseArea {
                     anchors.fill: parent
-                    onClicked: switchToOther()
+                    onClicked: otherTile.switchToOther()
                 }
                 Keys.onReturnPressed: switchToOther()
                 Keys.onEnterPressed: switchToOther()

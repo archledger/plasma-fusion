@@ -214,6 +214,8 @@ Item {
                     // Fill the row so a click anywhere in the pill focuses the field.
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
+                    // Center the text, password dots and cursor vertically inside the full-height row.
+                    verticalAlignment: TextInput.AlignVCenter
                     font.family: Palette.bodyFont
                     font.pixelSize: 16
                     font.letterSpacing: 0.2

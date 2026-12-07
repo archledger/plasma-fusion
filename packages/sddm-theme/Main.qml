@@ -223,6 +223,29 @@ Rectangle {
         asynchronous: true
     }
 
+    // Locale long date without the year (matching notifications.js centreDateFormat /
+    // PfStyle.dateFormatWithoutYear), falling back to the Login board's format when a locale
+    // pattern strips down to empty.
+    function dateFormatWithoutYear(locale) {
+        let f = locale.dateFormat(Locale.LongFormat);
+        const yearAtEnd = /[\s,.\/-]*('[^']*'\s*)?y+(\s*'[^']*')?[年년]?[\s,.\/-]*$/;
+        const yearAtStart = /^y+[年년.\/-]?\s*/;
+        const yearInside = /[\s,]*('[^']*'\s*)?y+(\s*'[^']*')?[年년]?[\s,]*/;
+        if (yearAtEnd.test(f)) {
+            f = f.replace(yearAtEnd, "");
+        } else if (yearAtStart.test(f)) {
+            f = f.replace(yearAtStart, "");
+        } else {
+            f = f.replace(yearInside, " ");
+        }
+        f = f.replace(/[\s,]+$/, "").trim();
+        return f.length > 0 ? f : "dddd, d MMMM";
+    }
+
+    function formattedDate(now) {
+        return Qt.locale().toString(now, root.dateFormatWithoutYear(Qt.locale()));
+    }
+
     // ---- Top left: the clock and date (Space Grotesk 28/600, Manrope 14/700) ----
     Row {
         id: clockRow
@@ -242,19 +265,21 @@ Rectangle {
                 repeat: true
                 running: true
                 onTriggered: {
-                    clockText.text = Qt.formatTime(new Date(), "HH:mm");
-                    dateText.text = Qt.formatDate(new Date(), "dddd, d MMMM");
+                    const now = new Date();
+                    clockText.text = Qt.formatTime(now, "HH:mm");
+                    dateText.text = root.formattedDate(now);
                 }
             }
         }
         Text {
             id: dateText
+            objectName: "dateText"
             anchors.baseline: clockText.baseline
             font.family: "Manrope"
             font.pixelSize: 14
             font.weight: Font.Bold
             color: "#cdd3e4"
-            text: Qt.formatDate(new Date(), "dddd, d MMMM")
+            text: root.formattedDate(new Date())
         }
     }
 
