@@ -258,7 +258,7 @@ def test_qt6_locale_date_formatting() -> None:
     bad_calls: list[str] = []
     for path in targets:
         text = path.read_text(encoding="utf-8")
-        if re.search(r"Qt\.format(?:Date|Time)\s*\([^)]*Qt\.locale\(\)", text):
+        if re.search(r"\bQt\.format(?:Date|Time)\s*\(", text) or "Qt.locale().toString(" not in text:
             bad_calls.append(str(path.relative_to(REPO)))
     check(not bad_calls, "notification and world-clock QML use Qt.locale().toString() instead of Qt.formatDate/formatTime",
           ", ".join(bad_calls))
