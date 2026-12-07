@@ -94,8 +94,11 @@ copy_tree plasma-fusion/compat plasma-fusion/compat
 # The charge-limit helper's polkit action (the helper itself goes to libexec below)
 copy_tree polkit-1/actions polkit-1/actions
 # Compiled gettext message catalogues (po/<lang>/<domain>.po -> .mo), when present.
+# Keep out of TREES: share/locale/<lang> is shared across unrelated applications, so
+# plasma-fusion drop-user-copy must not move ~/.local/share/locale/<lang>.
 if [ -d "$share/locale" ]; then
-  copy_tree locale locale
+  mkdir -p "$dest/locale"
+  cp -a "$share/locale/." "$dest/locale/"
 fi
 # The helpers (power tiers, charge limit, keyboard keys, app icons, LibreOffice guard); the user
 # units' ExecSearchPath lists /usr/libexec/plasma-fusion, /usr/lib/plasma-fusion and NixOS's

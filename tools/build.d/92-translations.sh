@@ -11,6 +11,7 @@ STAGE=${STAGE:-"$ROOT/stage/home"}
 
 python3 "$ROOT/tools/i18n/extract.py" --check
 
+rm -rf "${STAGE:?}/.local/share/locale"
 catalogs=0
 langs=()
 if [ -d "$ROOT/po" ]; then
