@@ -304,14 +304,18 @@ def test_qt6_locale_date_formatting() -> None:
     targets = (
         REPO / "packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml",
         REPO / "packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml",
+        REPO / "packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml",
+        REPO / "packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml",
         REPO / "packages/plasmoids/org.plasmafusion.clockpill/contents/ui/WorldClocks.qml",
+        REPO / "packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml",
+        REPO / "packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml",
     )
     bad_calls: list[str] = []
     for path in targets:
         text = path.read_text(encoding="utf-8")
         if re.search(r"\bQt\.format(?:Date|Time)\s*\(", text) or "Qt.locale().toString(" not in text:
             bad_calls.append(str(path.relative_to(REPO)))
-    check(not bad_calls, "notification and world-clock QML use Qt.locale().toString() instead of Qt.formatDate/formatTime",
+    check(not bad_calls, "Plasma Fusion locale-formatted date/time QML files use Qt.locale().toString() instead of Qt.formatDate/formatTime",
           ", ".join(bad_calls))
 
     script = (

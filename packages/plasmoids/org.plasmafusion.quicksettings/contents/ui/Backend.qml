@@ -594,7 +594,7 @@ Item {
                 return i18nc("@info:status Night Light", "On");
             }
             const time = nextTransition > 0
-                ? Qt.formatTime(new Date(nextTransition), Qt.locale().timeFormat(Locale.ShortFormat))
+                ? Qt.locale().toString(new Date(nextTransition), Qt.locale().timeFormat(Locale.ShortFormat))
                 : "";
             if (checked) {
                 return mode === 2 && time ? i18nc("@info:status Night Light, %1 is a time", "Until %1", time)
@@ -908,7 +908,7 @@ Item {
         readonly property bool timed: active && until > 0
         readonly property int minutesLeft: s ? s.minutesLeft : 0
         readonly property string leftText: backend.durationText(minutesLeft)
-        readonly property string untilText: timed ? Qt.formatTime(new Date(until), Qt.locale().timeFormat(Locale.ShortFormat)) : ""
+        readonly property string untilText: timed ? Qt.locale().toString(new Date(until), Qt.locale().timeFormat(Locale.ShortFormat)) : ""
         readonly property string subtitle: !available ? i18nc("@info:status Keep awake", "Unavailable")
                                          : timed ? i18nc("@info:status Keep awake, %1 remaining time", "%1 left", leftText)
                                          : active ? i18nc("@info:status Keep awake", "On")

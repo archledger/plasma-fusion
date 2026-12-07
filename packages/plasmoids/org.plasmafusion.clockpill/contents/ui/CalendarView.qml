@@ -527,8 +527,8 @@ FocusScope {
                         font.features: { "tnum": 1 }
                         color: view.secondary
                         text: modelData.isAllDay ? i18nc("@info", "All day")
-                            : Qt.formatTime(modelData.startDateTime, Qt.locale().timeFormat(Locale.ShortFormat))
-                                + " – " + Qt.formatTime(modelData.endDateTime, Qt.locale().timeFormat(Locale.ShortFormat))
+                            : Qt.locale().toString(modelData.startDateTime, Qt.locale().timeFormat(Locale.ShortFormat))
+                                + " – " + Qt.locale().toString(modelData.endDateTime, Qt.locale().timeFormat(Locale.ShortFormat))
                         textFormat: Text.PlainText
                     }
                 }

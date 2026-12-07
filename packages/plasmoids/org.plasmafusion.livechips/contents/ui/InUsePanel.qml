@@ -113,7 +113,7 @@ Item {
                        action: i18nc("@action:button", "End"), run: () => panel.endSession(s.key) });
         }
         for (const l of logins) {
-            const since = Qt.formatTime(new Date(l.since), Qt.locale().timeFormat(Locale.ShortFormat));
+            const since = Qt.locale().toString(new Date(l.since), Qt.locale().timeFormat(Locale.ShortFormat));
             out.push({ kind: "ssh",
                        title: l.host !== "" ? i18nc("@info %1 user, %2 host", "%1 from %2", l.user, l.host) : l.user,
                        subtitle: l.ssh ? i18nc("@info %1 a time of day", "Signed in over SSH since %1", since)
