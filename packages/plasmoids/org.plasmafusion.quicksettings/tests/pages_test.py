@@ -8,6 +8,7 @@ QT_QPA_PLATFORM=offscreen dbus-run-session -- python3 pages_test.py STAGE_HOME
 blocks the build copies into contents/ui/components.)
 """
 
+import gc
 import os
 from pathlib import Path
 import sys
@@ -24,6 +25,7 @@ from PySide6.QtGui import QFont, QGuiApplication  # noqa: E402
 from PySide6.QtQuick import QQuickItem, QQuickView  # noqa: E402
 from PySide6.QtQml import QQmlExpression, qmlContext  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
+import shiboken6  # noqa: E402
 
 
 class Context(QObject):
@@ -333,7 +335,13 @@ def classes(item):
     names, mo = [], item.metaObject()
     while mo is not None:
         names.append(mo.className())
-        mo = mo.superClass()
+        nxt = mo.superClass()
+        # item.metaObject() attaches the QMetaObject wrapper to `item` in Shiboken; if `item`
+        # outlives the QQuickView/engine, the wrapper stays valid in BindingManager at the freed
+        # C++ address, so a later QQuickItem allocated there is returned from childItems() as
+        # a QMetaObject. Invalidate each walked wrapper so BindingManager drops the pointer.
+        shiboken6.invalidate(mo)
+        mo = nxt
     return names
 
 
@@ -408,8 +416,14 @@ check(find(root, "profile-performance") is None, "a profile the daemon does not 
 root.setProperty("touch", True)
 QTest.qWait(120)
 touch_assert(root, find(root, "profilesPage"), "the Profiles page")
+check(not any(isinstance(m, QMetaObject) and shiboken6.isValid(m) for m in gc.get_referents(note)),
+      "classes() leaves no valid QMetaObject wrapper attached to inspected items")
 root.setProperty("touch", False)
 view.close()
+del view, root, rows, note
+gc.collect()
+check(not any(isinstance(w, QQuickItem) for w in shiboken6.getAllValidWrappers()),
+      "tearing down the Profiles view leaves no QQuickItem wrappers behind")
 
 # ---- Keep awake for a while (F7)
 view, root = load(KEEPAWAKE)
@@ -446,6 +460,11 @@ root.setProperty("touch", True)
 QTest.qWait(120)
 touch_assert(root, find(root, "bluetoothPage"), "the Bluetooth page")
 root.setProperty("touch", False)
+view.close()
+del view, root, state, spin
+gc.collect()
+check(not any(isinstance(w, QQuickItem) for w in shiboken6.getAllValidWrappers()),
+      "tearing down the Keep awake view leaves no QQuickItem wrappers behind")
 
 # ---- Touch mode: the other sub-pages' controls reach 44 x 44 (ADAPTIVE 5.3).
 view, root = load(SUBPAGES)
