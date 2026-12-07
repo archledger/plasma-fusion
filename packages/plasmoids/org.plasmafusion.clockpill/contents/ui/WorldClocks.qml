@@ -62,7 +62,7 @@ ColumnLayout {
                     color: clocks.secondaryColor
                     px: 10.5
                     font.features: { "tnum": 1 }
-                    text: Qt.formatDate(row.currentTime, Qt.locale().dateFormat(Locale.ShortFormat))
+                    text: Qt.locale().toString(row.currentTime, Qt.locale().dateFormat(Locale.ShortFormat))
                 }
             }
         }

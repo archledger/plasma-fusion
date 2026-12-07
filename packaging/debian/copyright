@@ -86,7 +86,7 @@ Comment: The applet's plugin metadata, which states its own licence and has no c
 
 Files: docs/* README.md SECURITY.md CONTRIBUTING.md GOVERNANCE.md design/*
        generators/wallpapers/svg/* packages/look-and-feel/*/contents/previews/*
-       packages/sddm-theme/README.md
+       packages/sddm-theme/README.md po/README.md
 Copyright: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 License: CC-BY-SA-4.0
 Comment: The rendered artwork (icons, cursors, wallpapers, window decorations, backgrounds) is

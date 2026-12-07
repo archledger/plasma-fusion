@@ -144,7 +144,7 @@ GlassPanel {
             spacing: chip.metrics.px(5)
 
             Accessible.role: Accessible.Indicator
-            Accessible.name: i18nd("plasma_lookandfeel_org.kde.lookandfeel", "Battery at %1%", batteryControl.percent)
+            Accessible.name: i18nd("plasma_shell_org.plasmafusion.lockshell", "Battery at %1%", batteryControl.percent)
 
             LineIcon {
                 anchors.verticalCenter: parent.verticalCenter
@@ -157,7 +157,7 @@ GlassPanel {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: i18nd("plasma_lookandfeel_org.kde.lookandfeel", "%1%", batteryControl.percent)
+                text: i18nd("plasma_shell_org.plasmafusion.lockshell", "%1%", batteryControl.percent)
                 color: PfStyle.text
                 font.family: PfStyle.uiFont
                 font.pixelSize: chip.metrics.font(13)

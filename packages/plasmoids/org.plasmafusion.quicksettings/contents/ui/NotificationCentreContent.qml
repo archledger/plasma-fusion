@@ -296,7 +296,7 @@ FocusScope {
             width: centre.landscape ? centre.sideWidth : centre.listWidth
             spacing: 6
             Text {
-                text: Qt.formatTime(new Date(centre.now), Qt.locale().timeFormat(Locale.ShortFormat))
+                text: Qt.locale().toString(new Date(centre.now), Qt.locale().timeFormat(Locale.ShortFormat))
                 color: centre.pal.text
                 font.pixelSize: centre.metrics.font(centre.landscape ? 64 : 44)
                 font.weight: Font.Light
@@ -305,7 +305,7 @@ FocusScope {
             Text {
                 width: parent.width
                 // The region's long date without the year ("Sunday, October 11" in en_US).
-                text: Qt.formatDate(new Date(centre.now), Notes.centreDateFormat(Qt.locale().dateFormat(Locale.LongFormat)))
+                text: Qt.locale().toString(new Date(centre.now), Notes.centreDateFormat(Qt.locale().dateFormat(Locale.LongFormat)))
                 color: centre.pal.text
                 font.pixelSize: centre.metrics.font(centre.landscape ? 20 : 17)
                 font.weight: Font.DemiBold

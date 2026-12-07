@@ -93,6 +93,10 @@ copy_tree plasma-fusion/appicons plasma-fusion/appicons
 copy_tree plasma-fusion/compat plasma-fusion/compat
 # The charge-limit helper's polkit action (the helper itself goes to libexec below)
 copy_tree polkit-1/actions polkit-1/actions
+# Compiled gettext message catalogues (po/<lang>/<domain>.po -> .mo), when present.
+if [ -d "$share/locale" ]; then
+  copy_tree locale locale
+fi
 # The helpers (power tiers, charge limit, keyboard keys, app icons, LibreOffice guard); the user
 # units' ExecSearchPath lists /usr/libexec/plasma-fusion, /usr/lib/plasma-fusion and NixOS's
 # system profile.

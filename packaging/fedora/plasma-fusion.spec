@@ -72,10 +72,12 @@ Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
 BuildRequires:  bash
 BuildRequires:  coreutils
 BuildRequires:  findutils
+BuildRequires:  gettext
 BuildRequires:  python3
 BuildRequires:  python3-numpy
 BuildRequires:  python3-pillow
 BuildRequires:  python3-pyside6
+BuildRequires:  qt6-linguist
 # %%check resolves the icon themes' links into Breeze against the installed Breeze.
 BuildRequires:  breeze-icon-theme >= 6.30
 %if %{with compiled}
@@ -455,6 +457,17 @@ done
 DESTDIR=%{buildroot} %__cmake --install _build/notifications
 %endif
 %endif
+# Catalogue .mo files per language for %%files (RPM rejects an empty -f list, so version seeds it
+# while po/<lang>/ ships no catalogues yet).
+printf '%%s\n' '%{_datadir}/plasma-fusion/version' > locale.files
+if [ -d "%{buildroot}%{_datadir}/locale" ]; then
+  find "%{buildroot}%{_datadir}/locale" -type f -name '*.mo' | LC_ALL=C sort |
+    while IFS= read -r mo; do
+      rel=${mo#"%{buildroot}"}
+      lang=$(basename "$(dirname "$(dirname "$mo")")")
+      printf '%%s\n' "%%lang($lang) $rel" >> locale.files
+    done
+fi
 # Qt's QML disk cache (~/.cache/kwin/qmlcache, ~/.cache/plasmashell/qmlcache, ...) reuses a compiled
 # file while the source's time stamp is unchanged, and rpm clamps every time stamp to the
 # %%changelog date: two releases built on one day ship equal times. 0.3.0 and 0.3.1 did, and after
@@ -569,7 +582,7 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
   %{buildroot}%{_datadir}/dbus-1/services/org.plasmafusion.CopyTextOverlay.service
 %endif
 
-%files
+%files -f locale.files
 %license packaging/LICENSES/GPL-2.0-or-later.txt
 %license packaging/LICENSES/CC-BY-SA-4.0.txt
 %{_bindir}/plasma-fusion
@@ -645,7 +658,7 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %{_datadir}/plasma-fusion/plymouth/
 %{_datadir}/sddm/themes/plasmafusion/
 %{_datadir}/plasma-fusion/tools/
-%{_datadir}/plasma-fusion/version
+# %%{_datadir}/plasma-fusion/version is listed via -f locale.files above.
 %{_datadir}/plasma-fusion/tested-plasma.txt
 %{_datadir}/plasma-fusion/items.txt
 %doc %{_datadir}/plasma-fusion/docs/

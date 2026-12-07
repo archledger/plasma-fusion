@@ -71,9 +71,10 @@ at all.
 The copy carries the banner keyboard triage of `SPEC-notification-triage.md`:
 
 - **One shortcut, "Focus notification banner"**, listed with the applet's other shortcuts and
-  unassigned until the user binds it. It exists only while the running Plasma is the one this copy
-  was built from (the version rule above); at any other version the stock shortcuts are all there
-  is.
+  unassigned until the user binds it (translated via Plasma Fusion's `plasmafusion` domain so it
+  does not fall back to English beside KDE's `plasma_applet_org.kde.plasma.notifications` catalog).
+  It exists only while the running Plasma is the one this copy was built from (the version rule
+  above); at any other version the stock shortcuts are all there is.
 - **The newest visible banner that may be taken** gets keyboard focus when the shortcut is
   pressed: never a job popup, never a banner that is handling a reply. Arrival still moves no
   focus. A focus ring in the theme's focus colour is drawn around the banner, on the frame of its

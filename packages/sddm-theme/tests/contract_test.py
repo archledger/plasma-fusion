@@ -205,9 +205,15 @@ def main() -> int:
             built2 = subprocess.run([str(HERE / "build.sh"), str(again_root)],
                                     capture_output=True, text=True)
             same = built2.returncode == 0
+            files = sorted(f for f in theme.rglob("*") if f.is_file())
             if same:
-                for f in sorted(theme.iterdir()):
-                    twin = again_root / "plasmafusion" / f.name
+                again_theme = again_root / "plasmafusion"
+                again_files = sorted(f for f in again_theme.rglob("*") if f.is_file())
+                same = [f.relative_to(theme) for f in files] == [f.relative_to(again_theme) for f in again_files]
+                for f in files:
+                    if not same:
+                        break
+                    twin = again_theme / f.relative_to(theme)
                     same &= twin.is_file() and twin.read_bytes() == f.read_bytes()
             ok &= check("two builds are byte-identical", same)
         finally:
@@ -219,7 +225,7 @@ def main() -> int:
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             return 1_600_000_000 + int(digest[:8], 16) % 200_000_000
 
-        files = [f for f in theme.iterdir() if f.is_file()]
+        files = sorted(f for f in theme.rglob("*") if f.is_file())
         ok &= check("theme mtimes derive from file content",
                     all(int(f.stat().st_mtime) == content_stamp(f) for f in files))
         ok &= check("theme mtimes vary with content instead of one constant",

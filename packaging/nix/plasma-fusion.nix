@@ -37,7 +37,7 @@ rec {
   plasma-fusion = stdenvNoCC.mkDerivation {
     pname = "plasma-fusion";
     inherit version src;
-    nativeBuildInputs = [ python pkgs.librsvg kdePackages.qtshadertools kdePackages.qtdeclarative pkgs.libxml2 pkgs.desktop-file-utils pkgs.makeWrapper ];
+    nativeBuildInputs = [ python pkgs.gettext pkgs.librsvg kdePackages.qtshadertools kdePackages.qttools kdePackages.qtdeclarative pkgs.libxml2 pkgs.desktop-file-utils pkgs.makeWrapper ];
     # patchShebangs gives the Python scripts of $out (#!/usr/bin/python3) this interpreter.
     buildInputs = [ pythonRuntime ];
     dontConfigure = true;

@@ -167,7 +167,7 @@ Rectangle {
         if (hours < 24) {
             return i18ncp("@info notification time", "%1 h ago", "%1 h ago", hours);
         }
-        return Qt.formatDate(date, Qt.locale().dateFormat(Locale.ShortFormat));
+        return Qt.locale().toString(date, Qt.locale().dateFormat(Locale.ShortFormat));
     }
     implicitHeight: column.implicitHeight + 2 * column.anchors.margins
     Accessible.role: Accessible.ListItem
