@@ -126,6 +126,15 @@ def test_extractor_failure_modes() -> None:
         check(res.returncode != 0 and "collision" in res.stderr.lower(),
               "extractor rejects singular/plural collision on the same (domain, context, msgid)")
 
+        r_coll_rev = tdir / "collision_reverse"
+        make_min_repo(
+            r_coll_rev,
+            'Item {\n property string b: i18ncp("ctx", "%1 min", "%1 min", n)\n property string a: i18nc("ctx", "%1 min")\n}\n',
+        )
+        res = subprocess.run([sys.executable, str(EXTRACT), "--repo", str(r_coll_rev), "--check"], capture_output=True, text=True, timeout=30)
+        check(res.returncode != 0 and "collision" in res.stderr.lower(),
+              "extractor rejects plural-then-singular collision regardless of call order")
+
         r_nonlit = tdir / "nonliteral"
         make_min_repo(r_nonlit, 'Item {\n property string a: i18n(dynamicVar)\n}\n')
         res = subprocess.run([sys.executable, str(EXTRACT), "--repo", str(r_nonlit), "--check"], capture_output=True, text=True, timeout=30)
@@ -139,11 +148,14 @@ def test_extractor_failure_modes() -> None:
             ' property string c: "// i18n(ignoredString)"\n property string d: i18n("Hello " + "World")\n}\n',
         )
         r_ok_pot = tdir / "comments_pot"
+        r_ok_pot.mkdir(parents=True, exist_ok=True)
+        stale_pot = r_ok_pot / "stale-domain.pot"
+        stale_pot.write_text('msgid ""\nmsgstr ""\n', encoding="utf-8")
         res = subprocess.run([sys.executable, str(EXTRACT), "--repo", str(r_ok), "--check", "--out", str(r_ok_pot)],
                              capture_output=True, text=True, timeout=30)
         qs_text = (r_ok_pot / "plasma_applet_org.plasmafusion.quicksettings.pot").read_text(encoding="utf-8")
-        check(res.returncode == 0 and 'msgid "Hello World"' in qs_text and "ignoredString" not in qs_text,
-              "extractor skips comments/string interiors and merges concatenated literals")
+        check(res.returncode == 0 and 'msgid "Hello World"' in qs_text and "ignoredString" not in qs_text and not stale_pot.exists(),
+              "extractor skips comments/string interiors, merges literals, and clears stale .pot files")
 
         po_bad = r_ok / "po/xx/not_a_real_domain.po"
         po_bad.parent.mkdir(parents=True, exist_ok=True)

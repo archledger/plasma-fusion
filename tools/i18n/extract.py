@@ -383,6 +383,7 @@ def extract_repo(repo: pathlib.Path) -> dict:
                     "refs": [(rel, lineno)],
                     "has_singular": plural is None,
                     "has_plural": plural is not None,
+                    "collision_reported": False,
                 }
             else:
                 rec["refs"].append((rel, lineno))
@@ -397,7 +398,8 @@ def extract_repo(repo: pathlib.Path) -> dict:
                             f"{dom} ctx={ctx!r} msgid={msgid!r}: mismatched plurals "
                             f"{rec['plural']!r} vs {plural!r} at {rel}:{lineno}"
                         )
-                if rec["has_singular"] and rec["has_plural"]:
+                if rec["has_singular"] and rec["has_plural"] and not rec["collision_reported"]:
+                    rec["collision_reported"] = True
                     refs_str = ", ".join(f"{r}:{ln}" for r, ln in rec["refs"])
                     collisions.append(
                         f"{dom} ctx={ctx!r} msgid={msgid!r}: singular/plural collision ({refs_str})"
@@ -484,14 +486,17 @@ def render_sddm_ts(sddm_entries: dict[tuple[str, str | None, str, bool], list[tu
 
 def write_templates(extracted: dict, out_dir: pathlib.Path) -> list[pathlib.Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
+    for stale_pot in out_dir.glob("*.pot"):
+        stale_pot.unlink()
+
     by_dom: dict[str, list[tuple[str | None, str, dict]]] = defaultdict(list)
     for (dom, ctx, msgid), rec in extracted["catalog"].items():
         by_dom[dom].append((ctx, msgid, rec))
 
     written: list[pathlib.Path] = []
-    for dom in sorted(by_dom):
+    for dom in sorted(set(PLASMA_FUSION_DOMAINS) | set(by_dom)):
         pot_path = out_dir / f"{dom}.pot"
-        pot_path.write_text(render_pot(dom, by_dom[dom]), encoding="utf-8")
+        pot_path.write_text(render_pot(dom, by_dom.get(dom, [])), encoding="utf-8")
         written.append(pot_path)
 
     ts_path = out_dir / "sddm-plasmafusion.ts"
