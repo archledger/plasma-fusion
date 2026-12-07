@@ -1101,6 +1101,10 @@ def main():
                     ("es_ES", "dddd, d 'de' MMMM"),
                     ("ja_JP", "M月d日dddd"),
                     ("hu_HU", "MMMM d., dddd"),
+                    ("lt_LT", "MMMM d 'd'., dddd"),
+                    ("lv_LV", "dddd, d. MMMM"),
+                    ("kk_KZ", "d MMMM, dddd"),
+                    ("mn_MN", "MMMM'ын' d, dddd 'гараг'"),
                 ):
                     got = QQmlExpression(
                         qmlContext(root_de), root_de,

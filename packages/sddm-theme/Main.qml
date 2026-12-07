@@ -229,14 +229,14 @@ Rectangle {
     function dateFormatWithoutYear(locale) {
         let f = locale.dateFormat(Locale.LongFormat);
         const yearAtEnd = /[\s,.\/-]*('[^']*'\s*)?y+(\s*'[^']*')?[年년]?[\s,.\/-]*$/;
-        const yearAtStart = /^y+[年년.\/-]?\s*/;
-        const yearInside = /[\s,]*('[^']*'\s*)?y+(\s*'[^']*')?[年년]?[\s,]*/;
+        const yearAtStart = /^y+[年년.\/-]?(\s*'[^']*'[.,]?)*[\s,.\/-]*/;
+        const yearInside = /[\s,]*('[^']*'\s*)?y+\.?(\s*'[^']*'[.,]?)*[年년]?[\s,]*/;
         if (yearAtEnd.test(f)) {
             f = f.replace(yearAtEnd, "");
         } else if (yearAtStart.test(f)) {
             f = f.replace(yearAtStart, "");
         } else {
-            f = f.replace(yearInside, " ");
+            f = f.replace(yearInside, m => (/^\s*,/.test(m) ? ", " : " "));
         }
         f = f.replace(/[\s,]+$/, "").trim();
         return f.length > 0 ? f : "dddd, d MMMM";
