@@ -1223,7 +1223,6 @@ def verify_contrast(label, defines, rules, is_gtk4):
 
         for role_name, base_path in button_targets:
             base_props, _ = resolve_widget(rules, base_path)
-            base_fg = eval_css_color(base_props['color'], env, defines)
             for st_name, extra in (('rest', ()), ('hover', (':hover',)), ('active', (':hover', ':active'))):
                 last = base_path[-1]
                 cur_path = [*base_path[:-1], CssNode(last.tag, last.classes, last.states | set(extra))]

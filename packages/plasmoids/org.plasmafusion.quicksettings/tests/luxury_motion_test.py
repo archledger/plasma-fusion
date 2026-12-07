@@ -590,7 +590,7 @@ def run_factor(stage_home, factor):
     import dbus
     from PySide6.QtCore import QMetaObject, QObject, QPoint, QPointF, Qt, QUrl, Q_RETURN_ARG, Q_ARG, Slot
     from PySide6.QtGui import QGuiApplication
-    from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlExpression, qmlContext
+    from PySide6.QtQml import QQmlExpression, qmlContext
     from PySide6.QtQuick import QQuickItem, QQuickView
     from PySide6.QtTest import QTest
 
@@ -711,7 +711,6 @@ def run_factor(stage_home, factor):
           f"factor {factor}: Kirigami.Units.longDuration={k_long}")
 
     pal = root.findChild(QObject, "testPal")
-    dark_pal = root.findChild(QObject, "darkPal")
     bright_pal = root.findChild(QObject, "brightPal")
     sky_pal = root.findChild(QObject, "skyPal")
 
@@ -1042,14 +1041,14 @@ def run_factor(stage_home, factor):
             QTest.qWait(350)
             check(clip_loader.property("active") is True and clip_loader.isVisible()
                   and abs(clip_loader.mapToItem(page_area, QPointF(0, 0)).x()) < 0.5,
-                  f"factor 1: clipboard page activates and settles centered")
+                  "factor 1: clipboard page activates and settles centered")
 
         backend.setProperty("page", "main")
         if factor == 0:
             dx_main_back = main_page.mapToItem(page_area, QPointF(0, 0)).x()
             check(main_page.isVisible() and abs(main_page.opacity() - 1.0) < 0.01 and abs(dx_main_back) < 0.5
                   and not clip_loader.isVisible() and clip_loader.property("active") is True,
-                  f"factor 0: return to main settles synchronously and preserves kept clipboardPage")
+                  "factor 0: return to main settles synchronously and preserves kept clipboardPage")
         else:
             QTest.qWait(35)
             dx_main_back = main_page.mapToItem(page_area, QPointF(0, 0)).x()
@@ -1059,7 +1058,7 @@ def run_factor(stage_home, factor):
             QTest.qWait(320)
             check(main_page.isVisible() and abs(main_page.mapToItem(page_area, QPointF(0, 0)).x()) < 0.5
                   and not clip_loader.isVisible() and clip_loader.property("active") is True,
-                  f"factor 1: pop back settles centered and keeps clipboardPage active")
+                  "factor 1: pop back settles centered and keeps clipboardPage active")
 
     pview.close()
 
