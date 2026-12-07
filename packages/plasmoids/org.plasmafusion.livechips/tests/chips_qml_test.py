@@ -42,6 +42,7 @@ from PySide6.QtQml import QQmlApplicationEngine, QQmlComponent, QQmlEngine
 from PySide6.QtTest import QTest
 
 PACKAGE = ".local/share/plasma/plasmoids/org.plasmafusion.livechips"
+REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
 def subst(text, args):
@@ -1371,7 +1372,7 @@ Window {
 """
 
 
-def run_reduced_luxury(stage):
+def run_reduced_luxury(stage, clockpill_ui=None):
     from PySide6.QtQml import QQmlComponent, QQmlEngine
     from PySide6.QtQuick import QQuickWindow  # noqa: F401
     app = QGuiApplication.instance() or QGuiApplication(sys.argv[:1])
@@ -1379,7 +1380,7 @@ def run_reduced_luxury(stage):
     i18n = I18n()
 
     livechips_ui = Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.livechips/contents/ui"
-    clockpill_ui = Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.clockpill/contents/ui"
+    clockpill_ui = Path(clockpill_ui) if clockpill_ui else Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.clockpill/contents/ui"
 
     # Island expand/collapse synchronous snap at AnimationDurationFactor=0
     isl_qml = """import QtQuick
@@ -1461,7 +1462,7 @@ Window {
 
 
 def shell_luxury_checks(stage, root, i18n):
-    pkg_base = Path(stage).parents[1] / "packages" / "plasmoids"
+    pkg_base = REPO_ROOT / "packages" / "plasmoids"
     island_src = (pkg_base / "org.plasmafusion.livechips/contents/ui/Island.qml").read_text(encoding="utf-8")
     island_opened_src = (pkg_base / "org.plasmafusion.livechips/contents/ui/IslandOpened.qml").read_text(encoding="utf-8")
     dots_src = (pkg_base / "org.plasmafusion.clockpill/contents/ui/WorkspaceDots.qml").read_text(encoding="utf-8")
@@ -1552,133 +1553,166 @@ def shell_luxury_checks(stage, root, i18n):
         wait(20)
     p_live.unlink(missing_ok=True)
 
-    # 2. Runtime clockpill WorldClocks + LayoutMenu rim + CalendarView tabular numerals + WorkspaceDots
-    clock_ui = Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.clockpill/contents/ui"
-    with tempfile.NamedTemporaryFile(dir=clock_ui, suffix="_tnum.qml", mode="w", delete=False) as tf:
-        tf.write(CLOCK_TNUM_HARNESS)
-        p_clk = Path(tf.name)
-    try:
-        eng_c = QQmlEngine()
-        eng_c.rootContext().setContextObject(i18n)
-        c_clk = QQmlComponent(eng_c, QUrl.fromLocalFile(str(p_clk)))
-        h_clk = c_clk.create()
-        check(h_clk is not None, "clockpill WorldClocks harness loaded cleanly: %s" % [e.toString() for e in c_clk.errors()])
-        if h_clk is not None:
-            wait(50)
-            ct = json.loads(QMetaObject.invokeMethod(h_clk, "clockTnums", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
-            check(len(ct) >= 2 and all(x["tnum"] for x in ct),
-                  "clockpill WorldClocks time & date labels set tnum=1 (%s)" % ct)
-            mr = json.loads(QMetaObject.invokeMethod(h_clk, "menuRimInfo", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
-            check(mr["exists"] and mr["visible"] and mr["inside"],
-                  "clockpill LayoutMenu confirmed row rim stays inside 8 px rounded row (%s)" % mr)
-            h_clk.close()
-            h_clk.deleteLater()
-            wait(20)
-    finally:
-        p_clk.unlink(missing_ok=True)
+    # 2-6. Companion plasmoids (clockpill, meters, appname, pen) & reduced motion checks.
+    # Stage any companions missing from `stage` (e.g. CI staging only `livechips` into $RUNNER_TEMP).
+    companion_parts = {
+        "org.plasmafusion.clockpill": "topbar",
+        "org.plasmafusion.appname": "topbar",
+        "org.plasmafusion.meters": "meters",
+        "org.plasmafusion.pen": "pen",
+    }
+    stage_plasmoids = Path(stage) / ".local/share/plasma/plasmoids"
+    missing_parts = []
+    for pid, part in companion_parts.items():
+        if not (stage_plasmoids / pid / "contents/ui").is_dir() and part not in missing_parts:
+            missing_parts.append(part)
 
-    # 3. Runtime meters live Notes tabular numerals + monitorButton rim containment
-    meters_ui = Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.meters/contents/ui"
-    with tempfile.NamedTemporaryFile(dir=meters_ui, suffix="_tnum.qml", mode="w", delete=False) as tf:
-        tf.write(METERS_TNUM_HARNESS)
-        p_met = Path(tf.name)
-    try:
-        eng_m = QQmlEngine()
-        eng_m.rootContext().setContextObject(i18n)
-        c_met = QQmlComponent(eng_m, QUrl.fromLocalFile(str(p_met)))
-        h_met = c_met.create()
-        check(h_met is not None, "meters popup harness loaded cleanly: %s" % [e.toString() for e in c_met.errors()])
-        if h_met is not None:
-            wait(50)
-            mt = json.loads(QMetaObject.invokeMethod(h_met, "noteTnums", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
-            check(len(mt) >= 2 and all(x["tnum"] for x in mt),
-                  "meters MetersPopup cores & %% in use Notes set tnum=1 (%s)" % mt)
-            mr_m = json.loads(QMetaObject.invokeMethod(h_met, "monitorRimInfo", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
-            check(mr_m["exists"] and mr_m["visible"] and mr_m["inside"],
-                  "meters MetersPopup monitorButton rim stays inside 16 px pill (%s)" % mr_m)
-            h_met.close()
-            h_met.deleteLater()
-            wait(20)
-    finally:
-        p_met.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="pf-chips-companions-") as comp_tmp:
+        if missing_parts:
+            subprocess.run(
+                ["bash", str(REPO_ROOT / "tools/build.sh"), *missing_parts],
+                env=dict(os.environ, STAGE=comp_tmp, PF_LINTS="off"),
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+        comp_plasmoids = Path(comp_tmp) / ".local/share/plasma/plasmoids"
 
-    # 4. Runtime appname FusionText tabular support + WindowCard hover rim containment + live main.qml usage
-    appname_ui = Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.appname/contents/ui"
-    with tempfile.NamedTemporaryFile(dir=appname_ui, suffix="_tnum.qml", mode="w", delete=False) as tf:
-        tf.write(APPNAME_PEN_HARNESS)
-        p_app = Path(tf.name)
-    try:
-        eng_a = QQmlEngine()
-        eng_a.rootContext().setContextObject(i18n)
-        c_app = QQmlComponent(eng_a, QUrl.fromLocalFile(str(p_app)))
-        h_app = c_app.create()
-        check(h_app is not None, "appname FusionText harness loaded cleanly: %s" % [e.toString() for e in c_app.errors()])
-        if h_app is not None:
-            h_app.requestActivate()
-            QTest.qWaitForWindowExposed(h_app)
-            wait(30)
-            at = json.loads(QMetaObject.invokeMethod(h_app, "hasTabularProp", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
-            check(at["hasTabular"] and at["tnum"], "appname FusionText supports tabular:true (tnum=1): %s" % at)
-            rc = json.loads(QMetaObject.invokeMethod(h_app, "firstRowCenter", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
-            if rc:
-                QTest.mouseMove(h_app, QPoint(rc[0], rc[1]))
-                wait(60)
-            wr = json.loads(QMetaObject.invokeMethod(h_app, "windowCardRimInfo", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
-            check(wr["exists"] and wr["visible"] and wr["inside"],
-                  "appname WindowCard row hover rim stays inside 14 px rounded row (%s)" % wr)
-            h_app.close()
-            h_app.deleteLater()
-            wait(20)
-    finally:
-        p_app.unlink(missing_ok=True)
-    check("tabular: true" in appname_src or '"tnum": 1' in appname_src,
-          "appname main.qml sets tabular numerals on live window titles")
+        def ui_dir(pid):
+            staged_ui = stage_plasmoids / pid / "contents/ui"
+            return staged_ui if staged_ui.is_dir() else (comp_plasmoids / pid / "contents/ui")
 
-    # 5. Runtime PenTile luxury top rim containment, 0.95 press scale, and >= 4.55:1 contrast stops
-    pen_ui = Path(stage) / ".local/share/plasma/plasmoids/org.plasmafusion.pen/contents/ui"
-    with tempfile.NamedTemporaryFile(dir=pen_ui, suffix="_pen_tile.qml", mode="w", delete=False) as tf:
-        tf.write(PEN_TILE_HARNESS)
-        p_pen = Path(tf.name)
-    try:
-        eng_p = QQmlEngine()
-        eng_p.rootContext().setContextObject(i18n)
-        c_pen = QQmlComponent(eng_p, QUrl.fromLocalFile(str(p_pen)))
-        h_pen = c_pen.create()
-        check(h_pen is not None, "PenTile harness loaded cleanly: %s" % [e.toString() for e in c_pen.errors()])
-        if h_pen is not None:
-            h_pen.requestActivate()
-            QTest.qWaitForWindowExposed(h_pen)
-            QTest.qWait(40)
-            pi = json.loads(QMetaObject.invokeMethod(h_pen, "info", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
-            check(pi["pRim"] >= 1 and pi["sRim"] >= 1, "PenTile renders top specular rim on primary & secondary (%s)" % pi)
-            check(pi["pRimGeo"]["inside"] and pi["sRimGeo"]["inside"],
-                  "PenTile primary & Light bordered secondary rims stay inside 16 px corners (%s, %s)" % (pi["pRimGeo"], pi["sRimGeo"]))
-            check(pi["pContrast"]["topRatio"] >= 4.55 and pi["pContrast"]["bottomRatio"] >= 4.55,
-                  "PenTile primary sapphire gradient stops >= 4.55:1 vs white (%s)" % pi["pContrast"])
-            check(pi["paleContrast"]["topRatio"] >= 4.55 and pi["paleContrast"]["bottomRatio"] >= 4.55,
-                  "PenTile primary clamps pale custom highlight >= 4.55:1 vs white (%s)" % pi["paleContrast"])
-            cx, cy = pi["pCenter"]
-            QTest.mousePress(h_pen, Qt.LeftButton, Qt.NoModifier, QPoint(cx, cy))
-            QTest.qWait(220)
-            pi_down = json.loads(QMetaObject.invokeMethod(h_pen, "info", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
-            check(abs(pi_down["pScale"] - 0.95) < 0.01, "PenTile compresses to 0.95 on press (%s)" % pi_down)
-            QTest.mouseRelease(h_pen, Qt.LeftButton, Qt.NoModifier, QPoint(cx, cy))
-            QTest.qWait(220)
-            h_pen.close()
-            h_pen.deleteLater()
-            wait(20)
-    finally:
-        p_pen.unlink(missing_ok=True)
+        # 2. Runtime clockpill WorldClocks + LayoutMenu rim + CalendarView tabular numerals + WorkspaceDots
+        clock_ui = ui_dir("org.plasmafusion.clockpill")
+        with tempfile.NamedTemporaryFile(dir=clock_ui, suffix="_tnum.qml", mode="w", delete=False) as tf:
+            tf.write(CLOCK_TNUM_HARNESS)
+            p_clk = Path(tf.name)
+        try:
+            eng_c = QQmlEngine()
+            eng_c.rootContext().setContextObject(i18n)
+            c_clk = QQmlComponent(eng_c, QUrl.fromLocalFile(str(p_clk)))
+            h_clk = c_clk.create()
+            check(h_clk is not None, "clockpill WorldClocks harness loaded cleanly: %s" % [e.toString() for e in c_clk.errors()])
+            if h_clk is not None:
+                wait(50)
+                ct = json.loads(QMetaObject.invokeMethod(h_clk, "clockTnums", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+                check(len(ct) >= 2 and all(x["tnum"] for x in ct),
+                      "clockpill WorldClocks time & date labels set tnum=1 (%s)" % ct)
+                mr = json.loads(QMetaObject.invokeMethod(h_clk, "menuRimInfo", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+                check(mr["exists"] and mr["visible"] and mr["inside"],
+                      "clockpill LayoutMenu confirmed row rim stays inside 8 px rounded row (%s)" % mr)
+                h_clk.close()
+                h_clk.deleteLater()
+                wait(20)
+        finally:
+            p_clk.unlink(missing_ok=True)
 
-    # 6. Subprocess reduced motion check (AnimationDurationFactor=0) for Island & WorkspaceDots
-    with tempfile.TemporaryDirectory(prefix="pf-chips-red-") as cfg:
-        (Path(cfg) / "kdeglobals").write_text("[KDE]\nAnimationDurationFactor=0\n", encoding="utf-8")
-        env = dict(os.environ, XDG_CONFIG_HOME=cfg, QT_QUICK_CONTROLS_STYLE="org.kde.desktop")
-        proc = subprocess.run([sys.executable, __file__, "--reduced-luxury", stage], env=env, check=False)
-        check(proc.returncode == 0, "Island and WorkspaceDots snap synchronously at AnimationDurationFactor=0")
+        # 3. Runtime meters live Notes tabular numerals + monitorButton rim containment
+        meters_ui = ui_dir("org.plasmafusion.meters")
+        with tempfile.NamedTemporaryFile(dir=meters_ui, suffix="_tnum.qml", mode="w", delete=False) as tf:
+            tf.write(METERS_TNUM_HARNESS)
+            p_met = Path(tf.name)
+        try:
+            eng_m = QQmlEngine()
+            eng_m.rootContext().setContextObject(i18n)
+            c_met = QQmlComponent(eng_m, QUrl.fromLocalFile(str(p_met)))
+            h_met = c_met.create()
+            check(h_met is not None, "meters popup harness loaded cleanly: %s" % [e.toString() for e in c_met.errors()])
+            if h_met is not None:
+                wait(50)
+                mt = json.loads(QMetaObject.invokeMethod(h_met, "noteTnums", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+                check(len(mt) >= 2 and all(x["tnum"] for x in mt),
+                      "meters MetersPopup cores & %% in use Notes set tnum=1 (%s)" % mt)
+                mr_m = json.loads(QMetaObject.invokeMethod(h_met, "monitorRimInfo", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+                check(mr_m["exists"] and mr_m["visible"] and mr_m["inside"],
+                      "meters MetersPopup monitorButton rim stays inside 16 px pill (%s)" % mr_m)
+                h_met.close()
+                h_met.deleteLater()
+                wait(20)
+        finally:
+            p_met.unlink(missing_ok=True)
+
+        # 4. Runtime appname FusionText tabular support + WindowCard hover rim containment + live main.qml usage
+        appname_ui = ui_dir("org.plasmafusion.appname")
+        with tempfile.NamedTemporaryFile(dir=appname_ui, suffix="_tnum.qml", mode="w", delete=False) as tf:
+            tf.write(APPNAME_PEN_HARNESS)
+            p_app = Path(tf.name)
+        try:
+            eng_a = QQmlEngine()
+            eng_a.rootContext().setContextObject(i18n)
+            c_app = QQmlComponent(eng_a, QUrl.fromLocalFile(str(p_app)))
+            h_app = c_app.create()
+            check(h_app is not None, "appname FusionText harness loaded cleanly: %s" % [e.toString() for e in c_app.errors()])
+            if h_app is not None:
+                h_app.requestActivate()
+                QTest.qWaitForWindowExposed(h_app)
+                wait(30)
+                at = json.loads(QMetaObject.invokeMethod(h_app, "hasTabularProp", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+                check(at["hasTabular"] and at["tnum"], "appname FusionText supports tabular:true (tnum=1): %s" % at)
+                rc = json.loads(QMetaObject.invokeMethod(h_app, "firstRowCenter", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+                if rc:
+                    QTest.mouseMove(h_app, QPoint(rc[0], rc[1]))
+                    wait(60)
+                wr = json.loads(QMetaObject.invokeMethod(h_app, "windowCardRimInfo", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+                check(wr["exists"] and wr["visible"] and wr["inside"],
+                      "appname WindowCard row hover rim stays inside 14 px rounded row (%s)" % wr)
+                h_app.close()
+                h_app.deleteLater()
+                wait(20)
+        finally:
+            p_app.unlink(missing_ok=True)
+        check("tabular: true" in appname_src or '"tnum": 1' in appname_src,
+              "appname main.qml sets tabular numerals on live window titles")
+
+        # 5. Runtime PenTile luxury top rim containment, 0.95 press scale, and >= 4.55:1 contrast stops
+        pen_ui = ui_dir("org.plasmafusion.pen")
+        with tempfile.NamedTemporaryFile(dir=pen_ui, suffix="_pen_tile.qml", mode="w", delete=False) as tf:
+            tf.write(PEN_TILE_HARNESS)
+            p_pen = Path(tf.name)
+        try:
+            eng_p = QQmlEngine()
+            eng_p.rootContext().setContextObject(i18n)
+            c_pen = QQmlComponent(eng_p, QUrl.fromLocalFile(str(p_pen)))
+            h_pen = c_pen.create()
+            check(h_pen is not None, "PenTile harness loaded cleanly: %s" % [e.toString() for e in c_pen.errors()])
+            if h_pen is not None:
+                h_pen.requestActivate()
+                QTest.qWaitForWindowExposed(h_pen)
+                QTest.qWait(40)
+                pi = json.loads(QMetaObject.invokeMethod(h_pen, "info", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+                check(pi["pRim"] >= 1 and pi["sRim"] >= 1, "PenTile renders top specular rim on primary & secondary (%s)" % pi)
+                check(pi["pRimGeo"]["inside"] and pi["sRimGeo"]["inside"],
+                      "PenTile primary & Light bordered secondary rims stay inside 16 px corners (%s, %s)" % (pi["pRimGeo"], pi["sRimGeo"]))
+                check(pi["pContrast"]["topRatio"] >= 4.55 and pi["pContrast"]["bottomRatio"] >= 4.55,
+                      "PenTile primary sapphire gradient stops >= 4.55:1 vs white (%s)" % pi["pContrast"])
+                check(pi["paleContrast"]["topRatio"] >= 4.55 and pi["paleContrast"]["bottomRatio"] >= 4.55,
+                      "PenTile primary clamps pale custom highlight >= 4.55:1 vs white (%s)" % pi["paleContrast"])
+                cx, cy = pi["pCenter"]
+                QTest.mousePress(h_pen, Qt.LeftButton, Qt.NoModifier, QPoint(cx, cy))
+                QTest.qWait(220)
+                pi_down = json.loads(QMetaObject.invokeMethod(h_pen, "info", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+                check(abs(pi_down["pScale"] - 0.95) < 0.01, "PenTile compresses to 0.95 on press (%s)" % pi_down)
+                QTest.mouseRelease(h_pen, Qt.LeftButton, Qt.NoModifier, QPoint(cx, cy))
+                QTest.qWait(220)
+                h_pen.close()
+                h_pen.deleteLater()
+                wait(20)
+        finally:
+            p_pen.unlink(missing_ok=True)
+
+        # 6. Subprocess reduced motion check (AnimationDurationFactor=0) for Island & WorkspaceDots
+        with tempfile.TemporaryDirectory(prefix="pf-chips-red-") as cfg:
+            (Path(cfg) / "kdeglobals").write_text("[KDE]\nAnimationDurationFactor=0\n", encoding="utf-8")
+            env = dict(os.environ, XDG_CONFIG_HOME=cfg, QT_QUICK_CONTROLS_STYLE="org.kde.desktop")
+            proc = subprocess.run(
+                [sys.executable, __file__, "--reduced-luxury", stage, str(clock_ui)],
+                env=env,
+                check=False,
+            )
+            check(proc.returncode == 0, "Island and WorkspaceDots snap synchronously at AnimationDurationFactor=0")
 
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--reduced-luxury":
-        sys.exit(run_reduced_luxury(os.path.abspath(sys.argv[2])))
+        clock_arg = os.path.abspath(sys.argv[3]) if len(sys.argv) >= 4 else None
+        sys.exit(run_reduced_luxury(os.path.abspath(sys.argv[2]), clock_arg))
     sys.exit(main())
