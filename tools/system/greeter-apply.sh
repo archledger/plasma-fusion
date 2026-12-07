@@ -785,13 +785,21 @@ greeter_style_abi_ok() {
     live_qt=${PF_GREETER_QT_VERSION:-}
     live_kf=${PF_GREETER_KF_VERSION:-}
   fi
-  [ -n "$live_qt" ] || [ -z "$built_qt" ] || live_qt=$(greeter_style_pkg_version qt) || true
-  if [ -n "$built_qt" ] && [ -n "$live_qt" ] && [ "$built_qt" != "$live_qt" ]; then
+  [ -n "$live_qt" ] || live_qt=$(greeter_style_pkg_version qt) || true
+  if [ -z "$live_qt" ]; then
+    GREETER_STYLE_WHY="installed Qt version could not be determined"
+    return 1
+  fi
+  if [ "$built_qt" != "$live_qt" ]; then
     GREETER_STYLE_WHY="built against Qt $built_qt, installed Qt is $live_qt"
     return 1
   fi
-  [ -n "$live_kf" ] || [ -z "$built_kf" ] || live_kf=$(greeter_style_pkg_version kf) || true
-  if [ -n "$built_kf" ] && [ -n "$live_kf" ] && [ "$built_kf" != "$live_kf" ]; then
+  [ -n "$live_kf" ] || live_kf=$(greeter_style_pkg_version kf) || true
+  if [ -z "$live_kf" ]; then
+    GREETER_STYLE_WHY="installed KF version could not be determined"
+    return 1
+  fi
+  if [ "$built_kf" != "$live_kf" ]; then
     GREETER_STYLE_WHY="built against KF $built_kf, installed KF is $live_kf"
     return 1
   fi

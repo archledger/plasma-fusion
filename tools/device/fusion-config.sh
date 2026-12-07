@@ -747,14 +747,22 @@ style_abi_ok() {
     return 1
   fi
   live_qt=${PF_STYLE_QT_VERSION:-}
-  [ -n "$live_qt" ] || [ -z "$built_qt" ] || live_qt=$(style_pkg_version qt) || true
-  if [ -n "$built_qt" ] && [ -n "$live_qt" ] && [ "$built_qt" != "$live_qt" ]; then
+  [ -n "$live_qt" ] || live_qt=$(style_pkg_version qt) || true
+  if [ -z "$live_qt" ]; then
+    STYLE_ABI_WHY="installed Qt version could not be determined"
+    return 1
+  fi
+  if [ "$built_qt" != "$live_qt" ]; then
     STYLE_ABI_WHY="built against Qt $built_qt, installed Qt is $live_qt"
     return 1
   fi
   live_kf=${PF_STYLE_KF_VERSION:-}
-  [ -n "$live_kf" ] || [ -z "$built_kf" ] || live_kf=$(style_pkg_version kf) || true
-  if [ -n "$built_kf" ] && [ -n "$live_kf" ] && [ "$built_kf" != "$live_kf" ]; then
+  [ -n "$live_kf" ] || live_kf=$(style_pkg_version kf) || true
+  if [ -z "$live_kf" ]; then
+    STYLE_ABI_WHY="installed KF version could not be determined"
+    return 1
+  fi
+  if [ "$built_kf" != "$live_kf" ]; then
     STYLE_ABI_WHY="built against KF $built_kf, installed KF is $live_kf"
     return 1
   fi

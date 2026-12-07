@@ -500,6 +500,31 @@ for trunc_case in "kf=6.32.0" "qt=6.12.1"; do
   fi
 done
 
+# Unavailable package-manager probe with valid plugin and built-against/style must fail closed to Breeze.
+noprobe_bin=$BASE/noprobe-bin
+mkdir -p "$noprobe_bin"
+[ /bin -ef /usr/bin ] || find /bin -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -exec ln -s -t "$noprobe_bin" {} +
+find /usr/bin -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -exec ln -sf -t "$noprobe_bin" {} +
+rm -f "$noprobe_bin/rpm" "$noprobe_bin/pacman" "$noprobe_bin/dpkg-query" "$noprobe_bin/nix-store"
+home=$BASE/style-noprobe
+mkdir -p "$home/plugins/styles" "$home/data/plasma-fusion/built-against" "$home/kdedefaults"
+: >"$home/plugins/styles/plasmafusionstyle.so"
+printf 'kf=6.32.0\nqt=6.12.1\n' >"$home/data/plasma-fusion/built-against/style"
+kwriteconfig6 --file "$home/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+got=$(env -i PATH="$noprobe_bin" LC_ALL=C.UTF-8 HOME="$home" XDG_CONFIG_HOME="$home" XDG_CONFIG_DIRS="$home/kdedefaults" \
+  XDG_DATA_DIRS="$home/data" QT_PLUGIN_PATH="$home/plugins" PF_STYLE_SYSTEM_PLUGINS="" bash -c '
+  set -euo pipefail
+  . "$1"
+  CONFIG=$HOME DRY=0 CHANGES=0
+  apply_widget_style
+  ' _ "$LIB" 2>&1) || got="(error:$?):$got"
+eff=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$home" XDG_CONFIG_DIRS="$home/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
+if [[ $got != *"(error:"* ]] && [ "$eff" = Breeze ] && [[ $got == *warning:* ]] && [[ $got == *"could not be determined"* ]]; then
+  PASS=$((PASS + 1)); echo "PASS style unavailable Qt/KF probe falls back to Breeze"
+else
+  FAIL=$((FAIL + 1)); echo "FAIL style unavailable Qt/KF probe: eff=$eff, log=$got"
+fi
+
 # make_backup records prior widgetStyle in BACKUP/info alongside kdeglobals/kdedefaults.
 home=$BASE/style-backup
 mkdir -p "$home/state" "$home/xdg"

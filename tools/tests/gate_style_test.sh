@@ -177,6 +177,17 @@ check "greeter-apply: missing built-against/style falls back to Breeze" \
   bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "missing" "$3"' _ "$rc_gmiss" "$ws_gmiss" "$BASE/greeter-miss.log"
 printf 'kf=6.32.0\nqt=6.12.1\n' >"$GDATA/plasma-fusion/built-against/style"
 
+# 2g. Unavailable package-manager probe with valid built-against/style fails closed to Breeze
+OUT_NOPROBE=$BASE/greeter-out-noprobe
+rc_gnoprobe=0
+env -i PATH="$GBIN:$SYSBIN" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
+  QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
+  bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_NOPROBE" --data-dir "$GDATA" \
+  >"$BASE/greeter-noprobe.log" 2>&1 || rc_gnoprobe=$?
+ws_gnoprobe=$(kreadconfig6 --file "$OUT_NOPROBE/config/kdeglobals" --group KDE --key widgetStyle --default unset)
+check "greeter-apply: unavailable Qt/KF probe fails closed to Breeze" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "could not be determined" "$3"' _ "$rc_gnoprobe" "$ws_gnoprobe" "$BASE/greeter-noprobe.log"
+
 # 3. fusion-config.sh snapshot/apply helper + real fusion-restore.sh end-to-end
 RBIN=$BASE/restore-bin
 mkdir -p "$RBIN"
@@ -345,6 +356,24 @@ check "fusion-config: missing built-against/style falls back to Breeze" \
   bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "missing" "$3"' _ "$fc_miss_rc" "$after_fc_miss" "$BASE/fc-miss.log"
 printf 'kf=6.32.0\nqt=6.12.1\n' >"$BASE/fc-data/plasma-fusion/built-against/style"
 
+# 3f. fusion-config with valid built-against/style but unavailable package probe fails closed to Breeze
+H_FC_NOPROBE=$BASE/home-fc-noprobe
+mkdir -p "$H_FC_NOPROBE/.config/kdedefaults"
+kwriteconfig6 --file "$H_FC_NOPROBE/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+fc_noprobe_rc=0
+env -i PATH="$RBIN:$SYSBIN" LC_ALL=C.UTF-8 HOME="$H_FC_NOPROBE" XDG_CONFIG_HOME="$H_FC_NOPROBE/.config" XDG_STATE_HOME="$H_FC_NOPROBE/.local/state" \
+  XDG_CONFIG_DIRS="$H_FC_NOPROBE/.config/kdedefaults" XDG_DATA_DIRS="$BASE/fc-data" QT_PLUGIN_PATH="$BASE/fc-plug" PF_STYLE_SYSTEM_PLUGINS="" \
+  bash -c '
+  set -euo pipefail
+  . "$1"
+  CONFIG=$XDG_CONFIG_HOME DRY=0 CHANGES=0
+  apply_widget_style
+  ' _ "$FC_LIB" >"$BASE/fc-noprobe.log" 2>&1 || fc_noprobe_rc=$?
+after_fc_noprobe=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_FC_NOPROBE/.config" XDG_CONFIG_DIRS="$H_FC_NOPROBE/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
+check "fusion-config: unavailable Qt/KF probe fails closed to Breeze with warning" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "warning:" "$3" && grep -q "could not be determined" "$3"' \
+  _ "$fc_noprobe_rc" "$after_fc_noprobe" "$BASE/fc-noprobe.log"
+
 # 4. plasma-fusion-gate.sh style ABI mismatch, missing plugin, and deploy restore
 G_HOME=$BASE/gate-home
 G_ROOT=$BASE/gate-root
@@ -463,6 +492,59 @@ printf 'kf=6.32.0\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/style"
 run_gate deploy >"$BASE/gate-deploy-restore.log" 2>&1
 ws_g4_ok=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
 check "gate: restoring complete built-against/style restores PlasmaFusion" [ "$ws_g4_ok" = PlasmaFusion ]
+
+# 4e. Unavailable Qt/KF package probes fail closed on login and deploy
+mkdir -p "$BASE/gate-bin-nokf" "$BASE/empty-root"
+cat >"$BASE/gate-bin-nokf/rpm" <<'EOF'
+#!/bin/bash
+[ -z "${PF_GATE_ROOT:-}" ] || echo "$*" >>"$PF_GATE_ROOT/rpm-calls"
+qf=$3
+shift 3
+for p in "$@"; do
+  [ "$p" != kf6-kconfig ] || continue
+  ver=
+  case $p in
+    qt6-qtbase|qt6-qtdeclarative) ver=6.12.1 ;;
+    plasma-workspace|plasma-desktop|kwin|kscreenlocker|libplasma|kdecoration) ver=6.7.5 ;;
+  esac
+  [ -n "$ver" ] || continue
+  case $qf in
+    *'%{NAME}='*) echo "$p=$ver" ;;
+    *) echo "$ver" ;;
+  esac
+done
+EOF
+chmod +x "$BASE/gate-bin-nokf/rpm"
+rm -f "$G_HOME/.local/state/plasma-fusion/gate/style-kf-cache"
+env -i HOME="$G_HOME" PATH="$G_BIN:$PATH" XDG_RUNTIME_DIR="$BASE" XDG_DATA_DIRS="$G_DATA" \
+  XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" PF_GATE_RPM="$BASE/gate-bin-nokf/rpm" PF_GATE_ROOT="$G_ROOT" \
+  QT_PLUGIN_PATH="$G_PLUG" PF_GATE_SYSTEM_PLUGINS="" \
+  bash "$REPO/tools/device/gate/plasma-fusion-gate.sh" login </dev/null >"$BASE/gate-login-nokf.log" 2>&1
+ws_g5_nokf=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+check "gate: login with missing KF probe falls back to Breeze" \
+  bash -c '[ "$1" = Breeze ] && grep -q "installed KF version could not be determined" "$2"' \
+  _ "$ws_g5_nokf" "$G_HOME/.local/state/plasma-fusion/gate.log"
+
+env -i HOME="$G_HOME" PATH="$G_BIN:$PATH" XDG_RUNTIME_DIR="$BASE" XDG_DATA_DIRS="$G_DATA" \
+  XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" PF_GATE_RPM="$BASE/gate-bin-nokf/rpm" PF_GATE_ROOT="$G_ROOT" \
+  QT_PLUGIN_PATH="$G_PLUG" PF_GATE_SYSTEM_PLUGINS="" \
+  bash "$REPO/tools/device/gate/plasma-fusion-gate.sh" deploy </dev/null >"$BASE/gate-deploy-nokf.log" 2>&1
+ws_g5_dnokf=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+check "gate: deploy with missing KF probe keeps Breeze" [ "$ws_g5_dnokf" = Breeze ]
+
+rm -f "$G_HOME/.local/state/plasma-fusion/gate/style-kf-cache" "$G_HOME/.local/state/plasma-fusion/gate/cache"
+env -i HOME="$G_HOME" PATH="$SYSBIN" XDG_RUNTIME_DIR="$BASE" XDG_DATA_DIRS="$G_DATA" \
+  XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" PF_GATE_RPM=/nonexistent PF_GATE_ROOT="$BASE/empty-root" \
+  QT_PLUGIN_PATH="$G_PLUG" PF_GATE_SYSTEM_PLUGINS="" \
+  bash "$REPO/tools/device/gate/plasma-fusion-gate.sh" deploy </dev/null >"$BASE/gate-deploy-noqt.log" 2>&1 || true
+ws_g5_noqt=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+check "gate: deploy with unavailable Qt/KF database keeps Breeze" \
+  bash -c '[ "$1" = Breeze ] && grep -q "installed Qt version could not be determined" "$2"' \
+  _ "$ws_g5_noqt" "$G_HOME/.local/state/plasma-fusion/gate.log"
+
+run_gate deploy >"$BASE/gate-deploy-restore2.log" 2>&1
+ws_g5_ok=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+check "gate: restoring working Qt/KF probe restores PlasmaFusion" [ "$ws_g5_ok" = PlasmaFusion ]
 
 # 4d. Breeze Global Theme with no Fusion parts held + mismatched built-against/style avoids versions=changed and rpm
 G_HOME_BRZ=$BASE/gate-home-breeze
