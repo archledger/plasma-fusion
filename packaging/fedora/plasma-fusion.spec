@@ -342,9 +342,9 @@ Requires:       plasma-breeze-qt6%{?_isa}
 
 %description style
 The Plasma Fusion Qt 6 widget style plugin (PlasmaFusion): sculpted controls,
-contrast-clamped accent shading, smooth transitions, translucent 14 px floating
-menus and popups with Gaussian shadows and live Glass blur, and 8 px tooltips
-for Qt Widgets and Kirigami/Qt Quick Controls 2 applications.
+contrast-clamped accent shading, smooth transitions, translucent rounded
+floating menus and popups with Gaussian shadows, live Glass blur, and tool
+tips for Qt Widgets and Kirigami/Qt Quick Controls 2 applications.
 
 %if %{with notifications}
 %package notifications
