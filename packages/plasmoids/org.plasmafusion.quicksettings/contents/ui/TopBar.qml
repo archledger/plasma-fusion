@@ -91,7 +91,7 @@ Item {
         const h = Math.floor(minutes / 60);
         const m = minutes % 60;
         return h > 0 ? i18nc("@info remaining time, hours and minutes", "%1 h %2 min", h, m)
-                     : i18nc("@info remaining time, minutes", "%1 min", m);
+                     : i18ncp("@info remaining time, minutes", "%1 min", "%1 min", m);
     }
 
     Row {

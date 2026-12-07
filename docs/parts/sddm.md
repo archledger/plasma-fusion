@@ -520,9 +520,10 @@ used. IME hints are requests to the input-method implementation, not a claim abo
 IME's dictionary storage. Tests use synthetic composition, never real credentials or a PAM stack.
 Pointer clicks on `UserSwitcher.qml`'s user and "Other user" tiles go through qualified
 `userTile.switchTo()` / `otherTile.switchToOther()` calls, `LoginCard.qml`'s password `TextInput`
-sets `TextInput.AlignVCenter`, `metadata.desktop` sets `TranslationsDirectory=translations`, and
-`Main.qml`'s clock date uses `Qt.locale().toString()` with `dateFormatWithoutYear(Qt.locale())` so
-weekday and month names follow non-English locales.
+sets `TextInput.AlignVCenter`, `metadata.desktop` sets `TranslationsDirectory=translations`,
+`build.sh` compiles any `translations/*.ts` catalogs into `translations/*.qm` via Qt's `lrelease`,
+and `Main.qml`'s clock date uses `Qt.locale().toString()` with `dateFormatWithoutYear(Qt.locale())`
+so weekday and month names follow non-English locales.
 
 ## Verification
 

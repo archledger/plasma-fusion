@@ -106,7 +106,7 @@ For development, or to try the current state: Fedora 44 KDE (Plasma 6.7) and a f
 everything happens in your own account, and a backup is taken first.
 
 ```sh
-sudo dnf install git python3-pillow python3-pyside6     # the build's Python modules
+sudo dnf install git gettext qt6-linguist python3-pillow python3-pyside6     # build tools and Python modules
 git clone https://github.com/archledger/plasma-fusion
 cd plasma-fusion
 tools/build.sh                                       # build every part into stage/home

@@ -250,7 +250,7 @@ QtObject {
 
     property ShortcutHandler wake: ShortcutHandler {
         name: "Plasma Fusion: Refresh Layout Controls"
-        text: i18n("Refresh the layout controls on the bars (the bars use this; it needs no key)")
+        text: i18nd("plasmafusion", "Refresh the layout controls on the bars (the bars use this; it needs no key)")
         sequence: ""
         onActivated: provider.scan()
     }

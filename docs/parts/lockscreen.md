@@ -106,6 +106,8 @@ Plasma/6.8 `sessionmanagement.h`); the 6.8 log-out screen moved to the shell pac
 desktop shell's has all three). So the power row and its question take these strings from
 `PfStyle.logoutDomain`: the Global Theme catalogue on 6.7, the desktop shell's from 6.8 (recognised
 by the 6.8 authenticator). Scenarios `auth68-strings` (fails on the 0.5.0 base) and `auth67-strings`.
+`StatusChip.qml` battery strings (`"Battery at %1%"`, `"%1%"`) use the lock shell's own domain
+(`plasma_shell_org.plasmafusion.lockshell`) because neither exists in KDE's lookandfeel catalog.
 
 ## Ways to unlock (Plasma 6.8, 0.5.0)
 

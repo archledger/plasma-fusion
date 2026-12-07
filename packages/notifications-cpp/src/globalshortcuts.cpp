@@ -55,9 +55,9 @@ GlobalShortcuts::GlobalShortcuts(QObject *parent)
         m_focusBannerAction = new QAction(this);
         m_focusBannerAction->setObjectName(QStringLiteral("focus notification banner"));
         m_focusBannerAction->setProperty("componentName", QStringLiteral("plasmashell"));
-        // Plasma Fusion: as the specification names it. The package has no catalogue step, so the
-        // name is not translated.
-        m_focusBannerAction->setText(i18nc("@action", "Focus notification banner"));
+        // Plasma Fusion: use the plasmafusion catalogue so this added shortcut does not stay
+        // untranslated on systems using KDE's stock notification applet catalogue.
+        m_focusBannerAction->setText(i18ndc("plasmafusion", "@action", "Focus notification banner"));
         m_focusBannerAction->setIcon(QIcon::fromTheme(QStringLiteral("notifications")));
         m_focusBannerAction->setShortcutContext(Qt::ApplicationShortcut);
         connect(m_focusBannerAction, &QAction::triggered, this, &GlobalShortcuts::focusBannerTriggered);

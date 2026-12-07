@@ -138,8 +138,8 @@ ColumnLayout {
             wrap: true
             editable: false
             value: Timed.defaultUntil(new Date())
-            textFromValue: (value, locale) => Qt.formatTime(new Date(2000, 0, 1, Math.floor(value / 60), value % 60),
-                                                            Qt.locale().timeFormat(Locale.ShortFormat))
+            textFromValue: (value, locale) => Qt.locale().toString(new Date(2000, 0, 1, Math.floor(value / 60), value % 60),
+                                                                   Qt.locale().timeFormat(Locale.ShortFormat))
             Accessible.name: i18nc("@label:spinbox", "Keep awake until")
         }
         Item {

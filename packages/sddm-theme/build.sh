@@ -29,6 +29,35 @@ cp "$HERE/Main.qml" "$HERE/palette.js" "$HERE/LoginCard.qml" "$HERE/UserSwitcher
 python3 -c 'import sys, pathlib; s = pathlib.Path(sys.argv[1]).read_text(); pathlib.Path(sys.argv[2]).write_text(s.replace(sys.argv[3], sys.argv[4]))' "$HERE/theme.conf.in" "$DEST/theme.conf" "@BACKGROUND@" "$BACKGROUND"
 cp "$HERE/../../design/previews/Login.webp" "$DEST/preview.webp"
 
+find_lrelease() {
+  local c
+  for c in lrelease-qt6 lrelease6 /usr/lib/qt6/bin/lrelease /usr/lib64/qt6/bin/lrelease lrelease; do
+    if command -v "$c" >/dev/null 2>&1; then
+      command -v "$c"
+      return 0
+    fi
+    if [ -x "$c" ]; then
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [ -d "$HERE/translations" ]; then
+  ts_files=()
+  while IFS= read -r -d '' ts; do
+    ts_files+=("$ts")
+  done < <(find "$HERE/translations" -maxdepth 1 -type f -name '*.ts' -print0 | LC_ALL=C sort -z)
+  if [ "${#ts_files[@]}" -gt 0 ]; then
+    LRELEASE=$(find_lrelease) || { echo "Qt lrelease is required to compile SDDM translations" >&2; exit 1; }
+    mkdir -p "$DEST/translations"
+    for ts in "${ts_files[@]}"; do
+      "$LRELEASE" -silent "$ts" -qm "$DEST/translations/$(basename "$ts" .ts).qm"
+    done
+  fi
+fi
+
 # A stable order and mode, so two builds are byte-identical. The mtime is derived from each
 # file's content: Qt's persistent QML cache keys on source time, and a single fixed date could
 # keep the previous package's compiled theme after an upgrade on channels that do not re-stamp
@@ -47,5 +76,6 @@ for directory, _, files in os.walk(sys.argv[1]):
         stamp = base + int(digest[:8], 16) % 200_000_000
         os.utime(path, (stamp, stamp))
 PY
-chmod 0644 "$DEST"/*
+find "$DEST" -type d -exec chmod 0755 {} +
+find "$DEST" -type f -exec chmod 0644 {} +
 echo "sddm theme: $DEST"
