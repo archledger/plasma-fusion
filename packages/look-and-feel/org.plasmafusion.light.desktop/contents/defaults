@@ -9,7 +9,7 @@
 # tools/device/fusion-config.sh sets Manrope and PlasmaFusion-cursors once instead.
 
 [kdeglobals][KDE]
-widgetStyle=Breeze
+widgetStyle=PlasmaFusion
 
 [kdeglobals][General]
 ColorScheme=PlasmaFusionLight

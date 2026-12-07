@@ -4,7 +4,7 @@
 # Offline test tool, not installed: loads the built plugin with a mock KDecoration3 bridge, renders
 # scenes to PNG and checks the snap-layouts trigger (see docs/parts/decoration-cpp.md).
 
-add_executable(pfdeco-preview preview.cpp)
+add_executable(pfdeco-preview preview.cpp ../src/shadow.cpp)
 target_link_libraries(pfdeco-preview
     PRIVATE
         Qt6::Core

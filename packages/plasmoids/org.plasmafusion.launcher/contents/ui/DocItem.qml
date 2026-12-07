@@ -92,6 +92,13 @@ Item {
             size: 18
             color: "#ffffff"
         }
+
+        FusionSpecularRim {
+            objectName: "docTypeTileRim"
+            anchors.fill: parent
+            radius: parent.radius
+            color: Qt.rgba(1, 1, 1, 0.24)
+        }
     }
 
     Column {

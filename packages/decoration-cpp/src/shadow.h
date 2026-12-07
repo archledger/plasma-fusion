@@ -22,9 +22,12 @@ namespace PlasmaFusion
 // outline, corners rounded where the window is rounded.
 struct ShadowParams {
     QColor color = Qt::black;
-    qreal opacity = 0.55;
-    int blur = 90; // CSS blur radius: Gaussian sigma = blur / 2
-    int dy = 34;
+    qreal opacity = 0.48;
+    int blur = 46; // CSS blur radius: Gaussian sigma = blur / 2
+    int dy = 20;
+    int contactBlur = 0; // secondary contact shadow layer (0 opacity = disabled)
+    int contactDy = 0;
+    qreal contactOpacity = 0;
     qreal frameRadius = 13; // corner radius of the frame (the outline adds its thickness outside)
     qreal outline = 1;
     bool topLeft = true, topRight = true, bottomRight = true, bottomLeft = true;

@@ -283,9 +283,13 @@ line over dark content. iPhone shows the camera's and microphone's dots inside i
   asks for and stacks it above full-screen windows; an OnScreenDisplay window would not do: KWin
   6.7.5 places those itself, two thirds down the screen (`Placement::placeOnScreenDisplay`). It
   takes no focus until opened (its flags; libplasma 6.7.5 passes them on to KWin as the surface's
-  takes-focus). The black shape morphs between its sizes inside the window (the Motion tokens'
-  surface duration), and the window keeps the larger size until a morph has ended, so it is not
-  resized on every frame. The frame's size and the window's place are bound again whenever the
+  takes-focus). The black shape morphs between its sizes inside the window (`Motion.surface` with
+  `emphasizedCurve` when expanding and `exitCurve` when collapsing; `shown` and opened content opacity
+  follow `emphasizedCurve`/`exitCurve` over `popupIn`/`popupOut`, snapping in `0 ms` when `Motion.reduced`),
+  and the window keeps the larger size until a morph has ended, so it is not
+  resized on every frame. The black island body and bubble carry a `1 px` top specular rim (`0.18`, `0.16`
+  in dots mode), opened `IslandButton` pills compress at `0.95` via `tactileCurve`, and all live timers
+  and levels (`IslandPart`, `IslandOpened`, `ChipRow`, `InUsePanel`) enable tabular numerals (`tnum`). The frame's size and the window's place are bound again whenever the
   focus changes: the Dialog sizes its main item to the window when the window is resized from
   outside (a change of flags can give it the platform's last size back), which in Qt 6 ends the
   main item's size bindings (a CI run of the QML test caught it).

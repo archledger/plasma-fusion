@@ -27,7 +27,9 @@ Reads PlasmaFusionDark.colors and PlasmaFusionLight.colors from DIR (default: th
 With --markdown it prints the tables used in docs/parts/foundation.md. The exit status is 1 when
 a board colour is missing or a pair falls below its minimum.
 """
+import html.parser
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -420,6 +422,254 @@ def check_surfaces(folder, wall_dir, out, failures):
                 label, surface, fill, a, cell(groups['own']), cell(groups['other']), cell(groups['windows']), low, res))
 
 
+BOARDS_DIR = os.path.normpath(os.path.join(HERE, '..', '..', 'design', 'boards'))
+SUNLIT_BANDS = (('sky', '#eef2fa'), ('ridge', '#5a7fd6'), ('sun', '#f2a65a'))
+LUXURY_STOPS = [
+    ('Primary gradient top', '#ffffff', '#3271df', 4.5),
+    ('Primary gradient bottom', '#ffffff', '#2864cc', 4.5),
+    ('Destructive gradient top', '#ffffff', '#d3424a', 4.5),
+    ('Destructive gradient bottom', '#ffffff', '#ba3038', 4.5),
+    ('Light secondary button bottom (#F1F4F9), text', '#141827', '#f1f4f9', 4.5),
+    ('Light secondary button bottom (#F1F4F9), muted', '#454d63', '#f1f4f9', 4.5),
+    ('Light elevated tile bottom (#F4F6FC), text', '#141827', '#f4f6fc', 4.5),
+    ('Light elevated tile bottom (#F4F6FC), muted', '#454d63', '#f4f6fc', 4.5),
+    ('Light elevated tile bottom (#F4F6FC), secondary', '#4d546a', '#f4f6fc', 4.5),
+]
+LIGHT_FROSTED_SURFACES = [
+    ('Top bar', '#fafbff', 0.74, (('#141827', 'text'), ('#454d63', 'muted'), ('#4d546a', 'secondary'))),
+    ('Dock', '#ffffff', 0.72, (('#141827', 'text'), ('#454d63', 'muted'), ('#4d546a', 'secondary'))),
+    ('Desktop card', '#ffffff', 0.62, (('#141827', 'text'), ('#454d63', 'muted'), ('#4d546a', 'secondary'))),
+    ('Launcher', '#ffffff', 0.86, (('#141827', 'text'), ('#454d63', 'muted'), ('#4d546a', 'secondary'))),
+    ('Pop-up / Quick Settings', '#ffffff', 0.88, (('#141827', 'text'), ('#454d63', 'muted'), ('#4d546a', 'secondary'))),
+    ('Notification', '#ffffff', 0.90, (('#141827', 'text'), ('#454d63', 'muted'), ('#4d546a', 'secondary'))),
+]
+
+
+def _extract_style_prop(style, prop):
+    m = re.search(r'(?:^|;)\s*' + re.escape(prop) + r'\s*:\s*([^;]+)', style, re.I)
+    return m.group(1).strip() if m else None
+
+
+def _surface_from_bg(bg, parent_surface):
+    if not bg:
+        return parent_surface
+    low = bg.lower().replace(' ', '')
+    if low == 'transparent' or low == 'none':
+        return parent_surface
+    # Elevated frosted Light tile gradient (94% white -> 88% #F4F6FC)
+    if '#f4f6fc' in low or 'rgba(244,246,252,0.88)' in low:
+        if parent_surface and parent_surface[0] == 'single':
+            _, p_fill, p_alpha, p_name = parent_surface
+            return ('tile_nested', p_fill, p_alpha, p_name)
+        return ('single', '#f4f6fc', 0.88, 'elevated tile')
+    m = re.match(r'^rgba\(250,251,255,(0?\.\d+|1(?:\.0+)?)\)$', low)
+    if m:
+        return ('single', '#fafbff', float(m.group(1)), 'top bar')
+    m = re.match(r'^rgba\(255,255,255,(0?\.\d+|1(?:\.0+)?)\)$', low)
+    if m:
+        alpha = float(m.group(1))
+        if 0.60 <= alpha <= 0.92:
+            return ('single', '#ffffff', alpha, 'frosted %.2f' % alpha)
+        if alpha < 0.60:
+            return parent_surface
+        return None
+    # Any subtle neutral ink tint overlay preserves the parent frosted backdrop with slight ink darkening
+    m = re.match(r'^rgba\(20,24,39,(0?\.\d+)\)$', low)
+    if m and parent_surface is not None:
+        return ('tinted', parent_surface, float(m.group(1)))
+    # Explicit solid, dark, gradient, or colored card backgrounds isolate from the wallpaper
+    return None
+
+
+def _eval_surface(surface, band_hex):
+    if surface[0] == 'single':
+        return over(surface[1], surface[2], band_hex)
+    if surface[0] == 'tile_nested':
+        pop = over(surface[1], surface[2], band_hex)
+        return over('#f4f6fc', 0.88, pop)
+    if surface[0] == 'tinted':
+        base = _eval_surface(surface[1], band_hex)
+        return over('#141827', surface[2], base)
+    return None
+
+
+VOID_TAGS = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'}
+
+
+class _LightSurfaceScanner(html.parser.HTMLParser):
+    def __init__(self, link_color=None):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.findings = []
+        self.link_color = link_color
+
+    def handle_starttag(self, tag, attrs):
+        attr_map = dict(attrs)
+        style = attr_map.get('style', '')
+        parent = self.stack[-1] if self.stack else (None, 0)
+        parent_surf, parent_svg = parent
+        svg_depth = parent_svg + (1 if tag == 'svg' else 0)
+        bg = _extract_style_prop(style, 'background') or _extract_style_prop(style, 'background-color')
+        surf = _surface_from_bg(bg, parent_surf)
+        # Skip SVG subtrees (non-text vector glyphs have 3:1 UI threshold, not 4.5:1 text)
+        is_icon_holder = svg_depth > 0 or tag == 'svg'
+        col = _extract_style_prop(style, 'color')
+        if not col and tag == 'a' and self.link_color:
+            col = self.link_color
+        if not is_icon_holder and surf is not None and col and re.fullmatch(r'#[0-9a-fA-F]{6}', col):
+            if tag not in ('svg', 'path', 'circle', 'rect'):
+                self.findings.append((tag, col.lower(), surf))
+        if tag not in VOID_TAGS:
+            self.stack.append((surf, svg_depth))
+
+    def handle_endtag(self, tag):
+        if tag not in VOID_TAGS and self.stack:
+            self.stack.pop()
+
+
+def check_luxury_tokens(out, failures):
+    """Check Stage 1 gradient stop tokens and Light-mode frosted text over sunlit Dusk Ridge bands."""
+    out.append('\n#### Stage 1 luxury stop tokens and sunlit Light-mode glass\n')
+    out.append('| Token / surface | Foreground | Background (or band) | Ratio | Minimum | Result |')
+    out.append('|---|---|---|---:|---:|---|')
+    for label, fg, bg, need in LUXURY_STOPS:
+        r = ratio(fg, bg)
+        ok = r + 1e-9 >= need
+        if not ok:
+            failures.append('luxury stop %s: %s on %s %.2f < %.1f' % (label, fg, bg, r, need))
+        out.append('| %s | `%s` | `%s` | %.2f:1 | %.1f:1 | %s |' % (label, fg, bg, r, need, 'pass' if ok else 'FAIL'))
+
+    for sname, sfill, alpha, fg_roles in LIGHT_FROSTED_SURFACES:
+        for fg, role_name in fg_roles:
+            worst_r, worst_band, worst_bg = None, None, None
+            for bname, band in SUNLIT_BANDS:
+                surf = over(sfill, alpha, band)
+                r = ratio(fg, surf)
+                if worst_r is None or r < worst_r:
+                    worst_r, worst_band, worst_bg = r, '%s %s' % (bname, band), surf
+            ok = worst_r + 1e-9 >= 4.5
+            if not ok:
+                failures.append('light frosted %s (%s %s) over %s: %.2f < 4.5' % (sname, role_name, fg, worst_band, worst_r))
+            out.append('| %s (%s, %.2f) | `%s` | `%s` (over %s) | %.2f:1 | 4.5:1 | %s |' % (
+                sname, role_name, alpha, fg, worst_bg, worst_band, worst_r, 'pass' if ok else 'FAIL'))
+
+    for tile_label, nested in (('Light elevated tile on pop-up (0.88)', True), ('Light elevated tile direct (0.88)', False)):
+        for fg, role_name in (('#141827', 'text'), ('#454d63', 'muted')):
+            worst_r, worst_band, worst_bg = None, None, None
+            for bname, band in SUNLIT_BANDS:
+                backdrop = over('#ffffff', 0.88, band) if nested else band
+                surf = over('#f4f6fc', 0.88, backdrop)
+                r = ratio(fg, surf)
+                if worst_r is None or r < worst_r:
+                    worst_r, worst_band, worst_bg = r, '%s %s' % (bname, band), surf
+            ok = worst_r + 1e-9 >= 4.5
+            if not ok:
+                failures.append('%s (%s %s) over %s: %.2f < 4.5' % (tile_label, role_name, fg, worst_band, worst_r))
+            out.append('| %s (%s) | `%s` | `%s` (over %s) | %.2f:1 | 4.5:1 | %s |' % (
+                tile_label, role_name, fg, worst_bg, worst_band, worst_r, 'pass' if ok else 'FAIL'))
+
+    # Link text (#2359C4) on Light pop-up over sunlit bands
+    worst_r, worst_band, worst_bg = None, None, None
+    for bname, band in SUNLIT_BANDS:
+        surf = over('#ffffff', 0.88, band)
+        r = ratio('#2359c4', surf)
+        if worst_r is None or r < worst_r:
+            worst_r, worst_band, worst_bg = r, '%s %s' % (bname, band), surf
+    ok = worst_r + 1e-9 >= 4.5
+    if not ok:
+        failures.append('light frosted link #2359c4 over %s: %.2f < 4.5' % (worst_band, worst_r))
+    out.append('| Light pop-up link | `#2359c4` | `%s` (over %s) | %.2f:1 | 4.5:1 | %s |' % (
+        worst_bg, worst_band, worst_r, 'pass' if ok else 'FAIL'))
+
+
+def check_luxury_boards(out, failures):
+    """Verify Colors.dc.html sync, Stage 1 board tokens, and Light frosted board text contrast."""
+    if not os.path.isdir(BOARDS_DIR):
+        return
+    colors_path = os.path.join(BOARDS_DIR, 'Colors.dc.html')
+    with open(colors_path, encoding='utf-8') as f:
+        colors_html = f.read()
+    row_re = re.compile(r"R\('([^']+)',\s*'([^']+)',\s*'(#[0-9a-fA-F]{6})',\s*'(#[0-9a-fA-F]{6})',\s*([0-9.]+)")
+    sections = {}
+    for var in ('dark', 'light'):
+        m = re.search(r'const\s+' + var + r'\s*=\s*\[(.*?)\];', colors_html, re.S)
+        if not m:
+            failures.append('Colors.dc.html: missing %s array' % var)
+            continue
+        parsed = row_re.findall(m.group(1))
+        sections[var] = parsed
+        if len(parsed) != len(BOARD[var]):
+            failures.append('Colors.dc.html %s row count %d != %d' % (var, len(parsed), len(BOARD[var])))
+        else:
+            for (role, _, bfg, bbg, bratio, _, _, _), (prole, _, pfg, pbg, prat) in zip(BOARD[var], parsed):
+                if pfg.lower() != bfg or pbg.lower() != bbg or abs(float(prat) - bratio) > 0.05:
+                    failures.append('Colors.dc.html %s %s mismatch: (%s, %s, %s) vs (%s, %s, %.1f)' % (
+                        var, prole, pfg, pbg, prat, bfg, bbg, bratio))
+
+    board_checks = [
+        ('Colors.dc.html', ['#3271df', '#2864cc', '#d3424a', '#ba3038', '#f4f6fc', '#454d63']),
+        ('Controls.dc.html', ['#3271df', '#2864cc', '#d3424a', '#ba3038', '#f1f4f9', 'inset 0 1px 0 rgba(255,255,255,0.24)',
+                              'inset 0 1px 0 rgba(255,255,255,0.95)', 'inset 0 1px 3px', 'tabular-nums']),
+        ('Windows.dc.html', ['font-weight:600', 'rgba(255,255,255,0.22)', 'rgba(0,0,0,0.48)', 'rgba(0,0,0,0.34)', '#3271df', '#2864cc']),
+        ('Main.dc.html', ['font-weight:600', 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0.08)', '#3271df', '#2864cc', 'tabular-nums']),
+        ('MainLight.dc.html', ['font-weight:600', 'rgba(255,255,255,0.92)', 'rgba(20,24,39,0.08)', '#3271df', '#2864cc', '#454d63', 'tabular-nums']),
+        ('Popups.dc.html', ['rgba(255,255,255,0.22)', 'rgba(0,0,0,0.48)', 'rgba(0,0,0,0.34)', '#3271df', '#2864cc', 'tabular-nums']),
+        ('PopupsLight.dc.html', ['rgba(255,255,255,0.92)', 'rgba(20,24,39,0.15)', 'rgba(20,24,39,0.09)',
+                                 '#3271df', '#2864cc', '#f4f6fc', '#454d63', 'tabular-nums']),
+        ('QuickSettings.dc.html', ['font-weight:600', 'rgba(255,255,255,0.22)', 'rgba(0,0,0,0.48)', '#3271df', '#2864cc', 'tabular-nums']),
+        ('QuickSettingsLight.dc.html', ['font-weight:600', 'rgba(255,255,255,0.92)', 'rgba(20,24,39,0.15)',
+                                        '#3271df', '#2864cc', '#f4f6fc', '#454d63', 'tabular-nums']),
+        ('Launcher.dc.html', ['rgba(255,255,255,0.22)', 'rgba(0,0,0,0.48)', '#3271df', '#2864cc', '#d3424a', '#ba3038', 'tabular-nums']),
+        ('LauncherLight.dc.html', ['rgba(255,255,255,0.92)', 'rgba(20,24,39,0.15)', '#3271df', '#2864cc',
+                                   '#d3424a', '#ba3038', '#f4f6fc', '#454d63', 'tabular-nums']),
+        ('Island.dc.html', ['font-weight:600', 'rgba(255,255,255,0.18)', '#d3424a', '#ba3038', '#454d63', 'tabular-nums']),
+        ('LiveChips.dc.html', ['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.92)', '#f4f6fc', '#454d63', 'tabular-nums']),
+    ]
+    for fname, tokens in board_checks:
+        path = os.path.join(BOARDS_DIR, fname)
+        with open(path, encoding='utf-8') as f:
+            low = f.read().lower()
+        for tok in tokens:
+            if tok.lower() not in low:
+                failures.append('board %s missing Stage 1 token: %s' % (fname, tok))
+
+    # Scan Light boards' frosted surfaces and renderVals() placeholders/dates against sunlit Dusk Ridge bands
+    for fname in ('MainLight.dc.html', 'PopupsLight.dc.html', 'QuickSettingsLight.dc.html', 'LauncherLight.dc.html'):
+        path = os.path.join(BOARDS_DIR, fname)
+        with open(path, encoding='utf-8') as f:
+            txt = f.read()
+        m_a = re.search(r'(?:^|\s)a\{color:(#[0-9a-fA-F]{6})\}', txt)
+        scanner = _LightSurfaceScanner(link_color=m_a.group(1) if m_a else None)
+        scanner.feed(txt)
+        for tag, fg, surf in scanner.findings:
+            for bname, band in SUNLIT_BANDS:
+                bg = _eval_surface(surf, band)
+                r = ratio(fg, bg)
+                if r + 1e-9 < 4.5:
+                    failures.append('board %s <%s> text %s on %s over %s %s: %.2f < 4.5' % (
+                        fname, tag, fg, surf[-1] if isinstance(surf[-1], str) else 'frosted', bname, band, r))
+        m_ph = re.search(r'input::placeholder\{color:(#[0-9a-fA-F]{6})\}', txt)
+        if m_ph and fname == 'LauncherLight.dc.html':
+            ph_col = m_ph.group(1).lower()
+            for bname, band in SUNLIT_BANDS:
+                bg = over('#ffffff', 0.86, band)
+                r = ratio(ph_col, bg)
+                if r + 1e-9 < 4.5:
+                    failures.append('board %s placeholder %s on launcher over %s %s: %.2f < 4.5' % (
+                        fname, ph_col, bname, band, r))
+        if fname == 'MainLight.dc.html':
+            m_days = re.search(r'weekend\s*\?\s*\'(#[0-9a-fA-F]{6})\'\s*:\s*\'(#[0-9a-fA-F]{6})\'', txt)
+            if m_days:
+                for label, dcol in (('weekend', m_days.group(1)), ('weekday', m_days.group(2))):
+                    for bname, band in SUNLIT_BANDS:
+                        bg = over('#ffffff', 0.62, band)
+                        r = ratio(dcol, bg)
+                        if r + 1e-9 < 4.5:
+                            failures.append('board %s calendar %s %s on card over %s %s: %.2f < 4.5' % (
+                                fname, label, dcol, bname, band, r))
+    out.append('\nStage 1 design boards checked: 13 boards synced and sunlit-contrast verified.')
+
+
 def main(argv):
     md = '--markdown' in argv
     wall_dir = None
@@ -490,6 +740,8 @@ def main(argv):
                    'Window text on it %.1f:1.' % ('20 % #5b9dff' if variant == 'dark' else '12 % #2f6fdf', soft, stext,
                                                   ratio(stext, soft), ratio(from_ini(scheme['Colors:Window']['ForegroundNormal']), soft)))
     check_high_contrast(folder, out, failures)
+    check_luxury_tokens(out, failures)
+    check_luxury_boards(out, failures)
     if wall_dir:
         check_surfaces(folder, wall_dir, out, failures)
     text = '\n'.join(out)

@@ -655,6 +655,15 @@ PlasmoidItem {
                 enabled: motion.animate
                 ColorAnimation { duration: motion.hover }
             }
+
+            FusionSpecularRim {
+                objectName: "clockPillRim"
+                anchors.fill: parent
+                radius: parent.radius
+                inset: parent.border.width
+                color: root.dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.85)
+                visible: !dateArea.pressed
+            }
         }
 
         Row {

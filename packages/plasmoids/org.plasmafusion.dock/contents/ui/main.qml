@@ -168,7 +168,11 @@ PlasmoidItem {
 
     Behavior on zoom {
         enabled: motion.animate
-        NumberAnimation { duration: motion.popupIn; easing.type: motion.standardEasing }
+        NumberAnimation {
+            duration: motion.popupIn
+            easing.type: motion.bezierEasing
+            easing.bezierCurve: motion.standardCurve
+        }
     }
 
     DockPalette {

@@ -80,7 +80,7 @@ QPainterPath roundedRect(const QRectF &r, qreal radius, bool tl, bool tr, bool b
 QVariantAnimation *makeAnimation(QObject *parent, qreal *target, const std::function<void()> &changed)
 {
     auto *animation = new QVariantAnimation(parent);
-    animation->setEasingCurve(QEasingCurve::OutCubic);
+    animation->setEasingCurve(Decoration::standardEasing());
     QObject::connect(animation, &QVariantAnimation::valueChanged, parent, [target, changed](const QVariant &value) {
         *target = value.toReal();
         changed();
@@ -88,6 +88,13 @@ QVariantAnimation *makeAnimation(QObject *parent, qreal *target, const std::func
     return animation;
 }
 } // namespace
+
+QEasingCurve Decoration::standardEasing()
+{
+    QEasingCurve curve(QEasingCurve::BezierSpline);
+    curve.addCubicBezierSegment(QPointF(0.22, 1.0), QPointF(0.36, 1.0), QPointF(1.0, 1.0));
+    return curve;
+}
 
 Decoration::Decoration(QObject *parent, const QVariantList &args)
     : KDecoration3::Decoration(parent, args)
@@ -176,7 +183,7 @@ bool Decoration::snapHoverAllowed() const
 
 QFont Decoration::titleFont() const
 {
-    // spec 2: the system window-title font (kdeglobals [WM] activeFont, Manrope 10.5 pt 800 =
+    // spec 2: the system window-title font (kdeglobals [WM] activeFont, Manrope 10.5 pt 600 =
     // 14 px); tablet mode 15 px (TABLET.md 4.9)
     QFont font = settings()->font();
     const qreal scale = m_metrics.fontScale;
@@ -547,12 +554,16 @@ void Decoration::updateShadow()
     }
     const bool active = window()->isActive();
     ShadowParams p;
-    // spec 6: active 0 34 90 px at 55 % black, inactive 0 24 60 px at 35 % (light: MainLight
-    // rgba(20,24,39,0.22) / 0.14)
+    // Windows.dc.html spec 6 / MainLight.dc.html:
+    // Active: ambient 0 20 46 px at 48 % (light 15 %) + contact 0 4 11 px at 34 % (light 9 %).
+    // Inactive: recessed 0 10 28 px at 26 % (light 9 %), no contact layer.
     p.color = m_colors.shadow;
     p.opacity = active ? m_colors.shadowActiveOpacity : m_colors.shadowInactiveOpacity;
-    p.blur = active ? 90 : 60;
-    p.dy = active ? 34 : 24;
+    p.blur = active ? 46 : 28;
+    p.dy = active ? 20 : 10;
+    p.contactBlur = active ? 11 : 0;
+    p.contactDy = active ? 4 : 0;
+    p.contactOpacity = active ? m_colors.shadowContactActiveOpacity : 0.0;
     p.frameRadius = m_metrics.radius;
     p.outline = m_metrics.outline;
     cornerFlags(p.topLeft, p.topRight, p.bottomRight, p.bottomLeft);
@@ -850,12 +861,44 @@ void Decoration::paint(QPainter *painter, const QRectF &repaintArea)
         bool tl, tr, br, bl;
         cornerFlags(tl, tr, br, bl);
         const bool shaded = window()->isShaded();
+        const QPainterPath barPath = roundedRect(bar, m_metrics.radius, tl, tr, shaded && br, shaded && bl);
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         painter->setPen(Qt::NoPen);
         // Colors.dc.html: title bar #222840 active, #1f2536 inactive (the scheme's Header colours)
         painter->setBrush(mix(m_colors.titleInactive, m_colors.titleActive, m_activeProgress));
-        painter->drawPath(roundedRect(bar, m_metrics.radius, tl, tr, shaded && br, shaded && bl));
+        painter->drawPath(barPath);
+
+        // Windows.dc.html spec 5 / MainLight.dc.html: active top-edge 1 px specular hairline on
+        // floating windows (interpolated with m_activeProgress, suppressed on maximized or tiled
+        // edges where top corners are squared).
+        const qreal rimAlpha = m_colors.topRimOpacity * m_activeProgress;
+        if (tl && tr && rimAlpha > 0.001) {
+            const qreal rEff = std::max<qreal>(0, std::min(m_metrics.radius, std::min(bar.width(), bar.height()) / 2));
+            const qreal rim = std::min(m_metrics.outline, bar.height() - rEff);
+            if (rim > 0) {
+                painter->setClipPath(barPath, Qt::IntersectClip);
+                QColor rimColor = Qt::white;
+                rimColor.setAlphaF(rimAlpha);
+                painter->setBrush(rimColor);
+                if (rEff <= 0) {
+                    painter->drawRect(QRectF(0, 0, width, rim));
+                } else {
+                    QPainterPath rimPath;
+                    rimPath.moveTo(0, rEff + rim);
+                    rimPath.lineTo(0, rEff);
+                    rimPath.arcTo(QRectF(0, 0, 2 * rEff, 2 * rEff), 180, -90);
+                    rimPath.lineTo(width - rEff, 0);
+                    rimPath.arcTo(QRectF(width - 2 * rEff, 0, 2 * rEff, 2 * rEff), 90, -90);
+                    rimPath.lineTo(width, rEff + rim);
+                    rimPath.arcTo(QRectF(width - 2 * rEff, rim, 2 * rEff, 2 * rEff), 0, 90);
+                    rimPath.lineTo(rEff, rim);
+                    rimPath.arcTo(QRectF(0, rim, 2 * rEff, 2 * rEff), 90, 90);
+                    rimPath.closeSubpath();
+                    painter->drawPath(rimPath);
+                }
+            }
+        }
         painter->restore();
 
         paintCaption(painter);
@@ -884,7 +927,7 @@ void Decoration::paintCaption(QPainter *painter) const
     if (right - left < 4) {
         return;
     }
-    // spec 2: 14 px extra bold (the system window-title font, kdeglobals [WM] activeFont; 15 px in
+    // spec 2: 14 px SemiBold (the system window-title font, kdeglobals [WM] activeFont; 15 px in
     // tablet mode), left aligned, fading to the inactive colour (Colors.dc.html #8891aa) on
     // inactive windows.
     const QFont font = titleFont();

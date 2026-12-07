@@ -24,8 +24,8 @@
 #                                  runs
 #   full-guest.sh tile             the tiler's shortcut, as the key calls it
 set -uo pipefail
-SIX="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
-SIX="$SIX plasma-fusion-quicklook plasma-fusion-copytext"
+SEVEN="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
+SEVEN="$SEVEN plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
 RECORD=/var/lib/plasma-fusion/full-restore.txt
 PROFILE=/usr/share/plasma-fusion/full-profile
 APPS="konsole dolphin kwrite"
@@ -34,7 +34,7 @@ case ${1:-} in
   facts)
     # A package rpm cannot answer for is not one that is not installed, and a package
     # installed for two architectures has both versions named.
-    for p in kwin kwin-common kwin-libs plasma-fusion-full $SIX; do
+    for p in kwin kwin-common kwin-libs plasma-fusion-full $SEVEN; do
       if out=$(rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$p" 2>&1); then
         echo "pkg $p $(printf '%s\n' "$out" | sort -u | paste -sd, -)"
       elif printf '%s' "$out" | grep -q 'is not installed'; then
@@ -46,16 +46,16 @@ case ${1:-} in
     # The transaction each package came with: every package of one rpm transaction has its id,
     # so fulltest.sh's update round sees whether one transaction moved the set. rpm exits 1 for a
     # package that is not installed and says so on stdout: no line then.
-    for p in kwin kwin-common kwin-libs plasma-fusion-full $SIX; do
+    for p in kwin kwin-common kwin-libs plasma-fusion-full $SEVEN; do
       if out=$(rpm -q --qf '%{INSTALLTID}\n' "$p" 2>/dev/null); then
         echo "tid $p $(printf '%s\n' "$out" | sort -u | paste -sd, -)"
       fi
     done
-    # The repository each of the six was installed from: both Copr projects can build the same
+    # The repository each of the seven was installed from: both Copr projects can build the same
     # version of them, against different KWins, so the version alone does not say whose build it
     # is (#197). No line for a package dnf cannot answer for.
     # shellcheck disable=SC2086 # one argument per package
-    dnf -q repoquery --installed --qf '%{name} %{from_repo}\n' $SIX 2>/dev/null |
+    dnf -q repoquery --installed --qf '%{name} %{from_repo}\n' $SEVEN 2>/dev/null |
       awk 'NF == 2 { print "from " $1 " " $2 }'
     # dnf5: "Package name: kwin" and, below it, "evr = 6.8.2-3.fc44.pf3". A list that could not
     # be read is not an empty one.

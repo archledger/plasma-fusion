@@ -17,9 +17,9 @@ let
   pythonRuntime = pkgs.python3.withPackages (ps: [ ps.pillow ]);
   # NixOS links environment.systemPackages here; /usr/share and /usr/libexec do not exist.
   sw = "/run/current-system/sw";
-  compiled = { pname, version, dir, buildInputs, cmakeFlags ? [ ], app ? false, postInstall ? "" }:
+  compiled = { pname, version, dir, buildInputs, propagatedBuildInputs ? [ ], cmakeFlags ? [ ], app ? false, postInstall ? "" }:
     stdenv.mkDerivation {
-      inherit pname version buildInputs cmakeFlags postInstall;
+      inherit pname version buildInputs propagatedBuildInputs cmakeFlags postInstall;
       src = "${src}/packages/${dir}";
       # The settings module compiles in packages/common/FusionMetrics.qml (found as common/).
       postUnpack = ''
@@ -135,5 +135,12 @@ rec {
     pname = "plasma-fusion-navigation"; inherit version; dir = "navigation-cpp";
     buildInputs = (with kdePackages; [ qtbase qtdeclarative kwin kconfigwidgets kglobalaccel ki18n kcoreaddons
       kwindowsystem kpackage plasma-activities ]) ++ [ pkgs.libepoxy pkgs.libdrm pkgs.vulkan-headers ];
+  };
+
+  plasma-fusion-style = compiled {
+    pname = "plasma-fusion-style"; inherit version; dir = "style-cpp";
+    buildInputs = with kdePackages; [ qtbase kconfig kcolorscheme kwindowsystem ];
+    propagatedBuildInputs = [ kdePackages.breeze ];
+    cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
   };
 }

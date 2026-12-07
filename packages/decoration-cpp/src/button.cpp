@@ -62,6 +62,26 @@ void paintGlyph(QPainter *painter, Glyph glyph, const QPointF &center, qreal siz
     painter->setBrush(Qt::NoBrush);
     painter->drawPath(path);
 }
+
+void paintCircleCrescent(QPainter *painter, const QRectF &circle, qreal thickness, const QColor &color)
+{
+    if (thickness <= 0 || color.alpha() == 0) {
+        return;
+    }
+    painter->save();
+    QPainterPath clip;
+    clip.addEllipse(circle);
+    painter->setClipPath(clip, Qt::IntersectClip);
+    painter->setClipRect(QRectF(circle.left() - 1, circle.top() - 1, circle.width() + 2, circle.height() * 0.5 + thickness), Qt::IntersectClip);
+    QPainterPath crescent;
+    crescent.addEllipse(circle);
+    crescent.addEllipse(circle.translated(0, thickness));
+    crescent.setFillRule(Qt::OddEvenFill);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(color);
+    painter->drawPath(crescent);
+    painter->restore();
+}
 } // namespace
 
 Button::Button(DecorationButtonType type, KDecoration3::Decoration *decoration, QObject *parent)
@@ -79,14 +99,15 @@ Button::~Button() = default;
 
 void Button::init()
 {
+    const QEasingCurve curve = Decoration::standardEasing();
     m_hoverAnimation = new QVariantAnimation(this);
-    m_hoverAnimation->setEasingCurve(QEasingCurve::OutCubic);
+    m_hoverAnimation->setEasingCurve(curve);
     connect(m_hoverAnimation, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
         m_hover = v.toReal();
         update();
     });
     m_pressAnimation = new QVariantAnimation(this);
-    m_pressAnimation->setEasingCurve(QEasingCurve::OutCubic);
+    m_pressAnimation->setEasingCurve(curve);
     connect(m_pressAnimation, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
         m_press = v.toReal();
         update();
@@ -130,6 +151,7 @@ void Button::animateTo(QVariantAnimation *animation, qreal current, qreal target
     Decoration *deco = fusionDecoration();
     const int duration = deco ? deco->animationDuration(baseDuration) : baseDuration;
     animation->stop();
+    animation->setEasingCurve(Decoration::standardEasing());
     if (duration <= 0 || qFuzzyCompare(current, target)) {
         if (animation == m_hoverAnimation) {
             m_hover = target;
@@ -340,30 +362,43 @@ void Button::paintCircle(QPainter *painter) const
     // Toggle buttons that are on (keep above, on all desktops, ...) keep the pressed accent look.
     const bool toggled = isCheckable() && isChecked() && type() != DecorationButtonType::Maximize && type() != DecorationButtonType::Shade;
 
-    QColor fill;
+    QColor topFill;
+    QColor botFill;
     QColor glyphColor;
     qreal ring = 0;
+    qreal glintAlpha = 0;
+    qreal pressShadowAlpha = 0;
     if (!isEnabled()) {
-        fill = withAlpha(c.tint, c.fillDisabled);
+        topFill = withAlpha(c.tint, c.fillDisabled);
+        botFill = topFill;
         glyphColor = withAlpha(c.glyphActive, 0.30);
     } else {
         // Rest: Main.dc.html:94-96 (inactive) and 145-147 (active): tint 7 % / 10 %, close red only
-        // on the active window (Windows.dc.html spec 3).
-        const QColor restActive = close ? s_closeRed : withAlpha(c.tint, c.fillActive);
+        // on the active window (Windows.dc.html spec 3, vertical micro-shading + top glint).
+        const QColor restNeutralActive = withAlpha(c.tint, c.fillActive);
         const QColor restInactive = withAlpha(c.tint, c.fillInactive);
-        fill = mix(restInactive, restActive, t);
+        const QColor restTop = close ? s_closeTop : restNeutralActive;
+        const QColor restBot = close ? s_closeRed : restNeutralActive;
+        topFill = mix(restInactive, restTop, t);
+        botFill = mix(restInactive, restBot, t);
         glyphColor = mix(c.glyphInactive, close ? QColor(Qt::white) : c.glyphActive, t);
-        // Hover (Windows.dc.html:108): accent fill (close: red), white glyph, 3 px ring.
+        // Hover (Windows.dc.html:108): vertical accent gradient (close: red), white glyph, 3 px ring.
         const qreal hot = std::max(m_hover, toggled ? 1.0 : 0.0);
-        const QColor hotFill = close ? s_closeRed : c.accent;
-        fill = mix(fill, hotFill, hot);
+        const QColor hotTop = close ? s_closeTop : c.accentTop;
+        const QColor hotBot = close ? s_closeRed : c.accentBottom;
+        topFill = mix(topFill, hotTop, hot);
+        botFill = mix(botFill, hotBot, hot);
         glyphColor = mix(glyphColor, Qt::white, hot);
         ring = m_hover;
-        // Pressed (and toggled on): the hover look under 20 % black.
+        // Pressed (and toggled on): darkened 20 % with inner top depression shadow and suppressed glint.
         const qreal press = std::max(m_press * m_hover, toggled ? 1.0 : 0.0);
         if (press > 0) {
-            fill = darker(fill, 0.20 * press);
+            topFill = darker(topFill, 0.20 * press);
+            botFill = darker(botFill, 0.20 * press);
         }
+        const qreal baseGlint = close ? 0.22 * std::max(t, hot) : 0.24 * hot;
+        glintAlpha = baseGlint * (1.0 - press);
+        pressShadowAlpha = (c.dark ? 0.32 : 0.14) * press;
     }
 
     painter->setPen(Qt::NoPen);
@@ -373,9 +408,27 @@ void Button::paintCircle(QPainter *painter) const
         painter->setBrush(withAlpha(ringColor, ring));
         painter->drawEllipse(circle.adjusted(-grow, -grow, grow, grow));
     }
-    painter->setBrush(fill);
+    if (topFill == botFill) {
+        painter->setBrush(topFill);
+    } else {
+        QLinearGradient grad(circle.topLeft(), circle.bottomLeft());
+        grad.setColorAt(0.0, topFill);
+        grad.setColorAt(1.0, botFill);
+        painter->setBrush(grad);
+    }
     painter->drawEllipse(circle);
-    paintGlyph(painter, glyph(), circle.center(), m.glyph * circle.width() / m.circle, 1.8, glyphColor, 1.0 / deco->devicePixel());
+    const qreal dpx = deco->devicePixel();
+    if (glintAlpha > 0.001) {
+        QColor glint = Qt::white;
+        glint.setAlphaF(glintAlpha);
+        paintCircleCrescent(painter, circle, dpx, glint);
+    }
+    if (pressShadowAlpha > 0.001) {
+        QColor shadow(0, 0, 0);
+        shadow.setAlphaF(pressShadowAlpha);
+        paintCircleCrescent(painter, circle, 2.0 * dpx, shadow);
+    }
+    paintGlyph(painter, glyph(), circle.center(), m.glyph * circle.width() / m.circle, 1.8, glyphColor, 1.0 / dpx);
 }
 
 void Button::paintDot(QPainter *painter) const
@@ -395,21 +448,32 @@ void Button::paintDot(QPainter *painter) const
     const bool tablet = deco->isTablet();
     const qreal group = tablet ? std::max(deco->groupHoverProgress(), t) : deco->groupHoverProgress();
     const bool close = type() == DecorationButtonType::Close;
-    QColor fill = withAlpha(c.dot, c.dotInactiveOpacity + (1 - c.dotInactiveOpacity) * t);
+    QColor topFill = withAlpha(c.dot, c.dotInactiveOpacity + (1 - c.dotInactiveOpacity) * t);
+    QColor botFill = topFill;
     QColor glyphColor = withAlpha(QColor(Qt::white), tablet ? 1.0 : group);
     if (!isEnabled()) {
-        fill = withAlpha(c.dot, 0.30);
+        topFill = withAlpha(c.dot, 0.30);
+        botFill = topFill;
         glyphColor = withAlpha(QColor(Qt::white), 0.5 * group);
     } else {
-        fill = mix(fill, close ? s_closeRed : c.accent, group);
+        topFill = mix(topFill, close ? s_closeTop : c.accentTop, group);
+        botFill = mix(botFill, close ? s_closeRed : c.accentBottom, group);
         const bool toggled = isCheckable() && isChecked() && type() != DecorationButtonType::Maximize;
         const qreal press = std::max(m_press * m_hover, toggled ? 1.0 : 0.0);
         if (press > 0) {
-            fill = darker(fill, 0.20 * press);
+            topFill = darker(topFill, 0.20 * press);
+            botFill = darker(botFill, 0.20 * press);
         }
     }
     painter->setPen(Qt::NoPen);
-    painter->setBrush(fill);
+    if (topFill == botFill) {
+        painter->setBrush(topFill);
+    } else {
+        QLinearGradient grad(dot.topLeft(), dot.bottomLeft());
+        grad.setColorAt(0.0, topFill);
+        grad.setColorAt(1.0, botFill);
+        painter->setBrush(grad);
+    }
     painter->drawEllipse(dot);
     paintGlyph(painter, glyph(), dot.center(), m.dotGlyph * dot.width() / m.dot, 2.4, glyphColor, 1.0 / deco->devicePixel());
 }

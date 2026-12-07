@@ -34,19 +34,22 @@ package = here.parent
 root = package.parents[2]
 
 # Everything below runs in a throw-away HOME, before Qt reads any of it.
-home = Path(tempfile.mkdtemp(prefix="pf-launcher-views-"))
-for key, sub in (("XDG_DATA_HOME", ".local/share"), ("XDG_CONFIG_HOME", ".config"), ("XDG_CACHE_HOME", ".cache")):
-    os.environ[key] = str(home / sub)
-    (home / sub).mkdir(parents=True)
-os.environ["HOME"] = str(home)
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+_LUXURY_MODE = len(sys.argv) >= 4 and sys.argv[1] == "--luxury-factor"
+home = None
+if not _LUXURY_MODE:
+    home = Path(tempfile.mkdtemp(prefix="pf-launcher-views-"))
+    for key, sub in (("XDG_DATA_HOME", ".local/share"), ("XDG_CONFIG_HOME", ".config"), ("XDG_CACHE_HOME", ".cache")):
+        os.environ[key] = str(home / sub)
+        (home / sub).mkdir(parents=True)
+    os.environ["HOME"] = str(home)
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-# Plasma 6.8 ignores /tmp/* in activity history by default. This isolated HOME contains
-# the folder fixture, so allow its events before starting the private activity manager.
-(home / ".config/kactivitymanagerd-pluginsrc").write_text(
-    "[Plugin-org.kde.ActivityManager.Resources.Scoring]\n"
-    "url-filters=\n"
-)
+    # Plasma 6.8 ignores /tmp/* in activity history by default. This isolated HOME contains
+    # the folder fixture, so allow its events before starting the private activity manager.
+    (home / ".config/kactivitymanagerd-pluginsrc").write_text(
+        "[Plugin-org.kde.ActivityManager.Resources.Scoring]\n"
+        "url-filters=\n"
+    )
 
 import dbus  # noqa: E402
 from PySide6.QtCore import Q_ARG, Q_RETURN_ARG, QMetaObject, QObject, QUrl, Qt, Slot  # noqa: E402
@@ -90,16 +93,561 @@ class I18n(QObject):
         return text
 
     @Slot(str, str, result=str)
-    def i18nc(self, context, text):
-        return text
-
     @Slot(str, str, "QVariant", result=str)
-    def i18nc(self, context, text, a):  # noqa: F811
-        return subst(text, [a])
+    @Slot(str, str, "QVariant", "QVariant", result=str)
+    def i18nc(self, context, text, *args):
+        return subst(text, args)
 
     @Slot(str, str, str, int, result=str)
     def i18ncp(self, context, singular, plural, n):
         return subst(singular if n == 1 else plural, [n])
+
+
+def _lin(ch):
+    return ch / 12.92 if ch <= 0.03928 else ((ch + 0.055) / 1.055) ** 2.4
+
+
+def _rgb(col):
+    s = str(col).strip()
+    if len(s) == 9 and s.startswith("#"):
+        s = "#" + s[3:]
+    s = s.lstrip("#")
+    return tuple(int(s[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+
+
+def _contrast(a, b):
+    la = 0.2126 * _lin(_rgb(a)[0]) + 0.7152 * _lin(_rgb(a)[1]) + 0.0722 * _lin(_rgb(a)[2])
+    lb = 0.2126 * _lin(_rgb(b)[0]) + 0.7152 * _lin(_rgb(b)[1]) + 0.0722 * _lin(_rgb(b)[2])
+    if la < lb:
+        la, lb = lb, la
+    return (la + 0.05) / (lb + 0.05)
+
+
+LUXURY_HARNESS = """
+import QtQuick
+import QtQuick.Shapes
+import QtQuick.Window
+import org.kde.plasma.core as PlasmaCore
+
+Window {
+    id: host
+    width: 720
+    height: 760
+    visible: true
+
+    property bool darkMode: false
+    property color customAccent: "#2f6fdf"
+
+    ListModel {
+        id: emptyModel
+        function trigger(i, a, b) { return false }
+        function isFavorite(id) { return false }
+    }
+
+    ListModel {
+        id: pinnedAppsModel
+        ListElement {
+            display: "Files"
+            description: "File manager"
+            decoration: "system-file-manager"
+            favoriteId: "applications:org.kde.dolphin.desktop"
+            url: "file:///usr/share/applications/org.kde.dolphin.desktop"
+        }
+        function trigger(i, a, b) { return false }
+        function isFavorite(id) { return true }
+    }
+
+    ListModel {
+        id: recentDocsProbeModel
+        ListElement {
+            display: "Notes.txt"
+            description: "/Documents"
+            favoriteId: "doc:notes.txt"
+            url: "doc:notes.txt"
+        }
+        function trigger(i, a, b) { return false }
+        function isFavorite(id) { return false }
+    }
+
+    QtObject {
+        id: mockLauncher
+        property rect availableScreenRect: Qt.rect(0, 0, 1440, 900)
+        property var favoritesModel: pinnedAppsModel
+        property var recentDocsModel: recentDocsProbeModel
+        property var recentAppsModel: emptyModel
+        property var frequentAppsModel: emptyModel
+        property var placesModel: emptyModel
+        property var recentFoldersModel: emptyModel
+        property var runnerModel: QtObject { property int count: 0; function modelForRow(i) { return null } }
+        property var rootModel: QtObject { function modelForRow(i) { return null } }
+        property var chips: [
+            { key: "all", label: "All", row: -1, view: "home" },
+            { key: "recentapps", label: "Recent", row: -1, view: "history" },
+            { key: "places", label: "Places", row: -1, view: "places" }
+        ]
+        property bool designLabels: false
+        property bool showRecommended: true
+        property bool menuOpen: true
+        property string searchText: ""
+        function close() { launcherWin.visible = false }
+        function allAppsModel() { return emptyModel }
+        function openActionMenu() {}
+        function formatAge(date) { return "" }
+        function dockApplet() { return null }
+        function dragInsideCard() {}
+        function dragLeftCard() {}
+        function noteResults(c) {}
+    }
+
+    FusionColors {
+        id: pal
+        dark: host.darkMode
+        accent: host.customAccent
+    }
+    FusionMetrics {
+        id: metrics
+    }
+    LauncherWindow {
+        id: launcherWin
+        launcher: mockLauncher
+        cardWanted: true
+        visible: false
+    }
+    LauncherCard {
+        id: card
+        width: 680
+        height: 700
+        focus: true
+        launcher: mockLauncher
+        pal: pal
+        metrics: metrics
+    }
+    RoundButton {
+        id: roundNormalProbe
+        x: 684
+        y: 16
+        pal: pal
+        glyph: "power"
+        text: "Sleep"
+    }
+    RoundButton {
+        id: roundDangerProbe
+        x: 684
+        y: 64
+        pal: pal
+        glyph: "power"
+        text: "Shut Down"
+        danger: true
+    }
+    Chip {
+        id: circleChipProbe
+        x: 684
+        y: 112
+        width: 30
+        height: 30
+        pal: pal
+        metrics: metrics
+        text: ""
+        selected: false
+    }
+
+    function find(item, pred) {
+        if (!item) return null;
+        if (pred(item)) return item;
+        for (let i = 0; i < item.children.length; ++i) {
+            const f = find(item.children[i], pred);
+            if (f) return f;
+        }
+        return null;
+    }
+
+    function colorInfo() {
+        return JSON.stringify({
+            muted: String(pal.muted),
+            placeholder: String(pal.placeholder),
+            accent: String(pal.accentFill),
+            hasMotion: pal.motion !== undefined && pal.motion !== null,
+            hasChipTop: pal.chipTop !== undefined,
+            hasChipRim: pal.chipRim !== undefined,
+            hasTileHoverTop: pal.tileHoverTop !== undefined,
+            hasRoundTop: pal.roundTop !== undefined
+        });
+    }
+
+    function windowContract() {
+        return JSON.stringify({
+            standardBg: launcherWin.backgroundHints === PlasmaCore.Dialog.StandardBackground,
+            hideOnDeactivate: launcherWin.hideOnWindowDeactivate === true,
+            opacity: launcherWin.opacity,
+            visible: launcherWin.visible,
+            hasMotion: launcherWin.motion !== undefined && launcherWin.motion !== null,
+            hasCard: launcherWin.card !== null
+        });
+    }
+
+    function openWindowNow() {
+        launcherWin.visible = true;
+    }
+
+    function closeWindowNow() {
+        mockLauncher.close();
+        return !launcherWin.visible;
+    }
+
+    function cardMotionState() {
+        return JSON.stringify({
+            clip: card.clip,
+            view: card.view,
+            hasRevealProp: card.revealOffset !== undefined,
+            revealOffset: card.revealOffset !== undefined ? card.revealOffset : 0,
+            hasViewSlideProp: card.viewSlideOffset !== undefined,
+            viewSlideOffset: card.viewSlideOffset !== undefined ? card.viewSlideOffset : 0,
+            motionReduced: pal.motion ? pal.motion.reduced : false,
+            toggleMs: pal.motion ? pal.motion.toggle : -1
+        });
+    }
+
+    function playRevealNow() {
+        card.playReveal();
+        return "true";
+    }
+
+    function switchToChip(idx) {
+        card.selectChip(idx);
+        return "true";
+    }
+
+    function goToView(v) {
+        card.view = v;
+        return "true";
+    }
+
+    function goHomeNow() {
+        card.goHome();
+        return "true";
+    }
+
+    function _findRimChild(bg) {
+        if (!bg || !bg.children) return null;
+        for (let i = 0; i < bg.children.length; ++i) {
+            const c = bg.children[i];
+            if (!c) continue;
+            if (c.objectName && c.objectName.indexOf("Rim") !== -1) return c;
+            if (c.y === 1 && c.height === 1) return c;
+            for (let j = 0; j < (c.children ? c.children.length : 0); ++j) {
+                const gc = c.children[j];
+                if (gc && gc.preferredRendererType !== undefined) return c;
+            }
+        }
+        return null;
+    }
+
+    function _inspectRim(rim, parentRect, borderOverride) {
+        if (!rim || !parentRect) return { exists: false };
+        const pr = parentRect.radius !== undefined ? parentRect.radius : 0;
+        const pb = borderOverride !== undefined ? borderOverride
+                 : (parentRect.border && parentRect.border.width > 0 && parentRect.border.color && parentRect.border.color.a > 0.001)
+                 ? parentRect.border.width : 0;
+        let shapeChild = null;
+        if (rim.children) {
+            for (let i = 0; i < rim.children.length; ++i) {
+                const c = rim.children[i];
+                if (c && c.preferredRendererType !== undefined) {
+                    shapeChild = c;
+                    break;
+                }
+            }
+        }
+        const isShape = rim.preferredRendererType !== undefined || shapeChild !== null;
+        const sc = shapeChild || (rim.preferredRendererType !== undefined ? rim : null);
+        const curveRenderer = isShape && sc.preferredRendererType === Shape.CurveRenderer;
+        let pathStr = "";
+        if (sc && sc.data) {
+            for (let i = 0; i < sc.data.length; ++i) {
+                const sp = sc.data[i];
+                if (sp && sp.pathElements && sp.pathElements.length > 0 && sp.pathElements[0].path !== undefined) {
+                    pathStr = String(sp.pathElements[0].path);
+                    break;
+                }
+            }
+        }
+        const rimInset = rim.inset !== undefined ? rim.inset : 0;
+        const effX = sc ? rim.x + sc.x : rim.x;
+        const effY = sc ? rim.y + sc.y : rim.y;
+        const effW = sc ? sc.width : rim.width;
+        const effR = Math.max(0, (rim.radius !== undefined ? rim.radius : 0) - rimInset);
+        const chordMin = pr > 0.5 ? Math.ceil(pr - Math.sqrt(Math.max(0, 2 * pr - 1))) : 0;
+        const inside = isShape
+            ? (effX >= pb - 0.01 && effY >= pb - 0.01 && effX + effW <= parentRect.width - pb + 0.01
+               && effR <= Math.max(0, pr - pb) + 0.01 && rimInset >= pb - 0.01
+               && curveRenderer && pathStr.indexOf("A ") !== -1)
+            : (rim.x >= chordMin + pb - 0.01 && rim.x + rim.width <= parentRect.width - chordMin - pb + 0.01 && rim.y >= pb);
+        return {
+            exists: true,
+            visible: rim.visible,
+            isShape: isShape,
+            curveRenderer: curveRenderer,
+            hasArc: pathStr.indexOf("A ") !== -1,
+            x: effX,
+            y: effY,
+            width: effW,
+            height: rim.height,
+            inset: rimInset,
+            radius: effR,
+            parentRadius: pr,
+            borderWidth: pb,
+            chordMin: chordMin,
+            inside: inside
+        };
+    }
+
+    function rimSuiteInfo() {
+        const chips = [];
+        (function walkChips(it) {
+            if (!it) return;
+            if (it.drawnHeight !== undefined && it.selected !== undefined && it.visible) chips.push(it);
+            for (let i = 0; i < (it.children ? it.children.length : 0); ++i) walkChips(it.children[i]);
+        })(card);
+        const chipSel = chips.find(c => c.selected) || chips[0];
+        const chipUnsel = chips.find(c => !c.selected) || chips[0];
+        const pillBtn = find(card, i => i.back !== undefined && i.visible && i.width > 0);
+
+        const tile = find(card, i => i.calendarTile !== undefined && i.visible && i.width > 0);
+        if (card.primaryGrid()) card.primaryGrid().focusFirst();
+        const tileBg = tile ? find(tile, i => i.shown !== undefined && i.radius === 14) : null;
+
+        const docRim = find(card, i => i.objectName === "docTypeTileRim" && i.visible);
+        const typeTile = docRim ? docRim.parent : null;
+
+        return JSON.stringify({
+            roundNormal: _inspectRim(_findRimChild(roundNormalProbe.background), roundNormalProbe.background),
+            roundDanger: _inspectRim(_findRimChild(roundDangerProbe.background), roundDangerProbe.background),
+            chipSelected: chipSel ? _inspectRim(_findRimChild(chipSel.background), chipSel.background) : { exists: false },
+            chipUnselected: chipUnsel ? _inspectRim(_findRimChild(chipUnsel.background), chipUnsel.background) : { exists: false },
+            circleChip: _inspectRim(_findRimChild(circleChipProbe.background), circleChipProbe.background),
+            pillButton: pillBtn ? _inspectRim(_findRimChild(pillBtn.background), pillBtn.background) : { exists: false },
+            appTile: tileBg ? _inspectRim(_findRimChild(tileBg), tileBg) : { exists: false },
+            docTile: docRim && typeTile ? _inspectRim(docRim, typeTile, 0) : { exists: false }
+        });
+    }
+
+    function firstChipInfo() {
+        const c = find(card, i => i.selected !== undefined && i.visible && i.width > 0);
+        if (!c) return "{}";
+        const pt = c.mapToItem(host.contentItem, c.width / 2, c.height / 2);
+        return JSON.stringify({
+            x: Math.round(pt.x), y: Math.round(pt.y),
+            scale: c.scale, bgScale: c.background ? c.background.scale : 1
+        });
+    }
+
+    function firstTileInfo() {
+        const t = find(card, i => i.calendarTile !== undefined && i.visible && i.width > 0);
+        if (!t) return "{}";
+        const pt = t.mapToItem(host.contentItem, t.width / 2, t.height / 2);
+        return JSON.stringify({
+            x: Math.round(pt.x), y: Math.round(pt.y),
+            scale: t.pressScale !== undefined ? t.pressScale : t.scale
+        });
+    }
+}
+"""
+
+
+def run_luxury_factor(factor, stage_dir):
+    from PySide6.QtCore import QPoint, Qt
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    _keep = app
+    qml_warnings = []
+    engine = QQmlEngine()
+    engine.warnings.connect(lambda errs: qml_warnings.extend(e.toString() for e in errs))
+    engine.rootContext().setContextObject(I18n(engine))
+
+    stage_ui = Path(stage_dir) / "contents" / "ui"
+    with tempfile.NamedTemporaryFile(dir=stage_ui, suffix="_lux_harness.qml", mode="w", delete=False) as tf:
+        tf.write(LUXURY_HARNESS)
+        harness_path = Path(tf.name)
+    try:
+        comp = QQmlComponent(engine, QUrl.fromLocalFile(str(harness_path)))
+        host = comp.create()
+        if host is None:
+            errs = "; ".join(e.toString() for e in comp.errors())
+            raise AssertionError(f"factor {factor}: luxury launcher harness failed: {errs}")
+        QTest.qWait(100)
+
+        def jcall(fn, *args):
+            raw = QMetaObject.invokeMethod(host, fn, Qt.DirectConnection, Q_RETURN_ARG("QVariant"),
+                                           *[Q_ARG("QVariant", a) for a in args])
+            return json.loads(raw.toVariant() if hasattr(raw, "toVariant") else raw)
+
+        wait_for(lambda: jcall("windowContract")["hasCard"], "LauncherWindow async cardLoader did not finish")
+
+        # Static source checks on launcher
+        if factor == 1:
+            main_src = (package / "contents/ui/main.qml").read_text(encoding="utf-8")
+            win_src = (package / "contents/ui/LauncherWindow.qml").read_text(encoding="utf-8")
+            card_src = (package / "contents/ui/LauncherCard.qml").read_text(encoding="utf-8")
+            tile_src = (package / "contents/ui/AppTile.qml").read_text(encoding="utf-8")
+            chip_src = (package / "contents/ui/Chip.qml").read_text(encoding="utf-8")
+            round_src = (package / "contents/ui/RoundButton.qml").read_text(encoding="utf-8")
+            pill_src = (package / "contents/ui/PillButton.qml").read_text(encoding="utf-8")
+            doc_src = (package / "contents/ui/DocItem.qml").read_text(encoding="utf-8")
+            check("launcherWindow.visible = false;" in main_src,
+                  "main.qml close() sets launcherWindow.visible = false synchronously")
+            check("emphasizedCurve" in win_src and "motion.toggle" in win_src,
+                  "LauncherWindow.qml animates reveal using emphasizedCurve within motion.toggle")
+            check("emphasizedCurve" in card_src and "standardCurve" in card_src,
+                  "LauncherCard.qml binds emphasizedCurve for reveal and standardCurve for view slide")
+            check("tactileCurve" in tile_src and "0.95" in tile_src,
+                  "AppTile.qml binds tactileCurve and compresses at 0.95")
+            check("tactileCurve" in chip_src and "0.95" in chip_src,
+                  "Chip.qml binds tactileCurve and compresses at 0.95")
+            check("FusionSpecularRim" in round_src or "Shape.CurveRenderer" in round_src,
+                  "RoundButton.qml uses Shape.CurveRenderer top crescent")
+            for label, src in (("Chip", chip_src), ("PillButton", pill_src), ("AppTile", tile_src), ("DocItem", doc_src)):
+                has_rim = ("FusionSpecularRim" in src or "Shape.CurveRenderer" in src)
+                check(has_rim, f"{label}.qml uses curved FusionSpecularRim crescent")
+
+        # FusionColors Light contrast and clamped custom accent
+        cinfo = jcall("colorInfo")
+        check(cinfo["hasMotion"] and cinfo["hasChipTop"] and cinfo["hasChipRim"]
+              and cinfo["hasTileHoverTop"] and cinfo["hasRoundTop"],
+              f"factor {factor}: FusionColors exposes Motion and luxury Light/Dark surface tokens ({cinfo})")
+        check(_contrast(cinfo["muted"], "#f4f6fc") >= 4.5 and _contrast(cinfo["placeholder"], "#f4f6fc") >= 4.5,
+              f"factor {factor}: FusionColors Light muted/placeholder achieve >= 4.5:1 ({cinfo['muted']}, {cinfo['placeholder']})")
+        host.setProperty("customAccent", "#cfe3ff")
+        QTest.qWait(10)
+        clamped = jcall("colorInfo")
+        check(_contrast("#ffffff", clamped["accent"]) >= 4.5,
+              f"factor {factor}: FusionColors clamps pale custom accent for >= 4.5:1 white text ({clamped['accent']})")
+        host.setProperty("customAccent", "#2f6fdf")
+
+        # LauncherWindow StandardBackground, hideOnWindowDeactivate, synchronous close, <= 300ms reveal
+        w0 = jcall("windowContract")
+        check(w0["standardBg"] and w0["hideOnDeactivate"] and w0["hasMotion"],
+              f"factor {factor}: LauncherWindow keeps StandardBackground, hideOnWindowDeactivate, Motion ({w0})")
+        QMetaObject.invokeMethod(host, "openWindowNow", Qt.DirectConnection)
+        if factor == 1:
+            QTest.qWait(30)
+            w_mid = jcall("windowContract")
+            check(w_mid["visible"] and w_mid["opacity"] < 0.99,
+                  f"factor 1: LauncherWindow animates opacity open (mid={w_mid['opacity']})")
+            QTest.qWait(220)
+            w_done = jcall("windowContract")
+            check(w_done["opacity"] > 0.99,
+                  f"factor 1: LauncherWindow settles inside 300 ms launcher_settled_ms ({w_done})")
+        else:
+            w_red = jcall("windowContract")
+            check(w_red["visible"] and abs(w_red["opacity"] - 1.0) < 0.01,
+                  f"factor 0: LauncherWindow snaps to opacity 1.0 synchronously ({w_red})")
+        closed_sync = QMetaObject.invokeMethod(host, "closeWindowNow", Qt.DirectConnection, Q_RETURN_ARG("QVariant"))
+        check(bool(closed_sync.toVariant() if hasattr(closed_sync, "toVariant") else closed_sync) is True,
+              f"factor {factor}: close() hides LauncherWindow synchronously (0 ms)")
+
+        # LauncherCard unclipped reveal (+8px + opacity, emphasizedCurve) & view switch (8px standardCurve)
+        cm = jcall("cardMotionState")
+        check(cm["clip"] is False and cm["hasRevealProp"] and cm["hasViewSlideProp"],
+              f"factor {factor}: LauncherCard stays unclipped and exposes reveal/viewSlide offsets ({cm})")
+        jcall("playRevealNow")
+        if factor == 1:
+            QTest.qWait(30)
+            cm_mid = jcall("cardMotionState")
+            check(cm_mid["revealOffset"] > 0.1,
+                  f"factor 1: LauncherCard reveal starts from +8 px translate ({cm_mid})")
+            QTest.qWait(200)
+            cm_end = jcall("cardMotionState")
+            check(abs(cm_end["revealOffset"]) < 0.1,
+                  f"factor 1: LauncherCard reveal settles to 0 within 300 ms ({cm_end})")
+        else:
+            cm_red = jcall("cardMotionState")
+            check(abs(cm_red["revealOffset"]) < 0.01,
+                  f"factor 0: LauncherCard reveal snaps synchronously ({cm_red})")
+
+        jcall("switchToChip", 1)
+        if factor == 1:
+            QTest.qWait(30)
+            vs_mid = jcall("cardMotionState")
+            check(vs_mid["viewSlideOffset"] > 0.1,
+                  f"factor 1: LauncherCard chip 0->1 slides forward via standardCurve ({vs_mid})")
+            QTest.qWait(200)
+            vs_end = jcall("cardMotionState")
+            check(abs(vs_end["viewSlideOffset"]) < 0.1,
+                  f"factor 1: LauncherCard view slide settles to 0 ({vs_end})")
+        else:
+            vs_red = jcall("cardMotionState")
+            check(abs(vs_red["viewSlideOffset"]) < 0.01,
+                  f"factor 0: LauncherCard view switch snaps synchronously ({vs_red})")
+        jcall("switchToChip", 0)
+        QTest.qWait(200 if factor == 1 else 20)
+
+        # goHome() from "apps" and "recent" must slide backwards (-1, negative offset -> 0)
+        for vname in ("apps", "recent"):
+            jcall("goToView", vname)
+            QTest.qWait(200 if factor == 1 else 20)
+            jcall("goHomeNow")
+            if factor == 1:
+                QTest.qWait(25)
+                gh_mid = jcall("cardMotionState")
+                check(gh_mid["viewSlideOffset"] < -0.1,
+                      f"factor 1: goHome() from {vname} slides backwards (-1) ({gh_mid})")
+                QTest.qWait(200)
+                gh_end = jcall("cardMotionState")
+                check(abs(gh_end["viewSlideOffset"]) < 0.1,
+                      f"factor 1: goHome() from {vname} settles to 0 ({gh_end})")
+            else:
+                gh_red = jcall("cardMotionState")
+                check(abs(gh_red["viewSlideOffset"]) < 0.01,
+                      f"factor 0: goHome() from {vname} snaps synchronously ({gh_red})")
+
+        # Specular rim containment & curved Shape assertions in both Light & Dark
+        host.requestActivate()
+        QTest.qWaitForWindowExposed(host)
+        tl_pt = jcall("firstTileInfo")
+        QTest.mouseMove(host, QPoint(tl_pt["x"], tl_pt["y"]))
+        QTest.qWait(40)
+        for dark_flag, mode_name in ((False, "Light"), (True, "Dark")):
+            host.setProperty("darkMode", dark_flag)
+            QTest.qWait(40)
+            rims = jcall("rimSuiteInfo")
+            for k in ("roundNormal", "roundDanger"):
+                r = rims[k]
+                check(r["exists"] and r["visible"] and r["isShape"] and r["curveRenderer"] and r["hasArc"] and r["inside"],
+                      f"factor {factor} ({mode_name}): {k} renders curved Shape crescent inside circle ({r})")
+            for k in ("chipSelected", "chipUnselected", "circleChip", "pillButton", "appTile", "docTile"):
+                r = rims[k]
+                check(r["exists"] and r["visible"] and r["inside"],
+                      f"factor {factor} ({mode_name}): {k} specular rim stays inside rounded bounds ({r})")
+        host.setProperty("darkMode", False)
+        QTest.qWait(20)
+
+        # Chip and AppTile 0.95 press scale
+        ch = jcall("firstChipInfo")
+        QTest.mousePress(host, Qt.LeftButton, Qt.NoModifier, QPoint(ch["x"], ch["y"]))
+        QTest.qWait(140 if factor == 1 else 10)
+        ch_down = jcall("firstChipInfo")
+        check(abs(min(ch_down["scale"], ch_down["bgScale"]) - 0.95) < 0.01,
+              f"factor {factor}: Chip compresses to 0.95 on press ({ch_down})")
+        QTest.mouseRelease(host, Qt.LeftButton, Qt.NoModifier, QPoint(ch["x"], ch["y"]))
+        QTest.qWait(140 if factor == 1 else 10)
+
+        tl = jcall("firstTileInfo")
+        QTest.mousePress(host, Qt.LeftButton, Qt.NoModifier, QPoint(tl["x"], tl["y"]))
+        QTest.qWait(140 if factor == 1 else 10)
+        tl_down = jcall("firstTileInfo")
+        check(abs(tl_down["scale"] - 0.95) < 0.01,
+              f"factor {factor}: AppTile compresses to 0.95 on press ({tl_down})")
+        QTest.mouseRelease(host, Qt.LeftButton, Qt.NoModifier, QPoint(tl["x"], tl["y"]))
+        QTest.qWait(140 if factor == 1 else 10)
+
+        check(not qml_warnings, f"factor {factor}: zero QML warnings in luxury launcher harness ({qml_warnings!r})")
+    finally:
+        harness_path.unlink(missing_ok=True)
+    print(f"launcher luxury (factor {factor}): {checks} checks passed")
+    return 0
+
+
+if __name__ == "__main__" and len(sys.argv) >= 4 and sys.argv[1] == "--luxury-factor":
+    sys.exit(run_luxury_factor(int(sys.argv[2]), sys.argv[3]))
 
 
 # The test apps, known to KService (Kicker drops history entries of apps it cannot find).
@@ -123,7 +671,8 @@ if not bus.isConnected():
     raise SystemExit("no session bus; run under dbus-run-session")
 if bus.interface().isServiceRegistered("org.kde.plasmashell").value():
     raise SystemExit("Run on a fresh private bus; refusing a live desktop bus")
-kamd_path = next((p for p in ("/usr/libexec/kactivitymanagerd", "/usr/lib/kactivitymanagerd/kactivitymanagerd",
+kamd_path = next((p for p in ("/usr/libexec/kactivitymanagerd", "/usr/lib/kactivitymanagerd",
+                              "/usr/lib/kactivitymanagerd/kactivitymanagerd",
                               "/usr/lib/x86_64-linux-gnu/libexec/kactivitymanagerd") if os.path.exists(p)), None)
 if kamd_path is None:
     raise SystemExit("kactivitymanagerd is not installed")
@@ -687,6 +1236,19 @@ QtObject {
     chips = json.loads(call(win, "chipSizes"))
     check(len(chips) >= 3 and all(w >= 44 and h >= 44 for w, h in chips),
           "touch mode: the category chips reach 44 x 44 (%r)" % (chips,))
+
+    # Task 6 luxury surfaces, Light WCAG contrast, unclipped reveal, view slide, and 0.95 press scale
+    # tested under both AnimationDurationFactor=1 and AnimationDurationFactor=0.
+    for factor in (1, 0):
+        cfg = tempfile.mkdtemp(prefix=f"pf-launcher-lux-f{factor}-")
+        try:
+            (Path(cfg) / "kdeglobals").write_text(f"[KDE]\nAnimationDurationFactor={factor}\n", encoding="utf-8")
+            env = dict(os.environ, XDG_CONFIG_HOME=cfg, QT_QUICK_CONTROLS_STYLE="org.kde.desktop")
+            proc = subprocess.run([sys.executable, __file__, "--luxury-factor", str(factor), str(stage)],
+                                  env=env, check=False)
+            check(proc.returncode == 0, f"launcher luxury checks (factor {factor}) passed")
+        finally:
+            shutil.rmtree(cfg, ignore_errors=True)
 
     print(f"views: {checks} checks passed")
 finally:

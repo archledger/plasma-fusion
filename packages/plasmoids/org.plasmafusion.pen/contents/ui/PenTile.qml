@@ -13,11 +13,55 @@ T.AbstractButton {
     required property FusionMetrics metrics
     required property FusionAccent tint
     required property color ink
+    Motion {
+        id: fallbackMotion
+    }
+    property Motion motion: fallbackMotion
     property string iconPath: ""
     property string subtitle: ""
     property bool primary: false
 
     readonly property color fg: primary ? tint.fillText : ink
+    readonly property bool _defaultSapphire: Math.abs(tint.fill.r - 47 / 255) < 0.02
+                                          && Math.abs(tint.fill.g - 111 / 255) < 0.02
+                                          && Math.abs(tint.fill.b - 223 / 255) < 0.02
+    readonly property color primaryTop: _defaultSapphire && tint.luminance(fg) >= 0.5
+                                        ? "#3271df"
+                                        : clampContrastBg(Qt.tint(tint.fill, Qt.rgba(1, 1, 1, 0.06)), fg, 4.55)
+    readonly property color primaryBottom: _defaultSapphire && tint.luminance(fg) >= 0.5
+                                           ? "#2864cc"
+                                           : clampContrastBg(Qt.darker(tint.fill, 1.12), fg, 4.55)
+
+    function clampContrastBg(bg: color, textColor: color, minRatio: real): color {
+        if (tint.contrast(bg, textColor) >= minRatio) {
+            return bg;
+        }
+        const target = tint.luminance(textColor) >= 0.5
+                     ? Qt.rgba(11 / 255, 14 / 255, 24 / 255, 1)
+                     : Qt.rgba(1, 1, 1, 1);
+        let lo = 0.0;
+        let hi = 1.0;
+        for (let i = 0; i < 16; ++i) {
+            const mid = (lo + hi) * 0.5;
+            const cand = Qt.rgba(
+                bg.r * (1.0 - mid) + target.r * mid,
+                bg.g * (1.0 - mid) + target.g * mid,
+                bg.b * (1.0 - mid) + target.b * mid,
+                bg.a
+            );
+            if (tint.contrast(cand, textColor) >= minRatio) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        return Qt.rgba(
+            bg.r * (1.0 - hi) + target.r * hi,
+            bg.g * (1.0 - hi) + target.g * hi,
+            bg.b * (1.0 - hi) + target.b * hi,
+            bg.a
+        );
+    }
 
     implicitHeight: metrics.px(96)
     hoverEnabled: true
@@ -28,8 +72,44 @@ T.AbstractButton {
 
     background: Rectangle {
         radius: tile.metrics.px(16)
-        color: tile.primary ? tile.tint.fill : Qt.rgba(tile.ink.r, tile.ink.g, tile.ink.b, tile.down ? 0.16 : tile.hovered ? 0.12 : 0.08)
-        opacity: tile.primary && tile.down ? 0.85 : 1
+        border.width: !tile.primary && !tile.tint.dark ? 1 : 0
+        border.color: Qt.rgba(20 / 255, 24 / 255, 39 / 255, 0.09)
+        opacity: tile.primary && tile.down ? 0.88 : 1
+        scale: tile.down ? 0.95 : 1
+        Behavior on scale {
+            enabled: tile.motion.animate
+            NumberAnimation {
+                duration: tile.motion.pressScale
+                easing.type: tile.motion.bezierEasing
+                easing.bezierCurve: tile.motion.tactileCurve
+            }
+        }
+        gradient: Gradient {
+            GradientStop {
+                position: 0.0
+                color: tile.primary ? tile.primaryTop
+                     : (tile.tint.dark ? Qt.rgba(1, 1, 1, tile.down ? 0.17 : tile.hovered ? 0.14 : 0.10)
+                                       : (tile.down ? Qt.rgba(232 / 255, 237 / 255, 247 / 255, 0.94)
+                                                    : tile.hovered ? Qt.rgba(1, 1, 1, 0.98) : Qt.rgba(1, 1, 1, 0.92)))
+            }
+            GradientStop {
+                position: 1.0
+                color: tile.primary ? tile.primaryBottom
+                     : (tile.tint.dark ? Qt.rgba(1, 1, 1, tile.down ? 0.13 : tile.hovered ? 0.10 : 0.07)
+                                       : (tile.down ? Qt.rgba(224 / 255, 231 / 255, 245 / 255, 0.90)
+                                                    : tile.hovered ? Qt.rgba(237 / 255, 241 / 255, 250 / 255, 0.94) : Qt.rgba(244 / 255, 246 / 255, 252 / 255, 0.88)))
+            }
+        }
+
+        FusionSpecularRim {
+            objectName: "penTileRim"
+            anchors.fill: parent
+            radius: parent.radius
+            inset: parent.border.width
+            color: tile.primary ? Qt.rgba(1, 1, 1, 0.24)
+                 : (tile.tint.dark ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(1, 1, 1, 0.95))
+            visible: !tile.down
+        }
 
         Rectangle {
             anchors.fill: parent

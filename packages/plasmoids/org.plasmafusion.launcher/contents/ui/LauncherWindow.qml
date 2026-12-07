@@ -27,8 +27,27 @@ PlasmaCore.Dialog {
     readonly property string framePrefix: frameItem && frameItem.usedPrefix !== undefined ? frameItem.usedPrefix : ""
     // The card once it is built (null before).
     readonly property LauncherCard card: cardLoader.item as LauncherCard
+    readonly property alias motion: colors.motion
     property bool cardWanted: false
     signal cardReady()
+
+    onVisibleChanged: {
+        if (visible) {
+            if (colors.motion.animate) {
+                opacity = 0;
+                revealOpacityAnim.restart();
+            } else {
+                revealOpacityAnim.stop();
+                opacity = 1;
+            }
+            if (card) {
+                card.playReveal();
+            }
+        } else {
+            revealOpacityAnim.stop();
+            opacity = 1;
+        }
+    }
 
     type: PlasmaCore.Dialog.AppletPopup
     location: PlasmaCore.Types.Floating
@@ -70,6 +89,17 @@ PlasmaCore.Dialog {
         Kirigami.Theme.colorSet: Kirigami.Theme.Window
         Kirigami.Theme.inherit: false
 
+        NumberAnimation {
+            id: revealOpacityAnim
+            target: window
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: colors.motion.toggle
+            easing.type: colors.motion.bezierEasing
+            easing.bezierCurve: colors.motion.emphasizedCurve
+        }
+
         FusionMetrics {
             id: fusionMetrics
             area: window.launcher ? window.launcher.availableScreenRect : Qt.rect(0, 0, 1440, 900)
@@ -93,7 +123,12 @@ PlasmaCore.Dialog {
             focus: true
             active: window.cardWanted
             asynchronous: true
-            onLoaded: window.cardReady()
+            onLoaded: {
+                if (window.visible && card) {
+                    card.playReveal();
+                }
+                window.cardReady();
+            }
             sourceComponent: LauncherCard {
                 focus: true
                 launcher: window.launcher

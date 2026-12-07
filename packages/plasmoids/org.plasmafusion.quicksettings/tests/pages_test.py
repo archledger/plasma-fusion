@@ -241,6 +241,16 @@ Item {
             function openSettings() {}
             function setStatistics() {}
         }
+        property QtObject display: QtObject {
+            readonly property var displaysModel: ListModel {
+                ListElement { displayName: "eDP-1"; label: "Built-in screen"; brightness: 65; maxBrightness: 100 }
+            }
+            readonly property bool keyboardAvailable: true
+            readonly property int keyboardValue: 2
+            readonly property int keyboardMax: 3
+            function setDisplayBrightness(name, value) {}
+            function setKeyboardBrightness(value) {}
+        }
     }
     AudioPage {
         objectName: "audioPage"
@@ -262,6 +272,14 @@ Item {
         x: 800
         width: root.width
         height: root.height
+        backend: backend
+        pal: pal
+        metrics: metrics
+    }
+    DisplayPage {
+        objectName: "displayPage"
+        x: 1200
+        width: root.width
         backend: backend
         pal: pal
         metrics: metrics
@@ -524,6 +542,11 @@ check(slider is not None and slider.isVisible() and slider.isEnabled() and slide
       "the stream row's volume slider is enabled and 44 px tall (%s)" % (round(slider.height(), 1) if slider else None))
 touch_assert(root, find(root, "audioPage"), "the Audio page (Applications tab)")
 touch_assert(root, find(root, "devicesPage"), "the Devices page")
+display = find(root, "displayPage")
+touch_assert(root, display, "the Display page")
+pcts = [i for i in items(display) if i.property("text") and str(i.property("text")).endswith("%")]
+check(len(pcts) >= 2 and all((evaluated(i, "font.features") or {}).get("tnum") == 1 for i in pcts),
+      "DisplayPage percentage readouts set tabular numerals (tnum=1): %r" % [evaluated(i, "font.features") for i in pcts])
 touch_assert(root, find(root, "wifiPage"), "the Wi-Fi page")
 wifi = find(root, "wifiPage")
 for row in [i for i in items(wifi) if i.objectName() == "wifi-row"]:

@@ -141,7 +141,7 @@ hit area never ends under 44 (at 4/3: 52.5 and 44.25; at 1.325: 52.08 and 44.53)
 | Button circles | 28, 6 apart, 10 from the edge; glyph 13 | 36, 8 apart, 8 from the edge; glyph 16 |
 | Button hit areas | circle + gap (34) x bar height; app icon 32 | at least 44 wide (circle + gap = 44; the app icon's area is widened to 44) x bar height (44 or more) |
 | Close / maximize centre from the right | 24 / 58 | 26 / 70 |
-| App icon / title | 26 px / 14 px 800 (`[WM] activeFont`) | 28 px / 15 px 800 (the same font x 15/14) |
+| App icon / title | 26 px / 14 px 600 (`[WM] activeFont`) | 28 px / 15 px 600 (the same font x 15/14) |
 | `ShowOnHover` | fades in on hover | buttons always visible |
 | `LeftCircles` | 13 px dots, 7 apart, 12 from the left; colours and glyphs on hover | 36 px circles, 8 apart, 8 from the left (maximize centre 114 px from the left); glyphs always, the active window always in colour (close red, the others the accent) |
 | Snap trigger on maximize | hold (and hover with `SnapLayoutsOnHover=true`) | hold only (long press) |
@@ -227,14 +227,14 @@ take effect (cause not investigated); the one-rule file works on both window typ
 | Bottom corners 14 px with content clipped | `setBorderRadius(0, 0, 13, 13)`: KWin clips title bar and client (SDF, anti-aliased) |
 | Maximized: square, no shadow, no edge | radius 0, no outline, `setShadow(nullptr)`, decoration opaque |
 | Tiled: outer corners round, inner square ("Maximized and tiled", border-radius 0 0 0 6px / 0 0 6px 0) | top corners square; a bottom corner stays round only where its two sides lie on the work-area border (left half: bottom-left) |
-| 1 px edge, white 14 % / 8 % (spec 5; light rgba(20,24,39,.14/.08)) | KWin border outline outside the frame, opaque colour = edge over the scheme's Window background (#3b3f4e active dark), like the Aurorae part |
-| Shadow active 0 34 90 px 55 % black, inactive 0 24 60 px 35 % (spec 6; light MainLight rgba(20,24,39,.22/.14)) | Gaussian sigma = blur/2 of the window shape (frame + outline), reach 3 sigma, measured within 0.0074 alpha of the analytic CSS profile (preview check) |
+| 1 px edge, white 12 % / 8 % + active top 1 px specular rim 22 % (light rgba(20,24,39,.13/.09), top rim white 92 %) | KWin border outline outside the frame, opaque over the window background; active floating title bars add a clipped 1 px top specular hairline that fades with activation and disappears on maximized or flush tiled top edges |
+| Shadow active 0 20 46 px 48 % + 0 4 11 px 34 % black, inactive 0 10 28 px 26 % (light MainLight 0.15 + 0.09, inactive 0.09) | Dual-layer Gaussian (ambient + contact composited via `1 - (1 - a1)(1 - a2)`) for active windows; recessed single-layer shadow for inactive windows; verified against the analytic CSS profile |
 | App icon 26 px, 16 px from the left; 60 % on inactive windows (spec 1, :95) | the window icon, snapped to device pixels, opacity 0.6 + 0.4 x active |
-| Title 14 px ExtraBold, left, 10 px after the icon (spec 2) | `settings()->font()` = kdeglobals `[WM] activeFont` (Manrope 10.5 pt 800 = 14 px); colour = Header foreground active / inactive (#e8ebf4 / #8891aa), cross-faded; elided at the end with the title font |
+| Title 14 px SemiBold, left, 10 px after the icon (spec 2) | `settings()->font()` = kdeglobals `[WM] activeFont` (Manrope 10.5 pt 600 = 14 px); colour = Header foreground active / inactive (#e8ebf4 / #8891aa), cross-faded; elided at the end with the title font |
 | Buttons: 28 px circles 6 apart, 10 px from the right (spec 3), centred on y 24.5 (the board's 49 px row) | hit areas 34 px wide (circle + half gaps) and full bar height; the first/last one reaches the screen edge when maximized |
-| Rest fills white 10 % / 7 % (ink on light), glyph #e8ebf4 / #a3abc2 (Main.dc.html:94-96, 145-147) | same; close #D9434B with white glyph on the active window only |
-| Hover: accent fill, white glyph, 3 px ring rgba(91,157,255,.3) (:108); close red | accent = the window palette's Highlight (Selection background); ring = the scheme's DecorationHover (#5b9dff) at 30 %, red at 30 % for close; 150 ms ease |
-| Pressed | hover look under 20 % black, 80 ms |
+| Rest fills white 10 % / 7 % (ink on light), glyph #e8ebf4 / #a3abc2 (Main.dc.html:94-96, 145-147) | same; active close uses `#e04c54 -> #d9434b` vertical shading with white glyph and 22 % top glint |
+| Hover: accent vertical gradient `#3271DF -> #2864CC`, white glyph, 24 % top glint, 3 px ring rgba(91,157,255,.3) (:108); close red | accent = contrast-locked vertical stops derived from the window palette's Highlight; ring = the scheme's DecorationHover (#5b9dff) at 30 %, red at 30 % for close; calibrated cubic-Bezier `(0.22, 1.0, 0.36, 1.0)` curve, 150 ms |
+| Pressed | hover look darkened 20 % with inner top depression shadow (32 % dark / 14 % light) and suppressed top glint, 80 ms |
 | Glyphs: 13 px, stroke 1.8 in the 24 grid, round caps | the board paths; centred on a device-pixel centre so the minimize dash is one crisp row |
 | Buttons on the left (:116-125): 13 px circles 7 apart 12 px from the left, #8891aa, title centred | same; light #9aa0b2; inactive 40 % / 45 %; hovering any circle colours all three (close red, others accent) with 9 px white glyphs |
 | Resize area: invisible 8 px band, 16 px corners (spec 7) | `setResizeOnlyBorders(8)` on every free side (none when maximized in that direction); KDecoration makes the corner zones 2 x largeSpacing (~20 px) |
@@ -271,9 +271,9 @@ take effect (cause not investigated); the one-rule file works on both window typ
   logical pixel (`Shadow::elementSize` takes the tile sizes from the `DecorationShadow` geometry,
   `NinePatchOpenGL` samples it with `GL_LINEAR`, and there is no device-pixel-ratio path in
   kdecoration's `DecorationShadow`), so neither an @2x image nor a vector shadow can be handed to
-  KWin. The shadow is a Gaussian of sigma 45 (30 inactive) logical px, and its frame cut-out lies
-  1 px inside the window, under it; measured, the upscaling costs nothing visible (section "DECO-1
-  measurements").
+  KWin. The shadow uses a dual-layer Gaussian of sigma 23 ambient / 5.5 contact (14 inactive)
+  logical px, and its frame cut-out lies 1 px inside the window, under it; measured, the upscaling
+  costs nothing visible (section "DECO-1 measurements").
 
 ## Verification
 

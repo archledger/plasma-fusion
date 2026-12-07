@@ -29,10 +29,10 @@ stage/home/                      a HOME tree: .local/share, .local/libexec, .con
         |
         +--> per user:   tools/device/fusion-config.sh --install stage/home
         |                (backup, copy into ~/.local, configure the session, login check)
-        +--> system:     packaging/ -> six packages per channel (Copr, AUR, PPA, .debs, Nix),
+        +--> system:     packaging/ -> seven packages per channel (Copr, AUR, PPA, .debs, Nix),
                          installed by scripts/install.sh; each user runs plasma-fusion setup
 
-packages/{decoration,kcm,navigation}-cpp/  (C++, CMake)  -> their own RPMs, against KDE's libraries
+packages/{decoration,kcm,navigation,quicklook,copytext,style}-cpp/  (C++, CMake)  -> their own packages, against KDE's libraries
 tools/system/  (run as root)   login greeter styling, boot splash install
 ```
 
@@ -72,14 +72,15 @@ files: icon themes ([`parts/icons.md`](parts/icons.md)), cursor themes
 
 ### Compiled parts
 
-Four C++ plugins and two C++ programs, each with a CMake project, built in a Fedora 44 container
-(`tools/container/`) or by the `compiled` workflow ([`parts/ci.md`](parts/ci.md)). The decoration
-and the settings module have test tools in their `tests/` directories (an offline renderer, scripted
-private sessions):
+Five C++ plugins and two C++ programs, each with a CMake project, built in a Fedora 44 container
+(`tools/container/`) or by the `compiled` workflow ([`parts/ci.md`](parts/ci.md)). The decoration,
+widget style, and settings module have test tools in their `tests/` directories (an offline renderer,
+offscreen widget/QML renders, scripted private sessions):
 
 | Part | Loaded by | Bound to | Page |
 |---|---|---|---|
 | `packages/decoration-cpp`: KDecoration3 window decoration "Plasma Fusion" | KWin | KDecoration3 6.7 | [`decoration-cpp.md`](parts/decoration-cpp.md) |
+| `packages/style-cpp`: QProxyStyle Qt Widgets / QQC2 style "PlasmaFusion" | Qt Widgets apps, Kirigami (`qqc2-desktop-style`) | Qt 6, KF6 Config (`built-against/style`) | [`style-cpp.md`](parts/style-cpp.md) |
 | `packages/kcm-cpp`: settings module `kcm_plasmafusion` | System Settings | KDE Frameworks | [`kcm-cpp.md`](parts/kcm-cpp.md) |
 | `packages/navigation-cpp`: tablet gestures, a KWin effect derived from Plasma Mobile's task switcher | KWin | KWin's internal library, exact version | [`packages/navigation-cpp/README.md`](../packages/navigation-cpp/README.md) |
 | `packages/quicklook-cpp`: Quick Look, `plasma-fusion-quicklook` (a program; its service menu) | Dolphin (Space, context menu), the desktop's context menu | KDE Frameworks | [`quicklook-cpp.md`](parts/quicklook-cpp.md) |
@@ -112,7 +113,7 @@ and writes only below `$STAGE` (default `stage/home`), in the paths the naming t
   with `packaging/install-tree.sh` under `/usr/share` and the helper directory, with the polkit
   action and the `plasma-fusion` command. The compiled parts (`plasma-fusion-decoration`,
   `plasma-fusion-settings`, `plasma-fusion-navigation`, `plasma-fusion-quicklook`,
-  `plasma-fusion-copytext`) come from the same source, installed into Qt's plugin directories
+  `plasma-fusion-copytext`, `plasma-fusion-style`) come from the same source, installed into Qt's plugin directories
   (Quick Look: a program and a service menu; copy text: a program in the helper directory and its
   D-Bus service). `scripts/install.sh` picks the channel; each user runs
   `plasma-fusion setup` once ([`parts/system.md`](parts/system.md),

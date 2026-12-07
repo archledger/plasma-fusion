@@ -400,7 +400,7 @@ installed_kdecoration() {
 status() {
   local p f series kwin built installed full=no
   echo "Plasma Fusion $VERSION ($PF)"
-  for p in decoration settings navigation quicklook copytext; do
+  for p in decoration settings navigation quicklook copytext style; do
     if f=$(built_record "$p"); then
       built=$(tr '\n' ' ' <"$f" | sed 's/ $//')
       echo "  $p: installed, built against $built"

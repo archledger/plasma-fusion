@@ -14,6 +14,7 @@ app icons, and the build checks durations and accessible names.
 | `packages/common/FusionBackdrop.qml` | the "Tinted" glass material: a cached, blurred wallpaper plus a tint | EFFECTS 3.1, TABLET 4.1 |
 | `packages/common/FusionIconTile.qml` | an app icon with a neutral Fusion tile behind icons that have no Fusion tile | ADAPTIVE 5.4, fix 27 |
 | `packages/common/FusionShadow.qml` (+ `shaders/fusionshadow.frag`) | the soft drop shadow of a rounded box, one small shader; replaces QtQuick.Effects RectangularShadow | STRESS-1, 2026-10-01 |
+| `packages/common/FusionSpecularRim.qml` | curved top-edge specular crescent (`Shape.CurveRenderer`) hugging rounded/circular silhouettes | Stage 1 Luxury UI |
 | `packages/common/FusionWheelGuard.qml` | scroll safety: a page scroll passing over a wheel control does not change it | survey U8, 0.5.0 |
 | `tools/build-lib/shared-qml.sh` | copies the blocks a package uses into it at build time | |
 | `tools/checks/motion-lint.sh` | literal durations, endless loops, animations without a duration | EFFECTS 6.2 |
@@ -54,22 +55,34 @@ staged tree is byte-identical to the one before, except `FusionMetrics.qml` itse
 ```
 Motion { id: motion }
 Behavior on color { enabled: motion.animate; ColorAnimation { duration: motion.hover } }
-NumberAnimation { duration: motion.popupIn; easing.type: Easing.Bezier; easing.bezierCurve: motion.decelerate }
-NumberAnimation { duration: motion.popupOut; easing.type: motion.exitEasing }
+NumberAnimation { duration: motion.popupIn; easing.type: motion.bezierEasing; easing.bezierCurve: motion.emphasizedCurve }
+NumberAnimation { duration: motion.popupOut; easing.type: motion.bezierEasing; easing.bezierCurve: motion.exitCurve }
 SequentialAnimation { loops: motion.loops(3); NumberAnimation { duration: motion.pulse } ... }
 ```
 
 | Token | At factor 1 | Definition | Easing |
 |---|---|---|---|
 | `press` | 0 | state change in the same frame | |
-| `pressScale` | 80 | `shortDuration × 0.8` | `standardEasing` (OutCubic) |
-| `hover` | 100 | `shortDuration` | `standardEasing` |
-| `toggle` | 150 | `shortDuration × 1.5` | `standardEasing` |
-| `popupIn` | 200 | `longDuration` | `Easing.Bezier` with `decelerate` = [0, 0, 0, 1, 1, 1] |
-| `popupOut` | 150 | `longDuration × 0.75` | `exitEasing` (InCubic) |
-| `surface` | 250 | `longDuration × 1.25` (lock prompt: `scaled(surface, 1.2)` = 300) | `standardEasing` |
+| `pressScale` | 80 | `shortDuration × 0.8` | `standardEasing` (OutCubic) or `tactileCurve` |
+| `hover` | 100 | `shortDuration` | `standardEasing` or `tactileCurve` |
+| `toggle` | 150 | `shortDuration × 1.5` | `standardEasing` or `standardCurve` |
+| `popupIn` | 200 | `longDuration` | `bezierEasing` (`Easing.Bezier`) with `emphasizedCurve` (`decelerate`) = `[0.16, 1.0, 0.30, 1.0, 1, 1]` |
+| `popupOut` | 150 | `longDuration × 0.75` | `exitEasing` (InCubic) or `exitCurve` |
+| `surface` | 250 | `longDuration × 1.25` (lock prompt: `scaled(surface, 1.2)` = 300) | `standardEasing` or `emphasizedCurve` |
 | `pulse` | 500 | `longDuration × 2.5`, one half of the dock's startup pulse | |
 | `max` | 400 | `veryLongDuration`, the upper bound for anything user-triggered | |
+
+Cubic-Bezier curve tokens (`easing.type: motion.bezierEasing`, i.e. `Easing.Bezier`):
+
+| Curve token | 6-element spline | Role |
+|---|---|---|
+| `standardCurve` | `[0.22, 1.0, 0.36, 1.0, 1, 1]` | crisp launch and settle for switches, tabs, pills, dock zoom, active highlights |
+| `emphasizedCurve` (`decelerate`) | `[0.16, 1.0, 0.30, 1.0, 1, 1]` | weighted entrance for popups, launcher card, Quick Settings pages, Dynamic Island expansion |
+| `exitCurve` | `[0.40, 0.0, 1.0, 1.0, 1, 1]` | brisk accelerated close when dismissing popups and outgoing sheets |
+| `tactileCurve` | `[0.25, 0.9, 0.35, 1.0, 1, 1]` | snappy micro-interactions: hover, `pressScale`, thumb pill-stretch, focus halo entry |
+
+`standardEasing` (`Easing.OutCubic`) and `exitEasing` (`Easing.InCubic`) remain preserved for existing callers.
+Test: `packages/common/tests/motion_tokens_test.py` (offscreen PySide6).
 
 `unit` is `Kirigami.Units.longDuration` (200 ms × the user's `AnimationDurationFactor`, at least 1);
 `reduced` is `unit <= 1` (exactly factor 0, "Instant"), `animate` is its opposite. When `reduced`, every
@@ -222,10 +235,12 @@ is active. An icon given as a file path or a `QIcon` without `iconName` counts a
 
 The soft drop shadow under tiles, knobs and dock icons: an Item that fills the shadowed item, with
 `offset`, `blur` (falloff width outside the box, px), `spread` (grows the box, px) and `radius`
-(corner radius), drawn by one `ShaderEffect` (`shaders/fusionshadow.frag`: the rounded-box signed
-distance, alpha 1 inside and `(1 - smoothstep(0, blur, d))^2` outside). Used by the launcher's
-AppTile and TabletSheet tiles, the tablet home screen's tiles, the dock's TaskItem and the quick
-settings' FusionSlider knob, in place of QtQuick.Effects' `RectangularShadow`.
+(corner radius), plus optional dual-layer contact shadow properties (`contactOffset`,
+`contactBlur`, `contactSpread`, `contactColor`, defaulting to transparent so single-layer callers
+pay no extra draw pass), drawn by `ShaderEffect` (`shaders/fusionshadow.frag`: the rounded-box
+signed distance, alpha 1 inside and `(1 - smoothstep(0, blur, d))^2` outside). Used by the
+launcher's AppTile and TabletSheet tiles, the tablet home screen's tiles, the dock's TaskItem and
+the quick settings' FusionSlider knob, in place of QtQuick.Effects' `RectangularShadow`.
 
 Why: Qt 6.11.2's `RectangularShadow` keeps about 6 KiB for every destroyed instance. A plain Qt
 window that creates and destroys 200 of them 300 times grew from 168 to 335 MiB, while Rectangle,
@@ -235,6 +250,14 @@ screen rebuilds its pages on every rotation, so plasmashell grew 0.4 MiB per rot
 rotations: 357 -> 494 MiB) and per posture flip. With FusionShadow the same runs stay flat after the
 first rotations' warm-up; screenshots of the home screen, launcher, dock and controls match the old
 ones (mean difference below 1.2 of 255 per channel).
+
+## FusionSpecularRim
+
+Curved top-edge specular crescent drawn with `QtQuick.Shapes` (`Shape.CurveRenderer`) so rounded
+pills, tiles, and circular buttons get an anti-aliased `1 px` top rim with zero horizontal corner
+protrusion. Supports `inset` (`anchors.margins`, defaulting to `0`) for bordered `1 px` controls,
+adjusting the crescent radius accordingly. Used across launcher, dock, topbar, quicksettings,
+livechips, meters, and pen controls.
 
 ## FusionLaunchZoom (TABLET2 M1, 2026-10-01)
 

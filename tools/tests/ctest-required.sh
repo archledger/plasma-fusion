@@ -18,6 +18,7 @@ case $(basename "$part") in
   kcm-cpp) required=(kcmctl-load kcmctl-fuzz kcmctl-meters kcmctl-panels kcmctl-fitvideo kcmctl-power kcmctl-reset kcmctl-settingsfile kcmctl-gestures) ;;
   quicklook-cpp) required=(quicklook-model quicklook-viewers) ;;
   copytext-cpp) required=(copytext-core copytext-overlay copytext-capture copytext-flow) ;;
+  style-cpp) required=(style-plugin controls-render popup-blur-shadow) ;;
   notifications-cpp) required=(notifications-plugin notifications-plugin-check-cli notifications-plugin-dir-guard
     notifications-triage-rules notifications-triage-version notifications-triage-shortcut) ;;
   *) required=() ;;

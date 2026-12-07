@@ -92,6 +92,7 @@ gate() { # MODE... in the current HOME $H
     XDG_DATA_DIRS="${XDGDATA:-$BASE/xdg-data}" LANG="${GATE_LANG:-C.UTF-8}" PF_GATE_RPM="$RPM" QT_PLUGIN_PATH="$PLUGINS" \
     PF_GATE_SYSTEM_PLUGINS= PF_GATE_ROOT="$ROOT" \
     ${FAKE:+PF_GATE_FAKE_VERSIONS="$FAKE"} ${TOOL:+PF_GATE_TOOL="$TOOL"} ${TESTED:+PF_GATE_TESTED="$TESTED"} \
+    ${PF_GATE_KF_VERSION:+PF_GATE_KF_VERSION="$PF_GATE_KF_VERSION"} \
     bash "$ENGINE" "$@"
 }
 kw() { # FILE GROUP KEY VALUE|--delete, user file of $H
@@ -1084,6 +1085,170 @@ echo 0.2.2 >"$H/.local/state/plasma-fusion/setup-version"
 rm -f "$H/.local/state/plasma-fusion/gate/notify"
 gate login
 check "v: no notice once the settings are applied" [ ! -e "$H/.local/state/plasma-fusion/gate/notify" ]
+XDGDATA=
+
+# ---------- (s) PlasmaFusion widget style safety, ABI record, and independent restore ----------
+mkdir -p "$PLUGINS/styles"
+: >"$PLUGINS/styles/plasmafusionstyle.so"
+mkdir -p "$BASE/style-data/plasma-fusion/built-against"
+printf 'kf=6.31.0\nqt=6.11.2\n' >"$BASE/style-data/plasma-fusion/built-against/style"
+
+# s1: LookAndFeel defaults set widgetStyle=PlasmaFusion in kdedefaults, but plugin is missing:
+# switches user kdeglobals to Breeze without notification, holds record, and restores when back.
+make_home "$BASE/s1"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+mv "$PLUGINS/styles/plasmafusionstyle.so" "$BASE/s1-style.so"
+XDGDATA=$BASE/style-data:$BASE/xdg-data
+export PF_GATE_KF_VERSION=6.31.0
+gate deploy >/dev/null 2>&1
+check "s1: deploy with missing style plugin keeps Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+check "s1: deploy with missing style plugin records style off" grep -q '^style' "$H/.local/state/plasma-fusion/gate/off"
+check "s1: deploy still keeps compiled decoration when style is missing" [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.plasmafusion.decoration ]
+gate login
+check "s1: login with missing style plugin stays Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+check "s1: missing style plugin raises no update notification" [ ! -e "$H/.local/state/plasma-fusion/gate/notify" ]
+mv "$BASE/s1-style.so" "$PLUGINS/styles/plasmafusionstyle.so"
+gate login
+check "s1: style plugin restored at login brings back PlasmaFusion" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+check "s1: user widgetStyle override cleared back to kdedefaults" [ "$(get kdeglobals KDE widgetStyle)" = "<absent>" ]
+check "s1: style record cleared once restored" bash -c '! grep -q "^style" "$1" 2>/dev/null' _ "$H/.local/state/plasma-fusion/gate/off"
+
+# s2: Stale built-against/style ABI mismatch falls back to Breeze and notifies; deploy keeps it
+# held while stale, and restores once built-against/style matches live Qt/KF versions.
+make_home "$BASE/s2"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+gate deploy >/dev/null 2>&1
+check "s2: matching deploy keeps PlasmaFusion active" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+printf 'kf=6.30.0\nqt=6.10.0\n' >"$BASE/style-data/plasma-fusion/built-against/style"
+gate login
+check "s2: stale style ABI switches widgetStyle to Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+check "s2: stale style ABI keeps compiled decoration active" [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.plasmafusion.decoration ]
+check "s2: stale style ABI queues notification" grep -q 'Breeze widget style' "$H/.local/state/plasma-fusion/gate/notify"
+check "s2: status holds style" grep -q '^held=.*style' "$H/.local/state/plasma-fusion/gate/status"
+gate deploy >/dev/null 2>&1
+check "s2: deploy while ABI still stale keeps Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+printf 'kf=6.31.0\nqt=6.11.2\n' >"$BASE/style-data/plasma-fusion/built-against/style"
+gate deploy >/dev/null 2>&1
+check "s2: deploy once ABI matches restores PlasmaFusion" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+check "s2: style record cleared after deploy" bash -c '! grep -q "^style" "$1" 2>/dev/null' _ "$H/.local/state/plasma-fusion/gate/off"
+
+# s3: Package update mismatch (Qt updated) disables style and notifies; matching login restores.
+make_home "$BASE/s3"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+gate deploy >/dev/null 2>&1
+FAKE="qt6-qtbase=6.12.0"
+gate login
+FAKE=
+check "s3: Qt update switches widgetStyle to Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+check "s3: update notification mentions widget style" grep -q 'Breeze widget style' "$H/.local/state/plasma-fusion/gate/notify"
+gate login
+check "s3: matching login restores PlasmaFusion widgetStyle" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+
+# s4: Independent decoration vs style deploy when only one plugin is installed.
+make_home "$BASE/s4"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+gate deploy >/dev/null 2>&1
+mv "$PLUGINS/org.kde.kdecoration3/org.plasmafusion.decoration.so" "$BASE/s4-deco.so"
+gate login
+check "s4: only decoration missing keeps PlasmaFusion style" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+check "s4: only decoration missing switches decoration to Aurorae" [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.kwin.aurorae.v2 ]
+gate deploy >/dev/null 2>&1
+check "s4: deploy with decoration missing keeps style PlasmaFusion and decoration held" bash -c '
+  [ "$(XDG_CONFIG_HOME="$1/.config" XDG_CONFIG_DIRS="$1/.config/kdedefaults:$2/xdg-config" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)" = PlasmaFusion ] &&
+  grep -q "^decoration" "$1/.local/state/plasma-fusion/gate/off" &&
+  ! grep -q "^style" "$1/.local/state/plasma-fusion/gate/off"
+' _ "$H" "$BASE"
+mv "$BASE/s4-deco.so" "$PLUGINS/org.kde.kdecoration3/org.plasmafusion.decoration.so"
+gate deploy >/dev/null 2>&1
+check "s4: deploy once decoration returns restores decoration too" [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.plasmafusion.decoration ]
+
+# s5: Custom user widgetStyle chosen during fallback is preserved and clears style record.
+make_home "$BASE/s5"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+mv "$PLUGINS/styles/plasmafusionstyle.so" "$BASE/s5-style.so"
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE widgetStyle Fusion
+mv "$BASE/s5-style.so" "$PLUGINS/styles/plasmafusionstyle.so"
+gate login
+check "s5: custom user widgetStyle stays Fusion" [ "$(keff kdeglobals KDE widgetStyle)" = Fusion ]
+check "s5: style record cleared after custom choice" bash -c '! grep -q "^style" "$1" 2>/dev/null' _ "$H/.local/state/plasma-fusion/gate/off"
+unset PF_GATE_KF_VERSION
+
+# s6: style-kf-cache is populated on deploy and reused on cached login/check without PF_GATE_KF_VERSION.
+cp "$BASE/versions" "$BASE/s6-versions"
+echo 'kf6-kconfig=6.31.0' >>"$BASE/s6-versions"
+cat >"$BASE/s6-rpm" <<'EOF'
+#!/bin/bash
+d=$(dirname "$0")
+v=$d/s6-versions
+echo "$*" >>"$d/s6-rpm-calls"
+qf=$3
+shift 3
+rc=0
+for p in "$@"; do
+  line=$(grep -m1 "^$p=" "$v")
+  if [ -n "$line" ]; then
+    case $qf in
+      *'%{NAME}='*) echo "$line" ;;
+      *) echo "${line#*=}" ;;
+    esac
+  else
+    echo "package $p is not installed"
+    rc=$((rc + 1))
+  fi
+done
+exit $rc
+EOF
+chmod +x "$BASE/s6-rpm"
+make_home "$BASE/s6"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+XDGDATA=$BASE/style-data:$BASE/xdg-data
+RPM=$BASE/s6-rpm
+gate deploy >/dev/null 2>&1
+check "s6: deploy populates style-kf-cache without PF_GATE_KF_VERSION" [ -f "$H/.local/state/plasma-fusion/gate/style-kf-cache" ]
+check "s6: deploy keeps PlasmaFusion active via real rpm probe" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+n=$(wc -l <"$BASE/s6-rpm-calls")
+gate login
+check "s6: cached login reuses style-kf-cache without spawning rpm" [ "$(wc -l <"$BASE/s6-rpm-calls")" = "$n" ]
+check "s6: cached login keeps PlasmaFusion active" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+gate check >/dev/null 2>&1
+check "s6: cached check reuses style-kf-cache without spawning rpm" [ "$(wc -l <"$BASE/s6-rpm-calls")" = "$n" ]
+RPM=$BASE/fake-rpm
+
+# s7: NixOS closure with kconfig-5.116.0 before kconfig-6.32.0 selects KF6 6.32.0 without env overrides.
+make_home "$BASE/s7"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+mkdir -p "$BASE/s7-data/plasma-fusion/built-against"
+printf 'kf=6.32.0\nqt=6.12.1\n' >"$BASE/s7-data/plasma-fusion/built-against/style"
+XDGDATA=$BASE/s7-data:$BASE/xdg-data
+RPM='' FAKEBIN='' ROOT=$BASE/root-nix-kf
+nix_system 1 6.6.6 qtbase-5.15.19 qtbase-6.12.1 qtdeclarative-6.12.1 kconfig-5.116.0 kconfig-6.32.0
+gate deploy >/dev/null 2>&1
+check "s7: NixOS ignores kconfig-5.116.0 and keeps PlasmaFusion for 6.32.0" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+check "s7: NixOS deploy populates style-kf-cache" [ -f "$H/.local/state/plasma-fusion/gate/style-kf-cache" ]
+n=$(wc -l <"$ROOT/nix-calls")
+gate login
+check "s7: NixOS cached login skips nix-store" [ "$(wc -l <"$ROOT/nix-calls")" = "$n" ]
+check "s7: NixOS cached login keeps PlasmaFusion" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
+
+# s8: inactive and un-held style with mismatched built-against/style does not run rpm or set versions=changed.
+make_home "$BASE/s8"
+kw kdeglobals KDE widgetStyle Fusion
+mkdir -p "$BASE/s8-data/plasma-fusion/built-against"
+printf 'kf=6.30.0\nqt=6.11.2\n' >"$BASE/s8-data/plasma-fusion/built-against/style"
+XDGDATA=$BASE/s8-data:$BASE/xdg-data
+RPM=$BASE/s6-rpm
+gate deploy >/dev/null 2>&1
+rm -f "$H/.local/state/plasma-fusion/gate/style-kf-cache"
+n=$(wc -l <"$BASE/s6-rpm-calls")
+gate check >"$BASE/s8.check.log" 2>&1
+gate login
+check "s8: inactive un-held style skips rpm ABI probe" [ "$(wc -l <"$BASE/s6-rpm-calls")" = "$n" ]
+check "s8: inactive un-held style keeps Fusion" [ "$(keff kdeglobals KDE widgetStyle)" = Fusion ]
+check "s8: inactive un-held style check does not report versions=changed" not grep -q 'versions=changed' "$BASE/s8.check.log"
+check "s8: inactive un-held style status does not record versions=changed" bash -c '[ ! -e "$1" ] || ! grep -q "^versions=changed" "$1"' _ "$H/.local/state/plasma-fusion/gate/status"
+RPM=$BASE/fake-rpm
 XDGDATA=
 
 t=${EPOCHREALTIME/[.,]/}

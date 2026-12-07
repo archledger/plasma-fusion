@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Plasma Fusion for Fedora, from one source tarball: the shared part (plasma-fusion: themes,
-# widgets, icons, fonts, KWin scripts, setup tools) and the five compiled parts (-decoration,
-# -settings, -navigation, -quicklook, -copytext) and an optional -notifications RPM outside the
-# profiles. Copr builds releases through Packit (.packit.yaml); packaging/build-rpm.sh
+# widgets, icons, fonts, KWin scripts, setup tools) and the six compiled parts (-decoration,
+# -settings, -navigation, -quicklook, -copytext, -style) and an optional -notifications RPM outside
+# the profiles. Copr builds releases through Packit (.packit.yaml); packaging/build-rpm.sh
 # builds snapshots of a working tree (rpmbuild --without compiled: the shared part only). Every
 # package records nothing in a home directory: each user runs "plasma-fusion setup" in their Plasma
 # session (docs/parts/system.md).
@@ -44,7 +44,7 @@
 %global build_full 1
 # The full project's packages sort above the stock project's builds of the same version (1.fc44.full
 # above 1.fc44): both projects build this source package, against different KWins, so a machine
-# that switches from the stock profile has its six moved to the full project's builds, and keeps
+# that switches from the stock profile has its seven moved to the full project's builds, and keeps
 # them with both projects enabled (#197). The suffix goes into the dist tag, not after it on the
 # Release line: packaging/build-rpm.sh rewrites that line to RELEASE%%{?dist}, and Packit's source
 # packages find the dist tag only at its end (the specfile library), so anything after it would be
@@ -115,6 +115,7 @@ BuildRequires:  cmake(Qt6Gui)
 BuildRequires:  cmake(Qt6Qml)
 BuildRequires:  cmake(Qt6Quick)
 BuildRequires:  cmake(Qt6QuickControls2)
+BuildRequires:  cmake(Qt6Test)
 BuildRequires:  cmake(Qt6Widgets)
 BuildRequires:  cmake(KF6ColorScheme)
 BuildRequires:  cmake(KF6Config)
@@ -162,13 +163,15 @@ Suggests:       python3-pyside6
 # Copy text from the screen in one step (plasma-fusion-copytext): the tesseract command reads the
 # area Spectacle captures; without it the key opens Spectacle's own Extract Text.
 Recommends:     tesseract
-# The compiled parts of the same build: the window decoration, the settings page and Quick Look
-# by default, the tablet gestures for convertibles.
+# The compiled parts of the same build: the window decoration, the settings page, Quick Look,
+# copy text's selection overlay and the widget style by default, the tablet gestures for
+# convertibles.
 %if %{with compiled}
 Recommends:     %{name}-decoration%{?_isa} = %{version}-%{release}
 Recommends:     %{name}-settings%{?_isa} = %{version}-%{release}
 Recommends:     %{name}-quicklook%{?_isa} = %{version}-%{release}
 Recommends:     %{name}-copytext%{?_isa} = %{version}-%{release}
+Recommends:     %{name}-style%{?_isa} = %{version}-%{release}
 Suggests:       %{name}-navigation%{?_isa} = %{version}-%{release}
 %endif
 # The design's Code and Notes apps, the terminal whose theme is included, the login screen
@@ -199,7 +202,7 @@ styles the login screen (plasma-login-manager or SDDM).
 
 %if %{build_full}
 %package full
-Summary:        The Plasma Fusion full profile: the six packages with the pinned KWin fork
+Summary:        The Plasma Fusion full profile: the seven packages with the pinned KWin fork
 License:        GPL-2.0-or-later
 # The exact-EVR requires are the pin (ADR 0001): KWin, the fork packages and Plasma Fusion
 # move together in one transaction or not at all. The fork ships in its own Copr project;
@@ -210,6 +213,7 @@ Requires:       plasma-fusion-settings = %{version}-%{release}
 Requires:       plasma-fusion-navigation = %{version}-%{release}
 Requires:       plasma-fusion-quicklook = %{version}-%{release}
 Requires:       plasma-fusion-copytext = %{version}-%{release}
+Requires:       plasma-fusion-style = %{version}-%{release}
 Requires:       kwin = %{kwin_full_pin}
 Requires:       kwin-common = %{kwin_full_pin}
 Requires:       kwin-libs = %{kwin_full_pin}
@@ -328,6 +332,20 @@ as the drag ends, its text is on the clipboard. The session bus starts the
 overlay the first time it is used; it then waits for the next capture.
 Without this package copy text uses Spectacle's selection.
 
+%package style
+Summary:        Plasma Fusion widget style plugin for Qt 6 applications
+License:        GPL-2.0-or-later
+Requires:       %{name}%{?_isa} = %{version}-%{release}
+# QProxyStyle wraps the Qt 6 Breeze style plugin (breeze6.so) at runtime, falling back to Fusion
+# when absent.
+Requires:       plasma-breeze-qt6%{?_isa}
+
+%description style
+The Plasma Fusion Qt 6 widget style plugin (PlasmaFusion): sculpted controls,
+contrast-clamped accent shading, smooth transitions, translucent rounded
+floating menus and popups with Gaussian shadows, live Glass blur, and tool
+tips for Qt Widgets and Kirigami/Qt Quick Controls 2 applications.
+
 %if %{with notifications}
 %package notifications
 Summary:        Plasma Fusion keyboard shortcuts for notification banners
@@ -366,7 +384,7 @@ bash generators/plymouth/build.sh "$PWD/_plymouth/plasma-fusion"
 bash packages/sddm-theme/build.sh "$PWD/_sddm"
 
 %if %{with compiled}
-for part in decoration navigation; do
+for part in decoration navigation style; do
   %cmake -S packages/$part-cpp -B _build/$part -G Ninja -DBUILD_TESTING=OFF -DKDE_INSTALL_USE_QT_SYS_PATHS=ON
   %__cmake --build _build/$part %{?_smp_mflags} --verbose
 done
@@ -430,7 +448,7 @@ printf 'kwin=%%s\ntag=v%%s-%%s\n' "$pin" "${pin%%%%-*}" "${pin##*.}" \
   >%{buildroot}%{_datadir}/plasma-fusion/full-profile
 %endif
 %if %{with compiled}
-for part in decoration settings navigation quicklook copytext; do
+for part in decoration settings navigation quicklook copytext style; do
   DESTDIR=%{buildroot} %__cmake --install _build/$part
 done
 %if %{with notifications}
@@ -522,9 +540,10 @@ find %{buildroot} -type f \( -name '*.qml' -o -name '*.js' -o -name '*.mjs' -o -
     fi
   done
 %if %{with compiled}
-for part in decoration settings navigation quicklook copytext; do
+for part in decoration settings navigation quicklook copytext style; do
   test -s %{buildroot}%{_datadir}/plasma-fusion/built-against/$part
 done
+test -s %{buildroot}%{_qt6_plugindir}/styles/plasmafusionstyle.so
 %if %{with notifications}
 test -s %{buildroot}%{_datadir}/plasma-fusion/built-against/notifications
 notif_plugin=plasma/applets/org.kde.plasma.notifications.so
@@ -680,6 +699,11 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %{_kf6_datadir}/applications/org.plasmafusion.copytextoverlay.desktop
 %{_datadir}/dbus-1/services/org.plasmafusion.CopyTextOverlay.service
 %{_datadir}/plasma-fusion/built-against/copytext
+
+%files style
+%license LICENSES/GPL-2.0-or-later.txt
+%{_qt6_plugindir}/styles/plasmafusionstyle.so
+%{_datadir}/plasma-fusion/built-against/style
 
 %if %{with notifications}
 %files notifications

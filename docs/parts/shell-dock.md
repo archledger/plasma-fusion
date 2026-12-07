@@ -441,10 +441,15 @@ built by the lead directly.
   that have not stopped, in whole percent; a paused job counts). An app's own Unity progress, when
   there is one, wins; its count stays. The stock task manager also shows the number of jobs as a
   badge; the dock keeps its badge for unread notifications and adds the ring next to it (above).
-- **Motion and accent**: every duration from `Motion` (zoom `popupIn`, press `pressScale`, hover
-  colours `hover`, pulse `pulse` with `loops()`, indicator `toggle`); the active fill, ring, pill and
-  focus ring follow the user's accent (`FusionAccent`, the board's blues otherwise). The start-up
-  pulse runs 3 / 1 / 0 cycles by `powerTier` (written by plasma-fusion-powerfx). The pen watchdog is
+- **Motion and accent**: every duration from `Motion` (zoom `popupIn` via `standardCurve`, press
+  `pressScale` `0.94` via `tactileCurve`, hover colours `hover`, indicator `toggle` via `standardCurve`,
+  still driven by `Qt.callLater` with zero `FrameAnimation`). Both `demandsAttention` (`G26` non-colour cue)
+  and `isStartup` launch feedback use weighted upward lift + gravity settle (`emphasizedCurve` lift over
+  `popupIn`, `standardCurve` settle over `surface`; zero `Easing.OutBounce`), with `isStartup` capped at
+  `motion.loops(Math.min(2, task.pulseCycles))` (`2` on AC, `1` on battery, `0` on critical battery or
+  `Motion.reduced`). `DockPalette`, `DockButton`, and `NamePill` pair top specular rims, Light elevated
+  button gradients, and dual-layer ambient + contact `FusionShadow` under task tiles, with tabular figures
+  (`tnum`) on unread count badges. The pen watchdog is
   1000 ms and also restarted by `Airbrush` events (PEN.md 3.8).
 - **Plain south frame** (STYLE-1): the dock reads its headroom from its height (72 px plate: 16 px
   above it; 88 px: inside), so magnification keeps its full size with either frame.

@@ -102,7 +102,13 @@ PlasmaCore.Dialog {
     property real frameWidth: targetWidth
     property real frameHeight: targetHeight
     readonly property real side: bubbleShown ? gap + compactHeight : 0
+    property real _prevTargetWidth: 0
+    property real _prevTargetHeight: 0
+    property bool _expandingMorph: false
     function grow(): void {
+        _expandingMorph = targetWidth > _prevTargetWidth + 0.5 || targetHeight > _prevTargetHeight + 0.5;
+        _prevTargetWidth = targetWidth;
+        _prevTargetHeight = targetHeight;
         frameWidth = Math.max(frameWidth, targetWidth);
         frameHeight = Math.max(frameHeight, targetHeight);
         settle.restart();
@@ -114,7 +120,11 @@ PlasmaCore.Dialog {
     property real shown: wanted ? 1 : 0
     Behavior on shown {
         enabled: motionTokens.animate
-        NumberAnimation { duration: island.wanted ? motionTokens.popupIn : motionTokens.popupOut; easing.type: motionTokens.standardEasing }
+        NumberAnimation {
+            duration: island.wanted ? motionTokens.popupIn : motionTokens.popupOut
+            easing.type: motionTokens.bezierEasing
+            easing.bezierCurve: island.wanted ? motionTokens.emphasizedCurve : motionTokens.exitCurve
+        }
     }
 
     type: PlasmaCore.Dialog.CriticalNotification
@@ -292,15 +302,36 @@ PlasmaCore.Dialog {
             clip: true
             Behavior on width {
                 enabled: island.motion.animate
-                NumberAnimation { duration: island.motion.surface; easing.type: island.motion.standardEasing }
+                NumberAnimation {
+                    duration: island.motion.surface
+                    easing.type: island.motion.bezierEasing
+                    easing.bezierCurve: island._expandingMorph ? island.motion.emphasizedCurve : island.motion.exitCurve
+                }
             }
             Behavior on height {
                 enabled: island.motion.animate
-                NumberAnimation { duration: island.motion.surface; easing.type: island.motion.standardEasing }
+                NumberAnimation {
+                    duration: island.motion.surface
+                    easing.type: island.motion.bezierEasing
+                    easing.bezierCurve: island._expandingMorph ? island.motion.emphasizedCurve : island.motion.exitCurve
+                }
             }
             Behavior on radius {
                 enabled: island.motion.animate
-                NumberAnimation { duration: island.motion.surface; easing.type: island.motion.standardEasing }
+                NumberAnimation {
+                    duration: island.motion.surface
+                    easing.type: island.motion.bezierEasing
+                    easing.bezierCurve: island._expandingMorph ? island.motion.emphasizedCurve : island.motion.exitCurve
+                }
+            }
+
+            FusionSpecularRim {
+                objectName: "islandRim"
+                anchors.fill: parent
+                radius: parent.radius
+                inset: parent.border.color.a > 0 ? parent.border.width : 0
+                color: Qt.rgba(1, 1, 1, island.mode === "dots" ? 0.16 : 0.18)
+                z: 2
             }
 
             // A notice of Plasma's is read as what it says (no button: a click on it opens nothing).
@@ -372,7 +403,11 @@ PlasmaCore.Dialog {
                 opacity: visible ? 1 : 0
                 Behavior on opacity {
                     enabled: island.motion.animate
-                    NumberAnimation { duration: island.motion.popupIn; easing.type: island.motion.standardEasing }
+                    NumberAnimation {
+                        duration: openedContent.visible ? island.motion.popupIn : island.motion.popupOut
+                        easing.type: island.motion.bezierEasing
+                        easing.bezierCurve: openedContent.visible ? island.motion.emphasizedCurve : island.motion.exitCurve
+                    }
                 }
                 Keys.onEscapePressed: island.close()
             }
@@ -389,6 +424,15 @@ PlasmaCore.Dialog {
             border.width: island.dark ? 1 : 0
             border.color: island.keyLine
             visible: island.bubbleShown
+
+            FusionSpecularRim {
+                objectName: "islandBubbleRim"
+                anchors.fill: parent
+                radius: parent.radius
+                inset: parent.border.color.a > 0 ? parent.border.width : 0
+                color: Qt.rgba(1, 1, 1, 0.18)
+                z: 2
+            }
             Accessible.role: Accessible.Button
             Accessible.name: island.items[1] === "keepawake" ? i18nc("@action:button", "Keep awake")
                 : island.items[1] === "music" ? i18nc("@action:button the music playing", "Music")

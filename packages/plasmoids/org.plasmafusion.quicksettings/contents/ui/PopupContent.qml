@@ -19,6 +19,7 @@ Item {
     id: content
 
     required property var backend
+    property string glass: "full"
     // Colours follow the pop-up window's own colour set (it may differ from the panel's).
     property FusionPalette pal: FusionPalette {
         dark: {
@@ -30,6 +31,7 @@ Item {
         focus: Kirigami.Theme.focusColor
         link: Kirigami.Theme.linkColor
         fontFamily: Kirigami.Theme.defaultFont.family
+        glass: content.glass
         touch: content.touch
         tablet: content.tablet
     }
@@ -40,6 +42,8 @@ Item {
     readonly property alias scroller: scroller
     // The item of the subpage shown: the clipboard's kept page or the disposable loader's item.
     readonly property var pageItem: content.backend.page === "clipboard" ? clipboardPage.item : subPage.pageItem
+    property bool _pageReady: false
+    property string _shownPage: ""
     // The pages follow backend.page: from the Connections below and once at completion. A subpage
     // can be requested before this content is created (this loader is asynchronous - a Meta+V
     // during the first seconds after login), and that first change would otherwise be missed
@@ -49,6 +53,7 @@ Item {
     // view (review 4253488189).
     function syncPage(): void {
         const name = content.backend.page;
+        let forceSubStart = false;
         if (name === "clipboard") {
             if (!clipboardPage.active) {
                 clipboardPage.active = true; // creates the kept page once (synchronously)
@@ -56,17 +61,41 @@ Item {
             if (clipboardPage.item) {
                 clipboardPage.item.reset();
             }
-            if (subPage.wantedComponent !== null) {
-                subPage.wantedComponent = null;
-            }
-        } else if (name === "main") {
-            if (subPage.wantedComponent !== null) {
-                subPage.wantedComponent = null;
-            }
-        } else {
+        } else if (name !== "main") {
             const wanted = subPage.componentFor(name);
             if (wanted !== subPage.wantedComponent) {
                 subPage.wantedComponent = wanted;
+                forceSubStart = true;
+            }
+        }
+
+        if (!_pageReady) {
+            _pageReady = true;
+            _shownPage = name;
+            mainPageTransition.snap(name === "main" ? 1 : 0);
+            clipPageTransition.snap(name === "clipboard" ? 1 : 0);
+            subPageTransition.snap(name !== "main" && name !== "clipboard" ? 1 : 0);
+            if (name === "main" || name === "clipboard") {
+                subPage.wantedComponent = null;
+            }
+            return;
+        }
+
+        if (name === _shownPage && !forceSubStart) {
+            return;
+        }
+        const prev = _shownPage;
+        _shownPage = name;
+        const dir = (name === "main" && prev !== "main") ? -1 : 1;
+        const shift = content.metrics.px(14);
+        const slot = targetName => targetName === "main" ? 0 : (targetName === "clipboard" ? 1 : 2);
+        const nextSlot = slot(name);
+        const slots = [mainPageTransition, clipPageTransition, subPageTransition];
+        for (let i = 0; i < slots.length; ++i) {
+            if (i === nextSlot) {
+                slots[i].go(dir * shift, 0, 1, true, i === 2 && forceSubStart);
+            } else {
+                slots[i].go(0, -dir * shift, 0, false, false);
             }
         }
     }
@@ -207,9 +236,67 @@ Item {
             }
 
             // ---------------------------------------------------------------- pages
+            component PageTransition: QtObject {
+                id: transition
+                required property Item page
+                required property FusionPalette pal
+                property bool isEnter: true
+                property real toX: 0
+                property real toOpacity: 1
+                readonly property bool running: anim.running
+
+                property ParallelAnimation anim: ParallelAnimation {
+                    onFinished: {
+                        if (transition.toOpacity <= 0.005) {
+                            transition.page.slideX = 0;
+                        }
+                    }
+                    NumberAnimation {
+                        target: transition.page
+                        property: "slideX"
+                        to: transition.toX
+                        duration: transition.isEnter ? transition.pal.motion.popupIn : transition.pal.motion.popupOut
+                        easing.type: transition.pal.motion.bezierEasing
+                        easing.bezierCurve: transition.isEnter ? transition.pal.motion.emphasizedCurve : transition.pal.motion.exitCurve
+                    }
+                    NumberAnimation {
+                        target: transition.page
+                        property: "opacity"
+                        to: transition.toOpacity
+                        duration: transition.isEnter ? transition.pal.motion.popupIn : transition.pal.motion.popupOut
+                        easing.type: transition.pal.motion.bezierEasing
+                        easing.bezierCurve: transition.isEnter ? transition.pal.motion.emphasizedCurve : transition.pal.motion.exitCurve
+                    }
+                }
+
+                function snap(opacityValue: real): void {
+                    anim.stop();
+                    page.slideX = 0;
+                    page.opacity = opacityValue;
+                }
+
+                function go(fromX: real, targetX: real, targetOp: real, enter: bool, restartSlide: bool): void {
+                    anim.stop();
+                    if (!pal.motion.animate) {
+                        page.slideX = targetX;
+                        page.opacity = targetOp;
+                        return;
+                    }
+                    if (enter && (page.opacity <= 0.005 || restartSlide)) {
+                        page.slideX = fromX;
+                    }
+                    isEnter = enter;
+                    toX = targetX;
+                    toOpacity = targetOp;
+                    anim.start();
+                }
+            }
+
             Item {
                 id: pageArea
                 Layout.fillWidth: true
+                readonly property bool transitioning: mainPageTransition.running || clipPageTransition.running || subPageTransition.running
+                clip: transitioning
                 readonly property real mainHeight: mainPage.implicitHeight
                 readonly property real subHeight: content.pageItem ? content.pageItem.implicitHeight : 0
                 // The clipboard sheet takes its own height (it opens on its own, and its list fits
@@ -217,18 +304,20 @@ Item {
                 Layout.preferredHeight: content.backend.page === "main" ? mainHeight
                                       : content.backend.page === "clipboard" ? subHeight : Math.max(mainHeight, subHeight)
 
+                PageTransition { id: mainPageTransition; page: mainPage; pal: content.pal }
+                PageTransition { id: clipPageTransition; page: clipboardPage; pal: content.pal }
+                PageTransition { id: subPageTransition; page: subPage; pal: content.pal }
+
                 QuickSettingsMain {
                     id: mainPage
+                    readonly property bool isCurrent: content.backend.page === "main"
+                    property real slideX: 0
                     width: parent.width
                     backend: content.backend
                     pal: content.pal
                     metrics: content.metrics
-                    visible: content.backend.page === "main"
-                    opacity: visible ? 1 : 0
-                    Behavior on opacity {
-                        enabled: content.pal.motion.animate
-                        NumberAnimation { duration: content.pal.motion.toggle }
-                    }
+                    transform: Translate { x: mainPage.slideX }
+                    visible: isCurrent || opacity > 0.005
                     onOpenPage: (name, opener) => content.openPage(name, opener)
                 }
 
@@ -240,32 +329,33 @@ Item {
                 // (review 4253488183).
                 Loader {
                     id: clipboardPage
+                    readonly property bool isCurrent: content.backend.page === "clipboard"
+                    property real slideX: 0
                     width: parent.width
                     height: parent.height
                     active: false
-                    visible: content.backend.page === "clipboard"
-                    opacity: status === Loader.Ready ? 1 : 0
-                    Behavior on opacity {
-                        enabled: content.pal.motion.animate
-                        NumberAnimation { duration: content.pal.motion.toggle }
-                    }
+                    transform: Translate { x: clipboardPage.slideX }
+                    visible: isCurrent || opacity > 0.005
                     sourceComponent: clipboardComponent
                 }
                 Loader {
                     id: subPage
                     readonly property var pageItem: item
+                    readonly property bool isCurrent: content.backend.page !== "main" && content.backend.page !== "clipboard"
+                    property real slideX: 0
                     width: parent.width
                     height: parent.height
-                    // Every other page keeps the old behavior (destroyed when it is left).
+                    // Every other page keeps the old behavior (destroyed once its exit finishes).
                     property var wantedComponent: null
-                    active: wantedComponent !== null
-                    visible: content.backend.page !== "main" && content.backend.page !== "clipboard"
-                    opacity: status === Loader.Ready ? 1 : 0
-                    Behavior on opacity {
-                        enabled: content.pal.motion.animate
-                        NumberAnimation { duration: content.pal.motion.toggle }
-                    }
+                    active: wantedComponent !== null && (isCurrent || opacity > 0.005)
+                    transform: Translate { x: subPage.slideX }
+                    visible: isCurrent || opacity > 0.005
                     sourceComponent: wantedComponent
+                    onVisibleChanged: {
+                        if (!visible && !isCurrent && wantedComponent !== null) {
+                            wantedComponent = null;
+                        }
+                    }
 
                     function componentFor(name) {
                         switch (name) {

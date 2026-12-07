@@ -91,6 +91,7 @@ T.AbstractButton {
             text: row.status
             color: row.pal.secondary
             px: 11.5
+            font.features: { "tnum": 1 }
             opacity: row.busy ? 0.7 : 1
         }
         IconButton {

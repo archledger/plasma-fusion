@@ -8,10 +8,10 @@
 #   curl -fsSL https://github.com/archledger/plasma-fusion/releases/latest/download/install.sh | sh
 #   ... | sh -s -- update | uninstall | status
 #   ... | sh -s -- --dry-run          check everything, print the plan, change nothing
-#   ... | sh -s -- --full             Fedora: the full profile - the six packages with the pinned
+#   ... | sh -s -- --full             Fedora: the full profile - the seven packages with the pinned
 #                                    KWin fork from its own Copr repository (ADR 0001); without
 #                                    it, a fresh install there asks which profile (Enter: stock)
-#   ... | sh -s -- --full-restore     back to stock KWin; the six packages stay (they run on stock)
+#   ... | sh -s -- --full-restore     back to stock KWin; the seven packages stay (they run on stock)
 #
 # Channels:
 #   Fedora                  the signed Copr repository archledger/plasma-fusion (dnf)
@@ -27,13 +27,13 @@
 # no setup step: SSH, or for other users), --light, --dark, --auto, --keep-layout, --keep-shortcuts
 # (passed to plasma-fusion setup), --insecure-no-sig (release files: HTTPS and SHA256 only), --full
 # (Fedora: the full profile, the pinned KWin fork's own repository), --full-restore (back to stock
-# KWin; the six packages stay). Exit codes: 0 done or nothing to do, 1 error, 2 usage, 3 refused
+# KWin; the seven packages stay). Exit codes: 0 done or nothing to do, 1 error, 2 usage, 3 refused
 # (nothing changed), 4 declined.
 #
 # Integrity: dnf and apt check the Copr and PPA signatures; the AUR package builds the signed git tag;
 # release files are checked against SHA256SUMS, whose signature must verify against the pinned key
 # below (a missing signature stops the installer). Safety: it runs as your user and asks for sudo
-# for the package step only; it checks everything before it asks; it never downgrades the six
+# for the package step only; it checks everything before it asks; it never downgrades the seven
 # packages (the full profile does replace Fedora's KWin with the pinned fork build, a downgrade
 # while Fedora's is newer, and its plan says so); it installs neither Plasma nor a login screen or
 # boot splash; the whole script is one function, so a truncated download does nothing. Read it first:
@@ -57,7 +57,7 @@ PF_FULL_PIN='@PF_FULL_PIN@'
 
 REPO=archledger/plasma-fusion
 PKGS="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
-PKGS="$PKGS plasma-fusion-quicklook plasma-fusion-copytext"
+PKGS="$PKGS plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
 # The KWin set the fork replaces (the full profile's metapackage requires and the lock pins).
 FULL_KWIN_PKGS="kwin kwin-common kwin-libs"
 # The release signing key (it also signs the git tags), pinned: the release's SHA256SUMS must carry
@@ -228,7 +228,7 @@ full_swap_packages() {
   $SUDO dnf -y copr enable "$FULL_REPO" "fedora-$FEDORA-x86_64" ||
     die "could not enable the full profile's repository ($FULL_REPO); the stock KWin is untouched."
   $SUDO dnf -y install plasma-fusion-full ||
-    die "dnf could not install the full profile (the metapackage pulls the six packages and the pinned KWin). Fix and run --full again, or take the repository off: sudo dnf -y copr remove $FULL_REPO"
+    die "dnf could not install the full profile (the metapackage pulls the seven packages and the pinned KWin). Fix and run --full again, or take the repository off: sudo dnf -y copr remove $FULL_REPO"
   # shellcheck disable=SC2086 # one lock per package, right after the transaction
   $SUDO dnf -y versionlock add $FULL_KWIN_PKGS ||
     die "the full profile is installed but its version lock failed; run it now: sudo dnf -y versionlock add $FULL_KWIN_PKGS (until then a system update can replace the fork)."
@@ -236,8 +236,8 @@ full_swap_packages() {
 
 # Undo the full profile's package step: the lock, the metapackage, the repository, then
 # distro-sync the KWin set back to stock and verify it arrived there (a repository left enabled
-# would win the sync, so the check catches it). The six Plasma Fusion packages stay; they run on
-# stock KWin. WHY is "uninstall" when the six go next.
+# would win the sync, so the check catches it). The seven Plasma Fusion packages stay; they run on
+# stock KWin. WHY is "uninstall" when the seven go next.
 full_restore_kwin() {
   # The record first, while nothing has changed: where it may be there and sudo cannot read
   # it, going on would take the failed read for "no record" and sync by the names alone.
@@ -247,7 +247,7 @@ full_restore_kwin() {
   $SUDO dnf -y versionlock delete $FULL_KWIN_PKGS ||
     die "could not remove the version lock; run: sudo dnf -y versionlock delete $FULL_KWIN_PKGS"
   if full_meta_installed; then
-    # --no-autoremove: on a fresh --full the six came in as the metapackage's dependencies, and
+    # --no-autoremove: on a fresh --full the seven came in as the metapackage's dependencies, and
     # dnf's clean_requirements_on_remove default would take them with it - the restore promises
     # they stay (they run on stock KWin); the regular uninstall removes them explicitly.
     $SUDO dnf -y remove --no-autoremove plasma-fusion-full ||
@@ -288,7 +288,7 @@ full_restore_kwin() {
     die "KWin is still the fork ($(pkg_evr kwin)): a repository still offers it. Check 'dnf repolist | grep $FULL_REPO', remove it, then: sudo dnf -y distro-sync $FULL_KWIN_PKGS"
   say "KWin is stock again ($(pkg_evr kwin))."
   $SUDO rm -f "$(full_restore_file)"
-  [ "${1:-}" = uninstall ] || say "The six Plasma Fusion packages stay installed; they run on stock KWin."
+  [ "${1:-}" = uninstall ] || say "The seven Plasma Fusion packages stay installed; they run on stock KWin."
 }
 
 # ---------- detection ----------
@@ -479,14 +479,13 @@ plan() {
       if [ "$FULL" = 1 ]; then
         echo "  sudo tee /var/lib/plasma-fusion/full-restore.txt   (records the stock KWin for --full-restore)"
         echo "  sudo dnf -y copr enable $FULL_REPO fedora-$FEDORA-x86_64"
-        echo "  sudo dnf -y install plasma-fusion-full   (the six packages + the pinned kwin, kwin-common, kwin-libs; replaces the stock KWin)"
+        echo "  sudo dnf -y install plasma-fusion-full   (the seven packages + the pinned kwin, kwin-common, kwin-libs; replaces the stock KWin)"
         echo "  sudo dnf -y versionlock add $FULL_KWIN_PKGS   (the pin: the set moves together or not at all)"
         kwin_note "$PF_FULL_PIN" "$(pkg_evr kwin)" "the full profile's KWin" "Fedora's"
         echo "  note: the fork takes KWin security fixes on its weekly cadence, which can lag Fedora by days (ADR 0001)."
       elif [ "$MODE" = update ] && full_meta_installed; then
         echo "  sudo dnf -y versionlock delete $FULL_KWIN_PKGS   (the pin goes first: it would hold KWin at the old fork)"
         echo "  sudo dnf -y upgrade --refresh $HAVE_PKGS plasma-fusion-full   (the metapackage pulls the new pin)"
-        [ -z "$NEW_PKGS" ] || echo "  sudo dnf -y install $NEW_PKGS   (new in this release)"
         echo "  sudo dnf -y versionlock add $FULL_KWIN_PKGS   (the pin again, at the new fork)"
       elif [ "$MODE" = update ]; then
         echo "  sudo dnf -y upgrade --refresh $HAVE_PKGS"
@@ -610,7 +609,7 @@ install_packages() {
       # shellcheck disable=SC2086
       $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y $DEB_FILES -o "$APT_LOCK" || die "apt could not install the packages."
       [ "$DEB_PARTIAL" = 0 ] ||
-        warn "this system has no build of the compiled parts (the window decoration, settings page, tablet gestures, Quick Look and copy text's selection); the themes, widgets and tools are installed." ;;
+        warn "this system has no build of the compiled parts (the window decoration, settings page, tablet gestures, Quick Look, copy text's selection and widget style); the themes, widgets and tools are installed." ;;
   esac
 }
 
@@ -974,7 +973,7 @@ main() {
     if kwin_is_fork; then
       kwin_note "$rec_kwin" "$(pkg_evr kwin)" "the stock KWin" "the full profile's KWin" >&2
     fi
-    echo "  the six Plasma Fusion packages stay installed (they run on stock KWin)" >&2
+    echo "  the seven Plasma Fusion packages stay installed (they run on stock KWin)" >&2
     # The login check compares KWin's upstream version, so a restore that changes it has the new
     # set recorded, as plasma-fusion update does: here in the user's Plasma session, by the user
     # there otherwise (#198). The record names the sync's target, but a recorded KWin the
@@ -1029,11 +1028,14 @@ main() {
           # The pin moves with the metapackage (ADR 0001's one-transaction update): the lock
           # goes first - it would hold KWin at the old fork while the new metapackage requires
           # the new one - and comes back at the newly installed EVR after the transaction.
+          # plasma-fusion-full requires every split package in the release, so any NEW_PKGS join
+          # this same RPM transaction instead of running a separate dnf install.
           say "updating the full profile (the pin moves with the metapackage)"
           # shellcheck disable=SC2086 # one spec per package
           $SUDO dnf -y versionlock delete $FULL_KWIN_PKGS ||
             die "could not remove the version lock; run: sudo dnf -y versionlock delete $FULL_KWIN_PKGS"
-          { $SUDO dnf -y upgrade --refresh $HAVE_PKGS plasma-fusion-full && { [ -z "$NEW_PKGS" ] || $SUDO dnf -y install $NEW_PKGS; }; } ||
+          # shellcheck disable=SC2086 # package list splits on purpose
+          $SUDO dnf -y upgrade --refresh $HAVE_PKGS plasma-fusion-full ||
             die "dnf could not update the full profile (the lock is already gone; re-apply it or restore: sudo dnf -y versionlock add $FULL_KWIN_PKGS)."
           # shellcheck disable=SC2086 # one lock per package, right after the transaction
           $SUDO dnf -y versionlock add $FULL_KWIN_PKGS ||

@@ -205,6 +205,7 @@ Item {
                             font.family: panel.metrics.family
                             font.weight: Font.ExtraBold
                             font.pixelSize: panel.metrics.font(16)
+                            font.features: { "tnum": 1 }
                         }
                         Text {
                             Layout.fillWidth: true
@@ -214,6 +215,7 @@ Item {
                             color: panel.dim
                             font.family: panel.metrics.family
                             font.pixelSize: panel.metrics.font(11.5)
+                            font.features: { "tnum": 1 }
                         }
                     }
                     Rectangle {

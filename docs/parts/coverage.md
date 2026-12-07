@@ -38,7 +38,7 @@ For `scripts` it also installs `procps-ng` for `/usr/bin/ps`, which the base Fed
 processes.
 The parts are `scripts` (Python, shell and JavaScript in one pass, about 4 minutes) and
 `cpp:decoration-cpp`, `cpp:kcm-cpp`, `cpp:navigation-cpp`, `cpp:quicklook-cpp`, `cpp:copytext-cpp`,
-`cpp:notifications-cpp`
+`cpp:style-cpp`, `cpp:notifications-cpp`
 (a build with `--coverage`, from under a minute to about 4 minutes each, plus the installation). Results go to `build/coverage` unless
 `--out` says otherwise: `summary.md`, `summary.json`, each test's output in `logs/`, and the
 tools' own reports (`python/html`, `shell/merged`, `js/lcov.info`, `cpp-PACKAGE/gcovr.*`). The

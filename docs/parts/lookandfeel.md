@@ -44,7 +44,7 @@ Written by Plasma into `~/.config/kdedefaults/<file>` (the layer startplasma put
 
 | File, group | Key | Dark | Light |
 |---|---|---|---|
-| kdeglobals [KDE] | widgetStyle | Breeze | Breeze |
+| kdeglobals [KDE] | widgetStyle | PlasmaFusion | PlasmaFusion |
 | kdeglobals [General] | ColorScheme | PlasmaFusionDark | PlasmaFusionLight |
 | kdeglobals [Icons] | Theme | PlasmaFusion-Dark | PlasmaFusion |
 | plasmarc [Theme] | name | plasma-fusion-dark | plasma-fusion-light |
@@ -67,13 +67,17 @@ undo the user's font size or cursor at every switch. `tools/device/fusion-config
 once instead (section 1b, marker `plasmafusionrc [Setup] FontsAndCursor=done`; `--fonts` sets
 them again): kdeglobals [General] font, menuFont, toolBarFont
 `Manrope,9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0` (13 px), smallestReadableFont
-`Manrope,9,-1,5,400,…` (12 px), [WM] activeFont `Manrope,10.5,-1,5,800,…` (14 px ExtraBold), and
+`Manrope,9,-1,5,400,…` (12 px), [WM] activeFont `Manrope,10.5,-1,5,600,…` (14 px SemiBold), and
 the cursor theme PlasmaFusion-cursors through `plasma-apply-cursortheme`. Sessions configured by
 an earlier version keep Manrope in `kdedefaults` (a theme apply never clears that file), and
 KConfig does not write a user key equal to it, so nothing changes for them. The Qt 6.11 font
 strings were printed by PySide6 6.11.2 `QFont.toString()` on the build laptop.
 A name that is not installed is skipped by Plasma (the old value stays), so the Global Theme can
-be applied before every part exists.
+be applied before every part exists. For `[KDE] widgetStyle=PlasmaFusion`,
+`tools/device/fusion-config.sh` and `tools/device/gate/plasma-fusion-gate.sh` also verify
+`styles/plasmafusionstyle.so` and `built-against/style` (`docs/parts/style-cpp.md`,
+`docs/parts/gate.md`), falling back cleanly to `Breeze` whenever the plugin is missing or
+ABI-stale.
 
 ## Desktop layout (layout script)
 
@@ -264,9 +268,12 @@ What it sets, in order (all idempotent; a second run reports only the theme re-a
    is restarted through `plasma-plasmashell.service` only when that unit is the shell on this
    session bus, otherwise with kquitapp6 + `setsid plasmashell` (output in
    `~/.local/state/plasma-fusion/plasmashell.log`). Without a running plasmashell it removes the
-   appletsrc so the next start builds the layout. A panel that came up at another thickness is set
-   back to 34 / 72 px (88 until INT-1; this is also what moves a deployed 88 px dock to the
-   plain frame's 72 px on the next `fusion-config.sh` run).
+   appletsrc so the next start builds the layout. Before `apply_lnf`, `make_backup` saves
+   `kdeglobals`, `kdedefaults/`, and `widgetstyle=` in `backup-<UTC>/info`; afterward,
+   `apply_widget_style` probes `styles/plasmafusionstyle.so` and `built-against/style` and sets
+   `[KDE] widgetStyle=Breeze` with a warning whenever the plugin is missing or ABI-stale. A panel
+   that came up at another thickness is set back to 34 / 72 px (88 until INT-1; this is also what
+   moves a deployed 88 px dock to the plain frame's 72 px on the next `fusion-config.sh` run).
    kdeglobals [KDE] `DefaultDarkLookAndFeel=org.plasmafusion.dark.desktop`,
    `DefaultLightLookAndFeel=org.plasmafusion.light.desktop`, `AutomaticLookAndFeel=false` (true
    with `--auto`); keys checked in plasma-workspace 6.7.5

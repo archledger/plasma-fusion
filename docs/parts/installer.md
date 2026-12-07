@@ -12,8 +12,8 @@ curl -fsSL .../install.sh | sh -s -- uninstall     # plasma-fusion restore, the 
 curl -fsSL .../install.sh | sh -s -- status
 curl -fsSL .../install.sh | sh -s -- --dry-run     # every check and the plan; nothing changes
 curl -fsSL .../install.sh | sh -s -- --full        # Fedora: the full profile (the pinned KWin
-                                                   # fork, ADR 0001) — see "The full profile"
-curl -fsSL .../install.sh | sh -s -- --full-restore # back to stock KWin; the six packages stay
+                                                   # fork, ADR 0001) - see "The full profile"
+curl -fsSL .../install.sh | sh -s -- --full-restore # back to stock KWin; the seven packages stay
 ```
 
 Reading it first, with its signature:
@@ -34,22 +34,23 @@ The key is in the repository as `.github/release-signing-key.asc`; it also signs
 
 | System (`/etc/os-release`) | Channel | What it runs |
 |---|---|---|
-| Fedora (a release Copr builds) | Copr `archledger/plasma-fusion` | `sudo dnf copr enable archledger/plasma-fusion fedora-N-x86_64`, `sudo dnf install` the six packages |
+| Fedora (a release Copr builds) | Copr `archledger/plasma-fusion` | `sudo dnf copr enable archledger/plasma-fusion fedora-N-x86_64`, `sudo dnf install` the seven packages |
 | Fedora Atomic (`/run/ostree-booted`) | prints the steps | the Copr repository file, `rpm-ostree install`, reboot |
 | RHEL family, other Fedora-likes | refused | no Copr chroot |
-| Arch and derivatives (`arch` in `ID`/`ID_LIKE`) | AUR | `yay -S --needed` (or `paru`) the six packages, as the user; without a helper it prints the makepkg steps and stops |
+| Arch and derivatives (`arch` in `ID`/`ID_LIKE`) | AUR | `yay -S --needed` (or `paru`) the seven packages, as the user; without a helper it prints the makepkg steps and stops |
 | SteamOS | refused | read-only image |
-| Ubuntu (`ID=ubuntu`) on a series the PPA builds (`stonking`, 26.10) | PPA `ppa:archledger/plasma-fusion` | `add-apt-repository`, `apt-get install` the six packages |
-| KDE neon (`ID=neon`) | release `.deb`s for neon | the six `~neon1` packages from the release, checked against the signed `SHA256SUMS`, in one `apt-get install` |
-| Debian testing or unstable (`forky`, `sid`) | release `.deb`s for Debian testing | the six `~testing1` packages, as for neon |
+| Ubuntu (`ID=ubuntu`) on a series the PPA builds (`stonking`, 26.10) | PPA `ppa:archledger/plasma-fusion` | `add-apt-repository`, `apt-get install` the seven packages |
+| KDE neon (`ID=neon`) | release `.deb`s for neon | the seven `~neon1` packages from the release, checked against the signed `SHA256SUMS`, in one `apt-get install` |
+| Debian testing or unstable (`forky`, `sid`) | release `.deb`s for Debian testing | the seven `~testing1` packages, as for neon |
 | another Debian or Ubuntu family system with Plasma 6.7 or later | release `.deb` | the shared part only (`X.Y.Z-1_all`); the compiled parts need a build for that system's KWin |
 | NixOS | prints the lines | the flake input and module, or the `fetchGit` import (nixos.md); it never edits `/etc/nixos` |
 | anything else | refused | |
 
 `update` upgrades the packages that are installed and installs those a later release added (Quick
-Look and copy text's selection came after 0.5.0): dnf refuses to upgrade a package that is not
-installed, and apt's `--only-upgrade` skips it, so on Copr and the PPA the new ones are installed
-apart; the AUR and the release `.deb`s install the whole set either way.
+Look and copy text's selection came after 0.5.0, and the widget style came in Stage 2): dnf refuses to upgrade a package that is not
+installed, and apt's `--only-upgrade` skips it, so on stock Copr and the PPA the new ones are installed
+apart (on the full profile `plasma-fusion-full` pulls any new split packages inside its single
+upgrade transaction); the AUR and the release `.deb`s install the whole set either way.
 
 The release stamps the lists: `PF_COPR_FEDORA` (Fedora releases), `PF_PPA_SERIES`, `PF_DEB_TARGETS`
 (`neon testing`), `PF_PLASMA_SERIES` (`packaging/tested-plasma.txt`) and `PF_FULL_FEDORA` (the
@@ -89,7 +90,7 @@ not `--yes` (a scripted install stays stock), not without a terminal, not an ins
 2. records the installed stock KWin EVRs (`kwin`, `kwin-common`, `kwin-libs`) to
    `/var/lib/plasma-fusion/full-restore.txt`;
 3. enables the full project (`PF_FULL_REPO`: `archledger/plasma-fusion-full` in a release) and
-   installs `plasma-fusion-full` — the metapackage whose exact-EVR requires pull the six packages
+   installs `plasma-fusion-full`: the metapackage whose exact-EVR requires pull the seven packages
    and the pinned fork in one transaction. Where the pin's upstream version differs from the stock
    KWin's, the plan names the change ("the full profile's KWin 6.8.2-3.fc44.pf5 replaces Fedora's
    6.8.3-1.fc44 (an older upstream version)"): the transaction is a downgrade then, and it says
@@ -107,8 +108,9 @@ Already on the full profile, `--full` says so and does nothing. A fork KWin with
 (an unsupported manual state) is refused with the way back to stock.
 
 `update` on a full system moves the pin with the metapackage in one transaction (ADR 0001's
-within-series path): the version lock goes first — it would hold KWin at the old fork while the
-new metapackage requires the new one — the upgrade takes the six with `plasma-fusion-full`, and
+within-series path): the version lock goes first (it would hold KWin at the old fork while the
+new metapackage requires the new one), the upgrade takes the installed packages with
+`plasma-fusion-full` (pulling any newly added split packages such as `plasma-fusion-style`), and
 the lock comes back at the newly installed fork.
 
 When the restore below changes KWin's upstream version (the stock KWin is another version than the
@@ -123,11 +125,11 @@ names the KWin the restore brings back where that one's upstream version differs
 ("the stock KWin 6.8.3-1.fc44 replaces the full profile's KWin 6.8.2-3.fc44.pf5 (a newer upstream
 version)", #198); a record it cannot read, or the same upstream version, leaves the plan as it was.
 
-`--full-restore` (no stamp needed — a system on the full profile must always get back, including
+`--full-restore` (no stamp needed: a system on the full profile must always get back, including
 on a Fedora release the release's stamp does not carry, where the stock lanes stay refused):
-removes the version lock, the metapackage (with `--no-autoremove`: on a fresh `--full` the six
+removes the version lock, the metapackage (with `--no-autoremove`: on a fresh `--full` the seven
 came in as its dependencies, and dnf's `clean_requirements_on_remove` default would take them
-with it — the restore promises they stay) and the repository, then `dnf distro-sync`s the KWin
+with it, whereas the restore promises they stay) and the repository, then `dnf distro-sync`s the KWin
 set **to the recorded EVRs** — the machine returns to the stock KWin it had, not to whatever the
 repositories offer now. Fedora keeps only a package's newest build, so a stock that advanced
 while the machine was on the fork can no longer be reinstalled: the fallback says so out loud
@@ -143,7 +145,7 @@ goes: where it may be there and sudo cannot say (a sudo policy that names its co
 neither `test` nor `cat`), the restore stops with nothing changed, instead of taking the failed
 read for "no record". A directory that only root can enter and that holds no record is "no
 record", once sudo has looked. The restore then **verifies the distag is gone** — a repository
-left enabled would win the sync, so the check catches it and says what to do. The six Plasma
+left enabled would win the sync, so the check catches it and says what to do. The seven Plasma
 Fusion packages stay installed; they run on stock KWin. `uninstall` on a full system (also
 usable outside the stamp and through the Plasma-version gate, for the same reason: its job is
 to return KWin to stock) runs the same restore first, then the normal uninstall.
@@ -207,7 +209,7 @@ so it is tried three times, 15 s apart. The boot splash tools wait for dpkg's lo
 |---|---|
 | `install` (default), `update`, `uninstall`, `status` | mode |
 | `--full` | with install: the full profile (Fedora only, stamped per release; above) |
-| `--full-restore` | back to stock KWin; the six packages stay (Fedora; above) |
+| `--full-restore` | back to stock KWin; the seven packages stay (Fedora; above) |
 | `--yes` | no question |
 | `--dry-run` | checks and plan only |
 | `--package-only` | packages only, no session needed; prints `plasma-fusion setup` for each user |

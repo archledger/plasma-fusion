@@ -22,7 +22,9 @@ import QtQuick
       }
 
     offset moves the shadow, blur is the falloff width outside the box (px), spread grows the box
-    on every side (px; negative shrinks it), radius is the box's corner radius.
+    on every side (px; negative shrinks it), radius is the box's corner radius. Optional
+    contact* properties add a tight second contact pass (same shader, only drawn when
+    contactColor.a > 0) for dual-layer ambient + contact depth.
 */
 Item {
     id: shadow
@@ -33,20 +35,45 @@ Item {
     property real radius: 0
     property color color: "black"
 
-    ShaderEffect {
-        readonly property real grow: shadow.spread + shadow.blur
-        x: shadow.offset.x - grow
-        y: shadow.offset.y - grow
+    // Optional tight contact shadow layer for dual-layer ambient + contact elevation.
+    property point contactOffset: Qt.point(0, 0)
+    property real contactBlur: 0
+    property real contactSpread: 0
+    property color contactColor: "transparent"
+
+    component ShadowPass: ShaderEffect {
+        required property point passOffset
+        required property real passBlur
+        required property real passSpread
+        required property color passColor
+
+        readonly property real grow: passSpread + passBlur
+        x: passOffset.x - grow
+        y: passOffset.y - grow
         width: Math.max(0, shadow.width + 2 * grow)
         height: Math.max(0, shadow.height + 2 * grow)
-        visible: shadow.width > 0 && shadow.height > 0 && shadow.color.a > 0
+        visible: shadow.width > 0 && shadow.height > 0 && passColor.a > 0
 
         readonly property vector2d itemSize: Qt.vector2d(width, height)
-        readonly property vector2d halfBox: Qt.vector2d(Math.max(0, shadow.width / 2 + shadow.spread),
-                                                        Math.max(0, shadow.height / 2 + shadow.spread))
-        readonly property real radius: Math.max(0, Math.min(shadow.radius + shadow.spread, halfBox.x, halfBox.y))
-        readonly property real blur: Math.max(0, shadow.blur)
-        readonly property color color: shadow.color
+        readonly property vector2d halfBox: Qt.vector2d(Math.max(0, shadow.width / 2 + passSpread),
+                                                        Math.max(0, shadow.height / 2 + passSpread))
+        readonly property real radius: Math.max(0, Math.min(shadow.radius + passSpread, halfBox.x, halfBox.y))
+        readonly property real blur: Math.max(0, passBlur)
+        readonly property color color: passColor
         fragmentShader: Qt.resolvedUrl("shaders/fusionshadow.frag.qsb")
+    }
+
+    ShadowPass {
+        passOffset: shadow.offset
+        passBlur: shadow.blur
+        passSpread: shadow.spread
+        passColor: shadow.color
+    }
+
+    ShadowPass {
+        passOffset: shadow.contactOffset
+        passBlur: shadow.contactBlur
+        passSpread: shadow.contactSpread
+        passColor: shadow.contactColor
     }
 }

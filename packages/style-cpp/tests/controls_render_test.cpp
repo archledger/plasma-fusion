@@ -1,0 +1,854 @@
+/*
+    SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+
+#include "animations.h"
+#include "config.h"
+#include "paint.h"
+#include "style.h"
+
+#include <KColorScheme>
+#include <KConfig>
+#include <KConfigGroup>
+#include <KSharedConfig>
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDial>
+#include <QDir>
+#include <QFocusFrame>
+#include <QImage>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPainter>
+#include <QPalette>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QRadioButton>
+#include <QSGRendererInterface>
+#include <QScrollBar>
+#include <QSignalSpy>
+#include <QSlider>
+#include <QSpinBox>
+#include <QStyle>
+#include <QStyleFactory>
+#include <QStyleOptionComboBox>
+#include <QStyleOptionFocusRect>
+#include <QStyleOptionSlider>
+#include <QStyleOptionSpinBox>
+#include <QStyleOptionTab>
+#include <QTabBar>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QToolButton>
+#include <QWidget>
+
+#include <cmath>
+#include <memory>
+
+namespace
+{
+
+QPalette loadSchemePalette(const QString &filename)
+{
+    const QString path = QStringLiteral(PF_COLOR_SCHEMES_DIR) + QLatin1Char('/') + filename;
+    const KSharedConfig::Ptr cfg = KSharedConfig::openConfig(path, KConfig::SimpleConfig);
+    return KColorScheme::createApplicationPalette(cfg);
+}
+
+bool colorsNear(const QColor &a, const QColor &b, int tolerance = 4)
+{
+    return std::abs(a.red() - b.red()) <= tolerance && std::abs(a.green() - b.green()) <= tolerance && std::abs(a.blue() - b.blue()) <= tolerance
+        && std::abs(a.alpha() - b.alpha()) <= tolerance;
+}
+
+bool isAccentBlueDominant(const QColor &c)
+{
+    return c.alpha() > 200 && c.blue() >= c.green() + 15 && c.blue() >= c.red() + 40;
+}
+
+QImage renderWidgetOnBackground(QWidget *widget, const QColor &bg)
+{
+    QImage image(widget->size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(bg);
+    QPainter painter(&image);
+    widget->render(&painter, QPoint(0, 0), QRegion(), QWidget::DrawChildren);
+    return image;
+}
+
+void setAnimationFactorConfig(qreal factor)
+{
+    KSharedConfig::Ptr globalsRc = KSharedConfig::openConfig(QStringLiteral("kdeglobals"));
+    KConfigGroup kde(globalsRc, QStringLiteral("KDE"));
+    kde.writeEntry("AnimationDurationFactor", factor, KConfig::Notify);
+    globalsRc->sync();
+}
+
+} // namespace
+
+class ControlsRenderTest : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void initTestCase();
+    void testPushButtonAndLineEdit10pxCornersDarkAndLight();
+    void testFocusHaloOutside2pxGapAndBoundedCells();
+    void testAllSculptedPrimitivesAndFallback();
+    void testReviewRegressionCases();
+    void testTransitionRegistryAndMidAnimationDelete();
+    void testKirigamiQqc2DesktopStyleRendersThroughPlasmaFusion();
+};
+
+void ControlsRenderTest::initTestCase()
+{
+    QStyle *style = QStyleFactory::create(QStringLiteral("PlasmaFusion"));
+    QVERIFY2(style != nullptr, "PlasmaFusion plugin must load in offscreen test");
+    QApplication::setStyle(style);
+}
+
+void ControlsRenderTest::testPushButtonAndLineEdit10pxCornersDarkAndLight()
+{
+    const struct SchemeCase {
+        const char *file;
+        QColor containerBg;
+        bool dark;
+    } cases[] = {
+        {"PlasmaFusionDark.colors", QColor(23, 28, 51), true},
+        {"PlasmaFusionLight.colors", QColor(246, 247, 250), false},
+    };
+
+    for (const auto &c : cases) {
+        const QPalette pal = loadSchemePalette(QString::fromLatin1(c.file));
+
+        // Primary default push button (140 x 36)
+        QPushButton primary(QStringLiteral("Save changes"));
+        primary.setPalette(pal);
+        primary.setDefault(true);
+        primary.resize(140, 36);
+        primary.ensurePolished();
+
+        const QImage primaryImg = renderWidgetOnBackground(&primary, c.containerBg);
+        // 10 px corner: (2, 2) is distance sqrt(8.5^2 + 8.5^2) > 10 from (10.5, 10.5) so must be container bg,
+        // whereas Breeze's 4 px corner fills (2, 2).
+        QVERIFY2(colorsNear(primaryImg.pixelColor(1, 1), c.containerBg), c.file);
+        QVERIFY2(colorsNear(primaryImg.pixelColor(2, 2), c.containerBg), c.file);
+        QVERIFY2(!colorsNear(primaryImg.pixelColor(5, 5), c.containerBg, 10), c.file);
+        QVERIFY2(!colorsNear(primaryImg.pixelColor(14, 2), c.containerBg, 10), c.file);
+
+        // Primary Sapphire vertical gradient: top interior brighter than bottom interior, blue dominant.
+        const QColor topFill = primaryImg.pixelColor(20, 4);
+        const QColor botFill = primaryImg.pixelColor(20, 31);
+        QVERIFY2(isAccentBlueDominant(topFill), qPrintable(topFill.name()));
+        QVERIFY2(isAccentBlueDominant(botFill), qPrintable(botFill.name()));
+        QVERIFY2(topFill.red() > botFill.red() || topFill.green() > botFill.green() || topFill.blue() > botFill.blue(),
+                 "Primary button must apply top-to-bottom vertical luminance shading");
+
+        // Pressed primary button: suppressed specular rim + inner top depression shadow.
+        const QColor unpressedRim = primaryImg.pixelColor(20, 1);
+        primary.setDown(true);
+        const QImage pressedImg = renderWidgetOnBackground(&primary, c.containerBg);
+        const QColor pressedTop = pressedImg.pixelColor(20, 1);
+        QVERIFY2(pressedTop.blue() < unpressedRim.blue(), "Pressed button must suppress top rim and darken");
+
+        // Secondary button (140 x 36)
+        QPushButton secondary(QStringLiteral("Cancel"));
+        secondary.setPalette(pal);
+        secondary.resize(140, 36);
+        secondary.ensurePolished();
+        const QImage secImg = renderWidgetOnBackground(&secondary, c.containerBg);
+        QVERIFY2(colorsNear(secImg.pixelColor(2, 2), c.containerBg), c.file);
+        QVERIFY2(!colorsNear(secImg.pixelColor(5, 5), c.containerBg, 4), c.file);
+
+        // LineEdit (180 x 36)
+        QLineEdit edit(QStringLiteral("Untitled"));
+        edit.setPalette(pal);
+        edit.resize(180, 36);
+        edit.ensurePolished();
+        const QImage editImg = renderWidgetOnBackground(&edit, c.containerBg);
+        QVERIFY2(colorsNear(editImg.pixelColor(1, 1), c.containerBg), c.file);
+        QVERIFY2(colorsNear(editImg.pixelColor(2, 2), c.containerBg), c.file);
+        QVERIFY2(!colorsNear(editImg.pixelColor(5, 5), c.containerBg, 4), c.file);
+        QVERIFY2(!colorsNear(editImg.pixelColor(16, 2), c.containerBg, 4), c.file);
+    }
+}
+
+void ControlsRenderTest::testFocusHaloOutside2pxGapAndBoundedCells()
+{
+    const struct SchemeCase {
+        const char *file;
+        QColor containerBg;
+    } cases[] = {
+        {"PlasmaFusionDark.colors", QColor(23, 28, 51)},
+        {"PlasmaFusionLight.colors", QColor(246, 247, 250)},
+    };
+
+    for (const auto &c : cases) {
+        const QPalette pal = loadSchemePalette(QString::fromLatin1(c.file));
+        QWidget container;
+        container.setPalette(pal);
+        container.setAutoFillBackground(true);
+        QPalette contPal = pal;
+        contPal.setColor(QPalette::Window, c.containerBg);
+        container.setPalette(contPal);
+        container.resize(240, 150);
+
+        auto *btn = new QPushButton(QStringLiteral("Focus"), &container);
+        btn->setPalette(contPal);
+        btn->setGeometry(20, 20, 140, 36);
+
+        auto *edit = new QLineEdit(QStringLiteral("Search"), &container);
+        edit->setPalette(contPal);
+        edit->setGeometry(20, 80, 160, 36);
+
+        container.show();
+        btn->setFocus(Qt::TabFocusReason);
+        QApplication::processEvents();
+
+        const QImage btnFocused = renderWidgetOnBackground(&container, c.containerBg);
+        const int btnTop = btn->y();
+        // 2 px gap right outside widget border (btnTop - 1, btnTop - 2) must remain container bg.
+        QVERIFY2(colorsNear(btnFocused.pixelColor(90, btnTop - 1), c.containerBg), c.file);
+        QVERIFY2(colorsNear(btnFocused.pixelColor(90, btnTop - 2), c.containerBg), c.file);
+        // 2 px focus halo outside the 2 px gap (btnTop - 3, btnTop - 4) must show accent blue.
+        QVERIFY2(isAccentBlueDominant(btnFocused.pixelColor(90, btnTop - 3)), qPrintable(btnFocused.pixelColor(90, btnTop - 3).name()));
+        QVERIFY2(isAccentBlueDominant(btnFocused.pixelColor(90, btnTop - 4)), qPrintable(btnFocused.pixelColor(90, btnTop - 4).name()));
+
+        edit->setFocus(Qt::TabFocusReason);
+        QApplication::processEvents();
+        const QImage editFocused = renderWidgetOnBackground(&container, c.containerBg);
+        const int editTop = edit->y();
+        QVERIFY2(colorsNear(editFocused.pixelColor(100, editTop - 1), c.containerBg), c.file);
+        QVERIFY2(colorsNear(editFocused.pixelColor(100, editTop - 2), c.containerBg), c.file);
+        QVERIFY2(isAccentBlueDominant(editFocused.pixelColor(100, editTop - 3)), qPrintable(editFocused.pixelColor(100, editTop - 3).name()));
+        QVERIFY2(isAccentBlueDominant(editFocused.pixelColor(100, editTop - 4)), qPrintable(editFocused.pixelColor(100, editTop - 4).name()));
+
+        // Re-focus (focus -> blur -> re-focus): sibling QFocusFrame must animate back to full halo
+        // via companion invalidation without requiring any manual widget/window repaint.
+        QTest::qWait(140);
+        QFocusFrame *focusFrame = container.findChild<QFocusFrame *>();
+        QVERIFY(focusFrame != nullptr);
+        btn->setFocus(Qt::TabFocusReason);
+        QApplication::processEvents();
+        QVERIFY(focusFrame->isVisible());
+
+        struct PaintCounter : public QObject {
+            int count = 0;
+            bool eventFilter(QObject *, QEvent *ev) override
+            {
+                if (ev->type() == QEvent::Paint) {
+                    ++count;
+                }
+                return false;
+            }
+        } paintCounter;
+        focusFrame->installEventFilter(&paintCounter);
+        QTest::qWait(150);
+        focusFrame->removeEventFilter(&paintCounter);
+        QVERIFY2(paintCounter.count >= 2,
+                 qPrintable(QStringLiteral("Expected >= 2 companion QFocusFrame repaints on re-focus, got %1").arg(paintCounter.count)));
+
+        const QImage frameImg = focusFrame->grab().toImage();
+        const int fx = frameImg.width() / 2;
+        QVERIFY2(isAccentBlueDominant(frameImg.pixelColor(fx, 0)), qPrintable(frameImg.pixelColor(fx, 0).name(QColor::HexArgb)));
+        QVERIFY2(isAccentBlueDominant(frameImg.pixelColor(fx, 1)), qPrintable(frameImg.pixelColor(fx, 1).name(QColor::HexArgb)));
+        QVERIFY2(colorsNear(frameImg.pixelColor(fx, 2), c.containerBg), qPrintable(frameImg.pixelColor(fx, 2).name()));
+        QVERIFY2(colorsNear(frameImg.pixelColor(fx, 3), c.containerBg), qPrintable(frameImg.pixelColor(fx, 3).name()));
+    }
+
+    // List/table cell PE_FrameFocusRect must stay strictly bounded inside opt.rect (zero bleed).
+    const QPalette darkPal = loadSchemePalette(QStringLiteral("PlasmaFusionDark.colors"));
+    QListWidget list;
+    list.setPalette(darkPal);
+    list.addItem(QStringLiteral("Wallpapers"));
+    list.addItem(QStringLiteral("Q3-roadmap.odt"));
+    list.setCurrentRow(1);
+    list.resize(200, 80);
+
+    QImage cellCanvas(160, 48, QImage::Format_ARGB32_Premultiplied);
+    cellCanvas.fill(Qt::transparent);
+    {
+        QPainter p(&cellCanvas);
+        QStyleOptionFocusRect focusOpt;
+        focusOpt.palette = darkPal;
+        focusOpt.rect = QRect(12, 12, 136, 24);
+        focusOpt.state = QStyle::State_Enabled | QStyle::State_HasFocus | QStyle::State_KeyboardFocusChange;
+        QApplication::style()->drawPrimitive(QStyle::PE_FrameFocusRect, &focusOpt, &p, &list);
+    }
+    // Zero overflow outside cell rect (12, 12, 136, 24)
+    QCOMPARE(cellCanvas.pixelColor(80, 10).alpha(), 0);
+    QCOMPARE(cellCanvas.pixelColor(80, 37).alpha(), 0);
+    QCOMPARE(cellCanvas.pixelColor(10, 24).alpha(), 0);
+    QCOMPARE(cellCanvas.pixelColor(149, 24).alpha(), 0);
+    // Focus stroke rendered cleanly inside cell bounds
+    QVERIFY(isAccentBlueDominant(cellCanvas.pixelColor(80, 13)));
+}
+
+void ControlsRenderTest::testAllSculptedPrimitivesAndFallback()
+{
+    const QPalette darkPal = loadSchemePalette(QStringLiteral("PlasmaFusionDark.colors"));
+    const QPalette lightPal = loadSchemePalette(QStringLiteral("PlasmaFusionLight.colors"));
+    const QPalette hcPal = loadSchemePalette(QStringLiteral("PlasmaFusionHighContrast.colors"));
+
+    // 6 px Checkbox
+    {
+        QCheckBox cb(QStringLiteral("Checked"));
+        cb.setPalette(darkPal);
+        cb.setChecked(true);
+        cb.resize(120, 24);
+        QImage indImg(20, 20, QImage::Format_ARGB32_Premultiplied);
+        indImg.fill(Qt::transparent);
+        {
+            QPainter p(&indImg);
+            QStyleOptionButton opt;
+            opt.initFrom(&cb);
+            opt.rect = QRect(0, 0, 20, 20);
+            opt.state |= QStyle::State_On;
+            QApplication::style()->drawPrimitive(QStyle::PE_IndicatorCheckBox, &opt, &p, &cb);
+        }
+        // 6 px corner: (1, 1) outside circle of radius 6 centered at (6.5, 6.5) -> alpha 0; (3, 3) inside
+        QCOMPARE(indImg.pixelColor(1, 1).alpha(), 0);
+        QVERIFY(isAccentBlueDominant(indImg.pixelColor(3, 3)));
+    }
+
+    // Circular RadioButton
+    {
+        QRadioButton rb(QStringLiteral("Selected"));
+        rb.setPalette(lightPal);
+        rb.setChecked(true);
+        QImage radImg(20, 20, QImage::Format_ARGB32_Premultiplied);
+        radImg.fill(Qt::transparent);
+        {
+            QPainter p(&radImg);
+            QStyleOptionButton opt;
+            opt.initFrom(&rb);
+            opt.rect = QRect(0, 0, 20, 20);
+            opt.state |= QStyle::State_On;
+            QApplication::style()->drawPrimitive(QStyle::PE_IndicatorRadioButton, &opt, &p, &rb);
+        }
+        QCOMPARE(radImg.pixelColor(1, 1).alpha(), 0);
+        QVERIFY(isAccentBlueDominant(radImg.pixelColor(4, 10)));
+        QVERIFY(colorsNear(radImg.pixelColor(10, 10), Qt::white, 10));
+    }
+
+    // 6 px Capsule Slider & ProgressBar
+    {
+        QSlider slider(Qt::Horizontal);
+        slider.setPalette(darkPal);
+        slider.setRange(0, 100);
+        slider.setValue(60);
+        slider.resize(200, 24);
+        const QImage slImg = renderWidgetOnBackground(&slider, QColor(23, 28, 51));
+        QVERIFY(isAccentBlueDominant(slImg.pixelColor(20, 12)));
+        QVERIFY(colorsNear(slImg.pixelColor(20, 4), QColor(23, 28, 51)));
+
+        QProgressBar bar;
+        bar.setPalette(lightPal);
+        bar.setTextVisible(false);
+        bar.setValue(64);
+        bar.resize(200, 10);
+        const QImage barImg = renderWidgetOnBackground(&bar, QColor(246, 247, 250));
+        QVERIFY(isAccentBlueDominant(barImg.pixelColor(20, 5)));
+        QVERIFY(!isAccentBlueDominant(barImg.pixelColor(180, 5)));
+    }
+
+    // ComboBox & SpinBox 10 px corners
+    {
+        QComboBox combo;
+        combo.setPalette(darkPal);
+        combo.addItem(QStringLiteral("Balanced"));
+        combo.resize(160, 36);
+        const QImage comboImg = renderWidgetOnBackground(&combo, QColor(23, 28, 51));
+        QVERIFY(colorsNear(comboImg.pixelColor(2, 2), QColor(23, 28, 51)));
+        QVERIFY(!colorsNear(comboImg.pixelColor(5, 5), QColor(23, 28, 51), 4));
+
+        QSpinBox spin;
+        spin.setPalette(lightPal);
+        spin.setValue(12);
+        spin.resize(120, 36);
+        const QImage spinImg = renderWidgetOnBackground(&spin, QColor(246, 247, 250));
+        QVERIFY(colorsNear(spinImg.pixelColor(2, 2), QColor(246, 247, 250)));
+        QVERIFY(!colorsNear(spinImg.pixelColor(5, 5), QColor(246, 247, 250), 4));
+    }
+
+    // Hairline Tabs
+    {
+        QTabBar tabs;
+        tabs.setPalette(darkPal);
+        tabs.addTab(QStringLiteral("General"));
+        tabs.addTab(QStringLiteral("Display"));
+        tabs.setCurrentIndex(0);
+        tabs.resize(220, 36);
+        const QImage tabImg = renderWidgetOnBackground(&tabs, QColor(23, 28, 51));
+        const QRect t0 = tabs.tabRect(0);
+        const QRect t1 = tabs.tabRect(1);
+        QVERIFY(isAccentBlueDominant(tabImg.pixelColor(t0.center().x(), t0.bottom() - 1)));
+        QVERIFY(!isAccentBlueDominant(tabImg.pixelColor(t1.center().x(), t1.bottom() - 1)));
+    }
+
+    // 8 px Soft Tinted List Row + Light contrast check
+    {
+        QListWidget list;
+        list.setPalette(lightPal);
+        list.addItem(QStringLiteral("Wallpapers"));
+        list.addItem(QStringLiteral("Q3-roadmap.odt"));
+        list.setCurrentRow(1);
+        list.resize(200, 72);
+        const QImage rowImg = renderWidgetOnBackground(&list, Qt::white);
+        const QRect itemRect = list.visualItemRect(list.item(1));
+        // Soft tinted row stays light in Light mode (luminance high, not solid dark blue #2f6fdf).
+        const QColor fillPixel = rowImg.pixelColor(itemRect.left() + 6, itemRect.top() + 6);
+        QVERIFY2(fillPixel.red() > 200 && fillPixel.blue() > 230, qPrintable(fillPixel.name()));
+    }
+
+    // 4 -> 6 px Capsule ScrollBar
+    {
+        QScrollBar scroll(Qt::Vertical);
+        scroll.setPalette(darkPal);
+        scroll.setRange(0, 100);
+        scroll.setPageStep(40);
+        scroll.resize(16, 120);
+
+        auto countThumbWidth = [&](bool hovered) {
+            QImage img(16, 120, QImage::Format_ARGB32_Premultiplied);
+            img.fill(Qt::transparent);
+            QPainter p(&img);
+            QStyleOptionSlider opt;
+            opt.initFrom(&scroll);
+            opt.rect = QRect(0, 0, 16, 120);
+            opt.orientation = Qt::Vertical;
+            opt.minimum = 0;
+            opt.maximum = 100;
+            opt.pageStep = 40;
+            opt.sliderPosition = 20;
+            opt.subControls = QStyle::SC_ScrollBarSlider;
+            if (hovered) {
+                opt.activeSubControls = QStyle::SC_ScrollBarSlider;
+                opt.state |= QStyle::State_MouseOver;
+            }
+            QApplication::style()->drawComplexControl(QStyle::CC_ScrollBar, &opt, &p, nullptr);
+            int maxWidth = 0;
+            for (int y = 0; y < 120; ++y) {
+                int rowCount = 0;
+                for (int x = 0; x < 16; ++x) {
+                    if (img.pixelColor(x, y).alpha() > 20) {
+                        ++rowCount;
+                    }
+                }
+                maxWidth = std::max(maxWidth, rowCount);
+            }
+            return maxWidth;
+        };
+
+        const int restW = countThumbWidth(false);
+        const int hoverW = countThumbWidth(true);
+        QVERIFY2(restW >= 3 && restW <= 5, qPrintable(QString::number(restW)));
+        QVERIFY2(hoverW >= 5 && hoverW <= 7 && hoverW > restW, qPrintable(QStringLiteral("rest=%1 hover=%2").arg(restW).arg(hoverW)));
+    }
+
+    // HighContrast opaque focus + solid selection + QToolButton + base style fallback (QDial + Fusion fallback)
+    {
+        QToolButton tool;
+        tool.setPalette(darkPal);
+        tool.setText(QStringLiteral("Tool"));
+        tool.setAutoRaise(true);
+        tool.setCheckable(true);
+        tool.setChecked(true);
+        tool.resize(64, 32);
+        const QImage toolImg = renderWidgetOnBackground(&tool, QColor(23, 28, 51));
+        QVERIFY(colorsNear(toolImg.pixelColor(2, 2), QColor(23, 28, 51)));
+        QVERIFY(isAccentBlueDominant(toolImg.pixelColor(10, 5)));
+
+        QListWidget hcList;
+        hcList.setPalette(hcPal);
+        hcList.addItem(QStringLiteral("High Contrast Item"));
+        hcList.setCurrentRow(0);
+        hcList.resize(200, 44);
+        const QImage hcRowImg = renderWidgetOnBackground(&hcList, Qt::black);
+        const QRect hcRect = hcList.visualItemRect(hcList.item(0));
+        QVERIFY(isAccentBlueDominant(hcRowImg.pixelColor(hcRect.left() + 6, hcRect.top() + 6)));
+
+        QDial dial;
+        dial.setPalette(hcPal);
+        dial.setValue(40);
+        dial.resize(64, 64);
+        const QImage dialImg = renderWidgetOnBackground(&dial, Qt::black);
+        bool sawNonBlack = false;
+        for (int y = 0; y < 64 && !sawNonBlack; ++y) {
+            for (int x = 0; x < 64; ++x) {
+                if (dialImg.pixelColor(x, y) != QColor(Qt::black)) {
+                    sawNonBlack = true;
+                    break;
+                }
+            }
+        }
+        QVERIFY(sawNonBlack);
+
+        // Fusion fallback style still renders 10 px Plasma Fusion buttons and 20 px indicators.
+        PlasmaFusion::Style fusionFallback(QStringLiteral("Fusion"));
+        QCOMPARE(fusionFallback.baseStyleName(), QStringLiteral("Fusion"));
+        QCOMPARE(fusionFallback.pixelMetric(QStyle::PM_IndicatorWidth), 20);
+        QCOMPARE(fusionFallback.pixelMetric(QStyle::PM_FocusFrameHMargin), 4);
+        QImage fallbackBtn(120, 36, QImage::Format_ARGB32_Premultiplied);
+        fallbackBtn.fill(QColor(23, 28, 51));
+        {
+            QPainter p(&fallbackBtn);
+            QStyleOptionButton opt;
+            opt.palette = darkPal;
+            opt.rect = QRect(0, 0, 120, 36);
+            opt.state = QStyle::State_Enabled;
+            opt.features = QStyleOptionButton::DefaultButton;
+            fusionFallback.drawControl(QStyle::CE_PushButton, &opt, &p, nullptr);
+        }
+        QVERIFY(colorsNear(fallbackBtn.pixelColor(2, 2), QColor(23, 28, 51)));
+        QVERIFY(isAccentBlueDominant(fallbackBtn.pixelColor(12, 12)));
+    }
+}
+
+void ControlsRenderTest::testReviewRegressionCases()
+{
+    const QPalette darkPal = loadSchemePalette(QStringLiteral("PlasmaFusionDark.colors"));
+    const QPalette lightPal = loadSchemePalette(QStringLiteral("PlasmaFusionLight.colors"));
+
+    // 1. Multi-part widgets (QTabBar and checkable QListWidget) must not collide in TransitionRegistry
+    {
+        PlasmaFusion::Style style;
+        QTabBar tabs;
+        tabs.setStyle(&style);
+        tabs.setPalette(darkPal);
+        tabs.addTab(QStringLiteral("General"));
+        tabs.addTab(QStringLiteral("Display"));
+        tabs.addTab(QStringLiteral("Shortcuts"));
+        tabs.resize(260, 34);
+
+        QImage tabCanvas(260, 34, QImage::Format_ARGB32_Premultiplied);
+        QPainter p(&tabCanvas);
+        for (int i = 0; i < tabs.count(); ++i) {
+            QStyleOptionTab opt;
+            opt.initFrom(&tabs);
+            opt.rect = tabs.tabRect(i);
+            opt.text = tabs.tabText(i);
+            if (i == 0) {
+                opt.state |= QStyle::State_MouseOver;
+            } else {
+                opt.state &= ~QStyle::State_MouseOver;
+            }
+            if (i == 1) {
+                opt.state |= QStyle::State_Selected;
+            }
+            style.drawControl(QStyle::CE_TabBarTab, &opt, &p, &tabs);
+        }
+        QVERIFY(!style.transitions()->hasActiveAnimation(&tabs));
+
+        QListWidget list;
+        list.setStyle(&style);
+        list.viewport()->setStyle(&style);
+        list.setPalette(darkPal);
+        auto *item0 = new QListWidgetItem(QStringLiteral("Checked"), &list);
+        item0->setFlags(item0->flags() | Qt::ItemIsUserCheckable);
+        item0->setCheckState(Qt::Checked);
+        auto *item1 = new QListWidgetItem(QStringLiteral("Unchecked"), &list);
+        item1->setFlags(item1->flags() | Qt::ItemIsUserCheckable);
+        item1->setCheckState(Qt::Unchecked);
+        list.resize(200, 72);
+        renderWidgetOnBackground(&list, QColor(31, 37, 64));
+        QVERIFY(!style.transitions()->hasActiveAnimation(&list));
+        QVERIFY(!style.transitions()->hasActiveAnimation(list.viewport()));
+    }
+
+    // 2. Active PlasmaFusionHighContrast in kdeglobals must use [Colors:Button] HoverColor (#8ab8ff), not Selection's #0b1f4d
+    {
+        const QString hcPath = QStringLiteral(PF_COLOR_SCHEMES_DIR "/PlasmaFusionHighContrast.colors");
+        const KSharedConfig::Ptr hcCfg = KSharedConfig::openConfig(hcPath, KConfig::SimpleConfig);
+        const KSharedConfig::Ptr globalsRc = KSharedConfig::openConfig(QStringLiteral("kdeglobals"));
+        const QStringList copiedGroups = {QStringLiteral("Colors:Button"), QStringLiteral("Colors:Selection"), QStringLiteral("Colors:Window")};
+        for (const QString &groupName : copiedGroups) {
+            const KConfigGroup src(hcCfg, groupName);
+            KConfigGroup dst(globalsRc, groupName);
+            const QMap<QString, QString> entries = src.entryMap();
+            for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+                dst.writeEntry(it.key(), it.value());
+            }
+        }
+        globalsRc->sync();
+
+        const QPalette activeHcPal = KColorScheme::createApplicationPalette(globalsRc);
+        QStyleOption opt;
+        opt.palette = activeHcPal;
+        const PlasmaFusion::ControlTokens tokens = PlasmaFusion::resolveControlTokens(&opt, nullptr);
+
+        for (const QString &groupName : copiedGroups) {
+            globalsRc->deleteGroup(groupName);
+        }
+        globalsRc->sync();
+
+        QCOMPARE(tokens.windowBg, QColor(0, 0, 0));
+        QVERIFY(tokens.highContrast);
+        QVERIFY2(PlasmaFusion::StyleConfig::contrastRatio(tokens.hoverAccent, tokens.windowBg) >= 4.5, qPrintable(tokens.hoverAccent.name()));
+        QCOMPARE(tokens.hoverAccent, QColor(138, 184, 255));
+    }
+
+    // 3. Open non-editable QComboBox (State_On) must keep elevated light/button surface with high-contrast text, never primary Sapphire fill
+    {
+        QImage comboCanvas(160, 36, QImage::Format_ARGB32_Premultiplied);
+        comboCanvas.fill(QColor(246, 247, 250));
+        QPainter p(&comboCanvas);
+        QStyleOptionComboBox cbOpt;
+        cbOpt.palette = lightPal;
+        cbOpt.rect = QRect(0, 0, 160, 36);
+        cbOpt.state = QStyle::State_Enabled | QStyle::State_On | QStyle::State_Sunken;
+        cbOpt.editable = false;
+        cbOpt.frame = true;
+        cbOpt.currentText = QStringLiteral("Balanced");
+        QApplication::style()->drawComplexControl(QStyle::CC_ComboBox, &cbOpt, &p, nullptr);
+        QApplication::style()->drawControl(QStyle::CE_ComboBoxLabel, &cbOpt, &p, nullptr);
+
+        const QColor interior = comboCanvas.pixelColor(130, 18);
+        QVERIFY2(interior.red() > 200 && interior.green() > 200 && interior.blue() > 200,
+                 qPrintable(QStringLiteral("Open Light QComboBox must stay light, got ") + interior.name()));
+    }
+
+    // 4. CC_SpinBox with side-by-side buttons must draw vertical divider between buttons, not horizontal line across chevrons
+    {
+        class SideBySideSpinStyle : public PlasmaFusion::Style
+        {
+        public:
+            QRect subControlRect(ComplexControl cc, const QStyleOptionComplex *opt, SubControl sc, const QWidget *w) const override
+            {
+                if (cc == CC_SpinBox) {
+                    if (sc == SC_SpinBoxEditField) {
+                        return QRect(2, 2, 72, 32);
+                    }
+                    if (sc == SC_SpinBoxDown) {
+                        return QRect(74, 2, 22, 32);
+                    }
+                    if (sc == SC_SpinBoxUp) {
+                        return QRect(96, 2, 22, 32);
+                    }
+                }
+                return PlasmaFusion::Style::subControlRect(cc, opt, sc, w);
+            }
+        };
+
+        SideBySideSpinStyle sideStyle;
+        QImage spinCanvas(120, 36, QImage::Format_ARGB32_Premultiplied);
+        spinCanvas.fill(QColor(246, 247, 250));
+        QPainter p(&spinCanvas);
+        QStyleOptionSpinBox sbOpt;
+        sbOpt.palette = lightPal;
+        sbOpt.rect = QRect(0, 0, 120, 36);
+        sbOpt.state = QStyle::State_Enabled;
+        sbOpt.frame = true;
+        sbOpt.subControls = QStyle::SC_SpinBoxFrame | QStyle::SC_SpinBoxEditField | QStyle::SC_SpinBoxUp | QStyle::SC_SpinBoxDown;
+        sbOpt.stepEnabled = QAbstractSpinBox::StepUpEnabled | QAbstractSpinBox::StepDownEnabled;
+        sideStyle.drawComplexControl(QStyle::CC_SpinBox, &sbOpt, &p, nullptr);
+
+        // At x=96 (boundary between Down [74..96) and Up [96..118)), vertical separator line must exist near top (y=6)
+        QVERIFY2(!colorsNear(spinCanvas.pixelColor(96, 6), QColor(255, 255, 255), 10), qPrintable(spinCanvas.pixelColor(96, 6).name()));
+        // Along right edge (x=115, y=18), no horizontal separator may cut across the side-by-side button area
+        QVERIFY2(colorsNear(spinCanvas.pixelColor(115, 18), QColor(255, 255, 255), 6), qPrintable(spinCanvas.pixelColor(115, 18).name()));
+    }
+
+    // 5. Embedded QLineEdit inside QSpinBox under Fusion fallback must not paint square corners over 10 px rounded frame
+    {
+        PlasmaFusion::Style fusionStyle(QStringLiteral("Fusion"));
+        QSpinBox spin;
+        spin.setStyle(&fusionStyle);
+        if (QLineEdit *innerEdit = spin.findChild<QLineEdit *>()) {
+            innerEdit->setStyle(&fusionStyle);
+        }
+        spin.setPalette(darkPal);
+        spin.setValue(12);
+        spin.resize(120, 36);
+        const QImage spinImg = renderWidgetOnBackground(&spin, QColor(23, 28, 51));
+        QVERIFY2(colorsNear(spinImg.pixelColor(1, 1), QColor(23, 28, 51)), qPrintable(spinImg.pixelColor(1, 1).name()));
+        QVERIFY2(colorsNear(spinImg.pixelColor(2, 2), QColor(23, 28, 51)), qPrintable(spinImg.pixelColor(2, 2).name()));
+    }
+}
+
+void ControlsRenderTest::testTransitionRegistryAndMidAnimationDelete()
+{
+    setAnimationFactorConfig(1.0);
+    PlasmaFusion::StyleConfig config;
+    config.reload();
+    QCOMPARE(config.animationFactor(), 1.0);
+
+    // Cubic-Bezier (0.22, 1.0, 0.36, 1.0): brisk launch, strictly bounded in [0, 1]
+    const QEasingCurve curve = PlasmaFusion::TransitionRegistry::standardEasing();
+    QVERIFY(curve.valueForProgress(0.25) > 0.70);
+    QVERIFY(curve.valueForProgress(0.50) <= 1.0);
+    QCOMPARE(PlasmaFusion::TransitionRegistry::baseDuration(PlasmaFusion::TransitionKind::Hover), 100);
+    QCOMPARE(PlasmaFusion::TransitionRegistry::baseDuration(PlasmaFusion::TransitionKind::Focus), 100);
+    QCOMPARE(PlasmaFusion::TransitionRegistry::baseDuration(PlasmaFusion::TransitionKind::Toggle), 150);
+    QCOMPARE(PlasmaFusion::TransitionRegistry::baseDuration(PlasmaFusion::TransitionKind::Scrollbar), 150);
+
+    PlasmaFusion::TransitionRegistry registry(&config);
+
+    // Factor = 1.0: mid-way progress 0 < p < 1
+    auto btn = std::make_unique<QPushButton>(QStringLiteral("Animated"));
+    btn->resize(120, 36);
+    QCOMPARE(registry.setTarget(btn.get(), PlasmaFusion::TransitionKind::Toggle, true), 0.0);
+    QVERIFY(registry.hasActiveAnimation(btn.get()));
+    QCOMPARE(registry.trackedWidgetCount(), 1);
+
+    bool sawMidway = false;
+    for (int step = 0; step < 10; ++step) {
+        QTest::qWait(15);
+        const qreal p = registry.currentValue(btn.get(), PlasmaFusion::TransitionKind::Toggle, -1.0);
+        if (p > 0.0 && p < 1.0) {
+            sawMidway = true;
+            break;
+        }
+    }
+    QVERIFY2(sawMidway, "Expected 0 < p < 1 mid-animation at AnimationDurationFactor=1");
+
+    // Delete mid-animation QPushButton: must immediately disconnect & clean up with zero ASan/UBSan issues
+    btn.reset();
+    QCOMPARE(registry.trackedWidgetCount(), 0);
+    QVERIFY(!registry.hasActiveAnimation());
+    QTest::qWait(80);
+
+    // Style-integrated widget paint Hover transition + mid-animation delete
+    {
+        PlasmaFusion::Style style;
+        QVERIFY(style.transitions() != nullptr);
+
+        auto hoverBtn = std::make_unique<QPushButton>(QStringLiteral("HoverMe"));
+        hoverBtn->resize(120, 36);
+        QImage scratch(120, 36, QImage::Format_ARGB32_Premultiplied);
+        QStyleOptionButton opt;
+        opt.initFrom(hoverBtn.get());
+        opt.rect = QRect(0, 0, 120, 36);
+        {
+            QPainter p(&scratch);
+            style.drawControl(QStyle::CE_PushButton, &opt, &p, hoverBtn.get());
+        }
+        QCOMPARE(style.transitions()->currentValue(hoverBtn.get(), PlasmaFusion::TransitionKind::Hover, -1.0), 0.0);
+
+        opt.state |= QStyle::State_MouseOver;
+        {
+            QPainter p(&scratch);
+            style.drawControl(QStyle::CE_PushButton, &opt, &p, hoverBtn.get());
+        }
+        QVERIFY(style.transitions()->hasActiveAnimation(hoverBtn.get()));
+        bool sawHoverMidway = false;
+        for (int step = 0; step < 10; ++step) {
+            QTest::qWait(10);
+            const qreal p = style.transitions()->currentValue(hoverBtn.get(), PlasmaFusion::TransitionKind::Hover, -1.0);
+            if (p > 0.0 && p < 1.0) {
+                sawHoverMidway = true;
+                break;
+            }
+        }
+        QVERIFY2(sawHoverMidway, "Expected 0 < p < 1 during QPushButton hover transition");
+        hoverBtn.reset();
+        QVERIFY(!style.transitions()->hasActiveAnimation());
+        QTest::qWait(40);
+    }
+
+    // Factor = 0.0: instant snap to 1.0
+    QSignalSpy animSpy(&config, &PlasmaFusion::StyleConfig::animationFactorChanged);
+    setAnimationFactorConfig(0.0);
+    QTRY_COMPARE_WITH_TIMEOUT(animSpy.count(), 1, 3000);
+    QCOMPARE(config.animationFactor(), 0.0);
+
+    auto instantBtn = std::make_unique<QPushButton>(QStringLiteral("Instant"));
+    const qreal instantP = registry.setTarget(instantBtn.get(), PlasmaFusion::TransitionKind::Hover, true);
+    QCOMPARE(instantP, 1.0);
+    QVERIFY(!registry.hasActiveAnimation(instantBtn.get()));
+    instantBtn.reset();
+
+    setAnimationFactorConfig(1.0);
+}
+
+void ControlsRenderTest::testKirigamiQqc2DesktopStyleRendersThroughPlasmaFusion()
+{
+    const QPalette savedPalette = QApplication::palette();
+    QApplication::setPalette(loadSchemePalette(QStringLiteral("PlasmaFusionDark.colors")));
+
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
+    QCOMPARE(QString::fromLatin1(QApplication::style()->metaObject()->className()), QStringLiteral("PlasmaFusion::Style"));
+
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import QtQuick.Controls as Controls
+        import org.kde.kirigami as Kirigami
+
+        Window {
+            width: 320
+            height: 200
+            visible: true
+            color: "#171c33"
+
+            Column {
+                anchors.centerIn: parent
+                spacing: 12
+                Controls.Button {
+                    id: button
+                    width: 140
+                    height: 36
+                    text: "Save changes"
+                    Accessible.defaultButton: true
+                }
+                Controls.TextField {
+                    id: field
+                    width: 200
+                    height: 36
+                    placeholderText: "Folder name"
+                }
+            }
+        }
+    )",
+                      QUrl());
+    QVERIFY2(!component.isError(), qPrintable(component.errorString()));
+
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.create()));
+    QVERIFY(window != nullptr);
+    QApplication::processEvents();
+    QTest::qWait(20);
+
+    const QImage frame = window->grabWindow();
+    QVERIFY(!frame.isNull());
+
+    // Column centered in 320x200: size 200x84 -> origin=(60, 58), Button=(60, 58, 140, 36), Field=(60, 106, 200, 36).
+    const QColor windowBg(23, 28, 51);
+    // Button 10 px rounded corners: (62, 60) is outside radius 10, (66, 64) is inside blue primary fill
+    QVERIFY2(colorsNear(frame.pixelColor(62, 60), windowBg, 6), qPrintable(frame.pixelColor(62, 60).name()));
+    QVERIFY2(isAccentBlueDominant(frame.pixelColor(66, 64)), qPrintable(frame.pixelColor(66, 64).name()));
+    // TextField 10 px rounded corners: (62, 108) is outside radius 10, (66, 112) is inside field surface
+    QVERIFY2(colorsNear(frame.pixelColor(62, 108), windowBg, 6), qPrintable(frame.pixelColor(62, 108).name()));
+    QVERIFY2(!colorsNear(frame.pixelColor(66, 112), windowBg, 6), qPrintable(frame.pixelColor(66, 112).name()));
+
+    QApplication::setPalette(savedPalette);
+}
+
+int main(int argc, char *argv[])
+{
+    QTemporaryDir tempConfig;
+    if (!tempConfig.isValid()) {
+        return 1;
+    }
+    const QDir tempDir(tempConfig.path());
+    if (!tempDir.mkdir(QStringLiteral("config")) || !tempDir.mkdir(QStringLiteral("xdg-system"))) {
+        return 1;
+    }
+    qputenv("XDG_CONFIG_HOME", tempDir.filePath(QStringLiteral("config")).toUtf8());
+    qputenv("XDG_CONFIG_DIRS", tempDir.filePath(QStringLiteral("xdg-system")).toUtf8());
+    qunsetenv("KDE_COLOR_SCHEME_PATH");
+    qputenv("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop");
+
+    QApplication app(argc, argv);
+    ControlsRenderTest tc;
+    return QTest::qExec(&tc, argc, argv);
+}
+
+#include "controls_render_test.moc"

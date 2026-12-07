@@ -36,8 +36,8 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from svgkit import (RGBA, Scheme, Fill, Ring, Frame, Doc, add_frame, add_element,  # noqa: E402
-                    add_image, hint, margins_hint, window_shadow, rr_full_path, circle_path, fmt)
+from svgkit import (RGBA, Scheme, Fill, LinearFill, Ring, TopRim, Frame, Doc, add_frame, add_element,  # noqa: E402
+                    add_image, hint, margins_hint, shadow_tiles, rr_full_path, circle_path, fmt)
 
 VERSION = "1.0"
 
@@ -52,10 +52,13 @@ VARIANTS = {
     "dark": dict(
         id="plasma-fusion-dark", name="Plasma Fusion Dark",
         description="Frosted dark shell surfaces for the Plasma Fusion desktop",
+        # Directional top specular rim (Spec 6.1): 0.22 Full/root, 0.14 Solid
+        rim=(WHITE, 0.22), rim_solid=(WHITE, 0.14),
         # Popups.dc.html / QuickSettings.dc.html: rgba(22,27,46,0.88-0.90), border rgba(255,255,255,0.12),
-        # box-shadow 0 18px 44px rgba(0,0,0,0.45), radius 18-22 (tray panel and quick settings 22)
+        # dual shadow (dy=18 blur=44 alpha=0.48 + dy=3 blur=10 alpha=0.34), radius 18-22
         popup=dict(fill=(22, 27, 46), a=0.88, edge=(WHITE, 0.12), radius=22,
-                   shadow=dict(dy=18, blur=44, color=BLACK, alpha=0.45)),
+                   shadow=dict(dy=18, blur=44, color=BLACK, alpha=0.48,
+                               layers=[(18, 44, 0, 0.48), (3, 10, 0, 0.34)])),
         # Launcher.dc.html: radius 26, rgba(22,27,46,0.86); Popups.dc.html OSD: radius 30, 0.88
         launcher=dict(radius=26, a=0.86), osd=dict(radius=30, a=0.88),
         # Popups.dc.html notification cards: radius 18, 0.90
@@ -65,68 +68,87 @@ VARIANTS = {
         snaplayouts=dict(radius=16, a=0.90, edge_a=0.14),
         # Plasma tooltips (ToolTipArea + DefaultToolTip: icon, title, subtitle, Window colours):
         # Popups.dc.html rich tooltip ("Battery 82%"): padding 14, radius 16, rgba(22,27,46,0.9),
-        # border rgba(255,255,255,0.12), box-shadow 0 18px 44px rgba(0,0,0,0.45)
+        # border rgba(255,255,255,0.12), dual shadow
         tooltip=dict(fill=(22, 27, 46), a=0.90, edge=(WHITE, 0.12), radius=16,
-                     shadow=dict(dy=18, blur=44, color=BLACK, alpha=0.45)),
+                     shadow=dict(dy=18, blur=44, color=BLACK, alpha=0.48,
+                                 layers=[(18, 44, 0, 0.48), (3, 10, 0, 0.34)])),
         # PC3 ToolTip (Tooltip colours, solid/): Controls.dc.html tooltip, inverted
-        pc3_tooltip=dict(fill=(12, 15, 28), a=1.0, edge=(WHITE, 0.12), radius=8),
-        # Main.dc.html <header>: rgba(9,12,24,0.58), border-bottom rgba(255,255,255,0.06), 34 px
-        topbar=dict(fill=(9, 12, 24), a=0.58, edge=(WHITE, 0.06)),
-        # Main.dc.html dock: rgba(14,18,34,0.6), radius 24, border rgba(255,255,255,0.1),
-        # box-shadow 0 18px 44px rgba(0,0,0,0.35)
-        dock=dict(fill=(14, 18, 34), a=0.60, edge=(WHITE, 0.10), radius=24,
-                  shadow=dict(dy=18, blur=44, color=BLACK, alpha=0.35)),
-        # Main.dc.html widget cards: radius 18, rgba(14,18,34,0.52), border rgba(255,255,255,0.1)
-        widget=dict(fill=(14, 18, 34), a=0.52, edge=(WHITE, 0.10), radius=18),
+        pc3_tooltip=dict(fill=(12, 15, 28), a=1.0, edge=(WHITE, 0.12), radius=8,
+                         shadow=dict(color=BLACK, layers=[(4, 12, 0, 0.30), (1, 4, 0, 0.22)])),
+        # Main.dc.html <header>: rgba(9,12,24,0.58), border-bottom rgba(255,255,255,0.08), 34 px
+        topbar=dict(fill=(9, 12, 24), a=0.58, edge=(WHITE, 0.08)),
+        # Main.dc.html dock: rgba(14,18,34,0.6), radius 24, border rgba(255,255,255,0.12),
+        # dual shadow (0 18px 44px rgba(0,0,0,0.48), 0 3px 10px rgba(0,0,0,0.34))
+        dock=dict(fill=(14, 18, 34), a=0.60, edge=(WHITE, 0.12), radius=24,
+                  shadow=dict(dy=18, blur=44, color=BLACK, alpha=0.48,
+                              layers=[(18, 44, 0, 0.48), (3, 10, 0, 0.34)])),
+        # Main.dc.html widget cards: radius 18, rgba(14,18,34,0.52), border rgba(255,255,255,0.12)
+        widget=dict(fill=(14, 18, 34), a=0.52, edge=(WHITE, 0.12), radius=18,
+                    shadow=dict(dy=18, blur=44, color=BLACK, alpha=0.48,
+                                layers=[(18, 44, 0, 0.48), (3, 10, 0, 0.34)])),
         # PC3 Menu/Popup and widgets without wallpaper blur (Controls.dc.html menu #232a47)
         widget_plain=dict(fill=(22, 27, 46), a=0.96, edge=(WHITE, 0.12)),
         hairline=(WHITE, 0.08),            # Popups.dc.html tray footer border-top
         noblur_a=0.96,                     # root files: no KWin blur available
         handle=WHITE, handle_edge=(INK, 0.10),
-        ctl=dict(btn=0.10, btn_hover=0.06, btn_hover_edge=0.16, pressed=0.30, tb_hover=0.10, tb_pressed=0.24,
+        ctl=dict(btn=0.10, btn_top=0.11, btn_bot=0.07, btn_edge=0.12, btn_rim=0.16,
+                 btn_hover=0.06, btn_hover_top=0.06, btn_hover_bot=0.03,
+                 btn_hover_edge=0.16, btn_hover_rim=0.22,
+                 pressed=0.30, press_top_shadow=0.32,
+                 tb_hover=0.10, tb_pressed=0.24,
                  field=0.06, field_edge=0.14, field_hover_edge=0.30, halo=0.22,
                  item_hover=0.20, item_sel=0.30, item_sel_hover=0.38,
                  list_hover=0.07, list_pressed=0.22, track=0.16, scroll=0.30, scroll_hover=0.50,
                  frame=0.04, frame_edge=0.10, line=0.12, radio_edge=0.32, running=0.60,
-                 shadow_color=BLACK, shadow_a=0.35),
+                 shadow_color=BLACK, shadow_a=0.35, btn_shadow_layers=[(1, 2, 0, 0.28)]),
     ),
     "light": dict(
         id="plasma-fusion-light", name="Plasma Fusion Light",
         description="Frosted light shell surfaces for the Plasma Fusion desktop",
+        # Directional top specular rim (Spec 6.1): 0.92 Full/root, 0.75 Solid
+        rim=(WHITE, 0.92), rim_solid=(WHITE, 0.75),
         # PopupsLight.dc.html / QuickSettingsLight.dc.html: rgba(255,255,255,0.88-0.90),
-        # border rgba(20,24,39,0.12), box-shadow 0 18px 44px rgba(20,24,39,0.16)
-        popup=dict(fill=WHITE, a=0.88, edge=(INK, 0.12), radius=22,
-                   shadow=dict(dy=18, blur=44, color=INK, alpha=0.16)),
+        # border rgba(20,24,39,0.13), dual shadow (0 18px 44px 0.15 + 0 3px 10px 0.09)
+        popup=dict(fill=WHITE, a=0.88, edge=(INK, 0.13), radius=22,
+                   shadow=dict(dy=18, blur=44, color=INK, alpha=0.15,
+                               layers=[(18, 44, 0, 0.15), (3, 10, 0, 0.09)])),
         launcher=dict(radius=26, a=0.86), osd=dict(radius=30, a=0.88),
         notification=dict(radius=18, a=0.90),
-        # QuickSettingsLight.dc.html snap layouts flyout: white 0.9, border rgba(20,24,39,0.14)
-        snaplayouts=dict(radius=16, a=0.90, edge_a=0.14),
-        # PopupsLight.dc.html rich tooltip: rgba(255,255,255,0.9), border rgba(20,24,39,0.12),
-        # radius 16, box-shadow 0 18px 44px rgba(20,24,39,0.16) (Window colours: dark text)
-        tooltip=dict(fill=WHITE, a=0.90, edge=(INK, 0.12), radius=16,
-                     shadow=dict(dy=18, blur=44, color=INK, alpha=0.16)),
+        # QuickSettingsLight.dc.html snap layouts flyout: white 0.9, border rgba(20,24,39,0.13)
+        snaplayouts=dict(radius=16, a=0.90, edge_a=0.13),
+        # PopupsLight.dc.html rich tooltip: rgba(255,255,255,0.9), border rgba(20,24,39,0.13),
+        # radius 16, dual shadow (Window colours: dark text)
+        tooltip=dict(fill=WHITE, a=0.90, edge=(INK, 0.13), radius=16,
+                     shadow=dict(dy=18, blur=44, color=INK, alpha=0.15,
+                                 layers=[(18, 44, 0, 0.15), (3, 10, 0, 0.09)])),
         # PC3 ToolTip uses the Tooltip colour set (white text): Controls.dc.html light tooltip #1b2031
-        pc3_tooltip=dict(fill=(27, 32, 49), a=1.0, edge=(WHITE, 0.0), radius=8),
-        # MainLight.dc.html <header>: rgba(250,251,255,0.74), border-bottom rgba(20,24,39,0.06)
-        topbar=dict(fill=(250, 251, 255), a=0.74, edge=(INK, 0.06)),
-        # MainLight.dc.html dock: rgba(255,255,255,0.7), border rgba(20,24,39,0.1),
-        # box-shadow 0 18px 44px rgba(20,24,39,0.14). Alpha 0.72, not 0.70: the active-app pill
-        # (ButtonFocus #2f6fdf) keeps 3:1 over the darkest shipped light scene (Pine Fog's front
-        # ridge: 2.95:1 at 0.70, 3.05:1 at 0.72; check_contrast.py --surfaces)
-        dock=dict(fill=WHITE, a=0.72, edge=(INK, 0.10), radius=24,
-                  shadow=dict(dy=18, blur=44, color=INK, alpha=0.14)),
-        # MainLight.dc.html widget cards: rgba(255,255,255,0.62), border rgba(20,24,39,0.1)
-        widget=dict(fill=WHITE, a=0.62, edge=(INK, 0.10), radius=18),
-        widget_plain=dict(fill=WHITE, a=0.96, edge=(INK, 0.12)),
+        pc3_tooltip=dict(fill=(27, 32, 49), a=1.0, edge=(WHITE, 0.0), radius=8,
+                         shadow=dict(color=INK, layers=[(4, 12, 0, 0.12), (1, 4, 0, 0.08)])),
+        # MainLight.dc.html <header>: rgba(250,251,255,0.74), border-bottom rgba(20,24,39,0.08)
+        topbar=dict(fill=(250, 251, 255), a=0.74, edge=(INK, 0.08)),
+        # MainLight.dc.html dock: rgba(255,255,255,0.72), border rgba(20,24,39,0.13), dual shadow.
+        # Alpha 0.72, not 0.70: the active-app pill (ButtonFocus #2f6fdf) keeps 3:1 over the darkest
+        # shipped light scene (Pine Fog's front ridge: 2.95:1 at 0.70, 3.05:1 at 0.72).
+        dock=dict(fill=WHITE, a=0.72, edge=(INK, 0.13), radius=24,
+                  shadow=dict(dy=18, blur=44, color=INK, alpha=0.15,
+                              layers=[(18, 44, 0, 0.15), (3, 10, 0, 0.09)])),
+        # MainLight.dc.html widget cards: rgba(255,255,255,0.62), border rgba(20,24,39,0.13)
+        widget=dict(fill=WHITE, a=0.62, edge=(INK, 0.13), radius=18,
+                    shadow=dict(dy=18, blur=44, color=INK, alpha=0.15,
+                                layers=[(18, 44, 0, 0.15), (3, 10, 0, 0.09)])),
+        widget_plain=dict(fill=WHITE, a=0.96, edge=(INK, 0.13)),
         hairline=(INK, 0.08),
         noblur_a=0.97,
         handle=WHITE, handle_edge=(INK, 0.14),
-        ctl=dict(btn=0.10, btn_hover=0.05, btn_hover_edge=0.20, pressed=0.20, tb_hover=0.08, tb_pressed=0.16,
+        ctl=dict(btn=0.10, btn_edge=0.14, btn_rim=0.95,
+                 btn_hover=0.05, btn_hover_edge=0.20,
+                 pressed=0.20, press_top_shadow=0.14,
+                 tb_hover=0.08, tb_pressed=0.16,
                  field=0.03, field_edge=0.16, field_hover_edge=0.32, halo=0.16,
                  item_hover=0.14, item_sel=0.22, item_sel_hover=0.28,
                  list_hover=0.06, list_pressed=0.16, track=0.14, scroll=0.30, scroll_hover=0.50,
                  frame=0.03, frame_edge=0.12, line=0.12, radio_edge=0.32, running=0.55,
-                 shadow_color=INK, shadow_a=0.18),
+                 shadow_color=INK, shadow_a=0.18, btn_shadow_layers=[(2, 6, 0, 0.08)]),
     ),
 }
 
@@ -173,11 +195,15 @@ NEUTRAL = "ColorScheme-NeutralText"
 # surfaces
 # ---------------------------------------------------------------------------
 
-def surface_layers(fill, a, edge):
-    """Frosted surface: fill under a 1 px edge (CSS background under border)."""
+def surface_layers(fill, a, edge, rim=None):
+    """Frosted surface: fill under a 1 px edge and optional directional top specular rim."""
     layers = [Fill(0, surface(fill, a))]
+    inset = 0
     if edge and edge[1] > 0:
         layers.append(Ring(0, 1, rgba(edge)))
+        inset = 1
+    if rim and rim[1] > 0:
+        layers.append(TopRim(inset, 1, rgba(rim)))
     return layers
 
 
@@ -209,9 +235,10 @@ def stretch_hint(doc):
 def dialog_background(v, a):
     """dialogs/background: every shell pop-up, notification, OSD, KRunner."""
     p = v["popup"]
+    rim = v["rim_solid"] if a >= 1.0 else v["rim"]
     doc = Doc("dialogs/background")
     stretch_hint(doc)
-    add_frame(doc, Frame("", p["radius"], surface_layers(p["fill"], a, p["edge"]), POPUP_MARGINS, mask=True,
+    add_frame(doc, Frame("", p["radius"], surface_layers(p["fill"], a, p["edge"], rim=rim), POPUP_MARGINS, mask=True,
                          note="pop-up surface"))
     # PlasmoidHeading/BackgroundMetrics read these insets; without them the heading falls back
     # to its own margins and QML reports a binding loop on leftInset (checked on the ThinkPad).
@@ -225,13 +252,13 @@ def dialog_background(v, a):
         q = v[key]
         aa = q["a"] if a < 1 and a == p["a"] else a
         edge = (p["edge"][0], q["edge_a"]) if "edge_a" in q else p["edge"]
-        add_frame(doc, Frame(pfx, q["radius"], surface_layers(p["fill"], aa, edge), m, mask=True,
+        add_frame(doc, Frame(pfx, q["radius"], surface_layers(p["fill"], aa, edge, rim=rim), m, mask=True,
                              note=f"{pfx} surface"))
     s = p["shadow"]
     # The launcher prefix (radius 26) shares these KWin shadow tiles (the Fusion launcher and
     # window switcher switch their Dialog frame to it): keep the shadow under its corners too.
-    pads, tiles = window_shadow(p["radius"], s["dy"], s["blur"], s["alpha"], s["color"],
-                                clear_r=v["launcher"]["radius"])
+    pads, tiles = shadow_tiles(p["radius"], color=s["color"], layers=s["layers"],
+                               clear_r=v["launcher"]["radius"])
     add_shadow_tiles(doc, pads, tiles)
     return doc.render()
 
@@ -247,23 +274,28 @@ def tooltip(v, a, solid=False):
         # schemes, so tooltips look as before. Since Plasma 6.8 PC3 Menu and the ComboBox pop-up
         # draw this file too, in the set they inherit (Window), with that set's text; a fixed dark
         # fill gave them dark text on a dark surface in Plasma Fusion Light.
-        layers = [Fill(0, Scheme("ColorScheme-Background", t["a"]))]
-        if t["edge"][1] > 0:
-            layers.append(Ring(0, 1, rgba(t["edge"])))
+        edge = rgba(t["edge"]) if t["edge"][1] > 0 else Scheme(TEXT, 0.13)
+        rim = v["rim_solid"] if v["id"].endswith("dark") else (WHITE, 0.22)
+        layers = [
+            Fill(0, Scheme("ColorScheme-Background", t["a"])),
+            Ring(0, 1, edge),
+            TopRim(1, 1, rgba(rim)),
+        ]
         add_frame(doc, Frame("", t["radius"], layers,
                              (5, 5, 10, 10), mask=True, note="PC3 tooltip, inverted colours"))
         # PC3 ToolTip draws a 'shadow' prefix frame around itself (margins = shadow reach)
-        c = v["ctl"]
-        pads, tiles = window_shadow(t["radius"], 3, 10, c["shadow_a"] * 0.8, c["shadow_color"], corner="frame")
+        s = t["shadow"]
+        pads, tiles = shadow_tiles(t["radius"], color=s["color"], layers=s["layers"], corner="frame")
         add_shadow_tiles(doc, pads, tiles)
         add_element(doc, "shadow-center", 1, 1, lambda x, y: "")
     else:
         t = v["tooltip"]
-        add_frame(doc, Frame("", t["radius"], surface_layers(t["fill"], a if a < 1 else 1.0, t["edge"]),
+        add_frame(doc, Frame("", t["radius"],
+                             surface_layers(t["fill"], a if a < 1 else 1.0, t["edge"], rim=v["rim"]),
                              TOOLTIP_MARGINS, mask=True, note="tooltip surface"))
         insets_hint(doc, "", (0, 0, 0, 0))
         s = t["shadow"]
-        pads, tiles = window_shadow(t["radius"], s["dy"], s["blur"], s["alpha"], s["color"])
+        pads, tiles = shadow_tiles(t["radius"], color=s["color"], layers=s["layers"])
         add_shadow_tiles(doc, pads, tiles)
     return doc.render()
 
@@ -280,36 +312,38 @@ def panel_background(v, a, opts):
     d, t = v["dock"], v["topbar"]
     fa_d = v["dock"]["a"] if a is None else a
     fa_t = v["topbar"]["a"] if a is None else a
+    rim_d = v["rim_solid"] if fa_d >= 1.0 else v["rim"]
     R = d["radius"]
     plain = opts["south"] == "plain"
     # Unprefixed: the frame Panel.qml draws before it knows the panel's edge. PanelView clamps
     # the thickness to this frame's minimum drawing size (top + bottom cells) when the panel
     # QML is ready, on every plasmashell start; with 24 px cells a 34 px top bar came back as
     # 48 px after a restart. Small cells keep any panel thickness >= 12 px intact.
-    add_frame(doc, Frame("", PANEL_FALLBACK_R, surface_layers(d["fill"], fa_d, d["edge"]), (8, 8, 8, 8),
-                         mask=True, note="panel without an edge (and before its edge is known)"))
+    add_frame(doc, Frame("", PANEL_FALLBACK_R, surface_layers(d["fill"], fa_d, d["edge"], rim=rim_d),
+                         (8, 8, 8, 8), mask=True,
+                         note="panel without an edge (and before its edge is known)"))
     insets_hint(doc, "", (0, 0, 0, 0))
     # west/east (vertical panels): the dock look without headroom
     for pfx in ("west", "east"):
-        add_frame(doc, Frame(pfx, R, surface_layers(d["fill"], fa_d, d["edge"]), (8, 8, 8, 8), mask=True,
-                             note=f"{pfx} panel"))
+        add_frame(doc, Frame(pfx, R, surface_layers(d["fill"], fa_d, d["edge"], rim=rim_d),
+                             (8, 8, 8, 8), mask=True, note=f"{pfx} panel"))
     if plain:
         # south: a plain floating bar, the dock look without headroom; 22 px corner cells keep
         # a 44 px bottom panel at 44 px (its applets get 36 px rows)
         c = PLAIN_SOUTH_CELL
-        add_frame(doc, Frame("south", R, surface_layers(d["fill"], fa_d, d["edge"]), PLAIN_SOUTH_MARGINS,
-                             cells=(c, c, c, c), mask=True,
+        add_frame(doc, Frame("south", R, surface_layers(d["fill"], fa_d, d["edge"], rim=rim_d),
+                             PLAIN_SOUTH_MARGINS, cells=(c, c, c, c), mask=True,
                              note=f"bottom panel: plain floating bar, radius {R} in {c} px cells"))
         insets_hint(doc, "south", (0, 0, 0, 0))
     else:
         # south: 16 px transparent headroom on top, then the 72 px frosted dock
-        add_frame(doc, Frame("south", R, surface_layers(d["fill"], fa_d, d["edge"]), DOCK_MARGINS,
-                             insets=(DOCK_HEADROOM, 0, 0, 0), mask=True,
+        add_frame(doc, Frame("south", R, surface_layers(d["fill"], fa_d, d["edge"], rim=rim_d),
+                             DOCK_MARGINS, insets=(DOCK_HEADROOM, 0, 0, 0), mask=True,
                              note=f"dock: {DOCK_HEADROOM} px transparent headroom above a "
                                   f"{DOCK_THICKNESS - DOCK_HEADROOM} px, radius {R} surface ({DOCK_THICKNESS} px panel)"))
         # The dock reads this to learn where its frosted frame starts (0 with --south-frame plain).
         insets_hint(doc, "south", (DOCK_HEADROOM, 0, 0, 0))
-    # north: square top bar, 1 px bottom edge (non-floating top panel draws only its bottom border)
+    # north: square top bar, 1 px bottom edge only (non-floating top panel draws only its bottom border)
     side = opts["north_side"]
     add_frame(doc, Frame("north", 0, surface_layers(t["fill"], fa_t, t["edge"]),
                          (TOPBAR_MARGINS[0], TOPBAR_MARGINS[1], side, side),
@@ -325,27 +359,32 @@ def panel_background(v, a, opts):
     # wide bottom corner tiles that KWin splits in the middle. With the plain south frame the
     # shadow belongs to the frame itself: PanelShadows subtracts the floating paddings.
     s = d["shadow"]
-    pads, tiles = window_shadow(R, s["dy"], s["blur"], s["alpha"], s["color"], wide=1280,
-                                headroom=0 if plain else DOCK_HEADROOM)
+    pads, tiles = shadow_tiles(R, color=s["color"], layers=s["layers"], wide=1280,
+                               headroom=0 if plain else DOCK_HEADROOM)
     tiles["shadow-bottom"] = tiles["shadow-bottom"].point(lambda v: 0)
     add_shadow_tiles(doc, pads, tiles)
     return doc.render()
 
 
-def widget_background(v, blurred):
+def widget_background(v, blurred, solid=False):
     """widgets/background: desktop widget cards (+ blurred-* for the wallpaper blur), PC3 menus."""
     doc = Doc("widgets/background")
     stretch_hint(doc)
     w, pl = v["widget"], v["widget_plain"]
-    add_frame(doc, Frame("", w["radius"], surface_layers(pl["fill"], pl["a"], pl["edge"]), WIDGET_MARGINS,
-                         note="plain widget / menu surface"))
+    rim_plain = v["rim_solid"] if solid else v["rim"]
+    a_plain = 1.0 if solid else pl["a"]
+    add_frame(doc, Frame("", w["radius"], surface_layers(pl["fill"], a_plain, pl["edge"], rim=rim_plain),
+                         WIDGET_MARGINS, note="plain widget / menu surface"))
     insets_hint(doc, "", (6, 6, 6, 6))  # PlasmoidHeading in desktop widgets reaches 8 px from the card edge
     if blurred:
-        add_frame(doc, Frame("blurred", w["radius"], surface_layers(w["fill"], w["a"], w["edge"]), WIDGET_MARGINS,
-                             note="desktop widget card over the wallpaper blur"))
+        add_frame(doc, Frame("blurred", w["radius"], surface_layers(w["fill"], w["a"], w["edge"], rim=v["rim"]),
+                             WIDGET_MARGINS, note="desktop widget card over the wallpaper blur"))
         insets_hint(doc, "blurred", (6, 6, 6, 6))
         add_frame(doc, Frame("blurred-mask", w["radius"], [Fill(0, RGBA(0, 0, 0, 1.0))], WIDGET_MARGINS,
                              note="opaque shape: mask for the wallpaper blur"))
+    ws = w["shadow"]
+    pads, tiles = shadow_tiles(w["radius"], color=ws["color"], layers=ws["layers"])
+    add_shadow_tiles(doc, pads, tiles)
     return doc.render()
 
 
@@ -353,7 +392,7 @@ def translucent_background(v):
     doc = Doc("widgets/translucentbackground")
     stretch_hint(doc)
     w = v["widget"]
-    add_frame(doc, Frame("", w["radius"], surface_layers(w["fill"], 0.30, w["edge"]), WIDGET_MARGINS,
+    add_frame(doc, Frame("", w["radius"], surface_layers(w["fill"], 0.30, w["edge"], rim=v["rim"]), WIDGET_MARGINS,
                          note="translucent widget background / KWin outline"))
     insets_hint(doc, "", (0, 0, 0, 0))
     return doc.render()
@@ -384,6 +423,7 @@ def focus_ring_layers(width=FOCUS_W, paint=None):
 
 def button(v):
     c = v["ctl"]
+    is_light = v["id"].endswith("light")
     doc = Doc("widgets/button")
     stretch_hint(doc)
     R = CTRL_R
@@ -392,22 +432,57 @@ def button(v):
     # 8 px: the 10 px arc is clipped to the cell (a 0.2 px difference on real buttons) and the
     # cells never overlap on the small box.
     C8 = (8, 8, 8, 8)
-    add_frame(doc, Frame("normal", R, [Fill(0, Scheme(TEXT, c["btn"]))], (6, 6, 10, 10), cells=C8, note="button"))
-    add_frame(doc, Frame("pressed", R, [Fill(0, Scheme(HL, c["pressed"]))], (6, 6, 10, 10), cells=C8,
+    if is_light:
+        normal_layers = [
+            LinearFill(0, RGBA(*WHITE, 1.0), RGBA(241, 244, 249, 1.0)),
+            Ring(0, 1, RGBA(*INK, c["btn_edge"])),
+            TopRim(1, 1, RGBA(*WHITE, c["btn_rim"])),
+        ]
+        hover_layers = [
+            LinearFill(0, RGBA(*INK, 0.02), RGBA(*INK, 0.05)),
+            Ring(0, 1, RGBA(*INK, c["btn_hover_edge"])),
+            TopRim(1, 1, RGBA(*WHITE, c["btn_rim"])),
+        ]
+    else:
+        normal_layers = [
+            LinearFill(0, Scheme(TEXT, c["btn_top"]), Scheme(TEXT, c["btn_bot"])),
+            Ring(0, 1, Scheme(TEXT, c["btn_edge"])),
+            TopRim(1, 1, Scheme(TEXT, c["btn_rim"])),
+        ]
+        hover_layers = [
+            LinearFill(0, Scheme(TEXT, c["btn_hover_top"]), Scheme(TEXT, c["btn_hover_bot"])),
+            Ring(0, 1, Scheme(TEXT, c["btn_hover_edge"])),
+            TopRim(1, 1, Scheme(TEXT, c["btn_hover_rim"])),
+        ]
+    add_frame(doc, Frame("normal", R, normal_layers, (6, 6, 10, 10), cells=C8, note="button"))
+    pressed_layers = [
+        LinearFill(0, Scheme(HL, c["pressed"]), Scheme(HL, round(c["pressed"] * 0.85, 4))),
+        TopRim(0, 2, RGBA(*c["shadow_color"], c["press_top_shadow"])),
+    ]
+    add_frame(doc, Frame("pressed", R, pressed_layers, (6, 6, 10, 10), cells=C8,
                          note="pressed or checked button"))
-    add_frame(doc, Frame("hover", R, [Fill(0, Scheme(TEXT, c["btn_hover"])),
-                                      Ring(0, 1, Scheme(TEXT, c["btn_hover_edge"]))], (0, 0, 0, 0), cells=C8,
+    add_frame(doc, Frame("hover", R, hover_layers, (0, 0, 0, 0), cells=C8,
                          note="hover overlay, drawn over normal"))
     add_frame(doc, Frame("focus", R + off, focus_ring_layers(), (off, off, off, off), cells=(12, 12, 12, 12),
                          note="focus: 2 px ring, 2 px gap (frame grows by its margins)"))
-    add_frame(doc, Frame("toolbutton-hover", 8, [Fill(0, Scheme(TEXT, c["tb_hover"]))], (4, 4, 6, 6),
+    tb_hover_layers = [
+        LinearFill(0, Scheme(TEXT, c["tb_hover"]), Scheme(TEXT, round(c["tb_hover"] * (1.25 if is_light else 0.7), 4))),
+    ]
+    if not is_light:
+        tb_hover_layers.append(TopRim(0, 1, Scheme(TEXT, c["btn_rim"])))
+    tb_pressed_layers = [
+        LinearFill(0, Scheme(HL, c["tb_pressed"]), Scheme(HL, round(c["tb_pressed"] * 0.85, 4))),
+        TopRim(0, 2, RGBA(*c["shadow_color"], c["press_top_shadow"])),
+    ]
+    add_frame(doc, Frame("toolbutton-hover", 8, tb_hover_layers, (4, 4, 6, 6),
                          note="flat tool button hover"))
-    add_frame(doc, Frame("toolbutton-pressed", 8, [Fill(0, Scheme(HL, c["tb_pressed"]))], (4, 4, 6, 6),
+    add_frame(doc, Frame("toolbutton-pressed", 8, tb_pressed_layers, (4, 4, 6, 6),
                          note="flat tool button pressed/checked"))
     add_frame(doc, Frame("toolbutton-focus", 8 + off, focus_ring_layers(), (off, off, off, off),
                          note="flat tool button focus"))
-    # no drop shadow under buttons on the boards: keep the frame, fully transparent
-    add_frame(doc, Frame("shadow", 2, [Fill(0, RGBA(0, 0, 0, 0.0))], (0, 0, 0, 0), note="no button shadow"))
+    pads, tiles = shadow_tiles(R, color=c["shadow_color"], layers=c["btn_shadow_layers"], corner="frame")
+    add_shadow_tiles(doc, pads, tiles)
+    add_element(doc, "shadow-center", 1, 1, lambda x, y: "")
     return doc.render()
 
 
@@ -500,8 +575,8 @@ def menubaritem(v):
     for that accent). Dark: the board's white on a white .10 pill (about 14:1). Light: the
     board's grey pill would give white on light grey (1.3:1), so the light pill is the accent
     (Selection background), on which the Selection foreground is readable by definition,
-    darkened by the light boards' ink at .10 (hover) and .18 (open menu): white on it is
-    5.4:1 and 6.0:1.
+    darkened by a vertical gradient of the light boards' ink at .08/.14 (hover) and .16/.22
+    (open menu): white on it is 5.2:1 to 5.7:1 and 5.9:1 to 6.4:1.
     """
     doc = Doc("widgets/menubaritem")
     stretch_hint(doc)
@@ -510,12 +585,14 @@ def menubaritem(v):
     if v["id"].endswith("light"):
         # Accent darkened with the light boards' ink, so thin 13 px strokes stay above 4.5:1
         # after antialiasing too (white on #2f6fdf is 4.7:1 nominal, 4.3:1 measured).
-        hover = [Fill(0, Scheme(HL, 1.0)), Fill(0, RGBA(*INK, 0.10))]
-        pressed = [Fill(0, Scheme(HL, 1.0)), Fill(0, RGBA(*INK, 0.18))]
+        hover = [Fill(0, Scheme(HL, 1.0)), LinearFill(0, RGBA(*INK, 0.08), RGBA(*INK, 0.14))]
+        pressed = [Fill(0, Scheme(HL, 1.0)), LinearFill(0, RGBA(*INK, 0.16), RGBA(*INK, 0.22))]
     else:
         c = v["ctl"]
-        hover = [Fill(0, Scheme(TEXT, c["tb_hover"]))]
-        pressed = [Fill(0, Scheme(TEXT, c["tb_hover"] + 0.04))]
+        hover = [LinearFill(0, Scheme(TEXT, c["tb_hover"] + 0.02), Scheme(TEXT, c["tb_hover"] - 0.02)),
+                 TopRim(0, 1, Scheme(TEXT, c["btn_rim"]))]
+        pressed = [LinearFill(0, Scheme(TEXT, c["tb_hover"] + 0.06), Scheme(TEXT, c["tb_hover"] + 0.01)),
+                   TopRim(0, 1, Scheme(TEXT, c["btn_rim"]))]
     add_frame(doc, Frame("normal", 6, [Fill(0, RGBA(0, 0, 0, 0.0))], m, insets=ins, note="normal"))
     add_frame(doc, Frame("hover", 6, hover, m, insets=ins, note="hover"))
     add_frame(doc, Frame("pressed", 6, pressed, m, insets=ins, note="open menu"))
@@ -525,23 +602,35 @@ def menubaritem(v):
 def tasks(v, opts):
     """Task manager items: running bar, active (focus) accent bar, hover tint (Main.dc.html dock)."""
     c = v["ctl"]
+    is_light = v["id"].endswith("light")
     doc = Doc("widgets/tasks")
     stretch_hint(doc)
     R = 13  # dock buttons: 48 px, radius 13
     run = Scheme(TEXT, c["running"])
     act = Scheme(FOCUS, 1.0)
     att = Scheme(NEUTRAL, 1.0)
-    tint = Scheme(TEXT, 0.08)
-    hov = Scheme(TEXT, 0.10)
+    if is_light:
+        hov = [LinearFill(0, RGBA(*WHITE, 0.94), RGBA(244, 246, 252, 0.88)),
+               Ring(0, 1, RGBA(*INK, 0.09)), TopRim(1, 1, RGBA(*WHITE, 0.95))]
+        tint = [LinearFill(0, RGBA(*WHITE, 0.92), RGBA(244, 246, 252, 0.84)),
+                Ring(0, 1, RGBA(*INK, 0.09)), TopRim(1, 1, RGBA(*WHITE, 0.95))]
+        foc_hov = [LinearFill(0, RGBA(*WHITE, 0.98), RGBA(241, 244, 249, 0.92)),
+                   Ring(0, 1, RGBA(*INK, 0.12)), TopRim(1, 1, RGBA(*WHITE, 0.95))]
+    else:
+        hov = [LinearFill(0, Scheme(TEXT, 0.11), Scheme(TEXT, 0.07)), TopRim(0, 1, Scheme(TEXT, 0.16))]
+        tint = [LinearFill(0, Scheme(TEXT, 0.10), Scheme(TEXT, 0.06)), TopRim(0, 1, Scheme(TEXT, 0.15))]
+        foc_hov = [LinearFill(0, Scheme(TEXT, 0.15), Scheme(TEXT, 0.10)), TopRim(0, 1, Scheme(TEXT, 0.20))]
+    att_bg = [LinearFill(0, Scheme(NEUTRAL, 0.16), Scheme(NEUTRAL, 0.11)), TopRim(0, 1, Scheme(NEUTRAL, 0.22))]
+    att_hov = [LinearFill(0, Scheme(NEUTRAL, 0.22), Scheme(NEUTRAL, 0.16)), TopRim(0, 1, Scheme(NEUTRAL, 0.26))]
     # Task.qml asks for "<state>-hover" first when hovered, then "hover"; pinned launchers use
     # the empty prefix (nothing drawn) and "launcher-hover".
     states = {
         "normal": (None, run),
         "hover": (hov, run),
         "focus": (tint, act),
-        "focus-hover": (Scheme(TEXT, 0.14), act),
-        "attention": (Scheme(NEUTRAL, 0.14), att),
-        "attention-hover": (Scheme(NEUTRAL, 0.20), att),
+        "focus-hover": (foc_hov, act),
+        "attention": (att_bg, att),
+        "attention-hover": (att_hov, att),
         "minimized": (None, Scheme(TEXT, 0.30)),
         "minimized-hover": (hov, Scheme(TEXT, 0.30)),
         "launcher-hover": (hov, None),
@@ -549,14 +638,15 @@ def tasks(v, opts):
     for loc, side in (("", "bottom"), ("north-", "top"), ("west-", "left"), ("east-", "right")):
         for state, (bg, bar) in states.items():
             pfx = f"{loc}{state}"
-            layers = [Fill(0, bg or RGBA(0, 0, 0, 0.0))]
+            layers = list(bg) if bg else [Fill(0, RGBA(0, 0, 0, 0.0))]
             # wide corner cells keep the indicator bar short (it lives in the stretched side cell)
             cells = (13, 20, 13, 20) if side in ("top", "bottom") else (20, 13, 20, 13)
             add_frame(doc, Frame(pfx, R, layers, (4, 4, 4, 4), cells=cells, note=f"task {state} ({side})"))
             if bar is not None:
                 doc.overlay(f"{pfx}-{side}", lambda x, y, w, h, side=side, bar=bar: _task_bar(doc, side, bar, x, y, w, h))
-        add_frame(doc, Frame(f"{loc}progress", R, [Fill(0, Scheme(HL, 0.30))], (4, 4, 4, 4),
-                             note="task progress"))
+        add_frame(doc, Frame(f"{loc}progress", R,
+                             [Fill(0, Scheme(HL, 0.30)), TopRim(0, 1, RGBA(*WHITE, 0.16))],
+                             (4, 4, 4, 4), note="task progress"))
     if opts["south"] == "headroom":
         # plain south frame: bottom panels use the unprefixed (bottom bar) frames above
         _dock_tasks(doc, states, R)
@@ -574,13 +664,15 @@ DOCK_TASK_SLOT = DOCK_THICKNESS + DOCK_TASK_MARGINS[2] + DOCK_TASK_MARGINS[3]
 def _dock_tasks(doc, states, R):
     side_inset = (DOCK_TASK_SLOT - 48) / 2
     insets = (DOCK_TASK_MARGINS[0], side_inset, DOCK_TASK_MARGINS[1], side_inset)  # t r b l
-    for state, (bg, bar) in list(states.items()) + [("progress", (Scheme(HL, 0.30), None))]:
+    for state, (bg, bar) in list(states.items()) + [("progress", ([Fill(0, Scheme(HL, 0.30)),
+                                                                   TopRim(0, 1, RGBA(*WHITE, 0.16))], None))]:
         # Main.dc.html running indicator: 5 px (active: 16 px) wide, 4 px tall
         bar_w = 16 if state.startswith("focus") else 6
         side = (DOCK_TASK_SLOT - bar_w) / 2
         cells = (DOCK_TASK_MARGINS[0] + R, side, DOCK_TASK_MARGINS[1] + R, side)
         pfx = f"south-{state}"
-        add_frame(doc, Frame(pfx, R, [Fill(0, bg or RGBA(0, 0, 0, 0.0))], DOCK_TASK_MARGINS, insets=insets,
+        layers = list(bg) if bg else [Fill(0, RGBA(0, 0, 0, 0.0))]
+        add_frame(doc, Frame(pfx, R, layers, DOCK_TASK_MARGINS, insets=insets,
                              cells=cells, note=f"dock task {state}"))
         if bar is not None:
             doc.overlay(f"{pfx}-bottom", lambda x, y, w, h, bar=bar:
@@ -633,15 +725,34 @@ def ring_markup(doc, x, y, size, r_out, width, paint):
             f'd="{circle_path(cx, cy, r_out)}{circle_path(cx, cy, r_out - width)}"/>')
 
 
-def slider(v):
+def _accent_fill_layers(rim=True):
+    """Scheme-linked accent fill with subtle vertical shading matching #3271df -> #2864cc."""
+    layers = [
+        Fill(0, Scheme(HL, 1.0)),
+        LinearFill(0, RGBA(*WHITE, 0.02), RGBA(*BLACK, 0.09)),
+    ]
+    if rim:
+        layers.append(TopRim(0, 1, RGBA(*WHITE, 0.24)))
+    return layers
+
+
+def _track_layers(v):
+    """Recessed neutral track gradient for switches, sliders, and meters."""
     c = v["ctl"]
+    is_light = v["id"].endswith("light")
+    top_a = round(c["track"] * (1.14 if is_light else 0.88), 4)
+    bot_a = round(c["track"] * (0.86 if is_light else 1.12), 4)
+    return [LinearFill(0, Scheme(TEXT, top_a), Scheme(TEXT, bot_a))]
+
+
+def slider(v):
     doc = Doc("widgets/slider")
     stretch_hint(doc)
     hint(doc, "hint-handle-size", 20, 20)
     # groove 6 px (Controls.dc.html), radius 3
-    add_frame(doc, Frame("groove", 3, [Fill(0, Scheme(TEXT, c["track"]))], (3, 3, 3, 3), cells=(3, 3, 3, 3),
+    add_frame(doc, Frame("groove", 3, _track_layers(v), (3, 3, 3, 3), cells=(3, 3, 3, 3),
                          note="groove"))
-    add_frame(doc, Frame("groove-highlight", 3, [Fill(0, Scheme(HL, 1.0))], (3, 3, 3, 3), cells=(3, 3, 3, 3),
+    add_frame(doc, Frame("groove-highlight", 3, _accent_fill_layers(rim=False), (3, 3, 3, 3), cells=(3, 3, 3, 3),
                          note="groove fill"))
     doc.newline()
     for o in ("horizontal", "vertical"):
@@ -655,13 +766,12 @@ def slider(v):
 
 
 def switch(v):
-    c = v["ctl"]
     doc = Doc("widgets/switch")
     stretch_hint(doc)
     hint(doc, "hint-bar-size", 40, 22)   # Controls.dc.html: 40 x 22, radius 11
-    add_frame(doc, Frame("inactive", 11, [Fill(0, Scheme(TEXT, c["track"]))], (0, 0, 0, 0), cells=(11, 11, 11, 11),
+    add_frame(doc, Frame("inactive", 11, _track_layers(v), (0, 0, 0, 0), cells=(11, 11, 11, 11),
                          stretch=4, note="track off"))
-    add_frame(doc, Frame("active", 11, [Fill(0, Scheme(HL, 1.0))], (0, 0, 0, 0), cells=(11, 11, 11, 11),
+    add_frame(doc, Frame("active", 11, _accent_fill_layers(rim=True), (0, 0, 0, 0), cells=(11, 11, 11, 11),
                          stretch=4, note="track on"))
     doc.newline()
     add_element(doc, "handle", 22, 22, lambda x, y: handle_markup(doc, v, x, y, 22, 18, False))
@@ -712,19 +822,40 @@ def radiobutton(v):
 
 def actionbutton(v):
     c = v["ctl"]
+    is_light = v["id"].endswith("light")
     doc = Doc("widgets/actionbutton")
     for size, pfx in ((32, ""), (16, "16-16-"), (22, "22-22-"), (24, "24-24-")):
         doc.newline()
         r = size / 2
-        add_element(doc, f"{pfx}normal", size, size, lambda x, y, r=r:
-                    f'<path {doc.paint_attrs(Scheme(TEXT, c["btn"]))} d="{circle_path(x + r, y + r, r)}"/>')
-        add_element(doc, f"{pfx}hover", size, size, lambda x, y, r=r:
-                    f'<path {doc.paint_attrs(Scheme(TEXT, c["btn"] + c["btn_hover"]))} d="{circle_path(x + r, y + r, r)}"/>')
+        if is_light:
+            def draw_normal(x, y, r=r, s=size):
+                gid = doc.linear_gradient(y, y + s, RGBA(*WHITE, 0.96), RGBA(244, 246, 252, 0.90))
+                return (f'<path style="fill:url(#{gid})" d="{circle_path(x + r, y + r, r)}"/>'
+                        + ring_markup(doc, x, y, s, r, 1, RGBA(*INK, c["btn_edge"])))
+
+            def draw_hover(x, y, r=r, s=size):
+                gid = doc.linear_gradient(y, y + s, RGBA(*WHITE, 1.0), RGBA(231, 235, 244, 0.95))
+                return (f'<path style="fill:url(#{gid})" d="{circle_path(x + r, y + r, r)}"/>'
+                        + ring_markup(doc, x, y, s, r, 1, RGBA(*INK, 0.16)))
+        else:
+            def draw_normal(x, y, r=r, s=size):
+                gid = doc.linear_gradient(y, y + s, Scheme(TEXT, c["btn_top"]), Scheme(TEXT, c["btn_bot"]))
+                return f'<path style="fill:url(#{gid})" d="{circle_path(x + r, y + r, r)}"/>'
+
+            def draw_hover(x, y, r=r, s=size):
+                gid = doc.linear_gradient(
+                    y, y + s,
+                    Scheme(TEXT, c["btn_top"] + c["btn_hover_top"]),
+                    Scheme(TEXT, c["btn_bot"] + c["btn_hover_bot"]),
+                )
+                return f'<path style="fill:url(#{gid})" d="{circle_path(x + r, y + r, r)}"/>'
+
+        add_element(doc, f"{pfx}normal", size, size, draw_normal)
+        add_element(doc, f"{pfx}hover", size, size, draw_hover)
         add_element(doc, f"{pfx}pressed", size, size, lambda x, y, r=r:
                     f'<path {doc.paint_attrs(Scheme(HL, c["pressed"]))} d="{circle_path(x + r, y + r, r)}"/>')
-        add_element(doc, f"{pfx}focus", size, size, lambda x, y, r=r, s=size:
-                    f'<path {doc.paint_attrs(Scheme(TEXT, c["btn"]))} d="{circle_path(x + r, y + r, r)}"/>'
-                    + ring_markup(doc, x, y, s, r, 2, Scheme(FOCUS, 1.0)))
+        add_element(doc, f"{pfx}focus", size, size, lambda x, y, r=r, s=size, dn=draw_normal:
+                    dn(x, y) + ring_markup(doc, x, y, s, r, 2, Scheme(FOCUS, 1.0)))
         add_element(doc, f"{pfx}shadow", size, size, lambda x, y: "")
     return doc.render()
 
@@ -734,19 +865,20 @@ def frame_svg(v):
     doc = Doc("widgets/frame")
     stretch_hint(doc)
     for pfx in ("plain", "raised", "sunken"):
-        add_frame(doc, Frame(pfx, CTRL_R, [Fill(0, Scheme(TEXT, c["frame"])), Ring(0, 1, Scheme(TEXT, c["frame_edge"]))],
-                             (6, 6, 6, 6), note=pfx))
+        layers = [Fill(0, Scheme(TEXT, c["frame"])), Ring(0, 1, Scheme(TEXT, c["frame_edge"]))]
+        if pfx == "raised":
+            layers.append(TopRim(1, 1, rgba(v["rim"])))
+        add_frame(doc, Frame(pfx, CTRL_R, layers, (6, 6, 6, 6), note=pfx))
     return doc.render()
 
 
 def bar_meter(v, orientation):
-    c = v["ctl"]
     doc = Doc(f"widgets/bar_meter_{orientation}")
     stretch_hint(doc)
     hint(doc, "hint-bar-size", 6, 6)   # Controls.dc.html progress: 6 px, radius 3
-    add_frame(doc, Frame("bar-inactive", 3, [Fill(0, Scheme(TEXT, c["track"]))], (3, 3, 3, 3), cells=(3, 3, 3, 3),
+    add_frame(doc, Frame("bar-inactive", 3, _track_layers(v), (3, 3, 3, 3), cells=(3, 3, 3, 3),
                          note="track"))
-    add_frame(doc, Frame("bar-active", 3, [Fill(0, Scheme(HL, 1.0))], (3, 3, 3, 3), cells=(3, 3, 3, 3),
+    add_frame(doc, Frame("bar-active", 3, _accent_fill_layers(rim=False), (3, 3, 3, 3), cells=(3, 3, 3, 3),
                          note="fill"))
     return doc.render()
 
@@ -934,7 +1066,7 @@ def build(outdir, key, opts=None):
         "solid/dialogs/background.svg": dialog_background(v, 1.0),
         "solid/widgets/tooltip.svg": tooltip(v, 1.0, solid=True),
         "solid/widgets/panel-background.svg": panel_background(v, 1.0, opts),
-        "solid/widgets/background.svg": widget_background(v, False),
+        "solid/widgets/background.svg": widget_background(v, False, solid=True),
         # shared by all selectors
         "widgets/translucentbackground.svg": translucent_background(v),
         "widgets/plasmoidheading.svg": plasmoid_heading(v),

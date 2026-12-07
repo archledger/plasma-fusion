@@ -114,12 +114,17 @@ FocusScope {
                         enabled: dots.motion.animate
                         NumberAnimation {
                             duration: dots.motion.toggle
-                            easing.type: Easing.OutCubic
+                            easing.type: dots.motion.bezierEasing
+                            easing.bezierCurve: dots.motion.standardCurve
                         }
                     }
                     Behavior on color {
                         enabled: dots.motion.animate
-                        ColorAnimation { duration: dots.motion.toggle }
+                        ColorAnimation {
+                            duration: dots.motion.toggle
+                            easing.type: dots.motion.bezierEasing
+                            easing.bezierCurve: dots.motion.standardCurve
+                        }
                     }
                 }
 

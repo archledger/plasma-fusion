@@ -32,5 +32,5 @@ printf 'VARIANT=%s\nSCALE=%s\n' "$VARIANT" "$SCALE" >"$SEED/pf-deco/params.sh"
 cp "$HERE/lib.sh" "$SEED/pf-deco/lib.sh"
 # The Global Theme's fonts before KWin starts, as in a real login: KWin caches its title font at
 # start-up and does not always pick up the one applied later inside the test session.
-printf '[General]\nfont=Manrope,9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0\n\n[WM]\nactiveFont=Manrope,10.5,-1,5,800,0,0,0,0,0,0,0,0,0,0,1,,0,0\n' >"$SEED/.config/kdeglobals"
+printf '[General]\nfont=Manrope,9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0\n\n[WM]\nactiveFont=Manrope,10.5,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0\n' >"$SEED/.config/kdeglobals"
 echo "seed: $SEED ($VARIANT${SCALE:+, scale $SCALE})"

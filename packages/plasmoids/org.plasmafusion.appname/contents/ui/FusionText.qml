@@ -18,12 +18,14 @@ Text {
     required property FusionMetrics metrics
     // Space Grotesk (display figures) instead of Manrope.
     property bool display: false
+    property bool tabular: false
     property real px: 13
     property int weight: 400
 
     font.family: display ? metrics.displayFamily : metrics.family
     font.pixelSize: metrics.font(px)
     font.weight: weight
+    font.features: tabular ? ({ "tnum": 1 }) : ({})
     textFormat: Text.PlainText
     verticalAlignment: Text.AlignVCenter
 }

@@ -17,9 +17,17 @@ QtObject {
     property color accentText: "#ffffff"
 
     readonly property color ink: dark ? "#e8ebf4" : "#141827"
-    readonly property color buttonFill: dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(20 / 255, 24 / 255, 39 / 255, 0.08)
-    readonly property color buttonHover: dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(20 / 255, 24 / 255, 39 / 255, 0.13)
-    readonly property color buttonPressed: dark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(20 / 255, 24 / 255, 39 / 255, 0.05)
+    readonly property color buttonFill: dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.90)
+    readonly property color buttonHover: dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(237 / 255, 241 / 255, 250 / 255, 0.96)
+    readonly property color buttonPressed: dark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(224 / 255, 231 / 255, 245 / 255, 0.92)
+    readonly property color buttonGradientTop: dark ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(1, 1, 1, 0.94)
+    readonly property color buttonGradientBottom: dark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(244 / 255, 246 / 255, 252 / 255, 0.88)
+    readonly property color buttonHoverTop: dark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.98)
+    readonly property color buttonHoverBottom: dark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(237 / 255, 241 / 255, 250 / 255, 0.94)
+    readonly property color buttonPressedTop: dark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(232 / 255, 237 / 255, 247 / 255, 0.92)
+    readonly property color buttonPressedBottom: dark ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(224 / 255, 231 / 255, 245 / 255, 0.88)
+    readonly property color buttonRim: dark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.96)
+    readonly property color buttonBorder: dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(20 / 255, 24 / 255, 39 / 255, 0.09)
     // aria-pressed="true" (launcher open, Overview active)
     readonly property color activeFill: Qt.rgba(accent.r, accent.g, accent.b, 0.3)
     // The Launcher and LauncherLight boards (Start pressed, the only pressed state the dock
@@ -34,9 +42,12 @@ QtObject {
     // tinted light-mode colour is premultiplied here (rgb * alpha).
     readonly property color iconShadow: dark ? Qt.rgba(0, 0, 0, 0.35)
                                              : Qt.rgba(0.14 * 20 / 255, 0.14 * 24 / 255, 0.14 * 39 / 255, 0.14)
+    readonly property color iconContactShadow: dark ? Qt.rgba(0, 0, 0, 0.24)
+                                                    : Qt.rgba(20 / 255, 24 / 255, 39 / 255, 0.10)
     // Name pill above the hovered item: dark in both variants.
-    readonly property color tipFill: Qt.rgba(12 / 255, 15 / 255, 28 / 255, 0.92)
+    readonly property color tipFill: Qt.rgba(12 / 255, 15 / 255, 28 / 255, 0.94)
     readonly property color tipBorder: dark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(20 / 255, 24 / 255, 39 / 255, 0.12)
+    readonly property color tipRim: Qt.rgba(1, 1, 1, 0.22)
     readonly property color tipText: dark ? "#e8ebf4" : "#ffffff"
     // Downloads stack
     readonly property color cardBack: "#f2a65a"

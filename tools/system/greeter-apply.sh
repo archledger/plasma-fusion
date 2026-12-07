@@ -695,10 +695,130 @@ IMAGE=$DATA/$BACKGROUND
 lnf() { # $1 file group, $2 group, $3 key: a value of the Global Theme's defaults
   as_root_tool kreadconfig6 --file "$DEFAULTS" --group "$1" --group "$2" --key "$3"
 }
+# Probe Qt 6 styles/plasmafusionstyle.so and built-against/style before choosing PlasmaFusion for
+# the greeter: without both present and ABI-compatible, PlasmaFusion falls back to Breeze.
+greeter_style_installed() {
+  local d sys_def=/usr/lib64/qt6/plugins:/usr/lib/qt6/plugins:/usr/lib/x86_64-linux-gnu/qt6/plugins:/run/current-system/sw/lib/qt-6/plugins
+  local -a dirs=() sys=()
+  if [ -n "$OUTPUT" ] || [ "$(id -u)" -ne 0 ]; then
+    [ -z "$OUTPUT" ] || IFS=: read -r -a dirs <<<"${QT_PLUGIN_PATH:-}" || true
+    IFS=: read -r -a sys <<<"${PF_GREETER_SYSTEM_PLUGINS-$sys_def}" || true
+  else
+    IFS=: read -r -a sys <<<"$sys_def" || true
+  fi
+  for d in "${dirs[@]}" "${sys[@]}"; do
+    [ -n "$d" ] && [ -f "$d/styles/plasmafusionstyle.so" ] && return 0
+  done
+  return 1
+}
+greeter_style_record() {
+  if { [ -n "$OUTPUT" ] || [ "$(id -u)" -ne 0 ]; } && [ "${PF_GREETER_STYLE_RECORD+set}" = set ]; then
+    [ -n "$PF_GREETER_STYLE_RECORD" ] && [ -f "$PF_GREETER_STYLE_RECORD" ] || return 1
+    REPLY=$PF_GREETER_STYLE_RECORD
+    return 0
+  fi
+  if [ -f "$DATA/plasma-fusion/built-against/style" ]; then
+    REPLY=$DATA/plasma-fusion/built-against/style
+    return 0
+  fi
+  if [ "$DATA" = /usr/share ] && [ -f /usr/local/share/plasma-fusion/built-against/style ]; then
+    REPLY=/usr/local/share/plasma-fusion/built-against/style
+    return 0
+  fi
+  return 1
+}
+greeter_style_pkg_version() { # qt | kf -> prints upstream version or nothing
+  local kind=$1 rpm_pkg pac_pkg dpkg_re nix_re out line n v='' prog='' nosw=/run/current-system/sw
+  local -a tmo=()
+  command -v timeout >/dev/null 2>&1 && tmo=(timeout 3)
+  if [ "$kind" = qt ]; then
+    rpm_pkg=qt6-qtbase pac_pkg=qt6-base dpkg_re='installed (qt6-base|qt6-qtbase)=' nix_re='qtbase-6\.[0-9]'
+  else
+    rpm_pkg=kf6-kconfig pac_pkg=kconfig dpkg_re='installed (kf6-kconfig|kconfig)=' nix_re='(kf6-kconfig|kconfig)-[6-9]\.[0-9]'
+  fi
+  if command -v rpm >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" rpm -q --qf '%{VERSION}\n' "$rpm_pkg" 2>/dev/null) && [ -n "$out" ]; then
+    IFS= read -r v <<<"$out"
+  elif command -v pacman >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" pacman -Q "$pac_pkg" 2>/dev/null) && [ -n "$out" ]; then
+    v=${out#* }; v=${v#*:}; v=${v%%-*}
+  elif command -v dpkg-query >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" dpkg-query -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n' 2>/dev/null); then
+    while IFS= read -r line; do
+      if [[ $line =~ ^$dpkg_re ]]; then
+        v=${line#*=}; v=${v#*:}; [[ $v != *-* ]] || v=${v%-*}
+        if [ "$kind" = kf ] && [[ ! $v =~ ^[6-9]\.[0-9] ]]; then v=''; continue; fi
+        break
+      fi
+    done <<<"$out"
+  elif { prog=$(command -v nix-store 2>/dev/null) || { [ -x "$nosw/bin/nix-store" ] && prog=$nosw/bin/nix-store; }; } &&
+      out=$(LC_ALL=C "${tmo[@]}" "$prog" --query --requisites "$nosw" 2>/dev/null); then
+    while IFS= read -r line; do
+      line=${line##*/}; line=${line#*-}
+      if [[ $line =~ ^$nix_re ]]; then
+        n=${line%%-[0-9]*}
+        v=${line#"$n"-}; v=${v%%-*}
+        break
+      fi
+    done <<<"$out"
+  fi
+  [ -z "$v" ] || printf '%s\n' "$v"
+}
+GREETER_STYLE_WHY=
+greeter_style_abi_ok() {
+  local rec line built_kf='' built_qt='' live_kf='' live_qt='' ver_re='^[0-9]+(\.[0-9]+)*$'
+  GREETER_STYLE_WHY=''
+  if ! greeter_style_record; then
+    GREETER_STYLE_WHY="built-against/style record is missing"
+    return 1
+  fi
+  rec=$REPLY
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in
+      kf=*) built_kf=${line#kf=} ;;
+      qt=*) built_qt=${line#qt=} ;;
+    esac
+  done <"$rec"
+  if [ -z "$built_kf" ] || [ -z "$built_qt" ] ||
+     ! [[ $built_kf =~ $ver_re ]] || ! [[ $built_qt =~ $ver_re ]]; then
+    GREETER_STYLE_WHY="built-against/style record is unreadable"
+    return 1
+  fi
+  if [ -n "$OUTPUT" ] || [ "$(id -u)" -ne 0 ]; then
+    live_qt=${PF_GREETER_QT_VERSION:-}
+    live_kf=${PF_GREETER_KF_VERSION:-}
+  fi
+  [ -n "$live_qt" ] || live_qt=$(greeter_style_pkg_version qt) || true
+  if [ -z "$live_qt" ]; then
+    GREETER_STYLE_WHY="installed Qt version could not be determined"
+    return 1
+  fi
+  if [ "$built_qt" != "$live_qt" ]; then
+    GREETER_STYLE_WHY="built against Qt $built_qt, installed Qt is $live_qt"
+    return 1
+  fi
+  [ -n "$live_kf" ] || live_kf=$(greeter_style_pkg_version kf) || true
+  if [ -z "$live_kf" ]; then
+    GREETER_STYLE_WHY="installed KF version could not be determined"
+    return 1
+  fi
+  if [ "$built_kf" != "$live_kf" ]; then
+    GREETER_STYLE_WHY="built against KF $built_kf, installed KF is $live_kf"
+    return 1
+  fi
+  return 0
+}
 SCHEME=$(lnf kdeglobals General ColorScheme)
 PLASMA_STYLE=$(lnf plasmarc Theme name)
 ICONS=$(lnf kdeglobals Icons Theme)
 WIDGET_STYLE=$(lnf kdeglobals KDE widgetStyle)
+GREETER_STYLE_NOTE=
+if [ "$WIDGET_STYLE" = PlasmaFusion ]; then
+  if ! greeter_style_installed; then
+    WIDGET_STYLE=Breeze
+    GREETER_STYLE_NOTE="widget style PlasmaFusion plugin not found; falling back to Breeze"
+  elif ! greeter_style_abi_ok; then
+    WIDGET_STYLE=Breeze
+    GREETER_STYLE_NOTE="widget style PlasmaFusion unavailable ($GREETER_STYLE_WHY); falling back to Breeze"
+  fi
+fi
 # Fonts and cursor: the same values as tools/device/fusion-config.sh (UI_FONT, SMALL_FONT,
 # CURSOR_THEME). The Global Themes no longer carry them, so that light/dark switches keep a user's
 # own choices (docs/parts/lookandfeel.md).
@@ -820,7 +940,9 @@ if [ "$CHECK" = 1 ]; then
   report "Plasma style" "$(read_greeter plasmarc Theme name)" "$PLASMA_STYLE"
   report "icons" "$(read_greeter kdeglobals Icons Theme)" "$ICONS"
   report "cursors" "$(read_greeter kcminputrc Mouse cursorTheme)" "$CURSORS"
+  report "widget style" "$(read_greeter kdeglobals KDE widgetStyle)" "$WIDGET_STYLE"
   report "font" "$(read_greeter kdeglobals General font | cut -d, -f1-2)" "$(printf '%s' "${FONT[font]}" | cut -d, -f1-2)"
+  [ -z "$GREETER_STYLE_NOTE" ] || say "  note: $GREETER_STYLE_NOTE"
   pkg=$(as_greeter cat "$GHOME/.config/kdedefaults/package" 2>/dev/null || true)
   say "  kdedefaults package: ${pkg:-<none>} (rewritten from the Global Theme at the next greeter start when it differs)"
   shown=$(as_greeter cat "$GHOME/.config/kwinoutputconfig.json" 2>/dev/null | display_summary 2>/dev/null || true)
@@ -839,6 +961,7 @@ fi
 
 say "Plasma Fusion Dark for the login greeter (from $DEFAULTS):"
 note "colour scheme $SCHEME, Plasma style $PLASMA_STYLE, icons $ICONS, cursors $CURSORS, widget style $WIDGET_STYLE"
+[ -z "$GREETER_STYLE_NOTE" ] || note "$GREETER_STYLE_NOTE"
 note "fonts: $(for k in "${FONT_KEYS[@]}"; do printf '%s=%s ' "$k" "$(printf '%s' "${FONT[$k]}" | cut -d, -f1-2)"; done)"
 note "wallpaper: $IMAGE"
 [ -z "$DISPLAY_FROM" ] || note "display configuration from $DISPLAY_FROM: $DISPLAY_NEW"

@@ -34,7 +34,36 @@ ColumnLayout {
         implicitWidth: label.implicitWidth + 2 * opened.island.metrics.px(14)
         implicitHeight: opened.island.metrics.px(30)
         radius: height / 2
-        color: mouse.pressed ? Qt.darker(fill, 1.2) : fill
+        scale: mouse.pressed ? 0.95 : 1
+        Behavior on scale {
+            enabled: opened.island.motion.animate
+            NumberAnimation {
+                duration: opened.island.motion.pressScale
+                easing.type: opened.island.motion.bezierEasing
+                easing.bezierCurve: opened.island.motion.tactileCurve
+            }
+        }
+        gradient: Gradient {
+            GradientStop {
+                position: 0.0
+                color: mouse.pressed ? Qt.darker(button.fill, 1.2)
+                     : (button.fill.a < 0.9 ? Qt.rgba(button.fill.r, button.fill.g, button.fill.b, Math.min(1, button.fill.a + 0.05))
+                                            : Qt.tint(button.fill, Qt.rgba(1, 1, 1, 0.10)))
+            }
+            GradientStop {
+                position: 1.0
+                color: mouse.pressed ? Qt.darker(button.fill, 1.25)
+                     : (button.fill.a < 0.9 ? Qt.rgba(button.fill.r, button.fill.g, button.fill.b, Math.max(0.05, button.fill.a - 0.03))
+                                            : Qt.darker(button.fill, 1.08))
+            }
+        }
+        FusionSpecularRim {
+            objectName: "islandButtonRim"
+            anchors.fill: parent
+            radius: parent.radius
+            color: Qt.rgba(1, 1, 1, Qt.colorEqual(button.ink, "#1b2031") ? 0.38 : 0.18)
+            visible: !mouse.pressed
+        }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: text
@@ -116,6 +145,7 @@ ColumnLayout {
                             font.family: opened.island.metrics.family
                             font.weight: Font.ExtraBold
                             font.pixelSize: opened.island.metrics.font(14)
+                            font.features: { "tnum": 1 }
                         }
                         RowLayout {
                             spacing: opened.island.metrics.px(6)
@@ -195,6 +225,7 @@ ColumnLayout {
             font.family: opened.island.metrics.displayFamily
             font.weight: Font.DemiBold
             font.pixelSize: opened.island.metrics.font(13)
+            font.features: { "tnum": 1 }
         }
         IslandButton {
             text: i18nc("@action:button", "Stop")
@@ -258,6 +289,7 @@ ColumnLayout {
             font.family: opened.island.metrics.displayFamily
             font.weight: Font.DemiBold
             font.pixelSize: opened.island.metrics.font(11)
+            font.features: { "tnum": 1 }
         }
         Rectangle {
             Layout.fillWidth: true
@@ -277,6 +309,7 @@ ColumnLayout {
             font.family: opened.island.metrics.displayFamily
             font.weight: Font.DemiBold
             font.pixelSize: opened.island.metrics.font(11)
+            font.features: { "tnum": 1 }
         }
     }
     RowLayout {

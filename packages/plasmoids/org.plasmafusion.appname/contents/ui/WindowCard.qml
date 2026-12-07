@@ -195,6 +195,13 @@ FocusScope {
                 enabled: card.motion.animate
                 ColorAnimation { duration: card.motion.hover }
             }
+            FusionSpecularRim {
+                objectName: "windowCardRowRim"
+                anchors.fill: parent
+                radius: parent.radius
+                color: Qt.rgba(1, 1, 1, 0.14)
+                visible: (rowButton.hovered || rowButton.down) && card.ink.r > 0.5
+            }
             Rectangle {
                 anchors.fill: parent
                 radius: parent.radius
@@ -248,7 +255,11 @@ FocusScope {
                     color: "#ffffff"
                     Behavior on x {
                         enabled: card.motion.animate
-                        NumberAnimation { duration: card.motion.toggle; easing.type: card.motion.standardEasing }
+                        NumberAnimation {
+                            duration: card.motion.toggle
+                            easing.type: card.motion.bezierEasing
+                            easing.bezierCurve: card.motion.standardCurve
+                        }
                     }
                 }
             }

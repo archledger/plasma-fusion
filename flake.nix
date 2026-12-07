@@ -27,7 +27,7 @@
         let pf = packagesFor pkgs; in
         {
           inherit (pf) plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation
-            plasma-fusion-quicklook plasma-fusion-copytext;
+            plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style;
           default = pf.plasma-fusion;
         });
 

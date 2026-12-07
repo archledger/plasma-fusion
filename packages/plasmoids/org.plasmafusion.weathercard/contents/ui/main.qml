@@ -261,10 +261,19 @@ PlasmoidItem {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     display: true
+                    tabular: true
                     px: 42
                     weight: 600
                     text: root.hasData && root.temperature !== "" ? root.temperature : "--°"
                     opacity: root.hasData ? 1 : 0.45
+                    Behavior on opacity {
+                        enabled: cardPalette.motion.animate
+                        NumberAnimation {
+                            duration: cardPalette.motion.toggle
+                            easing.type: cardPalette.motion.bezierEasing
+                            easing.bezierCurve: cardPalette.motion.standardCurve
+                        }
+                    }
                 }
             }
 
@@ -274,6 +283,7 @@ PlasmoidItem {
                 metrics: m
                 Layout.fillWidth: true
                 px: 12
+                tabular: true
                 color: cardPalette.body
                 text: {
                     if (root.hasData) {

@@ -264,6 +264,14 @@ FocusScope {
             radius: 8
             color: row.confirmed ? menu.chosenFill : row.hovered ? menu.hoverFill : "transparent"
 
+            FusionSpecularRim {
+                objectName: "layoutMenuRim-" + row.mode
+                visible: (row.confirmed || row.hovered) && !row.down
+                anchors.fill: parent
+                radius: parent.radius
+                color: menu.dark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.90)
+            }
+
             // The keyboard ring on the row's own edge, as the window card's: the rows are 1 px
             // apart, and a ring outside one would cover its neighbour.
             Rectangle {

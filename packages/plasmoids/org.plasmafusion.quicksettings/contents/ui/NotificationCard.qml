@@ -175,12 +175,33 @@ Rectangle {
     Accessible.description: entry?.applicationName || ""
     // The card's fill and border: translucent in the frosted sheet, solid in the tablet
     // Notification Centre (TABLET2 S1, text on a solid surface).
-    property color surface: pal.overlay(0.06)
-    property color edge: pal.overlay(0.08)
+    property color surface: pal.cardSurfaceBottom
+    property color edge: pal.borderSubtle
+    readonly property bool usingDefaultSurface: Qt.colorEqual(surface, pal.cardSurfaceBottom)
     radius: 18
     color: surface
     border.width: 1
     border.color: edge
+    gradient: Gradient {
+        GradientStop {
+            position: 0.0
+            color: card.usingDefaultSurface ? card.pal.cardSurfaceTop
+                 : (card.pal.dark ? card.surface : Qt.tint(card.surface, Qt.rgba(1, 1, 1, 0.25)))
+        }
+        GradientStop {
+            position: 1.0
+            color: card.surface
+        }
+    }
+
+    FusionSpecularRim {
+        objectName: "notification-card-rim"
+        anchors.fill: parent
+        radius: card.radius
+        inset: card.border.color.a > 0 ? card.border.width : 0
+        color: card.pal.rimColor(card.pal.surfaceRimAlpha)
+        visible: card.usingDefaultSurface || !card.pal.dark
+    }
 
     HoverHandler {
         id: cardHover
@@ -238,14 +259,16 @@ Rectangle {
         property: "x"
         to: 0
         duration: card.pal.motion.popupOut
-        easing.type: card.pal.motion.standardEasing
+        easing.type: card.pal.motion.bezierEasing
+        easing.bezierCurve: card.pal.motion.standardCurve
     }
     NumberAnimation {
         id: swipeOut
         target: swipeShift
         property: "x"
         duration: card.pal.motion.popupOut
-        easing.type: card.pal.motion.exitEasing
+        easing.type: card.pal.motion.bezierEasing
+        easing.bezierCurve: card.pal.motion.exitCurve
         onFinished: card.closeClicked()
     }
     TapHandler {
@@ -342,6 +365,7 @@ Rectangle {
                     text: card.relativeTime(card.entry?.created, card.entry?.updated)
                     color: card.pal.tertiary
                     px: 11.5
+                    font.features: { "tnum": 1 }
                 }
                 Row {
                     id: headerButtons
@@ -349,6 +373,10 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: card.metrics.px(4)
                     opacity: card.buttonsShown ? 1 : 0
+                    Behavior on opacity {
+                        enabled: card.pal.motion.animate
+                        NumberAnimation { duration: card.pal.motion.hover }
+                    }
 
                     // The app's notification settings (the stock applet's Configure button; in a
                     // group the header has it).
@@ -503,6 +531,7 @@ Rectangle {
                 text: i18nc("@info job progress", "%1%", card.entry?.percentage || 0)
                 color: card.pal.secondary
                 px: 11.5
+                font.features: { "tnum": 1 }
             }
             TextButton {
                 objectName: "jobPause"

@@ -170,10 +170,11 @@ Item {
     width: vertical ? (parent ? parent.width : iconSize) : Math.round(iconSize)
     height: vertical ? Math.round(iconSize) : (parent ? parent.height : iconSize)
     activeFocusOnTab: visible
-    // Magnification moves the item along the row; the attention bounce lifts it away from the edge.
+    // Magnification moves the item along the row; the attention and launch feedback lift away from the edge.
     transform: Translate {
-        x: task.edge === "left" ? bounce.lift : task.edge === "right" ? -bounce.lift : task.shift
-        y: task.vertical ? task.shift : -bounce.lift
+        readonly property real totalLift: bounce.lift + startupPulse.lift
+        x: task.edge === "left" ? totalLift : task.edge === "right" ? -totalLift : task.shift
+        y: task.vertical ? task.shift : -totalLift
     }
 
     Accessible.role: Accessible.Button
@@ -202,6 +203,7 @@ Item {
     // The icon at rest size; scaled (never resized) while magnified.
     Item {
         id: iconBox
+        objectName: "taskIconBox"
         width: Math.round(task.iconSize)
         height: width
         // bottomPad from the edge side, centred along the row
@@ -214,7 +216,11 @@ Item {
         property real pressScale: mouse.armed ? 1.12 : held ? 0.94 : 1
         Behavior on pressScale {
             enabled: task.motion.animate
-            NumberAnimation { duration: task.motion.pressScale; easing.type: task.motion.standardEasing }
+            NumberAnimation {
+                duration: task.motion.pressScale
+                easing.type: task.motion.bezierEasing
+                easing.bezierCurve: task.motion.tactileCurve
+            }
         }
         opacity: task.isStartup ? startupPulse.value : (held ? 0.8 : 1)
         // Grows away from the edge: from its edge side's middle.
@@ -225,9 +231,8 @@ Item {
             yScale: task.magnification * iconBox.pressScale
         }
 
-        // filter: drop-shadow(0 3px 6px rgba(0,0,0,.35)) in the boards, under the tile shape (the
-        // Fusion tiles and the neutral tile share radius 0.234 x size): one signed-distance
-        // shader, no layer and no blur pass per item.
+        // Dual-layer ambient + contact drop shadow under the tile shape (radius 0.234 x size):
+        // signed-distance shader, no layer and no blur pass per item.
         FusionShadow {
             anchors.fill: parent
             radius: 0.234 * width
@@ -235,6 +240,10 @@ Item {
             blur: 6
             spread: -1
             color: task.pal.iconShadow
+            contactOffset: Qt.point(0, 1)
+            contactBlur: 2
+            contactSpread: -1
+            contactColor: task.pal.iconContactShadow
         }
 
         // The crisp tile on top: at rest size, or at the magnified size while magnified (so a
@@ -413,47 +422,106 @@ Item {
         }
     }
 
-    // Launch feedback: the icon pulses until the app's window appears, at most three times
-    // (fewer on battery).
+    // Launch feedback: weighted upward lift and subtle opacity breath until the app's window
+    // appears, capped at 2 cycles (fewer on battery, 0 on critical battery or reduced motion).
     QtObject {
         id: startupPulse
         property real value: 1
+        property real lift: 0
     }
 
     SequentialAnimation {
-        id: pulseAnimation
-        loops: task.motion.loops(task.pulseCycles)
-        onStopped: startupPulse.value = 1
-        NumberAnimation { target: startupPulse; property: "value"; to: 0.45; duration: task.motion.pulse; easing.type: Easing.InOutSine }
-        NumberAnimation { target: startupPulse; property: "value"; to: 1; duration: task.motion.pulse; easing.type: Easing.InOutSine }
+        id: startupBounceAnimation
+        objectName: "startupBounceAnimation"
+        loops: task.motion.loops(Math.min(2, task.pulseCycles))
+        onStopped: {
+            startupPulse.value = 1;
+            startupPulse.lift = 0;
+        }
+        ParallelAnimation {
+            NumberAnimation {
+                target: startupPulse
+                property: "lift"
+                to: 10
+                duration: task.motion.popupIn
+                easing.type: task.motion.bezierEasing
+                easing.bezierCurve: task.motion.emphasizedCurve
+            }
+            NumberAnimation {
+                target: startupPulse
+                property: "value"
+                to: 0.65
+                duration: task.motion.popupIn
+                easing.type: task.motion.bezierEasing
+                easing.bezierCurve: task.motion.emphasizedCurve
+            }
+        }
+        ParallelAnimation {
+            NumberAnimation {
+                target: startupPulse
+                property: "lift"
+                to: 0
+                duration: task.motion.surface
+                easing.type: task.motion.bezierEasing
+                easing.bezierCurve: task.motion.standardCurve
+            }
+            NumberAnimation {
+                target: startupPulse
+                property: "value"
+                to: 1
+                duration: task.motion.surface
+                easing.type: task.motion.bezierEasing
+                easing.bezierCurve: task.motion.standardCurve
+            }
+        }
     }
 
     // Restarted on every launch (a binding on `running` would be dropped when the animation
-    // stops itself); no pulse with animations turned off or at the critical battery tier.
+    // stops itself); no lift/pulse with animations turned off or at the critical battery tier.
     function updatePulse(): void {
-        if (isStartup && task.motion.animate && task.pulseCycles > 0) {
-            pulseAnimation.restart();
+        if (isStartup && task.motion.animate && task.motion.loops(Math.min(2, task.pulseCycles)) > 0) {
+            startupBounceAnimation.restart();
         } else {
-            pulseAnimation.stop();
+            startupBounceAnimation.stop();
             startupPulse.value = 1;
+            startupPulse.lift = 0;
         }
     }
     onIsStartupChanged: updatePulse()
+    onPulseCyclesChanged: updatePulse()
     Component.onCompleted: updatePulse()
 
-    // Needs attention: one short bounce (the dot alone is a colour-only cue, GAPS G26).
+    // Needs attention: one weighted lift and gravity settle (the dot alone is a colour-only cue, GAPS G26).
     QtObject {
         id: bounce
         property real lift: 0
     }
     SequentialAnimation {
         id: bounceAnimation
-        NumberAnimation { target: bounce; property: "lift"; to: 10; duration: task.motion.popupIn; easing.type: Easing.OutCubic }
-        NumberAnimation { target: bounce; property: "lift"; to: 0; duration: task.motion.surface; easing.type: Easing.OutBounce }
+        objectName: "attentionBounceAnimation"
+        NumberAnimation {
+            target: bounce
+            property: "lift"
+            to: 10
+            duration: task.motion.popupIn
+            easing.type: task.motion.bezierEasing
+            easing.bezierCurve: task.motion.emphasizedCurve
+        }
+        NumberAnimation {
+            target: bounce
+            property: "lift"
+            to: 0
+            duration: task.motion.surface
+            easing.type: task.motion.bezierEasing
+            easing.bezierCurve: task.motion.standardCurve
+        }
     }
     onDemandsAttentionChanged: {
         if (demandsAttention && task.motion.animate) {
             bounceAnimation.restart();
+        } else if (!task.motion.animate) {
+            bounceAnimation.stop();
+            bounce.lift = 0;
         }
     }
 
@@ -500,7 +568,11 @@ Item {
 
                 Behavior on length {
                     enabled: task.motion.animate
-                    NumberAnimation { duration: task.motion.toggle; easing.type: task.motion.standardEasing }
+                    NumberAnimation {
+                        duration: task.motion.toggle
+                        easing.type: task.motion.bezierEasing
+                        easing.bezierCurve: task.motion.standardCurve
+                    }
                 }
             }
         }

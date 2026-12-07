@@ -1546,3 +1546,42 @@ settings 147 x 27; the Bluetooth batch's rows 356 x 41 and buttons 119 x 30 / 16
 first red run); with them 30 checks pass. The runs are in the CI-exact Fedora 44 container
 (`localhost/pf-suites-f44`); the tiles, clipboard and notification suites stay green (68, 53 and
 64 checks).
+
+## Luxury surfaces, contrast and page choreography
+
+The controls and sheet pages use layered surfaces and shared Stage 1 Bezier tokens while keeping
+reduced motion synchronous:
+
+- **Palette and Light mode contrast (`FusionPalette.qml`)**: Light `secondary` (`mutedText`) and
+  `tertiary` rise from `#5b6278` / `#6b7288` to `#454d63` so secondary labels hold WCAG AA
+  contrast (`7.79:1` on `#f4f6fc`) over Light surfaces (`#ffffff` to `#f4f6fc`, strictly lighter
+  than `#e6e9f1`). Primary stops use `#3271df` to `#2864cc` for default Fusion blue, with
+  `clampContrastBg()` preserving at least `4.55:1` contrast against `#ffffff` (`accentText`) for
+  any custom `Kirigami.Theme.highlightColor` across rest, hover and press stops. `glass` syncs from
+  `Plasmoid.configuration.glass` on both `Backend.pal` and `PopupContent.pal`.
+- **Specular rims and tactile surfaces (`FusionSpecularRim.qml`)**: `Tile`, `TextButton`, `IconButton`,
+  `FusionSwitch`, `SheetSwitch`, `FusionSlider` (tablet bar), `NotificationCard`, `batteryChip`,
+  `mediaCard` and `TopBar` pills draw vertical gradients with the shared curved top crescent
+  specular rim (`packages/common/FusionSpecularRim.qml`, `QtQuick.Shapes` `Shape.CurveRenderer`,
+  inset inside bordered `1 px` controls) that hugs rounded corners without side or bottom bleed.
+  On press, `Tile`,
+  `TextButton`, `IconButton` and `SheetSwitch` compress to `scale: 0.97` (`Motion.pressScale` /
+  `tactileCurve`), swap the top rim for a subtle inner press shadow, and restore cleanly;
+  `FusionSwitch` elongates its circular thumb by `+4 px` on press and snaps back on release.
+  `FusionSlider` scales the knob (`1.08` hover, `0.94` press) and applies `Motion.hover`
+  (`standardCurve`) settle strictly on discrete keyboard/wheel steps (`lastStep !== 0`), keeping
+  pointer drags unbuffered.
+- **Page choreography (`PopupContent.qml`)**: Pushing or popping between `QuickSettingsMain`,
+  `ClipboardPage` and disposable subpages uses `PageTransition` (`Motion.popupIn` +
+  `emphasizedCurve` incoming from `+-14 px`, `Motion.popupOut` + `exitCurve` outgoing) with
+  `pageArea.clip` active only during transitions (so `FocusRing` is unclipped at rest), while
+  preserving `clipboardPage`'s pre-kept loader lifetime and settling synchronously in 0 ms when
+  `Kirigami.Units.longDuration === 1` (`AnimationDurationFactor=0`).
+- **Tabular numerals (`font.features: { "tnum": 1 }`)**: Enabled on `Tile` subtitles,
+  `ListRow` status labels (Bluetooth device battery, counts), `DisplayPage` brightness `%1%`,
+  `WifiPage` signal and link rates, `NotificationCard` job `%1%` and relative timestamps, and
+  `QuickSettingsMain` media seek clocks (alongside existing `TopBar` and `batteryChip` readouts).
+
+Verification: `tests/luxury_motion_test.py` (120 Factor=1 checks and 115 Factor=0 checks, 0
+warnings) and extended `tests/pages_test.py` (57 checks, including `DisplayPage` touch targets and
+tabular numerals).

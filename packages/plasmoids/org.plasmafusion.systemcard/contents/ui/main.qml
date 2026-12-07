@@ -12,7 +12,6 @@ import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasma5support as P5Support
 import org.kde.plasma.workspace.dbus as DBus
 import org.kde.ksysguard.sensors as Sensors
-import org.kde.kirigami as Kirigami
 import org.kde.kwindowsystem
 import org.kde.taskmanager as TaskManager
 
@@ -192,9 +191,9 @@ PlasmoidItem {
     }
     onUpdateIntervalChanged: console.debug(log, "interval", updateInterval, "tier", powerTier, "at", Date.now())
     readonly property int rateLimit: catchingUp ? 0 : updateInterval
-    // A glide only while the card is seen, after the catch-up, and with animations on
-    // (AnimationDurationFactor 0 makes longDuration 1 ms).
-    readonly property bool glideAllowed: sampling && !catchingUp && Kirigami.Units.longDuration > 1
+    // A glide only while the card is seen and after the catch-up (reduced motion check lives
+    // on cardPalette.motion inside the card view).
+    readonly property bool glideAllowed: sampling && !catchingUp
 
     Sensors.Sensor {
         id: cpuSensor
@@ -290,7 +289,10 @@ PlasmoidItem {
             value: card.visible && card.Window.window !== null && card.Window.window.visible
         }
 
-        CardPalette { id: cardPalette }
+        CardPalette {
+            id: cardPalette
+            glass: Plasmoid.configuration.glass
+        }
 
         // Where the card ends on the desktop (see "Room on the desktop"): read again whenever
         // the card or its place changes.
@@ -359,7 +361,7 @@ PlasmoidItem {
                 Layout.preferredHeight: 5
                 radius: 2.5
                 antialiasing: true
-                color: cardPalette.tint(0.10)
+                color: cardPalette.meterTrack
 
                 // Whole pixels, so a change too small to see changes nothing.
                 readonly property real target: meter.fraction > 0 ? Math.max(height, Math.round(width * meter.fraction)) : 0
@@ -372,7 +374,7 @@ PlasmoidItem {
                     const jump = Math.abs(meter.fraction - shownFraction) >= 0.1;
                     shownFraction = meter.fraction;
                     glide.stop();
-                    if (root.glideAllowed && jump && bar.width > 0) {
+                    if (root.glideAllowed && cardPalette.motion.animate && jump && bar.width > 0) {
                         glide.to = target;
                         glide.start();
                     } else {
@@ -392,14 +394,18 @@ PlasmoidItem {
                     height: parent.height
                     radius: 2.5
                     antialiasing: true
-                    color: meter.barColor
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: Qt.tint(meter.barColor, cardPalette.barRim) }
+                        GradientStop { position: 1.0; color: meter.barColor }
+                    }
                 }
                 NumberAnimation {
                     id: glide
                     target: bar
                     property: "width"
-                    duration: Kirigami.Units.longDuration
-                    easing.type: Easing.OutCubic
+                    duration: cardPalette.motion.popupIn
+                    easing.type: cardPalette.motion.bezierEasing
+                    easing.bezierCurve: cardPalette.motion.standardCurve
                 }
             }
         }

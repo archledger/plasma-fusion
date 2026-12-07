@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# The Plasma Fusion full profile for NixOS: the six packages with the fork's KWin pinned.
+# The Plasma Fusion full profile for NixOS: the seven packages with the fork's KWin pinned.
 # Used by ./module.nix's full-profile option. The fork replaces the stock kdePackages.kwin
 # for this system only (Nix's purity makes the pin natural — the stock packages are untouched).
 #
@@ -11,9 +11,9 @@
 { pkgs, plasmaFusion, kwinFusion }:
 
 let
-  inherit (pkgs) lib;
+  inherit (pkgs) lib kdePackages;
 
-  # The profile's packages: the six Plasma Fusion packages and the fork's KWin.
+  # The profile's packages: the seven Plasma Fusion packages, Breeze, and the fork's KWin.
   packages = [
     plasmaFusion.plasma-fusion
     plasmaFusion.plasma-fusion-decoration
@@ -21,6 +21,8 @@ let
     plasmaFusion.plasma-fusion-navigation
     plasmaFusion.plasma-fusion-quicklook
     plasmaFusion.plasma-fusion-copytext
+    plasmaFusion.plasma-fusion-style
+    kdePackages.breeze
     kwinFusion
   ];
 

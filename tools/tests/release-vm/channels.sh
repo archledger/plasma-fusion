@@ -18,7 +18,7 @@ for t in neon debian-testing plain; do
   for f in "$R"/rc/$t/*.deb; do [[ $f == *dbgsym* ]] || cp "$f" "$C/release/"; done
 done
 # Only the shared part of the plain build is a release file.
-rm -f "$C"/release/plasma-fusion-{decoration,settings,navigation}_*-1_amd64.deb
+rm -f "$C"/release/plasma-fusion-{decoration,settings,navigation,quicklook,copytext,style}_*-1_amd64.deb
 export GNUPGHOME=$R/testkey
 if [ ! -d "$GNUPGHOME" ]; then
   mkdir -p "$GNUPGHOME" && chmod 700 "$GNUPGHOME"

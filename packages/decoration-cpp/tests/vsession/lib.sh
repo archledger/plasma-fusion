@@ -52,7 +52,7 @@ fusion_desktop() {
   plasmashell >>"$OUT/plasmashell2.log" 2>&1 &
   wait_for_name org.kde.plasmashell
   sleep 10
-  env -u XDG_CONFIG_DIRS kwriteconfig6 --file kdeglobals --group WM --key activeFont "Manrope,10.5,-1,5,800,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+  env -u XDG_CONFIG_DIRS kwriteconfig6 --file kdeglobals --group WM --key activeFont "Manrope,10.5,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0"
   env -u XDG_CONFIG_DIRS kwriteconfig6 --file kdeglobals --group General --key font "Manrope,9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
   dbus-send --session --type=signal /KDEPlatformTheme org.kde.KDEPlatformTheme.refreshFonts
   sleep 1

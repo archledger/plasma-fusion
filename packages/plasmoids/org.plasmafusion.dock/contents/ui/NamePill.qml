@@ -73,6 +73,14 @@ PlasmaCore.Dialog {
             antialiasing: true
         }
 
+        FusionSpecularRim {
+            objectName: "namePillRim"
+            anchors.fill: parent
+            radius: parent.radius
+            inset: 1
+            color: pill.pal.tipRim
+        }
+
         Text {
             id: label
             anchors.centerIn: parent

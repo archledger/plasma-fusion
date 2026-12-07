@@ -117,6 +117,7 @@ RowLayout {
                 font.family: row.metrics.displayFamily
                 font.weight: Font.DemiBold
                 font.pixelSize: row.metrics.font(12)
+                font.features: { "tnum": 1 }
             }
         }
         MouseArea {
@@ -156,6 +157,7 @@ RowLayout {
                 font.family: row.metrics.displayFamily
                 font.weight: Font.DemiBold
                 font.pixelSize: row.metrics.font(12)
+                font.features: { "tnum": 1 }
             }
             Rectangle {
                 id: stopButton

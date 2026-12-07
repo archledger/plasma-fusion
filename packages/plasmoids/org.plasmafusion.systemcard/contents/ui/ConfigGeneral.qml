@@ -18,9 +18,12 @@ KCM.SimpleKCM {
     // Apply, so the page hands back the current tier, not the one it saw when it opened.
     property int cfg_powerTier
     property int cfg_powerTierDefault
+    property string cfg_glass
+    property string cfg_glassDefault
 
     function saveConfig(): void {
         cfg_powerTier = Plasmoid.configuration.powerTier;
+        cfg_glass = Plasmoid.configuration.glass;
     }
 
     readonly property var intervals: [

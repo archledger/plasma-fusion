@@ -46,10 +46,14 @@ Item {
     readonly property alias editButton: editArea
     readonly property alias removeButton: removeBadge
     z: lifted ? 2 : 0
-    scale: lifted ? 1.04 : 1
+    scale: lifted ? 1.04 : (pressed ? 0.97 : 1)
     Behavior on scale {
         enabled: tile.pal.motion.animate
-        NumberAnimation { duration: tile.pal.motion.toggle; easing.type: tile.pal.motion.standardEasing }
+        NumberAnimation {
+            duration: tile.lifted ? tile.pal.motion.toggle : tile.pal.motion.pressScale
+            easing.type: tile.pal.motion.bezierEasing
+            easing.bezierCurve: tile.lifted ? tile.pal.motion.standardCurve : tile.pal.motion.tactileCurve
+        }
     }
     // A dragged tile follows the pointer (`lift`); the others glide to their new cells (`glide`,
     // from where they were drawn to where the grid now puts them).
@@ -69,8 +73,22 @@ Item {
     ]
     ParallelAnimation {
         id: glideBack
-        NumberAnimation { target: glide; property: "x"; to: 0; duration: tile.pal.motion.toggle; easing.type: tile.pal.motion.standardEasing }
-        NumberAnimation { target: glide; property: "y"; to: 0; duration: tile.pal.motion.toggle; easing.type: tile.pal.motion.standardEasing }
+        NumberAnimation {
+            target: glide
+            property: "x"
+            to: 0
+            duration: tile.pal.motion.toggle
+            easing.type: tile.pal.motion.bezierEasing
+            easing.bezierCurve: tile.pal.motion.standardCurve
+        }
+        NumberAnimation {
+            target: glide
+            property: "y"
+            to: 0
+            duration: tile.pal.motion.toggle
+            easing.type: tile.pal.motion.bezierEasing
+            easing.bezierCurve: tile.pal.motion.standardCurve
+        }
     }
     function glideFrom(dx: real, dy: real): void {
         if (!pal.motion.animate || (dx === 0 && dy === 0)) {
@@ -110,22 +128,89 @@ Item {
     readonly property bool hovered: mainArea.hovered || chevronArea.hovered
     readonly property bool pressed: mainArea.down || chevronArea.down
 
-    Rectangle {
+    // Child order (tiles_edit_test.py relies on [0]=background, [1]=mainArea, [2]=chevronArea).
+    Item {
         id: background
         anchors.fill: parent
-        radius: tile.radius
-        color: {
-            if (tile.checked) {
-                return tile.pressed ? Qt.darker(tile.pal.accent, 1.12) : (tile.hovered ? Qt.lighter(tile.pal.accent, 1.1) : tile.pal.accent);
-            }
-            return tile.pal.overlay(tile.pressed ? 0.15 : (tile.hovered || editArea.hovered || tile.lifted ? 0.12 : 0.08));
+
+        Rectangle {
+            x: 0
+            y: tile.lifted ? 3 : 1.5
+            width: parent.width
+            height: parent.height
+            radius: tile.radius
+            color: tile.pal.contactShadow
+            visible: (!tile.pal.dark && !tile.checked && !tile.pressed) || tile.lifted
         }
-        // Edit mode: an edge marks every tile as one that can be moved.
-        border.width: tile.editing ? 1 : 0
-        border.color: tile.pal.overlay(tile.lifted ? 0.4 : 0.22)
-        Behavior on color {
-            enabled: tile.pal.motion.animate
-            ColorAnimation { duration: tile.pal.motion.hover }
+
+        Rectangle {
+            id: surface
+            anchors.fill: parent
+            radius: tile.radius
+            // Edit mode: an edge marks every tile as one that can be moved.
+            border.width: tile.editing ? 1 : (tile.checked ? 0 : 1)
+            border.color: tile.editing ? tile.pal.overlay(tile.lifted ? 0.4 : 0.22) : tile.pal.borderSubtle
+            gradient: Gradient {
+                GradientStop {
+                    position: 0.0
+                    color: {
+                        if (tile.checked) {
+                            return tile.pressed ? tile.pal.primaryPress : (tile.hovered ? tile.pal.primaryHoverTop : tile.pal.primaryTop);
+                        }
+                        if (tile.pressed) {
+                            return tile.pal.tilePressFill;
+                        }
+                        return (tile.hovered || editArea.hovered || tile.lifted) ? tile.pal.tileHoverTop : tile.pal.tileRestTop;
+                    }
+                    Behavior on color {
+                        enabled: tile.pal.motion.animate
+                        ColorAnimation { duration: tile.pal.motion.hover }
+                    }
+                }
+                GradientStop {
+                    position: 1.0
+                    color: {
+                        if (tile.checked) {
+                            return tile.pressed ? tile.pal.primaryPress : (tile.hovered ? tile.pal.primaryHoverBottom : tile.pal.primaryBottom);
+                        }
+                        if (tile.pressed) {
+                            return tile.pal.tilePressFill;
+                        }
+                        return (tile.hovered || editArea.hovered || tile.lifted) ? tile.pal.tileHoverBottom : tile.pal.tileRestBottom;
+                    }
+                    Behavior on color {
+                        enabled: tile.pal.motion.animate
+                        ColorAnimation { duration: tile.pal.motion.hover }
+                    }
+                }
+            }
+        }
+
+        FusionSpecularRim {
+            objectName: "specular-rim"
+            anchors.fill: parent
+            radius: tile.radius
+            inset: surface.border.width
+            color: tile.pal.rimColor(tile.checked ? 0.28 : tile.pal.surfaceRimAlpha)
+            opacity: tile.pressed ? 0 : 1
+            Behavior on opacity {
+                enabled: tile.pal.motion.animate
+                NumberAnimation { duration: tile.pal.motion.pressScale }
+            }
+        }
+
+        FusionSpecularRim {
+            objectName: "press-inset"
+            anchors.fill: parent
+            radius: tile.radius
+            inset: surface.border.width
+            thickness: 1.5
+            color: tile.pal.innerPressShadow
+            opacity: tile.pressed ? 1 : 0
+            Behavior on opacity {
+                enabled: tile.pal.motion.animate
+                NumberAnimation { duration: tile.pal.motion.pressScale }
+            }
         }
 
         FocusRing {
@@ -208,6 +293,7 @@ Item {
                     visible: text.length > 0
                     color: tile.subForeground
                     px: 11.5
+                    font.features: { "tnum": 1 }
                 }
             }
         }
