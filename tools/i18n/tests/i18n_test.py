@@ -166,7 +166,14 @@ def test_extractor_failure_modes() -> None:
             ' property string tpl: `Status: i18n("ignoredTpl") ${i18n("ReadyFromTemplate")}`\n'
             ' property var quoteRe: /\'/g\n'
             ' property string afterRe: i18n("ReadyAfterRegex")\n'
+            ' property string commentedCall: i18n /* label */ ("ReadyCommentedCall")\n'
+            ' property string surrogate: i18n("Launch \\uD83D\\uDE80")\n'
+            ' property string continued: i18n("Line \\\nContinuation")\n'
             '}\n',
+        )
+        (r_ok / "packages/kcm-cpp/src/sep.cpp").write_text(
+            'const int limit = 1\'000;\nconst auto msg = i18n("ReadyAfterDigitSep");\n',
+            encoding="utf-8",
         )
         r_ok_pot = tdir / "comments_pot"
         r_ok_pot.mkdir(parents=True, exist_ok=True)
@@ -175,14 +182,19 @@ def test_extractor_failure_modes() -> None:
         res = subprocess.run([sys.executable, str(EXTRACT), "--repo", str(r_ok), "--check", "--out", str(r_ok_pot)],
                              capture_output=True, text=True, timeout=30)
         qs_text = (r_ok_pot / "plasma_applet_org.plasmafusion.quicksettings.pot").read_text(encoding="utf-8")
+        kcm_text = (r_ok_pot / "kcm_plasmafusion.pot").read_text(encoding="utf-8")
         check(res.returncode == 0
               and 'msgid "Hello World"' in qs_text
               and 'msgid "ReadyFromTemplate"' in qs_text
               and 'msgid "ReadyAfterRegex"' in qs_text
+              and 'msgid "ReadyCommentedCall"' in qs_text
+              and 'msgid "Launch \U0001F680"' in qs_text
+              and 'msgid "Line Continuation"' in qs_text
+              and 'msgid "ReadyAfterDigitSep"' in kcm_text
               and "ignoredTpl" not in qs_text
               and "ignoredString" not in qs_text
               and not stale_pot.exists(),
-              "extractor handles templates, regex literals, literals, and stale .pot cleanup")
+              "extractor handles templates, regex/digit literals, comments, surrogates, continuations, and stale .pot")
 
         po_bad = r_ok / "po/xx/not_a_real_domain.po"
         po_bad.parent.mkdir(parents=True, exist_ok=True)

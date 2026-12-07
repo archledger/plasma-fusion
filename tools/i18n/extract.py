@@ -43,10 +43,11 @@ for _base in list(SIGNATURES):
     SIGNATURES["x" + _base] = SIGNATURES[_base]
     SIGNATURES["kx" + _base] = SIGNATURES[_base]
 
+CALL_SEP = r"(?:[ \t\r\n]+|//[^\n]*(?:\n|$)|/\*(?:[^*]|\*(?!/))*\*/)*"
 CALL_RE = re.compile(
-    r"(?<![\w.])(" + "|".join(sorted(SIGNATURES, key=len, reverse=True)) + r")\s*\("
+    r"(?<![\w.])(" + "|".join(sorted(SIGNATURES, key=len, reverse=True)) + r")" + CALL_SEP + r"\("
 )
-QSTR_RE = re.compile(r"(?<![\w.])qsTr\s*\(")
+QSTR_RE = re.compile(r"(?<![\w.])qsTr" + CALL_SEP + r"\(")
 PLACEHOLDER_RE = re.compile(r"%(?:\d+|L\d+)")
 
 # Upstream KDE domains intentionally referenced by files reused from KDE or runtime D-Bus matchers.
@@ -229,9 +230,16 @@ def code_mask(src: str, is_js: bool = True) -> list[bool]:
         elif ch.isspace():
             i += 1
         elif ch.isalnum() or ch in ("_", "$"):
+            is_cpp_num = (not is_js) and ch.isdigit()
             end = i + 1
-            while end < n and (src[end].isalnum() or src[end] in ("_", "$")):
-                end += 1
+            while end < n:
+                ce = src[end]
+                if ce.isalnum() or ce in ("_", "$"):
+                    end += 1
+                elif is_cpp_num and ce == "'" and end + 1 < n and src[end + 1].isalnum():
+                    end += 2
+                else:
+                    break
             regex_allowed = src[i:end] in REGEX_PREFIX_KEYWORDS
             i = end
         else:
@@ -310,13 +318,32 @@ def eval_string_literal(expr: str) -> str | None:
         while i < n and s[i] != quote:
             if s[i] == "\\" and i + 1 < n:
                 nxt = s[i + 1]
+                if nxt == "\r":
+                    i += 3 if (i + 2 < n and s[i + 2] == "\n") else 2
+                    continue
+                if nxt == "\n":
+                    i += 2
+                    continue
                 if nxt in escapes:
                     buf.append(escapes[nxt])
                 elif nxt == "u" and i + 5 < n:
                     try:
-                        buf.append(chr(int(s[i + 2 : i + 6], 16)))
+                        code = int(s[i + 2 : i + 6], 16)
                     except ValueError:
                         return None
+                    if 0xD800 <= code <= 0xDBFF and i + 11 < n and s[i + 6 : i + 8] == "\\u":
+                        try:
+                            low = int(s[i + 8 : i + 12], 16)
+                        except ValueError:
+                            low = -1
+                        if 0xDC00 <= low <= 0xDFFF:
+                            cp = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                            buf.append(chr(cp))
+                            i += 12
+                            continue
+                    if 0xD800 <= code <= 0xDFFF:
+                        return None
+                    buf.append(chr(code))
                     i += 4
                 elif nxt == "x" and i + 3 < n:
                     try:
