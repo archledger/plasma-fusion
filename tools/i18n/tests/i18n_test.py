@@ -83,6 +83,20 @@ def test_repo_extraction() -> None:
         check('msgctxt "@info remaining time, minutes"\nmsgid "%1 min"\nmsgid_plural "%1 min"' in qs_pot,
               "quicksettings '%1 min' entries unify onto a single plural template entry")
 
+        bare_kwin_calls: list[str] = []
+        for sub in ("scripts", "switcher"):
+            for src_path in sorted((REPO / "packages/kwin" / sub).rglob("*")):
+                if src_path.suffix not in (".qml", ".js", ".mjs"):
+                    continue
+                src_text = src_path.read_text(encoding="utf-8")
+                src_mask = extract.code_mask(src_text, is_js=True)
+                for m in re.finditer(r"(?<![\w.])k?x?i18nc?p?\s*\(", src_text):
+                    if src_mask[m.start()]:
+                        bare_kwin_calls.append(f"{src_path.relative_to(REPO)}:{src_text.count(chr(10), 0, m.start()) + 1}")
+        check(not bare_kwin_calls,
+              "KWin scripts and switcher pass explicit domain via i18nd* instead of bare i18n*",
+              ", ".join(bare_kwin_calls))
+
 
 def test_extractor_failure_modes() -> None:
     def make_min_repo(root: pathlib.Path, extra_qsettings_snippet: str) -> None:
@@ -144,8 +158,15 @@ def test_extractor_failure_modes() -> None:
         r_ok = tdir / "comments_concat"
         make_min_repo(
             r_ok,
-            'Item {\n // i18n(ignoredComment)\n /* i18nd(unknownDom, "ignoredBlock") */\n'
-            ' property string c: "// i18n(ignoredString)"\n property string d: i18n("Hello " + "World")\n}\n',
+            'Item {\n'
+            ' // i18n(ignoredComment)\n'
+            ' /* i18nd(unknownDom, "ignoredBlock") */\n'
+            ' property string c: "// i18n(ignoredString)"\n'
+            ' property string d: i18n("Hello " + "World")\n'
+            ' property string tpl: `Status: i18n("ignoredTpl") ${i18n("ReadyFromTemplate")}`\n'
+            ' property var quoteRe: /\'/g\n'
+            ' property string afterRe: i18n("ReadyAfterRegex")\n'
+            '}\n',
         )
         r_ok_pot = tdir / "comments_pot"
         r_ok_pot.mkdir(parents=True, exist_ok=True)
@@ -154,8 +175,14 @@ def test_extractor_failure_modes() -> None:
         res = subprocess.run([sys.executable, str(EXTRACT), "--repo", str(r_ok), "--check", "--out", str(r_ok_pot)],
                              capture_output=True, text=True, timeout=30)
         qs_text = (r_ok_pot / "plasma_applet_org.plasmafusion.quicksettings.pot").read_text(encoding="utf-8")
-        check(res.returncode == 0 and 'msgid "Hello World"' in qs_text and "ignoredString" not in qs_text and not stale_pot.exists(),
-              "extractor skips comments/string interiors, merges literals, and clears stale .pot files")
+        check(res.returncode == 0
+              and 'msgid "Hello World"' in qs_text
+              and 'msgid "ReadyFromTemplate"' in qs_text
+              and 'msgid "ReadyAfterRegex"' in qs_text
+              and "ignoredTpl" not in qs_text
+              and "ignoredString" not in qs_text
+              and not stale_pot.exists(),
+              "extractor handles templates, regex literals, literals, and stale .pot cleanup")
 
         po_bad = r_ok / "po/xx/not_a_real_domain.po"
         po_bad.parent.mkdir(parents=True, exist_ok=True)

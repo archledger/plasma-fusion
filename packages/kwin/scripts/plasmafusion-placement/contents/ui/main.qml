@@ -2391,7 +2391,7 @@ Item {
             DBus.SessionBus.asyncCall({
                 service: "org.freedesktop.Notifications", path: "/org/freedesktop/Notifications",
                 iface: "org.freedesktop.Notifications", member: "Notify", signature: "(susssasa{sv}i)",
-                arguments: ["Plasma Fusion", 0, "preferences-system-windows", i18n("Workspace layout"),
+                arguments: ["Plasma Fusion", 0, "preferences-system-windows", i18nd("plasmafusion", "Workspace layout"),
                             message, [], {}, -1]
             });
         }
@@ -2401,7 +2401,7 @@ Item {
                 if (desktop && output) {
                     markWorkspaceDeclined(w, desktop, output);
                 }
-                notifyWorkspaceLayout(i18n("The new window does not fit this layout. Make room or move it to another desktop."));
+                notifyWorkspaceLayout(i18nd("plasmafusion", "The new window does not fit this layout. Make room or move it to another desktop."));
             }
             return false;
         }
@@ -2479,7 +2479,7 @@ Item {
                 }
             } else if (typeof api.announceWorkspaceOverflow !== "function"
                     || !api.announceWorkspaceOverflow(w, output, destination, providerToken)) {
-                notifyWorkspaceLayout(i18n("The new window opened on %1.", String(destination.name || destination.id)));
+                notifyWorkspaceLayout(i18nd("plasmafusion", "The new window opened on %1.", String(destination.name || destination.id)));
             }
             reportSession();
             return true;
@@ -2788,7 +2788,7 @@ Item {
                         }
                     }
                     if (notify) {
-                        notifyWorkspaceLayout(i18n("The new window does not fit this layout. Make room or move it to another desktop."));
+                        notifyWorkspaceLayout(i18nd("plasmafusion", "The new window does not fit this layout. Make room or move it to another desktop."));
                     }
                     reportSession();
                     return;
@@ -2846,7 +2846,7 @@ Item {
                     }
                 }
                 if (!accepted || notify) {
-                    notifyWorkspaceLayout(i18n("A window did not accept its tiled size. Make room or choose another layout before retrying."));
+                    notifyWorkspaceLayout(i18nd("plasmafusion", "A window did not accept its tiled size. Make room or choose another layout before retrying."));
                 }
                 root.setDesktopLayout(String(liveDesktop.id), "floating");
                 for (const otherKey of Object.keys(workspaceDwindleViews)) {
@@ -3534,7 +3534,7 @@ Item {
                     request.mode, focusWindow, incoming, remembered, request.scope !== "desktop");
                 if (!planned.ok) {
                     if (planned.reason === "windows-do-not-fit" && request.scope === "desktop") {
-                        notifyWorkspaceLayout(i18n("Some windows do not fit this layout. Make room or move a window to another desktop, then try again."));
+                        notifyWorkspaceLayout(i18nd("plasmafusion", "Some windows do not fit this layout. Make room or move a window to another desktop, then try again."));
                     }
                     done("refused", planned.reason);
                     return;
@@ -4673,19 +4673,19 @@ Item {
     // from another action).
     ShortcutHandler {
         name: "Plasma Fusion: Tile Workspace"
-        text: i18n("Toggle dynamic tiling on this workspace")
+        text: i18nd("plasmafusion", "Toggle dynamic tiling on this workspace")
         sequence: ""
         onActivated: tiler.toggle()
     }
     ShortcutHandler {
         name: "Plasma Fusion: Use Master/Stack Layout"
-        text: i18n("Use the master-and-stack layout for this tiling session")
+        text: i18nd("plasmafusion", "Use the master-and-stack layout for this tiling session")
         sequence: ""
         onActivated: tiler.selectPolicy("master-stack")
     }
     ShortcutHandler {
         name: "Plasma Fusion: Use Dwindle Layout"
-        text: i18n("Use the dwindle layout for this tiling session")
+        text: i18nd("plasmafusion", "Use the dwindle layout for this tiling session")
         sequence: ""
         onActivated: tiler.selectPolicy("dwindle")
     }
@@ -4693,7 +4693,7 @@ Item {
         active: tiler.canResizeWidth
         sourceComponent: ShortcutHandler {
             name: "Plasma Fusion: Toggle Master Column Width"
-            text: i18n("Toggle the width of the tiling master column")
+            text: i18nd("plasmafusion", "Toggle the width of the tiling master column")
             sequence: ""
             onActivated: tiler.toggleMasterWidth()
         }
@@ -4702,26 +4702,26 @@ Item {
         active: tiler.canPlaceWorkspaceDwindle
         sourceComponent: ShortcutHandler {
             name: "Plasma Fusion: Promote Window to Master"
-            text: i18n("Swap the focused window with the Master/Stack master")
+            text: i18nd("plasmafusion", "Swap the focused window with the Master/Stack master")
             sequence: ""
             onActivated: tiler.promoteWorkspaceMaster()
         }
     }
     ShortcutHandler {
         name: "Plasma Fusion: Tile Focus Master"
-        text: i18n("Focus the tiling master window")
+        text: i18nd("plasmafusion", "Focus the tiling master window")
         sequence: ""
         onActivated: tiler.focusMaster()
     }
     ShortcutHandler {
         name: "Plasma Fusion: Tile Focus Next"
-        text: i18n("Focus the next window in the tiling cycle")
+        text: i18nd("plasmafusion", "Focus the next window in the tiling cycle")
         sequence: ""
         onActivated: tiler.focusNext()
     }
     ShortcutHandler {
         name: "Plasma Fusion: Tile Focus Previous"
-        text: i18n("Focus the previous window in the tiling cycle")
+        text: i18nd("plasmafusion", "Focus the previous window in the tiling cycle")
         sequence: ""
         onActivated: tiler.focusPrevious()
     }

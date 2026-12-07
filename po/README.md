@@ -31,8 +31,10 @@ And one Qt Linguist template for SDDM:
 
 ## Contributing a translation
 
-1. Copy each `.pot` in `build/pot/` to `po/<lang>/<domain>.po` (preserving `msgctxt` and
-   `Plural-Forms`), and optionally `sddm-plasmafusion.ts` to `packages/sddm-theme/translations/<lang>.ts`.
+1. Initialize each target language catalog with `msginit -i build/pot/<domain>.pot -o po/<lang>/<domain>.po -l <lang>`
+   (preserving `msgctxt`, and replacing the template's placeholder `Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;`
+   header with the target language's plural rule and corresponding `msgstr[N]` slots so `msgfmt --check --strict`
+   accepts it), and optionally copy `sddm-plasmafusion.ts` to `packages/sddm-theme/translations/<lang>.ts`.
 2. Add REUSE license headers (`GPL-2.0-or-later`, matching the source code you translate) or an
    entry under `REUSE.toml`, and sign off your commit under the DCO (`git commit -s`;
    see [`CONTRIBUTING.md`](../CONTRIBUTING.md)).

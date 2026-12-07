@@ -111,15 +111,43 @@ def default_domain(rel: str) -> str | None:
     return None
 
 
-def code_mask(src: str) -> list[bool]:
+REGEX_PREFIX_KEYWORDS = frozenset({
+    "return", "case", "throw", "in", "of", "instanceof",
+    "typeof", "void", "delete", "new", "else", "do", "yield", "await",
+})
+REGEX_PREFIX_CHARS = frozenset("([,{;:?=!&|^~+*%<>-/")
+
+
+def code_mask(src: str, is_js: bool = True) -> list[bool]:
     """Return a per-char boolean mask: True outside comments and string/regex literals."""
     n = len(src)
     mask = [True] * n
     i = 0
-    in_str = None
+    in_str: str | None = None
+    tpl_stack: list[str | int] = []
+    regex_allowed = True
+
     while i < n:
         ch = src[i]
-        if in_str:
+        if tpl_stack and tpl_stack[-1] == "tpl" and in_str is None:
+            mask[i] = False
+            if ch == "\\" and i + 1 < n:
+                mask[i + 1] = False
+                i += 2
+                continue
+            if ch == "$" and i + 1 < n and src[i + 1] == "{":
+                mask[i + 1] = False
+                tpl_stack.append(0)
+                regex_allowed = True
+                i += 2
+                continue
+            if ch == "`":
+                tpl_stack.pop()
+                regex_allowed = False
+            i += 1
+            continue
+
+        if in_str is not None:
             mask[i] = False
             if ch == "\\" and i + 1 < n:
                 mask[i + 1] = False
@@ -127,6 +155,7 @@ def code_mask(src: str) -> list[bool]:
                 continue
             if ch == in_str:
                 in_str = None
+                regex_allowed = False
             i += 1
         elif ch == "/" and i + 1 < n and src[i + 1] == "/":
             while i < n and src[i] != "\n":
@@ -146,11 +175,67 @@ def code_mask(src: str) -> list[bool]:
             elif i < n:
                 mask[i] = False
                 i += 1
-        elif ch in ('"', "'", "`"):
+        elif is_js and ch == "`":
+            mask[i] = False
+            tpl_stack.append("tpl")
+            i += 1
+        elif ch in ('"', "'"):
             mask[i] = False
             in_str = ch
             i += 1
+        elif is_js and ch == "/" and regex_allowed:
+            j = i + 1
+            in_class = False
+            closed = False
+            while j < n and src[j] != "\n":
+                cj = src[j]
+                if cj == "\\" and j + 1 < n and src[j + 1] != "\n":
+                    j += 2
+                    continue
+                if cj == "[":
+                    in_class = True
+                elif cj == "]" and in_class:
+                    in_class = False
+                elif cj == "/" and not in_class:
+                    j += 1
+                    closed = True
+                    break
+                j += 1
+            if closed:
+                while j < n and src[j].isalpha():
+                    j += 1
+                for k in range(i, j):
+                    mask[k] = False
+                regex_allowed = False
+                i = j
+            else:
+                regex_allowed = True
+                i += 1
+        elif is_js and ch == "{":
+            if tpl_stack and isinstance(tpl_stack[-1], int):
+                tpl_stack[-1] += 1
+            regex_allowed = True
+            i += 1
+        elif is_js and ch == "}":
+            if tpl_stack and isinstance(tpl_stack[-1], int):
+                if tpl_stack[-1] == 0:
+                    tpl_stack.pop()
+                    mask[i] = False
+                    i += 1
+                    continue
+                tpl_stack[-1] -= 1
+            regex_allowed = False
+            i += 1
+        elif ch.isspace():
+            i += 1
+        elif ch.isalnum() or ch in ("_", "$"):
+            end = i + 1
+            while end < n and (src[end].isalnum() or src[end] in ("_", "$")):
+                end += 1
+            regex_allowed = src[i:end] in REGEX_PREFIX_KEYWORDS
+            i = end
         else:
+            regex_allowed = ch in REGEX_PREFIX_CHARS
             i += 1
     return mask
 
@@ -315,7 +400,7 @@ def extract_repo(repo: pathlib.Path) -> dict:
 
     for rel, path in iter_package_sources(repo):
         src = path.read_text(encoding="utf-8", errors="replace")
-        mask = code_mask(src)
+        mask = code_mask(src, is_js=rel.endswith((".qml", ".js", ".mjs")))
 
         if rel.startswith("packages/sddm-theme/") and rel.endswith(".qml"):
             ctx_name = path.stem
