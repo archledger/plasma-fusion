@@ -82,6 +82,9 @@ class ImageSelectionTest(unittest.TestCase):
     def test_683_uses_matching_stock_image(self):
         self.check_image("6.8.3", "localhost/plasma-fusion-test:f44-6.8.3")
 
+    def test_684_uses_matching_stock_image(self):
+        self.check_image("6.8.4", "localhost/plasma-fusion-test:f44-6.8.4")
+
     def test_explicit_image_is_preserved(self):
         self.check_image("6.8.2", "localhost/custom:stock", override="localhost/custom:stock")
 
@@ -90,7 +93,8 @@ class ImageSelectionTest(unittest.TestCase):
         # as on GitHub's runners) its sessions get the software one (udmabuf). KWin 6.7.5 paints
         # with QPainter there, and with the render node a session needs nothing else.
         for version, options, software in (("6.7.5", ["--no-gpu"], "0"), ("6.8.2", ["--no-gpu"], "1"),
-                                           ("6.8.3", ["--no-gpu"], "1"), ("6.8.3", [], "0")):
+                                           ("6.8.3", ["--no-gpu"], "1"), ("6.8.4", ["--no-gpu"], "1"),
+                                           ("6.8.4", [], "0")):
             with self.subTest(version=version, options=options):
                 result, _, started = self.drive(version, *options, images=True)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
