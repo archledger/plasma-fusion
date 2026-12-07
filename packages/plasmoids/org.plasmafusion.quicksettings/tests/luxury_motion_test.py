@@ -1089,6 +1089,13 @@ Item {{
         Kirigami.Theme.textColor: "#141827"
         CardPalette {{ id: cpAmber; objectName: "cpAmber" }}
     }}
+    Item {{
+        Kirigami.Theme.inherit: false
+        Kirigami.Theme.backgroundColor: "#141827"
+        Kirigami.Theme.highlightColor: "#2f6fdf"
+        Kirigami.Theme.textColor: "#e8ebf4"
+        CardPalette {{ id: cpDark; objectName: "cpDark" }}
+    }}
     FusionMetrics {{ id: cardMetrics }}
     CardText {{
         id: ctTab
@@ -1132,6 +1139,35 @@ Item {{
                 check(cr >= 4.5, f"factor {factor}: CardPalette amber {stop_prop} ({stop_col.name()}) vs #ffffff = {cr:.2f} >= 4.5")
         check(card_root.property("tabTnumOn") is True,
               f"factor {factor}: CardText tabular:true sets tnum=1 (got {card_root.property('tabTnumOn')!r})")
+
+        cp_dark = card_root.findChild(QObject, "cpDark")
+        check(cp_dark is not None and cp_dark.property("dark") is True,
+              f"factor {factor}: CardPalette detects Dark polarity (#141827)")
+        if cp_dark is not None:
+            for polarity, pal_obj, expected_rims in (
+                ("Light", cp_obj, (0.92, 0.84, 0.75)),
+                ("Dark", cp_dark, (0.22, 0.18, 0.14)),
+            ):
+                tracks = []
+                rims = []
+                borders = []
+                surface_rims = []
+                for tier in ("full", "reduced", "solid"):
+                    pal_obj.setProperty("glass", tier)
+                    tracks.append(float(pal_obj.property("meterTrack").alphaF()))
+                    rims.append(float(pal_obj.property("barRim").alphaF()))
+                    borders.append(float(pal_obj.property("borderSubtle").alphaF()))
+                    surface_rims.append(float(pal_obj.property("surfaceRimAlpha")))
+                check(tracks[0] < tracks[1] < tracks[2],
+                      f"factor {factor}: {polarity} CardPalette.meterTrack alpha rises across full/reduced/solid ({tracks})")
+                check(rims[0] > rims[1] > rims[2],
+                      f"factor {factor}: {polarity} CardPalette.barRim alpha steps down across full/reduced/solid ({rims})")
+                check(borders[0] < borders[1] < borders[2],
+                      f"factor {factor}: {polarity} CardPalette.borderSubtle alpha rises across full/reduced/solid ({borders})")
+                check(all(abs(got - exp) < 0.01 for got, exp in zip(surface_rims, expected_rims)),
+                      f"factor {factor}: {polarity} CardPalette.surfaceRimAlpha matches {expected_rims} (got {surface_rims})")
+            cp_obj.setProperty("glass", "full")
+            cp_dark.setProperty("glass", "full")
     card_view.close()
 
     # Verify desktop cards wire motion & tabular cleanly
@@ -1141,9 +1177,10 @@ Item {{
     check("tabular: true" in w_main, f"factor {factor}: weathercard sets tabular: true on numeric CardText")
     check("tabular: true" in c_main and "accentTop" in c_main,
           f"factor {factor}: calendarcard uses tabular: true and contrast-safe accent stops")
-    check("Plasmoid.configuration.glass" in s_main and "cardPalette.motion" in s_main
+    check("Plasmoid.configuration.glass" in s_main and "cardPalette.meterTrack" in s_main
+          and "cardPalette.barRim" in s_main and "cardPalette.motion" in s_main
           and "Easing.OutCubic" not in s_main and "Kirigami.Units.longDuration" not in s_main,
-          f"factor {factor}: systemcard binds glass and uses cardPalette.motion tokens/curves")
+          f"factor {factor}: systemcard binds glass tiers, meterTrack/barRim, and cardPalette.motion")
 
     # backdrop_glass_test must pass on both quicksettings and systemcard
     bg_test = ROOT / "packages/common/tests/backdrop_glass_test.py"

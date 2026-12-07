@@ -776,4 +776,7 @@ installed Plasma 6.8 behaves the same way.
 - **System card `glass` wiring**: `systemcard/contents/config/main.xml` and `ConfigGeneral.qml` now
   declare and preserve the hidden `glass` key (`default: "full"`), and `systemcard/contents/ui/main.qml`
   binds `cardPalette.glass: Plasmoid.configuration.glass`, satisfying
-  `packages/common/tests/backdrop_glass_test.py` and `config_page_keys_test.py`.
+  `packages/common/tests/backdrop_glass_test.py` and `config_page_keys_test.py`. `CardPalette.qml`
+  resolves `tintScale`, `rimScale`, `surfaceRimAlpha`, `borderSubtle`, `meterTrack`, `barRim`,
+  `tint()`, and `rimColor()` from `glass` (`full` / `reduced` / `solid`), updating `systemcard`'s
+  meter track fill and bar top sheen live alongside Plasma's `StandardBackground` blur switch.

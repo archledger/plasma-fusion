@@ -17,6 +17,12 @@ Item {
     // The card follows the Window colour set of the colour scheme (BasicAppletContainer).
     readonly property bool dark: Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Dark
     property string glass: "full"
+    readonly property string _glass: glass === "solid" || glass === "reduced" ? glass : "full"
+    readonly property real tintScale: _glass === "solid" ? 1.6 : _glass === "reduced" ? 1.25 : 1.0
+    readonly property real rimScale: _glass === "solid" ? 0.64 : _glass === "reduced" ? 0.82 : 1.0
+    readonly property real surfaceRimAlpha: dark
+        ? (_glass === "solid" ? 0.14 : _glass === "reduced" ? 0.18 : 0.22)
+        : (_glass === "solid" ? 0.75 : _glass === "reduced" ? 0.84 : 0.92)
     readonly property Motion motion: Motion {}
 
     readonly property color text: dark ? "#e8ebf4" : "#141827"
@@ -31,8 +37,14 @@ Item {
     readonly property color focusRing: Kirigami.Theme.focusColor
     readonly property color cpu: "#3cc4b0"
     readonly property color memory: "#5b9dff"
-    readonly property color borderSubtle: dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(16 / 255, 22 / 255, 42 / 255, 0.10)
+    readonly property color borderSubtle: dark
+        ? Qt.rgba(1, 1, 1, Math.min(1, 0.08 * tintScale))
+        : Qt.rgba(16 / 255, 22 / 255, 42 / 255, Math.min(1, 0.10 * tintScale))
     readonly property color innerPressShadow: dark ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(16 / 255, 22 / 255, 42 / 255, 0.12)
+    readonly property color meterTrack: dark
+        ? Qt.rgba(1, 1, 1, Math.min(1, 0.10 * tintScale))
+        : Qt.rgba(20 / 255, 24 / 255, 39 / 255, Math.min(1, 0.10 * tintScale))
+    readonly property color barRim: Qt.rgba(1, 1, 1, Math.min(1, 0.24 * rimScale))
 
     function _lin(channel: real): real {
         return channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
@@ -81,11 +93,12 @@ Item {
     readonly property color accentHoverBottom: _defaultSapphire ? "#245abf" : clampContrastBg(Qt.darker(accent, 1.18), accentText, 4.55)
     readonly property color accentPress: _defaultSapphire ? "#2253b2" : clampContrastBg(Qt.darker(accent, 1.24), accentText, 4.55)
 
-    // Hover and focus tints inside a card: white on dark, slate on light.
+    // Hover, track and focus tints inside a card: white on dark, slate on light, scaled by glass tier.
     function tint(alpha: real): color {
-        return dark ? Qt.rgba(1, 1, 1, alpha) : Qt.rgba(20 / 255, 24 / 255, 39 / 255, alpha);
+        const a = Math.min(1, alpha * tintScale);
+        return dark ? Qt.rgba(1, 1, 1, a) : Qt.rgba(20 / 255, 24 / 255, 39 / 255, a);
     }
     function rimColor(alpha: real): color {
-        return Qt.rgba(1, 1, 1, alpha);
+        return Qt.rgba(1, 1, 1, Math.min(1, alpha * rimScale));
     }
 }

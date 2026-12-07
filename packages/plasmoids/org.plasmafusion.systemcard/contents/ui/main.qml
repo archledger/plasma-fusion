@@ -361,7 +361,7 @@ PlasmoidItem {
                 Layout.preferredHeight: 5
                 radius: 2.5
                 antialiasing: true
-                color: cardPalette.tint(0.10)
+                color: cardPalette.meterTrack
 
                 // Whole pixels, so a change too small to see changes nothing.
                 readonly property real target: meter.fraction > 0 ? Math.max(height, Math.round(width * meter.fraction)) : 0
@@ -394,7 +394,10 @@ PlasmoidItem {
                     height: parent.height
                     radius: 2.5
                     antialiasing: true
-                    color: meter.barColor
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: Qt.tint(meter.barColor, cardPalette.barRim) }
+                        GradientStop { position: 1.0; color: meter.barColor }
+                    }
                 }
                 NumberAnimation {
                     id: glide
