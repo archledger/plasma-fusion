@@ -54,6 +54,7 @@ def main() -> int:
         # metadata.desktop: the identity SDDM reads (docs/THEMING.md; KDE's Breeze theme)
         meta = (theme / "metadata.desktop").read_text() if (theme / "metadata.desktop").is_file() else ""
         for key, want in (("Type", "sddm-theme"), ("MainScript", "Main.qml"),
+                          ("TranslationsDirectory", "translations"),
                           ("ConfigFile", "theme.conf"), ("Theme-Id", "plasmafusion"),
                           ("QtVersion", "6")):
             ok &= check(f"metadata {key}={want}",

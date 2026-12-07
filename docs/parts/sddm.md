@@ -32,7 +32,7 @@ context objects are `sddm`, `userModel`, `sessionModel`, `screenModel`, `keyboar
 | `userModel` | `name`, `realName`, `homeDir`, `icon`, `lastIndex`, `lastUser` (read in the delegates: the models are `QAbstractItemModel`) |
 | `sessionModel` | `name`, `exec`, `comment`, `lastIndex` |
 | `config` | this theme's `theme.conf` (`ThemeConfig`; `GreeterApp.cpp`) |
-| `metadata.desktop` | `Type=sddm-theme`, `MainScript`, `ConfigFile`, `Theme-Id`; `QtVersion=6` chooses the Qt6 greeter |
+| `metadata.desktop` | `Type=sddm-theme`, `MainScript`, `TranslationsDirectory`, `ConfigFile`, `Theme-Id`; `QtVersion=6` chooses the Qt6 greeter |
 
 The theme imports only `QtQuick 2.15`, `QtCore` and its own files: a login screen must survive
 missing optional modules, and the versioned import also loads under a Qt5 greeter, where an
@@ -518,6 +518,11 @@ The current generic Qt reference identifies itself as 6.12.0. These longstanding
 against the version-pinned 6.11.2 source and the actual 6.11.1/6.11.2 runtimes; no 6.12-only API is
 used. IME hints are requests to the input-method implementation, not a claim about a particular
 IME's dictionary storage. Tests use synthetic composition, never real credentials or a PAM stack.
+Pointer clicks on `UserSwitcher.qml`'s user and "Other user" tiles go through qualified
+`userTile.switchTo()` / `otherTile.switchToOther()` calls, `LoginCard.qml`'s password `TextInput`
+sets `TextInput.AlignVCenter`, `metadata.desktop` sets `TranslationsDirectory=translations`, and
+`Main.qml`'s clock date uses `Qt.locale().toString()` with `dateFormatWithoutYear(Qt.locale())` so
+weekday and month names follow non-English locales.
 
 ## Verification
 
