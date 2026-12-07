@@ -93,8 +93,8 @@ class ImageSelectionTest(unittest.TestCase):
         # as on GitHub's runners) its sessions get the software one (udmabuf). KWin 6.7.5 paints
         # with QPainter there, and with the render node a session needs nothing else.
         for version, options, software in (("6.7.5", ["--no-gpu"], "0"), ("6.8.2", ["--no-gpu"], "1"),
-                                           ("6.8.3", ["--no-gpu"], "1"), ("6.8.4", ["--no-gpu"], "1"),
-                                           ("6.8.4", [], "0")):
+                                           ("6.8.3", ["--no-gpu"], "1"), ("6.8.3", [], "0"),
+                                           ("6.8.4", ["--no-gpu"], "1"), ("6.8.4", [], "0")):
             with self.subTest(version=version, options=options):
                 result, _, started = self.drive(version, *options, images=True)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
