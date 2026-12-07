@@ -474,7 +474,31 @@ style_case() {
 style_case "style present and ABI matches keeps kdedefaults PlasmaFusion" present match PlasmaFusion unset PlasmaFusion 0
 style_case "style present and ABI matches sets PlasmaFusion when kdedefaults absent" present match unset Breeze PlasmaFusion 0
 style_case "style plugin missing falls back to Breeze with warning" absent none PlasmaFusion unset Breeze 1
+style_case "style built-against missing falls back to Breeze with warning" present none PlasmaFusion unset Breeze 1
 style_case "style built-against ABI mismatch falls back to Breeze with warning" present stale PlasmaFusion unset Breeze 1
+
+# Truncated single-field built-against/style records must also fail closed to Breeze.
+for trunc_case in "kf=6.32.0" "qt=6.12.1"; do
+  home=$BASE/style-trunc-$((PASS + FAIL))
+  mkdir -p "$home/plugins/styles" "$home/data/plasma-fusion/built-against" "$home/kdedefaults"
+  : >"$home/plugins/styles/plasmafusionstyle.so"
+  printf '%s\n' "$trunc_case" >"$home/data/plasma-fusion/built-against/style"
+  kwriteconfig6 --file "$home/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+  got=$(env -i PATH="$PATH" LC_ALL=C.UTF-8 HOME="$home" XDG_CONFIG_HOME="$home" XDG_CONFIG_DIRS="$home/kdedefaults" \
+    XDG_DATA_DIRS="$home/data" QT_PLUGIN_PATH="$home/plugins" PF_STYLE_SYSTEM_PLUGINS="" \
+    PF_STYLE_KF_VERSION=6.32.0 PF_STYLE_QT_VERSION=6.12.1 bash -c '
+    set -euo pipefail
+    . "$1"
+    CONFIG=$HOME DRY=0 CHANGES=0
+    apply_widget_style
+    ' _ "$LIB" 2>&1) || got="(error:$?):$got"
+  eff=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$home" XDG_CONFIG_DIRS="$home/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
+  if [[ $got != *"(error:"* ]] && [ "$eff" = Breeze ] && [[ $got == *unreadable* ]]; then
+    PASS=$((PASS + 1)); echo "PASS style truncated ($trunc_case) falls back to Breeze as unreadable"
+  else
+    FAIL=$((FAIL + 1)); echo "FAIL style truncated ($trunc_case): eff=$eff, log=$got"
+  fi
+done
 
 # make_backup records prior widgetStyle in BACKUP/info alongside kdeglobals/kdedefaults.
 home=$BASE/style-backup

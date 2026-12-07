@@ -530,7 +530,10 @@ STYLE_OK=1
 style_abi_ok() {
   local rec line built_kf='' built_qt='' live_kf='' live_qt='' ver_re='^[0-9]+(\.[0-9]+)*$'
   STYLE_ABI_WHY=''
-  style_record || return 0
+  if ! style_record; then
+    STYLE_ABI_WHY="built-against/style record is missing"
+    return 1
+  fi
   rec=$REPLY
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in
@@ -538,9 +541,8 @@ style_abi_ok() {
       qt=*) built_qt=${line#qt=} ;;
     esac
   done <"$rec"
-  if { [ -z "$built_kf" ] && [ -z "$built_qt" ]; } ||
-     { [ -n "$built_kf" ] && ! [[ $built_kf =~ $ver_re ]]; } ||
-     { [ -n "$built_qt" ] && ! [[ $built_qt =~ $ver_re ]]; }; then
+  if [ -z "$built_kf" ] || [ -z "$built_qt" ] ||
+     ! [[ $built_kf =~ $ver_re ]] || ! [[ $built_qt =~ $ver_re ]]; then
     STYLE_ABI_WHY="built-against/style record is unreadable"
     return 1
   fi

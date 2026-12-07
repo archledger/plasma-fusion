@@ -139,7 +139,7 @@ env -i PATH="$NIXBIN:$GBIN:$SYSBIN" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=
 ws_gnix=$(kreadconfig6 --file "$OUT_NIX/config/kdeglobals" --group KDE --key widgetStyle --default unset)
 check "greeter-apply: Nix closure ignores kconfig-5.116.0 and selects 6.32.0" test "$rc_gnix" = 0 -a "$ws_gnix" = PlasmaFusion
 
-# 2f. Partial malformed built-against/style record (valid kf, invalid qt) is rejected
+# 2f. Partial malformed and truncated built-against/style records are rejected
 printf 'kf=6.32.0\nqt=bad-ver\n' >"$GDATA/plasma-fusion/built-against/style"
 OUT_BAD=$BASE/greeter-out-bad
 rc_gbad=0
@@ -151,6 +151,30 @@ env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen 
 ws_gbad=$(kreadconfig6 --file "$OUT_BAD/config/kdeglobals" --group KDE --key widgetStyle --default unset)
 check "greeter-apply: partial malformed built-against/style falls back as unreadable" \
   bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "unreadable" "$3"' _ "$rc_gbad" "$ws_gbad" "$BASE/greeter-bad.log"
+
+printf 'kf=6.32.0\n' >"$GDATA/plasma-fusion/built-against/style"
+OUT_TRUNC=$BASE/greeter-out-trunc
+rc_gtrunc=0
+env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
+  QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
+  PF_GREETER_KF_VERSION=6.32.0 PF_GREETER_QT_VERSION=6.12.1 \
+  bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_TRUNC" --data-dir "$GDATA" \
+  >"$BASE/greeter-trunc.log" 2>&1 || rc_gtrunc=$?
+ws_gtrunc=$(kreadconfig6 --file "$OUT_TRUNC/config/kdeglobals" --group KDE --key widgetStyle --default unset)
+check "greeter-apply: single-field truncated built-against/style falls back as unreadable" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "unreadable" "$3"' _ "$rc_gtrunc" "$ws_gtrunc" "$BASE/greeter-trunc.log"
+
+rm -f "$GDATA/plasma-fusion/built-against/style"
+OUT_MISS=$BASE/greeter-out-miss
+rc_gmiss=0
+env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
+  QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
+  PF_GREETER_KF_VERSION=6.32.0 PF_GREETER_QT_VERSION=6.12.1 \
+  bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_MISS" --data-dir "$GDATA" \
+  >"$BASE/greeter-miss.log" 2>&1 || rc_gmiss=$?
+ws_gmiss=$(kreadconfig6 --file "$OUT_MISS/config/kdeglobals" --group KDE --key widgetStyle --default unset)
+check "greeter-apply: missing built-against/style falls back to Breeze" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "missing" "$3"' _ "$rc_gmiss" "$ws_gmiss" "$BASE/greeter-miss.log"
 printf 'kf=6.32.0\nqt=6.12.1\n' >"$GDATA/plasma-fusion/built-against/style"
 
 # 3. fusion-config.sh snapshot/apply helper + real fusion-restore.sh end-to-end
@@ -268,7 +292,7 @@ env -i PATH="$NIXBIN:$SYSBIN" LC_ALL=C.UTF-8 HOME="$H_FC_NIX" XDG_CONFIG_HOME="$
 after_fc_nix=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_FC_NIX/.config" XDG_CONFIG_DIRS="$H_FC_NIX/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
 check "fusion-config: Nix closure ignores kconfig-5.116.0 and selects 6.32.0" test "$fc_nix_rc" = 0 -a "$after_fc_nix" = PlasmaFusion
 
-# 3e. fusion-config rejects partial malformed built-against/style record
+# 3e. fusion-config rejects partial malformed, truncated, and missing built-against/style records
 printf 'kf=bad-ver\nqt=6.12.1\n' >"$BASE/fc-data/plasma-fusion/built-against/style"
 H_FC_BAD=$BASE/home-fc-bad
 mkdir -p "$H_FC_BAD/.config/kdedefaults"
@@ -285,6 +309,40 @@ env -i PATH="$RBIN:$PATH" LC_ALL=C.UTF-8 HOME="$H_FC_BAD" XDG_CONFIG_HOME="$H_FC
 after_fc_bad=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_FC_BAD/.config" XDG_CONFIG_DIRS="$H_FC_BAD/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
 check "fusion-config: partial malformed built-against/style falls back as unreadable" \
   bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "unreadable" "$3"' _ "$fc_bad_rc" "$after_fc_bad" "$BASE/fc-bad.log"
+
+printf 'qt=6.12.1\n' >"$BASE/fc-data/plasma-fusion/built-against/style"
+H_FC_TRUNC=$BASE/home-fc-trunc
+mkdir -p "$H_FC_TRUNC/.config/kdedefaults"
+kwriteconfig6 --file "$H_FC_TRUNC/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+fc_trunc_rc=0
+env -i PATH="$RBIN:$PATH" LC_ALL=C.UTF-8 HOME="$H_FC_TRUNC" XDG_CONFIG_HOME="$H_FC_TRUNC/.config" XDG_STATE_HOME="$H_FC_TRUNC/.local/state" \
+  XDG_CONFIG_DIRS="$H_FC_TRUNC/.config/kdedefaults" XDG_DATA_DIRS="$BASE/fc-data" QT_PLUGIN_PATH="$BASE/fc-plug" PF_STYLE_SYSTEM_PLUGINS="" \
+  PF_STYLE_KF_VERSION=6.32.0 PF_STYLE_QT_VERSION=6.12.1 bash -c '
+  set -euo pipefail
+  . "$1"
+  CONFIG=$XDG_CONFIG_HOME DRY=0 CHANGES=0
+  apply_widget_style
+  ' _ "$FC_LIB" >"$BASE/fc-trunc.log" 2>&1 || fc_trunc_rc=$?
+after_fc_trunc=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_FC_TRUNC/.config" XDG_CONFIG_DIRS="$H_FC_TRUNC/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
+check "fusion-config: single-field truncated built-against/style falls back as unreadable" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "unreadable" "$3"' _ "$fc_trunc_rc" "$after_fc_trunc" "$BASE/fc-trunc.log"
+
+rm -f "$BASE/fc-data/plasma-fusion/built-against/style"
+H_FC_MISS=$BASE/home-fc-miss
+mkdir -p "$H_FC_MISS/.config/kdedefaults"
+kwriteconfig6 --file "$H_FC_MISS/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+fc_miss_rc=0
+env -i PATH="$RBIN:$PATH" LC_ALL=C.UTF-8 HOME="$H_FC_MISS" XDG_CONFIG_HOME="$H_FC_MISS/.config" XDG_STATE_HOME="$H_FC_MISS/.local/state" \
+  XDG_CONFIG_DIRS="$H_FC_MISS/.config/kdedefaults" XDG_DATA_DIRS="$BASE/fc-data" QT_PLUGIN_PATH="$BASE/fc-plug" PF_STYLE_SYSTEM_PLUGINS="" \
+  PF_STYLE_KF_VERSION=6.32.0 PF_STYLE_QT_VERSION=6.12.1 bash -c '
+  set -euo pipefail
+  . "$1"
+  CONFIG=$XDG_CONFIG_HOME DRY=0 CHANGES=0
+  apply_widget_style
+  ' _ "$FC_LIB" >"$BASE/fc-miss.log" 2>&1 || fc_miss_rc=$?
+after_fc_miss=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$H_FC_MISS/.config" XDG_CONFIG_DIRS="$H_FC_MISS/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
+check "fusion-config: missing built-against/style falls back to Breeze" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "missing" "$3"' _ "$fc_miss_rc" "$after_fc_miss" "$BASE/fc-miss.log"
 printf 'kf=6.32.0\nqt=6.12.1\n' >"$BASE/fc-data/plasma-fusion/built-against/style"
 
 # 4. plasma-fusion-gate.sh style ABI mismatch, missing plugin, and deploy restore
@@ -382,12 +440,29 @@ check "gate: inactive un-held style with mismatched record skips rpm and avoids 
   bash -c '[ "$1" = "$2" ] && [ "$3" = Fusion ] && ! grep -q "versions=changed" "$4" && { [ ! -e "$5" ] || ! grep -q "^versions=changed" "$5"; }' \
   _ "$rpm_off_before" "$rpm_off_after" "$ws_off" "$BASE/gate-inactive-check.log" "$G_HOME_OFF/.local/state/plasma-fusion/gate/status"
 
-# 4c. Partial malformed built-against/style record rejected by gate
+# 4c. Partial malformed, truncated, and missing built-against/style records rejected by gate
 printf 'kf=6.32.0\nqt=bad-ver\n' >"$G_DATA/plasma-fusion/built-against/style"
 run_gate login >"$BASE/gate-login-bad.log" 2>&1
 ws_g4=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
 check "gate: partial malformed built-against/style falls back to Breeze as unreadable" \
   bash -c '[ "$1" = Breeze ] && grep -q "unreadable" "$2"' _ "$ws_g4" "$G_HOME/.local/state/plasma-fusion/gate.log"
+
+printf 'kf=6.32.0\n' >"$G_DATA/plasma-fusion/built-against/style"
+run_gate deploy >"$BASE/gate-deploy-trunc.log" 2>&1
+ws_g4_trunc=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+check "gate: single-field truncated built-against/style stays held on Breeze as unreadable" \
+  bash -c '[ "$1" = Breeze ] && grep -q "unreadable" "$2"' _ "$ws_g4_trunc" "$G_HOME/.local/state/plasma-fusion/gate.log"
+
+rm -f "$G_DATA/plasma-fusion/built-against/style"
+run_gate login >"$BASE/gate-login-miss.log" 2>&1
+ws_g4_miss=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+check "gate: missing built-against/style falls back to Breeze as missing" \
+  bash -c '[ "$1" = Breeze ] && grep -q "missing" "$2"' _ "$ws_g4_miss" "$G_HOME/.local/state/plasma-fusion/gate.log"
+
+printf 'kf=6.32.0\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/style"
+run_gate deploy >"$BASE/gate-deploy-restore.log" 2>&1
+ws_g4_ok=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
+check "gate: restoring complete built-against/style restores PlasmaFusion" [ "$ws_g4_ok" = PlasmaFusion ]
 
 # 4d. Breeze Global Theme with no Fusion parts held + mismatched built-against/style avoids versions=changed and rpm
 G_HOME_BRZ=$BASE/gate-home-breeze
