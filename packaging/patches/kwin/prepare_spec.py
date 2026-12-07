@@ -8,7 +8,8 @@ from pathlib import Path
 import re
 import sys
 
-# KWin 6.8.3 changed none of the files the two 6.8.2 patches change: they apply to it as they are.
+# KWin 6.8.3 and 6.8.4 changed none of the files the two 6.8.2 patches change: they apply to both
+# as they are.
 PATCHES_6_8 = (
     "0001-window-expose-requested-geometry-6.8.2.patch",
     "0002-initialize-startup-flags-6.8.2.patch",
@@ -17,13 +18,14 @@ PATCHES = {
     "6.7.5": ("0001-window-expose-requested-geometry.patch",),
     "6.8.2": PATCHES_6_8,
     "6.8.3": PATCHES_6_8,
+    "6.8.4": PATCHES_6_8,
 }
 
 
 def prepare(text, version_release, today):
-    match = re.fullmatch(r"(6\.7\.5|6\.8\.2|6\.8\.3)-([0-9]+)\.fc44", version_release)
+    match = re.fullmatch(r"(6\.7\.5|6\.8\.2|6\.8\.3|6\.8\.4)-([0-9]+)\.fc44", version_release)
     if not match:
-        raise ValueError("only Fedora 44 KWin 6.7.5, 6.8.2 and 6.8.3 source builds are supported")
+        raise ValueError("only Fedora 44 KWin 6.7.5, 6.8.2, 6.8.3 and 6.8.4 source builds are supported")
     version, release = match.groups()
     patches = PATCHES[version]
     checks = (

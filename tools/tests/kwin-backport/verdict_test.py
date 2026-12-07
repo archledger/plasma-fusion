@@ -66,7 +66,7 @@ class VerdictTest(unittest.TestCase):
             self.assertIn("| backport-pending | PASS | 2 | 0 |", f.read())
 
     # KWin 6.8 starts only on a render device, so its sessions must show that the compositor did.
-    VERSIONS_68 = ("6.8.2-3.fc44", "6.8.3-1.fc44")
+    VERSIONS_68 = ("6.8.2-3.fc44", "6.8.3-1.fc44", "6.8.4-1.fc44")
 
     def setup_68(self, vr):
         want = f"kwin-{vr}.pf1.x86_64"

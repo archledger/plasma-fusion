@@ -85,15 +85,29 @@ class PrepareSpecTest(unittest.TestCase):
                       "- Initialize startup flags before their first read\n\n* Sat", result)
         self.assertTrue(result.endswith(original[original.index("* Sat"):]))
 
+    def test_supports_fedora_684_with_the_682_patches(self):
+        # Fedora's 6.8.4-1 has no patch of its own. Both 6.8.2 patches apply to 6.8.4 without
+        # offset or fuzz, and 6.8.4 still lacks both startup-flag initializers.
+        original = SPEC.replace("Version: 6.7.5", "Version: 6.8.4")
+        result = prepare(original, "6.8.4-1.fc44", datetime.date(2026, 12, 7))
+        self.assertIn("Version: 6.8.4\n", result)
+        self.assertIn("Release: 1%{?dist}.pf1\n", result)
+        self.assertIn("Patch9001: 0001-window-expose-requested-geometry-6.8.2.patch\n"
+                      "Patch9002: 0002-initialize-startup-flags-6.8.2.patch\n", result)
+        self.assertIn("%prep\n%autosetup -p1\n", result)
+        self.assertIn("- 6.8.4-1.fc44.pf1\n- Expose requestedGeometry to scripts (KDE MR !10225)\n"
+                      "- Initialize startup flags before their first read\n\n* Sat", result)
+        self.assertTrue(result.endswith(original[original.index("* Sat"):]))
+
     def test_68_target_requires_matching_spec_version(self):
-        for version, release in (("6.8.2", "3"), ("6.8.3", "1")):
+        for version, release in (("6.8.2", "3"), ("6.8.3", "1"), ("6.8.4", "1")):
             vr = f"{version}-{release}.fc44"
             with self.subTest(vr=vr), self.assertRaisesRegex(ValueError, "mismatched spec"):
                 prepare(SPEC.replace("Release: 1%{?dist}", f"Release: {release}%{{?dist}}"),
                         vr, datetime.date(2026, 11, 9))
 
     def test_rejects_unqualified_68_targets(self):
-        for version, release in (("6.8.1", "3"), ("6.8.4", "1")):
+        for version, release in (("6.8.1", "3"), ("6.8.5", "1")):
             vr = f"{version}-{release}.fc44"
             matching = SPEC.replace("Version: 6.7.5", f"Version: {version}").replace(
                 "Release: 1%{?dist}", f"Release: {release}%{{?dist}}")
@@ -107,7 +121,7 @@ class PrepareSpecTest(unittest.TestCase):
             prepare(matching, "6.8.2-3.fc45", datetime.date(2026, 11, 9))
 
     def test_68_rejects_reserved_second_patch(self):
-        for version in ("6.8.2", "6.8.3"):
+        for version in ("6.8.2", "6.8.3", "6.8.4"):
             original = SPEC.replace("Version: 6.7.5", f"Version: {version}")
             for tag in ("Patch9002", "Patch09002"):
                 with self.subTest(version=version, tag=tag), self.assertRaisesRegex(ValueError, "already present"):
@@ -119,7 +133,7 @@ class PrepareSpecTest(unittest.TestCase):
         self.assertIn("Patch9002: existing.patch\n", self.prepare(original))
 
     def test_rejects_existing_startup_patch(self):
-        for version in ("6.8.2", "6.8.3"):
+        for version in ("6.8.2", "6.8.3", "6.8.4"):
             original = SPEC.replace("Version: 6.7.5", f"Version: {version}").replace(
                 "Source0:", "Patch7: 0002-initialize-startup-flags-6.8.2.patch\nSource0:")
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "already present"):
@@ -149,7 +163,7 @@ class PrepareSpecTest(unittest.TestCase):
 
     def test_builder_rejects_other_target_before_creating_output(self):
         for builder in self.BUILDERS:
-            for vr in ("6.8.0-1.fc44", "6.8.4-1.fc44"):
+            for vr in ("6.8.0-1.fc44", "6.8.5-1.fc44"):
                 with self.subTest(builder=builder, vr=vr), tempfile.TemporaryDirectory() as temporary:
                     output = Path(temporary) / "output"
                     result = subprocess.run(
@@ -172,7 +186,7 @@ class PrepareSpecTest(unittest.TestCase):
                 self.assertEqual(sentinel.read_text(), "preserve this")
 
     def test_68_builders_reach_output_preservation_check(self):
-        for vr in ("6.8.2-3.fc44", "6.8.3-1.fc44"):
+        for vr in ("6.8.2-3.fc44", "6.8.3-1.fc44", "6.8.4-1.fc44"):
             for builder, flags in (("build.sh", []), ("native-tests.sh", []), ("native-tests.sh", ["--stock"])):
                 with self.subTest(vr=vr, builder=builder, flags=flags), tempfile.TemporaryDirectory() as temporary:
                     sentinel = Path(temporary) / ".existing-evidence"
@@ -190,7 +204,7 @@ class PrepareSpecTest(unittest.TestCase):
         # to the container, or stops (status 3) before starting one where it finds none: on a host
         # without a device, or in the containers that run this suite, which lack the selection
         # helper. 6.7.5 gets none. The container command is a stand-in that records its arguments.
-        for vr in ("6.7.5-1.fc44", "6.8.2-3.fc44", "6.8.3-1.fc44"):
+        for vr in ("6.7.5-1.fc44", "6.8.2-3.fc44", "6.8.3-1.fc44", "6.8.4-1.fc44"):
             with self.subTest(vr=vr), tempfile.TemporaryDirectory() as temporary:
                 tools = Path(temporary) / "bin"
                 tools.mkdir()
@@ -229,9 +243,9 @@ class PrepareSpecTest(unittest.TestCase):
 
     def test_container_entry_points_reject_other_targets(self):
         cases = {
-            "build-in-container.sh": ([], ["6.8.0-1.fc44"], ["6.8.4-1.fc44"], ["6.7.5-1.fc44", "extra"]),
+            "build-in-container.sh": ([], ["6.8.0-1.fc44"], ["6.8.5-1.fc44"], ["6.7.5-1.fc44", "extra"]),
             "native-tests-in-container.sh": (
-                [], ["6.7.5-1.fc44"], ["6.8.0-1.fc44", "backport"], ["6.8.4-1.fc44", "stock"],
+                [], ["6.7.5-1.fc44"], ["6.8.0-1.fc44", "backport"], ["6.8.5-1.fc44", "stock"],
                 ["6.7.5-1.fc44", "other"], ["6.7.5-1.fc44", "stock", "extra"],
             ),
         }
@@ -256,10 +270,13 @@ class PrepareSpecTest(unittest.TestCase):
             ("build-in-container.sh", ["6.7.5-1.fc44"], 1, written),
             ("build-in-container.sh", ["6.8.2-3.fc44"], 1, written),
             ("build-in-container.sh", ["6.8.3-1.fc44"], 1, written),
+            ("build-in-container.sh", ["6.8.4-1.fc44"], 1, written),
             ("native-tests-in-container.sh", ["6.7.5-1.fc44", "backport"], 3, written),
             ("native-tests-in-container.sh", ["6.8.2-3.fc44", "backport"], 3, device),
             ("native-tests-in-container.sh", ["6.8.3-1.fc44", "backport"], 3, device),
             ("native-tests-in-container.sh", ["6.8.3-1.fc44", "stock"], 3, device),
+            ("native-tests-in-container.sh", ["6.8.4-1.fc44", "backport"], 3, device),
+            ("native-tests-in-container.sh", ["6.8.4-1.fc44", "stock"], 3, device),
         )
         with tempfile.TemporaryDirectory() as empty:
             for entry, args, status, message in cases:
