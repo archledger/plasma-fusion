@@ -177,6 +177,26 @@ check "greeter-apply: missing built-against/style falls back to Breeze" \
   bash -c '[ "$1" = 0 ] && [ "$2" = Breeze ] && grep -q "missing" "$3"' _ "$rc_gmiss" "$ws_gmiss" "$BASE/greeter-miss.log"
 printf 'kf=6.32.0\nqt=6.12.1\n' >"$GDATA/plasma-fusion/built-against/style"
 
+# 2h. Debian (dpkg): Qt 6.11.2+dfsg-8 is upstream Qt 6.11.2 in a repacked tarball, the Qt the
+# style was built against.
+DPKGBIN=$BASE/dpkg-bin
+mkdir -p "$DPKGBIN"
+cat >"$DPKGBIN/dpkg-query" <<'EOF'
+#!/bin/bash
+printf '%s\n' 'installed qt6-base=6.11.2+dfsg-8' 'installed kf6-kconfig=6.32.0-1'
+EOF
+chmod +x "$DPKGBIN/dpkg-query"
+printf 'kf=6.32.0\nqt=6.11.2\n' >"$GDATA/plasma-fusion/built-against/style"
+OUT_DPKG=$BASE/greeter-out-dpkg
+rc_gdpkg=0
+env -i PATH="$DPKGBIN:$GBIN:$SYSBIN" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen XDG_DATA_DIRS="$GDATA" \
+  QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
+  bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$OUT_DPKG" --data-dir "$GDATA" \
+  >"$BASE/greeter-dpkg.log" 2>&1 || rc_gdpkg=$?
+ws_gdpkg=$(kreadconfig6 --file "$OUT_DPKG/config/kdeglobals" --group KDE --key widgetStyle --default unset)
+check "greeter-apply: Debian's Qt 6.11.2+dfsg matches a style built against Qt 6.11.2" test "$rc_gdpkg" = 0 -a "$ws_gdpkg" = PlasmaFusion
+printf 'kf=6.32.0\nqt=6.12.1\n' >"$GDATA/plasma-fusion/built-against/style"
+
 # 2g. Unavailable package-manager probe with valid built-against/style fails closed to Breeze
 OUT_NOPROBE=$BASE/greeter-out-noprobe
 rc_gnoprobe=0

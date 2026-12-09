@@ -551,6 +551,15 @@ style_abi_ok() {
     STYLE_ABI_WHY="installed Qt version could not be determined"
     return 1
   fi
+  # Debian and Ubuntu number a repacked upstream tarball 6.11.2+dfsg (dpkg's upstream version):
+  # that is upstream Qt 6.11.2, the version a build records. Only the part after '+' goes, from
+  # each version of a list (two binaries of Qt at different versions), which so still never
+  # matches one build.
+  local qv stripped=''
+  local -a qvs=()
+  IFS=, read -r -a qvs <<<"$live_qt"
+  for qv in "${qvs[@]}"; do stripped+=${stripped:+,}${qv%%+*}; done
+  live_qt=$stripped
   if [ "$built_qt" != "$live_qt" ]; then
     STYLE_ABI_WHY="style built against Qt $built_qt, installed Qt is $live_qt"
     return 1
@@ -563,6 +572,8 @@ style_abi_ok() {
     STYLE_ABI_WHY="installed KF version could not be determined"
     return 1
   fi
+  # The same for KF (a +dfsg upstream version, as for Qt).
+  live_kf=${live_kf%%+*}
   if [ "$built_kf" != "$live_kf" ]; then
     STYLE_ABI_WHY="style built against KF $built_kf, installed KF is $live_kf"
     return 1

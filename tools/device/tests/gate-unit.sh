@@ -1251,6 +1251,33 @@ check "s8: inactive un-held style status does not record versions=changed" bash 
 RPM=$BASE/fake-rpm
 XDGDATA=
 
+# s9: Debian (dpkg): Qt's upstream version there is 6.11.2+dfsg (a repacked tarball), which is the
+# Qt 6.11.2 the style was built against: the style stays on. A record of another Qt still refuses.
+make_home "$BASE/s9"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+mkdir -p "$BASE/s9-data/plasma-fusion/built-against"
+printf 'kf=6.32.0\nqt=6.11.2\n' >"$BASE/s9-data/plasma-fusion/built-against/style"
+XDGDATA=$BASE/s9-data:$BASE/xdg-data
+RPM='' FAKEBIN=$FB/dpkg ROOT=$BASE/root-dpkg-style
+dpkg_status 6.7.4
+echo 'installed kf6-kconfig=6.32.0-1' >>"$FB/dpkg/lines"
+gate deploy >/dev/null 2>&1
+check "s9: dpkg: Qt 6.11.2+dfsg is the Qt 6.11.2 the style was built against" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+check "s9: dpkg: no style fallback recorded" bash -c '! grep -q "^style" "$1" 2>/dev/null' _ "$H/.local/state/plasma-fusion/gate/off"
+printf 'kf=6.32.0\nqt=6.11.1\n' >"$BASE/s9-data/plasma-fusion/built-against/style"
+gate login
+check "s9: dpkg: a style built against Qt 6.11.1 falls back to Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+# Two binaries of Qt at different versions (a half-done upgrade): not the one Qt the style needs.
+printf 'kf=6.32.0\nqt=6.11.2\n' >"$BASE/s9-data/plasma-fusion/built-against/style"
+gate login
+check "s9: dpkg: back on Qt 6.11.2+dfsg, the style is on again" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+dpkg_status 6.7.4
+printf '%s\n' 'installed kf6-kconfig=6.32.0-1' 'installed qt6-base=6.11.3+dfsg-1' >>"$FB/dpkg/lines"
+gate login
+check "s9: dpkg: Qt 6.11.2+dfsg and 6.11.3+dfsg at once fall back to Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
+XDGDATA=
+
 t=${EPOCHREALTIME/[.,]/}
 gate login
 echo "timing (first login after an rpm transaction, cache rebuilt): $(((${EPOCHREALTIME/[.,]/} - t) / 1000)) ms"

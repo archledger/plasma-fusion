@@ -147,7 +147,11 @@ independent guard: missing `styles/plasmafusionstyle.so` or a stale `built-again
 the decoration plugin is absent. Both `login` and `deploy` restore each verified component
 independently when its plugin and ABI match, while keeping any custom `widgetStyle` (such as
 `Fusion`) the user chose during safe mode (`tests/gate-unit.sh` cases `s1`..`s5`, plus
-`tools/tests/gate_style_test.sh`).
+`tools/tests/gate_style_test.sh`). The record holds upstream versions (CMake's `6.11.2`); on Debian
+and Ubuntu dpkg's upstream version of a repacked tarball is `6.11.2+dfsg`, so the check compares
+the part before `+` (case `s9`; a list of two installed Qt versions still never matches). The same
+comparison is in `fusion-config.sh` (`config-keys-unit.sh`) and in `greeter-apply.sh`'s
+plasma-login-manager probe.
 
 A part switched off because of the Global Theme is switched off once: if the user turns it on
 again under that theme (for example snap layouts under Breeze), it stays on. Parts held off because
