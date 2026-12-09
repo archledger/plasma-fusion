@@ -189,6 +189,79 @@ finally:
 check(root.property("backend") is None, "the call over, the adapter unloads")
 loops = [message for message in messages if "Binding loop" in message]
 check(not loops, "the adapter unloads with no binding loop (%s)" % loops)
+
+# The footer's actions: Open calendar and Calendar settings, and Add event with KOrganizer present.
+# Every label fits its button, no two buttons overlap and none leaves the view. The usual two sit
+# side by side; how three fit depends on the labels and the font (in a VM session with KOrganizer,
+# English's "Calendar settings" ran past the popup's edge), and German's (the translation's own) go
+# one under another.
+FOOTER_LABELS = {"Open calendar": "Kalender öffnen", "Add event": "Termin hinzufügen",
+                 "Calendar settings": "Kalendereinstellungen"}
+
+
+def footer(r):
+    names = set(FOOTER_LABELS) | set(FOOTER_LABELS.values())
+    buttons = [i for i in visual_items(r) if i.property("label") in names and i.isVisible()]
+    out = []
+    for b in buttons:
+        text = next((c for c in visual_items(b) if c is not b and c.property("text") == b.property("label")), None)
+        out.append((b, b.mapRectToScene(QRectF(0, 0, b.width(), b.height())), text))
+    return out
+
+
+def open_with_korganizer(r):
+    r.setProperty("open", True)
+    started = time.monotonic()
+    while r.property("backend") is None and time.monotonic() - started < 10:
+        QTest.qWait(10)
+    if r.property("backend") is not None:
+        r.property("backend").setProperty("korganizerAvailable", True)
+    QTest.qWait(100)
+
+
+def footer_sound(r, count, rows=None):
+    parts = footer(r)
+    if len(parts) != count or any(t is None for _, _, t in parts):
+        return False, f"{len(parts)} buttons"
+    fit = all(t.implicitWidth() <= b.width() for b, _, t in parts)
+    rects = [rect for _, rect, _ in parts]
+    apart = all(not a.intersects(b) for i, a in enumerate(rects) for b in rects[i + 1:])
+    inside = all(rect.left() >= 0 and rect.right() <= r.width() + 0.5 for rect in rects)
+    tops = sorted({round(rect.top()) for rect in rects})
+    shape = rows is None or len(tops) == rows
+    return fit and apart and inside and shape, (f"labels fit {fit}, apart {apart}, inside {inside}, rows {len(tops)}: "
+                                                + "; ".join(f"{b.property('label')} {t.implicitWidth():.0f} in {b.width():.0f}"
+                                                            for b, _, t in parts))
+
+
+root.setProperty("open", True)
+QTest.qWait(100)
+ok, why = footer_sound(root, 2, 1)
+check(ok, "the footer's two actions sit side by side, each label inside its button (" + why + ")")
+open_with_korganizer(root)
+ok, why = footer_sound(root, 3)
+check(ok, "with Add event, each of the three labels is inside its button, none overlapping or past the edge (" + why + ")")
+root.setProperty("open", False)
+QTest.qWait(50)
+
+translations.update(FOOTER_LABELS)
+german = QQuickView()
+german.rootContext().setContextObject(context)
+german.rootContext().setContextProperty("Plasmoid", plasmoid)
+german.setInitialProperties({"now": now, "firstDayOfWeek": 1, "dark": False, "open": False})
+german.setSource(QUrl.fromLocalFile(str(source)))
+translations.clear()
+groot = german.rootObject()
+german.resize(round(groot.implicitWidth()), round(groot.implicitHeight()))
+german.show()
+open_with_korganizer(groot)
+german.resize(round(groot.implicitWidth()), round(groot.implicitHeight()))
+QTest.qWait(50)
+ok, why = footer_sound(groot, 3, 3)
+check(ok, "with German's longer labels the three actions go one under another, none cut or overlapping (" + why + ")")
+groot.setProperty("open", False)
+QTest.qWait(50)
+german.close()
 print(f"Calendar view: {checks} checks, 0 failures")
 
 # The layout control (contents/ui/LayoutControl.qml, P4): the bar's tiling mode, read only. Each
