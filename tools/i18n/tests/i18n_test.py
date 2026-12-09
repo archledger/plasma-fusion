@@ -219,11 +219,20 @@ def test_extractor_failure_modes() -> None:
             encoding="utf-8",
         )
         beside_null = pathlib.Path(os.devnull + ".mo")
-        was_there = beside_null.exists()
+
+        def stamp() -> tuple | None:
+            # Its identity and contents' marks: a file left by an earlier run must stay as it was.
+            try:
+                st = beside_null.stat()
+            except FileNotFoundError:
+                return None
+            return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+        before = stamp()
         res = subprocess.run([sys.executable, str(EXTRACT), "--repo", str(r_ok), "--check"], capture_output=True, text=True, timeout=30)
         check(res.returncode == 0, "extractor accepts a valid po/<lang>/ catalog", res.stderr.strip())
-        check(was_there or not beside_null.exists(),
-              "the catalog check writes no file beside the null device (" + str(beside_null) + ")")
+        check(stamp() == before,
+              "the catalog check neither creates nor rewrites a file beside the null device (" + str(beside_null) + ")")
 
 
 def test_gettext_mo_roundtrip() -> None:
