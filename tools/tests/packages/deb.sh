@@ -52,6 +52,11 @@ bash "$ROOT/tools/tests/packages/parts.sh"
 broken=$(find /usr/share/icons/PlasmaFusion* -xtype l | grep -vcE '/(hicolor|flatpak)/' || true)
 [ "$broken" = 0 ] || { echo "$broken broken icon links" >&2; exit 1; }
 echo "navigation depends: $(dpkg-query -W -f '${Depends}' plasma-fusion-navigation)"
+# The ambient wallpaper's video and its fit command (docs/parts/foundation.md).
+recommends=$(dpkg-query -W -f '${Recommends}' plasma-fusion)
+for dep in qml6-module-qtmultimedia ffmpeg; do
+  [[ ", $recommends," == *", $dep,"* ]] || { echo "plasma-fusion does not recommend $dep: $recommends" >&2; exit 1; }
+done
 bash "$ROOT/tools/tests/packages/qml-imports.sh"
 bash "$ROOT/tools/tests/packages/qml-parse.sh"
 echo "deb ($TARGET): ok"

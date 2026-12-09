@@ -36,6 +36,15 @@ if [[ ${1:-} == --spec-only ]]; then
     echo 'FAIL: the Fedora 43 build declares, builds or checks the notification applet copy' >&2
     exit 1
   fi
+  # The ambient wallpaper's video and its fit command (docs/parts/foundation.md): their weak
+  # dependencies, so a default install can play and fit a video.
+  recommends=$(rpmspec --define 'fedora 44' -q --qf '[%{=NAME} %{RECOMMENDNAME}\n]' "$spec" 2>/dev/null)
+  for dep in qt6-qtmultimedia /usr/bin/ffmpeg /usr/bin/ffprobe; do
+    if ! grep -Fxq "plasma-fusion $dep" <<<"$recommends"; then
+      echo "FAIL: plasma-fusion does not recommend $dep (the ambient wallpaper's video)" >&2
+      exit 1
+    fi
+  done
   shared_names=$(rpmspec --without compiled -q --rpms --qf '%{NAME}\n' "$spec")
   if grep -Fxq plasma-fusion-notifications <<<"$shared_names"; then
     echo 'FAIL: the shared-only build gained a compiled notification package' >&2
