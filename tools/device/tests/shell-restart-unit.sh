@@ -80,10 +80,14 @@ if [ "$rc" = 0 ] && [ "$(cat "$state/shell")" = up ]; then
 else
   bad "the shell after four restarts and a stop and start: $(cat "$state/shell"), rc=$rc ($(tail -n 1 "$BASE/run.log"))"
 fi
-if grep -q '^reset-failed plasma-plasmashell.service' "$state/calls"; then
-  ok "the start rate count is flushed before the unit is started"
+# Every start and restart of the unit comes right after a reset-failed of it, the stop-and-start
+# path as much as the restarts.
+unflushed=$(awk '/^(start|restart) / && prev !~ /^reset-failed plasma-plasmashell.service$/ { n++ } { prev = $0 } END { print n + 0 }' "$state/calls")
+starts=$(grep -c -E '^(start|restart) ' "$state/calls")
+if [ "$unflushed" = 0 ] && [ "$starts" = 5 ]; then
+  ok "each of the five starts is preceded by a reset of the unit's start count"
 else
-  bad "reset-failed was never called: $(tr '\n' ';' <"$state/calls")"
+  bad "$unflushed of $starts starts without a reset-failed right before: $(tr '\n' ';' <"$state/calls")"
 fi
 
 echo "shell-restart-unit: $PASS passed, $FAIL failed"
