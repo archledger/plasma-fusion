@@ -1,0 +1,292 @@
+# German translation of Plasma Fusion, domain plasma_applet_org.plasmafusion.livechips.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/ChipRow.qml:79
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:220
+#, kde-format
+msgctxt "@info time left of Keep awake, in the bar"
+msgid "%1 h %2 min"
+msgstr "%1 h %2 min"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/ChipRow.qml:80
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:221
+#, kde-format
+msgctxt "@info time left of Keep awake, in the bar"
+msgid "%1 h"
+msgstr "%1 h"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/ChipRow.qml:82
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:223
+#, kde-format
+msgctxt "@info time left of Keep awake, in the bar"
+msgid "%1 min"
+msgstr "%1 min"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/ChipRow.qml:95
+#, kde-format
+msgctxt "@action:button %1 time left"
+msgid "Keep awake, %1 left"
+msgstr "Wach halten, noch %1"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/ChipRow.qml:171
+msgctxt "@action:button"
+msgid "Stop recording"
+msgstr "Aufnahme beenden"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/ChipRow.qml:213
+msgctxt "@action:button the live chips' panel"
+msgid "In use"
+msgstr "In Verwendung"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:86
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:103
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:111
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/IslandOpened.qml:142
+msgctxt "@info an unnamed app"
+msgid "An app"
+msgstr "Eine App"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:87
+msgctxt "@info"
+msgid "Microphone"
+msgstr "Mikrofon"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:87
+msgctxt "@info the app's microphone stream"
+msgid "Microphone, muted"
+msgstr "Mikrofon, stummgeschaltet"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:88
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/IslandOpened.qml:174
+msgctxt "@action:button"
+msgid "Mute"
+msgstr "Stummschalten"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:88
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/IslandOpened.qml:175
+msgctxt "@action:button"
+msgid "Unmute"
+msgstr "Stummschaltung aufheben"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:93
+msgctxt "@info"
+msgid "A camera"
+msgstr "Eine Kamera"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:96
+msgctxt "@info"
+msgid "Camera"
+msgstr "Kamera"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:96
+msgctxt "@info a camera"
+msgid "In use"
+msgstr "In Verwendung"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:104
+msgctxt "@info"
+msgid "Sharing a window"
+msgstr "Teilt ein Fenster"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:104
+msgctxt "@info"
+msgid "Sharing the screen"
+msgstr "Teilt den Bildschirm"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:105
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/IslandOpened.qml:176
+msgctxt "@action:button"
+msgid "Stop sharing"
+msgstr "Teilen beenden"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:112
+msgctxt "@info"
+msgid "Controls the pointer and keys"
+msgstr "Steuert Zeiger und Tastatur"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:112
+msgctxt "@info"
+msgid "Sees the screen"
+msgstr "Sieht den Bildschirm"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:113
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/IslandOpened.qml:177
+msgctxt "@action:button"
+msgid "End"
+msgstr "Beenden"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:118
+#, kde-format
+msgctxt "@info %1 user, %2 host"
+msgid "%1 from %2"
+msgstr "%1 von %2"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:119
+#, kde-format
+msgctxt "@info %1 a time of day"
+msgid "Signed in over SSH since %1"
+msgstr "Seit %1 über SSH angemeldet"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:120
+#, kde-format
+msgctxt "@info %1 a time of day"
+msgid "Signed in remotely since %1"
+msgstr "Seit %1 aus der Ferne angemeldet"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:151
+msgctxt "@title the live chips' panel"
+msgid "In use"
+msgstr "In Verwendung"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:230
+#, kde-format
+msgctxt "@action:button %1 the action, %2 the app"
+msgid "%1 %2"
+msgstr "%1: %2"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/InUsePanel.qml:269
+msgctxt "@action:button opens System Settings' Application Permissions"
+msgid "Application permissions…"
+msgstr "Anwendungsberechtigungen …"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:207
+msgctxt "@info:accessibility a level in the island"
+msgid "Volume"
+msgstr "Lautstärke"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:208
+msgctxt "@info:accessibility a level in the island"
+msgid "Microphone"
+msgstr "Mikrofon"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:209
+msgctxt "@info:accessibility a level in the island"
+msgid "Brightness"
+msgstr "Helligkeit"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:210
+msgctxt "@info:accessibility a level in the island"
+msgid "Keyboard brightness"
+msgstr "Tastaturhelligkeit"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:211
+msgctxt "@info:accessibility a level in the island"
+msgid "Level"
+msgstr "Pegel"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:212
+#, kde-format
+msgctxt "@info:accessibility a level in percent"
+msgid "%1%"
+msgstr "%1 %"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:227
+msgctxt "@info used by an app"
+msgid "camera"
+msgstr "Kamera"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:227
+msgctxt "@info used by an app"
+msgid "microphone"
+msgstr "Mikrofon"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:228
+msgctxt "@info used by an app"
+msgid "remote control"
+msgstr "Fernsteuerung"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:228
+msgctxt "@info used by an app"
+msgid "screen sharing"
+msgstr "Bildschirmfreigabe"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:229
+msgctxt "@info used by an app"
+msgid "signed in over SSH"
+msgstr "über SSH angemeldet"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:232
+#, kde-format
+msgctxt "@info two things in use"
+msgid "%1 and %2"
+msgstr "%1 und %2"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:233
+#, kde-format
+msgctxt "@info three or more things in use, the last one apart"
+msgid "%1 and %2"
+msgstr "%1 und %2"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:340
+msgctxt "@action:button the island at the top of the screen"
+msgid "Close the island"
+msgstr "Insel schließen"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:341
+msgctxt "@action:button the island at the top of the screen"
+msgid "Open the island"
+msgstr "Insel öffnen"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:437
+msgctxt "@action:button"
+msgid "Keep awake"
+msgstr "Wach halten"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:438
+msgctxt "@action:button the music playing"
+msgid "Music"
+msgstr "Musik"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/Island.qml:439
+msgctxt "@action:button"
+msgid "Recording"
+msgstr "Aufnahme"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/IslandOpened.qml:208
+msgctxt "@info the island, a screen recording"
+msgid "Recording the screen"
+msgstr "Bildschirm wird aufgenommen"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/IslandOpened.qml:215
+msgctxt "@info the app that records"
+msgid "Spectacle"
+msgstr "Spectacle"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/IslandOpened.qml:231
+msgctxt "@action:button"
+msgid "Stop"
+msgstr "Stoppen"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/IslandOpened.qml:321
+msgctxt "@action:button music"
+msgid "Previous"
+msgstr "Zurück"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/IslandOpened.qml:322
+msgctxt "@action:button music"
+msgid "Pause"
+msgstr "Pause"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/IslandOpened.qml:322
+msgctxt "@action:button music"
+msgid "Play"
+msgstr "Wiedergabe"
+
+#: packages/plasmoids/org.plasmafusion.livechips/contents/ui/IslandOpened.qml:324
+msgctxt "@action:button music"
+msgid "Next"
+msgstr "Weiter"

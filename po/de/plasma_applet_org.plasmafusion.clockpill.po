@@ -1,0 +1,456 @@
+# German translation of Plasma Fusion, domain plasma_applet_org.plasmafusion.clockpill.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/config/config.qml:14
+msgctxt "@title"
+msgid "General"
+msgstr "Allgemein"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/config/config.qml:19
+msgctxt "@title"
+msgid "Calendar"
+msgstr "Kalender"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/config/config.qml:24
+msgctxt "@title"
+msgid "Time zones"
+msgstr "Zeitzonen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarBackend.qml:79
+msgctxt "@info"
+msgid "The calendar application did not respond."
+msgstr "Die Kalenderanwendung hat nicht geantwortet."
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:305
+msgctxt "@action:button go to the current month"
+msgid "Today"
+msgstr "Heute"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:328
+msgctxt "@action:button"
+msgid "Previous month"
+msgstr "Vorheriger Monat"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:342
+msgctxt "@action:button"
+msgid "Next month"
+msgstr "Nächster Monat"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:403
+#, kde-format
+msgctxt "@info events on a calendar day"
+msgid "%1 event"
+msgid_plural "%1 events"
+msgstr[0] "%1 Termin"
+msgstr[1] "%1 Termine"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:483
+msgctxt "@info"
+msgid "Loading calendar…"
+msgstr "Kalender wird geladen …"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:486
+msgctxt "@info"
+msgid "Calendar data is unavailable. You can still browse dates."
+msgstr ""
+"Kalenderdaten sind nicht verfügbar. Im Kalender blättern ist trotzdem "
+"möglich."
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:489
+msgctxt "@info"
+msgid ""
+"Choose your calendar data in Calendar settings. Enable Calendar Events (PIM) "
+"for appointments from KOrganizer or Merkuro."
+msgstr ""
+"Die Kalenderdaten in den Kalendereinstellungen auswählen. Für Termine aus "
+"KOrganizer oder Merkuro „Kalenderereignisse (PIM)“ aktivieren."
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:491
+msgctxt "@info"
+msgid "No events for this day"
+msgstr "Keine Termine an diesem Tag"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:529
+msgctxt "@info"
+msgid "All day"
+msgstr "Ganztägig"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:557
+msgctxt "@action:button"
+msgid "Open calendar"
+msgstr "Kalender öffnen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:567
+msgctxt "@action:button"
+msgid "Add event"
+msgstr "Termin hinzufügen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:575
+msgctxt "@action:button"
+msgid "Calendar settings"
+msgstr "Kalendereinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigCalendar.qml:108
+msgctxt "@info"
+msgid ""
+"Enable Calendar Events (PIM) for appointments from KOrganizer or Merkuro. "
+"Apply, then choose your calendars in the provider's settings page. If that "
+"provider is missing, install your distribution's KDE PIM add-ons."
+msgstr ""
+"Für Termine aus KOrganizer oder Merkuro „Kalenderereignisse (PIM)“ "
+"aktivieren. Anwenden und danach die Kalender auf der Einstellungsseite des "
+"Anbieters auswählen. Fehlt dieser Anbieter, die KDE-PIM-Erweiterungen der "
+"Distribution installieren."
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:89
+msgctxt "@title:group"
+msgid "Workspaces:"
+msgstr "Arbeitsflächen:"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:90
+msgctxt "@option:check"
+msgid "Show the workspace dots"
+msgstr "Arbeitsflächen-Punkte anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:95
+msgctxt "@option:check"
+msgid "Scroll over the pill to switch workspaces"
+msgstr "Über der Pille scrollen, um die Arbeitsfläche zu wechseln"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:100
+msgctxt "@option:check"
+msgid "Show the dynamic tiling control"
+msgstr "Schalter für dynamisches Kacheln anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:102
+msgctxt "@info:tooltip"
+msgid ""
+"Floating or Tiled for the current workspace, shown only where dynamic tiling "
+"is available. The tiling shortcut works either way."
+msgstr ""
+"Schwebend oder Gekachelt für die aktuelle Arbeitsfläche, nur angezeigt, wo "
+"dynamisches Kacheln verfügbar ist. Das Tastenkürzel zum Kacheln funktioniert "
+"in jedem Fall."
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:111
+msgctxt "@title:group"
+msgid "Date:"
+msgstr "Datum:"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:112
+msgctxt "@option:check"
+msgid "Show the date"
+msgstr "Datum anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:117
+msgctxt "@label:listbox"
+msgid "Date format"
+msgstr "Datumsformat"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:123
+#, kde-format
+msgctxt "@item:inlistbox %1 is an example date"
+msgid "Automatic (%1)"
+msgstr "Automatisch (%1)"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:127
+msgctxt "@item:inlistbox"
+msgid "Custom"
+msgstr "Benutzerdefiniert"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:140
+msgctxt "@label:textbox"
+msgid "Custom date format"
+msgstr "Benutzerdefiniertes Datumsformat"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:155
+msgctxt "@label:listbox"
+msgid "Time:"
+msgstr "Uhrzeit:"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:159
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:188
+msgctxt "@item:inlistbox"
+msgid "Use region settings"
+msgstr "Regionseinstellungen verwenden"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:160
+msgctxt "@item:inlistbox"
+msgid "12-hour"
+msgstr "12 Stunden"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:161
+msgctxt "@item:inlistbox"
+msgid "24-hour"
+msgstr "24 Stunden"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:170
+msgctxt "@action:button"
+msgid "Change Region Settings…"
+msgstr "Regionseinstellungen ändern …"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:176
+msgctxt "@option:check"
+msgid "Show seconds"
+msgstr "Sekunden anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:185
+msgctxt "@label:listbox"
+msgid "First day of week:"
+msgstr "Erster Tag der Woche:"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:198
+msgctxt "@title:group"
+msgid "Position:"
+msgstr "Position:"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:199
+msgctxt "@option:check"
+msgid "Keep the pill on the middle of the panel"
+msgstr "Pille in der Mitte der Kontrollleiste halten"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:204
+msgctxt "@title:group"
+msgid "Global menu:"
+msgstr "Globales Menü:"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:205
+msgctxt "@option:check"
+msgid "Show the Search entry"
+msgstr "Sucheintrag anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:207
+msgctxt "@info:tooltip"
+msgid ""
+"Off by default: Plasma's global menu can crash the shell when you type in "
+"its Search after the app changes its menus (KDE bug 526561). Shown anyway "
+"where plasma-workspace carries the fix."
+msgstr ""
+"Standardmäßig aus: Das globale Menü von Plasma kann die Shell zum Absturz "
+"bringen, wenn in seiner Suche getippt wird, nachdem die App ihre Menüs "
+"geändert hat (KDE-Fehler 526561). Wird trotzdem angezeigt, wo plasma-"
+"workspace die Korrektur enthält."
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:211
+msgctxt "@label:spinbox"
+msgid "Calendar gap:"
+msgstr "Kalenderabstand:"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:214
+msgctxt "@label:spinbox"
+msgid "Calendar gap"
+msgstr "Kalenderabstand"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigGeneral.qml:219
+msgctxt "@label unit of the spin box"
+msgid "px below the top bar"
+msgstr "px unter der oberen Leiste"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigTimeZones.qml:97
+msgctxt "@info:placeholder"
+msgid "Search cities or regions"
+msgstr "Städte oder Regionen suchen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/ConfigTimeZones.qml:98
+msgctxt "@label:textbox"
+msgid "Search time zones"
+msgstr "Zeitzonen suchen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:85
+msgctxt "@info layout control, the windows of this workspace are tiled"
+msgid "Tiled"
+msgstr "Gekachelt"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:86
+msgctxt "@info layout control, the windows of this workspace are not tiled"
+msgid "Floating"
+msgstr "Schwebend"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:88
+msgctxt "@info workspace layout with a master column and vertical stack"
+msgid "Master/Stack"
+msgstr "Haupt/Stapel"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:89
+msgctxt "@info workspace layout with a recursively split stack"
+msgid "Dwindle"
+msgstr "Spirale"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:90
+msgctxt "@info:status layout control, the workspace changed under the choice"
+msgid "The workspace changed"
+msgstr "Die Arbeitsfläche hat sich geändert"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:92
+msgctxt "@info:status layout control, a choice failed"
+msgid "Couldn't change the layout"
+msgstr "Layout konnte nicht geändert werden"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:93
+msgctxt "@info:status layout control, Tiled found no app window"
+msgid "No app window to tile"
+msgstr "Kein App-Fenster zum Kacheln"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:94
+msgctxt "@info:tooltip layout control, a choice was sent"
+msgid "Waiting for an answer"
+msgstr "Warten auf Antwort"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:104
+#, kde-format
+msgctxt "@info accessible name of the layout control, %1 is the layout"
+msgid "Workspace layout: %1"
+msgstr "Layout der Arbeitsfläche: %1"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:106
+msgctxt "@info accessible name of the layout control"
+msgid "Dynamic tiling: Tiled"
+msgstr "Dynamisches Kacheln: Gekachelt"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:107
+msgctxt "@info accessible name of the layout control"
+msgid "Dynamic tiling: Floating"
+msgstr "Dynamisches Kacheln: Schwebend"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:151
+msgctxt "@info:status layout menu, the provider has not answered yet"
+msgid "No answer yet"
+msgstr "Noch keine Antwort"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:152
+msgctxt "@info:status layout control, the provider did not answer"
+msgid "Not confirmed"
+msgstr "Nicht bestätigt"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:154
+msgctxt ""
+"@info:status layout control, the menu closed before the provider read the "
+"choice"
+msgid "Interrupted, try again"
+msgstr "Unterbrochen, bitte erneut versuchen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:157
+msgctxt "@info:status layout control, another bar is changing a layout"
+msgid "Busy, try again"
+msgstr "Beschäftigt, bitte erneut versuchen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:159
+msgctxt "@info:status layout control, the tiling shortcut cancelled the choice"
+msgid "Cancelled"
+msgstr "Abgebrochen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:167
+msgctxt "@info:status layout menu, Tiled needs an app window to tile"
+msgid "Focus an app window first"
+msgstr "Zuerst ein App-Fenster fokussieren"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:177
+msgctxt "@info:status layout control, the dynamic tiler refused this workspace"
+msgid "Couldn't tile this workspace"
+msgstr "Diese Arbeitsfläche konnte nicht gekachelt werden"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:257
+msgctxt "@info:tooltip layout control"
+msgid "The dynamic tiler arranges this workspace's windows"
+msgstr "Das dynamische Kacheln ordnet die Fenster dieser Arbeitsfläche an"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutControl.qml:258
+msgctxt "@info:tooltip layout control"
+msgid "The dynamic tiler does not arrange this workspace"
+msgstr "Das dynamische Kacheln ordnet diese Arbeitsfläche nicht an"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutMenu.qml:92
+msgctxt "@title accessible name of the layout menu"
+msgid "Dynamic tiling"
+msgstr "Dynamisches Kacheln"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutMenu.qml:175
+msgctxt ""
+"@item:inmenu layout menu, the dynamic tiler does not arrange this workspace"
+msgid "Floating"
+msgstr "Schwebend"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutMenu.qml:181
+msgctxt ""
+"@item:inmenu layout menu, the dynamic tiler arranges this workspace's windows"
+msgid "Tiled"
+msgstr "Gekachelt"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutMenu.qml:187
+msgctxt "@item:inmenu workspace layout with a master column and vertical stack"
+msgid "Master/Stack"
+msgstr "Haupt/Stapel"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutMenu.qml:193
+msgctxt "@item:inmenu workspace layout with a recursively split stack"
+msgid "Dwindle"
+msgstr "Spirale"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutMenu.qml:241
+msgctxt "@info layout menu, a choice was sent"
+msgid "Waiting for an answer"
+msgstr "Warten auf Antwort"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/LayoutMenu.qml:305
+#, kde-format
+msgctxt "@item:inmenu layout menu, a choice waiting for its answer"
+msgid "%1…"
+msgstr "%1 …"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/WorkspaceDots.qml:45
+#, kde-format
+msgctxt ""
+"@info accessible name, %1 current workspace number, %2 number of workspaces"
+msgid "Workspace %1 of %2"
+msgstr "Arbeitsfläche %1 von %2"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/WorkspaceDots.qml:50
+#, kde-format
+msgctxt "@info workspace without a name, %1 its number"
+msgid "Workspace %1"
+msgstr "Arbeitsfläche %1"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/WorkspaceDots.qml:95
+#, kde-format
+msgctxt "@info:tooltip %1 workspace number, %2 number of workspaces"
+msgid "Workspace %1 of %2"
+msgstr "Arbeitsfläche %1 von %2"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/WorldClocks.qml:26
+msgctxt "@title:group"
+msgid "Time zones"
+msgstr "Zeitzonen"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/WorldClocks.qml:47
+msgctxt "@info time zone"
+msgid "Local time"
+msgstr "Ortszeit"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/main.qml:152
+msgctxt "@action:inmenu"
+msgid "Adjust Date and Time…"
+msgstr "Datum und Uhrzeit anpassen …"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/main.qml:157
+msgctxt "@action:inmenu"
+msgid "Configure Virtual Desktops…"
+msgstr "Virtuelle Arbeitsflächen einrichten …"
+
+#: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/main.qml:758
+msgctxt "@info:whatsthis"
+msgid "Show the calendar"
+msgstr "Kalender anzeigen"

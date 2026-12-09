@@ -1,0 +1,565 @@
+# German translation of Plasma Fusion, domain plasma_applet_org.plasmafusion.desktop.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/config/config.qml:19
+msgctxt "@title:group for configuration dialog page"
+msgid "Location"
+msgstr "Ort"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/config/config.qml:26
+msgctxt "@title:group for configuration dialog page"
+msgid "Icons"
+msgstr "Symbole"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/config/config.qml:33
+msgctxt "@title:group for configuration dialog page"
+msgid "Filter"
+msgstr "Filter"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/BackButtonItem.qml:105
+msgctxt "@action:button"
+msgid "Back"
+msgstr "Zurück"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigFilter.qml:63
+msgctxt "@label:listbox filter mode"
+msgid "Files:"
+msgstr "Dateien:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigFilter.qml:64
+msgctxt "@item:inlistbox filter mode"
+msgid "Hide matching"
+msgstr "Passende ausblenden"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigFilter.qml:64
+msgctxt "@item:inlistbox filter mode"
+msgid "Show all"
+msgstr "Alle anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigFilter.qml:64
+msgctxt "@item:inlistbox filter mode"
+msgid "Show matching"
+msgstr "Passende anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigFilter.qml:69
+msgctxt "@label:textbox"
+msgid "File name pattern:"
+msgstr "Dateinamenmuster:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigFilter.qml:76
+msgctxt "@label:textbox filter list by"
+msgid "File types:"
+msgstr "Dateitypen:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigFilter.qml:82
+msgctxt "@option:check prefix"
+msgid "Show hidden files:"
+msgstr "Versteckte Dateien anzeigen:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigFilter.qml:111
+msgctxt "@title:column"
+msgid "File Type"
+msgstr "Dateityp"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigFilter.qml:112
+msgctxt "@title:column"
+msgid "Description"
+msgstr "Beschreibung"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigFilter.qml:182
+msgctxt "@action:button tooltip only Select all filetypes"
+msgid "Select All"
+msgstr "Alle auswählen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigFilter.qml:192
+msgctxt "@action:button tooltip only Deselect all filetypes"
+msgid "Deselect All"
+msgstr "Auswahl aufheben"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigFilter.qml:201
+msgctxt "@action:button tooltip only, ascending/descending"
+msgid "Switch Sort Order"
+msgstr "Sortierreihenfolge umschalten"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:61
+msgctxt "@title:group prefix for checkbox + button"
+msgid "Panel button:"
+msgstr "Kontrollleistenknopf:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:67
+msgctxt "@option:check"
+msgid "Use a custom icon"
+msgstr "Eigenes Symbol verwenden"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:100
+msgctxt "@item:inmenu Open icon chooser dialog"
+msgid "Choose…"
+msgstr "Auswählen …"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:106
+msgctxt "@item:inmenu Reset icon to default"
+msgid "Clear Icon"
+msgstr "Symbol zurücksetzen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:126
+msgctxt "@label:listbox columns/rows"
+msgid "Arrangement:"
+msgstr "Anordnung:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:129
+msgctxt "@item:inlistbox arrangement of icons"
+msgid "In Columns"
+msgstr "In Spalten"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:130
+msgctxt "@item:inlistbox arrangement of icons"
+msgid "In Rows"
+msgstr "In Zeilen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:139
+msgctxt "@label:listbox, LtR/RtL"
+msgid "Sort Alignment:"
+msgstr "Sortierausrichtung:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:142
+msgctxt "@item:inlistbox alignment of icons"
+msgid "Left-to-Right"
+msgstr "Von links nach rechts"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:143
+msgctxt "@item:inlistbox alignment of icons"
+msgid "Right-to-Left"
+msgstr "Von rechts nach links"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:165
+msgctxt "@option:check lock icon positions"
+msgid "Lock in place"
+msgstr "Position sperren"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:179
+msgctxt "@label:listbox sort items by field"
+msgid "Sort by:"
+msgstr "Sortieren nach:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:187
+msgctxt "@item:inlistbox sort icons manually"
+msgid "Manual"
+msgstr "Manuell"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:188
+msgctxt "@item:inlistbox sort icons by name"
+msgid "Name"
+msgstr "Name"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:189
+msgctxt "@item:inlistbox sort icons by size"
+msgid "Size"
+msgstr "Größe"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:190
+msgctxt "@item:inlistbox sort icons by file type"
+msgid "Type"
+msgstr "Typ"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:191
+msgctxt "@item:inlistbox sort icons by date"
+msgid "Date"
+msgstr "Datum"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:202
+msgctxt "@option:check sort icons in descending order"
+msgid "Descending"
+msgstr "Absteigend"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:210
+msgctxt "@option:check sort icons with folders first"
+msgid "Folders first"
+msgstr "Ordner zuerst"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:224
+msgctxt "whether to use icon or list view"
+msgid "View mode:"
+msgstr "Ansichtsmodus:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:226
+msgctxt "@item:inlistbox show icons in a list"
+msgid "List"
+msgstr "Liste"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:227
+msgctxt "@item:inlistbox show icons in a grid"
+msgid "Grid"
+msgstr "Raster"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:238
+msgctxt "@label:slider"
+msgid "Icon size:"
+msgstr "Symbolgröße:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:253
+msgctxt "@item:inrange smallest icon size"
+msgid "Small"
+msgstr "Klein"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:262
+msgctxt "@item:inrange largest icon size"
+msgid "Large"
+msgstr "Groß"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:271
+msgctxt "@label:listbox"
+msgid "Label width:"
+msgstr "Beschriftungsbreite:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:274
+msgctxt "@item:inlistbox how long a text label should be"
+msgid "Narrow"
+msgstr "Schmal"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:275
+msgctxt "@item:inlistbox how long a text label should be"
+msgid "Medium"
+msgstr "Mittel"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:276
+msgctxt "@item:inlistbox how long a text label should be"
+msgid "Wide"
+msgstr "Breit"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:284
+msgctxt "@label:spinbox"
+msgid "Text lines:"
+msgstr "Textzeilen:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:300
+msgctxt "@title:group prefix for checkbox group"
+msgid "When hovering over icons:"
+msgstr "Beim Überfahren von Symbolen:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:302
+msgctxt "@option:check When hovering over icons…"
+msgid "Show tooltips"
+msgstr "Kurzinfos anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:309
+msgctxt "@option:check When hovering over icons…"
+msgid "Show selection markers"
+msgstr "Auswahlmarkierungen anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:316
+msgctxt "@option:check When hovering over icons…"
+msgid "Show folder preview popups"
+msgstr "Pop-ups mit Ordnervorschau anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:328
+msgctxt "@title:group"
+msgid "Typing on the desktop:"
+msgstr "Auf der Arbeitsfläche tippen:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:334
+msgctxt "@option:radio Typing on the desktop selects items"
+msgid "Selects items"
+msgstr "Wählt Elemente aus"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:340
+msgctxt "@option:radio Typing on the desktop activates KRunner"
+msgid "Activates KRunner"
+msgstr "Aktiviert KRunner"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:356
+msgctxt "@label prefix for checkbox"
+msgid "Rename:"
+msgstr "Umbenennen:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:360
+msgctxt "@option:check"
+msgid "Rename inline by clicking selected item's text"
+msgstr "Direkt umbenennen durch Klick auf den Text des ausgewählten Elements"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:371
+msgctxt "@title:group prefix for checkbox and button"
+msgid "Previews:"
+msgstr "Vorschauen:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:373
+msgctxt "@option:check"
+msgid "Show preview thumbnails"
+msgstr "Vorschaubilder anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigIcons.qml:381
+msgctxt "@action:button opens dialog"
+msgid "Configure Preview Plugins…"
+msgstr "Vorschaumodule einrichten …"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigLocation.qml:81
+msgctxt "@title:group form label for radiobutton group"
+msgid "Show:"
+msgstr "Anzeigen:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigLocation.qml:83
+msgctxt "@option:radio"
+msgid "Desktop folder"
+msgstr "Arbeitsflächenordner"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigLocation.qml:91
+msgctxt "@option:radio"
+msgid "Files linked to the current activity"
+msgstr "Dateien, die mit der aktuellen Aktivität verknüpft sind"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigLocation.qml:100
+msgctxt "@option:radio also label for combobox"
+msgid "Places panel item:"
+msgstr "Eintrag in der Seitenleiste Orte:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigLocation.qml:137
+msgctxt "@option:radio also label for text field"
+msgid "Custom location:"
+msgstr "Eigener Ort:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigLocation.qml:145
+msgctxt "@info:placeholder custom location"
+msgid "Type path or URL…"
+msgstr "Pfad oder URL eingeben …"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigLocation.qml:188
+msgctxt "@label:textbox custom widget title"
+msgid "Title:"
+msgstr "Titel:"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigLocation.qml:197
+msgctxt "@item:inlistbox no title"
+msgid "None"
+msgstr "Keiner"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigLocation.qml:198
+msgctxt "@item:inlistbox default title"
+msgid "Default"
+msgstr "Standard"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigLocation.qml:199
+msgctxt "@item:inlistbox full path as title"
+msgid "Full path"
+msgstr "Vollständiger Pfad"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigLocation.qml:200
+msgctxt "@item:inlistbox title from text input field"
+msgid "Custom"
+msgstr "Benutzerdefiniert"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigLocation.qml:209
+msgctxt "@info:placeholder custom window title"
+msgid "Enter title…"
+msgstr "Titel eingeben …"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigOverlay.qml:97
+msgctxt "@action:button tooltip rotate widget"
+msgid "Click and drag to rotate"
+msgstr "Klicken und ziehen, um zu drehen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigOverlay.qml:183
+msgctxt "@action:button tooltip"
+msgid "Show Background"
+msgstr "Hintergrund anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigOverlay.qml:183
+msgctxt "@action:button tooltip hide widget background"
+msgid "Hide Background"
+msgstr "Hintergrund ausblenden"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigOverlay.qml:231
+msgctxt "@action:button tooltip remove widget"
+msgid "Remove"
+msgstr "Entfernen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FolderItemPreviewPluginsDialog.qml:18
+msgctxt "@title:window"
+msgid "Preview Plugins"
+msgstr "Vorschaumodule"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FolderView.qml:1274
+msgctxt "@info"
+msgid ""
+"There are a lot of files and folders on the desktop. This can cause bugs and "
+"performance issues. Please consider moving some of them elsewhere."
+msgstr ""
+"Auf der Arbeitsfläche befinden sich sehr viele Dateien und Ordner. Das kann "
+"zu Fehlern und Leistungsproblemen führen. Am besten einige davon an einen "
+"anderen Ort verschieben."
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FolderViewDialog.qml:91
+msgctxt "@info:placeholder"
+msgid "Folder is empty"
+msgstr "Ordner ist leer"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FolderViewLayer.qml:312
+#, kde-format
+msgctxt "@action:button %1 folder name"
+msgid "Open %1"
+msgstr "%1 öffnen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FolderViewLayer.qml:334
+msgctxt "@action:button keep the folder popup open"
+msgid "Keep open"
+msgstr "Geöffnet lassen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FolderViewLayer.qml:353
+msgctxt "@action:button go to the folder this widget shows"
+msgid "Go to the start folder"
+msgstr "Zum Startordner wechseln"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FolderViewLayer.qml:364
+msgctxt "@item:inmenu opens submenu with view options like sorting"
+msgid "Icons"
+msgstr "Symbole"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FreeSidePicker.qml:40
+msgctxt "@label the apps offered beside an app in one half of the screen"
+msgid "Pick an app for this side"
+msgstr "App für diese Seite auswählen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FreeSidePicker.qml:65
+msgctxt "@label"
+msgid "All apps"
+msgstr "Alle Apps"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FreeSidePicker.qml:79
+msgctxt "@title the home screen's apps, in capitals on the board"
+msgid "Home"
+msgstr "Startbildschirm"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FreeSidePicker.qml:84
+msgctxt "@label"
+msgid "Home screen apps"
+msgstr "Apps auf dem Startbildschirm"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FreeSidePicker.qml:93
+msgctxt "@title every app, A to Z, in capitals on the board"
+msgid "All apps"
+msgstr "Alle Apps"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/FreeSidePicker.qml:136
+#, kde-format
+msgctxt "@label %1 app name"
+msgid "%1, already on the other side"
+msgstr "%1, bereits auf der anderen Seite"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeActionMenu.qml:67
+msgctxt "@action:inmenu open both apps of a saved app pair"
+msgid "Open"
+msgstr "Öffnen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeActionMenu.qml:69
+msgctxt "@action:inmenu the two apps of a saved app pair change sides"
+msgid "Swap Sides"
+msgstr "Seiten tauschen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeActionMenu.qml:71
+msgctxt "@action:inmenu pin a saved app pair to the dock"
+msgid "Keep in Dock"
+msgstr "Im Dock behalten"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeActionMenu.qml:74
+msgctxt "@action:inmenu delete a saved app pair"
+msgid "Remove Pair"
+msgstr "Paar entfernen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeActionMenu.qml:77
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeActionMenu.qml:123
+msgctxt "@action:inmenu"
+msgid "Edit Home Screen"
+msgstr "Startbildschirm bearbeiten"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeActionMenu.qml:91
+msgctxt "@action:inmenu open the app in the left half"
+msgid "Split Left"
+msgstr "Links teilen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeActionMenu.qml:93
+msgctxt "@action:inmenu open the app in the right half"
+msgid "Split Right"
+msgstr "Rechts teilen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeActionMenu.qml:101
+msgctxt "@action:inmenu"
+msgid "Add to Home Screen"
+msgstr "Zum Startbildschirm hinzufügen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeActionMenu.qml:101
+msgctxt "@action:inmenu"
+msgid "Remove from Home Screen"
+msgstr "Vom Startbildschirm entfernen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeLayer.qml:665
+msgctxt "@label"
+msgid "Home screen pages"
+msgstr "Seiten des Startbildschirms"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeLayer.qml:777
+#, kde-format
+msgctxt "@action:button %1 page number"
+msgid "Page %1"
+msgstr "Seite %1"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeLayer.qml:836
+msgctxt "@action:button"
+msgid "Undo"
+msgstr "Rückgängig"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeLayer.qml:840
+msgctxt "@action:button leave the home screen's edit mode"
+msgid "Done"
+msgstr "Fertig"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeLayer.qml:895
+#, kde-format
+msgctxt "@info:whatsthis %1 the pair's name, %2 an app's name"
+msgid "%1, an app pair, %2 is not installed"
+msgstr "%1, ein App-Paar, %2 ist nicht installiert"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeLayer.qml:896
+#, kde-format
+msgctxt "@info:whatsthis %1 the pair's name"
+msgid "%1, an app pair"
+msgstr "%1, ein App-Paar"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeLayer.qml:1014
+#, kde-format
+msgctxt "@action:button %1 app name"
+msgid "Remove %1 from the home screen"
+msgstr "%1 vom Startbildschirm entfernen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeLayer.qml:1015
+#, kde-format
+msgctxt "@action:button %1 app name"
+msgid "Add %1 to the home screen"
+msgstr "%1 zum Startbildschirm hinzufügen"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/HomeLayer.qml:1082
+#, kde-format
+msgctxt "@info %1 an app's name"
+msgid "%1 is not installed"
+msgstr "%1 ist nicht installiert"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/RenameEditor.qml:36
+msgctxt "@label the field that renames a file"
+msgid "New name"
+msgstr "Neuer Name"
+
+#: packages/plasmoids/org.plasmafusion.desktop/contents/ui/main.qml:743
+msgctxt "@action:inmenu opens config dialog"
+msgid "Desktop and Wallpaper"
+msgstr "Arbeitsfläche und Hintergrundbild"

@@ -1,0 +1,318 @@
+# German translation of Plasma Fusion, domain plasma_applet_org.plasmafusion.pen.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenButton.qml:25
+msgctxt "@action:button"
+msgid "Pen menu"
+msgstr "Stiftmenü"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:74
+msgctxt "@info the pen's name"
+msgid "Lenovo Integrated Pen"
+msgstr "Integrierter Lenovo-Stift"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:86
+msgctxt "@action pen menu"
+msgid "New note"
+msgstr "Neue Notiz"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:87
+msgctxt "@action pen menu"
+msgid "Install Xournal++"
+msgstr "Xournal++ installieren"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:87
+msgctxt "@info"
+msgid "For notes"
+msgstr "Für Notizen"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:89
+msgctxt "@action pen menu"
+msgid "Snip"
+msgstr "Ausschnitt"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:89
+msgctxt "@info"
+msgid "Drag to copy"
+msgstr "Ziehen zum Kopieren"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:91
+msgctxt "@action pen menu"
+msgid "Mark up"
+msgstr "Beschriften"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:91
+msgctxt "@info"
+msgid "Screenshot"
+msgstr "Bildschirmfoto"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:93
+msgctxt "@action pen menu"
+msgid "Whiteboard"
+msgstr "Whiteboard"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:93
+msgctxt "@info"
+msgid "Blank page"
+msgstr "Leere Seite"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:95
+msgctxt "@action pen menu"
+msgid "Draw on screen"
+msgstr "Auf dem Bildschirm zeichnen"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:95
+msgctxt "@info"
+msgid "Live ink"
+msgstr "Live-Tinte"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:97
+msgctxt "@action pen menu"
+msgid "Pen settings"
+msgstr "Stifteinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:97
+msgctxt "@info"
+msgid "Buttons, pressure"
+msgstr "Tasten, Druck"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:193
+msgctxt "@title"
+msgid "Pen"
+msgstr "Stift"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenMenu.qml:220
+msgctxt "@action:button"
+msgid "Pen settings"
+msgstr "Stifteinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:187
+msgctxt "@action:button back to the pen menu"
+msgid "Back"
+msgstr "Zurück"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:221
+msgctxt "@title"
+msgid "Pen settings"
+msgstr "Stifteinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:244
+msgctxt "@title:group"
+msgid "Buttons"
+msgstr "Tasten"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:249
+msgctxt "@label pen button"
+msgid "Click button"
+msgstr "Klicktaste"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:252
+msgctxt "@info"
+msgid "The button on the side of the pen"
+msgstr "Die Taste an der Seite des Stifts"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:255
+msgctxt "@item pen button"
+msgid "Right click"
+msgstr "Rechtsklick"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:257
+msgctxt "@item pen button"
+msgid "Open pen menu"
+msgstr "Stiftmenü öffnen"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:259
+msgctxt "@item pen button"
+msgid "Middle click"
+msgstr "Mittelklick"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:260
+msgctxt "@item pen button"
+msgid "Let apps decide"
+msgstr "Apps entscheiden lassen"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:277
+msgctxt "@label"
+msgid "Eraser"
+msgstr "Radierer"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:280
+msgctxt "@info"
+msgid "Erases in drawing apps"
+msgstr "Radiert in Zeichen-Apps"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:290
+msgctxt "@label how the pen acts in tablet posture"
+msgid "In tablet posture"
+msgstr "In Tablet-Haltung"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:293
+msgctxt "@info"
+msgid "Drawing apps always get the pen"
+msgstr "Zeichen-Apps erhalten immer den Stift"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:296
+msgctxt "@item the pen in tablet posture"
+msgid "Like a finger: drags scroll"
+msgstr "Wie ein Finger: Ziehen blättert"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:297
+msgctxt "@item the pen in tablet posture"
+msgid "Like a mouse: drags select"
+msgstr "Wie eine Maus: Ziehen wählt aus"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:308
+msgctxt "@label pen in tablet posture"
+msgid "Press and hold"
+msgstr "Gedrückt halten"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:311
+msgctxt "@info"
+msgid "Hold the pen still for half a second"
+msgstr "Den Stift eine halbe Sekunde ruhig halten"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:314
+msgctxt "@item pen press and hold"
+msgid "Right click (menu)"
+msgstr "Rechtsklick (Menü)"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:315
+msgctxt "@item pen press and hold"
+msgid "Nothing"
+msgstr "Nichts"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:321
+msgctxt "@title:group"
+msgid "Pressure"
+msgstr "Druck"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:328
+msgctxt "@option pressure curve"
+msgid "Soft"
+msgstr "Weich"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:329
+msgctxt "@option pressure curve"
+msgid "Linear"
+msgstr "Linear"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:330
+msgctxt "@option pressure curve"
+msgid "Firm"
+msgstr "Fest"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:375
+msgctxt "@title:group"
+msgid "Screen"
+msgstr "Bildschirm"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:380
+msgctxt "@label"
+msgid "Pen works on"
+msgstr "Stift wirkt auf"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:385
+msgctxt "@item pen output"
+msgid "Built-in screen"
+msgstr "Eingebauter Bildschirm"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:386
+msgctxt "@item pen output"
+msgid "Follow the active screen"
+msgstr "Aktivem Bildschirm folgen"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:387
+msgctxt "@item pen output"
+msgid "All screens"
+msgstr "Alle Bildschirme"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:403
+msgctxt "@label"
+msgid "One pointer for pen and mouse"
+msgstr "Ein Zeiger für Stift und Maus"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:406
+msgctxt "@info"
+msgid "The mouse continues where the pen was"
+msgstr "Die Maus macht dort weiter, wo der Stift war"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:409
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:412
+msgctxt "@item"
+msgid "On"
+msgstr "Ein"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:410
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:412
+msgctxt "@item"
+msgid "Off"
+msgstr "Aus"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:412
+msgctxt "@item"
+msgid "System default"
+msgstr "Systemstandard"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:416
+msgctxt "@title:group"
+msgid "Pen menu"
+msgstr "Stiftmenü"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:421
+msgctxt "@label"
+msgid "Show pen button"
+msgstr "Stiftknopf anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:426
+msgctxt "@item"
+msgid "In tablet mode"
+msgstr "Im Tablet-Modus"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:427
+msgctxt "@item"
+msgid "Always"
+msgstr "Immer"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:428
+msgctxt "@item"
+msgid "Never"
+msgstr "Nie"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:446
+msgctxt "@action"
+msgid "Test your pen"
+msgstr "Stift testen"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:449
+msgctxt "@info"
+msgid "Pressure, tilt and buttons"
+msgstr "Druck, Neigung und Tasten"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml:459
+msgctxt "@action"
+msgid "Advanced (Drawing Tablet)"
+msgstr "Erweitert (Grafiktablett)"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/main.qml:174
+msgctxt "file name prefix of a new note"
+msgid "Note"
+msgstr "Notiz"
+
+#: packages/plasmoids/org.plasmafusion.pen/contents/ui/main.qml:176
+msgctxt "file name prefix of a new whiteboard"
+msgid "Whiteboard"
+msgstr "Whiteboard"

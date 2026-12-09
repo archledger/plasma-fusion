@@ -1,0 +1,64 @@
+# German translation of Plasma Fusion, domain plasma_fusion_navigation.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/navigation-cpp/src/package/contents/ui/Task.qml:63
+#, kde-format
+msgctxt "@title two apps side by side"
+msgid "%1 and %2"
+msgstr "%1 und %2"
+
+#: packages/navigation-cpp/src/package/contents/ui/Task.qml:121
+#, kde-format
+msgid "Open %1"
+msgstr "%1 öffnen"
+
+#: packages/navigation-cpp/src/package/contents/ui/Task.qml:279
+#, kde-format
+msgid "Close %1"
+msgstr "%1 schließen"
+
+#: packages/navigation-cpp/src/package/contents/ui/TaskSwitcher.qml:592
+msgid "No applications are running."
+msgstr "Es laufen keine Anwendungen."
+
+#: packages/navigation-cpp/src/package/contents/ui/TaskSwitcher.qml:740
+msgctxt "@action:button the two apps are saved as one icon"
+msgid "Saved"
+msgstr "Gespeichert"
+
+#: packages/navigation-cpp/src/package/contents/ui/TaskSwitcher.qml:741
+msgctxt ""
+"@action:button save the two apps side by side as one icon on the home screen"
+msgid "Save pair"
+msgstr "Paar speichern"
+
+#: packages/navigation-cpp/src/package/contents/ui/TaskSwitcher.qml:779
+msgid "Close All"
+msgstr "Alle schließen"
+
+#: packages/navigation-cpp/src/package/contents/ui/TaskSwitcher.qml:779
+msgid "Confirm Close All"
+msgstr "Alle schließen bestätigen"
+
+#: packages/navigation-cpp/src/package/contents/ui/main.qml:50
+msgid "Toggle the Plasma Fusion App Switcher"
+msgstr "Plasma-Fusion-App-Wechsler umschalten"
+
+#: packages/navigation-cpp/src/plugin/fusionnavigation.cpp:90
+msgctxt "@info:osd the gesture lock held back a swipe from the bottom edge"
+msgid "Gestures are locked: swipe again to go on"
+msgstr "Gesten sind gesperrt: zum Fortfahren erneut wischen"

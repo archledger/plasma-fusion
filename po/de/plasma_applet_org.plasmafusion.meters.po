@@ -1,0 +1,353 @@
+# German translation of Plasma Fusion, domain plasma_applet_org.plasmafusion.meters.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/config/config.qml:11
+msgctxt "@title"
+msgid "General"
+msgstr "Allgemein"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:43
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:44
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:45
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:46
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:47
+#, kde-format
+msgctxt "@item:inlistbox"
+msgid "%1 second"
+msgid_plural "%1 seconds"
+msgstr[0] "%1 Sekunde"
+msgstr[1] "%1 Sekunden"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:52
+msgctxt "@label:checkbox group, the meters shown in the bar"
+msgid "Show:"
+msgstr "Anzeigen:"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:53
+msgctxt "@option:check"
+msgid "Processor load"
+msgstr "Prozessorauslastung"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:58
+msgctxt "@option:check"
+msgid "Memory in use"
+msgstr "Belegter Speicher"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:63
+msgctxt "@option:check"
+msgid "Download and upload rates"
+msgstr "Download- und Upload-Rate"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:68
+msgctxt "@option:check"
+msgid "Processor temperature"
+msgstr "Prozessortemperatur"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:73
+msgctxt "@label:listbox"
+msgid "Update every:"
+msgstr "Aktualisieren alle:"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:74
+msgctxt "@label:listbox"
+msgid "Update every"
+msgstr "Aktualisieren alle"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/ConfigGeneral.qml:88
+msgctxt "@info"
+msgid ""
+"The values come from Plasma's system sensors, as in System Monitor. On "
+"battery power saving the meters update less often. A temperature shows only "
+"where the processor has a sensor."
+msgstr ""
+"Die Werte stammen aus den Systemsensoren von Plasma, wie in der "
+"Systemüberwachung. Im Akku-Energiesparbetrieb werden die Anzeigen seltener "
+"aktualisiert. Eine Temperatur wird nur angezeigt, wenn der Prozessor einen "
+"Sensor hat."
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:81
+msgctxt "@label memory unit, kibibytes"
+msgid "KiB"
+msgstr "KiB"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:83
+msgctxt "@label memory unit, mebibytes"
+msgid "MiB"
+msgstr "MiB"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:85
+msgctxt "@label memory unit, gibibytes"
+msgid "GiB"
+msgstr "GiB"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:87
+msgctxt "@label memory unit, tebibytes"
+msgid "TiB"
+msgstr "TiB"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:89
+msgctxt "@label memory unit, pebibytes"
+msgid "PiB"
+msgstr "PiB"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:91
+msgctxt "@label memory unit, bytes"
+msgid "B"
+msgstr "B"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:94
+#, kde-format
+msgctxt "@label used / total memory and its unit, e.g. 6.1 / 15.3 GiB"
+msgid "%1 / %2 %3"
+msgstr "%1 / %2 %3"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:173
+msgctxt "@title the meters' pop-up"
+msgid "System"
+msgstr "System"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:183
+msgctxt "@label processor load"
+msgid "CPU"
+msgstr "CPU"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:195
+#, kde-format
+msgctxt "@info number of processor cores"
+msgid "%1 core"
+msgid_plural "%1 cores"
+msgstr[0] "%1 Kern"
+msgstr[1] "%1 Kerne"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:204
+msgctxt "@label"
+msgid "Memory"
+msgstr "Speicher"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:214
+#, kde-format
+msgctxt "@info memory in use in percent"
+msgid "%1% in use"
+msgstr "%1 % belegt"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:223
+msgctxt "@label network download rate"
+msgid "Download"
+msgstr "Download"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:227
+msgctxt "@label network upload rate"
+msgid "Upload"
+msgstr "Upload"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:239
+msgctxt "@label"
+msgid "CPU temperature"
+msgstr "CPU-Temperatur"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:245
+msgctxt "@info the temperature shown is the hottest core's"
+msgid "Hottest core"
+msgstr "Heißester Kern"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/MetersPopup.qml:256
+msgctxt "@action:button"
+msgid "Open System Monitor"
+msgstr "Systemüberwachung öffnen"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:188
+#, kde-format
+msgctxt "@label percent in the bar, e.g. 23%"
+msgid "%1%"
+msgstr "%1 %"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:191
+#, kde-format
+msgctxt "@label temperature in whole degrees in the bar, e.g. 52°"
+msgid "%1°"
+msgstr "%1°"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:196
+msgctxt "@label network rate unit, kilobytes per second"
+msgid "kB/s"
+msgstr "kB/s"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:198
+msgctxt "@label network rate unit, megabytes per second"
+msgid "MB/s"
+msgstr "MB/s"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:200
+msgctxt "@label network rate unit, gigabytes per second"
+msgid "GB/s"
+msgstr "GB/s"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:202
+msgctxt "@label network rate unit, terabytes per second"
+msgid "TB/s"
+msgstr "TB/s"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:204
+msgctxt "@label network rate unit, bytes per second"
+msgid "B/s"
+msgstr "B/s"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:210
+msgctxt "@label network rate unit in the bar, kilobytes (per second)"
+msgid "kB"
+msgstr "kB"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:212
+msgctxt "@label network rate unit in the bar, megabytes (per second)"
+msgid "MB"
+msgstr "MB"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:214
+msgctxt "@label network rate unit in the bar, gigabytes (per second)"
+msgid "GB"
+msgstr "GB"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:216
+msgctxt "@label network rate unit in the bar, terabytes (per second)"
+msgid "TB"
+msgstr "TB"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:218
+msgctxt "@label network rate unit in the bar, bytes (per second)"
+msgid "B"
+msgstr "B"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:224
+#, kde-format
+msgctxt "@label network rate: number and unit, e.g. 1.2 MB/s"
+msgid "%1 %2"
+msgstr "%1 %2"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:228
+#, kde-format
+msgctxt "@label temperature in degrees Fahrenheit"
+msgid "%1 °F"
+msgstr "%1 °F"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:229
+#, kde-format
+msgctxt "@label temperature in degrees Celsius"
+msgid "%1 °C"
+msgstr "%1 °C"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:254
+#, kde-format
+msgctxt ""
+"@info accessible name of a meter at a critical value, %1 the meter and value"
+msgid "%1, very high"
+msgstr "%1, sehr hoch"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:255
+#, kde-format
+msgctxt ""
+"@info accessible name of a meter at a high value, %1 the meter and value"
+msgid "%1, high"
+msgstr "%1, hoch"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:261
+msgctxt "@info accessible"
+msgid "CPU, no value yet"
+msgstr "CPU, noch kein Wert"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:262
+#, kde-format
+msgctxt "@info accessible"
+msgid "CPU %1%"
+msgstr "CPU %1 %"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:264
+msgctxt "@info accessible"
+msgid "Memory, no value yet"
+msgstr "Speicher, noch kein Wert"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:265
+#, kde-format
+msgctxt "@info accessible"
+msgid "Memory %1% used"
+msgstr "Speicher %1 % belegt"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:267
+msgctxt "@info accessible"
+msgid "Network, no value yet"
+msgstr "Netzwerk, noch kein Wert"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:268
+#, kde-format
+msgctxt "@info accessible"
+msgid "Network: download %1, upload %2"
+msgstr "Netzwerk: Download %1, Upload %2"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:270
+msgctxt "@info accessible"
+msgid "CPU temperature, no reading"
+msgstr "CPU-Temperatur, kein Messwert"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:271
+#, kde-format
+msgctxt "@info accessible"
+msgid "CPU temperature %1"
+msgstr "CPU-Temperatur %1"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:273
+msgctxt "@action:button"
+msgid "System meters"
+msgstr "Systemanzeigen"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:278
+msgctxt "@info:tooltip"
+msgid "Processor load"
+msgstr "Prozessorauslastung"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:280
+msgctxt "@info:tooltip"
+msgid "Memory in use"
+msgstr "Belegter Speicher"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:282
+msgctxt "@info:tooltip"
+msgid "Network"
+msgstr "Netzwerk"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:284
+msgctxt "@info:tooltip"
+msgid "Processor temperature (hottest core)"
+msgstr "Prozessortemperatur (heißester Kern)"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:286
+msgctxt "@info:tooltip"
+msgid "System meters"
+msgstr "Systemanzeigen"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:454
+msgctxt "@action"
+msgid "Open System Monitor"
+msgstr "Systemüberwachung öffnen"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:572
+msgctxt "@info:whatsthis"
+msgid "Show the system details"
+msgstr "Systemdetails anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.meters/contents/ui/main.qml:673
+msgctxt "@info:tooltip"
+msgid "Turn meters on in the widget's settings"
+msgstr "Anzeigen in den Einstellungen des Widgets einschalten"
