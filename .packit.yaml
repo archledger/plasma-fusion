@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: CC0-1.0
 #
 # Packit: build the Plasma Fusion RPMs in the Copr project archledger/plasma-fusion from signed
-# release tags (docs/RELEASING.md). One spec, one source archive (git archive of the tag), four
-# packages: plasma-fusion and the decoration, settings and navigation parts.
+# release tags (docs/RELEASING.md). One spec, one source archive (git archive of the tag): the
+# shared plasma-fusion package, the compiled parts (decoration, settings, navigation, Quick Look,
+# copy text, style) and, on Fedora 44 and later, the optional notification applet.
 specfile_path: packaging/fedora/plasma-fusion.spec
 upstream_package_name: plasma-fusion
 downstream_package_name: plasma-fusion

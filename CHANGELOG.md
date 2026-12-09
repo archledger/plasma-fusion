@@ -7,21 +7,96 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Newest first. Each release lists the Plasma series it was tested with and the systems it supports.
 
-## Unreleased
+## 0.9.0 (2026-12-09)
 
-- New optional wallpaper, **Plasma Fusion Ambient**: the Dusk Ridge scene settles into place when the
-  desktop appears (login, unlock, a picture change) and then drifts slowly and continuously — a gentle
-  pan and breath, paused on battery power, while the session is locked and while a maximized or
-  full-screen window covers the desktop (it eases out to the static picture and ramps back in), with a
-  Motion setting for appearance-only or still. Its settings page accepts a picture of the user's own, or a silent looping
-  video (WebM/MP4/MKV/MOV/AVI, paused on its frame on battery, when locked, under a covering window
-  and with Reduce Motion, never replaced by the scene; a file that cannot be decoded leaves the scene), and the glass surfaces follow the picture. Each clip gets its
-  own player, so switching files works without a restart. `plasma-fusion wallpaper-video fit FILE`
-  fits a clip to the screen's pixels and refresh, silently, into the cache. Opt-in; the static wallpapers and the Global Theme default are unchanged.
+Tested with Plasma 6.7 and 6.8: Fedora 44's Plasma 6.8.4 (KDE Frameworks 6.32, Qt 6.11.2) in the
+release tests, whose matrix covers Arch (Plasma 6.8.4, Qt 6.12.1), Ubuntu 26.10 (6.7.5), Debian
+testing (6.7.4), KDE neon (6.8.4) and NixOS as well. Packaged for Fedora 44 and 45 (Copr), Arch
+(AUR), Ubuntu 26.10 (PPA), Debian testing and KDE neon (.deb) and NixOS (flake), now as seven
+packages: the widget style has its own. Fedora 44 and later also get an optional eighth, the
+notification applet with keyboard triage. Other Debian and Ubuntu family systems with Plasma 6.7 or
+later get the shared part only. The installer refuses other Fedora releases, the RHEL family and
+other Fedora-likes, SteamOS and systems it does not recognise, a Plasma older than 6.7 or of a
+series newer than 6.8, and machines other than x86-64. The full profile stays Fedora 44 only, and
+moves to the KWin fork's 6.8.4. Thanks to @jmber for the SDDM report and the German translation.
+
+- **The PlasmaFusion widget style:** Qt Widgets and Kirigami apps (Dolphin, Kate, System
+  Settings) take the Fusion controls, menus and tooltips, and GTK 3 and GTK 4 apps follow through
+  the GTK themes. It ships in its own package, `plasma-fusion-style`, which the installer adds on
+  every channel; the Global Themes choose it. A style built against another Qt or KDE Frameworks
+  than the installed ones is never loaded: the session keeps Breeze until the packages are rebuilt,
+  and says so. Uninstalling gives back the widget style the user had (#254, #263).
+- **Title bars and shell surfaces brought to the boards:** 12 px corners, a two-layer shadow and
+  semi-bold titles on the Plasma Fusion decoration, clearer contrast on the frosted surfaces, and
+  motion curves that keep following Plasma's animation speed and Reduce Motion (#254).
+- **New optional wallpaper, Plasma Fusion Ambient:** the Dusk Ridge scene settles into place when
+  the desktop appears (login, unlock, a picture change) and then drifts slowly. The drift pauses on
+  battery power, while the session is locked, while a maximized or full-screen window covers the
+  desktop, and with Reduce Motion. Its settings page takes a picture of the user's own or a silent,
+  looping video, which pauses on its frame under the same conditions; a file that cannot be decoded
+  leaves the picture. `plasma-fusion wallpaper-video fit FILE` (or "Fit a video to this screen" on
+  the settings page) fits a clip to the screen's size, rotated screens included, at its own frame
+  rate up to 60. The shared package recommends Qt Multimedia and ffmpeg for the video (#237, #238,
+  #262, #265, #268). Opt-in; the static wallpapers and the Global Theme default are unchanged.
+- **Desktop cards:** the weather, calendar and system cards stay legible over a picture or video of
+  the user's own, keep their handles for the whole edit mode, and a layout applied again does not
+  duplicate a card the desktop already has (#237, #238).
 - **Dynamic workspaces keep your named workspaces:** turning the optional dynamic workspaces on
   removed the setup's empty Media and Chat, because "always keep the first" defaulted to none. It
   now defaults to "Automatic": the workspaces there when the script starts stay, and an explicit 0
-  still keeps none.
+  still keeps none (#237).
+- **Tiling layouts on the full profile:** the clock's layout menu chooses Floating, Master/Stack or
+  Dwindle for each virtual desktop, and the choice is kept across logins. A layout applies to the
+  desktop's windows at once, eases into place at Plasma's animation speed (directly at Instant or
+  with Reduce Motion), and gives every window back its own frame when Floating is chosen. New
+  shortcuts, unbound: "Toggle Master Column Width" and "Promote Window to Master". A window that
+  does not fit a Dwindle desktop goes to an empty Dwindle desktop, or the user is told to make room
+  (#213, #221, #243, #249-#253, #271). When a screen is connected or disconnected, a tiled
+  desktop's windows keep to the work area once the panels are back, without overlapping (#279).
+  They need the fork's KWin 6.8.4 (below); on a stock KWin the layout menu does not appear and
+  nothing changes.
+- **The full profile on KWin 6.8.4:** the pin moves to archledger/kwin `v6.8.4-pf1`, built as
+  `kwin-6.8.4-1.fc44.pf1`: KDE's KWin 6.8.4 with the fork's changes, the window layout interface of
+  the tiling layouts among them. A machine with 0.8.1's full profile moves to it with
+  `install.sh update`, in one dnf transaction, and the version lock ends at the new pin.
+- **Optional notification applet (Fedora 44 and later):** `plasma-fusion-notifications` is
+  Plasma's notification applet with keyboard triage: a "Focus notification banner" shortcut
+  (unbound) takes the newest banner, Escape dismisses it to the history and Enter acts like a click.
+  It is used only on the exact Plasma it was taken from (6.8.4 in this release); on any other, or
+  with another Global Theme, Plasma's own applet runs. Opt-in: no profile installs it (#223-#236,
+  #264).
+- **Quick Look** fits large pictures to the window, leaves small ones at their size, keeps an SVG's
+  aspect, and turns photos by their EXIF orientation (#242).
+- **Quick Settings** shows NetworkManager's captive-portal result on the Wi-Fi page, from its cached
+  check; it never asks for a new one (#222). With a long notification history, 100 notifications
+  and more, the sheet answered late when a setting changed: it now lists the newest 25 rows, and
+  "Show N More Notifications" under them lists 25 more at a time (#278).
+- **Top bar:** a hidden app name comes back as soon as a shorter title fits (#220).
+- **SDDM login screen:** clicking a user tile works, the password sits in the middle of its field,
+  the date follows the system's language (#258, #260), the power buttons' labels no longer run into
+  each other in a translation, and the shutdown button shows its whole power symbol (#276).
+- **German, translated by @jmber:** every Plasma Fusion part and the SDDM login theme speak German
+  on a German system, and his glossary keeps later changes to the same words (#272, #277). The
+  translation pipeline behind it extracts, builds and installs catalogs on every channel, and the
+  dates in Quick Settings, the clock, the live chips and the power widget follow the locale (#259,
+  #261, #270, #273). Four strings added since the translation was made stay English for now.
+- **Setup run twice:** two `plasma-fusion setup` runs within a minute (for example the installer's
+  and then your own) no longer leave the session without its panels and desktop until the next
+  login (#269).
+- **Clock popup:** with KOrganizer or Merkuro installed, its three actions no longer run into each
+  other or past the popup's edge; when their labels do not fit side by side they go one under
+  another (#274).
+
+Known limits:
+
+- X11 apps (through XWayland) are not tiled: on a tiled desktop they float above the tiles.
+- The width chosen with "Toggle Master Column Width" is not kept across logins.
+- Master/Stack refuses a window whose minimum width is wider than its column, for example
+  Akregator (790 px) on a 1440 px wide screen at 133 %, where a column is 716 px; Dwindle places it.
+- After a screen is disconnected and connected again, another window of a Master/Stack desktop may
+  be the master: the windows rejoin the layout in the order KWin moves them.
+- In 2 of about 20 test switches, the Ambient wallpaper kept drifting after Reduce Motion was
+  switched on (#275); under investigation.
 
 ## 0.8.1 (2026-11-17)
 
