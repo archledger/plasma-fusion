@@ -38,10 +38,23 @@ fi
 # The optional notification applet copy is used only on the exact Plasma it was copied from
 # (docs/parts/notifications-cpp.md): a copy of another version than the plasma-workspace this
 # release is tested with would stay switched off on every tested system.
-copy=$(sed -n 's/^set(PF_NOTIFICATIONS_PLASMA_SOURCE_VERSION "\([^"]*\)")$/\1/p' \
-  "$ROOT/packages/notifications-cpp/CMakeLists.txt")
-tested=$(sed -n 's/^plasma-workspace[[:space:]]\{1,\}\([^[:space:]]*\).*/\1/p' "$ROOT/packaging/tested-versions.txt")
-if [ -n "$copy" ] && [ "$copy" = "$tested" ]; then
+copy_version() { sed -n 's/^set(PF_NOTIFICATIONS_PLASMA_SOURCE_VERSION "\([^"]*\)")$/\1/p'; }
+tested_workspace() { sed -n 's/^plasma-workspace[[:space:]]\{1,\}\([^[:space:]]*\).*/\1/p'; }
+copy_matches() { [ -n "$1" ] && [ "$1" = "$2" ]; } # COPY TESTED
+# The rule's own cases, on every run, so a change that stops telling them apart fails here: the
+# versions as the two files write them, a stale copy, and a version that cannot be read.
+c=$(printf '%s\n' '# x' 'set(PF_NOTIFICATIONS_PLASMA_SOURCE_VERSION "6.8.3")' | copy_version)
+t=$(printf '%s\n' '# x' 'plasma-workspace 6.8.4' 'kwin 6.8.4' | tested_workspace)
+if [ "$c" = 6.8.3 ] && [ "$t" = 6.8.4 ] && copy_matches 6.8.4 "$t" && ! copy_matches "$c" "$t" &&
+    ! copy_matches '' "$t" && ! copy_matches 6.8.4 '' && ! copy_matches '' ''; then
+  echo "ok   notification applet copy: the check's own cases (equal, stale, unreadable)"
+else
+  echo "FAIL notification applet copy: the check's own cases (read '$c' and '$t')"
+  rc=1
+fi
+copy=$(copy_version <"$ROOT/packages/notifications-cpp/CMakeLists.txt")
+tested=$(tested_workspace <"$ROOT/packaging/tested-versions.txt")
+if copy_matches "$copy" "$tested"; then
   echo "ok   notification applet copy: plasma-workspace $copy, as tested"
 else
   echo "FAIL notification applet copy: plasma-workspace '$copy', packaging/tested-versions.txt says '$tested'"
