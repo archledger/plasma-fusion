@@ -29,6 +29,11 @@ And one Qt Linguist template for SDDM:
 
 - `sddm-plasmafusion.ts` (copy to `packages/sddm-theme/translations/<lang>.ts` with `<TS language="<lang>">`)
 
+## Terminology
+
+German follows KDE's German translations; the terms are in [`de/GLOSSARY.md`](de/GLOSSARY.md), by
+jmber, the translator of the German catalogs.
+
 ## Contributing a translation
 
 1. Initialize each target language catalog with `msginit -i build/pot/<domain>.pot -o po/<lang>/<domain>.po -l <lang>`
