@@ -1420,8 +1420,9 @@ and pointer drags inside the private session only).
   scale) the fixed script kept the floating place of a KWrite maximized by script, by KWin's
   operation and through Xwayland.
 - `scenario-workspaces.sh` (strict mode, verdict and "scenario rc" as above): the setup's four
-  named workspaces and a window on Work, then the script on: nothing removed in the first seconds,
-  then down to Work and Design; a window moved to the last workspace adds "Workspace 3" at once;
+  named workspaces and a window on Work; the script on with `KeepFirst` unset ("Automatic"): all
+  four stay past the start grace, the empty Media and Chat too; off again, then on with
+  `KeepFirst` 0: nothing removed in the first seconds, then down to Work and Design; a window moved to the last workspace adds "Workspace 3" at once;
   following it, the empty Work goes a second after the switch and "Workspace 3" becomes
   "Workspace 2"; a move together with a switch adds the next one only after the switch settled; an
   empty workspace stays while shown and goes when left; a window on every desktop, or kept out of
