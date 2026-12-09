@@ -268,7 +268,7 @@ msgstr "Zurück"
 #: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:613
 msgctxt "@info"
 msgid "Pin apps here with right-click → Pin to Launcher"
-msgstr "Apps hier per Rechtsklick → An Anwendungsstarter anheften ablegen"
+msgstr "Apps hier per Rechtsklick → An Anwendungsstarter anheften"
 
 #: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:628
 msgctxt "@action:button"
