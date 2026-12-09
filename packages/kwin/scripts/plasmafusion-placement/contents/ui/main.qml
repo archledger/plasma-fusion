@@ -2242,9 +2242,10 @@ Item {
             pruneWorkspaceDwindleViews();
             const activity = String(Workspace.currentActivity);
             // A layout that does not fit the new area, or that KWin refuses, is tried once per area
-            // from here (view.areaTried): a frame change of any window must not try it again.
+            // from here (view.areaTried): a frame change of any window must not try it again. A
+            // view already waiting for a refit (needsRefit) is left to the triggers that retry it.
             const moved = Object.values(workspaceDwindleViews).filter(view => {
-                if (view.activity !== activity || !view.area) {
+                if (view.activity !== activity || !view.area || view.needsRefit) {
                     return false;
                 }
                 const area = workspaceArea(view.output, view.desktop);
@@ -2258,16 +2259,20 @@ Item {
             for (const view of moved) {
                 view.areaTried = workspaceArea(view.output, view.desktop);
             }
-            refitWorkspaceLayouts();
+            // Only these views: another view refused on its area, or waiting for a refit, stays as
+            // it is.
+            refitWorkspaceLayouts(moved);
         }
 
-        function refitWorkspaceLayouts(): void {
+        // `only`: the views to refit (refitMovedWorkAreas()); every view when it is not given.
+        function refitWorkspaceLayouts(only: var): void {
             if (root.going || workspaceDwindleDispatch) {
                 return;
             }
             pruneWorkspaceDwindleViews();
             const gap = tilingStackGap();
-            for (const view of Object.values(workspaceDwindleViews)) {
+            const live = Object.values(workspaceDwindleViews);
+            for (const view of (only ? only.filter(view => live.includes(view)) : live)) {
                 if (view.activity !== String(Workspace.currentActivity)) {
                     continue;
                 }
