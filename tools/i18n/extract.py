@@ -633,22 +633,27 @@ def check_repo(repo: pathlib.Path, extracted: dict) -> list[str]:
     po_root = repo / "po"
     if po_root.is_dir():
         msgfmt = shutil.which("msgfmt")
-        for po_file in sorted(po_root.glob("*/*.po")):
-            dom = po_file.stem
-            if dom not in known_domains:
-                errors.append(f"{po_file.relative_to(repo)}: unknown translation domain {dom!r}")
-                continue
-            if msgfmt is None:
-                errors.append("msgfmt is required to validate po/*.po catalogs")
-                break
-            res = subprocess.run(
-                [msgfmt, "--check", "--strict", "-o", os.devnull, str(po_file)],
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            if res.returncode != 0:
-                errors.append(f"{po_file.relative_to(repo)}: msgfmt failed: {(res.stderr or res.stdout).strip()}")
+        # The compiled catalog goes to a scratch directory: msgfmt --strict adds .mo to the output
+        # name, so -o /dev/null would ask for /dev/null.mo (refused to a user, created by root).
+        with tempfile.TemporaryDirectory(prefix="pf-i18n-mo-") as tmp:
+            for po_file in sorted(po_root.glob("*/*.po")):
+                dom = po_file.stem
+                if dom not in known_domains:
+                    errors.append(f"{po_file.relative_to(repo)}: unknown translation domain {dom!r}")
+                    continue
+                if msgfmt is None:
+                    errors.append("msgfmt is required to validate po/*.po catalogs")
+                    break
+                mo_out = pathlib.Path(tmp) / po_file.parent.name / f"{dom}.mo"
+                mo_out.parent.mkdir(parents=True, exist_ok=True)
+                res = subprocess.run(
+                    [msgfmt, "--check", "--strict", "-o", str(mo_out), str(po_file)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if res.returncode != 0:
+                    errors.append(f"{po_file.relative_to(repo)}: msgfmt failed: {(res.stderr or res.stdout).strip()}")
 
     ts_dir = repo / "packages/sddm-theme/translations"
     ts_files = sorted(ts_dir.glob("*.ts")) if ts_dir.is_dir() else []
