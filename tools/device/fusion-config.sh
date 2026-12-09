@@ -1031,8 +1031,16 @@ stop_plasmashell() {
   fi
   for _ in $(seq 1 40); do has_name org.kde.plasmashell || break; sleep 0.5; done
 }
+# Plasma's unit allows three starts a minute (plasma-plasmashell.service: StartLimitBurst=3,
+# StartLimitIntervalSec=1min), and a setup run starts the shell twice: a second run within the minute
+# hit the limit and left the session without a shell until the next login. reset-failed flushes the
+# unit's start count (systemd.unit(5), StartLimitIntervalSec=) before each start asked for here.
+reset_shell_start_limit() {
+  systemctl --user reset-failed plasma-plasmashell.service >/dev/null 2>&1 || true
+}
 start_plasmashell() {
   if [ "$SHELL_VIA_UNIT" = 1 ]; then
+    reset_shell_start_limit
     systemctl --user start plasma-plasmashell.service
   else
     mkdir -p "$STATE"
@@ -1049,6 +1057,7 @@ start_plasmashell() {
 restart_plasmashell() {
   if shell_is_systemd_unit; then
     shell_settle
+    reset_shell_start_limit
     systemctl --user restart plasma-plasmashell.service
     for _ in $(seq 1 60); do has_name org.kde.plasmashell && break; sleep 0.5; done
     wait_panels 1 >/dev/null
