@@ -163,10 +163,10 @@ played), so the wallpaper stays your video, still. A file that cannot be decoded
 Multimedia is optional: without the module the wallpaper still loads and simply never plays the video.
 The shared package recommends it (Fedora `qt6-qtmultimedia`, Debian and Ubuntu
 `qml6-module-qtmultimedia`, Arch's optional `qt6-multimedia`), and ffmpeg for the fit command below
-(Fedora `ffmpeg-free`, Debian and Ubuntu `ffmpeg`, Arch's optional `ffmpeg`), so a default install
-plays and fits a video; `tools/tests/packages/` checks those relations. NixOS has no weak
-dependencies and the module adds neither, so there the fit command needs `ffmpeg` in the system's
-packages.
+(on Fedora the `ffmpeg` and `ffprobe` commands, which `ffmpeg-free` provides; Debian and Ubuntu
+`ffmpeg`; Arch's optional `ffmpeg`), so a default install plays and fits a video;
+`tools/tests/packages/` checks those relations. NixOS has no weak dependencies and the module adds
+neither, so there the fit command needs `ffmpeg` in the system's packages.
 
 A wallpaper never needs more pixels or frames than the screen has, and the decoder's cost follows the
 file, not the screen. Measured on the ThinkPad: 1080p30 costs about 15 % of a core, 4K60 about 52 %,

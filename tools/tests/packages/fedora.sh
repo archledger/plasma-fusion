@@ -39,7 +39,7 @@ if [[ ${1:-} == --spec-only ]]; then
   # The ambient wallpaper's video and its fit command (docs/parts/foundation.md): their weak
   # dependencies, so a default install can play and fit a video.
   recommends=$(rpmspec --define 'fedora 44' -q --qf '[%{=NAME} %{RECOMMENDNAME}\n]' "$spec" 2>/dev/null)
-  for dep in qt6-qtmultimedia ffmpeg-free; do
+  for dep in qt6-qtmultimedia /usr/bin/ffmpeg /usr/bin/ffprobe; do
     if ! grep -Fxq "plasma-fusion $dep" <<<"$recommends"; then
       echo "FAIL: plasma-fusion does not recommend $dep (the ambient wallpaper's video)" >&2
       exit 1

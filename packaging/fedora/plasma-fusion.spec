@@ -167,9 +167,10 @@ Suggests:       python3-pyside6
 Recommends:     tesseract
 # The ambient wallpaper plays a video of the user's through Qt Multimedia's QML module (without it
 # the wallpaper keeps the picture), and plasma-fusion wallpaper-video fit encodes with ffmpeg and
-# ffprobe (Fedora's ffmpeg-free).
+# ffprobe: the commands, which Fedora's ffmpeg-free and RPM Fusion's ffmpeg both provide.
 Recommends:     qt6-qtmultimedia
-Recommends:     ffmpeg-free
+Recommends:     /usr/bin/ffmpeg
+Recommends:     /usr/bin/ffprobe
 # The compiled parts of the same build: the window decoration, the settings page, Quick Look,
 # copy text's selection overlay and the widget style by default, the tablet gestures for
 # convertibles.
