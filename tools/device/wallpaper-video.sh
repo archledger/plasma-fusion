@@ -50,8 +50,9 @@ src=$(readlink -f -- "$src")
 command -v ffmpeg >/dev/null || die "ffmpeg is not installed; nothing was changed"
 command -v ffprobe >/dev/null || die "ffprobe is not installed; nothing was changed"
 
-# The screen: the first enabled output's logical geometry times its scale gives the device pixels;
-# a rotated output swaps them.
+# The screen: the first enabled output's logical geometry times its scale gives the device pixels.
+# kscreen-doctor prints that geometry already rotated (libkscreen's KWin backend transposes the mode
+# of a rotated output), so its width and height are the screen's as the wallpaper fills it.
 if [ -z "$width" ] || [ -z "$height" ]; then
   screen=$( { kscreen-doctor -o 2>/dev/null || true; } | sed 's/\x1b\[[0-9;]*m//g' | python3 -c '
 import re, sys
@@ -61,7 +62,7 @@ for line in sys.stdin.read().splitlines():
     if line.startswith("Output:"):
         if cur:
             blocks.append(cur)
-        cur = {"on": False, "w": 0, "h": 0, "scale": 1.0, "rot": 1}
+        cur = {"on": False, "w": 0, "h": 0, "scale": 1.0}
         continue
     if cur is None:
         continue
@@ -74,16 +75,11 @@ for line in sys.stdin.read().splitlines():
     m = re.search(r"Scale:\s*([0-9.]+)", line)
     if m:
         cur["scale"] = float(m.group(1))
-    m = re.search(r"Rotation:\s*(\d+)", line)
-    if m:
-        cur["rot"] = int(m.group(1))
 if cur:
     blocks.append(cur)
 for b in blocks:
     if b["on"] and b["w"] and b["h"]:
         px, py = round(b["w"] * b["scale"]), round(b["h"] * b["scale"])
-        if b["rot"] in (2, 4):
-            px, py = py, px
         print("%d %d" % (px, py))
         break
 ')

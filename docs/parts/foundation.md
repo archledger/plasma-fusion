@@ -174,7 +174,9 @@ to fit a clip to the current screen before choosing it: it writes a silent copy 
 size (1920x1200 here) and at the clip's own frame rate, capped at 60 fps (a fractional NTSC rate such as
 29.97 is kept; the output's refresh rate is not read, so a clip is never raised to it), into
 `~/.cache/plasmafusion/wallpapers/`, prints its path, and never touches the original. The size is the
-first enabled output's (or `--width` and `--height`); with several screens the settings action below
+first enabled output's (or `--width` and `--height`), as `kscreen-doctor -o` prints its geometry
+times its scale: a rotated screen is already portrait there (1200x1920 for this panel turned left or
+right), so the copy is portrait too; with several screens the settings action below
 sets that one fitted copy on every desktop, so a second screen of another size gets it scaled and
 cropped by the wallpaper. The same action is in System Settings > Plasma Fusion > "Fit a video to
 this screen": it opens the file dialog, runs the fit and points the wallpaper at the result. The fit

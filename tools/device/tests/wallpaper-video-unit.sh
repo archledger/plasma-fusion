@@ -16,7 +16,9 @@
 #      called (a quote in the name reached the settings page's desktop script);
 #   5. stopped while encoding (SIGTERM, as the settings page stops it), the encoder is stopped too
 #      and no unfinished file is left in the cache;
-#   6. an encoder that fails leaves no file behind and the command fails.
+#   6. an encoder that fails leaves no file behind and the command fails;
+#   7. a rotated output is fitted to its geometry as kscreen-doctor prints it: that geometry is
+#      already rotated (libkscreen's KWin backend transposes a rotated mode), so nothing is swapped.
 #
 #   wallpaper-video-unit.sh [WORKDIR]
 set -uo pipefail
@@ -36,6 +38,11 @@ yes() { [ "$1" = yes ]; }
 
 cat >"$work/bin/kscreen-doctor" <<'EOF'
 #!/bin/bash
+# $STUB_SCREENS, when set, is a file with the whole output to print (check 7).
+if [ -n "${STUB_SCREENS:-}" ]; then
+  cat "$STUB_SCREENS"
+  exit 0
+fi
 # Two outputs, the first one disabled: the fit takes the first enabled one (1440x900 at 4/3).
 cat <<'OUT'
 Output: 1 HDMI-A-1
@@ -178,6 +185,20 @@ STUB_FAIL=1 run "$work/a" clip.mp4
 check "a failing encoder fails the command" test "$(cat "$work/rc")" != 0
 left=$(find "$cache" -type f 2>/dev/null | wc -l)
 check "and leaves no file in the cache ($left)" is "$left" 0
+
+# 7. rotated outputs. The geometries are those kscreen-doctor printed in a Plasma 6.8.4 session
+# for a 1920x1200 output turned with `kscreen-doctor output.N.rotation.R` (Rotation is libkscreen's
+# enum: 1 none, 2 left, 4 inverted, 8 right), here at 4/3 as on the ThinkPad's panel.
+for case in "2 left 900x1440 1200,1920" "4 inverted 1440x900 1920,1200" "8 right 900x1440 1200,1920" \
+            "1 none 1440x900 1920,1200"; do
+  read -r rot name geometry want <<<"$case"
+  printf 'Output: 1 eDP-1\n\tenabled\n\tconnected\n\tGeometry: 0,0 %s\n\tScale: 1.33333\n\tRotation: %s\n' \
+    "$geometry" "$rot" >"$work/screens"
+  rm -rf "$cache"
+  STUB_SCREENS=$work/screens run "$work/a" clip.mp4
+  got=$(sed -n 's/^fake video //p' "$(fitted)" 2>/dev/null)
+  check "an output rotated $name (geometry $geometry) is fitted at $want (got ${got:-nothing})" is "$got" "$want"
+done
 
 echo "wallpaper-video-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
