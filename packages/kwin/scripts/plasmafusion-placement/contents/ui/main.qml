@@ -2224,8 +2224,11 @@ Item {
         // round, two outputs: KWin moved the tiles to the panels' area, and the Master/Stack
         // windows overlapped by 26 px until the next layout change). Nothing is laid out while
         // every view's area is the one it was laid out on.
+        // Only where the members' own handlers are connected (canResizeWidth): a drag, a maximize, an
+        // output change must be seen for a refit to wait for them or drop the window.
         function workAreaMayHaveMoved(): void {
-            if (canPlaceWorkspaceDwindle && !workAreaCheckQueued && Object.keys(workspaceDwindleViews).length > 0) {
+            if (canResizeWidth && canPlaceWorkspaceDwindle && !workAreaCheckQueued
+                    && Object.keys(workspaceDwindleViews).length > 0) {
                 workAreaCheckQueued = true;
                 Qt.callLater(refitMovedWorkAreas);
             }
