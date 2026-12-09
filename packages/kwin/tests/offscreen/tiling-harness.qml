@@ -2664,10 +2664,58 @@ Item {
                         || !facade.same(b.frameGeometry, Qt.rect(580, 34, 860, 866))) {
                     fail("explicit promotion swaps the focused window with the master");
                 }
+                // The width toggle on a desktop's own Master/Stack layout: the configured
+                // MasterFraction (0.4 here) and its alternate (0.6), through the workspace layout
+                // and never through the transient tiler's resize. Promotion keeps the chosen width.
+                const toggleWidth = () => shortcutNamed("Plasma Fusion: Toggle Master Column Width")?.activated();
+                const appliesBeforeToggle = calls("applyWorkspaceLayout").length;
+                toggleWidth();
+                if (!facade.same(a.frameGeometry, Qt.rect(0, 34, 860, 866))
+                        || !facade.same(b.frameGeometry, Qt.rect(868, 34, 572, 866))) {
+                    fail("the width toggle gives a Master/Stack desktop's master the alternate width: "
+                         + a.frameGeometry + ", " + b.frameGeometry);
+                }
+                focus(b);
+                shortcutNamed("Plasma Fusion: Promote Window to Master")?.activated();
+                if (!facade.same(b.frameGeometry, Qt.rect(0, 34, 860, 866))
+                        || !facade.same(a.frameGeometry, Qt.rect(868, 34, 572, 866))) {
+                    fail("promotion keeps the toggled master width: " + b.frameGeometry + ", " + a.frameGeometry);
+                }
+                focus(a);
+                shortcutNamed("Plasma Fusion: Promote Window to Master")?.activated();
+                toggleWidth();
+                if (!facade.same(a.frameGeometry, Qt.rect(0, 34, 572, 866))
+                        || !facade.same(b.frameGeometry, Qt.rect(580, 34, 860, 866))) {
+                    fail("a second toggle gives the master its configured width back: "
+                         + a.frameGeometry + ", " + b.frameGeometry);
+                }
+                if (calls("applyWorkspaceLayout").length !== appliesBeforeToggle + 4) {
+                    fail("each toggle and promotion on a desktop layout applies one workspace layout");
+                }
+                // A client that commits another frame after a toggle: recovery returns to the
+                // settled layout and its width, so the next toggle widens again.
+                facade.mismatchedNextWorkspaceCommit = true;
+                toggleWidth();
+                if (!facade.same(a.frameGeometry, Qt.rect(0, 34, 572, 866))) {
+                    fail("a mismatched commit after a toggle restores the settled width: " + a.frameGeometry);
+                }
+                toggleWidth();
+                if (!facade.same(a.frameGeometry, Qt.rect(0, 34, 860, 866))
+                        || !facade.same(b.frameGeometry, Qt.rect(868, 34, 572, 866))) {
+                    fail("after a recovered toggle the next toggle widens the master again: "
+                         + a.frameGeometry + ", " + b.frameGeometry);
+                }
+                toggleWidth();
                 const dwindleAgain = choose(14, "dwindle", a);
                 if (dwindleAgain?.desktopLayout !== "dwindle" || !dwindleAgain.tiled
                         || !facade.same(a.frameGeometry, Qt.rect(0, 34, 716, 866))) {
                     fail("switching back to Dwindle rebuilds its tree from the focused window");
+                }
+                const appliesOnDwindle = calls("applyWorkspaceLayout").length;
+                toggleWidth();
+                if (calls("applyWorkspaceLayout").length !== appliesOnDwindle
+                        || !facade.same(a.frameGeometry, Qt.rect(0, 34, 716, 866))) {
+                    fail("the width toggle leaves a Dwindle desktop alone");
                 }
                 ws.currentDesktop = otherDesktop;
                 const resident = mk({ internalId: "workspace-dwindle-resident" });
@@ -5551,6 +5599,8 @@ Item {
             done = true;
             return;
         }
+        // With the workspace layout capability too: a refused writer still registers no width action.
+        facade.applyWorkspaceLayout = () => 0;
         script = component.createObject(harness);
         if (!script) {
             fail("refused-provider: the script was not made");
@@ -5560,6 +5610,7 @@ Item {
         if (shortcutNamed("Plasma Fusion: Toggle Master Column Width")) {
             fail("a refused writer cannot register the width action even with the capability");
         }
+        facade.applyWorkspaceLayout = null;
         trackProvider();
         // The legacy transport's calls: the script's evaluateScript DBusCalls.
         const shellScriptCalls = () => {
