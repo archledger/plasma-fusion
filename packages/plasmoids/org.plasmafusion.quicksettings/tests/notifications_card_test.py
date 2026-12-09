@@ -800,6 +800,18 @@ try:
     def more_text():
         return str(more.property("text")) if more is not None and more.property("visible") else None
 
+    def rows_settle(part, expected):
+        # The rows' order is read from their places (rows() sorts them by y), and the Column places
+        # a row made or moved at its next layout, then slides it there (its move transition): after
+        # a group's move every row is made anew. So the order is waited for, up to five seconds,
+        # not read once (one CI run read it before the rows were placed).
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if part(js("rows")) == expected:
+                return True
+            QTest.qWait(20)
+        return False
+
     def has_focus(summary):
         return bool((info(summary, "", "activeFocus") or {}).get("activeFocus"))
 
@@ -817,7 +829,7 @@ try:
     QTest.qWait(300)
     check(root.sheetRowCount() == 25, "of 61 rows (a header and 60 unread notifications) the sheet makes 25 (%d)"
           % root.sheetRowCount())
-    check(lst.property("rowLimit") == 25 and js("rows")[:2] == ["group:Notify test", "Long history 60"]
+    check(lst.property("rowLimit") == 25 and rows_settle(lambda r: r[:2], ["group:Notify test", "Long history 60"])
           and info("Long history 37") is not None and info("Long history 36") is None,
           "the rows made are the history's first ones (%r)" % js("rows")[:3])
     check(more_text() == "Show 25 More Notifications", "under them, 25 more at a time: %r" % more_text())
@@ -827,7 +839,7 @@ try:
     sender = burst("Notify test", "org.plasmafusion.notifytest", 61, 61)
     wait_for(lambda: info("Long history 61") is not None and info("Long history 37") is None,
              "the new notification was not made, or the last row stayed (%r)" % js("rows")[:3])
-    check(root.sheetRowCount() == 25 and js("rows")[1] == "Long history 61", "still 25 rows, the new one first")
+    check(root.sheetRowCount() == 25 and rows_settle(lambda r: r[1:2], ["Long history 61"]), "still 25 rows, the new one first")
     check(same_card("Long history 50"), "the rows already made are not made again when one arrives")
     # A row's calls go to its own notification (its index is its row in the history).
     click("Long history 61", "closeButton")
@@ -884,7 +896,8 @@ try:
     sender = burst("Other test", "org.plasmafusion.notifyother", 103, 103)
     wait_for(lambda: info("Long history 103") is not None and info("Long history 3") is None,
              "the moved group did not take the first rows (%r)" % js("rows")[:5])
-    check(js("rows")[:5] == ["group:Other test", "Long history 103", "Long history 102", "Long history 101", "group:Notify test"]
+    check(rows_settle(lambda r: r[:5], ["group:Other test", "Long history 103", "Long history 102", "Long history 101",
+                                         "group:Notify test"])
           and root.sheetRowCount() == 25 and info("Long history 4") is not None
           and more_text() == "Show 3 More Notifications",
           "after a group's move the first 25 rows are made (%d, %r)" % (root.sheetRowCount(), more_text()))
@@ -897,13 +910,13 @@ try:
     wait_for(lambda: sender.poll() is not None and lst.property("count") == 27, "the 22 notifications did not arrive",
              seconds=60)
     QTest.qWait(300)
-    check(root.sheetRowCount() == 25 and js("rows")[23:25] == ["group:Other test", "Long history 303"],
+    check(root.sheetRowCount() == 25 and rows_settle(lambda r: r[23:25], ["group:Other test", "Long history 303"]),
           "the other app's header and first notification end the 25 rows (%r)" % js("rows")[22:])
     QMetaObject.invokeMethod(root, "focusGroup", Q_ARG("QVariant", "Other test"), Q_ARG("QVariant", "groupClose"))
     sender = burst("Notify test", "org.plasmafusion.notifytest", 23, 23)
     wait_for(lambda: info("Long history 23") is not None, "the new notification was not made")
     QTest.qWait(300)
-    check(root.sheetRowCount() == 26 and js("rows")[-2:] == ["group:Other test", "Long history 303"]
+    check(root.sheetRowCount() == 26 and rows_settle(lambda r: r[-2:], ["group:Other test", "Long history 303"])
           and QMetaObject.invokeMethod(root, "groupFocused", Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", "Other test"),
                                        Q_ARG("QVariant", "groupClose")),
           "the focused header stays with its first notification, still focused (%d, %r)"
