@@ -14,7 +14,7 @@
 #   shell-restart-unit.sh BASE
 #
 # BASE is a scratch directory of its own; it is emptied first.
-set -uo pipefail
+set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOOL=$HERE/../fusion-config.sh
 BASE=${1:?scratch directory}
@@ -69,6 +69,7 @@ grep -q '^restart_plasmashell() {' "$LIB" || { echo "FAIL: restart_plasmashell w
 # Two setup runs in a row: four restarts, then a stop and a start (the layout reset's way).
 state=$BASE/state
 mkdir -p "$state"
+: >"$state/calls"
 echo 1 >"$state/starts" # the login's own start
 echo up >"$state/shell"
 rc=0
@@ -87,7 +88,7 @@ fi
 # Every start and restart of the unit comes right after a reset-failed of it, the stop-and-start
 # path as much as the restarts.
 unflushed=$(awk '/^(start|restart) / && prev !~ /^reset-failed plasma-plasmashell.service$/ { n++ } { prev = $0 } END { print n + 0 }' "$state/calls")
-starts=$(grep -c -E '^(start|restart) ' "$state/calls")
+starts=$(grep -c -E '^(start|restart) ' "$state/calls" || true) # grep -c exits 1 on a count of 0
 if [ "$unflushed" = 0 ] && [ "$starts" = 5 ]; then
   ok "each of the five starts is preceded by a reset of the unit's start count"
 else
