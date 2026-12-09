@@ -611,7 +611,9 @@ with the master, and **Plasma Fusion: Toggle Master Column Width** to switch the
 the configured `MasterFraction` and the alternate (60%, or 40% when the setting is above 50%).
 The shown desktop's layout on the active window's output is the one toggled; on a Dwindle desktop
 the toggle does nothing. Promotion and refits keep the chosen width; settlement recovery returns
-to the settled layout's width with its frames; the width is not kept across logins.
+to the settled layout's width with its frames; the width is not kept across logins. A change of
+`MasterFraction` does not resize a desktop already laid out: the next press goes to the new value.
+Switching the desktop to Dwindle and back starts from `MasterFraction` again.
 
 Both layouts share the Floating frames captured on entry. A rejected switch leaves the saved
 policy and existing placements in place. For a new Dwindle window that cannot fit, the provider
@@ -2295,8 +2297,8 @@ window (`docs/DEFERRED.md`).
 
 Assign **Toggle the width of the tiling master column** in **System Settings → Keyboard →
 Shortcuts**, under KWin. It is unbound by default and appears only when KWin provides the
-native `resizeMasterWidth` API and the placement script registers as the native writer, or the
-workspace layout API (`applyWorkspaceLayout`). Stock KWin and older forks do not register the
+native `resizeMasterWidth` API or the workspace layout API (`applyWorkspaceLayout`), and the
+placement script registers as the native writer. Stock KWin and older forks do not register the
 action. On a desktop with a layout of its own (layout menu, "Independent workspace layouts") it
 acts on that layout and the session below is not involved.
 

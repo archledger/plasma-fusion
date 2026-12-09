@@ -2994,6 +2994,8 @@ Item {
                         prevLiveWindows[id] = { window: prevWindows[id].window, floating: cloneRect(prevWindows[id].floating) };
                     }
                     const minimumFor = id => workspaceMinimum(prevLiveWindows[id].window);
+                    // The settled layout's master width (overflow views' snapshots carry none).
+                    const settledFraction = previous.fraction || 0.5;
                     let plan = null;
                     if (previous.mode === "dwindle") {
                         const reusable = previous.tree && prevIds.length === prevOrdering.length
@@ -3004,7 +3006,7 @@ Item {
                             : Dwindle.planEntry(prevIds, previous.focused, area, tilingStackGap(), minimumFor);
                     } else {
                         plan = Tiling.planWorkspaceMasterStack(prevIds, prevIds[0], area, tilingStackGap(),
-                            previous.fraction || 0.5, minimumFor);
+                            settledFraction, minimumFor);
                     }
                     if (!plan?.cells) {
                         const merged = cloneWorkspaceWindows(batchWindows);
@@ -3042,7 +3044,7 @@ Item {
                     }
                     view.windows = prevLiveWindows;
                     view.mode = previous.mode;
-                    view.fraction = previous.fraction || view.fraction;
+                    view.fraction = settledFraction;
                     view.tree = plan.tree ?? null;
                     view.cells = plan.cells;
                     view.area = area;
@@ -4734,7 +4736,8 @@ Item {
         onActivated: tiler.selectPolicy("dwindle")
     }
     Loader {
-        active: tiler.canResizeWidth || tiler.canPlaceWorkspaceDwindle
+        // A refused writer registers no width action, as for the transient tiler's resize.
+        active: tiler.canResizeWidth || (root.nativeWriter && tiler.canPlaceWorkspaceDwindle)
         sourceComponent: ShortcutHandler {
             name: "Plasma Fusion: Toggle Master Column Width"
             text: i18nd("plasmafusion", "Toggle the width of the tiling master column")

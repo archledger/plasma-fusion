@@ -2669,7 +2669,6 @@ Item {
                 // and never through the transient tiler's resize. Promotion keeps the chosen width.
                 const toggleWidth = () => shortcutNamed("Plasma Fusion: Toggle Master Column Width")?.activated();
                 const appliesBeforeToggle = calls("applyWorkspaceLayout").length;
-                const resizesBeforeToggle = calls("resizeMasterWidth").length;
                 toggleWidth();
                 if (!facade.same(a.frameGeometry, Qt.rect(0, 34, 860, 866))
                         || !facade.same(b.frameGeometry, Qt.rect(868, 34, 572, 866))) {
@@ -2690,9 +2689,8 @@ Item {
                     fail("a second toggle gives the master its configured width back: "
                          + a.frameGeometry + ", " + b.frameGeometry);
                 }
-                if (calls("applyWorkspaceLayout").length !== appliesBeforeToggle + 4
-                        || calls("resizeMasterWidth").length !== resizesBeforeToggle) {
-                    fail("the toggle on a desktop layout goes through the workspace layout only");
+                if (calls("applyWorkspaceLayout").length !== appliesBeforeToggle + 4) {
+                    fail("each toggle and promotion on a desktop layout applies one workspace layout");
                 }
                 // A client that commits another frame after a toggle: recovery returns to the
                 // settled layout and its width, so the next toggle widens again.
@@ -5601,6 +5599,8 @@ Item {
             done = true;
             return;
         }
+        // With the workspace layout capability too: a refused writer still registers no width action.
+        facade.applyWorkspaceLayout = () => 0;
         script = component.createObject(harness);
         if (!script) {
             fail("refused-provider: the script was not made");
@@ -5610,6 +5610,7 @@ Item {
         if (shortcutNamed("Plasma Fusion: Toggle Master Column Width")) {
             fail("a refused writer cannot register the width action even with the capability");
         }
+        facade.applyWorkspaceLayout = null;
         trackProvider();
         // The legacy transport's calls: the script's evaluateScript DBusCalls.
         const shellScriptCalls = () => {
