@@ -1118,7 +1118,8 @@ def main():
             QLocale.setDefault(orig_locale)
         # The power buttons (PowerBar.qml): every label clear of its neighbours and inside the screen,
         # in English and with the German catalog (#272, whose "Neu starten" and "Herunterfahren" ran
-        # into each other on the greeter); English keeps the board's 52 px buttons. The shutdown glyph
+        # into each other on the greeter); English keeps the board's 52 px buttons. The gap asserted is
+    # the documented 6 px less half a pixel of sub-pixel layout. The shutdown glyph
         # is the board's 270 degree arc (from the top left round the bottom to the top right) and stem:
         # its left side is drawn. A frame grab of the offscreen view, white strokes on the red button.
         from PySide6.QtCore import QTranslator  # noqa: E402 (only this section uses it)
@@ -1151,7 +1152,7 @@ def main():
         english = ("Sleep", "Restart", "Shut down")
         pv = power_view()
         gaps, right, widths, proot = power_report(pv, english)
-        check(min(gaps) >= 4 and right <= pv.width() and widths == [52, 52, 52],
+        check(min(gaps) >= 5.5 and right <= pv.width() and widths == [52, 52, 52],
               f"English power labels stand apart (gaps {[round(g) for g in gaps]}) inside the screen "
               f"(right {right:.0f} of {pv.width()}) on the board's 52 px buttons ({widths})")
         shut = find(proot, "Shut down")
@@ -1174,7 +1175,7 @@ def main():
         if loaded:
             pv = power_view(translator)
             gaps, right, widths, _ = power_report(pv, ("Standby", "Neu starten", "Herunterfahren"))
-            check(min(gaps) >= 4 and right <= pv.width(),
+            check(min(gaps) >= 5.5 and right <= pv.width(),
                   f"German power labels stand apart (gaps {[round(g) for g in gaps]}) inside the screen "
                   f"(right {right:.0f} of {pv.width()}; buttons {[round(w) for w in widths]})")
             pv.close()
