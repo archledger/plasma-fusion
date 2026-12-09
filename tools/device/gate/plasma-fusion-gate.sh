@@ -551,6 +551,18 @@ style_abi_ok() {
     STYLE_ABI_WHY="installed Qt version could not be determined"
     return 1
   fi
+  # Debian and Ubuntu number a repacked upstream tarball 6.11.2+dfsg (also +ds or +repack, with a
+  # number or not): that is upstream Qt 6.11.2, the version a build records. Only such a suffix
+  # goes, from each version of a list (two binaries of Qt at different versions, which so still
+  # never matches one build); any other one (6.11.2+really6.11.1, a downgrade) never matches.
+  local qv stripped=''
+  local -a qvs=()
+  IFS=, read -r -a qvs <<<"$live_qt"
+  for qv in "${qvs[@]}"; do
+    [[ ! $qv =~ ^(.+)\+(dfsg|ds|repack)[0-9]*$ ]] || qv=${BASH_REMATCH[1]}
+    stripped+=${stripped:+,}$qv
+  done
+  live_qt=$stripped
   if [ "$built_qt" != "$live_qt" ]; then
     STYLE_ABI_WHY="style built against Qt $built_qt, installed Qt is $live_qt"
     return 1

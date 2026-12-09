@@ -525,6 +525,55 @@ else
   FAIL=$((FAIL + 1)); echo "FAIL style unavailable Qt/KF probe: eff=$eff, log=$got"
 fi
 
+# Debian and Ubuntu: the Qt and KF versions come from dpkg's source packages, where a repacked
+# upstream tarball is 6.11.2+dfsg (Debian testing qt6-base 6.11.2+dfsg-8, Ubuntu 26.10
+# 6.11.2+dfsg-4ubuntu2, read on 2026-12-09). The style built against Qt 6.11.2 is that Qt; one built
+# against another Qt is still refused.
+dpkg_bin=$BASE/dpkg-bin
+mkdir -p "$dpkg_bin"
+cp -a "$noprobe_bin/." "$dpkg_bin/"
+cat >"$dpkg_bin/dpkg-query" <<'EOF'
+#!/bin/bash
+# dpkg-query -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n': $STUB_DPKG's lines
+cat "$STUB_DPKG"
+EOF
+chmod +x "$dpkg_bin/dpkg-query"
+dpkg_case() { # DESC QT-REVISION KF-REVISION RECORD-QT RECORD-KF WANT [ANOTHER-QT-REVISION]
+  local desc=$1 home
+  home=$BASE/style-dpkg-$((PASS + FAIL))
+  mkdir -p "$home/plugins/styles" "$home/data/plasma-fusion/built-against" "$home/kdedefaults"
+  : >"$home/plugins/styles/plasmafusionstyle.so"
+  printf 'kf=%s\nqt=%s\n' "$5" "$4" >"$home/data/plasma-fusion/built-against/style"
+  printf '%s\n' 'installed bash=5.3-1' "installed qt6-base=$2" "installed qt6-base=$2" \
+    'config-files kf6-kconfig=6.20.0-1' "installed kf6-kconfig=$3" ${7:+"installed qt6-base=$7"} >"$home/dpkg-lines"
+  kwriteconfig6 --file "$home/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
+  got=$(env -i PATH="$dpkg_bin" LC_ALL=C.UTF-8 HOME="$home" XDG_CONFIG_HOME="$home" XDG_CONFIG_DIRS="$home/kdedefaults" \
+    XDG_DATA_DIRS="$home/data" QT_PLUGIN_PATH="$home/plugins" PF_STYLE_SYSTEM_PLUGINS="" STUB_DPKG="$home/dpkg-lines" bash -c '
+    set -euo pipefail
+    . "$1"
+    CONFIG=$HOME DRY=0 CHANGES=0
+    apply_widget_style
+    ' _ "$LIB" 2>&1) || got="(error:$?):$got"
+  eff=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$home" XDG_CONFIG_DIRS="$home/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset)
+  if [[ $got != *"(error:"* ]] && [ "$eff" = "$6" ]; then
+    PASS=$((PASS + 1)); echo "PASS $desc"
+  else
+    FAIL=$((FAIL + 1)); echo "FAIL $desc: eff=$eff (want $6), log=$got"
+  fi
+}
+dpkg_case "style on Debian testing (qt6-base 6.11.2+dfsg-8) matches a build against Qt 6.11.2" \
+  6.11.2+dfsg-8 6.32.0-1 6.11.2 6.32.0 PlasmaFusion
+dpkg_case "style on Ubuntu 26.10 (qt6-base 6.11.2+dfsg-4ubuntu2) matches a build against Qt 6.11.2" \
+  6.11.2+dfsg-4ubuntu2 6.29.0-0ubuntu1 6.11.2 6.29.0 PlasmaFusion
+dpkg_case "style on Debian built against another Qt (6.11.1) still falls back to Breeze" \
+  6.11.2+dfsg-8 6.32.0-1 6.11.1 6.32.0 Breeze
+dpkg_case "style on Debian with Qt 6.11.2+really6.11.1+dfsg (a downgrade) is not taken for Qt 6.11.2" \
+  6.11.2+really6.11.1+dfsg-1 6.32.0-1 6.11.2 6.32.0 Breeze
+dpkg_case "style on Debian with a numbered repack (qt6-base 6.11.2+dfsg1-1) matches Qt 6.11.2" \
+  6.11.2+dfsg1-1 6.32.0-1 6.11.2 6.32.0 PlasmaFusion
+dpkg_case "style on Debian mid-upgrade (Qt 6.11.2+dfsg and 6.11.3+dfsg binaries) falls back to Breeze" \
+  6.11.2+dfsg-8 6.32.0-1 6.11.2 6.32.0 Breeze 6.11.3+dfsg-1
+
 # make_backup records prior widgetStyle in BACKUP/info alongside kdeglobals/kdedefaults.
 home=$BASE/style-backup
 mkdir -p "$home/state" "$home/xdg"
