@@ -264,6 +264,15 @@ Item {
         return JSON.stringify({ visible: item.visible, x: at.x, y: at.y, width: item.width, height: item.height,
                                 text: item.text !== undefined ? String(item.text) : "" });
     }
+    // Keyboard focus on a control of an app's group header; whether it has it.
+    function focusGroup(appName, name) {
+        findIn(groupOf(appName), name).forceActiveFocus(Qt.TabFocusReason);
+    }
+    function groupFocused(appName, name) {
+        const group = groupOf(appName);
+        const item = group ? findIn(group, name) : null;
+        return !!item && item.activeFocus;
+    }
     // The footer ("Show N More") under the last listed card of an app.
     function footerOf(appName) {
         let last = null;
@@ -879,6 +888,46 @@ try:
           and root.sheetRowCount() == 25 and info("Long history 4") is not None
           and more_text() == "Show 3 More Notifications",
           "after a group's move the first 25 rows are made (%d, %r)" % (root.sheetRowCount(), more_text()))
+    # A group header kept for its keyboard focus comes with its first notification: the other app's
+    # header on row 23, focused, is pushed to row 24 by a notification arriving above it.
+    empty_history()
+    sender = burst("Other test", "org.plasmafusion.notifyother", 301, 303)
+    wait_for(lambda: sender.poll() is not None and lst.property("count") == 4, "the other app's 3 did not arrive")
+    sender = burst("Notify test", "org.plasmafusion.notifytest", 1, 22)
+    wait_for(lambda: sender.poll() is not None and lst.property("count") == 27, "the 22 notifications did not arrive",
+             seconds=60)
+    QTest.qWait(300)
+    check(root.sheetRowCount() == 25 and js("rows")[23:25] == ["group:Other test", "Long history 303"],
+          "the other app's header and first notification end the 25 rows (%r)" % js("rows")[22:])
+    QMetaObject.invokeMethod(root, "focusGroup", Q_ARG("QVariant", "Other test"), Q_ARG("QVariant", "groupClose"))
+    sender = burst("Notify test", "org.plasmafusion.notifytest", 23, 23)
+    wait_for(lambda: info("Long history 23") is not None, "the new notification was not made")
+    QTest.qWait(300)
+    check(root.sheetRowCount() == 26 and js("rows")[-2:] == ["group:Other test", "Long history 303"]
+          and QMetaObject.invokeMethod(root, "groupFocused", Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", "Other test"),
+                                       Q_ARG("QVariant", "groupClose")),
+          "the focused header stays with its first notification, still focused (%d, %r)"
+          % (root.sheetRowCount(), js("rows")[-3:]))
+    QMetaObject.invokeMethod(root, "forceActiveFocus")
+    # Show More counts notifications, not rows: a page that reaches another app's group lists 25
+    # notifications, its header with them.
+    empty_history()
+    sender = burst("Other test", "org.plasmafusion.notifyother", 201, 210)
+    wait_for(lambda: sender.poll() is not None and lst.property("count") == 11, "the other app's 10 did not arrive",
+             seconds=30)
+    sender = burst("Notify test", "org.plasmafusion.notifytest", 1, 40)
+    wait_for(lambda: sender.poll() is not None and lst.property("count") == 52, "the 40 notifications did not arrive",
+             seconds=60)
+    QTest.qWait(300)
+    check(root.sheetRowCount() == 25 and more_text() == "Show 25 More Notifications",
+          "two apps, 52 rows: 25 made and 25 more offered (%d, %r)" % (root.sheetRowCount(), more_text()))
+    QMetaObject.invokeMethod(more, "forceActiveFocus")
+    QTest.keyClick(view, Qt.Key_Return)
+    wait_for(lambda: root.sheetRowCount() == 51, "Show More did not list 25 notifications and the header between them (%d)"
+             % root.sheetRowCount())
+    check(more_text() == "Show 1 More Notification", "one left: %r" % more_text())
+    QMetaObject.invokeMethod(root, "forceActiveFocus")
+    notif.setProperty("moreRows", 0)
     empty_history()
     print(f"Notification cards: {checks} checks, 0 failures")
 finally:

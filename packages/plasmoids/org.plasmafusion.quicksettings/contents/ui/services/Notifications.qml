@@ -198,6 +198,17 @@ Item {
         }
         return count;
     }
+    // The row after the first `count` notifications from `row` on, group headers not counted, or
+    // the end of the history (the sheet's "Show N More Notifications" lists N notifications).
+    function rowAfterNotifications(row: int, count: int): int {
+        let left = count;
+        for (let r = Math.max(0, row); r < history.count; ++r) {
+            if (!history.data(indexFor(r), NotificationManager.Notifications.IsGroupRole) && --left <= 0) {
+                return r + 1;
+            }
+        }
+        return history.count;
+    }
     function setGroupExpanded(row: int, expanded: bool) {
         history.setData(indexFor(row), expanded, NotificationManager.Notifications.IsGroupExpandedRole);
     }

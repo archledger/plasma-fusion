@@ -21,14 +21,14 @@ import "components"
 // it keeps a virtualised ListView, without view transitions.)
 //
 // A Column makes every row it lists, so it lists the history's first `rowLimit` rows, and "Show N
-// More Notifications" under them makes up to rowLimit more each time, until the sheet closes
-// (notif.moreRows). With every row made, 150 notifications (owner report 2026-12-09, Konsole's on
-// archhost) took 1.2 s to make and each palette change 120 ms, so the sheet's tiles answered late.
-// The rows made are the history's first ones, the "shown" group of the DelegateModel; a row's
-// index is still its row in the history (the DelegateModel's), which the rows' calls use. A row
-// that arrives or goes is made or dropped just after the change (the group is set again then),
-// and the rows already made stay; a group's move to the top remakes every row (the history model's
-// own way), now only the rows made.
+// More Notifications" under them makes the rows of up to rowLimit more notifications each time,
+// until the sheet closes (notif.moreRows). With every row made, 150 notifications (owner report
+// 2026-12-09, Konsole's on archhost) took 1.2 s to make and each palette change 120 ms, so the
+// sheet's tiles answered late. The rows made are the history's first ones, the "shown" group of the
+// DelegateModel; a row's index is still its row in the history (the DelegateModel's), which the
+// rows' calls use. A row that arrives or goes is made or dropped just after the change (the group
+// is set again then), and the rows already made stay; a group's move to the top remakes every row
+// (the history model's own way), now only the rows made.
 Column {
     id: list
 
@@ -65,6 +65,10 @@ Column {
                 made = row.index + 1;
             }
         }
+        // A kept group header comes with its first notification: the list does not end on one.
+        if (made < all && made > 0 && list.notif.isGroupRow(made - 1)) {
+            ++made;
+        }
         if (made > 0) {
             rowModel.items.addGroups(0, made, ["shown"]);
         }
@@ -74,12 +78,14 @@ Column {
         list.notListed = list.notif.notificationsFrom(made, list.notif.revision);
     }
 
-    // Up to rowLimit more rows. From the keyboard, focus goes to the first of them: the button may
-    // go, and the reader goes on from there.
+    // Up to rowLimit more notifications, the button's N (group headers come with them, uncounted).
+    // From the keyboard, focus goes to the first new row: the button may go, and the reader goes on
+    // from there.
     function showMore() {
         const first = rows.count;
         const fromKeyboard = moreButton.activeFocus;
-        list.notif.moreRows += list.rowLimit;
+        const end = list.notif.rowAfterNotifications(first, list.rowLimit);
+        list.notif.moreRows = Math.max(list.notif.moreRows, end - list.rowLimit);
         const row = fromKeyboard ? rows.itemAt(first) : null;
         const target = row ? row.nextItemInFocusChain(true) : null;
         if (target) {

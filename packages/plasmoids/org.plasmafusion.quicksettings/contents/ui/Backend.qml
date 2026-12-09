@@ -1093,6 +1093,9 @@ Item {
         function notificationsFrom(row: int, revision: int): int {
             return s ? s.notificationsFrom(row, revision) : 0;
         }
+        function rowAfterNotifications(row: int, count: int): int {
+            return s ? s.rowAfterNotifications(row, count) : row;
+        }
         function setGroupExpanded(row: int, expanded: bool) {
             if (s) {
                 s.setGroupExpanded(row, expanded);
