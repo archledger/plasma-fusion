@@ -1419,18 +1419,18 @@ and pointer drags inside the private session only).
   `{"type":"number","mode":3}` to the script on both KWins. On the ThinkPad's logged-in session (4/3
   scale) the fixed script kept the floating place of a KWrite maximized by script, by KWin's
   operation and through Xwayland.
-- `scenario-workspaces.sh` (strict mode, verdict and "scenario rc" as above): the setup's four
-  named workspaces and a window on Work; the script on with `KeepFirst` unset ("Automatic"): all
-  four stay past the start grace, the empty Media and Chat too; off again, then on with
-  `KeepFirst` 0: nothing removed in the first seconds, then down to Work and Design; a window moved to the last workspace adds "Workspace 3" at once;
-  following it, the empty Work goes a second after the switch and "Workspace 3" becomes
-  "Workspace 2"; a move together with a switch adds the next one only after the switch settled; an
-  empty workspace stays while shown and goes when left; a window on every desktop, or kept out of
-  the pager, holds nothing; a close removes the extra empty one a second later; the setup run again
-  creates no workspace; a workspace the user adds empty goes again unless `KeepFirst` keeps it; a
-  name the user gives in the script's own form ("Workspace 7" in second place) stays after a pass and
-  after a restart; a disable/enable cycle leaves no errors and the new instance works.
-  The times come from the script's own log lines.
+- `scenario-workspaces.sh` (strict mode, verdict and "scenario rc" as above): the setup's four named
+  workspaces and a window on Work; the script on with `KeepFirst` unset ("Automatic"): all four stay
+  past the start grace, the empty Media and Chat too; off again, then on with `KeepFirst` 0: nothing
+  removed in the first seconds, then down to Work and Design; a window moved to the last workspace
+  adds "Workspace 3" at once; following it, the empty Work goes a second after the switch and
+  "Workspace 3" becomes "Workspace 2"; a move together with a switch adds the next one only after
+  the switch settled; an empty workspace stays while shown and goes when left; a window on every
+  desktop, or kept out of the pager, holds nothing; a close removes the extra empty one a second
+  later; the setup run again creates no workspace; a workspace the user adds empty goes again unless
+  `KeepFirst` keeps it; a name the user gives in the script's own form ("Workspace 7" in second
+  place) stays after a pass and after a restart; a disable/enable cycle leaves no errors and the new
+  instance works. The times come from the script's own log lines.
 - Journal (`journalctl --user`, the private sessions log there): no messages from these packages.
   Libplasma prints "Member visible of the object PlasmaQuick::Dialog overrides a member of the
   base object" once per process that uses PlasmaCore.Dialog (plasmashell, the stock thumbnail_grid
