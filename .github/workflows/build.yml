@@ -32,7 +32,9 @@ jobs:
     container: registry.fedoraproject.org/fedora:44
     steps:
       - name: Install git, SDDM and the tools the scripts use
-        run: dnf install -y -q git sddm kf6-kconfig python3 util-linux
+        # qt6-linguist: Qt's lrelease, which packages/sddm-theme/build.sh needs once the theme has a
+        # translation (packages/sddm-theme/translations/*.ts), as the packages' build requirements.
+        run: dnf install -y -q git sddm kf6-kconfig python3 util-linux qt6-linguist
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
