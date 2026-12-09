@@ -41,19 +41,10 @@ case "$cmd" in
           [ "$FAULT" = style-restore ] && echo PlasmaFusion || echo Fusion
         fi ;;
       *'grep "^plasma-fusion"'*)
+        # The lane's own listing command, run against the stand-in rpm, pacman and dpkg-query
+        # below: after the login (1) the installed set, after the uninstall (2) what is left.
         n=$(cat "$PF_VM_HOME/packages" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" >"$PF_VM_HOME/packages"
-        if [ "$n" = 1 ]; then
-          for p in plasma-fusion decoration settings navigation quicklook copytext style; do
-            [ "$p" = plasma-fusion ] && echo plasma-fusion && continue
-            [ "$FAULT" = packages ] && [ "$p" = style ] && continue
-            echo "plasma-fusion-$p"
-          done
-          [ "$FAULT" != notifications ] || echo plasma-fusion-notifications
-        elif [ "$FAULT" = leftover ]; then
-          echo plasma-fusion-style
-        elif [ "$FAULT" = unlisted ]; then
-          exit 1
-        fi ;;
+        PKGSTAGE=$n PATH=$PF_VM_HOME/vmbin:$PATH bash -c "$*" ;;
       *'sh ~/install.sh --yes'*) [ "$FAULT" != install ] ;;
       *'plasma-fusion restore'*) [ "$FAULT" != uninstall ] ;;
       *'sh ~/install.sh --dry-run'*) [ "$FAULT" != dry ] ;;
@@ -77,6 +68,30 @@ case "$*" in
   *daemon-reload*) [ "$FAULT" != baloo-reload ] ;;
 esac
 '''
+# The package databases in the VM, for the listing's own commands: the installer's seven after the
+# login (PKGSTAGE 1), nothing after the uninstall (2), with the faults' changes. dpkg-query also
+# lists packages that are not installed ("rc": removed, configuration kept), which must not count.
+PACKAGES = r'''#!/bin/bash
+[ "$FAULT" = unlisted ] && [ "$PKGSTAGE" = 2 ] && { echo "database locked" >&2; exit 1; }
+names() {
+  echo bash
+  if [ "$PKGSTAGE" = 1 ]; then
+    for p in plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation \
+             plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style; do
+      [ "$FAULT" = packages ] && [ "$p" = plasma-fusion-style ] && continue
+      echo "$p"
+    done
+    [ "$FAULT" != notifications ] || echo plasma-fusion-notifications
+  elif [ "$FAULT" = leftover ]; then
+    echo plasma-fusion-style
+  fi
+}
+case $(basename "$0") in
+  rpm | pacman) names ;;
+  dpkg-query) names | sed 's/^/ii  /'; if [ "$PKGSTAGE" = 2 ]; then echo "rc  plasma-fusion-decoration"; fi ;;
+esac
+exit 0
+'''
 DROPIN = "vmhome/.config/systemd/user/kde-baloo.service.d/kde-bug-524392.conf"
 
 
@@ -99,6 +114,9 @@ class VMCleanupTest(unittest.TestCase):
             (home / "vmbin").mkdir()
             (home / "vmbin/systemctl").write_text(SYSTEMCTL)
             (home / "vmbin/systemctl").chmod(0o755)
+            for tool in ["rpm", "pacman", "dpkg-query"]:
+                (home / "vmbin" / tool).write_text(PACKAGES)
+                (home / "vmbin" / tool).chmod(0o755)
             lane = lane or ("aur" if fault == "prerequisites" else "copr")
             result = subprocess.run(["bash", str(root / "vmtest.sh"), "test", lane], capture_output=True, text=True,
                 env={**os.environ, "PF_VM_HOME": directory, "PF_PUBLIC": "0" if lane == "aur" else "1", "FAULT": fault,
@@ -218,6 +236,27 @@ class VMCleanupTest(unittest.TestCase):
         self.assertNotIn("FAIL", result.stdout)
         self.assertIn("widget style after the login: PlasmaFusion", result.stdout)
         self.assertIn("widget style after the uninstall: Fusion", result.stdout)
+
+    def test_debian_listing_counts_installed_packages_only(self):
+        # The ppa and deb lanes' dpkg-query listing: the seven after the login; after the uninstall
+        # a removed package whose configuration is kept ("rc") is not left over.
+        for lane in ["deb", "ppa"]:
+            with self.subTest(lane=lane):
+                result, calls, locked, preserved = self.run_vm("none", lane=lane)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn("packages: the installer's seven", result.stdout)
+                self.assertIn("after uninstall: ", result.stdout)
+                self.assertNotIn("FAIL", result.stdout)
+
+    def test_debian_listing_failures_are_rejected(self):
+        for fault, message in [("packages", "FAIL: not installed: plasma-fusion-style"),
+                               ("leftover", "FAIL: plasma-fusion packages are left after the uninstall: plasma-fusion-style"),
+                               ("unlisted", "FAIL: could not list the packages after the uninstall")]:
+            with self.subTest(fault=fault):
+                result, calls, locked, preserved = self.run_vm(fault, lane="deb")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stdout)
+                self.assertEqual(len(preserved), 1)
 
     def test_widget_style_skipped_without_its_package(self):
         result, calls, locked, preserved = self.run_vm("no-style")
