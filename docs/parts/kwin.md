@@ -2687,7 +2687,10 @@ quick-tile/manual precedence.
 
 ### Deliberately deferred
 
-Full-width-master (the re-admission dance); swap
+For the transient session ("Tile Workspace"): full-width-master (the re-admission dance); swap
 (release → settle → re-admit); multiple masters; simultaneous per-workspace sessions;
 divider dragging; session memory across toggle/restart; X11 (the native layer refuses
-admission); settings UI; auto-tiling rules; a separate tiler package.
+admission); settings UI; auto-tiling rules; a separate tiler package. The layout menu's
+per-desktop layouts ("Independent workspace layouts") keep a layout per desktop across logins and
+promote a window to master; X11 windows are not tiled there either, and a toggled master width is
+not kept across logins.
