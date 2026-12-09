@@ -607,7 +607,11 @@ while keeping other branches in place. When it does not fit, the survivor keeps 
 a later refit succeeds.
 Master/Stack keeps one configurable master and equal stack rows; a lone window fills the work
 area. Assign **Plasma Fusion: Promote Window to Master** to swap the focused stack window
-with the master.
+with the master, and **Plasma Fusion: Toggle Master Column Width** to switch the master between
+the configured `MasterFraction` and the alternate (60%, or 40% when the setting is above 50%).
+The shown desktop's layout on the active window's output is the one toggled; on a Dwindle desktop
+the toggle does nothing. Promotion and refits keep the chosen width; settlement recovery returns
+to the settled layout's width with its frames; the width is not kept across logins.
 
 Both layouts share the Floating frames captured on entry. A rejected switch leaves the saved
 policy and existing placements in place. For a new Dwindle window that cannot fit, the provider
@@ -2291,8 +2295,10 @@ window (`docs/DEFERRED.md`).
 
 Assign **Toggle the width of the tiling master column** in **System Settings → Keyboard →
 Shortcuts**, under KWin. It is unbound by default and appears only when KWin provides the
-native `resizeMasterWidth` API and the placement script registers as the native writer.
-Stock KWin and older forks do not register the action.
+native `resizeMasterWidth` API and the placement script registers as the native writer, or the
+workspace layout API (`applyWorkspaceLayout`). Stock KWin and older forks do not register the
+action. On a desktop with a layout of its own (layout menu, "Independent workspace layouts") it
+acts on that layout and the session below is not involved.
 
 The starting width is the session's `MasterFraction` when the master was admitted. The
 alternate is 60% if the starting width is at most 50%, otherwise 40%. Each press switches

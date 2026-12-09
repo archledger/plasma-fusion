@@ -2289,6 +2289,46 @@ Item {
             }
         }
 
+        // "Toggle Master Column Width" on a desktop laid out from the layout menu: its Master/Stack
+        // view switches between the configured MasterFraction and the alternate (60 %, or 40 % when
+        // the setting is above 50 %), as the transient tiler's toggle does. Returns whether the shown
+        // desktop has such a layout, so that the transient tiler is not asked as well.
+        function toggleWorkspaceMasterWidth(): bool {
+            if (!canPlaceWorkspaceDwindle) {
+                return false;
+            }
+            pruneWorkspaceDwindleViews();
+            const output = viewOutput(Workspace.activeWindow);
+            const desktop = output ? Workspace.currentDesktopForScreen(output) : null;
+            const view = desktop
+                ? workspaceDwindleViews[workspaceDwindleKey(desktop, String(Workspace.currentActivity), output)] : null;
+            if (!view) {
+                return false;
+            }
+            if (view.mode !== "master-stack" || view.cells.length < 2 || workspaceDwindleDispatch) {
+                return true;
+            }
+            const initial = Tiling.masterFraction({ masterFraction: tilingMasterFraction() });
+            const alternate = initial <= 0.5 ? 0.6 : 0.4;
+            const next = Math.abs(view.fraction - initial) < 0.0001 ? alternate : initial;
+            const order = view.cells.map(cell => cell.id);
+            const plan = Tiling.planWorkspaceMasterStack(order, order[0], workspaceArea(view.output, view.desktop),
+                tilingStackGap(), next, member => workspaceMinimum(view.windows[member].window));
+            if (!plan) {
+                return true;
+            }
+            const prevCells = view.cells;
+            const prevFraction = view.fraction;
+            view.cells = plan.cells;
+            view.fraction = next;
+            const res = submitWorkspaceDwindle(view, plan.cells, false);
+            if (res !== 0 && (res !== 6 || view.cells === plan.cells)) {
+                view.cells = prevCells;
+                view.fraction = prevFraction;
+            }
+            return true;
+        }
+
         function addWorkspaceDwindleWindow(w: var, remembered: var, allowOverflow = true): bool {
             const output = w.output;
             const desktop = output && !w.onAllDesktops && w.desktops && w.desktops.length === 1
@@ -3002,6 +3042,7 @@ Item {
                     }
                     view.windows = prevLiveWindows;
                     view.mode = previous.mode;
+                    view.fraction = previous.fraction || view.fraction;
                     view.tree = plan.tree ?? null;
                     view.cells = plan.cells;
                     view.area = area;
@@ -3858,6 +3899,9 @@ Item {
         }
 
         function toggleMasterWidth(): void {
+            if (toggleWorkspaceMasterWidth()) {
+                return;
+            }
             const owner = session;
             const width = owner.width;
             if (!canResizeWidth || !width || width.call || !widthOwnerIsCurrent(owner)
@@ -4690,7 +4734,7 @@ Item {
         onActivated: tiler.selectPolicy("dwindle")
     }
     Loader {
-        active: tiler.canResizeWidth
+        active: tiler.canResizeWidth || tiler.canPlaceWorkspaceDwindle
         sourceComponent: ShortcutHandler {
             name: "Plasma Fusion: Toggle Master Column Width"
             text: i18nd("plasmafusion", "Toggle the width of the tiling master column")
