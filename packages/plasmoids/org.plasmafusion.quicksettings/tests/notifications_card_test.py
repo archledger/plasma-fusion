@@ -192,6 +192,15 @@ Item {
         }
         return null;
     }
+    // The card item of a notification, kept to see whether it is made again.
+    property var markedCard: null
+    function markCard(summary) {
+        markedCard = cardOf(summary);
+        return markedCard !== null;
+    }
+    function sameCard(summary) {
+        return markedCard !== null && cardOf(summary) === markedCard;
+    }
     function groupOf(appName) {
         for (const item of listRows()) {
             if (item.isGroup === true && item.entry && item.entry.applicationName === appName) {
@@ -744,6 +753,100 @@ try:
     root.setProperty("centreOn", False)
     root.setProperty("centreHeight", 1400)
     QTest.qWait(200)
+    # ---- A long history (owner report 2026-12-09: the sheet answered late and froze with 100+
+    # notifications from Konsole). The list made a row for every notification: 150 took 1.2 s to
+    # make and each palette change 120 ms. It now makes the history's first rowLimit rows, and "Show
+    # N More Notifications" under them makes the rest until the sheet closes (main.qml clears
+    # notif.showAllRows then).
+    notif = backend.property("notif")
+    lst = root.findChild(QObject, "list")
+    more = lst.findChild(QObject, "moreNotifications")
+
+    # (The list's count is the history's rows, group headers too; notif.count is not.)
+
+    def burst(app, entry, first, last):
+        sender = subprocess.Popen(["bash", "-c",
+            "for i in $(seq %d %d); do busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications "
+            "org.freedesktop.Notifications Notify susssasa{sv}i '%s' 0 utilities-terminal \"Long history $i\" "
+            "'A notification of a long burst' 0 1 desktop-entry s %s 5000 >/dev/null; done" % (first, last, app, entry)])
+        return sender
+
+    def empty_history():
+        # Clear all leaves jobs and resident notifications: the earlier sections' clients end, then
+        # their rows are closed one by one (row 0 at a time; a group header closes its group).
+        for proc in clients:
+            if proc.poll() is None:
+                proc.stdin.close()
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and (lst.property("count") or any(p.poll() is None for p in clients)):
+            if lst.property("count"):
+                QMetaObject.invokeMethod(notif, "close", Q_ARG("int", 0))
+            QTest.qWait(100)
+        check(lst.property("count") == 0 and root.sheetRowCount() == 0, "the history is empty (%r)" % js("rows"))
+
+    def more_text():
+        return str(more.property("text")) if more is not None and more.property("visible") else None
+
+    empty_history()
+    sender = burst("Notify test", "org.plasmafusion.notifytest", 1, 40)
+    wait_for(lambda: sender.poll() is not None and lst.property("count") == 41, "the 40 notifications did not arrive",
+             seconds=60)
+    QTest.qWait(300)
+    check(root.sheetRowCount() == 25, "of 41 rows (a header and 40 unread notifications) the sheet makes 25 (%d)"
+          % root.sheetRowCount())
+    check(lst.property("rowLimit") == 25 and js("rows")[:2] == ["group:Notify test", "Long history 40"]
+          and info("Long history 17") is not None and info("Long history 16") is None,
+          "the rows made are the history's first ones (%r)" % js("rows")[:3])
+    check(more_text() == "Show 16 More Notifications", "under them: %r" % more_text())
+    # A notification arriving on top: the rows already made stay (not made again), the last one
+    # goes.
+    check(QMetaObject.invokeMethod(root, "markCard", Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", "Long history 30")),
+          "a card to follow")
+    sender = burst("Notify test", "org.plasmafusion.notifytest", 41, 41)
+    wait_for(lambda: info("Long history 41") is not None and info("Long history 17") is None,
+             "the new notification did not take the first row (%r)" % js("rows")[:3])
+    check(root.sheetRowCount() == 25 and more_text() == "Show 17 More Notifications",
+          "still 25 rows, and 17 not listed (%d, %r)" % (root.sheetRowCount(), more_text()))
+    check(QMetaObject.invokeMethod(root, "sameCard", Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", "Long history 30")),
+          "the rows already made are not made again when one arrives")
+    # A row's calls go to its own notification (the rows' indexes are the history's).
+    click("Long history 41", "closeButton")
+    wait_for(lambda: info("Long history 41") is None, "Close on a row of the limited list did not close it")
+    wait_for(lambda: info("Long history 17") is not None, "the next row did not move up into the 25")
+    check(root.sheetRowCount() == 25 and info("Long history 40") is not None and more_text() == "Show 16 More Notifications",
+          "Close closes that notification, the next one is made (%d, %r)" % (root.sheetRowCount(), more_text()))
+    check(QMetaObject.invokeMethod(root, "sameCard", Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", "Long history 30")),
+          "the rows already made are not made again when one goes")
+    # The button from the keyboard (the window is shorter than 25 rows).
+    QMetaObject.invokeMethod(more, "forceActiveFocus")
+    QTest.keyClick(view, Qt.Key_Return)
+    wait_for(lambda: root.sheetRowCount() == 41, "Show More did not make the rest of the rows (%d)" % root.sheetRowCount())
+    check(more_text() is None and info("Long history 1") is not None, "every row made, the button is gone")
+    notif.setProperty("showAllRows", False)
+    wait_for(lambda: root.sheetRowCount() == 25, "the limit did not come back with showAllRows off (%d)" % root.sheetRowCount())
+    check(True, "showAllRows off (the sheet closed): 25 rows again")
+    # The list does not end on an app's header without its notifications: another app's group on
+    # row 24 (its header) and 25-26 (its notifications) leaves 24 rows made.
+    empty_history()
+    sender = burst("Other test", "org.plasmafusion.notifyother", 101, 102)
+    wait_for(lambda: sender.poll() is not None and lst.property("count") == 3, "the other app's notifications did not arrive")
+    sender = burst("Notify test", "org.plasmafusion.notifytest", 1, 23)
+    wait_for(lambda: sender.poll() is not None and lst.property("count") == 27, "the 23 notifications did not arrive",
+             seconds=60)
+    QTest.qWait(300)
+    check(root.sheetRowCount() == 24 and "group:Other test" not in js("rows") and more_text() == "Show 2 More Notifications",
+          "a group header on the last row waits with its notifications (%d, %r)" % (root.sheetRowCount(), more_text()))
+    # The other app's group moves to the top with its third notification (rows 0-3): the rows made
+    # are the history's first 25 again, down to the 20th card of the first app. (The history model
+    # remakes every row for a group's move, with the list as it was too: all of them then.)
+    sender = burst("Other test", "org.plasmafusion.notifyother", 103, 103)
+    wait_for(lambda: info("Long history 103") is not None and info("Long history 3") is None,
+             "the moved group did not take the first rows (%r)" % js("rows")[:5])
+    check(js("rows")[:5] == ["group:Other test", "Long history 103", "Long history 102", "Long history 101", "group:Notify test"]
+          and root.sheetRowCount() == 25 and info("Long history 4") is not None
+          and more_text() == "Show 3 More Notifications",
+          "after a group's move the first 25 rows are made (%d, %r)" % (root.sheetRowCount(), more_text()))
+    empty_history()
     print(f"Notification cards: {checks} checks, 0 failures")
 finally:
     for proc in clients:

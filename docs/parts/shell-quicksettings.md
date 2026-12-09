@@ -233,7 +233,7 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/ui/NotificationEntry.qml one row of the history: an app's group header or a card,
                                     and "Show N More" (the sheet and the Notification Centre)
   contents/ui/NotificationList.qml  the sheet's history rows as a Column, with their add and move
-                                    transitions
+                                    transitions; its first 25 rows, then "Show N More Notifications"
   contents/ui/ProfilesPage.qml      Power mode chooser (the Power mode tile's chevron)
   contents/ui/PowerPage.qml         Keep awake durations and the sleep blockers (the tile's chevron)
   contents/ui/ClipboardPage.qml     the clipboard sheet: search, All / Starred, the list, editor, QR code
@@ -1337,6 +1337,43 @@ the row at the top of the view in place. A private
 session (KWin 6.7.5, 2880x1800 at 150 %, the notifications sent while the sheet is open) showed the
 overlap with the old list and clean rows with this one, also after closing and opening the sheet
 again.
+
+### A long history (2026-12-09)
+
+Owner report (archhost, Plasma 6.8.4): with 100+ notifications in the history (Konsole's, from long
+builds) the sheet's quick settings answered late or froze. The Column above made a row for every
+notification, and every row follows the palette: in an offscreen measurement (Qt 6.12.1) a list of
+150 notifications took 1.2 s to make and each palette change (the Dark style tile) 108-134 ms, 300
+took 2.9 s and 227-257 ms.
+
+The list now makes the history's first 25 rows (`NotificationList.qml` `rowLimit`), and under them
+**Show N More Notifications** (the notifications not listed, group headers left out) makes the rest;
+closing the sheet limits it again (`main.qml` clears `notif.showAllRows`). The rows made are a
+DelegateModel group kept as the history's first rows, so a row's index stays its row in the history
+(the rows' Close, actions and group calls use it), and the rows already made stay when a
+notification arrives or goes. When an app's group moves to the top (a new notification of an app
+further down), the history model remakes every row - with the list as it was too, then all of them.
+The list does not end on an app's group header: its notifications would be after the limit, so it
+waits with them. After the change, the same measurement: 215 ms and 22-27 ms with 150 notifications,
+251 ms and 23-27 ms with 300. The tablet Notification Centre is unchanged (its ListView makes only
+the rows it shows).
+
+In a Plasma session (container, Fedora 44, Plasma 6.8.4, 1920x1200), 150 Konsole notifications sent
+under Do Not Disturb so that they go to the history without popups, a probe read a property of
+plasmashell's `/PlasmaShell` every 50 ms (Qt D-Bus answers that on the main thread). Toggling Dark
+style twice with the sheet open held the main thread 468 and 743 ms with the list as it was, 368
+and 353 ms with this one, about what it takes with 5 notifications (320-420 ms: the look-and-feel
+switch itself); opening the sheet 169 ms, now 68 ms. The sheet lists the header and 24 cards, then
+**Show 126 More Notifications**. (Sent without Do Not Disturb, the notifications wait in the popups'
+queue and the history lists none of them for minutes: that measures the popups, not this list.)
+
+`tests/notifications_card_test.py` (A long history): 40 notifications of one app make 25 rows (the
+header and the 24 newest) and **Show 16 More Notifications**; one arriving on top takes the first
+row, the 25th goes and a row already made is the same item; Close on the new row closes that
+notification, the next one moves up and the rows made stay; the button from the keyboard makes all
+41 rows; the limit comes back with `showAllRows` off; another app's header on row 24 is not made,
+and when that app's group moves to the top with a new notification the first 25 rows are made.
+Red run: with the list as it was, 41 of 41 rows are made.
 
 ### Configure
 

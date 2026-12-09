@@ -1084,6 +1084,15 @@ Item {
         function lastInGroup(row: int, revision: int): bool {
             return s ? s.lastInGroup(row, revision) : false;
         }
+        // The sheet's list makes every row, not only its first ones (NotificationList.qml, "Show N
+        // More Notifications"); closing the sheet puts the limit back (main.qml).
+        property bool showAllRows: false
+        function isGroupRow(row: int): bool {
+            return s ? s.isGroupRow(row) : false;
+        }
+        function notificationsFrom(row: int, revision: int): int {
+            return s ? s.notificationsFrom(row, revision) : 0;
+        }
         function setGroupExpanded(row: int, expanded: bool) {
             if (s) {
                 s.setGroupExpanded(row, expanded);
