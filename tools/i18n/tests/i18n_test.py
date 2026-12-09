@@ -203,6 +203,28 @@ def test_extractor_failure_modes() -> None:
         check(res.returncode != 0 and "unknown translation domain" in res.stderr.lower(),
               "extractor rejects po/<lang>/ catalogs for unknown domains")
 
+        # A valid catalogue passes the check, and the check writes nothing beside the null device:
+        # msgfmt --strict adds .mo to the output name, so "-o /dev/null" asked for /dev/null.mo,
+        # which a user may not create (the check failed) and root silently created (it passed).
+        po_bad.unlink()
+        po_good = r_ok / "po/de/plasmafusion.po"
+        po_good.parent.mkdir(parents=True, exist_ok=True)
+        po_good.write_text(
+            'msgid ""\nmsgstr ""\n'
+            '"Project-Id-Version: plasma-fusion\\n"\n"PO-Revision-Date: 2026-12-09 00:00+0000\\n"\n'
+            '"Last-Translator: Test <test@example.invalid>\\n"\n"Language-Team: German\\n"\n"Language: de\\n"\n'
+            '"MIME-Version: 1.0\\n"\n"Content-Type: text/plain; charset=UTF-8\\n"\n'
+            '"Content-Transfer-Encoding: 8bit\\n"\n"Plural-Forms: nplurals=2; plural=(n != 1);\\n"\n\n'
+            'msgid "Seed"\nmsgstr "Saat"\n',
+            encoding="utf-8",
+        )
+        beside_null = pathlib.Path(os.devnull + ".mo")
+        was_there = beside_null.exists()
+        res = subprocess.run([sys.executable, str(EXTRACT), "--repo", str(r_ok), "--check"], capture_output=True, text=True, timeout=30)
+        check(res.returncode == 0, "extractor accepts a valid po/<lang>/ catalog", res.stderr.strip())
+        check(was_there or not beside_null.exists(),
+              "the catalog check writes no file beside the null device (" + str(beside_null) + ")")
+
 
 def test_gettext_mo_roundtrip() -> None:
     msgfmt = shutil.which("msgfmt")
