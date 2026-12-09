@@ -182,7 +182,10 @@ cropped by the wallpaper. The same action is in System Settings > Plasma Fusion 
 this screen": it opens the file dialog, runs the fit and points the wallpaper at the result. The fit
 runs in the background with the page busy (System Settings stays usable; a fit is stopped after 30
 minutes), and leaving the page stops it: the tool stops its encoder and removes the unfinished copy. It refuses when the file cannot be decoded locally, and it verifies
-what it wrote — an encoder can exit successfully having produced nothing.
+what it wrote — an encoder can exit successfully having produced nothing: ffprobe must succeed on
+the copy and name the screen's size among its lines (its whole answer is read before the size is
+looked for), and the copy must last longer than half a second; otherwise the copy is removed and the
+command fails.
 
 Codec support is the distribution's, not Fusion's. On Fedora 44 with stock packages, H.264 decodes in
 software through openh264, so it works but costs CPU; HEVC does not decode at all, and ffmpeg-free
