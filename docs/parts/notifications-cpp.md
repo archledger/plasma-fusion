@@ -21,7 +21,7 @@ if a Qt upgrade cannot satisfy the applet's private Qt ABI, rebuild the optional
 it so the update can proceed. The startup gate does not affect package resolution.
 
 The spec builds the RPM from Fedora 44 on (its `notifications` build option). The copy needs the
-build floors of its Plasma 6.8.3 source, Qt 6.11 and Plasma 6.8; a Fedora 43 build, on Qt 6.10 and
+build floors of its Plasma 6.8.4 source, Qt 6.11 and Plasma 6.8; a Fedora 43 build, on Qt 6.10 and
 Plasma 6.7, leaves it out and builds every other part. `tools/tests/packages/fedora.sh --spec-only`
 checks the parsed spec for Fedora 43, 44 and 45.
 
@@ -43,7 +43,7 @@ checks the parsed spec for Fedora 43, 44 and 45.
   directory the guard resolved, so the string checked is the string installed. A link at the
   plugin's own path is refused too: the install would replace the link with the copy. The
   directory is absolute, so `cmake --install --prefix` does not move the plugin; `DESTDIR` works.
-- A `built-against` record naming the Plasma version of the source (`6.8.3`), the Plasma version
+- A `built-against` record naming the Plasma version of the source (`6.8.4`), the Plasma version
   the build found and the Qt version, beside the records of the other compiled parts.
 - The banner keyboard triage of `SPEC-notification-triage.md`, added to the stock applet in
   marked changes (below). Nothing else about the applet changes.
@@ -63,8 +63,18 @@ rule keeps the feature off at another version. On its own it would leave the cop
 feature off, so it does not replace the gate. The build's minimum versions are floors, not exact
 pins: a newer Plasma in the build root must not fail the build, because the gate, not the build,
 decides whether the copy is used. The floors are those of the stock source's own build, Qt 6.11
-and Frameworks 6.30 (plasma-workspace v6.8.3, `CMakeLists.txt`): what a system needs to build it
+and Frameworks 6.30 (plasma-workspace v6.8.4, `CMakeLists.txt`): what a system needs to build it
 at all.
+
+A new Plasma version needs the copy moved with it, or the gate keeps the stock applet on every
+system that has it. `packaging/check-version.sh` (the `build` workflow) fails while
+`PF_NOTIFICATIONS_PLASMA_SOURCE_VERSION` is not the `plasma-workspace` of
+`packaging/tested-versions.txt`, so raising the tested version raises the copy in the same
+change. To move it: compare each file in `UPSTREAM-FILES` with the new tag's
+`applets/notifications` (outside the lines marked "Plasma Fusion" they must be the same), take
+over upstream's changes, keep the marked ones, set the version, and run the part's suites. From
+v6.8.3 to v6.8.4 upstream changed no file there (`git diff v6.8.3 v6.8.4 -- applets/notifications`
+is empty), so only the version moved.
 
 ## Banner keyboard triage
 
