@@ -89,7 +89,10 @@ Deviations from the board:
   its own stack); the slot carries the login's messages (`sddm.informationMessage`, `loginFailed`)
   and `keyboard.capsLock` draws the board's "Caps Lock is on";
 - the power buttons appear only where the daemon allows them (`canSuspend`/`canReboot`/`canPowerOff`),
-  so `sddm-greeter-qt6 --test-mode` renders without them (it reports every capability false);
+  so `sddm-greeter-qt6 --test-mode` renders without them (it reports every capability false). Each
+  keeps the board's 52 px unless its label is more than 12 px wider: a label may reach 6 px into the
+  18 px gap on each side, so a translation's longer labels ("Neu starten", "Herunterfahren") widen
+  their buttons instead of running into each other, and English keeps the board's spacing;
 - the board's 12.5 px and 11.5 px labels are drawn at 13 px and 12 px (`font.pixelSize` is an int);
 - with no users in `userModel` (a container, `--test-mode`) the card asks for a name, which the
   board shows as a user row.

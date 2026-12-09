@@ -46,7 +46,10 @@ Item {
         property string glyph: ""
         property bool danger: false
         signal triggered()
-        width: 52
+        // The board's 52 px, wider only for a label more than 12 px wider than that: a label may
+        // reach 6 px into the 18 px gap on each side, so neighbours keep at least 6 px between them,
+        // and English (the longest, "Shut down", about 62 px) keeps the board's spacing exactly.
+        width: Math.max(52, labelText.implicitWidth - 12)
         height: 66
 
         Rectangle {
@@ -80,13 +83,15 @@ Item {
                     ctx.lineJoin = "round";
                     const c = 9;
                     if (button.glyph === "power") {
-                        // The board's path M12 3v9 M6.3 6.3a8 8 0 1 0 11.4 0 at 24 -> 18
+                        // The board's path M12 3v9 M6.3 6.3a8 8 0 1 0 11.4 0 at 24 -> 18: the stem,
+                        // and the large arc from the top left round the bottom to the top right
+                        // (angles grow clockwise on a canvas, so the 270 degrees run anticlockwise).
                         ctx.beginPath();
                         ctx.moveTo(c, 2.25);
                         ctx.lineTo(c, 9);
                         ctx.stroke();
                         ctx.beginPath();
-                        ctx.arc(c, c, 6, Math.PI * 0.75 - Math.PI, Math.PI * 0.25);
+                        ctx.arc(c, c, 6, -Math.PI * 0.75, -Math.PI * 0.25, true);
                         ctx.stroke();
                     } else if (button.glyph === "restart") {
                         // The board's path M20 12a8 8 0 1 1-2.3-5.7 M20 4v5h-5
@@ -120,6 +125,7 @@ Item {
             }
         }
         Text {
+            id: labelText
             anchors.top: parent.top
             anchors.topMargin: 50
             anchors.horizontalCenter: parent.horizontalCenter
