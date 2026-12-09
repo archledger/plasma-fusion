@@ -55,6 +55,7 @@ case "$cmd" in
           echo 'no plasma-fusion package'
         fi ;;
       *'sh ~/install.sh --yes'*) [ "$FAULT" != install ] ;;
+      *'plasma-fusion restore'*) [ "$FAULT" != uninstall ] ;;
       *'sh ~/install.sh --dry-run'*) [ "$FAULT" != dry ] ;;
       *'sh ~/install.sh uninstall --yes'*) [ "$FAULT" != uninstall ] ;;
       *'curl -fsS -O http://10.0.2.2:8088/arch/PKGBUILD'*) [ "$FAULT" != prerequisites ] ;;
@@ -80,7 +81,7 @@ DROPIN = "vmhome/.config/systemd/user/kde-baloo.service.d/kde-bug-524392.conf"
 
 
 class VMCleanupTest(unittest.TestCase):
-    def run_vm(self, fault):
+    def run_vm(self, fault, lane=None):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             root = home / "repo/tools/tests/release-vm"
@@ -98,7 +99,7 @@ class VMCleanupTest(unittest.TestCase):
             (home / "vmbin").mkdir()
             (home / "vmbin/systemctl").write_text(SYSTEMCTL)
             (home / "vmbin/systemctl").chmod(0o755)
-            lane = "aur" if fault == "prerequisites" else "copr"
+            lane = lane or ("aur" if fault == "prerequisites" else "copr")
             result = subprocess.run(["bash", str(root / "vmtest.sh"), "test", lane], capture_output=True, text=True,
                 env={**os.environ, "PF_VM_HOME": directory, "PF_PUBLIC": "0" if lane == "aur" else "1", "FAULT": fault,
                      "PF_AFTER_LOGIN": "FAULT_HOOK" if fault == "hook" else "",
@@ -205,6 +206,16 @@ class VMCleanupTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("test system: the user's widget style is Fusion", result.stdout)
         self.assertIn("packages: the installer's seven", result.stdout)
+        self.assertIn("widget style after the login: PlasmaFusion", result.stdout)
+        self.assertIn("widget style after the uninstall: Fusion", result.stdout)
+
+    def test_nixos_skips_the_package_checks_not_the_style(self):
+        # NixOS's module brings the parts: no package listing after the login, none left to count
+        # after the restore; the widget style is checked as on every system.
+        result, calls, locked, preserved = self.run_vm("none", lane="nix")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("packages: the installer's seven", result.stdout)
+        self.assertNotIn("FAIL", result.stdout)
         self.assertIn("widget style after the login: PlasmaFusion", result.stdout)
         self.assertIn("widget style after the uninstall: Fusion", result.stdout)
 
