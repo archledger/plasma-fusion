@@ -1267,10 +1267,20 @@ check "s9: dpkg: no style fallback recorded" bash -c '! grep -q "^style" "$1" 2>
 printf 'kf=6.32.0\nqt=6.11.1\n' >"$BASE/s9-data/plasma-fusion/built-against/style"
 gate login
 check "s9: dpkg: a style built against Qt 6.11.1 falls back to Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
-# Two binaries of Qt at different versions (a half-done upgrade): not the one Qt the style needs.
 printf 'kf=6.32.0\nqt=6.11.2\n' >"$BASE/s9-data/plasma-fusion/built-against/style"
 gate login
 check "s9: dpkg: back on Qt 6.11.2+dfsg, the style is on again" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+# Debian's +really form names an older Qt under a newer number: not the Qt the style was built for.
+dpkg_status 6.7.4
+echo 'installed kf6-kconfig=6.32.0-1' >>"$FB/dpkg/lines"
+sed -i 's/^installed qt6-base=.*/installed qt6-base=6.11.2+really6.11.1+dfsg-1/' "$FB/dpkg/lines"
+gate login
+check "s9: dpkg: Qt 6.11.2+really6.11.1 is not taken for 6.11.2" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+dpkg_status 6.7.4
+echo 'installed kf6-kconfig=6.32.0-1' >>"$FB/dpkg/lines"
+gate login
+check "s9: dpkg: back on Qt 6.11.2+dfsg again" [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+# Two binaries of Qt at different versions (a half-done upgrade): not the one Qt the style needs.
 dpkg_status 6.7.4
 printf '%s\n' 'installed kf6-kconfig=6.32.0-1' 'installed qt6-base=6.11.3+dfsg-1' >>"$FB/dpkg/lines"
 gate login

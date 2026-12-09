@@ -567,6 +567,10 @@ dpkg_case "style on Ubuntu 26.10 (qt6-base 6.11.2+dfsg-4ubuntu2) matches a build
   6.11.2+dfsg-4ubuntu2 6.29.0-0ubuntu1 6.11.2 6.29.0 PlasmaFusion
 dpkg_case "style on Debian built against another Qt (6.11.1) still falls back to Breeze" \
   6.11.2+dfsg-8 6.32.0-1 6.11.1 6.32.0 Breeze
+dpkg_case "style on Debian with Qt 6.11.2+really6.11.1+dfsg (a downgrade) is not taken for Qt 6.11.2" \
+  6.11.2+really6.11.1+dfsg-1 6.32.0-1 6.11.2 6.32.0 Breeze
+dpkg_case "style on Debian with a numbered repack (qt6-base 6.11.2+dfsg1-1) matches Qt 6.11.2" \
+  6.11.2+dfsg1-1 6.32.0-1 6.11.2 6.32.0 PlasmaFusion
 
 # make_backup records prior widgetStyle in BACKUP/info alongside kdeglobals/kdedefaults.
 home=$BASE/style-backup

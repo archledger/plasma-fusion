@@ -790,9 +790,10 @@ greeter_style_abi_ok() {
     GREETER_STYLE_WHY="installed Qt version could not be determined"
     return 1
   fi
-  # Debian and Ubuntu number a repacked upstream tarball 6.11.2+dfsg (dpkg's upstream version):
-  # that is upstream Qt 6.11.2, the version a build records. Only the part after '+' goes.
-  live_qt=${live_qt%%+*}
+  # Debian and Ubuntu number a repacked upstream tarball 6.11.2+dfsg (also +ds or +repack, with a
+  # number or not): that is upstream Qt 6.11.2, the version a build records. Only such a suffix
+  # goes; any other one (6.11.2+really6.11.1, a downgrade) still never matches.
+  [[ ! $live_qt =~ ^(.+)\+(dfsg|ds|repack)[0-9]*$ ]] || live_qt=${BASH_REMATCH[1]}
   if [ "$built_qt" != "$live_qt" ]; then
     GREETER_STYLE_WHY="built against Qt $built_qt, installed Qt is $live_qt"
     return 1
@@ -802,8 +803,6 @@ greeter_style_abi_ok() {
     GREETER_STYLE_WHY="installed KF version could not be determined"
     return 1
   fi
-  # The same for KF (a +dfsg upstream version, as for Qt).
-  live_kf=${live_kf%%+*}
   if [ "$built_kf" != "$live_kf" ]; then
     GREETER_STYLE_WHY="built against KF $built_kf, installed KF is $live_kf"
     return 1
