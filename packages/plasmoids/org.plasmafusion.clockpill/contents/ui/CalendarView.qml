@@ -545,36 +545,77 @@ FocusScope {
             showSeconds: view.showSeconds
             timeFormat: view.worldTimeFormat
         }
-        RowLayout {
+        // The actions share the row while every label fits its share; otherwise they go one under
+        // another at full width, so that a translation's longer labels are never cut or drawn over a
+        // neighbour (German, with KOrganizer present: three labels of 15 to 21 letters).
+        GridLayout {
+            id: footerActions
             Layout.fillWidth: true
             Layout.topMargin: m.px(10)
-            spacing: m.px(6)
+            columnSpacing: m.px(6)
+            rowSpacing: m.px(6)
+            readonly property real labelInset: m.px(8)
+            readonly property var shown: addEventButton.wanted
+                ? [openCalendarButton, addEventButton, settingsButton] : [openCalendarButton, settingsButton]
+            readonly property bool sideBySide: {
+                const share = (width - columnSpacing * (shown.length - 1)) / shown.length;
+                return shown.every(button => button.labelWidth + 2 * labelInset <= share);
+            }
+            columns: sideBySide ? shown.length : 1
             FlatButton {
                 id: openCalendarButton
                 Layout.fillWidth: true
                 Layout.preferredHeight: view.touch ? 44 : m.px(32)
                 enabled: !!view.backend && view.backend.calendarInstalled && !view.backend.busy
                 label: i18nc("@action:button", "Open calendar")
+                readonly property real labelWidth: openCalendarText.implicitWidth
                 onTriggered: view.backend.openCalendar(false)
-                FusionText { anchors.centerIn: parent; metrics: m; px: 11.5; color: view.textColor; text: openCalendarButton.label }
+                FusionText {
+                    id: openCalendarText
+                    anchors.fill: parent
+                    anchors.leftMargin: footerActions.labelInset
+                    anchors.rightMargin: footerActions.labelInset
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                    metrics: m; px: 11.5; color: view.textColor; text: openCalendarButton.label
+                }
             }
             FlatButton {
                 id: addEventButton
                 Layout.fillWidth: true
                 Layout.preferredHeight: view.touch ? 44 : m.px(32)
-                visible: !!view.backend && view.backend.korganizerAvailable
+                readonly property bool wanted: !!view.backend && view.backend.korganizerAvailable
+                visible: wanted
                 enabled: visible && !view.backend.busy
                 label: i18nc("@action:button", "Add event")
+                readonly property real labelWidth: addEventText.implicitWidth
                 onTriggered: view.backend.openCalendar(true)
-                FusionText { anchors.centerIn: parent; metrics: m; px: 11.5; color: view.textColor; text: addEventButton.label }
+                FusionText {
+                    id: addEventText
+                    anchors.fill: parent
+                    anchors.leftMargin: footerActions.labelInset
+                    anchors.rightMargin: footerActions.labelInset
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                    metrics: m; px: 11.5; color: view.textColor; text: addEventButton.label
+                }
             }
             FlatButton {
                 id: settingsButton
                 Layout.fillWidth: true
                 Layout.preferredHeight: view.touch ? 44 : m.px(32)
                 label: i18nc("@action:button", "Calendar settings")
+                readonly property real labelWidth: settingsText.implicitWidth
                 onTriggered: view.setupRequested()
-                FusionText { anchors.centerIn: parent; metrics: m; px: 11.5; color: view.textColor; text: settingsButton.label }
+                FusionText {
+                    id: settingsText
+                    anchors.fill: parent
+                    anchors.leftMargin: footerActions.labelInset
+                    anchors.rightMargin: footerActions.labelInset
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                    metrics: m; px: 11.5; color: view.textColor; text: settingsButton.label
+                }
             }
         }
     }

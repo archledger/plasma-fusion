@@ -25,6 +25,9 @@ Item {
     property string actionError: ""
     property bool busy: false
     property bool korganizerAvailable: false
+    // Set once the application probe has answered, either way (its "false" changes nothing to
+    // watch, so the tests wait for this before they set korganizerAvailable themselves).
+    property bool calendarAppChecked: false
     readonly property string error: actionError || calendar.errorMessage
     readonly property bool calendarInstalled: ApplicationIntegration.calendarInstalled
     readonly property string calendarName: ApplicationIntegration.calendarApplicationName
@@ -83,7 +86,8 @@ Item {
         DBus.SessionBus.asyncCall({ service: "org.freedesktop.DBus", path: "/org/freedesktop/DBus",
             iface: "org.freedesktop.DBus", member: "ListActivatableNames" }, reply => {
                 backend.korganizerAvailable = Array.from(reply.value || []).indexOf("org.kde.korganizer") !== -1;
-            }, () => { backend.korganizerAvailable = false; });
+                backend.calendarAppChecked = true;
+            }, () => { backend.korganizerAvailable = false; backend.calendarAppChecked = true; });
     }
     function refresh(): void {
         const model = calendar.daysModel;

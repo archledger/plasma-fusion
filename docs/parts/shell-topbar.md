@@ -114,6 +114,12 @@ KOrganizer's D-Bus service is installed and opens its native editor. The editor'
 follows KOrganizer's own current-view defaults and remains editable; Fusion does not save an event
 until the user confirms it there. Browsing dates works without a calendar app or provider.
 
+The footer's actions share one row while every label, with an 8 px inset on each side, fits its
+share of the row; otherwise they go one under another at full width, so that a translation's longer
+labels are never cut or drawn over a neighbour. With KOrganizer present, the three English labels
+already go one under another in a Fedora 44 session; the usual two (no calendar application) stay
+side by side. A label elides only as a last resort, in a column too narrow for it.
+
 Regression checks (Qt/PySide6, offscreen and a private bus):
 
 ```sh
@@ -129,7 +135,9 @@ cover click/keyboard selection and touch targets. Real PIM integration was verif
 Fedora VM with synthetic timed/all-day/recurring events, provider/resource settings and the native
 event editor. The backend keeps pending editor calls alive when the popup loses focus. The view
 checks also cover the adapter's lifetime: it unloads when the popup closes, stays loaded while a
-call it made is running, and unloads with no binding loop.
+call it made is running, and unloads with no binding loop; and the footer: the two actions side by
+side, three with every label inside its own width and none overlapping or past the popup's edge,
+and German's three one under another.
 
 ### `org.plasmafusion.appname`
 
