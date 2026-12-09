@@ -74,9 +74,16 @@ relogin() {
   wait_plasma
 }
 shot() { vm shot "$name" "$OUT/$1.png" >/dev/null && log "screenshot $1"; }
-# The installed plasma-fusion packages, one name a line, from whichever package database there is;
-# fails (no output) when there is none.
-PF_PACKAGES='(rpm -qa --qf "%{NAME}\n" 2>/dev/null; pacman -Qq 2>/dev/null; dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" 2>/dev/null | awk "\$1 == \"ii\" {print \$2}") | grep "^plasma-fusion"'
+# The installed plasma-fusion packages, one name a line, from the lane's package database: an
+# empty list when there is none, a failure when the database cannot be read (pf's shell is bash).
+# NixOS's module brings the parts, so there is nothing to list there.
+case $lane in
+  copr) PF_PACKAGES='rpm -qa --qf "%{NAME}\n"' ;;
+  aur) PF_PACKAGES='pacman -Qq' ;;
+  ppa | deb) PF_PACKAGES='dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" | awk "\$1 == \"ii\" {print \$2}"' ;;
+  *) PF_PACKAGES='' ;;
+esac
+[ -z "$PF_PACKAGES" ] || PF_PACKAGES="set -o pipefail; $PF_PACKAGES | { grep \"^plasma-fusion\" || true; }"
 
 log "start $name ($lane)"
 vm start "$name" run >/dev/null || { log "FAIL: the VM did not start"; exit 1; }
@@ -224,11 +231,13 @@ log "  rc=$rc"
 [ "$rc" = 0 ] || { log "FAIL: uninstall"; exit "$rc"; }
 relogin
 shot 31-restored
-vm ssh "$name" "$PF_PACKAGES"' || echo "no plasma-fusion package"; grep -h LookAndFeelPackage ~/.config/kdeglobals' >"$OUT/32-after-uninstall.txt" 2>&1
-log "after uninstall: $(tr '\n' ' ' <"$OUT/32-after-uninstall.txt")"
-if [ "$lane" != nix ] && ! grep -qx 'no plasma-fusion package' "$OUT/32-after-uninstall.txt"; then
-  log "FAIL: plasma-fusion packages are left after the uninstall"; exit 1
+vm ssh "$name" 'grep -h LookAndFeelPackage ~/.config/kdeglobals' >"$OUT/32-after-uninstall.txt" 2>&1
+if [ -n "$PF_PACKAGES" ]; then
+  left=$(vm ssh "$name" "$PF_PACKAGES") || { log "FAIL: could not list the packages after the uninstall"; exit 1; }
+  printf '%s\n' "${left:-no plasma-fusion package}" >>"$OUT/32-after-uninstall.txt"
+  [ -z "$left" ] || { log "FAIL: plasma-fusion packages are left after the uninstall: $(tr '\n' ' ' <<<"$left")"; exit 1; }
 fi
+log "after uninstall: $(tr '\n' ' ' <"$OUT/32-after-uninstall.txt")"
 style=$(insession "kreadconfig6 --file kdeglobals --group KDE --key widgetStyle")
 log "widget style after the uninstall: ${style:-unset}"
 [ "$style" = Fusion ] ||

@@ -51,8 +51,8 @@ case "$cmd" in
           [ "$FAULT" != notifications ] || echo plasma-fusion-notifications
         elif [ "$FAULT" = leftover ]; then
           echo plasma-fusion-style
-        else
-          echo 'no plasma-fusion package'
+        elif [ "$FAULT" = unlisted ]; then
+          exit 1
         fi ;;
       *'sh ~/install.sh --yes'*) [ "$FAULT" != install ] ;;
       *'plasma-fusion restore'*) [ "$FAULT" != uninstall ] ;;
@@ -230,7 +230,8 @@ class VMCleanupTest(unittest.TestCase):
                                ("packages", "FAIL: not installed: plasma-fusion-style"),
                                ("notifications", "FAIL: the optional plasma-fusion-notifications was installed"),
                                ("style", "FAIL: the widget style after the login is Breeze, not PlasmaFusion"),
-                               ("leftover", "FAIL: plasma-fusion packages are left after the uninstall"),
+                               ("leftover", "FAIL: plasma-fusion packages are left after the uninstall: plasma-fusion-style"),
+                               ("unlisted", "FAIL: could not list the packages after the uninstall"),
                                ("style-restore",
                                 "FAIL: the uninstall did not give back the user's widget style (Fusion): PlasmaFusion")]:
             with self.subTest(fault=fault):
