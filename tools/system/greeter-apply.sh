@@ -728,7 +728,7 @@ greeter_style_record() {
   return 1
 }
 greeter_style_pkg_version() { # qt | kf -> prints upstream version or nothing
-  local kind=$1 rpm_pkg pac_pkg dpkg_re nix_re out line n v='' prog='' nosw=/run/current-system/sw
+  local kind=$1 rpm_pkg pac_pkg dpkg_re nix_re out line n d v='' prog='' nosw=/run/current-system/sw
   local -a tmo=()
   command -v timeout >/dev/null 2>&1 && tmo=(timeout 3)
   if [ "$kind" = qt ]; then
@@ -741,12 +741,13 @@ greeter_style_pkg_version() { # qt | kf -> prints upstream version or nothing
   elif command -v pacman >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" pacman -Q "$pac_pkg" 2>/dev/null) && [ -n "$out" ]; then
     v=${out#* }; v=${v#*:}; v=${v%%-*}
   elif command -v dpkg-query >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" dpkg-query -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n' 2>/dev/null); then
+    # Every installed version, once: binaries of one source at two versions (a half-done upgrade)
+    # give a list, which never matches one build.
     while IFS= read -r line; do
-      if [[ $line =~ ^$dpkg_re ]]; then
-        v=${line#*=}; v=${v#*:}; [[ $v != *-* ]] || v=${v%-*}
-        if [ "$kind" = kf ] && [[ ! $v =~ ^[6-9]\.[0-9] ]]; then v=''; continue; fi
-        break
-      fi
+      [[ $line =~ ^$dpkg_re ]] || continue
+      d=${line#*=}; d=${d#*:}; [[ $d != *-* ]] || d=${d%-*}
+      if [ "$kind" = kf ] && [[ ! $d =~ ^[6-9]\.[0-9] ]]; then continue; fi
+      [[ ,$v, == *",$d,"* ]] || v+=${v:+,}$d
     done <<<"$out"
   elif { prog=$(command -v nix-store 2>/dev/null) || { [ -x "$nosw/bin/nix-store" ] && prog=$nosw/bin/nix-store; }; } &&
       out=$(LC_ALL=C "${tmo[@]}" "$prog" --query --requisites "$nosw" 2>/dev/null); then
@@ -792,8 +793,16 @@ greeter_style_abi_ok() {
   fi
   # Debian and Ubuntu number a repacked upstream tarball 6.11.2+dfsg (also +ds or +repack, with a
   # number or not): that is upstream Qt 6.11.2, the version a build records. Only such a suffix
-  # goes; any other one (6.11.2+really6.11.1, a downgrade) still never matches.
-  [[ ! $live_qt =~ ^(.+)\+(dfsg|ds|repack)[0-9]*$ ]] || live_qt=${BASH_REMATCH[1]}
+  # goes, from each version of a list (two installed Qt versions, which so still never match one
+  # build); any other one (6.11.2+really6.11.1, a downgrade) never matches.
+  local qv stripped=''
+  local -a qvs=()
+  IFS=, read -r -a qvs <<<"$live_qt"
+  for qv in "${qvs[@]}"; do
+    [[ ! $qv =~ ^(.+)\+(dfsg|ds|repack)[0-9]*$ ]] || qv=${BASH_REMATCH[1]}
+    stripped+=${stripped:+,}$qv
+  done
+  live_qt=$stripped
   if [ "$built_qt" != "$live_qt" ]; then
     GREETER_STYLE_WHY="built against Qt $built_qt, installed Qt is $live_qt"
     return 1

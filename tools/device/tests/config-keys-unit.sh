@@ -538,14 +538,14 @@ cat >"$dpkg_bin/dpkg-query" <<'EOF'
 cat "$STUB_DPKG"
 EOF
 chmod +x "$dpkg_bin/dpkg-query"
-dpkg_case() { # DESC QT-REVISION KF-REVISION RECORD-QT RECORD-KF WANT
+dpkg_case() { # DESC QT-REVISION KF-REVISION RECORD-QT RECORD-KF WANT [ANOTHER-QT-REVISION]
   local desc=$1 home
   home=$BASE/style-dpkg-$((PASS + FAIL))
   mkdir -p "$home/plugins/styles" "$home/data/plasma-fusion/built-against" "$home/kdedefaults"
   : >"$home/plugins/styles/plasmafusionstyle.so"
   printf 'kf=%s\nqt=%s\n' "$5" "$4" >"$home/data/plasma-fusion/built-against/style"
   printf '%s\n' 'installed bash=5.3-1' "installed qt6-base=$2" "installed qt6-base=$2" \
-    'config-files kf6-kconfig=6.20.0-1' "installed kf6-kconfig=$3" >"$home/dpkg-lines"
+    'config-files kf6-kconfig=6.20.0-1' "installed kf6-kconfig=$3" ${7:+"installed qt6-base=$7"} >"$home/dpkg-lines"
   kwriteconfig6 --file "$home/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
   got=$(env -i PATH="$dpkg_bin" LC_ALL=C.UTF-8 HOME="$home" XDG_CONFIG_HOME="$home" XDG_CONFIG_DIRS="$home/kdedefaults" \
     XDG_DATA_DIRS="$home/data" QT_PLUGIN_PATH="$home/plugins" PF_STYLE_SYSTEM_PLUGINS="" STUB_DPKG="$home/dpkg-lines" bash -c '
@@ -571,6 +571,8 @@ dpkg_case "style on Debian with Qt 6.11.2+really6.11.1+dfsg (a downgrade) is not
   6.11.2+really6.11.1+dfsg-1 6.32.0-1 6.11.2 6.32.0 Breeze
 dpkg_case "style on Debian with a numbered repack (qt6-base 6.11.2+dfsg1-1) matches Qt 6.11.2" \
   6.11.2+dfsg1-1 6.32.0-1 6.11.2 6.32.0 PlasmaFusion
+dpkg_case "style on Debian mid-upgrade (Qt 6.11.2+dfsg and 6.11.3+dfsg binaries) falls back to Breeze" \
+  6.11.2+dfsg-8 6.32.0-1 6.11.2 6.32.0 Breeze 6.11.3+dfsg-1
 
 # make_backup records prior widgetStyle in BACKUP/info alongside kdeglobals/kdedefaults.
 home=$BASE/style-backup

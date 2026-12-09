@@ -152,7 +152,8 @@ and Ubuntu dpkg's upstream version of a repacked tarball is `6.11.2+dfsg`, so th
 repack suffix (`+dfsg`, `+ds` or `+repack`, with a number or not) from the installed Qt version and
 nothing else: `6.11.2+really6.11.1` (a downgrade) and a list of two installed Qt versions still
 never match (case `s9`). The same comparison is in `fusion-config.sh` (`config-keys-unit.sh`) and in
-`greeter-apply.sh`'s plasma-login-manager probe.
+`greeter-apply.sh`'s plasma-login-manager probe, whose dpkg probes also keep every installed
+version, so Qt's binaries at two versions mid-upgrade keep Breeze there too.
 
 A part switched off because of the Global Theme is switched off once: if the user turns it on
 again under that theme (for example snap layouts under Breeze), it stays on. Parts held off because
