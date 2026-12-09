@@ -266,7 +266,9 @@ What it sets, in order (all idempotent; a second run reports only the theme re-a
    -a <id> --resetLayout`, restart plasmashell again (a system monitor created in a running shell
    shows its bars only after a restart, upstream race in its FullRepresentation.qml). plasmashell
    is restarted through `plasma-plasmashell.service` only when that unit is the shell on this
-   session bus, otherwise with kquitapp6 + `setsid plasmashell` (output in
+   session bus, its start count flushed first (`systemctl --user reset-failed`: the unit allows
+   three starts a minute, and two setup runs in a minute otherwise left no shell;
+   `tools/device/tests/shell-restart-unit.sh`), otherwise with kquitapp6 + `setsid plasmashell` (output in
    `~/.local/state/plasma-fusion/plasmashell.log`). Without a running plasmashell it removes the
    appletsrc so the next start builds the layout. Before `apply_lnf`, `make_backup` saves
    `kdeglobals`, `kdedefaults/`, and `widgetstyle=` in `backup-<UTC>/info`; afterward,
