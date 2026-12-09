@@ -4,8 +4,11 @@
 # shellcheck shell=bash
 #
 # Dynamic workspaces (plasmafusion-workspaces) in a private session. The Fusion setup runs first (its
-# four named workspaces Work, Design, Media, Chat), one window is open on Work, then the user turns
-# the script on (KeepFirst 0) and:
+# four named workspaces Work, Design, Media, Chat), one window is open on Work, then:
+#   0. the user turns the script on as it comes (KeepFirst unset: "Automatic", the workspaces there
+#      when it starts stay): after the start grace all four stay, the empty Media and Chat too; the
+#      script is turned off again;
+# then the user turns it on with KeepFirst 0 and:
 #   1. nothing is removed during the first ten seconds (a session restore's windows look for their
 #      desktops), then the empty ones go except the one after the last occupied: Work, Design;
 #   2. a window moved to the last workspace: a new empty one is added at once, "Workspace 3";
@@ -154,7 +157,17 @@ sleep 4
 info "workspaces before: $(desks), shown: $(shown)"
 shot 00-setup
 
-# ---- 1. turned on: the start grace, then the empty ones go
+# ---- 0. turned on as it comes (KeepFirst unset, "Automatic"): the setup's workspaces stay
+kwriteconfig6 --file kwinrc --group Script-plasmafusion-workspaces --key KeepFirst --delete
+enable true
+loaded=$(qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded plasmafusion-workspaces)
+[ "$loaded" = true ] && pass "the script is loaded with KeepFirst unset" || fail "the script is not loaded with KeepFirst unset ($loaded)"
+# The start grace is ten seconds; past it, with nothing kept, Media and Chat would go (step 1).
+hold_desks "Work|Design|Media|Chat" 14 "KeepFirst unset (Automatic) keeps the workspaces there at the start, empty ones too"
+shot 05-automatic
+enable false
+
+# ---- 1. turned on with KeepFirst 0: the start grace, then the empty ones go
 kwriteconfig6 --file kwinrc --group Script-plasmafusion-workspaces --key KeepFirst 0
 enable true
 loaded=$(qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded plasmafusion-workspaces)
