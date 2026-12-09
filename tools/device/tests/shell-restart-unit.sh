@@ -12,11 +12,15 @@
 # StartLimitIntervalSec=). Test tooling only.
 #
 #   shell-restart-unit.sh BASE
+#
+# BASE is a scratch directory of its own; it is emptied first.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOOL=$HERE/../fusion-config.sh
 BASE=${1:?scratch directory}
-rm -rf "$BASE" && mkdir -p "$BASE/bin" && BASE=$(cd "$BASE" && pwd)
+BASE=$(realpath -m -- "$BASE")
+case $BASE in / | /tmp | "$HOME" | "$HERE"* | "$(realpath -m -- "$HERE/../../..")") echo "give a scratch directory of its own, not $BASE" >&2; exit 2 ;; esac
+rm -rf "${BASE:?}" && mkdir -p "$BASE/bin"
 PASS=0 FAIL=0
 ok() { PASS=$((PASS + 1)); echo "PASS $*"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $*"; }
