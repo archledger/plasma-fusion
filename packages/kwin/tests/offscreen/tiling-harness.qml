@@ -797,6 +797,9 @@ Item {
     // height (a master/stack column; the stack's gaps between).
     property var hotplugTiles: []
     property double hotplugSince: 0
+    property var hotplugApply: null
+    property int hotplugRefused: 0
+    property int hotplugCalls: 0
     function tilesFit(tiles, area) {
         const rects = tiles.map(w => w.frameGeometry);
         const inside = rects.every(r => r.x >= area.x - 1 && r.y >= area.y - 1
@@ -3893,9 +3896,10 @@ Item {
                         hotplugSince = Date.now();
                     } },
                     // Later, as in a session: past the script's settling pass for the windows that
-                    // opened (one second; it reconciles the layout) and whatever the choice queued.
+                    // opened (one second; it reconciles the layout, so it must have run, not only
+                    // be due) and whatever the choice queued.
                     { name: "the work area moves under the Master/Stack tiles",
-                      until: () => Date.now() - hotplugSince > 1500,
+                      until: () => Date.now() - hotplugSince > 1500 && script.settling.length === 0,
                       run: () => {
                         ws.maximizeArea = Qt.rect(0, 34, 1440, 820);
                         const bottom = hotplugTiles.reduce((a, b) => b.frameGeometry.y > a.frameGeometry.y ? b : a);
@@ -3903,8 +3907,58 @@ Item {
                         bottom.frameGeometry = Qt.rect(g.x, g.y - 46, g.width, g.height);
                         bottom.requestedGeometry = bottom.frameGeometry;
                     } },
+                    // A layout KWin refuses on the new area is tried once from a frame change, not
+                    // again on each one after it.
                     { name: "the Master/Stack tiles fit the work area that moved",
                       until: () => tilesFit(hotplugTiles, ws.maximizeArea),
+                      run: () => {
+                        hotplugApply = facade.applyWorkspaceLayout;
+                        facade.applyWorkspaceLayout = () => {
+                            facadeCalls = facadeCalls.concat([{ op: "applyWorkspaceLayout", refused: true }]);
+                            return 2;
+                        };
+                        ws.maximizeArea = Qt.rect(0, 34, 1440, 780);
+                        const g = hotplugTiles[1].frameGeometry;
+                        hotplugTiles[1].frameGeometry = Qt.rect(g.x, g.y, g.width, g.height - 1);
+                        hotplugSince = Date.now();
+                    } },
+                    { name: "a refused layout is tried once, then left for that area",
+                      until: () => Date.now() - hotplugSince > 200,
+                      run: () => {
+                        hotplugRefused = facadeCalls.filter(c => c.refused).length;
+                        if (hotplugRefused !== 1) {
+                            fail("a frame change tries the layout on the moved area once: " + hotplugRefused);
+                        }
+                        const g = hotplugTiles[2].frameGeometry;
+                        hotplugTiles[2].frameGeometry = Qt.rect(g.x, g.y, g.width, g.height - 1);
+                        hotplugSince = Date.now();
+                    } },
+                    // Not under a window the user is moving: the end of the drag asks again.
+                    { name: "a refused layout is not tried again on the same area",
+                      until: () => Date.now() - hotplugSince > 200,
+                      run: () => {
+                        if (facadeCalls.filter(c => c.refused).length !== hotplugRefused) {
+                            fail("another frame change must not try the refused layout again");
+                        }
+                        facade.applyWorkspaceLayout = hotplugApply;
+                        hotplugCalls = calls("applyWorkspaceLayout").length;
+                        hotplugTiles[1].interactiveMoveResizeStarted();
+                        ws.maximizeArea = Qt.rect(0, 34, 1440, 760);
+                        const g = hotplugTiles[2].frameGeometry;
+                        hotplugTiles[2].frameGeometry = Qt.rect(g.x, g.y, g.width, g.height - 1);
+                        hotplugSince = Date.now();
+                    } },
+                    { name: "no layout under a window being moved",
+                      until: () => Date.now() - hotplugSince > 200,
+                      run: () => {
+                        if (calls("applyWorkspaceLayout").length !== hotplugCalls) {
+                            fail("the desktop must not be laid out under a window being moved");
+                        }
+                        hotplugTiles[1].interactiveMoveResizeFinished();
+                        hotplugSince = Date.now();
+                    } },
+                    { name: "the end of the drag lays the desktop out on its area",
+                      until: () => calls("applyWorkspaceLayout").length > hotplugCalls,
                       run: () => {
                         expectLayout(choose(164, "floating", d2), "floating");
                         ws.maximizeArea = Qt.rect(0, 34, 1440, 866);

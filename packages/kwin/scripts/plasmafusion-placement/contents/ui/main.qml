@@ -811,17 +811,20 @@ Item {
             }
             if (w.interactiveMoveResizeStarted) {
                 entry.onUserMove = () => {
+                    entry.dragging = true;
                     if (tiler.session.persistent && tiler.session.master === w) {
                         entry.userMoveSession = tiler.session;
                     }
                 };
                 w.interactiveMoveResizeStarted.connect(entry.onUserMove);
                 entry.onDragFinished = () => {
+                    entry.dragging = false;
                     delete tiler.workspaceFloatingBaselines[key];
                     tiler.detachManualWorkspaceWindow(w);
                     if (entry.userMoveSession === tiler.session && !tiler.vacated()) {
                         entry.userMoveSession = null;
                     }
+                    tiler.workAreaMayHaveMoved();
                 };
                 w.interactiveMoveResizeFinished.connect(entry.onDragFinished);
             }
@@ -2222,7 +2225,7 @@ Item {
         // windows overlapped by 26 px until the next layout change). Nothing is laid out while
         // every view's area is the one it was laid out on.
         function workAreaMayHaveMoved(): void {
-            if (canPlaceWorkspaceDwindle && !workAreaCheckQueued) {
+            if (canPlaceWorkspaceDwindle && !workAreaCheckQueued && Object.keys(workspaceDwindleViews).length > 0) {
                 workAreaCheckQueued = true;
                 Qt.callLater(refitMovedWorkAreas);
             }
@@ -2235,11 +2238,24 @@ Item {
             }
             pruneWorkspaceDwindleViews();
             const activity = String(Workspace.currentActivity);
-            const moved = Object.values(workspaceDwindleViews).some(view => view.activity === activity
-                && view.area && !Tiling.sameRect(workspaceArea(view.output, view.desktop), view.area));
-            if (moved) {
-                refitWorkspaceLayouts();
+            // A layout that does not fit the new area, or that KWin refuses, is tried once per area
+            // from here (view.areaTried): a frame change of any window must not try it again.
+            const moved = Object.values(workspaceDwindleViews).filter(view => {
+                if (view.activity !== activity || !view.area) {
+                    return false;
+                }
+                const area = workspaceArea(view.output, view.desktop);
+                return !Tiling.sameRect(area, view.area) && !(view.areaTried && Tiling.sameRect(area, view.areaTried));
+            });
+            // Not under a window the user is moving or resizing: the end of the drag asks again.
+            if (moved.length === 0
+                    || moved.some(view => Object.keys(view.windows).some(id => root.watched[id]?.dragging))) {
+                return;
             }
+            for (const view of moved) {
+                view.areaTried = workspaceArea(view.output, view.desktop);
+            }
+            refitWorkspaceLayouts();
         }
 
         function refitWorkspaceLayouts(): void {
