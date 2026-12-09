@@ -2241,9 +2241,10 @@ Item {
             }
             pruneWorkspaceDwindleViews();
             const activity = String(Workspace.currentActivity);
-            // A layout that does not fit the new area, or that KWin refuses, is tried once per area
-            // from here (view.areaTried): a frame change of any window must not try it again. A
-            // view already waiting for a refit (needsRefit) is left to the triggers that retry it.
+            // A layout that does not fit the new area, or that KWin refuses, is tried once from
+            // here while the area stays the same (view.areaTried, the last area tried): a frame
+            // change of any window must not try it again. A view already waiting for a refit
+            // (needsRefit) is left to the triggers that retry it.
             const moved = Object.values(workspaceDwindleViews).filter(view => {
                 if (view.activity !== activity || !view.area || view.needsRefit) {
                     return false;
