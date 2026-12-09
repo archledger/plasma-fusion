@@ -210,12 +210,17 @@ def footer(r):
 
 
 def open_with_korganizer(r):
+    # The backend asks the bus for KOrganizer when it loads; its answer would overwrite the fixture
+    # value, so that is set only after the probe has answered (calendarAppChecked).
     r.setProperty("open", True)
     started = time.monotonic()
     while r.property("backend") is None and time.monotonic() - started < 10:
         QTest.qWait(10)
-    if r.property("backend") is not None:
-        r.property("backend").setProperty("korganizerAvailable", True)
+    backend = r.property("backend")
+    while backend is not None and not backend.property("calendarAppChecked") and time.monotonic() - started < 10:
+        QTest.qWait(10)
+    if backend is not None and backend.property("calendarAppChecked"):
+        backend.setProperty("korganizerAvailable", True)
     QTest.qWait(100)
 
 
@@ -223,15 +228,22 @@ def footer_sound(r, count, rows=None):
     parts = footer(r)
     if len(parts) != count or any(t is None for _, _, t in parts):
         return False, f"{len(parts)} buttons"
-    fit = all(t.implicitWidth() <= b.width() for b, _, t in parts)
+    labels = [t.mapRectToScene(QRectF(0, 0, t.width(), t.height())) for _, _, t in parts]
+    # Whole: the text needs no more than the label's own width (the button less its insets), so
+    # nothing is elided; and the label's own box lies inside its button.
+    fit = all(t.implicitWidth() <= t.width() + 0.5 for _, _, t in parts)
+    within = all(lr.left() >= br.left() - 0.5 and lr.right() <= br.right() + 0.5
+                 for lr, (_, br, _) in zip(labels, parts))
     rects = [rect for _, rect, _ in parts]
-    apart = all(not a.intersects(b) for i, a in enumerate(rects) for b in rects[i + 1:])
-    inside = all(rect.left() >= 0 and rect.right() <= r.width() + 0.5 for rect in rects)
+    apart = all(not a.intersects(b) for group in (rects, labels)
+                for i, a in enumerate(group) for b in group[i + 1:])
+    inside = all(rect.left() >= 0 and rect.right() <= r.width() + 0.5 for rect in rects + labels)
     tops = sorted({round(rect.top()) for rect in rects})
     shape = rows is None or len(tops) == rows
-    return fit and apart and inside and shape, (f"labels fit {fit}, apart {apart}, inside {inside}, rows {len(tops)}: "
-                                                + "; ".join(f"{b.property('label')} {t.implicitWidth():.0f} in {b.width():.0f}"
-                                                            for b, _, t in parts))
+    return fit and within and apart and inside and shape, (
+        f"labels whole {fit}, within their buttons {within}, apart {apart}, inside {inside}, rows {len(tops)}: "
+        + "; ".join(f"{b.property('label')} {t.implicitWidth():.0f} in {t.width():.0f} of {b.width():.0f}"
+                    for b, _, t in parts))
 
 
 root.setProperty("open", True)
