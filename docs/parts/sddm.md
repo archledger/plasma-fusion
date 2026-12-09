@@ -92,7 +92,10 @@ Deviations from the board:
   so `sddm-greeter-qt6 --test-mode` renders without them (it reports every capability false). Each
   keeps the board's 52 px unless its label is more than 12 px wider: a label may reach 6 px into the
   18 px gap on each side, so a translation's longer labels ("Neu starten", "Herunterfahren") widen
-  their buttons instead of running into each other, and English keeps the board's spacing;
+  their buttons instead of running into each other, and English keeps the board's spacing (in
+  Manrope, the theme's font, which the packages install for every user: `behavior_test.py` loads
+  the repository's static font files first, as a build host has none of them - Debian's and
+  Ubuntu's builds measured DejaVu Sans, whose wider "Shut down" made its button 60 px);
 - the board's 12.5 px and 11.5 px labels are drawn at 13 px and 12 px (`font.pixelSize` is an int);
 - with no users in `userModel` (a container, `--test-mode`) the card asks for a name, which the
   board shows as a user row.

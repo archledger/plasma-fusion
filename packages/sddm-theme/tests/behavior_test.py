@@ -22,8 +22,8 @@ from PySide6.QtCore import (  # noqa: E402
     QUrl, Signal, Slot,
 )
 from PySide6.QtGui import (  # noqa: E402
-    QAccessible, QAccessibleActionInterface, QColor, QGuiApplication, QImage, QInputMethod,
-    QInputMethodEvent,
+    QAccessible, QAccessibleActionInterface, QColor, QFontDatabase, QGuiApplication, QImage,
+    QInputMethod, QInputMethodEvent,
 )
 from PySide6.QtQml import QQmlExpression, qmlContext  # noqa: E402
 from PySide6.QtQuick import QQuickView, QSGRendererInterface  # noqa: E402
@@ -225,6 +225,16 @@ def reachable(view, start, target):
 
 def main():
     app = QGuiApplication(sys.argv)
+    # The greeter draws in the theme's own fonts, which the packages install for every user
+    # (/usr/share/fonts/plasma-fusion). A build host has other fonts, so the measurements below
+    # (the power labels' widths) load the same static files tools/build.d/10-foundation.sh installs;
+    # without them Fedora's build measured Noto Sans, and Debian's and Ubuntu's DejaVu Sans, whose
+    # wider "Shut down" made its button 60 px.
+    font_files = sorted((HERE.parent.parent / "fonts").glob("*/static/*.ttf"))
+    font_ids = [QFontDatabase.addApplicationFont(str(f)) for f in font_files]
+    check(bool(font_files) and min(font_ids) >= 0
+          and {"Manrope", "Space Grotesk"} <= set(QFontDatabase.families()),
+          f"the theme's fonts load ({len(font_files)} files: Manrope, Space Grotesk)")
     with tempfile.TemporaryDirectory(prefix="sddm-behavior-") as tmp:
         image = QImage(32, 32, QImage.Format_RGB32)
         image.fill(QColor("#aabbcc"))
