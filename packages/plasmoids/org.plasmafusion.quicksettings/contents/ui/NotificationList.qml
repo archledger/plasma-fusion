@@ -21,13 +21,14 @@ import "components"
 // it keeps a virtualised ListView, without view transitions.)
 //
 // A Column makes every row it lists, so it lists the history's first `rowLimit` rows, and "Show N
-// More Notifications" under them makes the rest until the sheet closes (notif.showAllRows). With
-// every row made, 150 notifications (owner report 2026-12-09, Konsole's on archhost) took 1.2 s to
-// make and each palette change 120 ms, so the sheet's tiles answered late. The rows made are always
-// the history's first ones (the "shown" group of the DelegateModel), so a row's index is its row in
-// the history, which the rows' calls use. A row that arrives or goes is made or dropped just after
-// the change (the group is set again then), and the rows already made stay; a group's move to the
-// top remakes every row (the history model's own way), now at most rowLimit of them.
+// More Notifications" under them makes up to rowLimit more each time, until the sheet closes
+// (notif.moreRows). With every row made, 150 notifications (owner report 2026-12-09, Konsole's on
+// archhost) took 1.2 s to make and each palette change 120 ms, so the sheet's tiles answered late.
+// The rows made are the history's first ones, the "shown" group of the DelegateModel; a row's
+// index is still its row in the history (the DelegateModel's), which the rows' calls use. A row
+// that arrives or goes is made or dropped just after the change (the group is set again then),
+// and the rows already made stay; a group's move to the top remakes every row (the history model's
+// own way), now only the rows made.
 Column {
     id: list
 
@@ -41,7 +42,8 @@ Column {
     // The history's rows, made or not.
     readonly property int count: rowModel.items.count
     readonly property int rowLimit: 25
-    readonly property int notListed: list.notif.notificationsFrom(rows.count, list.notif.revision)
+    // The notifications not listed, group headers left out (updateShown()).
+    property int notListed: 0
 
     signal done()
     signal menuRequested(Item card, point at)
@@ -50,16 +52,38 @@ Column {
 
     function updateShown() {
         const all = rowModel.items.count;
-        let made = list.notif.showAllRows ? all : Math.min(all, list.rowLimit);
+        let made = Math.min(all, list.rowLimit + list.notif.moreRows);
         // No app's group header as the last row, without its notifications under it.
         if (made < all && made > 0 && list.notif.isGroupRow(made - 1)) {
             --made;
+        }
+        // A row in use stays when rows arriving above it push it past the limit: keyboard focus
+        // in it, or a reply being written.
+        for (let i = 0; i < rows.count; ++i) {
+            const row = rows.itemAt(i);
+            if (row && row.index >= made && (row.focusInside || row.card?.replying)) {
+                made = row.index + 1;
+            }
         }
         if (made > 0) {
             rowModel.items.addGroups(0, made, ["shown"]);
         }
         if (made < all) {
             rowModel.items.removeGroups(made, all - made, ["shown"]);
+        }
+        list.notListed = list.notif.notificationsFrom(made, list.notif.revision);
+    }
+
+    // Up to rowLimit more rows. From the keyboard, focus goes to the first of them: the button may
+    // go, and the reader goes on from there.
+    function showMore() {
+        const first = rows.count;
+        const fromKeyboard = moreButton.activeFocus;
+        list.notif.moreRows += list.rowLimit;
+        const row = fromKeyboard ? rows.itemAt(first) : null;
+        const target = row ? row.nextItemInFocusChain(true) : null;
+        if (target) {
+            target.forceActiveFocus(Qt.TabFocusReason);
         }
     }
 
@@ -99,7 +123,7 @@ Column {
     }
     Connections {
         target: list.notif
-        function onShowAllRowsChanged() {
+        function onMoreRowsChanged() {
             list.updateShown();
         }
     }
@@ -112,17 +136,25 @@ Column {
     }
 
     TextButton {
+        id: moreButton
         objectName: "moreNotifications"
         anchors.horizontalCenter: parent.horizontalCenter
-        visible: !list.notif.showAllRows && list.notListed > 0
+        visible: list.notListed > 0
         pal: list.pal
         metrics: list.metrics
         implicitHeight: list.pal.touch ? 44 : list.metrics.px(28)
         radius: height / 2
         fontSize: 12.5
         text: i18ncp("@action:button the sheet lists the history's newest notifications first",
-                     "Show %1 More Notification", "Show %1 More Notifications", list.notListed)
-        onClicked: list.notif.showAllRows = true
+                     "Show %1 More Notification", "Show %1 More Notifications",
+                     Math.min(list.rowLimit, list.notListed))
+        // The sheet scrolls it into view as it does a row (the last control of the sheet).
+        onActiveFocusChanged: {
+            if (activeFocus) {
+                list.entryFocused(moreButton);
+            }
+        }
+        onClicked: list.showMore()
     }
 
     populate: Transition {}

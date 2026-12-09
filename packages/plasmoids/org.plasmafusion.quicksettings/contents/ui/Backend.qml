@@ -1084,9 +1084,9 @@ Item {
         function lastInGroup(row: int, revision: int): bool {
             return s ? s.lastInGroup(row, revision) : false;
         }
-        // The sheet's list makes every row, not only its first ones (NotificationList.qml, "Show N
-        // More Notifications"); closing the sheet puts the limit back (main.qml).
-        property bool showAllRows: false
+        // The rows the sheet's list makes past its limit, "Show N More Notifications" at a time
+        // (NotificationList.qml); closing the sheet puts the limit back (main.qml).
+        property int moreRows: 0
         function isGroupRow(row: int): bool {
             return s ? s.isGroupRow(row) : false;
         }

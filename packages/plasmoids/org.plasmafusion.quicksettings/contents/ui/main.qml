@@ -897,7 +897,7 @@ PlasmoidItem {
                 backend.page = "main";
                 backend.pageDirect = false;
                 backend.showEmptyNotifications = false;
-                backend.notif.showAllRows = false;
+                backend.notif.moreRows = 0;
             }
         }
     }
