@@ -184,9 +184,9 @@ rm -f "$log"
 # ffmpeg exits 0 even when the decoder gave up on every packet and only a header was written, so
 # the output is verified rather than trusted: the right size, and a real duration. ffprobe's output
 # is read whole first: `ffprobe | grep -q` under pipefail failed a good copy whenever grep closed
-# the pipe before ffprobe had finished writing.
-probed=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$part" 2>/dev/null || true)
-if ! grep -qx "${width},${height}" <<<"$probed"; then
+# the pipe before ffprobe had finished writing. A probe that fails still fails the check.
+if ! probed=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$part" 2>/dev/null) ||
+    ! grep -qx "${width},${height}" <<<"$probed"; then
   rm -f "$part"
   die "the fitted file did not come out at ${width}x${height}; the original is untouched"
 fi

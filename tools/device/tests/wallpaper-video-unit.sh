@@ -20,7 +20,8 @@
 #   7. a rotated output is fitted to its geometry as kscreen-doctor prints it: that geometry is
 #      already rotated (libkscreen's KWin backend transposes a rotated mode), so nothing is swapped;
 #   8. an ffprobe that goes on writing after the size line (a reader that stops at the first match
-#      would close the pipe under it) does not fail a good fit.
+#      would close the pipe under it) does not fail a good fit, and one that prints the size but
+#      fails is still a failed check.
 #
 #   wallpaper-video-unit.sh [WORKDIR]
 set -uo pipefail
@@ -79,7 +80,9 @@ case $entries in
     if [ -n "${STUB_PROBE_MORE:-}" ]; then
       sleep 0.3
       for _ in $(seq 1 200); do echo "side data"; done
-    fi ;;
+    fi
+    # $STUB_PROBE_FAIL: the size, then an error status (check 8).
+    [ -z "${STUB_PROBE_FAIL:-}" ] || exit 1 ;;
   format=duration) grep -q '^fake video ' "$file" && echo "12.5" || echo "N/A" ;;
 esac
 EOF
@@ -213,6 +216,11 @@ rm -rf "$cache"
 STUB_PROBE_MORE=1 run "$work/a" clip.mp4
 check "a fit whose check reads more ffprobe output than the size line succeeds ($(tail -1 "$work/out"))" \
   is "$(cat "$work/rc")" 0
+rm -rf "$cache"
+STUB_PROBE_FAIL=1 run "$work/a" clip.mp4
+check "a check whose ffprobe prints the size and then fails rejects the copy" test "$(cat "$work/rc")" != 0
+left=$(find "$cache" -type f 2>/dev/null | wc -l)
+check "and leaves no file in the cache ($left)" is "$left" 0
 
 echo "wallpaper-video-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
