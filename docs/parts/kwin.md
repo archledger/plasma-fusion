@@ -2253,6 +2253,24 @@ and touch coordinates follow the presented frame. Manual window moves and resize
 as do layout changes at Instant speed. With multiple outputs, KWin uses direct placement if
 either end of the transition extends outside the owning output.
 
+A desktop layout follows its output's work area, which can change with no workspace signal.
+After an output is added or removed, plasmashell gives its panels back after KWin's
+`screensChanged`, and their struts move the area later; KWin then keeps the tiles on the area's
+edges (`Window::checkWorkspacePosition`). In the 0.9.0 release round (two outputs, the second
+disabled and enabled again) the layout had been made on the area without panels, KWin moved the
+tiles to the panels' area, and the two stack windows overlapped by 26 px until the next layout
+change. A window's frame change now queues a check of the desktop layouts' areas
+(`workAreaMayHaveMoved`), and a layout whose area moved is laid out again on it
+(`refitWorkspaceLayouts`); nothing is laid out while every area is the one its layout used.
+`tiling_lifecycle_test.py` (`desktop-layout-workspace-dwindle`, step 10q): after the settling pass
+the area shrinks by 46 px and the bottom stack window moves up as KWin moves it, and the three
+tiles must fit the new area; without the check the step waits five seconds and fails. In a
+container session (Fedora 44, KWin 6.8.4-pf1, two 1440x900 outputs, a Master/Stack desktop with
+three windows), disabling and enabling either output now leaves the tiles inside one output's
+work area without overlap; before, they overlapped after each output came back. A window
+of the layout may become the master after an output goes and comes back (the windows rejoin in
+the order KWin moves them).
+
 The provider still reports the live policy internally. An online, capable view may also report
 `desktopLayout` (`floating`, `master-stack`, or `dwindle`) even when `tiled` is false. A version-1
 set with `scope: "desktop"` chooses the desktop preference through the same prepared popup and

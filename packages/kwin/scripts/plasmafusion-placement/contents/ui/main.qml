@@ -743,6 +743,7 @@ Item {
         };
         const onGeometry = function () {
             tiler.observeMasterWidth(entry);
+            tiler.workAreaMayHaveMoved();
             root.geometryChanged(key);
         };
         entry.onGeometry = onGeometry;
@@ -1114,6 +1115,8 @@ Item {
         property var workspaceDwindleEarlyMismatches: ({})
         property var workspaceDeclined: ({})
         property var workspaceFloatingBaselines: ({})
+        // A check of the desktop layouts' work areas is queued (workAreaMayHaveMoved()).
+        property bool workAreaCheckQueued: false
         readonly property bool canPlaceWorkspaceDwindle: typeof api?.applyWorkspaceLayout === "function"
         // An opening member can be placed by a nested pass before addWindow() returns.
         property var pendingStackOpens: ({})
@@ -2208,6 +2211,35 @@ Item {
             }
             return typeof api.workspaceLayoutMinimum === "function"
                 ? api.workspaceLayoutMinimum(w) : Tiling.minimumFrameSize(w);
+        }
+
+        // A window's frame changed. KWin keeps windows on the edges of their output's work area
+        // when the area changes (Window::checkWorkspacePosition), and the area can change with no
+        // workspace signal: after an output is added or removed, plasmashell gives its panels
+        // back after screensChanged, and their struts move the area later. A desktop layout made
+        // on the area of that moment is laid out again on the area it has now (0.9.0 release
+        // round, two outputs: KWin moved the tiles to the panels' area, and the Master/Stack
+        // windows overlapped by 26 px until the next layout change). Nothing is laid out while
+        // every view's area is the one it was laid out on.
+        function workAreaMayHaveMoved(): void {
+            if (canPlaceWorkspaceDwindle && !workAreaCheckQueued) {
+                workAreaCheckQueued = true;
+                Qt.callLater(refitMovedWorkAreas);
+            }
+        }
+
+        function refitMovedWorkAreas(): void {
+            workAreaCheckQueued = false;
+            if (root.going || workspaceDwindleDispatch) {
+                return;
+            }
+            pruneWorkspaceDwindleViews();
+            const activity = String(Workspace.currentActivity);
+            const moved = Object.values(workspaceDwindleViews).some(view => view.activity === activity
+                && view.area && !Tiling.sameRect(workspaceArea(view.output, view.desktop), view.area));
+            if (moved) {
+                refitWorkspaceLayouts();
+            }
         }
 
         function refitWorkspaceLayouts(): void {

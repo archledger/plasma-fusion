@@ -793,6 +793,20 @@ Item {
         onTriggered: harness.nextStep()
     }
     property double stepSince: 0
+    // 10q's three tiles, and whether tiles lie inside an area without overlapping and fill its
+    // height (a master/stack column; the stack's gaps between).
+    property var hotplugTiles: []
+    property double hotplugSince: 0
+    function tilesFit(tiles, area) {
+        const rects = tiles.map(w => w.frameGeometry);
+        const inside = rects.every(r => r.x >= area.x - 1 && r.y >= area.y - 1
+            && r.x + r.width <= area.x + area.width + 1 && r.y + r.height <= area.y + area.height + 1);
+        const apart = rects.every((a, i) => rects.every((b, j) => i === j
+            || Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) <= 1
+            || Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) <= 1));
+        const full = rects.some(r => Math.abs(r.y - area.y) <= 1 && Math.abs(r.height - area.height) <= 1);
+        return rects.length === 3 && inside && apart && full;
+    }
 
     function nextStep() {
         if (stepIndex >= steps.length) {
@@ -3846,6 +3860,55 @@ Item {
                         dragPeer.deleted = true;
                         ws.windows = ws.windows.filter(window => window !== dragPeer);
                         ws.windowRemoved(dragPeer);
+                    } },
+                    // 10q. A work area that moves without a workspace signal (0.9.0 release round,
+                    // two outputs): after an output comes back, plasmashell gives its panels back
+                    // after KWin's screensChanged, so their struts change the area later, and KWin
+                    // keeps the tiles on the area's edges (Window::checkWorkspacePosition) - the
+                    // bottom stack window moved up, the others left as they were, overlapping. The
+                    // tile KWin moved has the Master/Stack desktop laid out again on the area it
+                    // has now.
+                    { name: "a Master/Stack desktop is laid out on its new work area",
+                      until: () => true,
+                      run: () => {
+                        for (const w of ws.windows.filter(w => w !== d2 && !w.deleted)) {
+                            w.deleted = true;
+                            ws.windows = ws.windows.filter(window => window !== w);
+                            ws.windowRemoved(w);
+                        }
+                        hotplugTiles = [d2].concat(["workspace-hotplug-1", "workspace-hotplug-2"].map((id, i) => {
+                            const w = mk({ internalId: id, frameGeometry: Qt.rect(100 + 40 * i, 120, 400, 300),
+                                           requestedGeometry: Qt.rect(100 + 40 * i, 120, 400, 300) });
+                            w.desktops = [firstDesktop];
+                            w.output = ws.activeScreen;
+                            ws.windows = ws.windows.concat([w]);
+                            ws.windowAdded(w);
+                            return w;
+                        }));
+                        if (choose(162, "master-stack", d2)?.desktopLayout !== "master-stack"
+                                || !tilesFit(hotplugTiles, ws.maximizeArea)) {
+                            fail("the hotplug check needs three Master/Stack tiles on the work area: "
+                                 + hotplugTiles.map(w => w.frameGeometry));
+                        }
+                        hotplugSince = Date.now();
+                    } },
+                    // Later, as in a session: past the script's settling pass for the windows that
+                    // opened (one second; it reconciles the layout) and whatever the choice queued.
+                    { name: "the work area moves under the Master/Stack tiles",
+                      until: () => Date.now() - hotplugSince > 1500,
+                      run: () => {
+                        ws.maximizeArea = Qt.rect(0, 34, 1440, 820);
+                        const bottom = hotplugTiles.reduce((a, b) => b.frameGeometry.y > a.frameGeometry.y ? b : a);
+                        const g = bottom.frameGeometry;
+                        bottom.frameGeometry = Qt.rect(g.x, g.y - 46, g.width, g.height);
+                        bottom.requestedGeometry = bottom.frameGeometry;
+                    } },
+                    { name: "the Master/Stack tiles fit the work area that moved",
+                      until: () => tilesFit(hotplugTiles, ws.maximizeArea),
+                      run: () => {
+                        expectLayout(choose(164, "floating", d2), "floating");
+                        ws.maximizeArea = Qt.rect(0, 34, 1440, 866);
+                        ws.virtualScreenGeometryChanged();
                     } }
                 ];
                 stepSince = Date.now();
