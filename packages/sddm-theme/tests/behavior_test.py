@@ -1116,6 +1116,71 @@ def main():
                 app.processEvents()
         finally:
             QLocale.setDefault(orig_locale)
+        # The power buttons (PowerBar.qml): every label clear of its neighbours and inside the screen,
+        # in English and with the German catalog (#272, whose "Neu starten" and "Herunterfahren" ran
+        # into each other on the greeter); English keeps the board's 52 px buttons. The shutdown glyph
+        # is the board's 270 degree arc (from the top left round the bottom to the top right) and stem:
+        # its left side is drawn. A frame grab of the offscreen view, white strokes on the red button.
+        from PySide6.QtCore import QTranslator  # noqa: E402 (only this section uses it)
+
+        def power_view(translator=None):
+            if translator is not None:
+                app.installTranslator(translator)
+            pv = QQuickView()
+            pv.engine().addImportPath(stubs["keyboard"])
+            for name, obj in (("sddm", proxy), ("keyboard", keyboard), ("config", config),
+                              ("userModel", users), ("sessionModel", sessions),
+                              ("screenModel", Screen(0)), ("primaryScreen", True)):
+                pv.rootContext().setContextProperty(name, obj)
+            pv.setResizeMode(QQuickView.SizeRootObjectToView)
+            pv.setSource(QUrl.fromLocalFile(str(Path(tmp) / "plasmafusion/Main.qml")))
+            pv.resize(1440, 900)
+            pv.show()
+            QTest.qWait(150)
+            return pv
+
+        def power_report(pv, labels):
+            root = pv.rootObject()
+            texts = [rendered_text(root, label) for label in labels]
+            rects = [t.mapRectToScene(t.boundingRect()) for t in texts]
+            rects.sort(key=lambda r: r.left())
+            gaps = [b.left() - a.right() for a, b in zip(rects, rects[1:])]
+            buttons = [find(root, label).parentItem() for label in labels]
+            return gaps, max(r.right() for r in rects), [b.width() for b in buttons], root
+
+        english = ("Sleep", "Restart", "Shut down")
+        pv = power_view()
+        gaps, right, widths, proot = power_report(pv, english)
+        check(min(gaps) >= 4 and right <= pv.width() and widths == [52, 52, 52],
+              f"English power labels stand apart (gaps {[round(g) for g in gaps]}) inside the screen "
+              f"(right {right:.0f} of {pv.width()}) on the board's 52 px buttons ({widths})")
+        shut = find(proot, "Shut down")
+        canvas = shut.childItems()[0]
+        centre = canvas.mapToScene(canvas.boundingRect().center())
+        frame = pv.grabWindow()
+        cx, cy = round(centre.x()), round(centre.y())
+        left_side = sum(1 for x in range(cx - 7, cx - 3) for y in range(cy - 2, cy + 5)
+                        if min(QColor(frame.pixel(x, y)).red(), QColor(frame.pixel(x, y)).green(),
+                               QColor(frame.pixel(x, y)).blue()) > 200)
+        check(left_side >= 3, f"the shutdown glyph's arc reaches round its left side ({left_side} white pixels there)")
+        pv.close()
+        pv.setSource(QUrl())
+        app.processEvents()
+
+        german_qm = Path(tmp) / "plasmafusion/translations/de.qm"
+        translator = QTranslator()
+        loaded = translator.load(str(german_qm))
+        check(loaded, f"the German catalog loads ({german_qm.name})")
+        if loaded:
+            pv = power_view(translator)
+            gaps, right, widths, _ = power_report(pv, ("Standby", "Neu starten", "Herunterfahren"))
+            check(min(gaps) >= 4 and right <= pv.width(),
+                  f"German power labels stand apart (gaps {[round(g) for g in gaps]}) inside the screen "
+                  f"(right {right:.0f} of {pv.width()}; buttons {[round(w) for w in widths]})")
+            pv.close()
+            pv.setSource(QUrl())
+            app.removeTranslator(translator)
+            app.processEvents()
     print(f"SDDM behavior: {checks - failures}/{checks} passed")
     return 1 if failures else 0
 
