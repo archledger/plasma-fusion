@@ -1,0 +1,225 @@
+# German translation of Plasma Fusion, domain plasma_shell_org.plasmafusion.lockshell.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/AuthenticatorChoice.qml:60
+msgid "Use password"
+msgstr "Passwort verwenden"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/AuthenticatorChoice.qml:62
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/MainBlock.qml:343
+msgid "Use smartcard"
+msgstr "Smartcard verwenden"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/AuthenticatorChoice.qml:64
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/MainBlock.qml:335
+msgid "Use fingerprint"
+msgstr "Fingerabdruck verwenden"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/AuthenticatorChoice.qml:66
+msgid "Use face"
+msgstr "Gesichtserkennung verwenden"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/AuthenticatorChoice.qml:68
+msgid "Use security key"
+msgstr "Sicherheitsschlüssel verwenden"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/AuthenticatorChoice.qml:70
+#, kde-format
+msgctxt "%1 is a way to unlock as the system names it"
+msgid "Use %1"
+msgstr "%1 verwenden"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/AuthenticatorChoice.qml:77
+msgid "Unlock with your fingerprint"
+msgstr "Mit Fingerabdruck entsperren"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/AuthenticatorChoice.qml:79
+msgid "Unlock with your face"
+msgstr "Mit Gesichtserkennung entsperren"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/AuthenticatorChoice.qml:81
+msgid "Unlock with your security key"
+msgstr "Mit Sicherheitsschlüssel entsperren"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/AuthenticatorChoice.qml:83
+#, kde-format
+msgctxt "%1 is a way to unlock as the system names it"
+msgid "Unlock with %1"
+msgstr "Mit %1 entsperren"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/AuthenticatorChoice.qml:175
+msgid "Not working"
+msgstr "Funktioniert nicht"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/LockScreenUi.qml:333
+msgid "Lock screen"
+msgstr "Sperrbildschirm"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/LockScreenUi.qml:335
+msgid "Swipe up or press any key to unlock"
+msgstr "Zum Entsperren nach oben wischen oder eine beliebige Taste drücken"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/LockScreenUi.qml:336
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/LockScreenUi.qml:614
+msgid "Press any key or click to unlock"
+msgstr "Zum Entsperren eine beliebige Taste drücken oder klicken"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/LockScreenUi.qml:613
+msgid "Swipe up to unlock"
+msgstr "Zum Entsperren nach oben wischen"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/MainBlock.qml:264
+msgid "Hide password"
+msgstr "Passwort ausblenden"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/MainBlock.qml:265
+msgid "Show password"
+msgstr "Passwort anzeigen"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/MediaControls.qml:77
+msgid "Paused"
+msgstr "Angehalten"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/MediaControls.qml:79
+msgid "Stopped"
+msgstr "Gestoppt"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/MediaControls.qml:81
+msgid "Playing"
+msgstr "Wiedergabe läuft"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/NetworkIndicator.qml:27
+msgid "Network disconnected"
+msgstr "Netzwerk getrennt"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/NetworkIndicator.qml:30
+msgid "Wired network connected"
+msgstr "Kabelgebundenes Netzwerk verbunden"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/NetworkIndicator.qml:32
+msgid "Wi-Fi connected"
+msgstr "WLAN verbunden"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/NotificationCards.qml:30
+msgid "Notifications while locked"
+msgstr "Benachrichtigungen während der Sperre"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/NotificationCards.qml:41
+msgid "Notification"
+msgstr "Benachrichtigung"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/NotificationCards.qml:45
+#, kde-format
+msgid "%1 · and %2 more"
+msgstr "%1 · und %2 weitere"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/NotificationCards.qml:48
+#, kde-format
+msgid "New notification · hidden while locked"
+msgid_plural "%1 new notifications · hidden while locked"
+msgstr[0] "Neue Benachrichtigung · während der Sperre ausgeblendet"
+msgstr[1] "%1 neue Benachrichtigungen · während der Sperre ausgeblendet"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/PowerConfirm.qml:181
+msgid "Restart now?"
+msgstr "Jetzt neu starten?"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/PowerConfirm.qml:182
+msgid "Shut down now?"
+msgstr "Jetzt herunterfahren?"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/PowerConfirm.qml:193
+msgid ""
+"Open apps are closed first. An app with unsaved work waits until you unlock "
+"and answer it."
+msgstr ""
+"Geöffnete Apps werden zuerst beendet. Eine App mit ungespeicherten "
+"Änderungen wartet, bis der Bildschirm entsperrt und ihre Rückfrage "
+"beantwortet ist."
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/PowerConfirm.qml:208
+msgid "A program is busy. Restarting now may interrupt it."
+msgstr "Ein Programm ist beschäftigt. Ein Neustart jetzt kann es unterbrechen."
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/PowerConfirm.qml:209
+msgid "A program is busy. Shutting down now may interrupt it."
+msgstr ""
+"Ein Programm ist beschäftigt. Herunterfahren jetzt kann es unterbrechen."
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/PowerConfirm.qml:210
+msgid "A program is blocking a restart. Try again when it has finished."
+msgstr ""
+"Ein Programm verhindert den Neustart. Erneut versuchen, sobald es fertig ist."
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/PowerConfirm.qml:211
+msgid "A program is blocking a shutdown. Try again when it has finished."
+msgstr ""
+"Ein Programm verhindert das Herunterfahren. Erneut versuchen, sobald es "
+"fertig ist."
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/PowerConfirm.qml:224
+msgid "Restarting…"
+msgstr "Neustart …"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/PowerConfirm.qml:225
+msgid "Shutting down…"
+msgstr "Wird heruntergefahren …"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/PowerConfirm.qml:241
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/StatusChip.qml:147
+#, kde-format
+msgid "Battery at %1%"
+msgstr ""
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/StatusChip.qml:160
+#, kde-format
+msgid "%1%"
+msgstr ""
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/config.qml:39
+msgctxt "@option:radio"
+msgid "Always show clock"
+msgstr "Uhr immer anzeigen"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/config.qml:55
+msgctxt "@option:radio"
+msgid "Show clock only on unlocking prompt"
+msgstr "Uhr nur bei der Entsperrabfrage anzeigen"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/config.qml:69
+msgctxt "@option:radio"
+msgid "Never show clock"
+msgstr "Uhr nie anzeigen"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/config.qml:85
+msgid "Show the media card"
+msgstr "Medienkarte anzeigen"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/config.qml:94
+msgid "Notifications:"
+msgstr "Benachrichtigungen:"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/config.qml:95
+msgid "Show notifications that arrive while locked"
+msgstr "Während der Sperre eingehende Benachrichtigungen anzeigen"
+
+#: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/config.qml:105
+msgid "Show their titles (the text stays hidden)"
+msgstr "Ihre Titel anzeigen (der Text bleibt verborgen)"

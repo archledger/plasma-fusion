@@ -1,0 +1,1726 @@
+# German translation of Plasma Fusion, domain kcm_plasmafusion.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/kcm-cpp/src/kcm.cpp:1632 packages/kcm-cpp/src/kcm.cpp:1642
+#: packages/kcm-cpp/src/shell.cpp:877 packages/kcm-cpp/src/shell.cpp:886
+#: packages/kcm-cpp/src/shell.cpp:887 packages/kcm-cpp/src/shell.cpp:916
+#: packages/kcm-cpp/src/shell.cpp:917
+msgctxt "@info"
+msgid "The dock setting could not be changed."
+msgstr "Die Dock-Einstellung konnte nicht geändert werden."
+
+#: packages/kcm-cpp/src/kcm.cpp:1665
+msgctxt "@info"
+msgid "The launcher setting could not be changed."
+msgstr "Die Einstellung des Anwendungsstarters konnte nicht geändert werden."
+
+#: packages/kcm-cpp/src/kcm.cpp:1727
+msgctxt "@info"
+msgid "The on-screen keyboard setting could not be changed."
+msgstr "Die Einstellung der Bildschirmtastatur konnte nicht geändert werden."
+
+#: packages/kcm-cpp/src/kcm.cpp:1765
+#, kde-format
+msgctxt "@info"
+msgid "%1 was not found."
+msgstr "%1 wurde nicht gefunden."
+
+#: packages/kcm-cpp/src/kcm.cpp:1774
+#, kde-format
+msgctxt "@info"
+msgid "%1 did not finish."
+msgstr "%1 wurde nicht beendet."
+
+#: packages/kcm-cpp/src/kcm.cpp:1779
+#, kde-format
+msgctxt "@info %1 program, %2 its output"
+msgid "%1 failed: %2"
+msgstr "%1 ist fehlgeschlagen: %2"
+
+#: packages/kcm-cpp/src/kcm.cpp:1794
+msgctxt "@info"
+msgid "Choose a local video file."
+msgstr "Eine lokale Videodatei auswählen."
+
+#: packages/kcm-cpp/src/kcm.cpp:1799
+msgctxt "@info"
+msgid "plasma-fusion was not found."
+msgstr "plasma-fusion wurde nicht gefunden."
+
+#: packages/kcm-cpp/src/kcm.cpp:1803
+msgctxt "@info"
+msgid "A video is already being fitted."
+msgstr "Es wird bereits ein Video angepasst."
+
+#: packages/kcm-cpp/src/kcm.cpp:1826
+msgctxt "@info"
+msgid "plasma-fusion could not be started."
+msgstr "plasma-fusion konnte nicht gestartet werden."
+
+#: packages/kcm-cpp/src/kcm.cpp:1836
+msgctxt "@info"
+msgid "Fitting the video to this screen…"
+msgstr "Video wird an diesen Bildschirm angepasst …"
+
+#: packages/kcm-cpp/src/kcm.cpp:1867
+msgctxt "@info"
+msgid "Fitting the video did not finish in time."
+msgstr "Das Anpassen des Videos wurde nicht rechtzeitig fertig."
+
+#: packages/kcm-cpp/src/kcm.cpp:1872
+msgctxt "@info"
+msgid "The video could not be fitted."
+msgstr "Das Video konnte nicht angepasst werden."
+
+#: packages/kcm-cpp/src/kcm.cpp:1884
+msgctxt "@info"
+msgid "The fit tool did not produce a file."
+msgstr "Das Anpassungswerkzeug hat keine Datei erzeugt."
+
+#: packages/kcm-cpp/src/kcm.cpp:1906
+msgctxt "@info"
+msgid "The fitted video could not be set as the wallpaper."
+msgstr ""
+"Das angepasste Video konnte nicht als Hintergrundbild festgelegt werden."
+
+#: packages/kcm-cpp/src/kcm.cpp:1909
+msgctxt "@info"
+msgid "The video was fitted to this screen and set as the wallpaper."
+msgstr ""
+"Das Video wurde an diesen Bildschirm angepasst und als Hintergrundbild "
+"festgelegt."
+
+#: packages/kcm-cpp/src/kcm.cpp:2040
+#, kde-format
+msgctxt "@info"
+msgid "The window decoration theme %1 is not installed."
+msgstr "Das Fensterdekorations-Design %1 ist nicht installiert."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:155
+msgctxt "@info reason"
+msgid "its panels are of another version"
+msgstr "die Kontrollleisten darin haben eine andere Version"
+
+#: packages/kcm-cpp/src/settingsfile.cpp:159
+msgctxt "@info reason"
+msgid "it has no panels"
+msgstr "sie enthält keine Kontrollleisten"
+
+#: packages/kcm-cpp/src/settingsfile.cpp:190
+msgctxt "@info reason"
+msgid "a panel in it is not complete"
+msgstr "eine Kontrollleiste darin ist unvollständig"
+
+#: packages/kcm-cpp/src/settingsfile.cpp:197
+msgctxt "@info reason"
+msgid "a panel in it holds settings a settings file does not carry"
+msgstr ""
+"eine Kontrollleiste darin enthält Einstellungen, die eine Einstellungsdatei "
+"nicht enthalten darf"
+
+#: packages/kcm-cpp/src/settingsfile.cpp:211
+msgctxt "@info reason"
+msgid "it is not a regular file"
+msgstr "sie ist keine reguläre Datei"
+
+#: packages/kcm-cpp/src/settingsfile.cpp:215
+msgctxt "@info reason"
+msgid "it is not a local file"
+msgstr "sie ist keine lokale Datei"
+
+#: packages/kcm-cpp/src/settingsfile.cpp:219
+#: packages/kcm-cpp/src/settingsfile.cpp:225
+msgctxt "@info reason"
+msgid "it is not a Plasma Fusion settings file"
+msgstr "sie ist keine Einstellungsdatei von Plasma Fusion"
+
+#: packages/kcm-cpp/src/settingsfile.cpp:228
+msgctxt "@info reason"
+msgid "it is of another version of Plasma Fusion"
+msgstr "sie stammt von einer anderen Version von Plasma Fusion"
+
+#: packages/kcm-cpp/src/settingsfile.cpp:231
+msgctxt "@info reason"
+msgid "it is not complete"
+msgstr "sie ist unvollständig"
+
+#: packages/kcm-cpp/src/settingsfile.cpp:334
+msgctxt "@info"
+msgid "High contrast is not installed on this computer, so it is off."
+msgstr ""
+"Hoher Kontrast ist auf diesem Rechner nicht installiert und deshalb "
+"ausgeschaltet."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:373
+msgctxt "@info"
+msgid "The Plasma Fusion window decoration is not installed on this computer."
+msgstr ""
+"Die Fensterdekoration von Plasma Fusion ist auf diesem Rechner nicht "
+"installiert."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:407
+#, kde-format
+msgctxt "@info %1 decoration"
+msgid ""
+"The window decoration of the file (%1) is not installed on this computer."
+msgstr ""
+"Die Fensterdekoration aus der Datei (%1) ist auf diesem Rechner nicht "
+"installiert."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:482
+msgctxt "@info"
+msgid ""
+"The settings cannot be exported while the Plasma desktop is not running."
+msgstr ""
+"Die Einstellungen können nicht exportiert werden, solange die Plasma-"
+"Arbeitsfläche nicht läuft."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:487
+msgctxt "@info"
+msgid "The settings can only be saved in a local file."
+msgstr ""
+"Die Einstellungen können nur in einer lokalen Datei gespeichert werden."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:492
+msgctxt "@info"
+msgid ""
+"The settings cannot be exported: the Global Theme's export-layout.js is not "
+"installed."
+msgstr ""
+"Die Einstellungen können nicht exportiert werden: export-layout.js des "
+"globalen Designs ist nicht installiert."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:499
+#, kde-format
+msgctxt "@info"
+msgid "The panels could not be read: %1"
+msgstr "Die Kontrollleisten konnten nicht gelesen werden: %1"
+
+#: packages/kcm-cpp/src/settingsfile.cpp:503
+msgctxt "@info"
+msgid "The settings were not exported: no panel is on a connected screen."
+msgstr ""
+"Die Einstellungen wurden nicht exportiert: Keine Kontrollleiste befindet "
+"sich auf einem angeschlossenen Bildschirm."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:508
+#, kde-format
+msgctxt "@info %1 reason"
+msgid "The panels could not be read: %1."
+msgstr "Die Kontrollleisten konnten nicht gelesen werden: %1."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:522
+#, kde-format
+msgctxt "@info %1 size, %2 limit, in MiB"
+msgid ""
+"The settings were not exported: the file would be %1 MiB, more than the %2 "
+"MiB an import takes."
+msgstr ""
+"Die Einstellungen wurden nicht exportiert: Die Datei wäre %1 MiB groß, mehr "
+"als die %2 MiB, die ein Import annimmt."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:530
+#, kde-format
+msgctxt "@info %1 file, %2 reason"
+msgid "%1 could not be written: %2"
+msgstr "%1 konnte nicht geschrieben werden: %2"
+
+#: packages/kcm-cpp/src/settingsfile.cpp:533
+#, kde-format
+msgctxt "@info %1 file"
+msgid "Your settings are saved in %1."
+msgstr "Ihre Einstellungen sind in %1 gespeichert."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:540
+#, kde-format
+msgctxt "@info"
+msgid "A panel of a screen that is not connected is not in the file."
+msgid_plural "%1 panels of screens that are not connected are not in the file."
+msgstr[0] ""
+"Eine Kontrollleiste eines nicht angeschlossenen Bildschirms ist nicht in der "
+"Datei enthalten."
+msgstr[1] ""
+"%1 Kontrollleisten nicht angeschlossener Bildschirme sind nicht in der Datei "
+"enthalten."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:561
+#, kde-format
+msgctxt "@info %1 file, %2 reason"
+msgid "%1 cannot be imported: %2."
+msgstr "%1 kann nicht importiert werden: %2."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:566
+msgctxt "@info"
+msgid ""
+"The settings cannot be imported while the Plasma desktop is not running."
+msgstr ""
+"Die Einstellungen können nicht importiert werden, solange die Plasma-"
+"Arbeitsfläche nicht läuft."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:571
+msgctxt "@info"
+msgid ""
+"The settings cannot be imported: the Global Theme's import-layout.js is not "
+"installed."
+msgstr ""
+"Die Einstellungen können nicht importiert werden: import-layout.js des "
+"globalen Designs ist nicht installiert."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:589
+#: packages/kcm-cpp/src/shell.cpp:1272 packages/kcm-cpp/src/shell.cpp:1409
+msgctxt "@info"
+msgid "The Plasma desktop did not answer."
+msgstr "Die Plasma-Arbeitsfläche hat nicht geantwortet."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:612
+#, kde-format
+msgctxt "@info %1 reason"
+msgid "The panels could not be imported: %1"
+msgstr "Die Kontrollleisten konnten nicht importiert werden: %1"
+
+#: packages/kcm-cpp/src/settingsfile.cpp:621
+#, kde-format
+msgctxt "@info %1 reason"
+msgid ""
+"The panels of the file could not be added: %1. Reset Fusion layout brings "
+"Plasma Fusion's panels back."
+msgstr ""
+"Die Kontrollleisten aus der Datei konnten nicht hinzugefügt werden: %1. "
+"„Fusion-Layout zurücksetzen“ stellt die Kontrollleisten von Plasma Fusion "
+"wieder her."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:629
+#, kde-format
+msgctxt "@info %1 file name"
+msgid "The settings of %1 are in place."
+msgstr "Die Einstellungen aus %1 sind übernommen."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:635
+#, kde-format
+msgctxt "@info %1 list of widget ids"
+msgid "Widgets that are not installed here were left out: %1."
+msgstr "Widgets, die hier nicht installiert sind, wurden ausgelassen: %1."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:639
+#, kde-format
+msgctxt "@info"
+msgid ""
+"A panel was left out: its screen is not connected, and the first screen has "
+"a panel at that edge."
+msgid_plural ""
+"%1 panels were left out: their screens are not connected, and the first "
+"screen has panels at those edges."
+msgstr[0] ""
+"Eine Kontrollleiste wurde ausgelassen: Ihr Bildschirm ist nicht "
+"angeschlossen, und der erste Bildschirm hat an diesem Rand bereits eine "
+"Kontrollleiste."
+msgstr[1] ""
+"%1 Kontrollleisten wurden ausgelassen: Ihre Bildschirme sind nicht "
+"angeschlossen, und der erste Bildschirm hat an diesen Rändern bereits "
+"Kontrollleisten."
+
+#: packages/kcm-cpp/src/settingsfile.cpp:645
+#, kde-format
+msgctxt "@info"
+msgid ""
+"One setting in the file has a value this version does not take; it stays as "
+"it was."
+msgid_plural ""
+"%1 settings in the file have values this version does not take; they stay as "
+"they were."
+msgstr[0] ""
+"Eine Einstellung in der Datei hat einen Wert, den diese Version nicht "
+"annimmt; sie bleibt unverändert."
+msgstr[1] ""
+"%1 Einstellungen in der Datei haben Werte, die diese Version nicht annimmt; "
+"sie bleiben unverändert."
+
+#: packages/kcm-cpp/src/shell.cpp:681
+msgctxt "@item widget name"
+msgid "quick settings"
+msgstr "Schnelleinstellungen"
+
+#: packages/kcm-cpp/src/shell.cpp:684
+msgctxt "@item widget name"
+msgid "pen menu"
+msgstr "Stiftmenü"
+
+#: packages/kcm-cpp/src/shell.cpp:687
+msgctxt "@item widget name"
+msgid "launcher"
+msgstr "Anwendungsstarter"
+
+#: packages/kcm-cpp/src/shell.cpp:869
+#, kde-format
+msgctxt "@info"
+msgid "The dock setting could not be changed: %1"
+msgstr "Die Dock-Einstellung konnte nicht geändert werden: %1"
+
+#: packages/kcm-cpp/src/shell.cpp:869
+msgctxt "@info"
+msgid "no Plasma Fusion dock found"
+msgstr "kein Dock von Plasma Fusion gefunden"
+
+#: packages/kcm-cpp/src/shell.cpp:887 packages/kcm-cpp/src/shell.cpp:899
+#: packages/kcm-cpp/src/shell.cpp:917 packages/kcm-cpp/src/shell.cpp:928
+#, kde-format
+msgctxt "@info %1 what failed, %2 error"
+msgid "%1 %2"
+msgstr "%1 %2"
+
+#: packages/kcm-cpp/src/shell.cpp:898 packages/kcm-cpp/src/shell.cpp:899
+msgctxt "@info"
+msgid "The top bar setting could not be changed."
+msgstr "Die Einstellung der oberen Leiste konnte nicht geändert werden."
+
+#: packages/kcm-cpp/src/shell.cpp:939 packages/kcm-cpp/src/shell.cpp:961
+#, kde-format
+msgctxt "@info"
+msgid "The top bar could not be changed: %1"
+msgstr "Die obere Leiste konnte nicht geändert werden: %1"
+
+#: packages/kcm-cpp/src/shell.cpp:947
+msgctxt "@info"
+msgid "The global menu could not be placed after the application name."
+msgstr ""
+"Das globale Menü konnte nicht hinter dem Anwendungsnamen platziert werden."
+
+#: packages/kcm-cpp/src/shell.cpp:973
+msgctxt "@info"
+msgid "The system meters could not be added to the top bar."
+msgstr "Die Systemanzeigen konnten nicht zur oberen Leiste hinzugefügt werden."
+
+#: packages/kcm-cpp/src/shell.cpp:977
+msgctxt "@info"
+msgid "The top bar has no Quick Settings to place the system meters next to."
+msgstr ""
+"Die obere Leiste hat keine Schnelleinstellungen, neben denen die "
+"Systemanzeigen platziert werden könnten."
+
+#: packages/kcm-cpp/src/shell.cpp:1020
+msgctxt "@info"
+msgid "The system meters could not be placed before quick settings."
+msgstr ""
+"Die Systemanzeigen konnten nicht vor den Schnelleinstellungen platziert "
+"werden."
+
+#: packages/kcm-cpp/src/shell.cpp:1065
+#, kde-format
+msgctxt "@info"
+msgid "The panels could not be changed: %1"
+msgstr "Die Kontrollleisten konnten nicht geändert werden: %1"
+
+#: packages/kcm-cpp/src/shell.cpp:1103
+#, kde-format
+msgctxt "@info"
+msgid "The top bars could not be changed: %1"
+msgstr "Die oberen Leisten konnten nicht geändert werden: %1"
+
+#: packages/kcm-cpp/src/shell.cpp:1116 packages/kcm-cpp/src/shell.cpp:1179
+#, kde-format
+msgctxt "@info"
+msgid "%1 could not be read."
+msgstr "%1 konnte nicht gelesen werden."
+
+#: packages/kcm-cpp/src/shell.cpp:1121
+#, kde-format
+msgctxt "@info"
+msgid "The top bars could not be added: %1"
+msgstr "Die oberen Leisten konnten nicht hinzugefügt werden: %1"
+
+#: packages/kcm-cpp/src/shell.cpp:1147
+#, kde-format
+msgctxt "@info"
+msgid "The docks could not be changed: %1"
+msgstr "Die Docks konnten nicht geändert werden: %1"
+
+#: packages/kcm-cpp/src/shell.cpp:1185
+#, kde-format
+msgctxt "@info"
+msgid "The docks could not be added: %1"
+msgstr "Die Docks konnten nicht hinzugefügt werden: %1"
+
+#: packages/kcm-cpp/src/shell.cpp:1193
+#, kde-format
+msgctxt "@info %1 the script's reason"
+msgid "The docks could not be added yet: %1"
+msgstr "Die Docks konnten noch nicht hinzugefügt werden: %1"
+
+#: packages/kcm-cpp/src/shell.cpp:1200
+#, kde-format
+msgid "The dock of one screen could not be made."
+msgid_plural "The docks of %1 screens could not be made."
+msgstr[0] "Das Dock eines Bildschirms konnte nicht erstellt werden."
+msgstr[1] "Die Docks von %1 Bildschirmen konnten nicht erstellt werden."
+
+#: packages/kcm-cpp/src/shell.cpp:1213
+#, kde-format
+msgctxt "@info"
+msgid "The desktop could not be changed: %1"
+msgstr "Die Arbeitsfläche konnte nicht geändert werden: %1"
+
+#: packages/kcm-cpp/src/shell.cpp:1213
+msgctxt "@info"
+msgid "the desktop does not show icons"
+msgstr "die Arbeitsfläche zeigt keine Symbole an"
+
+#: packages/kcm-cpp/src/shell.cpp:1239
+msgctxt "@info"
+msgid ""
+"Your previous desktop look is applied. Plasma Fusion's lock screen, title "
+"bars and window tools switch off at your next login. Choose Light or Dark "
+"above to come back."
+msgstr ""
+"Das vorherige Erscheinungsbild der Arbeitsfläche ist angewendet. "
+"Sperrbildschirm, Titelleisten und Fensterwerkzeuge von Plasma Fusion werden "
+"bei der nächsten Anmeldung abgeschaltet. Zum Zurückkehren oben „Hell“ oder "
+"„Dunkel“ wählen."
+
+#: packages/kcm-cpp/src/shell.cpp:1294
+#, kde-format
+msgctxt "@info"
+msgid "The layout could not be reset: %1"
+msgstr "Das Layout konnte nicht zurückgesetzt werden: %1"
+
+#: packages/kcm-cpp/src/shell.cpp:1330
+msgctxt "@info"
+msgid "The Plasma Fusion layout is back."
+msgstr "Das Layout von Plasma Fusion ist wiederhergestellt."
+
+#: packages/kcm-cpp/src/shell.cpp:1337
+msgctxt "@info"
+msgid "The Plasma desktop did not finish rebuilding the layout."
+msgstr ""
+"Die Plasma-Arbeitsfläche hat den Neuaufbau des Layouts nicht abgeschlossen."
+
+#: packages/kcm-cpp/src/shell.cpp:1352
+msgctxt "@info"
+msgid "not a valid key"
+msgstr "keine gültige Taste"
+
+#: packages/kcm-cpp/src/shell.cpp:1383
+#, kde-format
+msgctxt "@info %1 program, %2 action"
+msgid "used by %1: %2"
+msgstr "verwendet von %1: %2"
+
+#: packages/kcm-cpp/src/shell.cpp:1389
+msgctxt "@info"
+msgid "in use"
+msgstr "bereits belegt"
+
+#: packages/kcm-cpp/src/shell.cpp:1399
+msgctxt "@info"
+msgid "not accepted"
+msgstr "nicht angenommen"
+
+#: packages/kcm-cpp/src/shell.cpp:1433
+#, kde-format
+msgctxt "@item %1 key, %2 widget"
+msgid "%1 %2"
+msgstr "%1 %2"
+
+#: packages/kcm-cpp/src/shell.cpp:1435
+#, kde-format
+msgctxt "@item %1 key, %2 widget, %3 reason"
+msgid "%1 for %2 (%3)"
+msgstr "%1 für %2 (%3)"
+
+#: packages/kcm-cpp/src/shell.cpp:1512
+msgctxt "@info"
+msgid ""
+"The docks of the other screens could not be added back: the Global Theme's "
+"ensure-topbars.js is not installed."
+msgstr ""
+"Die Docks der anderen Bildschirme konnten nicht wieder hinzugefügt werden: "
+"ensure-topbars.js des globalen Designs ist nicht installiert."
+
+#: packages/kcm-cpp/src/shell.cpp:1524
+#, kde-format
+msgctxt "@info %1 list of shortcuts"
+msgid "Some widget shortcuts could not be set: %1"
+msgstr "Einige Widget-Kurzbefehle konnten nicht festgelegt werden: %1"
+
+#: packages/kcm-cpp/src/shell.cpp:1526
+#, kde-format
+msgctxt "@info %1 list of shortcuts"
+msgid "Shortcuts: %1."
+msgstr "Kurzbefehle: %1."
+
+#: packages/kcm-cpp/src/ui/WallpaperPill.qml:33
+msgctxt "@info:tooltip"
+msgid "Take the accent color from the wallpaper"
+msgstr "Akzentfarbe aus dem Hintergrundbild übernehmen"
+
+#: packages/kcm-cpp/src/ui/main.qml:27
+msgctxt "@title:tab"
+msgid "Appearance"
+msgstr "Erscheinungsbild"
+
+#: packages/kcm-cpp/src/ui/main.qml:28
+msgctxt "@title:tab"
+msgid "Desktop"
+msgstr "Arbeitsfläche"
+
+#: packages/kcm-cpp/src/ui/main.qml:29
+msgctxt "@title:tab"
+msgid "Windows & Input"
+msgstr "Fenster & Eingabe"
+
+#: packages/kcm-cpp/src/ui/main.qml:30
+msgctxt "@title:tab"
+msgid "Power & Session"
+msgstr "Energie & Sitzung"
+
+#: packages/kcm-cpp/src/ui/main.qml:31
+msgctxt "@title:tab"
+msgid "Backup & Reset"
+msgstr "Sicherung & Zurücksetzen"
+
+#: packages/kcm-cpp/src/ui/main.qml:78
+msgctxt "@info:accessible"
+msgid "Settings section"
+msgstr "Einstellungsbereich"
+
+#: packages/kcm-cpp/src/ui/main.qml:90
+msgctxt "@info"
+msgid "Unapplied changes are kept when switching sections."
+msgstr ""
+"Nicht angewendete Änderungen bleiben beim Wechseln des Bereichs erhalten."
+
+#: packages/kcm-cpp/src/ui/main.qml:139
+msgctxt "@info"
+msgid ""
+"Some launchers show this and some do not. Setting it here sets it for all of "
+"them."
+msgstr ""
+"Manche Anwendungsstarter zeigen dies an, andere nicht. Die Einstellung hier "
+"gilt für alle."
+
+#: packages/kcm-cpp/src/ui/main.qml:144
+msgctxt "@item:inlistbox a gesture does nothing"
+msgid "Nothing"
+msgstr "Nichts"
+
+#: packages/kcm-cpp/src/ui/main.qml:145
+msgctxt "@item:inlistbox"
+msgid "Overview"
+msgstr "Übersicht"
+
+#: packages/kcm-cpp/src/ui/main.qml:146
+msgctxt "@item:inlistbox"
+msgid "Show desktop"
+msgstr "Arbeitsfläche anzeigen"
+
+#: packages/kcm-cpp/src/ui/main.qml:147
+msgctxt "@item:inlistbox"
+msgid "Grid of desktops"
+msgstr "Raster der Arbeitsflächen"
+
+#: packages/kcm-cpp/src/ui/main.qml:148
+msgctxt "@item:inlistbox present all windows"
+msgid "All windows"
+msgstr "Alle Fenster"
+
+#: packages/kcm-cpp/src/ui/main.qml:149
+msgctxt "@item:inlistbox"
+msgid "Launcher"
+msgstr "Anwendungsstarter"
+
+#: packages/kcm-cpp/src/ui/main.qml:150
+msgctxt "@item:inlistbox"
+msgid "Quick settings"
+msgstr "Schnelleinstellungen"
+
+#: packages/kcm-cpp/src/ui/main.qml:151
+msgctxt "@item:inlistbox"
+msgid "Notifications"
+msgstr "Benachrichtigungen"
+
+#: packages/kcm-cpp/src/ui/main.qml:152
+msgctxt "@item:inlistbox"
+msgid "Snap layouts"
+msgstr "Einrast-Layouts"
+
+#: packages/kcm-cpp/src/ui/main.qml:160
+msgctxt "@info"
+msgid "The Plasma desktop is not running. The setting is read when it starts."
+msgstr ""
+"Die Plasma-Arbeitsfläche läuft nicht. Die Einstellung wird beim Start "
+"übernommen."
+
+#: packages/kcm-cpp/src/ui/main.qml:192 packages/kcm-cpp/src/ui/main.qml:199
+msgctxt "@title:group"
+msgid "Style"
+msgstr "Stil"
+
+#: packages/kcm-cpp/src/ui/main.qml:204
+msgctxt "@option:radio Plasma Fusion Light"
+msgid "Light"
+msgstr "Hell"
+
+#: packages/kcm-cpp/src/ui/main.qml:211
+msgctxt "@option:radio Plasma Fusion Dark"
+msgid "Dark"
+msgstr "Dunkel"
+
+#: packages/kcm-cpp/src/ui/main.qml:218
+msgctxt "@option:radio switch between light and dark with the time of day"
+msgid "Follow sunset"
+msgstr "Nach Sonnenuntergang"
+
+#: packages/kcm-cpp/src/ui/main.qml:221
+msgctxt "@info:tooltip"
+msgid "Light during the day, dark after sunset"
+msgstr "Tagsüber hell, nach Sonnenuntergang dunkel"
+
+#: packages/kcm-cpp/src/ui/main.qml:236 packages/kcm-cpp/src/ui/main.qml:243
+msgctxt "@title:group"
+msgid "Accent color"
+msgstr "Akzentfarbe"
+
+#: packages/kcm-cpp/src/ui/main.qml:249
+msgctxt "@option:radio accent color"
+msgid "Blue"
+msgstr "Blau"
+
+#: packages/kcm-cpp/src/ui/main.qml:250
+msgctxt "@option:radio accent color"
+msgid "Teal"
+msgstr "Blaugrün"
+
+#: packages/kcm-cpp/src/ui/main.qml:251
+msgctxt "@option:radio accent color"
+msgid "Green"
+msgstr "Grün"
+
+#: packages/kcm-cpp/src/ui/main.qml:252
+msgctxt "@option:radio accent color"
+msgid "Amber"
+msgstr "Bernstein"
+
+#: packages/kcm-cpp/src/ui/main.qml:253
+msgctxt "@option:radio accent color"
+msgid "Orange"
+msgstr "Orange"
+
+#: packages/kcm-cpp/src/ui/main.qml:254
+msgctxt "@option:radio accent color"
+msgid "Pink"
+msgstr "Rosa"
+
+#: packages/kcm-cpp/src/ui/main.qml:255
+msgctxt "@option:radio accent color"
+msgid "Violet"
+msgstr "Violett"
+
+#: packages/kcm-cpp/src/ui/main.qml:276
+msgctxt "@option:radio take the accent color from the wallpaper"
+msgid "From wallpaper"
+msgstr "Aus Hintergrundbild"
+
+#: packages/kcm-cpp/src/ui/main.qml:292 packages/kcm-cpp/src/ui/main.qml:299
+msgctxt "@title:group title bar buttons"
+msgid "Window buttons"
+msgstr "Fensterknöpfe"
+
+#: packages/kcm-cpp/src/ui/main.qml:301
+msgctxt "@option:radio buttons on the right with symbols"
+msgid "Right · glyphs"
+msgstr "Rechts · Symbole"
+
+#: packages/kcm-cpp/src/ui/main.qml:302
+msgctxt "@option:radio small round buttons on the left"
+msgid "Left · circles"
+msgstr "Links · Kreise"
+
+#: packages/kcm-cpp/src/ui/main.qml:303
+msgctxt "@option:radio buttons appear when the pointer is on the title bar"
+msgid "Show on hover"
+msgstr "Beim Überfahren anzeigen"
+
+#: packages/kcm-cpp/src/ui/main.qml:318
+msgctxt "@info"
+msgid ""
+"Windows use another title bar. The Plasma Fusion window decoration is "
+"installed."
+msgstr ""
+"Fenster verwenden eine andere Titelleiste. Die Fensterdekoration von Plasma "
+"Fusion ist installiert."
+
+#: packages/kcm-cpp/src/ui/main.qml:321
+msgctxt "@action:button use the Plasma Fusion window decoration"
+msgid "Use It"
+msgstr "Verwenden"
+
+#: packages/kcm-cpp/src/ui/main.qml:332
+msgctxt "@info"
+msgid ""
+"The buttons stay visible until the Plasma Fusion window decoration is "
+"installed."
+msgstr ""
+"Die Knöpfe bleiben sichtbar, bis die Fensterdekoration von Plasma Fusion "
+"installiert ist."
+
+#: packages/kcm-cpp/src/ui/main.qml:346
+msgctxt "@option:check"
+msgid "Magnify dock icons on hover"
+msgstr "Dock-Symbole beim Überfahren vergrößern"
+
+#: packages/kcm-cpp/src/ui/main.qml:350
+msgctxt "@info"
+msgid "Paused while the battery is at 10 % or less."
+msgstr "Pausiert, solange der Akku bei 10 % oder weniger ist."
+
+#: packages/kcm-cpp/src/ui/main.qml:351 packages/kcm-cpp/src/ui/main.qml:540
+#: packages/kcm-cpp/src/ui/main.qml:553 packages/kcm-cpp/src/ui/main.qml:563
+#: packages/kcm-cpp/src/ui/main.qml:574 packages/kcm-cpp/src/ui/main.qml:622
+#: packages/kcm-cpp/src/ui/main.qml:920
+msgctxt "@info"
+msgid "The Plasma Fusion dock is not in a panel."
+msgstr "Das Dock von Plasma Fusion befindet sich in keiner Kontrollleiste."
+
+#: packages/kcm-cpp/src/ui/main.qml:357
+msgctxt "@option:check"
+msgid "Global menu in the top bar"
+msgstr "Globales Menü in der oberen Leiste"
+
+#: packages/kcm-cpp/src/ui/main.qml:360 packages/kcm-cpp/src/ui/main.qml:371
+#: packages/kcm-cpp/src/ui/main.qml:587 packages/kcm-cpp/src/ui/main.qml:598
+msgctxt "@info"
+msgid "The Plasma Fusion top bar is not on this desktop."
+msgstr "Die obere Leiste von Plasma Fusion ist nicht auf dieser Arbeitsfläche."
+
+#: packages/kcm-cpp/src/ui/main.qml:366
+msgctxt "@option:check processor, memory and network meters"
+msgid "System meters in the top bar"
+msgstr "Systemanzeigen in der oberen Leiste"
+
+#: packages/kcm-cpp/src/ui/main.qml:370
+msgctxt "@info"
+msgid "The Plasma Fusion system meters widget is not installed."
+msgstr "Das Systemanzeigen-Widget von Plasma Fusion ist nicht installiert."
+
+#: packages/kcm-cpp/src/ui/main.qml:378
+msgctxt "@option:check the top-left screen corner opens Overview"
+msgid "Hot corner opens Overview"
+msgstr "Aktive Ecke öffnet die Übersicht"
+
+#: packages/kcm-cpp/src/ui/main.qml:394
+msgctxt "@title:group"
+msgid "Windows"
+msgstr "Fenster"
+
+#: packages/kcm-cpp/src/ui/main.qml:401
+msgctxt "@label snap layout picker on the maximize button"
+msgid "Snap layouts on maximize"
+msgstr "Einrast-Layouts am Maximieren-Knopf"
+
+#: packages/kcm-cpp/src/ui/main.qml:403
+msgctxt "@option:radio press and hold the maximize button"
+msgid "Hold"
+msgstr "Gedrückt halten"
+
+#: packages/kcm-cpp/src/ui/main.qml:404
+msgctxt "@option:radio rest the pointer on the maximize button"
+msgid "Hover"
+msgstr "Überfahren"
+
+#: packages/kcm-cpp/src/ui/main.qml:409
+msgctxt "@info"
+msgid ""
+"Hold the maximize button for half a second, or press Meta+Z. A click always "
+"maximizes."
+msgstr ""
+"Den Maximieren-Knopf eine halbe Sekunde gedrückt halten oder Meta+Z drücken. "
+"Ein Klick maximiert immer."
+
+#: packages/kcm-cpp/src/ui/main.qml:410
+msgctxt "@info"
+msgid ""
+"Resting the pointer on maximize opens the picker. While it is open, a click "
+"on maximize only closes it."
+msgstr ""
+"Verweilt der Zeiger auf „Maximieren“, öffnet sich die Auswahl. Solange sie "
+"offen ist, schließt ein Klick auf „Maximieren“ nur die Auswahl."
+
+#: packages/kcm-cpp/src/ui/main.qml:411
+msgctxt "@info"
+msgid "Needs the Plasma Fusion title bars."
+msgstr "Benötigt die Titelleisten von Plasma Fusion."
+
+#: packages/kcm-cpp/src/ui/main.qml:423
+msgctxt "@title:group"
+msgid "Video wallpaper"
+msgstr "Video-Hintergrundbild"
+
+#: packages/kcm-cpp/src/ui/main.qml:436
+msgctxt "@label"
+msgid "Fit a video to this screen"
+msgstr "Video an diesen Bildschirm anpassen"
+
+#: packages/kcm-cpp/src/ui/main.qml:437
+msgctxt "@info"
+msgid ""
+"Scales and re-encodes a clip to this screen's pixels, silently, at its own "
+"frame rate up to 60 fps, then sets it as the wallpaper's video on every "
+"desktop. The original is not changed."
+msgstr ""
+"Skaliert einen Clip auf die Pixel dieses Bildschirms und kodiert ihn ohne "
+"Ton mit seiner eigenen Bildrate bis 60 fps neu, dann wird er auf jeder "
+"Arbeitsfläche als Video des Hintergrundbilds festgelegt. Das Original bleibt "
+"unverändert."
+
+#: packages/kcm-cpp/src/ui/main.qml:438
+msgctxt "@action:button"
+msgid "Choose Video…"
+msgstr "Video auswählen …"
+
+#: packages/kcm-cpp/src/ui/main.qml:448
+msgctxt "@title:group transparency and animations"
+msgid "Glass and motion"
+msgstr "Glas und Bewegung"
+
+#: packages/kcm-cpp/src/ui/main.qml:454
+msgctxt "@title:group transparency level"
+msgid "Glass"
+msgstr "Glas"
+
+#: packages/kcm-cpp/src/ui/main.qml:456
+msgctxt "@option:radio frosted glass everywhere"
+msgid "Full"
+msgstr "Voll"
+
+#: packages/kcm-cpp/src/ui/main.qml:457
+msgctxt "@option:radio solid bars, glass pop-ups"
+msgid "Reduced"
+msgstr "Reduziert"
+
+#: packages/kcm-cpp/src/ui/main.qml:458
+msgctxt "@option:radio no transparency"
+msgid "Solid"
+msgstr "Deckend"
+
+#: packages/kcm-cpp/src/ui/main.qml:472
+msgctxt "@info"
+msgid ""
+"Frosted glass on the bars and pop-ups; the top bar can turn solid next to "
+"windows."
+msgstr ""
+"Milchglas auf Leisten und Pop-ups; die obere Leiste kann neben Fenstern "
+"deckend werden."
+
+#: packages/kcm-cpp/src/ui/main.qml:473
+msgctxt "@info"
+msgid "The top bar and the dock are solid; pop-ups keep their glass."
+msgstr "Obere Leiste und Dock sind deckend; Pop-ups behalten ihr Glas."
+
+#: packages/kcm-cpp/src/ui/main.qml:474
+msgctxt "@info"
+msgid "No transparency anywhere."
+msgstr "Nirgends Transparenz."
+
+#: packages/kcm-cpp/src/ui/main.qml:478
+msgctxt "@info"
+msgid "While the battery is at 10 % or less, the glass stays solid."
+msgstr "Solange der Akku bei 10 % oder weniger ist, bleibt das Glas deckend."
+
+#: packages/kcm-cpp/src/ui/main.qml:491
+msgctxt "@option:check"
+msgid "High contrast colors"
+msgstr "Farben mit hohem Kontrast"
+
+#: packages/kcm-cpp/src/ui/main.qml:495
+msgctxt "@info"
+msgid "The Plasma Fusion High Contrast colors are not installed."
+msgstr "Die Hochkontrast-Farben von Plasma Fusion sind nicht installiert."
+
+#: packages/kcm-cpp/src/ui/main.qml:497
+msgctxt "@info"
+msgid "Solid glass keeps text easiest to read with high contrast."
+msgstr "Mit deckendem Glas ist Text bei hohem Kontrast am besten lesbar."
+
+#: packages/kcm-cpp/src/ui/main.qml:499
+msgctxt "@info"
+msgid "Follow sunset switches back to the normal colors at dawn and dusk."
+msgstr ""
+"„Nach Sonnenuntergang“ wechselt bei Morgen- und Abenddämmerung zurück zu den "
+"normalen Farben."
+
+#: packages/kcm-cpp/src/ui/main.qml:507
+msgctxt "@option:check"
+msgid "Reduce motion"
+msgstr "Bewegung reduzieren"
+
+#: packages/kcm-cpp/src/ui/main.qml:509
+msgctxt "@info"
+msgid ""
+"Windows and pop-ups appear at once. Dock magnification stays, without the "
+"zoom animation."
+msgstr ""
+"Fenster und Pop-ups erscheinen sofort. Die Dock-Vergrößerung bleibt, ohne "
+"Zoom-Animation."
+
+#: packages/kcm-cpp/src/ui/main.qml:523
+msgctxt "@title:group"
+msgid "Dock and top bar"
+msgstr "Dock und obere Leiste"
+
+#: packages/kcm-cpp/src/ui/main.qml:534
+msgctxt "@label the screen edge the dock is on"
+msgid "Dock position"
+msgstr "Dock-Position"
+
+#: packages/kcm-cpp/src/ui/main.qml:535
+msgctxt "@option:radio dock position"
+msgid "Bottom"
+msgstr "Unten"
+
+#: packages/kcm-cpp/src/ui/main.qml:535
+msgctxt "@option:radio dock position"
+msgid "Left"
+msgstr "Links"
+
+#: packages/kcm-cpp/src/ui/main.qml:536
+msgctxt "@option:radio dock position"
+msgid "Right"
+msgstr "Rechts"
+
+#: packages/kcm-cpp/src/ui/main.qml:539
+msgctxt "@info"
+msgid "In tablet mode the dock is at the bottom."
+msgstr "Im Tablet-Modus ist das Dock unten."
+
+#: packages/kcm-cpp/src/ui/main.qml:548
+msgctxt "@label size of the dock"
+msgid "Dock size"
+msgstr "Dock-Größe"
+
+#: packages/kcm-cpp/src/ui/main.qml:549
+msgctxt "@option:radio dock size"
+msgid "Medium"
+msgstr "Mittel"
+
+#: packages/kcm-cpp/src/ui/main.qml:549
+msgctxt "@option:radio dock size"
+msgid "Small"
+msgstr "Klein"
+
+#: packages/kcm-cpp/src/ui/main.qml:550
+msgctxt "@option:radio dock size"
+msgid "Large"
+msgstr "Groß"
+
+#: packages/kcm-cpp/src/ui/main.qml:559
+msgctxt "@option:check"
+msgid "Group an app's windows"
+msgstr "Fenster einer App gruppieren"
+
+#: packages/kcm-cpp/src/ui/main.qml:562
+msgctxt "@info"
+msgid "Off: one icon for each window."
+msgstr "Aus: ein Symbol für jedes Fenster."
+
+#: packages/kcm-cpp/src/ui/main.qml:569
+msgctxt "@label size of the dock icon under the pointer"
+msgid "Magnified icon size"
+msgstr "Größe des vergrößerten Symbols"
+
+#: packages/kcm-cpp/src/ui/main.qml:570
+msgctxt "@option:radio icon growth in pixels"
+msgid "+14 px"
+msgstr "+14 px"
+
+#: packages/kcm-cpp/src/ui/main.qml:570
+msgctxt "@option:radio icon growth in pixels"
+msgid "+8 px"
+msgstr "+8 px"
+
+#: packages/kcm-cpp/src/ui/main.qml:573
+msgctxt "@info"
+msgid "Magnification is off."
+msgstr "Die Vergrößerung ist ausgeschaltet."
+
+#: packages/kcm-cpp/src/ui/main.qml:582
+msgctxt "@option:check"
+msgid "Hide the top bar automatically"
+msgstr "Obere Leiste automatisch ausblenden"
+
+#: packages/kcm-cpp/src/ui/main.qml:586
+msgctxt "@info"
+msgid ""
+"Move the pointer to the top of the screen to show it. While it is hidden, "
+"the island shows what uses the camera, the microphone or the screen."
+msgstr ""
+"Zum Einblenden den Zeiger an den oberen Bildschirmrand bewegen. Solange sie "
+"ausgeblendet ist, zeigt die Insel, was Kamera, Mikrofon oder Bildschirm "
+"verwendet."
+
+#: packages/kcm-cpp/src/ui/main.qml:593
+msgctxt "@option:check"
+msgid "Solid top bar next to windows"
+msgstr "Deckende obere Leiste neben Fenstern"
+
+#: packages/kcm-cpp/src/ui/main.qml:597
+msgctxt "@info"
+msgid "With Reduced glass the top bar is always solid."
+msgstr "Mit reduziertem Glas ist die obere Leiste immer deckend."
+
+#: packages/kcm-cpp/src/ui/main.qml:604
+msgctxt "@option:check"
+msgid "Top bar on every screen"
+msgstr "Obere Leiste auf jedem Bildschirm"
+
+#: packages/kcm-cpp/src/ui/main.qml:608
+msgctxt "@info"
+msgid ""
+"Other screens get their bar with the next Plasma Fusion layout update; the "
+"choice is kept."
+msgstr ""
+"Andere Bildschirme erhalten ihre Leiste mit der nächsten Layout-"
+"Aktualisierung von Plasma Fusion; die Auswahl bleibt erhalten."
+
+#: packages/kcm-cpp/src/ui/main.qml:616
+msgctxt "@option:check"
+msgid "Dock on every screen"
+msgstr "Dock auf jedem Bildschirm"
+
+#: packages/kcm-cpp/src/ui/main.qml:621
+msgctxt "@info"
+msgid ""
+"Other screens get their dock with the next Plasma Fusion layout update; the "
+"choice is kept."
+msgstr ""
+"Andere Bildschirme erhalten ihr Dock mit der nächsten Layout-Aktualisierung "
+"von Plasma Fusion; die Auswahl bleibt erhalten."
+
+#: packages/kcm-cpp/src/ui/main.qml:638
+msgctxt "@title:group the Plasma Fusion launcher"
+msgid "Launcher"
+msgstr "Anwendungsstarter"
+
+#: packages/kcm-cpp/src/ui/main.qml:648
+msgctxt "@option:check the launcher's home view"
+msgid "Recent files under the pinned apps"
+msgstr "Zuletzt verwendete Dateien unter den angehefteten Apps"
+
+#: packages/kcm-cpp/src/ui/main.qml:652
+msgctxt "@info"
+msgid "The Plasma Fusion launcher is not in a panel."
+msgstr ""
+"Der Anwendungsstarter von Plasma Fusion befindet sich in keiner "
+"Kontrollleiste."
+
+#: packages/kcm-cpp/src/ui/main.qml:658
+msgctxt "@option:check the launcher's Recent chip"
+msgid "Recently used apps (the Recent chip)"
+msgstr "Zuletzt verwendete Apps (der Chip „Zuletzt“)"
+
+#: packages/kcm-cpp/src/ui/main.qml:668
+msgctxt "@option:check the launcher's Places chip"
+msgid "Places and drives (the Places chip)"
+msgstr "Orte und Laufwerke (der Chip „Orte“)"
+
+#: packages/kcm-cpp/src/ui/main.qml:685
+msgctxt "@title:group"
+msgid "Desktop"
+msgstr "Arbeitsfläche"
+
+#: packages/kcm-cpp/src/ui/main.qml:695
+msgctxt "@option:check files of the Desktop folder on the desktop"
+msgid "Icons on the desktop"
+msgstr "Symbole auf der Arbeitsfläche"
+
+#: packages/kcm-cpp/src/ui/main.qml:698
+msgctxt "@info"
+msgid "This desktop shows no icons (it is not a Folder View desktop)."
+msgstr ""
+"Diese Arbeitsfläche zeigt keine Symbole an (sie ist keine Ordneransicht)."
+
+#: packages/kcm-cpp/src/ui/main.qml:704
+msgctxt "@label"
+msgid "Icon size"
+msgstr "Symbolgröße"
+
+#: packages/kcm-cpp/src/ui/main.qml:707
+msgctxt "@option:radio desktop icon size"
+msgid "Small"
+msgstr "Klein"
+
+#: packages/kcm-cpp/src/ui/main.qml:708
+msgctxt "@option:radio desktop icon size"
+msgid "Medium"
+msgstr "Mittel"
+
+#: packages/kcm-cpp/src/ui/main.qml:709
+msgctxt "@option:radio desktop icon size"
+msgid "Large"
+msgstr "Groß"
+
+#: packages/kcm-cpp/src/ui/main.qml:719
+msgctxt "@label"
+msgid "When I drag files between folders"
+msgstr "Beim Ziehen von Dateien zwischen Ordnern"
+
+#: packages/kcm-cpp/src/ui/main.qml:721
+msgctxt "@option:radio show the Move / Copy / Link menu"
+msgid "Ask"
+msgstr "Nachfragen"
+
+#: packages/kcm-cpp/src/ui/main.qml:722
+msgctxt "@option:radio move without asking"
+msgid "Move"
+msgstr "Verschieben"
+
+#: packages/kcm-cpp/src/ui/main.qml:726
+msgctxt "@info"
+msgid ""
+"Files move without a menu when they stay on the same drive; other drops "
+"still ask."
+msgstr ""
+"Dateien werden ohne Menü verschoben, wenn sie auf demselben Laufwerk "
+"bleiben; bei anderen Ablagen wird weiterhin nachgefragt."
+
+#: packages/kcm-cpp/src/ui/main.qml:741
+msgctxt "@title:group"
+msgid "Icons"
+msgstr "Symbole"
+
+#: packages/kcm-cpp/src/ui/main.qml:748
+msgctxt "@label"
+msgid "Application icons"
+msgstr "Anwendungssymbole"
+
+#: packages/kcm-cpp/src/ui/main.qml:751
+msgctxt "@option:radio the designed Plasma Fusion tiles"
+msgid "Designed tiles"
+msgstr "Gestaltete Kacheln"
+
+#: packages/kcm-cpp/src/ui/main.qml:752
+msgctxt "@option:radio the apps' own icons on Plasma Fusion tiles"
+msgid "Real app icons"
+msgstr "Echte App-Symbole"
+
+#: packages/kcm-cpp/src/ui/main.qml:756
+msgctxt "@info"
+msgid ""
+"Only the designed Plasma Fusion tiles are shown; the icon service removes "
+"the apps' own icons it drew earlier."
+msgstr ""
+"Nur die gestalteten Kacheln von Plasma Fusion werden angezeigt; der "
+"Symboldienst entfernt die eigenen App-Symbole, die er zuvor gezeichnet hat."
+
+#: packages/kcm-cpp/src/ui/main.qml:757
+msgctxt "@info"
+msgid ""
+"Every installed app's own icon is drawn on a Plasma Fusion tile and kept up "
+"to date as apps change."
+msgstr ""
+"Das eigene Symbol jeder installierten App wird auf eine Kachel von Plasma "
+"Fusion gezeichnet und bei Änderungen der Apps aktuell gehalten."
+
+#: packages/kcm-cpp/src/ui/main.qml:770
+msgctxt "@title:group"
+msgid "Lock & Login"
+msgstr "Sperren & Anmelden"
+
+#: packages/kcm-cpp/src/ui/main.qml:776
+msgctxt "@option:check"
+msgid "Notification cards on the lock screen"
+msgstr "Benachrichtigungskarten auf dem Sperrbildschirm"
+
+#: packages/kcm-cpp/src/ui/main.qml:778
+msgctxt "@info"
+msgid "When off, the lock screen shows no notifications at all."
+msgstr ""
+"Wenn ausgeschaltet, zeigt der Sperrbildschirm überhaupt keine "
+"Benachrichtigungen an."
+
+#: packages/kcm-cpp/src/ui/main.qml:784
+msgctxt "@option:check"
+msgid "Show the newest notification's title (never bodies or actions)"
+msgstr ""
+"Titel der neuesten Benachrichtigung anzeigen (nie Inhalt oder Aktionen)"
+
+#: packages/kcm-cpp/src/ui/main.qml:786
+msgctxt "@info"
+msgid ""
+"The title appears on the notification's card while the screen is locked."
+msgstr ""
+"Der Titel erscheint auf der Benachrichtigungskarte, solange der Bildschirm "
+"gesperrt ist."
+
+#: packages/kcm-cpp/src/ui/main.qml:793
+msgctxt "@label"
+msgid "Clock and media card"
+msgstr "Uhr und Medienkarte"
+
+#: packages/kcm-cpp/src/ui/main.qml:794
+msgctxt "@info"
+msgid ""
+"The lock screen's clock and media card stay in System Settings > Screen "
+"Locking > Appearance."
+msgstr ""
+"Uhr und Medienkarte des Sperrbildschirms befinden sich weiterhin unter "
+"Systemeinstellungen > Bildschirmsperre > Erscheinungsbild."
+
+#: packages/kcm-cpp/src/ui/main.qml:795
+msgctxt "@action:button"
+msgid "Open…"
+msgstr "Öffnen …"
+
+#: packages/kcm-cpp/src/ui/main.qml:810
+msgctxt "@title:group"
+msgid "Battery"
+msgstr "Akku"
+
+#: packages/kcm-cpp/src/ui/main.qml:816
+msgctxt "@option:check"
+msgid "Lighter at 10 % battery"
+msgstr "Sparsamer bei 10 % Akku"
+
+#: packages/kcm-cpp/src/ui/main.qml:818
+msgctxt "@info"
+msgid "Solid glass and no dock magnification until the battery recovers."
+msgstr ""
+"Deckendes Glas und keine Dock-Vergrößerung, bis sich der Akku erholt hat."
+
+#: packages/kcm-cpp/src/ui/main.qml:825
+msgctxt "@option:check"
+msgid "Search inside file contents"
+msgstr "In Dateiinhalten suchen"
+
+#: packages/kcm-cpp/src/ui/main.qml:827
+msgctxt "@info"
+msgid ""
+"Lets search find words inside documents. Indexing already pauses on battery; "
+"turn it off to save power while charging. File names stay searchable."
+msgstr ""
+"Damit findet die Suche Wörter in Dokumenten. Die Indizierung pausiert im "
+"Akkubetrieb bereits; zum Energiesparen beim Laden ausschalten. Dateinamen "
+"bleiben durchsuchbar."
+
+#: packages/kcm-cpp/src/ui/main.qml:840
+msgctxt "@title:group laptop folded into a tablet"
+msgid "Tablet"
+msgstr "Tablet"
+
+#: packages/kcm-cpp/src/ui/main.qml:850
+msgctxt "@label"
+msgid "Tablet mode"
+msgstr "Tablet-Modus"
+
+#: packages/kcm-cpp/src/ui/main.qml:852
+msgctxt "@option:radio tablet mode follows the hinge"
+msgid "Automatic"
+msgstr "Automatisch"
+
+#: packages/kcm-cpp/src/ui/main.qml:853
+msgctxt "@option:radio tablet mode"
+msgid "Always"
+msgstr "Immer"
+
+#: packages/kcm-cpp/src/ui/main.qml:854
+msgctxt "@option:radio tablet mode"
+msgid "Never"
+msgstr "Nie"
+
+#: packages/kcm-cpp/src/ui/main.qml:857
+msgctxt "@info"
+msgid "Now in tablet mode."
+msgstr "Jetzt im Tablet-Modus."
+
+#: packages/kcm-cpp/src/ui/main.qml:858
+msgctxt "@info"
+msgid "Now in laptop mode."
+msgstr "Jetzt im Laptop-Modus."
+
+#: packages/kcm-cpp/src/ui/main.qml:859
+msgctxt "@info"
+msgid "This computer reports no tablet posture; Automatic keeps laptop mode."
+msgstr ""
+"Dieser Rechner meldet keine Tablet-Haltung; „Automatisch“ bleibt im Laptop-"
+"Modus."
+
+#: packages/kcm-cpp/src/ui/main.qml:865
+msgctxt "@label"
+msgid "Apps in tablet mode"
+msgstr "Apps im Tablet-Modus"
+
+#: packages/kcm-cpp/src/ui/main.qml:867
+msgctxt "@option:radio apps fill the screen without title bars"
+msgid "Full screen"
+msgstr "Vollbild"
+
+#: packages/kcm-cpp/src/ui/main.qml:868
+msgctxt "@option:radio apps keep their window frames"
+msgid "Windowed"
+msgstr "Im Fenster"
+
+#: packages/kcm-cpp/src/ui/main.qml:876
+msgctxt "@label"
+msgid "Dock in tablet mode"
+msgstr "Dock im Tablet-Modus"
+
+#: packages/kcm-cpp/src/ui/main.qml:878
+msgctxt "@option:radio the dock hides while an app is open"
+msgid "Hide over apps"
+msgstr "Über Apps ausblenden"
+
+#: packages/kcm-cpp/src/ui/main.qml:879
+msgctxt "@option:radio"
+msgid "Always show"
+msgstr "Immer anzeigen"
+
+#: packages/kcm-cpp/src/ui/main.qml:882
+msgctxt "@info"
+msgid "Swipe up from the bottom edge to bring it back."
+msgstr "Zum Zurückholen vom unteren Rand nach oben wischen."
+
+#: packages/kcm-cpp/src/ui/main.qml:888
+msgctxt "@label"
+msgid "On-screen keyboard"
+msgstr "Bildschirmtastatur"
+
+#: packages/kcm-cpp/src/ui/main.qml:890
+msgctxt "@option:radio on-screen keyboard"
+msgid "Tablet mode"
+msgstr "Tablet-Modus"
+
+#: packages/kcm-cpp/src/ui/main.qml:891
+msgctxt "@option:radio on-screen keyboard after a touch"
+msgid "On touch"
+msgstr "Bei Berührung"
+
+#: packages/kcm-cpp/src/ui/main.qml:892
+msgctxt "@option:radio on-screen keyboard"
+msgid "Never"
+msgstr "Nie"
+
+#: packages/kcm-cpp/src/ui/main.qml:896
+msgctxt "@info"
+msgid "Plasma Fusion quick settings are not in a panel."
+msgstr ""
+"Die Schnelleinstellungen von Plasma Fusion befinden sich in keiner "
+"Kontrollleiste."
+
+#: packages/kcm-cpp/src/ui/main.qml:902
+msgctxt "@option:check"
+msgid "Swipe from the left edge opens the launcher"
+msgstr "Wischen vom linken Rand öffnet den Anwendungsstarter"
+
+#: packages/kcm-cpp/src/ui/main.qml:909
+msgctxt "@option:check"
+msgid "Swipe from the right edge opens quick settings"
+msgstr "Wischen vom rechten Rand öffnet die Schnelleinstellungen"
+
+#: packages/kcm-cpp/src/ui/main.qml:917
+msgctxt "@option:check line at the bottom over full-screen apps"
+msgid "Home indicator"
+msgstr "Home-Indikator"
+
+#: packages/kcm-cpp/src/ui/main.qml:934
+msgctxt "@title:group"
+msgid "Touchpad gestures"
+msgstr "Touchpad-Gesten"
+
+#: packages/kcm-cpp/src/ui/main.qml:944
+msgctxt "@label touchpad gesture"
+msgid "Swipe up with three fingers"
+msgstr "Mit drei Fingern nach oben wischen"
+
+#: packages/kcm-cpp/src/ui/main.qml:952
+msgctxt "@label touchpad gesture"
+msgid "Swipe down with three fingers"
+msgstr "Mit drei Fingern nach unten wischen"
+
+#: packages/kcm-cpp/src/ui/main.qml:956
+msgctxt "@info"
+msgid ""
+"With more than one row of desktops, KWin also switches desktops with three "
+"fingers up and down: both happen."
+msgstr ""
+"Bei mehr als einer Reihe von Arbeitsflächen wechselt KWin mit drei Fingern "
+"nach oben und unten auch die Arbeitsfläche: Beides geschieht."
+
+#: packages/kcm-cpp/src/ui/main.qml:963
+msgctxt "@label touchpad gesture"
+msgid "Swipe left with three fingers"
+msgstr "Mit drei Fingern nach links wischen"
+
+#: packages/kcm-cpp/src/ui/main.qml:971
+msgctxt "@label touchpad gesture"
+msgid "Swipe right with three fingers"
+msgstr "Mit drei Fingern nach rechts wischen"
+
+#: packages/kcm-cpp/src/ui/main.qml:975
+msgctxt "@info"
+msgid ""
+"With more than one column of desktops, KWin also switches desktops with "
+"three fingers left and right: both happen."
+msgstr ""
+"Bei mehr als einer Spalte von Arbeitsflächen wechselt KWin mit drei Fingern "
+"nach links und rechts auch die Arbeitsfläche: Beides geschieht."
+
+#: packages/kcm-cpp/src/ui/main.qml:982
+msgctxt "@label touchpad gesture"
+msgid "Pinch in with four fingers"
+msgstr "Mit vier Fingern zusammenziehen"
+
+#: packages/kcm-cpp/src/ui/main.qml:990
+msgctxt "@label touchpad gesture"
+msgid "Spread out with four fingers"
+msgstr "Mit vier Fingern auseinanderziehen"
+
+#: packages/kcm-cpp/src/ui/main.qml:999
+msgctxt "@option:check virtual desktops"
+msgid "Keep desktops in one row"
+msgstr "Arbeitsflächen in einer Reihe halten"
+
+#: packages/kcm-cpp/src/ui/main.qml:1000
+msgctxt "@info"
+msgid ""
+"Three fingers up and down then stay yours with several desktops; left and "
+"right switch them."
+msgstr ""
+"Drei Finger nach oben und unten bleiben dann auch bei mehreren "
+"Arbeitsflächen frei belegbar; links und rechts wechseln die Arbeitsfläche."
+
+#: packages/kcm-cpp/src/ui/main.qml:1011
+msgctxt "@info"
+msgid ""
+"These gestures do nothing while the Plasma Fusion Snap Layouts script is "
+"off: it is in Window Management > KWin Scripts."
+msgstr ""
+"Diese Gesten bewirken nichts, solange das Skript „Snap Layouts“ von Plasma "
+"Fusion ausgeschaltet ist: Es befindet sich unter Fensterverwaltung > KWin-"
+"Skripte."
+
+#: packages/kcm-cpp/src/ui/main.qml:1019
+msgctxt "@info"
+msgid ""
+"Four-finger swipes are KWin's own: up opens Overview, down the grid of "
+"desktops, left and right switch desktops."
+msgstr ""
+"Wischen mit vier Fingern gehört zu KWin: Nach oben öffnet die Übersicht, "
+"nach unten das Raster der Arbeitsflächen, links und rechts wechseln die "
+"Arbeitsfläche."
+
+#: packages/kcm-cpp/src/ui/main.qml:1036
+msgctxt "@title:group"
+msgid "Start over"
+msgstr "Neu beginnen"
+
+#: packages/kcm-cpp/src/ui/main.qml:1056
+msgctxt "@label"
+msgid "Export my settings"
+msgstr "Meine Einstellungen exportieren"
+
+#: packages/kcm-cpp/src/ui/main.qml:1057 packages/kcm-cpp/src/ui/main.qml:1070
+#: packages/kcm-cpp/src/ui/main.qml:1095
+msgctxt "@info"
+msgid "The Plasma desktop is not running."
+msgstr "Die Plasma-Arbeitsfläche läuft nicht."
+
+#: packages/kcm-cpp/src/ui/main.qml:1058 packages/kcm-cpp/src/ui/main.qml:1071
+msgctxt "@info"
+msgid "The Plasma Fusion Global Theme is not installed."
+msgstr "Das globale Design von Plasma Fusion ist nicht installiert."
+
+#: packages/kcm-cpp/src/ui/main.qml:1059
+msgctxt "@info"
+msgid "Changes not applied yet are not saved in the file."
+msgstr ""
+"Noch nicht angewendete Änderungen werden nicht in der Datei gespeichert."
+
+#: packages/kcm-cpp/src/ui/main.qml:1060
+msgctxt "@info"
+msgid ""
+"Save this page's settings and your top bar, dock and widgets in a file, for "
+"another computer or for later."
+msgstr ""
+"Die Einstellungen dieser Seite sowie obere Leiste, Dock und Widgets in einer "
+"Datei speichern, für einen anderen Rechner oder für später."
+
+#: packages/kcm-cpp/src/ui/main.qml:1061
+msgctxt "@action:button"
+msgid "Export…"
+msgstr "Exportieren …"
+
+#: packages/kcm-cpp/src/ui/main.qml:1069
+msgctxt "@label"
+msgid "Import settings"
+msgstr "Einstellungen importieren"
+
+#: packages/kcm-cpp/src/ui/main.qml:1072
+msgctxt "@info"
+msgid "Use the settings, top bar, dock and widgets saved in a settings file."
+msgstr ""
+"Die in einer Einstellungsdatei gespeicherten Einstellungen, obere Leiste, "
+"Dock und Widgets verwenden."
+
+#: packages/kcm-cpp/src/ui/main.qml:1073
+msgctxt "@action:button"
+msgid "Import…"
+msgstr "Importieren …"
+
+#: packages/kcm-cpp/src/ui/main.qml:1081
+msgctxt "@label"
+msgid "Restore my previous desktop"
+msgstr "Meine vorherige Arbeitsfläche wiederherstellen"
+
+#: packages/kcm-cpp/src/ui/main.qml:1083
+msgctxt "@info"
+msgid ""
+"The look you had before Plasma Fusion. Panels and desktop widgets stay as "
+"they are."
+msgstr ""
+"Das Erscheinungsbild von vor Plasma Fusion. Kontrollleisten und "
+"Arbeitsflächen-Widgets bleiben, wie sie sind."
+
+#: packages/kcm-cpp/src/ui/main.qml:1084
+msgctxt "@info"
+msgid "No look from before Plasma Fusion was saved on this computer."
+msgstr ""
+"Auf diesem Rechner wurde kein Erscheinungsbild von vor Plasma Fusion "
+"gespeichert."
+
+#: packages/kcm-cpp/src/ui/main.qml:1085
+msgctxt "@action:button"
+msgid "Restore…"
+msgstr "Wiederherstellen …"
+
+#: packages/kcm-cpp/src/ui/main.qml:1094
+msgctxt "@label"
+msgid "Reset Fusion layout"
+msgstr "Fusion-Layout zurücksetzen"
+
+#: packages/kcm-cpp/src/ui/main.qml:1096
+msgctxt "@info"
+msgid "Choose Light, Dark or Follow sunset first."
+msgstr "Zuerst „Hell“, „Dunkel“ oder „Nach Sonnenuntergang“ wählen."
+
+#: packages/kcm-cpp/src/ui/main.qml:1097
+msgctxt "@info"
+msgid ""
+"Rebuild the top bar, dock and desktop cards as Plasma Fusion sets them up."
+msgstr ""
+"Obere Leiste, Dock und Arbeitsflächen-Karten so neu aufbauen, wie Plasma "
+"Fusion sie einrichtet."
+
+#: packages/kcm-cpp/src/ui/main.qml:1098
+msgctxt "@action:button"
+msgid "Reset…"
+msgstr "Zurücksetzen …"
+
+#: packages/kcm-cpp/src/ui/main.qml:1110
+msgctxt "@title:window"
+msgid "Restore Your Previous Desktop?"
+msgstr "Vorherige Arbeitsfläche wiederherstellen?"
+
+#: packages/kcm-cpp/src/ui/main.qml:1111
+msgctxt "@info"
+msgid ""
+"The colors, icons, fonts, cursor, Plasma style and window decoration you had "
+"before Plasma Fusion come back. Panels and desktop widgets stay as they are. "
+"Plasma Fusion's lock screen, title bars and window tools switch off at your "
+"next login. Choosing Light or Dark here brings Plasma Fusion back."
+msgstr ""
+"Farben, Symbole, Schriftarten, Zeiger, Plasma-Stil und Fensterdekoration von "
+"vor Plasma Fusion kehren zurück. Kontrollleisten und Arbeitsflächen-Widgets "
+"bleiben, wie sie sind. Sperrbildschirm, Titelleisten und Fensterwerkzeuge "
+"von Plasma Fusion werden bei der nächsten Anmeldung abgeschaltet. Mit „Hell“ "
+"oder „Dunkel“ hier kehrt Plasma Fusion zurück."
+
+#: packages/kcm-cpp/src/ui/main.qml:1118
+msgctxt "@action:button"
+msgid "Restore"
+msgstr "Wiederherstellen"
+
+#: packages/kcm-cpp/src/ui/main.qml:1132
+msgctxt "@title:window"
+msgid "Export Your Settings"
+msgstr "Einstellungen exportieren"
+
+#: packages/kcm-cpp/src/ui/main.qml:1135 packages/kcm-cpp/src/ui/main.qml:1145
+msgctxt "@item:inlistbox file type"
+msgid "Plasma Fusion settings (*.json)"
+msgstr "Plasma-Fusion-Einstellungen (*.json)"
+
+#: packages/kcm-cpp/src/ui/main.qml:1143
+msgctxt "@title:window"
+msgid "Import Settings"
+msgstr "Einstellungen importieren"
+
+#: packages/kcm-cpp/src/ui/main.qml:1156
+msgctxt "@title:window"
+msgid "Import These Settings?"
+msgstr "Diese Einstellungen importieren?"
+
+#: packages/kcm-cpp/src/ui/main.qml:1157
+#, kde-format
+msgctxt "@info %1 file name"
+msgid ""
+"The settings on this page, the top bar, the dock and their widgets from %1 "
+"take the place of yours. Desktop widgets and the files on your desktop stay "
+"as they are. Panels of screens this computer does not have, and widgets that "
+"are not installed here, are left out."
+msgstr ""
+"Die Einstellungen dieser Seite, die obere Leiste, das Dock und deren Widgets "
+"aus %1 ersetzen Ihre eigenen. Arbeitsflächen-Widgets und die Dateien auf der "
+"Arbeitsfläche bleiben, wie sie sind. Kontrollleisten von Bildschirmen, die "
+"dieser Rechner nicht hat, und Widgets, die hier nicht installiert sind, "
+"werden ausgelassen."
+
+#: packages/kcm-cpp/src/ui/main.qml:1165
+msgctxt "@action:button"
+msgid "Import"
+msgstr "Importieren"
+
+#: packages/kcm-cpp/src/ui/main.qml:1177
+msgctxt "@title:window"
+msgid "Reset the Plasma Fusion Layout?"
+msgstr "Layout von Plasma Fusion zurücksetzen?"
+
+#: packages/kcm-cpp/src/ui/main.qml:1178
+msgctxt "@info"
+msgid ""
+"The top bar, dock and desktop cards are rebuilt as Plasma Fusion sets them "
+"up. Pinned apps, widget settings and desktop icon positions go back to their "
+"defaults; your files stay where they are. The widgets keep their keyboard "
+"shortcuts."
+msgstr ""
+"Obere Leiste, Dock und Arbeitsflächen-Karten werden so neu aufgebaut, wie "
+"Plasma Fusion sie einrichtet. Angeheftete Apps, Widget-Einstellungen und "
+"Symbolpositionen auf der Arbeitsfläche werden auf die Standardwerte "
+"zurückgesetzt; Ihre Dateien bleiben, wo sie sind. Die Widgets behalten ihre "
+"Tastenkürzel."
+
+#: packages/kcm-cpp/src/ui/main.qml:1185
+msgctxt "@action:button"
+msgid "Reset Layout"
+msgstr "Layout zurücksetzen"
+
+#: packages/kcm-cpp/src/ui/main.qml:1199
+msgctxt "@title:window"
+msgid "Choose a video"
+msgstr "Ein Video auswählen"
+
+#: packages/kcm-cpp/src/ui/main.qml:1200
+msgctxt "@item:inlistbox"
+msgid "Videos"
+msgstr "Videos"

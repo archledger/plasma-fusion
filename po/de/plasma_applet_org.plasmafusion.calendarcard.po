@@ -1,0 +1,68 @@
+# German translation of Plasma Fusion, domain plasma_applet_org.plasmafusion.calendarcard.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/plasmoids/org.plasmafusion.calendarcard/contents/config/config.qml:11
+msgctxt "@title"
+msgid "General"
+msgstr "Allgemein"
+
+#: packages/plasmoids/org.plasmafusion.calendarcard/contents/ui/ConfigGeneral.qml:19
+msgctxt "@label:listbox"
+msgid "First day of week:"
+msgstr "Erster Wochentag:"
+
+#: packages/plasmoids/org.plasmafusion.calendarcard/contents/ui/ConfigGeneral.qml:24
+#, kde-format
+msgctxt "@item:inlistbox first day of the week, %1 is a day name"
+msgid "From region settings (%1)"
+msgstr "Aus den Regionaleinstellungen (%1)"
+
+#: packages/plasmoids/org.plasmafusion.calendarcard/contents/ui/ConfigGeneral.qml:40
+msgctxt "@action:button"
+msgid "Region Settings…"
+msgstr "Regionaleinstellungen …"
+
+#: packages/plasmoids/org.plasmafusion.calendarcard/contents/ui/main.qml:147
+#, kde-format
+msgctxt "@title calendar card: month and year, e.g. September 2026"
+msgid "%1 %2"
+msgstr "%1 %2"
+
+#: packages/plasmoids/org.plasmafusion.calendarcard/contents/ui/main.qml:155
+msgctxt "@action"
+msgid "Open KOrganizer"
+msgstr "KOrganizer öffnen"
+
+#: packages/plasmoids/org.plasmafusion.calendarcard/contents/ui/main.qml:166
+msgctxt "@title accessible name of the calendar card"
+msgid "Calendar"
+msgstr "Kalender"
+
+#: packages/plasmoids/org.plasmafusion.calendarcard/contents/ui/main.qml:316
+msgctxt "@info:tooltip"
+msgid "Back to today"
+msgstr "Zurück zu heute"
+
+#: packages/plasmoids/org.plasmafusion.calendarcard/contents/ui/main.qml:326
+msgctxt "@action:button"
+msgid "Previous month"
+msgstr "Vorheriger Monat"
+
+#: packages/plasmoids/org.plasmafusion.calendarcard/contents/ui/main.qml:333
+msgctxt "@action:button"
+msgid "Next month"
+msgstr "Nächster Monat"

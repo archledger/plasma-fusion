@@ -1,0 +1,31 @@
+# German translation of Plasma Fusion, domain plasma-fusion-copytext-overlay.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/copytext-cpp/src/qml/Overlay.qml:127
+msgctxt "@info the hint over the still screen"
+msgid "Draw a box around the text"
+msgstr "Einen Rahmen um den Text ziehen"
+
+#: packages/copytext-cpp/src/qml/Overlay.qml:134
+msgctxt "@info the hint over the still screen"
+msgid "Esc cancels"
+msgstr "Esc bricht ab"
+
+#: packages/copytext-cpp/src/qml/Overlay.qml:146
+msgctxt "@info:whatsthis"
+msgid "Draw a box around the text to copy it; Esc cancels"
+msgstr "Einen Rahmen um den Text ziehen, um ihn zu kopieren; Esc bricht ab"

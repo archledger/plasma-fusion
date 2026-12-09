@@ -1,0 +1,100 @@
+# German translation of Plasma Fusion, domain plasma_applet_org.plasmafusion.systemcard.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/config/config.qml:11
+msgctxt "@title"
+msgid "General"
+msgstr "Allgemein"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/ConfigGeneral.qml:30
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/ConfigGeneral.qml:31
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/ConfigGeneral.qml:32
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/ConfigGeneral.qml:33
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/ConfigGeneral.qml:34
+#, kde-format
+msgctxt "@item:inlistbox"
+msgid "%1 second"
+msgid_plural "%1 seconds"
+msgstr[0] "%1 Sekunde"
+msgstr[1] "%1 Sekunden"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/ConfigGeneral.qml:39
+msgctxt "@label:listbox"
+msgid "Update every:"
+msgstr "Aktualisieren alle:"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/main.qml:224
+#, kde-format
+msgctxt "@label CPU load in percent"
+msgid "%1%"
+msgstr "%1 %"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/main.qml:230
+msgctxt "@label memory unit, kibibytes"
+msgid "KiB"
+msgstr "KiB"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/main.qml:232
+msgctxt "@label memory unit, mebibytes"
+msgid "MiB"
+msgstr "MiB"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/main.qml:234
+msgctxt "@label memory unit, gibibytes"
+msgid "GiB"
+msgstr "GiB"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/main.qml:236
+msgctxt "@label memory unit, tebibytes"
+msgid "TiB"
+msgstr "TiB"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/main.qml:238
+msgctxt "@label memory unit, pebibytes"
+msgid "PiB"
+msgstr "PiB"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/main.qml:240
+msgctxt "@label memory unit, bytes"
+msgid "B"
+msgstr "B"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/main.qml:247
+#, kde-format
+msgctxt "@label used / total memory and its unit, e.g. 6.1 / 15.3 GiB"
+msgid "%1 / %2 %3"
+msgstr "%1 / %2 %3"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/main.qml:253
+msgctxt "@title"
+msgid "CPU and memory"
+msgstr "CPU und Speicher"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/main.qml:263
+msgctxt "@action"
+msgid "Open System Monitor"
+msgstr "Systemmonitor öffnen"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/main.qml:426
+msgctxt "@label processor load"
+msgid "CPU"
+msgstr "CPU"
+
+#: packages/plasmoids/org.plasmafusion.systemcard/contents/ui/main.qml:432
+msgctxt "@label"
+msgid "Memory"
+msgstr "Speicher"

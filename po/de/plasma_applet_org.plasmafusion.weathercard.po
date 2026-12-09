@@ -1,0 +1,185 @@
+# German translation of Plasma Fusion, domain plasma_applet_org.plasmafusion.weathercard.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/config/config.qml:11
+msgctxt "@title"
+msgid "Location"
+msgstr "Standort"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/config/config.qml:16
+msgctxt "@title"
+msgid "Appearance"
+msgstr "Erscheinungsbild"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigAppearance.qml:32
+msgctxt "@label:listbox"
+msgid "Title:"
+msgstr "Titel:"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigAppearance.qml:36
+msgctxt "@item:inlistbox card title"
+msgid "Local weather"
+msgstr "Lokales Wetter"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigAppearance.qml:37
+msgctxt "@item:inlistbox card title"
+msgid "Place name"
+msgstr "Ortsname"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigAppearance.qml:45
+msgctxt "@label:listbox"
+msgid "Temperature:"
+msgstr "Temperatur:"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigAppearance.qml:49
+msgctxt "@item:inlistbox"
+msgid "From region settings (°C)"
+msgstr "Aus den Regionaleinstellungen (°C)"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigAppearance.qml:50
+msgctxt "@item:inlistbox"
+msgid "From region settings (°F)"
+msgstr "Aus den Regionaleinstellungen (°F)"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigAppearance.qml:51
+msgctxt "@item:inlistbox"
+msgid "Celsius (°C)"
+msgstr "Celsius (°C)"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigAppearance.qml:52
+msgctxt "@item:inlistbox"
+msgid "Fahrenheit (°F)"
+msgstr "Fahrenheit (°F)"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigAppearance.qml:60
+msgctxt "@label:spinbox"
+msgid "Update every:"
+msgstr "Aktualisieren alle:"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigAppearance.qml:64
+#, kde-format
+msgctxt "@item:valuesuffix"
+msgid "%1 minute"
+msgid_plural "%1 minutes"
+msgstr[0] "%1 Minute"
+msgstr[1] "%1 Minuten"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigLocation.qml:172
+msgctxt "@label"
+msgid "Location:"
+msgstr "Standort:"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigLocation.qml:178
+msgctxt "@info no weather location chosen"
+msgid "None"
+msgstr "Keiner"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigLocation.qml:179
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigLocation.qml:286
+#, kde-format
+msgctxt "@info place (weather provider)"
+msgid "%1 (%2)"
+msgstr "%1 (%2)"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigLocation.qml:186
+msgctxt "@action:button forget the weather location"
+msgid "Clear"
+msgstr "Entfernen"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigLocation.qml:198
+msgctxt "@info:placeholder"
+msgid "Search for a city…"
+msgstr "Nach einer Stadt suchen …"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigLocation.qml:226
+msgctxt "@title accessible name of the list of places found"
+msgid "Places found"
+msgstr "Gefundene Orte"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigLocation.qml:323
+msgctxt "@info"
+msgid "Search for your city"
+msgstr "Nach dem eigenen Ort suchen"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigLocation.qml:324
+#, kde-format
+msgctxt "@info"
+msgid "No places found for “%1”"
+msgstr "Keine Orte für „%1“ gefunden"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigLocation.qml:326
+msgctxt "@info"
+msgid "Type a place name; every weather provider is asked."
+msgstr "Einen Ortsnamen eingeben; alle Wetterdienste werden abgefragt."
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/ConfigLocation.qml:327
+msgctxt "@info"
+msgid "Check the spelling, or try a larger town nearby."
+msgstr "Die Schreibweise prüfen oder eine größere Stadt in der Nähe versuchen."
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml:79
+#, kde-format
+msgctxt "@label today's high / low temperature, e.g. 21° / 12°"
+msgid "%1 / %2"
+msgstr "%1 / %2"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml:82
+#, kde-format
+msgctxt "@label today's high temperature"
+msgid "High %1"
+msgstr "Höchstwert %1"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml:85
+#, kde-format
+msgctxt "@label tonight's low temperature"
+msgid "Low %1"
+msgstr "Tiefstwert %1"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml:98
+msgctxt "@title weather card"
+msgid "Local weather"
+msgstr "Lokales Wetter"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml:177
+msgctxt "@action"
+msgid "Refresh"
+msgstr "Aktualisieren"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml:183
+msgctxt "@action"
+msgid "Open Forecast Website"
+msgstr "Vorhersage-Website öffnen"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml:292
+msgctxt "@info"
+msgid "Updating…"
+msgstr "Wird aktualisiert …"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml:292
+msgctxt "@info"
+msgid "Weather unavailable"
+msgstr "Wetter nicht verfügbar"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml:303
+msgctxt "@action:button"
+msgid "Set location"
+msgstr "Standort festlegen"
+
+#: packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml:313
+msgctxt "@info weather card without a location"
+msgid "No location yet"
+msgstr "Noch kein Standort"

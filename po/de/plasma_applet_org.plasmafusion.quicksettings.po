@@ -1,0 +1,2266 @@
+# German translation of Plasma Fusion, domain plasma_applet_org.plasmafusion.quicksettings.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/config/config.qml:9
+msgctxt "@title"
+msgid "General"
+msgstr "Allgemein"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioPage.qml:43
+msgctxt "@title"
+msgid "Sound"
+msgstr "Ton"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioPage.qml:53
+msgctxt "@title:tab"
+msgid "Output"
+msgstr "Ausgabe"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioPage.qml:54
+msgctxt "@title:tab"
+msgid "Input"
+msgstr "Eingabe"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioPage.qml:55
+msgctxt "@title:tab"
+msgid "Applications"
+msgstr "Anwendungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioPage.qml:82
+msgctxt "@action:button"
+msgid "Ports and profiles"
+msgstr "Anschlüsse und Profile"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioPage.qml:104
+msgctxt "@info:status"
+msgid "Muted"
+msgstr "Stummgeschaltet"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioPage.qml:119
+msgctxt "@info"
+msgid "No input devices found"
+msgstr "Keine Eingabegeräte gefunden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioPage.qml:119
+msgctxt "@info"
+msgid "No output devices found"
+msgstr "Keine Ausgabegeräte gefunden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioPage.qml:152
+msgctxt "@action:button"
+msgid "Sound settings"
+msgstr "Toneinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioStreams.qml:38
+msgctxt "@info"
+msgid "No active applications"
+msgstr "Keine aktiven Anwendungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioStreams.qml:57
+msgctxt "@info"
+msgid "Application"
+msgstr "Anwendung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioStreams.qml:67
+msgctxt "@action:button"
+msgid "Unmute application"
+msgstr "Stummschaltung der Anwendung aufheben"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioStreams.qml:68
+msgctxt "@action:button"
+msgid "Mute application"
+msgstr "Anwendung stummschalten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioStreams.qml:78
+msgctxt "@label:slider"
+msgid "Application volume"
+msgstr "Lautstärke der Anwendung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioStreams.qml:98
+msgctxt "@label:listbox"
+msgid "Application audio device"
+msgstr "Audiogerät der Anwendung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioStreams.qml:106
+msgctxt "@title:group"
+msgid "Playback"
+msgstr "Wiedergabe"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/AudioStreams.qml:112
+msgctxt "@title:group"
+msgid "Recording"
+msgstr "Aufnahme"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:348
+msgctxt "@info"
+msgid "The hotspot could not start"
+msgstr "Der Hotspot konnte nicht gestartet werden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:353
+msgctxt "@info:status hotspot"
+msgid "On"
+msgstr "Ein"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:354
+msgctxt "@info:status hotspot"
+msgid "Starting…"
+msgstr "Wird gestartet …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:355
+msgctxt "@info:status hotspot"
+msgid "No Wi‑Fi radio"
+msgstr "Kein WLAN-Gerät"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:356
+msgctxt "@info:status hotspot"
+msgid "Airplane mode"
+msgstr "Flugmodus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:357
+msgctxt "@info:status hotspot"
+msgid "Wi‑Fi is off"
+msgstr "WLAN ist aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:358
+msgctxt "@info:status hotspot"
+msgid "Wi‑Fi in use"
+msgstr "WLAN wird verwendet"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:359
+msgctxt "@info:status hotspot"
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:360
+msgctxt "@info:status hotspot"
+msgid "Failed to start"
+msgstr "Start fehlgeschlagen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:361
+msgctxt "@info:status hotspot"
+msgid "Off"
+msgstr "Aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:365
+#, kde-format
+msgctxt "@info %1 is the hotspot network name"
+msgid "Sharing this computer's connection as “%1”"
+msgstr "Verbindung dieses Computers wird als „%1“ geteilt"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:368
+msgctxt "@info"
+msgid ""
+"The Wi‑Fi radio is connected to a network. Disconnect it or use a cable to "
+"share the connection."
+msgstr ""
+"Das WLAN-Gerät ist mit einem Netzwerk verbunden. Zum Teilen der Verbindung "
+"das WLAN trennen oder ein Kabel verwenden."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:371
+msgctxt "@info"
+msgid "This Wi‑Fi radio cannot run a hotspot"
+msgstr "Dieses WLAN-Gerät kann keinen Hotspot bereitstellen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:373
+msgctxt "@info"
+msgid "Share this computer's connection over Wi‑Fi"
+msgstr "Verbindung dieses Computers über WLAN teilen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:382
+msgctxt "@info:status network"
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:385
+msgctxt "@info:status"
+msgid "Airplane mode"
+msgstr "Flugmodus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:388
+msgctxt "@info:status"
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:388
+msgctxt "@info:status"
+msgid "Wired connection"
+msgstr "Kabelgebundene Verbindung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:391
+msgctxt "@info:status Wi-Fi switched off by a hardware switch"
+msgid "Off (hardware switch)"
+msgstr "Aus (Hardwareschalter)"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:394
+msgctxt "@info:status Wi-Fi"
+msgid "Off"
+msgstr "Aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:397
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/BluetoothPage.qml:80
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:200
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:420
+msgctxt "@info:status"
+msgid "Connecting…"
+msgstr "Verbindung wird hergestellt …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:403
+msgctxt "@info:status Wi-Fi"
+msgid "Hotspot on"
+msgstr "Hotspot ein"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:405
+msgctxt "@info:status Wi-Fi"
+msgid "Not connected"
+msgstr "Nicht verbunden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:516
+#, kde-format
+msgctxt ""
+"@info:status battery charge limit set by the TLP power tool, %1 percent"
+msgid "TLP: stops at %1 %"
+msgstr "TLP: stoppt bei %1 %"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:517
+msgctxt "@info:status battery charge limit set by the TLP power tool"
+msgid "TLP: no limit"
+msgstr "TLP: keine Begrenzung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:520
+msgctxt "@info:status battery charge limit"
+msgid "Charging to 100 % once"
+msgstr "Einmalig auf 100 % laden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:522
+#, kde-format
+msgctxt "@info:status battery charge limit, %1 percent"
+msgid "Stops at %1 %"
+msgstr "Stoppt bei %1 %"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:523
+msgctxt "@info:status battery charge limit"
+msgid "Off"
+msgstr "Aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:585
+msgctxt "@info:status Night Light"
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:588
+msgctxt "@info:status Night Light"
+msgid "Off"
+msgstr "Aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:591
+msgctxt "@info:status Night Light"
+msgid "Paused"
+msgstr "Pausiert"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:594
+msgctxt "@info:status Night Light"
+msgid "On"
+msgstr "Ein"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:600
+#, kde-format
+msgctxt "@info:status Night Light, %1 is a time"
+msgid "Until %1"
+msgstr "Bis %1"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:601
+msgctxt "@info:status Night Light"
+msgid "Until sunrise"
+msgstr "Bis Sonnenaufgang"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:603
+#, kde-format
+msgctxt "@info:status Night Light, %1 is a time"
+msgid "From %1"
+msgstr "Ab %1"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:604
+msgctxt "@info:status Night Light"
+msgid "From sunset"
+msgstr "Ab Sonnenuntergang"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:639
+msgctxt "@info:status Do not disturb"
+msgid "Off"
+msgstr "Aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:642
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:651
+#, kde-format
+msgctxt "@info:status Do not disturb, %1 is a time"
+msgid "Until %1"
+msgstr "Bis %1"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:644
+msgctxt "@info:status Do not disturb"
+msgid "On"
+msgstr "Ein"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:794
+msgctxt "@info:status power profile"
+msgid "Power saver"
+msgstr "Energiesparmodus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:796
+msgctxt "@info:status power profile"
+msgid "Performance"
+msgstr "Leistung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:798
+msgctxt "@info:status power profile"
+msgid "Balanced"
+msgstr "Ausgewogen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:805
+msgctxt "@info:status power profiles"
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:808
+#, kde-format
+msgctxt "@info:status %1 power profile name"
+msgid "Couldn't switch to %1"
+msgstr "Wechsel zu „%1“ nicht möglich"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:819
+msgctxt "@info:tooltip"
+msgid ""
+"Performance mode has been disabled to reduce heat generation because the "
+"computer has detected that it may be sitting on your lap."
+msgstr ""
+"Der Leistungsmodus wurde deaktiviert, um die Wärmeentwicklung zu verringern, "
+"da der Computer erkannt hat, dass er möglicherweise auf dem Schoß liegt."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:821
+msgctxt "@info:tooltip"
+msgid ""
+"Performance mode is unavailable because the computer is running too hot."
+msgstr "Der Leistungsmodus ist nicht verfügbar, da der Computer zu heiß ist."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:823
+msgctxt "@info:tooltip"
+msgid "Performance mode is unavailable."
+msgstr "Der Leistungsmodus ist nicht verfügbar."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:832
+msgctxt "@info:tooltip"
+msgid ""
+"Performance may be lowered to reduce heat generation because the computer "
+"has detected that it may be sitting on your lap."
+msgstr ""
+"Die Leistung wird möglicherweise verringert, um die Wärmeentwicklung zu "
+"reduzieren, da der Computer erkannt hat, dass er möglicherweise auf dem "
+"Schoß liegt."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:835
+msgctxt "@info:tooltip"
+msgid "Performance may be reduced because the computer is running too hot."
+msgstr ""
+"Die Leistung wird möglicherweise verringert, da der Computer zu heiß ist."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:838
+msgctxt "@info:tooltip"
+msgid "Performance may be reduced."
+msgstr "Die Leistung wird möglicherweise verringert."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:842
+#, kde-format
+msgctxt "@info:tooltip %1 application name, %2 power profile name"
+msgid "%1 has requested %2"
+msgstr "%1 hat „%2“ angefordert"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:912
+msgctxt "@info:status Keep awake"
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:913
+#, kde-format
+msgctxt "@info:status Keep awake, %1 remaining time"
+msgid "%1 left"
+msgstr "Noch %1"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:914
+msgctxt "@info:status Keep awake"
+msgid "On"
+msgstr "Ein"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:915
+msgctxt "@info:status Keep awake"
+msgid "Off"
+msgstr "Aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:918
+#, kde-format
+msgctxt "@info:tooltip %1 remaining time, %2 a time of day"
+msgid ""
+"Keep awake: sleep and automatic screen locking are blocked for %1 more, "
+"until %2"
+msgstr ""
+"Wach halten: Standby und automatische Bildschirmsperre sind noch %1 lang "
+"blockiert, bis %2"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:919
+msgctxt "@info:tooltip"
+msgid "Keep awake: sleep and automatic screen locking are blocked"
+msgstr "Wach halten: Standby und automatische Bildschirmsperre sind blockiert"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:920
+msgctxt "@info reason for manual power inhibition"
+msgid "Manually block sleep and screen locking"
+msgstr "Standby und Bildschirmsperre manuell blockieren"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:966
+#, kde-format
+msgctxt "@info remaining time, hours"
+msgid "%1 h"
+msgid_plural "%1 h"
+msgstr[0] "%1 Std."
+msgstr[1] "%1 Std."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:967
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:94
+#, kde-format
+msgctxt "@info remaining time, minutes"
+msgid "%1 min"
+msgid_plural "%1 min"
+msgstr[0] "%1 Min."
+msgstr[1] "%1 Min."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:971
+#, kde-format
+msgctxt "@info remaining time, %1 hours part, %2 minutes part"
+msgid "%1 %2"
+msgstr "%1 %2"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:982
+msgctxt "@info:status Disks & Devices"
+msgid "None"
+msgstr "Keine"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:984
+#, kde-format
+msgctxt "@info:status Disks & Devices"
+msgid "%1 device"
+msgid_plural "%1 devices"
+msgstr[0] "%1 Gerät"
+msgstr[1] "%1 Geräte"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:996
+msgctxt "@info:status Dark style"
+msgid "Off"
+msgstr "Aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:996
+msgctxt "@info:status Dark style"
+msgid "On"
+msgstr "Ein"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:1031
+msgctxt "@info:status media player"
+msgid "Paused"
+msgstr "Pausiert"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:1032
+#, kde-format
+msgctxt "@info:status %1 artist, %2 the word Paused"
+msgid "%1 · %2"
+msgstr "%1 · %2"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:1225
+msgctxt "@info:status Bluetooth"
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:1228
+msgctxt "@info:status Bluetooth"
+msgid "Off"
+msgstr "Aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:1234
+#, kde-format
+msgctxt "@info:status Bluetooth"
+msgid "%1 connected"
+msgid_plural "%1 connected"
+msgstr[0] "%1 verbunden"
+msgstr[1] "%1 verbunden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/Backend.qml:1236
+msgctxt "@info:status Bluetooth"
+msgid "On"
+msgstr "Ein"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/BluetoothPage.qml:33
+msgctxt "@title"
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/BluetoothPage.qml:47
+msgctxt "@title:group"
+msgid "Devices"
+msgstr "Geräte"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/BluetoothPage.qml:83
+msgctxt "@info:status"
+msgid "Disconnecting…"
+msgstr "Verbindung wird getrennt …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/BluetoothPage.qml:86
+#, kde-format
+msgctxt "@info:status %1 battery percent"
+msgid "Connected · %1%"
+msgstr "Verbunden · %1 %"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/BluetoothPage.qml:87
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:133
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1298
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:202
+msgctxt "@info:status"
+msgid "Connected"
+msgstr "Verbunden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/BluetoothPage.qml:108
+msgctxt "@info"
+msgid "No Bluetooth adapter found"
+msgstr "Kein Bluetooth-Adapter gefunden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/BluetoothPage.qml:111
+msgctxt "@info"
+msgid "Bluetooth is off"
+msgstr "Bluetooth ist aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/BluetoothPage.qml:113
+msgctxt "@info"
+msgid "No paired devices"
+msgstr "Keine gekoppelten Geräte"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/BluetoothPage.qml:139
+msgctxt "@action:button"
+msgid "Pair a new device…"
+msgstr "Neues Gerät koppeln …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/BluetoothPage.qml:154
+msgctxt "@action:button"
+msgid "Bluetooth settings"
+msgstr "Bluetooth-Einstellungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:52
+#, kde-format
+msgctxt "@item clipboard entry, %1 × %2 pixels"
+msgid "Image, %1 × %2"
+msgstr "Bild, %1 × %2"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:53
+msgctxt "@item clipboard entry"
+msgid "Image"
+msgstr "Bild"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:57
+#, kde-format
+msgctxt "@item clipboard entry: copied files, %2 the first file's name"
+msgid "%2 and %1 more"
+msgid_plural "%2 and %1 more"
+msgstr[0] "%2 und %1 weitere"
+msgstr[1] "%2 und %1 weitere"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:86
+msgctxt "@info:status clipboard entry"
+msgid "Starred"
+msgstr "Mit Stern markiert"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:165
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:214
+msgctxt "@action:button clipboard entry"
+msgid "Remove star"
+msgstr "Stern entfernen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:165
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:214
+msgctxt "@action:button clipboard entry"
+msgid "Star"
+msgstr "Mit Stern markieren"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:181
+msgctxt "@action:button clipboard entry"
+msgid "More actions"
+msgstr "Weitere Aktionen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:226
+msgctxt "@action:button clipboard entry"
+msgid "Edit"
+msgstr "Bearbeiten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:238
+msgctxt "@action:button clipboard entry"
+msgid "QR code"
+msgstr "QR-Code"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:249
+msgctxt "@action:button clipboard entry: Klipper's actions for it"
+msgid "Actions"
+msgstr "Aktionen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:250
+msgctxt "@info:tooltip"
+msgid "Klipper's actions for this entry"
+msgstr "Klipper-Aktionen für diesen Eintrag"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardEntry.qml:262
+msgctxt "@action:button clipboard entry"
+msgid "Remove"
+msgstr "Entfernen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:75
+msgctxt "@info:search words that find copied images"
+msgid "image picture"
+msgstr "image picture Bild Foto Grafik"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:81
+msgctxt "@info:search words that find copied files"
+msgid "file"
+msgstr "Datei"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:185
+msgctxt "@title"
+msgid "Edit entry"
+msgstr "Eintrag bearbeiten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:186
+msgctxt "@title"
+msgid "QR code"
+msgstr "QR-Code"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:187
+msgctxt "@title"
+msgid "Clipboard"
+msgstr "Zwischenablage"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:198
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:204
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:229
+msgctxt "@action:button"
+msgid "Copy text from the screen"
+msgstr "Text vom Bildschirm kopieren"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:209
+msgctxt "@action:button opens Plasma's emoji selector"
+msgid "Emoji"
+msgstr "Emoji"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:223
+msgctxt "@action:button clipboard history"
+msgid "Clear all"
+msgstr "Alle löschen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:224
+msgctxt "@action:button"
+msgid "Clear clipboard history"
+msgstr "Verlauf der Zwischenablage leeren"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:236
+msgctxt "@info:placeholder"
+msgid "Search the clipboard"
+msgstr "Zwischenablage durchsuchen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:237
+msgctxt "@label:textbox"
+msgid "Search the clipboard"
+msgstr "Zwischenablage durchsuchen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:267
+msgctxt "@title:tab clipboard history"
+msgid "All"
+msgstr "Alle"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:271
+msgctxt "@title:tab clipboard history"
+msgid "Starred"
+msgstr "Mit Stern"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:293
+msgctxt "@label"
+msgid "Clipboard history"
+msgstr "Verlauf der Zwischenablage"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:440
+msgctxt "@info clipboard search"
+msgid "No matches"
+msgstr "Keine Treffer"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:441
+msgctxt "@info"
+msgid "No starred entries"
+msgstr "Keine mit Stern markierten Einträge"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:442
+msgctxt "@info"
+msgid "Clipboard is empty"
+msgstr "Die Zwischenablage ist leer"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:475
+msgctxt "@label:textbox"
+msgid "Entry text"
+msgstr "Text des Eintrags"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:499
+msgctxt "@action:button"
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:509
+msgctxt "@action:button save the edited clipboard entry"
+msgid "Save"
+msgstr "Speichern"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:541
+msgctxt "@info"
+msgid "QR codes need KDE Frameworks' Prison, which is not installed"
+msgstr ""
+"QR-Codes benötigen Prison aus den KDE Frameworks, das nicht installiert ist"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardPage.qml:569
+msgctxt "@action:button"
+msgid "Clipboard settings"
+msgstr "Einstellungen der Zwischenablage"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardQrView.qml:21
+msgctxt "@info QR code of a clipboard entry"
+msgid "QR code"
+msgstr "QR-Code"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardQrView.qml:49
+msgctxt "@info"
+msgid "This entry is too long for a QR code here"
+msgstr "Dieser Eintrag ist für einen QR-Code hier zu lang"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ClipboardQrView.qml:50
+msgctxt "@info"
+msgid "Creating the QR code failed"
+msgstr "Der QR-Code konnte nicht erstellt werden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:91
+msgctxt "@title:group"
+msgid "Top bar:"
+msgstr "Obere Leiste:"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:92
+msgctxt "@option:check"
+msgid "Keyboard layout badge"
+msgstr "Symbol für Tastaturbelegung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:97
+msgctxt "@option:check"
+msgid "Also when only one layout is configured"
+msgstr "Auch wenn nur eine Belegung eingerichtet ist"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:101
+msgctxt "@option:check"
+msgid "Phone button while a KDE Connect device is connected"
+msgstr "Telefon-Knopf, solange ein KDE-Connect-Gerät verbunden ist"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:105
+msgctxt "@option:check"
+msgid "Clipboard button"
+msgstr "Zwischenablage-Knopf"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:109
+msgctxt "@option:check"
+msgid "Copy text button (copy text from the screen)"
+msgstr "Knopf „Text kopieren“ (Text vom Bildschirm kopieren)"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:113
+msgctxt "@option:check"
+msgid "Battery percentage in the status pill"
+msgstr "Akkustand in Prozent in der Statusleiste"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:117
+msgctxt "@option:check"
+msgid "Notification bell and notification list"
+msgstr "Benachrichtigungsglocke und Benachrichtigungsliste"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:121
+msgctxt "@option:check"
+msgid "Open Disks & Devices when a device is connected"
+msgstr "„Laufwerke und Geräte“ öffnen, wenn ein Gerät angeschlossen wird"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:128
+msgctxt "@label:spinbox"
+msgid "Gap below the top bar:"
+msgstr "Abstand unter der oberen Leiste:"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:134
+msgctxt "@label:spinbox"
+msgid "Distance from the screen edge:"
+msgstr "Abstand zum Bildschirmrand:"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:140
+msgctxt "@label:listbox"
+msgid "Page shown when opened:"
+msgstr "Beim Öffnen angezeigte Seite:"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:144
+msgctxt "@item:inlistbox"
+msgid "Quick settings"
+msgstr "Schnelleinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:145
+msgctxt "@item:inlistbox"
+msgid "Wi‑Fi networks"
+msgstr "WLAN-Netzwerke"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:146
+msgctxt "@item:inlistbox"
+msgid "Bluetooth devices"
+msgstr "Bluetooth-Geräte"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:147
+msgctxt "@item:inlistbox"
+msgid "Sound output"
+msgstr "Tonausgabe"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:155
+msgctxt "@label:listbox"
+msgid "On-screen keyboard:"
+msgstr "Bildschirmtastatur:"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:156
+msgctxt "@label:listbox"
+msgid "On-screen keyboard"
+msgstr "Bildschirmtastatur"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:160
+msgctxt "@item:inlistbox on-screen keyboard"
+msgid "In tablet mode"
+msgstr "Im Tablet-Modus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:161
+msgctxt "@item:inlistbox on-screen keyboard"
+msgid "On every touch"
+msgstr "Bei jeder Berührung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:162
+msgctxt "@item:inlistbox on-screen keyboard"
+msgid "Never"
+msgstr "Nie"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:169
+msgctxt "@label:listbox"
+msgid "Notifications in tablet mode:"
+msgstr "Benachrichtigungen im Tablet-Modus:"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:170
+msgctxt "@label:listbox"
+msgid "Notifications in tablet mode"
+msgstr "Benachrichtigungen im Tablet-Modus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:174
+msgctxt "@item:inlistbox tablet notifications"
+msgid "Own sheet (bell and clock pull-down)"
+msgstr "Eigene Leiste (Glocke und Herunterziehen an der Uhr)"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:175
+msgctxt "@item:inlistbox tablet notifications"
+msgid "With the quick settings"
+msgstr "Zusammen mit den Schnelleinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:185
+msgctxt "@label:textbox"
+msgid "Global Theme for light style:"
+msgstr "Globales Design für hellen Stil:"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ConfigGeneral.qml:190
+msgctxt "@label:textbox"
+msgid "Global Theme for dark style:"
+msgstr "Globales Design für dunklen Stil:"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:38
+msgctxt "@title"
+msgid "Disks & Devices"
+msgstr "Laufwerke und Geräte"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:76
+#, kde-format
+msgctxt "@action:button %1 device name"
+msgid "Open %1"
+msgstr "%1 öffnen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:122
+msgctxt "@info:status"
+msgid "Mounting…"
+msgstr "Wird eingehängt …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:125
+msgctxt "@info:status"
+msgid "Ejecting…"
+msgstr "Wird ausgeworfen …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:125
+msgctxt "@info:status"
+msgid "Removing…"
+msgstr "Wird entfernt …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:128
+#, kde-format
+msgctxt "@info:status %1 free space, %2 size"
+msgid "%1 free of %2"
+msgstr "%1 von %2 frei"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:131
+msgctxt "@info:status"
+msgid "Mounted"
+msgstr "Eingehängt"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:133
+msgctxt "@info:status"
+msgid "Not mounted"
+msgstr "Nicht eingehängt"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:148
+msgctxt "@action:button"
+msgid "Eject"
+msgstr "Auswerfen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:149
+msgctxt "@action:button"
+msgid "Safely remove"
+msgstr "Sicher entfernen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:150
+msgctxt "@action:button"
+msgid "Mount"
+msgstr "Einhängen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:198
+msgctxt "@info"
+msgid "No removable devices"
+msgstr "Keine Wechselmedien"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DevicesPage.qml:225
+msgctxt "@action:button"
+msgid "Removable storage settings"
+msgstr "Einstellungen für Wechselmedien"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DisplayPage.qml:29
+msgctxt "@title"
+msgid "Brightness"
+msgstr "Helligkeit"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DisplayPage.qml:68
+#, kde-format
+msgctxt "@label:slider %1 display name"
+msgid "Brightness of %1"
+msgstr "Helligkeit von %1"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DisplayPage.qml:85
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DisplayPage.qml:139
+#, kde-format
+msgctxt "@info brightness percentage"
+msgid "%1%"
+msgstr "%1 %"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DisplayPage.qml:100
+msgctxt "@label"
+msgid "Keyboard backlight"
+msgstr "Tastaturbeleuchtung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DisplayPage.qml:122
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:535
+msgctxt "@label:slider"
+msgid "Keyboard backlight"
+msgstr "Tastaturbeleuchtung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/DisplayPage.qml:138
+msgctxt "@info keyboard backlight"
+msgid "Off"
+msgstr "Aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:103
+#, kde-format
+msgctxt "Job name, e.g. Copying is paused"
+msgid "%1 (Paused)"
+msgstr "%1 (pausiert)"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:105
+msgid "Job Failed"
+msgstr "Vorgang fehlgeschlagen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:105
+#, kde-format
+msgctxt "Job name, e.g. Copying has failed"
+msgid "%1 (Failed)"
+msgstr "%1 (fehlgeschlagen)"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:107
+msgid "Job Finished"
+msgstr "Vorgang abgeschlossen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:107
+#, kde-format
+msgctxt "Job name, e.g. Copying has finished"
+msgid "%1 (Finished)"
+msgstr "%1 (abgeschlossen)"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:160
+msgctxt "@info notification time"
+msgid "now"
+msgstr "jetzt"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:164
+#, kde-format
+msgctxt "@info notification time"
+msgid "%1 min ago"
+msgid_plural "%1 min ago"
+msgstr[0] "vor %1 Min."
+msgstr[1] "vor %1 Min."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:168
+#, kde-format
+msgctxt "@info notification time"
+msgid "%1 h ago"
+msgid_plural "%1 h ago"
+msgstr[0] "vor %1 Std."
+msgstr[1] "vor %1 Std."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:392
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationEntry.qml:91
+msgctxt "@action:button notification settings of an app"
+msgid "Configure"
+msgstr "Einrichten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:407
+msgctxt "@action:button"
+msgid "Close notification"
+msgstr "Benachrichtigung schließen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:492
+msgctxt "@info accessible name of an image in a notification"
+msgid "Image"
+msgstr "Bild"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:531
+#, kde-format
+msgctxt "@info job progress"
+msgid "%1%"
+msgstr "%1 %"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:542
+msgctxt "@action:button resume a paused file transfer"
+msgid "Resume"
+msgstr "Fortsetzen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:543
+msgctxt "@action:button pause a file transfer"
+msgid "Pause"
+msgstr "Anhalten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:552
+msgctxt "@action:button cancel a file transfer"
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:577
+msgctxt "@action:button open the copied file"
+msgid "Open"
+msgstr "Öffnen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:589
+msgctxt "@action:button"
+msgid "Open Containing Folder"
+msgstr "Ordner mit diesem Inhalt öffnen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:611
+msgctxt "@action:button reply to a message"
+msgid "Reply"
+msgstr "Antworten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:649
+msgctxt "@info:placeholder"
+msgid "Type a reply…"
+msgstr "Antwort eingeben …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCard.qml:671
+msgctxt "@action:button send a reply"
+msgid "Send"
+msgstr "Senden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:58
+msgctxt "@title accessible name of the tablet notification centre"
+msgid "Notifications"
+msgstr "Benachrichtigungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:180
+#, kde-format
+msgctxt "@action:inmenu %1 application name"
+msgid "No Pop-ups from %1"
+msgstr "Keine Pop-ups von %1"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:181
+#, kde-format
+msgctxt "@action:inmenu %1 application name"
+msgid "Show Pop-ups from %1"
+msgstr "Pop-ups von %1 anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:187
+#, kde-format
+msgctxt "@action:inmenu %1 application name"
+msgid "Don't Keep Notifications from %1"
+msgstr "Benachrichtigungen von %1 nicht aufbewahren"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:188
+#, kde-format
+msgctxt "@action:inmenu %1 application name"
+msgid "Keep Notifications from %1"
+msgstr "Benachrichtigungen von %1 aufbewahren"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:194
+msgctxt "@action:inmenu"
+msgid "Notification Settings…"
+msgstr "Benachrichtigungseinstellungen …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:325
+#, kde-format
+msgctxt "@action:button %1 time"
+msgid "Do not disturb until %1 · Turn off"
+msgstr "Nicht stören bis %1 · Ausschalten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:326
+msgctxt "@action:button"
+msgid "Do not disturb · Turn off"
+msgstr "Nicht stören · Ausschalten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:356
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:400
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PopupContent.qml:407
+msgctxt "@title"
+msgid "Notifications"
+msgstr "Benachrichtigungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:368
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PopupContent.qml:420
+msgctxt "@action:button"
+msgid "Clear all"
+msgstr "Alle löschen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:377
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PopupContent.qml:433
+msgctxt "@info"
+msgid "No notifications · Do not disturb is on"
+msgstr "Keine Benachrichtigungen · Nicht stören ist aktiv"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:378
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PopupContent.qml:434
+msgctxt "@info"
+msgid "No notifications"
+msgstr "Keine Benachrichtigungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:438
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:448
+msgctxt "@info"
+msgid "Notifications cleared"
+msgstr "Benachrichtigungen gelöscht"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationCentreContent.qml:456
+msgctxt "@action:button"
+msgid "Undo"
+msgstr "Rückgängig"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationEntry.qml:106
+msgctxt "@action:button close all notifications of an app"
+msgid "Close Group"
+msgstr "Gruppe schließen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationEntry.qml:199
+#, kde-format
+msgctxt "Expand to show n more notifications"
+msgid "Show %1 More"
+msgstr "%1 mehr anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationEntry.qml:200
+msgctxt "@action:button collapse an app's notifications"
+msgid "Show Fewer"
+msgstr "Weniger anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/NotificationThumbnail.qml:34
+#, kde-format
+msgctxt "@action:button %1 file name"
+msgid "Open %1"
+msgstr "%1 öffnen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:34
+msgctxt "@info what an application blocks"
+msgid "sleep and screen locking"
+msgstr "Standby und Bildschirmsperre"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:36
+msgctxt "@info what an application blocks"
+msgid "sleep"
+msgstr "Standby"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:37
+msgctxt "@info what an application blocks"
+msgid "screen locking"
+msgstr "Bildschirmsperre"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:45
+msgctxt "@title"
+msgid "Keep awake"
+msgstr "Wach halten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:47
+msgctxt "@action:button"
+msgid "Keep awake"
+msgstr "Wach halten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:67
+#, kde-format
+msgctxt "@info %1 a time of day, %2 remaining time"
+msgid "On until %1 (%2 left)"
+msgstr "Ein bis %1 (noch %2)"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:69
+msgctxt "@info"
+msgid "On until turned off"
+msgstr "Ein bis zum Ausschalten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:70
+msgctxt "@info"
+msgid "Blocks sleep, display power saving and automatic screen locking:"
+msgstr ""
+"Blockiert Standby, Bildschirm-Energiesparen und automatische "
+"Bildschirmsperre:"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:79
+msgctxt "@action:button keep awake"
+msgid "For 1 hour"
+msgstr "Für 1 Stunde"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:80
+msgctxt "@action:button keep awake"
+msgid "For 4 hours"
+msgstr "Für 4 Stunden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:81
+msgctxt "@action:button keep awake until a time of day"
+msgid "Until…"
+msgstr "Bis …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:82
+msgctxt "@action:button keep awake"
+msgid "Until turned off"
+msgstr "Bis zum Ausschalten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:130
+msgctxt "@label:spinbox keep awake until a time of day"
+msgid "Until"
+msgstr "Bis"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:143
+msgctxt "@label:spinbox"
+msgid "Keep awake until"
+msgstr "Wach halten bis"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:157
+msgctxt "@action:button keep awake until the chosen time"
+msgid "Start"
+msgstr "Starten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:173
+msgctxt "@title:group"
+msgid "Sleep blockers"
+msgstr "Standby-Blocker"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:184
+msgctxt "@info"
+msgid ""
+"Keep awake is on, which uses more energy. Applications' requests are "
+"separate:"
+msgstr ""
+"Wach halten ist aktiv, was mehr Energie verbraucht. Anforderungen von "
+"Anwendungen gelten getrennt davon:"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:185
+msgctxt "@info"
+msgid "Applications currently requesting to block sleep or screen locking:"
+msgstr ""
+"Anwendungen, die derzeit Standby oder Bildschirmsperre blockieren möchten:"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:193
+msgctxt "@info"
+msgid "No application is blocking sleep"
+msgstr "Keine Anwendung blockiert den Standby"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:229
+#, kde-format
+msgctxt "@info:status %1 is what the application blocks"
+msgid "Blocking %1"
+msgstr "Blockiert %1"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:230
+#, kde-format
+msgctxt "@info:status %1 is what the application wanted to block"
+msgid "Prevented from blocking %1"
+msgstr "Am Blockieren von %1 gehindert"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/PowerPage.qml:235
+msgctxt "@option:check"
+msgid "Allow this application's request"
+msgstr "Anforderung dieser Anwendung erlauben"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ProfilesPage.qml:41
+msgctxt "@title"
+msgid "Power mode"
+msgstr "Energiemodus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ProfilesPage.qml:61
+msgctxt "@info:status power profile that cannot be chosen now"
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ProfilesPage.qml:62
+msgctxt "@info:status a power profile switch was refused"
+msgid "Couldn't switch"
+msgstr "Wechsel nicht möglich"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/ProfilesPage.qml:109
+msgctxt "@action:button"
+msgid "Power settings"
+msgstr "Energieeinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:116
+#, kde-format
+msgctxt "@action:button %1 battery charge"
+msgid "Battery %1%, power settings"
+msgstr "Akku %1 %, Energieeinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:134
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:412
+#, kde-format
+msgctxt "@info battery charge"
+msgid "%1%"
+msgstr "%1 %"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:148
+#, kde-format
+msgctxt "@info:tooltip"
+msgid "Battery %1%"
+msgstr "Akku %1 %"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:152
+msgctxt "@info:tooltip"
+msgid "Charging"
+msgstr "Wird geladen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:155
+msgctxt "@info:tooltip"
+msgid "Fully charged"
+msgstr "Vollständig geladen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:158
+msgctxt "@info:tooltip"
+msgid "Plugged in, not charging"
+msgstr "Angeschlossen, wird nicht geladen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:162
+#, kde-format
+msgctxt "@info:tooltip %1 hours %2 minutes"
+msgid "About %1 h %2 min left"
+msgstr "Noch etwa %1 Std. %2 Min."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:183
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:339
+msgctxt "@action:button"
+msgid "Edit the tiles"
+msgstr "Kacheln bearbeiten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:195
+msgctxt "@action:button"
+msgid "Take a screenshot"
+msgstr "Bildschirmfoto aufnehmen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:212
+msgctxt "@action:button"
+msgid "System Settings"
+msgstr "Systemeinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:220
+msgctxt "@action:button"
+msgid "Lock the screen"
+msgstr "Bildschirm sperren"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:229
+msgctxt "@action:button"
+msgid "Shut down, restart or log out…"
+msgstr "Herunterfahren, neu starten oder abmelden …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:249
+msgctxt "@action:button"
+msgid "Rotation lock"
+msgstr "Drehsperre"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:249
+msgctxt "@action:button"
+msgid "Rotation locked"
+msgstr "Drehung gesperrt"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:279
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:267
+msgctxt "@action:button"
+msgid "Hide the keyboard"
+msgstr "Tastatur ausblenden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:279
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:268
+msgctxt "@action:button"
+msgid "Show the keyboard"
+msgstr "Tastatur einblenden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:288
+msgctxt "@action:button"
+msgid "Full-screen apps"
+msgstr "Apps im Vollbild"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:301
+msgctxt "@action:button"
+msgid "Gesture lock"
+msgstr "Gestensperre"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:301
+msgctxt "@action:button"
+msgid "Gestures locked: swipe twice"
+msgstr "Gesten gesperrt: zweimal wischen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:329
+msgctxt "@action:button"
+msgid "Pen menu"
+msgstr "Stiftmenü"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:369
+msgctxt "@action:button"
+msgid "Mute"
+msgstr "Stummschalten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:369
+msgctxt "@action:button"
+msgid "Unmute"
+msgstr "Stummschaltung aufheben"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:388
+msgctxt "@label:slider"
+msgid "Volume"
+msgstr "Lautstärke"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:404
+msgctxt "@info:tooltip"
+msgid "Muted"
+msgstr "Stummgeschaltet"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:405
+#, kde-format
+msgctxt "@info:tooltip"
+msgid "%1%"
+msgstr "%1 %"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:414
+msgctxt "@action:button"
+msgid "Choose audio output"
+msgstr "Audioausgabe wählen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:433
+msgctxt "@action:button"
+msgid "Unmute microphone"
+msgstr "Stummschaltung des Mikrofons aufheben"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:434
+msgctxt "@action:button"
+msgid "Mute microphone"
+msgstr "Mikrofon stummschalten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:443
+msgctxt "@label:slider"
+msgid "Microphone volume"
+msgstr "Mikrofonlautstärke"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:455
+msgctxt "@action:button"
+msgid "Choose microphone and application audio"
+msgstr "Mikrofon und Audio der Anwendungen wählen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:483
+msgctxt "@label:slider"
+msgid "Screen brightness"
+msgstr "Bildschirmhelligkeit"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:499
+msgctxt "@action:button"
+msgid "More brightness controls"
+msgstr "Weitere Helligkeitseinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:711
+#, kde-format
+msgctxt "@info:accessibility %1 place of the tile, %2 number of tiles"
+msgid ""
+"Place %1 of %2. Drag the tile or press Ctrl with an arrow key to move it, "
+"Delete to remove it."
+msgstr ""
+"Position %1 von %2. Kachel ziehen oder Strg mit einer Pfeiltaste drücken, um "
+"sie zu verschieben, Entf, um sie zu entfernen."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:792
+msgctxt "@title tile"
+msgid "Wi‑Fi"
+msgstr "WLAN"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:801
+msgctxt "@action:button"
+msgid "Show Wi‑Fi networks"
+msgstr "WLAN-Netzwerke anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:802
+msgctxt "@action:button"
+msgid "Show VPN connections"
+msgstr "VPN-Verbindungen anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:803
+msgctxt "@action:button"
+msgid "Show network options"
+msgstr "Netzwerkoptionen anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:821
+msgctxt "@title tile"
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:827
+msgctxt "@action:button"
+msgid "Show Bluetooth devices"
+msgstr "Bluetooth-Geräte anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:844
+msgctxt "@title tile"
+msgid "Night light"
+msgstr "Nachtfarben"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:849
+msgctxt "@info:tooltip"
+msgid "Click to pause or resume Night Light"
+msgstr "Klicken, um Nachtfarben anzuhalten oder fortzusetzen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:850
+msgctxt "@info:tooltip"
+msgid "Click to turn on Night Light"
+msgstr "Klicken, um Nachtfarben einzuschalten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:861
+msgctxt "@title tile"
+msgid "Do not disturb"
+msgstr "Nicht stören"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:867
+msgctxt "@action:button"
+msgid "Do not disturb for a while"
+msgstr "Nicht stören für eine Weile"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:894
+msgctxt "@title tile"
+msgid "Power mode"
+msgstr "Energiemodus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:900
+msgctxt "@action:button"
+msgid "Choose a power mode"
+msgstr "Energiemodus wählen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:904
+#, kde-format
+msgctxt "@info:tooltip %1 power profile name"
+msgid "Click to switch to %1"
+msgstr "Klicken, um zu „%1“ zu wechseln"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:918
+msgctxt "@title tile"
+msgid "Dark style"
+msgstr "Dunkler Stil"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:932
+msgctxt "@title tile"
+msgid "Keep awake"
+msgstr "Wach halten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:940
+msgctxt "@action:button"
+msgid "Keep awake options"
+msgstr "Optionen für Wach halten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:941
+msgctxt "@info:tooltip"
+msgid "Click to resume automatic sleep and screen locking"
+msgstr ""
+"Klicken, um automatischen Standby und Bildschirmsperre wieder zuzulassen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:942
+msgctxt "@info:tooltip"
+msgid "Manually block sleep and screen locking"
+msgstr "Standby und Bildschirmsperre manuell blockieren"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:957
+msgctxt "@title tile"
+msgid "Disks & Devices"
+msgstr "Laufwerke und Geräte"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:962
+msgctxt "@action:button"
+msgid "Show Disks & Devices"
+msgstr "Laufwerke und Geräte anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:974
+msgctxt "@title tile"
+msgid "Wi‑Fi hotspot"
+msgstr "WLAN-Hotspot"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:980
+msgctxt "@action:button"
+msgid "Hotspot and Wi‑Fi settings"
+msgstr "Hotspot- und WLAN-Einstellungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1004
+msgctxt "@title tile"
+msgid "Charge limit"
+msgstr "Ladegrenze"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1010
+msgctxt "@action:button"
+msgid "Charge limit choices"
+msgstr "Optionen für die Ladegrenze"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1012
+msgctxt "@info:tooltip"
+msgid "TLP sets the charge limit on this computer (/etc/tlp.conf, /etc/tlp.d)"
+msgstr ""
+"TLP legt die Ladegrenze auf diesem Computer fest (/etc/tlp.conf, /etc/tlp.d)"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1013
+msgctxt "@info:tooltip"
+msgid "Click to limit charging to keep the battery healthy"
+msgstr "Klicken, um das Laden zu begrenzen und den Akku zu schonen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1026
+msgctxt "@title tile"
+msgid "Tablet mode"
+msgstr "Tablet-Modus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1030
+msgctxt "@info:status tablet mode"
+msgid "On"
+msgstr "Ein"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1032
+msgctxt "@info:status tablet mode"
+msgid "Off"
+msgstr "Aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1034
+msgctxt "@info:status tablet mode follows the hinge"
+msgid "Automatic"
+msgstr "Automatisch"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1039
+msgctxt "@info:tooltip"
+msgid "Click to switch between Automatic, On and Off"
+msgstr "Klicken, um zwischen Automatisch, Ein und Aus zu wechseln"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1060
+msgctxt "@info"
+msgid "Drag a tile to move it. Tap − to remove it."
+msgstr ""
+"Kachel ziehen, um sie zu verschieben. Auf − tippen, um sie zu entfernen."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1061
+msgctxt "@info"
+msgid ""
+"Drag a tile to move it, or press Ctrl with an arrow key. Click − or press "
+"Delete to remove it."
+msgstr ""
+"Kachel ziehen oder Strg mit einer Pfeiltaste drücken, um sie zu verschieben. "
+"Auf − klicken oder Entf drücken, um sie zu entfernen."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1088
+msgctxt "@title:group tiles taken out of quick settings"
+msgid "Hidden tiles"
+msgstr "Ausgeblendete Kacheln"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1098
+msgctxt "@info"
+msgid "Removed tiles wait here to be added back."
+msgstr "Entfernte Kacheln warten hier darauf, wieder hinzugefügt zu werden."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1117
+#, kde-format
+msgctxt "@action:button %1 tile name"
+msgid "Add %1"
+msgstr "%1 hinzufügen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1136
+msgctxt "@action:button the tiles' order and set"
+msgid "Reset to defaults"
+msgstr "Auf Standard zurücksetzen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1151
+msgctxt "@action:button leave the tiles' edit mode"
+msgid "Done"
+msgstr "Fertig"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1191
+msgctxt "@action:button do not disturb"
+msgid "For 1 hour"
+msgstr "Für 1 Stunde"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1193
+msgctxt "@action:button do not disturb"
+msgid "For 4 hours"
+msgstr "Für 4 Stunden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1195
+msgctxt "@action:button do not disturb"
+msgid "Until this evening"
+msgstr "Bis heute Abend"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1197
+msgctxt "@action:button do not disturb"
+msgid "Until tomorrow morning"
+msgstr "Bis morgen früh"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1199
+msgctxt "@action:button do not disturb"
+msgid "Until Monday"
+msgstr "Bis Montag"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1201
+msgctxt "@action:button do not disturb"
+msgid "Turn off"
+msgstr "Ausschalten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1202
+msgctxt "@action:button do not disturb"
+msgid "Until turned off"
+msgstr "Bis zum Ausschalten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1229
+msgctxt "@action:button charge limit"
+msgid "Stop at 80 %"
+msgstr "Bei 80 % stoppen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1230
+msgctxt "@action:button charge limit"
+msgid "Stop at 90 %"
+msgstr "Bei 90 % stoppen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1233
+msgctxt "@action:button charge limit"
+msgid "Charge to 100 % once"
+msgstr "Einmalig auf 100 % laden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1235
+msgctxt "@action:button charge limit"
+msgid "No limit"
+msgstr "Keine Begrenzung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1236
+msgctxt "@action:button"
+msgid "Battery settings…"
+msgstr "Akkueinstellungen …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1285
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:242
+msgctxt "@action:button"
+msgid "Clipboard"
+msgstr "Zwischenablage"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1297
+msgctxt "@action:button"
+msgid "Phone"
+msgstr "Telefon"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1402
+msgctxt "@action:button"
+msgid "Show the player"
+msgstr "Player anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1439
+msgctxt "@action:button"
+msgid "Previous track"
+msgstr "Vorheriger Titel"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1452
+msgctxt "@action:button"
+msgid "Pause"
+msgstr "Pause"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1452
+msgctxt "@action:button"
+msgid "Play"
+msgstr "Wiedergabe"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1462
+msgctxt "@action:button"
+msgid "Next track"
+msgstr "Nächster Titel"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1485
+msgctxt "@label:slider"
+msgid "Track position"
+msgstr "Wiedergabeposition"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/QuickSettingsMain.qml:1544
+msgctxt "@action:button"
+msgid "Choose player automatically"
+msgstr "Player automatisch wählen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:93
+#, kde-format
+msgctxt "@info remaining time, hours and minutes"
+msgid "%1 h %2 min"
+msgstr "%1 Std. %2 Min."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:113
+#, kde-format
+msgctxt "@action:button %1 keyboard layout name"
+msgid "Keyboard layout: %1"
+msgstr "Tastaturbelegung: %1"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:200
+msgctxt "@info:tooltip"
+msgid "Click to switch to the next layout, right-click to choose one"
+msgstr ""
+"Klicken, um zur nächsten Belegung zu wechseln, Rechtsklick, um eine "
+"auszuwählen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:214
+#, kde-format
+msgctxt "@action:button %1 phone name"
+msgid "%1 connected"
+msgstr "%1 verbunden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:215
+msgctxt "@action:button"
+msgid "Phone connected"
+msgstr "Telefon verbunden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:317
+msgctxt "@action:button"
+msgid "System status"
+msgstr "Systemstatus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:426
+msgctxt "@info:status"
+msgid "Removable device connected"
+msgstr "Wechselmedium angeschlossen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:436
+msgctxt "@info:status"
+msgid "Sleep and automatic screen locking are blocked"
+msgstr "Standby und automatische Bildschirmsperre sind blockiert"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:484
+msgctxt "@info:tooltip"
+msgid "Quick settings"
+msgstr "Schnelleinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:491
+#, kde-format
+msgctxt "@info:tooltip %1 device name or count"
+msgid "Disks & Devices: %1"
+msgstr "Laufwerke und Geräte: %1"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:496
+msgctxt "@info:tooltip"
+msgid "Wired connection"
+msgstr "Kabelgebundene Verbindung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:498
+#, kde-format
+msgctxt "@info:tooltip %1 Wi-Fi state or network"
+msgid "Wi‑Fi: %1"
+msgstr "WLAN: %1"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:503
+msgctxt "@info:tooltip"
+msgid "Volume: muted"
+msgstr "Lautstärke: stumm"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:504
+#, kde-format
+msgctxt "@info:tooltip"
+msgid "Volume: %1%"
+msgstr "Lautstärke: %1 %"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:508
+#, kde-format
+msgctxt "@info:tooltip"
+msgid "Battery: %1%"
+msgstr "Akku: %1 %"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:510
+#, kde-format
+msgctxt "@info:tooltip"
+msgid "Battery: %1%, charging"
+msgstr "Akku: %1 %, wird geladen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:512
+#, kde-format
+msgctxt "@info:tooltip %1 percent, %2 time"
+msgid "Battery: %1%, %2 left"
+msgstr "Akku: %1 %, noch %2"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:518
+msgctxt "@info:tooltip"
+msgid "Scroll to change the volume, middle-click to mute"
+msgstr "Scrollen, um die Lautstärke zu ändern, Mittelklick zum Stummschalten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:540
+#, kde-format
+msgctxt "@action:button"
+msgid "Notifications, %1 unread"
+msgid_plural "Notifications, %1 unread"
+msgstr[0] "Benachrichtigungen, %1 ungelesen"
+msgstr[1] "Benachrichtigungen, %1 ungelesen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:541
+msgctxt "@action:button"
+msgid "Notifications"
+msgstr "Benachrichtigungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:608
+msgctxt "@info:tooltip"
+msgid "Notifications"
+msgstr "Benachrichtigungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:611
+msgctxt "@info:tooltip"
+msgid "Do not disturb is on"
+msgstr "Nicht stören ist aktiv"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:614
+#, kde-format
+msgctxt "@info:tooltip"
+msgid "%1 unread notification"
+msgid_plural "%1 unread notifications"
+msgstr[0] "%1 ungelesene Benachrichtigung"
+msgstr[1] "%1 ungelesene Benachrichtigungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/TopBar.qml:615
+msgctxt "@info:tooltip"
+msgid "No unread notifications"
+msgstr "Keine ungelesenen Benachrichtigungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:42
+msgctxt "@info Wi-Fi security"
+msgid "Open"
+msgstr "Offen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:68
+msgctxt "@info Wi-Fi signal"
+msgid "Signal excellent"
+msgstr "Signal ausgezeichnet"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:69
+msgctxt "@info Wi-Fi signal"
+msgid "Signal good"
+msgstr "Signal gut"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:70
+msgctxt "@info Wi-Fi signal"
+msgid "Signal fair"
+msgstr "Signal mittel"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:71
+msgctxt "@info Wi-Fi signal"
+msgid "Signal weak"
+msgstr "Signal schwach"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:75
+#, kde-format
+msgctxt "@info network speed"
+msgid "%1 Gb/s"
+msgstr "%1 Gbit/s"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:76
+#, kde-format
+msgctxt "@info network speed"
+msgid "%1 Mb/s"
+msgstr "%1 Mbit/s"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:77
+#, kde-format
+msgctxt "@info network speed"
+msgid "%1 kb/s"
+msgstr "%1 kbit/s"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:78
+#, kde-format
+msgctxt "@info network speed"
+msgid "%1 b/s"
+msgstr "%1 bit/s"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:108
+msgctxt "@title"
+msgid "Network"
+msgstr "Netzwerk"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:108
+msgctxt "@title"
+msgid "Wi‑Fi"
+msgstr "WLAN"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:110
+msgctxt "@action:button"
+msgid "Wi‑Fi"
+msgstr "WLAN"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:221
+msgctxt "@action:button"
+msgid "Disconnect"
+msgstr "Trennen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:295
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:304
+msgctxt "@title:group"
+msgid "Other networks"
+msgstr "Weitere Netzwerke"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:451
+msgctxt "@info:placeholder"
+msgid "Password"
+msgstr "Passwort"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:465
+msgctxt "@action:button"
+msgid "Connect"
+msgstr "Verbinden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:501
+msgctxt "@info"
+msgid "Airplane mode is on"
+msgstr "Flugmodus ist aktiv"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:504
+msgctxt "@info"
+msgid "Wi‑Fi is off"
+msgstr "WLAN ist aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:507
+msgctxt "@info"
+msgid "The hotspot is using the Wi‑Fi radio"
+msgstr "Der Hotspot verwendet das WLAN-Gerät"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:509
+msgctxt "@info"
+msgid "Looking for networks…"
+msgstr "Netzwerke werden gesucht …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:536
+msgctxt "@title"
+msgid "VPN"
+msgstr "VPN"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:556
+msgctxt "@info:status VPN"
+msgid "Connected"
+msgstr "Verbunden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:557
+msgctxt "@info:status VPN"
+msgid "Connecting…"
+msgstr "Verbindung wird hergestellt …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:558
+msgctxt "@info:status VPN"
+msgid "Disconnecting…"
+msgstr "Verbindung wird getrennt …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:560
+msgctxt "@info:tooltip"
+msgid "Click to connect"
+msgstr "Klicken zum Verbinden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:560
+msgctxt "@info:tooltip"
+msgid "Click to disconnect"
+msgstr "Klicken zum Trennen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:592
+msgctxt "@title"
+msgid "Airplane mode"
+msgstr "Flugmodus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:602
+msgctxt "@info"
+msgid "Wi‑Fi and Bluetooth are off"
+msgstr "WLAN und Bluetooth sind aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:603
+msgctxt "@info"
+msgid "Turns off Wi‑Fi and Bluetooth"
+msgstr "Schaltet WLAN und Bluetooth aus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:608
+msgctxt "@action:button"
+msgid "Airplane mode"
+msgstr "Flugmodus"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:657
+msgctxt "@title"
+msgid "Wi‑Fi hotspot"
+msgstr "WLAN-Hotspot"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:677
+msgctxt "@action:button"
+msgid "Stop hotspot"
+msgstr "Hotspot beenden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:678
+msgctxt "@action:button"
+msgid "Start hotspot"
+msgstr "Hotspot starten"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:701
+#, kde-format
+msgctxt "@info %1 is the hotspot password"
+msgid "Password: %1"
+msgstr "Passwort: %1"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:711
+msgctxt "@action:button"
+msgid "Hide password"
+msgstr "Passwort ausblenden"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:712
+msgctxt "@action:button"
+msgid "Show password"
+msgstr "Passwort anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:725
+msgctxt "@action:button"
+msgid "Change name and password…"
+msgstr "Name und Passwort ändern …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:737
+msgctxt "@info:placeholder"
+msgid "Hotspot network name"
+msgstr "Netzwerkname des Hotspots"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:738
+msgctxt "@label:textbox"
+msgid "Hotspot network name"
+msgstr "Netzwerkname des Hotspots"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:746
+msgctxt "@info:placeholder"
+msgid "New password, 8–63 characters (empty keeps the current one)"
+msgstr ""
+"Neues Passwort, 8–63 Zeichen (leer lassen, um das aktuelle zu behalten)"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:747
+msgctxt "@label:textbox"
+msgid "Hotspot password"
+msgstr "Hotspot-Passwort"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:771
+msgctxt "@action:button"
+msgid "Hidden network…"
+msgstr "Verborgenes Netzwerk …"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/WifiPage.qml:786
+msgctxt "@action:button"
+msgid "Network settings"
+msgstr "Netzwerkeinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/components/PageHeader.qml:36
+msgctxt "@action:button"
+msgid "Back to quick settings"
+msgstr "Zurück zu den Schnelleinstellungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/components/SheetSwitch.qml:88
+msgctxt "@action:button tablet sheet switch"
+msgid "Notifications"
+msgstr "Benachrichtigungen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/components/SheetSwitch.qml:89
+msgctxt "@action:button tablet sheet switch"
+msgid "Controls"
+msgstr "Steuerung"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/components/Tile.qml:434
+#, kde-format
+msgctxt "@action:button %1 tile name"
+msgid "Remove %1"
+msgstr "%1 entfernen"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/Clipboard.qml:48
+msgctxt "@info:osd after choosing a clipboard entry"
+msgid "Copied, press Ctrl+V to paste"
+msgstr "Kopiert, zum Einfügen Strg+V drücken"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/Network.qml:190
+msgctxt "@info:status Wi-Fi"
+msgid "The network changed or is no longer available. Select it again."
+msgstr ""
+"Das Netzwerk hat sich geändert oder ist nicht mehr verfügbar. Bitte erneut "
+"auswählen."
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/Notifications.qml:46
+#, kde-format
+msgctxt "@info:status Do not disturb end, %1 short weekday name, %2 time"
+msgid "%1 %2"
+msgstr "%1 %2"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/Notifications.qml:72
+#, kde-format
+msgctxt "Do not disturb until app has finished (reason)"
+msgid "While %1 is active (%2)"
+msgstr "Solange %1 aktiv ist (%2)"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/Notifications.qml:73
+#, kde-format
+msgctxt "Do not disturb until app has finished"
+msgid "While %1 is active"
+msgstr "Solange %1 aktiv ist"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/Notifications.qml:75
+msgctxt "Do not disturb because external mirrored screens connected"
+msgid "Screens are mirrored"
+msgstr "Bildschirme werden gespiegelt"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/Notifications.qml:77
+msgctxt "Do not disturb because fullscreen app is focused"
+msgid "Fullscreen app is focused"
+msgstr "Vollbildanwendung ist im Vordergrund"
+
+#: packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/PortalStatus.qml:20
+msgctxt "@info:status"
+msgid ""
+"The last connectivity check reported a possible network sign-in. If your "
+"browser offers a network sign-in page, use that prompt or choose another "
+"network."
+msgstr ""
+"Die letzte Verbindungsprüfung hat eine mögliche Netzwerkanmeldung gemeldet. "
+"Wenn der Browser eine Anmeldeseite für das Netzwerk anbietet, diese "
+"verwenden oder ein anderes Netzwerk wählen."

@@ -1,0 +1,419 @@
+# German translation of Plasma Fusion, domain plasma_applet_org.plasmafusion.launcher.
+# Translated by jmber (https://github.com/jmber), issue #259.
+# SPDX-FileCopyrightText: 2026 jmber <8820215+jmber@users.noreply.github.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-fusion 0.8.1+160.git16a6097\n"
+"Report-Msgid-Bugs-To: https://github.com/archledger/plasma-fusion/issues\n"
+"PO-Revision-Date: 2026-12-07 13:00+0100\n"
+"Last-Translator: jmber <8820215+jmber@users.noreply.github.com>\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/config/config.qml:11
+msgctxt "@title"
+msgid "General"
+msgstr "Allgemein"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ActionMenu.qml:68
+msgctxt "@action:inmenu open the app in the left half"
+msgid "Split Left"
+msgstr "In linker Hälfte öffnen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ActionMenu.qml:70
+msgctxt "@action:inmenu open the app in the right half"
+msgid "Split Right"
+msgstr "In rechter Hälfte öffnen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ActionMenu.qml:78
+msgctxt "@action:inmenu"
+msgid "Pin to Launcher"
+msgstr "An Anwendungsstarter anheften"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ActionMenu.qml:78
+msgctxt "@action:inmenu"
+msgid "Unpin from Launcher"
+msgstr "Vom Anwendungsstarter lösen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ActionMenu.qml:89
+msgctxt "@action:inmenu"
+msgid "Keep in Dock"
+msgstr "Im Dock behalten"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ActionMenu.qml:107
+msgctxt "@action:inmenu recent file"
+msgid "Hide from Recent Files"
+msgstr "Aus zuletzt geöffneten Dateien ausblenden"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ActionMenu.qml:109
+msgctxt "@action:inmenu recent files"
+msgid "Clear Recent Files"
+msgstr "Zuletzt geöffnete Dateien löschen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:109
+msgctxt "@label:listbox"
+msgid "Panel button:"
+msgstr "Knopf in der Kontrollleiste:"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:113
+msgctxt "@item:inlistbox"
+msgid "Automatic (tile in the dock, pill in the top bar)"
+msgstr "Automatisch (Kachel im Dock, Pille in der oberen Leiste)"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:114
+msgctxt "@item:inlistbox"
+msgid "Logo only"
+msgstr "Nur Logo"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:115
+msgctxt "@item:inlistbox"
+msgid "Hidden (open with Meta)"
+msgstr "Ausgeblendet (mit Meta öffnen)"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:123
+msgctxt "@label"
+msgid "Pinned apps:"
+msgstr "Angeheftete Apps:"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:124
+msgctxt "@option:check"
+msgid "Use short names (Files, Browser, Terminal…)"
+msgstr "Kurznamen verwenden (Dateien, Browser, Terminal …)"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:129
+msgctxt "@option:check"
+msgid "Show recently used files"
+msgstr "Zuletzt verwendete Dateien anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:134
+msgctxt "@option:check the launcher's Recent chip"
+msgid "Show the Recent chip (recently and often used apps)"
+msgstr "Chip „Zuletzt“ anzeigen (zuletzt und häufig verwendete Apps)"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:139
+msgctxt "@option:check the launcher's Places chip"
+msgid "Show the Places chip (places, drives and recent folders)"
+msgstr "Chip „Orte“ anzeigen (Orte, Laufwerke und zuletzt verwendete Ordner)"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:144
+msgctxt "@label"
+msgid "Appearance:"
+msgstr "Erscheinungsbild:"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:145
+msgctxt "@option:check"
+msgid "Dim the desktop while the launcher is open"
+msgstr "Arbeitsfläche abdunkeln, solange der Anwendungsstarter geöffnet ist"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:152
+msgctxt "@label"
+msgid "Hidden apps:"
+msgstr "Ausgeblendete Apps:"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:160
+msgctxt "@info"
+msgid ""
+"None. Right-click an app in the launcher and choose Hide Application to hide "
+"it."
+msgstr ""
+"Keine. Zum Ausblenden eine App im Anwendungsstarter mit der rechten "
+"Maustaste anklicken und „Anwendung ausblenden“ wählen."
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:187
+msgctxt "@action:button show a hidden app in the launcher again"
+msgid "Show"
+msgstr "Anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:189
+#, kde-format
+msgctxt "@action:button %1 app name"
+msgid "Show %1 in the launcher"
+msgstr "%1 im Anwendungsstarter anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:198
+msgctxt "@action:button"
+msgid "Show All"
+msgstr "Alle anzeigen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:206
+msgctxt "@label:spinbox"
+msgid "Distance from the bottom edge:"
+msgstr "Abstand vom unteren Rand:"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ConfigGeneral.qml:209
+#, kde-format
+msgctxt "@item:valuesuffix pixels"
+msgid "%1 px"
+msgstr "%1 px"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/Footer.qml:74
+msgctxt "@info:tooltip"
+msgid "Account settings, Switch User and Log Out"
+msgstr "Kontoeinstellungen, Benutzer wechseln und Abmelden"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/Footer.qml:87
+msgctxt "@action:inmenu"
+msgid "Account Settings…"
+msgstr "Kontoeinstellungen …"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/Footer.qml:95
+msgctxt "@action:inmenu"
+msgid "Switch User"
+msgstr "Benutzer wechseln"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/Footer.qml:104
+msgctxt "@action:inmenu"
+msgid "Log Out"
+msgstr "Abmelden"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/Footer.qml:184
+msgctxt "@info kind of user account"
+msgid "Local account"
+msgstr "Lokales Konto"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/Footer.qml:204
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:256
+msgctxt "@action:button"
+msgid "Lock"
+msgstr "Sperren"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/Footer.qml:216
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:268
+msgctxt "@action:button"
+msgid "Sleep"
+msgstr "Standby"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/Footer.qml:253
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:304
+msgctxt "@action:inmenu"
+msgid "Sleep"
+msgstr "Standby"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/Footer.qml:262
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:313
+msgctxt "@action:inmenu"
+msgid "Hibernate"
+msgstr "Ruhezustand"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/Footer.qml:276
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:326
+msgctxt "@action:button"
+msgid "Restart"
+msgstr "Neu starten"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/Footer.qml:289
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:338
+msgctxt "@action:button"
+msgid "Shut Down"
+msgstr "Herunterfahren"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherButton.qml:82
+msgctxt "@action:button"
+msgid "Open launcher"
+msgstr "Anwendungsstarter öffnen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:415
+msgctxt "@label"
+msgid "Categories"
+msgstr "Kategorien"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:472
+msgctxt "@action:button"
+msgid "More categories"
+msgstr "Weitere Kategorien"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:551
+msgctxt "@title apps by last use"
+msgid "Recently used"
+msgstr "Zuletzt verwendet"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:552
+msgctxt "@title the file manager's places and drives"
+msgid "Places"
+msgstr "Orte"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:553
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:352
+msgctxt "@title"
+msgid "All apps"
+msgstr "Alle Apps"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:554
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:627
+msgctxt "@title"
+msgid "Recommended"
+msgstr "Empfohlen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:555
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:352
+msgctxt "@title"
+msgid "Pinned"
+msgstr "Angeheftet"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:556
+msgctxt "@action:button"
+msgid "All apps"
+msgstr "Alle Apps"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:557
+msgctxt "@action:button"
+msgid "Back"
+msgstr "Zurück"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:613
+msgctxt "@info"
+msgid "Pin apps here with right-click → Pin to Launcher"
+msgstr "Apps hier per Rechtsklick → An Anwendungsstarter anheften ablegen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:628
+msgctxt "@action:button"
+msgid "More"
+msgstr "Mehr"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:676
+msgctxt "@info"
+msgid "Files you open will show up here"
+msgstr "Geöffnete Dateien werden hier angezeigt"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:725
+msgctxt "@info"
+msgid "Apps you open will show up here"
+msgstr "Geöffnete Apps werden hier angezeigt"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:739
+msgctxt "@title apps by how often they are used"
+msgid "Often used"
+msgstr "Häufig verwendet"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/LauncherCard.qml:818
+msgctxt "@title folders by last use"
+msgid "Recent folders"
+msgstr "Zuletzt verwendete Ordner"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ResultsList.qml:259
+#, kde-format
+msgctxt "@info"
+msgid "No results for “%1”"
+msgstr "Keine Ergebnisse für „%1“"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ResultsList.qml:315
+#, kde-format
+msgctxt "@action:button %1 is the search text"
+msgid "Search “%1” in KRunner"
+msgstr "„%1“ in KRunner suchen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/ResultsList.qml:326
+msgctxt "@info"
+msgid "Every search plugin, web shortcuts included"
+msgstr "Alle Suchmodule, einschließlich Web-Kürzel"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/SearchBox.qml:91
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:206
+msgctxt "@label:textbox"
+msgid "Search"
+msgstr "Suchen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/SearchBox.qml:127
+msgctxt "@info:placeholder"
+msgid "Search apps, files and settings — or type a command"
+msgstr "Apps, Dateien und Einstellungen suchen – oder einen Befehl eingeben"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/SearchBox.qml:167
+msgctxt "@label name of the Meta (Super) key"
+msgid "Meta"
+msgstr "Meta"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/SearchBox.qml:184
+msgctxt "@action:button"
+msgid "Clear search"
+msgstr "Suche leeren"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:45
+msgctxt "@title accessible name of the tablet launcher"
+msgid "Apps"
+msgstr "Apps"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:226
+msgctxt "@info:placeholder"
+msgid "Search apps, files and settings"
+msgstr "Apps, Dateien und Einstellungen suchen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:378
+msgctxt "@label"
+msgid "App pages"
+msgstr "App-Seiten"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/TabletSheet.qml:433
+#, kde-format
+msgctxt "@action:button %1 page number"
+msgid "Page %1"
+msgstr "Seite %1"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml:34
+msgctxt "@info:tooltip"
+msgid "Start"
+msgstr "Start"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml:35
+msgctxt "@info:tooltip"
+msgid "Apps, recent files and search"
+msgstr "Apps, zuletzt verwendete Dateien und Suche"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml:133
+msgctxt "@title:tab all applications"
+msgid "All"
+msgstr "Alle"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml:134
+msgctxt "@title:tab recently and often used apps"
+msgid "Recent"
+msgstr "Zuletzt"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml:135
+msgctxt "@title:tab the file manager's places, drives and recent folders"
+msgid "Places"
+msgstr "Orte"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml:886
+msgctxt "@info recent file age"
+msgid "Just now"
+msgstr "Gerade eben"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml:889
+#, kde-format
+msgctxt "@info recent file age"
+msgid "%1 min ago"
+msgid_plural "%1 min ago"
+msgstr[0] "vor %1 Min."
+msgstr[1] "vor %1 Min."
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml:894
+#, kde-format
+msgctxt "@info recent file age"
+msgid "%1 hour ago"
+msgid_plural "%1 hours ago"
+msgstr[0] "vor %1 Stunde"
+msgstr[1] "vor %1 Stunden"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml:897
+msgctxt "@info recent file age"
+msgid "Yesterday"
+msgstr "Gestern"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml:901
+#, kde-format
+msgctxt "@info recent file age"
+msgid "%1 day ago"
+msgid_plural "%1 days ago"
+msgstr[0] "vor %1 Tag"
+msgstr[1] "vor %1 Tagen"
+
+#: packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml:937
+msgctxt "@action:inmenu"
+msgid "Edit Applications…"
+msgstr "Anwendungen bearbeiten …"
