@@ -4,8 +4,10 @@
 #
 # vmtest.sh NAME LANE: the release test in one VM (a fresh overlay of its provisioned base):
 # the installer (dry run, install, status) in the user's Plasma session, a new login with Plasma
-# Fusion (screenshots: desktop, launcher, lock screen), crashes and logs, then uninstall and a new
-# login with the previous desktop. LANE: copr, aur, ppa, deb. Results: ~/pf-vm/results/NAME/.
+# Fusion (screenshots: desktop, launcher, lock screen; the installer's packages; the PlasmaFusion
+# widget style where its package is installed), crashes and logs, then uninstall and a new login
+# with the previous desktop, the user's own widget style (Qt's Fusion, set before the install) and
+# no package left. LANE: copr, aur, ppa, deb. Results: ~/pf-vm/results/NAME/.
 # PF_PUBLIC=1: after a release, the published installer and the public channels (Copr, the AUR,
 # the PPA, the release on GitHub) instead of the test channels of channels.sh.
 set -uo pipefail
@@ -72,6 +74,9 @@ relogin() {
   wait_plasma
 }
 shot() { vm shot "$name" "$OUT/$1.png" >/dev/null && log "screenshot $1"; }
+# The installed plasma-fusion packages, one name a line, from whichever package database there is;
+# fails (no output) when there is none.
+PF_PACKAGES='(rpm -qa --qf "%{NAME}\n" 2>/dev/null; pacman -Qq 2>/dev/null; dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" 2>/dev/null | awk "\$1 == \"ii\" {print \$2}") | grep "^plasma-fusion"'
 
 log "start $name ($lane)"
 vm start "$name" run >/dev/null || { log "FAIL: the VM did not start"; exit 1; }
@@ -104,6 +109,11 @@ vm ssh "$name" 'state=$(systemctl --user show -p LoadState --value kde-baloo.ser
   esac' >"$OUT/02-workarounds.log" 2>&1 || wa_rc=$?
 log "test system: KDE bug 524392 workaround $(tail -n 1 "$OUT/02-workarounds.log")"
 [ "$wa_rc" = 0 ] || { log "FAIL: the KDE bug 524392 workaround could not be applied (rc=$wa_rc)"; exit 1; }
+# A widget style of the user's own (Qt's Fusion, always there), so that the uninstall has one to
+# give back and the run sees it does.
+vm ssh "$name" 'kwriteconfig6 --file kdeglobals --group KDE --key widgetStyle Fusion' ||
+  { log "FAIL: could not set the user's widget style"; exit 1; }
+log "test system: the user's widget style is Fusion"
 # No dimming, screen off or suspend in the test sessions (from the next login on).
 vm ssh "$name" 'mkdir -p ~/.config && printf "[AC][Display]\nDimDisplayWhenIdle=false\nTurnOffDisplayWhenIdle=false\n\n[AC][SuspendAndShutdown]\nAutoSuspendAction=0\n" >~/.config/powerdevilrc'
 
@@ -162,6 +172,30 @@ if grep -q '^  copytext: installed' "$OUT/23-status-after-login.log"; then
 else
   log "copy text's selection: plasma-fusion-copytext not installed (skipped)"
 fi
+# The installer's packages (scripts/install.sh, PKGS), and not the optional notification applet;
+# NixOS's module brings the parts itself.
+if [ "$lane" != nix ]; then
+  installed=$(vm ssh "$name" "$PF_PACKAGES") || { log "FAIL: could not list the installed packages"; exit 1; }
+  missing=''
+  for p in plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation \
+           plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style; do
+    grep -qx "$p" <<<"$installed" || missing+=" $p"
+  done
+  [ -z "$missing" ] || { log "FAIL: not installed:$missing"; exit 1; }
+  ! grep -qx plasma-fusion-notifications <<<"$installed" ||
+    { log "FAIL: the optional plasma-fusion-notifications was installed"; exit 1; }
+  log "packages: the installer's seven"
+fi
+# The PlasmaFusion widget style is in force after the login where its package is installed
+# (a mismatched Qt record keeps Breeze, docs/parts/gate.md).
+if grep -q '^  style: installed' "$OUT/23-status-after-login.log"; then
+  style=$(insession "kreadconfig6 --file kdeglobals --group KDE --key widgetStyle")
+  log "widget style after the login: ${style:-unset}"
+  [ "$style" = PlasmaFusion ] ||
+    { log "FAIL: the widget style after the login is ${style:-unset}, not PlasmaFusion"; exit 1; }
+else
+  log "widget style: plasma-fusion-style not installed (skipped)"
+fi
 vm ssh "$name" 'tail -n 5 ~/.local/state/plasma-fusion/gate.log; echo; coredumpctl list --no-pager --since="@$(awk "/^btime/ {print \$2}" /proc/stat)" 2>&1 | tail -n 5; echo; journalctl --user -b --no-pager -p err 2>/dev/null | grep -iE "plasma-?fusion|plasmafusion" | tail -n 20' >"$OUT/24-logs.log" 2>&1
 # Crashes of this boot only (the provisioned base keeps the journal of its own boots).
 # A missing/failed collector is not zero crashes: abort the gate instead of hiding its status
@@ -190,8 +224,15 @@ log "  rc=$rc"
 [ "$rc" = 0 ] || { log "FAIL: uninstall"; exit "$rc"; }
 relogin
 shot 31-restored
-vm ssh "$name" '(rpm -qa 2>/dev/null; pacman -Qq 2>/dev/null; dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" 2>/dev/null | awk "\$1 == \"ii\" {print \$2}") | grep "^plasma-fusion" || echo "no plasma-fusion package"; grep -h LookAndFeelPackage ~/.config/kdeglobals' >"$OUT/32-after-uninstall.txt" 2>&1
+vm ssh "$name" "$PF_PACKAGES"' || echo "no plasma-fusion package"; grep -h LookAndFeelPackage ~/.config/kdeglobals' >"$OUT/32-after-uninstall.txt" 2>&1
 log "after uninstall: $(tr '\n' ' ' <"$OUT/32-after-uninstall.txt")"
+if [ "$lane" != nix ] && ! grep -qx 'no plasma-fusion package' "$OUT/32-after-uninstall.txt"; then
+  log "FAIL: plasma-fusion packages are left after the uninstall"; exit 1
+fi
+style=$(insession "kreadconfig6 --file kdeglobals --group KDE --key widgetStyle")
+log "widget style after the uninstall: ${style:-unset}"
+[ "$style" = Fusion ] ||
+  { log "FAIL: the uninstall did not give back the user's widget style (Fusion): ${style:-unset}"; exit 1; }
 final_crashes=$(vm ssh "$name" 'python3 -' <"$HERE/crash-count.py") \
   || { log "FAIL: final crash collector unavailable or failed"; exit 1; }
 log "final crashes: $final_crashes"

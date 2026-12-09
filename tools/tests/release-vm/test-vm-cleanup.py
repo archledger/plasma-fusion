@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 """A failing real vmtest entrypoint must release its mocked VM resource and preserve evidence; the
-copy-text check, the status before it and the KDE bug 524392 workaround (its own commands, against a
-stand-in systemctl) gate the run."""
+copy-text check, the status before it, the KDE bug 524392 workaround (its own commands, against a
+stand-in systemctl), the installed packages and the widget style after the login and after the
+uninstall gate the run."""
 import os
 from pathlib import Path
 import shutil
@@ -28,7 +29,31 @@ case "$cmd" in
       *'plasma-fusion status'*)
         n=$(cat "$PF_VM_HOME/status" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" >"$PF_VM_HOME/status"
         [ "$FAULT" = status ] && [ "$n" = 2 ] && exit 1
-        case "$FAULT" in copytext | copytext-pass) printf 'Plasma Fusion 0.6.0\n  copytext: installed, built against kf=6.31.0\n' ;; esac ;;
+        echo 'Plasma Fusion 0.9.0'
+        [ "$FAULT" = no-style ] || echo '  style: installed, built against kf=6.32.0 qt=6.11.2'
+        case "$FAULT" in copytext | copytext-pass) printf '  copytext: installed, built against kf=6.31.0\n' ;; esac ;;
+      *'widgetStyle Fusion'*) [ "$FAULT" != style-set ] ;;
+      *'--key widgetStyle'*)
+        n=$(cat "$PF_VM_HOME/style" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" >"$PF_VM_HOME/style"
+        if [ "$n" = 1 ] && [ "$FAULT" != no-style ]; then
+          [ "$FAULT" = style ] && echo Breeze || echo PlasmaFusion
+        else
+          [ "$FAULT" = style-restore ] && echo PlasmaFusion || echo Fusion
+        fi ;;
+      *'grep "^plasma-fusion"'*)
+        n=$(cat "$PF_VM_HOME/packages" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" >"$PF_VM_HOME/packages"
+        if [ "$n" = 1 ]; then
+          for p in plasma-fusion decoration settings navigation quicklook copytext style; do
+            [ "$p" = plasma-fusion ] && echo plasma-fusion && continue
+            [ "$FAULT" = packages ] && [ "$p" = style ] && continue
+            echo "plasma-fusion-$p"
+          done
+          [ "$FAULT" != notifications ] || echo plasma-fusion-notifications
+        elif [ "$FAULT" = leftover ]; then
+          echo plasma-fusion-style
+        else
+          echo 'no plasma-fusion package'
+        fi ;;
       *'sh ~/install.sh --yes'*) [ "$FAULT" != install ] ;;
       *'sh ~/install.sh --dry-run'*) [ "$FAULT" != dry ] ;;
       *'sh ~/install.sh uninstall --yes'*) [ "$FAULT" != uninstall ] ;;
@@ -172,6 +197,36 @@ class VMCleanupTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("FAIL: the KDE bug 524392 workaround could not be applied (rc=1)", result.stdout)
                 self.assertNotIn("installer:", result.stdout)
+                self.assertFalse(locked)
+                self.assertEqual(len(preserved), 1)
+
+    def test_packages_and_widget_style_pass(self):
+        result, calls, locked, preserved = self.run_vm("none")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("test system: the user's widget style is Fusion", result.stdout)
+        self.assertIn("packages: the installer's seven", result.stdout)
+        self.assertIn("widget style after the login: PlasmaFusion", result.stdout)
+        self.assertIn("widget style after the uninstall: Fusion", result.stdout)
+
+    def test_widget_style_skipped_without_its_package(self):
+        result, calls, locked, preserved = self.run_vm("no-style")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("widget style: plasma-fusion-style not installed (skipped)", result.stdout)
+        self.assertIn("widget style after the uninstall: Fusion", result.stdout)
+
+    def test_package_and_style_failures_are_rejected_and_preserved(self):
+        for fault, message in [("style-set", "FAIL: could not set the user's widget style"),
+                               ("packages", "FAIL: not installed: plasma-fusion-style"),
+                               ("notifications", "FAIL: the optional plasma-fusion-notifications was installed"),
+                               ("style", "FAIL: the widget style after the login is Breeze, not PlasmaFusion"),
+                               ("leftover", "FAIL: plasma-fusion packages are left after the uninstall"),
+                               ("style-restore",
+                                "FAIL: the uninstall did not give back the user's widget style (Fusion): PlasmaFusion")]:
+            with self.subTest(fault=fault):
+                result, calls, locked, preserved = self.run_vm(fault)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stdout)
+                self.assertIn("stop", calls)
                 self.assertFalse(locked)
                 self.assertEqual(len(preserved), 1)
 
