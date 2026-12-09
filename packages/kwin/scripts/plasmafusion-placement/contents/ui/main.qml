@@ -743,6 +743,7 @@ Item {
         };
         const onGeometry = function () {
             tiler.observeMasterWidth(entry);
+            tiler.workAreaMayHaveMoved();
             root.geometryChanged(key);
         };
         entry.onGeometry = onGeometry;
@@ -810,17 +811,20 @@ Item {
             }
             if (w.interactiveMoveResizeStarted) {
                 entry.onUserMove = () => {
+                    entry.dragging = true;
                     if (tiler.session.persistent && tiler.session.master === w) {
                         entry.userMoveSession = tiler.session;
                     }
                 };
                 w.interactiveMoveResizeStarted.connect(entry.onUserMove);
                 entry.onDragFinished = () => {
+                    entry.dragging = false;
                     delete tiler.workspaceFloatingBaselines[key];
                     tiler.detachManualWorkspaceWindow(w);
                     if (entry.userMoveSession === tiler.session && !tiler.vacated()) {
                         entry.userMoveSession = null;
                     }
+                    tiler.workAreaMayHaveMoved();
                 };
                 w.interactiveMoveResizeFinished.connect(entry.onDragFinished);
             }
@@ -1114,6 +1118,8 @@ Item {
         property var workspaceDwindleEarlyMismatches: ({})
         property var workspaceDeclined: ({})
         property var workspaceFloatingBaselines: ({})
+        // A check of the desktop layouts' work areas is queued (workAreaMayHaveMoved()).
+        property bool workAreaCheckQueued: false
         readonly property bool canPlaceWorkspaceDwindle: typeof api?.applyWorkspaceLayout === "function"
         // An opening member can be placed by a nested pass before addWindow() returns.
         property var pendingStackOpens: ({})
@@ -2210,13 +2216,64 @@ Item {
                 ? api.workspaceLayoutMinimum(w) : Tiling.minimumFrameSize(w);
         }
 
-        function refitWorkspaceLayouts(): void {
+        // A window's frame changed. KWin keeps windows on the edges of their output's work area
+        // when the area changes (Window::checkWorkspacePosition), and the area can change with no
+        // workspace signal: after an output is added or removed, plasmashell gives its panels
+        // back after screensChanged, and their struts move the area later. A desktop layout made
+        // on the area of that moment is laid out again on the area it has now (0.9.0 release
+        // round, two outputs: KWin moved the tiles to the panels' area, and the Master/Stack
+        // windows overlapped by 26 px until the next layout change). Nothing is laid out while
+        // every view's area is the one it was laid out on.
+        // Only where the members' own handlers are connected (canResizeWidth): a drag, a maximize, an
+        // output change must be seen for a refit to wait for them or drop the window.
+        function workAreaMayHaveMoved(): void {
+            if (canResizeWidth && canPlaceWorkspaceDwindle && !workAreaCheckQueued
+                    && Object.keys(workspaceDwindleViews).length > 0) {
+                workAreaCheckQueued = true;
+                Qt.callLater(refitMovedWorkAreas);
+            }
+        }
+
+        function refitMovedWorkAreas(): void {
+            workAreaCheckQueued = false;
+            if (root.going || workspaceDwindleDispatch) {
+                return;
+            }
+            pruneWorkspaceDwindleViews();
+            const activity = String(Workspace.currentActivity);
+            // A layout that does not fit the new area, or that KWin refuses, is tried once from
+            // here while the area stays the same (view.areaTried, the last area tried): a frame
+            // change of any window must not try it again. A view already waiting for a refit
+            // (needsRefit) is left to the triggers that retry it.
+            const moved = Object.values(workspaceDwindleViews).filter(view => {
+                if (view.activity !== activity || !view.area || view.needsRefit) {
+                    return false;
+                }
+                const area = workspaceArea(view.output, view.desktop);
+                return !Tiling.sameRect(area, view.area) && !(view.areaTried && Tiling.sameRect(area, view.areaTried));
+            });
+            // Not under a window the user is moving or resizing: the end of the drag asks again.
+            if (moved.length === 0
+                    || moved.some(view => Object.keys(view.windows).some(id => root.watched[id]?.dragging))) {
+                return;
+            }
+            for (const view of moved) {
+                view.areaTried = workspaceArea(view.output, view.desktop);
+            }
+            // Only these views: another view refused on its area, or waiting for a refit, stays as
+            // it is.
+            refitWorkspaceLayouts(moved);
+        }
+
+        // `only`: the views to refit (refitMovedWorkAreas()); every view when it is not given.
+        function refitWorkspaceLayouts(only: var): void {
             if (root.going || workspaceDwindleDispatch) {
                 return;
             }
             pruneWorkspaceDwindleViews();
             const gap = tilingStackGap();
-            for (const view of Object.values(workspaceDwindleViews)) {
+            const live = Object.values(workspaceDwindleViews);
+            for (const view of (only ? only.filter(view => live.includes(view)) : live)) {
                 if (view.activity !== String(Workspace.currentActivity)) {
                     continue;
                 }

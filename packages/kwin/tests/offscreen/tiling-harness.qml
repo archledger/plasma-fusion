@@ -793,6 +793,25 @@ Item {
         onTriggered: harness.nextStep()
     }
     property double stepSince: 0
+    // 10q's three tiles, and whether tiles lie inside an area without overlapping and fill its
+    // height (a master/stack column; the stack's gaps between).
+    property var hotplugTiles: []
+    property double hotplugSince: 0
+    property var hotplugApply: null
+    property int hotplugRefused: 0
+    property int hotplugCalls: 0
+    property var hotplugOther: []
+    property var hotplugCell1: null
+    function tilesFit(tiles, area) {
+        const rects = tiles.map(w => w.frameGeometry);
+        const inside = rects.every(r => r.x >= area.x - 1 && r.y >= area.y - 1
+            && r.x + r.width <= area.x + area.width + 1 && r.y + r.height <= area.y + area.height + 1);
+        const apart = rects.every((a, i) => rects.every((b, j) => i === j
+            || Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) <= 1
+            || Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) <= 1));
+        const full = rects.some(r => Math.abs(r.y - area.y) <= 1 && Math.abs(r.height - area.height) <= 1);
+        return rects.length === 3 && inside && apart && full;
+    }
 
     function nextStep() {
         if (stepIndex >= steps.length) {
@@ -3846,6 +3865,146 @@ Item {
                         dragPeer.deleted = true;
                         ws.windows = ws.windows.filter(window => window !== dragPeer);
                         ws.windowRemoved(dragPeer);
+                    } },
+                    // 10q. A work area that moves without a workspace signal (0.9.0 release round,
+                    // two outputs): after an output comes back, plasmashell gives its panels back
+                    // after KWin's screensChanged, so their struts change the area later, and KWin
+                    // keeps the tiles on the area's edges (Window::checkWorkspacePosition) - the
+                    // bottom stack window moved up, the others left as they were, overlapping. The
+                    // tile KWin moved has the Master/Stack desktop laid out again on the area it
+                    // has now.
+                    { name: "a Master/Stack desktop is laid out on its new work area",
+                      until: () => true,
+                      run: () => {
+                        for (const w of ws.windows.filter(w => w !== d2 && !w.deleted)) {
+                            w.deleted = true;
+                            ws.windows = ws.windows.filter(window => window !== w);
+                            ws.windowRemoved(w);
+                        }
+                        // Another view: a window alone on desktop 12 (a tiled desktop), whose work
+                        // area is its own; moving it later must not retry this desktop's refused
+                        // layout.
+                        ws.desktopAreas[otherDesktop.id] = Qt.rect(0, 34, 1440, 866);
+                        const other = mk({ internalId: "workspace-hotplug-other",
+                                           frameGeometry: Qt.rect(60, 100, 360, 240),
+                                           requestedGeometry: Qt.rect(60, 100, 360, 240) });
+                        other.desktops = [otherDesktop];
+                        other.output = ws.activeScreen;
+                        ws.windows = ws.windows.concat([other]);
+                        ws.windowAdded(other);
+                        hotplugOther = [other];
+                        hotplugTiles = [d2].concat(["workspace-hotplug-1", "workspace-hotplug-2"].map((id, i) => {
+                            const w = mk({ internalId: id, frameGeometry: Qt.rect(100 + 40 * i, 120, 400, 300),
+                                           requestedGeometry: Qt.rect(100 + 40 * i, 120, 400, 300) });
+                            w.desktops = [firstDesktop];
+                            w.output = ws.activeScreen;
+                            ws.windows = ws.windows.concat([w]);
+                            ws.windowAdded(w);
+                            return w;
+                        }));
+                        if (choose(162, "master-stack", d2)?.desktopLayout !== "master-stack"
+                                || !tilesFit(hotplugTiles, ws.maximizeArea)) {
+                            fail("the hotplug check needs three Master/Stack tiles on the work area: "
+                                 + hotplugTiles.map(w => w.frameGeometry));
+                        }
+                        hotplugSince = Date.now();
+                    } },
+                    // Later, as in a session: past the script's settling pass for the windows that
+                    // opened (one second; it reconciles the layout, so it must have run, not only
+                    // be due) and whatever the choice queued; the other desktop's window tiled.
+                    { name: "the work area moves under the Master/Stack tiles",
+                      until: () => Date.now() - hotplugSince > 1500 && script.settling.length === 0
+                          && facade.same(hotplugOther[0].frameGeometry, ws.desktopAreas[otherDesktop.id]),
+                      run: () => {
+                        ws.maximizeArea = Qt.rect(0, 34, 1440, 820);
+                        const bottom = hotplugTiles.reduce((a, b) => b.frameGeometry.y > a.frameGeometry.y ? b : a);
+                        const g = bottom.frameGeometry;
+                        bottom.frameGeometry = Qt.rect(g.x, g.y - 46, g.width, g.height);
+                        bottom.requestedGeometry = bottom.frameGeometry;
+                    } },
+                    // A layout KWin refuses on the new area is tried once from a geometry change,
+                    // not again on each one after it, nor when another view's area moves.
+                    { name: "the Master/Stack tiles fit the work area that moved",
+                      until: () => tilesFit(hotplugTiles, ws.maximizeArea),
+                      run: () => {
+                        hotplugApply = facade.applyWorkspaceLayout;
+                        const ownTiles = hotplugTiles.map(w => String(w.internalId));
+                        facade.applyWorkspaceLayout = (output, desktop, cells, restoring, token) => {
+                            if (!cells.some(cell => ownTiles.includes(cell.id))) {
+                                return hotplugApply(output, desktop, cells, restoring, token);
+                            }
+                            facadeCalls = facadeCalls.concat([{ op: "applyWorkspaceLayout", refused: true }]);
+                            return 2;
+                        };
+                        hotplugCell1 = Qt.rect(hotplugTiles[1].frameGeometry.x, hotplugTiles[1].frameGeometry.y,
+                                               hotplugTiles[1].frameGeometry.width, hotplugTiles[1].frameGeometry.height);
+                        ws.maximizeArea = Qt.rect(0, 34, 1440, 780);
+                        const g = hotplugTiles[1].frameGeometry;
+                        hotplugTiles[1].frameGeometry = Qt.rect(g.x, g.y, g.width, g.height - 1);
+                        hotplugSince = Date.now();
+                    } },
+                    { name: "a refused layout is tried once, then left for that area",
+                      until: () => Date.now() - hotplugSince > 200,
+                      run: () => {
+                        hotplugRefused = facadeCalls.filter(c => c.refused).length;
+                        if (hotplugRefused !== 1) {
+                            fail("a geometry change tries the layout on the moved area once: " + hotplugRefused);
+                        }
+                        const g = hotplugTiles[2].frameGeometry;
+                        hotplugTiles[2].frameGeometry = Qt.rect(g.x, g.y, g.width, g.height - 1);
+                        hotplugSince = Date.now();
+                    } },
+                    { name: "a refused layout is not tried again on the same area",
+                      until: () => Date.now() - hotplugSince > 200,
+                      run: () => {
+                        if (facadeCalls.filter(c => c.refused).length !== hotplugRefused) {
+                            fail("another geometry change must not try the refused layout again");
+                        }
+                        // The other desktop's area moves, and KWin moves one of its windows.
+                        ws.desktopAreas[otherDesktop.id] = Qt.rect(0, 34, 1440, 840);
+                        const g = hotplugOther[0].frameGeometry;
+                        hotplugOther[0].frameGeometry = Qt.rect(g.x, g.y, g.width, g.height - 1);
+                        hotplugSince = Date.now();
+                    } },
+                    // Not under a window the user is moving: the end of the drag asks again. Tile 1
+                    // goes back to its cell first, so that the drag's end detaches nothing and lays
+                    // nothing out itself.
+                    { name: "another view's moved area refits that view only",
+                      until: () => facade.same(hotplugOther[0].frameGeometry, ws.desktopAreas[otherDesktop.id]),
+                      run: () => {
+                        if (facadeCalls.filter(c => c.refused).length !== hotplugRefused) {
+                            fail("another view's moved area must not try the refused layout again");
+                        }
+                        facade.applyWorkspaceLayout = hotplugApply;
+                        hotplugTiles[1].frameGeometry = hotplugCell1;
+                        hotplugTiles[1].requestedGeometry = hotplugCell1;
+                        hotplugCalls = calls("applyWorkspaceLayout").length;
+                        hotplugTiles[1].interactiveMoveResizeStarted();
+                        ws.maximizeArea = Qt.rect(0, 34, 1440, 760);
+                        const g = hotplugTiles[2].frameGeometry;
+                        hotplugTiles[2].frameGeometry = Qt.rect(g.x, g.y, g.width, g.height - 1);
+                        hotplugSince = Date.now();
+                    } },
+                    { name: "no layout under a window being moved",
+                      until: () => Date.now() - hotplugSince > 200,
+                      run: () => {
+                        if (calls("applyWorkspaceLayout").length !== hotplugCalls) {
+                            fail("the desktop must not be laid out under a window being moved");
+                        }
+                        hotplugTiles[1].interactiveMoveResizeFinished();
+                    } },
+                    { name: "the end of the drag lays the three tiles out on their area",
+                      until: () => tilesFit(hotplugTiles, ws.maximizeArea),
+                      run: () => {
+                        expectLayout(choose(164, "floating", d2), "floating");
+                        for (const w of hotplugOther) {
+                            w.deleted = true;
+                            ws.windows = ws.windows.filter(window => window !== w);
+                            ws.windowRemoved(w);
+                        }
+                        delete ws.desktopAreas[otherDesktop.id];
+                        ws.maximizeArea = Qt.rect(0, 34, 1440, 866);
+                        ws.virtualScreenGeometryChanged();
                     } }
                 ];
                 stepSince = Date.now();

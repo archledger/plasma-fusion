@@ -630,6 +630,33 @@ committing a different frame makes recovery return to the last settled layout, o
 Floating frames when the tiling attempt never settled. Commits from older requests and newer user
 moves do not trigger that recovery. Dispatch and client settlement are separate results.
 
+A desktop layout follows its output's work area, which can change with no workspace signal. After an
+output is added or removed, plasmashell gives its panels back after KWin's `screensChanged`, and
+their struts move the area later; KWin then keeps the windows on the area's edges
+(`Window::checkWorkspacePosition`). In the 0.9.0 release round (two outputs, the second disabled and
+enabled again) the layout had been made on the area without panels, KWin moved the tiles to the
+panels' area, and the two stack windows overlapped by 26 px; 15 s later they still did. A window's
+geometry change (its frame, its requested frame or its maximize mode) now queues a check of the
+desktop layouts' areas (`workAreaMayHaveMoved`), and a layout whose area moved is laid out again on
+it (`refitWorkspaceLayouts`). Nothing is laid out while every area is the one its layout used, nor
+while a member is being moved or resized by the user (the end of the drag asks again). The check
+refits only the layouts whose area moved, and leaves a layout already waiting for a refit
+(`needsRefit`) to the triggers that retry it. A layout that does not fit the new area, or that KWin
+refuses, is tried once from this check while the area stays the same (`areaTried` holds the last
+area tried), not again on a later geometry change or when another layout's area moves; once the area
+changes, even back to one tried before, it is tried again, and the other refit triggers still try
+it. With no desktop layout, no check is queued. `tiling_lifecycle_test.py`
+(`desktop-layout-workspace-dwindle`, step 10q): after the settling pass has run, the area shrinks by
+46 px and the bottom stack window moves up as KWin's edge-keeping moves a window, and the three
+tiles must fit the new area (without the check the step waits five seconds and fails); a refused
+layout on a moved area is tried once and not on the next geometry change, nor when another desktop's
+area moves (that desktop alone is refitted); no layout is submitted while a member is being moved,
+and after the drag ends the three tiles are laid out on the new area. In a container session (Fedora
+44, KWin 6.8.4-pf1, two 1440x900 outputs, a Master/Stack desktop with three windows), disabling and
+enabling either output leaves the tiles inside one output's work area without overlap; before, they
+overlapped after each output came back. Another window of the layout may become the master after an
+output goes and comes back (the windows rejoin in the order KWin moves them).
+
 The `dwindle.test.js` planner tests include the measured mixed-minimum case.
 The offscreen lifecycle test covers the desktop policy, switching, exact restoration, focus,
 overflow, and mismatched current commits through the placement provider and top-bar request
