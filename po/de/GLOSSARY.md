@@ -59,7 +59,7 @@ Knappe UI-Texte, keine Satzzeichen ergänzen, die im Original fehlen. Großschre
 | Cancel / Apply / OK / Close | Abbrechen / Anwenden / OK / Schließen |
 
 Feste Regeln:
-- Platzhalter (%1, %2, %n), HTML-Tags, Entities (&amp;) und Tastenkürzel-Markierungen (&) unverändert übernehmen; Reihenfolge der Platzhalter darf sich ändern.
+- Platzhalter (%1, %2, %n), HTML-Tags, Entities (`&amp;`) und Tastenkürzel-Markierungen (`&`) unverändert übernehmen; Reihenfolge der Platzhalter darf sich ändern.
 - Plural: msgstr[0] = Singular, msgstr[1] = Plural.
 - msgctxt nie ändern. Produktnamen (Plasma Fusion, KDE, KWin, Quick Look als Produktname) nicht übersetzen.
 - Bei Unsicherheit: vorhandene KDE-Übersetzungen als Referenz nutzen: `msgunfmt /usr/share/locale/de/LC_MESSAGES/<katalog>.mo | grep -A1 'msgid "Text"'` (z. B. plasma_applet_org.kde.plasma.*.mo, kcm_*.mo, plasmashell.mo, kwin.mo).
