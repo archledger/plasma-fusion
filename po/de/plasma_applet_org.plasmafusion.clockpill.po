@@ -67,7 +67,7 @@ msgstr "Kalender wird geladen …"
 msgctxt "@info"
 msgid "Calendar data is unavailable. You can still browse dates."
 msgstr ""
-"Kalenderdaten sind nicht verfügbar. Durch die Daten blättern ist trotzdem "
+"Kalenderdaten sind nicht verfügbar. Im Kalender blättern ist trotzdem "
 "möglich."
 
 #: packages/plasmoids/org.plasmafusion.clockpill/contents/ui/CalendarView.qml:489

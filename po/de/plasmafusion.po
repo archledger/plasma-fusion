@@ -67,11 +67,11 @@ msgstr "Dynamisches Kacheln auf dieser Arbeitsfläche ein-/ausschalten"
 
 #: packages/kwin/scripts/plasmafusion-placement/contents/ui/main.qml:4682
 msgid "Use the master-and-stack layout for this tiling session"
-msgstr "Master-und-Stapel-Layout für diese Kachel-Sitzung verwenden"
+msgstr "Layout „Haupt/Stapel“ für diese Kachel-Sitzung verwenden"
 
 #: packages/kwin/scripts/plasmafusion-placement/contents/ui/main.qml:4688
 msgid "Use the dwindle layout for this tiling session"
-msgstr "Dwindle-Layout für diese Kachel-Sitzung verwenden"
+msgstr "Layout „Spirale“ für diese Kachel-Sitzung verwenden"
 
 #: packages/kwin/scripts/plasmafusion-placement/contents/ui/main.qml:4696
 msgid "Toggle the width of the tiling master column"
@@ -79,7 +79,7 @@ msgstr "Breite der Master-Spalte beim Kacheln umschalten"
 
 #: packages/kwin/scripts/plasmafusion-placement/contents/ui/main.qml:4705
 msgid "Swap the focused window with the Master/Stack master"
-msgstr "Fokussiertes Fenster mit dem Master-Fenster von Master/Stapel tauschen"
+msgstr "Fokussiertes Fenster mit dem Master-Fenster von Haupt/Stapel tauschen"
 
 #: packages/kwin/scripts/plasmafusion-placement/contents/ui/main.qml:4712
 msgid "Focus the tiling master window"
