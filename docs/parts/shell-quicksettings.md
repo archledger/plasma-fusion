@@ -233,7 +233,7 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/ui/NotificationEntry.qml one row of the history: an app's group header or a card,
                                     and "Show N More" (the sheet and the Notification Centre)
   contents/ui/NotificationList.qml  the sheet's history rows as a Column, with their add and move
-                                    transitions
+                                    transitions; its first 25 rows, then 25 more at a time
   contents/ui/ProfilesPage.qml      Power mode chooser (the Power mode tile's chevron)
   contents/ui/PowerPage.qml         Keep awake durations and the sleep blockers (the tile's chevron)
   contents/ui/ClipboardPage.qml     the clipboard sheet: search, All / Starred, the list, editor, QR code
@@ -1337,6 +1337,57 @@ the row at the top of the view in place. A private
 session (KWin 6.7.5, 2880x1800 at 150 %, the notifications sent while the sheet is open) showed the
 overlap with the old list and clean rows with this one, also after closing and opening the sheet
 again.
+
+### A long history (2026-12-09)
+
+Owner report (archhost, Plasma 6.8.4): with 100+ notifications in the history (Konsole's, from long
+builds) the sheet's quick settings answered late or froze. The Column above made a row for every
+notification, and every row follows the palette: in an offscreen measurement (Qt 6.12.1) a list of
+150 notifications took 1.2 s to make and each palette change (the Dark style tile) 108-134 ms, 300
+took 2.9 s and 227-257 ms.
+
+The list now makes the history's first 25 rows (`NotificationList.qml` `rowLimit`). Under them
+**Show N More Notifications** makes the rows of up to 25 more notifications at a time (N is what the
+click lists; the group headers on the way come with them, uncounted), so a click never makes the
+whole history at once; the page reset after the sheet closes limits it again (`main.qml` sets
+`notif.moreRows` to 0). The rows made are a DelegateModel group kept as the history's first rows; a
+row's index is still its row in the history (the DelegateModel's), which the rows' Close, actions
+and group calls use. The rows already made stay when a notification arrives or goes, and a row in
+use stays when rows arriving above it push it past the limit: keyboard focus in it, or a reply being
+written; a kept group header comes with its first notification. When an app's group moves to the top
+(a new notification of an app further down), the history model remakes every row - with the list as
+it was too, then all of them. The list does not end on an app's group header: its notifications
+would be after the limit, so it waits with them. With keyboard focus the button asks the sheet to
+scroll it into view, as a row does, and after a click from the keyboard focus goes to the first new
+row (the button may go). After the change, the same measurement: 215 ms and 22-27 ms with 150
+notifications, 251 ms and 23-27 ms with 300. The tablet Notification Centre is unchanged (its
+ListView makes only the rows it shows).
+
+In a Plasma session (container, Fedora 44, Plasma 6.8.4, 1920x1200), 150 Konsole notifications sent
+under Do Not Disturb so that they go to the history without popups, a probe read a property of
+plasmashell's `/PlasmaShell` every 50 ms (Qt D-Bus answers that on the main thread). Toggling Dark
+style twice with the sheet open held the main thread 468 and 743 ms with the list as it was, 368
+and 353 ms with the 25-row limit, about what it takes with 5 notifications (320-420 ms: the
+look-and-feel switch itself); opening the sheet 169 ms, then 68 ms. The sheet listed the header and
+24 cards and the button under them. (Sent without Do Not Disturb, the notifications wait in the
+popups' queue and the history lists none of them for minutes: that measures the popups, not this
+list.)
+
+`tests/notifications_card_test.py` (A long history): 60 notifications of one app make 25 rows (the
+header and the 24 newest) and **Show 25 More Notifications**; one arriving takes the first row under
+the app's header, the 25th goes and a row already made is the same item; Close on the new row closes
+that notification, the next one moves up and the rows made stay; with keyboard focus in the 25th
+row, a notification arriving above it leaves 26 rows, the focused one still made and focused; the
+button with keyboard focus asks the sheet to scroll to it, Return makes 25 more rows and puts focus
+on the first of them, then **Show 11 More Notifications** makes the last ones and goes; the limit
+comes back with `moreRows` at 0; another app's header on row 24 is not made, and when that app's
+group moves to the top with a new notification the first 25 rows are made; a focused group header
+pushed to row 24 stays with its first notification (26 rows); with a page that reaches another app's
+group, Show More lists 25 notifications and the header between them (51 rows), then **Show 1 More
+Notification**. Red runs: with the list as it was, 61 of 61 rows are made; without the kept row, the
+focused 25th row goes (25 rows); without the scroll request, the sheet is not asked to show the
+button; without the focus move, focus stays on the button; without the header's first notification,
+the list ends on the header; with Show More counting rows, it makes 50.
 
 ### Configure
 
