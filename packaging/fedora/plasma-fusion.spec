@@ -17,7 +17,7 @@
 %if %{without compiled}
 %global debug_package %{nil}
 %endif
-# The notification applet copy is Plasma 6.8.3's applet, and its build needs that source's floors,
+# The notification applet copy is Plasma 6.8.4's applet, and its build needs that source's floors,
 # Qt 6.11 and Plasma 6.8 (packages/notifications-cpp/CMakeLists.txt): Fedora 44 and later have
 # them. Fedora 43 (Qt 6.10, Plasma 6.7) builds every other part without the optional package.
 %bcond notifications %[0%{?fedora} >= 44]

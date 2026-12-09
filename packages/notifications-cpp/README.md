@@ -13,8 +13,9 @@ package alone does not change a user's desktop; apply it with `plasma-fusion set
 ## Origin
 
 `src/` is **Plasma's notification applet**, `applets/notifications` in
-[plasma-workspace](https://invent.kde.org/plasma/plasma-workspace) tag **v6.8.3**
-(commit 4302f699329ebb155097beaab2d5aabbb21e33b3), by Kai Uwe Broulik, Marco Martin and others.
+[plasma-workspace](https://invent.kde.org/plasma/plasma-workspace) tag **v6.8.4**
+(commit 11d97cc50dbfdbaead5b41d2145e26e1e4735d6f; first copied from v6.8.3, whose
+`applets/notifications` is the same), by Kai Uwe Broulik, Marco Martin and others.
 Every file keeps its original copyright lines and licence. Most files are
 `GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL`; `globalshortcuts.*` are
 `GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL`; `fileinfo.*`, `filemenu.*`, `jobaggregator.*` and
@@ -72,7 +73,7 @@ Plasma Fusion changes (each marked "Plasma Fusion" in the file):
 ## Version rule
 
 The copy may stand in for the stock plugin only while the installed `plasma-workspace` version is
-exactly the one it was built from, `6.8.3`. The wrapper build names that version in its
+exactly the one it was built from, `6.8.4`. The wrapper build names that version in its
 `built-against` record, beside the Plasma version the build found and Qt's. The installed
 selector, `plasma-fusion-notifications-select`, applies the rule at each managed plasmashell
 start once `plasma-fusion setup` has enabled the gate; installing the package alone puts
