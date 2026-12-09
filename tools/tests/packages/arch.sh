@@ -39,6 +39,11 @@ pacman -Q | grep '^plasma-fusion'
 test "$(plasma-fusion version)" = "$version"
 grep -q 'exec.path">/usr/lib/plasma-fusion/plasma-fusion-charge-limit<' /usr/share/polkit-1/actions/org.plasmafusion.charge-limit.policy
 bash "$ROOT/tools/tests/packages/parts.sh"
+# The ambient wallpaper's video and its fit command (docs/parts/foundation.md).
+optional=$(LC_ALL=C pacman -Qi plasma-fusion | sed -n '/^Optional Deps/,/^[A-Z]/p')
+for dep in qt6-multimedia ffmpeg; do
+  grep -Eq "(^Optional Deps *:| ) +$dep:" <<<"$optional" || { echo "plasma-fusion does not offer $dep" >&2; exit 1; }
+done
 broken=$(find /usr/share/icons/PlasmaFusion* -xtype l | grep -vcE '/(hicolor|flatpak)/' || true)
 [ "$broken" = 0 ] || { echo "$broken broken icon links" >&2; exit 1; }
 bash "$ROOT/tools/tests/packages/qml-imports.sh"

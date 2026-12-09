@@ -58,6 +58,8 @@ package_plasma-fusion() {
               'plasma-fusion-copytext: copy text from the screen with an instant selection'
               'plasma-fusion-style: Plasma Fusion Qt 6 widget style plugin'
               'plasma-fusion-navigation: tablet navigation gestures (convertibles)'
+              'qt6-multimedia: a video as the ambient wallpaper'
+              'ffmpeg: plasma-fusion wallpaper-video fit'
               'pyside6: draw app icons with QtSvg (else librsvg)'
               'librsvg: draw app icons when pyside6 is missing'
               'plasma-keyboard: on-screen keyboard in tablet posture'

@@ -165,6 +165,11 @@ Suggests:       python3-pyside6
 # Copy text from the screen in one step (plasma-fusion-copytext): the tesseract command reads the
 # area Spectacle captures; without it the key opens Spectacle's own Extract Text.
 Recommends:     tesseract
+# The ambient wallpaper plays a video of the user's through Qt Multimedia's QML module (without it
+# the wallpaper keeps the picture), and plasma-fusion wallpaper-video fit encodes with ffmpeg and
+# ffprobe (Fedora's ffmpeg-free).
+Recommends:     qt6-qtmultimedia
+Recommends:     ffmpeg-free
 # The compiled parts of the same build: the window decoration, the settings page, Quick Look,
 # copy text's selection overlay and the widget style by default, the tablet gestures for
 # convertibles.
