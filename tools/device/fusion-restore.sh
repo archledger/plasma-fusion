@@ -96,12 +96,17 @@ helper_path() { # $1 program name: prints the first installed copy
 }
 # A setting the running session follows, written as fusion-config.sh writes it
 # (plasma-fusion-config-write, docs/parts/config-write.md): the installed helper, else the one in
-# this source tree.
+# this source tree, else kwriteconfig6 --notify with the same arguments (still written; only the
+# notification can be lost).
 config_write() {
   local tool
   tool=$(helper_path plasma-fusion-config-write) || tool=$HERE/../../packages/config-write/plasma-fusion-config-write
-  [ -x "$tool" ] || { note "plasma-fusion-config-write is missing: $* not written"; return 127; }
-  "$tool" "$@"
+  if [ -x "$tool" ]; then
+    "$tool" "$@"
+    return
+  fi
+  printf 'fusion-restore: plasma-fusion-config-write is not installed: written with kwriteconfig6\n' >&2
+  kwriteconfig6 --notify "$@"
 }
 
 shopt -s nullglob

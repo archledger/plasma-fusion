@@ -17,8 +17,9 @@ Each setting the policy writes (tablet mode, gesture lock, full-screen apps, the
 touch edge of the tablet posture and their way back) runs through Plasma's executable engine and
 plasma-fusion-config-write, found where the setup puts it (a throw-away HOME with the source
 tree's helper): the file gets the value and the session bus the change notification KConfig sends
-for it (issue 291). Requires PySide6, python3-dbus, python3-gobject, Plasma's D-Bus and
-plasma5support QML modules, dbus-monitor, busctl, kreadconfig6 and kwriteconfig6.
+for it (issue 291). Without a helper the value is written all the same (kwriteconfig6 --notify).
+Requires PySide6, python3-dbus, python3-gobject, Plasma's D-Bus and plasma5support QML modules,
+dbus-monitor, busctl, kreadconfig6 and kwriteconfig6.
 """
 
 import os
@@ -218,6 +219,17 @@ try:
                      "kwinrc", "Wayland", "InputMethod", "")
     written_and_told("laptop posture: the touch edge back", lambda: None, "kwinrc", "ScreenEdges", "TouchTarget", None)
     leader.deleteLater()
+    QTest.qWait(100)
+    # No helper installed (a partial build, the widget installed per user over an older package):
+    # kwriteconfig6 --notify gets the same arguments, so the setting is still written.
+    (home / ".local/libexec/plasma-fusion").rename(home / ".local/libexec/away")
+    writer = component.createWithInitialProperties({"leader": False})
+    QTest.qWait(300)
+    QMetaObject.invokeMethod(writer, "setTabletMode", Q_ARG(str, "off"))
+    wait_for(lambda: read("kwinrc", "Input", "TabletMode") == "off",
+             "no helper installed: kwinrc [Input] TabletMode is %r, not off" % read("kwinrc", "Input", "TabletMode"))
+    check(True, "no helper installed: kwinrc [Input] TabletMode = off all the same (kwriteconfig6)")
+    writer.deleteLater()
     QTest.qWait(100)
     mon.close()
 finally:

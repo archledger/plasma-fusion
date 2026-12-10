@@ -32,4 +32,17 @@ Item {
     }
     // A // inside a string starts no comment.
     property string url: "file:///x // --notify" // expect: notify-writer
+    // The fallback of the helper lookup where no helper is installed: allowed in this one form,
+    // the helper's own arguments passed on unchanged, in a file that runs the helper.
+    function fallback(args) {
+        return "sh -c 'for d in \"$HOME/.local/libexec/plasma-fusion\"; do "
+            + "if [ -x \"$d/plasma-fusion-config-write\" ]; then exec \"$d/plasma-fusion-config-write\" \"$@\"; fi; done; "
+            + "exec kwriteconfig6 --notify \"$@\"' x " + args;
+    }
+    function notTheFallback() {
+        run("kwriteconfig6 --notify \"$@\" --file kwinrc"); // expect: notify-writer
+        run("kwriteconfig6 --notify \"$1\""); // expect: notify-writer
+        run("kwriteconfig6 --notify --file kwinrc \"$@\""); // expect: notify-writer
+        run("kwriteconfig6 --notify \"$@\" >/dev/null"); // expect: notify-writer
+    }
 }

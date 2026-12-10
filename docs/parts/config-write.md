@@ -81,6 +81,19 @@ its unchanged key as well; a reader then reads the file again for nothing.
 | `fusion-restore.sh` | kwinrc `[Wayland] InputMethod` from the backup | `helper_path`, else the source tree's |
 | `tools/pen/pen-defaults.sh` | kcminputrc button rebind and `SyncWithMouse`, and their restore | the helper directories, else the source tree's |
 
+Every caller falls back to `kwriteconfig6 --notify` with the same arguments where it finds no
+helper, and says so on standard error (the power tiers in their log). So the setting is always
+written, and only its notification can be lost, as before the helper. No helper can mean:
+
+- a partial build: `tools/build.sh quicksettings`, as CI and the part pages run it, stages the
+  widget without the helper;
+- a widget installed per user over a package older than the helper, such as 0.9.0.
+
+Before the fallback such a write exited 127 and changed nothing. A partial build does not stage the
+helper as a dependency, as it does not stage the copy-text helper quick settings runs either: the
+writes land through the fallback, a full build and every package have the helper, and the tests
+that run a caller from the source tree put the helper where they want it.
+
 `packages/common/FusionConfigWrite.js` (a shared library; the build copies it into each package
 that imports it, tools/build-lib/shared-qml.sh) builds the command: `sh -c` running the first
 `plasma-fusion-config-write` in the setup's helper directories, in fusion-config.sh's order
@@ -89,8 +102,9 @@ that imports it, tools/build-lib/shared-qml.sh) builds the command: `sh -c` runn
 helper; every argument is one single-quoted word, so a pen's or an app's name reaches the helper
 as it is. Plasma's executable engine runs a command with shell syntax through `/bin/sh -c`
 (KCoreAddons 6.32 `KProcess::setShellCommand`; `#` and `\` are metacharacters there, so the
-`" #N"` comment quick settings' and the pen menu's `Exec.qml` add keeps it a shell command). Exit
-status 127 when no helper is installed.
+`" #N"` comment quick settings' and the pen menu's `Exec.qml` add keeps it a shell command). With
+no helper installed it runs `kwriteconfig6 --notify` with the same arguments; the exit status is
+the writer's.
 
 The helper is staged by `tools/build.d/69-config-write.sh` into
 `$STAGE/.local/libexec/plasma-fusion/` and installed with the other helpers (`/usr/libexec/plasma-fusion`,
@@ -118,6 +132,7 @@ python3 packages/config-write/tests/notify_identity_test.py
 python3 packages/config-write/tests/notify_delivery_test.py [--rounds 60] [--cpu 0] [--nice 0]
 python3 packages/config-write/tests/notify_delivery_test.py --writer kwriteconfig6   # the old writer: fails
 node packages/common/tests/configwrite.test.js
+packages/config-write/tests/lookup-unit.sh WORKDIR
 python3 tools/checks/config-notify-lint.py
 ```
 
@@ -130,16 +145,28 @@ python3 tools/checks/config-notify-lint.py
   Fedora 44, Debian testing, Ubuntu 26.10 (KConfig 6.29) and KDE neon containers.
 - `notify_delivery_test.py` (2 to 5 s): 60 writes of the animation factor, each on a CPU shared with
   a busy loop, must all reach the bus. Fails with `--writer kwriteconfig6` (numbers above).
-  Timing-based like the release VMs' failures it reproduces; it does not need a quiet machine.
+  Timing-based like the release VMs' failures it reproduces; it does not need a quiet machine. Run
+  by hand: it measures a machine under load, and only the old writer's side varies.
 - `configwrite.test.js`: the command through `sh -c` (and dash where installed) against a stand-in
   helper: quotes, `$`, backquotes, a newline, a leading dash, text outside ASCII and the `" #N"`
-  comment arrive unchanged; the user's copy before the system's; 127 without one. Run by
+  comment arrive unchanged; the user's copy before the system's; without one a stand-in
+  kwriteconfig6 gets `--notify` and the same arguments, and its exit status is the command's (the
+  no-helper case runs where the system has no helper of its own). Run by
   `tools/build.d/69-config-write.sh` when node is installed.
+- `lookup-unit.sh`: the shell callers' `config_write()` (fusion-config.sh, fusion-restore.sh,
+  pen-defaults.sh, the power tiers), cut from the scripts and run at their place in a scratch tree:
+  the user's copy gets the arguments as given, the power tiers take their own copy first, the setup
+  tools the source tree's when none is installed, and without any `kwriteconfig6 --notify` gets
+  the same arguments and gives its exit status. 16 cases; on 7599bdd8, before the fallback, the 11
+  no-helper checks fail.
 - `tools/checks/config-notify-lint.py`: no `--notify` in the code of what the packages install
-  (comments skipped; also across lines, as a QML string built over several lines). On origin/main
-  (ebe3b3ff) it finds the 27 calls this change replaced, 0 after it. Run by
-  `tools/build.d/69-config-write.sh` (`PF_LINTS` as for tools/build.sh's checks); fixtures in
-  `tools/checks/tests/config-notify/`.
+  (comments skipped; also across lines, as a QML string built over several lines), except the
+  callers' fallback, `kwriteconfig6 --notify "$@"` and nothing after it in that command, in a file
+  that runs the helper. On origin/main (ebe3b3ff) it finds the 27 calls this change replaced, 0
+  after it. Run by `tools/build.d/69-config-write.sh` (`PF_LINTS` as for tools/build.sh's checks);
+  fixtures in `tools/checks/tests/config-notify/` (`Writes.qml` with the allowed fallback and four
+  forms close to it that are reported, `NoHelper.qml` with the fallback's form in a file that does
+  not run the helper).
 - Callers: quick settings' `tests/tablet_policy_test.py` runs the policy's six writes through
   Plasma's executable engine and the helper (value and notification); the power tiers'
   `tests/offline.sh` checks the animation factor's notification both ways; the device tests that
@@ -147,7 +174,8 @@ python3 tools/checks/config-notify-lint.py
   source tree's helper. Tests that run the power tiers from the source tree (`offline.sh`, the
   settings module's `tests/run-power-tier.sh`, ctest `kcmctl-power`) put the helper where the
   per-user setup puts it (`~/.local/libexec/plasma-fusion` of their HOME): the script looks next to
-  itself first, then there; without it the tier is not written.
+  itself first, then there. `tablet_policy_test.py` also writes once with no helper installed: the
+  value lands all the same.
 
 ## Not covered
 

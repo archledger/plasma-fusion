@@ -8,7 +8,9 @@
 // arguments: every argument arrives as it was given (quotes, "$", backquotes, a newline, a
 // leading dash, text outside ASCII, an empty value), also with the " #N" comment quick settings
 // and the pen menu add to a command (services/Exec.qml); the user's copy is found before the
-// system's; no helper is exit status 127. Run: node packages/common/tests/configwrite.test.js
+// system's; with no helper installed, a stand-in kwriteconfig6 gets --notify and the same
+// arguments, and its exit status is the command's (the setting is never left unwritten).
+// Run: node packages/common/tests/configwrite.test.js
 "use strict";
 const fs = require("fs");
 const os = require("os");
@@ -37,26 +39,39 @@ function check(shell) {
         const userDir = path.join(home, ".local", "libexec", "plasma-fusion");
         fs.mkdirSync(userDir, { recursive: true });
         const out = path.join(work, "args");
-        // The stand-in: its arguments, NUL-separated, and which copy ran.
-        const standIn = (name) => "#!/bin/sh\nprintf '%s\\0' " + name + " \"$@\" >\"$PF_TEST_OUT\"\n";
-        const run = (cmd, env) => spawnSync(shell, ["-c", cmd], { env: Object.assign({ PATH: process.env.PATH, PF_TEST_OUT: out }, env) });
+        // The stand-ins: their arguments, NUL-separated, and which one ran (exit status
+        // $PF_TEST_STATUS, 0 by default). A kwriteconfig6 of the test's own comes first in PATH.
+        const standIn = (name) => "#!/bin/sh\nprintf '%s\\0' " + name + " \"$@\" >\"$PF_TEST_OUT\"\nexit \"${PF_TEST_STATUS:-0}\"\n";
+        const bin = path.join(work, "bin");
+        fs.mkdirSync(bin);
+        fs.writeFileSync(path.join(bin, "kwriteconfig6"), standIn("kwriteconfig6"), { mode: 0o755 });
+        const run = (cmd, env) => spawnSync(shell, ["-c", cmd], { env: Object.assign({ PATH: bin + ":" + process.env.PATH, PF_TEST_OUT: out }, env) });
         const recorded = () => fs.readFileSync(out, "utf8").split("\0").slice(0, -1);
-
-        // No helper anywhere this test controls: 127 (only when the system has none either).
-        const none = run(command(["--key", "K", "v"]), { HOME: home });
-        const systemHas = ["/usr/local/libexec", "/usr/libexec", "/usr/lib", "/run/current-system/sw/libexec"]
-            .some((d) => fs.existsSync(path.join(d, "plasma-fusion", "plasma-fusion-config-write")));
-        if (!systemHas) {
-            assert.strictEqual(none.status, 127, "no helper: exit status " + none.status);
-            assert.match(String(none.stderr), /plasma-fusion-config-write: not installed/);
-        }
-
-        fs.writeFileSync(path.join(userDir, "plasma-fusion-config-write"), standIn("user"), { mode: 0o755 });
         const nasty = [
             "--file", "kcminputrc", "--group", "ButtonRebinds", "--group", "TabletTool",
             "--group", "Wacom HID 534D Pen", "--key", "331",
             "Key,it's \"$HOME\" `id` $(id) a;b|c&d\\e\nline 2 * ? [x] ~user #no -x Grüße",
         ];
+
+        // No helper anywhere: kwriteconfig6 --notify with the same arguments writes the setting
+        // (checked where the system has no helper of its own either).
+        const systemHas = ["/usr/local/libexec", "/usr/libexec", "/usr/lib", "/run/current-system/sw/libexec"]
+            .some((d) => fs.existsSync(path.join(d, "plasma-fusion", "plasma-fusion-config-write")));
+        if (!systemHas) {
+            for (const suffix of ["", " #12"]) {
+                const r = run(command(nasty) + suffix, { HOME: home });
+                assert.strictEqual(r.status, 0, "no helper: exit " + r.status + ": " + r.stderr);
+                assert.deepStrictEqual(recorded(), ["kwriteconfig6", "--notify"].concat(nasty),
+                                       "no helper: kwriteconfig6 did not get --notify and the same arguments");
+                assert.match(String(r.stderr), /plasma-fusion-config-write is not installed: written with kwriteconfig6/);
+            }
+            const failed = run(command(["--key", "K", "v"]), { HOME: home, PF_TEST_STATUS: "2" });
+            assert.strictEqual(failed.status, 2, "no helper: kwriteconfig6's exit status is the command's");
+        } else {
+            console.log("configwrite.test.js: a system copy of the helper is installed; the no-helper case is not run");
+        }
+
+        fs.writeFileSync(path.join(userDir, "plasma-fusion-config-write"), standIn("user"), { mode: 0o755 });
         for (const suffix of ["", " #12"]) {
             const r = run(command(nasty) + suffix, { HOME: home });
             assert.strictEqual(r.status, 0, "exit " + r.status + ": " + r.stderr);

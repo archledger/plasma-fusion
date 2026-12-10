@@ -299,12 +299,17 @@ helper_path() { # $1 program name: prints the first installed copy
 # A setting the running session follows: plasma-fusion-config-write, which writes as kwriteconfig6
 # does and makes sure the change notification reaches the bus (docs/parts/config-write.md;
 # kwriteconfig6's own is lost when its process exits first, issue 291). The installed helper, else
-# the one in this source tree.
+# the one in this source tree; without either, kwriteconfig6 --notify with the same arguments, so
+# the setting is still written (only its notification can be lost).
 config_write() {
   local tool
   tool=$(helper_path plasma-fusion-config-write) || tool=$HERE/../../packages/config-write/plasma-fusion-config-write
-  [ -x "$tool" ] || die "plasma-fusion-config-write is missing (reinstall Plasma Fusion)"
-  "$tool" "$@"
+  if [ -x "$tool" ]; then
+    "$tool" "$@"
+    return
+  fi
+  printf 'fusion-config: plasma-fusion-config-write is not installed: written with kwriteconfig6\n' >&2
+  kwriteconfig6 --notify "$@"
 }
 # The keyboard keys tool; found again after --install copied the build (section 4).
 KEYS_TOOL=${HELPER_DIRS[0]}/plasma-fusion-keyboard-keys

@@ -203,15 +203,16 @@ st_del() {
 # settings show): plasma-fusion-config-write, which writes as kwriteconfig6 does and makes sure the
 # change notification reaches the bus (docs/parts/config-write.md; kwriteconfig6's own was lost on
 # a busy CPU, and this service runs with Nice=10). The copy installed with this script, else where
-# the setup puts its helpers.
+# the setup puts its helpers, else kwriteconfig6 --notify with the same arguments (still written;
+# only the notification can be lost).
 config_write() {
   local d
   for d in "$(dirname -- "${BASH_SOURCE[0]}")" "$HOME/.local/libexec/plasma-fusion" /usr/local/libexec/plasma-fusion \
     /usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do
     [ -x "$d/plasma-fusion-config-write" ] && { "$d/plasma-fusion-config-write" "$@"; return; }
   done
-  log "plasma-fusion-config-write is not installed: $* not written"
-  return 127
+  log "plasma-fusion-config-write is not installed: written with kwriteconfig6"
+  kwriteconfig6 --notify "$@"
 }
 
 sysget() { busctl --system --timeout=5 get-property "$@" 2>/dev/null; }

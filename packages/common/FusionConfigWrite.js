@@ -23,11 +23,15 @@ function quote(text) {
 // example ["--file", "kwinrc", "--group", "Input", "--key", "TabletMode", "on"]). The helper is
 // taken from the places the setup puts its helpers, in its order (tools/device/fusion-config.sh,
 // HELPER_DIRS), as quick settings runs the copy-text helper; every argument is one quoted word, so
-// a device's or an app's name reaches it as it is. Exit status 127 when no helper is installed.
+// a device's or an app's name reaches it as it is. Where no helper is installed (a partial build,
+// this widget installed per user over an older package), kwriteconfig6 --notify gets the same
+// arguments: the setting is still written, only its notification can be lost, as before the
+// helper. The exit status is the writer's.
 function command(args) {
     return "sh -c 'for d in \"$HOME/.local/libexec/plasma-fusion\" /usr/local/libexec/plasma-fusion "
         + "/usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do "
         + "if [ -x \"$d/" + HELPER + "\" ]; then exec \"$d/" + HELPER + "\" \"$@\"; fi; done; "
-        + "echo \"" + HELPER + ": not installed\" >&2; exit 127' " + HELPER + " "
+        + "echo \"" + HELPER + " is not installed: written with kwriteconfig6\" >&2; "
+        + "exec kwriteconfig6 --notify \"$@\"' " + HELPER + " "
         + args.map(quote).join(" ");
 }

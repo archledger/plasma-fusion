@@ -17,6 +17,10 @@ Findings, one per line as FILE:LINE: RULE message | source:
   notify-writer  a --notify option in code (not in a comment): kwriteconfig6 --notify, also when
                  the option is on a later line of the command (a QML string built over several
                  lines, an argument list); no other program the parts run takes --notify
+Allowed: the fallback of a lookup for the helper, where none is installed, in a file that runs it:
+`kwriteconfig6 --notify "$@"` (in a string `\"$@\"`), the helper's own arguments passed on unchanged
+and nothing after them in that command. Another argument, anything after "$@" or the same text in a
+file without plasma-fusion-config-write is reported (fixtures: tools/checks/tests/config-notify/).
 Comments are skipped: // and /* */ in QML, JavaScript and C++ (strings kept whole), # in shell,
 Python and the packaging files (a whole line, or after a blank outside quotes).
 Exit status: 1 when anything is found, 0 otherwise; with --warn always 0.
@@ -36,6 +40,9 @@ C_STYLE = {".qml", ".js", ".mjs", ".cpp", ".cc", ".c", ".h", ".hpp"}
 HASH_STYLE = {".sh", ".py", ".nix", ".spec", ".service", ".desktop", ".conf", ".hook", ".cmake"}
 HASH_NAMES = {"PKGBUILD", "CMakeLists.txt", "rules", "control"}
 NOTIFY = re.compile(r"(?<![\w-])--notify(?![\w-])")
+HELPER = "plasma-fusion-config-write"
+# The allowed fallback (above): "$@" with both quotes escaped or neither, ending the command.
+FALLBACK = re.compile(r"""\bkwriteconfig6 --notify (\\?)"\$@\1"(?=\s*(?:$|[;'}|&)]))""")
 
 
 def strip_hash_comments(text):
@@ -101,9 +108,12 @@ def main(argv):
         except (OSError, UnicodeDecodeError):
             continue
         code = qmlscan.strip_comments(text) if kind == "c" else strip_hash_comments(text)
+        runs_helper = HELPER in code
         path = str(f.resolve())
         rel = os.path.relpath(path, ROOT) if path.startswith(ROOT + os.sep) else str(f)
         for number, line in enumerate(code.split("\n"), 1):
+            if runs_helper:
+                line = FALLBACK.sub("", line)
             if NOTIFY.search(line):
                 findings.append((rel, number, path))
     for rel, line, path in findings:

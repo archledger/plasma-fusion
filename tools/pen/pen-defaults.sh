@@ -73,14 +73,16 @@ die() { printf 'pen-defaults: %s\n' "$*" >&2; exit 1; }
 # kcminputrc keys KWin follows: plasma-fusion-config-write, which writes as kwriteconfig6 does and
 # makes sure the change notification reaches the bus (docs/parts/config-write.md; kwriteconfig6's
 # own is lost when its process exits first, issue 291). From where the setup puts its helpers
-# (fusion-config.sh, HELPER_DIRS), else the one in this source tree.
+# (fusion-config.sh, HELPER_DIRS), else the one in this source tree, else kwriteconfig6 --notify
+# with the same arguments (still written; only the notification can be lost).
 config_write() {
   local d
   for d in "$HOME/.local/libexec/plasma-fusion" /usr/local/libexec/plasma-fusion /usr/libexec/plasma-fusion \
     /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion "$(dirname -- "$0")/../../packages/config-write"; do
     [ -x "$d/plasma-fusion-config-write" ] && { "$d/plasma-fusion-config-write" "$@"; return; }
   done
-  die "plasma-fusion-config-write is missing (reinstall Plasma Fusion)"
+  printf 'pen-defaults: plasma-fusion-config-write is not installed: written with kwriteconfig6\n' >&2
+  kwriteconfig6 --notify "$@"
 }
 KWIN=org.kde.KWin
 DEV_ROOT=/org/kde/KWin/InputDevice
