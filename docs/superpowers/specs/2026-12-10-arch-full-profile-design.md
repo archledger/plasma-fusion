@@ -116,8 +116,10 @@ to update.
 2. **Tag day.** A scheduled check of KDE's tags (`invent.kde.org` API, `plasma/kwin`) starts, for a
    new `v6.X.Y`, the existing candidate pipeline: `candidate/6.X.Y-pf1` is the fork rebased onto the
    exact tag, then fork CI, then candidate builds (Copr candidates project, the Arch candidates
-   repository), then the Fedora and Arch full-profile lanes. The release itself stays a human step:
-   the owner's signed tag and approval.
+   repository), then the Fedora and Arch full-profile lanes. Candidates build from the candidate
+   branch's commit, which needs no tag. The release itself stays a human step: once the lanes pass,
+   the owner signs the release tag on that same commit and approves, and only signed tags are
+   built for the live repositories (the recipe checks the tag's signature).
 3. **The next series.** Whenever `upstream-preview` turns red, the port branch is refreshed within
    days, not weekly. At Beta 1 the port branch moves onto KDE's new release branch, and its
    candidate builds go to the Arch candidates repository against `kde-unstable` (and Fedora's
@@ -142,12 +144,16 @@ to update.
 - **Publishing when Arch moves:** a scheduled job compares Arch's `[extra]` with the Qt and Plasma
   our live packages were built against. When Arch moves Qt, it publishes the matching candidate if
   one passed the Arch lane, else it rebuilds the same source against the new `[extra]` (a higher
-  `pkgrel`) and publishes that without a lane run: this exemption covers Qt moves only (owner's
+  `pkgrel`) and publishes that without a lane run, always as the complete set (`kwin-fusion`, the
+  seven packages and the metapackage pinning their new releases), since a partial set cannot
+  install: this exemption covers Qt moves only (owner's
   decision 2). A Plasma bugfix within the series needs no new KWin (the series pin), but parts
   whose built-against record names a changed Plasma library (the decoration's KDecoration) need a
   rebuild of unchanged source: like any rebuild other than Qt's, it goes through the Arch lane
   first, as a candidate built ahead against Arch's testing repositories so it is ready when Arch
-  moves; until it is published the login check keeps that part off, as it does for stock users.
+  moves. Until it is published, the login check keeps the decoration off only while the new
+  versions are not yet recorded as tested; it does not read the decoration's build record (#305),
+  the same for stock users.
   A new Plasma series waits for a release that passed the lanes, and a library's new soname is
   another rebuild through the lane.
 - **Pins instead of `IgnorePkg`:**
@@ -194,7 +200,10 @@ to update.
   and stock Plasma Fusion back, and removes the record. Stock Plasma Fusion is built from the AUR
   first; because the full builds' `pkgrel` is deliberately higher than any AUR build's, putting
   it back is an explicit downgrade of all seven packages (installed from the built files, which
-  pacman accepts with a warning), checked afterwards: every one of the seven must be at an AUR
+  pacman accepts with a warning), checked afterwards. The stock packages must be built against
+  stock KWin, not against the fork that provides `kwin` on that machine: in a clean chroot from
+  Arch's repositories, or after stock `kwin` is back with the parts held off meanwhile (plan C
+  chooses). Then: every one of the seven must be at an AUR
   `pkgrel` and `kwin` must be Arch's own, or the restore stops and says what is left.
 - **`install.sh update`:** `pacman -Syu`.
 - **`plasma-fusion status`:** reports the profile on Arch as it does on Fedora (the `PROFILE`
