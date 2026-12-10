@@ -40,6 +40,11 @@ line=$(grep -m1 "^$2 " "$(dirname "$0")/versions") || {
 echo "$line"
 EOF
 chmod +x "$BASE/bin/pacman"
+# Only the tools the hook and the fake pacman run: no vercmp, which the hook does not need.
+mkdir -p "$BASE/bin-novercmp"
+cp "$BASE/bin/pacman" "$BASE/bin-novercmp/"
+ln -s "$BASE/bin/versions" "$BASE/bin-novercmp/versions"
+for t in awk sed head grep dirname; do ln -s "$(command -v "$t")" "$BASE/bin-novercmp/$t"; done
 versions() { # KWIN KDECORATION QT KCONFIG
   printf '%s\n' "kwin 1:$1-2" "kdecoration $2-1" "qt6-base $3-1" "kconfig $4-1" \
     >"$BASE/bin/versions"
@@ -58,9 +63,10 @@ check "hook: on upgrades only" grep -qx 'Operation = Upgrade' "$HOOK"
 check "hook: runs the script without an argument" \
   grep -qx 'Exec = /usr/share/libalpm/scripts/plasma-fusion-rebuild' "$HOOK"
 
-shells=(sh)
-command -v dash >/dev/null && shells+=(dash)
-command -v busybox >/dev/null && shells+=("busybox sh")
+# Absolute paths: one run has a PATH without the shells.
+shells=("$(command -v sh)")
+command -v dash >/dev/null && shells+=("$(command -v dash)")
+command -v busybox >/dev/null && shells+=("$(command -v busybox) sh")
 for shell in "${shells[@]}"; do
   run() { # the script's output; its exit status must be 0
     local out rc=0
@@ -93,14 +99,61 @@ for shell in "${shells[@]}"; do
   check "$shell: Qt upgrade: decoration and navigation (Qt in their records too) not named" \
     [ "$(grep -c 'was built against' <<<"$out")" = 1 ]
 
+  # KDE Frameworks keep binary compatibility within a major version (#300): a newer KConfig runs
+  # the style; an older one, or another major version, does not.
   versions 6.8.4 6.8.4 6.11.2 6.33.0
-  check "$shell: KConfig upgrade: names the widget style" grep -qx \
-    'plasma-fusion-style was built against kconfig 6.32.0, 6.33.0 is installed:' <<<"$(run)"
+  check "$shell: KConfig upgrade (6.32.0 -> 6.33.0): silent" [ -z "$(run)" ]
 
-  versions 6.8.4 6.8.4 6.11.3 6.33.0
+  versions 6.8.4 6.8.4 6.11.2 6.31.0
   out=$(run)
-  check "$shell: Qt and KConfig upgrade: the style named once" \
+  check "$shell: older KConfig: names the widget style" grep -qx \
+    'plasma-fusion-style was built against kconfig 6.32.0, 6.31.0 is installed:' <<<"$out"
+  check "$shell: older KConfig: the login notice's KDE Frameworks release, or a rebuild" \
+    grep -qx '  update the system to KDE Frameworks 6.32.0 or later, or rebuild it' <<<"$out"
+  check "$shell: older KConfig: names the style's own package" \
+    grep -qF '(for example yay -S --rebuild plasma-fusion-style)' <<<"$out"
+
+  # The login check's rule (kf_at_least) exactly: numbers, a missing part is 0, only plain dotted
+  # numbers. 06 is the same major as 6; 6.32 is 6.32.0; a VCS version is not one the login check
+  # takes, so the style is named; so is a lower major version.
+  printf 'kf=06.32.0\nqt=6.11.2\n' >"$REC/style"
+  check "$shell: older KConfig, leading zero in the record's major: an update still" \
+    grep -qx '  update the system to KDE Frameworks 06.32.0 or later, or rebuild it' <<<"$(run)"
+  records
+  versions 6.8.4 6.8.4 6.11.2 6.32
+  check "$shell: KConfig 6.32 for a 6.32.0 build: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.2 6.34.0.r12.gabc123
+  check "$shell: a KConfig version that is not a plain number: names the style" grep -qx \
+    'plasma-fusion-style was built against kconfig 6.32.0, 6.34.0.r12.gabc123 is installed:' \
+    <<<"$(run)"
+  versions 6.8.4 6.8.4 6.11.2 5.116.0
+  check "$shell: KConfig 5: names the widget style" grep -qx \
+    'plasma-fusion-style was built against kconfig 6.32.0, 5.116.0 is installed:' <<<"$(run)"
+
+  versions 6.8.4 6.8.4 6.11.2 7.0.0
+  out=$(run)
+  check "$shell: KConfig 7: names the widget style" grep -qx \
+    'plasma-fusion-style was built against kconfig 6.32.0, 7.0.0 is installed:' <<<"$out"
+  check "$shell: KConfig 7: a rebuild, not a KConfig update" \
+    grep -qx '  rebuild it (for example yay -S --rebuild plasma-fusion-style); until then the' \
+    <<<"$out"
+
+  versions 6.8.4 6.8.4 6.11.3 6.31.0
+  out=$(run)
+  check "$shell: Qt upgrade and older KConfig: the style named once" \
     [ "$(grep -c '^plasma-fusion-style ' <<<"$out")" = 1 ]
+
+  # The hook compares versions itself: without vercmp an older KConfig and a Qt upgrade are named.
+  versions 6.8.4 6.8.4 6.11.2 6.31.0
+  # shellcheck disable=SC2086 # "busybox sh" is two words
+  check "$shell: no vercmp: an older KConfig is still named" grep -qx \
+    'plasma-fusion-style was built against kconfig 6.32.0, 6.31.0 is installed:' \
+    <<<"$(PATH="$BASE/bin-novercmp" $shell "$SCRIPT" "$BASE/root")"
+  versions 6.8.4 6.8.4 6.11.3 6.32.0
+  # shellcheck disable=SC2086
+  check "$shell: no vercmp: a Qt upgrade still names the style" grep -qx \
+    'plasma-fusion-style was built against qt6-base 6.11.2, 6.11.3 is installed:' \
+    <<<"$(PATH="$BASE/bin-novercmp" $shell "$SCRIPT" "$BASE/root")"
 
   versions 6.8.5 6.8.5 6.11.3 6.33.0
   out=$(run)

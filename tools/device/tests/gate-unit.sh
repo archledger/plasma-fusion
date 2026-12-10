@@ -1236,7 +1236,8 @@ RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
 make_home "$BASE/s8"
 kw kdeglobals KDE widgetStyle Fusion
 mkdir -p "$BASE/s8-data/plasma-fusion/built-against"
-printf 'kf=6.30.0\nqt=6.11.2\n' >"$BASE/s8-data/plasma-fusion/built-against/style"
+# Built against a newer KF than the installed 6.31.0: a record the style cannot be used with.
+printf 'kf=6.32.0\nqt=6.11.2\n' >"$BASE/s8-data/plasma-fusion/built-against/style"
 XDGDATA=$BASE/s8-data:$BASE/xdg-data
 RPM=$BASE/s6-rpm
 gate deploy >/dev/null 2>&1
@@ -1298,13 +1299,22 @@ check "s10: next login: no fusion-config.sh advice" not grep -q 'fusion-config.s
 rm -f "$N"
 gate login
 check "s10: the same reason is not reported twice" [ ! -e "$N" ]
-# A style built against other KDE Frameworks (Qt matching).
+# KDE Frameworks keep binary compatibility within a major version: a style built against 6.30.0
+# runs with the installed 6.31.0 (Qt matching), so it is on again and nothing is queued (#300).
 printf 'kf=6.30.0\nqt=6.11.3\n' >"$REC"
 gate login
-# No rebuild after a KDE Frameworks update is promised for Copr: what is needed, not an update.
-want='The Plasma Fusion widget style was built for KDE Frameworks 6.30.0, and KDE Frameworks'
-want+=' 6.31.0 is installed. This session uses the Breeze widget style until Plasma Fusion is built'
-want+=' for KDE Frameworks 6.31.0.'
+check "s10: KF: a newer KDE Frameworks keeps the style" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+check "s10: KF: a newer KDE Frameworks queues nothing" [ ! -e "$N" ]
+# Built against 6.32.0 with 6.31.0 installed: it may use what 6.31.0 lacks. A KDE Frameworks
+# update brings it back.
+printf 'kf=6.32.0\nqt=6.11.3\n' >"$REC"
+gate login
+check "s10: KF: an older KDE Frameworks switches the style off" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+want='The Plasma Fusion widget style was built for KDE Frameworks 6.32.0, and KDE Frameworks'
+want+=' 6.31.0 is installed. This session uses the Breeze widget style until KDE Frameworks 6.32.0'
+want+=' or later is installed.'
 check "s10: KF: the notice says why and what brings the style back" grep -qxF "$want" "$N"
 # An unreadable record names no version: the notice keeps fusion-config.sh, whose output says why.
 printf 'kf=6.31.0\nqt=\n' >"$REC"
@@ -1430,6 +1440,132 @@ check "s14: untested series: no build for the installed Qt alone" \
   not grep -q 'built for Qt 6.11.2' "$N"
 TESTED='' FAKE=''
 unset PF_GATE_KF_VERSION
+XDGDATA=
+
+# s15: another major version of KDE Frameworks than the style was built for: the binary
+# compatibility promise ends there, so the style is off whichever is newer.
+make_home "$BASE/s15"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+REC=$BASE/s15-data/plasma-fusion/built-against/style
+mkdir -p "${REC%/*}"
+printf 'kf=6.31.0\nqt=6.11.2\n' >"$REC"
+XDGDATA=$BASE/s15-data:$BASE/xdg-data
+export PF_GATE_KF_VERSION=6.31.0
+gate deploy >/dev/null 2>&1
+check "s15: the same KDE Frameworks keeps the style" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+export PF_GATE_KF_VERSION=7.0.0
+gate login
+check "s15: KDE Frameworks 7 switches a KF 6 build off" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+check "s15: the notice names the other major version" grep -qF \
+  'built for KDE Frameworks 6.31.0, and KDE Frameworks 7.0.0 is installed.' \
+  "$H/.local/state/plasma-fusion/gate/notify"
+# Two versions installed at once, one older than the build: a later one alone is not enough.
+printf 'kf=6.32.0\nqt=6.11.2\n' >"$REC"
+export PF_GATE_KF_VERSION=6.31.0,6.33.0
+gate login
+want='KDE Frameworks 6.31.0 and 6.33.0 are installed at once. This session uses the Breeze widget'
+want+=' style until every installed KDE Frameworks version is 6.32.0 or later.'
+check "s15: two versions, one older: every one has to be the build's release or later" \
+  grep -qF "$want" "$H/.local/state/plasma-fusion/gate/notify"
+# Majors compare as numbers, as in kf_at_least: 06 is the same major version as 6.
+printf 'kf=06.32.0\nqt=6.11.2\n' >"$REC"
+export PF_GATE_KF_VERSION=6.31.0
+gate login
+check "s15: a leading zero in the major version: still a KDE Frameworks update" grep -qF \
+  'until KDE Frameworks 06.32.0 or later is installed.' "$H/.local/state/plasma-fusion/gate/notify"
+unset PF_GATE_KF_VERSION
+XDGDATA=
+
+# s16: every installed KDE Frameworks version, through the gate's own probe (no PF_GATE_KF_VERSION):
+# a database that reports KConfig 6.33.0 and 6.31.0 (two binaries or instances mid-upgrade) for a
+# style built against 6.32.0 keeps it off; 6.33.0 alone keeps it on. rpm, dpkg and Nix.
+mkdir -p "$BASE/s16-data/plasma-fusion/built-against"
+printf 'kf=6.32.0\nqt=6.11.2\n' >"$BASE/s16-data/plasma-fusion/built-against/style"
+XDGDATA=$BASE/s16-data:$BASE/xdg-data
+# rpm -q: every installed instance of a package, one line each (s6-rpm prints the first only).
+cat >"$BASE/s16-rpm" <<'EOF'
+#!/bin/bash
+d=$(dirname "$0")
+qf=$3
+shift 3
+rc=0
+for p in "$@"; do
+  lines=$(grep "^$p=" "$d/s16-versions")
+  if [ -z "$lines" ]; then echo "package $p is not installed"; rc=$((rc + 1)); continue; fi
+  case $qf in
+    *'%{NAME}='*) printf '%s\n' "$lines" ;;
+    *) printf '%s\n' "$lines" | sed 's/^[^=]*=//' ;;
+  esac
+done
+exit $rc
+EOF
+chmod +x "$BASE/s16-rpm"
+s16_home() { # NAME: a fresh home with the style on
+  make_home "$BASE/s16-$1"
+  kwd kdeglobals KDE widgetStyle PlasmaFusion
+}
+RPM=$BASE/s16-rpm
+cp "$BASE/versions" "$BASE/s16-versions" && echo 'kf6-kconfig=6.33.0' >>"$BASE/s16-versions"
+s16_home rpm1
+gate deploy >/dev/null 2>&1
+check "s16: rpm: KConfig 6.33.0 alone keeps the style" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+echo 'kf6-kconfig=6.31.0' >>"$BASE/s16-versions"
+s16_home rpm2
+gate deploy >/dev/null 2>&1
+check "s16: rpm: KConfig 6.33.0 and 6.31.0 keep the style off" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+# deploy logs no reasons; the next login does (its KDE Frameworks from deploy's cache).
+gate login
+# In version order, as the Qt versions of a list (query_versions), whatever order rpm gives.
+check "s16: rpm: the login names both versions, in order" \
+  grep -q 'why: .*installed KF is 6.31.0,6.33.0' "$H/.local/state/plasma-fusion/gate.log"
+RPM='' FAKEBIN=$FB/dpkg ROOT=$BASE/root-dpkg-s16
+s16_home dpkg
+dpkg_status 6.7.4
+printf '%s\n' 'installed kf6-kconfig=6.33.0-1' 'installed kf6-kconfig=6.31.0-1' >>"$FB/dpkg/lines"
+gate deploy >/dev/null 2>&1
+check "s16: dpkg: KConfig binaries at 6.33.0 and 6.31.0 keep the style off" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+RPM='' FAKEBIN='' ROOT=$BASE/root-nix-s16
+s16_home nix
+nix_system 1 6.6.6 qtbase-6.11.2 qtdeclarative-6.11.2 kconfig-6.33.0 kconfig-6.31.0
+gate deploy >/dev/null 2>&1
+check "s16: Nix: a closure with KConfig 6.33.0 and 6.31.0 keeps the style off" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
+XDGDATA=
+
+# s17: the older KDE Frameworks notice through the pacman and dpkg probes (no PF_GATE_KF_VERSION),
+# as s10 shows it for rpm: the same words on every channel.
+s17() { # NAME: deploy, then the login's notice for kf=6.32.0 with KConfig 6.31.0 installed
+  make_home "$BASE/s17-$1"
+  kwd kdeglobals KDE widgetStyle PlasmaFusion
+  gate deploy >/dev/null 2>&1
+  gate login
+}
+mkdir -p "$BASE/s17-data/plasma-fusion/built-against"
+XDGDATA=$BASE/s17-data:$BASE/xdg-data
+want='The Plasma Fusion widget style was built for KDE Frameworks 6.32.0, and KDE Frameworks 6.31.0'
+want+=' is installed. This session uses the Breeze widget style until KDE Frameworks 6.32.0'
+want+=' or later is installed.'
+RPM='' FAKEBIN=$FB/pacman ROOT=$BASE/root-pacman-s17
+mkdir -p "$ROOT/var/lib/pacman/local/kconfig-6.31.0-1"
+pacman_versions 6.7.5
+echo 'kconfig 6.31.0-1' >>"$FB/pacman/versions"
+printf 'kf=6.32.0\nqt=6.11.2\n' >"$BASE/s17-data/plasma-fusion/built-against/style"
+s17 pacman
+check "s17: pacman: an older KDE Frameworks names the KDE Frameworks release" \
+  grep -qxF "$want" "$H/.local/state/plasma-fusion/gate/notify"
+RPM='' FAKEBIN=$FB/dpkg ROOT=$BASE/root-dpkg-s17
+dpkg_status 6.7.4
+echo 'installed kf6-kconfig=6.31.0-1' >>"$FB/dpkg/lines"
+s17 dpkg
+check "s17: dpkg: an older KDE Frameworks names the KDE Frameworks release" \
+  grep -qxF "$want" "$H/.local/state/plasma-fusion/gate/notify"
+RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
 XDGDATA=
 
 # s9: Debian (dpkg): Qt's upstream version there is 6.11.2+dfsg (a repacked tarball), which is the

@@ -737,12 +737,17 @@ greeter_style_pkg_version() { # qt | kf -> prints upstream version or nothing
     rpm_pkg=kf6-kconfig pac_pkg=kconfig dpkg_re='installed (kf6-kconfig|kconfig)=' nix_re='(kf6-kconfig|kconfig)-[6-9]\.[0-9]'
   fi
   if command -v rpm >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" rpm -q --qf '%{VERSION}\n' "$rpm_pkg" 2>/dev/null) && [ -n "$out" ]; then
-    IFS= read -r v <<<"$out"
+    # KConfig: every installed instance, once (kf_at_least needs each to qualify); Qt: the first.
+    while IFS= read -r d; do
+      [ -n "$d" ] || continue
+      [[ ,$v, == *",$d,"* ]] || v+=${v:+,}$d
+      [ "$kind" = kf ] || break
+    done <<<"$out"
   elif command -v pacman >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" pacman -Q "$pac_pkg" 2>/dev/null) && [ -n "$out" ]; then
     v=${out#* }; v=${v#*:}; v=${v%%-*}
   elif command -v dpkg-query >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" dpkg-query -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n' 2>/dev/null); then
     # Every installed version, once: binaries of one source at two versions (a half-done upgrade)
-    # give a list, which never matches one build.
+    # give a list, which never matches one Qt build; for KDE Frameworks every one has to qualify.
     while IFS= read -r line; do
       [[ $line =~ ^$dpkg_re ]] || continue
       d=${line#*=}; d=${d#*:}; [[ $d != *-* ]] || d=${d%-*}
@@ -755,12 +760,38 @@ greeter_style_pkg_version() { # qt | kf -> prints upstream version or nothing
       line=${line##*/}; line=${line#*-}
       if [[ $line =~ ^$nix_re ]]; then
         n=${line%%-[0-9]*}
-        v=${line#"$n"-}; v=${v%%-*}
-        break
+        d=${line#"$n"-}; d=${d%%-*}
+        # KConfig: every version in the closure, once; Qt: the first.
+        [[ ,$v, == *",$d,"* ]] || v+=${v:+,}$d
+        [ "$kind" = kf ] || break
       fi
     done <<<"$out"
   fi
   [ -z "$v" ] || printf '%s\n' "$v"
+}
+# kf_at_least BUILT INSTALLED: true when every installed KDE Frameworks version (one, or a comma
+# list: two binaries mid-upgrade) is BUILT or a later release of the same major version. KDE
+# Frameworks keep binary compatibility within a major version (community.kde.org/Frameworks/
+# Policies), and the style links only their public libraries, so a later release runs a build made
+# against an earlier one; an earlier release may lack what the build uses. Only plain dotted
+# numbers count. The same check is in plasma-fusion-gate.sh, fusion-config.sh and greeter-apply.sh.
+kf_at_least() {
+  local v i
+  local -a b=() l=() vs=()
+  [[ $1 =~ ^[0-9]+(\.[0-9]+)*$ ]] || return 1
+  IFS=. read -r -a b <<<"$1"
+  IFS=, read -r -a vs <<<"$2"
+  [ ${#vs[@]} -gt 0 ] || return 1
+  for v in "${vs[@]}"; do
+    [[ $v =~ ^[0-9]+(\.[0-9]+)*$ ]] || return 1
+    IFS=. read -r -a l <<<"$v"
+    [ "$((10#${l[0]}))" = "$((10#${b[0]}))" ] || return 1
+    for ((i = 1; i < ${#b[@]} || i < ${#l[@]}; i++)); do
+      if [ "$((10#${l[i]:-0}))" -gt "$((10#${b[i]:-0}))" ]; then break; fi
+      if [ "$((10#${l[i]:-0}))" -lt "$((10#${b[i]:-0}))" ]; then return 1; fi
+    done
+  done
+  return 0
 }
 GREETER_STYLE_WHY=
 greeter_style_abi_ok() {
@@ -812,8 +843,8 @@ greeter_style_abi_ok() {
     GREETER_STYLE_WHY="installed KF version could not be determined"
     return 1
   fi
-  if [ "$built_kf" != "$live_kf" ]; then
-    GREETER_STYLE_WHY="built against KF $built_kf, installed KF is $live_kf"
+  if ! kf_at_least "$built_kf" "$live_kf"; then
+    GREETER_STYLE_WHY="needs KF $built_kf or a later ${built_kf%%.*}.x, installed KF is $live_kf"
     return 1
   fi
   return 0

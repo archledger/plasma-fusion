@@ -40,7 +40,9 @@ LIB=$BASE/lib.sh
   # set_key writes through config_write: the source tree's plasma-fusion-config-write, never an
   # installed copy.
   echo "HELPER_DIRS=() HERE=$(printf %q "$(cd "$HERE/.." && pwd)")"
-  extract note helper_path config_write read_key show set_key managed_key upgrade_log keyboard_policy_touch migrate_lock_notifications install_config make_backup cpp_style_installed style_record style_pkg_version style_abi_ok apply_widget_style
+  extract note helper_path config_write read_key show set_key managed_key upgrade_log \
+    keyboard_policy_touch migrate_lock_notifications install_config make_backup \
+    cpp_style_installed style_record style_pkg_version kf_at_least style_abi_ok apply_widget_style
   echo 'BACKUP_FILES=(kdeglobals kwinrc) BACKUP_DIRS=(kdedefaults) BACKUP_HOME=()'
   echo 'UPGRADE_LOG=()'
 } >"$LIB"

@@ -79,7 +79,7 @@ it starts KWin; `kwinrc` is read by KWin when it starts.
 |---|---|---|
 | lock screen | `~/.config/systemd/user/plasma-kwin_wayland.service.d/plasma-fusion-lockscreen.conf` exists | Fusion theme, tested versions, tested lock-screen files |
 | decoration | effective `kwinrc [org.kde.kdecoration2] library=org.plasmafusion.decoration` (user file or kdedefaults) | tested versions, `org.plasmafusion.decoration.so` installed |
-| style | effective `kdeglobals [KDE] widgetStyle=PlasmaFusion` (user file or kdedefaults) | tested versions, `styles/plasmafusionstyle.so` installed, matching `built-against/style` (`kf`, `qt`) |
+| style | effective `kdeglobals [KDE] widgetStyle=PlasmaFusion` (user file or kdedefaults) | tested versions, `styles/plasmafusionstyle.so` installed, `built-against/style` usable: exactly its `qt`, and its `kf` release or a later one of the same major version (`docs/parts/style-cpp.md`, "Version rule") |
 | navigation (TABLET2 N1) | effective `kwinrc [Plugins] plasmafusion_navigationEnabled=true` (the compiled tablet navigation effect, built against KWin's internal classes) | Fusion theme, tested versions |
 | desktop (TABLET2 H1) | a top-level `[Containments][N]` group of the user's `plasma-org.kde.plasma.desktop-appletsrc` has `plugin=org.plasmafusion.desktop` (the Folder View fork, `docs/parts/desktop.md`) | Fusion theme, tested versions, the package installed |
 | snap, attach, placement, workspaces | `kwinrc [Plugins] plasmafusion-snapEnabled` / `plasmafusion-attachEnabled` / `plasmafusion-placementEnabled` / `plasmafusion-workspacesEnabled` = true (the dynamic workspaces only where the user turned them on) | Fusion theme |
@@ -111,7 +111,7 @@ Switching off (recorded first in `gate/off`, then written):
 |---|---|
 | lock screen | drop-in moved to `gate/saved/` (as `lockscreen-disable.sh` removes it), empty directory removed |
 | decoration | when `~/.config/kdedefaults` (the Global Theme) names `org.kde.kwin.aurorae.v2` with `__aurorae__svg__PlasmaFusion{Dark,Light}`: the user's `library` and `theme` keys are removed, so the title bars follow a light/dark switch startplasma makes after the check (with Follow sunset it writes only kdedefaults). Otherwise user `kwinrc` `library=org.kde.kwin.aurorae.v2`, `theme=__aurorae__svg__PlasmaFusion{Dark,Light}` (variant from the Global Theme, else the colour scheme's name or window colour); with `plasmafusionrc [Decoration] ButtonStyle=LeftCircles` the `-Left` theme and `ButtonsOnLeft=XIA`, `ButtonsOnRight=_` as the settings module does; Breeze if the Aurorae themes are missing |
-| style | writes `kdeglobals [KDE] widgetStyle=Breeze` (or drops the user override when kdedefaults already sets `Breeze` under another theme). A missing `styles/plasmafusionstyle.so` falls back quietly without a notification; a mismatched `built-against/style` (`kf` or `qt`) or a Plasma/Qt update queues one notification naming "the Breeze widget style" and holds `style` off until `built-against/style` matches again. For a record that names another Qt or KDE Frameworks, the notification names both versions and a Plasma Fusion update as the way back ("A widget style built for another Qt" below) |
+| style | writes `kdeglobals [KDE] widgetStyle=Breeze` (or drops the user override when kdedefaults already sets `Breeze` under another theme). A missing `styles/plasmafusionstyle.so` falls back quietly without a notification; an unusable `built-against/style` (another `qt`, or a `kf` newer than the installed KDE Frameworks or of another major version) or a Plasma/Qt update queues one notification naming "the Breeze widget style" and holds `style` off until `built-against/style` is usable again. For a record that names another Qt or a KDE Frameworks the installed one cannot run, the notification names both versions and what brings the style back: for an older KDE Frameworks of its major version, that release or a later one; otherwise a Plasma Fusion build for the installed versions ("A widget style built for another Qt" below) |
 | snap, attach, placement, workspaces | the `[Plugins]` key removed (the scripts are `EnabledByDefault: false`) |
 | outline | `[Outline] QmlPath` removed (KWin's own outline) |
 | switcher | `LayoutName` removed, or set to KWin's default `thumbnail_grid` where kdedefaults still names the Fusion switcher (a Global Theme without a switcher of its own, such as Breeze, leaves it there); `DesktopMode=0` and `HighlightWindows=false` (fusion-config.sh's values for the Fusion switcher) removed |
@@ -142,8 +142,9 @@ is missing; at the first login after it is installed again the compiled decorati
 user's keys are removed when kdedefaults names it). Unit test `p` in `tests/gate-unit.sh`.
 
 The compiled widget style (`style`, `PlasmaFusion`, `docs/parts/style-cpp.md`) uses the same
-independent guard: missing `styles/plasmafusionstyle.so` or a stale `built-against/style` (`kf`,
-`qt`) switches only `style` to `Breeze` without turning off `decoration`, and vice versa when only
+independent guard: missing `styles/plasmafusionstyle.so` or an unusable `built-against/style`
+(another `qt`; a `kf` newer than the installed KDE Frameworks, or of another major version)
+switches only `style` to `Breeze` without turning off `decoration`, and vice versa when only
 the decoration plugin is absent. Both `login` and `deploy` restore each verified component
 independently when its plugin and ABI match, while keeping any custom `widgetStyle` (such as
 `Fusion`) the user chose during safe mode (`tests/gate-unit.sh` cases `s1`..`s5`, plus
@@ -151,10 +152,13 @@ independently when its plugin and ABI match, while keeping any custom `widgetSty
 versions (CMake's `6.11.2`); on Debian and Ubuntu dpkg's upstream version of a repacked tarball is
 `6.11.2+dfsg`, so the check drops a repack suffix (`+dfsg`, `+ds` or `+repack`, with a number or
 not) from the installed Qt version and nothing else: `6.11.2+really6.11.1` (a downgrade) and a list
-of two installed Qt versions still never match (case `s9`). The same comparison is in
-`fusion-config.sh` (`config-keys-unit.sh`) and in `greeter-apply.sh`'s plasma-login-manager probe,
-whose dpkg probes also keep every installed version, so Qt's binaries at two versions mid-upgrade
-keep Breeze there too.
+of two installed Qt versions still never match (case `s9`). KDE Frameworks are a minimum, not an
+exact match (#300): KDE keeps their binary compatibility within a major version, and the style
+links only their public libraries, so a later release runs it (`kf_at_least`; cases `s10` and
+`s15`; the reasons in `docs/parts/style-cpp.md`, "Version rule"). The same comparisons are in
+`fusion-config.sh` (`config-keys-unit.sh`, `gate_style_test.sh`) and in `greeter-apply.sh`'s
+plasma-login-manager probe, whose dpkg probes also keep every installed version, so Qt's binaries
+at two versions mid-upgrade keep Breeze there too.
 
 A part switched off because of the Global Theme is switched off once: if the user turns it on
 again under that theme (for example snap layouts under Breeze), it stays on. Parts held off because
@@ -196,24 +200,27 @@ not tested with Plasma 6.8. This session uses ... until a Plasma Fusion update t
 
 ### A widget style built for another Qt
 
-The compiled widget style is used only with the Qt and KDE Frameworks versions in its
-`built-against/style` record (`docs/parts/style-cpp.md`). After an update of either, running
-`fusion-config.sh` does not bring it back: it runs the same check and keeps Breeze. Only a Plasma
-Fusion build for the installed versions brings it back. On Fedora 44's Qt 6.11.3, #284's
-sessions showed the earlier notice advising `fusion-config.sh` at the login after
-`plasma-fusion update` (#290). So when the record names another version than the installed one,
+The compiled widget style is used only with the Qt in its `built-against/style` record, and with its
+KDE Frameworks release or a later one of the same major version (`docs/parts/style-cpp.md`,
+"Version rule"). After a Qt update, running `fusion-config.sh` does not bring it back: it runs the
+same check and keeps Breeze. Only a Plasma Fusion build for the installed Qt brings it back; with
+an older KDE Frameworks than the build, a KDE Frameworks update does. On Fedora 44's Qt 6.11.3,
+#284's sessions showed the earlier notice advising `fusion-config.sh` at the login after
+`plasma-fusion update` (#290). So when the record names a version the installed one cannot run,
 the notification gives the style a sentence of its own: why, and what brings it back.
 
 What brings it back depends on the channel, which the check knows from the package database it
 read the versions from. With an untested Plasma series (above) the style stays held after any build
 for the installed Qt, so it waits for "a Plasma Fusion update that supports Plasma 6.8" like the
-other parts (case `s14`). Otherwise:
+other parts (case `s14`). An older KDE Frameworks of the style's major version names "KDE
+Frameworks 6.32.0 or later is installed", on every channel (case `s10`); with two versions installed
+at once, "every installed KDE Frameworks version is 6.32.0 or later" (case `s15`). Otherwise:
 
 | Database | The notice says the style stays Breeze until | Because |
 |---|---|---|
-| pacman (Arch) | "plasma-fusion-style is rebuilt for Qt 6.11.3 (for example yay -S --rebuild plasma-fusion-style)" | the AUR builds on the machine; the style's plugin and record belong to the split package `plasma-fusion-style` (an AUR helper may install only the split packages it is given), and the package's pacman hook (`packaging/arch/plasma-fusion-rebuild`) names the same rebuild after a `qt6-base` or `kconfig` upgrade |
+| pacman (Arch) | "plasma-fusion-style is rebuilt for Qt 6.11.3 (for example yay -S --rebuild plasma-fusion-style)" | the AUR builds on the machine; the style's plugin and record belong to the split package `plasma-fusion-style` (an AUR helper may install only the split packages it is given), and the package's pacman hook (`packaging/arch/plasma-fusion-rebuild`) names the same rebuild after a `qt6-base` upgrade, and when `kconfig` falls below the recorded release or changes major version (the login check's rule in POSIX sh, without pacman's `vercmp`; an older KDE Frameworks is named as the notice names it, "KDE Frameworks 6.32.0 or later") |
 | rpm, a Qt version | "a Plasma Fusion update built for Qt 6.11.3" | Copr rebuilds the packages after a Fedora Qt update (`ci.md`, "A `plasma-update` issue") |
-| rpm, a KDE Frameworks version; dpkg; Nix | "Plasma Fusion is built for KDE Frameworks 6.31.0" (or Qt) | no rebuild is promised: `RELEASING.md` promises PPA and `.deb` builds only after a KWin update, and nothing watches KDE Frameworks on Fedora. On NixOS the module builds the packages from the system's own `pkgs` at every `nixos-rebuild` (`nixos.md`), so a mismatch should not arise there |
+| rpm, another major version of KDE Frameworks; dpkg; Nix | "Plasma Fusion is built for KDE Frameworks 7.0.0" (or Qt) | no rebuild is promised: `RELEASING.md` promises PPA and `.deb` builds only after a KWin update, and nothing watches KDE Frameworks on Fedora. On NixOS the module builds the packages from the system's own `pkgs` at every `nixos-rebuild` (`nixos.md`), so a mismatch should not arise there |
 
 - Only the style held (once `fusion-config.sh` has recorded the new versions), on Fedora: "The
   Plasma Fusion widget style was built for Qt 6.11.2, and Qt 6.11.3 is installed. This session uses
@@ -237,14 +244,15 @@ other parts (case `s14`). Otherwise:
   build records): no version to name, so the notification keeps "To check and switch back, run
   ...fusion-config.sh", whose output gives the reason.
 
-The style comes back at the first login where its record matches the installed versions and those
-are recorded as tested. Unit tests: cases `s10` (the #284 flow on rpm: Qt update, deploy, next
-login, then a KDE Frameworks mismatch, an unreadable record and a matching rebuild), `s11` (a
-Plasma-only update asks no package database for KDE Frameworks), `s12` (only the style held while
-the versions still have to be recorded), `s13` (pacman), `s14` (an untested series) and the last
-checks of `s9` (dpkg: two Qt versions, `+really`). The pacman hook:
-`tools/tests/packages/arch-hook-unit.sh`, and `arch.sh` runs the installed hook against Arch's own
-database.
+The style comes back at the first login where its record is usable with the installed versions and
+those are recorded as tested. Unit tests: cases `s10` (the #284 flow on rpm: Qt update, deploy, next
+login, then a newer KDE Frameworks that keeps the style and an older one that does not, an
+unreadable record and a matching rebuild), `s11` (a Plasma-only update asks no package database for
+KDE Frameworks), `s12` (only the style held while the versions still have to be recorded), `s13`
+(pacman), `s14` (an untested series) and the last checks of `s9` (dpkg: two Qt versions, `+really`),
+`s15` (KDE Frameworks 7), `s16` (two KConfig versions through the rpm, dpkg and Nix probes). The
+pacman hook: `tools/tests/packages/arch-hook-unit.sh`, and `arch.sh` runs the installed hook against
+Arch's own database.
 
 ### Package updates with new settings
 
