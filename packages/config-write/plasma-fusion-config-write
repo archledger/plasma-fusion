@@ -103,7 +103,10 @@ group=${groups[0]}
 for g in "${groups[@]:1}"; do group+=$'\035'$g; done
 # shellcheck disable=SC2207 # od prints one decimal number per byte and nothing else
 bytes=($(printf '%s' "$key" | od -An -v -tu1))
-if ! busctl --user emit -- "$path" org.kde.kconfig.notify ConfigChanged 'a{saay}' \
+# "--" before the verb ends busctl's options also where POSIXLY_CORRECT stops option parsing at
+# the verb: then "emit -- PATH" made "--" the object path (busctl of systemd 255 and 259:
+# "Failed to create bus message: Invalid argument"; 261 and 262 accept both).
+if ! busctl --user -- emit "$path" org.kde.kconfig.notify ConfigChanged 'a{saay}' \
   1 "$group" 1 "${#bytes[@]}" "${bytes[@]}"; then
   echo "$me: $file [${groups[*]}] $key is written, but the session bus was not told" >&2
 fi
