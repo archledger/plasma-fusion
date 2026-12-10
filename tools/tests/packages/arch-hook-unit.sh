@@ -55,6 +55,10 @@ mkdir -p "$BASE/bin-novercmp"
 cp "$BASE/bin/pacman" "$BASE/bin-novercmp/"
 ln -s "$BASE/bin/versions" "$BASE/bin-novercmp/versions"
 for t in awk sed head grep dirname; do ln -s "$(command -v "$t")" "$BASE/bin-novercmp/$t"; done
+# And with a vercmp that fails without an answer.
+cp -a "$BASE/bin-novercmp" "$BASE/bin-badvercmp"
+printf '#!/bin/sh\nexit 1\n' >"$BASE/bin-badvercmp/vercmp"
+chmod +x "$BASE/bin-badvercmp/vercmp"
 versions() { # KWIN KDECORATION QT KCONFIG
   printf '%s\n' "kwin 1:$1-2" "kdecoration $2-1" "qt6-base $3-1" "kconfig $4-1" \
     >"$BASE/bin/versions"
@@ -153,6 +157,11 @@ for shell in "${shells[@]}"; do
   check "$shell: no vercmp: a Qt upgrade still names the style" grep -qx \
     'plasma-fusion-style was built against qt6-base 6.11.2, 6.11.3 is installed:' \
     <<<"$(PATH="$BASE/bin-novercmp" $shell "$SCRIPT" "$BASE/root")"
+  # The same when vercmp fails without an answer: neither version nor major version is judged.
+  versions 6.8.4 6.8.4 6.11.2 6.31.0
+  # shellcheck disable=SC2086
+  check "$shell: vercmp without an answer: KConfig not judged, silent" \
+    [ -z "$(PATH="$BASE/bin-badvercmp" $shell "$SCRIPT" "$BASE/root")" ]
 
   versions 6.8.5 6.8.5 6.11.3 6.33.0
   out=$(run)

@@ -31,10 +31,12 @@ for entry in decoration:kdecoration:kdecoration navigation:kwin:kwin \
       # of the same major version, or another major version, keeps the style off. Without
       # pacman's vercmp, or with an unexpected answer from it, say nothing rather than be wrong.
       command -v vercmp >/dev/null 2>&1 || continue
-      # Majors as numbers, as the login check compares them (06 is 6).
-      if [ "$(vercmp "${now%%.*}" "${built%%.*}")" = 0 ]; then
-        case $(vercmp "$now" "$built") in -1) older=1 ;; *) continue ;; esac
-      fi
+      # Majors as numbers, as the login check compares them (06 is 6). Only -1, 0 and 1 count.
+      case $(vercmp "${now%%.*}" "${built%%.*}") in
+        0) case $(vercmp "$now" "$built") in -1) older=1 ;; *) continue ;; esac ;;
+        -1 | 1) ;;
+        *) continue ;;
+      esac
     fi
     echo "plasma-fusion-$part was built against $pkg $built, $now is installed:"
     # The part's own package: an AUR helper may install only the split packages it is given.
