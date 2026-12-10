@@ -296,6 +296,16 @@ helper_path() { # $1 program name: prints the first installed copy
   done
   return 1
 }
+# A setting the running session follows: plasma-fusion-config-write, which writes as kwriteconfig6
+# does and makes sure the change notification reaches the bus (docs/parts/config-write.md;
+# kwriteconfig6's own is lost when its process exits first, issue 291). The installed helper, else
+# the one in this source tree.
+config_write() {
+  local tool
+  tool=$(helper_path plasma-fusion-config-write) || tool=$HERE/../../packages/config-write/plasma-fusion-config-write
+  [ -x "$tool" ] || die "plasma-fusion-config-write is missing (reinstall Plasma Fusion)"
+  "$tool" "$@"
+}
 # The keyboard keys tool; found again after --install copied the build (section 4).
 KEYS_TOOL=${HELPER_DIRS[0]}/plasma-fusion-keyboard-keys
 BACKUP=
@@ -826,7 +836,7 @@ set_key() {
   fi
   note "$1 [${2//\//][}] $3: $(show "$cur") -> $(show "$4")"
   CHANGES=$((CHANGES + 1))
-  [ "$DRY" = 1 ] || kwriteconfig6 --file "$1" "${groups[@]}" --key "$3" --notify -- "$4"
+  [ "$DRY" = 1 ] || config_write --file "$1" "${groups[@]}" --key "$3" -- "$4"
 }
 
 # Older settings modules wrote one literal group instead of three nested groups.
@@ -2572,7 +2582,7 @@ if [ "$FONTS" = 1 ] || [ "$(kreadconfig6 --file plasmafusionrc --group Setup --k
     note "cursor: ${cur_cursor:-<default>} -> $CURSOR_THEME (plasma-apply-cursortheme)"
     CHANGES=$((CHANGES + 1))
     if [ "$DRY" = 0 ] && ! plasma-apply-cursortheme "$CURSOR_THEME" >/dev/null 2>&1; then
-      kwriteconfig6 --file kcminputrc --group Mouse --key cursorTheme --notify "$CURSOR_THEME"
+      config_write --file kcminputrc --group Mouse --key cursorTheme "$CURSOR_THEME"
       note "note: plasma-apply-cursortheme failed; kcminputrc set, the cursor changes at the next login"
     fi
   fi

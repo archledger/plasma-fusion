@@ -1,0 +1,173 @@
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""A private session bus and a recorder of its signals, for the config-write tests.
+
+PrivateBus starts a dbus-daemon of its own (never the user's bus) on a socket in a scratch
+directory. Monitor records the signals it matches with dbus-monitor --pcap, and Monitor.signals()
+returns them as Signal tuples: object path, interface, member, signature and the body's bytes,
+read from the message itself (the D-Bus wire format), so two signals compare byte for byte.
+"""
+
+import collections
+import os
+import signal
+import struct
+import subprocess
+import time
+
+Signal = collections.namedtuple("Signal", "path interface member signature body")
+
+MARK_PATH = "/org/plasmafusion/ConfigWriteTest"
+MARK_IFACE = "org.plasmafusion.ConfigWriteTest"
+
+
+class PrivateBus:
+    def __init__(self, directory):
+        self.socket = os.path.join(directory, "bus")
+        self.address = "unix:path=" + self.socket
+        self.proc = subprocess.Popen(
+            ["dbus-daemon", "--session", "--nofork", "--nopidfile", "--address=" + self.address],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            if os.path.exists(self.socket):
+                return
+            time.sleep(0.05)
+        self.close()
+        raise RuntimeError("dbus-daemon did not start")
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            self.proc.wait(timeout=5)
+
+
+def _align(pos, n):
+    return (pos + n - 1) // n * n
+
+
+def parse_message(buf):
+    """(message type, Signal) of one D-Bus message."""
+    endian = "<" if buf[0:1] == b"l" else ">"
+    body_len, _serial, fields_len = struct.unpack(endian + "III", buf[4:16])
+    pos, end = 16, 16 + fields_len
+    fields = {}
+    while pos < end:
+        pos = _align(pos, 8)
+        code, slen = buf[pos], buf[pos + 1]
+        sig = buf[pos + 2:pos + 2 + slen].decode()
+        pos += 3 + slen
+        if sig in ("s", "o"):
+            pos = _align(pos, 4)
+            (n,) = struct.unpack(endian + "I", buf[pos:pos + 4])
+            fields[code] = buf[pos + 4:pos + 4 + n].decode("utf-8", "replace")
+            pos += 5 + n
+        elif sig == "g":
+            n = buf[pos]
+            fields[code] = buf[pos + 1:pos + 1 + n].decode()
+            pos += 2 + n
+        elif sig == "u":
+            pos = _align(pos, 4) + 4
+        else:
+            raise ValueError("unexpected header field type " + sig)
+    start = _align(end, 8)
+    return buf[1], Signal(fields.get(1), fields.get(2), fields.get(3), fields.get(8, ""),
+                          bytes(buf[start:start + body_len]))
+
+
+def decode_saay(body):
+    """{group: [key, ...]} of a little-endian a{saay} body, for messages."""
+    out, pos = {}, 0
+    (alen,) = struct.unpack("<I", body[0:4])
+    pos = _align(4, 8)
+    end = pos + alen
+    while pos < end:
+        pos = _align(pos, 8)
+        (n,) = struct.unpack("<I", body[pos:pos + 4])
+        group = body[pos + 4:pos + 4 + n].decode("utf-8", "replace")
+        pos = _align(pos + 5 + n, 4)
+        (klen,) = struct.unpack("<I", body[pos:pos + 4])
+        pos += 4
+        kend, keys = pos + klen, []
+        while pos < kend:
+            pos = _align(pos, 4)
+            (bl,) = struct.unpack("<I", body[pos:pos + 4])
+            keys.append(body[pos + 4:pos + 4 + bl].decode("utf-8", "replace"))
+            pos += 4 + bl
+        out[group] = keys
+    return out
+
+
+class Monitor:
+    """dbus-monitor --pcap on BUS for the kconfig notifications and this test's own marks."""
+
+    def __init__(self, bus, path, env):
+        self.bus, self.path, self.env = bus, path, env
+        self.out = open(path, "wb")
+        self.proc = subprocess.Popen(
+            ["dbus-monitor", "--address", bus.address, "--pcap",
+             "type='signal',interface='org.kde.kconfig.notify'",
+             "type='signal',interface='%s'" % MARK_IFACE],
+            stdout=self.out, stderr=subprocess.DEVNULL, env=env)
+        self.marks = 0
+        self.mark("ready", timeout=10)
+
+    def mark(self, text, timeout=5.0):
+        """Send a mark and wait until the monitor has written it: everything the bus delivered
+        before it is in the capture then. Returns the mark's number."""
+        self.marks += 1
+        text = "%d %s" % (self.marks, text)
+        subprocess.run(["busctl", "--user", "emit", "--", MARK_PATH, MARK_IFACE, "Mark", "s", text],
+                       env=self.env, check=True)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if any(m == text for m, _ in self.records()):
+                return self.marks
+            time.sleep(0.02)
+        raise RuntimeError("the monitor did not record the mark " + repr(text))
+
+    def records(self):
+        """[(mark text or None, Signal)] in the order the bus delivered them."""
+        data = open(self.path, "rb").read()
+        if len(data) < 24:
+            return []
+        endian = "<" if data[:4] in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
+        out, pos = [], 24
+        while pos + 16 <= len(data):
+            (incl,) = struct.unpack(endian + "I", data[pos + 8:pos + 12])
+            pos += 16
+            if pos + incl > len(data):
+                break
+            mtype, sig = parse_message(data[pos:pos + incl])
+            pos += incl
+            if mtype != 4:
+                continue
+            if sig.interface == MARK_IFACE:
+                (n,) = struct.unpack("<I", sig.body[:4])
+                out.append((sig.body[4:4 + n].decode(), sig))
+            elif sig.interface == "org.kde.kconfig.notify":
+                out.append((None, sig))
+        return out
+
+    def between(self, first, last=None):
+        """The kconfig signals between the marks numbered FIRST and LAST (without LAST: all after
+        FIRST so far; dbus-monitor writes each message as it comes)."""
+        inside, out = False, []
+        for text, sig in self.records():
+            if text is not None:
+                number = int(text.split(" ", 1)[0])
+                if number == first:
+                    inside = True
+                elif number == last:
+                    break
+            elif inside:
+                out.append(sig)
+        return out
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.send_signal(signal.SIGINT)
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        self.out.close()

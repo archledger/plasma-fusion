@@ -529,7 +529,7 @@ test -s %{buildroot}%{_datadir}/sddm/themes/plasmafusion/metadata.desktop
 # templates, the login check, the top-bar script of the Global Themes, the font fallback.
 test -s %{buildroot}%{_datadir}/plasma-fusion/powerfx/plasma-fusion-powerfx.service
 test -s %{buildroot}%{_datadir}/plasma-fusion/appicons/plasma-fusion-app-icons.service
-for h in powerfx libreoffice charge-limit keyboard-keys app-icons copytext app-pair; do
+for h in powerfx libreoffice charge-limit keyboard-keys app-icons copytext app-pair config-write; do
   test -x %{buildroot}%{_libexecdir}/plasma-fusion/plasma-fusion-$h
 done
 grep -qF '%{_libexecdir}/plasma-fusion/plasma-fusion-charge-limit</annotate>' \
@@ -671,7 +671,8 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 # The helpers: power tiers (started per user by plasma-fusion setup; nothing is enabled by the
 # package), the battery charge limit of the quick settings (pkexec, polkit action
 # org.plasmafusion.charge-limit), Esc/Tab/arrows on the on-screen keyboard, the familiar app icons,
-# the LibreOffice scale guard, copy text from the screen
+# the LibreOffice scale guard, copy text from the screen, the settings writer whose change
+# notifications reach the session bus (busctl, required above)
 %dir %{_libexecdir}/plasma-fusion
 %{_libexecdir}/plasma-fusion/plasma-fusion-powerfx
 %{_libexecdir}/plasma-fusion/plasma-fusion-libreoffice
@@ -680,6 +681,7 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %{_libexecdir}/plasma-fusion/plasma-fusion-app-icons
 %{_libexecdir}/plasma-fusion/plasma-fusion-copytext
 %{_libexecdir}/plasma-fusion/plasma-fusion-app-pair
+%{_libexecdir}/plasma-fusion/plasma-fusion-config-write
 %{_datadir}/polkit-1/actions/org.plasmafusion.charge-limit.policy
 
 %if %{with compiled}

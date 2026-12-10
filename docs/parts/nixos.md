@@ -30,8 +30,9 @@ along; `fusion-config.sh` finds the templates through `XDG_DATA_DIRS`, and the h
 `/run/current-system/sw/libexec/plasma-fusion` (`environment.pathsToLink`). The user services'
 `ExecSearchPath` already lists that directory, and the login check reads the versions from the
 system closure (`nix-store`, [`gate.md`](gate.md)). The helpers get the programs they run in
-their PATH (on Fedora all in `/usr/bin`): power tiers gdbus, busctl and kwriteconfig6, app icons
-rsvg-convert and busctl, and the charge limit coreutils, grep and systemctl, since pkexec starts it
+their PATH (on Fedora all in `/usr/bin`): power tiers gdbus, busctl and kwriteconfig6, the settings
+writer (docs/parts/config-write.md) busctl, kwriteconfig6 and coreutils, app icons rsvg-convert and
+busctl, and the charge limit coreutils, grep and systemctl, since pkexec starts it
 with a PATH of `/usr/bin` and `/bin` only. The package brings its own Python (with Pillow, for the
 app icons tool): the Python helpers and tools point to it, and the `plasma-fusion` command,
 `fusion-config.sh`, `fusion-restore.sh` and `lockscreen-enable.sh` have it on their PATH, so a

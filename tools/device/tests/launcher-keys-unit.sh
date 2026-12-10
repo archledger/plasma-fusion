@@ -40,7 +40,10 @@ LIB=$BASE/lib.sh
   grep -m1 '^K_SPACE=' "$TOOL"
   grep -m1 '^LAUNCHER_ACTION=' "$TOOL"
   grep -m1 '^KRUNNER_KEY_VERSION=' "$TOOL" || echo 'KRUNNER_KEY_VERSION=missing'
-  extract note read_key show set_key shortcut_add shortcut_remove shortcut_claim apply_launcher_keys \
+  # set_key writes through config_write: the source tree's plasma-fusion-config-write, never an
+  # installed copy.
+  echo "HELPER_DIRS=() HERE=$(printf %q "$(cd "$HERE/.." && pwd)")"
+  extract note helper_path config_write read_key show set_key shortcut_add shortcut_remove shortcut_claim apply_launcher_keys \
     apply_krunner_key_upgrade
   cat <<'STUB'
 # kglobalaccel as a table: "component<TAB>action<TAB>key key ..." per line in $KEYS.

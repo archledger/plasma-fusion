@@ -26,6 +26,7 @@ import "../code/date-timer.js" as DateTimer
 import "../code/endtask.js" as EndTask
 import "../code/menu-pick.js" as MenuPick
 import "../code/metrics.js" as Metrics
+import "FusionConfigWrite.js" as ConfigWrite
 import "FusionPairs.js" as Pairs
 import "../code/placement.js" as Placement
 
@@ -1600,8 +1601,8 @@ PlasmoidItem {
             }
             root.tentWritten = root.tentPosture ? 1 : 0;
             console.info("dock: tent posture " + root.tentPosture);
-            executable.run("kwriteconfig6 --notify --file kwinrc --group Script-plasmafusion-tablet --key TentPosture --type bool "
-                           + (root.tentPosture ? "true" : "false")
+            executable.run(ConfigWrite.command(["--file", "kwinrc", "--group", "Script-plasmafusion-tablet", "--key", "TentPosture",
+                                                "--type", "bool", root.tentPosture ? "true" : "false"])
                            + " && gdbus call --session --dest org.kde.kglobalaccel --object-path /component/kwin"
                            + " --method org.kde.kglobalaccel.Component.invokeShortcut 'Plasma Fusion: Tablet Window Mode' >/dev/null");
         }

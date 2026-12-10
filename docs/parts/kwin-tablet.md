@@ -32,10 +32,10 @@ package is installed); the login gate switches it off while another Global Theme
 | `DisableWindowMove` | `false` | windows cannot be dragged in tablet mode |
 | `InternalOutputs` | `eDP,LVDS,DSI` | name prefixes of built-in screens; window policy only while one of them is the only screen. Tests add `Virtual` (private sessions have virtual outputs only) |
 
-Quick settings and the settings module write `WindowMode` / `DockHiding` with `kwriteconfig6 --notify`
-and then invoke the shortcut "Plasma Fusion: Tablet Window Mode" (`org.kde.kglobalaccel
-/component/kwin invokeShortcut`), which re-reads them and applies them. No KWin reconfigure is
-needed.
+Quick settings (with `plasma-fusion-config-write`, docs/parts/config-write.md) and the settings
+module write `WindowMode` / `DockHiding` and then invoke the shortcut "Plasma Fusion: Tablet
+Window Mode" (`org.kde.kglobalaccel /component/kwin invokeShortcut`), which re-reads them and
+applies them. No KWin reconfigure is needed.
 
 ## Behaviour
 

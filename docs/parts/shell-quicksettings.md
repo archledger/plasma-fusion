@@ -264,6 +264,14 @@ packages/plasmoids/org.plasmafusion.quicksettings/
 tools/build.d/71-quicksettings.sh   copies the package to $STAGE/.local/share/plasma/plasmoids/
 ```
 
+Settings the running session follows (Night Light, the notification pop-ups and history of an app,
+the tablet policy's keyboard, touch edge, gesture lock, tablet-mode setting and full-screen apps)
+are written with `plasma-fusion-config-write` through `components/FusionConfigWrite.js` (the shared
+library the build copies there, packages/common/): the same file contents as `kwriteconfig6
+--notify`, and a change notification that reaches the bus also when the CPU is busy
+(docs/parts/config-write.md, issue 291). `tests/tablet_policy_test.py` runs the policy's writes
+through Plasma's executable engine and checks each value and its notification.
+
 ## Build, install, apply
 
 ```
@@ -370,10 +378,11 @@ Plasma Fusion themes (or the user is on a non-Fusion theme), the tile uses Plasm
 `plasma-apply-lookandfeel -a <the other Fusion theme>` if that package is installed. The tile state
 follows the actual colours (dark background = On).
 
-Night light when it is off in KWin: the tile runs
-`kwriteconfig6 --notify --file kwinrc --group NightColor --key Active true`. `--notify` is required:
-KWin's Night Light reloads its settings only through KConfigWatcher (a plain write, or KWin's
-`reconfigure()`, leaves it off). Without the helper the tile opens the Night Light settings.
+Night light when it is off in KWin: the tile writes `kwinrc [NightColor] Active=true` with
+`plasma-fusion-config-write`, which sends KConfig's change notification (docs/parts/config-write.md).
+The notification is required: KWin's Night Light reloads its settings only through KConfigWatcher (a
+plain write, or KWin's `reconfigure()`, leaves it off). Without the helper the tile opens the Night
+Light settings.
 
 ## Verification
 

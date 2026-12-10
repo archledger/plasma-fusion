@@ -7,12 +7,14 @@ import org.kde.kcmutils as KCMUtils
 import org.kde.plasma.plasmoid
 
 import "services"
+import "FusionConfigWrite.js" as ConfigWrite
 
 // The pen settings page inside the pen menu (PEN.md 3.4). Each row writes exactly the keys System
-// Settings' Drawing Tablet page writes: kcminputrc through kwriteconfig6 --notify (KWin reloads
-// button rebinds and [Tablet] on the notify) and the device's pressureCurve, outputName and
-// mapToWorkspace through KWin's D-Bus properties (KWin stores those itself). Values are read when
-// the page opens. "Touch while the pen is near" is not offered until hand check V4.
+// Settings' Drawing Tablet page writes: kcminputrc through plasma-fusion-config-write, which sends
+// KConfig's change notification (KWin reloads button rebinds and [Tablet] on it), and the device's
+// pressureCurve, outputName and mapToWorkspace through KWin's D-Bus properties (KWin stores those
+// itself). Values are read when the page opens. "Touch while the pen is near" is not offered until
+// hand check V4.
 Column {
     id: page
 
@@ -85,6 +87,7 @@ Column {
         return "'" + String(text).replace(/'/g, "'\\''") + "'";
     }
     readonly property string rebindGroup: "--group ButtonRebinds --group TabletTool --group " + q(penName)
+    readonly property var rebindArgs: ["--group", "ButtonRebinds", "--group", "TabletTool", "--group", penName]
     readonly property string readClick: "kreadconfig6 --file kcminputrc " + rebindGroup + " --key 331"
     readonly property string readSync: "kreadconfig6 --file kcminputrc --group Tablet --key SyncWithMouse"
     readonly property string readTabletPen: "kreadconfig6 --file plasmafusionrc --group Pen --key TabletPen --default finger"
@@ -113,29 +116,32 @@ Column {
     }
 
     function setClick(id: string): void {
-        let cmd = "kwriteconfig6 --notify --file kcminputrc " + rebindGroup + " --key 331 ";
+        let value; // the rebind, or --delete for none
         if (id === "right") {
-            cmd += q("MouseButton,273");
+            value = "MouseButton,273";
         } else if (id === "middle") {
-            cmd += q("MouseButton,274");
+            value = "MouseButton,274";
         } else if (id === "menu" && shortcutText.length > 0) {
-            cmd += q("Key," + shortcutText);
+            value = "Key," + shortcutText;
         } else if (id === "apps") {
-            cmd += "--delete";
+            value = "--delete";
         } else {
             return;
         }
-        exec.run(cmd + "; " + readClick);
+        exec.run(ConfigWrite.command(["--file", "kcminputrc"].concat(rebindArgs, ["--key", "331", value])) + "; " + readClick);
     }
     // The navigation effect follows it live (KConfigWatcher).
     function setTabletPen(id: string): void {
-        exec.run("kwriteconfig6 --notify --file plasmafusionrc --group Pen --key TabletPen " + (id === "pen" ? "pen" : "finger") + "; " + readTabletPen);
+        exec.run(ConfigWrite.command(["--file", "plasmafusionrc", "--group", "Pen", "--key", "TabletPen", id === "pen" ? "pen" : "finger"])
+                 + "; " + readTabletPen);
     }
     function setTabletHold(on: bool): void {
-        exec.run("kwriteconfig6 --notify --file plasmafusionrc --group Pen --key TabletPenHold --type bool " + (on ? "true" : "false") + "; " + readTabletHold);
+        exec.run(ConfigWrite.command(["--file", "plasmafusionrc", "--group", "Pen", "--key", "TabletPenHold", "--type", "bool", on ? "true" : "false"])
+                 + "; " + readTabletHold);
     }
     function setSync(on: bool): void {
-        exec.run("kwriteconfig6 --notify --file kcminputrc --group Tablet --key SyncWithMouse " + (on ? "true" : "false") + "; " + readSync);
+        exec.run(ConfigWrite.command(["--file", "kcminputrc", "--group", "Tablet", "--key", "SyncWithMouse", on ? "true" : "false"])
+                 + "; " + readSync);
     }
     // The built-in panel's output: the first screen named eDP, LVDS or DSI (KWin names DRM
     // outputs by connector).
@@ -164,8 +170,8 @@ Column {
             // KWin keeps the stored OutputUuid otherwise, and the pen returns to that screen at
             // the next login (PEN.md 3.4).
             if (device.vendor > 0) {
-                exec.run("kwriteconfig6 --notify --file kcminputrc --group Libinput --group " + device.vendor + " --group "
-                         + device.product + " --group " + q(penName) + " --key OutputUuid --delete");
+                exec.run(ConfigWrite.command(["--file", "kcminputrc", "--group", "Libinput", "--group", String(device.vendor),
+                                              "--group", String(device.product), "--group", penName, "--key", "OutputUuid", "--delete"]));
             }
         }
     }

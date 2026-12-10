@@ -4,13 +4,15 @@
 import QtQuick
 import org.kde.plasma.workspace.dbus as DBus
 
+import "../components/FusionConfigWrite.js" as ConfigWrite
+
 // Tablet posture policies of quick settings (TABLET 3.3 and 4.6):
 //
 // - Keyboard policy (`keyboardPolicy`): KWin's `[Wayland] InputMethod` per posture. "tablet" (the
 //   default): the Plasma keyboard in tablet posture, none on the laptop (the process stops);
-//   "touch": always (KWin shows it on a touch or pen tap); "never": none. Written with
-//   kwriteconfig6 --notify only when the value differs; `VirtualKeyboardMode` is never written
-//   (it pops an OSD each time, F13).
+//   "touch": always (KWin shows it on a touch or pen tap); "never": none. Written (with
+//   plasma-fusion-config-write, so KWin is told) only when the value differs;
+//   `VirtualKeyboardMode` is never written (it pops an OSD each time, F13).
 // - The on-screen keyboard's state from KWin (org.kde.kwin.VirtualKeyboard on /VirtualKeyboard):
 //   `oskAvailable`, `oskVisible`; `toggleOsk()` shows it now or hides it.
 // - Gesture lock (TABLET2 G1): plasmafusionrc [Tablet] GestureLock; the navigation effect then holds
@@ -97,7 +99,7 @@ Item {
         inputMethod = want;
         console.info("quicksettings: keyboard policy " + keyboardPolicy + ", " + (tablet ? "tablet" : "laptop")
                      + ": InputMethod " + (want === "" ? "off" : "plasma-keyboard"));
-        run("kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod " + quote(want));
+        run(ConfigWrite.command(["--file", "kwinrc", "--group", "Wayland", "--key", "InputMethod", want]));
     }
     onKeyboardPolicyChanged: Qt.callLater(applyKeyboard)
     onPostureKnownChanged: {
@@ -120,7 +122,8 @@ Item {
         "      kwriteconfig6 --file $f --group $p --group Display --key LockBeforeTurnOffDisplay true; rec=\"$rec $p/lock\"; fi",
         "  done",
         "  if [ -z \"$(kreadconfig6 --file kwinrc --group ScreenEdges --key TouchTarget)\" ]; then",
-        "    kwriteconfig6 --notify --file kwinrc --group ScreenEdges --key TouchTarget 20; rec=\"$rec edge\"; fi",
+        "    " + ConfigWrite.command(["--file", "kwinrc", "--group", "ScreenEdges", "--key", "TouchTarget", "20"])
+            + "; rec=\"$rec edge\"; fi",
         "  kwriteconfig6 --file $r --group Tablet --key PostureWritten \"$(echo $rec)\"",
         "else",
         "  for e in $rec; do p=${e%/*}",
@@ -130,7 +133,8 @@ Item {
         "    */lock) [ \"$(kreadconfig6 --file $f --group $p --group Display --key LockBeforeTurnOffDisplay)\" = true ] &&",
         "      kwriteconfig6 --file $f --group $p --group Display --key LockBeforeTurnOffDisplay --delete ;;",
         "    edge) [ \"$(kreadconfig6 --file kwinrc --group ScreenEdges --key TouchTarget)\" = 20 ] &&",
-        "      kwriteconfig6 --notify --file kwinrc --group ScreenEdges --key TouchTarget --delete ;;",
+        "      " + ConfigWrite.command(["--file", "kwinrc", "--group", "ScreenEdges", "--key", "TouchTarget", "--delete"])
+            + " ;;",
         "    esac",
         "  done",
         "  [ -z \"$rec\" ] || kwriteconfig6 --file $r --group Tablet --key PostureWritten --delete",
@@ -287,7 +291,7 @@ Item {
     function setGestureLocked(lock: bool) {
         gestureLocked = lock;
         console.info("quicksettings: gesture lock " + (lock ? "on" : "off"));
-        run("kwriteconfig6 --notify --file plasmafusionrc --group Tablet --key GestureLock " + (lock ? "true" : "false"));
+        run(ConfigWrite.command(["--file", "plasmafusionrc", "--group", "Tablet", "--key", "GestureLock", lock ? "true" : "false"]));
     }
 
     // ---- Rotation lock
@@ -375,7 +379,7 @@ Item {
     function setTabletMode(value: string) {
         tabletModeSetting = value;
         console.info("quicksettings: tablet mode setting " + value);
-        run("kwriteconfig6 --notify --file kwinrc --group Input --key TabletMode " + value);
+        run(ConfigWrite.command(["--file", "kwinrc", "--group", "Input", "--key", "TabletMode", value]));
     }
     function cycleTabletMode() {
         const order = ["auto", "on", "off"];
@@ -387,7 +391,7 @@ Item {
     function setWindowMode(mode: string) {
         windowMode = mode;
         console.info("quicksettings: full-screen apps " + (mode === "fullscreen" ? "on" : "off"));
-        run("kwriteconfig6 --notify --file kwinrc --group Script-plasmafusion-tablet --key WindowMode " + mode, () => {
+        run(ConfigWrite.command(["--file", "kwinrc", "--group", "Script-plasmafusion-tablet", "--key", "WindowMode", mode]), () => {
             DBus.SessionBus.asyncCall({
                 "service": "org.kde.kglobalaccel",
                 "path": "/component/kwin",

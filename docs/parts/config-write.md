@@ -1,0 +1,158 @@
+# Settings writer: changes the running session hears of (issue 291)
+
+Last edited 2026-12-10.
+
+Several parts change a setting that KWin, plasmashell or the navigation effect follow live: they
+write the key and rely on KConfig's change notification, the `org.kde.kconfig.notify`
+`ConfigChanged` signal a `KConfigWatcher` reacts to. They used `kwriteconfig6 --notify`, which
+loses that signal when its CPU is busy: the file has the new value, but nothing running is told
+until it reads the file again. `plasma-fusion-config-write` writes the same file with kwriteconfig6
+and sends the same signal itself, with busctl, which writes it before it exits.
+
+## Why kwriteconfig6 --notify loses it
+
+KConfig 6.32 `KConfig::sync()` writes the file, then `KConfigPrivate::notifyClients()` hands the
+signal to `QDBusConnection::sessionBus().send()`. Qt D-Bus (6.11.2 and 6.12.1,
+`qdbusintegrator.cpp`) only queues it for its manager thread there, and kwriteconfig6
+(`kwriteconfig.cpp`) returns from `main()` right after `sync()`. At exit `~QDBusConnectionManager`
+stops that thread and closes the connections: a signal it has not sent yet is dropped without a
+word. Under strace a lost run's D-Bus thread sends only `Hello` (issue 275's evidence,
+`/mnt/archledger-gp/artifacts/plasma-fusion/2026-12-10-issue-275/`).
+
+Measured on archhost (Arch, KConfig 6.32.0, Qt 6.12.1, systemd 262.2, glib 2.90.2), private bus,
+the sender pinned to one CPU, signals counted with dbus-monitor:
+
+| Sender | Idle CPU | CPU shared with a busy loop | Same, sender at nice 10 |
+|---|---|---|---|
+| `kwriteconfig6 --notify` | 120/120, 119/120 | 67/120, 66/120 | 118/120 (idle CPU, nice 10: 117/120) |
+| `kwriteconfig6`, then `busctl --user emit` | | 120/120, 120/120 | 120/120 |
+| `kwriteconfig6`, then `gdbus emit` | | 120/120, 120/120 | 120/120 |
+| `plasma-fusion-config-write` | | 120/120, 120/120 | 120/120 |
+
+`tests/notify_delivery_test.py` (below): the helper 720 of 720 in six runs of 120 (CPU 0 at
+nice 0 and CPU 5 at nice 10); `kwriteconfig6 --notify` 49/120 and 43/120 (CPU 0), 120/120 and
+119/120 (CPU 5, nice 10), and 25/60 in a 60-round run. In release VMs it lost 14 to 20 % (issue 275).
+
+busctl and gdbus both finish sending in the thread that sends: `busctl emit` (systemd v262.2 and
+v255.4 `verb_emit`) frees its bus with `sd_bus_flush_close_unref`, `gdbus emit` (glib 2.90.2
+`handle_emit`) calls `g_dbus_connection_flush_sync`. busctl is the one used: its arguments are
+positional, so a group name from a device or an app goes through without GVariant text quoting
+(`gdbus emit` needs the body as GVariant text, and its `b'Key'` bytestring adds a NUL, so KConfig
+would see `Key\0`), and every channel already depends on it (Packaging).
+
+## plasma-fusion-config-write
+
+```
+plasma-fusion-config-write [--file FILE] [--group GROUP]... --key KEY [--type TYPE] (--delete | [--] VALUE)
+```
+
+The options are kwriteconfig6's without `--notify` (FILE defaults to `kdeglobals` and GROUP to `KDE`,
+as there); they are handed to kwriteconfig6 unchanged, so the file gets exactly what
+`kwriteconfig6 --notify` wrote. Then, when the write changed the file, it sends what KConfig would
+have sent:
+
+| Part of the signal | What KConfig 6.32 sends | Source |
+|---|---|---|
+| object path | `/FILE`, every character outside `[A-Za-z0-9_/]` as `_` (`plasma-fusion.test-rc` is `/plasma_fusion_test_rc`, `sub/dir/rc` is `/sub/dir/rc`) | `kconfigDBusSanitizePath` (`dbussanitizer_p.h`) |
+| interface, member | `org.kde.kconfig.notify`, `ConfigChanged` | `notifyClients` |
+| body, `a{saay}` | `{GROUP: [KEY]}`; nested groups joined by U+001D (`Libinput\x1d1386\x1d21325\x1dWacom HID 534D Pen`); `<default>` as given; the key as UTF-8 bytes without a NUL | `KConfigGroup` full name, `KConfigWatcher` splits on `\x1d` |
+| nothing | an absolute FILE; a write that leaves the file as it was (the same value again, deleting a key that is not there, an empty key) | `sync()` notifies only dirty entries, never an absolute path |
+
+One kwriteconfig6 call writes one key, so the map has one group with one key. "Changed the file"
+is the file's inode, size, change time or contents differing before and after: KConfig replaces
+the file (QSaveFile), rewrites one the user does not own in place, or removes it when its last key
+goes. Without a session bus (outside a session) nothing is sent, as with kwriteconfig6 there; a
+send that fails on a bus that is there is reported on standard error. Exit status is
+kwriteconfig6's; 2 also for options the helper does not take and for a FILE outside ASCII, with
+`//` or a trailing `/` (KConfig would derive a path the helper cannot match, or none).
+
+Two writers changing the same file at the same moment can make one of them send a notification for
+its unchanged key as well; a reader then reads the file again for nothing.
+
+## Callers
+
+| Part | Writes | How it finds the helper |
+|---|---|---|
+| Quick settings (`TabletPolicy.qml`, `Backend.qml`, `NotificationCentreContent.qml`) | kwinrc `[Wayland] InputMethod`, `[ScreenEdges] TouchTarget` (set and delete), `[Input] TabletMode`, `[Script-plasmafusion-tablet] WindowMode`, `[NightColor] Active`; plasmafusionrc `[Tablet] GestureLock`; plasmanotifyrc `[Applications][<app>] ShowPopups` / `ShowInHistory` | `FusionConfigWrite.command()` |
+| Pen menu (`PenSettings.qml`) | kcminputrc `[ButtonRebinds][TabletTool][<pen>] 331`, `[Tablet] SyncWithMouse`, `[Libinput][<vendor>][<product>][<pen>] OutputUuid` (delete); plasmafusionrc `[Pen] TabletPen`, `TabletPenHold` | `FusionConfigWrite.command()` |
+| Dock (`main.qml`) | kwinrc `[Script-plasmafusion-tablet] TentPosture` | `FusionConfigWrite.command()` |
+| Power tiers (`plasma-fusion-powerfx`) | kdeglobals `[KDE] AnimationDurationFactor` (set, give back, delete), plasmafusionrc `[Power] Tier` | next to the script, then the helper directories |
+| `fusion-config.sh` | every `set_key` (with `--` before the value), the cursor theme when `plasma-apply-cursortheme` fails | `helper_path`, else the source tree's |
+| `fusion-restore.sh` | kwinrc `[Wayland] InputMethod` from the backup | `helper_path`, else the source tree's |
+| `tools/pen/pen-defaults.sh` | kcminputrc button rebind and `SyncWithMouse`, and their restore | the helper directories, else the source tree's |
+
+`packages/common/FusionConfigWrite.js` (a shared library; the build copies it into each package
+that imports it, tools/build-lib/shared-qml.sh) builds the command: `sh -c` running the first
+`plasma-fusion-config-write` in the setup's helper directories, in fusion-config.sh's order
+(`~/.local/libexec/plasma-fusion`, `/usr/local/libexec`, `/usr/libexec`, `/usr/lib`,
+`/run/current-system/sw/libexec`, each `/plasma-fusion`), as quick settings already runs the copy-text
+helper; every argument is one single-quoted word, so a pen's or an app's name reaches the helper
+as it is. Plasma's executable engine runs a command with shell syntax through `/bin/sh -c`
+(KCoreAddons 6.32 `KProcess::setShellCommand`; `#` and `\` are metacharacters there, so the
+`" #N"` comment quick settings' and the pen menu's `Exec.qml` add keeps it a shell command). Exit
+status 127 when no helper is installed.
+
+The helper is staged by `tools/build.d/69-config-write.sh` into
+`$STAGE/.local/libexec/plasma-fusion/` and installed with the other helpers (`/usr/libexec/plasma-fusion`,
+Arch `/usr/lib/plasma-fusion`, NixOS the package's `libexec`, the per-user `--install`
+`~/.local/libexec/plasma-fusion`).
+
+## Packaging
+
+No new dependency: kwriteconfig6 was already required, busctl too (Fedora `Requires:
+/usr/bin/busctl`, Arch `systemd`, Debian, Ubuntu and KDE neon `systemd` in `packaging/debian/control`,
+NixOS's system profile always has systemd), and `stat`, `cksum` and `od` are coreutils (Ubuntu
+26.10's uutils 0.12 included: the identity test passes there). On NixOS the helper is wrapped with
+systemd, KConfig and coreutils on its PATH, as the power tiers are.
+
+Checked in containers (2026-12-10): busctl from `systemd` (Fedora 44 259.10, Arch 262.2, Debian
+testing 262.2, Ubuntu 26.10 261.3, KDE neon 255.4), gdbus from `glib2` (Fedora, Arch) or
+`libglib2.0-bin` (Debian, Ubuntu, neon; not a dependency of `plasma-workspace` there),
+kwriteconfig6 from `kf6-kconfig` (Fedora, neon), `kconfig` (Arch), `libkf6config-bin` (Debian,
+Ubuntu). NixOS from nixpkgs (`systemd` in the system path, `glib.bin` for gdbus), not run.
+
+## Tests
+
+```
+python3 packages/config-write/tests/notify_identity_test.py
+python3 packages/config-write/tests/notify_delivery_test.py [--rounds 60] [--cpu 0] [--nice 0]
+python3 packages/config-write/tests/notify_delivery_test.py --writer kwriteconfig6   # the old writer: fails
+node packages/common/tests/configwrite.test.js
+python3 tools/checks/config-notify-lint.py
+```
+
+- `notify_identity_test.py` (1 s; its own private bus, throw-away HOME; needs dbus-daemon,
+  dbus-monitor, busctl, kwriteconfig6): 24 writes of every kind the callers make and the three
+  kinds KConfig sends nothing for, each from the same starting files once with
+  `kwriteconfig6 --notify` and once with the helper; the object path, interface, member, signature
+  and body bytes (dbus-monitor `--pcap`) and the files written must be the same. A reference write
+  that lost its own signal is run again (up to five times). 24/24 on archhost (KConfig 6.32),
+  Fedora 44, Debian testing, Ubuntu 26.10 (KConfig 6.29) and KDE neon containers.
+- `notify_delivery_test.py` (2 to 5 s): 60 writes of the animation factor, each on a CPU shared with
+  a busy loop, must all reach the bus. Fails with `--writer kwriteconfig6` (numbers above).
+  Timing-based like the release VMs' failures it reproduces; it does not need a quiet machine.
+- `configwrite.test.js`: the command through `sh -c` (and dash where installed) against a stand-in
+  helper: quotes, `$`, backquotes, a newline, a leading dash, text outside ASCII and the `" #N"`
+  comment arrive unchanged; the user's copy before the system's; 127 without one. Run by
+  `tools/build.d/69-config-write.sh` when node is installed.
+- `tools/checks/config-notify-lint.py`: no `--notify` in the code of what the packages install
+  (comments skipped; also across lines, as a QML string built over several lines). On origin/main
+  (ebe3b3ff) it finds the 27 calls this change replaced, 0 after it. Run by
+  `tools/build.d/69-config-write.sh` (`PF_LINTS` as for tools/build.sh's checks); fixtures in
+  `tools/checks/tests/config-notify/`.
+- Callers: quick settings' `tests/tablet_policy_test.py` runs the policy's six writes through
+  Plasma's executable engine and the helper (value and notification); the power tiers'
+  `tests/offline.sh` checks the animation factor's notification both ways; the device tests that
+  run `set_key` (`config-keys-unit.sh`, `launcher-keys-unit.sh`, `shortcut-keys-unit.sh`) use the
+  source tree's helper.
+
+## Not covered
+
+- An upstream fix would belong in kwriteconfig6 (or in KConfig for short-lived processes): make
+  sure the queued signal is written before `main()` returns, for example by a blocking D-Bus round
+  trip after `sync()` (Qt D-Bus has no public flush), or in Qt D-Bus itself, by draining queued
+  sends in `~QDBusConnectionManager`. Not tried. Long-running writers (the settings module, System
+  Settings) are not affected: their D-Bus thread keeps running.
+- Instructions for a person at a terminal (`device.md`, "Reverting a line"; `foundation.md`, the
+  fonts) still name `kwriteconfig6 --notify`: on an idle machine it nearly always arrives, and the
+  helper is not on PATH.

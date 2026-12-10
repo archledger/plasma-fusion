@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The on-screen keyboard's D-Bus replies in TabletPolicy.qml, on a private bus with a stand-in
-KWin.
+KWin, and the settings it writes.
 
 QT_QPA_PLATFORM=offscreen dbus-run-session -- python3 tests/tablet_policy_test.py
 
@@ -11,16 +11,24 @@ handler whenever the reply comes, also after the widget that asked is gone (a pa
 the call was out), and logs what the handler throws. The stand-in KWin answers /VirtualKeyboard
 and /Effects after 400 ms: the state reaches the policy while it is there, and a reply after it
 was destroyed logs no TypeError (2026-10-16 settings-file session: two from quick settings while
-an import removed the bars). Requires PySide6, python3-dbus, python3-gobject and Plasma's D-Bus
-QML module.
+an import removed the bars).
+
+Each setting the policy writes (tablet mode, gesture lock, full-screen apps, the keyboard and the
+touch edge of the tablet posture and their way back) runs through Plasma's executable engine and
+plasma-fusion-config-write, found where the setup puts it (a throw-away HOME with the source
+tree's helper): the file gets the value and the session bus the change notification KConfig sends
+for it (issue 291). Requires PySide6, python3-dbus, python3-gobject, Plasma's D-Bus and
+plasma5support QML modules, dbus-monitor, busctl, kreadconfig6 and kwriteconfig6.
 """
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import types
 
 import dbus
 from PySide6.QtCore import QMetaObject, QUrl, Q_ARG, qInstallMessageHandler
@@ -29,12 +37,28 @@ from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtTest import QTest
 
 here = Path(__file__).resolve().parent
+packages = here.parents[2]
+sys.path.insert(0, str(packages / "config-write/tests"))
+import dbus_capture  # noqa: E402
+
 bus = dbus.SessionBus()
 if bus.name_has_owner("org.kde.KWin") or bus.name_has_owner("org.kde.plasmashell"):
     raise SystemExit("Run on a fresh private bus; refusing a live desktop bus")
 # The policy reads kwinrc and plasmafusionrc when it starts: a scratch configuration.
 scratch = tempfile.TemporaryDirectory(prefix="pf-tablet-policy-")
 os.environ["XDG_CONFIG_HOME"] = scratch.name
+# Its writes go through plasma-fusion-config-write, from where the setup puts the helpers: a
+# throw-away HOME with the source tree's helper in ~/.local/libexec/plasma-fusion.
+home = Path(scratch.name) / "home"
+(home / ".local/libexec/plasma-fusion").mkdir(parents=True)
+shutil.copy2(packages / "config-write/plasma-fusion-config-write", home / ".local/libexec/plasma-fusion")
+os.environ["HOME"] = str(home)
+# TabletPolicy.qml imports the shared FusionConfigWrite.js from ../components, where the build
+# copies it (tools/build-lib/shared-qml.sh): the services and the library, laid out as staged.
+ui = Path(scratch.name) / "ui"
+shutil.copytree(here.parent / "contents/ui/services", ui / "services")
+(ui / "components").mkdir()
+shutil.copy2(packages / "common/FusionConfigWrite.js", ui / "components")
 
 KWIN = r'''
 import sys
@@ -123,7 +147,7 @@ def gone_before_reply(call, *args):
 
 try:
     assert kwin.stdout.readline().strip() == "ready", "the stand-in KWin did not start"
-    source = here.parent / "contents/ui/services/TabletPolicy.qml"
+    source = ui / "services/TabletPolicy.qml"
     component = QQmlComponent(engine, QUrl.fromLocalFile(str(source)))
     policy = component.createWithInitialProperties({"leader": False})
     if policy is None:
@@ -149,6 +173,53 @@ try:
     errors = gone_before_reply("applyOverview", Q_ARG(bool, True))
     check(not errors, "KWin's Overview asked about in tablet posture, the reply after the policy"
           " was destroyed throws nothing (%s)" % errors)
+
+    # The settings it writes: the value in the file, KConfig's notification on the bus.
+    mon = dbus_capture.Monitor(types.SimpleNamespace(address=os.environ["DBUS_SESSION_BUS_ADDRESS"]),
+                               os.path.join(scratch.name, "notify.pcap"), dict(os.environ))
+
+    def read(file, group, key):
+        """The value, "" when empty, None when the key is not there."""
+        out = subprocess.run(["kreadconfig6", "--file", file, "--group", group, "--key", key, "--default", "\x01"],
+                             capture_output=True, text=True).stdout.rstrip("\n")
+        return None if out == "\x01" else out
+
+    def written_and_told(what, act, file, group, key, value):
+        first = mon.mark("begin " + what)
+        act()
+        want = ("/" + file, {group: [key]})
+
+        def told():
+            return any((s.path, dbus_capture.decode_saay(s.body)) == want for s in mon.between(first))
+        wait_for(lambda: read(file, group, key) == value and told(),
+                 "%s: %s [%s] %s is %r (want %r), told: %s"
+                 % (what, file, group, key, read(file, group, key), value, told()), seconds=10)
+        shown = "<not there>" if value is None else value or "<empty>"
+        check(True, "%s: %s [%s] %s = %s, and the bus is told" % (what, file, group, key, shown))
+
+    writer = component.createWithInitialProperties({"leader": False})
+    QTest.qWait(300)
+    written_and_told("tablet mode setting", lambda: QMetaObject.invokeMethod(writer, "setTabletMode", Q_ARG(str, "on")),
+                     "kwinrc", "Input", "TabletMode", "on")
+    written_and_told("gesture lock", lambda: QMetaObject.invokeMethod(writer, "setGestureLocked", Q_ARG(bool, True)),
+                     "plasmafusionrc", "Tablet", "GestureLock", "true")
+    written_and_told("full-screen apps off", lambda: QMetaObject.invokeMethod(writer, "setWindowMode", Q_ARG(str, "windowed")),
+                     "kwinrc", "Script-plasmafusion-tablet", "WindowMode", "windowed")
+    writer.deleteLater()
+    # The leader in tablet posture: the keyboard for the posture and the wider touch edge, and both
+    # back on the laptop.
+    leader = component.createWithInitialProperties({"leader": True, "tablet": False})
+    wait_for(lambda: leader.property("inputMethodKnown"), "the policy did not read the keyboard setting")
+    osk = leader.property("oskDesktop")
+    written_and_told("tablet posture: the keyboard", lambda: leader.setProperty("tablet", True),
+                     "kwinrc", "Wayland", "InputMethod", osk)
+    written_and_told("tablet posture: the touch edge", lambda: None, "kwinrc", "ScreenEdges", "TouchTarget", "20")
+    written_and_told("laptop posture: no keyboard", lambda: leader.setProperty("tablet", False),
+                     "kwinrc", "Wayland", "InputMethod", "")
+    written_and_told("laptop posture: the touch edge back", lambda: None, "kwinrc", "ScreenEdges", "TouchTarget", None)
+    leader.deleteLater()
+    QTest.qWait(100)
+    mon.close()
 finally:
     kwin.terminate()
     kwin.wait(5)
