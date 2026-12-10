@@ -33,12 +33,12 @@ Item {
     // A // inside a string starts no comment, also after an escaped quote.
     property string url: "file:///x // --notify" // expect: notify-writer
     property string escaped: "a\" // " + "--notify" // expect: notify-writer
-    // The fallback of the helper lookup where no helper is installed: allowed in this one form,
-    // the helper's own arguments passed on unchanged, in a file that runs the helper.
+    // The fallback's form in a QML function that runs the helper: still reported. Only the lookup
+    // functions may carry it (config_write() in a script, command() in JavaScript: Command.js).
     function fallback(args) {
         return "sh -c 'for d in \"$HOME/.local/libexec/plasma-fusion\"; do "
             + "if [ -x \"$d/plasma-fusion-config-write\" ]; then exec \"$d/plasma-fusion-config-write\" \"$@\"; fi; done; "
-            + "exec kwriteconfig6 --notify \"$@\"' x " + args;
+            + "exec kwriteconfig6 --notify \"$@\"' x " + args; // expect: notify-writer
     }
     function notTheFallback() {
         run("kwriteconfig6 --notify \"$@\" --file kwinrc"); // expect: notify-writer

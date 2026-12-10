@@ -17,10 +17,14 @@ Findings, one per line as FILE:LINE: RULE message | source:
   notify-writer  a --notify option in code (not in a comment): kwriteconfig6 --notify, also when
                  the option is on a later line of the command (a QML string built over several
                  lines, an argument list); no other program the parts run takes --notify
-Allowed: the fallback of a lookup for the helper, where none is installed, in a file that runs it:
-`kwriteconfig6 --notify "$@"` (in a string `\"$@\"`), the helper's own arguments passed on unchanged
-and nothing after them in that command. Another argument, anything after "$@" or the same text in a
-file without plasma-fusion-config-write is reported (fixtures: tools/checks/tests/config-notify/).
+Allowed: the fallback of the lookup for the helper, where none is installed: `kwriteconfig6 --notify
+"$@"` (in a string `\"$@\"`), the helper's own arguments passed on unchanged and nothing after them
+in that command, once, inside the function that runs the helper: `config_write()` in a script,
+`command()` in JavaScript (FusionConfigWrite.js), from the line that opens it at the start of a
+line to the first `}` at the start of a line; it runs the helper when it names
+plasma-fusion-config-write or a JavaScript constant set to that name. A second fallback there, the
+same text in any other function or file, another argument or anything after "$@" is reported
+(fixtures: tools/checks/tests/config-notify/).
 Comments are skipped: // and /* */ in QML, JavaScript and C++ (strings kept whole, a backslash
 escaping the next character), # in shell, Python and the packaging files (a whole line, or after a
 blank outside quotes; a backslash escapes the next character outside quotes and in double quotes,
@@ -45,6 +49,28 @@ NOTIFY = re.compile(r"(?<![\w-])--notify(?![\w-])")
 HELPER = "plasma-fusion-config-write"
 # The allowed fallback (above): "$@" with both quotes escaped or neither, ending the command.
 FALLBACK = re.compile(r"""\bkwriteconfig6 --notify (\\?)"\$@\1"(?=\s*(?:$|[;'}|&)]))""")
+# The functions that run the helper and may carry its fallback: their first line, by file style.
+LOOKUP = {"hash": re.compile(r"^config_write\(\)\s*\{"), "c": re.compile(r"^function command\(")}
+HELPER_CONSTANT = re.compile(r"""\b(?:const|let|var)\s+(\w+)\s*=\s*["']""" + re.escape(HELPER) + """["']""")
+
+
+def fallback_lines(lines, kind):
+    """The numbers (1-based) of the lines whose fallback is allowed: the first one in each lookup
+    function (LOOKUP) that runs the helper."""
+    names = [re.escape(HELPER)] + [r"\b%s\b" % m.group(1) for m in HELPER_CONSTANT.finditer("\n".join(lines))]
+    runs = re.compile("|".join(names))
+    allowed, i = set(), 0
+    while i < len(lines):
+        if not LOOKUP[kind].match(lines[i]):
+            i += 1
+            continue
+        end = next((j for j in range(i + 1, len(lines)) if lines[j].startswith("}")), len(lines) - 1)
+        if runs.search("\n".join(lines[i:end + 1])):
+            first = next((j for j in range(i, end + 1) if FALLBACK.search(lines[j])), None)
+            if first is not None:
+                allowed.add(first + 1)
+        i = end + 1
+    return allowed
 
 
 def strip_hash_comments(text, python=False):
@@ -122,12 +148,13 @@ def main(argv):
         else:
             python = f.suffix == ".py" or (text.startswith("#!") and "python" in text.split("\n", 1)[0])
             code = strip_hash_comments(text, python)
-        runs_helper = HELPER in code
+        lines = code.split("\n")
+        allowed = fallback_lines(lines, kind)
         path = str(f.resolve())
         rel = os.path.relpath(path, ROOT) if path.startswith(ROOT + os.sep) else str(f)
-        for number, line in enumerate(code.split("\n"), 1):
-            if runs_helper:
-                line = FALLBACK.sub("", line)
+        for number, line in enumerate(lines, 1):
+            if number in allowed:
+                line = FALLBACK.sub("", line, count=1)
             if NOTIFY.search(line):
                 findings.append((rel, number, path))
     for rel, line, path in findings:
