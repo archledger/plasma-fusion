@@ -467,7 +467,7 @@ style_record() {
   return 1
 }
 current_kf_version() {
-  local db=${DB:-} prog out line v='' cached_key='' cached_v='' key=''
+  local db=${DB:-} prog out line d v='' cached_key='' cached_v='' key=''
   REPLY=
   [ -n "$db" ] || return 1
   db_tool "$db" || return 1
@@ -494,14 +494,15 @@ current_kf_version() {
       if [ -n "$out" ]; then
         v=${out#* }; v=${v#*:}; v=${v%%-*}
       fi ;;
+    # Every installed version, once (kf_at_least needs each to qualify): binaries of one source
+    # at two versions mid-upgrade, two instances in the rpm database, two in a Nix closure.
     dpkg)
       out=$(LC_ALL=C timeout 3 "$prog" -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n' 2>/dev/null) || out=''
       while IFS= read -r line; do
         case $line in
           "installed kf6-kconfig="* | "installed kconfig="*)
-            v=${line#*=}; v=${v#*:}; [[ $v != *-* ]] || v=${v%-*}
-            [[ $v == [6-9].[0-9]* ]] && break
-            v='' ;;
+            d=${line#*=}; d=${d#*:}; [[ $d != *-* ]] || d=${d%-*}
+            [[ $d == [6-9].[0-9]* ]] && [[ ,$v, != *",$d,"* ]] && v+=${v:+,}$d ;;
         esac
       done <<<"$out" ;;
     nix)
@@ -510,12 +511,15 @@ current_kf_version() {
         line=${line##*/}; line=${line#*-}
         case $line in
           kf6-kconfig-[6-9].[0-9]* | kconfig-[6-9].[0-9]*)
-            v=${line#*config-}; v=${v%%-*}; break ;;
+            d=${line#*config-}; d=${d%%-*}
+            [[ ,$v, == *",$d,"* ]] || v+=${v:+,}$d ;;
         esac
       done <<<"$out" ;;
   esac
   if [ "$db" = rpm ] && [ -n "$out" ]; then
-    IFS= read -r v <<<"$out"
+    while IFS= read -r d; do
+      [ -n "$d" ] && [[ ,$v, != *",$d,"* ]] && v+=${v:+,}$d
+    done <<<"$out"
   fi
   if [ "$DRY" = 0 ] && [ -n "${STAMP:-}" ] && [ -n "$key" ] && [ -n "$v" ]; then
     [ -d "$GATE" ] || mkdir -p "$GATE" 2>/dev/null

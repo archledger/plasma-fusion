@@ -144,6 +144,47 @@ check "greeter-apply: two newer KDE Frameworks versions keep PlasmaFusion" \
 check "greeter-apply: two KDE Frameworks versions, one older, fall back to Breeze" \
   [ "$(greeter_kf list-older 6.31.0,6.33.0)" = Breeze ]
 
+# 2c3. The same through the package probes (no PF_GREETER_*_VERSION): every KConfig version the
+# database reports counts. Fake rpm and nix-store tools; SYSBIN has none of the real ones.
+KF_RPM1=$BASE/kf-rpm-one KF_RPM2=$BASE/kf-rpm-two KF_NIX2=$BASE/kf-nix-two
+mkdir -p "$KF_RPM1" "$KF_RPM2" "$KF_NIX2"
+kf_fake_rpm() { # DIR KCONFIG-VERSION...: rpm -q --qf '%{VERSION}\n' PKG, one line per instance
+  printf '%s\n' "${@:2}" >"$1/kconfig-versions"
+  cat >"$1/rpm" <<'EOF'
+#!/bin/bash
+case ${*: -1} in
+  kf6-kconfig) cat "$(dirname "$0")/kconfig-versions" ;;
+  qt6-qtbase) echo 6.12.1 ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$1/rpm"
+}
+kf_fake_rpm "$KF_RPM1" 6.33.0
+kf_fake_rpm "$KF_RPM2" 6.33.0 6.31.0
+cat >"$KF_NIX2/nix-store" <<'EOF'
+#!/bin/bash
+printf '%s\n' /nix/store/11111111111111111111111111111111-qtbase-6.12.1 \
+  /nix/store/33333333333333333333333333333333-kconfig-6.33.0 \
+  /nix/store/44444444444444444444444444444444-kconfig-6.31.0
+EOF
+chmod +x "$KF_NIX2/nix-store"
+greeter_probe() { # NAME BIN: the widget style written, versions from the package tools in BIN
+  local out=$BASE/greeter-out-probe-$1 rc=0
+  env -i PATH="$2:$GBIN:$SYSBIN" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen \
+    XDG_DATA_DIRS="$GDATA" QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
+    bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$out" \
+    --data-dir "$GDATA" >"$BASE/greeter-probe-$1.log" 2>&1 || rc=$?
+  [ "$rc" = 0 ] || { echo "exit $rc"; return 0; }
+  kreadconfig6 --file "$out/config/kdeglobals" --group KDE --key widgetStyle --default unset
+}
+check "greeter-apply: rpm reports KConfig 6.33.0 only: PlasmaFusion" \
+  [ "$(greeter_probe rpm-one "$KF_RPM1")" = PlasmaFusion ]
+check "greeter-apply: rpm reports KConfig 6.33.0 and 6.31.0: Breeze" \
+  [ "$(greeter_probe rpm-two "$KF_RPM2")" = Breeze ]
+check "greeter-apply: a Nix closure with KConfig 6.33.0 and 6.31.0: Breeze" \
+  [ "$(greeter_probe nix-two "$KF_NIX2")" = Breeze ]
+
 # 2d. Even with defaults declaring PlasmaFusion, missing/stale plugin forces Breeze
 OUT_PROBE=$BASE/greeter-out-probe
 rc_probe=0
@@ -470,6 +511,30 @@ check "fusion-config: two newer KDE Frameworks versions keep PlasmaFusion" \
   [ "$(fc_kf list-newer 6.32.0,6.33.0)" = PlasmaFusion ]
 check "fusion-config: two KDE Frameworks versions, one older, fall back to Breeze" \
   [ "$(fc_kf list-older 6.31.0,6.33.0)" = Breeze ]
+fc_probe() { # NAME BIN: widgetStyle after apply_widget_style, versions from the tools in BIN
+  local h=$BASE/home-fc-probe-$1 rc=0
+  mkdir -p "$h/.config/kdedefaults"
+  kwriteconfig6 --file "$h/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle \
+    PlasmaFusion
+  env -i PATH="$2:$RBIN:$SYSBIN" LC_ALL=C.UTF-8 HOME="$h" XDG_CONFIG_HOME="$h/.config" \
+    XDG_STATE_HOME="$h/.local/state" XDG_CONFIG_DIRS="$h/.config/kdedefaults" \
+    XDG_DATA_DIRS="$BASE/fc-data" QT_PLUGIN_PATH="$BASE/fc-plug" PF_STYLE_SYSTEM_PLUGINS="" \
+    bash -c '
+    set -euo pipefail
+    . "$1"
+    CONFIG=$XDG_CONFIG_HOME DRY=0 CHANGES=0
+    apply_widget_style
+    ' _ "$FC_LIB" >"$BASE/fc-probe-$1.log" 2>&1 || rc=$?
+  [ "$rc" = 0 ] || { echo "exit $rc"; return 0; }
+  LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$h/.config" XDG_CONFIG_DIRS="$h/.config/kdedefaults" \
+    kreadconfig6 --file kdeglobals --group KDE --key widgetStyle --default unset
+}
+check "fusion-config: rpm reports KConfig 6.33.0 only: PlasmaFusion" \
+  [ "$(fc_probe rpm-one "$KF_RPM1")" = PlasmaFusion ]
+check "fusion-config: rpm reports KConfig 6.33.0 and 6.31.0: Breeze" \
+  [ "$(fc_probe rpm-two "$KF_RPM2")" = Breeze ]
+check "fusion-config: a Nix closure with KConfig 6.33.0 and 6.31.0: Breeze" \
+  [ "$(fc_probe nix-two "$KF_NIX2")" = Breeze ]
 
 # 3h. kf_at_least itself: numeric, same major version, every listed version, plain numbers only;
 # and the same function in the login check, fusion-config.sh and greeter-apply.sh.

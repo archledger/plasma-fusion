@@ -718,12 +718,17 @@ style_pkg_version() {
     rpm_pkg=kf6-kconfig pac_pkg=kconfig dpkg_re='installed (kf6-kconfig|kconfig)=' nix_re='(kf6-kconfig|kconfig)-[6-9]\.[0-9]'
   fi
   if command -v rpm >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" rpm -q --qf '%{VERSION}\n' "$rpm_pkg" 2>/dev/null) && [ -n "$out" ]; then
-    IFS= read -r v <<<"$out"
+    # KConfig: every installed instance, once (kf_at_least needs each to qualify); Qt: the first.
+    while IFS= read -r d; do
+      [ -n "$d" ] || continue
+      [[ ,$v, == *",$d,"* ]] || v+=${v:+,}$d
+      [ "$kind" = kf ] || break
+    done <<<"$out"
   elif command -v pacman >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" pacman -Q "$pac_pkg" 2>/dev/null) && [ -n "$out" ]; then
     v=${out#* }; v=${v#*:}; v=${v%%-*}
   elif command -v dpkg-query >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" dpkg-query -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n' 2>/dev/null); then
     # Every installed version, once: binaries of one source at two versions (a half-done upgrade)
-    # give a list, which never matches one build.
+    # give a list, which never matches one Qt build; for KDE Frameworks every one has to qualify.
     while IFS= read -r line; do
       [[ $line =~ ^$dpkg_re ]] || continue
       d=${line#*=}; d=${d#*:}; [[ $d != *-* ]] || d=${d%-*}
@@ -736,8 +741,10 @@ style_pkg_version() {
       line=${line##*/}; line=${line#*-}
       if [[ $line =~ ^$nix_re ]]; then
         n=${line%%-[0-9]*}
-        v=${line#"$n"-}; v=${v%%-*}
-        break
+        d=${line#"$n"-}; d=${d%%-*}
+        # KConfig: every version in the closure, once; Qt: the first.
+        [[ ,$v, == *",$d,"* ]] || v+=${v:+,}$d
+        [ "$kind" = kf ] || break
       fi
     done <<<"$out"
   fi

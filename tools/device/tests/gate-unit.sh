@@ -1478,6 +1478,65 @@ check "s15: a leading zero in the major version: still a KDE Frameworks update" 
 unset PF_GATE_KF_VERSION
 XDGDATA=
 
+# s16: every installed KDE Frameworks version, through the gate's own probe (no PF_GATE_KF_VERSION):
+# a database that reports KConfig 6.33.0 and 6.31.0 (two binaries or instances mid-upgrade) for a
+# style built against 6.32.0 keeps it off; 6.33.0 alone keeps it on. rpm, dpkg and Nix.
+mkdir -p "$BASE/s16-data/plasma-fusion/built-against"
+printf 'kf=6.32.0\nqt=6.11.2\n' >"$BASE/s16-data/plasma-fusion/built-against/style"
+XDGDATA=$BASE/s16-data:$BASE/xdg-data
+# rpm -q: every installed instance of a package, one line each (s6-rpm prints the first only).
+cat >"$BASE/s16-rpm" <<'EOF'
+#!/bin/bash
+d=$(dirname "$0")
+qf=$3
+shift 3
+rc=0
+for p in "$@"; do
+  lines=$(grep "^$p=" "$d/s16-versions")
+  if [ -z "$lines" ]; then echo "package $p is not installed"; rc=$((rc + 1)); continue; fi
+  case $qf in
+    *'%{NAME}='*) printf '%s\n' "$lines" ;;
+    *) printf '%s\n' "$lines" | sed 's/^[^=]*=//' ;;
+  esac
+done
+exit $rc
+EOF
+chmod +x "$BASE/s16-rpm"
+s16_home() { # NAME: a fresh home with the style on
+  make_home "$BASE/s16-$1"
+  kwd kdeglobals KDE widgetStyle PlasmaFusion
+}
+RPM=$BASE/s16-rpm
+cp "$BASE/versions" "$BASE/s16-versions" && echo 'kf6-kconfig=6.33.0' >>"$BASE/s16-versions"
+s16_home rpm1
+gate deploy >/dev/null 2>&1
+check "s16: rpm: KConfig 6.33.0 alone keeps the style" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+echo 'kf6-kconfig=6.31.0' >>"$BASE/s16-versions"
+s16_home rpm2
+gate deploy >/dev/null 2>&1
+check "s16: rpm: KConfig 6.33.0 and 6.31.0 keep the style off" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+# deploy logs no reasons; the next login does (its KDE Frameworks from deploy's cache).
+gate login
+check "s16: rpm: the login names both versions" \
+  grep -q 'why: .*installed KF is 6.33.0,6.31.0' "$H/.local/state/plasma-fusion/gate.log"
+RPM='' FAKEBIN=$FB/dpkg ROOT=$BASE/root-dpkg-s16
+s16_home dpkg
+dpkg_status 6.7.4
+printf '%s\n' 'installed kf6-kconfig=6.33.0-1' 'installed kf6-kconfig=6.31.0-1' >>"$FB/dpkg/lines"
+gate deploy >/dev/null 2>&1
+check "s16: dpkg: KConfig binaries at 6.33.0 and 6.31.0 keep the style off" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+RPM='' FAKEBIN='' ROOT=$BASE/root-nix-s16
+s16_home nix
+nix_system 1 6.6.6 qtbase-6.11.2 qtdeclarative-6.11.2 kconfig-6.33.0 kconfig-6.31.0
+gate deploy >/dev/null 2>&1
+check "s16: Nix: a closure with KConfig 6.33.0 and 6.31.0 keeps the style off" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
+XDGDATA=
+
 # s9: Debian (dpkg): Qt's upstream version there is 6.11.2+dfsg (a repacked tarball), which is the
 # Qt 6.11.2 the style was built against: the style stays on. A record of another Qt still refuses.
 make_home "$BASE/s9"

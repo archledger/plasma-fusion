@@ -135,16 +135,17 @@ Every place that decides whether `PlasmaFusion` may be used (the login check, `f
 
 - **Qt:** the installed version must be the recorded one (a Debian repack suffix such as `+dfsg`
   aside; `docs/parts/gate.md`).
-- **KDE Frameworks:** the installed KConfig must be the recorded release or a later one of the
-  same major version (`kf=6.32.0` runs with 6.32.0, 6.33.0, 6.100.0; not with 6.31.0 or 7.0.0).
-  KDE's Frameworks policy: "KDE Frameworks maintain the binary compatibility through their
-  lifetime", lifted only "during major version transition" (community.kde.org/Frameworks/Policies,
-  read 2026-12-10). The style links only the Frameworks' public libraries (`KF6::ConfigCore`,
+- **KDE Frameworks:** the installed KConfig must be the recorded release or a later one of the same
+  major version (`kf=6.32.0` runs with 6.32.0, 6.33.0, 6.100.0; not with 6.31.0 or 7.0.0). KDE's
+  Frameworks policy: "KDE Frameworks maintain the binary compatibility through their lifetime",
+  lifted only "during major version transition" (community.kde.org/Frameworks/Policies, read
+  2026-12-10). The style links only the Frameworks' public libraries (`KF6::ConfigCore`,
   `KF6::ColorScheme`, `KF6::WindowSystem`, `src/CMakeLists.txt`) and includes only their public
-  headers, so a later release runs a build made against an earlier one; an earlier one may lack
-  a symbol the build uses. With two versions installed at once (Debian binaries mid-upgrade),
-  every one has to qualify. Before #300 the comparison was exact, so every monthly Frameworks
-  release switched the style to Breeze until a rebuild.
+  headers, so a later release runs a build made against an earlier one; an earlier one may lack a
+  symbol the build uses. Every KConfig version the package database reports counts, and every one
+  has to qualify: Debian binaries of one source mid-upgrade, two instances in the rpm database, two
+  in a Nix closure (pacman reports one). Before #300 the comparison was exact, so every monthly
+  Frameworks release switched the style to Breeze until a rebuild.
 
 The bash scripts share one function, `kf_at_least`, kept identical in the three
 (`tools/tests/gate_style_test.sh` compares them); the pacman hook uses pacman's `vercmp` and says

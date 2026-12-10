@@ -250,8 +250,9 @@ login, then a newer KDE Frameworks that keeps the style and an older one that do
 unreadable record and a matching rebuild), `s11` (a Plasma-only update asks no package database for
 KDE Frameworks), `s12` (only the style held while the versions still have to be recorded), `s13`
 (pacman), `s14` (an untested series) and the last checks of `s9` (dpkg: two Qt versions, `+really`),
-`s15` (KDE Frameworks 7). The pacman hook: `tools/tests/packages/arch-hook-unit.sh`, and `arch.sh`
-runs the installed hook against Arch's own database.
+`s15` (KDE Frameworks 7), `s16` (two KConfig versions through the rpm, dpkg and Nix probes). The
+pacman hook: `tools/tests/packages/arch-hook-unit.sh`, and `arch.sh` runs the installed hook against
+Arch's own database.
 
 ### Package updates with new settings
 
