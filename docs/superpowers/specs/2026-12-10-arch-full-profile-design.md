@@ -134,20 +134,37 @@ to update.
 - **Packages:** `kwin-fusion` from the fork's signed tag; the seven `plasma-fusion` packages built
   against `kwin-fusion` (the compiled parts link the fork, as the Fedora full build does with
   `--with full`); the `plasma-fusion-full` metapackage.
+- **Telling full builds from stock ones:** the seven packages have the same names as the stock AUR
+  packages, so a stock build of the same `pkgver` would satisfy a plain dependency. The full
+  repository's builds therefore carry a `pkgrel` the AUR never uses, and `plasma-fusion-full`
+  depends on each of them at that exact `pkgver-pkgrel` (the scheme is left to the builder, checked
+  with `vercmp`); `install.sh --full` replaces any installed stock build.
 - **Publishing when Arch moves:** a scheduled job compares Arch's `[extra]` with the Qt and Plasma
-  our live packages were built against. When Arch moves, it publishes the matching candidate if
+  our live packages were built against. When Arch moves Qt, it publishes the matching candidate if
   one passed the Arch lane, else it rebuilds the same source against the new `[extra]` (a higher
-  `pkgrel`) and publishes that without a lane run (owner's decision 2).
+  `pkgrel`) and publishes that without a lane run: this exemption covers Qt moves only (owner's
+  decision 2). A Plasma bugfix within the series needs nothing (the series pin), a new Plasma
+  series waits for a release that passed the lanes, and any other move that needs a rebuild (a
+  library's new soname, for example) goes through the Arch lane first.
 - **Pins instead of `IgnorePkg`:**
-  - `kwin-fusion` depends on the exact Qt it was built with (the Qt version, any Arch `pkgrel`),
-    because KWin uses Qt's private interfaces.
-  - `plasma-fusion-full` pins the Plasma series (for 6.8: `>= 6.8.0` and `< 6.9`), so Arch's
-    bugfix releases install alongside our KWin and only a new series waits for our release (owner's
-    decision 1).
+  - `kwin-fusion` depends on the exact Qt version it was built with (any Arch `pkgrel`) for every
+    Qt module it depends on (today `qt6-base`, `qt6-declarative`, `qt6-wayland`, `qt6-svg` and
+    `qt6-5compat`; Arch moves them together), because KWin uses Qt's private interfaces. The
+    compiled Plasma Fusion packages pin their own Qt modules the same way.
+  - `kwin-fusion` and `plasma-fusion-full` pin the Plasma series (for 6.8: `>= 6.8.0` and `< 6.9`)
+    with versioned dependencies on the Plasma packages KWin is built against and on
+    `plasma-workspace`, so Arch's bugfix releases install alongside our KWin and only a new series
+    waits for our release (owner's decision 1).
 - **Signing:** a key made only for this repository, stored as an encrypted GitHub Actions secret
-  (never the owner's release key; revocable and replaceable). The installer imports it by a
-  fingerprint written into `install.sh` and locally signs it (`pacman-key --lsign-key`). The Copr
-  API token for unattended candidate builds is stored the same way (owner's decision 3).
+  (never the owner's release key; revocable and replaceable). The Copr API token for unattended
+  candidate builds is stored the same way (owner's decision 3).
+  - The secrets are never available where source is built or package scripts run. Build jobs have
+    no secrets and hand their packages over as artifacts; a separate publish job, limited to the
+    protected branch through a GitHub environment, checks the artifacts (names, versions, the
+    commit they came from) and only then signs and publishes them.
+  - The installer carries the armored public key in the repository (as it does
+    `.github/release-signing-key.asc`), checks its fingerprint, adds it with `pacman-key --add`
+    and locally signs it (`pacman-key --lsign-key`); a fingerprint alone is not key material.
 
 ### C. Installer and status
 
@@ -168,11 +185,12 @@ to update.
 - It runs on every fork candidate (tag day), against `kde-unstable` at each beta, and before every
   Plasma Fusion release. The lanes need archhost (KVM and the provisioned images): they are started
   there by a per-user timer or by the coordinator, never by a system-wide service.
-- **Fork update** (owner's decision 2): new fork source ships as `kwin-fusion` and the metapackage
-  once the Arch and Fedora full-profile lanes pass and the owner approves, without a full Plasma
-  Fusion release. This replaces `docs/full-profile.md`'s "the pin moves only through a release"
-  for both systems; a new Plasma series that Plasma Fusion itself must support still comes with a
-  Plasma Fusion release.
+- **Fork update** (owner's decision 2): new fork source ships as `kwin-fusion`, the seven Plasma
+  Fusion packages rebuilt against it (same version, higher `pkgrel`, since the compiled parts link
+  KWin) and the metapackage, once the Arch and Fedora full-profile lanes pass and the owner
+  approves, without a full Plasma Fusion release. This replaces `docs/full-profile.md`'s "the pin
+  moves only through a release" for both systems; a new Plasma series that Plasma Fusion itself
+  must support still comes with a Plasma Fusion release.
 - **Rebuild** (owner's decision 2): unchanged, already-published source rebuilt against a new Qt is
   published without a lane run, as Arch rebuilds its own `kwin`.
 - The first public Arch full release ships only after the lane passes and the owner approves.
