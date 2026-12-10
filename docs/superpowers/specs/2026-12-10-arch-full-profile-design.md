@@ -143,14 +143,21 @@ to update.
   our live packages were built against. When Arch moves Qt, it publishes the matching candidate if
   one passed the Arch lane, else it rebuilds the same source against the new `[extra]` (a higher
   `pkgrel`) and publishes that without a lane run: this exemption covers Qt moves only (owner's
-  decision 2). A Plasma bugfix within the series needs nothing (the series pin), a new Plasma
-  series waits for a release that passed the lanes, and any other move that needs a rebuild (a
-  library's new soname, for example) goes through the Arch lane first.
+  decision 2). A Plasma bugfix within the series needs no new KWin (the series pin), but parts
+  whose built-against record names a changed Plasma library (the decoration's KDecoration) need a
+  rebuild of unchanged source: like any rebuild other than Qt's, it goes through the Arch lane
+  first, as a candidate built ahead against Arch's testing repositories so it is ready when Arch
+  moves; until it is published the login check keeps that part off, as it does for stock users.
+  A new Plasma series waits for a release that passed the lanes, and a library's new soname is
+  another rebuild through the lane.
 - **Pins instead of `IgnorePkg`:**
   - `kwin-fusion` depends on the exact Qt version it was built with (any Arch `pkgrel`) for every
     Qt module it depends on: those Arch's own `kwin` lists (for `kwin 6.8.4-1`: `qt6-5compat`,
-    `qt6-base`, `qt6-declarative`, `qt6-svg` and `qt6-tools`; Arch moves them together), because
-    KWin uses Qt's private interfaces. The compiled Plasma Fusion packages pin their own Qt
+    `qt6-base`, `qt6-declarative`, `qt6-svg` and `qt6-tools`; Arch moves them together), and any
+    other Qt package whose libraries KWin links, which a build check compares with the pins
+    (checked 2026-12-10: KWin's Qt libraries all come from `qt6-base`, `qt6-declarative` and
+    `qt6-svg`; `libQt6WaylandClient` is part of `qt6-base` 6.12), because KWin uses Qt's private
+    interfaces. The compiled Plasma Fusion packages pin their own Qt
     modules the same way.
   - The Plasma series is pinned (for 6.8: `>= 6.8.0` and `< 6.8.80`; KDE numbers the next series'
     pre-releases from x.y.80, so 6.9's betas, 6.8.90 and 6.8.91, stay out): `kwin-fusion` with
@@ -165,6 +172,13 @@ to update.
     no secrets and hand their packages over as artifacts; a separate publish job, limited to the
     protected branch through a GitHub environment, checks the artifacts (names, versions, the
     commit they came from) and only then signs and publishes them.
+  - Provenance: the build's inputs are pinned (the container image by digest, the source by
+    commit, the fork by its signed tag), and the build job records a GitHub build-provenance
+    attestation for each package. The publish job accepts packages only from its own workflow
+    run's build job and verifies each attestation (the package's digest, the workflow and the
+    commit) before signing. This proves which pinned build produced a package; it cannot catch a
+    compromised package inside Arch's own repositories, which would affect Arch's own builds the
+    same way.
   - The installer carries the armored public key in the repository (as it does
     `.github/release-signing-key.asc`), checks its fingerprint, adds it with `pacman-key --add`
     and locally signs it (`pacman-key --lsign-key`); a fingerprint alone is not key material.
@@ -176,7 +190,11 @@ to update.
   `plasma-fusion-full`, which replaces `kwin` (conflicts and provides) and the stock
   `plasma-fusion` packages; records the stock KWin for the restore.
 - **`install.sh --full-restore` on Arch:** removes the repository and the key, puts stock `kwin`
-  and stock Plasma Fusion back, and removes the record.
+  and stock Plasma Fusion back, and removes the record. Stock Plasma Fusion is built from the AUR
+  first; because the full builds' `pkgrel` is deliberately higher than any AUR build's, putting
+  it back is an explicit downgrade of all seven packages (installed from the built files, which
+  pacman accepts with a warning), checked afterwards: every one of the seven must be at an AUR
+  `pkgrel` and `kwin` must be Arch's own, or the restore stops and says what is left.
 - **`install.sh update`:** `pacman -Syu`.
 - **`plasma-fusion status`:** reports the profile on Arch as it does on Fedora (the `PROFILE`
   marker and the KWin's advertised capabilities).
