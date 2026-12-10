@@ -4,12 +4,15 @@
 """Settings are not written with `kwriteconfig6 --notify` (docs/parts/config-write.md, issue 291).
 
   tools/checks/config-notify-lint.py [--warn] [--tests [--allow FILE]] [PATH...]
+      (options before the PATHs; a PATH that does not exist, an unknown option or --allow
+      without --tests is a usage error, exit 2)
       default PATH: what the packages install (packages/, tools/device, tools/pen, tools/system,
       tools/plasma-fusion, scripts/, packaging/), test folders left out
       --tests: the test code instead (issue 295): every folder named tests, test or vsession
-      below packages/, generators/, tools/ and design/, except the lints' fixture folders (the
-      folders in tools/checks/tests); a PATH given is then read whole. Its deliberate uses of the
-      old writer are listed in FILE (default tools/checks/config-notify-allow.txt, below).
+      below packages/, generators/, tools/, design/, scripts/ and packaging/, except the lints'
+      fixture folders (the folders in tools/checks/tests); a PATH given is then read whole. Its
+      deliberate uses of the old writer are listed in FILE (default
+      tools/checks/config-notify-allow.txt, below).
 
 kwriteconfig6 hands KConfig's change notification to Qt D-Bus's sending thread and exits right
 after the write, so a notification that thread has not sent yet is lost: the file has the new
@@ -26,14 +29,17 @@ Findings, one per line as FILE:LINE: RULE message | source:
   notify-writer  a --notify option in code (not in a comment): kwriteconfig6 --notify, also when
                  the option is on a later line of the command (a QML string built over several
                  lines, an argument list); no other program the parts run takes --notify
-  notify-allow   (--tests) an entry of the allowlist that matches no notify-writer line (stale)
-                 or has no reason, a reason without an entry, a line that is not an entry
+  notify-allow   (--tests) an entry of the allowlist that matches no notify-writer line (stale;
+                 also a second entry for a line that occurs once) or has no reason, a reason
+                 without an entry, a line that is not an entry
+  notify-encoding  a file this check reads that is not UTF-8: it cannot be checked
 The allowlist (--tests only; what the packages install has none): the tests that compare with the
-old writer on purpose. One entry per line, `PATH: LINE`, PATH relative to the repository and LINE
-the line's text with the blanks around it trimmed, then an indented line saying why; # comments and
-blank lines between entries. A notify-writer line whose file and trimmed text match an entry is not
-reported; identical lines in that file all match it. With a PATH, only the entries of the files
-below it can be stale. A missing default file lists nothing.
+old writer on purpose. One entry per occurrence, `PATH: LINE`, PATH relative to the repository and
+LINE the line's text with the blanks around it trimmed, then an indented line saying why; #
+comments and blank lines between entries. An entry covers one notify-writer line whose file and
+trimmed text it names: a file that has the line twice needs it listed twice, and a copy beyond the
+entries is reported. With a PATH, only the entries of the files below it can be stale. A missing
+default file lists nothing.
 Allowed: the fallback of the lookup for the helper, where none is installed: `kwriteconfig6 --notify
 "$@"` (in a string `\"$@\"`), the helper's own arguments passed on unchanged and nothing after them
 in that command, once, inside the function that runs the helper: `config_write()` in a script,
@@ -70,7 +76,7 @@ SKIP_DIRS = TEST_DIRS | {"node_modules", "__pycache__", ".git"}
 # --tests: where the test folders are; the folder whose subfolders hold the lints' fixtures, which
 # have --notify on purpose (tools/checks/tests/run.sh, read itself, compares each lint with them);
 # the allowlist.
-TEST_ROOTS = ["packages", "generators", "tools", "design"]
+TEST_ROOTS = ["packages", "generators", "tools", "design", "scripts", "packaging"]
 FIXTURES = ("tools", "checks", "tests")
 ALLOWLIST = os.path.join(ROOT, "tools", "checks", "config-notify-allow.txt")
 C_STYLE = {".qml", ".js", ".mjs", ".cpp", ".cc", ".c", ".h", ".hpp"}
@@ -213,15 +219,15 @@ def real_rel(path):
 
 
 def read_allowlist(path):
-    """The allowlist (above): {(PATH, LINE): [entry's line number, matched]} and its problems as
-    (line number, message)."""
+    """The allowlist (above): {(PATH, LINE): [the line numbers of its entries, one per occurrence
+    of the line]} and its problems as (line number, message)."""
     entries, problems, pending = {}, [], None
     for number, line in enumerate(pathlib.Path(path).read_text(encoding="utf-8").split("\n"), 1):
         if line[:1].isspace() and line.strip():
             if pending is None:
                 problems.append((number, "a reason without an entry above it"))
             else:
-                entries[pending[1]] = [pending[0], False]
+                entries.setdefault(pending[1], []).append(pending[0])
                 pending = None
             continue
         if pending is not None:
@@ -239,18 +245,34 @@ def read_allowlist(path):
     return entries, problems
 
 
+def usage(message):
+    print(f"config-notify-lint: {message}", file=sys.stderr)
+    return 2
+
+
 def main(argv):
     warn = tests = False
     allow_path, allow_given = ALLOWLIST, False
-    while argv and argv[0] in ("--warn", "--tests", "--allow"):
-        if argv[0] == "--allow":
-            if len(argv) < 2:
-                print("config-notify-lint: --allow needs a FILE", file=sys.stderr)
-                return 2
-            allow_path, allow_given, argv = argv[1], True, argv[2:]
-            continue
-        warn, tests = warn or argv[0] == "--warn", tests or argv[0] == "--tests"
-        argv = argv[1:]
+    args, argv = list(argv), []
+    while args:
+        arg = args.pop(0)
+        if arg.startswith("--") and argv:
+            return usage(f"{arg}: options go before the PATHs")
+        if arg == "--allow":
+            if not args:
+                return usage("--allow needs a FILE")
+            allow_path, allow_given = args.pop(0), True
+        elif arg in ("--warn", "--tests"):
+            warn, tests = warn or arg == "--warn", tests or arg == "--tests"
+        elif arg.startswith("--"):
+            return usage(f"{arg}: no such option")
+        else:
+            argv.append(arg)
+    if allow_given and not tests:
+        return usage("--allow needs --tests")
+    for path in argv:
+        if not os.path.exists(path):
+            return usage(f"{path}: no such PATH")
     entries, allow_problems = {}, []
     if tests and (allow_given or os.path.exists(allow_path)):
         try:
@@ -262,14 +284,20 @@ def main(argv):
         found = files(argv, SKIP_DIRS - TEST_DIRS) if argv else test_files()
     else:
         found = files(argv or [os.path.join(ROOT, d) for d in SHIPPED if os.path.exists(os.path.join(ROOT, d))])
-    findings = []
+    findings, seen = [], {}
     for f in found:
         kind = style(f)
         if kind is None:
             continue
         try:
             text = f.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except UnicodeDecodeError:
+            # Unread, it could hide a writer.
+            path = str(f.resolve())
+            rel = os.path.relpath(path, ROOT) if path.startswith(ROOT + os.sep) else str(f)
+            findings.append((rel, 1, path, "notify-encoding not UTF-8: this check cannot read it"))
+            continue
+        except OSError:
             continue
         if kind == "c":
             code = qmlscan.strip_comments(text)
@@ -286,11 +314,13 @@ def main(argv):
                 line = FALLBACK.sub("", line, count=1)
             if not NOTIFY.search(line):
                 continue
-            entry = entries.get((real_rel(path), raw[number - 1].strip())) if tests else None
-            if entry is not None:
-                entry[1] = True
-            else:
-                findings.append((rel, number, path, WRITER[tests]))
+            if tests:
+                # Each entry covers one occurrence of its line, in order.
+                key = (real_rel(path), raw[number - 1].strip())
+                seen[key] = seen.get(key, 0) + 1
+                if seen[key] <= len(entries.get(key, ())):
+                    continue
+            findings.append((rel, number, path, WRITER[tests]))
     if tests:
         allow_rel = real_rel(allow_path)
         if allow_rel.startswith(".."):
@@ -298,9 +328,14 @@ def main(argv):
         # With a PATH, only the entries of the files read there can be stale (a deleted file in a
         # folder read counts); the list's own errors count either way.
         roots = [real_rel(a) for a in argv]
-        stale = [(number, "matches no kwriteconfig6 --notify line of %s: remove it" % key[0])
-                 for key, (number, matched) in entries.items()
-                 if not matched and (not roots or any(r == "." or key[0] == r or key[0].startswith(r + os.sep) for r in roots))]
+        stale = []
+        for key, numbers in entries.items():
+            if roots and not any(r == "." or key[0] == r or key[0].startswith(r + os.sep) for r in roots):
+                continue
+            count = seen.get(key, 0)
+            for number in numbers[count:]:
+                stale.append((number, "matches no kwriteconfig6 --notify line of %s: remove it" % key[0] if not count
+                              else "%s has this line %d time(s), listed more often: remove this entry" % (key[0], count)))
         for number, message in sorted(allow_problems + stale):
             findings.append((allow_rel, number, allow_path, "notify-allow " + message))
     for rel, line, path, message in findings:

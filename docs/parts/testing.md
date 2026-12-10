@@ -1519,50 +1519,68 @@ then read the same value again.
 
 `tools/checks/config-notify-lint.py --tests`, which `tools/build.sh` runs after the check of what
 the packages install (`PF_LINTS`), keeps `--notify` out of the test code. That is every folder
-named `tests`, `test` or `vsession` below `packages/`, `generators/`, `tools/` and `design/`, except
-the lints' fixture folders in `tools/checks/tests/` (its `run.sh` is read). The comment rules are
-those of the shipped-code check (docs/parts/config-write.md): a comment that names the writer is no
-use, a string that does is.
+named `tests`, `test` or `vsession` below `packages/`, `generators/`, `tools/`, `design/`,
+`scripts/` and `packaging/`, except the lints' fixture folders in `tools/checks/tests/` (its
+`run.sh` is read).
+The comment rules are those of the shipped-code check (docs/parts/config-write.md): a comment that
+names the writer is no use, a string that does is. A file that is not UTF-8 is reported
+(`notify-encoding`), not skipped. Options go before the PATHs; a PATH that does not exist, an
+unknown option or `--allow` without `--tests` exits 2.
 
 Some tests use or name the old writer on purpose, to compare with it. Their lines are listed in
-`tools/checks/config-notify-allow.txt`: one entry per line, `PATH: LINE` with the line's text
-trimmed, and an indented line below it that says why. A listed line is not reported; identical
-lines in the same file share an entry. An entry that matches no line any more is reported, as is
-one without a reason, so the list cannot go stale. The entries are in:
+`tools/checks/config-notify-allow.txt`: one entry per occurrence, `PATH: LINE` with the line's text
+trimmed, and an indented line below it that says why. An entry covers one line, so a file that
+repeats a listed line lists it once per occurrence, and a copy beyond its entries is reported. An
+entry that matches no line, or a line fewer times than it is listed, is reported; so are an entry
+without a reason, a reason without an entry and a line that is no entry. When the build runs the
+check (no PATH) every entry is checked; with a PATH only the entries of the files below it can be
+reported as stale. The entries are in:
 
 - `notify-test.sh`: the reference signal, the comparison rounds and their messages;
 - the settings writer's own tests: the identity and delivery tests against
   `kwriteconfig6 --notify`, and the callers' fallback in `lookup-unit.sh` and
   `configwrite.test.js`;
 - the ambient Reduce Motion scenario's `--writer kwriteconfig6`;
-- the lint self-test's `run.sh`, which puts the old writer into the files of its scope check.
+- the lint self-test's `run.sh`, which puts the old writer into its scratch files.
 
-Every other test writes with `pfv_notify` or the settings writer (the table above), and a
-description that only mentions the old writer says so in other words (`tablet_policy_test.py`).
+Every other `kwriteconfig6 --notify` in the test code was converted, to `pfv_notify` or the
+settings writer (the table above), and a description that only mentioned the old writer says so in
+other words (`tablet_policy_test.py`). Writes with `kwriteconfig6` and no notification at all are
+outside this check: `tools/tests/settings/portal-audit.sh` has some, and whether that test relies
+on a notification was not looked at.
 
 On origin/main (c1535b32) the new scope finds 50 lines in 19 files: 26 in the 12 files #295 lists
 (its 25 sites and a description in `tablet_restart.py`), 24 in the deliberate files above and
-`tablet_policy_test.py`. After this change it finds 0, with 22 entries for 25 lines (the 23
-deliberate ones and two in `run.sh`). The fixtures in `tools/checks/tests/config-notify-tests/` show a
-listed line not reported, an unlisted one reported and stale entries reported. `run.sh` also checks
-two things in scratch trees: which folders the scope reads, and the allowlist's own rules (an entry
-holds for its file only; an entry without a reason, a reason without an entry and a line that is no
-entry are reported).
+`tablet_policy_test.py`. After this change it finds 0, with 26 entries for 26 lines (the 23
+deliberate ones and three in `run.sh`). The fixtures in `tools/checks/tests/config-notify-tests/`
+show listed lines not reported, unlisted ones reported and stale entries reported. `run.sh` also
+checks, in scratch trees: which folders the scope reads; the allowlist's rules with no PATH (as the
+build runs it), with the PATH `tools/` (its `tests/` folder read), with a PATH that leaves the stale
+entries out and with a listed file's own PATH (a copy of a listed line, a second entry for one line,
+a file that does not exist, an entry without a reason at the list's end with no newline after it);
+and the command line's usage errors and a file that is not UTF-8. A trap removes the scratch trees
+however `run.sh` ends, and a lint that fails gives a FAIL line.
 
 Checked on archhost (Arch, KConfig 6.32, Qt 6.12.1, 2026-12-10):
 
-- The settings module's kcmctl ctests pass, the four converted ones included. With the whole
-  `kcmctl-gestures` driver on one CPU shared with a busy loop, the earlier driver missed the
-  notification in 2 of 12 runs and this one in none of 12. That sample shows the failure, not its
-  rate.
+- The settings module's kcmctl ctests pass, the four converted ones included (`kcmctl-fuzz` was
+  left out: nothing in it changed, and its limit is 30 minutes). With the whole `kcmctl-gestures`
+  driver on one CPU shared with a busy loop, the earlier driver missed the notification in 2 of 12
+  runs and this one in none of 12. That sample shows the failure, not its rate.
 - `scenario-controls.sh` in a private session: the Reduce Motion checks pass, and the page saw the
-  factor change to 0.5, 0, 1 and 0. Four desktop-icon checks fail on that host with and without this
-  change: its Plasma gives the scenario no icon positions.
+  factor change to 0.5, 0, 1 and 0. That needed a scratch copy of `vsession.sh` with a `qdbus-qt6`
+  shim on its PATH: archhost's Qt names the tool `qdbus6`, and with the unchanged harness the 46
+  checks that go through desktop scripting found nothing. With the shim, four desktop-icon checks
+  still fail on that host with and without this change: its Plasma gives the scenario no icon
+  positions.
 - The foundation scenario sent one notification per font, as before.
 
-The VM scenarios (`shell-vm`, `full-guest.sh`) were checked without a VM: their helper lookup on a
-private bus, and the gesture lock's two notifications in a Fedora 44 container with the helper
-where the package puts it.
+Not run: `scenario-kcm.sh` (decoration), `scen-gate-1.sh` and `scenario-review.sh` (cursors) in a
+session; they were checked for syntax and with ShellCheck, and their writes are the switches and
+`pfv_notify` that `notify-test.sh` checks. The VM paths, `shell_starts.py`, `tablet_restart.py`
+and `fulltest.sh` with `full-guest.sh`, were not run in a VM: the shell-vm helper lookup was checked
+on a private bus, and `full-guest.sh gesturelock`'s two notifications in a Fedora 44 container with
+the helper where the package puts it.
 
 ## INT-1 (2026-09-30): fixes to the suites
 

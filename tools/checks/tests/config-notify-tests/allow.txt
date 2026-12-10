@@ -3,10 +3,13 @@
 #
 # Fixture of config-notify-lint.py --tests --allow (tools/checks/tests/run.sh): the entries' format
 # is tools/checks/config-notify-allow.txt's. An entry line with an expect comment must be reported
-# (its text, comment included, matches no line), and no other. run.sh checks the format's errors
-# and a listed line in another file in a scratch tree.
+# (its text, comment included, matches no line), and no other. run.sh checks the format's errors,
+# copies of a listed line, a second entry for one line and a listed line in another file in a
+# scratch tree.
 tools/checks/tests/config-notify-tests/uses.sh: kwriteconfig6 --notify --file kdeglobals --group KDE --key AnimationDurationFactor "$1"
-    the reference writer a comparison measures; both identical lines in uses.sh match
+    the reference writer a comparison measures
+tools/checks/tests/config-notify-tests/uses.sh: kwriteconfig6 --notify --file kdeglobals --group KDE --key AnimationDurationFactor "$1"
+    uses.sh has the line twice: one entry per occurrence
 tools/checks/tests/config-notify-tests/uses.sh: taskset -c 0 kwriteconfig6 --notify --file kwinrc --key K v
     the blanks around a line are trimmed
 tools/checks/tests/config-notify-tests/uses.py: REFERENCE = ["kwriteconfig6", "--notify"]

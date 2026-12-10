@@ -239,9 +239,11 @@ tools/checks/tests/run.sh
   deterministically, and the delivery test, which measures it.
 - Tests that write a setting a settings page or a running session must see (issue 295): the
   settings module's kcmctl drivers put the source tree's helper first on PATH (`run-power-tier.sh`
-  into the scratch HOME's helper directory, above), the VM scenarios take the installed one, else
-  the checkout's, and a private session's scenarios send the notification with `pfv_notify`
-  (docs/parts/testing.md, "The test code's settings writes").
+  into the scratch HOME's helper directory, above); `scenario-controls.sh`'s kcmctl `sh` writes run
+  the copy `fusion-config.sh --install` put in the session's `~/.local/libexec/plasma-fusion`; the
+  shell-vm scenarios take the installed one, else the checkout's; `full-guest.sh` takes only the
+  package's `/usr/libexec/plasma-fusion` copy; and a private session's scenarios send the
+  notification with `pfv_notify` (docs/parts/testing.md, "The test code's settings writes").
 
 ## Not covered
 

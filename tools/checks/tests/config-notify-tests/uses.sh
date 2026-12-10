@@ -9,7 +9,7 @@
 set -euo pipefail
 kwriteconfig6 --file kwinrc --group Input --key TabletMode on && pfv_notify kwinrc Input TabletMode
 kwriteconfig6 --notify --file kdeglobals --group KDE --key AnimationDurationFactor "$1"
-echo "the same line twice in one file: one entry lists both"
+echo "the same line twice in one file: allow.txt lists it twice"
 kwriteconfig6 --notify --file kdeglobals --group KDE --key AnimationDurationFactor "$1"
     taskset -c 0 kwriteconfig6 --notify --file kwinrc --key K v
 kwriteconfig6 --notify --file kwinrc --group Input --key TabletMode on # expect: notify-writer

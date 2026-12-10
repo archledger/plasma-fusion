@@ -4,16 +4,23 @@
 # The test code's deliberate uses of kwriteconfig6 --notify: tools/checks/config-notify-lint.py
 # --tests reports every other one (docs/parts/testing.md, "The test code's settings writes").
 # Each entry is PATH: LINE, the line's text with the blanks around it trimmed, and below it an
-# indented line saying why. An entry that matches no line any more is reported too.
+# indented line saying why; it covers one occurrence of the line (list a repeated line once per
+# occurrence). An entry that matches no line any more is reported too.
 # Only comparisons with the old writer belong here; a test that writes a setting the session
 # must see writes with pfv_notify or plasma-fusion-config-write instead.
 
 tools/tests/lib/notify-test.sh: kwriteconfig6 --notify --file "$1" --group "$2" --key "$3" "$4"
     the reference signal: pfv_anim and pfv_tablet must send what kwriteconfig6 --notify sends
 tools/tests/lib/notify-test.sh: info "kwriteconfig6 --notify sent no reference signal in three tries"
-    notify-test's message when the reference writer lost its signal (three identical lines)
+    notify-test's message when the reference writer lost its signal (pfv_anim's reference)
+tools/tests/lib/notify-test.sh: info "kwriteconfig6 --notify sent no reference signal in three tries"
+    the same message for the tablet switch's reference
+tools/tests/lib/notify-test.sh: info "kwriteconfig6 --notify sent no reference signal in three tries"
+    the same message for the plasma-localerc reference
 tools/tests/lib/notify-test.sh: check "  the one kwriteconfig6 --notify sends for the same write ($(flat "$sig"))" \
-    the check that compares a switch's signal with the reference (two identical lines)
+    the check that compares a switch's signal with the reference (pfv_anim)
+tools/tests/lib/notify-test.sh: check "  the one kwriteconfig6 --notify sends for the same write ($(flat "$sig"))" \
+    the same check for pfv_tablet
 tools/tests/lib/notify-test.sh: taskset -c "$CPU" kwriteconfig6 --notify --file kdeglobals --group KDE \
     part 2's comparison rounds: the old writer on the same busy CPU, reported, not judged
 tools/tests/lib/notify-test.sh: info "kwriteconfig6 --notify on that busy CPU: $ROUNDS of $ROUNDS reached the bus" \
@@ -58,3 +65,5 @@ tools/checks/tests/run.sh: printf 'kwriteconfig6 --notify --file kwinrc --key K 
     the lint self-test's scope check writes the old writer into scratch files for the lint to find
 tools/checks/tests/run.sh: line='kwriteconfig6 --notify --file kwinrc --key K v'
     the allowlist check's scratch files hold it, one listed and one not
+tools/checks/tests/run.sh: "tools/tests/a.sh: kwriteconfig6 --notify --file kwinrc --key Old v" "    stale: a.sh has no such line" \
+    the allowlist check's stale entry for a.sh, written into its scratch allowlist
