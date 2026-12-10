@@ -27,6 +27,30 @@ compare motion-lint "$HERE/motion" bash "$CHECKS/motion-lint.sh" --warn
 compare a11y-lint "$HERE/a11y" python3 "$CHECKS/a11y-lint.py" --warn
 compare id-scope-lint "$HERE/idscope" python3 "$CHECKS/id-scope-lint.py" --warn
 compare config-notify-lint "$HERE/config-notify" python3 "$CHECKS/config-notify-lint.py" --warn
+compare config-notify-lint-tests "$HERE/config-notify-tests" python3 "$CHECKS/config-notify-lint.py" --warn --tests
+# config-notify-lint --tests without a path reads the test folders of a tree (named tests, test or
+# vsession below packages/, generators/, tools/ and design/) and nothing else: not what the
+# packages install, not the lints' fixtures. A copy of the lint in a scratch tree, one writer per
+# file.
+scope=$(mktemp -d)
+mkdir -p "$scope/tools/checks"
+cp "$CHECKS/config-notify-lint.py" "$CHECKS/qmlscan.py" "$scope/tools/checks/"
+for f in packages/a/tests/t.sh packages/b/tests/vsession/s.sh generators/c/vsession/v.sh design/d/tests/r.py \
+  tools/tests/lib/l.sh tools/vsession/x.sh tools/container/test/c.sh \
+  packages/a/main.sh tools/device/setup.sh tools/checks/tests/fixture/f.sh scripts/tests/s.sh; do
+  mkdir -p "$(dirname "$scope/$f")"
+  printf 'kwriteconfig6 --notify --file kwinrc --key K v\n' >"$scope/$f"
+done
+want="design/d/tests/r.py generators/c/vsession/v.sh packages/a/tests/t.sh packages/b/tests/vsession/s.sh tools/container/test/c.sh tools/tests/lib/l.sh tools/vsession/x.sh "
+got=$(python3 "$scope/tools/checks/config-notify-lint.py" --warn --tests 2>/dev/null | cut -d: -f1 | sort | tr '\n' ' ')
+rm -rf "$scope"
+if [ "$got" = "$want" ]; then
+  echo "ok   config-notify-lint --tests reads the test folders and nothing else"
+else
+  echo "FAIL config-notify-lint --tests read: $got"
+  echo "     expected: $want"
+  fail=1
+fi
 # Qt's QML compiler decides qml-compile. Without one (exit 3) the check is skipped, unless
 # PF_QML_COMPILE=require (CI's newest-Qt job); the fixture Qt 6.12 rejects needs Qt 6.12 or later.
 compiler=$(bash "$CHECKS/qml-compile.sh" --compiler 2>/dev/null) && found=0 || found=$?

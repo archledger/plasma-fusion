@@ -62,8 +62,10 @@ function check(shell) {
             for (const suffix of ["", " #12"]) {
                 const r = run(command(nasty) + suffix, { HOME: home });
                 assert.strictEqual(r.status, 0, "no helper: exit " + r.status + ": " + r.stderr);
+                // config-notify-lint: reference begin (the fallback's writer, as command() runs it)
                 assert.deepStrictEqual(recorded(), ["kwriteconfig6", "--notify"].concat(nasty),
                                        "no helper: kwriteconfig6 did not get --notify and the same arguments");
+                // config-notify-lint: reference end
                 assert.match(String(r.stderr), /plasma-fusion-config-write is not installed: written with kwriteconfig6/);
             }
             const failed = run(command(["--key", "K", "v"]), { HOME: home, PF_TEST_STATUS: "2" });

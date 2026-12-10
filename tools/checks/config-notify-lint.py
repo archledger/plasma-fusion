@@ -3,20 +3,35 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Settings are not written with `kwriteconfig6 --notify` (docs/parts/config-write.md, issue 291).
 
-  tools/checks/config-notify-lint.py [--warn] [PATH...]
+  tools/checks/config-notify-lint.py [--warn] [--tests] [PATH...]
       default PATH: what the packages install (packages/, tools/device, tools/pen, tools/system,
       tools/plasma-fusion, scripts/, packaging/), test folders left out
+      --tests: the test code instead (issue 295), every folder named tests, test or vsession
+      below packages/, generators/, tools/ and design/ (so tools/tests and tools/vsession whole),
+      except the lints' own fixtures (tools/checks/tests); a PATH given is then read whole
 
 kwriteconfig6 hands KConfig's change notification to Qt D-Bus's sending thread and exits right
 after the write, so a notification that thread has not sent yet is lost: the file has the new
 value and KWin, plasmashell or the other KConfigWatchers keep the old one. A setting the running
 session follows is written with plasma-fusion-config-write (from QML: FusionConfigWrite.js),
-which sends the same notification before it exits.
+which sends the same notification before it exits. A test that writes one and checks what the
+session made of it fails at random on a busy machine with kwriteconfig6 --notify: a private
+session's scenario writes with kwriteconfig6 and sends the notification with pfv_notify
+(tools/vsession/vsession.sh), other tests run plasma-fusion-config-write.
 
 Findings, one per line as FILE:LINE: RULE message | source:
   notify-writer  a --notify option in code (not in a comment): kwriteconfig6 --notify, also when
                  the option is on a later line of the command (a QML string built over several
                  lines, an argument list); no other program the parts run takes --notify
+  notify-marker  (--tests) a reference region (below) that is not closed, an end without a
+                 begin, a begin inside a region, a marker after code on its line, or a region
+                 with no --notify in its code
+With --tests, a test may use or name the old writer on purpose, to compare with it (the reference
+signal the helper must match, the writer a measurement counts losses of): those lines stand
+between two comment lines, `config-notify-lint: reference begin` and `config-notify-lint:
+reference end`, and are not reported. A marker counts only as a whole comment line (a marker in a
+string, a docstring included, is text), and only with --tests: in what the packages install
+nothing is allowed but the fallback below.
 Allowed: the fallback of the lookup for the helper, where none is installed: `kwriteconfig6 --notify
 "$@"` (in a string `\"$@\"`), the helper's own arguments passed on unchanged and nothing after them
 in that command, once, inside the function that runs the helper: `config_write()` in a script,
@@ -48,7 +63,12 @@ import qmlscan  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 SHIPPED = ["packages", "tools/device", "tools/pen", "tools/system", "tools/plasma-fusion", "scripts", "packaging"]
-SKIP_DIRS = {"tests", "test", "vsession", "node_modules", "__pycache__", ".git"}
+TEST_DIRS = {"tests", "test", "vsession"}
+SKIP_DIRS = TEST_DIRS | {"node_modules", "__pycache__", ".git"}
+# --tests: where the test folders are, and the lints' fixtures, which hold --notify on purpose
+# (tools/checks/tests/run.sh compares each lint with them).
+TEST_ROOTS = ["packages", "generators", "tools", "design"]
+FIXTURES = os.path.join("tools", "checks", "tests")
 C_STYLE = {".qml", ".js", ".mjs", ".cpp", ".cc", ".c", ".h", ".hpp"}
 HASH_STYLE = {".sh", ".py", ".nix", ".spec", ".service", ".desktop", ".conf", ".hook", ".cmake"}
 HASH_NAMES = {"PKGBUILD", "CMakeLists.txt", "rules", "control"}
@@ -78,6 +98,50 @@ def fallback_lines(lines, kind):
                 allowed.add(first + 1)
         i = end + 1
     return allowed
+
+
+MARKER = re.compile(r"config-notify-lint: reference (begin|end)\b")
+WRITER_MESSAGE = {
+    False: "notify-writer --notify: kwriteconfig6 loses this notification when it exits first; write"
+           " with plasma-fusion-config-write (QML: FusionConfigWrite.js)",
+    True: "notify-writer --notify: kwriteconfig6 loses this notification when it exits first; in a"
+          " private session's scenario write with kwriteconfig6, then pfv_notify (tools/vsession/"
+          "vsession.sh), elsewhere with plasma-fusion-config-write; a deliberate reference goes"
+          " between config-notify-lint: reference begin and end comment lines",
+}
+
+
+def reference_lines(raw_lines, code_lines):
+    """--tests: the numbers (1-based) of the lines inside closed reference regions, and the
+    markers' problems as (line, message). A marker counts where the line has it and its code (the
+    comments blanked) does not: in a comment, not in a string. The lines of a region that is not
+    closed stay reported, so a stray begin cannot hide the rest of the file."""
+    allowed, problems = set(), []
+    start, inside, used = None, [], False
+    for number, (raw, code) in enumerate(zip(raw_lines, code_lines), 1):
+        m = MARKER.search(raw)
+        if m and not MARKER.search(code):
+            if code.strip():
+                problems.append((number, "a reference marker after code: put it on a comment line of its own"))
+            elif m.group(1) == "begin":
+                if start is None:
+                    start, inside, used = number, [], False
+                else:
+                    problems.append((number, "reference begin inside the region opened on line %d" % start))
+            elif start is None:
+                problems.append((number, "reference end without a begin"))
+            else:
+                if not used:
+                    problems.append((start, "reference region without --notify in its code: remove it"))
+                allowed.update(inside)
+                start = None
+            continue
+        if start is not None:
+            inside.append(number)
+            used = used or bool(NOTIFY.search(code))
+    if start is not None:
+        problems.append((start, "reference region not closed (config-notify-lint: reference end)"))
+    return allowed, problems
 
 
 # Shell: the characters after which bash certainly reads a # as a comment, outside quotes and
@@ -153,24 +217,38 @@ def style(path):
     return None
 
 
-def files(paths):
+def files(paths, skip=SKIP_DIRS):
     for p in paths:
         p = pathlib.Path(p)
         if p.is_file():
             yield p
             continue
         for f in sorted(p.rglob("*")):
-            if f.is_file() and not f.is_symlink() and not SKIP_DIRS.intersection(f.relative_to(p).parts[:-1]):
+            if f.is_file() and not f.is_symlink() and not skip.intersection(f.relative_to(p).parts[:-1]):
                 yield f
 
 
+def test_files():
+    """--tests without a PATH: the files below a folder named tests, test or vsession (TEST_DIRS)
+    in TEST_ROOTS, the lints' fixtures left out."""
+    for f in files([os.path.join(ROOT, d) for d in TEST_ROOTS if os.path.exists(os.path.join(ROOT, d))],
+                   SKIP_DIRS - TEST_DIRS):
+        rel = f.relative_to(ROOT)
+        if TEST_DIRS.intersection(rel.parts[:-1]) and not str(rel).startswith(FIXTURES + os.sep):
+            yield f
+
+
 def main(argv):
-    warn = False
-    if argv and argv[0] == "--warn":
-        warn, argv = True, argv[1:]
-    paths = argv or [os.path.join(ROOT, d) for d in SHIPPED if os.path.exists(os.path.join(ROOT, d))]
+    warn = tests = False
+    while argv and argv[0] in ("--warn", "--tests"):
+        warn, tests = warn or argv[0] == "--warn", tests or argv[0] == "--tests"
+        argv = argv[1:]
+    if tests:
+        found = files(argv, SKIP_DIRS - TEST_DIRS) if argv else test_files()
+    else:
+        found = files(argv or [os.path.join(ROOT, d) for d in SHIPPED if os.path.exists(os.path.join(ROOT, d))])
     findings = []
-    for f in files(paths):
+    for f in found:
         kind = style(f)
         if kind is None:
             continue
@@ -185,17 +263,18 @@ def main(argv):
             code = strip_hash_comments(text, python)
         lines = code.split("\n")
         allowed = fallback_lines(lines, kind)
+        reference, problems = reference_lines(text.split("\n"), lines) if tests else (set(), [])
         path = str(f.resolve())
         rel = os.path.relpath(path, ROOT) if path.startswith(ROOT + os.sep) else str(f)
+        found_here = [(number, "notify-marker " + message) for number, message in problems]
         for number, line in enumerate(lines, 1):
             if number in allowed:
                 line = FALLBACK.sub("", line, count=1)
-            if NOTIFY.search(line):
-                findings.append((rel, number, path))
-    for rel, line, path in findings:
-        print(f"{rel}:{line}: notify-writer --notify: kwriteconfig6 loses this notification when it exits"
-              f" first; write with plasma-fusion-config-write (QML: FusionConfigWrite.js)"
-              f" | {qmlscan.source_line(path, line)}")
+            if number not in reference and NOTIFY.search(line):
+                found_here.append((number, WRITER_MESSAGE[tests]))
+        findings += [(rel, number, message, path) for number, message in sorted(found_here)]
+    for rel, line, message, path in findings:
+        print(f"{rel}:{line}: {message} | {qmlscan.source_line(path, line)}")
     print(f"config-notify-lint: {len(findings)} finding(s) in {len({x[0] for x in findings})} file(s)", file=sys.stderr)
     if warn:
         return 0

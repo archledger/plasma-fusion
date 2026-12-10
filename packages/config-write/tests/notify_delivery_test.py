@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
+# config-notify-lint: reference begin (the writer the helper is compared with)
 """Every change notification of plasma-fusion-config-write reaches the bus, also on a busy CPU.
 
   python3 packages/config-write/tests/notify_delivery_test.py [--rounds N] [--cpu N] [--nice N]
@@ -18,6 +19,7 @@ Needs dbus-daemon, dbus-monitor, busctl, kwriteconfig6, taskset and nice.
 
 Exit status: 0 every notification arrived, 1 some were lost, 2 setup error.
 """
+# config-notify-lint: reference end
 
 import argparse
 import os
@@ -47,7 +49,9 @@ def main():
     if a.rounds < 1 or subprocess.run(["taskset", "-c", str(a.cpu), "true"]).returncode != 0:
         print("notify_delivery_test: --rounds must be positive and --cpu a CPU this process may use", file=sys.stderr)
         return 2
+    # config-notify-lint: reference begin (the writer the helper is compared with)
     writer = [os.path.abspath(a.helper)] if a.writer == "helper" else ["kwriteconfig6", "--notify"]
+    # config-notify-lint: reference end
     work = tempfile.mkdtemp(prefix="pf-config-write-delivery-")
     for d in ("home", "run", "cfg", "xdg-dirs"):
         os.mkdir(os.path.join(work, d), 0o700)
@@ -85,7 +89,9 @@ def main():
             mon.close()
         bus.close()
         shutil.rmtree(work, ignore_errors=True)
+    # config-notify-lint: reference begin (the writer the helper is compared with)
     name = "plasma-fusion-config-write" if a.writer == "helper" else "kwriteconfig6 --notify"
+    # config-notify-lint: reference end
     print("%s: %d of %d notifications reached the bus (CPU %d shared with a busy loop, nice %d)%s"
           % (name, len(seen), a.rounds, a.cpu, a.nice,
              "; %d writes failed" % failed_writes if failed_writes else ""))

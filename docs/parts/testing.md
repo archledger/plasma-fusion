@@ -1516,6 +1516,28 @@ helper byte for byte, docs/parts/config-write.md; `pfv_notify` the same signal, 
 above). One difference: `pfv_notify` sends even when the value did not change, and the watchers
 then read the same value again.
 
+`tools/checks/config-notify-lint.py --tests`, which `tools/build.sh` runs after the check of what
+the packages install (`PF_LINTS`), keeps `--notify` out of the test code. That is every folder
+named `tests`, `test` or `vsession` below `packages/`, `generators/`, `tools/` and `design/`, except
+the lints' own fixtures. Some tests use or name the old writer on purpose, to compare with it; those
+lines stand between two comment lines, `config-notify-lint: reference begin` and
+`config-notify-lint: reference end`:
+
+- `notify-test.sh`: the reference signal and the comparison rounds;
+- the settings writer's own tests: the identity and delivery tests against
+  `kwriteconfig6 --notify`, and the callers' fallback in `lookup-unit.sh` and
+  `configwrite.test.js`;
+- the ambient Reduce Motion scenario's `--writer kwriteconfig6`;
+- quick settings' `tablet_policy_test.py`, whose description names the fallback.
+
+The lint reports a region that is not closed, one with no `--notify` in its code, and a marker
+after code on its line, so a region cannot hide more than it says. Markers count only with
+`--tests`; in what the packages install nothing is allowed but the lookup's fallback. On origin/main
+(c1535b32) the new scope finds 50 lines in 19 files: 26 in the 12 files #295 lists (its 25 sites
+and a description in `tablet_restart.py`) and 24 deliberate ones in the 7 files above. After this
+change it finds 0. Its fixtures are in `tools/checks/tests/config-notify-tests/`; `run.sh` also
+checks which folders the scope reads, in a scratch tree.
+
 Checked on archhost (Arch, KConfig 6.32, Qt 6.12.1, 2026-12-10):
 
 - The settings module's kcmctl ctests pass, the four converted ones included. With the whole

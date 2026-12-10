@@ -139,6 +139,7 @@ sent_as() { [ "$got" = 1 ] && same "$1" "$sig"; }
 switch() { bash -c '. "$1"; shift; "$@"' _ "$WORK/switches.sh" "$@"; }
 # The same with IFS=$'\n\t', the strict-mode idiom some scenarios set.
 switch_ifs() { bash -c 'IFS=$2; . "$1"; shift 2; "$@"' _ "$WORK/switches.sh" $'\n\t' "$@"; }
+# config-notify-lint: reference begin (the old writer, to compare with)
 # The signal kwriteconfig6 --notify sends for a write of FILE GROUP KEY VALUE, on an idle CPU.
 # Each try is a real change, the key deleted first without --notify: KConfig sends nothing for
 # a value the file already holds, so writing it again could never replace a lost signal.
@@ -152,6 +153,7 @@ reference() {
   done
   return 1
 }
+# config-notify-lint: reference end
 # One switch call (FN ARGS...): how many notifications it sent, and the last one.
 call() {
   local n
@@ -163,6 +165,7 @@ call() {
 }
 
 # 1. What each switch writes and sends.
+# config-notify-lint: reference begin (the old writer, to compare with)
 ref=$(reference kdeglobals KDE AnimationDurationFactor 0.5) ||
   info "kwriteconfig6 --notify sent no reference signal in three tries"
 call switch pfv_anim 0
@@ -180,6 +183,7 @@ call switch pfv_tablet on
 check "pfv_tablet sends one notification ($got)" [ "$got" = 1 ]
 check "  the one kwriteconfig6 --notify sends for the same write ($(flat "$sig"))" \
   sent_as "$ref"
+# config-notify-lint: reference end
 v=$(kreadconfig6 --file kwinrc --group Input --key TabletMode)
 check "  and writes kwinrc [Input] TabletMode=on ('$v')" [ "$v" = on ]
 
@@ -209,8 +213,10 @@ check "pfv_font stops at a failed write and sends nothing (exit $rc, $sent sent)
   [ "$((rc != 0)) $sent" = "1 0" ]
 
 # KConfig's path for a file name with characters D-Bus paths do not allow.
+# config-notify-lint: reference begin (the old writer, to compare with)
 ref=$(reference plasma-localerc Formats LANG C.UTF-8) ||
   info "kwriteconfig6 --notify sent no reference signal in three tries"
+# config-notify-lint: reference end
 call switch pfv_notify plasma-localerc Formats LANG
 check "pfv_notify plasma-localerc sends what KConfig sends ($got: $(flat "$sig"))" \
   sent_as "$ref"
@@ -235,6 +241,7 @@ done
 got=$(( $(seen $((n + ROUNDS))) - n ))
 check "on a busy CPU every switch reached the bus ($got of $ROUNDS)" [ "$got" = "$ROUNDS" ]
 check "  the busy loop still ran after the rounds" kill -0 "$hog"
+# config-notify-lint: reference begin (the old writer, to compare with)
 n=$(count)
 for ((i = 1; i <= ROUNDS; i++)); do
   taskset -c "$CPU" kwriteconfig6 --notify --file kdeglobals --group KDE \
@@ -247,6 +254,7 @@ if [ "$old" = "$ROUNDS" ]; then
 else
   info "for comparison, kwriteconfig6 --notify on that busy CPU: $old of $ROUNDS reached the bus"
 fi
+# config-notify-lint: reference end
 echo "END all parts ran" >>"$CHK"
 EOF
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
+# config-notify-lint: reference begin (the writer the helper is compared with)
 """plasma-fusion-config-write writes what `kwriteconfig6 --notify` writes and sends what it sends.
 
   python3 packages/config-write/tests/notify_identity_test.py [HELPER]
@@ -28,6 +29,7 @@ Needs dbus-daemon, dbus-monitor, busctl and kwriteconfig6.
 
 Prints "ok N ..." or "not ok N ..." per case; exit status 1 when one failed, 2 on a setup error.
 """
+# config-notify-lint: reference end
 
 import os
 import shutil
@@ -192,17 +194,21 @@ def main():
         for number, (name, setup, args, sends, *rest) in enumerate(CASES, 1):
             opts = rest[0] if rest else {}
             for _try in range(5):
+                # config-notify-lint: reference begin (the writer the helper is compared with)
                 ref, ref_files, ref_status = run(["kwriteconfig6", "--notify"], number, name, setup, args, sends, opts)
+                # config-notify-lint: reference end
                 if ref or not sends:
                     break
             got, got_files, got_status = run([HELPER], number, name, setup, args, sends, opts)
             problems = []
+            # config-notify-lint: reference begin (the writer the helper is compared with)
             if sends and not ref:
                 problems.append("kwriteconfig6 --notify sent nothing in five tries")
             if bool(ref) != sends:
                 problems.append("kwriteconfig6 --notify sent %d signals, expected %s" % (len(ref), "one" if sends else "none"))
             if got != ref:
                 problems.append("signals differ:\n    kwriteconfig6 --notify: %r\n    helper:                 %r" % (ref, got))
+            # config-notify-lint: reference end
             if got_files != ref_files:
                 problems.append("files differ: %r vs %r" % (sorted(ref_files), sorted(got_files)))
             if got_status != ref_status:

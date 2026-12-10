@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
+# config-notify-lint: reference begin (names the fallback's writer)
 """The on-screen keyboard's D-Bus replies in TabletPolicy.qml, on a private bus with a stand-in
 KWin, and the settings it writes.
 
@@ -21,6 +22,7 @@ for it (issue 291). Without a helper the value is written all the same (kwriteco
 Requires PySide6, python3-dbus, python3-gobject, Plasma's D-Bus and plasma5support QML modules,
 dbus-monitor, busctl, kreadconfig6 and kwriteconfig6.
 """
+# config-notify-lint: reference end
 
 import os
 from pathlib import Path
