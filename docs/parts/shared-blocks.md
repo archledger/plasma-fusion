@@ -388,11 +388,12 @@ is destructured, or is read by a default in the same parameter list. Qt 6.12.0's
 such a function ("Type annotations on default parameters are not supported.") and the whole file
 with it; Qt 6.11 ignored the type there. The navigation effect's `TaskList.qml` did not load on
 Arch and KDE neon for that reason. The check needs no Qt 6.12, so the Fedora jobs run it too. It
-reads every `.qml` file, upstream ones included. It does not see methods written without
-`function` or a name inside a template literal's `${}`, and it counts a name that a nested function
-in a default only declares as a read. Its fixture's cases were each compiled alone with Qt 6.12.1's
+reads every `.qml` file, upstream ones included, and reads a regular expression as one string.
+It does not see methods written without `function`, and it counts a name that a nested function in
+a default only declares as a read. Its fixture's cases were each compiled alone with Qt 6.12.1's
 `qmlcachegen` (2026-12-10): the lint reports exactly the rejected ones. On that day it found only
-`TaskList.qml:129` in `packages/`.
+`TaskList.qml:129` in `packages/`, and among the 2288 QML files of Plasma, Qt and KWin on Arch only
+the installed copy of that file.
 
 Self-test: `tools/checks/tests/run.sh` (each fixture marks the lines a check must report).
 

@@ -46,6 +46,13 @@ Item {
     function nested(value: int, later = () => value) { // expect: typed-default
     }
 
+    // Division reads the parameter; a regular expression's `)` does not end the list.
+    function divided(value: int, half = value / 2) { // expect: typed-default
+    }
+
+    function afterRegex(pattern = /\)/, count: int = 1) { // expect: typed-default
+    }
+
     // An anonymous function in a binding.
     property var handler: function(value: int, fallback = value) { // expect: typed-default
         return fallback;
@@ -68,6 +75,14 @@ Item {
     }
 
     function inString(value: int, label = "value") {
+    }
+
+    // Qt 6.12.1 does not count a name in a template literal's substitution, nor in a regular
+    // expression.
+    function inTemplate(value: int, label = `${value}`) {
+    }
+
+    function inRegex(value: int, pattern = /value/) {
     }
 
     function returnOnly(value, easing = value): int {

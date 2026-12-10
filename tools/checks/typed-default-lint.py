@@ -20,9 +20,11 @@ is fine, and so is an untyped parameter. Arrow functions cannot have typed param
 Every .qml file under PATH is read, the upstream files a package keeps (UPSTREAM-FILES) too: the
 rule is the engine's, not a style. A .js file cannot have typed parameters at all. Not seen:
 methods written without `function` (object literal and class methods, which Qt 6.12 rejects the
-same way) and a name inside a template literal's ${}. A name that a nested function in a default
-only declares (its own parameter, as in `later = (value) => 1`) counts as a read here, though Qt
-does not count it: rename it.
+same way). Like Qt 6.12.1, the lint does not count a name in a template literal's ${} or in a
+regular expression. A name that a nested function in a default only declares (its own parameter,
+as in `later = (value) => 1`) counts as a read here, though Qt does not count it: rename it.
+Over the 2288 QML files of Plasma, Qt and KWin on an Arch system with Qt 6.12.1 (2026-12-10) it
+found only Plasma Fusion 0.9.0's TaskList.qml.
 
 Findings, one per line as FILE:LINE: RULE message | source:
   typed-default   a typed parameter of a function Qt 6.12 rejects; give the parameter no type, or
@@ -39,6 +41,57 @@ import qmlscan  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 OPEN, CLOSE = "([{", ")]}"
+# Where an operand is expected, after one of these or at the start, a `/` begins a regular
+# expression; after a name, a number, a string or a closing bracket it divides.
+REGEX_AFTER_CHARS = set("(,=:[!&|?{};+-*%<>~^")
+REGEX_AFTER_WORDS = {"return", "typeof", "instanceof", "in", "of", "new", "delete", "void",
+                     "throw", "case", "do", "else", "yield", "await"}
+
+
+def blank_regex_literals(src):
+    """The text with each regular expression literal made a string literal of the same length:
+    the shared tokenizer would read its body as names, brackets and division. Strings stay whole;
+    comments must be stripped first."""
+    out = list(src)
+    i, n, prev = 0, len(src), ""
+    while i < n:
+        c = src[i]
+        if c in "\"'`":
+            j = i + 1
+            while j < n and src[j] != c and not (src[j] == "\n" and c != "`"):
+                j += 2 if src[j] == "\\" else 1
+            i, prev = j + 1, "operand"
+            continue
+        if c.isspace():
+            i += 1
+            continue
+        if c == "/" and (prev == "" or prev in REGEX_AFTER_WORDS
+                         or (len(prev) == 1 and prev in REGEX_AFTER_CHARS)):
+            j, in_class = i + 1, False
+            while j < n and src[j] != "\n" and (in_class or src[j] != "/"):
+                if src[j] == "\\":
+                    j += 1
+                elif src[j] == "[":
+                    in_class = True
+                elif src[j] == "]":
+                    in_class = False
+                j += 1
+            if j < n and src[j] == "/":
+                j += 1
+                while j < n and src[j].isalnum():  # the flags
+                    j += 1
+                out[i:j] = ['"'] + [" "] * (j - i - 2) + ['"']
+                i, prev = j, "operand"
+                continue
+        if c.isalnum() or c in "_$":
+            j = i
+            while j < n and (src[j].isalnum() or src[j] in "_$"):
+                j += 1
+            word = src[i:j]
+            i, prev = j, word if word in REGEX_AFTER_WORDS else "operand"
+            continue
+        i, prev = i + 1, c
+    return "".join(out)
 
 
 def parameter_lists(toks):
@@ -117,7 +170,7 @@ def names_read(expr):
 
 
 def findings(text):
-    toks = qmlscan.tokens(qmlscan.strip_comments(text))
+    toks = qmlscan.tokens(blank_regex_literals(qmlscan.strip_comments(text)))
     out = []
     for plist in parameter_lists(toks):
         params = []
