@@ -195,8 +195,15 @@ pfx --apply full 2>>"$W/stderr.log"
 kwc --file plasmafusionrc --group Power --key ShorterAnimationsOnCritical true
 # Plasma's units follow the factor through KConfig's change notification: each change sends it.
 "${E[@]}" dbus-monitor --address "$SES" "type='signal',interface='org.kde.kconfig.notify',path='/kdeglobals'" \
-  >"$W/kdeglobals.mon" 2>/dev/null & NOTIFYMON=$!; PIDS+=("$NOTIFYMON")
-sleep 0.5
+  "type='signal',interface='org.plasmafusion.OfflineTest'" >"$W/kdeglobals.mon" 2>/dev/null & NOTIFYMON=$!
+PIDS+=("$NOTIFYMON")
+# The monitor subscribes some time after it starts, and misses what comes before: probes until it
+# has recorded one.
+monitor_ready() {
+  "${E[@]}" busctl --user -- emit /org/plasmafusion/OfflineTest org.plasmafusion.OfflineTest Probe >/dev/null 2>&1
+  grep -q 'member=Probe' "$W/kdeglobals.mon"
+}
+check "the bus monitor started (a probe recorded)" wait_for 10 monitor_ready
 factor_notes_are() { [ "$(grep -c 'array of bytes "AnimationDurationFactor"' "$W/kdeglobals.mon")" = "$1" ]; }
 pfx --apply critical 2>>"$W/stderr.log"
 check "ShorterAnimationsOnCritical: factor 0.75" [ "$(rc_get kdeglobals KDE AnimationDurationFactor)" = 0.75 ]
