@@ -21,8 +21,10 @@ Allowed: the fallback of a lookup for the helper, where none is installed, in a 
 `kwriteconfig6 --notify "$@"` (in a string `\"$@\"`), the helper's own arguments passed on unchanged
 and nothing after them in that command. Another argument, anything after "$@" or the same text in a
 file without plasma-fusion-config-write is reported (fixtures: tools/checks/tests/config-notify/).
-Comments are skipped: // and /* */ in QML, JavaScript and C++ (strings kept whole), # in shell,
-Python and the packaging files (a whole line, or after a blank outside quotes).
+Comments are skipped: // and /* */ in QML, JavaScript and C++ (strings kept whole, a backslash
+escaping the next character), # in shell, Python and the packaging files (a whole line, or after a
+blank outside quotes; a backslash escapes the next character outside quotes and in double quotes,
+and in Python's single quotes too, but not in shell's single quotes, where it is literal).
 Exit status: 1 when anything is found, 0 otherwise; with --warn always 0.
 """
 import os
@@ -45,16 +47,23 @@ HELPER = "plasma-fusion-config-write"
 FALLBACK = re.compile(r"""\bkwriteconfig6 --notify (\\?)"\$@\1"(?=\s*(?:$|[;'}|&)]))""")
 
 
-def strip_hash_comments(text):
+def strip_hash_comments(text, python=False):
     """The text with # comments blanked out (line numbers kept): a line whose first character
-    that is not blank is #, and from a # after a blank outside quotes (quotes counted per line)."""
+    that is not blank is #, and from a # after a blank outside quotes (quotes counted per line).
+    A backslash escapes the next character outside quotes and inside double quotes (so `"a\\" #`
+    is still a string); inside single quotes it does so only in Python (PYTHON): in shell `'a\\'`
+    is a whole string."""
     out = []
     for line in text.split("\n"):
         if line.lstrip().startswith("#"):
             out.append("")
             continue
-        quote, cut = None, len(line)
-        for i, c in enumerate(line):
+        quote, cut, i = None, len(line), 0
+        while i < len(line):
+            c = line[i]
+            if c == "\\" and (quote != "'" or python):
+                i += 2
+                continue
             if quote:
                 if c == quote:
                     quote = None
@@ -63,6 +72,7 @@ def strip_hash_comments(text):
             elif c == "#" and (i == 0 or line[i - 1] in " \t"):
                 cut = i
                 break
+            i += 1
         out.append(line[:cut])
     return "\n".join(out)
 
@@ -107,7 +117,11 @@ def main(argv):
             text = f.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        code = qmlscan.strip_comments(text) if kind == "c" else strip_hash_comments(text)
+        if kind == "c":
+            code = qmlscan.strip_comments(text)
+        else:
+            python = f.suffix == ".py" or (text.startswith("#!") and "python" in text.split("\n", 1)[0])
+            code = strip_hash_comments(text, python)
         runs_helper = HELPER in code
         path = str(f.resolve())
         rel = os.path.relpath(path, ROOT) if path.startswith(ROOT + os.sep) else str(f)

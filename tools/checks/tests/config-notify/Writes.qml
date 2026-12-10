@@ -30,8 +30,9 @@ Item {
         run("kwriteconfig6 --file kwinrc --group G --key K v");
         run("notify-send --app-name x hello --notify-only-not-an-option");
     }
-    // A // inside a string starts no comment.
+    // A // inside a string starts no comment, also after an escaped quote.
     property string url: "file:///x // --notify" // expect: notify-writer
+    property string escaped: "a\" // " + "--notify" // expect: notify-writer
     // The fallback of the helper lookup where no helper is installed: allowed in this one form,
     // the helper's own arguments passed on unchanged, in a file that runs the helper.
     function fallback(args) {

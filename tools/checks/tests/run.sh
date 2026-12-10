@@ -12,7 +12,9 @@ fail=0
 compare() {  # NAME DIR COMMAND...
   local name=$1 dir=$2; shift 2
   local want got
-  want=$(grep -rnoE --include='*.qml' 'expect: [a-z-]+' "$dir" | sed -E 's#^.*/([^/]+):([0-9]+):expect: #\1:\2 #' | sort)
+  # Fixtures are QML; config-notify's are shell and Python too.
+  want=$(grep -rnoE --include='*.qml' --include='*.sh' --include='*.py' 'expect: [a-z-]+' "$dir" |
+    sed -E 's#^.*/([^/]+):([0-9]+):expect: #\1:\2 #' | sort)
   got=$("$@" "$dir" 2>/dev/null | sed -E 's#^.*/([^/]+):([0-9]+): ([a-z-]+) .*#\1:\2 \3#' | sort || true)
   if [ "$want" = "$got" ]; then
     echo "ok   $name ($(printf '%s\n' "$want" | grep -c .) findings as expected)"
