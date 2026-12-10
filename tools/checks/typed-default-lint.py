@@ -20,9 +20,9 @@ is fine, and so is an untyped parameter. Arrow functions cannot have typed param
 Every .qml file under PATH is read, the upstream files a package keeps (UPSTREAM-FILES) too: the
 rule is the engine's, not a style. A .js file cannot have typed parameters at all. Not seen:
 methods written without `function` (object literal and class methods, which Qt 6.12 rejects the
-same way). Like Qt 6.12.1, the lint does not count a name in a template literal's ${} or in a
-regular expression. A name that a nested function in a default only declares (its own parameter,
-as in `later = (value) => 1`) counts as a read here, though Qt does not count it: rename it.
+same way). Like Qt 6.12.1, the lint counts only what a default reads: not a name in a template
+literal's ${} or in a regular expression, not a name that a nested function declares (its name
+and parameters, var, let and const, a caught exception), not an object literal's key or method.
 Over the 2288 QML files of Plasma, Qt and KWin on an Arch system with Qt 6.12.1 (2026-12-10) it
 found only Plasma Fusion 0.9.0's TaskList.qml.
 
@@ -83,6 +83,12 @@ def blank_regex_literals(src):
                 out[i:j] = ['"'] + [" "] * (j - i - 2) + ['"']
                 i, prev = j, "operand"
                 continue
+        if src.startswith("++", i) or src.startswith("--", i):
+            # Postfix after an operand leaves an operand (a `/` then divides); prefix wants one.
+            if prev != "operand":
+                prev = c
+            i += 2
+            continue
         if c.isalnum() or c in "_$":
             j = i
             while j < n and (src[j].isalnum() or src[j] in "_$"):
@@ -147,16 +153,134 @@ def top_level_index(tokens, text):
     return -1
 
 
+def closing(tokens, k):
+    """The index of the bracket that closes tokens[k], or len(tokens)."""
+    depth = 0
+    for j in range(k, len(tokens)):
+        if tokens[j][1] in OPEN:
+            depth += 1
+        elif tokens[j][1] in CLOSE:
+            depth -= 1
+            if depth == 0:
+                return j
+    return len(tokens)
+
+
+def opening(tokens, k):
+    """The index of the bracket that opens tokens[k], or -1."""
+    depth = 0
+    for j in range(k, -1, -1):
+        if tokens[j][1] in CLOSE:
+            depth += 1
+        elif tokens[j][1] in OPEN:
+            depth -= 1
+            if depth == 0:
+                return j
+    return -1
+
+
+def declare_pattern(tokens, start, end, out):
+    """Mark the names that the binding patterns in tokens[start:end] declare (a name, or { } and
+    [ ] destructuring), one pattern per top-level comma; a default inside a pattern is read."""
+    depth, k = 0, start
+    while k < end:
+        t = tokens[k][1]
+        if t in OPEN:
+            depth += 1
+        elif t in CLOSE:
+            depth -= 1
+        elif t == "=":  # a default: read, up to the next comma or the close at this depth
+            inner, k = 0, k + 1
+            while k < end:
+                if tokens[k][1] in OPEN:
+                    inner += 1
+                elif tokens[k][1] in CLOSE:
+                    if inner == 0:
+                        break
+                    inner -= 1
+                elif tokens[k][1] == "," and inner == 0:
+                    break
+                k += 1
+            continue
+        elif tokens[k][0] == "id":
+            out.add(k)
+        k += 1
+
+
+def declare_variables(tokens, k, out):
+    """Mark the names a var, let or const at tokens[k] declares: each declarator's pattern, up to
+    the statement's end (a `;`, the bracket that closes its block, or a new line not after a
+    comma)."""
+    n, j = len(tokens), k + 1
+    while j < n:
+        if tokens[j][1] in ("{", "["):
+            end = closing(tokens, j)
+            declare_pattern(tokens, j, end + 1, out)
+            j = end + 1
+        elif tokens[j][0] == "id":
+            out.add(j)
+            j += 1
+        else:
+            return
+        depth = 0
+        while j < n:
+            t = tokens[j][1]
+            if t in OPEN:
+                depth += 1
+            elif t in CLOSE:
+                if depth == 0:
+                    return
+                depth -= 1
+            elif depth == 0 and (t == ";" or (tokens[j][2] > tokens[j - 1][2]
+                                              and tokens[j - 1][1] != "," and t != ",")):
+                return
+            elif depth == 0 and t == ",":
+                break
+            j += 1
+        j += 1
+
+
+def declared(expr):
+    """The indices of the names in an expression that a nested function declares rather than
+    reads, as Qt counts them: its name and parameters, an arrow function's parameters, var, let
+    and const declarations and a caught exception. A default inside them is still a read."""
+    out = set()
+    for k, (kind, t, _ln, _end) in enumerate(expr):
+        if t == "=>" and k > 0:
+            if expr[k - 1][1] == ")":
+                start = opening(expr, k - 1)
+                if start >= 0:
+                    declare_pattern(expr, start + 1, k - 1, out)
+            elif expr[k - 1][0] == "id":
+                out.add(k - 1)
+        elif kind != "id":
+            continue
+        elif t == "function":
+            j = k + 1
+            if j < len(expr) and expr[j][0] == "id":
+                out.add(j)
+                j += 1
+            if j < len(expr) and expr[j][1] == "(":
+                declare_pattern(expr, j + 1, closing(expr, j), out)
+        elif t == "catch" and k + 1 < len(expr) and expr[k + 1][1] == "(":
+            declare_pattern(expr, k + 2, closing(expr, k + 1), out)
+        elif t in ("var", "let", "const"):
+            declare_variables(expr, k, out)
+    return out
+
+
 def names_read(expr):
-    """The plain names an expression reads: not a member after `.`, not an object literal key.
-    A name after a spread's `...` is read (the tokenizer splits `...` into three dots)."""
+    """The plain names an expression reads: not a member after `.`, not an object literal key,
+    not a name a nested function declares. A name after a spread's `...` is read (the tokenizer
+    splits `...` into three dots)."""
     names, braces = set(), 0
+    skip = declared(expr)
     for k, (kind, t, _ln, _end) in enumerate(expr):
         if t == "{":
             braces += 1
         elif t == "}":
             braces -= 1
-        if kind != "id":
+        if kind != "id" or k in skip:
             continue
         before = expr[k - 1][1] if k > 0 else ""
         after = expr[k + 1][1] if k + 1 < len(expr) else ""
@@ -165,6 +289,11 @@ def names_read(expr):
             continue
         if braces > 0 and after == ":" and before in ("{", ","):
             continue
+        # An object literal's method, `{ name() {` or `{ get name() {`: the name is a key too.
+        if braces > 0 and after == "(" and before in ("{", ",", "get", "set", "async", "*"):
+            end = closing(expr, k + 1)
+            if end + 1 < len(expr) and expr[end + 1][1] == "{":
+                continue
         names.add(t.split(".")[0])
     return names
 

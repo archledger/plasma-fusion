@@ -53,6 +53,20 @@ Item {
     function afterRegex(pattern = /\)/, count: int = 1) { // expect: typed-default
     }
 
+    // After a postfix ++ or --, a `/` divides.
+    function postfix(value: int, i = 0, x = i++ / value / 2) { // expect: typed-default
+    }
+
+    function postfixDown(value: int, i = 0, x = i-- / value / 2) { // expect: typed-default
+    }
+
+    // A nested function that reads the name, through its own parameter or a default of it.
+    function arrowRead(value: int, later = (value) => value) { // expect: typed-default
+    }
+
+    function arrowDefault(value: int, later = (x = value) => x) { // expect: typed-default
+    }
+
     // An anonymous function in a binding.
     property var handler: function(value: int, fallback = value) { // expect: typed-default
         return fallback;
@@ -91,6 +105,39 @@ Item {
 
     // An object literal's key is not a read of the parameter.
     function literalKey(value: int, options = ({ value: 1 })) {
+    }
+
+    // A name that a nested function only declares is not a read: its parameter, its name, a
+    // variable, a destructured parameter, a caught exception.
+    function boundParameter(value: int, later = function(value) {}) {
+    }
+
+    function boundName(value: int, later = function value() {}) {
+    }
+
+    function boundArrow(value: int, later = (value) => 1) {
+    }
+
+    function boundBareArrow(value: int, later = value => 1) {
+    }
+
+    function boundVariable(value: int, later = function() { var value = 1; }) {
+    }
+
+    function boundSecondVariable(value: int, later = function() { let a = 1, value = 2; }) {
+    }
+
+    function boundPattern(value: int, later = ({ value }) => 1) {
+    }
+
+    function boundCatch(value: int, later = function() { try {} catch (value) {} }) {
+    }
+
+    // An object literal's method name is not a read either.
+    function methodName(value: int, options = ({ value() { return 1; } })) {
+    }
+
+    function getterName(value: int, options = ({ get value() { return 1; } })) {
     }
 
     // A rest parameter (it cannot be typed) next to a typed one that nothing reads.
