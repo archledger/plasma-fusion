@@ -319,7 +319,7 @@ follows the surrounding scripts; no formatter is enforced.
 **QML** has no enforced style yet. The QML follows the surrounding code (4-space indentation, no
 tabs: on 2026-10-02, 306 of the 34136 indented lines of the tracked QML were not on a 4-space
 step, most of them continuation lines). Before the parts, `tools/build.sh` runs the project's own
-QML checks over `packages/`, `tools/checks/motion-lint.sh` (durations from the Motion tokens) and
+QML checks over `packages/`: `tools/checks/motion-lint.sh` (durations from the Motion tokens),
 `tools/checks/a11y-lint.py` (a name for every control), `tools/checks/id-scope-lint.py` (no id
 used outside the component that declares it) and `tools/checks/typed-default-lint.py` (no typed
 parameter that Qt 6.12's compiler rejects), which are rules for motion, accessibility, name lookup

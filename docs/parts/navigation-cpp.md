@@ -62,7 +62,7 @@ Mobile's `TaskList.setTaskOffsetValue(value: int, immediately = false, taskEasin
 easing default reads `value`, was such a function, so KWin could not load the effect on Qt 6.12
 ("Type TaskList unavailable"). The easing's default is now worked out in the body, first, with the
 `value: int` conversion unchanged. `tools/checks/typed-default-lint.py`, run by `tools/build.sh`,
-finds such functions on any Qt.
+finds such functions without needing Qt 6.12.
 
 Checked on 2026-12-10 with KWin 6.8.4 and Qt 6.12.1 (Arch), in two private sessions
 (`tools/vsession/vsession.sh`) with the effect enabled and its package in the session's own data

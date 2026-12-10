@@ -18,7 +18,11 @@ parameter in either case. A default that reads a property, a member (`other.valu
 is fine, and so is an untyped parameter. Arrow functions cannot have typed parameters in QML.
 
 Every .qml file under PATH is read, the upstream files a package keeps (UPSTREAM-FILES) too: the
-rule is the engine's, not a style. A name inside a template literal's ${} is not seen.
+rule is the engine's, not a style. A .js file cannot have typed parameters at all. Not seen:
+methods written without `function` (object literal and class methods, which Qt 6.12 rejects the
+same way) and a name inside a template literal's ${}. A name that a nested function in a default
+only declares (its own parameter, as in `later = (value) => 1`) counts as a read here, though Qt
+does not count it: rename it.
 
 Findings, one per line as FILE:LINE: RULE message | source:
   typed-default   a typed parameter of a function Qt 6.12 rejects; give the parameter no type, or
@@ -91,7 +95,8 @@ def top_level_index(tokens, text):
 
 
 def names_read(expr):
-    """The plain names an expression reads: not a member after `.`, not an object literal key."""
+    """The plain names an expression reads: not a member after `.`, not an object literal key.
+    A name after a spread's `...` is read (the tokenizer splits `...` into three dots)."""
     names, braces = set(), 0
     for k, (kind, t, _ln, _end) in enumerate(expr):
         if t == "{":
@@ -102,7 +107,8 @@ def names_read(expr):
             continue
         before = expr[k - 1][1] if k > 0 else ""
         after = expr[k + 1][1] if k + 1 < len(expr) else ""
-        if before == ".":
+        spread = k >= 3 and expr[k - 3][1] == expr[k - 2][1] == before == "."
+        if before == "." and not spread:
             continue
         if braces > 0 and after == ":" and before in ("{", ","):
             continue

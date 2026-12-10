@@ -14,7 +14,7 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   annotations on default parameters are not supported"), and logged the failure at every login.
   On a stock KWin the effect stays idle by design, so no gesture was lost there; the full profile's
   fork would have lost the tablet gestures once its Fedora moved to Qt 6.12. A new build check,
-  `typed-default-lint`, finds such functions on any Qt.
+  `typed-default-lint`, finds such functions without needing Qt 6.12.
 
 ## 0.9.0 (2026-12-09)
 

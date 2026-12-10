@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Fixture for tools/checks/typed-default-lint.py: "expect: RULE" marks each line the lint must
-// report; every other line must stay silent. Each reported function is one Qt 6.12's QML
-// compiler rejects with "Type annotations on default parameters are not supported."; each silent
-// one compiles there.
+// report; every other line must stay silent. Each block below is one case: compiled alone in an
+// Item with the two properties, Qt 6.12's QML compiler rejects every reported one with "Type
+// annotations on default parameters are not supported." and compiles every silent one.
 import QtQuick
 
 Item {
@@ -16,35 +16,76 @@ Item {
     // later default reads.
     function offset(value: int, immediately = false, easing = (value != 0) ? 1 : 2): void { // expect: typed-default
     }
+
     // A typed parameter with a default of its own.
     function ownDefault(count: int = 1) { // expect: typed-default
     }
+
     // Read by an earlier parameter's default: the reference does not have to come after it.
     function forward(first = second, second: int) { // expect: typed-default
     }
+
     // Over several lines: the finding is on the typed parameter's line.
     function multiline(flag = false,
                        amount: real, // expect: typed-default
                        scaled = amount * 2) {
     }
 
+    // Spread is a read, in an array and in a call.
+    function spread(items: int, copy = [...items]) { // expect: typed-default
+    }
+
+    function spreadCall(items: int, most = Math.max(...items)) { // expect: typed-default
+    }
+
+    // A shorthand property is a read.
+    function shorthand(value: int, options = ({ value })) { // expect: typed-default
+    }
+
+    // A read inside a nested function counts.
+    function nested(value: int, later = () => value) { // expect: typed-default
+    }
+
+    // An anonymous function in a binding.
+    property var handler: function(value: int, fallback = value) { // expect: typed-default
+        return fallback;
+    }
+
     // Defaults that read a property, a member or nothing typed: compiled as before.
     function fromProperty(value: int, easing = base) {
     }
+
     function member(value: int, easing = other.value) {
     }
+
+    function parenMember(value: int, easing = (other).value) {
+    }
+
+    function optionalMember(value: int, easing = other?.value) {
+    }
+
     function untyped(value, easing = (value != 0) ? 1 : 2) {
     }
-    function constants(value: int, immediately = false, easing = undefined): void {
-    }
+
     function inString(value: int, label = "value") {
     }
+
     function returnOnly(value, easing = value): int {
         return easing;
     }
+
     // An object literal's key is not a read of the parameter.
     function literalKey(value: int, options = ({ value: 1 })) {
     }
+
+    // A rest parameter (it cannot be typed) next to a typed one that nothing reads.
+    function rest(value: int, ...more) {
+    }
+
+    // A rejected signature in a comment or a string is not code:
+    // function commented(value: int, easing = value) {}
+    property string quoted: "function quoted(value: int, easing = value) {}"
+
     // The fixed navigation function: the default computed in the body.
     function fixed(value: int, immediately = false, easing = undefined): void {
         if (easing === undefined) {

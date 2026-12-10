@@ -20,6 +20,7 @@ app icons, and the build checks durations and accessible names.
 | `tools/checks/motion-lint.sh` | literal durations, endless loops, animations without a duration | EFFECTS 6.2 |
 | `tools/checks/a11y-lint.py` | interactive items without an accessible name | GAPS G25 |
 | `tools/checks/id-scope-lint.py` | an id used outside the component that declares it (a ReferenceError at run time) | 0.5.0 |
+| `tools/checks/typed-default-lint.py` | a typed function parameter that Qt 6.12's compiler rejects (the whole file fails to load) | #285 |
 | `tools/checks/qmlscan.py` | the small QML scanner the checks use | |
 | `tools/checks/tests/` | fixtures and `run.sh`, the checks' self-test | |
 | `packages/common/tests/` | `Probe.qml` and `offscreen.sh`, the blocks' offscreen test | |
@@ -381,6 +382,17 @@ ids of enclosing scopes stay visible inside a component; a Component's own id be
 around it. Names the file also declares as a property, binding, function, signal, parameter or
 variable are not reported, nor member reads (`item.name`). On 2026-10-11 it found only that bug in
 `packages/` and nothing in the 6.7.5 QML under `/usr/share/plasma` and `/usr/lib/qt6/qml/org/kde`.
+
+**typed-default-lint.py** (#285): `typed-default`, a typed function parameter that has a default,
+is destructured, or is read by a default in the same parameter list. Qt 6.12.0's compiler rejects
+such a function ("Type annotations on default parameters are not supported.") and the whole file
+with it; Qt 6.11 ignored the type there. The navigation effect's `TaskList.qml` did not load on
+Arch and KDE neon for that reason. The check needs no Qt 6.12, so the Fedora jobs run it too. It
+reads every `.qml` file, upstream ones included. It does not see methods written without
+`function` or a name inside a template literal's `${}`, and it counts a name that a nested function
+in a default only declares as a read. Its fixture's cases were each compiled alone with Qt 6.12.1's
+`qmlcachegen` (2026-12-10): the lint reports exactly the rejected ones. On that day it found only
+`TaskList.qml:129` in `packages/`.
 
 Self-test: `tools/checks/tests/run.sh` (each fixture marks the lines a check must report).
 

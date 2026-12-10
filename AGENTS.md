@@ -97,9 +97,9 @@ as their pages prescribe, and do not invent values beyond the boards and those d
 
 - `tools/build.sh [NAME...]` — build the staged parts into a HOME tree under `STAGE` (default
   `stage/home`); it first runs the QML lints in `tools/checks/` (motion, a11y, id scope, calendar
-  tile; `PF_LINTS=fail|warn|off`, default fail). `NAME` is a part name: a `tools/build.d/` script
-  without its numeric prefix and `.sh` (`20-plasma-style.sh` builds as `plasma-style`; `ls
-  tools/build.d/` lists them). An unknown name builds nothing and still exits 0 — the `== NAME`
+  tile, typed default; `PF_LINTS=fail|warn|off`, default fail). `NAME` is a part name: a
+  `tools/build.d/` script without its numeric prefix and `.sh` (`20-plasma-style.sh` builds as
+  `plasma-style`; `ls tools/build.d/` lists them). An unknown name builds nothing and still exits 0 — the `== NAME`
   lines say what ran. The compiled parts (`decoration-cpp`, `kcm-cpp`, `navigation-cpp`,
   `quicklook-cpp`, `copytext-cpp`, `style-cpp`, and `notifications-cpp`, packaged only for Fedora 44
   and later as the optional notification applet) are CMake projects with ctest suites, packaged with
