@@ -1,0 +1,226 @@
+<!--
+SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+SPDX-License-Identifier: CC-BY-SA-4.0
+-->
+
+# The full profile on Arch, and a KWin fork that keeps pace with KDE
+
+Status: approved by the owner on 2026-12-10, open to revision if a better path is found; with the
+owner's answers to its questions. Nothing here is built yet.
+
+## Intent
+
+The full profile (ADR 0001: Plasma Fusion with the pinned KWin fork, `docs/full-profile.md`) runs
+on Fedora 44 only. The owner chose Arch as the next system for it, and asked that the fork be ready
+when KDE releases, not days after.
+
+On Arch, lateness is not a cosmetic delay. Arch ships each Plasma release within days and does not
+support holding one package back (a partial upgrade). KWin is coupled to the rest of Plasma and to
+Qt: Arch's `libkwin.so.6` uses 27 `Qt_6_PRIVATE_API` symbols, and Arch rebuilds `kwin` for every Qt
+update (its packaging history: `6.7.5-2` and `6.7.5-3` for Qt 6.12 and 6.12.0, `6.8.3-3` for Qt
+6.12.1). A fork that lags leaves the user either on a KWin older than the rest of Plasma or unable
+to update.
+
+## Goals
+
+1. **Bugfix releases:** a fork candidate for KDE's tag exists and passes fork CI and the Arch and
+   Fedora full-profile lanes on the day KDE tags it, and is published as a fork update (D) as soon
+   as Arch's Plasma for that version reaches `[extra]`; until then users keep updating with our KWin
+   one bugfix behind (owner's decision 1). For 6.8.4 that window was about 3 to 5 days (KDE's
+   tag 2026-12-01 08:40Z; Arch's `kwin 6.8.4-1` built 2026-12-04, its `[extra]` entry updated
+   2026-12-06); the fork came 2026-12-07.
+2. **Feature releases (6.9 first):** the fork is on KDE's `Plasma/6.9` branch from Beta 1, the
+   Arch full-profile lane is green against Arch's `kde-unstable` during the beta weeks, and the
+   release is ready on KDE's tarball day (6.9.0: Thursday 2027-02-18, public Tuesday 2027-02-23).
+3. **Arch users** install with `install.sh --full`, update with `pacman -Syu` from a signed,
+   ready-built repository, and return to stock KWin with `install.sh --full-restore`.
+4. **A Qt update on Arch never runs a fork KWin built for another Qt:** the matching rebuild is
+   published, or pacman refuses the Qt update cleanly until it is. Within a Plasma series our KWin
+   may trail Arch's Plasma by up to one bugfix, as on Fedora; a new series is held until our
+   release for it is published.
+
+## Non-goals
+
+- The full profile on Debian, Ubuntu, KDE neon or NixOS (ADR 0001: each a later, separately tested
+  decision).
+- The AUR as a supported channel for the fork. The PKGBUILDs stay in the repository; the AUR can be
+  a secondary, build-it-yourself route later.
+- Submitting the fork's patches to KDE (ADR 0001: the project does not submit further upstream
+  KWin patches).
+- Changing Fedora's channel (Copr), except where the tracking automation is shared.
+
+## Anti-goals (a failure even if it technically works)
+
+- Holding `kwin` alone with `IgnorePkg` (the current scaffolding's plan): that is a partial
+  upgrade.
+- Publishing new fork source that has not passed the Arch and Fedora full-profile lanes and the
+  owner's approval. (Rebuilds of already-published source after a Qt update are exempt, owner's
+  decision 2.)
+- A stock user receiving the fork: the full repository stays separate from anything stock users
+  enable (ADR 0001).
+- The owner's release key in CI. Only the repository's own signing key is stored there (owner's
+  decision 3).
+
+## Facts this design rests on (checked 2026-12-10)
+
+- **KDE's schedule** (community.kde.org/Schedules/Plasma_6, revision 108424): 6.8.5 on
+  2027-01-05; 6.9 soft freeze 2027-01-05; Beta 1 2027-01-19, when `Plasma/6.9` is branched; Beta 2
+  2027-02-02; 6.9.0 tarball 2027-02-18, release 2027-02-23; 6.9.1 03-02, 6.9.2 03-09; 6.8.6 on
+  03-16 is the last 6.8. Bugfix tags are published on Tuesdays; a feature release is tagged on the
+  Thursday 5 days before its public release. Plasma 6.9 needs Qt 6.12 and KDE Frameworks 6.34.
+- **Arch:** `kde-unstable` carries KDE's betas and release candidates (Arch wiki, Official
+  repositories). Arch's `kwin` gets distribution backports between KDE releases (`6.8.1-2`,
+  `6.8.2-2`, `6.8.3-2`); most come from KDE's release branch, which the fork tracks.
+- **openSUSE Build Service (OBS), considered and dropped:** its `Arch:Extra` project follows
+  Arch's `[extra]` from a mirror, so it can build only after Arch has moved, never ahead. And
+  openSUSE's identity service has moved to SUSE ID (id.opensuse.org now redirects there): the
+  owner's new SUSE ID account was refused by build.opensuse.org's login, as username and as
+  e-mail address.
+- **The fork's automation today** (`archledger/kwin`): `fork-ci` (push, pull request, Mondays),
+  `port-preview` (Tuesdays: `port/6.9`, the fork rebased onto KDE master), `upstream-preview`
+  (daily, advisory: merges KDE master into the fork; failing since 2026-12-07 on a merge conflict
+  that the port branch absorbs weekly). The stable branch is merged by hand-made pull requests
+  (kwin#55). Fork CI already builds and tests on Arch, Fedora 44 and 45, KDE neon and NixOS.
+- **Existing scaffolding in this repository:** `packaging/arch/kwin-fusion.PKGBUILD` (provides and
+  conflicts `kwin`, `pkgver` `6.8.2.pf3`), `packaging/arch/plasma-fusion-full.PKGBUILD` (stale:
+  0.7.0 and fork `6.8.2.pf3`, `IgnorePkg` guidance). The release VM tests provision Arch for the
+  stock AUR lanes (`prov-arch.sh`); `fulltest.sh` and `install.sh --full` are Fedora only.
+
+## Approaches considered
+
+**Keeping pace with KDE**
+
+| Approach | Trade-off | Decision |
+|---|---|---|
+| Continuous tracking: merge KDE's release branch daily, rebase onto KDE's tag the day it appears, follow the next series from Beta 1 | more automation and CI time; ready before Arch | **chosen by the owner** |
+| React at tag time: today's periodic syncs, release run started when KDE tags | cheaper; still 1 to 3 days behind Arch, so Arch users are held back each release | rejected |
+
+**How Arch users get the fork**
+
+| Approach | Trade-off | Decision |
+|---|---|---|
+| AUR (built on the user's machine) | no hosting; but each Qt update can leave a KWin that does not start until the user rebuilds by hand, about 20+ minutes each time, and AUR helpers do not notice | rejected as the supported channel |
+| Ready-built repository on OBS | hosted builds and signing, like Copr; but builds only after Arch moves, and the owner's new account could not sign in | dropped |
+| Ready-built repository from GitHub Actions | full control; builds ahead against Arch's testing and `kde-unstable` repositories, so packages are ready when Arch moves; we host it and hold a signing key | **chosen by the owner** |
+| Chaotic-AUR or another third-party builder | no work; not under the project's control | rejected |
+
+## Design
+
+### A. Tracking KDE (in `archledger/kwin`)
+
+1. **Daily stable sync.** A scheduled workflow merges KDE's current release branch (`Plasma/6.8`,
+   then `Plasma/6.9` once 6.9.0 is out) into a branch `candidate/next` and runs fork CI on it.
+   Green: it opens or updates one pull request into `plasma-fusion`. Red or conflicting: it opens or
+   updates one issue with the failing job or the conflicting files. This replaces the hand-made
+   sync pull requests.
+2. **Tag day.** A scheduled check of KDE's tags (`invent.kde.org` API, `plasma/kwin`) starts, for a
+   new `v6.X.Y`, the existing candidate pipeline: `candidate/6.X.Y-pf1` is the fork rebased onto the
+   exact tag, then fork CI, then candidate builds (Copr candidates project, the Arch candidates
+   repository), then the Fedora and Arch full-profile lanes. The release itself stays a human step:
+   the owner's signed tag and approval.
+3. **The next series.** Whenever `upstream-preview` turns red, the port branch is refreshed within
+   days, not weekly. At Beta 1 the port branch moves onto KDE's new release branch, and its
+   candidate builds go to the Arch candidates repository against `kde-unstable` (and Fedora's
+   testing equivalent where one exists).
+
+### B. The Arch repository (built by GitHub Actions)
+
+- **Two repositories,** as on Copr (issue #178): a live one for users and a candidates one for test
+  builds. Both are signed pacman repositories published from GitHub Actions; where they are hosted
+  (release assets or Pages) is left to the builder, behind one stable `Server` URL each.
+- **Builds** run in the Arch container image fork CI already uses: against `[extra]` for the live
+  repository, and against Arch's testing repositories (`[extra-testing]`, and `kde-unstable`
+  during a beta) for candidates, so they exist before Arch moves.
+- **Packages:** `kwin-fusion` from the fork's signed tag; the seven `plasma-fusion` packages built
+  against `kwin-fusion` (the compiled parts link the fork, as the Fedora full build does with
+  `--with full`); the `plasma-fusion-full` metapackage.
+- **Publishing when Arch moves:** a scheduled job compares Arch's `[extra]` with the Qt and Plasma
+  our live packages were built against. When Arch moves, it publishes the matching candidate if
+  one passed the Arch lane, else it rebuilds the same source against the new `[extra]` (a higher
+  `pkgrel`) and publishes that without a lane run (owner's decision 2).
+- **Pins instead of `IgnorePkg`:**
+  - `kwin-fusion` depends on the exact Qt it was built with (the Qt version, any Arch `pkgrel`),
+    because KWin uses Qt's private interfaces.
+  - `plasma-fusion-full` pins the Plasma series (for 6.8: `>= 6.8.0` and `< 6.9`), so Arch's
+    bugfix releases install alongside our KWin and only a new series waits for our release (owner's
+    decision 1).
+- **Signing:** a key made only for this repository, stored as an encrypted GitHub Actions secret
+  (never the owner's release key; revocable and replaceable). The installer imports it by a
+  fingerprint written into `install.sh` and locally signs it (`pacman-key --lsign-key`). The Copr
+  API token for unattended candidate builds is stored the same way (owner's decision 3).
+
+### C. Installer and status
+
+- **`install.sh --full` on Arch:** checks that the system is Arch and that its Plasma matches the
+  pinned release; adds the repository section to `/etc/pacman.conf` with the key; installs
+  `plasma-fusion-full`, which replaces `kwin` (conflicts and provides) and the stock
+  `plasma-fusion` packages; records the stock KWin for the restore.
+- **`install.sh --full-restore` on Arch:** removes the repository and the key, puts stock `kwin`
+  and stock Plasma Fusion back, and removes the record.
+- **`install.sh update`:** `pacman -Syu`.
+- **`plasma-fusion status`:** reports the profile on Arch as it does on Fedora (the `PROFILE`
+  marker and the KWin's advertised capabilities).
+
+### D. Qualification (ADR 0001's gates)
+
+- `fulltest.sh` gains an Arch lane: `--full` from the candidates repository, login check, no crash,
+  the gated features and their fallbacks, an update, and `--full-restore` back to stock KWin.
+- It runs on every fork candidate (tag day), against `kde-unstable` at each beta, and before every
+  Plasma Fusion release. The lanes need archhost (KVM and the provisioned images): they are started
+  there by a per-user timer or by the coordinator, never by a system-wide service.
+- **Fork update** (owner's decision 2): new fork source ships as `kwin-fusion` and the metapackage
+  once the Arch and Fedora full-profile lanes pass and the owner approves, without a full Plasma
+  Fusion release. This replaces `docs/full-profile.md`'s "the pin moves only through a release"
+  for both systems; a new Plasma series that Plasma Fusion itself must support still comes with a
+  Plasma Fusion release.
+- **Rebuild** (owner's decision 2): unchanged, already-published source rebuilt against a new Qt is
+  published without a lane run, as Arch rebuilds its own `kwin`.
+- The first public Arch full release ships only after the lane passes and the owner approves.
+
+## Rollout
+
+1. **Repository trial:** build `kwin-fusion` from `v6.8.4-pf1` and Plasma Fusion 0.9.0 in GitHub
+   Actions, sign them with a throwaway key, publish a candidates repository, and in an Arch VM
+   prove that pacman installs from it with the default `SigLevel` and takes a rebuild with a higher
+   `pkgrel` as an update.
+2. **Repository key and secrets:** generate the repository's own signing key, store it and the
+   Copr API token as GitHub Actions secrets, and write the key's fingerprint into `install.sh`.
+3. **Tracking automation** (A).
+4. **Installer and status** (C).
+5. **Arch full lane** (D), and the docs whose rules change: ADR 0001's channel notes and
+   `docs/full-profile.md` (fork updates, the Arch pins).
+6. **Dry run on 6.8.5** (2027-01-05): candidate ready and lanes green on tag day.
+7. **The 6.9 cycle** from Beta 1 (2027-01-19).
+8. **The first public Arch full release**, with the owner's approval.
+
+## Decided by the owner
+
+- Arch is the next system for the full profile.
+- Continuous tracking of KDE.
+- A ready-built repository, built by the project's own GitHub Actions (OBS dropped on
+  2026-12-10).
+- **1. Plasma ahead of our fork:** users keep updating; `plasma-fusion-full` pins the Plasma series,
+  so our KWin may trail Arch's Plasma by up to one bugfix (as on Fedora), and only a new series
+  waits for our release.
+- **2. Fork updates and rebuilds:** a fork update ships after the Arch and Fedora full-profile lanes
+  and the owner's approval, without a full Plasma Fusion release; a rebuild of unchanged source
+  after a Qt update publishes without a lane run. New fork source always needs the lanes and the
+  owner's approval.
+- **3. Keys:** GitHub Actions holds a signing key made only for this repository and the Copr API
+  token, as encrypted secrets; never the owner's release key. The owner signs each fork release
+  tag.
+
+## Calls made in this design (for the owner to check)
+
+- The Arch repository carries all seven Plasma Fusion packages, not only KWin, because the compiled
+  parts must be built against the fork.
+- An exact Qt pin and a Plasma series pin replace `IgnorePkg`.
+- A separate candidates repository, as Copr has.
+- Returning to stock (`--full-restore`) builds stock Plasma Fusion from the AUR first and swaps
+  KWin only if that build succeeded.
+- The VM lanes run on archhost from a per-user timer or the coordinator; nothing system-wide.
+
+## Left to the builder
+
+Hosting details, repository and workflow names, the `pkgrel` scheme within what pacman accepts, how
+KDE's tags and Arch's moves are detected, and how failures are reported.
