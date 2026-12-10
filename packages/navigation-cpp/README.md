@@ -43,7 +43,7 @@ copyright lines. Plasma Fusion changes:
 - a split pair (two apps side by side) is one card, and comes back as a pair (below).
 - `TaskList.setTaskOffsetValue` works out its easing default in the function's body: Qt 6.12's
   compiler rejects upstream's signature, where the default reads the typed `value`, and the whole
-  effect then fails to load (`tools/checks/typed-default-lint.py`).
+  effect then fails to load (`tools/checks/qml-compile.sh` catches such code with Qt 6.12).
 
 ## Build
 

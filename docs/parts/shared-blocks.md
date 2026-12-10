@@ -20,7 +20,7 @@ app icons, and the build checks durations and accessible names.
 | `tools/checks/motion-lint.sh` | literal durations, endless loops, animations without a duration | EFFECTS 6.2 |
 | `tools/checks/a11y-lint.py` | interactive items without an accessible name | GAPS G25 |
 | `tools/checks/id-scope-lint.py` | an id used outside the component that declares it (a ReferenceError at run time) | 0.5.0 |
-| `tools/checks/typed-default-lint.py` | a typed function parameter that Qt 6.12's compiler rejects (the whole file fails to load) | #285 |
+| `tools/checks/qml-compile.sh` | a QML or JavaScript file the machine's Qt does not compile (the whole file fails to load) | #285 |
 | `tools/checks/qmlscan.py` | the small QML scanner the checks use | |
 | `tools/checks/tests/` | fixtures and `run.sh`, the checks' self-test | |
 | `packages/common/tests/` | `Probe.qml` and `offscreen.sh`, the blocks' offscreen test | |
@@ -383,17 +383,19 @@ around it. Names the file also declares as a property, binding, function, signal
 variable are not reported, nor member reads (`item.name`). On 2026-10-11 it found only that bug in
 `packages/` and nothing in the 6.7.5 QML under `/usr/share/plasma` and `/usr/lib/qt6/qml/org/kde`.
 
-**typed-default-lint.py** (#285): `typed-default`, a typed function parameter that has a default,
-is destructured, or is read by a default in the same parameter list. Qt 6.12.0's compiler rejects
-such a function ("Type annotations on default parameters are not supported.") and the whole file
-with it; Qt 6.11 ignored the type there. The navigation effect's `TaskList.qml` did not load on
-Arch and KDE neon for that reason. The check needs no Qt 6.12, so the Fedora jobs run it too. It
-reads every `.qml` file, upstream ones included, and reads a regular expression as one string.
-Like Qt, it does not count the names a nested function in a default declares (its parameters,
-variables, a caught exception). It checks methods written without `function` too. Its fixture's
-cases were each compiled alone with Qt 6.12.1's `qmlcachegen` (2026-12-10): the lint
-reports exactly the rejected ones. On that day it found only `TaskList.qml:129` in `packages/`,
-and among the 2288 QML files of Plasma, Qt and KWin on Arch only the installed copy of that file.
+**qml-compile.sh** (#285): `qml-compile`, a file Qt's own QML compiler (`qmlcachegen
+--only-bytecode`, no imports or types resolved) rejects, with its message. A newer Qt can reject
+code an older one accepted, and the engine then refuses the whole file: Qt 6.12.0 stops on a typed
+parameter that a default reads ("Type annotations on default parameters are not supported."), which
+Qt 6.11 ignored, so the navigation effect's `TaskList.qml` did not load on Arch and KDE neon. It
+reads the `.qml`, `.js` and `.mjs` files, upstream ones included, but not `*.test.js` (Node tests).
+The compiler is `PF_QMLCACHEGEN`, Qt's `QT_HOST_LIBEXECS` or a distribution's usual place; without
+one the check is skipped (`PF_QML_COMPILE=require` makes that a failure). The Fedora jobs have Qt
+6.11, so the `build` workflow runs it in `archlinux:base` with the newest Qt as well. Its fixtures:
+one file every Qt rejects, good QML and JavaScript, a skipped Node test, and one file only Qt 6.12
+and later reject (checked only there). On 2026-12-10 it compiled the 424 files of `packages/` in
+about a second, and on `main` rejected only `TaskList.qml:129` with Qt 6.12.1 and nothing with
+6.11.2.
 
 Self-test: `tools/checks/tests/run.sh` (each fixture marks the lines a check must report).
 

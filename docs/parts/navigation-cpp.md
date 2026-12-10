@@ -61,8 +61,9 @@ annotations on default parameters are not supported."; Qt 6.11 ignored the type 
 Mobile's `TaskList.setTaskOffsetValue(value: int, immediately = false, taskEasing = ...)`, whose
 easing default reads `value`, was such a function, so KWin could not load the effect on Qt 6.12
 ("Type TaskList unavailable"). The easing's default is now worked out in the body, first, with the
-`value: int` conversion unchanged. `tools/checks/typed-default-lint.py`, run by `tools/build.sh`,
-finds such functions without needing Qt 6.12.
+`value: int` conversion unchanged. `tools/checks/qml-compile.sh` compiles every shipped QML file
+with Qt's own compiler, in `tools/build.sh` and in CI's job on the newest Qt (Arch), where this
+function is rejected.
 
 Checked on 2026-12-10 with KWin 6.8.4 and Qt 6.12.1 (Arch), in two private sessions
 (`tools/vsession/vsession.sh`) with the effect enabled and its package in the session's own data

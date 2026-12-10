@@ -8,7 +8,9 @@
 # so a requirement the spec forgets fails here. Node.js, ShellCheck, desktop-file-utils and GTK's
 # Python bindings switch on the checks that are skipped without them. A second job runs the SDDM
 # login screen's apply and restore as root on a container's own files with Fedora's sddm package
-# (owners, groups, the greeter user's view), which the unprivileged suite cannot show.
+# (owners, groups, the greeter user's view), which the unprivileged suite cannot show. A third
+# compiles every shipped QML and JavaScript file with Arch's Qt, the newest release, which can
+# reject code Fedora's older Qt accepts (#285: Qt 6.12 and the navigation effect).
 
 name: build
 
@@ -44,6 +46,29 @@ jobs:
         env:
           PF_DISPOSABLE_SYSTEM: "1"
         run: tools/system/tests/greeter-sddm-root.sh
+
+  qml-compile:
+    name: "QML compiles with the newest Qt (Arch)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: docker.io/library/archlinux:base
+    steps:
+      - name: Install git, Python and Qt's QML compiler (checkout runs inside the container)
+        run: pacman -Syu --noconfirm --needed git python qt6-declarative >/dev/null
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint self-tests, with the newest Qt's compiler
+        env:
+          PF_QML_COMPILE: require
+        run: tools/checks/tests/run.sh
+
+      - name: Every shipped QML and JavaScript file compiles with the newest Qt
+        env:
+          PF_QML_COMPILE: require
+        run: tools/checks/qml-compile.sh
 
   rpm:
     name: "plasma-fusion RPM (Fedora 44)"

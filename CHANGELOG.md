@@ -13,8 +13,10 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   Qt 6.12 (Arch, KDE neon), whose QML compiler rejects a function of its app switcher ("Type
   annotations on default parameters are not supported"), and logged the failure at every login.
   On a stock KWin the effect stays idle by design, so no gesture was lost there; the full profile's
-  fork would have lost the tablet gestures once its Fedora moved to Qt 6.12. A new build check,
-  `typed-default-lint`, finds such functions without needing Qt 6.12.
+  fork would have lost the tablet gestures once its Fedora moved to Qt 6.12. A new check compiles
+  every shipped QML and JavaScript file with Qt's own compiler: in the build, with the build
+  machine's Qt, and in a CI job with the newest Qt, so a Qt release that rejects them shows there
+  first.
 
 ## 0.9.0 (2026-12-09)
 
