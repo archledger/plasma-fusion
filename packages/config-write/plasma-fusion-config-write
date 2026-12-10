@@ -18,8 +18,8 @@
 #
 # Why: KConfig hands its signal to Qt D-Bus's sending thread and kwriteconfig6 exits right after
 # the write, so a signal that thread has not sent yet is lost, and KWin, plasmashell and every
-# other KConfigWatcher keep the old value (issue 291: 14 of 60 lost with the writer sharing a busy
-# CPU). busctl writes its message before it exits.
+# other KConfigWatcher keep the old value (issue 291, archhost: 46 of 60 sent, 14 lost, with the
+# writer on a core shared with a busy loop). busctl writes its message before it exits.
 #
 # Exit status: 2 for a usage error this helper finds itself, before anything is written (an
 # option it does not take, no --key, no value or more than one, a value with --delete, a FILE

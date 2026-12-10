@@ -62,16 +62,17 @@ have sent:
 | body, `a{saay}` | `{GROUP: [KEY]}`; nested groups joined by U+001D (`Libinput\x1d1386\x1d21325\x1dWacom HID 534D Pen`); `<default>` as given; the key as UTF-8 bytes without a NUL | `KConfigGroup` full name, `KConfigWatcher` splits on `\x1d` |
 | nothing | an absolute FILE; a write that leaves the file as it was (the same value again, deleting a key that is not there, an empty key) | `sync()` notifies only dirty entries, never an absolute path |
 
-One kwriteconfig6 call writes one key, so the map has one group with one key. "Changed the file"
-is the file's inode, size, change time or contents differing before and after: KConfig replaces
-the file (QSaveFile), rewrites one the user does not own in place, or removes it when its last key
-goes. Without a session bus (outside a session) nothing is sent, as with kwriteconfig6 there; a
-send that fails on a bus that is there is reported on standard error. Exit status: 2 for a usage
-error the helper finds itself, before anything is written: an option it does not take, no `--key`
-(kwriteconfig6 would write and exit 0), no value or more than one (kwriteconfig6: 1), a value with
-`--delete`, a FILE outside ASCII, with `//` or a trailing `/` (KConfig would derive a path the
-helper cannot match, or none). Otherwise it is kwriteconfig6's: 0 written, 2 not writable or an
-empty group. A helper that is there but fails is not followed by the fallback below.
+One kwriteconfig6 call writes one key, so the map has one group with one key. "Changed the file" is
+the file's inode, size, change time or contents differing before and after: KConfig replaces the
+file (QSaveFile), rewrites one the user does not own in place, or removes it when its last key goes.
+Without a session bus (outside a session) nothing is sent, as with kwriteconfig6 there; a send that
+fails on a bus that is there is reported on standard error. Exit status: 2 for a usage error the
+helper finds itself, before anything is written: an option it does not take, no `--key`
+(kwriteconfig6: nothing written, 0), no value (kwriteconfig6: 1) or more than one (kwriteconfig6
+writes the first), a value with `--delete`, a FILE outside ASCII, with `//` or a trailing `/`
+(KConfig would derive a path the helper cannot match, or none). Otherwise it is kwriteconfig6's: 0
+written, 2 not writable or an empty group. A helper that is there but fails is not followed by the
+fallback below.
 
 Two writers changing the same file at the same moment can make one of them send a notification for
 its unchanged key as well; a reader then reads the file again for nothing.
@@ -89,12 +90,14 @@ its unchanged key as well; a reader then reads the file again for nothing.
 | `tools/pen/pen-defaults.sh` | kcminputrc button rebind and `SyncWithMouse`, and their restore | the helper directories, else the source tree's |
 
 Every caller falls back to `kwriteconfig6 --notify` with the same arguments where it finds no
-helper, and says so on standard error, which reaches the journal: the power tiers' own (their
-calls drop only standard output), and from QML through `console.warn`, since quick settings' and
-the pen menu's `services/Exec.qml` and the dock pass on the standard error of a command that names
-the helper (other commands' stays out). So the setting is always written, and only its
-notification can be lost, as before the helper. A helper that is there but fails is not followed
-by the fallback: its exit status is the write's. No helper can mean:
+helper, and says so on standard error. From the power tiers and QML that reaches the journal: the
+power tiers' own (their calls drop only standard output), and from QML through `console.warn`, since
+quick settings' and the pen menu's `services/Exec.qml` and the dock pass on the standard error of a
+command that names the helper (other commands' stays out). The setup tools are run by hand
+(`fusion-config.sh`, `fusion-restore.sh`, and `pen-defaults.sh`, which `fusion-config.sh --pen`
+runs) and print it to their terminal. So the setting is always written, and only its notification
+can be lost, as before the helper. A helper that is there but fails is not followed by the fallback:
+its exit status is the write's. No helper can mean:
 
 - a partial build: `tools/build.sh quicksettings`, as CI and the part pages run it, stages the
   widget without the helper;
