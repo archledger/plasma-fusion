@@ -27,10 +27,12 @@ same text in any other function or file, another argument or anything after "$@"
 (fixtures: tools/checks/tests/config-notify/).
 Comments are skipped: // and /* */ in QML, JavaScript and C++ (strings kept whole, a backslash
 escaping the next character), # in shell, Python and the packaging files: a whole line, and outside
-quotes in Python any #; elsewhere, as bash reads it, a # that starts a word: at the line's start,
-after a blank, after an unquoted ; & | < > or (, or after a ) that closes a subshell, group or case
-pattern, not one that closes $( $(( <( or >(. So `$#`, `${#a[@]}`, `${x#p}`, `a#b`, `x=#y` and
-`$(a)#b` stay code. Quotes are counted per line, except Python's triple quotes, which may span
+quotes in Python any #; elsewhere a # only where bash certainly reads a comment: at the line's
+start, after a blank or after an unquoted ; & < or >, and not inside ${...}. Where a # may be code
+the text is scanned: a false finding fails the build where it is seen, a missed writer would pass
+unseen. So a # after ( or ) is scanned ((cmd)# and $(# comments are reported; @(a)#b, $(a)#b and a
+case pattern's ")#" are code), and after | (in [[ =~ ]] a|#b is code), as are $#, ${#a[@]}, ${x#p},
+${x// #/}, a#b and x=#y. Quotes are counted per line, except Python's triple quotes, which may span
 lines. A backslash escapes the next character outside quotes and in double quotes, and in Python's
 single quotes too, but not in shell's single quotes, where it is literal. Python is a .py file or
 one whose #! line names python.
@@ -78,21 +80,22 @@ def fallback_lines(lines, kind):
     return allowed
 
 
-# Shell: what ends a word before a #, so that the # starts a comment (bash). A ")" does only when it
-# closes a "(" of its own (a subshell, a group, a case pattern): one closing "$(", "$((", "<(" or
-# ">(" ends an expansion inside the word, so "$(a)#b" is one word.
-SHELL_WORD_END = " \t;&|<>("
+# Shell: the characters after which bash certainly reads a # as a comment, outside quotes and
+# ${...}. Not ( or ): "@(a)#b", "$(a)#b" and a case pattern's ")#" inside $(...) are code. Not |:
+# in [[ =~ ]] "a|#b" is code.
+SHELL_WORD_END = " \t;&<>"
 
 
 def strip_hash_comments(text, python=False):
     """The text with # comments blanked out (line numbers kept). Outside quotes: in Python (PYTHON)
-    every #; in shell one that starts a word: at the line's start, after a blank, after an unquoted
-    ; & | < > or (, or after a ) that closes a "(" of its own (SHELL_WORD_END), so `$#`,
-    `${#a[@]}`, `${x#p}`, `a#b`, `x=#y`, `\\;#` and `$(a)#b` stay code. Quotes are counted per
-    line, except Python's triple quotes, which are one token and may span lines (a docstring's
-    last line can end in a comment). A backslash escapes the next character outside quotes and
-    inside double quotes (so `"a\\" #` is still a string); inside single quotes it does so only in
-    Python: in shell `'a\\'` is a whole string."""
+    every #; in shell only where bash certainly reads a comment, at the line's start or after a
+    blank or an unquoted ; & < > (SHELL_WORD_END), never inside ${...}. Where a # may be code the
+    text is kept and scanned, since a false finding is seen and a missed writer is not: `$#`,
+    `${#a[@]}`, `${x// #/}`, `a#b`, `x=#y` and `\\;#`, and also `(a)#`, `$(#` and `|#`. Quotes are
+    counted per line, except Python's triple quotes, which are one token and may span lines (a
+    docstring's last line can end in a comment). A backslash escapes the next character outside
+    quotes and inside double quotes (so `"a\\" #` is still a string); inside single quotes it does
+    so only in Python: in shell `'a\\'` is a whole string."""
     out = []
     triple = None  # Python: the triple quote of a string the line before left open
     for line in text.split("\n"):
@@ -101,8 +104,8 @@ def strip_hash_comments(text, python=False):
             out.append("")
             continue
         # shell: whether the next character starts a word, the code character before it (None after
-        # a quote or an escape) and, per open "(", whether it opened $( $(( <( or >(
-        word_start, prev, parens = True, None, []
+        # a quote or an escape) and how many ${ are open
+        word_start, prev, braces = True, None, 0
         while i < len(line):
             c = line[i]
             if c == "\\" and (quote != "'" or python):
@@ -120,15 +123,14 @@ def strip_hash_comments(text, python=False):
                 quote = c * 3 if python and line.startswith(c * 3, i) else c
                 i, word_start, prev = i + len(quote), False, None
                 continue
-            if c == "#" and (python or word_start):
+            if c == "#" and (python or (word_start and not braces)):
                 cut = i
                 break
-            if c == "(":
-                parens.append(prev in ("$", "<", ">"))
-            if c == ")":
-                word_start = not (parens.pop() if parens else False)
-            else:
-                word_start = c in SHELL_WORD_END
+            if c == "{" and prev == "$":
+                braces += 1
+            elif c == "}" and braces:
+                braces -= 1
+            word_start = c in SHELL_WORD_END
             prev = c
             i += 1
         triple = quote if python and quote is not None and len(quote) == 3 else None
