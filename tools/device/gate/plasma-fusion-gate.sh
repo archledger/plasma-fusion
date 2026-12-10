@@ -527,9 +527,15 @@ current_kf_version() {
 }
 STYLE_ABI_WHY=
 STYLE_OK=1
-style_abi_ok() {
+# For a record that names another Qt or KDE Frameworks than the installed one (the notification
+# says so): which of them, the version the style was built for, and the installed version or list.
+# Set only when every installed version is a plain upstream one, as a build records it: no build
+# ever records Debian's 6.11.2+really6.11.1, so the notification names none for it.
+STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE=''
+style_abi_ok() { # [qt]: compare Qt only, from the versions already read (no package query)
   local rec line built_kf='' built_qt='' live_kf='' live_qt='' ver_re='^[0-9]+(\.[0-9]+)*$'
-  STYLE_ABI_WHY=''
+  local list_re='^[0-9]+(\.[0-9]+)*(,[0-9]+(\.[0-9]+)*)*$'
+  STYLE_ABI_WHY='' STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE=''
   if ! style_record; then
     STYLE_ABI_WHY="built-against/style record is missing"
     return 1
@@ -565,8 +571,11 @@ style_abi_ok() {
   live_qt=$stripped
   if [ "$built_qt" != "$live_qt" ]; then
     STYLE_ABI_WHY="style built against Qt $built_qt, installed Qt is $live_qt"
+    [[ ! $live_qt =~ $list_re ]] ||
+      STYLE_ABI_NAME=Qt STYLE_ABI_BUILT=$built_qt STYLE_ABI_LIVE=$live_qt
     return 1
   fi
+  [ "${1:-}" != qt ] || return 0
   live_kf=${PF_GATE_KF_VERSION:-}
   if [ -z "$live_kf" ]; then
     current_kf_version && live_kf=$REPLY || live_kf=''
@@ -577,6 +586,8 @@ style_abi_ok() {
   fi
   if [ "$built_kf" != "$live_kf" ]; then
     STYLE_ABI_WHY="style built against KF $built_kf, installed KF is $live_kf"
+    [[ ! $live_kf =~ $list_re ]] ||
+      STYLE_ABI_NAME="KDE Frameworks" STYLE_ABI_BUILT=$built_kf STYLE_ABI_LIVE=$live_kf
     return 1
   fi
   return 0
@@ -1211,18 +1222,57 @@ check_lock() {
 
 # ---------- notification ----------
 
+# REPLY = WORDS joined as "a", "a and b", "a, b and c".
+join_and() {
+  REPLY=${*: -1}
+  [ $# -lt 2 ] && return 0
+  printf -v REPLY '%s, ' "${@:1:$#-1}"
+  REPLY="${REPLY%, } and ${*: -1}"
+}
+# REPLY = what brings back a style built for another Qt or KDE Frameworks. An untested Plasma
+# series holds the style after any build for the installed Qt, so it waits for the same update as
+# the other parts. Otherwise it follows the package database the versions come from. The AUR
+# builds on this machine, and the package's pacman hook names the rebuild of the style's own
+# package in the same words (packaging/arch/plasma-fusion-rebuild): an AUR helper may install
+# only the split packages it is given. Copr rebuilds the packages after a Qt update
+# (docs/parts/ci.md); no other channel promises a build, so the others say only what is needed.
+# Two installed versions at once (Debian binaries of one source mid-upgrade, or two in a Nix
+# closure) never match one build, and no single version is the one to build for.
+style_way() {
+  local target="$STYLE_ABI_NAME $STYLE_ABI_LIVE" one=''
+  if [[ $STYLE_ABI_LIVE == *,* ]]; then
+    target=it one="one $STYLE_ABI_NAME version is installed and "
+  fi
+  if [ -n "$UNTESTED" ]; then
+    REPLY="a Plasma Fusion update that supports Plasma $UNTESTED"
+  elif [ "$DB" = pacman ]; then
+    REPLY="${one}plasma-fusion-style is rebuilt for $target"
+    REPLY+=" (for example yay -S --rebuild plasma-fusion-style)"
+  elif [ "$DB" = rpm ] && [ -z "$one" ] && [ "$STYLE_ABI_NAME" = Qt ]; then
+    REPLY="a Plasma Fusion update built for $target"
+  else
+    REPLY="${one}Plasma Fusion is built for $target"
+  fi
+}
 queue_notification() {
-  local body='' what=() d j how
+  local body='' what=() d j how style=0 live=()
   for d in "${UPD_OFF[@]}"; do
     case $d in
       lockscreen) what+=("Plasma's own lock screen") ;;
       decoration) what+=("the Aurorae title bars") ;;
-      style) what+=("the Breeze widget style") ;;
+      # A style built for another Qt or KDE Frameworks comes back with a Plasma Fusion build for the
+      # installed ones, not with fusion-config.sh: it gets a sentence of its own below.
+      style)
+        if [ "$STYLE_OK" = 0 ] && [ -n "$STYLE_ABI_BUILT" ]; then
+          style=1
+        else
+          what+=("the Breeze widget style")
+        fi ;;
       navigation) what+=("KWin's own edges instead of the tablet gestures") ;;
       desktop) what+=("Folder View instead of the tablet home screen") ;;
     esac
   done
-  [ ${#what[@]} -gt 0 ] || return 0
+  [ ${#what[@]} -gt 0 ] || [ "$style" = 1 ] || return 0
   if [ ${#DIFFS[@]} -gt 0 ]; then
     printf -v j '%s, ' "${DIFFS[@]}"
     body="Plasma changed since Plasma Fusion was checked: ${j%, }. "
@@ -1230,19 +1280,41 @@ queue_notification() {
   [ -z "$RECORD" ] || body+="Plasma Fusion cannot tell which Plasma it was checked with ($RECORD). "
   [ -z "$UNTESTED" ] || body+="This Plasma Fusion version was not tested with Plasma $UNTESTED. "
   [ -z "$LOCKWHY" ] || body+="${LOCKWHY^}. "
+  if [ "$style" = 1 ]; then
+    IFS=, read -r -a live <<<"$STYLE_ABI_LIVE"
+    join_and "${live[@]}"
+    if [ ${#live[@]} -gt 1 ]; then
+      j="$STYLE_ABI_NAME $REPLY are installed at once"
+    else
+      j="$STYLE_ABI_NAME $REPLY is installed"
+    fi
+    body+="The Plasma Fusion widget style was built for $STYLE_ABI_NAME $STYLE_ABI_BUILT, and $j. "
+  fi
   # The fusion-config.sh that recorded the versions (its path is in the record), if it is still there.
   how=tools/device/fusion-config.sh
   [ -n "$TESTED_TOOL" ] && [ -f "$TESTED_TOOL" ] && how=$TESTED_TOOL
   [[ $how == "$HOME"/* ]] && how="~${how#"$HOME"}"
-  j=${what[-1]}
-  if [ ${#what[@]} -gt 1 ]; then
-    printf -v d '%s, ' "${what[@]:0:${#what[@]}-1}"
-    j="${d%, } and $j"
+  if [ ${#what[@]} -gt 0 ]; then
+    join_and "${what[@]}"
+    j=$REPLY
+    if [ -n "$UNTESTED" ] && [ ${#DIFFS[@]} -eq 0 ] && [ -z "$RECORD" ] && [ -z "$LOCKWHY" ]; then
+      body+="This session uses $j until a Plasma Fusion update that supports Plasma $UNTESTED."
+    else
+      body+="This session uses $j. To check and switch back, run $how."
+    fi
   fi
-  if [ -n "$UNTESTED" ] && [ ${#DIFFS[@]} -eq 0 ] && [ -z "$RECORD" ] && [ -z "$LOCKWHY" ]; then
-    body+="This session uses $j until a Plasma Fusion update that supports Plasma $UNTESTED."
-  else
-    body+="This session uses $j. To check and switch back, run $how."
+  if [ "$style" = 1 ]; then
+    style_way
+    if [ ${#what[@]} -gt 0 ]; then
+      body+=" The Breeze widget style stays until $REPLY."
+    else
+      body+="This session uses the Breeze widget style until $REPLY."
+      # Unknown or changed versions hold the style until fusion-config.sh records them, even with a
+      # matching build. Changed lock-screen files do not hold it; fusion-config.sh records them too.
+      if [ ${#DIFFS[@]} -gt 0 ] || [ -n "$RECORD" ] || [ -n "$LOCKWHY" ]; then
+        body+=" To check, run $how."
+      fi
+    fi
   fi
   if [ "$DRY" = 1 ]; then say "  would queue a notification: $body"; return 0; fi
   [ -d "$GATE" ] || mkdir -p "$GATE" 2>/dev/null
@@ -1315,6 +1387,13 @@ evaluate() { # the decision for every part; deploy only turns parts back on
         [ -z "$STYLE_ABI_WHY" ] || WHY+=("$STYLE_ABI_WHY")
         need_upd=1
       fi
+    elif [ "$p" = style ] && [ "$need_upd" = 1 ] && { part_on style || rec_has style; } &&
+      cpp_style_installed && ! style_abi_ok qt && [ -n "$STYLE_ABI_BUILT" ]; then
+      # Held for the update anyway. A style built for another Qt than the installed one stays off
+      # after fusion-config.sh records the new versions, and the notification says so. Qt only:
+      # its version is already read, so this costs no package query at login.
+      STYLE_OK=0
+      WHY+=("$STYLE_ABI_WHY")
     elif [ "$p" = desktop ] && [ "$need_upd" = 0 ] && [ "$MODE" != deploy ] && ! desktop_installed; then
       if part_on desktop; then
         missing=1

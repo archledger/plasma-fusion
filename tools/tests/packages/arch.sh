@@ -39,6 +39,33 @@ pacman -Q | grep '^plasma-fusion'
 test "$(plasma-fusion version)" = "$version"
 grep -q 'exec.path">/usr/lib/plasma-fusion/plasma-fusion-charge-limit<' /usr/share/polkit-1/actions/org.plasmafusion.charge-limit.policy
 bash "$ROOT/tools/tests/packages/parts.sh"
+# The pacman hook against this system's database (its logic: arch-hook-unit.sh): silent for the
+# parts just built here, and Arch's own names for the widget style's Qt and KConfig packages, seen
+# with records that name other versions.
+hook=/usr/share/libalpm/scripts/plasma-fusion-rebuild
+for t in qt6-base kconfig; do
+  grep -qx "Target = $t" /usr/share/libalpm/hooks/plasma-fusion-rebuild.hook ||
+    { echo "the pacman hook does not run after a $t upgrade" >&2; exit 1; }
+done
+out=$("$hook")
+[ -z "$out" ] || { echo "the pacman hook names a part just built: $out" >&2; exit 1; }
+upstream() { pacman -Q "$1" | awk '{print $2}' | sed 's/^[0-9]*://; s/-[^-]*$//'; }
+fake=$(mktemp -d)
+mkdir -p "$fake/usr/share/plasma-fusion/built-against"
+printf 'kf=%s\nqt=0.1\n' "$(upstream kconfig)" >"$fake/usr/share/plasma-fusion/built-against/style"
+out=$("$hook" "$fake")
+want="plasma-fusion-style was built against qt6-base 0.1, $(upstream qt6-base) is installed:"
+grep -qx "$want" <<<"$out" ||
+  { echo "the pacman hook missed the style's Qt: $out" >&2; exit 1; }
+grep -qF 'rebuild it (for example yay -S --rebuild plasma-fusion-style)' <<<"$out" ||
+  { echo "the pacman hook does not name the style's own package: $out" >&2; exit 1; }
+printf 'kf=0.1\nqt=%s\n' "$(upstream qt6-base)" >"$fake/usr/share/plasma-fusion/built-against/style"
+out=$("$hook" "$fake")
+want="plasma-fusion-style was built against kconfig 0.1, $(upstream kconfig) is installed:"
+grep -qx "$want" <<<"$out" ||
+  { echo "the pacman hook missed the style's KConfig: $out" >&2; exit 1; }
+rm -rf "$fake"
+echo "pacman hook: ok"
 # The ambient wallpaper's video and its fit command (docs/parts/foundation.md).
 optional=$(LC_ALL=C pacman -Qi plasma-fusion | sed -n '/^Optional Deps/,/^[A-Z]/p')
 for dep in qt6-multimedia ffmpeg; do

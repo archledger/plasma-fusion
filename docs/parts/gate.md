@@ -111,7 +111,7 @@ Switching off (recorded first in `gate/off`, then written):
 |---|---|
 | lock screen | drop-in moved to `gate/saved/` (as `lockscreen-disable.sh` removes it), empty directory removed |
 | decoration | when `~/.config/kdedefaults` (the Global Theme) names `org.kde.kwin.aurorae.v2` with `__aurorae__svg__PlasmaFusion{Dark,Light}`: the user's `library` and `theme` keys are removed, so the title bars follow a light/dark switch startplasma makes after the check (with Follow sunset it writes only kdedefaults). Otherwise user `kwinrc` `library=org.kde.kwin.aurorae.v2`, `theme=__aurorae__svg__PlasmaFusion{Dark,Light}` (variant from the Global Theme, else the colour scheme's name or window colour); with `plasmafusionrc [Decoration] ButtonStyle=LeftCircles` the `-Left` theme and `ButtonsOnLeft=XIA`, `ButtonsOnRight=_` as the settings module does; Breeze if the Aurorae themes are missing |
-| style | writes `kdeglobals [KDE] widgetStyle=Breeze` (or drops the user override when kdedefaults already sets `Breeze` under another theme). A missing `styles/plasmafusionstyle.so` falls back quietly without a notification; a mismatched `built-against/style` (`kf` or `qt`) or a Plasma/Qt update queues one notification naming "the Breeze widget style" and holds `style` off until `built-against/style` matches again |
+| style | writes `kdeglobals [KDE] widgetStyle=Breeze` (or drops the user override when kdedefaults already sets `Breeze` under another theme). A missing `styles/plasmafusionstyle.so` falls back quietly without a notification; a mismatched `built-against/style` (`kf` or `qt`) or a Plasma/Qt update queues one notification naming "the Breeze widget style" and holds `style` off until `built-against/style` matches again. For a record that names another Qt or KDE Frameworks, the notification names both versions and a Plasma Fusion update as the way back ("A widget style built for another Qt" below) |
 | snap, attach, placement, workspaces | the `[Plugins]` key removed (the scripts are `EnabledByDefault: false`) |
 | outline | `[Outline] QmlPath` removed (KWin's own outline) |
 | switcher | `LayoutName` removed, or set to KWin's default `thumbnail_grid` where kdedefaults still names the Fusion switcher (a Global Theme without a switcher of its own, such as Breeze, leaves it there); `DesktopMode=0` and `HighlightWindows=false` (fusion-config.sh's values for the Fusion switcher) removed |
@@ -163,7 +163,8 @@ of an update are enforced at every login.
 Notification: when the check holds the lock screen or the decoration off because of an update,
 it writes `gate/notify` (summary "Safe mode after a Plasma change", body with the changed versions
 and what the session uses, and the `fusion-config.sh` that recorded the versions as the way back,
-or `tools/device/fusion-config.sh` when that file is gone). At login it only
+or `tools/device/fusion-config.sh` when that file is gone; for an untested Plasma series and for a
+widget style built for another Qt it names a Plasma Fusion update instead, below). At login it only
 writes the file; `plasma-fusion-gate-notify.service` (`Type=exec`, `After=graphical-session.target
 plasma-workspace.target`, wanted by `xdg-desktop-autostart.target`, `ConditionPathExists` on that
 file: the same ordering systemd gives XDG autostart units) runs `plasma-fusion-gate.sh notify`,
@@ -192,6 +193,58 @@ not tested with Plasma 6.8. This session uses ... until a Plasma Fusion update t
 6.8." (no "run fusion-config.sh", which would not help). A version tested with 6.8 lists it, and its
 `deploy` records the same versions without the marker. Without a list (a checkout without
 `packaging/`) every series is recorded as tested, as before. Unit tests: cases `u1` to `u5`.
+
+### A widget style built for another Qt
+
+The compiled widget style is used only with the Qt and KDE Frameworks versions in its
+`built-against/style` record (`docs/parts/style-cpp.md`). After an update of either, running
+`fusion-config.sh` does not bring it back: it runs the same check and keeps Breeze. Only a Plasma
+Fusion build for the installed versions brings it back. On Fedora 44's Qt 6.11.3, #284's
+sessions showed the earlier notice advising `fusion-config.sh` at the login after
+`plasma-fusion update` (#290). So when the record names another version than the installed one,
+the notification gives the style a sentence of its own: why, and what brings it back.
+
+What brings it back depends on the channel, which the check knows from the package database it
+read the versions from. With an untested Plasma series (above) the style stays held after any build
+for the installed Qt, so it waits for "a Plasma Fusion update that supports Plasma 6.8" like the
+other parts (case `s14`). Otherwise:
+
+| Database | The notice says the style stays Breeze until | Because |
+|---|---|---|
+| pacman (Arch) | "plasma-fusion-style is rebuilt for Qt 6.11.3 (for example yay -S --rebuild plasma-fusion-style)" | the AUR builds on the machine; the style's plugin and record belong to the split package `plasma-fusion-style` (an AUR helper may install only the split packages it is given), and the package's pacman hook (`packaging/arch/plasma-fusion-rebuild`) names the same rebuild after a `qt6-base` or `kconfig` upgrade |
+| rpm, a Qt version | "a Plasma Fusion update built for Qt 6.11.3" | Copr rebuilds the packages after a Fedora Qt update (`ci.md`, "A `plasma-update` issue") |
+| rpm, a KDE Frameworks version; dpkg; Nix | "Plasma Fusion is built for KDE Frameworks 6.31.0" (or Qt) | no rebuild is promised: `RELEASING.md` promises PPA and `.deb` builds only after a KWin update, and nothing watches KDE Frameworks on Fedora. On NixOS the module builds the packages from the system's own `pkgs` at every `nixos-rebuild` (`nixos.md`), so a mismatch should not arise there |
+
+- Only the style held (once `fusion-config.sh` has recorded the new versions), on Fedora: "The
+  Plasma Fusion widget style was built for Qt 6.11.2, and Qt 6.11.3 is installed. This session uses
+  the Breeze widget style until a Plasma Fusion update built for Qt 6.11.3." While the versions
+  still have to be recorded (no usable record or changed versions), it ends with "To check, run
+  …/fusion-config.sh.": even a matching build is used only after that. Changed lock-screen files
+  add the same sentence (fusion-config.sh records them too) but do not hold the style.
+- With other parts held for the update (the first login after a Qt update): the changed versions,
+  the style's sentence, the other parts with the `fusion-config.sh` advice, then "The Breeze widget
+  style stays until …". While the installed versions differ from the tested ones, only Qt is
+  compared, with the version the check has already read, so the login runs no extra package query
+  (the stub allows 4 s). A KDE Frameworks mismatch is named at the first login after
+  `fusion-config.sh` has recorded the new versions as tested.
+- Two versions installed at once (Debian binaries of one source mid-upgrade, or two Qt 6 versions
+  in a Nix closure, `query_versions`): "... and Qt 6.11.2 and 6.11.3 are installed at once", and
+  the style stays "until one Qt version is installed and Plasma Fusion is built for it" (on Arch,
+  "plasma-fusion-style is rebuilt for it"): finishing the upgrade alone leaves a Qt the style was
+  not built for.
+- No readable record, a Qt or KDE Frameworks version the package database does not report, or an
+  installed version that is not a plain upstream one (Debian's `6.11.2+really6.11.1`, which no
+  build records): no version to name, so the notification keeps "To check and switch back, run
+  ...fusion-config.sh", whose output gives the reason.
+
+The style comes back at the first login where its record matches the installed versions and those
+are recorded as tested. Unit tests: cases `s10` (the #284 flow on rpm: Qt update, deploy, next
+login, then a KDE Frameworks mismatch, an unreadable record and a matching rebuild), `s11` (a
+Plasma-only update asks no package database for KDE Frameworks), `s12` (only the style held while
+the versions still have to be recorded), `s13` (pacman), `s14` (an untested series) and the last
+checks of `s9` (dpkg: two Qt versions, `+really`). The pacman hook:
+`tools/tests/packages/arch-hook-unit.sh`, and `arch.sh` runs the installed hook against Arch's own
+database.
 
 ### Package updates with new settings
 
