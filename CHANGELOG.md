@@ -24,6 +24,14 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   - With 0.9.0's packages, built against Qt 6.11.2, the widget style stays Breeze after that update
     until the packages are rebuilt.
   - Everything else comes back after `plasma-fusion update`.
+- **Reduce Motion and the Ambient wallpaper (#275):** the drift after Reduce Motion that 0.9.0
+  listed as a known limit came from the release check's settings writer, not the wallpaper.
+  `kwriteconfig6 --notify` can exit before its change notification is sent, more often on a busy
+  machine, and the shell is then never told. That was reproduced in test sessions and once in a
+  release VM; the two release-round misses had no bus monitor, so their cause is inferred from the
+  same signature. The test sessions now send the notification with `busctl`, and a session check
+  switches Reduce Motion on in fresh sessions against the drift (#289). The same writer in shipped
+  controls is #291.
 
 ## 0.9.0 (2026-12-09)
 
