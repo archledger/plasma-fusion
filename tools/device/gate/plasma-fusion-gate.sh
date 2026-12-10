@@ -527,9 +527,12 @@ current_kf_version() {
 }
 STYLE_ABI_WHY=
 STYLE_OK=1
-style_abi_ok() {
+# For a record that names another Qt or KDE Frameworks than the installed one (the notification
+# says so): which of them, the version the style was built for, and the installed version or list.
+STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE=''
+style_abi_ok() { # [qt]: compare Qt only, from the versions already read (no package query)
   local rec line built_kf='' built_qt='' live_kf='' live_qt='' ver_re='^[0-9]+(\.[0-9]+)*$'
-  STYLE_ABI_WHY=''
+  STYLE_ABI_WHY='' STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE=''
   if ! style_record; then
     STYLE_ABI_WHY="built-against/style record is missing"
     return 1
@@ -565,8 +568,10 @@ style_abi_ok() {
   live_qt=$stripped
   if [ "$built_qt" != "$live_qt" ]; then
     STYLE_ABI_WHY="style built against Qt $built_qt, installed Qt is $live_qt"
+    STYLE_ABI_NAME=Qt STYLE_ABI_BUILT=$built_qt STYLE_ABI_LIVE=$live_qt
     return 1
   fi
+  [ "${1:-}" != qt ] || return 0
   live_kf=${PF_GATE_KF_VERSION:-}
   if [ -z "$live_kf" ]; then
     current_kf_version && live_kf=$REPLY || live_kf=''
@@ -577,6 +582,7 @@ style_abi_ok() {
   fi
   if [ "$built_kf" != "$live_kf" ]; then
     STYLE_ABI_WHY="style built against KF $built_kf, installed KF is $live_kf"
+    STYLE_ABI_NAME="KDE Frameworks" STYLE_ABI_BUILT=$built_kf STYLE_ABI_LIVE=$live_kf
     return 1
   fi
   return 0
@@ -1211,18 +1217,32 @@ check_lock() {
 
 # ---------- notification ----------
 
+# REPLY = WORDS joined as "a", "a and b", "a, b and c".
+join_and() {
+  REPLY=${*: -1}
+  [ $# -lt 2 ] && return 0
+  printf -v REPLY '%s, ' "${@:1:$#-1}"
+  REPLY="${REPLY%, } and ${*: -1}"
+}
 queue_notification() {
-  local body='' what=() d j how
+  local body='' what=() d j how style=0 live=()
   for d in "${UPD_OFF[@]}"; do
     case $d in
       lockscreen) what+=("Plasma's own lock screen") ;;
       decoration) what+=("the Aurorae title bars") ;;
-      style) what+=("the Breeze widget style") ;;
+      # A style built for another Qt or KDE Frameworks comes back with a Plasma Fusion build for the
+      # installed ones, not with fusion-config.sh: it gets a sentence of its own below.
+      style)
+        if [ "$STYLE_OK" = 0 ] && [ -n "$STYLE_ABI_BUILT" ]; then
+          style=1
+        else
+          what+=("the Breeze widget style")
+        fi ;;
       navigation) what+=("KWin's own edges instead of the tablet gestures") ;;
       desktop) what+=("Folder View instead of the tablet home screen") ;;
     esac
   done
-  [ ${#what[@]} -gt 0 ] || return 0
+  [ ${#what[@]} -gt 0 ] || [ "$style" = 1 ] || return 0
   if [ ${#DIFFS[@]} -gt 0 ]; then
     printf -v j '%s, ' "${DIFFS[@]}"
     body="Plasma changed since Plasma Fusion was checked: ${j%, }. "
@@ -1230,19 +1250,43 @@ queue_notification() {
   [ -z "$RECORD" ] || body+="Plasma Fusion cannot tell which Plasma it was checked with ($RECORD). "
   [ -z "$UNTESTED" ] || body+="This Plasma Fusion version was not tested with Plasma $UNTESTED. "
   [ -z "$LOCKWHY" ] || body+="${LOCKWHY^}. "
-  # The fusion-config.sh that recorded the versions (its path is in the record), if it is still there.
-  how=tools/device/fusion-config.sh
-  [ -n "$TESTED_TOOL" ] && [ -f "$TESTED_TOOL" ] && how=$TESTED_TOOL
-  [[ $how == "$HOME"/* ]] && how="~${how#"$HOME"}"
-  j=${what[-1]}
-  if [ ${#what[@]} -gt 1 ]; then
-    printf -v d '%s, ' "${what[@]:0:${#what[@]}-1}"
-    j="${d%, } and $j"
+  if [ "$style" = 1 ]; then
+    # Two installed versions at once (Debian binaries of one source mid-upgrade) never match one
+    # build, and no single version is the one an update would be built for.
+    IFS=, read -r -a live <<<"$STYLE_ABI_LIVE"
+    join_and "${live[@]}"
+    if [ ${#live[@]} -gt 1 ]; then
+      j="$STYLE_ABI_NAME $REPLY are installed at once"
+    else
+      j="$STYLE_ABI_NAME $REPLY is installed"
+    fi
+    body+="The Plasma Fusion widget style was built for $STYLE_ABI_NAME $STYLE_ABI_BUILT, and $j. "
   fi
-  if [ -n "$UNTESTED" ] && [ ${#DIFFS[@]} -eq 0 ] && [ -z "$RECORD" ] && [ -z "$LOCKWHY" ]; then
-    body+="This session uses $j until a Plasma Fusion update that supports Plasma $UNTESTED."
-  else
-    body+="This session uses $j. To check and switch back, run $how."
+  if [ ${#what[@]} -gt 0 ]; then
+    # The fusion-config.sh that recorded the versions (its path is in the record), if it is still
+    # there.
+    how=tools/device/fusion-config.sh
+    [ -n "$TESTED_TOOL" ] && [ -f "$TESTED_TOOL" ] && how=$TESTED_TOOL
+    [[ $how == "$HOME"/* ]] && how="~${how#"$HOME"}"
+    join_and "${what[@]}"
+    j=$REPLY
+    if [ -n "$UNTESTED" ] && [ ${#DIFFS[@]} -eq 0 ] && [ -z "$RECORD" ] && [ -z "$LOCKWHY" ]; then
+      body+="This session uses $j until a Plasma Fusion update that supports Plasma $UNTESTED."
+    else
+      body+="This session uses $j. To check and switch back, run $how."
+    fi
+  fi
+  if [ "$style" = 1 ]; then
+    if [ ${#live[@]} -gt 1 ]; then
+      j="the installed $STYLE_ABI_NAME is the one it was built for"
+    else
+      j="a Plasma Fusion update built for $STYLE_ABI_NAME $STYLE_ABI_LIVE"
+    fi
+    if [ ${#what[@]} -gt 0 ]; then
+      body+=" The Breeze widget style stays until $j."
+    else
+      body+="This session uses the Breeze widget style until $j."
+    fi
   fi
   if [ "$DRY" = 1 ]; then say "  would queue a notification: $body"; return 0; fi
   [ -d "$GATE" ] || mkdir -p "$GATE" 2>/dev/null
@@ -1315,6 +1359,13 @@ evaluate() { # the decision for every part; deploy only turns parts back on
         [ -z "$STYLE_ABI_WHY" ] || WHY+=("$STYLE_ABI_WHY")
         need_upd=1
       fi
+    elif [ "$p" = style ] && [ "$need_upd" = 1 ] && { part_on style || rec_has style; } &&
+      cpp_style_installed && ! style_abi_ok qt && [ -n "$STYLE_ABI_BUILT" ]; then
+      # Held for the update anyway. A style built for another Qt than the installed one stays off
+      # after fusion-config.sh records the new versions, and the notification says so. Qt only:
+      # its version is already read, so this costs no package query at login.
+      STYLE_OK=0
+      WHY+=("$STYLE_ABI_WHY")
     elif [ "$p" = desktop ] && [ "$need_upd" = 0 ] && [ "$MODE" != deploy ] && ! desktop_installed; then
       if part_on desktop; then
         missing=1

@@ -1251,6 +1251,76 @@ check "s8: inactive un-held style status does not record versions=changed" bash 
 RPM=$BASE/fake-rpm
 XDGDATA=
 
+# s10: the style held because it was built for another Qt or KDE Frameworks (issue #290, the flow of
+# #284's sessions). A Qt update holds the version-bound parts; fusion-config.sh's deploy brings back
+# all of them but the style, which only a Plasma Fusion build for the installed Qt brings back. The
+# notices say why and what brings the style back; fusion-config.sh is named only for the others.
+make_home "$BASE/s10"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+N=$H/.local/state/plasma-fusion/gate/notify
+REC=$BASE/s10-data/plasma-fusion/built-against/style
+mkdir -p "${REC%/*}"
+printf 'kf=6.31.0\nqt=6.11.2\n' >"$REC"
+XDGDATA=$BASE/s10-data:$BASE/xdg-data
+export PF_GATE_KF_VERSION=6.31.0
+TOOL=$H/deploy/tools/device/fusion-config.sh
+mkdir -p "${TOOL%/*}" && : >"$TOOL"
+gate deploy >/dev/null 2>&1
+check "s10: deploy on the style's own Qt keeps PlasmaFusion" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+FAKE="qt6-qtbase=6.11.3 qt6-qtdeclarative=6.11.3"
+gate login
+why_qt='The Plasma Fusion widget style was built for Qt 6.11.2, and Qt 6.11.3 is installed.'
+others="This session uses Plasma's own lock screen, the Aurorae title bars, KWin's own edges"
+others+=" instead of the tablet gestures and Folder View instead of the tablet home screen."
+others+=" To check and switch back, run ~/deploy/tools/device/fusion-config.sh."
+check "s10: Qt update: style Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+check "s10: Qt update: the notice names the changed versions" grep -qF \
+  'checked: qt6-qtbase 6.11.2 → 6.11.3, qt6-qtdeclarative 6.11.2 → 6.11.3. ' "$N"
+check "s10: Qt update: the notice says why the style is off" grep -qF "$why_qt " "$N"
+check "s10: Qt update: fusion-config.sh named for the other parts only" grep -qF "$others " "$N"
+check "s10: Qt update: an update built for the installed Qt brings the style back" grep -qF \
+  "$others The Breeze widget style stays until a Plasma Fusion update built for Qt 6.11.3." "$N"
+# plasma-fusion update: fusion-config.sh records the new versions (still faked) as tested.
+gate deploy >/dev/null 2>&1
+check "s10: deploy brings the compiled decoration back" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.plasmafusion.decoration ]
+check "s10: deploy brings the lock screen back" [ -f "$H/.config/$DROPIN_REL" ]
+check "s10: deploy keeps the style Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+gate login
+check "s10: next login: only the style is held" \
+  grep -qx 'held=style' "$H/.local/state/plasma-fusion/gate/status"
+check "s10: next login: summary" grep -qx 'Safe mode after a Plasma change' "$N"
+want="$why_qt This session uses the Breeze widget style until a Plasma Fusion update built for"
+want+=" Qt 6.11.3."
+check "s10: next login: the notice says why and what brings the style back" grep -qxF "$want" "$N"
+check "s10: next login: no fusion-config.sh advice" not grep -q 'fusion-config.sh' "$N"
+rm -f "$N"
+gate login
+check "s10: the same reason is not reported twice" [ ! -e "$N" ]
+# A style built against other KDE Frameworks (Qt matching).
+printf 'kf=6.30.0\nqt=6.11.3\n' >"$REC"
+gate login
+want='The Plasma Fusion widget style was built for KDE Frameworks 6.30.0, and KDE Frameworks'
+want+=' 6.31.0 is installed. This session uses the Breeze widget style until a Plasma Fusion'
+want+=' update built for KDE Frameworks 6.31.0.'
+check "s10: KF: the notice says why and what brings the style back" grep -qxF "$want" "$N"
+# An unreadable record names no version: the notice keeps fusion-config.sh, whose output says why.
+printf 'kf=6.31.0\nqt=\n' >"$REC"
+gate login
+want='This session uses the Breeze widget style. To check and switch back, run'
+want+=' ~/deploy/tools/device/fusion-config.sh.'
+check "s10: unreadable record: the notice keeps the fusion-config.sh advice" grep -qxF "$want" "$N"
+# The rebuilt package: a style built for the installed Qt is on again at the next login.
+printf 'kf=6.31.0\nqt=6.11.3\n' >"$REC"
+gate login
+check "s10: a style built for the installed Qt is on again" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+check "s10: nothing queued once it is back" [ ! -e "$N" ]
+FAKE='' TOOL=''
+unset PF_GATE_KF_VERSION
+XDGDATA=
+
 # s9: Debian (dpkg): Qt's upstream version there is 6.11.2+dfsg (a repacked tarball), which is the
 # Qt 6.11.2 the style was built against: the style stays on. A record of another Qt still refuses.
 make_home "$BASE/s9"
@@ -1285,6 +1355,11 @@ dpkg_status 6.7.4
 printf '%s\n' 'installed kf6-kconfig=6.32.0-1' 'installed qt6-base=6.11.3+dfsg-1' >>"$FB/dpkg/lines"
 gate login
 check "s9: dpkg: Qt 6.11.2+dfsg and 6.11.3+dfsg at once fall back to Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+N=$H/.local/state/plasma-fusion/gate/notify
+check "s9: dpkg: the notice names both installed Qt versions" grep -qF \
+  'built for Qt 6.11.2, and Qt 6.11.2 and 6.11.3 are installed at once.' "$N"
+check "s9: dpkg: no update named for two Qt versions" grep -qF \
+  'The Breeze widget style stays until the installed Qt is the one it was built for.' "$N"
 RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
 XDGDATA=
 

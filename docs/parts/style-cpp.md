@@ -142,7 +142,9 @@ tools/sanitizers/run.sh packages/style-cpp /tmp/pf-stage2-build/style-san
   `decoration`. When `styles/plasmafusionstyle.so` is absent, `built-against/style` mismatches
   installed KF6/Qt6, or Plasma/Qt updates (`UPDATE_OK=0`), `login` and `deploy` fall back
   `kdeglobals [KDE] widgetStyle` to `Breeze`; matching `login` / `deploy` restores `PlasmaFusion`
-  once verified while preserving any custom user style chosen during fallback.
+  once verified while preserving any custom user style chosen during fallback. For a record that
+  names another Qt or KF6, the login notification names both versions and a Plasma Fusion update
+  built for the installed one as the way back (`docs/parts/gate.md`).
 - **Greeter (`tools/system/greeter-apply.sh`):** probes Qt 6 `styles/plasmafusionstyle.so` and
   `built-against/style` before writing `widgetStyle=PlasmaFusion` for `plasmalogin`, falling back
   to `Breeze` when absent or ABI-mismatched.
