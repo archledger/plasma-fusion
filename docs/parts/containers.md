@@ -20,7 +20,11 @@ enabled in the image, so the test image built from it gets the same versions. Th
 own builds (vendor "Fedora Project"); the COPR can carry the same version numbers in builds of its
 own. With the repository on, the image also takes every other testing update of that day. Fedora's
 6.8.3 was tested this way (#191): `localhost/plasma-fusion-build:f44-6.8.3` and
-`localhost/plasma-fusion-test:f44-6.8.3`.
+`localhost/plasma-fusion-test:f44-6.8.3`. A Qt update needs `--build-arg QT=<its version>` as
+well: the recipe installs Qt's development packages at `QT`, and they require Qt itself at exactly
+that version, so without it the image keeps the old Qt even with updates-testing on. Fedora's
+Qt 6.11.3 was tested this way (#284):
+`--build-arg PLASMA=6.8.4-1.fc44 --build-arg QT=6.11.3 --build-arg UPDATES_TESTING=1`.
 
 ## Runs
 
