@@ -36,8 +36,9 @@ to update.
    ready-built repository, and return to stock KWin with `install.sh --full-restore`.
 4. **A Qt update on Arch never runs a fork KWin built for another Qt:** the matching rebuild is
    published, or pacman refuses the Qt update cleanly until it is. Within a Plasma series our KWin
-   may trail Arch's Plasma by up to one bugfix, as on Fedora; a new series is held until our
-   release for it is published.
+   trails Arch's Plasma by at most one bugfix while fork updates keep to the tag-day pipeline, as
+   on Fedora (the pin itself does not bound the lag); a new series is held until our release for
+   it is published.
 
 ## Non-goals
 
@@ -146,7 +147,8 @@ to update.
   with `vercmp`); `install.sh --full` replaces any installed stock build.
 - **Publishing when Arch moves:** a scheduled job compares Arch's `[extra]` with the Qt and Plasma
   our live packages were built against. When Arch moves Qt, it publishes the matching candidate if
-  one passed the Arch lane, else it rebuilds the same source against the new `[extra]` (a higher
+  one passed the Arch lane, else it rebuilds the live set's own source (the signed tags it was
+  built from, never a candidate that has not passed) against the new `[extra]` (a higher
   `pkgrel`) and publishes that without a lane run, always as the complete set (`kwin-fusion`, the
   seven packages and the metapackage pinning their new releases), since a partial set cannot
   install: this exemption covers Qt moves only (owner's
@@ -174,13 +176,19 @@ to update.
     versioned dependencies on the Plasma packages KWin is built against, and `plasma-fusion-full`
     also on `plasma-workspace` (which itself depends on `kwin`, so `kwin-fusion` cannot). Arch's
     bugfix releases install alongside our KWin and only a new series waits for our release
-    (owner's decision 1).
+    (owner's decision 1). The pin does not bound the lag within the series: if a fork update is
+    late and Arch moves two bugfixes ahead, pacman installs that too. The tag-day pipeline (A)
+    keeps the lag at one bugfix; a bound would hold users' updates, and decision 1 chose
+    updating over holding.
 - **Signing:** a key made only for this repository, stored as an encrypted GitHub Actions secret
   (never the owner's release key; revocable and replaceable). The Copr API token for unattended
   candidate builds is stored the same way (owner's decision 3).
   - The secrets are never available where source is built or package scripts run. Build jobs have
     no secrets and hand their packages over as artifacts; a separate publish job, limited to the
-    protected branch through a GitHub environment, checks the artifacts (names, versions, the
+    workflow repository's protected `main` through a GitHub environment (a fork candidate's
+    commit is an input of that run, not the branch it runs from; candidates go only to the
+    candidates repository, and only a promotion under the owner's signed tags reaches live),
+    checks the artifacts (names, versions, the
     commit they came from) and only then signs and publishes them.
   - Provenance: the build's inputs are pinned (the container image by digest, the source by
     commit, the fork by its signed tag), and the build job records a GitHub build-provenance
@@ -252,8 +260,9 @@ to update.
 - A ready-built repository, built by the project's own GitHub Actions (OBS dropped on
   2026-12-10).
 - **1. Plasma ahead of our fork:** users keep updating; `plasma-fusion-full` pins the Plasma series,
-  so our KWin may trail Arch's Plasma by up to one bugfix (as on Fedora), and only a new series
-  waits for our release.
+  so our KWin may trail Arch's Plasma (by one bugfix while fork updates keep to the tag-day
+  pipeline, as on Fedora; the pin does not bound it), and only a new series waits for our
+  release.
 - **2. Fork updates and rebuilds:** a fork update ships after the Arch and Fedora full-profile lanes
   and the owner's approval, without a full Plasma Fusion release; a rebuild of unchanged source
   after a Qt update publishes without a lane run. New fork source always needs the lanes and the
