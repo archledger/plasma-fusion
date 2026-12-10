@@ -61,6 +61,8 @@ jobs:
           busybox sh -n scripts/install.sh
       - name: Tests (fake systems, fake signed release)
         run: tools/tests/installer/run.sh "$RUNNER_TEMP/installer-tests"
+      - name: The Arch package's pacman hook (fake pacman; sh, dash and busybox sh)
+        run: tools/tests/packages/arch-hook-unit.sh "$RUNNER_TEMP/arch-hook"
 
   fedora:
     name: Fedora 44 RPMs

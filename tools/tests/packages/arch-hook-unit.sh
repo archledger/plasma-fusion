@@ -1,0 +1,108 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# The Arch package's pacman hook (packaging/arch/plasma-fusion-rebuild.hook and its script
+# plasma-fusion-rebuild) against fake built-against records and a fake pacman: which upgrades
+# trigger it and which parts it names. Needs no pacman; runs the script with every POSIX shell
+# found among sh, dash and busybox sh. arch.sh runs the installed script against a real pacman.
+#
+#   tools/tests/packages/arch-hook-unit.sh BASE
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+BASE=$(realpath -m -- "${1:?scratch directory}")
+HOOK=$ROOT/packaging/arch/plasma-fusion-rebuild.hook
+SCRIPT=$ROOT/packaging/arch/plasma-fusion-rebuild
+rm -rf "${BASE:?}" && mkdir -p "$BASE/bin" "$BASE/root/usr/share/plasma-fusion/built-against"
+REC=$BASE/root/usr/share/plasma-fusion/built-against
+
+PASS=0 FAIL=0
+check() { # DESCRIPTION COMMAND...
+  local d=$1
+  shift
+  if "$@"; then PASS=$((PASS + 1)); echo "PASS $d"; else FAIL=$((FAIL + 1)); echo "FAIL $d"; fi
+}
+
+# pacman -Q NAME: "name epoch:version-pkgrel" from ./versions; exit 1 when it is not installed.
+cat >"$BASE/bin/pacman" <<'EOF'
+#!/bin/sh
+[ "$1" = -Q ] || exit 2
+line=$(grep -m1 "^$2 " "$(dirname "$0")/versions") || {
+  echo "error: package '$2' was not found" >&2
+  exit 1
+}
+echo "$line"
+EOF
+chmod +x "$BASE/bin/pacman"
+versions() { # KWIN KDECORATION QT KCONFIG
+  printf '%s\n' "kwin 1:$1-2" "kdecoration $2-1" "qt6-base $3-1" "kconfig $4-1" \
+    >"$BASE/bin/versions"
+}
+records() { # what CMake writes: decoration and navigation also record Qt, which the hook ignores
+  printf 'kdecoration=6.8.4\nqt=6.11.2\n' >"$REC/decoration"
+  printf 'kwin=6.8.4\nqt=6.11.2\n' >"$REC/navigation"
+  printf 'kf=6.32.0\nqt=6.11.2\n' >"$REC/style"
+}
+
+# The triggers: an upgrade of any package a part is built against.
+for t in kwin kdecoration qt6-base kconfig; do
+  check "hook: runs after a $t upgrade" grep -qx "Target = $t" "$HOOK"
+done
+check "hook: on upgrades only" grep -qx 'Operation = Upgrade' "$HOOK"
+
+shells=(sh)
+command -v dash >/dev/null && shells+=(dash)
+command -v busybox >/dev/null && shells+=("busybox sh")
+for shell in "${shells[@]}"; do
+  run() { # the script's output; its exit status must be 0
+    local out rc=0
+    # shellcheck disable=SC2086 # "busybox sh" is two words
+    out=$(PF_REBUILD_ROOT=$BASE/root PATH="$BASE/bin:$PATH" $shell "$SCRIPT") || rc=$?
+    [ "$rc" = 0 ] || out="exit $rc"
+    printf '%s' "$out"
+  }
+  records
+  versions 6.8.4 6.8.4 6.11.2 6.32.0
+  check "$shell: nothing to rebuild: silent" [ -z "$(run)" ]
+
+  versions 6.8.5 6.8.4 6.11.2 6.32.0
+  out=$(run)
+  check "$shell: kwin upgrade: names the navigation effect" \
+    grep -qx 'plasma-fusion-navigation was built against kwin 6.8.4, 6.8.5 is installed:' <<<"$out"
+  check "$shell: kwin upgrade: nothing else" [ "$(grep -c 'was built against' <<<"$out")" = 1 ]
+
+  versions 6.8.4 6.8.4 6.11.3 6.32.0
+  out=$(run)
+  check "$shell: Qt upgrade: names the widget style" \
+    grep -qx 'plasma-fusion-style was built against qt6-base 6.11.2, 6.11.3 is installed:' <<<"$out"
+  check "$shell: Qt upgrade: the rebuild, as the login notice names it" grep -qF \
+    'rebuild plasma-fusion (for example yay -S --rebuild plasma-fusion)' <<<"$out"
+  check "$shell: Qt upgrade: what the login check does meanwhile" \
+    grep -qx '  Plasma Fusion login check keeps the widget style on Breeze' <<<"$out"
+  check "$shell: Qt upgrade: decoration and navigation (Qt in their records too) not named" \
+    [ "$(grep -c 'was built against' <<<"$out")" = 1 ]
+
+  versions 6.8.4 6.8.4 6.11.2 6.33.0
+  check "$shell: KConfig upgrade: names the widget style" grep -qx \
+    'plasma-fusion-style was built against kconfig 6.32.0, 6.33.0 is installed:' <<<"$(run)"
+
+  versions 6.8.4 6.8.4 6.11.3 6.33.0
+  out=$(run)
+  check "$shell: Qt and KConfig upgrade: the style named once" \
+    [ "$(grep -c '^plasma-fusion-style ' <<<"$out")" = 1 ]
+
+  versions 6.8.5 6.8.5 6.11.3 6.33.0
+  out=$(run)
+  check "$shell: everything upgraded: three parts, each once" \
+    [ "$(grep -c 'was built against' <<<"$out")" = 3 ]
+
+  rm -f "$REC/style"
+  versions 6.8.4 6.8.4 6.11.3 6.33.0
+  check "$shell: no style installed: silent" [ -z "$(run)" ]
+  : >"$BASE/bin/versions"
+  records
+  check "$shell: pacman knows none of them: silent" [ -z "$(run)" ]
+done
+
+echo "arch-hook-unit: $PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]
