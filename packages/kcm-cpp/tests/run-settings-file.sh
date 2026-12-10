@@ -21,7 +21,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 kcmctl=$1 plugins=$2 work=$3
 powerfx=$here/../../powerfx
-for t in node python3 dbus-run-session; do
+for t in node python3 dbus-run-session busctl; do
   command -v "$t" >/dev/null || { echo "FAIL: run-settings-file.sh needs $t"; exit 1; }
 done
 
@@ -37,6 +37,10 @@ for tool in systemctl plasma-apply-lookandfeel plasma-apply-colorscheme; do
   printf '#!/bin/sh\necho "%s $*" >>"%s/programs.log"\n' "$tool" "$work" >"$work/bin/$tool"
   chmod +x "$work/bin/$tool"
 done
+# The settings writer of this source tree, for the refresh cases' sh commands: it sends the change
+# notification kwriteconfig6 --notify can lose when it exits first, and the page would then never
+# see the change (docs/parts/config-write.md, #295). It sends with busctl.
+install -m 0755 "$here/../../config-write/plasma-fusion-config-write" "$work/bin/"
 export PATH=$work/bin:$PATH
 
 # The stand-in shell's layout, set up again for each session: a top bar with quick settings
@@ -171,7 +175,7 @@ for mode in designs familiar; do
     "sh kwriteconfig6 --file plasmafusionrc --group Icons --key AppIcons $mode" \
     "sh kwriteconfig6 --file kscreenlockerrc --group Greeter --group LnF --group General --key showNotifications --type bool $notifications" \
     "sh kwriteconfig6 --file kscreenlockerrc --group Greeter --group LnF --group General --key showNotificationSummaries --type bool $summaries" \
-    "sh kwriteconfig6 --file plasmafusionrc --group TopBar --key EveryScreen --type bool --notify $every_screen" \
+    "sh plasma-fusion-config-write --file plasmafusionrc --group TopBar --key EveryScreen --type bool $every_screen" \
     "wait 1000" "get everyScreen" "get iconsMode" "get lockNotifications" "get lockNotificationSummaries" "get needsSave" \
     "call exportSettings $work/$name.json"
   check "$name: watched setting refreshed" test "$(text "$name" everyScreen)" = "$every_screen"
@@ -184,7 +188,7 @@ for mode in designs familiar; do
 done
 
 session refresh-pending "set iconsMode 0" "set lockNotifications false" "set lockNotificationSummaries true" \
-  "sh kwriteconfig6 --file plasmafusionrc --group TopBar --key EveryScreen --type bool --notify false" \
+  "sh plasma-fusion-config-write --file plasmafusionrc --group TopBar --key EveryScreen --type bool false" \
   "wait 1000" "get everyScreen" "get iconsMode" "get lockNotifications" "get lockNotificationSummaries" "get needsSave" \
   "call exportSettings $work/refresh-pending.json" save
 check "refresh-pending: watched setting stays unchanged while editing" test "$(text refresh-pending everyScreen)" = true

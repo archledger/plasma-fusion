@@ -234,6 +234,10 @@ tools/checks/tests/run.sh
   notification arrives), not the loss: they do not load the CPU, and the loss needs a writer
   sharing a busy one (above). What guards against it is the lint, which keeps `--notify` out
   deterministically, and the delivery test, which measures it.
+- Tests that write a setting a settings page or a running session must see (issue 295): the
+  settings module's kcmctl drivers put the source tree's helper first on PATH, the VM scenarios
+  take the installed one, and a private session's scenarios send the notification with
+  `pfv_notify` (docs/parts/testing.md, "The test code's settings writes").
 
 ## Not covered
 

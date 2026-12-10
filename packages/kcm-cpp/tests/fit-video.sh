@@ -29,6 +29,13 @@ rm -rf "$work"
 mkdir -p "$work"
 unset DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS
 export QT_PLUGIN_PATH=$plugins QT_QPA_PLATFORM=offscreen
+# The settings writer of this source tree on PATH, for the reload case's sh command: it sends the
+# change notification kwriteconfig6 --notify can lose when it exits first, and the page would
+# then never see the change (docs/parts/config-write.md, #295). It sends with busctl.
+command -v busctl >/dev/null || { echo "FAIL: fit-video.sh needs busctl"; exit 1; }
+helpers=$(cd "$work" && pwd)/helpers
+install -D -m 0755 "$here/../../config-write/plasma-fusion-config-write" "$helpers/plasma-fusion-config-write"
+export PATH=$helpers:$PATH
 failures=0
 DESKTOP='{"desktops": [{"screen": 0, "wallpaperPlugin": "org.kde.image", "config": {"Wallpaper/org.kde.image/General/Image": "file:///old.png"}}]}'
 
@@ -146,7 +153,7 @@ expect apply "the video is set" has "$(desktop apply)" "General/Video=$work/appl
 # timer have had time to come while it runs.
 run reload "$work/reload/cache/clip-fitted.mp4" release 0 waitshell "get reduceMotion" \
   "call fitWallpaperVideo /videos/clip.mp4" \
-  "sh kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --notify 0" "wait 1000" \
+  "sh plasma-fusion-config-write --file kdeglobals --group KDE --key AnimationDurationFactor 0" "wait 1000" \
   "get busy" "sh touch @W@/release" "waitidle 10000" "wait 1000" "get reduceMotion"
 expect reload "motion is not reduced at first" is "$(nth reload reduceMotion 1)" false
 expect reload "the change came while the fit ran" is "$(nth reload busy 1)" true

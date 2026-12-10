@@ -553,7 +553,8 @@ Offline:
 
 Virtual sessions on the ThinkPad (`tools/vsession/remote.sh`, names `fd-1` to `fd-9`; final evidence from `fd-6`/`fd-8` (dark), `fd-7` (light) and `fd-9` (integrated); seed from
 `generators/wallpapers/tests/make-seed.sh`):
-- `scenario-dark.sh` / `scenario-light.sh`: fonts with `kwriteconfig6 --notify`,
+- `scenario-dark.sh` / `scenario-light.sh`: fonts with `kwriteconfig6 --notify` (since #295
+  `kwriteconfig6`, then `pfv_notify`: docs/parts/testing.md),
   `plasma-apply-colorscheme`, `plasma-apply-wallpaperimage`, plasmashell restarted with
   `QT_FORCE_STDERR_LOGGING=1`, then System Settings (Colours and Fonts pages), Dolphin on a folder
   of the 12 wallpapers, Konsole with the profile, KWrite with the theme, a GTK 3 and a libadwaita

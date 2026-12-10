@@ -61,6 +61,38 @@ def session_env():
                       WAYLAND_DISPLAY=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
 
 
+# Plasma Fusion's helper directories, in tools/device/fusion-config.sh's order: the user's copy
+# (--install), then a system package's (/usr/lib on Arch, the system profile on NixOS).
+HELPER_DIRS = (os.path.expanduser("~/.local/libexec/plasma-fusion"), "/usr/local/libexec/plasma-fusion",
+               "/usr/libexec/plasma-fusion", "/usr/lib/plasma-fusion", "/run/current-system/sw/libexec/plasma-fusion")
+# The source tree's, when the scenario runs from a checkout (tools/tests/shell-vm); a path that
+# does not exist where the scenarios were copied on their own.
+CHECKOUT_HELPER = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                                                "packages", "config-write", "plasma-fusion-config-write"))
+
+
+def config_writer():
+    """The settings writer, plasma-fusion-config-write (docs/parts/config-write.md): the installed
+    copy, else the checkout's. Without one a RuntimeError: a scenario asks for it before it changes
+    anything, so it never falls back to kwriteconfig6's own notification, which is lost when
+    kwriteconfig6 exits before sending it; the session then never applies the change (#275,
+    #295)."""
+    for d in HELPER_DIRS:
+        helper = os.path.join(d, "plasma-fusion-config-write")
+        if os.access(helper, os.X_OK):
+            return helper
+    if os.access(CHECKOUT_HELPER, os.X_OK):
+        return CHECKOUT_HELPER
+    raise RuntimeError("plasma-fusion-config-write is neither installed (%s) nor in this checkout (%s)"
+                       % (", ".join(HELPER_DIRS), CHECKOUT_HELPER))
+
+
+def config_write(*args):
+    """Writes a setting the session follows with the settings writer (kwriteconfig6's arguments,
+    without its notification option), which makes sure its change notification reaches the bus."""
+    return run(config_writer(), *args)
+
+
 def js(script, timeout=60):
     return run("qdbus-qt6", "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", script,
                timeout=timeout)

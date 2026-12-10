@@ -728,7 +728,8 @@ screen". The new switch under it keeps its choice in plasmafusionrc `[Dock] Ever
   on screen 0 stays, standing in for the unplugged one, and the unplugged dock gets its value back;
   with every dock widget removed (`docksoffnodock`) the switch still turns off, the copy's panel
   goes and the choice is stored, and so do Defaults and Apply (`docksdefaults`); turned on by
-  another program while the page is open (`docksexternal`, `kwriteconfig6 --notify`), the page reads
+  another program while the page is open (`docksexternal`, a write with its change notification:
+  `plasma-fusion-config-write`, until #295 `kwriteconfig6 --notify`), the page reads
   it, as plasmafusionrc `[Dock]` is one of the groups it watches; turned on, the choice is kept and
   ensure-topbars.js runs, and a script that says it could not make a dock (`docksnotmade`) or that
   the docks are not on a screen yet (`docksskipped`) gives an error.

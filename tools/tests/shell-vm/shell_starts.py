@@ -22,7 +22,9 @@ session; repeat those from outside (loginctl terminate-user). Checks after each 
   - the tablet script's panel script ran ("plasmafusion-tablet: panels: ..." with a result), and
     reports the bar without a screen as skipped;
   - the bars on the screen have their posture's height (tablet: 44 px or more, laptop: less).
-TabletMode is set back to its value from before at the end. Exit status 1 when a check fails.
+TabletMode is written with the settings writer, plasma-fusion-config-write (installed, else this
+checkout's), so its change notification reaches KWin, and set back to its value from before at the
+end. Exit status 1 when a check fails.
 """
 
 import json
@@ -133,8 +135,7 @@ def start():
 
 def set_posture(tablet):
     s.session_env()
-    s.run("kwriteconfig6", "--notify", "--file", "kwinrc", "--group", "Input", "--key", "TabletMode",
-          "on" if tablet else "off")
+    s.config_write("--file", "kwinrc", "--group", "Input", "--key", "TabletMode", "on" if tablet else "off")
 
 
 def main(argv):
@@ -142,6 +143,7 @@ def main(argv):
     keep = "--keep" in args
     args = [a for a in args if not a.startswith("--")]
     rounds = int(args[0]) if args else 6
+    s.note("settings writer: %s" % s.config_writer())  # none: stop before anything changes
     s.session_env()
     before = s.run("kreadconfig6", "--file", "kwinrc", "--group", "Input", "--key", "TabletMode", "--default", "auto")
     state = layout()
@@ -197,7 +199,7 @@ def main(argv):
                 s.run("systemctl", "--user", "start", "plasma-plasmashell.service", check=False, timeout=180)
     finally:
         s.session_env()
-        s.run("kwriteconfig6", "--notify", "--file", "kwinrc", "--group", "Input", "--key", "TabletMode", before or "auto")
+        s.config_write("--file", "kwinrc", "--group", "Input", "--key", "TabletMode", before or "auto")
         if added is not None and not keep:
             s.run("systemctl", "--user", "stop", "plasma-plasmashell.service", timeout=180, check=False)
             remove_bar(added)

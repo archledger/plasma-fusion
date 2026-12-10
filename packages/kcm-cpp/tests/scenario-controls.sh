@@ -139,7 +139,11 @@ qdbus org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invoke
 sleep 2
 
 # 5. Reduce motion: with a user factor (0.5, put back) and without one (key removed again).
-kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --notify 0.5
+# The factor changes with its change notification sent by pfv_notify (pfv_anim; vsession.sh), and
+# inside kcmctl, whose sh commands are child processes without the session shell's functions, by
+# plasma-fusion-config-write as fusion_setup installed it: kwriteconfig6 --notify can exit before
+# its notification is sent, and the page would then never see the change (#275, #295).
+pfv_anim 0.5
 sleep 1
 kcm <<'K'
 waitshell
@@ -157,16 +161,19 @@ save
 K
 check "motion off: factor back" "$(ck kdeglobals KDE AnimationDurationFactor)" 0.5
 check "motion off: previous removed" "$(ck plasmafusionrc Motion PreviousAnimationDurationFactor)" ""
-kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --notify --delete
+kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --delete &&
+  pfv_notify kdeglobals KDE AnimationDurationFactor
 sleep 1
+check "motion: the settings writer is installed" \
+  "$([ -x "$HOME/.local/libexec/plasma-fusion/plasma-fusion-config-write" ] && echo yes)" yes
 kcm <<'K'
 waitshell
 set reduceMotion true
 save
-sh kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --notify 1
+sh ~/.local/libexec/plasma-fusion/plasma-fusion-config-write --file kdeglobals --group KDE --key AnimationDurationFactor 1
 wait 1500
 get reduceMotion
-sh kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --notify 0
+sh ~/.local/libexec/plasma-fusion/plasma-fusion-config-write --file kdeglobals --group KDE --key AnimationDurationFactor 0
 wait 1500
 get reduceMotion
 set reduceMotion false

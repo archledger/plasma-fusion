@@ -23,7 +23,7 @@ Status: built and run on HEAD 282b1a5 (the staged HOME tree is byte-identical to
 282b1a5 stage and on HEAD 31affe9 and d4afee8. Not a deployable part: nothing here touches the
 real session. Work package TEST-1 (2026-09-30) added the session-slot lock, the teardown fix,
 more harness options, the matrix, the band test and new gate rows; see "TEST-1 (2026-09-30)".
-Last edited 2026-10-25 (teardown under strict-mode scenarios).
+Last edited 2026-12-10 (the test code's settings writes, #295).
 Evidence: the tests build run of 2026-09-30, the maintainer's records (review:
 `tests/review-rts/`).
 
@@ -1471,7 +1471,8 @@ test host). With kwriteconfig6 on a CPU shared with a busy loop, 34 of 100 signa
 bus on the test host (none of 100 on an idle CPU). In the release VMs, with the ambient drift
 keeping their four CPUs busy, 20 of 160 were lost on Fedora 44 (Qt 6.11.2) and 14 of 100 on Debian
 testing; sent with `busctl emit` there, none of 100. A scenario that writes with `kwriteconfig6`
-should send the notification with `pfv_notify`.
+should send the notification with `pfv_notify`; the other tests write with the settings writer
+("The test code's settings writes" below).
 
 `tools/tests/lib/notify-test.sh [--rounds N] [--cpu N] [--vsession FILE]` checks the switches
 without a session, on a private bus with a throw-away HOME, once a sentinel signal shows that its
@@ -1494,6 +1495,41 @@ two ways. Part 1 fails on every host: `main`'s `pfv_font` sends three one-key si
 of 60 times on the test host, but a quiet host may lose none. Run against the first version of the
 #275 helpers, part 1 fails on the strict IFS, the `plasma-localerc` path and the non-ASCII name,
 none of which that version handled.
+
+### The test code's settings writes (#295)
+
+A test that writes a setting and then checks what the session or a settings page made of it needs
+the change notification to arrive. With `kwriteconfig6 --notify` it fails at random on a busy
+machine, for a reason that has nothing to do with the code under test. The tests send it with a
+writer that does not lose it; which one depends on where the write runs:
+
+| Where the write runs | Writer | Tests |
+|---|---|---|
+| a private session's scenario, in the session shell | `kwriteconfig6` without `--notify`, then `pfv_notify FILE GROUP KEY...`, or the switches `pfv_anim`, `pfv_tablet`, `pfv_font` | `generators/wallpapers/tests/scenario-common.sh` (the six fonts, one notification each, as before), `generators/cursors/vsession/scenario-review.sh`, `packages/decoration-cpp/tests/vsession/scenario-kcm.sh`, `packages/kcm-cpp/tests/scenario-controls.sh`, `tools/device/tests/vsession/scen-gate-1.sh` |
+| a kcmctl `sh` command inside a private session: a child process, without the session shell's functions | the `plasma-fusion-config-write` that `fusion-config.sh --install` put into `~/.local/libexec/plasma-fusion` (the scenario checks that it is there first) | `scenario-controls.sh` (Reduce Motion with the page open) |
+| a kcmctl ctest driver (scratch HOME, private bus) | the source tree's `packages/config-write/plasma-fusion-config-write`, in a directory the driver puts first on `PATH` (each driver also requires busctl, which the helper sends with) | `packages/kcm-cpp/tests/fit-video.sh`, `run-gestures.sh`, `run-settings-file.sh`, `shell-panels.sh`; `run-power-tier.sh` since #293 |
+| a live session in a VM or on a device | the installed `plasma-fusion-config-write` (the helper directories in `fusion-config.sh`'s order), else the checkout's; with neither, `shellvm.config_writer()` stops the scenario before it changes anything | `tools/tests/shell-vm/shell_starts.py`, `tablet_restart.py` |
+| the full profile's release test, after the build under test is installed | the package's `/usr/libexec/plasma-fusion/plasma-fusion-config-write`; without it the gesture-lock step fails | `tools/tests/release-vm/full-guest.sh gesturelock` |
+
+Each write sends what `kwriteconfig6 --notify` sent for it: the same file, groups and keys (the
+helper byte for byte, docs/parts/config-write.md; `pfv_notify` the same signal, `notify-test.sh`
+above). One difference: `pfv_notify` sends even when the value did not change, and the watchers
+then read the same value again.
+
+Checked on archhost (Arch, KConfig 6.32, Qt 6.12.1, 2026-12-10):
+
+- The settings module's kcmctl ctests pass, the four converted ones included. With the whole
+  `kcmctl-gestures` driver on one CPU shared with a busy loop, the earlier driver missed the
+  notification in 2 of 12 runs and this one in none of 12. That sample shows the failure, not its
+  rate.
+- `scenario-controls.sh` in a private session: the Reduce Motion checks pass, and the page saw the
+  factor change to 0.5, 0, 1 and 0. Four desktop-icon checks fail on that host with and without this
+  change: its Plasma gives the scenario no icon positions.
+- The foundation scenario sent one notification per font, as before.
+
+The VM scenarios (`shell-vm`, `full-guest.sh`) were checked without a VM: their helper lookup on a
+private bus, and the gesture lock's two notifications in a Fedora 44 container with the helper
+where the package puts it.
 
 ## INT-1 (2026-09-30): fixes to the suites
 
