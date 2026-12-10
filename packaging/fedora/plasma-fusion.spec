@@ -156,6 +156,8 @@ Requires:       polkit
 Requires:       /usr/bin/kreadconfig6
 Requires:       /usr/bin/kwriteconfig6
 Requires:       /usr/bin/busctl
+# gdbus: the power tiers' event stream, the dock's tent posture and the login check's notification
+Requires:       /usr/bin/gdbus
 Requires:       /usr/bin/setpriv
 # plasma-fusion-app-icons draws each app's own icon on a Fusion tile: Pillow, and QtSvg (what Plasma
 # draws icons with) through PySide6 when installed, else rsvg-convert.
