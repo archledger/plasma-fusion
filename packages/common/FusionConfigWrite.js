@@ -26,7 +26,8 @@ function quote(text) {
 // a device's or an app's name reaches it as it is. Where no helper is installed (a partial build,
 // this widget installed per user over an older package), kwriteconfig6 --notify gets the same
 // arguments: the setting is still written, only its notification can be lost, as before the
-// helper. The exit status is the writer's.
+// helper. The exit status is the writer's. The command names the helper: quick settings' and the
+// pen menu's services/Exec.qml and the dock pass its standard error to the journal (console.warn).
 function command(args) {
     return "sh -c 'for d in \"$HOME/.local/libexec/plasma-fusion\" /usr/local/libexec/plasma-fusion "
         + "/usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do "

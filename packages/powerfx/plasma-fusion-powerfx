@@ -204,7 +204,9 @@ st_del() {
 # change notification reaches the bus (docs/parts/config-write.md; kwriteconfig6's own was lost on
 # a busy CPU, and this service runs with Nice=10). The copy installed with this script, else where
 # the setup puts its helpers, else kwriteconfig6 --notify with the same arguments (still written;
-# only the notification can be lost).
+# only the notification can be lost). Callers drop its standard output only: what it says on
+# standard error (no helper, the bus not told, kwriteconfig6's errors) goes to the journal, as this
+# service's own messages do under systemd.
 config_write() {
   local d
   for d in "$(dirname -- "${BASH_SOURCE[0]}")" "$HOME/.local/libexec/plasma-fusion" /usr/local/libexec/plasma-fusion \
@@ -327,7 +329,7 @@ apply_kwin() {
     [[ $milli =~ ^[0-9]+$ ]] || milli=0
     if [ "$milli" -gt 750 ]; then # never longer, 0 (no animations) stays 0
       st_set UserAnimationDurationFactor "$user" && st_set ForcedAnimationDurationFactor 0.75 || return 1
-      config_write --file kdeglobals --group KDE --key AnimationDurationFactor 0.75 >/dev/null 2>&1 || return 1
+      config_write --file kdeglobals --group KDE --key AnimationDurationFactor 0.75 >/dev/null || return 1
       DONE+=("animations x0.75")
     fi
   elif [ "$want" = false ] && [ -n "$forced" ]; then
@@ -335,9 +337,9 @@ apply_kwin() {
     cur=absent; ini_get "$CONFIG_HOME/kdeglobals" KDE AnimationDurationFactor && cur=$R
     if [ "$cur" = "$forced" ]; then
       if [ "$user" = absent ]; then
-        config_write --file kdeglobals --group KDE --key AnimationDurationFactor --delete >/dev/null 2>&1 || return 1
+        config_write --file kdeglobals --group KDE --key AnimationDurationFactor --delete >/dev/null || return 1
       else
-        config_write --file kdeglobals --group KDE --key AnimationDurationFactor "$user" >/dev/null 2>&1 || return 1
+        config_write --file kdeglobals --group KDE --key AnimationDurationFactor "$user" >/dev/null || return 1
       fi
       DONE+=("animations back")
     fi
@@ -420,7 +422,7 @@ apply_tier() {
     log "could not write the KWin settings for tier $tier"
     return 1
   fi
-  [ "$old" = "$tier" ] || config_write --file plasmafusionrc --group Power --key Tier "$tier" >/dev/null 2>&1
+  [ "$old" = "$tier" ] || config_write --file plasmafusionrc --group Power --key Tier "$tier" >/dev/null
   apply_shell "$tier" || rc=3
   unlock
   if [ "$old" != "$tier" ] || [ "${#DONE[@]}" -gt 0 ] || [ "$rc" != 0 ]; then

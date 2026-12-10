@@ -1551,7 +1551,15 @@ PlasmoidItem {
         id: executable
         engine: "executable"
         connectedSources: []
-        onNewData: (sourceName, data) => disconnectSource(sourceName)
+        onNewData: (sourceName, data) => {
+            disconnectSource(sourceName);
+            // A settings write (FusionConfigWrite.js) says on standard error what the journal
+            // should have (no helper installed, the bus not told); the dock's other commands not.
+            const err = String(data["stderr"] || "").trim();
+            if (err.length > 0 && sourceName.indexOf("plasma-fusion-config-write") >= 0) {
+                console.warn("dock: " + err);
+            }
+        }
         function run(command: string): void {
             connectSource(command);
         }

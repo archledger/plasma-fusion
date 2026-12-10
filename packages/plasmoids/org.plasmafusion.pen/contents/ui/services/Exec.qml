@@ -38,6 +38,13 @@ Item {
             disconnectSource(sourceName);
             const code = Number(data["exit code"]);
             const out = String(data["stdout"] || "");
+            // A settings write (FusionConfigWrite.js: its command names plasma-fusion-config-write)
+            // says on standard error what the journal should have: no helper installed, the bus not
+            // told, kwriteconfig6's own errors. Other commands' standard error stays out of it.
+            const err = String(data["stderr"] || "").trim();
+            if (err.length > 0 && job && job.command.indexOf("plasma-fusion-config-write") >= 0) {
+                console.warn("pen: " + err);
+            }
             if (job && job.handler) {
                 job.handler(code, out);
             }
