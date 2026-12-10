@@ -515,9 +515,14 @@ Checked on 2026-10-02 in Fedora 44 containers.
   force-push the pull request branch, merge when green.
 - **A `plasma-update` issue**: Fedora 44 has a newer Plasma or Qt than Plasma Fusion is tested on.
   Build the compiled parts against the new version (one still in updates-testing: the build image
-  with `--build-arg UPDATES_TESTING=1`, docs/parts/containers.md), run the depth features
-  (docs/parts/testing.md), fix, then raise the lines in `packaging/tested-versions.txt` and lift
-  each machine's hold with an approved install. The issue is closed by hand.
+  with `--build-arg UPDATES_TESTING=1`, and `--build-arg QT=<its version>` as well for a Qt
+  update, docs/parts/containers.md), run the depth features (docs/parts/testing.md), fix, then
+  raise the lines in `packaging/tested-versions.txt` and lift each machine's hold with an approved
+  install. The issue is closed by hand.
+  - After a Qt update, the published packages keep the widget style on Breeze: its check needs the
+    exact Qt the style was built against, and the login check says so at every login (#284).
+  - Rebuild the packages against the new Qt once the update is stable, not before: a build made
+    while it is still in updates-testing records the old Qt again.
 - **`QML compiles with the newest Qt (Arch)` fails**: a new Qt release rejects a shipped file that
   the older Qt of the other jobs still accepts. The log names file, line and the compiler's
   message (`tools/checks/qml-compile.sh`); change the code so that both accept it, as for #285.
