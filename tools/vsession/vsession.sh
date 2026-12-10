@@ -51,9 +51,11 @@
 #                           the host's render node (cvsession.sh PFV_DRI=0), where KWin paints with
 #                           QPainter and a screenshot never returns
 # Extra scenario helpers: pfv_font PT, pfv_anim FACTOR, pfv_tablet on|off|auto (write the setting
-# and notify the running session), pfv_restart_shell (quit plasmashell, start it again, wait),
-# pfv_rotate [OUTPUT] normal|left|right|inverted (kscreen-doctor inside the session; default the
-# first output), pfv_lock (lock-capable sessions only).
+# and notify the running session), pfv_notify FILE GROUP KEY... (the change notification KConfig
+# sends, on the bus before the helper returns: write with kwriteconfig6 without --notify, which can
+# lose its signal on a busy machine, then call it), pfv_restart_shell (quit plasmashell, start it
+# again, wait), pfv_rotate [OUTPUT] normal|left|right|inverted (kscreen-doctor inside the session;
+# default the first output), pfv_lock (lock-capable sessions only).
 #
 # Teardown: when the scenario ends, or at TIMEOUT (the scenario shell then gets SIGTERM; a hard
 # stop follows 30 s later), let the private plasmashell exit first, while its D-Bus peers are
@@ -115,14 +117,46 @@ evaljs() { local js; if [ "$1" = - ]; then js=$(cat); else js=$(cat "$1"); fi; q
 pfinput() { python3 "$PFV/pfinput.py" "$@" >>"$OUT/pfinput.log" 2>&1; }
 export -f shot qdbus wait_for_name evaljs pfinput
 # Settings switches for a running session (they notify KWin and Plasma like System Settings does).
+# The notification KConfig::Notify sends: org.kde.kconfig.notify ConfigChanged on /FILE with
+# {GROUP: [KEY...]}. Not kwriteconfig6 --notify: it only queues the signal for Qt D-Bus's own
+# thread and exits, and on a busy machine the process can end before that thread has sent it, so
+# the session never hears of the change (#275: with kwriteconfig6 on a core shared with a busy
+# loop, 34 of 100 signals never reached the bus). busctl sends the same signal and flushes it
+# before it exits. Unlike KConfig, pfv_notify also signals when the value did not change; the
+# watchers then read the same value again.
+pfv_notify() {  # FILE GROUP KEY...
+  # The bytes are split on blanks whatever IFS the scenario set (with IFS=$'\n\t' busctl got one
+  # word and sent nothing).
+  local IFS=$' \t\n'
+  local file=$1 group=$2 key
+  local -a args bytes
+  shift 2
+  # The path as KConfig 6.32 makes it (kconfigDBusSanitizePath): every character but an ASCII
+  # letter, digit, '_' or '/' becomes '_' (plasma-localerc is /plasma_localerc). KConfig does that
+  # per UTF-16 unit; a name with other characters is refused here rather than guessed.
+  if [[ $file == *[![:ascii:]]* ]]; then
+    echo "pfv_notify: $file: only ASCII file names" >&2
+    return 2
+  fi
+  args=(1 "$group" "$#")
+  for key in "$@"; do
+    read -r -a bytes <<<"$(printf '%s' "$key" | od -An -v -tu1 | tr '\n' ' ')"
+    args+=("${#bytes[@]}" "${bytes[@]}")
+  done
+  busctl --user emit "/${file//[![:alnum:]_\/]/_}" org.kde.kconfig.notify ConfigChanged 'a{saay}' \
+    "${args[@]}"
+}
 pfv_font() {
   local fam k; fam=$(kreadconfig6 --file kdeglobals --group General --key font --default "Noto Sans,10")
+  # A failed write ends the switch with its status: no notification for keys it did not write.
   for k in font menuFont toolBarFont; do
-    kwriteconfig6 --file kdeglobals --group General --key "$k" --notify "${fam%%,*},$1,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+    kwriteconfig6 --file kdeglobals --group General --key "$k" \
+      "${fam%%,*},$1,-1,5,400,0,0,0,0,0,0,0,0,0,0,1" || return
   done
+  pfv_notify kdeglobals General font menuFont toolBarFont
 }
-pfv_anim() { kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --notify "$1"; }
-pfv_tablet() { kwriteconfig6 --file kwinrc --group Input --key TabletMode --notify "$1"; }
+pfv_anim() { kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor "$1" && pfv_notify kdeglobals KDE AnimationDurationFactor; }
+pfv_tablet() { kwriteconfig6 --file kwinrc --group Input --key TabletMode "$1" && pfv_notify kwinrc Input TabletMode; }
 pfv_start_shell() {
   if [ -x "$HOME/.config/pfv-plasmashell-start" ]; then
     "$HOME/.config/pfv-plasmashell-start"

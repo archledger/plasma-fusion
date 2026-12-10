@@ -29,7 +29,9 @@ installs, then checks:
       kept playing behind the lock screen), and a later ActiveChanged still wins. This runs on a
       private session bus the test starts, with a stand-in org.freedesktop.ScreenSaver;
   6c. a screen saver that gives up the name and answers late does not overwrite the state its
-      replacement gave (a second process plays the old owner).
+      replacement gave (a second process plays the old owner);
+  7. the Reduce Motion session check's instrumentation (tests/vsession/instrument.py) still
+     applies to this package, and the instrumented scene loads and logs.
 """
 import atexit
 import os
@@ -702,6 +704,42 @@ app.exec()
           "a late answer from a screen saver that gave up the name does not overwrite the new one's")
     old_owner.terminate()
     old_owner.wait(5)
+
+# 7: the Reduce Motion session check (tests/vsession/, #275) runs an instrumented copy of the
+# package: instrument.py's anchors must still be in this QML, and the instrumented scene must load
+# and log what reaches it, or that check breaks only when someone next runs it in a session.
+INST = Path(tempfile.mkdtemp(prefix="pf-ambient-inst-")) / "org.plasmafusion.ambient"
+patched = subprocess.run(
+    [sys.executable, str(PKG / "tests/vsession/instrument.py"), str(TMP), str(INST)],
+    capture_output=True, text=True)
+check(patched.returncode == 0, "the session check's instrumentation applies to this package"
+      + ("" if patched.returncode == 0 else ": " + (patched.stderr or patched.stdout).strip()[-160:]))
+inside = TMP / "contents/instrumented"
+refused = subprocess.run(
+    [sys.executable, str(PKG / "tests/vsession/instrument.py"), str(TMP), str(inside)],
+    capture_output=True, text=True)
+check(refused.returncode != 0 and not inside.exists(),
+      "instrument.py refuses a copy inside the package it instruments")
+inst_view = QQuickView()
+inst_view.setResizeMode(QQuickView.SizeRootObjectToView)
+inst_view.setSource(QUrl.fromLocalFile(str(INST / "contents/ui/AmbientScene.qml")))
+check(inst_view.status() == QQuickView.Ready, "the instrumented scene loads" + (
+    "" if inst_view.status() == QQuickView.Ready else ": " + "; ".join(e.toString() for e in inst_view.errors())))
+if inst_view.status() == QQuickView.Ready:
+    inst = inst_view.rootObject()
+    inst.setProperty("packageDir", str(INST))
+    inst.setProperty("videoLayerAllowed", False)
+    inst_view.resize(640, 400)
+    inst_view.show()
+    first = len(qml_messages)
+    inst.setProperty("animate", False)
+    check(wait_for(lambda: any("PFDBG" in m and " animate false" in m for m in qml_messages[first:]), 2000),
+          "the instrumented scene logs the change of animate")
+    check(wait_for(lambda: any("PFDBG" in m and " beat unit " in m for m in qml_messages[first:]), 3000),
+          "and its heartbeat")
+    inst_view.close()
+shutil.rmtree(INST.parent, ignore_errors=True)
+
 # main.qml's own configuration bindings report a null configuration here (this harness has no
 # containment to hand one over), so the whole-run check covers the scene and the cover watch.
 bad = [m for m in qml_messages if ("AmbientScene.qml" in m or "CoverWatch.qml" in m)

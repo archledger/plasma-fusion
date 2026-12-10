@@ -155,6 +155,26 @@ and ends on exactly the static wallpaper's size, so the at-rest pixels are uncha
 it back in from rest (x 12) instead of jumping to the margin. A resume during the ease continues
 from where it is. With Reduce Motion there is no easing: the drift is at rest at once.
 
+Reduce Motion reaches the drift through Kirigami's units in plasmashell (`Motion.qml`), which
+libplasma updates when kdeglobals `[KDE] AnimationDurationFactor` changes and its change
+notification (`org.kde.kconfig.notify` `ConfigChanged`) arrives; a write without that notification
+reaches the shell only at its next start. `kwriteconfig6 --notify` can lose it: it queues the signal
+for Qt D-Bus's own thread and exits, and on a busy machine the process can end before that thread
+sends it (docs/parts/testing.md, "Settings switches"). The 0.9.0 release check wrote Reduce Motion
+that way while the drift kept the VM's four CPUs busy, and twice the drift went on (#275). Those two
+runs had no bus monitor, so for them the cause is inferred from what was reproduced since. In the
+Fedora 44 and Debian testing release VMs, such writes made while the drift ran lost 34 of 260
+notifications, and one of 13 switches in fresh sessions (8 on Fedora, 5 on Debian) missed, on
+Debian. A private session with the VMs' load missed in 5 of 6 sessions. Each of those misses had
+kdeglobals written, no notification on the bus and Kirigami's unit in the shell unchanged, and the
+drift went on as in the release check; the wallpaper and the shell followed every notification that
+arrived. Plasma Fusion's settings module writes Reduce Motion in System Settings' own process
+(`PlasmaFusionKcm::applyReduceMotion`, `KConfig::Notify`). That process keeps running, so its queued
+signal has time to be sent: an inference from the mechanism, not measured. The session check
+`tests/vsession/reduce-motion-sessions.sh` switches Reduce Motion on in fresh private sessions,
+about 8 s after an unlock, with the VMs' load, and on a miss records what reached kdeglobals, the
+bus, plasmashell's connection, Kirigami's unit and the wallpaper ("Test tooling" below).
+
 A **video** can replace the scene through "Choose video…" (WebM, MP4, MKV, MOV, AVI). It plays
 silently — no audio output exists and the audio track is disabled — loops, draws over the scene and
 under a picture of your own. It pauses on battery power, while the session is locked, while a window covers the
@@ -638,6 +658,35 @@ aspect ratios and startup backgrounds), `session-dark/`, `session-light/` (every
 windows (`gtk3-controls.py`, `adw-controls.py`, PyGObject on the ThinkPad), `demo.sh` and
 `sample.qml` (Konsole and KWrite content), `sbs.py DARK_OUT LIGHT_OUT EVIDENCE_DIR` and
 `sheet.py STAGE OUT.png` for the comparison images.
+
+`packages/wallpapers/org.plasmafusion.ambient/tests/vsession/`: Reduce Motion against the ambient
+drift in fresh private sessions (#275).
+
+```sh
+packages/wallpapers/org.plasmafusion.ambient/tests/vsession/reduce-motion-sessions.sh \
+    [--sessions N] [--package DIR] [--load vm|host] [--cpus LIST] [--writer helper|kwriteconfig6]
+```
+
+Each session (`tools/vsession/vsession.sh`, 1920x1200, in one session slot of `build/lead/vslot.sh`
+where there is one) gets an empty HOME with an instrumented copy of the built package
+(`instrument.py SRC DEST` copies the package into a new directory and changes only the copy: PFDBG
+lines for Kirigami's unit, `animate`, `drifting` and a heartbeat; default the stage's package, else
+the installed one), plasmashell with `QDBUS_DEBUG=1`, and a stand-in screen saver (`screensaver.py`;
+a private session has no greeter). `scenario-reduce-motion.sh` then does what the release check did:
+the ambient wallpaper chosen in the running shell, its drift, a lock and an unlock, and about 8 s
+later (two sleeps and two screenshots) Reduce Motion switched on by `pfv_anim`, the first change of
+the setting in the session. Its checks follow the change through kdeglobals, the bus, plasmashell's
+connection, Kirigami's unit (every Kirigami animation in the shell reads it), the wallpaper's state
+and the pixels 6 s and 12 s later. `--load vm` (the default) runs each session on four CPUs with
+Mesa's software renderer, as the release VMs have it; `--writer kwriteconfig6` writes as the 0.9.0
+check did, to see a miss. Results in `build/tests/ambient-reduce-motion/` (`summary.txt`,
+`session-N/`); the exit status is 0 when every session passed. A session that dies is reported and
+the others still run; a session directory of the same name that the driver did not make is left
+alone. `reduce-motion-sessions-test.sh` checks that reporting without a session (a stand-in
+`--runner`), and `ambient_test.py` 7 that the instrumentation still applies to the package. Measured
+on the test host (Arch, Plasma 6.8.4, Qt 6.12.1, KConfig 6.32, the 0.9.0 package, `--load vm`): with
+`--writer kwriteconfig6` 5 of 6 sessions failed, each with no notification on the bus; with the
+default writer 15 of 15 passed, the unit following within 0.04 s of the switch.
 
 ## Review (2026-09-29, second pass)
 

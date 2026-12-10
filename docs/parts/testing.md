@@ -48,6 +48,7 @@ Evidence: the tests build run of 2026-09-30, the maintainer's records (review:
 | `tools/tests/perf/{band.sh,scen-band.sh,band.py}` | rubber-band selection with 20/60/100 icons (S5): driver, scenario, table and verdict |
 | `tools/tests/lib/slot-test.sh` | self-test of the slot lock semantics on a private lock directory |
 | `tools/tests/lib/teardown-test.sh` | self-test of `vsession.sh`'s teardown under a strict-mode scenario, with processes ending during the sweep (no session) |
+| `tools/tests/lib/notify-test.sh` | self-test of `vsession.sh`'s settings switches on a private bus: what they write and send, and that their change notification reaches the bus from a CPU shared with a busy loop (no session) |
 | `tools/tests/depth/run.sh` | the depth features' check: the six features' session scenarios, their seeds, one summary |
 | `tools/tests/depth/run-unit.sh` | its unit test with a stand-in session runner (CI `build`) |
 | `tools/tests/kwin-backport/run.sh` | the optional KWin backport's session check: the placement scenarios on a stock and a backport test image, one summary (CI `kwin-backport`, docs/parts/ci.md "KWin backport lane") |
@@ -1290,7 +1291,7 @@ and renaming it.
 | `vsession.sh` | `PFV_TABLET=on\|off\|auto` (kwinrc `[Input] TabletMode`), `PFV_ANIM=FACTOR` (kdeglobals `[KDE] AnimationDurationFactor`), `PFV_FONT_PT=PT` (kdeglobals `font`, `menuFont`, `toolBarFont`, family kept; review: the family is read through the session's cascade, so a Global Theme's `kdedefaults` family is kept instead of becoming Noto Sans), written into the HOME before KWin starts with `kwriteconfig6` (offscreen) | unset: nothing written |
 | `vsession.sh` | `PFV_LANGUAGE=LIST` and `PFV_SHELL=PATH` put `LANGUAGE` and `SHELL` into the session environment and (review) into the private bus's activation environment, so bus-activated services such as krunner get them too (Konsole's "SHELL is not set" warning, RTL runs); the names go through `$PFV/bus-env`, written only when set | unset: not in the environment, no `bus-env` |
 | `vsession.sh` | `PFV_CWD=DIR` (relative to the run root): the session's working directory, e.g. `out` so KWin's `KWIN_LOG_PERFORMANCE_DATA` CSV is fetched with the results instead of landing in the host user's HOME | unset: the ssh login directory, as before |
-| `vsession.sh` | scenario helpers `pfv_font PT`, `pfv_anim FACTOR`, `pfv_tablet MODE` (write with `--notify`, so the running KWin and Plasma apply it; needed after `fusion-config.sh`, which sets the fonts on its first run), `pfv_restart_shell [SETTLE_S]`; defined in the inner shell, not exported, so no program's environment changes | only exist |
+| `vsession.sh` | scenario helpers `pfv_font PT`, `pfv_anim FACTOR`, `pfv_tablet MODE` (write the setting, then send KConfig's change notification with `pfv_notify FILE GROUP KEY...`, so the running KWin and Plasma apply it; a write that fails ends the switch with its status and nothing is sent; needed after `fusion-config.sh`, which sets the fonts on its first run), `pfv_restart_shell [SETTLE_S]`; defined in the inner shell, not exported, so no program's environment changes. The notification went with `kwriteconfig6 --notify` until #275, which loses it on a busy machine ("Settings switches" below) | only exist |
 | `remote.sh` | free-space and inode guard before a run: at least `PFV_MIN_FREE_MB` (2048) MiB in `/var/tmp`, `PFV_MIN_TMP_MB` (256) MiB in `/tmp`, `PFV_MIN_INODES_PCT` (10) % free inodes where the file system counts them (btrfs does not), and `PFV_MIN_LOCAL_MB` (512) MiB locally for the results; `PFV_NO_GUARD=1` skips it | on; it only stops a run on a nearly full disk |
 | `remote.sh` | passes `PFV_TABLET`, `PFV_ANIM`, `PFV_FONT_PT`, `PFV_LANGUAGE`, `PFV_SHELL`, `PFV_CWD` on when set; `PFV_SSH_OPTS` adds ssh options (e.g. `-o ConnectTimeout=40`) to every ssh, scp and rsync | unset: the same command lines as before |
 | `pfinput.py` | `keydown KEY`, `keyup KEY` (keys still held at the end are released before the client exits: KWin 6.7.5 crashes when an EIS client exits holding a key; key names are checked before anything is sent); `tap X Y [HOLD_S]` and `swipe X1 Y1 X2 Y2 [SECONDS]` (touch; requested from KWin only when used or with `PFINPUT_TOUCH=1`); `sweep X1 X2 Y SECONDS` and `mark LABEL` (from the perf study's pfperf.py; about 98 motions/s; review: marks without `PFINPUT_MARKS`/`PFPERF_MARKS` go to `$OUT` or `$PFV/out`, never to the working directory, which is the host user's HOME); optional `drag` arguments `STEPS STEP_S PRESS_HOLD_S DROP_HOLD_S` for slow drag-and-drop; 77 more key names (letters, digits, F1-F12, Delete, Home, End, ...) | existing commands unchanged |
@@ -1451,6 +1452,48 @@ Not done in TEST-1:
 - The unexplained 0.45-point idle plasmashell CPU of the top-bar widgets (BACKLOG M5 correction 9,
   `QSG_RENDER_TIMING=1`, `perf top -p`) is not profiled yet.
 - A new baseline is recorded after DEPLOY-1 (the plan), with `--runs 5` on a quiet host.
+
+## Settings switches and their change notification (#275)
+
+`pfv_anim`, `pfv_tablet` and `pfv_font` write their setting with `kwriteconfig6` and then call
+`pfv_notify FILE GROUP KEY...`, which sends the signal KConfig sends for a write with
+`KConfig::Notify` (`org.kde.kconfig.notify` `ConfigChanged`, `{GROUP: [KEY...]}`, on `/FILE` with
+every character but an ASCII letter, digit or `_` made `_` as KConfig does: `plasma-localerc` is
+`/plasma_localerc`; a non-ASCII name is refused) with `busctl --user emit`. busctl flushes the
+message before it exits. Unlike KConfig, which sends nothing when the value did not change,
+`pfv_notify` always sends; the watchers then read the same value again, which is harmless for these
+switches. `kwriteconfig6 --notify` does not wait: KConfig hands the signal to
+`QDBusConnection::send()`, which queues it for Qt D-Bus's own thread, and kwriteconfig6 returns
+right after. When that thread does not run before the process exits, the queued send is dropped, and
+the session never applies the change (#275). Under `strace`, a lost run's D-Bus thread sends only
+its `Hello` and exits; a delivered run also sends `ConfigChanged` (KConfig 6.32, Qt 6.12.1 on the
+test host). With kwriteconfig6 on a CPU shared with a busy loop, 34 of 100 signals never reached the
+bus on the test host (none of 100 on an idle CPU). In the release VMs, with the ambient drift
+keeping their four CPUs busy, 20 of 160 were lost on Fedora 44 (Qt 6.11.2) and 14 of 100 on Debian
+testing; sent with `busctl emit` there, none of 100. A scenario that writes with `kwriteconfig6`
+should send the notification with `pfv_notify`.
+
+`tools/tests/lib/notify-test.sh [--rounds N] [--cpu N] [--vsession FILE]` checks the switches
+without a session, on a private bus with a throw-away HOME, once a sentinel signal shows that its
+bus monitor listens. Part 1: `pfv_anim` and `pfv_tablet` must send exactly one signal each, the one
+`kwriteconfig6 --notify` sends for the same write, body included (the reference write is a real
+change on every try, since KConfig sends nothing for a value the file already holds); `pfv_anim`
+must do so under `IFS=$'\n\t'` too; `pfv_font` one signal naming its three keys, all three of which
+must hold the new size, and, when one of its writes fails, a failed status and no signal;
+`pfv_notify` the path KConfig uses for `plasma-localerc`, and nothing for a non-ASCII name. Every
+value must be written. Part 2: 60 `pfv_anim` runs share one CPU with a busy loop (stopped by a trap
+however the test ends, and bounded by `timeout`; checked to be running before and after the rounds,
+so they cannot pass on an idle CPU), and every notification must reach the bus. The same rounds
+with `kwriteconfig6 --notify` are reported for comparison (on the test host they lost 7 to 34 of 60;
+a run that loses none says the race was not reproduced). A run that stops before its end marker
+fails, whatever it passed until then.
+
+Run against the helpers before #275 (`--vsession` with `main`'s `vsession.sh`), the test fails in
+two ways. Part 1 fails on every host: `main`'s `pfv_font` sends three one-key signals, and it has no
+`pfv_notify`. Part 2 depends on the host and the moment: there `pfv_anim` reached the bus 39 to 51
+of 60 times on the test host, but a quiet host may lose none. Run against the first version of the
+#275 helpers, part 1 fails on the strict IFS, the `plasma-localerc` path and the non-ASCII name,
+none of which that version handled.
 
 ## INT-1 (2026-09-30): fixes to the suites
 
