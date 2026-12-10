@@ -11,5 +11,5 @@ kwin 6.8.4
 kscreenlocker 6.8.4
 libplasma 6.8.4
 kdecoration 6.8.4
-qt6-qtbase 6.11.2
-qt6-qtdeclarative 6.11.2
+qt6-qtbase 6.11.3
+qt6-qtdeclarative 6.11.3

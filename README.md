@@ -36,7 +36,8 @@ pictured in [`design/`](design/README.md), with their canvas sources in `design/
 Experimental; released since 0.2.0 (2026-10-03), the latest is on the [releases
 page](https://github.com/archledger/plasma-fusion/releases). Developed on Fedora 44 KDE on a
 ThinkPad X13 Yoga Gen 4 convertible and an ASUS Zenbook laptop, and tested on Fedora's Plasma 6.8.4
-(KDE Frameworks 6.32, Qt 6.11.2) in virtual machines and test containers; packaged for Fedora, Arch, Ubuntu 26.10, KDE neon, Debian testing and NixOS, and tested
+(KDE Frameworks 6.32, Qt 6.11.2) in virtual machines and test containers, and with Qt 6.11.3 in
+test containers; packaged for Fedora, Arch, Ubuntu 26.10, KDE neon, Debian testing and NixOS, and tested
 on each in a virtual machine before a release. It needs Plasma 6.7 or 6.8. Everything it changes
 for your account can be undone (`plasma-fusion restore`).
 
