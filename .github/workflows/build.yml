@@ -129,6 +129,9 @@ jobs:
 
       - name: Login check unit tests
         run: tools/device/tests/gate-unit.sh build/gate
+      # The widget style's login check, setup and restore paths end to end (docs/parts/gate.md).
+      - name: Widget style login check, setup and restore
+        run: bash tools/tests/gate_style_test.sh build/gate-style
 
       - name: Optional notification gate setup and restore
         run: |

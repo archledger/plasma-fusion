@@ -245,7 +245,13 @@ chmod +x "$RBIN/busctl" "$RBIN/systemctl"
 FC_LIB=$BASE/fc-lib.sh
 {
   grep -m1 '^UNSET=' "$REPO/tools/device/fusion-config.sh"
-  for fn in note read_key show set_key make_backup cpp_style_installed style_record style_pkg_version style_abi_ok apply_widget_style; do
+  # set_key writes through config_write (#293), which finds the settings writer with helper_path
+  # in HELPER_DIRS, else the source tree's copy next to the script (HERE).
+  awk '/^HELPER_DIRS=\(/ { on = 1 } on { print } on && /\)$/ { exit }' \
+    "$REPO/tools/device/fusion-config.sh"
+  printf 'HERE=%q\n' "$REPO/tools/device"
+  for fn in note read_key show helper_path config_write set_key make_backup cpp_style_installed \
+    style_record style_pkg_version style_abi_ok apply_widget_style; do
     awk -v n="$fn" '
       $0 ~ "^" n "\\(\\) \\{" { on = 1; print; if ($0 ~ /\}[[:space:]]*$/) exit; next }
       on { print } on && /^}/ { exit }' "$REPO/tools/device/fusion-config.sh"
