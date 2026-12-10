@@ -78,7 +78,7 @@ if [ ! -f "$PKG/contents/ui/Motion.qml" ] || [ ! -f "$PKG/metadata.json" ]; then
   echo "$PKG is not a built ambient wallpaper package (no contents/ui/Motion.qml)" >&2
   exit 2
 fi
-tools=(python3 flock)
+tools=(python3 flock realpath)
 [ -n "$RUNNER" ] || tools+=(busctl dbus-monitor kwriteconfig6 kreadconfig6)
 [ "$LOAD" = host ] || tools+=(taskset nproc)
 for tool in "${tools[@]}"; do
@@ -100,12 +100,15 @@ if [ "$LOAD" = vm ]; then
 fi
 # The session directory is deleted before each session and at the end: only ever one this driver
 # made (its marker), never another session's of the same name.
-PFV=${PFV_BASE:-/var/tmp}/pfv-$NAME
+# Both lexically normalised (no link resolved), so each lock file sits next to its directory and
+# never inside what is deleted (with `--work dir//` it did).
+PFV=$(realpath -m -s -- "${PFV_BASE:-/var/tmp}/pfv-$NAME")
+WORK=$(realpath -m -s -- "$WORK")
 OWN=.ambient-reduce-motion
 # One run per session name and per work directory at a time: the markers say which driver made a
 # directory, not whether a run still uses it, and a second run would delete the first one's.
 mkdir -p "$(dirname "$PFV")" "$(dirname "$WORK")"
-exec 8>"$PFV.lock" 9>"${WORK%/}.lock"
+exec 8>"$PFV.lock" 9>"$WORK.lock"
 if ! flock -n 8 || ! flock -n 9; then
   echo "another run uses $PFV or $WORK" >&2
   exit 2

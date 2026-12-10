@@ -109,6 +109,18 @@ set -e
 exec 7>&-
 check "a second run with a session name in use is refused (exit $rc)" \
   grep -q 'another run uses' "$WORK/run4.out"
+mkdir -p "$WORK/run5"
+touch "$WORK/run5/.ambient-reduce-motion" "$WORK/run5/result"
+exec 7>"$WORK/run5.lock"
+flock 7
+set +e
+driver --sessions 1 --work "$WORK/run5//" --name ambient-rm-unit5 >"$WORK/run5.out" 2>&1
+rc=$?
+set -e
+exec 7>&-
+check "a work directory given with trailing slashes takes the same lock (exit $rc)" \
+  grep -q 'another run uses' "$WORK/run5.out"
+check "  and the first run's results are left" [ -e "$WORK/run5/result" ]
 
 if [ "$failed" -gt 0 ]; then
   echo "reduce-motion-sessions-test: $failed check(s) failed (work files in $WORK)"

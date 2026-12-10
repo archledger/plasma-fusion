@@ -101,9 +101,9 @@ check "the instrumented ambient wallpaper is on the desktop" \
   grep -aq 'PFDBG [0-9]* wallpaper-created' "$PLOG"
 d=$(moving drift)
 check "it drifts before the switch ($d of the middle changed in 3 s)" moves "$d"
-saver true; T locked
+check "the screen locks (the stand-in's SetActive true)" saver true; T locked
 sleep 8
-saver false; T unlocked
+check "and unlocks (SetActive false)" saver false; T unlocked
 sleep 1; shot unlock-0; sleep 1; shot unlock-1
 sleep 6
 writer=$(cat "$HOME/pf-ambient/writer" 2>/dev/null || echo helper)

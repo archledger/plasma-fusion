@@ -35,6 +35,8 @@ def main():
     ui = src / "contents/ui"
     if not (ui / "AmbientScene.qml").is_file() or not (ui / "main.qml").is_file():
         sys.exit(f"instrument.py: {src} is not an ambient wallpaper package")
+    if dest.resolve() == src.resolve() or src.resolve() in dest.resolve().parents:
+        sys.exit(f"instrument.py: {dest} is inside {src}; the copy goes outside the package")
     if dest.exists() or dest.is_symlink():
         sys.exit(f"instrument.py: {dest} exists; the copy goes to a new directory")
     dest.mkdir()

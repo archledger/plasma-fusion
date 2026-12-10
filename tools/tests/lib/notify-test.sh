@@ -43,10 +43,17 @@ if ! [[ $ROUNDS =~ ^[1-9][0-9]*$ && $CPU =~ ^[0-9]+$ ]]; then
   echo "notify-test: --rounds must be a positive number and --cpu a CPU number" >&2
   exit 2
 fi
-for tool in dbus-run-session dbus-monitor kwriteconfig6 kreadconfig6 busctl taskset timeout od; do
+for tool in dbus-run-session dbus-monitor kwriteconfig6 kreadconfig6 busctl taskset timeout od \
+  flock realpath; do
   command -v "$tool" >/dev/null || { echo "notify-test: $tool is missing" >&2; exit 2; }
 done
 taskset -c "$CPU" true 2>/dev/null || { echo "notify-test: cannot run on CPU $CPU" >&2; exit 2; }
+# Lexically normalised, so the lock file sits next to WORK, outside what is deleted: a second run on
+# the same work directory is refused instead of deleting the first one's files.
+WORK=$(realpath -m -s -- "$WORK")
+mkdir -p "$(dirname "$WORK")"
+exec 9>"$WORK.lock"
+flock -n 9 || { echo "notify-test: another run uses $WORK" >&2; exit 2; }
 # The work directory is deleted first: only ever one this test made.
 if [ -e "$WORK" ] && [ ! -e "$WORK/.notify-test" ]; then
   echo "notify-test: $WORK exists and is not a notify-test work directory" >&2
@@ -103,10 +110,25 @@ seen() {
   for ((i = 0; i < 50; i++)); do [ "$(count)" -ge "$1" ] && break; sleep 0.1; done
   count
 }
-# The last signal as dbus-monitor printed it, without its sender, serial and time.
+# dbus-monitor writes a message's header line and its arguments separately, so a header can be
+# in the file before its body. A sentinel sent after that header is printed after the whole
+# message: once it is there, every record before it is complete.
+complete() {
+  local n i
+  n=$(grep -c 'member=Ready' "$MON")
+  busctl --user emit /ready org.plasmafusion.NotifyTest Ready 2>/dev/null
+  for ((i = 0; i < 50; i++)); do
+    [ "$(grep -c 'member=Ready' "$MON")" -gt "$n" ] && return 0
+    sleep 0.1
+  done
+  return 1
+}
+# The last ConfigChanged as dbus-monitor printed it (sentinels skipped), without its sender,
+# serial and time.
 last_signal() {
   local head='^signal time=[0-9.]+ sender=[^ ]+ -> destination=(\(null destination\)|[^ ]+)'
-  awk '/^signal / { s = "" } { s = s $0 "\n" } END { printf "%s", s }' "$MON" |
+  awk '/^signal / { if (h ~ /member=ConfigChanged/) last = s; s = ""; h = $0 }
+    { s = s $0 "\n" } END { if (h ~ /member=ConfigChanged/) last = s; printf "%s", last }' "$MON" |
     sed -E "1s/$head serial=[0-9]+ //"
 }
 flat() { tr '\n' ' ' <<<"$1"; }
@@ -126,7 +148,7 @@ reference() {
     kwriteconfig6 --file "$1" --group "$2" --key "$3" --delete
     n=$(count)
     kwriteconfig6 --notify --file "$1" --group "$2" --key "$3" "$4"
-    [ "$(seen $((n + 1)))" -gt "$n" ] && { last_signal; return 0; }
+    [ "$(seen $((n + 1)))" -gt "$n" ] && { complete; last_signal; return 0; }
   done
   return 1
 }
@@ -136,6 +158,7 @@ call() {
   n=$(count)
   "$@"
   got=$(( $(seen $((n + 1))) - n ))
+  complete
   sig=$(last_signal)
 }
 

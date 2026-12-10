@@ -714,6 +714,12 @@ patched = subprocess.run(
     capture_output=True, text=True)
 check(patched.returncode == 0, "the session check's instrumentation applies to this package"
       + ("" if patched.returncode == 0 else ": " + (patched.stderr or patched.stdout).strip()[-160:]))
+inside = TMP / "contents/instrumented"
+refused = subprocess.run(
+    [sys.executable, str(PKG / "tests/vsession/instrument.py"), str(TMP), str(inside)],
+    capture_output=True, text=True)
+check(refused.returncode != 0 and not inside.exists(),
+      "instrument.py refuses a copy inside the package it instruments")
 inst_view = QQuickView()
 inst_view.setResizeMode(QQuickView.SizeRootObjectToView)
 inst_view.setSource(QUrl.fromLocalFile(str(INST / "contents/ui/AmbientScene.qml")))
