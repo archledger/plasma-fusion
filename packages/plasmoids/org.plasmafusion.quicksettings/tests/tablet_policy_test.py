@@ -185,39 +185,41 @@ try:
                              capture_output=True, text=True).stdout.rstrip("\n")
         return None if out == "\x01" else out
 
-    def written_and_told(what, act, file, group, key, value):
+    def written_and_told(what, act, writes):
+        """ACT, then each of WRITES ((file, group, key, value), value None: deleted) in the file
+        and its notification on the bus. One mark before ACT for all of them: the writes of one
+        change run as separate jobs (the keyboard and the posture script), in no fixed order."""
         first = mon.mark("begin " + what)
         act()
-        want = ("/" + file, {group: [key]})
+        for file, group, key, value in writes:
+            want = ("/" + file, {group: [key]})
 
-        def told():
-            return any((s.path, dbus_capture.decode_saay(s.body)) == want for s in mon.between(first))
-        wait_for(lambda: read(file, group, key) == value and told(),
-                 "%s: %s [%s] %s is %r (want %r), told: %s"
-                 % (what, file, group, key, read(file, group, key), value, told()), seconds=10)
-        shown = "<not there>" if value is None else value or "<empty>"
-        check(True, "%s: %s [%s] %s = %s, and the bus is told" % (what, file, group, key, shown))
+            def told(want=want):
+                return any((s.path, dbus_capture.decode_saay(s.body)) == want for s in mon.between(first))
+            wait_for(lambda: read(file, group, key) == value and told(),
+                     "%s: %s [%s] %s is %r (want %r), told: %s"
+                     % (what, file, group, key, read(file, group, key), value, told()), seconds=10)
+            shown = "<not there>" if value is None else value or "<empty>"
+            check(True, "%s: %s [%s] %s = %s, and the bus is told" % (what, file, group, key, shown))
 
     writer = component.createWithInitialProperties({"leader": False})
     QTest.qWait(300)
     written_and_told("tablet mode setting", lambda: QMetaObject.invokeMethod(writer, "setTabletMode", Q_ARG(str, "on")),
-                     "kwinrc", "Input", "TabletMode", "on")
+                     [("kwinrc", "Input", "TabletMode", "on")])
     written_and_told("gesture lock", lambda: QMetaObject.invokeMethod(writer, "setGestureLocked", Q_ARG(bool, True)),
-                     "plasmafusionrc", "Tablet", "GestureLock", "true")
+                     [("plasmafusionrc", "Tablet", "GestureLock", "true")])
     written_and_told("full-screen apps off", lambda: QMetaObject.invokeMethod(writer, "setWindowMode", Q_ARG(str, "windowed")),
-                     "kwinrc", "Script-plasmafusion-tablet", "WindowMode", "windowed")
+                     [("kwinrc", "Script-plasmafusion-tablet", "WindowMode", "windowed")])
     writer.deleteLater()
     # The leader in tablet posture: the keyboard for the posture and the wider touch edge, and both
     # back on the laptop.
     leader = component.createWithInitialProperties({"leader": True, "tablet": False})
     wait_for(lambda: leader.property("inputMethodKnown"), "the policy did not read the keyboard setting")
     osk = leader.property("oskDesktop")
-    written_and_told("tablet posture: the keyboard", lambda: leader.setProperty("tablet", True),
-                     "kwinrc", "Wayland", "InputMethod", osk)
-    written_and_told("tablet posture: the touch edge", lambda: None, "kwinrc", "ScreenEdges", "TouchTarget", "20")
-    written_and_told("laptop posture: no keyboard", lambda: leader.setProperty("tablet", False),
-                     "kwinrc", "Wayland", "InputMethod", "")
-    written_and_told("laptop posture: the touch edge back", lambda: None, "kwinrc", "ScreenEdges", "TouchTarget", None)
+    written_and_told("tablet posture", lambda: leader.setProperty("tablet", True),
+                     [("kwinrc", "Wayland", "InputMethod", osk), ("kwinrc", "ScreenEdges", "TouchTarget", "20")])
+    written_and_told("laptop posture", lambda: leader.setProperty("tablet", False),
+                     [("kwinrc", "Wayland", "InputMethod", ""), ("kwinrc", "ScreenEdges", "TouchTarget", None)])
     leader.deleteLater()
     QTest.qWait(100)
     # No helper installed (a partial build, the widget installed per user over an older package):

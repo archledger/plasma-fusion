@@ -3,9 +3,16 @@
 """A private session bus and a recorder of its signals, for the config-write tests.
 
 PrivateBus starts a dbus-daemon of its own (never the user's bus) on a socket in a scratch
-directory. Monitor records the signals it matches with dbus-monitor --pcap, and Monitor.signals()
+directory. Monitor records the signals it matches with dbus-monitor --pcap; Monitor.between()
 returns them as Signal tuples: object path, interface, member, signature and the body's bytes,
 read from the message itself (the D-Bus wire format), so two signals compare byte for byte.
+
+Marks (signals of this module's own interface, sent with busctl) divide the capture. A mark that
+mark() returned has been recorded, so whatever is sent after that call is recorded after it: a
+begin mark is a sound boundary. An end mark is not: dbus-daemon gives no order between
+connections, so a writer's signal sent just before a mark can be recorded after it. A check that
+expects signals therefore waits for them (wait_for()); a check that expects none can only settle
+(settle()), which narrows that window and does not close it.
 """
 
 import collections
@@ -109,21 +116,65 @@ class Monitor:
              "type='signal',interface='%s'" % MARK_IFACE],
             stdout=self.out, stderr=subprocess.DEVNULL, env=env)
         self.marks = 0
-        self.mark("ready", timeout=10)
+        self._wait_ready(timeout=10)
 
-    def mark(self, text, timeout=5.0):
-        """Send a mark and wait until the monitor has written it: everything the bus delivered
-        before it is in the capture then. Returns the mark's number."""
+    def _send(self, text):
+        """Send a numbered mark; returns (number, text as recorded)."""
         self.marks += 1
         text = "%d %s" % (self.marks, text)
         subprocess.run(["busctl", "--user", "emit", "--", MARK_PATH, MARK_IFACE, "Mark", "s", text],
                        env=self.env, check=True)
+        return self.marks, text
+
+    def _recorded(self, text, timeout):
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        while True:
             if any(m == text for m, _ in self.records()):
-                return self.marks
+                return True
+            if time.monotonic() >= deadline:
+                return False
             time.sleep(0.02)
-        raise RuntimeError("the monitor did not record the mark " + repr(text))
+
+    def _wait_ready(self, timeout):
+        """dbus-monitor subscribes some time after it starts; a mark sent before that is never
+        recorded. Send "ready" marks until one is, within TIMEOUT seconds."""
+        deadline = time.monotonic() + timeout
+        while True:
+            _, text = self._send("ready")
+            if self._recorded(text, min(0.5, max(0.0, deadline - time.monotonic()))):
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError("dbus-monitor recorded no mark within %d s" % timeout)
+
+    def mark(self, text, timeout=5.0):
+        """Send a mark and wait until the monitor has recorded it; returns its number. Whatever is
+        sent after this returns is recorded after the mark (see the module's comment)."""
+        number, text = self._send(text)
+        if not self._recorded(text, timeout):
+            raise RuntimeError("the monitor did not record the mark " + repr(text))
+        return number
+
+    def wait_for(self, first, count, timeout, path=None):
+        """Wait until COUNT kconfig signals (on PATH, if given) are recorded after the mark FIRST;
+        True when they are, False at TIMEOUT seconds."""
+        deadline = time.monotonic() + timeout
+        while True:
+            if len([s for s in self.between(first) if path is None or s.path == path]) >= count:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.02)
+
+    def settle(self, seconds=0.2):
+        """The end of a window after a writer that has exited; returns a mark's number for
+        between(). The writer flushed its signal before it exited, before the marks' connections
+        existed, so dbus-daemon dispatches it first in practice, but nothing orders two
+        connections: a mark, SECONDS more, and a second mark, which is the end. A signal held
+        longer than that would still be missed, so a window that must hold nothing is checked
+        only as far as that goes."""
+        self.mark("settle")
+        time.sleep(seconds)
+        return self.mark("end")
 
     def records(self):
         """[(mark text or None, Signal)] in the order the bus delivered them."""

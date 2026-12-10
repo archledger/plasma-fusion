@@ -16,7 +16,10 @@ deleting a missing key, an absolute file). Each runs twice from the same startin
 `kwriteconfig6 --notify` and with HELPER. The signals each sends (object path, interface, member,
 signature and body bytes, recorded by dbus-monitor --pcap) and the files each leaves must be the
 same. kwriteconfig6 itself sometimes loses its signal (issue 291); a reference write that changed
-the file but sent nothing is run again from the same files, up to five times.
+the file but sent nothing is run again from the same files, up to five times. A write that should
+send a signal is waited for (2 s) before the window closes; every window closes with
+Monitor.settle(), so a late signal of a write that should send nothing is caught as far as that
+settling goes (dbus_capture's comment).
 Needs dbus-daemon, dbus-monitor, busctl and kwriteconfig6.
 
 Prints "ok N ..." or "not ok N ..." per case; exit status 1 when one failed, 2 on a setup error.
@@ -132,7 +135,7 @@ def main():
     try:
         mon = dbus_capture.Monitor(bus, os.path.join(work, "capture.pcap"), env)
 
-        def run(writer, number, name, setup, args):
+        def run(writer, number, name, setup, args, sends):
             """(signals, files, exit status) of one write from the case's starting files."""
             cfg = os.path.join(work, "cfg", "%s-%d" % (writer[0].rsplit("/", 1)[-1], number))
             shutil.rmtree(cfg, ignore_errors=True)
@@ -143,15 +146,17 @@ def main():
             args = [a.replace("{CFG}", cfg) for a in args]
             first = mon.mark("begin %s" % name)
             status = subprocess.run(writer + args, env=e).returncode
-            last = mon.mark("end %s" % name)
+            if sends:
+                mon.wait_for(first, 1, timeout=2.0)
+            last = mon.settle()
             return mon.between(first, last), files_of(cfg), status
 
         for number, (name, setup, args, sends) in enumerate(CASES, 1):
             for _try in range(5):
-                ref, ref_files, ref_status = run(["kwriteconfig6", "--notify"], number, name, setup, args)
+                ref, ref_files, ref_status = run(["kwriteconfig6", "--notify"], number, name, setup, args, sends)
                 if ref or not sends:
                     break
-            got, got_files, got_status = run([HELPER], number, name, setup, args)
+            got, got_files, got_status = run([HELPER], number, name, setup, args, sends)
             problems = []
             if sends and not ref:
                 problems.append("kwriteconfig6 --notify sent nothing in five tries")

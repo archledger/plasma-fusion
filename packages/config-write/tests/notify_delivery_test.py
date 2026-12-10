@@ -72,7 +72,10 @@ def main():
         busy.terminate()
         busy.wait()
         busy = None
-        last = mon.mark("end")
+        # Each one may be recorded after a mark sent now (dbus_capture's comment): wait for them, then
+        # close the window, which shows any one too many.
+        mon.wait_for(first, a.rounds, timeout=5.0, path="/kdeglobals")
+        last = mon.settle()
         seen = [s for s in mon.between(first, last) if s.path == "/kdeglobals"]
     finally:
         if busy:

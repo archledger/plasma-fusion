@@ -138,12 +138,17 @@ python3 tools/checks/config-notify-lint.py
 tools/checks/tests/run.sh
 ```
 
-- `notify_identity_test.py` (1 s; its own private bus, throw-away HOME; needs dbus-daemon,
+- `notify_identity_test.py` (about 11 s; its own private bus, throw-away HOME; needs dbus-daemon,
   dbus-monitor, busctl, kwriteconfig6): 24 writes of every kind the callers make and the three
   kinds KConfig sends nothing for, each from the same starting files once with
   `kwriteconfig6 --notify` and once with the helper; the object path, interface, member, signature
   and body bytes (dbus-monitor `--pcap`) and the files written must be the same. A reference write
-  that lost its own signal is run again (up to five times). 24/24 on archhost (KConfig 6.32),
+  that lost its own signal is run again (up to five times). dbus-daemon orders no messages between
+  connections, so a mark (`dbus_capture.py`) sent after a writer exits is not a sound end: an
+  expected signal is waited for (2 s), and every case's window ends with a mark, 0.2 s and a
+  second mark (most of the 11 s), which narrows the chance that a late signal of a write that
+  should send nothing goes unseen but cannot rule it out. The monitor counts as started once one
+  of the marks it is sent until then is recorded. 24/24 on archhost (KConfig 6.32),
   Fedora 44, Debian testing, Ubuntu 26.10 (KConfig 6.29) and KDE neon containers.
 - `notify_delivery_test.py` (2 to 5 s): 60 writes of the animation factor, each on a CPU shared with
   a busy loop, must all reach the bus. Fails with `--writer kwriteconfig6` (numbers above).
