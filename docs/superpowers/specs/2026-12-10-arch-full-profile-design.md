@@ -118,8 +118,11 @@ to update.
    exact tag, then fork CI, then candidate builds (Copr candidates project, the Arch candidates
    repository), then the Fedora and Arch full-profile lanes. Candidates build from the candidate
    branch's commit, which needs no tag. The release itself stays a human step: once the lanes pass,
-   the owner signs the release tag on that same commit and approves, and only signed tags are
-   built for the live repositories (the recipe checks the tag's signature).
+   the owner signs the release tag on that same commit and approves. Only code under the owner's
+   signed tags reaches the live repositories: a promotion publishes the very packages the lanes
+   tested, after checking that the signed tags point at the commits they were built from, and a
+   build that goes straight to live (a Qt rebuild) builds from the signed tags (the recipe checks
+   their signatures).
 3. **The next series.** Whenever `upstream-preview` turns red, the port branch is refreshed within
    days, not weekly. At Beta 1 the port branch moves onto KDE's new release branch, and its
    candidate builds go to the Arch candidates repository against `kde-unstable` (and Fedora's
