@@ -148,8 +148,10 @@ pfv_notify() {  # FILE GROUP KEY...
 }
 pfv_font() {
   local fam k; fam=$(kreadconfig6 --file kdeglobals --group General --key font --default "Noto Sans,10")
+  # A failed write ends the switch with its status: no notification for keys it did not write.
   for k in font menuFont toolBarFont; do
-    kwriteconfig6 --file kdeglobals --group General --key "$k" "${fam%%,*},$1,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+    kwriteconfig6 --file kdeglobals --group General --key "$k" \
+      "${fam%%,*},$1,-1,5,400,0,0,0,0,0,0,0,0,0,0,1" || return
   done
   pfv_notify kdeglobals General font menuFont toolBarFont
 }

@@ -18,7 +18,7 @@
 #   notify-test.sh [--rounds N] [--cpu N] [--vsession FILE] [--work DIR]
 #   (default 60 rounds on CPU 0, the repository's tools/vsession/vsession.sh,
 #   <repo>/build/tests/notify-test)
-# Needs dbus-run-session, dbus-monitor, kwriteconfig6, kreadconfig6, busctl and taskset.
+# Needs dbus-run-session, dbus-monitor, kwriteconfig6, kreadconfig6, busctl, taskset and timeout.
 # Exit status: 0 all checks passed, 1 a check failed, 2 setup error.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -41,7 +41,7 @@ if ! [[ $ROUNDS =~ ^[1-9][0-9]*$ && $CPU =~ ^[0-9]+$ ]]; then
   echo "notify-test: --rounds must be a positive number and --cpu a CPU number" >&2
   exit 2
 fi
-for tool in dbus-run-session dbus-monitor kwriteconfig6 kreadconfig6 busctl taskset od; do
+for tool in dbus-run-session dbus-monitor kwriteconfig6 kreadconfig6 busctl taskset timeout od; do
   command -v "$tool" >/dev/null || { echo "notify-test: $tool is missing" >&2; exit 2; }
 done
 taskset -c "$CPU" true 2>/dev/null || { echo "notify-test: cannot run on CPU $CPU" >&2; exit 2; }
@@ -165,8 +165,23 @@ check "  on /kdeglobals ($(flat "$sig"))" \
   grep -q 'path=/kdeglobals; interface=org.kde.kconfig.notify; member=ConfigChanged' <<<"$sig"
 check "  naming the group General" grep -q 'string "General"' <<<"$sig"
 check "  and the three keys ($keys)" [ "$keys" = "font menuFont toolBarFont " ]
-v=$(kreadconfig6 --file kdeglobals --group General --key menuFont)
-check "  and writes the size into the fonts ($v)" grep -q ',13,' <<<"$v"
+for k in font menuFont toolBarFont; do
+  v=$(kreadconfig6 --file kdeglobals --group General --key "$k")
+  check "  and writes the size into $k ($v)" grep -q ',13,' <<<"$v"
+done
+# A write that fails ends the switch with its status, and nothing is sent for the keys before it.
+real=$(command -v kwriteconfig6)
+mkdir -p "$WORK/failing"
+printf '#!/bin/bash\nfor a; do [ "$a" = menuFont ] && exit 1; done\nexec %q "$@"\n' "$real" \
+  >"$WORK/failing/kwriteconfig6"
+chmod 755 "$WORK/failing/kwriteconfig6"
+n=$(count)
+PATH="$WORK/failing:$PATH" switch pfv_font 14
+rc=$?
+sleep 0.5
+sent=$(( $(count) - n ))
+check "pfv_font stops at a failed write and sends nothing (exit $rc, $sent sent)" \
+  [ "$((rc != 0)) $sent" = "1 0" ]
 
 # KConfig's path for a file name with characters D-Bus paths do not allow.
 ref=$(reference plasma-localerc Formats LANG C.UTF-8) ||
@@ -185,6 +200,9 @@ check "pfv_notify refuses a non-ASCII file name and sends nothing (exit $rc, $se
 # 2. On a busy machine: each switch on one CPU with a busy loop, which `timeout` also bounds.
 timeout $((ROUNDS * 10 + 120)) taskset -c "$CPU" sh -c 'while :; do :; done' &
 hog=$!
+sleep 0.2
+# Without it the rounds below would run on an idle CPU and pass without testing anything.
+check "the busy loop runs on CPU $CPU" kill -0 "$hog"
 n=$(count)
 for ((i = 1; i <= ROUNDS; i++)); do
   taskset -c "$CPU" bash -c '. "$1"; pfv_anim "$2"' _ "$WORK/switches.sh" $((i % 2))
