@@ -18,6 +18,12 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   the build machine's Qt, and in a CI job with the newest Qt, so a Qt release that rejects them
   shows there first. Files the build generates, such as the dock's icon name table, are not
   read.
+- **Tested with Qt 6.11.3:** Fedora 44's Qt 6.11.3 update (FEDORA-2026-37e46be440). The compiled
+  parts build and pass their tests against it, the depth features pass unchanged, and
+  `packaging/tested-versions.txt` lists it (#284, #287).
+  - With 0.9.0's packages, built against Qt 6.11.2, the widget style stays Breeze after that update
+    until the packages are rebuilt.
+  - Everything else comes back after `plasma-fusion update`.
 
 ## 0.9.0 (2026-12-09)
 
