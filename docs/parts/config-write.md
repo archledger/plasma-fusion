@@ -204,8 +204,8 @@ tools/checks/tests/run.sh
   FusionConfigWrite.js). The lint checks where the fallback stands, not that the function runs the
   helper first: that is for review and for `lookup-unit.sh` and `configwrite.test.js`, which run
   each lookup with and without a helper. On origin/main (ebe3b3ff) it finds the 27 calls this change
-  replaced, 0 after it. With `--tests` it reads the test code instead, where a reference to the old
-  writer stands between `config-notify-lint: reference begin` and `end` comment lines (issue 295,
+  replaced, 0 after it. With `--tests` it reads the test code instead, where the deliberate
+  comparisons with the old writer are listed in `tools/checks/config-notify-allow.txt` (issue 295,
   docs/parts/testing.md, "The test code's settings writes"). `tools/build.sh` runs it both ways
   with its other checks (`PF_LINTS`);
   `tools/checks/tests/run.sh` compares it with its fixtures in `tools/checks/tests/config-notify/`:

@@ -130,14 +130,12 @@ for spec in tools/device/fusion-config.sh tools/device/fusion-restore.sh tools/p
   # No helper anywhere: kwriteconfig6 --notify, the same arguments, its exit status.
   make_case "$script" "$spec" "$name-none"
   if [ -n "$SYSTEM_HELPER" ]; then skip "$name: no helper"; continue; fi
-  # config-notify-lint: reference begin (the fallback's writer, as the callers run it)
   run_case
   check "$name: no helper: kwriteconfig6 --notify with the same arguments" 0 kwriteconfig6 --notify "${ARGS[@]}"
   grep -q 'plasma-fusion-config-write is not installed' "$CASE/err" ||
     { FAIL=$((FAIL + 1)); echo "FAIL $name: no helper: nothing said on standard error or in the log"; }
   run_case 2
   check "$name: no helper: kwriteconfig6's exit status is config_write's" 2 kwriteconfig6 --notify "${ARGS[@]}"
-  # config-notify-lint: reference end
 done
 echo "lookup-unit: $PASS passed, $FAIL failed, $SKIP skipped"
 [ "$FAIL" = 0 ]

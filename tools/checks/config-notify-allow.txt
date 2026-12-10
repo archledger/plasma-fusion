@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: CC0-1.0
+#
+# The test code's deliberate uses of kwriteconfig6 --notify: tools/checks/config-notify-lint.py
+# --tests reports every other one (docs/parts/testing.md, "The test code's settings writes").
+# Each entry is PATH: LINE, the line's text with the blanks around it trimmed, and below it an
+# indented line saying why. An entry that matches no line any more is reported too.
+# Only comparisons with the old writer belong here; a test that writes a setting the session
+# must see writes with pfv_notify or plasma-fusion-config-write instead.
+
+tools/tests/lib/notify-test.sh: kwriteconfig6 --notify --file "$1" --group "$2" --key "$3" "$4"
+    the reference signal: pfv_anim and pfv_tablet must send what kwriteconfig6 --notify sends
+tools/tests/lib/notify-test.sh: info "kwriteconfig6 --notify sent no reference signal in three tries"
+    notify-test's message when the reference writer lost its signal (three identical lines)
+tools/tests/lib/notify-test.sh: check "  the one kwriteconfig6 --notify sends for the same write ($(flat "$sig"))" \
+    the check that compares a switch's signal with the reference (two identical lines)
+tools/tests/lib/notify-test.sh: taskset -c "$CPU" kwriteconfig6 --notify --file kdeglobals --group KDE \
+    part 2's comparison rounds: the old writer on the same busy CPU, reported, not judged
+tools/tests/lib/notify-test.sh: info "kwriteconfig6 --notify on that busy CPU: $ROUNDS of $ROUNDS reached the bus" \
+    the comparison's report when the old writer lost nothing
+tools/tests/lib/notify-test.sh: info "for comparison, kwriteconfig6 --notify on that busy CPU: $old of $ROUNDS reached the bus"
+    the comparison's report
+
+packages/config-write/tests/notify_identity_test.py: """plasma-fusion-config-write writes what `kwriteconfig6 --notify` writes and sends what it sends.
+    the identity test's description: the helper against the writer it replaces
+packages/config-write/tests/notify_identity_test.py: starting files: with `kwriteconfig6 --notify` and with HELPER. The signals each sends (object path,
+    the identity test's description of its reference write
+packages/config-write/tests/notify_identity_test.py: ref, ref_files, ref_status = run(["kwriteconfig6", "--notify"], number, name, setup, args, sends, opts)
+    the reference write each case's signal and files are compared with
+packages/config-write/tests/notify_identity_test.py: problems.append("kwriteconfig6 --notify sent nothing in five tries")
+    the identity test's message when the reference lost its signal
+packages/config-write/tests/notify_identity_test.py: problems.append("kwriteconfig6 --notify sent %d signals, expected %s" % (len(ref), "one" if sends else "none"))
+    the identity test's message for a reference that sent the wrong count
+packages/config-write/tests/notify_identity_test.py: problems.append("signals differ:\n    kwriteconfig6 --notify: %r\n    helper:                 %r" % (ref, got))
+    the identity test's message when the signals differ
+
+packages/config-write/tests/notify_delivery_test.py: kwriteconfig6 runs the same rounds with `kwriteconfig6 --notify`, the writer before issue 291: it
+    the delivery test's description of --writer kwriteconfig6, which must fail
+packages/config-write/tests/notify_delivery_test.py: writer = [os.path.abspath(a.helper)] if a.writer == "helper" else ["kwriteconfig6", "--notify"]
+    --writer kwriteconfig6: the old writer, measured on a busy CPU
+packages/config-write/tests/notify_delivery_test.py: name = "plasma-fusion-config-write" if a.writer == "helper" else "kwriteconfig6 --notify"
+    the delivery test's report names the writer it measured
+
+packages/config-write/tests/lookup-unit.sh: check "$name: no helper: kwriteconfig6 --notify with the same arguments" 0 kwriteconfig6 --notify "${ARGS[@]}"
+    the callers' lookup without a helper falls back to kwriteconfig6 --notify: checked
+packages/config-write/tests/lookup-unit.sh: check "$name: no helper: kwriteconfig6's exit status is config_write's" 2 kwriteconfig6 --notify "${ARGS[@]}"
+    the fallback's exit status is the write's: checked
+
+packages/common/tests/configwrite.test.js: assert.deepStrictEqual(recorded(), ["kwriteconfig6", "--notify"].concat(nasty),
+    FusionConfigWrite.command() without a helper falls back to kwriteconfig6 --notify: checked
+packages/common/tests/configwrite.test.js: "no helper: kwriteconfig6 did not get --notify and the same arguments");
+    that check's message
+
+packages/wallpapers/org.plasmafusion.ambient/tests/vsession/scenario-reduce-motion.sh: kwriteconfig6 --notify --file kdeglobals --group KDE --key AnimationDurationFactor 0
+    --writer kwriteconfig6: writes as the 0.9.0 release check did, to reproduce #275's lost notification
+
+tools/checks/tests/run.sh: printf 'kwriteconfig6 --notify --file kwinrc --key K v\n' >"$scope/$f"
+    the lint self-test's scope check writes the old writer into scratch files for the lint to find
+tools/checks/tests/run.sh: line='kwriteconfig6 --notify --file kwinrc --key K v'
+    the allowlist check's scratch files hold it, one listed and one not

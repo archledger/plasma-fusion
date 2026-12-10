@@ -29,6 +29,3 @@ printf '%s\n' @(a)#b; kwriteconfig6 --notify --file kwinrc --key K v # expect: n
 v=$(case $x in a) echo x;; esac)#b; echo "$v" && kwriteconfig6 --notify --file kwinrc --key K v # expect: notify-writer
 y=${HOME// #/}; echo "$y" && kwriteconfig6 --notify --file kwinrc --key K v # expect: notify-writer
 [[ $x =~ a|#b ]] && kwriteconfig6 --notify --file kwinrc --key K v # expect: notify-writer
-# config-notify-lint: reference begin (counts only with --tests: what the packages install has none)
-kwriteconfig6 --notify --file kwinrc --key K v # expect: notify-writer
-# config-notify-lint: reference end

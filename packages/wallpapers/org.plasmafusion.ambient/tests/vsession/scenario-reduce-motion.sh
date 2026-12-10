@@ -111,9 +111,7 @@ mon_mark=$(wc -l <"$OUT/monitor.txt")
 log_mark=$(wc -l <"$PLOG")
 t0=$(date +%s.%N); T "switch ($writer)"
 if [ "$writer" = kwriteconfig6 ]; then
-  # config-notify-lint: reference begin (--writer kwriteconfig6: the writer that lost it, #275)
   kwriteconfig6 --notify --file kdeglobals --group KDE --key AnimationDurationFactor 0
-  # config-notify-lint: reference end
 else
   pfv_anim 0
 fi

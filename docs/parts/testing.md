@@ -1520,35 +1520,34 @@ then read the same value again.
 `tools/checks/config-notify-lint.py --tests`, which `tools/build.sh` runs after the check of what
 the packages install (`PF_LINTS`), keeps `--notify` out of the test code. That is every folder
 named `tests`, `test` or `vsession` below `packages/`, `generators/`, `tools/` and `design/`, except
-the lints' fixture folders in `tools/checks/tests/` (its `run.sh` is read). Some tests use or name
-the old writer on purpose, to compare with it; those lines stand between two comment lines,
-`config-notify-lint: reference begin` and `config-notify-lint: reference end`:
+the lints' fixture folders in `tools/checks/tests/` (its `run.sh` is read). The comment rules are
+those of the shipped-code check (docs/parts/config-write.md): a comment that names the writer is no
+use, a string that does is.
 
-- `notify-test.sh`: the reference signal and the comparison rounds;
+Some tests use or name the old writer on purpose, to compare with it. Their lines are listed in
+`tools/checks/config-notify-allow.txt`: one entry per line, `PATH: LINE` with the line's text
+trimmed, and an indented line below it that says why. A listed line is not reported; identical
+lines in the same file share an entry. An entry that matches no line any more is reported, as is
+one without a reason, so the list cannot go stale. The entries are in:
+
+- `notify-test.sh`: the reference signal, the comparison rounds and their messages;
 - the settings writer's own tests: the identity and delivery tests against
   `kwriteconfig6 --notify`, and the callers' fallback in `lookup-unit.sh` and
   `configwrite.test.js`;
 - the ambient Reduce Motion scenario's `--writer kwriteconfig6`;
-- quick settings' `tablet_policy_test.py`, whose description names the fallback;
 - the lint self-test's `run.sh`, which puts the old writer into the files of its scope check.
 
-Every line of a closed region is allowed, including a writer added there by mistake, so a region
-holds the reference lines and nothing else. The lint reports a region that is not closed, one with
-no `--notify` in its code, a marker after code on its line (marker text in a string included) and
-two markers on one line. A marker in a string is text, also in a shell string that spans lines (a
-quote left open in a heredoc's text ends with the heredoc), in a heredoc's delimiter, and in a
-Python string continued over lines, which the lint reads with Python's own tokenizer. A region opens
-and closes on the same side of a heredoc's edge: wholly in a heredoc's body (`notify-test.sh` writes
-its session script with one) or outside it; one that crosses the edge is reported and allows
-nothing.
-Markers count only with `--tests`; in what the packages install nothing is allowed but the lookup's
-fallback.
+Every other test writes with `pfv_notify` or the settings writer (the table above), and a
+description that only mentions the old writer says so in other words (`tablet_policy_test.py`).
 
 On origin/main (c1535b32) the new scope finds 50 lines in 19 files: 26 in the 12 files #295 lists
-(its 25 sites and a description in `tablet_restart.py`) and 24 deliberate ones in the files above
-but `run.sh`, whose region is new. After this change it finds 0. Its fixtures are in
-`tools/checks/tests/config-notify-tests/`; `run.sh` also checks which folders the scope reads, in a
-scratch tree.
+(its 25 sites and a description in `tablet_restart.py`), 24 in the deliberate files above and
+`tablet_policy_test.py`. After this change it finds 0, with 22 entries for 25 lines (the 23
+deliberate ones and two in `run.sh`). The fixtures in `tools/checks/tests/config-notify-tests/` show a
+listed line not reported, an unlisted one reported and stale entries reported. `run.sh` also checks
+two things in scratch trees: which folders the scope reads, and the allowlist's own rules (an entry
+holds for its file only; an entry without a reason, a reason without an entry and a line that is no
+entry are reported).
 
 Checked on archhost (Arch, KConfig 6.32, Qt 6.12.1, 2026-12-10):
 
