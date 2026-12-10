@@ -17,8 +17,8 @@ Each setting the policy writes (tablet mode, gesture lock, full-screen apps, the
 touch edge of the tablet posture and their way back) runs through Plasma's executable engine and
 plasma-fusion-config-write, found where the setup puts it (a throw-away HOME with the source
 tree's helper): the file gets the value and the session bus the change notification KConfig sends
-for it (issue 291). Without a helper the value is written all the same (the lookup's fallback,
-kwriteconfig6).
+for it (issue 291). Without a helper the value is written all the same (the lookup's fallback:
+kwriteconfig6 with its own notification option, whose notification can be lost).
 Requires PySide6, python3-dbus, python3-gobject, Plasma's D-Bus and plasma5support QML modules,
 dbus-monitor, busctl, kreadconfig6 and kwriteconfig6.
 """

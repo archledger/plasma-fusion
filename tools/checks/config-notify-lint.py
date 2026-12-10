@@ -32,7 +32,8 @@ The allowlist (--tests only; what the packages install has none): the tests that
 old writer on purpose. One entry per line, `PATH: LINE`, PATH relative to the repository and LINE
 the line's text with the blanks around it trimmed, then an indented line saying why; # comments and
 blank lines between entries. A notify-writer line whose file and trimmed text match an entry is not
-reported; identical lines in that file all match it. A missing default file lists nothing.
+reported; identical lines in that file all match it. With a PATH, only the entries of the files
+below it can be stale. A missing default file lists nothing.
 Allowed: the fallback of the lookup for the helper, where none is installed: `kwriteconfig6 --notify
 "$@"` (in a string `\"$@\"`), the helper's own arguments passed on unchanged and nothing after them
 in that command, once, inside the function that runs the helper: `config_write()` in a script,
@@ -294,8 +295,12 @@ def main(argv):
         allow_rel = real_rel(allow_path)
         if allow_rel.startswith(".."):
             allow_rel = allow_path
+        # With a PATH, only the entries of the files read there can be stale (a deleted file in a
+        # folder read counts); the list's own errors count either way.
+        roots = [real_rel(a) for a in argv]
         stale = [(number, "matches no kwriteconfig6 --notify line of %s: remove it" % key[0])
-                 for key, (number, matched) in entries.items() if not matched]
+                 for key, (number, matched) in entries.items()
+                 if not matched and (not roots or any(r == "." or key[0] == r or key[0].startswith(r + os.sep) for r in roots))]
         for number, message in sorted(allow_problems + stale):
             findings.append((allow_rel, number, allow_path, "notify-allow " + message))
     for rel, line, path, message in findings:

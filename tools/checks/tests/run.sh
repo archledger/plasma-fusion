@@ -70,12 +70,16 @@ printf '%s\n' "tools/tests/a.sh: $line" "    listed with a reason" "tools/tests/
 want="b.sh:1 notify-writer c.sh:1 notify-writer config-notify-allow.txt:3 notify-allow config-notify-allow.txt:5 notify-allow config-notify-allow.txt:6 notify-allow d.sh:1 notify-writer "
 got=$(python3 "$allow/tools/checks/config-notify-lint.py" --warn --tests 2>/dev/null |
   sed -E 's#^.*/([^/]+):([0-9]+): ([a-z-]+) .*#\1:\2 \3#' | LC_ALL=C sort | tr '\n' ' ')
+# A PATH given: the entries of other files are not stale (a.sh's), the list's own errors still count.
+want1="b.sh:1 notify-writer config-notify-allow.txt:3 notify-allow config-notify-allow.txt:5 notify-allow config-notify-allow.txt:6 notify-allow "
+got1=$(python3 "$allow/tools/checks/config-notify-lint.py" --warn --tests "$allow/tools/tests/b.sh" 2>/dev/null |
+  sed -E 's#^.*/([^/]+):([0-9]+): ([a-z-]+) .*#\1:\2 \3#' | LC_ALL=C sort | tr '\n' ' ')
 rm -rf "$allow"
-if [ "$got" = "$want" ]; then
+if [ "$got" = "$want" ] && [ "$got1" = "$want1" ]; then
   echo "ok   config-notify-lint --tests: the allowlist's entries hold for their file, its errors are reported"
 else
-  echo "FAIL config-notify-lint --tests with an allowlist: $got"
-  echo "     expected: $want"
+  echo "FAIL config-notify-lint --tests with an allowlist: $got | with a PATH: $got1"
+  echo "     expected: $want | with a PATH: $want1"
   fail=1
 fi
 # Qt's QML compiler decides qml-compile. Without one (exit 3) the check is skipped, unless
