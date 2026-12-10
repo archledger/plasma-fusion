@@ -1457,26 +1457,41 @@ Not done in TEST-1:
 
 `pfv_anim`, `pfv_tablet` and `pfv_font` write their setting with `kwriteconfig6` and then call
 `pfv_notify FILE GROUP KEY...`, which sends the signal KConfig sends for a write with
-`KConfig::Notify` (`org.kde.kconfig.notify` `ConfigChanged` on `/FILE`, `{GROUP: [KEY...]}`) with
-`busctl --user emit`. busctl flushes the message before it exits. `kwriteconfig6 --notify` does not
-wait: KConfig hands the signal to `QDBusConnection::send()`, which queues it for Qt D-Bus's own
-thread, and kwriteconfig6 returns right after. When that thread does not run before the process
-exits, the queued send is dropped, and the session never applies the change (#275). Under `strace`,
-a lost run's D-Bus thread sends only its `Hello` and exits; a delivered run also sends
-`ConfigChanged` (KConfig 6.32, Qt 6.12.1 on the test host). With kwriteconfig6 on a CPU shared
-with a busy loop, 34 of 100 signals never reached the bus on the test host (none of 100 on an idle
-CPU). In the release VMs, with the ambient drift keeping their four CPUs busy, 20 of 160 were lost
-on Fedora 44 (Qt 6.11.2) and 14 of 100 on Debian testing; sent with `busctl emit` there, none of
-100. A scenario that writes with `kwriteconfig6` should send the notification with `pfv_notify`.
+`KConfig::Notify` (`org.kde.kconfig.notify` `ConfigChanged`, `{GROUP: [KEY...]}`, on `/FILE` with
+every character but an ASCII letter, digit or `_` made `_` as KConfig does: `plasma-localerc` is
+`/plasma_localerc`; a non-ASCII name is refused) with `busctl --user emit`. busctl flushes the
+message before it exits. Unlike KConfig, which sends nothing when the value did not change,
+`pfv_notify` always sends; the watchers then read the same value again, which is harmless for these
+switches. `kwriteconfig6 --notify` does not wait: KConfig hands the signal to
+`QDBusConnection::send()`, which queues it for Qt D-Bus's own thread, and kwriteconfig6 returns
+right after. When that thread does not run before the process exits, the queued send is dropped, and
+the session never applies the change (#275). Under `strace`, a lost run's D-Bus thread sends only
+its `Hello` and exits; a delivered run also sends `ConfigChanged` (KConfig 6.32, Qt 6.12.1 on the
+test host). With kwriteconfig6 on a CPU shared with a busy loop, 34 of 100 signals never reached the
+bus on the test host (none of 100 on an idle CPU). In the release VMs, with the ambient drift
+keeping their four CPUs busy, 20 of 160 were lost on Fedora 44 (Qt 6.11.2) and 14 of 100 on Debian
+testing; sent with `busctl emit` there, none of 100. A scenario that writes with `kwriteconfig6`
+should send the notification with `pfv_notify`.
 
 `tools/tests/lib/notify-test.sh [--rounds N] [--cpu N] [--vsession FILE]` checks the switches
-without a session, on a private bus with a throw-away HOME. `pfv_anim` and `pfv_tablet` must send
-the same signal, body included, that `kwriteconfig6 --notify` sends for the same write, and
-`pfv_font` one signal naming its three keys. Every value must be written. Then 60 `pfv_anim` runs
-share one CPU with a busy loop, and every notification must reach the bus. The same rounds with
-`kwriteconfig6 --notify` are reported for comparison; on the test host they lost 11 to 31 of 60.
-Run against the helpers before #275 (`--vsession` with the old `vsession.sh`), the test fails:
-47 and 51 of 60 reached the bus.
+without a session, on a private bus with a throw-away HOME, once a sentinel signal shows that its
+bus monitor listens. Part 1: `pfv_anim` and `pfv_tablet` must send exactly one signal each, the one
+`kwriteconfig6 --notify` sends for the same write, body included (the reference write is a real
+change on every try, since KConfig sends nothing for a value the file already holds); `pfv_anim`
+must do so under `IFS=$'\n\t'` too; `pfv_font` one signal naming its three keys; `pfv_notify` the
+path KConfig uses for `plasma-localerc`, and nothing for a non-ASCII name. Every value must be
+written. Part 2: 60 `pfv_anim` runs share one CPU with a busy loop (stopped by a trap however the
+test ends, and bounded by `timeout`), and every notification must reach the bus. The same rounds
+with `kwriteconfig6 --notify` are reported for comparison (on the test host they lost 7 to 34 of 60;
+a run that loses none says the race was not reproduced). A run that stops before its end marker
+fails, whatever it passed until then.
+
+Run against the helpers before #275 (`--vsession` with `main`'s `vsession.sh`), the test fails in
+two ways. Part 1 fails on every host: `main`'s `pfv_font` sends three one-key signals, and it has no
+`pfv_notify`. Part 2 depends on the host and the moment: there `pfv_anim` reached the bus 39 to 51
+of 60 times on the test host, but a quiet host may lose none. Run against the first version of the
+#275 helpers, part 1 fails on the strict IFS, the `plasma-localerc` path and the non-ASCII name,
+none of which that version handled.
 
 ## INT-1 (2026-09-30): fixes to the suites
 

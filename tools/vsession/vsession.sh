@@ -118,21 +118,33 @@ pfinput() { python3 "$PFV/pfinput.py" "$@" >>"$OUT/pfinput.log" 2>&1; }
 export -f shot qdbus wait_for_name evaljs pfinput
 # Settings switches for a running session (they notify KWin and Plasma like System Settings does).
 # The notification KConfig::Notify sends: org.kde.kconfig.notify ConfigChanged on /FILE with
-# {GROUP: [KEY...]} (FILE a plain name such as kdeglobals or kwinrc). Not kwriteconfig6 --notify:
-# it only queues the signal for Qt D-Bus's own thread and exits, and on a busy machine the process
-# can end before that thread has sent it, so the session never hears of the change (#275: with
-# kwriteconfig6 on a core shared with a busy loop, 34 of 100 signals never reached the bus).
-# busctl sends the same signal and flushes it before it exits.
+# {GROUP: [KEY...]}. Not kwriteconfig6 --notify: it only queues the signal for Qt D-Bus's own
+# thread and exits, and on a busy machine the process can end before that thread has sent it, so
+# the session never hears of the change (#275: with kwriteconfig6 on a core shared with a busy
+# loop, 34 of 100 signals never reached the bus). busctl sends the same signal and flushes it
+# before it exits. Unlike KConfig, pfv_notify also signals when the value did not change; the
+# watchers then read the same value again.
 pfv_notify() {  # FILE GROUP KEY...
+  # The bytes are split on blanks whatever IFS the scenario set (with IFS=$'\n\t' busctl got one
+  # word and sent nothing).
+  local IFS=$' \t\n'
   local file=$1 group=$2 key
   local -a args bytes
   shift 2
+  # The path as KConfig 6.32 makes it (kconfigDBusSanitizePath): every character but an ASCII
+  # letter, digit, '_' or '/' becomes '_' (plasma-localerc is /plasma_localerc). KConfig does that
+  # per UTF-16 unit; a name with other characters is refused here rather than guessed.
+  if [[ $file == *[![:ascii:]]* ]]; then
+    echo "pfv_notify: $file: only ASCII file names" >&2
+    return 2
+  fi
   args=(1 "$group" "$#")
   for key in "$@"; do
     read -r -a bytes <<<"$(printf '%s' "$key" | od -An -v -tu1 | tr '\n' ' ')"
     args+=("${#bytes[@]}" "${bytes[@]}")
   done
-  busctl --user emit "/$file" org.kde.kconfig.notify ConfigChanged 'a{saay}' "${args[@]}"
+  busctl --user emit "/${file//[![:alnum:]_\/]/_}" org.kde.kconfig.notify ConfigChanged 'a{saay}' \
+    "${args[@]}"
 }
 pfv_font() {
   local fam k; fam=$(kreadconfig6 --file kdeglobals --group General --key font --default "Noto Sans,10")
