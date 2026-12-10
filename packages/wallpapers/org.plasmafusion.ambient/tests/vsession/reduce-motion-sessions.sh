@@ -78,7 +78,7 @@ if [ ! -f "$PKG/contents/ui/Motion.qml" ] || [ ! -f "$PKG/metadata.json" ]; then
   echo "$PKG is not a built ambient wallpaper package (no contents/ui/Motion.qml)" >&2
   exit 2
 fi
-tools=(python3)
+tools=(python3 flock)
 [ -n "$RUNNER" ] || tools+=(busctl dbus-monitor kwriteconfig6 kreadconfig6)
 [ "$LOAD" = host ] || tools+=(taskset nproc)
 for tool in "${tools[@]}"; do
@@ -102,6 +102,14 @@ fi
 # made (its marker), never another session's of the same name.
 PFV=${PFV_BASE:-/var/tmp}/pfv-$NAME
 OWN=.ambient-reduce-motion
+# One run per session name and per work directory at a time: the markers say which driver made a
+# directory, not whether a run still uses it, and a second run would delete the first one's.
+mkdir -p "$(dirname "$PFV")" "$(dirname "$WORK")"
+exec 8>"$PFV.lock" 9>"${WORK%/}.lock"
+if ! flock -n 8 || ! flock -n 9; then
+  echo "another run uses $PFV or $WORK" >&2
+  exit 2
+fi
 if [ -e "$PFV" ] && [ ! -e "$PFV/$OWN" ]; then
   echo "$PFV exists and was not made by this driver (no $OWN): choose another --name" >&2
   exit 2
@@ -138,7 +146,7 @@ chmod +x "$SEED/.config/pfv-plasmashell-start"
 } | tee "$WORK/summary.txt"
 session=(bash "$ROOT/tools/vsession/vsession.sh")
 # shellcheck disable=SC2206  # the runner is a command line, split like one
-[ -z "$RUNNER" ] || session=($RUNNER)
+[ -z "$RUNNER" ] || read -r -a session <<<"$RUNNER"
 bad=0
 for i in $(seq 1 "$SESSIONS"); do
   rm -rf "$PFV"

@@ -8,9 +8,11 @@
 #   1. each switch writes its setting and sends the change notification KConfig sends for it:
 #      for pfv_anim and pfv_tablet the same signal, body included, that kwriteconfig6 --notify
 #      sends for the same write (as dbus-monitor prints it); for pfv_font one signal naming its
-#      three keys;
+#      three keys, all three written, and nothing sent after a write that failed; pfv_notify's path
+#      for a file name with '-', and no signal for a non-ASCII name;
 #   2. the notification arrives on a busy machine: ROUNDS switches of Reduce Motion (pfv_anim 0 and
-#      1 in turn), each run on one CPU shared with a busy loop, and every one is seen on the bus.
+#      1 in turn), each run on one CPU shared with a busy loop (checked to be running before and
+#      after them), and every one is seen on the bus.
 #      kwriteconfig6 --notify, which the switches used before, queues its signal for Qt D-Bus's
 #      own thread and exits, and there it lost some (issue #275); the same rounds with it are
 #      reported for comparison, not judged.
@@ -209,6 +211,7 @@ for ((i = 1; i <= ROUNDS; i++)); do
 done
 got=$(( $(seen $((n + ROUNDS))) - n ))
 check "on a busy CPU every switch reached the bus ($got of $ROUNDS)" [ "$got" = "$ROUNDS" ]
+check "  the busy loop still ran after the rounds" kill -0 "$hog"
 n=$(count)
 for ((i = 1; i <= ROUNDS; i++)); do
   taskset -c "$CPU" kwriteconfig6 --notify --file kdeglobals --group KDE \

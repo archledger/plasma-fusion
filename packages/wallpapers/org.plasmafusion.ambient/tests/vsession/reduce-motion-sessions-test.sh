@@ -86,6 +86,30 @@ set -e
 check "a session directory the driver did not make is refused (exit $rc)" [ "$rc" = 2 ]
 check "  and left as it was" grep -qx keep "$WORK/base/pfv-ambient-rm-unit/home/file"
 
+# A run in progress holds its locks: a second run with the same work directory or session name is
+# refused before it deletes anything (the lock is held here, as the first run would hold it).
+mkdir -p "$WORK/run3"
+touch "$WORK/run3/.ambient-reduce-motion" "$WORK/run3/result"
+exec 7>"$WORK/run3.lock"
+flock 7
+set +e
+driver --sessions 1 --work "$WORK/run3" --name ambient-rm-unit3 >"$WORK/run3.out" 2>&1
+rc=$?
+set -e
+exec 7>&-
+check "a second run on a work directory in use is refused (exit $rc)" \
+  grep -q 'another run uses' "$WORK/run3.out"
+check "  and the first run's results are left" [ -e "$WORK/run3/result" ]
+exec 7>"$WORK/base/pfv-ambient-rm-unit4.lock"
+flock 7
+set +e
+driver --sessions 1 --work "$WORK/run4" --name ambient-rm-unit4 >"$WORK/run4.out" 2>&1
+rc=$?
+set -e
+exec 7>&-
+check "a second run with a session name in use is refused (exit $rc)" \
+  grep -q 'another run uses' "$WORK/run4.out"
+
 if [ "$failed" -gt 0 ]; then
   echo "reduce-motion-sessions-test: $failed check(s) failed (work files in $WORK)"
   exit 1

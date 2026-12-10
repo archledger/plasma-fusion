@@ -39,7 +39,8 @@ def main():
         sys.exit(f"instrument.py: {dest} exists; the copy goes to a new directory")
     dest.mkdir()
     (dest / MARKER).write_text("an instrumented copy made by instrument.py; delete it freely\n")
-    shutil.copytree(src / "contents", dest / "contents", symlinks=True)
+    # Links are followed: the copy holds regular files, so writing it can never reach the original.
+    shutil.copytree(src / "contents", dest / "contents")
     if (src / "metadata.json").is_file():
         shutil.copy2(src / "metadata.json", dest / "metadata.json")
 

@@ -709,8 +709,9 @@ app.exec()
 # package: instrument.py's anchors must still be in this QML, and the instrumented scene must load
 # and log what reaches it, or that check breaks only when someone next runs it in a session.
 INST = Path(tempfile.mkdtemp(prefix="pf-ambient-inst-")) / "org.plasmafusion.ambient"
-patched = subprocess.run([sys.executable, str(PKG / "tests/vsession/instrument.py"), str(TMP), str(INST)],
-                         capture_output=True, text=True)
+patched = subprocess.run(
+    [sys.executable, str(PKG / "tests/vsession/instrument.py"), str(TMP), str(INST)],
+    capture_output=True, text=True)
 check(patched.returncode == 0, "the session check's instrumentation applies to this package"
       + ("" if patched.returncode == 0 else ": " + (patched.stderr or patched.stdout).strip()[-160:]))
 inst_view = QQuickView()
