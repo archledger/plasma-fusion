@@ -159,7 +159,8 @@ tools/checks/tests/run.sh
   comment arrive unchanged; the user's copy before the system's; without one a stand-in
   kwriteconfig6 gets `--notify` and the same arguments, and its exit status is the command's (the
   no-helper case runs where the system has no helper of its own). Run by
-  `tools/build.d/69-config-write.sh` when node is installed.
+  `tools/build.d/69-config-write.sh` when node is installed, so not by a partial build that leaves
+  that step out.
 - `lookup-unit.sh`: the shell callers' `config_write()` (fusion-config.sh, fusion-restore.sh,
   pen-defaults.sh, the power tiers), cut from the scripts and run at their place in a scratch tree:
   the user's copy gets the arguments as given, the power tiers take their own copy first, the setup
@@ -176,8 +177,11 @@ tools/checks/tests/run.sh
   form in a file that does not run the helper).
 - CI: the `build` workflow's Arch job runs `notify_identity_test.py` against Arch's KConfig, the
   newest release, so a KConfig that changes its notification fails there first, and
-  `lookup-unit.sh`; the lint self-tests run in the Fedora and the Arch jobs, the lint and
-  `configwrite.test.js` in every `tools/build.sh`, and `tablet_policy_test.py` in the Fedora job.
+  `lookup-unit.sh`; the lint self-tests run in the Fedora and the Arch jobs, and
+  `tablet_policy_test.py` in the Fedora job. `tools/build.sh` runs the lint with its checks before
+  any part, partial builds included (unless `PF_LINTS=off`); `configwrite.test.js` runs only where
+  the config-write step runs (a full build, or one that names `config-write`, not
+  `tools/build.sh quicksettings`) and node is installed, as in the RPM job's full build.
 - Callers: quick settings' `tests/tablet_policy_test.py` runs the policy's six writes through
   Plasma's executable engine and the helper (value and notification); the power tiers'
   `tests/offline.sh` checks the animation factor's notification both ways; the device tests that

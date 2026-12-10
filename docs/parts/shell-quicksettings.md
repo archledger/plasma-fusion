@@ -269,8 +269,10 @@ the tablet policy's keyboard, touch edge, gesture lock, tablet-mode setting and 
 are written with `plasma-fusion-config-write` through `components/FusionConfigWrite.js` (the shared
 library the build copies there, packages/common/): the same file contents as `kwriteconfig6
 --notify`, and a change notification that reaches the bus also when the CPU is busy
-(docs/parts/config-write.md, issue 291). `tests/tablet_policy_test.py` runs the policy's writes
-through Plasma's executable engine and checks each value and its notification.
+(docs/parts/config-write.md, issue 291); where the helper is not installed, `kwriteconfig6
+--notify` with the same arguments, whose notification can be lost. `tests/tablet_policy_test.py`
+runs the policy's writes through Plasma's executable engine and checks each value and its
+notification, and one write without the helper.
 
 ## Build, install, apply
 
@@ -381,8 +383,10 @@ follows the actual colours (dark background = On).
 Night light when it is off in KWin: the tile writes `kwinrc [NightColor] Active=true` with
 `plasma-fusion-config-write`, which sends KConfig's change notification (docs/parts/config-write.md).
 The notification is required: KWin's Night Light reloads its settings only through KConfigWatcher (a
-plain write, or KWin's `reconfigure()`, leaves it off). Without the helper the tile opens the Night
-Light settings.
+plain write, or KWin's `reconfigure()`, leaves it off). Where the helper is not installed the tile
+writes with `kwriteconfig6 --notify`, whose notification can be lost, and Night Light then stays off
+until KWin reads kwinrc again; without the command runner (`services/Exec.qml`) the tile opens the
+Night Light settings instead.
 
 ## Verification
 

@@ -100,7 +100,8 @@ The layout script puts the widget between the tray and quick settings when it is
 - **Settings page**: Click button (Right click / Open pen menu, only while the widget has a
   shortcut / Middle click / Let apps decide: `kcminputrc [ButtonRebinds][TabletTool][<pen>] 331` =
   `MouseButton,273` / `Key,<shortcut>` / `MouseButton,274` / deleted, written with
-  `plasma-fusion-config-write`, which tells KWin: docs/parts/config-write.md); Eraser
+  `plasma-fusion-config-write`, which tells KWin, or `kwriteconfig6 --notify` where it is not
+  installed: docs/parts/config-write.md); Eraser
   (information); Pressure Soft / Linear / Firm (device `pressureCurve` `0,0.4;0.6,1;`, `0,0;1,1;`,
   `0.4,0;1,0.6;`); Pen works on Built-in screen (`mapToWorkspace false` + `outputName` of the
   first `eDP`/`LVDS`/`DSI` screen) / Follow the active screen (`mapToWorkspace false` +
@@ -118,7 +119,9 @@ The layout script puts the widget between the tray and quick settings when it is
 - `tools/pen/pen-defaults.sh --restore` (called by `fusion-restore.sh`) also puts the click button
   (331) and `SyncWithMouse` back to the backup's `kcminputrc` values (deleted where it had none;
   every kcminputrc write of the tool goes through `plasma-fusion-config-write`, so KWin applies it at
-  once), since the settings page can change them after the defaults step, and it works
+  once; where no helper is installed the tool writes with `kwriteconfig6 --notify`, whose
+  notification can be lost, and KWin then applies the value only when it reads kcminputrc again),
+  since the settings page can change them after the defaults step, and it works
   without a pen for those keys (the pen's screen and pressure need the device).
 
 ### Verification
