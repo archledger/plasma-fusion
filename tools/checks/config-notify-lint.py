@@ -26,9 +26,14 @@ plasma-fusion-config-write or a JavaScript constant set to that name. A second f
 same text in any other function or file, another argument or anything after "$@" is reported
 (fixtures: tools/checks/tests/config-notify/).
 Comments are skipped: // and /* */ in QML, JavaScript and C++ (strings kept whole, a backslash
-escaping the next character), # in shell, Python and the packaging files (a whole line, or after a
-blank outside quotes; a backslash escapes the next character outside quotes and in double quotes,
-and in Python's single quotes too, but not in shell's single quotes, where it is literal).
+escaping the next character), # in shell, Python and the packaging files: a whole line, and outside
+quotes in Python any #; elsewhere, as bash reads it, a # that starts a word: at the line's start,
+after a blank, after an unquoted ; & | < > or (, or after a ) that closes a subshell, group or case
+pattern, not one that closes $( $(( <( or >(. So `$#`, `${#a[@]}`, `${x#p}`, `a#b`, `x=#y` and
+`$(a)#b` stay code. Quotes are counted per line, except Python's triple quotes, which may span
+lines. A backslash escapes the next character outside quotes and in double quotes, and in Python's
+single quotes too, but not in shell's single quotes, where it is literal. Python is a .py file or
+one whose #! line names python.
 Exit status: 1 when anything is found, 0 otherwise; with --warn always 0.
 """
 import os
@@ -73,32 +78,60 @@ def fallback_lines(lines, kind):
     return allowed
 
 
+# Shell: what ends a word before a #, so that the # starts a comment (bash). A ")" does only when it
+# closes a "(" of its own (a subshell, a group, a case pattern): one closing "$(", "$((", "<(" or
+# ">(" ends an expansion inside the word, so "$(a)#b" is one word.
+SHELL_WORD_END = " \t;&|<>("
+
+
 def strip_hash_comments(text, python=False):
-    """The text with # comments blanked out (line numbers kept): a line whose first character
-    that is not blank is #, and from a # after a blank outside quotes (quotes counted per line).
-    A backslash escapes the next character outside quotes and inside double quotes (so `"a\\" #`
-    is still a string); inside single quotes it does so only in Python (PYTHON): in shell `'a\\'`
-    is a whole string."""
+    """The text with # comments blanked out (line numbers kept). Outside quotes: in Python (PYTHON)
+    every #; in shell one that starts a word: at the line's start, after a blank, after an unquoted
+    ; & | < > or (, or after a ) that closes a "(" of its own (SHELL_WORD_END), so `$#`,
+    `${#a[@]}`, `${x#p}`, `a#b`, `x=#y`, `\\;#` and `$(a)#b` stay code. Quotes are counted per
+    line, except Python's triple quotes, which are one token and may span lines (a docstring's
+    last line can end in a comment). A backslash escapes the next character outside quotes and
+    inside double quotes (so `"a\\" #` is still a string); inside single quotes it does so only in
+    Python: in shell `'a\\'` is a whole string."""
     out = []
+    triple = None  # Python: the triple quote of a string the line before left open
     for line in text.split("\n"):
-        if line.lstrip().startswith("#"):
+        quote, cut, i = triple, len(line), 0
+        if quote is None and line.lstrip().startswith("#"):
             out.append("")
             continue
-        quote, cut, i = None, len(line), 0
+        # shell: whether the next character starts a word, the code character before it (None after
+        # a quote or an escape) and, per open "(", whether it opened $( $(( <( or >(
+        word_start, prev, parens = True, None, []
         while i < len(line):
             c = line[i]
             if c == "\\" and (quote != "'" or python):
-                i += 2
+                i, word_start, prev = i + 2, False, None
                 continue
             if quote:
-                if c == quote:
+                if line.startswith(quote, i):
+                    i += len(quote)
                     quote = None
-            elif c in "'\"":
-                quote = c
-            elif c == "#" and (i == 0 or line[i - 1] in " \t"):
+                else:
+                    i += 1
+                word_start, prev = False, None
+                continue
+            if c in "'\"":
+                quote = c * 3 if python and line.startswith(c * 3, i) else c
+                i, word_start, prev = i + len(quote), False, None
+                continue
+            if c == "#" and (python or word_start):
                 cut = i
                 break
+            if c == "(":
+                parens.append(prev in ("$", "<", ">"))
+            if c == ")":
+                word_start = not (parens.pop() if parens else False)
+            else:
+                word_start = c in SHELL_WORD_END
+            prev = c
             i += 1
+        triple = quote if python and quote is not None and len(quote) == 3 else None
         out.append(line[:cut])
     return "\n".join(out)
 

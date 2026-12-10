@@ -186,16 +186,21 @@ tools/checks/tests/run.sh
   arguments and gives its exit status. 20 cases; on 7599bdd8, before the fallback, the 11 no-helper
   checks fail, and with scripts that retry after a failing helper the 4 failure checks do.
 - `tools/checks/config-notify-lint.py`: no `--notify` in the code of what the packages install
-  (comments skipped; also across lines, as a QML string built over several lines; backslash
-  escapes in quotes read as the shell or Python reads them), except the callers' fallback,
-  `kwriteconfig6 --notify "$@"` and nothing after it in that command, once, inside the function
-  that runs the helper (`config_write()` in a script, `command()` in FusionConfigWrite.js). On
-  origin/main (ebe3b3ff) it finds the 27 calls this change replaced, 0 after it. `tools/build.sh`
-  runs it with its other checks (`PF_LINTS`); `tools/checks/tests/run.sh` compares it with its
-  fixtures in `tools/checks/tests/config-notify/`: four forms close to the fallback (`Writes.qml`),
-  the fallback in a QML function and in a file without the helper (`NoHelper.qml`), a second
-  fallback in `config_write()` and a pass-through wrapper beside it (`lookup.sh`), the allowed one
-  in `command()` and another function (`Command.js`), escaped quotes (`writes.sh`, `writes.py`).
+  (comments skipped; also across lines, as a QML string built over several lines; backslash escapes
+  in quotes and `#` read as bash or Python reads them: in Python any `#` outside quotes starts a
+  comment and triple quotes may span lines; in shell a `#` that starts a word, after a blank, an
+  unquoted `;` `&` `|` `<` `>` `(` or a `)` that closes a subshell, while `$#`, `${#v}`, `${x#p}`,
+  `a#b`, `x=#y` and a `#` after `$(…)` are code), except the callers' fallback, `kwriteconfig6
+  --notify "$@"` and nothing after it in that command, once, inside the function that runs the
+  helper (`config_write()` in a script, `command()` in FusionConfigWrite.js). On origin/main
+  (ebe3b3ff) it finds the 27 calls this change replaced, 0 after it. `tools/build.sh` runs it with
+  its other checks (`PF_LINTS`); `tools/checks/tests/run.sh` compares it with its fixtures in
+  `tools/checks/tests/config-notify/`: four forms close to the fallback (`Writes.qml`), the fallback
+  in a QML function and in a file without the helper (`NoHelper.qml`), a second fallback in
+  `config_write()` and a pass-through wrapper beside it (`lookup.sh`), the allowed one in
+  `command()` and another function (`Command.js`), escaped quotes, and each language's comments that
+  hide `--notify` (not reported) and `#`s that are code before a real `--notify` (reported)
+  (`writes.sh`, `writes.py`, and `writes-shebang`, Python known by its `#!` line).
 - CI: the `build` workflow's Arch job runs `notify_identity_test.py` against Arch's KConfig, the
   newest release, so a KConfig that changes its notification fails there first, and
   `lookup-unit.sh`; the Fedora job runs the identity test too, with systemd 259's busctl, the one
