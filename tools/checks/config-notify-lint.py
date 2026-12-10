@@ -26,17 +26,18 @@ Findings, one per line as FILE:LINE: RULE message | source:
                  lines, an argument list); no other program the parts run takes --notify
   notify-marker  (--tests) a reference region (below) that is not closed, an end without a
                  begin, a begin inside a region, a marker after code on its line (marker text in
-                 a string included) or with a second marker, or a region with no --notify in its
-                 code
+                 a string included) or with a second marker, a region with no --notify in its
+                 code, or one that crosses a heredoc's edge
 With --tests, a test may use or name the old writer on purpose, to compare with it (the reference
 signal the helper must match, the writer a measurement counts losses of): those lines stand
 between two comment lines, `config-notify-lint: reference begin` and `config-notify-lint:
 reference end`, and are not reported. Every line of a closed region is allowed, a writer added
 there by mistake too: keep a region to the reference lines. A marker counts only as a whole comment
 line (a marker in a string is text: a docstring, a shell string spanning lines, whose quotes end
-with a heredoc that opened them, and a Python string continued over lines as Python's tokenizer
-reads it), and only with --tests: in what the packages install nothing is allowed but the fallback
-below.
+with a heredoc that opened them, a heredoc's delimiter, and a Python string continued over lines
+as Python's tokenizer reads it), and only with --tests: in what the packages install nothing is
+allowed but the fallback below. A region opens and closes on the same side of a heredoc's edge: in
+a heredoc's body (often a script), or outside.
 Allowed: the fallback of the lookup for the helper, where none is installed: `kwriteconfig6 --notify
 "$@"` (in a string `\"$@\"`), the helper's own arguments passed on unchanged and nothing after them
 in that command, once, inside the function that runs the helper: `config_write()` in a script,
@@ -121,7 +122,7 @@ WRITER_MESSAGE = {
 }
 
 
-def reference_lines(raw_lines, code_lines, marker_lines):
+def reference_lines(raw_lines, code_lines, marker_lines, contexts=None):
     """--tests: the numbers (1-based) of the lines inside closed reference regions, and the
     markers' problems as (line, message). A marker is in a comment where the line has more of them
     than its code with the comments blanked (MARKER_LINES: in shell with the quotes a line leaves
@@ -129,10 +130,16 @@ def reference_lines(raw_lines, code_lines, marker_lines):
     A line with a marker in a comment counts only when it holds nothing else: code before it (a
     string with marker text included) or a second marker is reported. A region's use is judged from
     CODE_LINES, the lines the findings come from. The lines of a region that is not closed stay
-    reported, so a stray begin cannot hide the rest of the file."""
+    reported, so a stray begin cannot hide the rest of the file. CONTEXTS (shell) numbers the
+    heredoc body each line belongs to, 0 outside: a region that crosses a body's edge is reported
+    and allows nothing, so a begin in a heredoc's text cannot pair with an end in the script."""
     allowed, problems = set(), []
     start, inside, used = None, [], False
-    for number, (raw, code, marker_code) in enumerate(zip(raw_lines, code_lines, marker_lines), 1):
+    contexts = contexts or [0] * len(raw_lines)
+    for number, (raw, code, marker_code, context) in enumerate(zip(raw_lines, code_lines, marker_lines, contexts), 1):
+        if start is not None and context != contexts[start - 1]:
+            problems.append((start, "reference region crosses a heredoc's edge: open and close it on the same side"))
+            start = None
         in_comment = MARKER.findall(raw)
         for kind in MARKER.findall(marker_code):
             in_comment.remove(kind)
@@ -186,7 +193,7 @@ def python_marker_view(text):
     return lines
 
 
-def strip_hash_comments(text, python=False, carry=False):
+def strip_hash_comments(text, python=False, carry=False, contexts=None):
     """The text with # comments blanked out (line numbers kept). Outside quotes: in Python (PYTHON)
     every #; in shell only where bash certainly reads a comment, at the line's start or after a
     blank or an unquoted ; & < > (SHELL_WORD_END), never inside ${...}. Where a # may be code the
@@ -197,18 +204,24 @@ def strip_hash_comments(text, python=False, carry=False):
     (the reference markers' check: a marker in a string is text), up to the end of a heredoc whose
     body opened them: its delimiter line gives back the state from before the body, whose lines are
     read as code (they are a script often enough) without heredocs of their own (an arithmetic <<
-    reads as a heredoc whose body never ends: the quotes then carry on as without this). A
-    backslash escapes the next
+    reads as a heredoc whose body never ends: the quotes then carry on as without this). The
+    delimiter line is kept as code (it is data, also when its word is marker text), and CONTEXTS,
+    a list, gets each line's heredoc body number (0 outside one; the delimiter line counts to its
+    body). A backslash escapes the next
     character outside quotes and inside double quotes (so `"a\\" #` is still a string); inside
     single quotes it does so only in Python: in shell `'a\\'` is a whole string."""
     out = []
     left_open = None  # the quote of a string the line before left open (above)
     shell_carry = carry and not python
     bodies = []  # CARRY in shell: the heredocs whose bodies follow, (delimiter, <<-, state before)
+    body = 0  # the number of the last heredoc body met
     for line in text.split("\n"):
+        if contexts is not None:
+            contexts.append(body + 1 if bodies else 0)
         if bodies and (line.lstrip("\t") if bodies[0][1] else line) == bodies[0][0]:
             left_open = bodies.pop(0)[2]
-            out.append("")
+            body += 1
+            out.append(line)
             continue
         heredocs = shell_carry and not bodies
         opened = []
@@ -327,13 +340,14 @@ def main(argv):
             # Strings that span lines are read as such for the markers alone (shell quotes carried
             # across lines, Python's tokenizer): a marker there is text. The findings keep their
             # per-line reading.
+            contexts = []
             if python:
                 marker = python_marker_view(text)
             elif kind == "hash":
-                marker = strip_hash_comments(text, carry=True).split("\n")
+                marker = strip_hash_comments(text, carry=True, contexts=contexts).split("\n")
             else:
                 marker = lines
-            reference, problems = reference_lines(text.split("\n"), lines, marker)
+            reference, problems = reference_lines(text.split("\n"), lines, marker, contexts)
         path = str(f.resolve())
         rel = os.path.relpath(path, ROOT) if path.startswith(ROOT + os.sep) else str(f)
         found_here = [(number, "notify-marker " + message) for number, message in problems]

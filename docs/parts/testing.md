@@ -1536,8 +1536,11 @@ Every line of a closed region is allowed, including a writer added there by mist
 holds the reference lines and nothing else. The lint reports a region that is not closed, one with
 no `--notify` in its code, a marker after code on its line (marker text in a string included) and
 two markers on one line. A marker in a string is text, also in a shell string that spans lines (a
-quote left open in a heredoc's text ends with the heredoc) and in a Python string continued over
-lines, which the lint reads with Python's own tokenizer.
+quote left open in a heredoc's text ends with the heredoc), in a heredoc's delimiter, and in a
+Python string continued over lines, which the lint reads with Python's own tokenizer. A region opens
+and closes on the same side of a heredoc's edge: wholly in a heredoc's body (`notify-test.sh` writes
+its session script with one) or outside it; one that crosses the edge is reported and allows
+nothing.
 Markers count only with `--tests`; in what the packages install nothing is allowed but the lookup's
 fallback.
 
