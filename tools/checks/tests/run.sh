@@ -24,4 +24,49 @@ compare() {  # NAME DIR COMMAND...
 compare motion-lint "$HERE/motion" bash "$CHECKS/motion-lint.sh" --warn
 compare a11y-lint "$HERE/a11y" python3 "$CHECKS/a11y-lint.py" --warn
 compare id-scope-lint "$HERE/idscope" python3 "$CHECKS/id-scope-lint.py" --warn
+# Qt's QML compiler decides qml-compile. Without one (exit 3) the check is skipped, unless
+# PF_QML_COMPILE=require (CI's newest-Qt job); the fixture Qt 6.12 rejects needs Qt 6.12 or later.
+compiler=$(bash "$CHECKS/qml-compile.sh" --compiler 2>/dev/null) && found=0 || found=$?
+case $found in
+  0)
+    compare qml-compile "$HERE/qmlcompile" bash "$CHECKS/qml-compile.sh" --warn
+    version=${compiler##* }
+    if [ "$(printf '%s\n' 6.12 "$version" | sort -V | head -n 1)" = 6.12 ]; then
+      compare qml-compile-qt612 "$HERE/qmlcompile-qt612" bash "$CHECKS/qml-compile.sh" --warn
+    else
+      echo "skip qml-compile-qt612 (Qt's QML compiler $version is older than 6.12)"
+    fi
+    ;;
+  3)
+    if [ "${PF_QML_COMPILE:-}" = require ]; then
+      echo "FAIL qml-compile (no Qt QML compiler, and PF_QML_COMPILE=require)"
+      fail=1
+    else
+      echo "skip qml-compile (no Qt QML compiler: qmlcachegen)"
+    fi
+    ;;
+  *)
+    echo "FAIL qml-compile (qml-compile.sh --compiler exited $found)"
+    fail=1
+    ;;
+esac
+# Wrong input fails loudly, with or without a compiler: a path that does not exist is an error, and
+# an override that is not a compiler counts as no compiler (exit 3), not a silent abort.
+status=0
+bash "$CHECKS/qml-compile.sh" "$HERE/qmlcompile/missing" >/dev/null 2>&1 || status=$?
+if [ "$status" = 2 ]; then
+  echo "ok   qml-compile rejects a missing path"
+else
+  echo "FAIL qml-compile on a missing path exited $status, not 2"
+  fail=1
+fi
+status=0
+PF_QMLCACHEGEN=/nonexistent/qmlcachegen bash "$CHECKS/qml-compile.sh" --compiler >/dev/null 2>&1 ||
+  status=$?
+if [ "$status" = 3 ]; then
+  echo "ok   qml-compile treats an unusable PF_QMLCACHEGEN as no compiler"
+else
+  echo "FAIL qml-compile with an unusable PF_QMLCACHEGEN exited $status, not 3"
+  fail=1
+fi
 exit "$fail"

@@ -126,7 +126,13 @@ MouseArea {
     property bool setOffsetDurationImmediately: true
 
     // set the task offset value with an animation unless specified otherwise
-    function setTaskOffsetValue(value: int, immediately = false, taskEasing = ((taskSwitcherHelpers.notHomeScreenState || (value != 0)) && (baseTaskOffset != taskSwitcherHelpers.taskOffsetValue)) ? Easing.InOutQuart : Easing.OutQuart): void {
+    // Plasma Fusion: the easing's default is worked out in the body. A default that reads the
+    // typed `value` makes Qt 6.12's compiler reject the function, and with it the whole effect
+    // (tools/checks/qml-compile.sh). It runs first, so it reads what the default read.
+    function setTaskOffsetValue(value: int, immediately = false, taskEasing = undefined): void {
+        if (taskEasing === undefined) {
+            taskEasing = ((taskSwitcherHelpers.notHomeScreenState || (value != 0)) && (baseTaskOffset != taskSwitcherHelpers.taskOffsetValue)) ? Easing.InOutQuart : Easing.OutQuart;
+        }
         if (baseTaskOffset == value && immediately) {
             baseTaskOffset = value + 1;
         }

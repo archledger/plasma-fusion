@@ -97,13 +97,13 @@ as their pages prescribe, and do not invent values beyond the boards and those d
 
 - `tools/build.sh [NAME...]` — build the staged parts into a HOME tree under `STAGE` (default
   `stage/home`); it first runs the QML lints in `tools/checks/` (motion, a11y, id scope, calendar
-  tile; `PF_LINTS=fail|warn|off`, default fail). `NAME` is a part name: a `tools/build.d/` script
-  without its numeric prefix and `.sh` (`20-plasma-style.sh` builds as `plasma-style`; `ls
-  tools/build.d/` lists them). An unknown name builds nothing and still exits 0 — the `== NAME`
-  lines say what ran. The compiled parts (`decoration-cpp`, `kcm-cpp`, `navigation-cpp`,
-  `quicklook-cpp`, `copytext-cpp`, `style-cpp`, and `notifications-cpp`, packaged only for Fedora 44
-  and later as the optional notification applet) are CMake projects with ctest suites, packaged with
-  `packaging/build-rpm.sh --compiled` — their part page has the details.
+  tile, QML compile; `PF_LINTS=fail|warn|off`, default fail). `NAME` is a part name: a
+  `tools/build.d/` script without its numeric prefix and `.sh` (`20-plasma-style.sh` builds as
+  `plasma-style`; `ls tools/build.d/` lists them). An unknown name builds nothing and still exits 0
+  — the `== NAME` lines say what ran. The compiled parts (`decoration-cpp`, `kcm-cpp`,
+  `navigation-cpp`, `quicklook-cpp`, `copytext-cpp`, `style-cpp`, and `notifications-cpp`, packaged
+  only for Fedora 44 and later as the optional notification applet) are CMake projects with ctest
+  suites, packaged with `packaging/build-rpm.sh --compiled` — their part page has the details.
 - `tools/checks/tests/run.sh` — the lints' own fixtures.
 - `tools/checks/shellcheck.sh` — ShellCheck over every script.
 - `ruff check` — Python, configuration in `ruff.toml`.
@@ -171,7 +171,9 @@ checks, changed compatibility contracts or treating an incomplete feature as shi
   (`motion-lint`; the login splash, `packages/look-and-feel/common/contents/splash/Splash.qml`, is
   exempt — it runs only while logging in), every interactive item has an accessible name
   (`a11y-lint.py`), an `id` is used only inside the component that declares it
-  (`id-scope-lint.py`).
+  (`id-scope-lint.py`), and every QML and JavaScript source file compiles with Qt's own compiler
+  (`qml-compile.sh`; a newer Qt can reject what an older one accepted, so CI also runs it with the
+  newest Qt).
 - Commits: one subject each; a short imperative title, a blank line, a wrapped body that says why,
   then the DCO trailer. No tool banners, no emoji, no attribution lines.
 - Keep diffs to the change: no unrelated cleanup, no reformatting of neighbours. Preserve public

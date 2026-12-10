@@ -20,6 +20,7 @@ app icons, and the build checks durations and accessible names.
 | `tools/checks/motion-lint.sh` | literal durations, endless loops, animations without a duration | EFFECTS 6.2 |
 | `tools/checks/a11y-lint.py` | interactive items without an accessible name | GAPS G25 |
 | `tools/checks/id-scope-lint.py` | an id used outside the component that declares it (a ReferenceError at run time) | 0.5.0 |
+| `tools/checks/qml-compile.sh` | a QML or JavaScript file the machine's Qt does not compile (the whole file fails to load) | #285 |
 | `tools/checks/qmlscan.py` | the small QML scanner the checks use | |
 | `tools/checks/tests/` | fixtures and `run.sh`, the checks' self-test | |
 | `packages/common/tests/` | `Probe.qml` and `offscreen.sh`, the blocks' offscreen test | |
@@ -381,6 +382,20 @@ ids of enclosing scopes stay visible inside a component; a Component's own id be
 around it. Names the file also declares as a property, binding, function, signal, parameter or
 variable are not reported, nor member reads (`item.name`). On 2026-10-11 it found only that bug in
 `packages/` and nothing in the 6.7.5 QML under `/usr/share/plasma` and `/usr/lib/qt6/qml/org/kde`.
+
+**qml-compile.sh** (#285): `qml-compile`, a file Qt's own QML compiler (`qmlcachegen
+--only-bytecode`, no imports or types resolved) rejects, with its message. A newer Qt can reject
+code an older one accepted, and the engine then refuses the whole file: Qt 6.12.0 stops on a typed
+parameter that a default reads ("Type annotations on default parameters are not supported."), which
+Qt 6.11 ignored, so the navigation effect's `TaskList.qml` did not load on Arch and KDE neon. It
+reads the `.qml`, `.js` and `.mjs` source files, upstream ones included, but not `*.test.js` (Node
+tests) or what the build generates (`FusionIconNames.js`). The compiler is `PF_QMLCACHEGEN`, Qt's
+`QT_HOST_LIBEXECS` or a distribution's usual place; without one the check is skipped
+(`PF_QML_COMPILE=require` makes that a failure). The Fedora jobs have Qt 6.11, so the `build`
+workflow runs it in `archlinux:base` with the newest Qt as well. Its fixtures: one file every Qt
+rejects, good QML and JavaScript, a skipped Node test, and one file only Qt 6.12 and later reject
+(checked only there). On 2026-12-10 it compiled the 424 files of `packages/` in about a second, and
+on `main` rejected only `TaskList.qml:129` with Qt 6.12.1 and nothing with 6.11.2.
 
 Self-test: `tools/checks/tests/run.sh` (each fixture marks the lines a check must report).
 

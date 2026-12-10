@@ -7,6 +7,18 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Newest first. Each release lists the Plasma series it was tested with and the systems it supports.
 
+## Unreleased
+
+- **The navigation effect loads on Qt 6.12:** KWin could not load the tablet navigation effect on
+  Qt 6.12 (Arch, KDE neon), whose QML compiler rejects a function of its app switcher ("Type
+  annotations on default parameters are not supported"), and logged the failure at every login.
+  On a stock KWin the effect stays idle by design, so no gesture was lost there; the full profile's
+  fork would have lost the tablet gestures once its Fedora moved to Qt 6.12. A new check compiles
+  every QML and JavaScript source file in `packages/` with Qt's own compiler: in the build, with
+  the build machine's Qt, and in a CI job with the newest Qt, so a Qt release that rejects them
+  shows there first. Files the build generates, such as the dock's icon name table, are not
+  read.
+
 ## 0.9.0 (2026-12-09)
 
 Tested with Plasma 6.7 and 6.8: Fedora 44's Plasma 6.8.4 (KDE Frameworks 6.32, Qt 6.11.2) in the
