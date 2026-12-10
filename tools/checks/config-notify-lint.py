@@ -33,8 +33,10 @@ signal the helper must match, the writer a measurement counts losses of): those 
 between two comment lines, `config-notify-lint: reference begin` and `config-notify-lint:
 reference end`, and are not reported. Every line of a closed region is allowed, a writer added
 there by mistake too: keep a region to the reference lines. A marker counts only as a whole comment
-line (a marker in a string, a docstring or a shell string spanning lines included, is text), and
-only with --tests: in what the packages install nothing is allowed but the fallback below.
+line (a marker in a string is text: a docstring, a shell string spanning lines, whose quotes end
+with a heredoc that opened them, and a Python string continued over lines as Python's tokenizer
+reads it), and only with --tests: in what the packages install nothing is allowed but the fallback
+below.
 Allowed: the fallback of the lookup for the helper, where none is installed: `kwriteconfig6 --notify
 "$@"` (in a string `\"$@\"`), the helper's own arguments passed on unchanged and nothing after them
 in that command, once, inside the function that runs the helper: `config_write()` in a script,
@@ -56,10 +58,12 @@ single quotes too, but not in shell's single quotes, where it is literal. Python
 one whose #! line names python.
 Exit status: 1 when anything is found, 0 otherwise; with --warn always 0.
 """
+import io
 import os
 import pathlib
 import re
 import sys
+import tokenize
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import qmlscan  # noqa: E402
@@ -162,6 +166,24 @@ def reference_lines(raw_lines, code_lines, marker_lines):
 # ${...}. Not ( or ): "@(a)#b", "$(a)#b" and a case pattern's ")#" inside $(...) are code. Not |:
 # in [[ =~ ]] "a|#b" is code.
 SHELL_WORD_END = " \t;&<>"
+# A heredoc's operator and delimiter word (quoted or not; <<- strips the body's leading tabs).
+HEREDOC = re.compile(r"""<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([^\s'"`;&|<>()]+))""")
+
+
+def python_marker_view(text):
+    """--tests: a Python file's lines with only its comments blanked, as Python's tokenizer reads
+    them: a line continued inside a string (a backslash before the newline) is the string's, so a
+    marker there is text. A file the tokenizer refuses has none blanked: no marker counts."""
+    lines = text.split("\n")
+    try:
+        comments = [tok for tok in tokenize.generate_tokens(io.StringIO(text).readline)
+                    if tok.type == tokenize.COMMENT]
+    except (tokenize.TokenError, SyntaxError):
+        return lines
+    for tok in comments:
+        row, col = tok.start
+        lines[row - 1] = lines[row - 1][:col]
+    return lines
 
 
 def strip_hash_comments(text, python=False, carry=False):
@@ -172,12 +194,24 @@ def strip_hash_comments(text, python=False, carry=False):
     `${#a[@]}`, `${x// #/}`, `a#b`, `x=#y` and `\\;#`, and also `(a)#`, `$(#` and `|#`. Quotes are
     counted per line, except Python's triple quotes, which are one token and may span lines (a
     docstring's last line can end in a comment), and, with CARRY, shell quotes a line leaves open
-    (the reference markers' check: a marker in a string is text). A backslash escapes the next
+    (the reference markers' check: a marker in a string is text), up to the end of a heredoc whose
+    body opened them: its delimiter line gives back the state from before the body, whose lines are
+    read as code (they are a script often enough) without heredocs of their own (an arithmetic <<
+    reads as a heredoc whose body never ends: the quotes then carry on as without this). A
+    backslash escapes the next
     character outside quotes and inside double quotes (so `"a\\" #` is still a string); inside
     single quotes it does so only in Python: in shell `'a\\'` is a whole string."""
     out = []
     left_open = None  # the quote of a string the line before left open (above)
+    shell_carry = carry and not python
+    bodies = []  # CARRY in shell: the heredocs whose bodies follow, (delimiter, <<-, state before)
     for line in text.split("\n"):
+        if bodies and (line.lstrip("\t") if bodies[0][1] else line) == bodies[0][0]:
+            left_open = bodies.pop(0)[2]
+            out.append("")
+            continue
+        heredocs = shell_carry and not bodies
+        opened = []
         quote, cut, i = left_open, len(line), 0
         if quote is None and line.lstrip().startswith("#"):
             out.append("")
@@ -202,6 +236,11 @@ def strip_hash_comments(text, python=False, carry=False):
                 quote = c * 3 if python and line.startswith(c * 3, i) else c
                 i, word_start, prev = i + len(quote), False, None
                 continue
+            here = HEREDOC.match(line, i) if heredocs and c == "<" and not line.startswith("<<<", i) else None
+            if here and (i == 0 or line[i - 1] != "<"):
+                opened.append((next(g for g in here.groups()[1:] if g is not None), here.group(1) == "-"))
+                i, word_start, prev = here.end(), False, None
+                continue
             if c == "#" and (python or (word_start and not braces)):
                 cut = i
                 break
@@ -216,6 +255,7 @@ def strip_hash_comments(text, python=False, carry=False):
             left_open = quote if quote is not None and len(quote) == 3 else None
         else:
             left_open = quote if carry else None
+        bodies += [(word, tabs, left_open) for word, tabs in opened]
         out.append(line[:cut])
     return "\n".join(out)
 
@@ -284,10 +324,16 @@ def main(argv):
         allowed = fallback_lines(lines, kind)
         reference, problems = set(), []
         if tests:
-            # Shell quotes counted across lines for the markers alone: a string that spans lines
-            # makes no marker, and the findings keep their per-line reading.
-            marker = strip_hash_comments(text, python, carry=True) if kind == "hash" and not python else code
-            reference, problems = reference_lines(text.split("\n"), lines, marker.split("\n"))
+            # Strings that span lines are read as such for the markers alone (shell quotes carried
+            # across lines, Python's tokenizer): a marker there is text. The findings keep their
+            # per-line reading.
+            if python:
+                marker = python_marker_view(text)
+            elif kind == "hash":
+                marker = strip_hash_comments(text, carry=True).split("\n")
+            else:
+                marker = lines
+            reference, problems = reference_lines(text.split("\n"), lines, marker)
         path = str(f.resolve())
         rel = os.path.relpath(path, ROOT) if path.startswith(ROOT + os.sep) else str(f)
         found_here = [(number, "notify-marker " + message) for number, message in problems]

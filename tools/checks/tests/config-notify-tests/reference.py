@@ -18,3 +18,10 @@ subprocess.run(["kwriteconfig6", "--notify", "--file", "kwinrc", "--key", "K", "
 def lost():
     """config-notify-lint: reference begin"""
     return subprocess.run(["kwriteconfig6", "--notify", "--key", "K", "v"], check=False)  # expect: notify-writer
+# A line continued inside a string is the string's: a marker there is text, so the writer after it
+# stays reported and the end has no begin.
+DESCRIPTION = "text \
+# config-notify-lint: reference begin\
+"
+subprocess.run(["kwriteconfig6", "--notify", "--file", "kwinrc", "--key", "K", "v"], check=False)  # expect: notify-writer
+# config-notify-lint: reference end  # expect: notify-marker
