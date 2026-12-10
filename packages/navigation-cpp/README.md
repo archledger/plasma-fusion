@@ -41,6 +41,9 @@ copyright lines. Plasma Fusion changes:
   `plasmafusionrc [Pen] TabletPen`), and a test-only virtual pen (`FusionTestPen`, only with
   `PLASMA_FUSION_TEST_PEN=1`) for private test sessions.
 - a split pair (two apps side by side) is one card, and comes back as a pair (below).
+- `TaskList.setTaskOffsetValue` works out its easing default in the function's body: Qt 6.12's
+  compiler rejects upstream's signature, where the default reads the typed `value`, and the whole
+  effect then fails to load (`tools/checks/typed-default-lint.py`).
 
 ## Build
 

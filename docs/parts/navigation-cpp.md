@@ -53,6 +53,24 @@ idle with a diagnostic; KWin's ordinary edges remain available. The existing ver
 guard still applies. This is compatibility negotiation, not a substitute for matching builds
 and native qualification.
 
+## Qt 6.12's QML compiler
+
+Qt 6.12.0 rejects a typed function parameter that its compiler initializes as a binding: one with
+a default value, or one that a default in the same parameter list reads. The message is "Type
+annotations on default parameters are not supported."; Qt 6.11 ignored the type there. Plasma
+Mobile's `TaskList.setTaskOffsetValue(value: int, immediately = false, taskEasing = ...)`, whose
+easing default reads `value`, was such a function, so KWin could not load the effect on Qt 6.12
+("Type TaskList unavailable"). The easing's default is now worked out in the body, first, with the
+`value: int` conversion unchanged. `tools/checks/typed-default-lint.py`, run by `tools/build.sh`,
+finds such functions on any Qt.
+
+Checked on 2026-12-10 with KWin 6.8.4 and Qt 6.12.1 (Arch), in two private sessions
+(`tools/vsession/vsession.sh`) with the effect enabled and its package in the session's own data
+directory: with 0.9.0's `TaskList.qml` KWin logged the load failure and `isEffectLoaded
+plasmafusion_navigation` answered false; with this one, no failure and true. On that stock KWin
+the effect then stays idle (no offscreen-opacity capability), so the gestures themselves were not
+run on Qt 6.12.
+
 ## Verification
 
 Build with the matching existing build image, or the dependencies in the package's CMake file:

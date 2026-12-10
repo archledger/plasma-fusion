@@ -171,7 +171,8 @@ checks, changed compatibility contracts or treating an incomplete feature as shi
   (`motion-lint`; the login splash, `packages/look-and-feel/common/contents/splash/Splash.qml`, is
   exempt — it runs only while logging in), every interactive item has an accessible name
   (`a11y-lint.py`), an `id` is used only inside the component that declares it
-  (`id-scope-lint.py`).
+  (`id-scope-lint.py`), and a typed function parameter has no default and is not read by another
+  default (`typed-default-lint.py`; Qt 6.12 rejects the whole file otherwise).
 - Commits: one subject each; a short imperative title, a blank line, a wrapped body that says why,
   then the DCO trailer. No tool banners, no emoji, no attribution lines.
 - Keep diffs to the change: no unrelated cleanup, no reformatting of neighbours. Preserve public
