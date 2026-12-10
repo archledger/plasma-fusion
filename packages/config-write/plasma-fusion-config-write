@@ -21,10 +21,11 @@
 # other KConfigWatcher keep the old value (issue 291: 14 of 60 lost with the writer sharing a busy
 # CPU). busctl writes its message before it exits.
 #
-# Exit status: kwriteconfig6's (0 written, 1 a missing value, 2 not writable or an empty group);
-# 2 also for options this helper does not take. Without a session bus nothing is sent; when there
-# is one and sending fails, that is said on standard error and the status stays 0: the setting is
-# written.
+# Exit status: 2 for a usage error this helper finds itself, before anything is written (an
+# option it does not take, no --key, no value or more than one, a value with --delete, a FILE
+# it does not support); otherwise kwriteconfig6's (0 written; 2 not writable or an empty group).
+# Without a session bus nothing is sent; when there is one and sending fails, that is said on
+# standard error and the status stays 0: the setting is written.
 set -euo pipefail
 
 me=plasma-fusion-config-write
