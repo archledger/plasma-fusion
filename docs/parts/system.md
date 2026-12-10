@@ -36,7 +36,7 @@ per-user step is `plasma-fusion setup` (`tools/device/fusion-config.sh`; not own
 | `packaging/tested-plasma.txt` | the Plasma series this version was tested with (`6.7` and `6.8`); the login check records no other series as tested (gate.md) |
 | `packaging/fedora/plasma-fusion.spec` | the Fedora spec Copr builds (`.packit.yaml`) |
 | `packaging/arch/PKGBUILD` | the AUR package (split: `plasma-fusion` any, the compiled parts x86_64), from the signed tag; a pacman hook names the compiled part due for a rebuild after a kwin or kdecoration upgrade |
-| `packaging/debian/`, `packaging/build-deb.sh` | one source package, seven binaries; `--target ubuntu:SERIES` (PPA, `X.Y.Z-0ppa1~SERIES1`), `neon`, `debian:testing` (`X.Y.Z-1~TARGET1`) or `plain` (`X.Y.Z-1`, the shared part for other Debian-family systems); `--source` makes the unsigned source package for Launchpad. Each build writes its own changelog entry (the target's version) above the release entries, dated from the source (`SOURCE_DATE_EPOCH`, else the commit's time), or a second after the newest release entry when that one is as late or later: the newest entry must be the newest (lintian's `latest-changelog-entry-without-new-date`, #180). The navigation package depends on the KWin series it was built against (`kwin-wayland (>= built, << next minor~)`) |
+| `packaging/debian/`, `packaging/build-deb.sh` | one source package, seven binaries; `--target ubuntu:SERIES` (PPA, `X.Y.Z-0ppa1~SERIES1`), `neon`, `debian:testing` (`X.Y.Z-1~TARGET1`) or `plain` (`X.Y.Z-1`, the shared part for other Debian-family systems); `--source` makes the unsigned source package for Launchpad. Each build writes its own changelog entry (the target's version) above the release entries, dated from the source (`SOURCE_DATE_EPOCH`, else the commit's time), or a second after the newest release entry when that one is as late or later: the newest entry must be the newest (lintian's `latest-changelog-entry-without-new-date`, #180). The navigation package depends on the KWin series it was built against (`kwin-wayland (>= built, << next minor~)`). The main package depends on the programs its scripts run: `libkf6config-bin` (kreadconfig6, kwriteconfig6), `systemd` (busctl) and `libglib2.0-bin` (gdbus: the power tiers' event stream, the dock's tent posture, the login check's notification; #294); `tools/tests/packages/deb.sh` checks those Depends |
 | `packaging/nix/`, `flake.nix` | the Nix packages and the NixOS module (nixos.md) |
 | `packaging/stamp-installer.sh` | the release's installer (installer.md) |
 
@@ -241,14 +241,16 @@ reads `metadata.json` directly (no sycoca step).
 
 **Requires** (`plasma-fusion`): `plasma-workspace`, `plasma-desktop`, `libplasma`, `kwin`,
 `aurorae`, `plasma5support` (all >= 6.7), `breeze-icon-theme >= 6.30`, `fonts-filesystem`,
-`kde-filesystem`, `python3`, `polkit`, `/usr/bin/{kreadconfig6,kwriteconfig6,busctl,setpriv}` (the
-scripts; busctl also sends the change notifications of `plasma-fusion-config-write`,
-docs/parts/config-write.md), Pillow and rsvg-convert or PySide6 (app icons). **Recommends**: the decoration and
-settings parts of the same build. **Suggests**: the navigation part, `xournalpp` (the pen menu's
-tiles; as a weak dependency it would bring TeX Live, about 300 MB, so `setup --pen` installs it
-without its own weak dependencies), `python3-pyside6`, `kate`, `marknote`, `konsole`,
-`plasma-login-manager`. Each compiled part
-requires `plasma-fusion` of the same version and release, and KDecoration or KWin >= 6.7.
+`kde-filesystem`, `python3`, `polkit`, `/usr/bin/{kreadconfig6,kwriteconfig6,busctl,gdbus,setpriv}`
+(the scripts; busctl also sends the change notifications of `plasma-fusion-config-write`,
+docs/parts/config-write.md; gdbus runs the power tiers' event stream, the dock's tent posture and
+the login check's notification, #294; `tools/tests/packages/fedora.sh` checks these Requires),
+Pillow and rsvg-convert or PySide6 (app icons). **Recommends**: the decoration and settings parts of
+the same build. **Suggests**: the navigation part, `xournalpp` (the pen menu's tiles; as a weak
+dependency it would bring TeX Live, about 300 MB, so `setup --pen` installs it without its own weak
+dependencies), `python3-pyside6`, `kate`, `marknote`, `konsole`, `plasma-login-manager`. Each
+compiled part requires `plasma-fusion` of the same version and release, and KDecoration or KWin >=
+6.7.
 
 **rpmlint**: no errors with the justified filters of `packaging/plasma-fusion.rpmlintrc`:
 `dangling-relative-symlink` for the Breeze and hicolor hand-back links (targets in a required

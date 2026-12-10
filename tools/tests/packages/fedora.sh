@@ -73,6 +73,14 @@ dnf install -y -q "${rpms[@]}" >/dev/null
 rpm -q plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook \
   plasma-fusion-copytext plasma-fusion-style
 test "$(plasma-fusion version)" = "$(tr -d '[:space:]' <"$ROOT/VERSION")"
+# The programs the main package's scripts run are requirements: kreadconfig6, kwriteconfig6,
+# busctl, and gdbus (the power tiers' event stream, the dock's tent posture, the login check's
+# notification; #294).
+requires=$(rpm -q --requires plasma-fusion)
+for dep in /usr/bin/kreadconfig6 /usr/bin/kwriteconfig6 /usr/bin/busctl /usr/bin/gdbus; do
+  grep -Fxq "$dep" <<<"$requires" ||
+    { echo "FAIL: plasma-fusion does not require $dep" >&2; exit 1; }
+done
 bash "$ROOT/tools/tests/packages/parts.sh"
 bash "$ROOT/tools/tests/packages/qml-imports.sh"
 bash "$ROOT/tools/tests/packages/qml-parse.sh"

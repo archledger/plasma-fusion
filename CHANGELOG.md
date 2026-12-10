@@ -44,6 +44,11 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   - Where the helper is missing (a partial build, or a per-user widget over an older package), they
     fall back to `kwriteconfig6 --notify` and say so, instead of not writing at all.
   - A build check fails on any other `kwriteconfig6 --notify` in shipped code.
+- **gdbus is a declared dependency (#294):** the power tiers' event stream, the dock's tent posture
+  and the login check's notification run `gdbus`, which the Debian, Ubuntu and KDE neon packages
+  did not declare: an install without recommends on Debian testing or Ubuntu 26.10 left it
+  missing. The main package now depends on `libglib2.0-bin` there, and the Fedora main package
+  requires `/usr/bin/gdbus` (only the notifications package did); Arch and NixOS already had it.
 
 ## 0.9.0 (2026-12-09)
 

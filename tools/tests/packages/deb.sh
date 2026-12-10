@@ -57,6 +57,13 @@ recommends=$(dpkg-query -W -f '${Recommends}' plasma-fusion)
 for dep in qml6-module-qtmultimedia ffmpeg; do
   [[ ", $recommends," == *", $dep,"* ]] || { echo "plasma-fusion does not recommend $dep: $recommends" >&2; exit 1; }
 done
+# The programs the main package's scripts run are dependencies, not left to recommends or to the
+# image: kreadconfig6 and kwriteconfig6, busctl, and gdbus (the power tiers' event stream, the
+# dock's tent posture, the login check's notification; #294).
+depends=$(dpkg-query -W -f '${Depends}' plasma-fusion | tr ',' '\n' | sed 's/^ *//; s/[ (|].*//')
+for dep in libkf6config-bin systemd libglib2.0-bin; do
+  grep -Fxq "$dep" <<<"$depends" || { echo "plasma-fusion does not depend on $dep" >&2; exit 1; }
+done
 bash "$ROOT/tools/tests/packages/qml-imports.sh"
 bash "$ROOT/tools/tests/packages/qml-parse.sh"
 echo "deb ($TARGET): ok"
