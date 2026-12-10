@@ -148,13 +148,16 @@ to update.
   library's new soname, for example) goes through the Arch lane first.
 - **Pins instead of `IgnorePkg`:**
   - `kwin-fusion` depends on the exact Qt version it was built with (any Arch `pkgrel`) for every
-    Qt module it depends on (today `qt6-base`, `qt6-declarative`, `qt6-wayland`, `qt6-svg` and
-    `qt6-5compat`; Arch moves them together), because KWin uses Qt's private interfaces. The
-    compiled Plasma Fusion packages pin their own Qt modules the same way.
-  - `kwin-fusion` and `plasma-fusion-full` pin the Plasma series (for 6.8: `>= 6.8.0` and `< 6.9`)
-    with versioned dependencies on the Plasma packages KWin is built against and on
-    `plasma-workspace`, so Arch's bugfix releases install alongside our KWin and only a new series
-    waits for our release (owner's decision 1).
+    Qt module it depends on: those Arch's own `kwin` lists (for `kwin 6.8.4-1`: `qt6-5compat`,
+    `qt6-base`, `qt6-declarative`, `qt6-svg` and `qt6-tools`; Arch moves them together), because
+    KWin uses Qt's private interfaces. The compiled Plasma Fusion packages pin their own Qt
+    modules the same way.
+  - The Plasma series is pinned (for 6.8: `>= 6.8.0` and `< 6.8.80`; KDE numbers the next series'
+    pre-releases from x.y.80, so 6.9's betas, 6.8.90 and 6.8.91, stay out): `kwin-fusion` with
+    versioned dependencies on the Plasma packages KWin is built against, and `plasma-fusion-full`
+    also on `plasma-workspace` (which itself depends on `kwin`, so `kwin-fusion` cannot). Arch's
+    bugfix releases install alongside our KWin and only a new series waits for our release
+    (owner's decision 1).
 - **Signing:** a key made only for this repository, stored as an encrypted GitHub Actions secret
   (never the owner's release key; revocable and replaceable). The Copr API token for unattended
   candidate builds is stored the same way (owner's decision 3).
