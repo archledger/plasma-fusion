@@ -56,6 +56,13 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   Arch, an update on Fedora.
   - Arch's pacman hook now also asks for a rebuild after a Qt or KDE Frameworks upgrade, not only
     after KWin or KDecoration.
+- **The widget style survives KDE Frameworks updates (#300):** the style was switched to Breeze
+  whenever the installed KDE Frameworks differed from the version it was built against, so every
+  monthly Frameworks release turned it off until Plasma Fusion was rebuilt. It now accepts the
+  same or a newer KDE Frameworks 6, whose releases keep binary compatibility within the major
+  version; Qt still has to match exactly. An older Frameworks still turns it off, and the notice
+  names a Frameworks update. The login check, setup, the login screen and Arch's pacman hook apply
+  the same rule, and every installed KConfig version counts.
 
 ## 0.9.0 (2026-12-09)
 
