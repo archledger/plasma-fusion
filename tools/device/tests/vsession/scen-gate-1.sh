@@ -18,7 +18,10 @@ GATE=$HOME/.local/share/plasma-fusion/gate/plasma-fusion-gate.sh
 
 # Seed look: Breeze Dark and a user font.
 plasma-apply-lookandfeel -a org.kde.breezedark.desktop >"$OUT/lnf-0.log" 2>&1
-kwriteconfig6 --file kdeglobals --group General --key font --notify "Noto Sans,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+# The change notification sent with pfv_notify (tools/vsession/vsession.sh): kwriteconfig6
+# --notify can exit before it is sent (#275, #295).
+kwriteconfig6 --file kdeglobals --group General --key font "Noto Sans,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0" &&
+  pfv_notify kdeglobals General font
 sleep 3
 dump 0-breeze-dark-seed
 cfgsum >"$OUT/cfg-0.txt"

@@ -325,9 +325,12 @@ outside the component that declares it) and `tools/checks/qml-compile.sh` (every
 source file compiles with the machine's Qt), which are rules for motion, accessibility, name lookup
 and loading, not a style guide; then, over what the packages install (shell and Python too),
 `tools/checks/config-notify-lint.py` (no setting written with `kwriteconfig6 --notify`, whose change
-notification can be lost; [`config-write.md`](config-write.md)). Qt's formatter `qmlformat` (6.11.2)
-would change 138 of the 204 QML files outside the paths then excluded (2026-10-02), so enforcing it
-needs one reformatting commit first.
+notification can be lost; [`config-write.md`](config-write.md)), and with `--tests` over the test
+code, where such a write makes a test fail at random on a busy machine and the deliberate
+comparisons with the old writer are listed in `tools/checks/config-notify-allow.txt`
+([`testing.md`](testing.md), "The test code's settings writes"). Qt's formatter
+`qmlformat` (6.11.2) would change 138 of the 204 QML files outside the paths then excluded
+(2026-10-02), so enforcing it needs one reformatting commit first.
 
 ## Dynamic analysis
 

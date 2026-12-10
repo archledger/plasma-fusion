@@ -50,7 +50,10 @@ cascade() {
   local v
   v=$(dflt kcminputrc Mouse cursorTheme)
   echo "kdedefaults/kcminputrc [Mouse] cursorTheme=$v" >>"$OUT/cursor-state.txt"
-  [ -n "$v" ] && kwriteconfig6 --notify --file kcminputrc --group Mouse --key cursorTheme "$v"
+  # Its change notification sent with pfv_notify (tools/vsession/vsession.sh): kwriteconfig6
+  # --notify can exit before it is sent (#275, #295).
+  [ -n "$v" ] && kwriteconfig6 --file kcminputrc --group Mouse --key cursorTheme "$v" &&
+    pfv_notify kcminputrc Mouse cursorTheme
   for k in library theme; do
     v=$(dflt kwinrc org.kde.kdecoration2 "$k")
     [ -n "$v" ] && kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key "$k" "$v"

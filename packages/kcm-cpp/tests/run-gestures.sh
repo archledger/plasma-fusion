@@ -42,6 +42,10 @@ for tool in systemctl plasma-apply-lookandfeel plasma-apply-colorscheme; do
   printf '#!/bin/sh\necho "%s $*" >>"%s/programs.log"\n' "$tool" "$work" >"$work/bin/$tool"
   chmod +x "$work/bin/$tool"
 done
+# The settings writer of this source tree, for the snapon case's sh command: it sends the change
+# notification kwriteconfig6 --notify can lose when it exits first, and the page would then never
+# see the change (docs/parts/config-write.md, #295).
+install -m 0755 "$here/../../config-write/plasma-fusion-config-write" "$work/bin/"
 export PATH=$work/bin:$PATH
 echo '{"desktops": [{"id": 1, "widgets": []}], "panels": []}' >"$work/layout.json"
 node -e '
@@ -158,7 +162,7 @@ check "  kwinrc's entry read as KWin reads it: true, 1 and off load the script, 
   test "$snap" = "true true true false false false "
 printf '[Plugins]\nplasmafusion-snapEnabled=false\n' >"$XDG_CONFIG_HOME/kwinrc"
 session snapon "get snapScriptOn" \
-  "sh kwriteconfig6 --file kwinrc --group Plugins --key plasmafusion-snapEnabled --notify true" \
+  "sh plasma-fusion-config-write --file kwinrc --group Plugins --key plasmafusion-snapEnabled true" \
   "wait 1000" "get snapScriptOn"
 check "  turned on while the page is open (a change notification): the note goes" test \
   "$(sed -n 's/^kcmctl: snapScriptOn=//p' "$work/snapon.log" | tr '\n' ' ')" = "false true "

@@ -73,6 +73,13 @@ rm -rf "$work"
 mkdir -p "$work"
 unset DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS
 export QT_PLUGIN_PATH=$plugins QT_QPA_PLATFORM=offscreen
+# The settings writer of this source tree on PATH, for the docksexternal case's sh command: it
+# sends the change notification kwriteconfig6 --notify can lose when it exits first, and the page
+# would then never see the change (docs/parts/config-write.md, #295). It sends with busctl.
+command -v busctl >/dev/null || { echo "FAIL: shell-panels.sh needs busctl"; exit 1; }
+helpers=$(cd "$work" && pwd)/helpers
+install -D -m 0755 "$here/../../config-write/plasma-fusion-config-write" "$helpers/plasma-fusion-config-write"
+export PATH=$helpers:$PATH
 failures=0
 
 APPNAME=org.plasmafusion.appname QS=org.plasmafusion.quicksettings CLOCK=org.plasmafusion.clockpill
@@ -329,7 +336,7 @@ expect docksdefaults "  and stores the choice" grep -q "EveryScreen=false" "$wor
 # it (plasmafusionrc [Dock] is a group it watches).
 run docksexternal "{\"screens\": 2, \"panels\": [{\"widgets\": [\"$APPNAME\", \"$CLOCK\", \"$TRAY\", \"$QS\"]},
   {\"location\": \"bottom\", \"widgets\": [\"$LAUNCHER\", \"$DOCK\"]}]}" \
-  waitshell "get everyDock" "sh kwriteconfig6 --file plasmafusionrc --group Dock --key EveryScreen --notify true" "wait 1500" \
+  waitshell "get everyDock" "sh plasma-fusion-config-write --file plasmafusionrc --group Dock --key EveryScreen true" "wait 1500" \
   "get everyDock"
 expect docksexternal "off at first" is "$(first docksexternal everyDock)" false
 expect docksexternal "turned on elsewhere: the page shows it on" is "$(value docksexternal everyDock)" true

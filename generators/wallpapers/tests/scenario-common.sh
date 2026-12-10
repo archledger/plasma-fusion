@@ -10,12 +10,15 @@ exec 2>&1
 set -x
 if [ "$V" = dark ]; then SCHEME=PlasmaFusionDark; KT="Plasma Fusion Dark"; else SCHEME=PlasmaFusionLight; KT="Plasma Fusion Light"; fi
 F13='Manrope,9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0'
-kwriteconfig6 --notify --file kdeglobals --group General --key font "$F13"
-kwriteconfig6 --notify --file kdeglobals --group General --key menuFont "$F13"
-kwriteconfig6 --notify --file kdeglobals --group General --key toolBarFont "$F13"
-kwriteconfig6 --notify --file kdeglobals --group General --key smallestReadableFont 'Manrope,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0'
-kwriteconfig6 --notify --file kdeglobals --group General --key fixed 'Noto Sans Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0'
-kwriteconfig6 --notify --file kdeglobals --group WM --key activeFont 'Manrope,10.5,-1,5,800,0,0,0,0,0,0,0,0,0,0,1,,0,0'
+# Each font written, then its change notification sent with pfv_notify (tools/vsession/
+# vsession.sh): kwriteconfig6 --notify can exit before it is sent (#275, #295).
+set_font() { kwriteconfig6 --file kdeglobals --group "$1" --key "$2" "$3" && pfv_notify kdeglobals "$1" "$2"; }
+set_font General font "$F13"
+set_font General menuFont "$F13"
+set_font General toolBarFont "$F13"
+set_font General smallestReadableFont 'Manrope,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0'
+set_font General fixed 'Noto Sans Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0'
+set_font WM activeFont 'Manrope,10.5,-1,5,800,0,0,0,0,0,0,0,0,0,0,1,,0,0'
 fc-list | grep -i -E "manrope|grotesk" > $OUT/fc-list.txt
 { fc-match "Manrope:weight=200"; fc-match "Manrope:weight=80"; fc-match "Space Grotesk:weight=180"; } > $OUT/fc-match.txt
 plasma-apply-colorscheme $SCHEME > $OUT/apply-colorscheme.txt 2>&1

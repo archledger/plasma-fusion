@@ -20,8 +20,8 @@
 #   full-guest.sh windows          opens Konsole, Dolphin and KWrite, one after the other
 #   full-guest.sh close            closes them
 #   full-guest.sh gesturelock      the gesture lock on and off again, as quick settings writes
-#                                  it; the navigation effect answers in KWin's journal, when it
-#                                  runs
+#                                  it (the package's plasma-fusion-config-write); the navigation
+#                                  effect answers in KWin's journal, when it runs
 #   full-guest.sh tile             the tiler's shortcut, as the key calls it
 set -uo pipefail
 SEVEN="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
@@ -125,9 +125,15 @@ case ${1:-} in
     sleep 2
     ;;
   gesturelock)
-    kwriteconfig6 --file plasmafusionrc --group Tablet --key GestureLock --notify true
+    # With the settings writer the package installs, as quick settings writes it
+    # (docs/parts/config-write.md): kwriteconfig6 --notify can exit before its change notification
+    # is sent: the fork's check that the effect follows the lock then fails, and the stock check
+    # that nothing follows it passes untested (#295).
+    writer=/usr/libexec/plasma-fusion/plasma-fusion-config-write
+    [ -x "$writer" ] || { echo "$writer is not installed" >&2; exit 1; }
+    "$writer" --file plasmafusionrc --group Tablet --key GestureLock true || exit
     sleep 2
-    kwriteconfig6 --file plasmafusionrc --group Tablet --key GestureLock --notify false
+    "$writer" --file plasmafusionrc --group Tablet --key GestureLock false || exit
     sleep 2
     kwriteconfig6 --file plasmafusionrc --group Tablet --key GestureLock --delete
     ;;

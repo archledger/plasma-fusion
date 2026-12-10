@@ -5,7 +5,8 @@
 
   tablet_restart.py [ROUNDS] [--back auto|off] [--clear-cache]
 
-Each round: tablet posture on (kwinrc [Input] TabletMode=on, with --notify), plasmashell restarted
+Each round: tablet posture on (kwinrc [Input] TabletMode=on, with its change notification: the
+settings writer, plasma-fusion-config-write, installed or in this checkout), plasmashell restarted
 in it, then back to the laptop (TabletMode auto, or off), after a wait that grows each round (0, 3,
 10, 25 s, again from 0). After each step it checks, through a KWin script and desktop scripting:
   - the top bar and the dock are on screen (KWin's plasmashell dock windows: shown, not
@@ -70,7 +71,7 @@ def kwin_tablet():
 
 
 def set_mode(value, want_tablet):
-    s.run("kwriteconfig6", "--notify", "--file", "kwinrc", "--group", "Input", "--key", "TabletMode", value)
+    s.config_write("--file", "kwinrc", "--group", "Input", "--key", "TabletMode", value)
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline and kwin_tablet() != want_tablet:
         time.sleep(0.5)
@@ -145,6 +146,7 @@ def main(argv):
     if clear_cache:
         args.remove("--clear-cache")
     rounds = int(args[0]) if args else 4
+    s.note("settings writer: %s" % s.config_writer())  # none: stop before anything changes
     s.session_env()
     before = s.run("kreadconfig6", "--file", "kwinrc", "--group", "Input", "--key", "TabletMode", "--default", "auto")
     if kwin_tablet():
@@ -171,7 +173,7 @@ def main(argv):
             s.check(set_mode(back, False), "%s: KWin left tablet mode" % label)
             check_state(label + " laptop", False, laptop, c)
     finally:
-        s.run("kwriteconfig6", "--notify", "--file", "kwinrc", "--group", "Input", "--key", "TabletMode", before or "auto")
+        s.config_write("--file", "kwinrc", "--group", "Input", "--key", "TabletMode", before or "auto")
     s.note("%d failed" % len(s.fails))
     return 1 if s.fails else 0
 

@@ -40,11 +40,12 @@ for xy in ${KCM_CLICKS:-}; do
   shot "k02-kcm-click-${xy/,/-}"
 done
 # The previews follow tablet mode too (the settings page's own D-Bus connection hears KWin's
-# signal): touch-sized previews, then back.
-kwriteconfig6 --file kwinrc --group Input --key TabletMode --notify on
+# signal): touch-sized previews, then back. pfv_tablet (tools/vsession/vsession.sh) sends the change
+# notification with pfv_notify; kwriteconfig6 --notify can exit before it is sent (#275, #295).
+pfv_tablet on
 sleep 2
 shot k03-kcm-tablet
-kwriteconfig6 --file kwinrc --group Input --key TabletMode --notify off
+pfv_tablet off
 sleep 2
 shot k04-kcm-laptop-again
 running=no

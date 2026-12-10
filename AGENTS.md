@@ -97,8 +97,9 @@ as their pages prescribe, and do not invent values beyond the boards and those d
 
 - `tools/build.sh [NAME...]` — build the staged parts into a HOME tree under `STAGE` (default
   `stage/home`); it first runs the QML lints in `tools/checks/` (motion, a11y, id scope, calendar
-  tile, QML compile) and `config-notify-lint.py` over what the packages install (no setting written
-  with `kwriteconfig6 --notify`; docs/parts/config-write.md); `PF_LINTS=fail|warn|off`, default
+  tile, QML compile) and `config-notify-lint.py` over what the packages install and, with
+  `--tests`, over the test code (no setting written with `kwriteconfig6 --notify`;
+  docs/parts/config-write.md, docs/parts/testing.md); `PF_LINTS=fail|warn|off`, default
   fail. `NAME` is a part name: a `tools/build.d/` script without its numeric prefix and `.sh`
   (`20-plasma-style.sh` builds as `plasma-style`; `ls tools/build.d/` lists them). An unknown name
   builds nothing and still exits 0 — the `== NAME` lines say what ran. The compiled parts

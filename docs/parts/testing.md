@@ -23,7 +23,7 @@ Status: built and run on HEAD 282b1a5 (the staged HOME tree is byte-identical to
 282b1a5 stage and on HEAD 31affe9 and d4afee8. Not a deployable part: nothing here touches the
 real session. Work package TEST-1 (2026-09-30) added the session-slot lock, the teardown fix,
 more harness options, the matrix, the band test and new gate rows; see "TEST-1 (2026-09-30)".
-Last edited 2026-10-25 (teardown under strict-mode scenarios).
+Last edited 2026-12-10 (the test code's settings writes, #295).
 Evidence: the tests build run of 2026-09-30, the maintainer's records (review:
 `tests/review-rts/`).
 
@@ -1471,7 +1471,8 @@ test host). With kwriteconfig6 on a CPU shared with a busy loop, 34 of 100 signa
 bus on the test host (none of 100 on an idle CPU). In the release VMs, with the ambient drift
 keeping their four CPUs busy, 20 of 160 were lost on Fedora 44 (Qt 6.11.2) and 14 of 100 on Debian
 testing; sent with `busctl emit` there, none of 100. A scenario that writes with `kwriteconfig6`
-should send the notification with `pfv_notify`.
+should send the notification with `pfv_notify`; the other tests write with the settings writer
+("The test code's settings writes" below).
 
 `tools/tests/lib/notify-test.sh [--rounds N] [--cpu N] [--vsession FILE]` checks the switches
 without a session, on a private bus with a throw-away HOME, once a sentinel signal shows that its
@@ -1494,6 +1495,92 @@ two ways. Part 1 fails on every host: `main`'s `pfv_font` sends three one-key si
 of 60 times on the test host, but a quiet host may lose none. Run against the first version of the
 #275 helpers, part 1 fails on the strict IFS, the `plasma-localerc` path and the non-ASCII name,
 none of which that version handled.
+
+### The test code's settings writes (#295)
+
+A test that writes a setting and then checks what the session or a settings page made of it needs
+the change notification to arrive. With `kwriteconfig6 --notify` it fails at random on a busy
+machine, for a reason that has nothing to do with the code under test. The tests send it with a
+writer that does not lose it; which one depends on where the write runs:
+
+| Where the write runs | Writer | Tests |
+|---|---|---|
+| a private session's scenario, in the session shell | `kwriteconfig6` without `--notify`, then `pfv_notify FILE GROUP KEY...`, or the switches `pfv_anim`, `pfv_tablet`, `pfv_font` | `generators/wallpapers/tests/scenario-common.sh` (the six fonts, one notification each, as before), `generators/cursors/vsession/scenario-review.sh`, `packages/decoration-cpp/tests/vsession/scenario-kcm.sh`, `packages/kcm-cpp/tests/scenario-controls.sh`, `tools/device/tests/vsession/scen-gate-1.sh` |
+| a kcmctl `sh` command inside a private session: a child process, without the session shell's functions | the `plasma-fusion-config-write` that `fusion-config.sh --install` put into `~/.local/libexec/plasma-fusion` (the scenario checks that it is there first) | `scenario-controls.sh` (Reduce Motion with the page open) |
+| a kcmctl ctest driver (scratch HOME, private bus) | the source tree's `packages/config-write/plasma-fusion-config-write`, in a directory the driver puts first on `PATH` (each driver also requires busctl, which the helper sends with) | `packages/kcm-cpp/tests/fit-video.sh`, `run-gestures.sh`, `run-settings-file.sh`, `shell-panels.sh` |
+| the power tiers run by a kcmctl ctest driver (#293) | the source tree's helper, in the scratch HOME's `~/.local/libexec/plasma-fusion`, where the power tiers look for it (not on `PATH`) | `packages/kcm-cpp/tests/run-power-tier.sh` |
+| a live session in a VM or on a device | the installed `plasma-fusion-config-write` (the helper directories in `fusion-config.sh`'s order), else the checkout's; with neither, `shellvm.config_writer()` stops the scenario before it changes anything | `tools/tests/shell-vm/shell_starts.py`, `tablet_restart.py` |
+| the full profile's release test, after the build under test is installed | the package's `/usr/libexec/plasma-fusion/plasma-fusion-config-write`; without it the gesture-lock step fails | `tools/tests/release-vm/full-guest.sh gesturelock` |
+
+Each write sends what `kwriteconfig6 --notify` sent for it: the same file, groups and keys (the
+helper byte for byte, docs/parts/config-write.md; `pfv_notify` the same signal, `notify-test.sh`
+above). One difference: `pfv_notify` sends even when the value did not change, and the watchers
+then read the same value again.
+
+`tools/checks/config-notify-lint.py --tests`, which `tools/build.sh` runs after the check of what
+the packages install (`PF_LINTS`), keeps `--notify` out of the test code. That is every folder
+named `tests`, `test` or `vsession` below `packages/`, `generators/`, `tools/`, `design/`,
+`scripts/` and `packaging/`, except the lints' fixture folders in `tools/checks/tests/` (its
+`run.sh` is read).
+The comment rules are those of the shipped-code check (docs/parts/config-write.md): a comment that
+names the writer is no use, a string that does is. A file that is not UTF-8 is reported
+(`notify-encoding`), not skipped. Options go before the PATHs; a PATH that does not exist, an
+unknown option or `--allow` without `--tests` exits 2.
+
+Some tests use or name the old writer on purpose, to compare with it. Their lines are listed in
+`tools/checks/config-notify-allow.txt`: one entry per occurrence, `PATH: LINE` with the line's text
+trimmed, and an indented line below it that says why. An entry covers one line, so a file that
+repeats a listed line lists it once per occurrence, and a copy beyond its entries is reported. An
+entry that matches no line, or a line fewer times than it is listed, is reported; so are an entry
+without a reason, a reason without an entry and a line that is no entry. When the build runs the
+check (no PATH) every entry is checked; with a PATH only the entries of the files below it can be
+reported as stale. The entries are in:
+
+- `notify-test.sh`: the reference signal, the comparison rounds and their messages;
+- the settings writer's own tests: the identity and delivery tests against
+  `kwriteconfig6 --notify`, and the callers' fallback in `lookup-unit.sh` and
+  `configwrite.test.js`;
+- the ambient Reduce Motion scenario's `--writer kwriteconfig6`;
+- the lint self-test's `run.sh`, which puts the old writer into its scratch files.
+
+Every other `kwriteconfig6 --notify` in the test code was converted, to `pfv_notify` or the
+settings writer (the table above), and a description that only mentioned the old writer says so in
+other words (`tablet_policy_test.py`). Writes with `kwriteconfig6` and no notification at all are
+outside this check: `tools/tests/settings/portal-audit.sh` has some, and whether that test relies
+on a notification was not looked at.
+
+On origin/main (c1535b32) the new scope finds 50 lines in 19 files: 26 in the 12 files #295 lists
+(its 25 sites and a description in `tablet_restart.py`), 24 in the deliberate files above and
+`tablet_policy_test.py`. After this change it finds 0, with 26 entries for 26 lines (the 23
+deliberate ones and three in `run.sh`). The fixtures in `tools/checks/tests/config-notify-tests/`
+show listed lines not reported, unlisted ones reported and stale entries reported. `run.sh` also
+checks, in scratch trees: which folders the scope reads; the allowlist's rules with no PATH (as the
+build runs it), with the PATH `tools/` (its `tests/` folder read), with a PATH that leaves the stale
+entries out and with a listed file's own PATH (a copy of a listed line, a second entry for one line,
+a file that does not exist, an entry without a reason at the list's end with no newline after it);
+and the command line's usage errors and a file that is not UTF-8. A trap removes the scratch trees
+however `run.sh` ends, and a lint that fails gives a FAIL line.
+
+Checked on archhost (Arch, KConfig 6.32, Qt 6.12.1, 2026-12-10):
+
+- The settings module's kcmctl ctests pass, the four converted ones included (`kcmctl-fuzz` was
+  left out: nothing in it changed, and its limit is 30 minutes). With the whole `kcmctl-gestures`
+  driver on one CPU shared with a busy loop, the earlier driver missed the notification in 2 of 12
+  runs and this one in none of 12. That sample shows the failure, not its rate.
+- `scenario-controls.sh` in a private session: the Reduce Motion checks pass, and the page saw the
+  factor change to 0.5, 0, 1 and 0. That needed a scratch copy of `vsession.sh` with a `qdbus-qt6`
+  shim on its PATH: archhost's Qt names the tool `qdbus6`, and with the unchanged harness the 46
+  checks that go through desktop scripting found nothing. With the shim, four desktop-icon checks
+  still fail on that host with and without this change: its Plasma gives the scenario no icon
+  positions.
+- The foundation scenario sent one notification per font, as before.
+
+Not run: `scenario-kcm.sh` (decoration), `scen-gate-1.sh` and `scenario-review.sh` (cursors) in a
+session; they were checked for syntax and with ShellCheck, and their writes are the switches and
+`pfv_notify` that `notify-test.sh` checks. The VM paths, `shell_starts.py`, `tablet_restart.py`
+and `fulltest.sh` with `full-guest.sh`, were not run in a VM: the shell-vm helper lookup was checked
+on a private bus, and `full-guest.sh gesturelock`'s two notifications in a Fedora 44 container with
+the helper where the package puts it.
 
 ## INT-1 (2026-09-30): fixes to the suites
 

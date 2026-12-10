@@ -204,7 +204,10 @@ tools/checks/tests/run.sh
   FusionConfigWrite.js). The lint checks where the fallback stands, not that the function runs the
   helper first: that is for review and for `lookup-unit.sh` and `configwrite.test.js`, which run
   each lookup with and without a helper. On origin/main (ebe3b3ff) it finds the 27 calls this change
-  replaced, 0 after it. `tools/build.sh` runs it with its other checks (`PF_LINTS`);
+  replaced, 0 after it. With `--tests` it reads the test code instead, where the deliberate
+  comparisons with the old writer are listed in `tools/checks/config-notify-allow.txt` (issue 295,
+  docs/parts/testing.md, "The test code's settings writes"). `tools/build.sh` runs it both ways
+  with its other checks (`PF_LINTS`);
   `tools/checks/tests/run.sh` compares it with its fixtures in `tools/checks/tests/config-notify/`:
   four forms close to the fallback (`Writes.qml`), the fallback in a QML function and in a file
   without the helper (`NoHelper.qml`), a second fallback in `config_write()` and a pass-through
@@ -234,6 +237,13 @@ tools/checks/tests/run.sh
   notification arrives), not the loss: they do not load the CPU, and the loss needs a writer
   sharing a busy one (above). What guards against it is the lint, which keeps `--notify` out
   deterministically, and the delivery test, which measures it.
+- Tests that write a setting a settings page or a running session must see (issue 295): the
+  settings module's kcmctl drivers put the source tree's helper first on PATH (`run-power-tier.sh`
+  into the scratch HOME's helper directory, above); `scenario-controls.sh`'s kcmctl `sh` writes run
+  the copy `fusion-config.sh --install` put in the session's `~/.local/libexec/plasma-fusion`; the
+  shell-vm scenarios take the installed one, else the checkout's; `full-guest.sh` takes only the
+  package's `/usr/libexec/plasma-fusion` copy; and a private session's scenarios send the
+  notification with `pfv_notify` (docs/parts/testing.md, "The test code's settings writes").
 
 ## Not covered
 
