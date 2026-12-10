@@ -8,8 +8,9 @@
 // arguments: every argument arrives as it was given (quotes, "$", backquotes, a newline, a
 // leading dash, text outside ASCII, an empty value), also with the " #N" comment quick settings
 // and the pen menu add to a command (services/Exec.qml); the user's copy is found before the
-// system's; with no helper installed, a stand-in kwriteconfig6 gets --notify and the same
-// arguments, and its exit status is the command's (the setting is never left unwritten).
+// system's; a helper that fails gives its exit status and nothing writes after it; with no
+// helper installed, a stand-in kwriteconfig6 gets --notify and the same arguments, and its exit
+// status is the command's (the setting is never left unwritten).
 // Run: node packages/common/tests/configwrite.test.js
 "use strict";
 const fs = require("fs");
@@ -72,6 +73,11 @@ function check(shell) {
         }
 
         fs.writeFileSync(path.join(userDir, "plasma-fusion-config-write"), standIn("user"), { mode: 0o755 });
+        // A helper that is there but fails: its exit status, and kwriteconfig6 does not write after
+        // it (both stand-ins write the same record).
+        const failing = run(command(nasty), { HOME: home, PF_TEST_STATUS: "2" });
+        assert.strictEqual(failing.status, 2, "a failing helper: exit status " + failing.status);
+        assert.deepStrictEqual(recorded(), ["user"].concat(nasty), "a failing helper was followed by another write");
         for (const suffix of ["", " #12"]) {
             const r = run(command(nasty) + suffix, { HOME: home });
             assert.strictEqual(r.status, 0, "exit " + r.status + ": " + r.stderr);

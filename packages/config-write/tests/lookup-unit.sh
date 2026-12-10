@@ -6,7 +6,8 @@
 # of tools/device/fusion-config.sh, tools/device/fusion-restore.sh, tools/pen/pen-defaults.sh and
 # packages/powerfx/plasma-fusion-powerfx, cut from the scripts as they are and run in a throw-away
 # HOME, at the script's place in a scratch tree, with stand-ins that record their arguments:
-#   - the user's copy (~/.local/libexec/plasma-fusion) gets the arguments exactly as given;
+#   - the user's copy (~/.local/libexec/plasma-fusion) gets the arguments exactly as given; when
+#     it fails, its exit status is config_write's and nothing else writes (no fallback, no retry);
 #   - the power tiers take the copy next to the script before it, the setup tools the source
 #     tree's copy when none is installed;
 #   - with no helper anywhere, kwriteconfig6 gets --notify and the same arguments and its exit
@@ -108,6 +109,10 @@ for spec in tools/device/fusion-config.sh tools/device/fusion-restore.sh tools/p
   standin "$CASE/home/.local/libexec/plasma-fusion/plasma-fusion-config-write" user
   run_case
   check "$name: the user's copy gets the arguments as given" 0 user "${ARGS[@]}"
+  # A helper that is there but fails is not followed by kwriteconfig6 (the stand-ins write the same
+  # record, so a fallback after it would show as kwriteconfig6's).
+  run_case 2
+  check "$name: a failing helper's exit status, and no write after it" 2 user "${ARGS[@]}"
   if [ "$name" = plasma-fusion-powerfx ]; then
     # The copy installed with the script comes first.
     standin "$(dirname "$ARG0")/plasma-fusion-config-write" beside
