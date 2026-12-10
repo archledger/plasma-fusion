@@ -53,12 +53,16 @@ upstream() { pacman -Q "$1" | awk '{print $2}' | sed 's/^[0-9]*://; s/-[^-]*$//'
 fake=$(mktemp -d)
 mkdir -p "$fake/usr/share/plasma-fusion/built-against"
 printf 'kf=%s\nqt=0.1\n' "$(upstream kconfig)" >"$fake/usr/share/plasma-fusion/built-against/style"
-out=$(PF_REBUILD_ROOT=$fake "$hook")
-grep -qx "plasma-fusion-style was built against qt6-base 0.1, $(upstream qt6-base) is installed:" <<<"$out" ||
+out=$("$hook" "$fake")
+want="plasma-fusion-style was built against qt6-base 0.1, $(upstream qt6-base) is installed:"
+grep -qx "$want" <<<"$out" ||
   { echo "the pacman hook missed the style's Qt: $out" >&2; exit 1; }
+grep -qF 'rebuild it (for example yay -S --rebuild plasma-fusion-style)' <<<"$out" ||
+  { echo "the pacman hook does not name the style's own package: $out" >&2; exit 1; }
 printf 'kf=0.1\nqt=%s\n' "$(upstream qt6-base)" >"$fake/usr/share/plasma-fusion/built-against/style"
-out=$(PF_REBUILD_ROOT=$fake "$hook")
-grep -qx "plasma-fusion-style was built against kconfig 0.1, $(upstream kconfig) is installed:" <<<"$out" ||
+out=$("$hook" "$fake")
+want="plasma-fusion-style was built against kconfig 0.1, $(upstream kconfig) is installed:"
+grep -qx "$want" <<<"$out" ||
   { echo "the pacman hook missed the style's KConfig: $out" >&2; exit 1; }
 rm -rf "$fake"
 echo "pacman hook: ok"

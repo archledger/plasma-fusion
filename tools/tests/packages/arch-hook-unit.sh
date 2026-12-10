@@ -5,7 +5,8 @@
 # The Arch package's pacman hook (packaging/arch/plasma-fusion-rebuild.hook and its script
 # plasma-fusion-rebuild) against fake built-against records and a fake pacman: which upgrades
 # trigger it and which parts it names. Needs no pacman; runs the script with every POSIX shell
-# found among sh, dash and busybox sh. arch.sh runs the installed script against a real pacman.
+# found among sh, dash and busybox sh, its test root given as the argument the hook's Exec line
+# never passes. arch.sh runs the installed script against a real pacman.
 #
 #   tools/tests/packages/arch-hook-unit.sh BASE
 set -euo pipefail
@@ -13,8 +14,13 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 BASE=$(realpath -m -- "${1:?scratch directory}")
 HOOK=$ROOT/packaging/arch/plasma-fusion-rebuild.hook
 SCRIPT=$ROOT/packaging/arch/plasma-fusion-rebuild
-rm -rf "${BASE:?}" && mkdir -p "$BASE/bin" "$BASE/root/usr/share/plasma-fusion/built-against"
+rm -rf "${BASE:?}" && mkdir -p "$BASE/bin" "$BASE/root/usr/share/plasma-fusion/built-against" \
+  "$BASE/matching/usr/share/plasma-fusion/built-against"
 REC=$BASE/root/usr/share/plasma-fusion/built-against
+# Records that match every upgraded version of the "everything upgraded" case.
+printf 'kdecoration=6.8.5\n' >"$BASE/matching/usr/share/plasma-fusion/built-against/decoration"
+printf 'kwin=6.8.5\n' >"$BASE/matching/usr/share/plasma-fusion/built-against/navigation"
+printf 'kf=6.33.0\nqt=6.11.3\n' >"$BASE/matching/usr/share/plasma-fusion/built-against/style"
 
 PASS=0 FAIL=0
 check() { # DESCRIPTION COMMAND...
@@ -49,6 +55,8 @@ for t in kwin kdecoration qt6-base kconfig; do
   check "hook: runs after a $t upgrade" grep -qx "Target = $t" "$HOOK"
 done
 check "hook: on upgrades only" grep -qx 'Operation = Upgrade' "$HOOK"
+check "hook: runs the script without an argument" \
+  grep -qx 'Exec = /usr/share/libalpm/scripts/plasma-fusion-rebuild' "$HOOK"
 
 shells=(sh)
 command -v dash >/dev/null && shells+=(dash)
@@ -57,7 +65,7 @@ for shell in "${shells[@]}"; do
   run() { # the script's output; its exit status must be 0
     local out rc=0
     # shellcheck disable=SC2086 # "busybox sh" is two words
-    out=$(PF_REBUILD_ROOT=$BASE/root PATH="$BASE/bin:$PATH" $shell "$SCRIPT") || rc=$?
+    out=$(PATH="$BASE/bin:$PATH" $shell "$SCRIPT" "$BASE/root") || rc=$?
     [ "$rc" = 0 ] || out="exit $rc"
     printf '%s' "$out"
   }
@@ -70,13 +78,16 @@ for shell in "${shells[@]}"; do
   check "$shell: kwin upgrade: names the navigation effect" \
     grep -qx 'plasma-fusion-navigation was built against kwin 6.8.4, 6.8.5 is installed:' <<<"$out"
   check "$shell: kwin upgrade: nothing else" [ "$(grep -c 'was built against' <<<"$out")" = 1 ]
+  # The part's own package: an AUR helper may install only the split packages it is given.
+  check "$shell: kwin upgrade: rebuild the navigation package" grep -qF \
+    'rebuild it (for example yay -S --rebuild plasma-fusion-navigation)' <<<"$out"
 
   versions 6.8.4 6.8.4 6.11.3 6.32.0
   out=$(run)
   check "$shell: Qt upgrade: names the widget style" \
     grep -qx 'plasma-fusion-style was built against qt6-base 6.11.2, 6.11.3 is installed:' <<<"$out"
-  check "$shell: Qt upgrade: the rebuild, as the login notice names it" grep -qF \
-    'rebuild plasma-fusion (for example yay -S --rebuild plasma-fusion)' <<<"$out"
+  check "$shell: Qt upgrade: the rebuild of the style's package, as the login notice names it" \
+    grep -qF 'rebuild it (for example yay -S --rebuild plasma-fusion-style)' <<<"$out"
   check "$shell: Qt upgrade: what the login check does meanwhile" \
     grep -qx '  Plasma Fusion login check keeps the widget style on Breeze' <<<"$out"
   check "$shell: Qt upgrade: decoration and navigation (Qt in their records too) not named" \
@@ -95,6 +106,11 @@ for shell in "${shells[@]}"; do
   out=$(run)
   check "$shell: everything upgraded: three parts, each once" \
     [ "$(grep -c 'was built against' <<<"$out")" = 3 ]
+  check "$shell: everything upgraded: rebuild the decoration package" grep -qF \
+    'rebuild it (for example yay -S --rebuild plasma-fusion-decoration)' <<<"$out"
+  # pacman's environment does not move the records: only the argument does.
+  check "$shell: PF_REBUILD_ROOT in the environment is ignored" [ -z "$(PF_REBUILD_ROOT=$BASE/root \
+    PATH="$BASE/bin:$PATH" $shell "$SCRIPT" "$BASE/matching")" ]
 
   rm -f "$REC/style"
   versions 6.8.4 6.8.4 6.11.3 6.33.0
