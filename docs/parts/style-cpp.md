@@ -148,7 +148,7 @@ Every place that decides whether `PlasmaFusion` may be used (the login check, `f
 
 The bash scripts share one function, `kf_at_least`, kept identical in the three
 (`tools/tests/gate_style_test.sh` compares them); the pacman hook uses pacman's `vercmp` and says
-nothing about KConfig when `vercmp` is missing.
+nothing about KConfig when `vercmp` is missing or gives no answer (-1, 0 or 1).
 
 ## Activation, fallback, and safety
 

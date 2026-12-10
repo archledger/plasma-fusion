@@ -8,10 +8,10 @@
 # signed release tag. The compiled parts use KWin's and KDecoration's API of the installed Plasma,
 # and the widget style is used only with the Qt it was built against and with that KDE Frameworks
 # release or a later one of the same major version. After a kwin, kdecoration or qt6-base update,
-# or a kconfig older than the style's build, a pacman hook names each part due for a rebuild with
-# its own split package (yay -S --rebuild plasma-fusion-style, for example; a helper may install
-# only the packages it is given). Until then the Plasma Fusion login check keeps the version-bound
-# parts off and the style Breeze.
+# or a kconfig older than the style's build or of another major version, a pacman hook names each
+# part due for a rebuild with its own split package (yay -S --rebuild plasma-fusion-style, for
+# example; a helper may install only the packages it is given). Until then the Plasma Fusion login
+# check keeps the version-bound parts off and the style Breeze.
 pkgbase=plasma-fusion
 pkgname=(plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook
          plasma-fusion-copytext plasma-fusion-style)
