@@ -9,6 +9,7 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import org.kde.plasma.extras as PlasmaExtras
 import "components"
+import "components/FusionConfigWrite.js" as ConfigWrite
 import "../code/notifications.js" as Notes
 
 // The Notification Centre in tablet posture (TABLET2 S1): the notification history on its own
@@ -135,8 +136,8 @@ FocusScope {
         if (!/^[A-Za-z0-9._-]+$/.test(desktopEntry)) {
             return;
         }
-        backend.run("kwriteconfig6 --file plasmanotifyrc --group Applications --group " + desktopEntry
-                    + " --key " + key + (on ? " --delete" : " --type bool false") + " --notify");
+        backend.run(ConfigWrite.command(["--file", "plasmanotifyrc", "--group", "Applications", "--group", desktopEntry,
+                                         "--key", key].concat(on ? ["--delete"] : ["--type", "bool", "false"])));
         console.info("quicksettings: notifications from " + desktopEntry + ": " + key + " " + (on ? "on" : "off"));
     }
     property int menuRow: -1

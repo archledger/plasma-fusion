@@ -70,6 +70,20 @@ CLICK_ACTION=MouseButton,273   # BTN_RIGHT
 say() { printf '%s\n' "$*"; }
 note() { printf '  %s\n' "$*"; }
 die() { printf 'pen-defaults: %s\n' "$*" >&2; exit 1; }
+# kcminputrc keys KWin follows: plasma-fusion-config-write, which writes as kwriteconfig6 does and
+# makes sure the change notification reaches the bus (docs/parts/config-write.md; kwriteconfig6's
+# own is lost when its process exits first, issue 291). From where the setup puts its helpers
+# (fusion-config.sh, HELPER_DIRS), else the one in this source tree, else kwriteconfig6 --notify
+# with the same arguments (still written; only the notification can be lost).
+config_write() {
+  local d
+  for d in "$HOME/.local/libexec/plasma-fusion" /usr/local/libexec/plasma-fusion /usr/libexec/plasma-fusion \
+    /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion "$(dirname -- "$0")/../../packages/config-write"; do
+    [ -x "$d/plasma-fusion-config-write" ] && { "$d/plasma-fusion-config-write" "$@"; return; }
+  done
+  printf 'pen-defaults: plasma-fusion-config-write is not installed: written with kwriteconfig6\n' >&2
+  kwriteconfig6 --notify "$@"
+}
 KWIN=org.kde.KWin
 DEV_ROOT=/org/kde/KWin/InputDevice
 DEV_IF=org.kde.KWin.InputDevice
@@ -100,22 +114,22 @@ if [ -n "$RESTORE" ]; then
   [ -f "$RESTORE/keys" ] || die "$RESTORE is not a pen backup"
   say "Restore from $RESTORE"
   # Each line: <unset|set> TAB <group path joined by />, TAB <key> TAB <old value>. Written back with
-  # --notify so KWin (button rebinds, SyncWithMouse) picks the old values up at once.
+  # config_write so KWin (button rebinds, SyncWithMouse) picks the old values up at once.
   while IFS=$'\t' read -r state gpath key value; do
     args=()
     IFS=/ read -r -a groups <<<"$gpath"
     for g in "${groups[@]}"; do args+=(--group "$g"); done
     if [ "$state" = unset ]; then
       note "kcminputrc ${gpath} $key: delete"
-      kwriteconfig6 --notify --file kcminputrc "${args[@]}" --key "$key" --delete
+      config_write --file kcminputrc "${args[@]}" --key "$key" --delete
     else
       note "kcminputrc ${gpath} $key: -> $value"
-      kwriteconfig6 --notify --file kcminputrc "${args[@]}" --key "$key" "$value"
+      config_write --file kcminputrc "${args[@]}" --key "$key" "$value"
     fi
   done <"$RESTORE/keys"
   # The click button and the one-pointer setting may have been changed since, from the pen menu's
   # settings page (PEN.md 3.4): both go back to the backup's kcminputrc copy (deleted when it had
-  # none), with --notify so KWin drops a live rebind at once.
+  # none), with config_write so KWin drops a live rebind at once.
   [ -n "$PEN_NAME" ] || PEN_NAME=$(cat "$RESTORE/pen-name" 2>/dev/null || echo "$LIBWACOM_DEVICE")
   for spec in "ButtonRebinds/TabletTool/$PEN_NAME:$CLICK_CODE" "Tablet:SyncWithMouse"; do
     gpath=${spec%:*} key=${spec##*:} args=()
@@ -127,10 +141,10 @@ if [ -n "$RESTORE" ]; then
     [ "$cur" != "$old" ] || continue
     if [ -z "$old" ]; then
       note "kcminputrc $gpath $key: delete"
-      kwriteconfig6 --notify --file kcminputrc "${args[@]}" --key "$key" --delete
+      config_write --file kcminputrc "${args[@]}" --key "$key" --delete
     else
       note "kcminputrc $gpath $key: -> $old"
-      kwriteconfig6 --notify --file kcminputrc "${args[@]}" --key "$key" "$old"
+      config_write --file kcminputrc "${args[@]}" --key "$key" "$old"
     fi
   done
   if [ -f "$RESTORE/libwacom.absent" ]; then
@@ -186,7 +200,7 @@ set_key() { # $1 group path joined by "/", $2 key, $3 value
   else
     printf 'set\t%s\t%s\t%s\n' "$gpath" "$key" "$cur" >>"$BACKUP/keys"
   fi
-  kwriteconfig6 --notify --file kcminputrc "${args[@]}" --key "$key" "$value"
+  config_write --file kcminputrc "${args[@]}" --key "$key" "$value"
 }
 
 set_key "ButtonRebinds/TabletTool/$PEN_NAME" "$CLICK_CODE" "$CLICK_ACTION"

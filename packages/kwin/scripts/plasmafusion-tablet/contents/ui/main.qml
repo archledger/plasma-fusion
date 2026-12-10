@@ -33,8 +33,8 @@ import "TopBar.js" as TopBar
 // - Disabling the script (the kill switch) leaves tablet mode for the windows first.
 //
 // Settings: kwinrc [Script-plasmafusion-tablet] (contents/config/main.xml). Other parts write
-// them with kwriteconfig6 --notify and then invoke the shortcut "Plasma Fusion: Tablet Window
-// Mode", which re-reads them. No timers run while idle.
+// them (plasma-fusion-config-write, the settings module) and then invoke the shortcut "Plasma
+// Fusion: Tablet Window Mode", which re-reads them. No timers run while idle.
 //
 // The top bar for the island (board Island.dc.html, TopBar.js): a top bar that hides is hidden by
 // KWin, and only KWin's scripts see it; its state goes to the live chips of its screen.
@@ -834,7 +834,7 @@ Item {
 
     // ---------------------------------------------------------------- shortcut and edges
 
-    // Other parts change WindowMode or DockHiding with kwriteconfig6 --notify, then invoke this.
+    // Other parts change WindowMode, DockHiding or TentPosture, then invoke this.
     ShortcutHandler {
         name: "Plasma Fusion: Tablet Window Mode"
         text: "Plasma Fusion: Apply Tablet Window Mode"

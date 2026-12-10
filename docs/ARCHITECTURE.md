@@ -69,6 +69,7 @@ files: icon themes ([`parts/icons.md`](parts/icons.md)), cursor themes
 | Charge-limit helper and polkit action | `packages/power/charge-limit` | pkexec, from quick settings | [`charge-limit.md`](parts/charge-limit.md) |
 | On-screen keyboard keys, per-app fixes | `packages/keyboard`, `packages/compat` | fusion-config.sh, the apps | [`keyboard.md`](parts/keyboard.md), [`compat.md`](parts/compat.md) |
 | Saved app pairs helper | `packages/apppairs` | the app switcher, the home screen | [`apppairs.md`](parts/apppairs.md) |
+| Settings writer (a setting the running session follows, and its change notification) | `packages/config-write` | quick settings, the pen menu, the dock, the power tiers, the setup tools | [`config-write.md`](parts/config-write.md) |
 
 ### Compiled parts
 

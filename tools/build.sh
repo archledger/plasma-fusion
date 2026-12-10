@@ -13,7 +13,9 @@
 # durations, endless loops, animations without a duration; EFFECTS.md 6.2), a11y-lint.py
 # (interactive items without an accessible name; GAPS.md G25), id-scope-lint.py (an id used
 # outside the component that declares it, a ReferenceError at run time) and qml-compile.sh (every
-# QML and JavaScript source file compiles with this machine's Qt; skipped without its compiler).
+# QML and JavaScript source file compiles with this machine's Qt; skipped without its compiler),
+# then config-notify-lint.py over what the packages install (no setting written with kwriteconfig6
+# --notify, which loses its change notification; docs/parts/config-write.md).
 # PF_LINTS=fail (default: stop on a finding), warn (list the findings, build anyway) or off.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -34,6 +36,8 @@ case "$lints" in
     python3 "$ROOT/tools/checks/id-scope-lint.py" "${flag[@]}" "$ROOT/packages" || failed=1
     python3 "$ROOT/tools/checks/calendar-tile.py" "${flag[@]}" "$ROOT/packages" || failed=1
     bash "$ROOT/tools/checks/qml-compile.sh" "${flag[@]}" "$ROOT/packages" || failed=1
+    # Its own scope: what the packages install, the setup tools and the packaging too.
+    python3 "$ROOT/tools/checks/config-notify-lint.py" "${flag[@]}" || failed=1
     [ "$failed" = 0 ] || { echo "build.sh: the checks found problems (PF_LINTS=$lints); nothing was built" >&2; exit 1; }
     ;;
   *) echo "build.sh: PF_LINTS must be warn, fail or off (not '$lints')" >&2; exit 2 ;;

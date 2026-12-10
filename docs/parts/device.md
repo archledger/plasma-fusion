@@ -454,8 +454,9 @@ In addition to what `gate.md` describes, for the chosen backup and every later r
 3. user services: stopped in this session's own manager (`plasma-fusion-powerfx` gives the
    power-tier values back in `ExecStopPost=... --apply full`); without a manager its program runs
    `--apply full` itself;
-4. the backup's `[Wayland] InputMethod` told to KWin with `kwriteconfig6 --notify` (a restored file
-   alone does not start or stop the keyboard);
+4. the backup's `[Wayland] InputMethod` told to KWin with `plasma-fusion-config-write`
+   (docs/parts/config-write.md; `kwriteconfig6 --notify`, whose notification can be lost, where it
+   is not installed; a restored file alone does not start or stop the keyboard);
 5. files: `~/.config` as listed in the manifest (layout, plasmashellrc, kwinrc, fonts.conf, the
    portal env file, units and their links) and the new `present-file`/`absent-file` entries below
    `$HOME` (`~/.local/share/kglobalaccel/org.plasmafusion.notifications.desktop`,

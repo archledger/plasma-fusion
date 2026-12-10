@@ -18,13 +18,17 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT=$HERE/../plasma-fusion-powerfx
 W=${1:?work directory}
 [ -e "$W" ] && { echo "$W exists; give a new directory" >&2; exit 2; }
-for t in dbus-daemon busctl gdbus kwriteconfig6 node python3; do
+for t in dbus-daemon dbus-monitor busctl gdbus kwriteconfig6 node python3; do
   command -v "$t" >/dev/null || { echo "offline.sh needs $t" >&2; exit 2; }
 done
 python3 "$HERE/monitor-scope.py" || exit 1
 python3 "$HERE/monitor_read_test.py" || exit 1
 mkdir -p "$W/home/.config" "$W/run" "$W/bin" && chmod 700 "$W/run"
 W=$(cd "$W" && pwd)
+# The settings writer where the per-user setup puts it (the script looks next to itself first, then
+# there): the animation factor and the tier go through it (docs/parts/config-write.md).
+install -D -m 0755 "$HERE/../../config-write/plasma-fusion-config-write" \
+  "$W/home/.local/libexec/plasma-fusion/plasma-fusion-config-write"
 N=0 FAIL=0
 ok() { N=$((N + 1)); echo "ok $N $1"; }
 nok() { N=$((N + 1)); FAIL=$((FAIL + 1)); echo "not ok $N $1"; }
@@ -189,10 +193,25 @@ check "LighterOnCritical=false: intervals still x4" [ "$(cfg 30 General powerTie
 kwc --file plasmafusionrc --group Power --key LighterOnCritical true
 pfx --apply full 2>>"$W/stderr.log"
 kwc --file plasmafusionrc --group Power --key ShorterAnimationsOnCritical true
+# Plasma's units follow the factor through KConfig's change notification: each change sends it.
+"${E[@]}" dbus-monitor --address "$SES" "type='signal',interface='org.kde.kconfig.notify',path='/kdeglobals'" \
+  "type='signal',interface='org.plasmafusion.OfflineTest'" >"$W/kdeglobals.mon" 2>/dev/null & NOTIFYMON=$!
+PIDS+=("$NOTIFYMON")
+# The monitor subscribes some time after it starts, and misses what comes before: probes until it
+# has recorded one.
+monitor_ready() {
+  "${E[@]}" busctl --user -- emit /org/plasmafusion/OfflineTest org.plasmafusion.OfflineTest Probe >/dev/null 2>&1
+  grep -q 'member=Probe' "$W/kdeglobals.mon"
+}
+check "the bus monitor started (a probe recorded)" wait_for 10 monitor_ready
+factor_notes_are() { [ "$(grep -c 'array of bytes "AnimationDurationFactor"' "$W/kdeglobals.mon")" = "$1" ]; }
 pfx --apply critical 2>>"$W/stderr.log"
 check "ShorterAnimationsOnCritical: factor 0.75" [ "$(rc_get kdeglobals KDE AnimationDurationFactor)" = 0.75 ]
+check "ShorterAnimationsOnCritical: the session bus is told" wait_for 5 factor_notes_are 1
 pfx --apply full 2>>"$W/stderr.log"
 check "ShorterAnimationsOnCritical: kdeglobals byte for byte as before" cmp -s "$W/kdeglobals.orig" "$W/home/.config/kdeglobals"
+check "ShorterAnimationsOnCritical: the way back is told too" wait_for 5 factor_notes_are 2
+kill "$NOTIFYMON" 2>/dev/null
 kwc --file kdeglobals --group KDE --key AnimationDurationFactor 0.5
 cp "$W/home/.config/kdeglobals" "$W/kdeglobals.half"
 pfx --apply critical 2>>"$W/stderr.log"

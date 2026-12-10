@@ -32,6 +32,18 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   same signature. The test sessions now send the notification with `busctl`, and a session check
   switches Reduce Motion on in fresh sessions against the drift (#289). The same writer in shipped
   controls is #291.
+- **Setting changes reach the running session (#291):** quick settings, the pen menu, the dock, the
+  power tiers and the setup tools wrote the settings KWin and Plasma follow live (tablet mode, the
+  on-screen keyboard, Night Light, full-screen apps, pen buttons, notification pop-ups, the
+  animation speed) with `kwriteconfig6 --notify`. Its change notification can be lost when its CPU
+  is busy: the file had the new value, but KWin or Plasma kept the old one until they read it
+  again. On a CPU shared with a busy loop it lost between a quarter and four fifths of them in our
+  runs, and 20 of 160 and 14 of 100 in the release VMs.
+  - They now write with `plasma-fusion-config-write`, which writes the same file and sends the same
+    notification with `busctl`, flushed before it exits.
+  - Where the helper is missing (a partial build, or a per-user widget over an older package), they
+    fall back to `kwriteconfig6 --notify` and say so, instead of not writing at all.
+  - A build check fails on any other `kwriteconfig6 --notify` in shipped code.
 
 ## 0.9.0 (2026-12-09)
 

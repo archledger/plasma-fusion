@@ -41,6 +41,10 @@ rm -rf "$DEST"
 mkdir -p "$DEST"
 cp -r "$SRC/metadata.json" "$SRC/contents" "$DEST/"
 bash "$ROOT/tools/build-lib/shared-qml.sh" install "$SRC" "$DEST/contents/ui/components"
+# The settings writer's command (docs/parts/config-write.md; an import a QML engine only fails on at
+# run time).
+test -f "$DEST/contents/ui/components/FusionConfigWrite.js" ||
+  { echo "quicksettings: FusionConfigWrite.js was not installed" >&2; exit 1; }
 find "$DEST" -type d -exec chmod 0755 {} +
 find "$DEST" -type f -exec chmod 0644 {} +
 echo "quicksettings: $(find "$DEST" -type f | wc -l) files in ${DEST#"$STAGE"/}"

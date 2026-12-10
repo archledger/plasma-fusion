@@ -57,7 +57,10 @@ LIB=$BASE/lib.sh
   grep -m1 '^K_SPACE=' "$TOOL" || true
   grep -m1 '^SNAP_CYCLE=' "$TOOL" || true
   grep -m1 '^SNAP_CYCLE_KEYS_VERSION=' "$TOOL" || true
-  extract note keyname install_text shortcut_get shortcut_set shortcut_add shortcut_remove key_holders \
+  # set_key writes through config_write: the source tree's plasma-fusion-config-write, never an
+  # installed copy.
+  echo "HELPER_DIRS=() HERE=$(printf %q "$(cd "$HERE/.." && pwd)")"
+  extract note helper_path config_write keyname install_text shortcut_get shortcut_set shortcut_add shortcut_remove key_holders \
     shortcut_claim register_command_component command_key_present notify_desktop ensure_notify_shortcut clipboard_desktop \
     ensure_clipboard_shortcut read_key show set_key apply_clipboard_key_upgrade package_dir snap_script_reload snap_script_start snap_probe_registered \
     apply_snap_cycle_keys snap_cycle_actions_registered directional_key_owned_by apply_directional_key migrate_vertical_key

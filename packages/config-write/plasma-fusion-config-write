@@ -1,0 +1,117 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Write one setting as `kwriteconfig6 --notify` does, and make sure its change notification reaches
+# the session bus (docs/parts/config-write.md).
+#
+#   plasma-fusion-config-write [--file FILE] [--group GROUP]... --key KEY [--type TYPE]
+#                              (--delete | [--] VALUE)
+#
+# The options are kwriteconfig6's without --notify (FILE defaults to kdeglobals and GROUP to KDE,
+# as there); they are handed to kwriteconfig6 unchanged, so the file gets exactly what it wrote
+# before. When that write changed the file, this sends the signal KConfig would have sent
+# (KConfig 6.32 KConfig::sync, notifyClients): org.kde.kconfig.notify ConfigChanged, signature
+# a{saay}, body {GROUP: [KEY]} with nested groups joined by U+001D, on the object path "/FILE" with
+# every character outside [A-Za-z0-9_/] as "_" (kconfigDBusSanitizePath). An absolute FILE goes to
+# kwriteconfig6 as given, unchecked, and its exit status is kwriteconfig6's; it and a write that
+# left the file as it was send nothing, as KConfig does.
+#
+# Why: KConfig hands its signal to Qt D-Bus's sending thread and kwriteconfig6 exits right after
+# the write, so a signal that thread has not sent yet is lost, and KWin, plasmashell and every
+# other KConfigWatcher keep the old value (issue 291, archhost: 46 of 60 sent, 14 lost, with the
+# writer on a core shared with a busy loop). busctl writes its message before it exits.
+#
+# Exit status: 2 for a usage error this helper finds itself, before anything is written (an option
+# it does not take, no --key, no value or more than one, a value with --delete, a relative FILE it
+# does not support); otherwise kwriteconfig6's (0 written; 2 not writable or an empty group).
+# Without a session bus nothing is sent; when there is one and sending fails, that is said on
+# standard error and the status stays 0: the setting is written.
+set -euo pipefail
+
+me=plasma-fusion-config-write
+usage() {
+  echo "$me: $1" >&2
+  echo "usage: $me [--file FILE] [--group GROUP]... --key KEY [--type TYPE] (--delete | [--] VALUE)" >&2
+  exit 2
+}
+
+file='' key='' have_key=0 delete=0
+groups=() values=()
+args=("$@")
+while [ $# -gt 0 ]; do
+  case $1 in
+    --file | --group | --key | --type)
+      [ $# -ge 2 ] || usage "$1 needs a value"
+      case $1 in
+        --file) file=$2 ;;
+        --group) groups+=("$2") ;;
+        --key) key=$2 have_key=1 ;;
+      esac
+      shift 2
+      ;;
+    --delete) delete=1; shift ;;
+    --) shift; values+=("$@"); break ;;
+    -?*) usage "unknown option $1" ;;
+    *) values+=("$1"); shift ;;
+  esac
+done
+[ "$have_key" = 1 ] || usage "--key is required"
+if [ "$delete" = 1 ]; then
+  [ "${#values[@]}" = 0 ] || usage "--delete takes no value"
+else
+  [ "${#values[@]}" = 1 ] || usage "one value is required (use '' for an empty one)"
+fi
+file=${file:-kdeglobals}
+[ "${#groups[@]}" -gt 0 ] || groups=(KDE)
+# KConfig never notifies an absolute path: only the write, and its exit status is kwriteconfig6's
+# ("exit" gives the last command's, also without set -e). Not exec: that would skip a kwriteconfig6
+# shell function, which the device tests export to make a write fail.
+case $file in /*) kwriteconfig6 "${args[@]}"; exit ;; esac
+
+# The object path KConfig notifies: "/FILE" with every character outside [A-Za-z0-9_/] as "_".
+# KConfig replaces per UTF-16 unit, which cannot be matched reliably here outside ASCII (no caller
+# needs it), and a "//" or a trailing "/" gives no valid path at all. The C locale keeps the
+# ranges byte-wise; it is local, so kwriteconfig6 runs in the caller's locale.
+object_path() {
+  local LC_ALL=C
+  case $file in
+    */ | *//* | *[!\ -~]*) return 1 ;;
+  esac
+  path=/$file
+  path=${path//[!A-Za-z0-9_\/]/_}
+}
+object_path || usage "file name '$file' is not supported (ASCII, no '//', no trailing '/')"
+
+# KConfig's local file (QStandardPaths::writableLocation(GenericConfigLocation): XDG_CONFIG_HOME
+# when it is absolute, else ~/.config).
+config_home=${XDG_CONFIG_HOME:-}
+case $config_home in /*) ;; *) config_home=$HOME/.config ;; esac
+target=$config_home/$file
+
+# What a KConfig write changes: a new file (QSaveFile), the same file rewritten (one the user does
+# not own) or no file (its last key deleted). Inode, size, change time and contents.
+snapshot() {
+  [ -e "$target" ] || return 0
+  stat -L -c '%i %s %z' -- "$target" 2>/dev/null || true
+  cksum 2>/dev/null <"$target" || true
+}
+before=$(snapshot)
+kwriteconfig6 "${args[@]}"
+[ "$(snapshot)" != "$before" ] || exit 0
+# Without a session bus (outside a session, as kwriteconfig6 --notify there) nothing runs that
+# could be told; busctl --user looks for it the same way.
+[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] || exit 0
+
+group=${groups[0]}
+for g in "${groups[@]:1}"; do group+=$'\035'$g; done
+# shellcheck disable=SC2207 # od prints one decimal number per byte and nothing else
+bytes=($(printf '%s' "$key" | od -An -v -tu1))
+# "--" before the verb ends busctl's options also where POSIXLY_CORRECT stops option parsing at
+# the verb: then "emit -- PATH" made "--" the object path (busctl of systemd 255 and 259:
+# "Failed to create bus message: Invalid argument"; 261 and 262 accept both).
+if ! busctl --user -- emit "$path" org.kde.kconfig.notify ConfigChanged 'a{saay}' \
+  1 "$group" 1 "${#bytes[@]}" "${bytes[@]}"; then
+  echo "$me: $file [${groups[*]}] $key is written, but the session bus was not told" >&2
+fi
+exit 0

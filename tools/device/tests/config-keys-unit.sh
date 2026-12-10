@@ -37,7 +37,10 @@ LIB=$BASE/lib.sh
 {
   grep -m1 '^UNSET=' "$TOOL"
   grep -m1 '^OSK_DESKTOP=' "$TOOL"
-  extract note read_key show set_key managed_key upgrade_log keyboard_policy_touch migrate_lock_notifications install_config make_backup cpp_style_installed style_record style_pkg_version style_abi_ok apply_widget_style
+  # set_key writes through config_write: the source tree's plasma-fusion-config-write, never an
+  # installed copy.
+  echo "HELPER_DIRS=() HERE=$(printf %q "$(cd "$HERE/.." && pwd)")"
+  extract note helper_path config_write read_key show set_key managed_key upgrade_log keyboard_policy_touch migrate_lock_notifications install_config make_backup cpp_style_installed style_record style_pkg_version style_abi_ok apply_widget_style
   echo 'BACKUP_FILES=(kdeglobals kwinrc) BACKUP_DIRS=(kdedefaults) BACKUP_HOME=()'
   echo 'UPGRADE_LOG=()'
 } >"$LIB"
@@ -252,6 +255,9 @@ for failure in failed-write ignored-write failed-marker ignored-marker failed-le
         "$native_write" "$@"
       }
     fi
+    # set_key writes through plasma-fusion-config-write, a bash script of its own: exported, the
+    # stand-in is its kwriteconfig6 too.
+    if declare -F kwriteconfig6 >/dev/null; then export -f kwriteconfig6; export native_write failure; fi
     status=0
     migrate_lock_notifications >/dev/null || status=$?
     printf "%s|" "$status"
@@ -333,6 +339,7 @@ privacy_install_case() {
     fi
     if [ "$2" = retry ]; then
       kwriteconfig6() { return 1; }
+      export -f kwriteconfig6 # also the one plasma-fusion-config-write runs (set_key)
       status=0
       run_migration_step "$3" >/dev/null || status=$?
       test "$status" = 1
@@ -419,6 +426,8 @@ for default_change in removed enabled ignored-write; do
       kwriteconfig6() {
         [[ $* != *LockNotificationGroupsVersion* ]] || "$native_write" "$@"
       }
+      export -f kwriteconfig6 # also the one plasma-fusion-config-write runs (set_key)
+      export native_write
     fi
     status=0
     migrate_lock_notifications >/dev/null || status=$?

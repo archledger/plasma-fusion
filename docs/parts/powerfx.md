@@ -30,7 +30,7 @@ the ThinkPad's UPower says "low" (3) at 20 % (`UsePercentageForPolicy=true`, `Pe
 | KWin blur (`kwinrc [Plugins] blurEnabled` + `unloadEffect`) | the user's | the user's | off, with `LighterOnCritical` |
 | Dock `magnify` | the user's | the user's | false, with `LighterOnCritical` |
 | `glass` of the Fusion dock, system card, quick settings, launcher | the user's | the user's | `solid`, with `LighterOnCritical` |
-| `kdeglobals [KDE] AnimationDurationFactor` | the user's | the user's | at most 0.75, only with `ShorterAnimationsOnCritical` (0 stays 0, never longer) |
+| `kdeglobals [KDE] AnimationDurationFactor` | the user's | the user's | at most 0.75, only with `ShorterAnimationsOnCritical` (0 stays 0, never longer); written with `plasma-fusion-config-write` (docs/parts/config-write.md), whose change notification Plasma's and KWin's animation speed follow even with this service at `Nice=10` on a busy CPU, where `kwriteconfig6 --notify` lost it |
 | Blur strength, noise, saturation | never touched | | |
 
 Options (plasmafusionrc `[Power]`, written by the settings module): `LighterOnCritical` (default
@@ -142,7 +142,7 @@ monitors); `Restart=on-failure`, `RestartSec=5`; `Slice=background.slice`, `Nice
 
 | Key | Meaning |
 |---|---|
-| `Tier` | tier applied (written with `--notify`, for the settings module and quick settings) |
+| `Tier` | tier applied (written with `plasma-fusion-config-write`, which notifies the settings module and quick settings) |
 | `ShellTier`, `ShellLighter` | tier and light flag applied to the widgets (lag `Tier` while plasmashell is away) |
 | `UserDockMagnify`, `UserGlass` | while overridden: the user's dock magnification (first dock; the settings page shows it) and glass level (registry keys) |
 | `PageGlass`, `PageDockMagnify` | written by the settings module while critical: the page's choice, given back instead of the remembered values, then removed |
@@ -183,7 +183,7 @@ settings.
 | Test | Where | Result |
 |---|---|---|
 | `packages/powerfx/tests/widgets.test.js`: the widget script against `fake-shell.js` (the scripting API as plasma-workspace 6.7.5 implements it): writes per tier, remembering, giving back, user changes, flag changes, new widgets, the settings page's Glass and magnification chosen while critical, plan mode | laptop, node; also run by 85-powerfx.sh | 19/19 (0.5.0) |
-| `packages/powerfx/tests/offline.sh`: two private buses, `mock-power.py` (UPower, power profiles), `mock-session.py` (KWin effects, plasmashell via `fake-shell.js`), throw-away HOME: 14-case tier table, `--apply` each tier, kwinrc and kdeglobals byte for byte after full, options, user changes, the settings page's choices while critical (widgets, magnification, blur back after Reduced and after an earlier Solid), missing plasmashell (exit 3, log-out case, next start), the running service (events, coalescing, plasmashell restart with a new dock, reload, UPower away and back, SIGTERM, dying bus), memory, CPU | laptop | 79/79; 0.5.0: 90 checks, 89 in the pf-ci container ("bash plus three gdbus monitor processes" fails there on the base too) |
+| `packages/powerfx/tests/offline.sh`: two private buses, `mock-power.py` (UPower, power profiles), `mock-session.py` (KWin effects, plasmashell via `fake-shell.js`), throw-away HOME: 14-case tier table, `--apply` each tier, kwinrc and kdeglobals byte for byte after full, options, user changes, the settings page's choices while critical (widgets, magnification, blur back after Reduced and after an earlier Solid), missing plasmashell (exit 3, log-out case, next start), the running service (events, coalescing, plasmashell restart with a new dock, reload, UPower away and back, SIGTERM, dying bus), memory, CPU; the capped animation factor and its way back each send kdeglobals' change notification on the session bus (issue 291) | laptop | 79/79; 0.5.0: 90 checks, 89 in the pf-ci container ("bash plus three gdbus monitor processes" fails there on the base too); issue 291: 92/92 on archhost (Arch, KConfig 6.32, Qt 6.12.1), 93/93 with the bus monitor's start probe |
 | `tests/vsession/scen-tiers.sh` (o1pw-tiers): real KWin and plasmashell with the Fusion layout, `--apply` saver/critical/full, then the service on a mock system bus | ThinkPad, 1920x1200 @4/3 | o1pw-tiers 27/29 (the 2 misses were test bugs: a function used in `bash -c`, a diff filter without KConfig group headers); after the fixes o1pw-tiers2 29/29 |
 | `tests/vsession/scen-unit.sh` (o1pw-unit2): the unit under a second `systemd --user` (sudo `systemd-run`, Delegate, the user's SELinux context) with the session's HOME and buses | ThinkPad | 21/21 |
 | `tests/vsession/scen-idle.sh` + `idle-frames.py` (o1pw-idle3): idle frames per tier, card visible, covered (Dolphin maximized), removed | ThinkPad, exclusive slot | acceptance met, table below |
@@ -226,7 +226,7 @@ Measurements (ThinkPad, private sessions):
 node packages/powerfx/tests/widgets.test.js
 python3 packages/powerfx/tests/monitor-scope.py
 python3 packages/powerfx/tests/monitor_read_test.py
-packages/powerfx/tests/offline.sh build/o1pw/off        # needs dbus-daemon, busctl, gdbus, kwriteconfig6, node, python3-gobject
+packages/powerfx/tests/offline.sh build/o1pw/off        # needs dbus-daemon, dbus-monitor, busctl, gdbus, kwriteconfig6, node, python3-gobject
 # private sessions: seed = built stage at pf-stage, tools at pf-tools, packages/powerfx/tests at pf-powerfx
 PFV_SCALE=1.3333333 build/lead/vslot.sh tools/vsession/remote.sh o1pw-tiers packages/powerfx/tests/vsession/scen-tiers.sh SEED 1920x1200 420
 PFV_SCALE=1.3333333 build/lead/vslot.sh tools/vsession/remote.sh o1pw-unit packages/powerfx/tests/vsession/scen-unit.sh SEED 1920x1200 300

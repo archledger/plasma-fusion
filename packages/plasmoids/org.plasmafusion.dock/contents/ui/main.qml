@@ -26,6 +26,7 @@ import "../code/date-timer.js" as DateTimer
 import "../code/endtask.js" as EndTask
 import "../code/menu-pick.js" as MenuPick
 import "../code/metrics.js" as Metrics
+import "FusionConfigWrite.js" as ConfigWrite
 import "FusionPairs.js" as Pairs
 import "../code/placement.js" as Placement
 
@@ -1550,7 +1551,15 @@ PlasmoidItem {
         id: executable
         engine: "executable"
         connectedSources: []
-        onNewData: (sourceName, data) => disconnectSource(sourceName)
+        onNewData: (sourceName, data) => {
+            disconnectSource(sourceName);
+            // A settings write (FusionConfigWrite.js) says on standard error what the journal
+            // should have (no helper installed, the bus not told); the dock's other commands not.
+            const err = String(data["stderr"] || "").trim();
+            if (err.length > 0 && sourceName.indexOf("plasma-fusion-config-write") >= 0) {
+                console.warn("dock: " + err);
+            }
+        }
         function run(command: string): void {
             connectSource(command);
         }
@@ -1600,8 +1609,8 @@ PlasmoidItem {
             }
             root.tentWritten = root.tentPosture ? 1 : 0;
             console.info("dock: tent posture " + root.tentPosture);
-            executable.run("kwriteconfig6 --notify --file kwinrc --group Script-plasmafusion-tablet --key TentPosture --type bool "
-                           + (root.tentPosture ? "true" : "false")
+            executable.run(ConfigWrite.command(["--file", "kwinrc", "--group", "Script-plasmafusion-tablet", "--key", "TentPosture",
+                                                "--type", "bool", root.tentPosture ? "true" : "false"])
                            + " && gdbus call --session --dest org.kde.kglobalaccel --object-path /component/kwin"
                            + " --method org.kde.kglobalaccel.Component.invokeShortcut 'Plasma Fusion: Tablet Window Mode' >/dev/null");
         }

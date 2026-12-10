@@ -94,6 +94,20 @@ helper_path() { # $1 program name: prints the first installed copy
   done
   return 1
 }
+# A setting the running session follows, written as fusion-config.sh writes it
+# (plasma-fusion-config-write, docs/parts/config-write.md): the installed helper, else the one in
+# this source tree, else kwriteconfig6 --notify with the same arguments (still written; only the
+# notification can be lost).
+config_write() {
+  local tool
+  tool=$(helper_path plasma-fusion-config-write) || tool=$HERE/../../packages/config-write/plasma-fusion-config-write
+  if [ -x "$tool" ]; then
+    "$tool" "$@"
+    return
+  fi
+  printf 'fusion-restore: plasma-fusion-config-write is not installed: written with kwriteconfig6\n' >&2
+  kwriteconfig6 --notify "$@"
+}
 
 shopt -s nullglob
 backups=("$STATE"/backup-*/)
@@ -170,7 +184,7 @@ for comp in "$NOTIFY_COMPONENT" "$CLIPBOARD_COMPONENT" "$COPYTEXT_COMPONENT"; do
 done
 
 # 1b. Pen defaults (fusion-config.sh --pen), newest run first: each pen backup holds the values from
-#     before its run; KWin reads them at once (pen-defaults.sh writes them with --notify).
+#     before its run; KWin reads them at once (pen-defaults.sh notifies it of each write).
 PEN_TOOL=
 for f in "$HERE/../pen/pen-defaults.sh" "$(dirname "$HERE")/pen/pen-defaults.sh"; do
   [ -f "$f" ] && { PEN_TOOL=$f; break; }
@@ -225,10 +239,10 @@ cur_im=$(kreadconfig6 --file "$CONFIG/kwinrc" --group Wayland --key InputMethod 
 if [ "$old_im" != "$cur_im" ]; then
   if [ "$old_im" = __plasma_fusion_unset__ ]; then
     note "kwinrc [Wayland] InputMethod: removed (the system's default keyboard)"
-    run kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod --delete
+    run config_write --file kwinrc --group Wayland --key InputMethod --delete
   else
     note "kwinrc [Wayland] InputMethod: ${old_im:-<empty>}"
-    run kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod -- "$old_im"
+    run config_write --file kwinrc --group Wayland --key InputMethod -- "$old_im"
   fi
 fi
 

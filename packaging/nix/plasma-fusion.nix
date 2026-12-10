@@ -87,6 +87,11 @@ rec {
       wrapProgram $out/libexec/plasma-fusion/plasma-fusion-charge-limit \
         --prefix PATH : ${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.systemd ]} \
         --suffix PATH : ${sw}/bin
+      # The settings writer (docs/parts/config-write.md): kwriteconfig6, then busctl for the change
+      # notification; stat, cksum and od to see whether the file changed.
+      wrapProgram $out/libexec/plasma-fusion/plasma-fusion-config-write \
+        --prefix PATH : ${lib.makeBinPath [ kdePackages.kconfig pkgs.systemd pkgs.coreutils ]} \
+        --suffix PATH : ${sw}/bin
     '';
     meta = {
       description = "Plasma Fusion: a KDE Plasma 6 desktop (themes, widgets, icons, fonts and setup tools)";

@@ -6,6 +6,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.plasma.workspace.dbus as DBus
 
 import "components"
+import "components/FusionConfigWrite.js" as ConfigWrite
 import "global"
 import "../code/power.js" as Power
 import "../code/dnd.js" as Dnd
@@ -610,9 +611,9 @@ Item {
             }
             if (!enabled) {
                 // KWin's Night Light reloads its settings through KConfigWatcher, which
-                // only hears writes made with --notify (a plain write or KWin's
-                // reconfigure() leaves it off).
-                if (!backend.run("kwriteconfig6 --notify --file kwinrc --group NightColor --key Active true")) {
+                // only hears writes that send KConfig's change notification (a plain write or
+                // KWin's reconfigure() leaves it off): plasma-fusion-config-write.
+                if (!backend.run(ConfigWrite.command(["--file", "kwinrc", "--group", "NightColor", "--key", "Active", "true"]))) {
                     backend.openSettings("kcm_nightlight", []);
                 }
                 return;
