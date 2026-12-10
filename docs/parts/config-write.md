@@ -144,7 +144,10 @@ python3 tools/checks/config-notify-lint.py
   Plasma's executable engine and the helper (value and notification); the power tiers'
   `tests/offline.sh` checks the animation factor's notification both ways; the device tests that
   run `set_key` (`config-keys-unit.sh`, `launcher-keys-unit.sh`, `shortcut-keys-unit.sh`) use the
-  source tree's helper.
+  source tree's helper. Tests that run the power tiers from the source tree (`offline.sh`, the
+  settings module's `tests/run-power-tier.sh`, ctest `kcmctl-power`) put the helper where the
+  per-user setup puts it (`~/.local/libexec/plasma-fusion` of their HOME): the script looks next to
+  itself first, then there; without it the tier is not written.
 
 ## Not covered
 

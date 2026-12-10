@@ -37,6 +37,10 @@ for tool in systemctl logger plasma-apply-lookandfeel plasma-apply-colorscheme; 
   chmod +x "$work/bin/$tool"
 done
 export PATH=$work/bin:$PATH
+# The settings writer where the per-user setup puts it: the service writes the tier the module
+# reads with it (docs/parts/config-write.md).
+install -D -m 0755 "$here/../../config-write/plasma-fusion-config-write" \
+  "$HOME/.local/libexec/plasma-fusion/plasma-fusion-config-write"
 
 # Top bar (app name, quick settings), dock (dock, launcher), a desktop with the system card.
 cat >"$work/layout.json" <<'EOF'
