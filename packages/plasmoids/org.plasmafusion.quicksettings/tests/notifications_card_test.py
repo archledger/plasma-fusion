@@ -378,13 +378,30 @@ def js(name, *args):
     return json.loads(text) if text else None
 
 
+def pointer_away():
+    # The pointer leaves the view after each click. Left where it clicked, it hovers the rows that
+    # arrive under it later (Qt Quick hovers what moves under a still pointer), and an IconButton
+    # there shows its Plasma tooltip after the hover delay: a window of its own, which the offscreen
+    # platform makes the focus window although it takes no focus (Wayland gives it none), and keeps
+    # as the focus window after it hides. The view then has no active focus item and the keys of the
+    # next keyboard check reach nothing (issue #280: the next group's Close Group arrived under the
+    # pointer that had clicked Close Group, Qt 6.12.1). Outside the view the pointer hovers nothing.
+    QTest.mouseMove(view, QPoint(-1, -1))
+
+
 def click_at(item):
     QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier,
                      QPoint(round(item["x"] + item["width"] / 2), round(item["y"] + item["height"] / 2)))
+    pointer_away()
 
 
 def focus(summary, name=""):
     QMetaObject.invokeMethod(root, "focusOn", Q_ARG("QVariant", summary), Q_ARG("QVariant", name))
+    # The keys that follow reach the view's focus item only while the view is the focus window
+    # (view.isActive() is no test of that: it is also true while its tooltip has the focus).
+    if QGuiApplication.focusWindow() is not view:
+        raise AssertionError("keys for %s of %r would not reach the view: the focus window is %r"
+                             % (name or "the card", summary, QGuiApplication.focusWindow()))
 
 
 def click(summary, name=""):
@@ -394,6 +411,7 @@ def click(summary, name=""):
     item = info(summary, name)
     point = QPoint(round(item["x"] + item["width"] / 2), round(item["y"] + item["height"] / 2))
     QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, point)
+    pointer_away()
 
 
 def start(*args):
@@ -692,6 +710,7 @@ try:
     check(True, "so does Shift+F10")
     item = info("With a menu")
     QTest.mouseClick(view, Qt.RightButton, Qt.NoModifier, QPoint(round(item["x"] + 40), round(item["y"] + 40)))
+    pointer_away()
     wait_for(lambda: root.property("menuRequests") == 3, "a right click did not ask for the card's menu")
     check(True, "and a right click")
 
