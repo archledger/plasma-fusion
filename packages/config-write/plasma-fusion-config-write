@@ -13,17 +13,18 @@
 # before. When that write changed the file, this sends the signal KConfig would have sent
 # (KConfig 6.32 KConfig::sync, notifyClients): org.kde.kconfig.notify ConfigChanged, signature
 # a{saay}, body {GROUP: [KEY]} with nested groups joined by U+001D, on the object path "/FILE" with
-# every character outside [A-Za-z0-9_/] as "_" (kconfigDBusSanitizePath). An absolute FILE and a
-# write that left the file as it was send nothing, as KConfig does.
+# every character outside [A-Za-z0-9_/] as "_" (kconfigDBusSanitizePath). An absolute FILE goes to
+# kwriteconfig6 as given, unchecked, and its exit status is kwriteconfig6's; it and a write that
+# left the file as it was send nothing, as KConfig does.
 #
 # Why: KConfig hands its signal to Qt D-Bus's sending thread and kwriteconfig6 exits right after
 # the write, so a signal that thread has not sent yet is lost, and KWin, plasmashell and every
 # other KConfigWatcher keep the old value (issue 291, archhost: 46 of 60 sent, 14 lost, with the
 # writer on a core shared with a busy loop). busctl writes its message before it exits.
 #
-# Exit status: 2 for a usage error this helper finds itself, before anything is written (an
-# option it does not take, no --key, no value or more than one, a value with --delete, a FILE
-# it does not support); otherwise kwriteconfig6's (0 written; 2 not writable or an empty group).
+# Exit status: 2 for a usage error this helper finds itself, before anything is written (an option
+# it does not take, no --key, no value or more than one, a value with --delete, a relative FILE it
+# does not support); otherwise kwriteconfig6's (0 written; 2 not writable or an empty group).
 # Without a session bus nothing is sent; when there is one and sending fails, that is said on
 # standard error and the status stays 0: the setting is written.
 set -euo pipefail
@@ -63,8 +64,8 @@ else
 fi
 file=${file:-kdeglobals}
 [ "${#groups[@]}" -gt 0 ] || groups=(KDE)
-# KConfig never notifies an absolute path: only the write.
-case $file in /*) kwriteconfig6 "${args[@]}"; exit 0 ;; esac
+# KConfig never notifies an absolute path: only the write, and its exit status is kwriteconfig6's.
+case $file in /*) exec kwriteconfig6 "${args[@]}" ;; esac
 
 # The object path KConfig notifies: "/FILE" with every character outside [A-Za-z0-9_/] as "_".
 # KConfig replaces per UTF-16 unit, which cannot be matched reliably here outside ASCII (no caller

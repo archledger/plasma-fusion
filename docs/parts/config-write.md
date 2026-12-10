@@ -69,10 +69,11 @@ Without a session bus (outside a session) nothing is sent, as with kwriteconfig6
 fails on a bus that is there is reported on standard error. Exit status: 2 for a usage error the
 helper finds itself, before anything is written: an option it does not take, no `--key`
 (kwriteconfig6: nothing written, 0), no value (kwriteconfig6: 1) or more than one (kwriteconfig6
-writes the first), a value with `--delete`, a FILE outside ASCII, with `//` or a trailing `/`
-(KConfig would derive a path the helper cannot match, or none). Otherwise it is kwriteconfig6's: 0
-written, 2 not writable or an empty group. A helper that is there but fails is not followed by the
-fallback below.
+writes the first), a value with `--delete`, a relative FILE outside ASCII, with `//` or a trailing
+`/` (KConfig would derive a path the helper cannot match, or none). An absolute FILE is not checked:
+it goes to kwriteconfig6 as given, before those checks, and nothing is sent. Otherwise it is
+kwriteconfig6's: 0 written, 2 not writable or an empty group. A helper that is there but fails is
+not followed by the fallback below.
 
 Two writers changing the same file at the same moment can make one of them send a notification for
 its unchanged key as well; a reader then reads the file again for nothing.
@@ -153,22 +154,24 @@ tools/checks/tests/run.sh
 ```
 
 - `notify_identity_test.py` (about 11 s; its own private bus, throw-away HOME; needs dbus-daemon,
-  dbus-monitor, busctl, kwriteconfig6): 32 cases. Every kind of write the callers make, the kinds
-  KConfig sends nothing for, a key that a configuration directory below the user's has
-  (`XDG_CONFIG_DIRS`, as `~/.config/kdedefaults` in a Plasma session: its own value written,
-  nothing written and nothing sent; deleted, written as `KEY[$d]` and sent; changed, sent) and the
-  write with `POSIXLY_CORRECT` set, each from the same starting files once with
-  `kwriteconfig6 --notify` and once with the helper; the object path, interface, member, signature
-  and body bytes (dbus-monitor `--pcap`) and the files written must be the same. A reference write
-  that lost its own signal is run again (up to five times). dbus-daemon orders no messages between
-  connections, so a mark (`dbus_capture.py`) sent after a writer exits is not a sound end: an
-  expected signal is waited for (2 s), and every case's window ends with a mark, 0.2 s and a
-  second mark (most of the 11 s), which narrows the chance that a late signal of a write that
-  should send nothing goes unseen but cannot rule it out. The monitor counts as started once one
-  of the marks it is sent until then is recorded. 32/32 on archhost (KConfig 6.32, systemd 262)
-  and in containers of Fedora 44 (systemd 259), Debian testing (262), Ubuntu 26.10 (KConfig 6.29,
-  systemd 261) and KDE neon (255); with the earlier `busctl --user emit -- PATH` the
-  `POSIXLY_CORRECT` case fails on Fedora 44 and neon.
+  dbus-monitor, busctl, kwriteconfig6): 33 cases. Every kind of write the callers make, the kinds
+  KConfig sends nothing for, an absolute file kwriteconfig6 cannot write (its exit status must not
+  be 0), a key that a configuration directory below the user's has (`XDG_CONFIG_DIRS`, as
+  `~/.config/kdedefaults` in a Plasma session: its own value written, nothing written and nothing
+  sent; deleted, written as `KEY[$d]` and sent; changed, sent) and the write with `POSIXLY_CORRECT`
+  set, each from the same starting files once with `kwriteconfig6 --notify` and once with the
+  helper; the object path, interface, member, signature and body bytes (dbus-monitor `--pcap`), the
+  files written and the exit status must be the same. A reference write that lost its own signal is
+  run again (up to five times). dbus-daemon orders no messages between connections, so a mark
+  (`dbus_capture.py`) sent after a writer exits is not a sound end: an expected signal is waited for
+  (2 s), and every case's window ends with a mark, 0.2 s and a second mark (most of the 11 s), which
+  narrows the chance that a late signal of a write that should send nothing goes unseen but cannot
+  rule it out. The monitor counts as started once one of the marks it is sent until then is
+  recorded. 32/32 on archhost (KConfig 6.32, systemd 262) and in containers of Fedora 44 (systemd
+  259), Debian testing (262), Ubuntu 26.10 (KConfig 6.29, systemd 261) and KDE neon (255); with the
+  earlier `busctl --user emit -- PATH` the `POSIXLY_CORRECT` case fails on Fedora 44 and neon. With
+  the unwritable absolute file, 33/33 on archhost; a helper that ends that write with `exit 0` fails
+  it.
 - `notify_delivery_test.py` (2 to 5 s): 60 writes of the animation factor, each on a CPU shared with
   a busy loop, must all reach the bus. Fails with `--writer kwriteconfig6` (numbers above).
   Timing-based like the release VMs' failures it reproduces; it does not need a quiet machine. Run

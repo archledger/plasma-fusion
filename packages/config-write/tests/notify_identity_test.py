@@ -12,17 +12,18 @@ logged-in desktop's bus and files are never used.
 Every case is one write of the kinds the shipped callers make (a plain key, nested groups, a group
 or file name with "-" and ".", --delete, --type bool, an empty value, "--" before the value, a value
 with spaces, quotes and "$") and the writes KConfig sends nothing for (the same value again,
-deleting a missing key, an absolute file); a key that a configuration directory below the user's has
-(XDG_CONFIG_DIRS, as ~/.config/kdedefaults in a Plasma session): its value written (nothing written,
-nothing sent), deleted (written as KEY[$d]) and changed; and the write with POSIXLY_CORRECT set,
-which stops the option parsing of older busctl (systemd 255, 259) at the verb. Each runs twice from
-the same starting files: with `kwriteconfig6 --notify` and with HELPER. The signals each sends
-(object path, interface, member, signature and body bytes, recorded by dbus-monitor --pcap) and the
-files each leaves must be the same. kwriteconfig6 itself sometimes loses its signal (issue 291); a
-reference write that changed the file but sent nothing is run again from the same files, up to five
-times. A write that should send a signal is waited for (2 s) before the window closes; every window
-closes with Monitor.settle(), so a late signal of a write that should send nothing is caught as far
-as that settling goes (dbus_capture's comment).
+deleting a missing key, an absolute file, and one kwriteconfig6 cannot write, which must give its
+non-zero exit status); a key that a configuration directory below the user's has (XDG_CONFIG_DIRS,
+as ~/.config/kdedefaults in a Plasma session): its value written (nothing written, nothing sent),
+deleted (written as KEY[$d]) and changed; and the write with POSIXLY_CORRECT set, which stops the
+option parsing of older busctl (systemd 255, 259) at the verb. Each runs twice from the same
+starting files: with `kwriteconfig6 --notify` and with HELPER. The signals each sends (object path,
+interface, member, signature and body bytes, recorded by dbus-monitor --pcap) and the files each
+leaves must be the same. kwriteconfig6 itself sometimes loses its signal (issue 291); a reference
+write that changed the file but sent nothing is run again from the same files, up to five times. A
+write that should send a signal is waited for (2 s) before the window closes; every window closes
+with Monitor.settle(), so a late signal of a write that should send nothing is caught as far as that
+settling goes (dbus_capture's comment).
 Needs dbus-daemon, dbus-monitor, busctl and kwriteconfig6.
 
 Prints "ok N ..." or "not ok N ..." per case; exit status 1 when one failed, 2 on a setup error.
@@ -45,7 +46,7 @@ PEN = "Wacom HID 534D Pen"
 # options]). "{CFG}" is the case's configuration directory. Options: "lower" {file: text}, files of
 # a configuration directory below the user's (XDG_CONFIG_DIRS, as ~/.config/kdedefaults in a Plasma
 # session); "local" {file: text}, the user's files as they are before the setup writes; "env",
-# more environment for the write.
+# more environment for the write; "fails", kwriteconfig6's exit status must not be 0.
 LOWER_KWINRC = "[Input]\nTabletMode=on\n"
 LOWER_KDEGLOBALS = "[KDE]\nAnimationDurationFactor=0.5\n"
 CASES = [
@@ -109,6 +110,8 @@ CASES = [
      ["--file", "kwinrc", "--group", "ScreenEdges", "--key", "TouchTarget", "--delete"], False),
     ("an absolute file: written, nothing sent", [],
      ["--file", "{CFG}/abs/absrc", "--group", "G", "--key", "K", "v"], False),
+    ("an absolute file kwriteconfig6 cannot write (its folder is a file): its exit status, nothing sent", [],
+     ["--file", "{CFG}/notadir/absrc", "--group", "G", "--key", "K", "v"], False, {"local": {"notadir": ""}, "fails": True}),
     ("POSIXLY_CORRECT in the environment (busctl of systemd 255 and 259)", [],
      ["--file", "kwinrc", "--group", "-Input", "--key", "TabletMode", "on"], True, {"env": {"POSIXLY_CORRECT": "1"}}),
     ("lower file: the value it has, not in the user's file: nothing written, nothing sent", [],
@@ -204,6 +207,8 @@ def main():
                 problems.append("files differ: %r vs %r" % (sorted(ref_files), sorted(got_files)))
             if got_status != ref_status:
                 problems.append("exit status %d, kwriteconfig6 %d" % (got_status, ref_status))
+            if opts.get("fails") and ref_status == 0:
+                problems.append("kwriteconfig6 exit status 0, expected a failure")
             shown = ", ".join("%s %s" % (s.path, dbus_capture.decode_saay(s.body)) for s in got) or "no signal"
             if problems:
                 failed += 1
