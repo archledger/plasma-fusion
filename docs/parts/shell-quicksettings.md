@@ -1416,6 +1416,15 @@ Do Not Disturb chevron moves the focus to the first choice. Test: `tests/notific
 for the menu). Not changed: links inside a notification's body are still reached with the pointer
 only (`Text.StyledText` has no keyboard navigation for links).
 
+The suite moves the pointer out of its view after each click (issue #280). Left where it clicked,
+it hovered the rows that arrived under it later, and an `IconButton` there showed its tooltip: a
+window that the offscreen platform makes the focus window (Wayland gives a tooltip no focus) and
+keeps as the focus window after it hides, so the keys of the next check reached nothing. Qt 6.12
+updates the hover of a still pointer at most every 100 ms (6.11 on every frame that changed items),
+and the next group's Close Group, under the pointer that had clicked Close Group, then stayed
+hovered for the tooltip's delay in most runs. The suite's `focus()` fails at once when the view is
+not the focus window.
+
 ## Clipboard sheet (0.5.0)
 
 The clipboard button (and its 52 px row in the sheet when the bar has no room for it, as in tablet
