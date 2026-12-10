@@ -1229,20 +1229,25 @@ join_and() {
   printf -v REPLY '%s, ' "${@:1:$#-1}"
   REPLY="${REPLY%, } and ${*: -1}"
 }
-# REPLY = what brings back a style built for another Qt or KDE Frameworks, by the package database
-# the versions come from. The AUR builds on this machine, and the package's pacman hook names the
-# rebuild in the same words (packaging/arch/plasma-fusion-rebuild). Copr rebuilds the packages
-# after a Qt update (docs/parts/ci.md); no other channel promises a build, so the others say only
-# what is needed. Two installed versions at once (Debian binaries of one source mid-upgrade, or
-# two in a Nix closure) never match one build, and no single version is the one to build for.
+# REPLY = what brings back a style built for another Qt or KDE Frameworks. An untested Plasma
+# series holds the style after any build for the installed Qt, so it waits for the same update as
+# the other parts. Otherwise it follows the package database the versions come from. The AUR
+# builds on this machine, and the package's pacman hook names the rebuild of the style's own
+# package in the same words (packaging/arch/plasma-fusion-rebuild): an AUR helper may install
+# only the split packages it is given. Copr rebuilds the packages after a Qt update
+# (docs/parts/ci.md); no other channel promises a build, so the others say only what is needed.
+# Two installed versions at once (Debian binaries of one source mid-upgrade, or two in a Nix
+# closure) never match one build, and no single version is the one to build for.
 style_way() {
   local target="$STYLE_ABI_NAME $STYLE_ABI_LIVE" one=''
   if [[ $STYLE_ABI_LIVE == *,* ]]; then
     target=it one="one $STYLE_ABI_NAME version is installed and "
   fi
-  if [ "$DB" = pacman ]; then
-    REPLY="${one}plasma-fusion is rebuilt for $target"
-    REPLY+=" (for example yay -S --rebuild plasma-fusion)"
+  if [ -n "$UNTESTED" ]; then
+    REPLY="a Plasma Fusion update that supports Plasma $UNTESTED"
+  elif [ "$DB" = pacman ]; then
+    REPLY="${one}plasma-fusion-style is rebuilt for $target"
+    REPLY+=" (for example yay -S --rebuild plasma-fusion-style)"
   elif [ "$DB" = rpm ] && [ -z "$one" ] && [ "$STYLE_ABI_NAME" = Qt ]; then
     REPLY="a Plasma Fusion update built for $target"
   else
@@ -1304,8 +1309,8 @@ queue_notification() {
       body+=" The Breeze widget style stays until $REPLY."
     else
       body+="This session uses the Breeze widget style until $REPLY."
-      # The versions still have to be recorded as tested, which fusion-config.sh does, before even
-      # a matching build is used.
+      # Unknown or changed versions hold the style until fusion-config.sh records them, even with a
+      # matching build. Changed lock-screen files do not hold it; fusion-config.sh records them too.
       if [ ${#DIFFS[@]} -gt 0 ] || [ -n "$RECORD" ] || [ -n "$LOCKWHY" ]; then
         body+=" To check, run $how."
       fi

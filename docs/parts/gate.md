@@ -205,19 +205,22 @@ sessions showed the earlier notice advising `fusion-config.sh` at the login afte
 the notification gives the style a sentence of its own: why, and what brings it back.
 
 What brings it back depends on the channel, which the check knows from the package database it
-read the versions from:
+read the versions from. With an untested Plasma series (above) the style stays held after any build
+for the installed Qt, so it waits for "a Plasma Fusion update that supports Plasma 6.8" like the
+other parts (case `s14`). Otherwise:
 
 | Database | The notice says the style stays Breeze until | Because |
 |---|---|---|
-| pacman (Arch) | "plasma-fusion is rebuilt for Qt 6.11.3 (for example yay -S --rebuild plasma-fusion)" | the AUR builds on the machine; the package's pacman hook (`packaging/arch/plasma-fusion-rebuild`) names the same rebuild after a `qt6-base` or `kconfig` upgrade |
+| pacman (Arch) | "plasma-fusion-style is rebuilt for Qt 6.11.3 (for example yay -S --rebuild plasma-fusion-style)" | the AUR builds on the machine; the style's plugin and record belong to the split package `plasma-fusion-style` (an AUR helper may install only the split packages it is given), and the package's pacman hook (`packaging/arch/plasma-fusion-rebuild`) names the same rebuild after a `qt6-base` or `kconfig` upgrade |
 | rpm, a Qt version | "a Plasma Fusion update built for Qt 6.11.3" | Copr rebuilds the packages after a Fedora Qt update (`ci.md`, "A `plasma-update` issue") |
 | rpm, a KDE Frameworks version; dpkg; Nix | "Plasma Fusion is built for KDE Frameworks 6.31.0" (or Qt) | no rebuild is promised: `RELEASING.md` promises PPA and `.deb` builds only after a KWin update, and nothing watches KDE Frameworks on Fedora. On NixOS the module builds the packages from the system's own `pkgs` at every `nixos-rebuild` (`nixos.md`), so a mismatch should not arise there |
 
 - Only the style held (once `fusion-config.sh` has recorded the new versions), on Fedora: "The
   Plasma Fusion widget style was built for Qt 6.11.2, and Qt 6.11.3 is installed. This session uses
   the Breeze widget style until a Plasma Fusion update built for Qt 6.11.3." While the versions
-  still have to be recorded (no usable record, changed versions or lock-screen files), it ends with
-  "To check, run …/fusion-config.sh.": even a matching build is used only after that.
+  still have to be recorded (no usable record or changed versions), it ends with "To check, run
+  …/fusion-config.sh.": even a matching build is used only after that. Changed lock-screen files
+  add the same sentence (fusion-config.sh records them too) but do not hold the style.
 - With other parts held for the update (the first login after a Qt update): the changed versions,
   the style's sentence, the other parts with the `fusion-config.sh` advice, then "The Breeze widget
   style stays until …". While the installed versions differ from the tested ones, only Qt is
@@ -227,8 +230,8 @@ read the versions from:
 - Two versions installed at once (Debian binaries of one source mid-upgrade, or two Qt 6 versions
   in a Nix closure, `query_versions`): "... and Qt 6.11.2 and 6.11.3 are installed at once", and
   the style stays "until one Qt version is installed and Plasma Fusion is built for it" (on Arch,
-  "plasma-fusion is rebuilt for it"): finishing the upgrade alone leaves a Qt the style was not
-  built for.
+  "plasma-fusion-style is rebuilt for it"): finishing the upgrade alone leaves a Qt the style was
+  not built for.
 - No readable record, a Qt or KDE Frameworks version the package database does not report, or an
   installed version that is not a plain upstream one (Debian's `6.11.2+really6.11.1`, which no
   build records): no version to name, so the notification keeps "To check and switch back, run
@@ -238,9 +241,10 @@ The style comes back at the first login where its record matches the installed v
 are recorded as tested. Unit tests: cases `s10` (the #284 flow on rpm: Qt update, deploy, next
 login, then a KDE Frameworks mismatch, an unreadable record and a matching rebuild), `s11` (a
 Plasma-only update asks no package database for KDE Frameworks), `s12` (only the style held while
-the versions still have to be recorded), `s13` (pacman) and the last checks of `s9` (dpkg: two Qt
-versions, `+really`). The pacman hook: `tools/tests/packages/arch-hook-unit.sh`, and `arch.sh`
-runs the installed hook against Arch's own database.
+the versions still have to be recorded), `s13` (pacman), `s14` (an untested series) and the last
+checks of `s9` (dpkg: two Qt versions, `+really`). The pacman hook:
+`tools/tests/packages/arch-hook-unit.sh`, and `arch.sh` runs the installed hook against Arch's own
+database.
 
 ### Package updates with new settings
 

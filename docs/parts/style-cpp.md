@@ -144,10 +144,11 @@ tools/sanitizers/run.sh packages/style-cpp /tmp/pf-stage2-build/style-san
   `kdeglobals [KDE] widgetStyle` to `Breeze`; matching `login` / `deploy` restores `PlasmaFusion`
   once verified while preserving any custom user style chosen during fallback. For a record that
   names another Qt or KF6, the login notification names both versions and what brings the style
-  back for the channel: a rebuild on Arch, an update on Fedora after a Qt update, otherwise a
-  build for the installed version. With two versions installed at once it asks for one version
-  and a build for it (`docs/parts/gate.md`). On Arch the package's pacman hook also names the
-  rebuild after a `qt6-base` or `kconfig` upgrade.
+  back for the channel: rebuilding `plasma-fusion-style` on Arch, an update on Fedora after a Qt
+  update, otherwise a build for the installed version; with an untested Plasma series, the update
+  that supports it. With two versions installed at once it asks for one version and a build for
+  it (`docs/parts/gate.md`). On Arch the package's pacman hook also names the rebuild after a
+  `qt6-base` or `kconfig` upgrade.
 - **Greeter (`tools/system/greeter-apply.sh`):** probes Qt 6 `styles/plasmafusionstyle.so` and
   `built-against/style` before writing `widgetStyle=PlasmaFusion` for `plasmalogin`, falling back
   to `Breeze` when absent or ABI-mismatched.

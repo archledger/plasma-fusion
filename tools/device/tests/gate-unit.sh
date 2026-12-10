@@ -1393,7 +1393,9 @@ sed -i 's/^qt6-base .*/qt6-base 6.11.3-1/' "$FB/pacman/versions"
 touch -d "@$((EPOCHSECONDS + 60))" "$ROOT/var/lib/pacman/local"
 gate login
 why_qt='The Plasma Fusion widget style was built for Qt 6.11.2, and Qt 6.11.3 is installed.'
-way='until plasma-fusion is rebuilt for Qt 6.11.3 (for example yay -S --rebuild plasma-fusion).'
+# The style's own package: an AUR helper may install only the split packages it is given.
+way='until plasma-fusion-style is rebuilt for Qt 6.11.3'
+way+=' (for example yay -S --rebuild plasma-fusion-style).'
 check "s13: pacman: Qt update: the notice says why" grep -qF "$why_qt " "$N"
 want="To check and switch back, run tools/device/fusion-config.sh. The Breeze widget style stays"
 check "s13: pacman: Qt update: a rebuild brings the style back" grep -qF "$want $way" "$N"
@@ -1403,6 +1405,31 @@ check "s13: pacman: next login: the notice names the rebuild" grep -qxF \
   "$why_qt This session uses the Breeze widget style $way" "$N"
 unset PF_GATE_KF_VERSION
 RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
+XDGDATA=
+
+# s14: an untested Plasma series and a style built for another Qt: the style stays held for the
+# series even after a build for the installed Qt, so it names the same update as the other parts.
+make_home "$BASE/s14"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+N=$H/.local/state/plasma-fusion/gate/notify
+REC=$BASE/s14-data/plasma-fusion/built-against/style
+mkdir -p "${REC%/*}"
+printf 'kf=6.31.0\nqt=6.11.1\n' >"$REC"
+XDGDATA=$BASE/s14-data:$BASE/xdg-data
+export PF_GATE_KF_VERSION=6.31.0
+TESTED=$BASE/s14-tested-plasma.txt
+printf '6.7\n' >"$TESTED"
+FAKE="kwin=6.8.0 kscreenlocker=6.8.0"
+gate deploy >/dev/null 2>&1
+gate login
+want='tested with Plasma 6.8. The Plasma Fusion widget style was built for Qt 6.11.1, and Qt 6.11.2'
+check "s14: untested series: the notice says why the style is off" grep -qF "$want" "$N"
+check "s14: untested series: the style waits for the update that supports the series" grep -qF \
+  'The Breeze widget style stays until a Plasma Fusion update that supports Plasma 6.8.' "$N"
+check "s14: untested series: no build for the installed Qt alone" \
+  not grep -q 'built for Qt 6.11.2' "$N"
+TESTED='' FAKE=''
+unset PF_GATE_KF_VERSION
 XDGDATA=
 
 # s9: Debian (dpkg): Qt's upstream version there is 6.11.2+dfsg (a repacked tarball), which is the
