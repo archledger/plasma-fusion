@@ -210,9 +210,10 @@ the notification gives the style a sentence of its own:
   way ("built for KDE Frameworks 6.30.0, and KDE Frameworks 6.31.0 is installed").
 - With other parts held for the update (the first login after a Qt update): the changed versions,
   the style's sentence, the other parts with the `fusion-config.sh` advice, then "The Breeze widget
-  style stays until a Plasma Fusion update built for Qt 6.11.3." At that login only Qt is compared,
-  with the version the check has already read, so the login runs no extra package query (the stub
-  allows 4 s). A KDE Frameworks mismatch is named at the next login.
+  style stays until a Plasma Fusion update built for Qt 6.11.3." While the installed versions
+  differ from the tested ones, only Qt is compared, with the version the check has already read,
+  so the login runs no extra package query (the stub allows 4 s). A KDE Frameworks mismatch is
+  named at the first login after `fusion-config.sh` has recorded the new versions as tested.
 - Two Qt versions installed at once (Debian binaries of one source mid-upgrade): "... and Qt
   6.11.2 and 6.11.3 are installed at once", and the style "stays until the installed Qt is the one
   it was built for": no single version names the build an update would need.
