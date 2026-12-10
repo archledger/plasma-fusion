@@ -121,8 +121,14 @@ check "greeter-apply: verified plasmafusionstyle.so writes PlasmaFusion" test "$
 # 2c2. KDE Frameworks as a minimum (#300): a later release of the style's major version keeps it,
 # an older one or another major version falls back to Breeze; a list (two installed versions)
 # counts only when every version would. Qt stays exact.
+# The greeter's style record for these cases, written by each, whatever earlier cases left there.
+greeter_record() {
+  mkdir -p "$GDATA/plasma-fusion/built-against"
+  printf 'kf=6.32.0\nqt=6.12.1\n' >"$GDATA/plasma-fusion/built-against/style"
+}
 greeter_kf() { # NAME INSTALLED-KF: the widget style written, for the record kf=6.32.0 qt=6.12.1
   local out=$BASE/greeter-out-kf-$1 rc=0
+  greeter_record
   env -i PATH="$GBIN:$PATH" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen \
     XDG_DATA_DIRS="$GDATA" QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
     PF_GREETER_KF_VERSION="$2" PF_GREETER_QT_VERSION=6.12.1 \
@@ -171,6 +177,7 @@ EOF
 chmod +x "$KF_NIX2/nix-store"
 greeter_probe() { # NAME BIN: the widget style written, versions from the package tools in BIN
   local out=$BASE/greeter-out-probe-$1 rc=0
+  greeter_record
   env -i PATH="$2:$GBIN:$SYSBIN" LC_ALL=C.UTF-8 HOME="$BASE" QT_QPA_PLATFORM=offscreen \
     XDG_DATA_DIRS="$GDATA" QT_PLUGIN_PATH="$GPLUGINS" PF_GREETER_SYSTEM_PLUGINS="" \
     bash "$REPO/tools/system/greeter-apply.sh" --greeter plasmalogin --output "$out" \
@@ -481,8 +488,14 @@ check "fusion-config: unavailable Qt/KF probe fails closed to Breeze with warnin
   _ "$fc_noprobe_rc" "$after_fc_noprobe" "$BASE/fc-noprobe.log"
 
 # 3g. KDE Frameworks as a minimum (#300), as for the greeter (2c2).
+# fusion-config.sh's style record for these cases, written by each, as greeter_record.
+fc_record() {
+  mkdir -p "$BASE/fc-data/plasma-fusion/built-against"
+  printf 'kf=6.32.0\nqt=6.12.1\n' >"$BASE/fc-data/plasma-fusion/built-against/style"
+}
 fc_kf() { # NAME INSTALLED-KF: widgetStyle after apply_widget_style, record kf=6.32.0 qt=6.12.1
   local h=$BASE/home-fc-kf-$1 rc=0
+  fc_record
   mkdir -p "$h/.config/kdedefaults"
   kwriteconfig6 --file "$h/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle \
     PlasmaFusion
@@ -513,6 +526,7 @@ check "fusion-config: two KDE Frameworks versions, one older, fall back to Breez
   [ "$(fc_kf list-older 6.31.0,6.33.0)" = Breeze ]
 fc_probe() { # NAME BIN: widgetStyle after apply_widget_style, versions from the tools in BIN
   local h=$BASE/home-fc-probe-$1 rc=0
+  fc_record
   mkdir -p "$h/.config/kdedefaults"
   kwriteconfig6 --file "$h/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle \
     PlasmaFusion

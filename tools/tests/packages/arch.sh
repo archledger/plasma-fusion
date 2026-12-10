@@ -59,8 +59,8 @@ grep -qx "$want" <<<"$out" ||
   { echo "the pacman hook missed the style's Qt: $out" >&2; exit 1; }
 grep -qF 'rebuild it (for example yay -S --rebuild plasma-fusion-style)' <<<"$out" ||
   { echo "the pacman hook does not name the style's own package: $out" >&2; exit 1; }
-# KConfig is a minimum (same major version, pacman's vercmp): a record of a later release than the
-# installed one is named, an earlier one is not (#300).
+# KConfig is a minimum (same major version, the login check's rule): a record of a later release
+# than the installed one is named, an earlier one is not (#300).
 kf=$(upstream kconfig)
 printf 'kf=%s.9999.0\nqt=%s\n' "${kf%%.*}" "$(upstream qt6-base)" \
   >"$fake/usr/share/plasma-fusion/built-against/style"
@@ -68,7 +68,8 @@ out=$("$hook" "$fake")
 want="plasma-fusion-style was built against kconfig ${kf%%.*}.9999.0, $kf is installed:"
 grep -qx "$want" <<<"$out" ||
   { echo "the pacman hook missed the style's KConfig: $out" >&2; exit 1; }
-grep -qx "  update kconfig to ${kf%%.*}.9999.0 or later, or rebuild it" <<<"$out" ||
+want="  update the system to KDE Frameworks ${kf%%.*}.9999.0 or later, or rebuild it"
+grep -qx "$want" <<<"$out" ||
   { echo "the pacman hook does not name the KConfig update: $out" >&2; exit 1; }
 printf 'kf=%s.0.0\nqt=%s\n' "${kf%%.*}" "$(upstream qt6-base)" \
   >"$fake/usr/share/plasma-fusion/built-against/style"

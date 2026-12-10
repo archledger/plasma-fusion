@@ -467,7 +467,8 @@ style_record() {
   return 1
 }
 current_kf_version() {
-  local db=${DB:-} prog out line d v='' cached_key='' cached_v='' key=''
+  local db=${DB:-} prog out line d v='' cached_key='' cached_v='' key='' sorted
+  local -a vs=()
   REPLY=
   [ -n "$db" ] || return 1
   db_tool "$db" || return 1
@@ -520,6 +521,12 @@ current_kf_version() {
     while IFS= read -r d; do
       [ -n "$d" ] && [[ ,$v, != *",$d,"* ]] && v+=${v:+,}$d
     done <<<"$out"
+  fi
+  # Several: in version order, as query_versions lists Qt's, whatever order the database gives.
+  if [[ $v == *,* ]]; then
+    IFS=, read -r -a vs <<<"$v"
+    sorted=$(printf '%s\n' "${vs[@]}" | LC_ALL=C sort -V) && [ -n "$sorted" ] &&
+      v=${sorted//$'\n'/,}
   fi
   if [ "$DRY" = 0 ] && [ -n "${STAMP:-}" ] && [ -n "$key" ] && [ -n "$v" ]; then
     [ -d "$GATE" ] || mkdir -p "$GATE" 2>/dev/null
@@ -1262,13 +1269,13 @@ join_and() {
 # holds the style after any build for the installed Qt, so it waits for the same update as the other
 # parts. KDE Frameworks of the style's major version but older than its build come back with a KDE
 # Frameworks update (kf_at_least: a later release runs the build). Otherwise it follows the package
-# database the versions come from. The AUR builds on this machine, and the package's pacman hook
-# names the rebuild of the style's own package in the same words
-# (packaging/arch/plasma-fusion-rebuild): an AUR helper may install only the split packages it is
-# given. Copr rebuilds the packages after a Qt update (docs/parts/ci.md); no other channel promises
-# a build, so the others say only what is needed. Two installed Qt versions at once (Debian binaries
-# of one source mid-upgrade, or two in a Nix closure) never match one build, and no single version
-# is the one to build for.
+# database the versions come from. The AUR builds on this machine; the package's pacman hook
+# (packaging/arch/plasma-fusion-rebuild) names the same rebuild of the style's own package (an AUR
+# helper may install only the split packages it is given), and for an older KDE Frameworks the same
+# release, "KDE Frameworks X or later". Copr rebuilds the packages after a Qt update
+# (docs/parts/ci.md); no other channel promises a build, so the others say only what is needed. Two
+# installed Qt versions at once (Debian binaries of one source mid-upgrade, or two in a Nix closure)
+# never match one build, and no single version is the one to build for.
 style_way() {
   local target="$STYLE_ABI_NAME $STYLE_ABI_LIVE" one='' v same=0
   local -a vs=()

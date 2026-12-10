@@ -11,6 +11,24 @@
 # argument, and nothing is read from pacman's environment.
 root=${1:-}
 upstream() { pacman -Q "$1" 2>/dev/null | awk '{print $2}' | sed 's/^[0-9]*://; s/-[^-]*$//'; }
+# plain VERSION: a plain dotted number, the only kind the login check compares.
+plain() { case $1 in '' | .* | *. | *..* | *[!0-9.]*) return 1 ;; esac; }
+# kf_usable BUILT INSTALLED: the login check's kf_at_least for one installed version, in POSIX sh:
+# both plain, the same major version, and not an earlier release; parts compare as numbers (06 is
+# 6) and a missing part is 0 (6.32 is 6.32.0). pacman's vercmp orders 6.32 before 6.32.0.
+kf_usable() {
+  plain "$1" && plain "$2" || return 1
+  b=$1 n=$2
+  [ "${n%%.*}" -eq "${b%%.*}" ] || return 1
+  while [ -n "$b$n" ]; do
+    [ "${n%%.*}" -gt "${b%%.*}" ] && return 0
+    [ "${n%%.*}" -lt "${b%%.*}" ] && return 1
+    case $b in *.*) b=${b#*.} ;; *) b=0 ;; esac
+    case $n in *.*) n=${n#*.} ;; *) n=0 ;; esac
+    [ "$b$n" != 00 ] || return 0
+  done
+  return 0
+}
 # part:key in the part's built-against record:Arch package. The widget style is used only with the
 # Qt it was built against, and with that KDE Frameworks (KConfig) release or a later one of the same
 # major version (docs/parts/gate.md); each part is named once.
@@ -27,21 +45,17 @@ for entry in decoration:kdecoration:kdecoration navigation:kwin:kwin \
   if [ -n "$built" ] && [ -n "$now" ] && [ "$built" != "$now" ]; then
     older=
     if [ "$key" = kf ]; then
-      # KDE Frameworks keep binary compatibility within a major version, so only an older KConfig
-      # of the same major version, or another major version, keeps the style off. Without
-      # pacman's vercmp, or with an unexpected answer from it, say nothing rather than be wrong.
-      command -v vercmp >/dev/null 2>&1 || continue
-      # Majors as numbers, as the login check compares them (06 is 6). Only -1, 0 and 1 count.
-      case $(vercmp "${now%%.*}" "${built%%.*}") in
-        0) case $(vercmp "$now" "$built") in -1) older=1 ;; *) continue ;; esac ;;
-        -1 | 1) ;;
-        *) continue ;;
-      esac
+      # KDE Frameworks keep binary compatibility within a major version: the login check keeps the
+      # style off only for an earlier KConfig release of its major version, another major
+      # version, or a version that is not a plain number. An earlier release comes back with the
+      # KDE Frameworks release the login notice names (a system update, not kconfig alone).
+      kf_usable "$built" "$now" && continue
+      plain "$built" && plain "$now" && [ "${now%%.*}" -eq "${built%%.*}" ] && older=1
     fi
     echo "plasma-fusion-$part was built against $pkg $built, $now is installed:"
     # The part's own package: an AUR helper may install only the split packages it is given.
     if [ -n "$older" ]; then
-      echo "  update $pkg to $built or later, or rebuild it"
+      echo "  update the system to KDE Frameworks $built or later, or rebuild it"
       echo "  (for example yay -S --rebuild plasma-fusion-$part); until then the"
     else
       echo "  rebuild it (for example yay -S --rebuild plasma-fusion-$part); until then the"

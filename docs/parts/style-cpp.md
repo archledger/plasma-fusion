@@ -130,8 +130,9 @@ tools/sanitizers/run.sh packages/style-cpp /tmp/pf-stage2-build/style-san
 
 ## Version rule: exact Qt, minimum KDE Frameworks
 
-Every place that decides whether `PlasmaFusion` may be used (the login check, `fusion-config.sh`,
-`greeter-apply.sh` and the Arch package's pacman hook) reads `built-against/style` the same way:
+Every place that decides whether `PlasmaFusion` may be used (the login check, `fusion-config.sh` and
+`greeter-apply.sh`) reads `built-against/style` the same way, and the Arch package's pacman hook,
+which only gives advice after an upgrade, applies the same rule:
 
 - **Qt:** the installed version must be the recorded one (a Debian repack suffix such as `+dfsg`
   aside; `docs/parts/gate.md`).
@@ -142,14 +143,20 @@ Every place that decides whether `PlasmaFusion` may be used (the login check, `f
   2026-12-10). The style links only the Frameworks' public libraries (`KF6::ConfigCore`,
   `KF6::ColorScheme`, `KF6::WindowSystem`, `src/CMakeLists.txt`) and includes only their public
   headers, so a later release runs a build made against an earlier one; an earlier one may lack a
-  symbol the build uses. Every KConfig version the package database reports counts, and every one
-  has to qualify: Debian binaries of one source mid-upgrade, two instances in the rpm database, two
-  in a Nix closure (pacman reports one). Before #300 the comparison was exact, so every monthly
-  Frameworks release switched the style to Breeze until a rebuild.
+  symbol the build uses. Only KConfig's version is read: KDE Frameworks are released together under
+  one version number (on archhost, 2026-12-10: `kconfig`, `kcolorscheme` and `kwindowsystem` are all
+  6.32.0-1), so it stands for the release of all three. Every KConfig version the package database
+  reports counts, and every one has to qualify: Debian binaries of one source mid-upgrade, two
+  instances in the rpm database, two in a Nix closure (pacman reports one). Before #300 the
+  comparison was exact, so every monthly Frameworks release switched the style to Breeze until a
+  rebuild.
 
 The bash scripts share one function, `kf_at_least`, kept identical in the three
-(`tools/tests/gate_style_test.sh` compares them); the pacman hook uses pacman's `vercmp` and says
-nothing about KConfig when `vercmp` is missing or gives no answer (-1, 0 or 1).
+(`tools/tests/gate_style_test.sh` compares them). The pacman hook compares the same way in POSIX
+sh (`kf_usable`): plain dotted numbers only, compared as numbers, a missing part counting as 0, so
+it names the style exactly when the login check would keep it off. It does not use pacman's
+`vercmp`, which orders 6.32 before 6.32.0 and accepts versions such as `6.34.0.r12.gabc` that the
+login check does not.
 
 ## Activation, fallback, and safety
 

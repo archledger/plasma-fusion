@@ -39,26 +39,12 @@ line=$(grep -m1 "^$2 " "$(dirname "$0")/versions") || {
 }
 echo "$line"
 EOF
-# vercmp A B: -1, 0 or 1, as pacman's own prints for plain dotted versions (no pacman here):
-# numeric segments, so 06 is 6.
-cat >"$BASE/bin/vercmp" <<'EOF'
-#!/bin/sh
-a=$(printf '%s\n' "$1" | sed -E 's/(^|\.)0+([0-9])/\1\2/g')
-b=$(printf '%s\n' "$2" | sed -E 's/(^|\.)0+([0-9])/\1\2/g')
-[ "$a" = "$b" ] && { echo 0; exit 0; }
-first=$(printf '%s\n%s\n' "$a" "$b" | sort -V | head -n 1)
-if [ "$first" = "$a" ]; then echo -1; else echo 1; fi
-EOF
-chmod +x "$BASE/bin/pacman" "$BASE/bin/vercmp"
-# The same tools without vercmp, for a hook run where it is missing.
+chmod +x "$BASE/bin/pacman"
+# Only the tools the hook and the fake pacman run: no vercmp, which the hook does not need.
 mkdir -p "$BASE/bin-novercmp"
 cp "$BASE/bin/pacman" "$BASE/bin-novercmp/"
 ln -s "$BASE/bin/versions" "$BASE/bin-novercmp/versions"
 for t in awk sed head grep dirname; do ln -s "$(command -v "$t")" "$BASE/bin-novercmp/$t"; done
-# And with a vercmp that fails without an answer.
-cp -a "$BASE/bin-novercmp" "$BASE/bin-badvercmp"
-printf '#!/bin/sh\nexit 1\n' >"$BASE/bin-badvercmp/vercmp"
-chmod +x "$BASE/bin-badvercmp/vercmp"
 versions() { # KWIN KDECORATION QT KCONFIG
   printf '%s\n' "kwin 1:$1-2" "kdecoration $2-1" "qt6-base $3-1" "kconfig $4-1" \
     >"$BASE/bin/versions"
@@ -122,16 +108,27 @@ for shell in "${shells[@]}"; do
   out=$(run)
   check "$shell: older KConfig: names the widget style" grep -qx \
     'plasma-fusion-style was built against kconfig 6.32.0, 6.31.0 is installed:' <<<"$out"
-  check "$shell: older KConfig: an update or a rebuild brings it back" \
-    grep -qx '  update kconfig to 6.32.0 or later, or rebuild it' <<<"$out"
+  check "$shell: older KConfig: the login notice's KDE Frameworks release, or a rebuild" \
+    grep -qx '  update the system to KDE Frameworks 6.32.0 or later, or rebuild it' <<<"$out"
   check "$shell: older KConfig: names the style's own package" \
     grep -qF '(for example yay -S --rebuild plasma-fusion-style)' <<<"$out"
 
-  # Majors compare as numbers (vercmp), as in the login check: 06 is the same major as 6.
+  # The login check's rule (kf_at_least) exactly: numbers, a missing part is 0, only plain dotted
+  # numbers. 06 is the same major as 6; 6.32 is 6.32.0; a VCS version is not one the login check
+  # takes, so the style is named; so is a lower major version.
   printf 'kf=06.32.0\nqt=6.11.2\n' >"$REC/style"
   check "$shell: older KConfig, leading zero in the record's major: an update still" \
-    grep -qx '  update kconfig to 06.32.0 or later, or rebuild it' <<<"$(run)"
+    grep -qx '  update the system to KDE Frameworks 06.32.0 or later, or rebuild it' <<<"$(run)"
   records
+  versions 6.8.4 6.8.4 6.11.2 6.32
+  check "$shell: KConfig 6.32 for a 6.32.0 build: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.2 6.34.0.r12.gabc123
+  check "$shell: a KConfig version that is not a plain number: names the style" grep -qx \
+    'plasma-fusion-style was built against kconfig 6.32.0, 6.34.0.r12.gabc123 is installed:' \
+    <<<"$(run)"
+  versions 6.8.4 6.8.4 6.11.2 5.116.0
+  check "$shell: KConfig 5: names the widget style" grep -qx \
+    'plasma-fusion-style was built against kconfig 6.32.0, 5.116.0 is installed:' <<<"$(run)"
 
   versions 6.8.4 6.8.4 6.11.2 7.0.0
   out=$(run)
@@ -146,22 +143,17 @@ for shell in "${shells[@]}"; do
   check "$shell: Qt upgrade and older KConfig: the style named once" \
     [ "$(grep -c '^plasma-fusion-style ' <<<"$out")" = 1 ]
 
-  # Without vercmp (pacman's own, so normally there) an older KConfig cannot be told from a newer
-  # one: nothing is said about it rather than something wrong. Qt needs no vercmp.
+  # The hook compares versions itself: without vercmp an older KConfig and a Qt upgrade are named.
   versions 6.8.4 6.8.4 6.11.2 6.31.0
   # shellcheck disable=SC2086 # "busybox sh" is two words
-  check "$shell: no vercmp: KConfig not judged, silent" \
-    [ -z "$(PATH="$BASE/bin-novercmp" $shell "$SCRIPT" "$BASE/root")" ]
+  check "$shell: no vercmp: an older KConfig is still named" grep -qx \
+    'plasma-fusion-style was built against kconfig 6.32.0, 6.31.0 is installed:' \
+    <<<"$(PATH="$BASE/bin-novercmp" $shell "$SCRIPT" "$BASE/root")"
   versions 6.8.4 6.8.4 6.11.3 6.32.0
   # shellcheck disable=SC2086
   check "$shell: no vercmp: a Qt upgrade still names the style" grep -qx \
     'plasma-fusion-style was built against qt6-base 6.11.2, 6.11.3 is installed:' \
     <<<"$(PATH="$BASE/bin-novercmp" $shell "$SCRIPT" "$BASE/root")"
-  # The same when vercmp fails without an answer: neither version nor major version is judged.
-  versions 6.8.4 6.8.4 6.11.2 6.31.0
-  # shellcheck disable=SC2086
-  check "$shell: vercmp without an answer: KConfig not judged, silent" \
-    [ -z "$(PATH="$BASE/bin-badvercmp" $shell "$SCRIPT" "$BASE/root")" ]
 
   versions 6.8.5 6.8.5 6.11.3 6.33.0
   out=$(run)
