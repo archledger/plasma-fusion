@@ -147,13 +147,14 @@ independent guard: missing `styles/plasmafusionstyle.so` or a stale `built-again
 the decoration plugin is absent. Both `login` and `deploy` restore each verified component
 independently when its plugin and ABI match, while keeping any custom `widgetStyle` (such as
 `Fusion`) the user chose during safe mode (`tests/gate-unit.sh` cases `s1`..`s5`, plus
-`tools/tests/gate_style_test.sh`). The record holds upstream versions (CMake's `6.11.2`); on Debian
-and Ubuntu dpkg's upstream version of a repacked tarball is `6.11.2+dfsg`, so the check drops a
-repack suffix (`+dfsg`, `+ds` or `+repack`, with a number or not) from the installed Qt version and
-nothing else: `6.11.2+really6.11.1` (a downgrade) and a list of two installed Qt versions still
-never match (case `s9`). The same comparison is in `fusion-config.sh` (`config-keys-unit.sh`) and in
-`greeter-apply.sh`'s plasma-login-manager probe, whose dpkg probes also keep every installed
-version, so Qt's binaries at two versions mid-upgrade keep Breeze there too.
+`tools/tests/gate_style_test.sh`, which CI runs in the Fedora RPM job). The record holds upstream
+versions (CMake's `6.11.2`); on Debian and Ubuntu dpkg's upstream version of a repacked tarball is
+`6.11.2+dfsg`, so the check drops a repack suffix (`+dfsg`, `+ds` or `+repack`, with a number or
+not) from the installed Qt version and nothing else: `6.11.2+really6.11.1` (a downgrade) and a list
+of two installed Qt versions still never match (case `s9`). The same comparison is in
+`fusion-config.sh` (`config-keys-unit.sh`) and in `greeter-apply.sh`'s plasma-login-manager probe,
+whose dpkg probes also keep every installed version, so Qt's binaries at two versions mid-upgrade
+keep Breeze there too.
 
 A part switched off because of the Global Theme is switched off once: if the user turns it on
 again under that theme (for example snap layouts under Breeze), it stays on. Parts held off because
