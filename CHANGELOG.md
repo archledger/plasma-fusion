@@ -49,6 +49,13 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   did not declare: an install without recommends on Debian testing or Ubuntu 26.10 left it
   missing. The main package now depends on `libglib2.0-bin` there, and the Fedora main package
   requires `/usr/bin/gdbus` (only the notifications package did); Arch and NixOS already had it.
+- **The login notice says how the widget style comes back after a Qt update (#290):** after a Qt
+  update the style stays Breeze until Plasma Fusion is built for the new Qt, and the notice told
+  users to run `fusion-config.sh`, which cannot bring it back. It now names the Qt the style was
+  built for and the installed one, and what brings the style back on each system: a rebuild on
+  Arch, an update on Fedora.
+  - Arch's pacman hook now also asks for a rebuild after a Qt or KDE Frameworks upgrade, not only
+    after KWin or KDecoration.
 
 ## 0.9.0 (2026-12-09)
 
