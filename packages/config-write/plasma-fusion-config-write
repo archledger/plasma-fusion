@@ -64,8 +64,10 @@ else
 fi
 file=${file:-kdeglobals}
 [ "${#groups[@]}" -gt 0 ] || groups=(KDE)
-# KConfig never notifies an absolute path: only the write, and its exit status is kwriteconfig6's.
-case $file in /*) exec kwriteconfig6 "${args[@]}" ;; esac
+# KConfig never notifies an absolute path: only the write, and its exit status is kwriteconfig6's
+# ("exit" gives the last command's, also without set -e). Not exec: that would skip a kwriteconfig6
+# shell function, which the device tests export to make a write fail.
+case $file in /*) kwriteconfig6 "${args[@]}"; exit ;; esac
 
 # The object path KConfig notifies: "/FILE" with every character outside [A-Za-z0-9_/] as "_".
 # KConfig replaces per UTF-16 unit, which cannot be matched reliably here outside ASCII (no caller
