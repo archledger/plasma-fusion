@@ -317,15 +317,15 @@ follows the surrounding scripts; no formatter is enforced.
   with `main` at `569de20` merged in, no finding.
 
 **QML** has no enforced style yet. The QML follows the surrounding code (4-space indentation, no
-tabs: on 2026-10-02, 306 of the 34136 indented lines of the tracked QML were not on a 4-space
-step, most of them continuation lines). Before the parts, `tools/build.sh` runs the project's own
-QML checks over `packages/`: `tools/checks/motion-lint.sh` (durations from the Motion tokens),
-`tools/checks/a11y-lint.py` (a name for every control), `tools/checks/id-scope-lint.py` (no id
-used outside the component that declares it) and `tools/checks/qml-compile.sh` (every QML and
-JavaScript file compiles with the machine's Qt), which are rules for motion, accessibility, name
-lookup and loading, not a style guide. Qt's formatter `qmlformat` (6.11.2) would change 138 of
-the 204 QML files outside the paths then excluded (2026-10-02), so enforcing it needs one
-reformatting commit first.
+tabs: on 2026-10-02, 306 of the 34136 indented lines of the tracked QML were not on a 4-space step,
+most of them continuation lines). Before the parts, `tools/build.sh` runs the project's own QML
+checks over `packages/`: `tools/checks/motion-lint.sh` (durations from the Motion tokens),
+`tools/checks/a11y-lint.py` (a name for every control), `tools/checks/id-scope-lint.py` (no id used
+outside the component that declares it) and `tools/checks/qml-compile.sh` (every QML and JavaScript
+source file compiles with the machine's Qt), which are rules for motion, accessibility, name lookup
+and loading, not a style guide. Qt's formatter `qmlformat` (6.11.2) would change 138 of the 204 QML
+files outside the paths then excluded (2026-10-02), so enforcing it needs one reformatting commit
+first.
 
 ## Dynamic analysis
 

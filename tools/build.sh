@@ -13,7 +13,7 @@
 # durations, endless loops, animations without a duration; EFFECTS.md 6.2), a11y-lint.py
 # (interactive items without an accessible name; GAPS.md G25), id-scope-lint.py (an id used
 # outside the component that declares it, a ReferenceError at run time) and qml-compile.sh (every
-# QML and JavaScript file compiles with this machine's Qt; skipped without Qt's compiler).
+# QML and JavaScript source file compiles with this machine's Qt; skipped without its compiler).
 # PF_LINTS=fail (default: stop on a finding), warn (list the findings, build anyway) or off.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

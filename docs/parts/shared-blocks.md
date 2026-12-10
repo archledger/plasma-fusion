@@ -388,14 +388,14 @@ variable are not reported, nor member reads (`item.name`). On 2026-10-11 it foun
 code an older one accepted, and the engine then refuses the whole file: Qt 6.12.0 stops on a typed
 parameter that a default reads ("Type annotations on default parameters are not supported."), which
 Qt 6.11 ignored, so the navigation effect's `TaskList.qml` did not load on Arch and KDE neon. It
-reads the `.qml`, `.js` and `.mjs` files, upstream ones included, but not `*.test.js` (Node tests).
-The compiler is `PF_QMLCACHEGEN`, Qt's `QT_HOST_LIBEXECS` or a distribution's usual place; without
-one the check is skipped (`PF_QML_COMPILE=require` makes that a failure). The Fedora jobs have Qt
-6.11, so the `build` workflow runs it in `archlinux:base` with the newest Qt as well. Its fixtures:
-one file every Qt rejects, good QML and JavaScript, a skipped Node test, and one file only Qt 6.12
-and later reject (checked only there). On 2026-12-10 it compiled the 424 files of `packages/` in
-about a second, and on `main` rejected only `TaskList.qml:129` with Qt 6.12.1 and nothing with
-6.11.2.
+reads the `.qml`, `.js` and `.mjs` source files, upstream ones included, but not `*.test.js` (Node
+tests) or what the build generates (`FusionIconNames.js`). The compiler is `PF_QMLCACHEGEN`, Qt's
+`QT_HOST_LIBEXECS` or a distribution's usual place; without one the check is skipped
+(`PF_QML_COMPILE=require` makes that a failure). The Fedora jobs have Qt 6.11, so the `build`
+workflow runs it in `archlinux:base` with the newest Qt as well. Its fixtures: one file every Qt
+rejects, good QML and JavaScript, a skipped Node test, and one file only Qt 6.12 and later reject
+(checked only there). On 2026-12-10 it compiled the 424 files of `packages/` in about a second, and
+on `main` rejected only `TaskList.qml:129` with Qt 6.12.1 and nothing with 6.11.2.
 
 Self-test: `tools/checks/tests/run.sh` (each fixture marks the lines a check must report).
 

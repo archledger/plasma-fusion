@@ -9,7 +9,7 @@
 # Python bindings switch on the checks that are skipped without them. A second job runs the SDDM
 # login screen's apply and restore as root on a container's own files with Fedora's sddm package
 # (owners, groups, the greeter user's view), which the unprivileged suite cannot show. A third
-# compiles every shipped QML and JavaScript file with Arch's Qt, the newest release, which can
+# compiles every QML and JavaScript source file with Arch's Qt, the newest release, which can
 # reject code Fedora's older Qt accepts (#285: Qt 6.12 and the navigation effect).
 
 name: build
@@ -65,7 +65,7 @@ jobs:
           PF_QML_COMPILE: require
         run: tools/checks/tests/run.sh
 
-      - name: Every shipped QML and JavaScript file compiles with the newest Qt
+      - name: Every QML and JavaScript source file compiles with the newest Qt
         env:
           PF_QML_COMPILE: require
         run: tools/checks/qml-compile.sh

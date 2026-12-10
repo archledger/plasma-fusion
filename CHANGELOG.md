@@ -14,9 +14,10 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   annotations on default parameters are not supported"), and logged the failure at every login.
   On a stock KWin the effect stays idle by design, so no gesture was lost there; the full profile's
   fork would have lost the tablet gestures once its Fedora moved to Qt 6.12. A new check compiles
-  every shipped QML and JavaScript file with Qt's own compiler: in the build, with the build
-  machine's Qt, and in a CI job with the newest Qt, so a Qt release that rejects them shows there
-  first.
+  every QML and JavaScript source file in `packages/` with Qt's own compiler: in the build, with
+  the build machine's Qt, and in a CI job with the newest Qt, so a Qt release that rejects them
+  shows there first. Files the build generates, such as the dock's icon name table, are not
+  read.
 
 ## 0.9.0 (2026-12-09)
 

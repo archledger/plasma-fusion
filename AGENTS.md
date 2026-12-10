@@ -171,7 +171,7 @@ checks, changed compatibility contracts or treating an incomplete feature as shi
   (`motion-lint`; the login splash, `packages/look-and-feel/common/contents/splash/Splash.qml`, is
   exempt — it runs only while logging in), every interactive item has an accessible name
   (`a11y-lint.py`), an `id` is used only inside the component that declares it
-  (`id-scope-lint.py`), and every QML and JavaScript file compiles with Qt's own compiler
+  (`id-scope-lint.py`), and every QML and JavaScript source file compiles with Qt's own compiler
   (`qml-compile.sh`; a newer Qt can reject what an older one accepted, so CI also runs it with the
   newest Qt).
 - Commits: one subject each; a short imperative title, a blank line, a wrapped body that says why,

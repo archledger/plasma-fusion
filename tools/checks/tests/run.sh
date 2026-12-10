@@ -50,4 +50,23 @@ case $found in
     fail=1
     ;;
 esac
+# Wrong input fails loudly, with or without a compiler: a path that does not exist is an error, and
+# an override that is not a compiler counts as no compiler (exit 3), not a silent abort.
+status=0
+bash "$CHECKS/qml-compile.sh" "$HERE/qmlcompile/missing" >/dev/null 2>&1 || status=$?
+if [ "$status" = 2 ]; then
+  echo "ok   qml-compile rejects a missing path"
+else
+  echo "FAIL qml-compile on a missing path exited $status, not 2"
+  fail=1
+fi
+status=0
+PF_QMLCACHEGEN=/nonexistent/qmlcachegen bash "$CHECKS/qml-compile.sh" --compiler >/dev/null 2>&1 ||
+  status=$?
+if [ "$status" = 3 ]; then
+  echo "ok   qml-compile treats an unusable PF_QMLCACHEGEN as no compiler"
+else
+  echo "FAIL qml-compile with an unusable PF_QMLCACHEGEN exited $status, not 3"
+  fail=1
+fi
 exit "$fail"
