@@ -525,10 +525,35 @@ current_kf_version() {
   REPLY=$v
   [ -n "$REPLY" ]
 }
+# kf_at_least BUILT INSTALLED: true when every installed KDE Frameworks version (one, or a comma
+# list: two binaries mid-upgrade) is BUILT or a later release of the same major version. KDE
+# Frameworks keep binary compatibility within a major version (community.kde.org/Frameworks/
+# Policies), and the style links only their public libraries, so a later release runs a build made
+# against an earlier one; an earlier release may lack what the build uses. Only plain dotted
+# numbers count. The same check is in plasma-fusion-gate.sh, fusion-config.sh and greeter-apply.sh.
+kf_at_least() {
+  local v i
+  local -a b=() l=() vs=()
+  [[ $1 =~ ^[0-9]+(\.[0-9]+)*$ ]] || return 1
+  IFS=. read -r -a b <<<"$1"
+  IFS=, read -r -a vs <<<"$2"
+  [ ${#vs[@]} -gt 0 ] || return 1
+  for v in "${vs[@]}"; do
+    [[ $v =~ ^[0-9]+(\.[0-9]+)*$ ]] || return 1
+    IFS=. read -r -a l <<<"$v"
+    [ "$((10#${l[0]}))" = "$((10#${b[0]}))" ] || return 1
+    for ((i = 1; i < ${#b[@]} || i < ${#l[@]}; i++)); do
+      if [ "$((10#${l[i]:-0}))" -gt "$((10#${b[i]:-0}))" ]; then break; fi
+      if [ "$((10#${l[i]:-0}))" -lt "$((10#${b[i]:-0}))" ]; then return 1; fi
+    done
+  done
+  return 0
+}
 STYLE_ABI_WHY=
 STYLE_OK=1
-# For a record that names another Qt or KDE Frameworks than the installed one (the notification
-# says so): which of them, the version the style was built for, and the installed version or list.
+# For a record that names another Qt than the installed one, or a KDE Frameworks the installed one
+# cannot run (kf_at_least; the notification says so): which of them, the version the style was
+# built for, and the installed version or list.
 # Set only when every installed version is a plain upstream one, as a build records it: no build
 # ever records Debian's 6.11.2+really6.11.1, so the notification names none for it.
 STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE=''
@@ -584,8 +609,8 @@ style_abi_ok() { # [qt]: compare Qt only, from the versions already read (no pac
     STYLE_ABI_WHY="installed KF version could not be determined"
     return 1
   fi
-  if [ "$built_kf" != "$live_kf" ]; then
-    STYLE_ABI_WHY="style built against KF $built_kf, installed KF is $live_kf"
+  if ! kf_at_least "$built_kf" "$live_kf"; then
+    STYLE_ABI_WHY="style needs KF $built_kf or a later ${built_kf%%.*}.x, installed KF is $live_kf"
     [[ ! $live_kf =~ $list_re ]] ||
       STYLE_ABI_NAME="KDE Frameworks" STYLE_ABI_BUILT=$built_kf STYLE_ABI_LIVE=$live_kf
     return 1
@@ -1229,22 +1254,32 @@ join_and() {
   printf -v REPLY '%s, ' "${@:1:$#-1}"
   REPLY="${REPLY%, } and ${*: -1}"
 }
-# REPLY = what brings back a style built for another Qt or KDE Frameworks. An untested Plasma
-# series holds the style after any build for the installed Qt, so it waits for the same update as
-# the other parts. Otherwise it follows the package database the versions come from. The AUR
-# builds on this machine, and the package's pacman hook names the rebuild of the style's own
-# package in the same words (packaging/arch/plasma-fusion-rebuild): an AUR helper may install
-# only the split packages it is given. Copr rebuilds the packages after a Qt update
-# (docs/parts/ci.md); no other channel promises a build, so the others say only what is needed.
-# Two installed versions at once (Debian binaries of one source mid-upgrade, or two in a Nix
-# closure) never match one build, and no single version is the one to build for.
+# REPLY = what brings back a style built for another Qt or KDE Frameworks. An untested Plasma series
+# holds the style after any build for the installed Qt, so it waits for the same update as the other
+# parts. KDE Frameworks of the style's major version but older than its build come back with a KDE
+# Frameworks update (kf_at_least: a later release runs the build). Otherwise it follows the package
+# database the versions come from. The AUR builds on this machine, and the package's pacman hook
+# names the rebuild of the style's own package in the same words
+# (packaging/arch/plasma-fusion-rebuild): an AUR helper may install only the split packages it is
+# given. Copr rebuilds the packages after a Qt update (docs/parts/ci.md); no other channel promises
+# a build, so the others say only what is needed. Two installed Qt versions at once (Debian binaries
+# of one source mid-upgrade, or two in a Nix closure) never match one build, and no single version
+# is the one to build for.
 style_way() {
-  local target="$STYLE_ABI_NAME $STYLE_ABI_LIVE" one=''
+  local target="$STYLE_ABI_NAME $STYLE_ABI_LIVE" one='' v same=0
+  local -a vs=()
   if [[ $STYLE_ABI_LIVE == *,* ]]; then
     target=it one="one $STYLE_ABI_NAME version is installed and "
   fi
+  if [ "$STYLE_ABI_NAME" = "KDE Frameworks" ]; then
+    same=1
+    IFS=, read -r -a vs <<<"$STYLE_ABI_LIVE"
+    for v in "${vs[@]}"; do [ "${v%%.*}" = "${STYLE_ABI_BUILT%%.*}" ] || same=0; done
+  fi
   if [ -n "$UNTESTED" ]; then
     REPLY="a Plasma Fusion update that supports Plasma $UNTESTED"
+  elif [ "$same" = 1 ]; then
+    REPLY="KDE Frameworks $STYLE_ABI_BUILT or later is installed"
   elif [ "$DB" = pacman ]; then
     REPLY="${one}plasma-fusion-style is rebuilt for $target"
     REPLY+=" (for example yay -S --rebuild plasma-fusion-style)"
@@ -1261,7 +1296,8 @@ queue_notification() {
       lockscreen) what+=("Plasma's own lock screen") ;;
       decoration) what+=("the Aurorae title bars") ;;
       # A style built for another Qt or KDE Frameworks comes back with a Plasma Fusion build for the
-      # installed ones, not with fusion-config.sh: it gets a sentence of its own below.
+      # installed ones, or a KDE Frameworks update (style_way), not with fusion-config.sh: it gets
+      # a sentence of its own below.
       style)
         if [ "$STYLE_OK" = 0 ] && [ -n "$STYLE_ABI_BUILT" ]; then
           style=1

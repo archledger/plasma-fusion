@@ -19,7 +19,7 @@ Loaded by Qt Widgets applications and Kirigami/Qt Quick Controls 2 apps running 
 | CMake project | `plasma-fusion-style` (version `1.0.0`, C++20, Qt >= 6.8.0, KF6 >= 6.10.0) |
 | Style key | `PlasmaFusion` (`src/plugin.json`: `Keys: ["PlasmaFusion"]`) |
 | Installed binary | `styles/plasmafusionstyle.so` in Qt 6's `KDE_INSTALL_QTPLUGINDIR` |
-| Built-against record | `${KDE_INSTALL_DATADIR}/plasma-fusion/built-against/style` (`kf=<KF6Config_VERSION>`, `qt=<Qt6_VERSION>`) |
+| Built-against record | `${KDE_INSTALL_DATADIR}/plasma-fusion/built-against/style` (`kf=<KF6Config_VERSION>`, `qt=<Qt6_VERSION>`): the style is used with exactly that Qt, and with that KDE Frameworks release or a later one of the same major version ("Version rule" below) |
 | Static core library | `plasmafusionstylecore` (`animations`, `config`, `paint`, `popup`, `style`) |
 | Base style chain | `QProxyStyle` wrapping `"Breeze"`, falling back cleanly to `"Fusion"` when Breeze is absent |
 | Reads (never writes) | `plasmafusionrc [Effects] Glass` (`Full`, `Reduced`, `Solid`), `kdeglobals [KDE] AnimationDurationFactor` |
@@ -128,6 +128,28 @@ Sanitizer verification via `tools/sanitizers/run.sh`:
 tools/sanitizers/run.sh packages/style-cpp /tmp/pf-stage2-build/style-san
 ```
 
+## Version rule: exact Qt, minimum KDE Frameworks
+
+Every place that decides whether `PlasmaFusion` may be used (the login check, `fusion-config.sh`,
+`greeter-apply.sh` and the Arch package's pacman hook) reads `built-against/style` the same way:
+
+- **Qt:** the installed version must be the recorded one (a Debian repack suffix such as `+dfsg`
+  aside; `docs/parts/gate.md`).
+- **KDE Frameworks:** the installed KConfig must be the recorded release or a later one of the
+  same major version (`kf=6.32.0` runs with 6.32.0, 6.33.0, 6.100.0; not with 6.31.0 or 7.0.0).
+  KDE's Frameworks policy: "KDE Frameworks maintain the binary compatibility through their
+  lifetime", lifted only "during major version transition" (community.kde.org/Frameworks/Policies,
+  read 2026-12-10). The style links only the Frameworks' public libraries (`KF6::ConfigCore`,
+  `KF6::ColorScheme`, `KF6::WindowSystem`, `src/CMakeLists.txt`) and includes only their public
+  headers, so a later release runs a build made against an earlier one; an earlier one may lack
+  a symbol the build uses. With two versions installed at once (Debian binaries mid-upgrade),
+  every one has to qualify. Before #300 the comparison was exact, so every monthly Frameworks
+  release switched the style to Breeze until a rebuild.
+
+The bash scripts share one function, `kf_at_least`, kept identical in the three
+(`tools/tests/gate_style_test.sh` compares them); the pacman hook uses pacman's `vercmp` and says
+nothing about KConfig when `vercmp` is missing.
+
 ## Activation, fallback, and safety
 
 - **LookAndFeel defaults (`packages/look-and-feel/org.plasmafusion.{dark,light}.desktop/contents/defaults`):**
@@ -139,16 +161,18 @@ tools/sanitizers/run.sh packages/style-cpp /tmp/pf-stage2-build/style-san
   warning if absent or ABI-stale). `fusion-restore.sh` restores the original `widgetStyle` (or
   clears leftover `PlasmaFusion` back to `Breeze` if originally unset).
 - **Login check (`tools/device/gate/plasma-fusion-gate.sh`):** guards `style` independently from
-  `decoration`. When `styles/plasmafusionstyle.so` is absent, `built-against/style` mismatches
-  installed KF6/Qt6, or Plasma/Qt updates (`UPDATE_OK=0`), `login` and `deploy` fall back
+  `decoration`. When `styles/plasmafusionstyle.so` is absent, `built-against/style` names another
+  Qt than the installed one or a KF6 the installed one cannot run (the version rule above), or
+  Plasma/Qt updates (`UPDATE_OK=0`), `login` and `deploy` fall back
   `kdeglobals [KDE] widgetStyle` to `Breeze`; matching `login` / `deploy` restores `PlasmaFusion`
-  once verified while preserving any custom user style chosen during fallback. For a record that
-  names another Qt or KF6, the login notification names both versions and what brings the style
-  back for the channel: rebuilding `plasma-fusion-style` on Arch, an update on Fedora after a Qt
-  update, otherwise a build for the installed version; with an untested Plasma series, the update
-  that supports it. With two versions installed at once it asks for one version and a build for
-  it (`docs/parts/gate.md`). On Arch the package's pacman hook also names the rebuild after a
-  `qt6-base` or `kconfig` upgrade.
+  once verified while preserving any custom user style chosen during fallback. For such a record,
+  the login notification names both versions and what brings the style back: for an older KF6 of
+  the same major version, a KDE Frameworks update to the recorded release or later; otherwise, by
+  channel, rebuilding `plasma-fusion-style` on Arch, an update on Fedora after a Qt update, else a
+  build for the installed version; with an untested Plasma series, the update that supports it.
+  With two Qt versions installed at once it asks for one version and a build for it
+  (`docs/parts/gate.md`). On Arch the package's pacman hook also names the rebuild after a
+  `qt6-base` upgrade, and when `kconfig` falls below the recorded release or changes major version.
 - **Greeter (`tools/system/greeter-apply.sh`):** probes Qt 6 `styles/plasmafusionstyle.so` and
   `built-against/style` before writing `widgetStyle=PlasmaFusion` for `plasmalogin`, falling back
-  to `Breeze` when absent or ABI-mismatched.
+  to `Breeze` when absent or ABI-mismatched (the version rule above).

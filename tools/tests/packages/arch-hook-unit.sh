@@ -39,7 +39,19 @@ line=$(grep -m1 "^$2 " "$(dirname "$0")/versions") || {
 }
 echo "$line"
 EOF
-chmod +x "$BASE/bin/pacman"
+# vercmp A B: -1, 0 or 1, as pacman's own prints for plain dotted versions (no pacman here).
+cat >"$BASE/bin/vercmp" <<'EOF'
+#!/bin/sh
+[ "$1" = "$2" ] && { echo 0; exit 0; }
+first=$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)
+if [ "$first" = "$1" ]; then echo -1; else echo 1; fi
+EOF
+chmod +x "$BASE/bin/pacman" "$BASE/bin/vercmp"
+# The same tools without vercmp, for a hook run where it is missing.
+mkdir -p "$BASE/bin-novercmp"
+cp "$BASE/bin/pacman" "$BASE/bin-novercmp/"
+ln -s "$BASE/bin/versions" "$BASE/bin-novercmp/versions"
+for t in awk sed head grep dirname; do ln -s "$(command -v "$t")" "$BASE/bin-novercmp/$t"; done
 versions() { # KWIN KDECORATION QT KCONFIG
   printf '%s\n' "kwin 1:$1-2" "kdecoration $2-1" "qt6-base $3-1" "kconfig $4-1" \
     >"$BASE/bin/versions"
@@ -58,9 +70,10 @@ check "hook: on upgrades only" grep -qx 'Operation = Upgrade' "$HOOK"
 check "hook: runs the script without an argument" \
   grep -qx 'Exec = /usr/share/libalpm/scripts/plasma-fusion-rebuild' "$HOOK"
 
-shells=(sh)
-command -v dash >/dev/null && shells+=(dash)
-command -v busybox >/dev/null && shells+=("busybox sh")
+# Absolute paths: one run has a PATH without the shells.
+shells=("$(command -v sh)")
+command -v dash >/dev/null && shells+=("$(command -v dash)")
+command -v busybox >/dev/null && shells+=("$(command -v busybox) sh")
 for shell in "${shells[@]}"; do
   run() { # the script's output; its exit status must be 0
     local out rc=0
@@ -93,14 +106,44 @@ for shell in "${shells[@]}"; do
   check "$shell: Qt upgrade: decoration and navigation (Qt in their records too) not named" \
     [ "$(grep -c 'was built against' <<<"$out")" = 1 ]
 
+  # KDE Frameworks keep binary compatibility within a major version (#300): a newer KConfig runs
+  # the style; an older one, or another major version, does not.
   versions 6.8.4 6.8.4 6.11.2 6.33.0
-  check "$shell: KConfig upgrade: names the widget style" grep -qx \
-    'plasma-fusion-style was built against kconfig 6.32.0, 6.33.0 is installed:' <<<"$(run)"
+  check "$shell: KConfig upgrade (6.32.0 -> 6.33.0): silent" [ -z "$(run)" ]
 
-  versions 6.8.4 6.8.4 6.11.3 6.33.0
+  versions 6.8.4 6.8.4 6.11.2 6.31.0
   out=$(run)
-  check "$shell: Qt and KConfig upgrade: the style named once" \
+  check "$shell: older KConfig: names the widget style" grep -qx \
+    'plasma-fusion-style was built against kconfig 6.32.0, 6.31.0 is installed:' <<<"$out"
+  check "$shell: older KConfig: an update or a rebuild brings it back" \
+    grep -qx '  update kconfig to 6.32.0 or later, or rebuild it' <<<"$out"
+  check "$shell: older KConfig: names the style's own package" \
+    grep -qF '(for example yay -S --rebuild plasma-fusion-style)' <<<"$out"
+
+  versions 6.8.4 6.8.4 6.11.2 7.0.0
+  out=$(run)
+  check "$shell: KConfig 7: names the widget style" grep -qx \
+    'plasma-fusion-style was built against kconfig 6.32.0, 7.0.0 is installed:' <<<"$out"
+  check "$shell: KConfig 7: a rebuild, not a KConfig update" \
+    grep -qx '  rebuild it (for example yay -S --rebuild plasma-fusion-style); until then the' \
+    <<<"$out"
+
+  versions 6.8.4 6.8.4 6.11.3 6.31.0
+  out=$(run)
+  check "$shell: Qt upgrade and older KConfig: the style named once" \
     [ "$(grep -c '^plasma-fusion-style ' <<<"$out")" = 1 ]
+
+  # Without vercmp (pacman's own, so normally there) an older KConfig cannot be told from a newer
+  # one: nothing is said about it rather than something wrong. Qt needs no vercmp.
+  versions 6.8.4 6.8.4 6.11.2 6.31.0
+  # shellcheck disable=SC2086 # "busybox sh" is two words
+  check "$shell: no vercmp: KConfig not judged, silent" \
+    [ -z "$(PATH="$BASE/bin-novercmp" $shell "$SCRIPT" "$BASE/root")" ]
+  versions 6.8.4 6.8.4 6.11.3 6.32.0
+  # shellcheck disable=SC2086
+  check "$shell: no vercmp: a Qt upgrade still names the style" grep -qx \
+    'plasma-fusion-style was built against qt6-base 6.11.2, 6.11.3 is installed:' \
+    <<<"$(PATH="$BASE/bin-novercmp" $shell "$SCRIPT" "$BASE/root")"
 
   versions 6.8.5 6.8.5 6.11.3 6.33.0
   out=$(run)

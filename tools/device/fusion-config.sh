@@ -743,6 +743,30 @@ style_pkg_version() {
   fi
   [ -z "$v" ] || printf '%s\n' "$v"
 }
+# kf_at_least BUILT INSTALLED: true when every installed KDE Frameworks version (one, or a comma
+# list: two binaries mid-upgrade) is BUILT or a later release of the same major version. KDE
+# Frameworks keep binary compatibility within a major version (community.kde.org/Frameworks/
+# Policies), and the style links only their public libraries, so a later release runs a build made
+# against an earlier one; an earlier release may lack what the build uses. Only plain dotted
+# numbers count. The same check is in plasma-fusion-gate.sh, fusion-config.sh and greeter-apply.sh.
+kf_at_least() {
+  local v i
+  local -a b=() l=() vs=()
+  [[ $1 =~ ^[0-9]+(\.[0-9]+)*$ ]] || return 1
+  IFS=. read -r -a b <<<"$1"
+  IFS=, read -r -a vs <<<"$2"
+  [ ${#vs[@]} -gt 0 ] || return 1
+  for v in "${vs[@]}"; do
+    [[ $v =~ ^[0-9]+(\.[0-9]+)*$ ]] || return 1
+    IFS=. read -r -a l <<<"$v"
+    [ "$((10#${l[0]}))" = "$((10#${b[0]}))" ] || return 1
+    for ((i = 1; i < ${#b[@]} || i < ${#l[@]}; i++)); do
+      if [ "$((10#${l[i]:-0}))" -gt "$((10#${b[i]:-0}))" ]; then break; fi
+      if [ "$((10#${l[i]:-0}))" -lt "$((10#${b[i]:-0}))" ]; then return 1; fi
+    done
+  done
+  return 0
+}
 style_abi_ok() {
   local rec line built_kf='' built_qt='' live_kf='' live_qt='' ver_re='^[0-9]+(\.[0-9]+)*$'
   STYLE_ABI_WHY=''
@@ -790,8 +814,8 @@ style_abi_ok() {
     STYLE_ABI_WHY="installed KF version could not be determined"
     return 1
   fi
-  if [ "$built_kf" != "$live_kf" ]; then
-    STYLE_ABI_WHY="built against KF $built_kf, installed KF is $live_kf"
+  if ! kf_at_least "$built_kf" "$live_kf"; then
+    STYLE_ABI_WHY="needs KF $built_kf or a later ${built_kf%%.*}.x, installed KF is $live_kf"
     return 1
   fi
   return 0

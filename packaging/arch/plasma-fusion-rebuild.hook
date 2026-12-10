@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # The compiled Plasma Fusion parts are built against one KWin and KDecoration, and the widget
-# style against one Qt and KDE Frameworks (KConfig): say so after an upgrade of any of them (AUR
-# helpers do not rebuild on dependency updates).
+# style against one Qt and a minimum KDE Frameworks (KConfig) release: say so after an upgrade of
+# any of them (pacman counts a downgrade as one too) that leaves a part unusable. AUR helpers do not
+# rebuild on dependency updates.
 [Trigger]
 Operation = Upgrade
 Type = Package

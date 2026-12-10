@@ -12,8 +12,8 @@
 root=${1:-}
 upstream() { pacman -Q "$1" 2>/dev/null | awk '{print $2}' | sed 's/^[0-9]*://; s/-[^-]*$//'; }
 # part:key in the part's built-against record:Arch package. The widget style is used only with the
-# Qt and the KDE Frameworks (KConfig) it was built against (docs/parts/gate.md); each part is named
-# once.
+# Qt it was built against, and with that KDE Frameworks (KConfig) release or a later one of the same
+# major version (docs/parts/gate.md); each part is named once.
 told=
 for entry in decoration:kdecoration:kdecoration navigation:kwin:kwin \
   style:qt:qt6-base style:kf:kconfig; do
@@ -25,9 +25,24 @@ for entry in decoration:kdecoration:kdecoration navigation:kwin:kwin \
   built=$(sed -n "s/^$key=//p" "$f" | head -n 1)
   now=$(upstream "$pkg")
   if [ -n "$built" ] && [ -n "$now" ] && [ "$built" != "$now" ]; then
+    older=
+    if [ "$key" = kf ]; then
+      # KDE Frameworks keep binary compatibility within a major version, so only an older KConfig
+      # of the same major version, or another major version, keeps the style off. Without
+      # pacman's vercmp, or with an unexpected answer from it, say nothing rather than be wrong.
+      command -v vercmp >/dev/null 2>&1 || continue
+      if [ "${built%%.*}" = "${now%%.*}" ]; then
+        case $(vercmp "$now" "$built") in -1) older=1 ;; *) continue ;; esac
+      fi
+    fi
     echo "plasma-fusion-$part was built against $pkg $built, $now is installed:"
     # The part's own package: an AUR helper may install only the split packages it is given.
-    echo "  rebuild it (for example yay -S --rebuild plasma-fusion-$part); until then the"
+    if [ -n "$older" ]; then
+      echo "  update $pkg to $built or later, or rebuild it"
+      echo "  (for example yay -S --rebuild plasma-fusion-$part); until then the"
+    else
+      echo "  rebuild it (for example yay -S --rebuild plasma-fusion-$part); until then the"
+    fi
     if [ "$part" = style ]; then
       echo "  Plasma Fusion login check keeps the widget style on Breeze"
     else

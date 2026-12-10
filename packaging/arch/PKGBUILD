@@ -6,8 +6,9 @@
 # repository is its source of truth, docs/RELEASING.md). One split package: the shared themes,
 # widgets, icons, fonts and setup tools (any) and the six compiled parts (x86_64), built from the
 # signed release tag. The compiled parts use KWin's and KDecoration's API of the installed Plasma,
-# and the widget style is used only with the Qt and KDE Frameworks it was built against. After a
-# kwin, kdecoration, qt6-base or kconfig update a pacman hook names each part due for a rebuild with
+# and the widget style is used only with the Qt it was built against and with that KDE Frameworks
+# release or a later one of the same major version. After a kwin, kdecoration or qt6-base update,
+# or a kconfig older than the style's build, a pacman hook names each part due for a rebuild with
 # its own split package (yay -S --rebuild plasma-fusion-style, for example; a helper may install
 # only the packages it is given). Until then the Plasma Fusion login check keeps the version-bound
 # parts off and the style Breeze.
