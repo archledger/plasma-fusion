@@ -8,7 +8,8 @@
       tools/plasma-fusion, scripts/, packaging/), test folders left out
       --tests: the test code instead (issue 295), every folder named tests, test or vsession
       below packages/, generators/, tools/ and design/ (so tools/tests and tools/vsession whole),
-      except the lints' own fixtures (tools/checks/tests); a PATH given is then read whole
+      except the lints' fixture folders (the folders in tools/checks/tests; its run.sh is read);
+      a PATH given is then read whole
 
 kwriteconfig6 hands KConfig's change notification to Qt D-Bus's sending thread and exits right
 after the write, so a notification that thread has not sent yet is lost: the file has the new
@@ -29,9 +30,10 @@ Findings, one per line as FILE:LINE: RULE message | source:
 With --tests, a test may use or name the old writer on purpose, to compare with it (the reference
 signal the helper must match, the writer a measurement counts losses of): those lines stand
 between two comment lines, `config-notify-lint: reference begin` and `config-notify-lint:
-reference end`, and are not reported. A marker counts only as a whole comment line (a marker in a
-string, a docstring included, is text), and only with --tests: in what the packages install
-nothing is allowed but the fallback below.
+reference end`, and are not reported. Every line of a closed region is allowed, a writer added
+there by mistake too: keep a region to the reference lines. A marker counts only as a whole comment
+line (a marker in a string, a docstring or a shell string spanning lines included, is text), and
+only with --tests: in what the packages install nothing is allowed but the fallback below.
 Allowed: the fallback of the lookup for the helper, where none is installed: `kwriteconfig6 --notify
 "$@"` (in a string `\"$@\"`), the helper's own arguments passed on unchanged and nothing after them
 in that command, once, inside the function that runs the helper: `config_write()` in a script,
@@ -61,14 +63,17 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import qmlscan  # noqa: E402
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+# Physical, as the findings' paths are (resolve()): a checkout or scratch tree reached through a
+# symlink still gets paths relative to it.
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 SHIPPED = ["packages", "tools/device", "tools/pen", "tools/system", "tools/plasma-fusion", "scripts", "packaging"]
 TEST_DIRS = {"tests", "test", "vsession"}
 SKIP_DIRS = TEST_DIRS | {"node_modules", "__pycache__", ".git"}
-# --tests: where the test folders are, and the lints' fixtures, which hold --notify on purpose
-# (tools/checks/tests/run.sh compares each lint with them).
+# --tests: where the test folders are, and the folder whose subfolders hold the lints' fixtures,
+# which have --notify on purpose (tools/checks/tests/run.sh, read itself, compares each lint with
+# them).
 TEST_ROOTS = ["packages", "generators", "tools", "design"]
-FIXTURES = os.path.join("tools", "checks", "tests")
+FIXTURES = ("tools", "checks", "tests")
 C_STYLE = {".qml", ".js", ".mjs", ".cpp", ".cc", ".c", ".h", ".hpp"}
 HASH_STYLE = {".sh", ".py", ".nix", ".spec", ".service", ".desktop", ".conf", ".hook", ".cmake"}
 HASH_NAMES = {"PKGBUILD", "CMakeLists.txt", "rules", "control"}
@@ -111,17 +116,19 @@ WRITER_MESSAGE = {
 }
 
 
-def reference_lines(raw_lines, code_lines):
+def reference_lines(raw_lines, code_lines, marker_lines):
     """--tests: the numbers (1-based) of the lines inside closed reference regions, and the
-    markers' problems as (line, message). A marker counts where the line has it and its code (the
-    comments blanked) does not: in a comment, not in a string. The lines of a region that is not
-    closed stay reported, so a stray begin cannot hide the rest of the file."""
+    markers' problems as (line, message). A marker counts where the line has it and its code with
+    the comments blanked (MARKER_LINES: in shell with the quotes a line leaves open carried over to
+    the next, so a string that spans lines is code) does not: in a comment, not in a string. A
+    region's use is judged from CODE_LINES, the lines the findings come from. The lines of a region
+    that is not closed stay reported, so a stray begin cannot hide the rest of the file."""
     allowed, problems = set(), []
     start, inside, used = None, [], False
-    for number, (raw, code) in enumerate(zip(raw_lines, code_lines), 1):
+    for number, (raw, code, marker_code) in enumerate(zip(raw_lines, code_lines, marker_lines), 1):
         m = MARKER.search(raw)
-        if m and not MARKER.search(code):
-            if code.strip():
+        if m and not MARKER.search(marker_code):
+            if marker_code.strip():
                 problems.append((number, "a reference marker after code: put it on a comment line of its own"))
             elif m.group(1) == "begin":
                 if start is None:
@@ -150,20 +157,21 @@ def reference_lines(raw_lines, code_lines):
 SHELL_WORD_END = " \t;&<>"
 
 
-def strip_hash_comments(text, python=False):
+def strip_hash_comments(text, python=False, carry=False):
     """The text with # comments blanked out (line numbers kept). Outside quotes: in Python (PYTHON)
     every #; in shell only where bash certainly reads a comment, at the line's start or after a
     blank or an unquoted ; & < > (SHELL_WORD_END), never inside ${...}. Where a # may be code the
     text is kept and scanned, since a false finding is seen and a missed writer is not: `$#`,
     `${#a[@]}`, `${x// #/}`, `a#b`, `x=#y` and `\\;#`, and also `(a)#`, `$(#` and `|#`. Quotes are
     counted per line, except Python's triple quotes, which are one token and may span lines (a
-    docstring's last line can end in a comment). A backslash escapes the next character outside
-    quotes and inside double quotes (so `"a\\" #` is still a string); inside single quotes it does
-    so only in Python: in shell `'a\\'` is a whole string."""
+    docstring's last line can end in a comment), and, with CARRY, shell quotes a line leaves open
+    (the reference markers' check: a marker in a string is text). A backslash escapes the next
+    character outside quotes and inside double quotes (so `"a\\" #` is still a string); inside
+    single quotes it does so only in Python: in shell `'a\\'` is a whole string."""
     out = []
-    triple = None  # Python: the triple quote of a string the line before left open
+    left_open = None  # the quote of a string the line before left open (above)
     for line in text.split("\n"):
-        quote, cut, i = triple, len(line), 0
+        quote, cut, i = left_open, len(line), 0
         if quote is None and line.lstrip().startswith("#"):
             out.append("")
             continue
@@ -197,7 +205,10 @@ def strip_hash_comments(text, python=False):
             word_start = c in SHELL_WORD_END
             prev = c
             i += 1
-        triple = quote if python and quote is not None and len(quote) == 3 else None
+        if python:
+            left_open = quote if quote is not None and len(quote) == 3 else None
+        else:
+            left_open = quote if carry else None
         out.append(line[:cut])
     return "\n".join(out)
 
@@ -230,11 +241,12 @@ def files(paths, skip=SKIP_DIRS):
 
 def test_files():
     """--tests without a PATH: the files below a folder named tests, test or vsession (TEST_DIRS)
-    in TEST_ROOTS, the lints' fixtures left out."""
+    in TEST_ROOTS, the lints' fixture folders (FIXTURES' subfolders) left out."""
     for f in files([os.path.join(ROOT, d) for d in TEST_ROOTS if os.path.exists(os.path.join(ROOT, d))],
                    SKIP_DIRS - TEST_DIRS):
         rel = f.relative_to(ROOT)
-        if TEST_DIRS.intersection(rel.parts[:-1]) and not str(rel).startswith(FIXTURES + os.sep):
+        fixture = rel.parts[:len(FIXTURES)] == FIXTURES and len(rel.parts) > len(FIXTURES) + 1
+        if TEST_DIRS.intersection(rel.parts[:-1]) and not fixture:
             yield f
 
 
@@ -256,14 +268,19 @@ def main(argv):
             text = f.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        python = kind == "hash" and (f.suffix == ".py" or (text.startswith("#!") and "python" in text.split("\n", 1)[0]))
         if kind == "c":
             code = qmlscan.strip_comments(text)
         else:
-            python = f.suffix == ".py" or (text.startswith("#!") and "python" in text.split("\n", 1)[0])
             code = strip_hash_comments(text, python)
         lines = code.split("\n")
         allowed = fallback_lines(lines, kind)
-        reference, problems = reference_lines(text.split("\n"), lines) if tests else (set(), [])
+        reference, problems = set(), []
+        if tests:
+            # Shell quotes counted across lines for the markers alone: a string that spans lines
+            # makes no marker, and the findings keep their per-line reading.
+            marker = strip_hash_comments(text, python, carry=True) if kind == "hash" and not python else code
+            reference, problems = reference_lines(text.split("\n"), lines, marker.split("\n"))
         path = str(f.resolve())
         rel = os.path.relpath(path, ROOT) if path.startswith(ROOT + os.sep) else str(f)
         found_here = [(number, "notify-marker " + message) for number, message in problems]

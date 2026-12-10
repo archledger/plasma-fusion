@@ -30,18 +30,20 @@ compare config-notify-lint "$HERE/config-notify" python3 "$CHECKS/config-notify-
 compare config-notify-lint-tests "$HERE/config-notify-tests" python3 "$CHECKS/config-notify-lint.py" --warn --tests
 # config-notify-lint --tests without a path reads the test folders of a tree (named tests, test or
 # vsession below packages/, generators/, tools/ and design/) and nothing else: not what the
-# packages install, not the lints' fixtures. A copy of the lint in a scratch tree, one writer per
-# file.
+# packages install, not the lints' fixtures (the folders in tools/checks/tests; a script beside
+# them, such as this one, is read). A copy of the lint in a scratch tree, one writer per file.
 scope=$(mktemp -d)
 mkdir -p "$scope/tools/checks"
 cp "$CHECKS/config-notify-lint.py" "$CHECKS/qmlscan.py" "$scope/tools/checks/"
 for f in packages/a/tests/t.sh packages/b/tests/vsession/s.sh generators/c/vsession/v.sh design/d/tests/r.py \
-  tools/tests/lib/l.sh tools/vsession/x.sh tools/container/test/c.sh \
+  tools/tests/lib/l.sh tools/vsession/x.sh tools/container/test/c.sh tools/checks/tests/driver.sh \
   packages/a/main.sh tools/device/setup.sh tools/checks/tests/fixture/f.sh scripts/tests/s.sh; do
   mkdir -p "$(dirname "$scope/$f")"
+  # config-notify-lint: reference begin (the writer each scratch file holds, for the lint to find)
   printf 'kwriteconfig6 --notify --file kwinrc --key K v\n' >"$scope/$f"
+  # config-notify-lint: reference end
 done
-want="design/d/tests/r.py generators/c/vsession/v.sh packages/a/tests/t.sh packages/b/tests/vsession/s.sh tools/container/test/c.sh tools/tests/lib/l.sh tools/vsession/x.sh "
+want="design/d/tests/r.py generators/c/vsession/v.sh packages/a/tests/t.sh packages/b/tests/vsession/s.sh tools/checks/tests/driver.sh tools/container/test/c.sh tools/tests/lib/l.sh tools/vsession/x.sh "
 got=$(python3 "$scope/tools/checks/config-notify-lint.py" --warn --tests 2>/dev/null | cut -d: -f1 | sort | tr '\n' ' ')
 rm -rf "$scope"
 if [ "$got" = "$want" ]; then

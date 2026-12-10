@@ -30,3 +30,10 @@ echo "kwriteconfig6 writes without its notification option here"
 # A marker in a string is text, not a marker: what follows stays reported.
 echo "# config-notify-lint: reference begin"
 kwriteconfig6 --notify --file kwinrc --key K v # expect: notify-writer
+# A marker on a line inside a string that spans lines is text: shell quotes carry over to the next
+# line, so no region opens, the writer after it stays reported and the end has no begin.
+printf '%s\n' '
+# config-notify-lint: reference begin
+'
+kwriteconfig6 --notify --file kwinrc --key K v # expect: notify-writer
+# config-notify-lint: reference end # expect: notify-marker

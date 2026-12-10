@@ -1507,7 +1507,8 @@ writer that does not lose it; which one depends on where the write runs:
 |---|---|---|
 | a private session's scenario, in the session shell | `kwriteconfig6` without `--notify`, then `pfv_notify FILE GROUP KEY...`, or the switches `pfv_anim`, `pfv_tablet`, `pfv_font` | `generators/wallpapers/tests/scenario-common.sh` (the six fonts, one notification each, as before), `generators/cursors/vsession/scenario-review.sh`, `packages/decoration-cpp/tests/vsession/scenario-kcm.sh`, `packages/kcm-cpp/tests/scenario-controls.sh`, `tools/device/tests/vsession/scen-gate-1.sh` |
 | a kcmctl `sh` command inside a private session: a child process, without the session shell's functions | the `plasma-fusion-config-write` that `fusion-config.sh --install` put into `~/.local/libexec/plasma-fusion` (the scenario checks that it is there first) | `scenario-controls.sh` (Reduce Motion with the page open) |
-| a kcmctl ctest driver (scratch HOME, private bus) | the source tree's `packages/config-write/plasma-fusion-config-write`, in a directory the driver puts first on `PATH` (each driver also requires busctl, which the helper sends with) | `packages/kcm-cpp/tests/fit-video.sh`, `run-gestures.sh`, `run-settings-file.sh`, `shell-panels.sh`; `run-power-tier.sh` since #293 |
+| a kcmctl ctest driver (scratch HOME, private bus) | the source tree's `packages/config-write/plasma-fusion-config-write`, in a directory the driver puts first on `PATH` (each driver also requires busctl, which the helper sends with) | `packages/kcm-cpp/tests/fit-video.sh`, `run-gestures.sh`, `run-settings-file.sh`, `shell-panels.sh` |
+| the power tiers run by a kcmctl ctest driver (#293) | the source tree's helper, in the scratch HOME's `~/.local/libexec/plasma-fusion`, where the power tiers look for it (not on `PATH`) | `packages/kcm-cpp/tests/run-power-tier.sh` |
 | a live session in a VM or on a device | the installed `plasma-fusion-config-write` (the helper directories in `fusion-config.sh`'s order), else the checkout's; with neither, `shellvm.config_writer()` stops the scenario before it changes anything | `tools/tests/shell-vm/shell_starts.py`, `tablet_restart.py` |
 | the full profile's release test, after the build under test is installed | the package's `/usr/libexec/plasma-fusion/plasma-fusion-config-write`; without it the gesture-lock step fails | `tools/tests/release-vm/full-guest.sh gesturelock` |
 
@@ -1519,24 +1520,29 @@ then read the same value again.
 `tools/checks/config-notify-lint.py --tests`, which `tools/build.sh` runs after the check of what
 the packages install (`PF_LINTS`), keeps `--notify` out of the test code. That is every folder
 named `tests`, `test` or `vsession` below `packages/`, `generators/`, `tools/` and `design/`, except
-the lints' own fixtures. Some tests use or name the old writer on purpose, to compare with it; those
-lines stand between two comment lines, `config-notify-lint: reference begin` and
-`config-notify-lint: reference end`:
+the lints' fixture folders in `tools/checks/tests/` (its `run.sh` is read). Some tests use or name
+the old writer on purpose, to compare with it; those lines stand between two comment lines,
+`config-notify-lint: reference begin` and `config-notify-lint: reference end`:
 
 - `notify-test.sh`: the reference signal and the comparison rounds;
 - the settings writer's own tests: the identity and delivery tests against
   `kwriteconfig6 --notify`, and the callers' fallback in `lookup-unit.sh` and
   `configwrite.test.js`;
 - the ambient Reduce Motion scenario's `--writer kwriteconfig6`;
-- quick settings' `tablet_policy_test.py`, whose description names the fallback.
+- quick settings' `tablet_policy_test.py`, whose description names the fallback;
+- the lint self-test's `run.sh`, which puts the old writer into the files of its scope check.
 
-The lint reports a region that is not closed, one with no `--notify` in its code, and a marker
-after code on its line, so a region cannot hide more than it says. Markers count only with
-`--tests`; in what the packages install nothing is allowed but the lookup's fallback. On origin/main
-(c1535b32) the new scope finds 50 lines in 19 files: 26 in the 12 files #295 lists (its 25 sites
-and a description in `tablet_restart.py`) and 24 deliberate ones in the 7 files above. After this
-change it finds 0. Its fixtures are in `tools/checks/tests/config-notify-tests/`; `run.sh` also
-checks which folders the scope reads, in a scratch tree.
+Every line of a closed region is allowed, including a writer added there by mistake, so a region
+holds the reference lines and nothing else. The lint reports a region that is not closed, one with
+no `--notify` in its code, and a marker after code on its line. A marker in a string is text, also
+in a shell string that spans lines. Markers count only with `--tests`; in what the packages install
+nothing is allowed but the lookup's fallback.
+
+On origin/main (c1535b32) the new scope finds 50 lines in 19 files: 26 in the 12 files #295 lists
+(its 25 sites and a description in `tablet_restart.py`) and 24 deliberate ones in the files above
+but `run.sh`, whose region is new. After this change it finds 0. Its fixtures are in
+`tools/checks/tests/config-notify-tests/`; `run.sh` also checks which folders the scope reads, in a
+scratch tree.
 
 Checked on archhost (Arch, KConfig 6.32, Qt 6.12.1, 2026-12-10):
 
