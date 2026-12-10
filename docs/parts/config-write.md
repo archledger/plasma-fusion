@@ -200,16 +200,18 @@ tools/checks/tests/run.sh
   writer would not: `(cmd)#`, `$(#` and `|#` comments are reported, and `@(a)#b`, a case pattern's
   `)#`, `${x// #/}` and `[[ $x =~ a|#b ]]` keep a writer after them reported), except the callers'
   fallback, `kwriteconfig6 --notify "$@"` and nothing after it in that command, once, inside the
-  function that runs the helper (`config_write()` in a script, `command()` in FusionConfigWrite.js).
-  On origin/main (ebe3b3ff) it finds the 27 calls this change replaced, 0 after it. `tools/build.sh`
-  runs it with its other checks (`PF_LINTS`); `tools/checks/tests/run.sh` compares it with its
-  fixtures in `tools/checks/tests/config-notify/`: four forms close to the fallback (`Writes.qml`),
-  the fallback in a QML function and in a file without the helper (`NoHelper.qml`), a second
-  fallback in `config_write()` and a pass-through wrapper beside it (`lookup.sh`), the allowed one
-  in `command()` and another function (`Command.js`), escaped quotes, and each language's comments
-  that hide `--notify` (not reported, or reported by design and marked so) and `#`s that are code
-  before a real `--notify` (reported) (`writes.sh`, `writes.py`, and `writes-shebang`, Python known
-  by its `#!` line).
+  function that names the helper (`config_write()` in a script, `command()` in
+  FusionConfigWrite.js). The lint checks where the fallback stands, not that the function runs the
+  helper first: that is for review and for `lookup-unit.sh` and `configwrite.test.js`, which run
+  each lookup with and without a helper. On origin/main (ebe3b3ff) it finds the 27 calls this change
+  replaced, 0 after it. `tools/build.sh` runs it with its other checks (`PF_LINTS`);
+  `tools/checks/tests/run.sh` compares it with its fixtures in `tools/checks/tests/config-notify/`:
+  four forms close to the fallback (`Writes.qml`), the fallback in a QML function and in a file
+  without the helper (`NoHelper.qml`), a second fallback in `config_write()` and a pass-through
+  wrapper beside it (`lookup.sh`), the allowed one in `command()` and another function
+  (`Command.js`), escaped quotes, and each language's comments that hide `--notify` (not reported,
+  or reported by design and marked so) and `#`s that are code before a real `--notify` (reported)
+  (`writes.sh`, `writes.py`, and `writes-shebang`, Python known by its `#!` line).
 - CI: the `build` workflow's Arch job runs `notify_identity_test.py` against Arch's KConfig, the
   newest release, so a KConfig that changes its notification fails there first, and
   `lookup-unit.sh`; the Fedora job runs the identity test too, with systemd 259's busctl, the one
