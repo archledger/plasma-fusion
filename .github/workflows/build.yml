@@ -10,7 +10,9 @@
 # login screen's apply and restore as root on a container's own files with Fedora's sddm package
 # (owners, groups, the greeter user's view), which the unprivileged suite cannot show. A third
 # compiles every QML and JavaScript source file with Arch's Qt, the newest release, which can
-# reject code Fedora's older Qt accepts (#285: Qt 6.12 and the navigation effect).
+# reject code Fedora's older Qt accepts (#285: Qt 6.12 and the navigation effect), and checks with
+# Arch's KConfig, the newest too, that plasma-fusion-config-write still sends what kwriteconfig6
+# --notify sends (#291: it reproduces KConfig's change notification, which KConfig could change).
 
 name: build
 
@@ -53,8 +55,8 @@ jobs:
     timeout-minutes: 15
     container: docker.io/library/archlinux:base
     steps:
-      - name: Install git, Python and Qt's QML compiler (checkout runs inside the container)
-        run: pacman -Syu --noconfirm --needed git python qt6-declarative >/dev/null
+      - name: Install git, Python, Qt's QML compiler and KConfig (checkout runs inside the container)
+        run: pacman -Syu --noconfirm --needed git python qt6-declarative kconfig >/dev/null
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,6 +71,13 @@ jobs:
         env:
           PF_QML_COMPILE: require
         run: tools/checks/qml-compile.sh
+
+      # The image's dbus-daemon, dbus-monitor and busctl (systemd) and the KConfig installed above.
+      - name: "Settings writer: kwriteconfig6 --notify's signal byte for byte (newest KConfig), the callers' helper lookups"
+        run: |
+          set -euo pipefail
+          python3 packages/config-write/tests/notify_identity_test.py
+          bash packages/config-write/tests/lookup-unit.sh build/config-write-lookup
 
   rpm:
     name: "plasma-fusion RPM (Fedora 44)"

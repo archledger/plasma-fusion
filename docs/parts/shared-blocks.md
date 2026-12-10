@@ -301,6 +301,12 @@ entries' keys as QtCore `Settings` reads them, the dock's request scripts; teste
 `packages/common/tests/pairs.test.js`). The build steps of both packages check that it was
 installed (a missing import fails only when the QML engine loads it).
 
+`FusionConfigWrite.js` (2026-12-10, #291): the shell command with which quick settings, the pen
+menu and the dock write a setting the session follows: `plasma-fusion-config-write` from the
+setup's helper directories, else `kwriteconfig6 --notify` with the same arguments
+([`config-write.md`](config-write.md)). Tested by `packages/common/tests/configwrite.test.js`; the
+three packages' build steps check that it was installed.
+
 ## FusionMetrics changes
 
 - `property bool tablet: Kirigami.Settings.tabletMode`, and `touch` is now `tablet ||

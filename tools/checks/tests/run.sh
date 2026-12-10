@@ -24,6 +24,7 @@ compare() {  # NAME DIR COMMAND...
 compare motion-lint "$HERE/motion" bash "$CHECKS/motion-lint.sh" --warn
 compare a11y-lint "$HERE/a11y" python3 "$CHECKS/a11y-lint.py" --warn
 compare id-scope-lint "$HERE/idscope" python3 "$CHECKS/id-scope-lint.py" --warn
+compare config-notify-lint "$HERE/config-notify" python3 "$CHECKS/config-notify-lint.py" --warn
 # Qt's QML compiler decides qml-compile. Without one (exit 3) the check is skipped, unless
 # PF_QML_COMPILE=require (CI's newest-Qt job); the fixture Qt 6.12 rejects needs Qt 6.12 or later.
 compiler=$(bash "$CHECKS/qml-compile.sh" --compiler 2>/dev/null) && found=0 || found=$?

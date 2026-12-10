@@ -104,7 +104,8 @@ as it is. Plasma's executable engine runs a command with shell syntax through `/
 (KCoreAddons 6.32 `KProcess::setShellCommand`; `#` and `\` are metacharacters there, so the
 `" #N"` comment quick settings' and the pen menu's `Exec.qml` add keeps it a shell command). With
 no helper installed it runs `kwriteconfig6 --notify` with the same arguments; the exit status is
-the writer's.
+the writer's. The build steps of the three packages check that the library was installed (a missing
+import fails only when the QML engine loads it).
 
 The helper is staged by `tools/build.d/69-config-write.sh` into
 `$STAGE/.local/libexec/plasma-fusion/` and installed with the other helpers (`/usr/libexec/plasma-fusion`,
@@ -134,6 +135,7 @@ python3 packages/config-write/tests/notify_delivery_test.py --writer kwriteconfi
 node packages/common/tests/configwrite.test.js
 packages/config-write/tests/lookup-unit.sh WORKDIR
 python3 tools/checks/config-notify-lint.py
+tools/checks/tests/run.sh
 ```
 
 - `notify_identity_test.py` (1 s; its own private bus, throw-away HOME; needs dbus-daemon,
@@ -163,10 +165,14 @@ python3 tools/checks/config-notify-lint.py
   (comments skipped; also across lines, as a QML string built over several lines), except the
   callers' fallback, `kwriteconfig6 --notify "$@"` and nothing after it in that command, in a file
   that runs the helper. On origin/main (ebe3b3ff) it finds the 27 calls this change replaced, 0
-  after it. Run by `tools/build.d/69-config-write.sh` (`PF_LINTS` as for tools/build.sh's checks);
-  fixtures in `tools/checks/tests/config-notify/` (`Writes.qml` with the allowed fallback and four
-  forms close to it that are reported, `NoHelper.qml` with the fallback's form in a file that does
-  not run the helper).
+  after it. `tools/build.sh` runs it with its other checks (`PF_LINTS`); `tools/checks/tests/run.sh`
+  compares it with its fixtures in `tools/checks/tests/config-notify/` (`Writes.qml` with the
+  allowed fallback and four forms close to it that are reported, `NoHelper.qml` with the fallback's
+  form in a file that does not run the helper).
+- CI: the `build` workflow's Arch job runs `notify_identity_test.py` against Arch's KConfig, the
+  newest release, so a KConfig that changes its notification fails there first, and
+  `lookup-unit.sh`; the lint self-tests run in the Fedora and the Arch jobs, the lint and
+  `configwrite.test.js` in every `tools/build.sh`, and `tablet_policy_test.py` in the Fedora job.
 - Callers: quick settings' `tests/tablet_policy_test.py` runs the policy's six writes through
   Plasma's executable engine and the helper (value and notification); the power tiers'
   `tests/offline.sh` checks the animation factor's notification both ways; the device tests that
