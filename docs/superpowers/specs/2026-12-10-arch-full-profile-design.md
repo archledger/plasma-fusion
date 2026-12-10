@@ -155,9 +155,10 @@ to update.
     Qt module it depends on: those Arch's own `kwin` lists (for `kwin 6.8.4-1`: `qt6-5compat`,
     `qt6-base`, `qt6-declarative`, `qt6-svg` and `qt6-tools`; Arch moves them together), and any
     other Qt package whose libraries KWin links, which a build check compares with the pins
-    (checked 2026-12-10: KWin's Qt libraries all come from `qt6-base`, `qt6-declarative` and
-    `qt6-svg`; `libQt6WaylandClient` is part of `qt6-base` 6.12), because KWin uses Qt's private
-    interfaces. The compiled Plasma Fusion packages pin their own Qt
+    (checked 2026-12-10 over every file of Arch's `kwin 6.8.4-1`: its Qt libraries come from
+    `qt6-base`, `qt6-declarative`, `qt6-svg` and, for one configuration plugin's
+    `libQt6UiTools`, `qt6-tools`; `libQt6WaylandClient` is part of `qt6-base` 6.12), because KWin
+    uses Qt's private interfaces. The compiled Plasma Fusion packages pin their own Qt
     modules the same way.
   - The Plasma series is pinned (for 6.8: `>= 6.8.0` and `< 6.8.80`; KDE numbers the next series'
     pre-releases from x.y.80, so 6.9's betas, 6.8.90 and 6.8.91, stay out): `kwin-fusion` with
