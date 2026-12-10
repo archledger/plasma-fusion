@@ -1534,9 +1534,10 @@ the old writer on purpose, to compare with it; those lines stand between two com
 
 Every line of a closed region is allowed, including a writer added there by mistake, so a region
 holds the reference lines and nothing else. The lint reports a region that is not closed, one with
-no `--notify` in its code, and a marker after code on its line. A marker in a string is text, also
-in a shell string that spans lines. Markers count only with `--tests`; in what the packages install
-nothing is allowed but the lookup's fallback.
+no `--notify` in its code, a marker after code on its line (marker text in a string included) and
+two markers on one line. A marker in a string is text, also in a shell string that spans lines.
+Markers count only with `--tests`; in what the packages install nothing is allowed but the lookup's
+fallback.
 
 On origin/main (c1535b32) the new scope finds 50 lines in 19 files: 26 in the 12 files #295 lists
 (its 25 sites and a description in `tablet_restart.py`) and 24 deliberate ones in the files above

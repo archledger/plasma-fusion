@@ -25,8 +25,9 @@ Findings, one per line as FILE:LINE: RULE message | source:
                  the option is on a later line of the command (a QML string built over several
                  lines, an argument list); no other program the parts run takes --notify
   notify-marker  (--tests) a reference region (below) that is not closed, an end without a
-                 begin, a begin inside a region, a marker after code on its line, or a region
-                 with no --notify in its code
+                 begin, a begin inside a region, a marker after code on its line (marker text in
+                 a string included) or with a second marker, or a region with no --notify in its
+                 code
 With --tests, a test may use or name the old writer on purpose, to compare with it (the reference
 signal the helper must match, the writer a measurement counts losses of): those lines stand
 between two comment lines, `config-notify-lint: reference begin` and `config-notify-lint:
@@ -118,19 +119,25 @@ WRITER_MESSAGE = {
 
 def reference_lines(raw_lines, code_lines, marker_lines):
     """--tests: the numbers (1-based) of the lines inside closed reference regions, and the
-    markers' problems as (line, message). A marker counts where the line has it and its code with
-    the comments blanked (MARKER_LINES: in shell with the quotes a line leaves open carried over to
-    the next, so a string that spans lines is code) does not: in a comment, not in a string. A
-    region's use is judged from CODE_LINES, the lines the findings come from. The lines of a region
-    that is not closed stay reported, so a stray begin cannot hide the rest of the file."""
+    markers' problems as (line, message). A marker is in a comment where the line has more of them
+    than its code with the comments blanked (MARKER_LINES: in shell with the quotes a line leaves
+    open carried over to the next, so a string that spans lines is code); one in a string is text.
+    A line with a marker in a comment counts only when it holds nothing else: code before it (a
+    string with marker text included) or a second marker is reported. A region's use is judged from
+    CODE_LINES, the lines the findings come from. The lines of a region that is not closed stay
+    reported, so a stray begin cannot hide the rest of the file."""
     allowed, problems = set(), []
     start, inside, used = None, [], False
     for number, (raw, code, marker_code) in enumerate(zip(raw_lines, code_lines, marker_lines), 1):
-        m = MARKER.search(raw)
-        if m and not MARKER.search(marker_code):
+        in_comment = MARKER.findall(raw)
+        for kind in MARKER.findall(marker_code):
+            in_comment.remove(kind)
+        if in_comment:
             if marker_code.strip():
                 problems.append((number, "a reference marker after code: put it on a comment line of its own"))
-            elif m.group(1) == "begin":
+            elif len(in_comment) > 1:
+                problems.append((number, "more than one reference marker on a line: one per comment line"))
+            elif in_comment[0] == "begin":
                 if start is None:
                     start, inside, used = number, [], False
                 else:

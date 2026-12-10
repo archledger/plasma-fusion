@@ -37,3 +37,15 @@ printf '%s\n' '
 '
 kwriteconfig6 --notify --file kwinrc --key K v # expect: notify-writer
 # config-notify-lint: reference end # expect: notify-marker
+# Marker text in a string and a real marker after it on the same line: the comment's marker follows
+# code and is reported, also inside a region, where it would otherwise be taken for text.
+# config-notify-lint: reference begin (the writer a measurement compares with)
+kwriteconfig6 --notify --file kwinrc --key K v
+echo 'config-notify-lint: reference end' # config-notify-lint: reference end # expect: notify-marker
+kwriteconfig6 --notify --file kwinrc --key K v
+# config-notify-lint: reference end
+# Two markers on one comment line say nothing certain: reported, and no region opens, so the writer
+# after it stays reported and the end after that has no begin.
+# config-notify-lint: reference begin, config-notify-lint: reference end # expect: notify-marker
+kwriteconfig6 --notify --file kwinrc --key K v # expect: notify-writer
+# config-notify-lint: reference end # expect: notify-marker
