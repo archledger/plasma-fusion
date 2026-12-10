@@ -213,7 +213,8 @@ What brings it back depends on the channel, which the check knows from the packa
 read the versions from. With an untested Plasma series (above) the style stays held after any build
 for the installed Qt, so it waits for "a Plasma Fusion update that supports Plasma 6.8" like the
 other parts (case `s14`). An older KDE Frameworks of the style's major version names "KDE
-Frameworks 6.32.0 or later is installed", on every channel (case `s10`). Otherwise:
+Frameworks 6.32.0 or later is installed", on every channel (case `s10`); with two versions installed
+at once, "every installed KDE Frameworks version is 6.32.0 or later" (case `s15`). Otherwise:
 
 | Database | The notice says the style stays Breeze until | Because |
 |---|---|---|

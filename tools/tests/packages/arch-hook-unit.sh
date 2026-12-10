@@ -39,12 +39,15 @@ line=$(grep -m1 "^$2 " "$(dirname "$0")/versions") || {
 }
 echo "$line"
 EOF
-# vercmp A B: -1, 0 or 1, as pacman's own prints for plain dotted versions (no pacman here).
+# vercmp A B: -1, 0 or 1, as pacman's own prints for plain dotted versions (no pacman here):
+# numeric segments, so 06 is 6.
 cat >"$BASE/bin/vercmp" <<'EOF'
 #!/bin/sh
-[ "$1" = "$2" ] && { echo 0; exit 0; }
-first=$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)
-if [ "$first" = "$1" ]; then echo -1; else echo 1; fi
+a=$(printf '%s\n' "$1" | sed -E 's/(^|\.)0+([0-9])/\1\2/g')
+b=$(printf '%s\n' "$2" | sed -E 's/(^|\.)0+([0-9])/\1\2/g')
+[ "$a" = "$b" ] && { echo 0; exit 0; }
+first=$(printf '%s\n%s\n' "$a" "$b" | sort -V | head -n 1)
+if [ "$first" = "$a" ]; then echo -1; else echo 1; fi
 EOF
 chmod +x "$BASE/bin/pacman" "$BASE/bin/vercmp"
 # The same tools without vercmp, for a hook run where it is missing.
@@ -119,6 +122,12 @@ for shell in "${shells[@]}"; do
     grep -qx '  update kconfig to 6.32.0 or later, or rebuild it' <<<"$out"
   check "$shell: older KConfig: names the style's own package" \
     grep -qF '(for example yay -S --rebuild plasma-fusion-style)' <<<"$out"
+
+  # Majors compare as numbers (vercmp), as in the login check: 06 is the same major as 6.
+  printf 'kf=06.32.0\nqt=6.11.2\n' >"$REC/style"
+  check "$shell: older KConfig, leading zero in the record's major: an update still" \
+    grep -qx '  update kconfig to 06.32.0 or later, or rebuild it' <<<"$(run)"
+  records
 
   versions 6.8.4 6.8.4 6.11.2 7.0.0
   out=$(run)

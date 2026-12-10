@@ -31,7 +31,8 @@ for entry in decoration:kdecoration:kdecoration navigation:kwin:kwin \
       # of the same major version, or another major version, keeps the style off. Without
       # pacman's vercmp, or with an unexpected answer from it, say nothing rather than be wrong.
       command -v vercmp >/dev/null 2>&1 || continue
-      if [ "${built%%.*}" = "${now%%.*}" ]; then
+      # Majors as numbers, as the login check compares them (06 is 6).
+      if [ "$(vercmp "${now%%.*}" "${built%%.*}")" = 0 ]; then
         case $(vercmp "$now" "$built") in -1) older=1 ;; *) continue ;; esac
       fi
     fi

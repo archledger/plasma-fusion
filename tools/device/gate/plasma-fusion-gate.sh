@@ -1274,10 +1274,16 @@ style_way() {
   if [ "$STYLE_ABI_NAME" = "KDE Frameworks" ]; then
     same=1
     IFS=, read -r -a vs <<<"$STYLE_ABI_LIVE"
-    for v in "${vs[@]}"; do [ "${v%%.*}" = "${STYLE_ABI_BUILT%%.*}" ] || same=0; done
+    # Majors as numbers, as kf_at_least compares them (STYLE_ABI_* hold plain versions only).
+    for v in "${vs[@]}"; do
+      [ "$((10#${v%%.*}))" = "$((10#${STYLE_ABI_BUILT%%.*}))" ] || same=0
+    done
   fi
   if [ -n "$UNTESTED" ]; then
     REPLY="a Plasma Fusion update that supports Plasma $UNTESTED"
+  elif [ "$same" = 1 ] && [ -n "$one" ]; then
+    # Two installed at once: one of them is older, and a later one alone is not enough.
+    REPLY="every installed KDE Frameworks version is $STYLE_ABI_BUILT or later"
   elif [ "$same" = 1 ]; then
     REPLY="KDE Frameworks $STYLE_ABI_BUILT or later is installed"
   elif [ "$DB" = pacman ]; then

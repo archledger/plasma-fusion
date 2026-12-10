@@ -1461,6 +1461,20 @@ check "s15: KDE Frameworks 7 switches a KF 6 build off" \
 check "s15: the notice names the other major version" grep -qF \
   'built for KDE Frameworks 6.31.0, and KDE Frameworks 7.0.0 is installed.' \
   "$H/.local/state/plasma-fusion/gate/notify"
+# Two versions installed at once, one older than the build: a later one alone is not enough.
+printf 'kf=6.32.0\nqt=6.11.2\n' >"$REC"
+export PF_GATE_KF_VERSION=6.31.0,6.33.0
+gate login
+want='KDE Frameworks 6.31.0 and 6.33.0 are installed at once. This session uses the Breeze widget'
+want+=' style until every installed KDE Frameworks version is 6.32.0 or later.'
+check "s15: two versions, one older: every one has to be the build's release or later" \
+  grep -qF "$want" "$H/.local/state/plasma-fusion/gate/notify"
+# Majors compare as numbers, as in kf_at_least: 06 is the same major version as 6.
+printf 'kf=06.32.0\nqt=6.11.2\n' >"$REC"
+export PF_GATE_KF_VERSION=6.31.0
+gate login
+check "s15: a leading zero in the major version: still a KDE Frameworks update" grep -qF \
+  'until KDE Frameworks 06.32.0 or later is installed.' "$H/.local/state/plasma-fusion/gate/notify"
 unset PF_GATE_KF_VERSION
 XDGDATA=
 
