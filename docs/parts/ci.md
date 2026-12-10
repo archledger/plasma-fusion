@@ -519,8 +519,10 @@ Checked on 2026-10-02 in Fedora 44 containers.
   update, docs/parts/containers.md), run the depth features (docs/parts/testing.md), fix, then
   raise the lines in `packaging/tested-versions.txt` and lift each machine's hold with an approved
   install. The issue is closed by hand.
-  - After a Qt update, the published packages keep the widget style on Breeze: its check needs the
-    exact Qt the style was built against, and the login check says so at every login (#284).
+  - After a Qt update, the published packages keep the widget style on Breeze, because its check
+    needs the exact Qt the style was built against (#284). The first login after the update is in
+    safe mode for the version change. `plasma-fusion update` then names the style's Qt mismatch and
+    brings the rest back, and later logins show a notice that the session uses Breeze (#290).
   - Rebuild the packages against the new Qt once the update is stable, not before: a build made
     while it is still in updates-testing records the old Qt again.
 - **`QML compiles with the newest Qt (Arch)` fails**: a new Qt release rejects a shipped file that
