@@ -390,8 +390,8 @@ with it; Qt 6.11 ignored the type there. The navigation effect's `TaskList.qml` 
 Arch and KDE neon for that reason. The check needs no Qt 6.12, so the Fedora jobs run it too. It
 reads every `.qml` file, upstream ones included, and reads a regular expression as one string.
 Like Qt, it does not count the names a nested function in a default declares (its parameters,
-variables, a caught exception). It does not see methods written without `function`. Its
-fixture's cases were each compiled alone with Qt 6.12.1's `qmlcachegen` (2026-12-10): the lint
+variables, a caught exception). It checks methods written without `function` too. Its fixture's
+cases were each compiled alone with Qt 6.12.1's `qmlcachegen` (2026-12-10): the lint
 reports exactly the rejected ones. On that day it found only `TaskList.qml:129` in `packages/`,
 and among the 2288 QML files of Plasma, Qt and KWin on Arch only the installed copy of that file.
 

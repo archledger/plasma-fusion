@@ -67,6 +67,13 @@ Item {
     function arrowDefault(value: int, later = (x = value) => x) { // expect: typed-default
     }
 
+    // Methods written without `function`, in an object literal and in a class.
+    property var literal: ({ m(count: int = 1) { return count; } }) // expect: typed-default
+
+    property var kind: class { m(a: int, b = a) { return b; } } // expect: typed-default
+
+    property var typedOnly: ({ m(a: int) { return a; } })
+
     // An anonymous function in a binding.
     property var handler: function(value: int, fallback = value) { // expect: typed-default
         return fallback;
@@ -133,11 +140,40 @@ Item {
     function boundCatch(value: int, later = function() { try {} catch (value) {} }) {
     }
 
-    // An object literal's method name is not a read either.
+    // An object literal's or a class's method name and parameters are not reads either, nor a
+    // class's name.
     function methodName(value: int, options = ({ value() { return 1; } })) {
     }
 
     function getterName(value: int, options = ({ get value() { return 1; } })) {
+    }
+
+    function methodParameter(value: int, options = ({ m(value) { return 1; } })) {
+    }
+
+    function classMethodParameter(value: int, kind = class { m(value) {} }) {
+    }
+
+    function classSecondMethod(value: int, kind = class { a() {} value() {} }) {
+    }
+
+    function classSecondParameter(value: int, kind = class { a() {} b(value) {} }) {
+    }
+
+    function className(value: int, kind = class value {}) {
+    }
+
+    // A method that reads the name, in its body or a default, and a statement that reads it.
+    function methodReads(value: int, options = ({ m(x) { return value; } })) { // expect: typed-default
+    }
+
+    function methodDefault(value: int, options = ({ m(x = value) { return x; } })) { // expect: typed-default
+    }
+
+    function conditionReads(value: int, later = function() { if (value) {} }) { // expect: typed-default
+    }
+
+    function loopReads(value: int, later = function() { while (value) {} }) { // expect: typed-default
     }
 
     // A rest parameter (it cannot be typed) next to a typed one that nothing reads.

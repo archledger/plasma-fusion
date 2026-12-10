@@ -18,11 +18,11 @@ parameter in either case. A default that reads a property, a member (`other.valu
 is fine, and so is an untyped parameter. Arrow functions cannot have typed parameters in QML.
 
 Every .qml file under PATH is read, the upstream files a package keeps (UPSTREAM-FILES) too: the
-rule is the engine's, not a style. A .js file cannot have typed parameters at all. Not seen:
-methods written without `function` (object literal and class methods, which Qt 6.12 rejects the
-same way). Like Qt 6.12.1, the lint counts only what a default reads: not a name in a template
-literal's ${} or in a regular expression, not a name that a nested function declares (its name
-and parameters, var, let and const, a caught exception), not an object literal's key or method.
+rule is the engine's, not a style. A .js file cannot have typed parameters at all. Functions
+written with `function` and methods written without it (object literals, classes) are checked.
+Like Qt 6.12.1, the lint counts only what a default reads: not a name in a template literal's ${}
+or in a regular expression, not a name that a nested function declares (its name and parameters,
+a method's, a class's, var, let and const, a caught exception), not an object literal's key.
 Over the 2288 QML files of Plasma, Qt and KWin on an Arch system with Qt 6.12.1 (2026-12-10) it
 found only Plasma Fusion 0.9.0's TaskList.qml.
 
@@ -46,6 +46,8 @@ OPEN, CLOSE = "([{", ")]}"
 REGEX_AFTER_CHARS = set("(,=:[!&|?{};+-*%<>~^")
 REGEX_AFTER_WORDS = {"return", "typeof", "instanceof", "in", "of", "new", "delete", "void",
                      "throw", "case", "do", "else", "yield", "await"}
+# Words followed by `(...) {` that are statements, not methods.
+STATEMENT_WORDS = {"if", "for", "while", "switch", "catch", "with", "function"}
 
 
 def blank_regex_literals(src):
@@ -101,9 +103,13 @@ def blank_regex_literals(src):
 
 
 def parameter_lists(toks):
-    """The token lists of each function's parameters, for `function name(...)` and
-    `function(...)`."""
+    """The token lists of each function's parameters, for `function name(...)`, `function(...)`
+    and a method written without `function` (method_parameters)."""
     for i, (kind, t, _ln, _end) in enumerate(toks):
+        end = method_parameters(toks, i)
+        if end >= 0:
+            yield toks[i + 2:end]
+            continue
         if kind != "id" or t != "function":
             continue
         j = i + 1
@@ -240,12 +246,34 @@ def declare_variables(tokens, k, out):
         j += 1
 
 
+def method_parameters(expr, k):
+    """The index of the `)` closing the parameters of a method named at expr[k] (`{ name(...) {`
+    in an object literal, also after `get`, `set`, `async`, `*` or `static`, and after the `}` or
+    `;` ending the previous method of a class), or -1. A statement such as `if (x) {` is not one,
+    and the `{` must be on the `)`'s line: across a line break it would be a call and a block."""
+    if (expr[k][0] != "id" or expr[k][1] in STATEMENT_WORDS or k == 0 or k + 1 >= len(expr)
+            or expr[k + 1][1] != "("):
+        return -1
+    if expr[k - 1][1] not in ("{", ",", "}", ";", "get", "set", "async", "*", "static"):
+        return -1
+    end = closing(expr, k + 1)
+    if end + 1 < len(expr) and expr[end + 1][1] == "{" and expr[end + 1][2] == expr[end][2]:
+        return end
+    return -1
+
+
 def declared(expr):
     """The indices of the names in an expression that a nested function declares rather than
-    reads, as Qt counts them: its name and parameters, an arrow function's parameters, var, let
-    and const declarations and a caught exception. A default inside them is still a read."""
+    reads, as Qt counts them: its name and parameters, an arrow function's parameters, a method's
+    name and parameters, a class's name, var, let and const declarations and a caught exception.
+    A default inside them is still a read."""
     out = set()
     for k, (kind, t, _ln, _end) in enumerate(expr):
+        end = method_parameters(expr, k)
+        if end >= 0:
+            out.add(k)
+            declare_pattern(expr, k + 2, end, out)
+            continue
         if t == "=>" and k > 0:
             if expr[k - 1][1] == ")":
                 start = opening(expr, k - 1)
@@ -262,6 +290,8 @@ def declared(expr):
                 j += 1
             if j < len(expr) and expr[j][1] == "(":
                 declare_pattern(expr, j + 1, closing(expr, j), out)
+        elif t == "class" and k + 1 < len(expr) and expr[k + 1][0] == "id":
+            out.add(k + 1)
         elif t == "catch" and k + 1 < len(expr) and expr[k + 1][1] == "(":
             declare_pattern(expr, k + 2, closing(expr, k + 1), out)
         elif t in ("var", "let", "const"):
@@ -289,11 +319,6 @@ def names_read(expr):
             continue
         if braces > 0 and after == ":" and before in ("{", ","):
             continue
-        # An object literal's method, `{ name() {` or `{ get name() {`: the name is a key too.
-        if braces > 0 and after == "(" and before in ("{", ",", "get", "set", "async", "*"):
-            end = closing(expr, k + 1)
-            if end + 1 < len(expr) and expr[end + 1][1] == "{":
-                continue
         names.add(t.split(".")[0])
     return names
 
