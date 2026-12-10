@@ -62,7 +62,9 @@ tar -C "$ROOT" --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner
   --null --no-recursion --files-from="$list"
 echo "source: $TOPDIR/SOURCES/$NAME-$VERSION.tar.gz ($(tr -cd '\0' <"$list" | wc -c) files)"
 
-# The spec with this build's version and release, and a changelog entry for the snapshot.
+# The spec with this build's version and release, and a changelog entry for the snapshot, dated
+# from the commit, or on the newest entry's day when that one is later: rpm wants the %changelog
+# newest first, and a release pull request dates its entry on the planned release day.
 changelog_date=$(LC_ALL=C date -u -d "@$epoch" '+%a %b %d %Y')
 python3 - "$SPEC" "$TOPDIR/SPECS/$NAME.spec" "$VERSION" "$RELEASE" "$changelog_date" "$rev" <<'PY'
 import re, sys
@@ -72,6 +74,13 @@ t, n1 = re.subn(r'^Version:(\s+)\S+$', lambda m: f'Version:{m.group(1)}{version}
 t, n2 = re.subn(r'^Release:(\s+)\S+$', lambda m: f'Release:{m.group(1)}{release}%{{?dist}}', t, count=1, flags=re.M)
 assert n1 == 1 and n2 == 1, 'Version/Release lines not found'
 if not re.fullmatch(r'\d+\.\d+\.\d+', version) or release != '1':
+    from datetime import datetime
+    fmt = '%a %b %d %Y'
+    newest = re.search(r'^%changelog\n\* (\w{3} \w{3} +\d{1,2} \d{4}) ', t, flags=re.M)
+    if newest:
+        newest = datetime.strptime(' '.join(newest.group(1).split()), fmt)
+        if newest > datetime.strptime(date, fmt):
+            date = newest.strftime(fmt)
     entry = f'* {date} Wisbendji Fimerlus <archledger236@gmail.com> - {version}-{release}\n- Snapshot of git revision {rev}\n\n'
     t, n3 = re.subn(r'^%changelog\n', lambda m: m.group(0) + entry, t, count=1, flags=re.M)
     assert n3 == 1, '%changelog section not found'

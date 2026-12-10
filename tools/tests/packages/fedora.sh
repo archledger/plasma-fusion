@@ -50,6 +50,42 @@ if [[ ${1:-} == --spec-only ]]; then
     echo 'FAIL: the shared-only build gained a compiled notification package' >&2
     exit 1
   fi
+  # The snapshot's changelog entry that packaging/build-rpm.sh adds (its rewrite, taken from the
+  # script as check-full-profile.sh takes it) is never older than the entry below it: rpm wants the
+  # %changelog in descending order, and a release pull request dates its entry on the planned
+  # release day, after its commits (0.9.1's on 2026-12-11, built on 2026-12-10).
+  rewrite=$(sed -n "/<<'PY'\$/,/^PY\$/p" "$ROOT/packaging/build-rpm.sh" | sed '1d;$d')
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  python3 -I - "$spec" "$tmp/release.spec" <<'PY'
+import sys
+t = open(sys.argv[1]).read()
+entry = '* Tue Jan 02 2035 Test <test@example.org> - 9.9.9-1\n- A release entry after the commit\n\n'
+assert t.count('%changelog\n') == 1
+open(sys.argv[2], 'w').write(t.replace('%changelog\n', '%changelog\n' + entry))
+PY
+  # version, release, the commit's day: the newest entry the rewritten spec must have
+  for case in '9.9.9~3.gitabc1234 1|Mon Jan 01 2035|Tue Jan 02 2035' \
+    '9.9.9~3.gitabc1234 1|Wed Jan 03 2035|Wed Jan 03 2035' \
+    '9.9.9 1|Mon Jan 01 2035|Tue Jan 02 2035'; do
+    IFS='|' read -r vr day want <<<"$case"
+    read -r version release <<<"$vr"
+    python3 -I - "$tmp/release.spec" "$tmp/out.spec" "$version" "$release" "$day" abc1234 <<<"$rewrite"
+    first=$(sed -n '/^%changelog$/{n;p;q}' "$tmp/out.spec")
+    if [[ $first != "* $want "* ]]; then
+      echo "FAIL: $version-$release on $day: the newest changelog entry is '$first', expected $want" >&2
+      exit 1
+    fi
+    if [[ $version == 9.9.9 ]] && grep -q 'Snapshot of git revision' "$tmp/out.spec"; then
+      echo 'FAIL: a release build gained a snapshot changelog entry' >&2
+      exit 1
+    fi
+    err=$(rpmspec -P "$tmp/out.spec" 2>&1 >/dev/null || true)
+    if grep -q 'changelog not in descending' <<<"$err"; then
+      echo "FAIL: $version-$release on $day: rpm finds the %changelog out of order" >&2
+      exit 1
+    fi
+  done
   exit 0
 fi
 TOP=$(mkdir -p "$1" && realpath "$1")
