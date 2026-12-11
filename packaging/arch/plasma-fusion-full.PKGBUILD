@@ -2,47 +2,38 @@
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# The Plasma Fusion full profile for Arch Linux (ADR 0001): a metapackage that pins the seven
-# plasma-fusion packages together with the fork's kwin at one exact version. Depends on
-# kwin-fusion from the AUR; the stock AUR plasma-fusion package never pulls this in.
+# The Plasma Fusion full profile for Arch Linux (ADR 0001): the metapackage of one full-profile
+# set. archledger/plasma-fusion-full-arch builds it, with kwin-fusion and the seven Plasma Fusion
+# packages, into its own signed pacman repository; the AUR is not its channel. Installing it holds
+# the set together with pins that pacman itself enforces, so nothing is held back by hand:
+# - the seven Plasma Fusion packages at their exact version and pkgrel, and kwin-fusion at its
+#   own. The full repository's pkgrel is above 100 and the AUR's stays at or below 99, so no stock
+#   build stands in for a full one;
+# - every member of Arch's plasma group in the set's Plasma series: a versioned dependency on those
+#   the set depends on or the login check watches, and a versioned conflict with every other one,
+#   which holds an installed member and never installs an absent one (kwin-fusion holds kwin);
+# - the record /usr/share/plasma-fusion/full-profile (kwin=, tag=), which plasma-fusion status
+#   reads, as it reads Fedora's.
 #
-# Bump _kwin_upstream and _kwin_pf to match kwin-fusion's _upstream and _pfnum, and pkgver to
-# the Plasma Fusion release the pair ships with (the repository's VERSION).
+# Every build stamps it (packaging/arch/full-repo/stamp.sh full, docs/parts/system.md), which
+# writes each value below from the set. Unstamped, they are empty: this file is not built as it is.
 pkgname=plasma-fusion-full
-pkgver=0.7.0
-_kwin_upstream=6.8.2
-_kwin_pf=3
+pkgver=0
 pkgrel=1
+_pf_packages=()
+_kwin=
+_kwin_tag=
 pkgdesc="The Plasma Fusion full profile: the desktop with the pinned KWin fork"
 arch=(any)
 url="https://github.com/archledger/plasma-fusion"
 license=('GPL-2.0-or-later')
-depends=("plasma-fusion=${pkgver}"
-         "plasma-fusion-decoration=${pkgver}"
-         "plasma-fusion-settings=${pkgver}"
-         "plasma-fusion-navigation=${pkgver}"
-         "plasma-fusion-quicklook=${pkgver}"
-         "plasma-fusion-copytext=${pkgver}"
-         "plasma-fusion-style=${pkgver}"
-         "kwin-fusion=${_kwin_upstream}.pf${_kwin_pf}")
-install=plasma-fusion-full.install
-source=("plasma-fusion-full.install")
-sha256sums=('SKIP')
+depends=()
+conflicts=()
 
 package() {
-  # The profile's marker: the installer and plasma-fusion status read it.
-  install -Dm644 /dev/stdin "$pkgdir/usr/share/doc/plasma-fusion-full/PROFILE" <<EOF
-profile=full
-kwin=${_kwin_upstream}-pf${_kwin_pf}
-plasma-fusion=${pkgver}
-EOF
-
-  # The pin: the fork's kwin must not be silently replaced by a stock update.
-  # Arch's pacman: add kwin-fusion to IgnorePkg in /etc/pacman.conf (the install scriptlet says so).
-  install -Dm644 /dev/stdin "$pkgdir/usr/share/doc/plasma-fusion-full/ARCH-PINNING" <<EOF
-Add to /etc/pacman.conf [options]:
-  IgnorePkg = kwin-fusion
-This prevents a stock kwin update from silently replacing the fork while
-the full profile is installed. Remove the line before --full-restore.
+  # The profile's record: kwin-fusion's exact pacman version and the fork tag it is built from.
+  install -Dm0644 /dev/stdin "$pkgdir/usr/share/plasma-fusion/full-profile" <<EOF
+kwin=${_kwin}
+tag=${_kwin_tag}
 EOF
 }

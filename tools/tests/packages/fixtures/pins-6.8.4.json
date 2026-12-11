@@ -37,7 +37,9 @@
                             "plasma5support", "powerdevil", "systemsettings"],
     "plasma_held_conflicts": ["bluedevil", "plasma-nm", "plasma-pa"],
     "epoch": {"bluedevil": "1"},
-    "so": {"kwin-fusion": ["libinput.so"], "plasma-fusion-copytext": ["libtesseract.so"]}
+    "so": {"kwin-fusion": ["libinput.so"], "plasma-fusion-copytext": ["libtesseract.so"],
+           "plasma-fusion-decoration": [], "plasma-fusion-navigation": [],
+           "plasma-fusion-quicklook": [], "plasma-fusion-settings": [], "plasma-fusion-style": []}
   },
   "built_against": {
     "aurorae": "6.8.4",

@@ -140,7 +140,10 @@ the installer from the draft's URL with `--dry-run` on one system.
 5. **AUR** (owner pushes): a fresh clone of `ssh://aur@aur.archlinux.org/plasma-fusion.git`, copy
    `packaging/arch/PKGBUILD` (it builds the signed tag; the pacman hook comes from the source), run
    `makepkg --printsrcinfo > .SRCINFO` and `makepkg` once, commit "plasma-fusion X.Y.Z" and push.
-   Check the package page and the RPC (it lags by minutes).
+   Check the package page and the RPC (it lags by minutes). Its `pkgrel` stays at or below 99: the
+   full profile's Arch repository builds the same packages with 101 and above, so a full build
+   always replaces an AUR build of the same version and no AUR build satisfies the metapackage's
+   exact pins (`tools/tests/packages/arch-full-stamp.sh` checks it).
 6. **PPA** (owner signs): `debsign -k F35053398E3C80FE20891B82C10B8492BD7F30C6 ppa/*_source.changes`,
    then `dput ppa:archledger/plasma-fusion ppa/<file>_source.changes`. The lane is done when
    Launchpad shows the amd64 build published for each series (a build failure leaves users on the
