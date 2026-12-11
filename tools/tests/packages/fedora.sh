@@ -90,6 +90,16 @@ EOF
       fi
       continue
     fi
+    # The snapshot keeps every other entry as it was, except that one dated after the commit (the
+    # release entry, Jan 2) takes the commit's day.
+    expected=$(sed -n '/^%changelog$/,$p' "$tmp/release.spec")
+    if (($(date -u -d "$day" +%s) < $(date -u -d 2035-01-02 +%s))); then
+      expected=${expected/'* Tue Jan  2 2035 '/"* $day "}
+    fi
+    if [[ $(sed -n '/^%changelog$/,$p' "$tmp/out.spec" | sed '2,4d') != "$expected" ]]; then
+      echo "FAIL: $version-$release on $day: the snapshot changed entries it should keep" >&2
+      exit 1
+    fi
     if ! err=$(rpmspec -P "$tmp/out.spec" 2>&1 >/dev/null); then
       echo "FAIL: $version-$release on $day: rpmspec -P: $err" >&2
       exit 1
@@ -102,6 +112,20 @@ EOF
     newest=$(rpmspec -q --srpm --qf '[%{CHANGELOGTIME}\n]' "$tmp/out.spec" 2>/dev/null | sort -n | tail -1)
     if [[ -z $newest || $newest -ge $(($(date -u -d "$day" +%s) + 86400)) ]]; then
       echo "FAIL: $version-$release on $day: an entry is dated after the commit's day ($newest)" >&2
+      exit 1
+    fi
+  done
+  # An entry the rewrite cannot date stops a snapshot's build: one without a date, and one with
+  # rpm's longer form, whose time would sort it above the snapshot's date-only entry.
+  for bad in '* Undated entry - 9.9.9-1' '* Tue Jan 02 2035 18:00:00 UTC Test <test@example.org> - 9.9.9-1'; do
+    sed "0,/^\* Tue Jan  2 2035 .*/s//$bad/" "$tmp/release.spec" >"$tmp/bad.spec"
+    if ! grep -Fxq -- "$bad" "$tmp/bad.spec"; then
+      echo "FAIL: the test could not write '$bad'" >&2
+      exit 1
+    fi
+    if python3 -I - "$tmp/bad.spec" "$tmp/out.spec" 9.9.9~3.gitabc1234 1 'Mon Jan 01 2035' abc1234 \
+      <<<"$rewrite" 2>/dev/null; then
+      echo "FAIL: a snapshot's rewrite accepted the entry '$bad'" >&2
       exit 1
     fi
   done

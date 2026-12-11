@@ -83,7 +83,11 @@ if not re.fullmatch(r'\d+\.\d+\.\d+', version) or release != '1':
     assert sep, '%changelog section not found'
     dated = re.compile(r'\* (\w{3} \w{3} +\d{1,2} \d{4}) ')
     for line in log.splitlines():
-        assert not line.startswith('* ') or dated.match(line), f'%changelog entry without a date: {line}'
+        if line.startswith('* '):
+            when = dated.match(line)
+            assert when, f'%changelog entry without a date: {line}'
+            # A time (rpm's longer form) would sort a re-dated entry above the snapshot's.
+            assert not re.match(r'\d{1,2}:\d{2}', line[when.end():]), f'%changelog entry with a time: {line}'
     log = re.sub(r'^' + dated.pattern, lambda m: f'* {date} ' if datetime.strptime(' '.join(m.group(1).split()), fmt) > day else m.group(0), log, flags=re.M)
     entry = f'* {date} Wisbendji Fimerlus <archledger236@gmail.com> - {version}-{release}\n- Snapshot of git revision {rev}\n\n'
     t = head + sep + entry + log

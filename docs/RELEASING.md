@@ -12,7 +12,10 @@ key in the AUR package's `validpgpkeys` and the installer.
 
 1. `VERSION`, the spec's `Version:`, the PKGBUILD's `pkgver=` and a new top entry in
    `packaging/debian/changelog` say X.Y.Z (`packaging/check-version.sh`); the spec gets a
-   `%changelog` entry.
+   `%changelog` entry, dated no later than the day the release is built from the tag (step 5):
+   rpmlint fails a package whose newest entry is dated after its build (`changelog-time-in-future`).
+   Snapshots before the tag are not affected: `packaging/build-rpm.sh` dates a later entry on the
+   commit's day in a snapshot's spec.
 2. `packaging/tested-plasma.txt` lists every Plasma series this version was tested with, and
    `packaging/tested-versions.txt` the exact versions.
 3. `CHANGELOG.md`: the new version on top (newest first), with the tested Plasma series, the
