@@ -212,10 +212,9 @@ var_after() { # FILE NAME LINE: LINE after the one NAME= line
   mv -- "$1.new" "$1"
 }
 
-# pins_get FILE KEY...: one line per key path (dotted, a trailing ? for an optional one, which
-# reads as empty when absent): a string as itself, a list as its items, an object as KEY=VALUE
-# words. Every value must be a single word of names and versions; otherwise, or for a missing key,
-# it exits 2.
+# pins_get FILE KEY...: one line per dotted key path: a string as itself, a list as its items, an
+# object as KEY=VALUE words. Every value must be a single word of names and versions; otherwise,
+# or for a missing key, it exits 2.
 pins_get() {
   python3 -I - "$@" <<'EOF'
 import json
@@ -242,13 +241,9 @@ try:
 except (OSError, ValueError) as e:
     fail(f"cannot read the pins: {e}")
 for key in keys:
-    optional = key.endswith("?")
     v = data
-    for part in key.rstrip("?").split("."):
+    for part in key.split("."):
         if not isinstance(v, dict) or part not in v:
-            if optional:
-                v = []
-                break
             fail(f"the pins have no {key}")
         v = v[part]
     if isinstance(v, dict):
@@ -287,8 +282,9 @@ stamp_kwin_fusion() {
   SHOWN=$in
 
   local values qt bounds plasma_deps epochs sonames
+  # pins.sh writes so[kwin-fusion] always: without it the package would lose its soname depends.
   values=$(pins_get "${o[--pins]}" pins.qt pins.bounds pins.plasma_deps pins.epoch \
-    pins.so.kwin-fusion?)
+    pins.so.kwin-fusion)
   mapfile -t v <<<"$values"
   qt=${v[0]-}
   read -ra bounds <<<"${v[1]-}"

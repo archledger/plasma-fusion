@@ -123,15 +123,19 @@ for n in "${group[@]}"; do
   [[ $n =~ $NAME_RE ]] || die "'$n' in the plasma group is not a package name"
   in_group[$n]=1
 done
+# pacman wraps a long field onto lines that start with spaces whenever COLUMNS is exported, even
+# into a pipe, so a field is its first line and every such line after it.
 sync_info() { # NAME...: "NAME VERSION PROVIDES..." per name found
   LC_ALL=C pacman -Si "$@" 2>/dev/null | awk '
     function flush() {
       if (name != "" && !(name in seen)) { seen[name] = 1; print name, ver, prov }
       name = ""; ver = ""; prov = ""
     }
+    /^[^ ]/ { field = $1 }
     /^Name +: / { flush(); name = $3 }
     /^Version +: / { ver = $3 }
     /^Provides +: / { prov = $0; sub(/^Provides +: /, "", prov); if (prov == "None") prov = "" }
+    /^ / && field == "Provides" { prov = prov " " $0 }
     END { flush() }'
 }
 mapfile -t names < <(words "${group[@]}" qt6-base plasma-workspace "${compiled_deps[@]}")

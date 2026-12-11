@@ -132,10 +132,13 @@ block_ok() {
   fi
   bash -n "$2" || fail "${2##*/} does not parse"
 }
-# The first Depends On of pacman -Si NAME, one name per line, without version constraints.
+# The first Depends On of pacman -Si NAME, one name per line, without version constraints. The
+# field goes on over the lines that start with spaces: pacman wraps it when COLUMNS is exported.
 arch_depends() {
-  LC_ALL=C pacman -Si "$1" | awk '/^Depends On/ { sub(/^[^:]*: /, ""); print; exit }' |
-    tr -s ' ' '\n' | sed 's/[<>=].*//' | grep -vx None | LC_ALL=C sort -u
+  LC_ALL=C pacman -Si "$1" | awk '
+    /^[^ ]/ { if (on) done = 1; on = !done && /^Depends On +: /; sub(/^Depends On +: /, "") }
+    on { for (i = 1; i <= NF; i++) print $i }' |
+    sed 's/[<>=].*//' | grep -vx None | LC_ALL=C sort -u
 }
 upstream() { # NAME: the sync database's version without its pkgrel
   local v
@@ -201,6 +204,16 @@ d = json.load(open(sys.argv[1]))
 del d["pins"]["qt"]
 json.dump(d, open(sys.argv[2], "w"))' "$FIX/pins-6.8.4.json" "$W/no-qt.json"
   exits 2 "$W/out" stamp_kwin "$W/refused.PKGBUILD" commit "$W/no-qt.json"
+  # so[kwin-fusion] is required: without it the stamp would drop the soname depends.
+  python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+del d["pins"]["so"]["kwin-fusion"]
+json.dump(d, open(sys.argv[2], "w"))
+del d["pins"]["so"]
+json.dump(d, open(sys.argv[3], "w"))' "$FIX/pins-6.8.4.json" "$W/no-so-kwin.json" "$W/no-so.json"
+  exits 2 "$W/out" stamp_kwin "$W/refused.PKGBUILD" commit "$W/no-so-kwin.json" &&
+    has "$W/out.err" "stamp.sh: $W/no-so-kwin.json: the pins have no pins.so.kwin-fusion"
+  exits 2 "$W/out" stamp_kwin "$W/refused.PKGBUILD" commit "$W/no-so.json"
   # A one-line variable the stamp sets must be there exactly once.
   sed '/^pkgrel=/p' "$KWIN" >"$W/pkgrel-twice.PKGBUILD"
   exits 2 "$W/out" stamp_kwin "$W/refused.PKGBUILD" commit "" "$W/pkgrel-twice.PKGBUILD"
@@ -364,6 +377,29 @@ check_pins_from_current_arch() {
   grep -qx 'bluedevil 1' < <(jv "$p" pins epoch) || fail "epoch[bluedevil] is not 1"
 }
 
+# pacman wraps long fields when COLUMNS is exported, into a pipe too, so pins.sh and this test's
+# own reading of pacman -Si must read the same at any width.
+check_columns_change_nothing_read() {
+  local narrow=40 n
+  local -a names
+  # Preconditions, so this cannot pass on its own: at this width kwin's Depends On wraps, and so
+  # does the Provides of at least one of its dependencies.
+  grep -q '^ ' < <(COLUMNS=$narrow LC_ALL=C pacman -Si kwin) ||
+    fail "pacman -Si kwin does not wrap at COLUMNS=$narrow"
+  mapfile -t names < <(arch_depends kwin)
+  n=$(COLUMNS=$narrow LC_ALL=C pacman -Si "${names[@]}" 2>/dev/null |
+    awk '/^[^ ]/ { p = /^Provides/ } /^ / && p { n++ } END { print n + 0 }')
+  [ "$n" -gt 0 ] || fail "no Provides of kwin's dependencies wraps at COLUMNS=$narrow"
+  exits 0 "$W/pins-wide.json" env -u COLUMNS "$PINS" --kwin-pkgbuild "$KWIN" --pf-pkgbuild "$PF" \
+    --gate "$GATE" || return 1
+  exits 0 "$W/pins-narrow.json" env COLUMNS=$narrow "$PINS" --kwin-pkgbuild "$KWIN" \
+    --pf-pkgbuild "$PF" --gate "$GATE" || return 1
+  diff -u "$W/pins-wide.json" "$W/pins-narrow.json" >&2 ||
+    fail "pins.sh reads other pins at COLUMNS=$narrow"
+  diff -u <(unset COLUMNS; arch_depends kwin) <(export COLUMNS=$narrow; arch_depends kwin) >&2 ||
+    fail "this test reads other kwin depends at COLUMNS=$narrow"
+}
+
 check_pins_gate_refusals() {
   sed 's/\[pacman\]="/&kconfig /' "$FIX/gate-6.8.4.sh" >"$W/gate-kconfig.sh"
   exits 2 "$W/out" pins "$W/gate-kconfig.sh" &&
@@ -453,7 +489,8 @@ check_pins_epoch_is_not_outside_the_series() {
 for c in check_pkgver_of_tag check_bounds check_kwin_candidate check_kwin_tag_build \
   check_kwin_refuses check_kwin_depends_cover_arch check_makepkg_runs_as_builder_under_root \
   check_stamp_rewrites_multiline_blocks check_rules_library_is_pure \
-  check_stamp_refuses_unknown_tokens check_pins_from_current_arch check_pins_gate_refusals \
+  check_stamp_refuses_unknown_tokens check_pins_from_current_arch \
+  check_columns_change_nothing_read check_pins_gate_refusals \
   check_pins_group_refusals check_pins_epoch_is_not_outside_the_series; do
   run "$c"
 done
