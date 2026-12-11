@@ -125,9 +125,10 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
 * `packaging/fedora/plasma-fusion.spec` with this tree's version (`packaging/version.sh --rpm`) and
   Release `1`, plus `.dirty<UTC yyyymmddHHMM>` when the working tree differs from the revision
   (each dirty test build sorts newer than the one before). Example:
-  `0.2.0~281.gitcde5bb0-1.fc44`. A snapshot gets its own changelog entry, dated from the commit,
-  or on the newest entry's day when that one is later (rpm wants the `%changelog` newest first,
-  and a release pull request dates its entry on the planned release day).
+  `0.2.0~281.gitcde5bb0-1.fc44`. A snapshot gets its own changelog entry on top, dated from the
+  commit. An entry dated after the commit (a release pull request dates its entry on the planned
+  release day) takes the commit's day in the snapshot's spec: rpm wants the `%changelog` newest
+  first, and rpmlint fails an entry dated after the build (`changelog-time-in-future`).
 * Without `--compiled` it builds the shared part only (`rpmbuild --without compiled`; the build
   workflow does this); with it all seven packages (KWin, KDecoration and KDE Frameworks development
   packages needed: `dnf builddep packaging/fedora/plasma-fusion.spec`), and from Fedora 44 on the

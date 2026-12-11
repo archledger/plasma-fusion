@@ -51,23 +51,30 @@ if [[ ${1:-} == --spec-only ]]; then
     exit 1
   fi
   # The snapshot's changelog entry that packaging/build-rpm.sh adds (its rewrite, taken from the
-  # script as check-full-profile.sh takes it) is never older than the entry below it: rpm wants the
-  # %changelog in descending order, and a release pull request dates its entry on the planned
-  # release day, after its commits (0.9.1's on 2026-12-11, built on 2026-12-10).
+  # script as check-full-profile.sh takes it). rpm wants the %changelog newest first, and rpmlint
+  # fails an entry dated after the build (changelog-time-in-future); a release pull request dates
+  # its entry on the planned release day, after its commits (0.9.1's on 2026-12-11, committed on
+  # 2026-12-10). A snapshot's spec has its own entry on top, on the commit's day, and no entry dated
+  # after that day; a release build's spec keeps its changelog.
   rewrite=$(sed -n "/<<'PY'\$/,/^PY\$/p" "$ROOT/packaging/build-rpm.sh" | sed '1d;$d')
+  if [[ -z $rewrite ]]; then
+    echo 'FAIL: packaging/build-rpm.sh: its rewrite of the spec was not found' >&2
+    exit 1
+  fi
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  python3 -I - "$spec" "$tmp/release.spec" <<'PY'
+  python3 -I - "$spec" "$tmp/release.spec" <<'EOF'
 import sys
 t = open(sys.argv[1]).read()
-entry = '* Tue Jan 02 2035 Test <test@example.org> - 9.9.9-1\n- A release entry after the commit\n\n'
-assert t.count('%changelog\n') == 1
-open(sys.argv[2], 'w').write(t.replace('%changelog\n', '%changelog\n' + entry))
-PY
-  # version, release, the commit's day: the newest entry the rewritten spec must have
-  for case in '9.9.9~3.gitabc1234 1|Mon Jan 01 2035|Tue Jan 02 2035' \
+entry = '* Tue Jan  2 2035 Test <test@example.org> - 9.9.9-1\n- A release entry after the commit\n\n'
+assert t.count('\n%changelog\n') == 1
+open(sys.argv[2], 'w').write(t.replace('\n%changelog\n', '\n%changelog\n' + entry))
+EOF
+  # version and release | the commit's day | the newest entry's day
+  for case in '9.9.9~3.gitabc1234 1|Mon Jan 01 2035|Mon Jan 01 2035' \
     '9.9.9~3.gitabc1234 1|Wed Jan 03 2035|Wed Jan 03 2035' \
-    '9.9.9 1|Mon Jan 01 2035|Tue Jan 02 2035'; do
+    '9.9.9 1.dirty203501010000|Mon Jan 01 2035|Mon Jan 01 2035' \
+    '9.9.9 1|Mon Jan 01 2035|Tue Jan  2 2035'; do
     IFS='|' read -r vr day want <<<"$case"
     read -r version release <<<"$vr"
     python3 -I - "$tmp/release.spec" "$tmp/out.spec" "$version" "$release" "$day" abc1234 <<<"$rewrite"
@@ -76,13 +83,25 @@ PY
       echo "FAIL: $version-$release on $day: the newest changelog entry is '$first', expected $want" >&2
       exit 1
     fi
-    if [[ $version == 9.9.9 ]] && grep -q 'Snapshot of git revision' "$tmp/out.spec"; then
-      echo 'FAIL: a release build gained a snapshot changelog entry' >&2
+    if [[ $version == 9.9.9 && $release == 1 ]]; then
+      if ! cmp -s <(sed -n '/^%changelog$/,$p' "$tmp/release.spec") <(sed -n '/^%changelog$/,$p' "$tmp/out.spec"); then
+        echo 'FAIL: a release build changed the changelog' >&2
+        exit 1
+      fi
+      continue
+    fi
+    if ! err=$(rpmspec -P "$tmp/out.spec" 2>&1 >/dev/null); then
+      echo "FAIL: $version-$release on $day: rpmspec -P: $err" >&2
       exit 1
     fi
-    err=$(rpmspec -P "$tmp/out.spec" 2>&1 >/dev/null || true)
     if grep -q 'changelog not in descending' <<<"$err"; then
       echo "FAIL: $version-$release on $day: rpm finds the %changelog out of order" >&2
+      exit 1
+    fi
+    # rpm keeps a date-only entry at 12:00 UTC of its day.
+    newest=$(rpmspec -q --srpm --qf '[%{CHANGELOGTIME}\n]' "$tmp/out.spec" 2>/dev/null | sort -n | tail -1)
+    if [[ -z $newest || $newest -ge $(($(date -u -d "$day" +%s) + 86400)) ]]; then
+      echo "FAIL: $version-$release on $day: an entry is dated after the commit's day ($newest)" >&2
       exit 1
     fi
   done

@@ -63,10 +63,12 @@ tar -C "$ROOT" --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner
 echo "source: $TOPDIR/SOURCES/$NAME-$VERSION.tar.gz ($(tr -cd '\0' <"$list" | wc -c) files)"
 
 # The spec with this build's version and release, and a changelog entry for the snapshot, dated
-# from the commit, or on the newest entry's day when that one is later: rpm wants the %changelog
-# newest first, and a release pull request dates its entry on the planned release day.
+# from the commit. rpm wants the %changelog newest first, and rpmlint fails an entry dated after
+# the build (changelog-time-in-future); a release pull request dates its entry on the planned
+# release day, after its commits. So in a snapshot's spec an entry dated after the commit takes the
+# commit's day, and the snapshot's entry goes on top of it.
 changelog_date=$(LC_ALL=C date -u -d "@$epoch" '+%a %b %d %Y')
-python3 - "$SPEC" "$TOPDIR/SPECS/$NAME.spec" "$VERSION" "$RELEASE" "$changelog_date" "$rev" <<'PY'
+python3 -I - "$SPEC" "$TOPDIR/SPECS/$NAME.spec" "$VERSION" "$RELEASE" "$changelog_date" "$rev" <<'PY'
 import re, sys
 src, dst, version, release, date, rev = sys.argv[1:]
 t = open(src).read()
@@ -76,14 +78,15 @@ assert n1 == 1 and n2 == 1, 'Version/Release lines not found'
 if not re.fullmatch(r'\d+\.\d+\.\d+', version) or release != '1':
     from datetime import datetime
     fmt = '%a %b %d %Y'
-    newest = re.search(r'^%changelog\n\* (\w{3} \w{3} +\d{1,2} \d{4}) ', t, flags=re.M)
-    if newest:
-        newest = datetime.strptime(' '.join(newest.group(1).split()), fmt)
-        if newest > datetime.strptime(date, fmt):
-            date = newest.strftime(fmt)
+    day = datetime.strptime(date, fmt)
+    head, sep, log = t.partition('\n%changelog\n')
+    assert sep, '%changelog section not found'
+    dated = re.compile(r'\* (\w{3} \w{3} +\d{1,2} \d{4}) ')
+    for line in log.splitlines():
+        assert not line.startswith('* ') or dated.match(line), f'%changelog entry without a date: {line}'
+    log = re.sub(r'^' + dated.pattern, lambda m: f'* {date} ' if datetime.strptime(' '.join(m.group(1).split()), fmt) > day else m.group(0), log, flags=re.M)
     entry = f'* {date} Wisbendji Fimerlus <archledger236@gmail.com> - {version}-{release}\n- Snapshot of git revision {rev}\n\n'
-    t, n3 = re.subn(r'^%changelog\n', lambda m: m.group(0) + entry, t, count=1, flags=re.M)
-    assert n3 == 1, '%changelog section not found'
+    t = head + sep + entry + log
 open(dst, 'w').write(t)
 PY
 
