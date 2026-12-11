@@ -2102,20 +2102,26 @@ archledger/plasma-fusion-full-arch (new):
      artifact. An approved set with `past` link gaps is rule 2a's; a set only `behind` waits
      and is not rebuilt.
   7a. **Record moves** (spec B: a same-series rebuild of unchanged source, through the lane).
-      At most one Build, and `[extra]` comes first (pre-flight R6):
+      At most one Build, and `[extra]` comes first (pre-flight R6). A candidate *holds* a
+      record move when it has live's three commits, its artifact is still there
+      (`artifact_ok`), and it is current in its database (`current`: the lane can test it) or
+      approved (rule 2 can promote it from its artifact):
       - **In `[extra]`:** when `stale_records(live, records_table, extra_versions)` is not
-        empty and no candidate with live's three commits whose artifact is still there
-        (`artifact_ok`) has records matching `extra_versions`, emit `Build(candidate)` from
-        live's sources and recipes, target `extra`. Testing falls through to `[extra]` and
-        shows the same move, but no second Build is emitted for it.
+        empty and no candidate that holds the move has records matching `extra_versions`,
+        emit `Build(candidate)` from live's sources and recipes, target `extra`. Testing falls
+        through to `[extra]` and shows the same move, but no second Build is emitted for it.
       - **In testing only:** when `stale_records(live, records_table, extra_versions)` is
         empty, `stale_records(live, records_table, testing_versions)` is not, and no candidate
-        with live's three commits whose artifact is still there has records matching
-        `testing_versions`, emit `Build(candidate)` from live's sources and recipes, target
-        `testing` (built ahead).
-      - **An expired candidate suppresses nothing:** a matching candidate whose artifact has
-        expired keeps its manifest on `candidates`, but rule 2 cannot promote it and rule 7
-        leaves out sets with live's sources, so only a Build replaces it.
+        that holds the move has records matching `testing_versions`, emit `Build(candidate)`
+        from live's sources and recipes, target `testing` (built ahead).
+      - **Any other matching candidate suppresses nothing.** Its manifest stays on
+        `candidates`, but it can reach live by no rule:
+        - with its artifact expired, rule 2 cannot promote it;
+        - unapproved and replaced in its database, the lane cannot test it (the lane installs
+          the current set), rule 2 cannot promote it, and rule 2a leaves it out;
+        - rule 7 leaves out sets with live's sources.
+
+        Only a Build replaces it.
       - **Report:** in both cases, and while such a candidate waits for its Arch lane,
         `Report(record-move-<part>)`: "<part> was built against <key> <recorded>; Arch has
         <available>; the rebuild is held until its Arch lane passes". It adds what the login
@@ -2174,6 +2180,13 @@ archledger/plasma-fusion-full-arch (new):
     kdecoration 6.8.5 and a candidate with live's three commits records it. With its artifact
     there, no Build; with it expired, `[Build(candidate, live's commits, target extra),
     Report(record-move-decoration)]`.
+  - `test_replaced_unapproved_record_move_candidate_does_not_suppress_its_rebuild`: a
+    candidate C with live's three commits records the move and its artifact is there, but C
+    is unapproved and `current[db]` names a newer set. In `[extra]` (kdecoration 6.8.5 there)
+    this gives `[Build(candidate, live's commits, target extra),
+    Report(record-move-decoration)]`. In testing only (6.8.5 in testing, 6.8.4 in `[extra]`)
+    it gives the same with target testing. The same states with C current in its database, or
+    with C approved, emit no Build in either branch.
   - `test_record_move_candidate_held_until_its_arch_lane`: `[extra]` reaches 6.8.5 and the
     candidate has no `full-profile/arch` status, so there is no Promote and the Report stays.
   - `test_record_move_candidate_not_promoted_before_extra_moves`: the lane passed but `[extra]`
