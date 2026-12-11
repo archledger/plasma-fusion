@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: CC0-1.0
+#
+# Renders the repository's Sponsor button on GitHub.
+github: archledger
+ko_fi: archledger
+custom: ["https://www.paypal.me/WisbendjiFimerlus"]

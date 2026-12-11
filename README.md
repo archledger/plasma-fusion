@@ -1,6 +1,7 @@
 # Plasma Fusion
 
 [![build](https://github.com/archledger/plasma-fusion/actions/workflows/build.yml/badge.svg)](https://github.com/archledger/plasma-fusion/actions/workflows/build.yml)
+[![Version](https://img.shields.io/github/v/release/archledger/plasma-fusion?label=version)](https://github.com/archledger/plasma-fusion/releases)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/archledger/plasma-fusion/badge)](https://scorecard.dev/viewer/?uri=github.com/archledger/plasma-fusion)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15168/badge)](https://www.bestpractices.dev/projects/15168)
 
@@ -18,7 +19,7 @@ with a tablet posture for convertibles.
 <td><a href="design/previews/TabletLight.webp"><img src="design/previews/TabletLight.webp" width="420" alt="Plasma Fusion tablet posture, light"></a></td>
 </tr>
 <tr>
-<td><a href="design/previews/Launcher.webp"><img src="design/previews/Launcher.webp" width="420" alt="Launcher — start menu + search"></a></td>
+<td><a href="design/previews/Launcher.webp"><img src="design/previews/Launcher.webp" width="420" alt="Launcher: start menu and search"></a></td>
 <td><a href="design/previews/QuickSettings.webp"><img src="design/previews/QuickSettings.webp" width="420" alt="Quick settings, notifications, snap layouts"></a></td>
 </tr>
 <tr>
@@ -27,8 +28,8 @@ with a tablet posture for convertibles.
 </tr>
 </table>
 
-These are design boards, the reference for every colour, size and drawing used here — the desktop,
-the launcher and quick settings, the lock and login screens, the tablet home. All 27 boards are
+These are design boards, the reference for every colour, size and drawing used here: the desktop,
+the launcher and quick settings, the lock and login screens, and the tablet home. All 27 boards are
 pictured in [`design/`](design/README.md), with their canvas sources in `design/boards/`.
 
 ## Status
@@ -102,7 +103,7 @@ loads the new version without logging out ([`docs/parts/kwin.md`](docs/parts/kwi
 
 ## From the sources
 
-For development, or to try the current state: Fedora 44 KDE (Plasma 6.7) and a few minutes. Apart from the build's Python modules,
+For development, or to try the current state: Fedora 44 KDE (Plasma 6.7 or 6.8) and a few minutes. Apart from the build's Python modules,
 everything happens in your own account, and a backup is taken first.
 
 ```sh
@@ -143,8 +144,26 @@ from `packaging/`: [`docs/parts/system.md`](docs/parts/system.md). Releasing is 
 
 ## Contributing
 
-Bug reports, fixes and ideas are welcome: see [`CONTRIBUTING.md`](CONTRIBUTING.md). Security
-problems go privately, as [`SECURITY.md`](SECURITY.md) explains.
+Questions, setup help and ideas are welcome in
+[Discussions](https://github.com/archledger/plasma-fusion/discussions). Bug reports, fixes and
+code contributions follow [`CONTRIBUTING.md`](CONTRIBUTING.md). Security problems go privately,
+as [`SECURITY.md`](SECURITY.md) explains.
+
+## Support the project
+
+Plasma Fusion is maintained by one person. Starring the repository, testing on your hardware and
+reporting reproducible bugs all help keep it healthy.
+
+Maintaining a KDE Plasma desktop, its KWin fork, virtual-machine test suites and packaging across
+Fedora, Arch, Ubuntu, Debian, KDE neon and NixOS takes steady time and real hardware and
+infrastructure costs. If Plasma Fusion is part of your daily desktop, please consider sponsoring
+development through [GitHub Sponsors](https://github.com/sponsors/archledger),
+[Ko-fi](https://ko-fi.com/archledger) or
+[PayPal](https://www.paypal.me/WisbendjiFimerlus). The project stays free and open source either
+way.
+
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub%20Sponsors-sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/archledger)
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/archledger)
 
 ## Project documents
 
