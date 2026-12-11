@@ -46,8 +46,10 @@ for the other plans").
 
 ## Global Constraints
 
-- **Commits:** every commit is signed and carries exactly one trailer,
-  `Signed-off-by: Wisbendji Fimerlus <archledger236@gmail.com>`.
+- **Commits:** every commit is signed and carries exactly one trailer: the DCO sign-off in the
+  commit author's own name, which `git commit -s` fills in from the git configuration
+  (AGENTS.md: never sign off as anyone else). This plan's commits are the maintainer's, so
+  their trailer reads `Signed-off-by: Wisbendji Fimerlus <archledger236@gmail.com>`.
 - **No AI attribution** anywhere: commits, branch and tag names, PR and issue text, review
   comments, release titles and notes, and the issues and releases that workflows create.
 - **Style:** lines within 100 columns (code, docs, workflows). Shell is bash with
@@ -2051,8 +2053,10 @@ archledger/plasma-fusion-full-arch (new):
       and a candidate built against `[extra]` goes through the lane instead"), for each
       candidate C that can still be promoted: its artifact is still there, and it is current
       in its database or approved:
-      - **`behind` only:** no Promote and no Build. C waits, and the job summary names each
-        package and the two versions (for example Frameworks still in testing).
+      - **`behind` only:** no Promote, and rule 2a emits no Build. C waits, and the job summary
+        names each package and the two versions (for example Frameworks still in testing).
+        Rule 7a may still build live's sources against `[extra]` for a record move that C
+        cannot hold there.
       - **any `past`:** `[extra]` has moved beyond what C links and will not come back. Emit
         `Build(candidate)` of C's three commits, target `extra`, and `Report(relink-<set>)`
         naming the packages. Nothing is emitted when a candidate with the same commits whose
@@ -2103,25 +2107,45 @@ archledger/plasma-fusion-full-arch (new):
      and is not rebuilt.
   7a. **Record moves** (spec B: a same-series rebuild of unchanged source, through the lane).
       At most one Build, and `[extra]` comes first (pre-flight R6). A candidate *holds* a
-      record move when it has live's three commits, its artifact is still there
-      (`artifact_ok`), and it is current in its database (`current`: the lane can test it) or
-      approved (rule 2 can promote it from its artifact):
+      record move when all of these hold:
+      - it has live's three commits;
+      - its artifact is still there (`artifact_ok`);
+      - it is current in its database (`current`: the lane can test it) or approved (rule 2
+        can promote it from its artifact);
+      - its set number exceeds live's (`C.set > live.set`), as rule 2 requires. A Qt rebuild
+        that rule 4 published after C was built leaves C below live, so C holds nothing from
+        then on (PR #310 review).
+
+      The branches:
       - **In `[extra]`:** when `stale_records(live, records_table, extra_versions)` is not
-        empty and no candidate that holds the move has records matching `extra_versions`,
-        emit `Build(candidate)` from live's sources and recipes, target `extra`. Testing falls
-        through to `[extra]` and shows the same move, but no second Build is emitted for it.
+        empty, and no candidate that holds the move both has records matching
+        `extra_versions` and has no link gaps against `[extra]` (`link_gaps(C,
+        extra_versions)` with no `behind` and no `past`), emit `Build(candidate)` from live's
+        sources and recipes, target `extra`.
+        - A testing-built candidate that also links a newer package than `[extra]` has (say
+          Frameworks still in testing) does not hold the move once the move is in `[extra]`.
+          An `[extra]`-target build can use what `[extra]` has, rather than wait on rule 2a
+          (PR #310 review).
+        - Testing falls through to `[extra]` and shows the same move, but no second Build is
+          emitted for it.
       - **In testing only:** when `stale_records(live, records_table, extra_versions)` is
         empty, `stale_records(live, records_table, testing_versions)` is not, and no candidate
         that holds the move has records matching `testing_versions`, emit `Build(candidate)`
-        from live's sources and recipes, target `testing` (built ahead).
+        from live's sources and recipes, target `testing` (built ahead). Here link gaps against
+        `[extra]` do not end a hold: a candidate built ahead links testing's versions by design,
+        and rule 2a keeps it waiting until `[extra]` has them.
       - **Any other matching candidate suppresses nothing.** Its manifest stays on
         `candidates`, but it can reach live by no rule:
         - with its artifact expired, rule 2 cannot promote it;
         - unapproved and replaced in its database, the lane cannot test it (the lane installs
           the current set), rule 2 cannot promote it, and rule 2a leaves it out;
+        - with a set number not above live's, rule 2 cannot promote it;
+        - in the `[extra]` branch, with link gaps against `[extra]`, rule 2a keeps it waiting
+          (`behind`) or rebuilds it (`past`), while the move is already in `[extra]`;
         - rule 7 leaves out sets with live's sources.
 
-        Only a Build replaces it.
+        Only a Build replaces it. When rule 2a emits the same request for C's `past` gaps (C's
+        three commits are live's, target `extra`), it is one Build (rule 9).
       - **Report:** in both cases, and while such a candidate waits for its Arch lane,
         `Report(record-move-<part>)`: "<part> was built against <key> <recorded>; Arch has
         <available>; the rebuild is held until its Arch lane passes". It adds what the login
@@ -2140,8 +2164,10 @@ archledger/plasma-fusion-full-arch (new):
        branch name and need not exist.
      - The target is `kde-unstable` when the third version part is 80 or more, else `testing`.
      - Every `Build(candidate)` in these rules is built from commits.
-  9. **Drop** a Build whose title is queued or in progress, or failed less than 6 h ago; the
-     latter becomes `Report(build-failed-<hash>)`. A run title with `recipes default` is read as
+  9. **Drop** a Build that another rule already emitted this time (the same title: rule 2a's
+     relink and rule 7a's record move can be the same request), and a Build whose title is
+     queued or in progress, or failed less than 6 h ago; the latter becomes
+     `Report(build-failed-<hash>)`. A run title with `recipes default` is read as
      `recipes <recipes_ref>` before comparing, so a plan A dispatch without `recipes_commit`
      still matches (pre-flight R18).
   10. **Resolve** each open report key not produced this time.
@@ -2177,16 +2203,43 @@ archledger/plasma-fusion-full-arch (new):
     Build, and a third, with that candidate's artifact expired (`artifact_ok` false), emits
     the same Build again.
   - `test_expired_record_move_candidate_does_not_suppress_its_rebuild`: `[extra]` has
-    kdecoration 6.8.5 and a candidate with live's three commits records it. With its artifact
-    there, no Build; with it expired, `[Build(candidate, live's commits, target extra),
+    kdecoration 6.8.5 and a candidate with live's three commits records it; it is current,
+    above live and without link gaps against `[extra]`. With its artifact there, no Build;
+    with it expired, `[Build(candidate, live's commits, target extra),
     Report(record-move-decoration)]`.
   - `test_replaced_unapproved_record_move_candidate_does_not_suppress_its_rebuild`: a
-    candidate C with live's three commits records the move and its artifact is there, but C
-    is unapproved and `current[db]` names a newer set. In `[extra]` (kdecoration 6.8.5 there)
+    candidate C with live's three commits, above live and without link gaps against
+    `[extra]`, records the move and its artifact is there, but C is unapproved and
+    `current[db]` names a newer set. In `[extra]` (kdecoration 6.8.5 there)
     this gives `[Build(candidate, live's commits, target extra),
     Report(record-move-decoration)]`. In testing only (6.8.5 in testing, 6.8.4 in `[extra]`)
     it gives the same with target testing. The same states with C current in its database, or
     with C approved, emit no Build in either branch.
+  - `test_record_move_candidate_below_live_does_not_hold` (PR #310 review), in sequence:
+    1. Live is set 157 (kdecoration 6.8.4, Qt 6.12.1). Candidate C, set 160, with live's three
+       commits and current in its database, was built in testing and records kdecoration
+       6.8.5 and Qt 6.12.2. `[extra]` receives Qt 6.12.2 first. Live no longer resolves
+       (`classify == "qt"`), and C is not promoted, since it links kdecoration 6.8.5 and
+       `[extra]` has 6.8.4 (`behind`). So the result is `[Build(rebuild, live's tags)]`, and
+       there is no record-move Build: kdecoration 6.8.5 is testing-only, and C, above live,
+       holds it.
+    2. Live is now that rebuild, set 161 (kdecoration 6.8.4, Qt 6.12.2). kdecoration 6.8.5
+       reaches `[extra]`. C still records it, but 160 is below 161: `[Build(candidate,
+       live's commits, target extra), Report(record-move-decoration)]`, and no Promote(C).
+    3. The same state as step 2, with C at set 162, emits no Build.
+  - `test_record_move_candidate_with_link_gaps_does_not_hold_in_extra` (PR #310 review):
+    candidate C, with live's three commits, current and above live, was built in testing. It
+    records kdecoration 6.8.5 and links `kconfig 6.33.0`.
+    - In testing only (kdecoration 6.8.5 in testing, `[extra]` at 6.8.4 and `kconfig
+      6.32.0`), C holds the move: no Build.
+    - With kdecoration 6.8.5 in `[extra]` and `kconfig 6.32.0`: `[Build(candidate, live's
+      commits, target extra), Report(record-move-decoration)]`, and no Promote(C) (rule 2a:
+      C waits).
+    - With `[extra]` at `kconfig 6.33.0`: C holds, and there is no Build.
+    - With `[extra]` at `kconfig 6.34.0` (`past`): exactly one `Build(candidate, live's
+      commits, target extra)`, with `Report(relink-<C>)` and
+      `Report(record-move-decoration)`. Rule 2a's relink and rule 7a's record move are the
+      same request.
   - `test_record_move_candidate_held_until_its_arch_lane`: `[extra]` reaches 6.8.5 and the
     candidate has no `full-profile/arch` status, so there is no Promote and the Report stays.
   - `test_record_move_candidate_not_promoted_before_extra_moves`: the lane passed but `[extra]`
