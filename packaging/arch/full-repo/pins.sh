@@ -24,7 +24,8 @@
 #
 # Versions are upstream versions: the epoch kept, the pkgrel dropped. It exits 2 when the set
 # cannot be held: no plasma group, a member outside plasma-workspace's series (judged without its
-# epoch), or a login check that watches a package outside the group.
+# epoch), a Qt module at another version than qt6-base, or a login check that watches a package
+# outside the group.
 #
 #   pins.sh --kwin-pkgbuild FILE --pf-pkgbuild FILE --gate FILE
 #
@@ -126,6 +127,13 @@ for n in "${group[@]}"; do
 done
 
 mapfile -t qt_modules < <(words qt6-base "${compiled_deps[@]}" | grep '^qt6-')
+# Every module is pinned at exactly qt, so each must be at qt6-base's version: a set pinned to a
+# version one of them is not at could not install.
+for n in "${qt_modules[@]}"; do
+  need "$n"
+  [ "${version[$n]}" = "$qt" ] ||
+    die "$n ${version[$n]} is not qt6-base's $qt: the sync databases disagree"
+done
 declare -A is_qt=()
 for n in "${qt_modules[@]}"; do is_qt[$n]=1; done
 members() { # the names on stdin that are group members other than kwin

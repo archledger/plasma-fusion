@@ -30,15 +30,23 @@ has() { # FILE LINE...: FILE has each LINE
   shift
   for l in "$@"; do grep -qxF -- "$l" "$f" || fail "${f##*/} lacks '$l'"; done
 }
-lacks() { # FILE ERE: no line of FILE matches
-  if grep -qE -- "$2" "$1"; then fail "${1##*/} has '$(grep -E -- "$2" "$1" | head -n 1)'"; fi
+lacks() { # FILE ERE: FILE can be read, and no line of it matches
+  local rc=0
+  grep -qE -- "$2" "$1" || rc=$?
+  case $rc in
+    0) fail "${1##*/} has '$(grep -E -- "$2" "$1" | head -n 1)'" ;;
+    1) ;;
+    *) fail "${1##*/} could not be read for '$2' (grep exited $rc)" ;;
+  esac
 }
 # in_copy PKGBUILD COMMAND...: COMMAND as builder in a new directory holding a copy of PKGBUILD.
+# A caller runs it where set -e is off (run's checks), so each step is checked: COMMAND runs only
+# on a whole copy, never on part of a recipe or in another directory.
 in_copy() {
   local d
-  d=$(mktemp -d -p "$W")
-  cp -- "$1" "$d/PKGBUILD"
-  chown -R builder "$d"
+  d=$(mktemp -d -p "$W") || { fail "in_copy: no new directory in $W"; return 1; }
+  cp -- "$1" "$d/PKGBUILD" || { fail "in_copy: $1 could not be copied"; return 1; }
+  chown -R builder "$d" || { fail "in_copy: $d could not be given to builder"; return 1; }
   shift
   (cd "$d" && runuser -u builder -- "$@")
 }

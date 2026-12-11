@@ -9,7 +9,8 @@
 # the unprivileged builder themselves (makepkg refuses root). The checks named "current Arch" read
 # Arch's sync databases as they are today; every fixture other than fixtures/pins-6.8.4.json and
 # fixtures/gate-6.8.4.sh (recipes, pacman repositories, parts' build files) is made here. Plasma
-# Fusion's version is read from its PKGBUILD, never written here: it moves with every release.
+# Fusion's version is read from its PKGBUILD, never written here: it moves with every release. The
+# last checks are those of arch-full-lib.sh, the helpers this test shares with arch-full-pins.sh.
 # docs/parts/system.md.
 #
 #   podman run --rm -v "$PWD:/src:ro,z" docker.io/library/archlinux:base \
@@ -50,21 +51,22 @@ xdata() {
   in_copy "$1" bash -c '. ./PKGBUILD && printf "xdata = %s\n" "${xdata[@]}"' >"$2"
 }
 # stamp_kwin OUT FROM [PINS] [IN]: stamp kwin-fusion for v6.8.5-pf1, commit A, recipes B, set 157.
+# Here and in the two below, a PKGREL that is set replaces 157.
 stamp_kwin() {
   "$STAMP" kwin-fusion --pins "${3:-$FIX/pins-6.8.4.json}" --tag v6.8.5-pf1 --commit "$A" \
-    --from "$2" --recipes "$B" --pkgrel 157 "${4:-$KWIN}" "$1"
+    --from "$2" --recipes "$B" --pkgrel "${PKGREL:-157}" "${4:-$KWIN}" "$1"
 }
 pins() { "$PINS" --kwin-pkgbuild "$KWIN" --pf-pkgbuild "$PF" --gate "${1:-$GATE}"; }
 # stamp_pf OUT FROM [PINS] [IN]: stamp Plasma Fusion's PKGBUILD with commit A, recipes B, set 157.
 stamp_pf() {
   "$STAMP" plasma-fusion --pins "${3:-$FIX/pins-6.8.4.json}" --commit "$A" --from "$2" \
-    --recipes "$B" --pkgrel 157 "${4:-$PF}" "$1"
+    --recipes "$B" --pkgrel "${PKGREL:-157}" "${4:-$PF}" "$1"
 }
 # stamp_full OUT [PINS] [GATE]: the metapackage of set 157, with kwin-fusion 6.8.4.pf1-157.
 stamp_full() {
   "$STAMP" full --pins "${2:-$FIX/pins-6.8.4.json}" --pf-pkgbuild "$PF" \
     --gate "${3:-$FIX/gate-6.8.4.sh}" --kwin 6.8.4.pf1-157 --kwin-tag v6.8.4-pf1 --recipes "$B" \
-    --pkgrel 157 "$FULL" "$1"
+    --pkgrel "${PKGREL:-157}" "$FULL" "$1"
 }
 # compiled SRCINFO: its packages whose arch is not any.
 compiled() {
@@ -207,6 +209,26 @@ json.dump(d, open(sys.argv[3], "w"))' "$FIX/pins-6.8.4.json" "$W/no-so-kwin.json
   sed '/^_pfnum=/d' "$KWIN" >"$W/no-pfnum.PKGBUILD"
   exits 2 "$W/out" stamp_kwin "$W/refused.PKGBUILD" commit "" "$W/no-pfnum.PKGBUILD"
   [ ! -e "$W/refused.PKGBUILD" ] || fail "a refused stamp wrote its output"
+}
+
+# Every stamp takes a pkgrel of the full repository's range alone, 101 and above, so a set's
+# packages never share a version with a stock or AUR build (99 and below).
+check_stamps_refuse_a_pkgrel_below_101() {
+  local r c why
+  local -a from
+  local -A cmd=([stamp_kwin]=kwin-fusion [stamp_pf]=plasma-fusion [stamp_full]=full)
+  why="is not a whole number of 101 or more, the full repository's range (the AUR's stays at or"
+  for c in stamp_kwin stamp_pf stamp_full; do
+    from=(commit)
+    if [ "$c" = stamp_full ]; then from=(); fi
+    for r in 1 100; do
+      PKGREL=$r exits 2 "$W/out" "$c" "$W/low.PKGBUILD" "${from[@]}" || continue
+      has "$W/out.err" "stamp.sh: ${cmd[$c]}: --pkgrel '$r' $why below 99)"
+    done
+    PKGREL=101 exits 0 "$W/out" "$c" "$W/r101-$c.PKGBUILD" "${from[@]}" &&
+      has "$W/r101-$c.PKGBUILD" pkgrel=101
+  done
+  [ ! -e "$W/low.PKGBUILD" ] || fail "a refused stamp wrote its output"
 }
 
 check_kwin_depends_cover_arch() {
@@ -353,6 +375,14 @@ check_pins_from_current_arch() {
     fail "bounds are not stamp.sh bounds of plasma-workspace's version"
   grep -qx libinput.so < <(jv "$p" pins so | awk '$1 == "kwin-fusion"' | tr ' ' '\n') ||
     fail "so[kwin-fusion] lacks libinput.so"
+  grep -qx libtesseract.so < <(jv "$p" pins so | awk '$1 == "plasma-fusion-copytext"' |
+    tr ' ' '\n') || fail "so[plasma-fusion-copytext] lacks libtesseract.so"
+  # These pins, not only the fixture, stamp Plasma Fusion's recipe as the build does.
+  if exits 0 "$W/out" stamp_pf "$W/now-pf.PKGBUILD" commit "$p"; then
+    srcinfo "$W/now-pf.PKGBUILD" "$W/now-pf.SRCINFO"
+    field "$W/now-pf.SRCINFO" plasma-fusion-copytext depends >"$W/now-pf.copytext"
+    has "$W/now-pf.copytext" libtesseract.so "qt6-base=$(jv "$p" pins qt)"
+  fi
   sed -n 's/^[[:space:]]*\[pacman\]="\(.*\)"[[:space:]]*$/\1/p' "$GATE" | tr ' ' '\n' |
     grep -vxE 'kwin|qt6-.*' | LC_ALL=C sort -u >"$W/watched.want"
   diff -u "$W/watched.want" <(jv "$p" pins plasma_watched | LC_ALL=C sort) >&2 ||
@@ -458,9 +488,16 @@ fixture_repos() {
   dummies libplasma-next 6.9.0 plasma libplasma || return 1
   dummies bluedevil 1:6.8.4 plasma bluedevil || return 1
   dummies nogroup 6.8.4 - plasma-workspace || return 1
+  # The same Qt but qt6-declarative a release ahead of qt6-base, as no Qt release in Arch is.
+  grep -qx qt6-declarative <<<"$qt" ||
+    { echo "fixture_repos: the recipes do not depend on qt6-declarative" >&2; return 1; }
+  # shellcheck disable=SC2046 # one word per module
+  dummies qt-mixed 6.12.1 - $(grep -vx qt6-declarative <<<"$qt") || return 1
+  dummies qt-declarative-ahead 6.12.2 - qt6-declarative || return 1
   repo pf-ok qt plasma libplasma bluedevil
   repo pf-ahead qt plasma libplasma-next bluedevil
   repo pf-nogroup qt nogroup
+  repo pf-qt-mixed qt-mixed qt-declarative-ahead plasma libplasma bluedevil
 }
 pins_in() { PATH="$W/repo-$1/bin:$PATH" pins "$FIX/gate-6.8.4.sh"; } # REPO
 
@@ -471,6 +508,14 @@ check_pins_group_refusals() {
       fail "the 6.9.0 refusal does not say why"; }
   exits 2 "$W/out" pins_in pf-nogroup &&
     { grep -qF "no plasma group" "$W/out.err" || fail "the refusal does not name the group"; }
+}
+
+# The pins hold every Qt module at exactly qt6-base's version, so the databases must offer them so.
+check_pins_refuse_mixed_qt_versions() {
+  fixture_repos || { fail "the fixture repositories could not be made"; return 1; }
+  exits 2 "$W/out" pins_in pf-qt-mixed &&
+    has "$W/out.err" \
+      "pins.sh: qt6-declarative 6.12.2 is not qt6-base's 6.12.1: the sync databases disagree"
 }
 
 check_pins_epoch_is_not_outside_the_series() {
@@ -929,6 +974,54 @@ check_recipe_reader_is_shared() {
     fail "the refusal does not say why: $(cat "$W/shared-pins.err")"
 }
 
+# The shared helpers (arch-full-lib.sh). lacks fails on a file it cannot read, as on a line that
+# matches: a missing file is not a file without the line.
+check_lacks_fails_on_an_unreadable_file() {
+  local r
+  printf '%s\n' a b >"$W/lacks.txt"
+  r=$( (BAD=0; lacks "$W/lacks.txt" '^c$'; echo "$BAD") 2>/dev/null)
+  [ "$r" = 0 ] || fail "lacks fails on a file without the line"
+  r=$( (BAD=0; lacks "$W/lacks.txt" '^b$'; echo "$BAD") 2>/dev/null)
+  [ "$r" = 1 ] || fail "lacks passes a file with the line"
+  r=$( (BAD=0; lacks "$W/no-such.txt" '^c$'; echo "$BAD") 2>"$W/lacks.err")
+  [ "$r" = 1 ] || fail "lacks passes a file that does not exist"
+  grep -qF "no-such.txt could not be read for '^c\$' (grep exited 2)" "$W/lacks.err" ||
+    fail "the failure does not say why: $(cat "$W/lacks.err")"
+}
+
+# in_copy runs its command only in a whole copy given to builder: never after its directory, the
+# copy or the handover failed, when the command would read part of a recipe or another directory.
+check_in_copy_runs_nothing_after_a_failed_step() {
+  local m=$W/in-copy
+  mkdir -p "$m/no-chown"
+  chown builder "$m"
+  printf '#!/bin/sh\nexit 1\n' >"$m/no-chown/chown"
+  chmod 755 "$m/no-chown/chown"
+  (in_copy "$KWIN" touch "$m/ran") >/dev/null 2>&1 || fail "in_copy fails on a whole copy"
+  [ -e "$m/ran" ] || fail "in_copy did not run its command in a whole copy"
+  rm -f -- "$m/ran"
+  if (in_copy "$W/no-such.PKGBUILD" touch "$m/ran") >/dev/null 2>&1; then
+    fail "in_copy succeeds without its PKGBUILD"
+  fi
+  [ ! -e "$m/ran" ] || fail "in_copy ran its command without a copy of the PKGBUILD"
+  rm -f -- "$m/ran"
+  # Without its directory, the copy would be /PKGBUILD (this runs as root in a container).
+  [ ! -e /PKGBUILD ] || { fail "/PKGBUILD is there before in_copy runs"; return 1; }
+  if (W=$W/no-such-dir && in_copy "$KWIN" touch "$m/ran") >/dev/null 2>&1; then
+    fail "in_copy succeeds without its directory"
+  fi
+  [ ! -e "$m/ran" ] || fail "in_copy ran its command without its directory"
+  if [ -e /PKGBUILD ]; then
+    fail "in_copy copied the PKGBUILD to / without its directory"
+    rm -f /PKGBUILD
+  fi
+  rm -f -- "$m/ran"
+  if (PATH=$m/no-chown:$PATH && in_copy "$KWIN" touch "$m/ran") >/dev/null 2>&1; then
+    fail "in_copy succeeds without giving its directory to builder"
+  fi
+  [ ! -e "$m/ran" ] || fail "in_copy ran its command in a directory builder was not given"
+}
+
 check_aur_pkgrel_below_full_range() {
   local rel
   rel=$(sed -n 's/^pkgrel=//p' "$PF")
@@ -938,18 +1031,21 @@ check_aur_pkgrel_below_full_range() {
 }
 
 for c in check_pkgver_of_tag check_bounds check_kwin_candidate check_kwin_tag_build \
-  check_kwin_refuses check_kwin_depends_cover_arch check_makepkg_runs_as_builder_under_root \
+  check_kwin_refuses check_stamps_refuse_a_pkgrel_below_101 check_kwin_depends_cover_arch \
+  check_makepkg_runs_as_builder_under_root \
   check_stamp_rewrites_multiline_blocks check_rules_library_is_pure \
   check_stamp_refuses_unknown_tokens check_pins_from_current_arch \
   check_columns_change_nothing_read check_pins_gate_refusals \
-  check_pins_group_refusals check_pins_epoch_is_not_outside_the_series \
+  check_pins_group_refusals check_pins_refuse_mixed_qt_versions \
+  check_pins_epoch_is_not_outside_the_series \
   check_records_table_covers_every_record check_pf_qt_pins check_pf_so_deps \
   check_pf_xdata_and_pkgrel check_pf_source_forms check_pf_rewrites_the_real_depends_blocks \
   check_pf_full_build_drops_the_hook check_stock_pkgbuild_keeps_the_hook \
   check_pf_stamp_refuses_unknown_layout check_full_depends check_full_holds_the_whole_group \
   check_full_covers_the_login_checks_packages check_full_refuses_an_uncovered_member \
   check_full_carries_epochs check_full_record check_stock_pkgbuild_never_names_the_fork \
-  check_aur_pkgrel_below_full_range check_recipe_reader_is_shared; do
+  check_aur_pkgrel_below_full_range check_recipe_reader_is_shared \
+  check_lacks_fails_on_an_unreadable_file check_in_copy_runs_nothing_after_a_failed_step; do
   run "$c"
 done
 if [ "${#FAILED[@]}" != 0 ]; then

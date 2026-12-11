@@ -16,6 +16,10 @@
 #   stamp.sh full --pins FILE --pf-pkgbuild FILE --gate FILE --kwin VERSION-REL --kwin-tag TAG
 #                 --recipes SHA --pkgrel R IN OUT
 #
+# R, the set's pkgrel in each of the three, is a whole number of 101 or more, else the stamp exits
+# 2: the full repository's range, disjoint from the AUR's (99 or less), so no package of a set can
+# be taken for a stock or AUR build of the same version.
+#
 # kwin-fusion writes IN, stamped, to OUT: _upstream and _pfnum from TAG, pkgrel R, and
 # xdata=("source=archledger/kwin@SHA" "recipes=SHA" "set=R"). The source is the fork at SHA
 # (--from commit, a candidate) or at TAG with makepkg's check of its signature by the release key
@@ -343,6 +347,13 @@ options() {
   for k in "${known[@]}"; do [ -n "${o[$k]-}" ] || die "$cmd: $k is missing"; done
   in=$1 out=$2
 }
+# check_pkgrel CMD R: R is a pkgrel of the full repository's range (the header), else exit 2.
+check_pkgrel() {
+  if ! [[ $2 =~ ^[1-9][0-9]*$ ]] || (($2 < 101)); then
+    die "$1: --pkgrel '$2' is not a whole number of 101 or more, the full repository's range" \
+      "(the AUR's stays at or below 99)"
+  fi
+}
 
 stamp_kwin_fusion() {
   local -A o=()
@@ -354,7 +365,7 @@ stamp_kwin_fusion() {
   pkgver=$(pf_pkgver_of_tag "$tag") || exit 2
   [[ $commit =~ $RE_SHA ]] || die "kwin-fusion: --commit '$commit' is not a full commit id"
   [[ $recipes =~ $RE_SHA ]] || die "kwin-fusion: --recipes '$recipes' is not a full commit id"
-  [[ $rel =~ ^[1-9][0-9]*$ ]] || die "kwin-fusion: --pkgrel '$rel' is not a whole number above 0"
+  check_pkgrel kwin-fusion "$rel"
   case ${o[--from]} in tag | commit) ;; *) die "kwin-fusion: --from is tag or commit" ;; esac
   [ -r "$in" ] || die "kwin-fusion: no recipe $in"
   upstream=${tag#v} upstream=${upstream%-pf*} pfnum=${tag##*-pf}
@@ -477,8 +488,7 @@ stamp_plasma_fusion() {
   local -a compiled v sonames ds
   [[ $commit =~ $RE_SHA ]] || die "plasma-fusion: --commit '$commit' is not a full commit id"
   [[ $recipes =~ $RE_SHA ]] || die "plasma-fusion: --recipes '$recipes' is not a full commit id"
-  [[ $rel =~ ^[1-9][0-9]*$ ]] ||
-    die "plasma-fusion: --pkgrel '$rel' is not a whole number above 0"
+  check_pkgrel plasma-fusion "$rel"
   case ${o[--from]} in tag | commit) ;; *) die "plasma-fusion: --from is tag or commit" ;; esac
   [ -r "$in" ] || die "plasma-fusion: no recipe $in"
   SHOWN=$in
@@ -570,7 +580,7 @@ stamp_full() {
     die "full: --kwin '$kwin' is not kwin-fusion's VERSION-PKGREL"
   [ "${BASH_REMATCH[1]}" = "$kver" ] || die "full: --kwin $kwin is not the version of $tag, $kver"
   [[ $recipes =~ $RE_SHA ]] || die "full: --recipes '$recipes' is not a full commit id"
-  [[ $rel =~ ^[1-9][0-9]*$ ]] || die "full: --pkgrel '$rel' is not a whole number above 0"
+  check_pkgrel full "$rel"
   for n in "$in" "$pf" "$gate"; do [ -r "$n" ] || die "full: no file $n"; done
   SHOWN=$in
 

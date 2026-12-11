@@ -16,9 +16,11 @@
 # plasma-fusion-full) and its manifest set.json, whose pins the checks read. With --stubs, PKGDIR
 # (new or empty) is filled first with a stub set: metadata-only packages of the recipes stamped
 # with fixtures/pins-6.8.4.json and fixtures/gate-6.8.4.sh (set 157, kwin-fusion from v6.8.4-pf1),
-# and the fixture as its set.json; WORKDIR (new or empty) keeps the work. A stub set runs 14
-# checks, a real set 13: a second set built for a newer Qt is made from stubs only. It exits 1 when
-# a check fails, 2 when PKGDIR is not a set.
+# and the fixture as its set.json; WORKDIR (new or empty) keeps the work. A stub set runs 17
+# checks, a real set 13. The other four need stubs: a second set built for a newer Qt, and three
+# runs of this script as on a built set (two on sets of their own, one on the stub set with a cp
+# that fails). A real set without a member for one of the conflict checks' cases skips that case and
+# says so. It exits 1 when a check fails, 2 when PKGDIR is not a set.
 #
 #   podman run --rm -v "$PWD:/src:ro,z" docker.io/library/archlinux:base \
 #     bash /src/tools/tests/packages/arch-full-pins.sh --stubs /tmp/w /tmp/set
@@ -211,36 +213,40 @@ mapfile -t WATCHED < <(jv "$PINS" pins plasma_watched)
 mapfile -t CONFLICTED < <(jv "$PINS" pins plasma_held_conflicts | LC_ALL=C sort)
 ep() { if [ -n "${EPOCH[$1]-}" ]; then echo "${EPOCH[$1]}:"; fi; } # NAME: its "EPOCH:", if any
 
-# The members held by a conflict that the root has: the first two in sorted order and the first
-# with an epoch. The last one is absent and only ever offered. PLAIN and EPOCHED are the members a
-# check moves (plasma-nm and bluedevil in the stubs), ABSENT the absent one (plasma-pa).
-[ "${#CONFLICTED[@]}" -ge 3 ] || die "pins.plasma_held_conflicts names fewer than 3 members"
-EPOCHED=
+# The members held by a conflict that the checks move, each chosen for the case it shows, in sorted
+# order: PLAIN, the first without an epoch, and EPOCHED, the first with one, both installed in S0
+# (HELD_INSTALLED); then ABSENT, the last of the others, never installed and only ever offered
+# (plasma-nm, bluedevil and plasma-pa in the stubs). A built set may lack one: the checks then skip
+# its cases and say so, since the set is no less valid. The stub set must have all three.
+PLAIN='' EPOCHED='' ABSENT=''
 for n in "${CONFLICTED[@]}"; do
-  if [ -n "${EPOCH[$n]-}" ]; then EPOCHED=$n && break; fi
+  if [ -n "${EPOCH[$n]-}" ]; then
+    if [ -z "$EPOCHED" ]; then EPOCHED=$n; fi
+  elif [ -z "$PLAIN" ]; then
+    PLAIN=$n
+  fi
 done
-[ -n "$EPOCHED" ] || die "no member of pins.plasma_held_conflicts has an epoch"
-mapfile -t HELD_INSTALLED < <(printf '%s\n' "${CONFLICTED[@]:0:2}" "$EPOCHED" | LC_ALL=C sort -u)
-PLAIN=
-for n in "${HELD_INSTALLED[@]}"; do
-  if [ -z "${EPOCH[$n]-}" ]; then PLAIN=$n && break; fi
+for n in "${CONFLICTED[@]}"; do
+  if [ "$n" != "$PLAIN" ] && [ "$n" != "$EPOCHED" ]; then ABSENT=$n; fi
 done
-[ -n "$PLAIN" ] || die "both first members of pins.plasma_held_conflicts have an epoch"
-ABSENT=${CONFLICTED[-1]}
-[ "$ABSENT" != "$EPOCHED" ] || die "the last member of pins.plasma_held_conflicts has an epoch"
+HELD_INSTALLED=()
+for n in "$PLAIN" "$EPOCHED"; do if [ -n "$n" ]; then HELD_INSTALLED+=("$n"); fi; done
+if [ "$STUBS" = 1 ] && { [ -z "$PLAIN" ] || [ -z "$EPOCHED" ] || [ -z "$ABSENT" ]; }; then
+  die "the stub pins.plasma_held_conflicts lack a member without an epoch, one with, or a third"
+fi
 for n in kwin "${CONFLICTED[@]}" "${WATCHED[@]}"; do
   [ -n "${GROUP[$n]-}" ] || die "$n is not in pins.plasma_group"
 done
 
 # The versions the checks offer, from the set's Plasma version a.b.c by KDE's numbering, not by
-# rules.sh, whose bounds they test: the series' end SERIES_END (a.s.80, s = b, or b + 1 for a
-# pre-release, c >= 80), the next series' release NEXT and pre-releases PRE, a bugfix BUGFIX, and
-# the next Qt.
+# rules.sh, whose bounds they test: the series' start SERIES_START and end SERIES_END (a.b.0 and
+# a.b.80; a.b.80 and a.(b + 1).80 for a pre-release, c >= 80), the next series' release NEXT and
+# pre-releases PRE, and the next Qt. A bugfix is each member's own (bugfix, below).
 [[ $PLASMA =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]] || die "pins.plasma '$PLASMA' is not a.b.c"
 a=$((10#${BASH_REMATCH[1]})) b=$((10#${BASH_REMATCH[2]})) c=$((10#${BASH_REMATCH[3]}))
-s=$b
-if ((c >= 80)); then s=$((b + 1)); fi
-SERIES_END=$a.$s.80 NEXT=$a.$((s + 1)).0 BUGFIX=$a.$b.$((c + 1))
+s=$b SERIES_START=$a.$b.0
+if ((c >= 80)); then s=$((b + 1)) SERIES_START=$a.$b.80; fi
+SERIES_END=$a.$s.80 NEXT=$a.$((s + 1)).0
 PRE=("$a.$s.80" "$a.$s.90" "$a.$s.91")
 [[ $QT =~ ^(.*)\.([0-9]+)$ ]] || die "pins.qt '$QT' does not end in a number"
 QT_NEXT=${BASH_REMATCH[1]}.$((10#${BASH_REMATCH[2]} + 1))
@@ -399,15 +405,49 @@ moved() {
   shift
   for n in "$@"; do echo "$n=$(ep "$n")$v-1"; done
 }
-# upgrades_to VERSION NAME...: offered at VERSION, every NAME is upgraded by pacman -Syu.
-upgrades_to() {
-  local v=$1 n
-  local -a words
-  shift
-  mapfile -t words < <(moved "$v" "$@")
+# bugfix VERSION: the bugfix of a member at VERSION ([EPOCH:]PKGVER-PKGREL), in the member's own
+# numbering: its next upstream version (the last number of PKGVER plus one) at pkgrel 1, or, where
+# that would reach SERIES_END, PKGVER again at the next pkgrel. Members of one series need not
+# share plasma-workspace's version, so a bugfix taken from it can equal or precede theirs. It fails,
+# saying why on stderr, unless the bugfix is newer than VERSION (vercmp) and inside the series.
+bugfix() {
+  local e='' v=$1 rel up='' u o
+  if [[ $v == *:* ]]; then e=${v%%:*}: v=${v#*:}; fi
+  rel=${v##*-} v=${v%-*}
+  if [[ $v =~ ^(.*\.)?([0-9]+)$ ]]; then up=${BASH_REMATCH[1]}$((10#${BASH_REMATCH[2]} + 1)); fi
+  if [ -n "$up" ] && [ "$(vercmp "$up" "$SERIES_END")" -lt 0 ]; then
+    u=$up o=$e$up-1
+  else
+    u=$v o=$e$v-$((10#${rel%%.*} + 1))
+  fi
+  if [ "$(vercmp "$o" "$1")" != 1 ] || [ "$(vercmp "$u" "$SERIES_START")" -lt 0 ] ||
+    [ "$(vercmp "$u" "$SERIES_END")" -ge 0 ]; then
+    echo "  no bugfix of $1 inside $SERIES_START to $SERIES_END: $o" >&2
+    return 1
+  fi
+  echo "$o"
+}
+# bugfixes NAME...: offered each its own bugfix (of the version installed), every NAME is upgraded
+# by pacman -Syu.
+bugfixes() {
+  local n q
+  local -a words=()
+  local -A want=()
+  for n in "$@"; do
+    q=$(pm -Q "$n" 2>&1) || { fail "pacman -Q $n: $q"; return 1; }
+    want[$n]=$(bugfix "${q#"$n "}") || { fail "$n has no bugfix to offer"; return 1; }
+    words+=("$n=${want[$n]}")
+  done
   offer "${words[@]}" || return 1
   exits 0 "$W/up" pm -Syu --noconfirm || return 1
-  for n in "$@"; do at "$n" "$(ep "$n")$v-1"; done
+  for n in "$@"; do at "$n" "${want[$n]}"; done
+}
+# skip WHY: this set has no member for a case of the calling check, which leaves it out and says so
+# (only a built set can lack one).
+SKIPPED=()
+skip() {
+  echo "  SKIP ${FUNCNAME[1]}: $*"
+  SKIPPED+=("${FUNCNAME[1]}")
 }
 
 mapfile -t SET_FILES < <(for n in "${SET[@]}"; do echo "${FILE[$n]}"; done)
@@ -439,7 +479,11 @@ check_replaces_kwin_in_one_transaction() {
   before=$(started)
   exits 0 "$W/r" pm -Syu --noconfirm plasma-fusion-full
   rm -rf -- "$ROOT/var/cache/pacman/pkg/"*
-  cp -a -- "$ROOT" "$W/state-s1"
+  # S1 is kept whole or not at all: from_s1 must never restore part of it.
+  if ! cp -a -- "$ROOT" "$W/state-s1.new" || ! mv -- "$W/state-s1.new" "$W/state-s1"; then
+    rm -rf -- "$W/state-s1.new" "$W/state-s1"
+    fail "S1 could not be kept: the checks that start from it fail"
+  fi
   [ "$(started)" = $((before + 1)) ] ||
     fail "pacman.log: $(($(started) - before)) transactions started, not 1"
   [ "$(pm -Qq kwin 2>&1)" = kwin-fusion ] || fail "pacman -Qq kwin: $(pm -Qq kwin 2>&1)"
@@ -450,7 +494,11 @@ check_replaces_kwin_in_one_transaction() {
   { grep -vx kwin "$W/r.before"; printf '%s\n' kwin-fusion plasma-fusion-full; } |
     LC_ALL=C sort -u | diff -u - <(pm -Qq | LC_ALL=C sort) >&2 ||
     fail "other packages than kwin left, or others than kwin-fusion and the metapackage came"
-  absent "$ABSENT"
+  if [ -n "$ABSENT" ]; then
+    absent "$ABSENT"
+  else
+    skip "no third member held by a conflict, to stay absent"
+  fi
 }
 
 # Without the set's plasma-fusion, the stock build cannot satisfy the metapackage's exact pin.
@@ -518,9 +566,12 @@ check_no_watched_package_moves_alone() {
 # question defaults to no, --noconfirm keeps that, and the transaction stops removing nothing.
 check_installed_unrelated_member_held_by_its_conflict() {
   local n
+  if [ -z "$PLAIN" ]; then skip "no member held by a conflict is without an epoch"; fi
+  if [ -z "$EPOCHED" ]; then skip "no member held by a conflict has an epoch"; fi
+  [ "${#HELD_INSTALLED[@]}" -gt 0 ] || return 0
   from_s1 || return 1
   snap "$W/h.before"
-  for n in "$PLAIN" "$EPOCHED"; do
+  for n in "${HELD_INSTALLED[@]}"; do
     offer "$(moved "$NEXT" "$n")" || return 1
     exits 1 "$W/h-$n" pm -Syu --noconfirm
     says "$W/h-$n" \
@@ -534,14 +585,19 @@ check_installed_unrelated_member_held_by_its_conflict() {
 
 # A conflict never installs an absent member: it installs only when asked, inside the series.
 check_conflict_never_installs_an_absent_member() {
-  local e
+  local e o
+  if [ -z "$ABSENT" ]; then
+    skip "no third member held by a conflict, to stay absent"
+    return 0
+  fi
   e=$(ep "$ABSENT")
+  o=$(bugfix "${GROUP[$ABSENT]}-1") || { fail "$ABSENT has no bugfix to offer"; return 1; }
   from_s1 || return 1
   absent "$ABSENT"
-  offer "$(moved "$BUGFIX" "$ABSENT")" || return 1
+  offer "$ABSENT=$o" || return 1
   exits 0 "$W/a.sync" pm -Sy || return 1
   exits 0 "$W/a1" pm -S --noconfirm "$ABSENT"
-  at "$ABSENT" "$e$BUGFIX-1"
+  at "$ABSENT" "$o"
   from_s1 || return 1
   snap "$W/a.before"
   offer "$(moved "$NEXT" "$ABSENT")" || return 1
@@ -554,13 +610,17 @@ check_conflict_never_installs_an_absent_member() {
 
 # A conflict written without the member's epoch would refuse this bugfix (1:6.8.5 >= 6.8.80).
 check_epoch_member_not_refused_inside_the_series() {
+  if [ -z "$EPOCHED" ]; then
+    skip "no member held by a conflict has an epoch"
+    return 0
+  fi
   from_s1 || return 1
-  upgrades_to "$BUGFIX" "$EPOCHED"
+  bugfixes "$EPOCHED"
 }
 
 check_bugfix_allowed() {
   from_s1 || return 1
-  upgrades_to "$BUGFIX" "${PLASMA_DUMMIES[@]}" "${HELD_INSTALLED[@]}"
+  bugfixes "${PLASMA_DUMMIES[@]}" "${HELD_INSTALLED[@]}"
 }
 
 check_soname_move_refused() {
@@ -598,7 +658,7 @@ check_next_series_prereleases_refused_bugfix_installs() {
     unchanged "$W/p.before"
   done
   from_s1 || return 1
-  upgrades_to "$BUGFIX" "${PLASMA_DUMMIES[@]}"
+  bugfixes "${PLASMA_DUMMIES[@]}"
 }
 
 # Review Focus 1: a set published for a Qt the user's mirror does not have yet waits for it.
@@ -616,6 +676,61 @@ check_set_newer_than_users_qt_waits() {
   unchanged "$W/n.before"
 }
 
+# The checks below run this script on a built set, as the build does (no --stubs), and read what it
+# says. built_set PINS NAME CODE: stub packages of the recipes stamped with PINS (set 161), with
+# PINS as their set.json, in $W/NAME; this script on them exits CODE, its output in $W/NAME.out.
+built_set() {
+  local d=$W/$2
+  stub_set "$d" "$1" 161 || { fail "the $2 set could not be made"; return 1; }
+  cp -- "$1" "$d/set.json" || { fail "the $2 set's set.json could not be written"; return 1; }
+  exits "$3" "$W/$2.out" bash "$TOP/tools/tests/packages/arch-full-pins.sh" "$d"
+}
+
+# A built set is checked whatever order and versions its members have: here plasma-pa, the last
+# member held by a conflict, is the only one with an epoch, libplasma is a release ahead of
+# plasma-workspace (a bugfix taken from plasma-workspace's 6.8.4 would be older) and kdecoration is
+# at 6.8.79 (its bugfix, the series' last before 6.8.80, is an Arch rebuild).
+check_a_built_set_in_any_order_passes() {
+  pins_edit "$FIX/pins-6.8.4.json" "$W/pins-order.json" 'g = p["plasma_group"]
+g["bluedevil"] = "6.8.4"
+g["plasma-pa"] = "1:6.8.4"
+g["libplasma"] = "6.8.6"
+g["kdecoration"] = "6.8.79"
+p["epoch"] = {"plasma-pa": "1"}'
+  built_set "$W/pins-order.json" order 0 || return 1
+  has "$W/order.out" "arch-full-pins: ok (13 checks)"
+  if grep -q SKIP "$W/order.out"; then fail "a case was skipped: $(grep SKIP "$W/order.out")"; fi
+}
+
+# A built set without a member for a case skips that case and says so: it is not refused.
+check_a_built_set_without_an_epoch_skips_its_cases() {
+  local why="no member held by a conflict has an epoch"
+  local held=check_installed_unrelated_member_held_by_its_conflict
+  local epoch=check_epoch_member_not_refused_inside_the_series
+  pins_edit "$FIX/pins-6.8.4.json" "$W/pins-no-epoch.json" 'p["plasma_group"]["bluedevil"] = "6.8.4"
+p["epoch"] = {}'
+  built_set "$W/pins-no-epoch.json" no-epoch 0 || return 1
+  has "$W/no-epoch.out" "  SKIP $held: $why" "  SKIP $epoch: $why" "PASS $held" "PASS $epoch" \
+    "arch-full-pins: ok (13 checks; cases skipped in $held $epoch)"
+}
+
+# When S1 cannot be kept, check_replaces_kwin_in_one_transaction fails and no check starts from
+# what the copy left: here cp copies S1 whole but fails, as it may after writing part of it.
+check_a_failed_s1_copy_is_never_restored() {
+  local f=$W/cp-fails
+  mkdir -p "$f"
+  # shellcheck disable=SC2016 # the wrapper's own expansions
+  printf '%s\n' '#!/bin/sh' 'for last; do :; done' '/usr/bin/cp "$@" || exit' \
+    'case $last in */state-s1 | */state-s1.new) exit 1 ;; esac' >"$f/cp"
+  chmod 755 "$f/cp"
+  PATH=$f:$PATH exits 1 "$W/s1-copy.out" bash "$TOP/tools/tests/packages/arch-full-pins.sh" \
+    "$PKGDIR" || return 1
+  printf 'PASS %s\n' check_dummies_cover_every_dependency check_stock_build_cannot_stand_in |
+    diff -u - <(grep '^PASS ' "$W/s1-copy.out") >&2 || fail "a check passed without S1"
+  has "$W/s1-copy.out" "FAIL check_replaces_kwin_in_one_transaction"
+  grep -qF "S1 could not be kept" "$W/s1-copy.out.err" || fail "the failure does not say why"
+}
+
 CHECKS=(check_dummies_cover_every_dependency check_replaces_kwin_in_one_transaction
   check_stock_build_cannot_stand_in check_qt_move_refused check_qt_pkgrel_allowed
   check_series_move_refused check_no_watched_package_moves_alone
@@ -623,7 +738,10 @@ CHECKS=(check_dummies_cover_every_dependency check_replaces_kwin_in_one_transact
   check_conflict_never_installs_an_absent_member check_epoch_member_not_refused_inside_the_series
   check_bugfix_allowed check_soname_move_refused
   check_next_series_prereleases_refused_bugfix_installs)
-if [ "$STUBS" = 1 ]; then CHECKS+=(check_set_newer_than_users_qt_waits); fi
+if [ "$STUBS" = 1 ]; then
+  CHECKS+=(check_set_newer_than_users_qt_waits check_a_built_set_in_any_order_passes
+    check_a_built_set_without_an_epoch_skips_its_cases check_a_failed_s1_copy_is_never_restored)
+fi
 for c in "${CHECKS[@]}"; do
   run "$c"
 done
@@ -631,4 +749,4 @@ if [ "${#FAILED[@]}" != 0 ]; then
   echo "arch-full-pins: ${#FAILED[@]} failed: ${FAILED[*]}" >&2
   exit 1
 fi
-echo "arch-full-pins: ok (${#CHECKS[@]} checks)"
+echo "arch-full-pins: ok (${#CHECKS[@]} checks${SKIPPED[*]:+; cases skipped in ${SKIPPED[*]}})"
