@@ -147,19 +147,21 @@ to update.
   depends on each of them at that exact `pkgver-pkgrel` (the scheme is left to the builder, checked
   with `vercmp`); `install.sh --full` replaces any installed stock build.
 - **Publishing when Arch moves:** a scheduled job compares Arch's `[extra]` with the Qt and Plasma
-  our live packages were built against. When Arch moves Qt, it publishes the matching candidate if
-  one passed the Arch lane, else it rebuilds the live set's own source (the signed tags it was
-  built from, never a candidate that has not passed) against the new `[extra]` (a higher
-  `pkgrel`) and publishes that without a lane run, always as the complete set (`kwin-fusion`, the
-  seven packages and the metapackage pinning their new releases), since a partial set cannot
-  install: this exemption covers Qt moves only (owner's
-  decision 2). A Plasma bugfix within the series needs no new KWin (the series pin), but parts
-  whose built-against record names a changed Plasma library (the decoration's KDecoration) need a
-  rebuild of unchanged source: like any rebuild other than Qt's, it goes through the Arch lane
-  first, as a candidate built ahead against Arch's testing repositories so it is ready when Arch
-  moves. Until it is published, the login check keeps the decoration off only while the new
-  versions are not yet recorded as tested; it does not read the decoration's build record (#305),
-  the same for stock users.
+  our live packages were built against. A candidate built ahead is promoted only once `[extra]` has
+  every package it links at the version it was built against (the build records them); while
+  `[extra]` differs, say with Frameworks still in testing, it waits, and a candidate built against
+  `[extra]` goes through the lane instead. When Arch moves Qt, it publishes the matching candidate
+  if one passed the Arch lane, else it rebuilds the live set's own source (the signed tags it was
+  built from, never a candidate that has not passed) against the new `[extra]` (a higher `pkgrel`)
+  and publishes that without a lane run, always as the complete set (`kwin-fusion`, the seven
+  packages and the metapackage pinning their new releases), since a partial set cannot install: this
+  exemption covers Qt moves only (owner's decision 2). A Plasma bugfix within the series needs no
+  new KWin (the series pin), but parts whose built-against record names a changed Plasma library
+  (the decoration's KDecoration) need a rebuild of unchanged source: like any rebuild other than
+  Qt's, it goes through the Arch lane first, as a candidate built ahead against Arch's testing
+  repositories so it is ready when Arch moves. Until it is published, the login check keeps the
+  decoration off only while the new versions are not yet recorded as tested; it does not read the
+  decoration's build record (#305), the same for stock users.
   A new Plasma series waits for a release that passed the lanes, and a library's new soname is
   another rebuild through the lane.
 - **Pins instead of `IgnorePkg`:**
