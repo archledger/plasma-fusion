@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: CC0-1.0
+#
+# The built-against record of each compiled part the Arch packages build
+# (/usr/share/plasma-fusion/built-against/<part>): for each key, the Arch package whose version it
+# records and what a new version of that package needs (docs/parts/system.md). Tab-separated
+# columns: part, key, package, mode; part * covers the key in every part. Modes:
+#   exact   the part is bound to that exact version: a change needs a rebuild through the lane
+#   pinned  covered by the Qt pins
+#   set     rebuilt with every set
+#   ignore  recorded only: a change needs no rebuild
+# The decoration's kdecoration is exact as the design asks, though the login check does not read
+# that record (#305). The style's kf is ignore: since #301 the login check keeps the style on for
+# the same or a newer KDE Frameworks. A change to how the login check compares a record changes its
+# row here in the same pull request (docs/parts/gate.md). tools/tests/packages/arch-full-stamp.sh
+# checks that each key the parts write has exactly one row.
+decoration	kdecoration	kdecoration	exact
+style	kf	kconfig	ignore
+navigation	kwin	kwin-fusion	set
+settings	kf	kconfig	ignore
+quicklook	kf	kio	ignore
+copytext	kf	ki18n	ignore
+*	qt	qt6-base	pinned

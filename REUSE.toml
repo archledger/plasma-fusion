@@ -66,6 +66,7 @@ path = [
     "packaging/debian/source/format",
     "tools/tests/perf/baseline.json",
     "tools/tests/perf/budget.json",
+    "tools/tests/packages/fixtures/*.json",
     "fuzz/corpus/**",
 ]
 SPDX-FileCopyrightText = "2026 Wisbendji Fimerlus <archledger236@gmail.com>"

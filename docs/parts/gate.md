@@ -254,6 +254,11 @@ KDE Frameworks), `s12` (only the style held while the versions still have to be 
 pacman hook: `tools/tests/packages/arch-hook-unit.sh`, and `arch.sh` runs the installed hook against
 Arch's own database.
 
+A change to how the check compares a part's built-against record, such as #301's KDE Frameworks
+minimum for the style, changes that part's row of `packaging/arch/full-repo/records.tsv` (the full
+profile's Arch repository rebuilds from it, system.md) in the same pull request; the decoration's
+row follows the design, since the check does not read that record (#305).
+
 ### Package updates with new settings
 
 `fusion-config.sh` records the version it applied in `~/.local/state/plasma-fusion/setup-version`.
