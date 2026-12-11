@@ -1,3 +1,13 @@
+plasma-fusion (0.9.1-1) unstable; urgency=medium
+
+  * The widget style survives KDE Frameworks updates, and the login
+    notice says how it comes back after a Qt update.
+  * Setting changes reach the running session reliably; the main package
+    depends on libglib2.0-bin for gdbus.
+  * The tablet navigation effect loads on Qt 6.12.
+
+ -- Wisbendji Fimerlus <archledger236@gmail.com>  Fri, 11 Dec 2026 20:00:00 +0000
+
 plasma-fusion (0.9.0-1) unstable; urgency=medium
 
   * The PlasmaFusion widget style in its own package; the decoration, GTK

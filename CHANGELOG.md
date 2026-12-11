@@ -7,22 +7,60 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Newest first. Each release lists the Plasma series it was tested with and the systems it supports.
 
-## Unreleased
+## 0.9.1 (2026-12-11)
 
-- **The navigation effect loads on Qt 6.12:** KWin could not load the tablet navigation effect on
-  Qt 6.12 (Arch, KDE neon), whose QML compiler rejects a function of its app switcher ("Type
-  annotations on default parameters are not supported"), and logged the failure at every login.
-  On a stock KWin the effect stays idle by design, so no gesture was lost there; the full profile's
-  fork would have lost the tablet gestures once its Fedora moved to Qt 6.12. A new check compiles
-  every QML and JavaScript source file in `packages/` with Qt's own compiler: in the build, with
-  the build machine's Qt, and in a CI job with the newest Qt, so a Qt release that rejects them
-  shows there first. Files the build generates, such as the dock's icon name table, are not
-  read.
+Tested with Plasma 6.7 and 6.8: Fedora 44's Plasma 6.8.4 (KDE Frameworks 6.32, Qt 6.11.2) in the
+release tests, whose matrix covers Arch (Plasma 6.8.4, Qt 6.12.1), Ubuntu 26.10 (6.7.5), Debian
+testing (6.7.4), KDE neon (6.8.4) and NixOS as well, and Fedora 44's Qt 6.11.3 update, still in
+testing, in the compiled parts' tests and the depth features (#287). A bug-fix release: the
+packages, the channels and the supported and refused systems are 0.9.0's, and the full profile stays
+on Fedora 44 with the KWin fork's `v6.8.4-pf1`.
+
+- **The widget style survives KDE Frameworks updates (#300, #301):** the style was switched to
+  Breeze whenever the installed KDE Frameworks differed from the version it was built against, so
+  every monthly Frameworks release turned it off until Plasma Fusion was rebuilt. It now accepts the
+  same or a newer KDE Frameworks 6, whose releases keep binary compatibility within the major
+  version; Qt still has to match exactly. An older Frameworks still turns it off, and the notice
+  names a Frameworks update. The login check, setup, the login screen and Arch's pacman hook apply
+  the same rule, and every installed KConfig version counts.
+- **The login notice says how the widget style comes back after a Qt update (#290, #297):** after a
+  Qt update the style stays Breeze until Plasma Fusion is built for the new Qt, and the notice told
+  users to run `fusion-config.sh`, which cannot bring it back. It now names the Qt the style was
+  built for and the installed one, and what brings the style back on each system: a rebuild on Arch,
+  an update on Fedora.
+  - Arch's pacman hook now also asks for a rebuild after a Qt or KDE Frameworks upgrade, not only
+    after KWin or KDecoration.
+- **Setting changes reach the running session (#291, #293):** quick settings, the pen menu, the
+  dock, the power tiers and the setup tools wrote the settings KWin and Plasma follow live (tablet
+  mode, the on-screen keyboard, Night Light, full-screen apps, pen buttons, notification pop-ups,
+  the animation speed) with `kwriteconfig6 --notify`. Its change notification can be lost when its
+  CPU is busy: the file had the new value, but KWin or Plasma kept the old one until they read it
+  again. On a CPU shared with a busy loop it lost between a quarter and four fifths of them in our
+  runs, and 20 of 160 and 14 of 100 in the release VMs.
+  - They now write with `plasma-fusion-config-write`, which writes the same file and sends the same
+    notification with `busctl`, flushed before it exits.
+  - Where the helper is missing (a partial build, or a per-user widget over an older package), they
+    fall back to `kwriteconfig6 --notify` and say so, instead of not writing at all.
+  - A build check fails on any other `kwriteconfig6 --notify` in shipped code.
+- **gdbus is a declared dependency (#294, #296):** the power tiers' event stream, the dock's tent
+  posture and the login check's notification run `gdbus`, which the Debian, Ubuntu and KDE neon
+  packages did not declare: an install without recommends on Debian testing or Ubuntu 26.10 left it
+  missing. The main package now depends on `libglib2.0-bin` there, and the Fedora main package
+  requires `/usr/bin/gdbus` (only the notifications package did); Arch and NixOS already had it.
+- **The navigation effect loads on Qt 6.12 (#285, #286):** KWin could not load the tablet navigation
+  effect on Qt 6.12 (Arch, KDE neon), whose QML compiler rejects a function of its app switcher
+  ("Type annotations on default parameters are not supported"), and logged the failure at every
+  login. On a stock KWin the effect stays idle by design, so no gesture was lost there; the full
+  profile's fork would have lost the tablet gestures once its Fedora moved to Qt 6.12. A new check
+  compiles every QML and JavaScript source file in `packages/` with Qt's own compiler: in the build,
+  with the build machine's Qt, and in a CI job with the newest Qt, so a Qt release that rejects them
+  shows there first. Files the build generates, such as the dock's icon name table, are not read.
 - **Tested with Qt 6.11.3:** Fedora 44's Qt 6.11.3 update (FEDORA-2026-37e46be440). The compiled
   parts build and pass their tests against it, the depth features pass unchanged, and
   `packaging/tested-versions.txt` lists it (#284, #287).
-  - With 0.9.0's packages, built against Qt 6.11.2, the widget style stays Breeze after that update
-    until the packages are rebuilt.
+  - Packages built against Qt 6.11.2 keep the widget style Breeze after that update until they are
+    rebuilt: 0.9.0's, and 0.9.1's if Copr builds them before the update reaches Fedora's stable
+    updates. Copr rebuilds them once it does (#284); until then the login notice says so.
   - Everything else comes back after `plasma-fusion update`.
 - **Reduce Motion and the Ambient wallpaper (#275):** the drift after Reduce Motion that 0.9.0
   listed as a known limit came from the release check's settings writer, not the wallpaper.
@@ -32,37 +70,19 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
   same signature. The test sessions now send the notification with `busctl`, and a session check
   switches Reduce Motion on in fresh sessions against the drift (#289). The same writer in shipped
   controls is #291.
-- **Setting changes reach the running session (#291):** quick settings, the pen menu, the dock, the
-  power tiers and the setup tools wrote the settings KWin and Plasma follow live (tablet mode, the
-  on-screen keyboard, Night Light, full-screen apps, pen buttons, notification pop-ups, the
-  animation speed) with `kwriteconfig6 --notify`. Its change notification can be lost when its CPU
-  is busy: the file had the new value, but KWin or Plasma kept the old one until they read it
-  again. On a CPU shared with a busy loop it lost between a quarter and four fifths of them in our
-  runs, and 20 of 160 and 14 of 100 in the release VMs.
-  - They now write with `plasma-fusion-config-write`, which writes the same file and sends the same
-    notification with `busctl`, flushed before it exits.
-  - Where the helper is missing (a partial build, or a per-user widget over an older package), they
-    fall back to `kwriteconfig6 --notify` and say so, instead of not writing at all.
-  - A build check fails on any other `kwriteconfig6 --notify` in shipped code.
-- **gdbus is a declared dependency (#294):** the power tiers' event stream, the dock's tent posture
-  and the login check's notification run `gdbus`, which the Debian, Ubuntu and KDE neon packages
-  did not declare: an install without recommends on Debian testing or Ubuntu 26.10 left it
-  missing. The main package now depends on `libglib2.0-bin` there, and the Fedora main package
-  requires `/usr/bin/gdbus` (only the notifications package did); Arch and NixOS already had it.
-- **The login notice says how the widget style comes back after a Qt update (#290):** after a Qt
-  update the style stays Breeze until Plasma Fusion is built for the new Qt, and the notice told
-  users to run `fusion-config.sh`, which cannot bring it back. It now names the Qt the style was
-  built for and the installed one, and what brings the style back on each system: a rebuild on
-  Arch, an update on Fedora.
-  - Arch's pacman hook now also asks for a rebuild after a Qt or KDE Frameworks upgrade, not only
-    after KWin or KDecoration.
-- **The widget style survives KDE Frameworks updates (#300):** the style was switched to Breeze
-  whenever the installed KDE Frameworks differed from the version it was built against, so every
-  monthly Frameworks release turned it off until Plasma Fusion was rebuilt. It now accepts the
-  same or a newer KDE Frameworks 6, whose releases keep binary compatibility within the major
-  version; Qt still has to match exactly. An older Frameworks still turns it off, and the notice
-  names a Frameworks update. The login check, setup, the login screen and Arch's pacman hook apply
-  the same rule, and every installed KConfig version counts.
+
+Known limits:
+
+- X11 apps (through XWayland) are not tiled: on a tiled desktop they float above the tiles.
+- The width chosen with "Toggle Master Column Width" is not kept across logins.
+- Master/Stack refuses a window whose minimum width is wider than its column, for example
+  Akregator (790 px) on a 1440 px wide screen at 133 %, where a column is 716 px; Dwindle places it.
+- After a screen is disconnected and connected again, another window of a Master/Stack desktop may
+  be the master: the windows rejoin the layout in the order KWin moves them.
+- After a KWin or KDecoration update, the login check keeps the tablet navigation effect and the
+  compiled decoration off only until `plasma-fusion update` or `setup` records the new versions,
+  not until Plasma Fusion is rebuilt for them (#305). `plasma-fusion status` names a part that is
+  due for a rebuild.
 
 ## 0.9.0 (2026-12-09)
 

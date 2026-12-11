@@ -56,7 +56,7 @@
 %endif
 
 Name:           plasma-fusion
-Version:        0.9.0
+Version:        0.9.1
 Release:        1%{?dist}
 Summary:        Plasma Fusion desktop for KDE Plasma 6 (themes, widgets, icons, fonts)
 
@@ -754,6 +754,13 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %endif
 
 %changelog
+* Fri Dec 11 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.9.1-1
+- The widget style survives KDE Frameworks updates, and the login notice
+  says how it comes back after a Qt update
+- Setting changes reach the running session reliably
+  (plasma-fusion-config-write); the main package requires gdbus
+- The tablet navigation effect loads on Qt 6.12
+
 * Wed Dec 09 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.9.0-1
 - The PlasmaFusion widget style in its own package, the decoration, GTK and
   shell surfaces brought to the boards
