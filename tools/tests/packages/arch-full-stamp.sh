@@ -62,11 +62,12 @@ stamp_pf() {
   "$STAMP" plasma-fusion --pins "${3:-$FIX/pins-6.8.4.json}" --commit "$A" --from "$2" \
     --recipes "$B" --pkgrel "${PKGREL:-157}" "${4:-$PF}" "$1"
 }
-# stamp_full OUT [PINS] [GATE]: the metapackage of set 157, with kwin-fusion 6.8.4.pf1-157.
+# stamp_full OUT [PINS] [GATE]: the metapackage of set 157, with kwin-fusion 6.8.4.pf1-157 (the
+# set's pkgrel, or KWIN_VERSION when that is set).
 stamp_full() {
   "$STAMP" full --pins "${2:-$FIX/pins-6.8.4.json}" --pf-pkgbuild "$PF" \
-    --gate "${3:-$FIX/gate-6.8.4.sh}" --kwin 6.8.4.pf1-157 --kwin-tag v6.8.4-pf1 --recipes "$B" \
-    --pkgrel "${PKGREL:-157}" "$FULL" "$1"
+    --gate "${3:-$FIX/gate-6.8.4.sh}" --kwin "${KWIN_VERSION:-6.8.4.pf1-${PKGREL:-157}}" \
+    --kwin-tag v6.8.4-pf1 --recipes "$B" --pkgrel "${PKGREL:-157}" "$FULL" "$1"
 }
 # compiled SRCINFO: its packages whose arch is not any.
 compiled() {
@@ -887,6 +888,21 @@ inside_series() {
   done < <(sed -nE 's/^(depends|conflicts) = ([^<>=]+)(>=|<)(.+)$/\1 = \2 \3 \4/p' "$s")
 }
 
+# The metapackage depends on its own set's kwin-fusion alone: --kwin's pkgrel is --pkgrel exactly,
+# never another set's, a pkgrel below the full range or one stamp.sh kwin-fusion cannot write.
+check_full_takes_only_its_own_sets_kwin() {
+  local k
+  for k in 6.8.4.pf1-158 6.8.4.pf1-157.1 6.8.4.pf1-100; do
+    KWIN_VERSION=$k exits 2 "$W/out" stamp_full "$W/other-kwin.PKGBUILD" || continue
+    has "$W/out.err" \
+      "stamp.sh: full: --kwin $k is not this set's kwin-fusion: its pkgrel must be --pkgrel 157"
+  done
+  [ ! -e "$W/other-kwin.PKGBUILD" ] || fail "a refused stamp wrote its output"
+  KWIN_VERSION=6.8.4.pf1-157 exits 0 "$W/out" stamp_full "$W/own-kwin.PKGBUILD" || return 1
+  srcinfo "$W/own-kwin.PKGBUILD" "$W/own-kwin.SRCINFO"
+  has "$W/own-kwin.SRCINFO" "depends = kwin-fusion=6.8.4.pf1-157" "pkgrel = 157"
+}
+
 check_full_carries_epochs() {
   local p=$FIX/pins-6.8.4.json
   [ "$(vercmp 1:6.8.4 6.8.80)" = 1 ] || fail "vercmp 1:6.8.4 6.8.80 is not 1"
@@ -1043,7 +1059,8 @@ for c in check_pkgver_of_tag check_bounds check_kwin_candidate check_kwin_tag_bu
   check_pf_full_build_drops_the_hook check_stock_pkgbuild_keeps_the_hook \
   check_pf_stamp_refuses_unknown_layout check_full_depends check_full_holds_the_whole_group \
   check_full_covers_the_login_checks_packages check_full_refuses_an_uncovered_member \
-  check_full_carries_epochs check_full_record check_stock_pkgbuild_never_names_the_fork \
+  check_full_takes_only_its_own_sets_kwin check_full_carries_epochs check_full_record \
+  check_stock_pkgbuild_never_names_the_fork \
   check_aur_pkgrel_below_full_range check_recipe_reader_is_shared \
   check_lacks_fails_on_an_unreadable_file check_in_copy_runs_nothing_after_a_failed_step; do
   run "$c"

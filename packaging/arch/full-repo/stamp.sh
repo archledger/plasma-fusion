@@ -42,7 +42,8 @@
 # full writes the plasma-fusion-full metapackage IN, stamped, to OUT, for one set. Its pkgver and
 # _pf_packages are those of Plasma Fusion's recipe (--pf-pkgbuild), its pkgrel R. depends holds:
 # each of those packages at exactly pkgver-R, which no AUR build has (the AUR's pkgrel stays at or
-# below 99); kwin-fusion at exactly VERSION-REL; and both bounds of each plasma_held_depends name.
+# below 99); kwin-fusion at exactly VERSION-REL, where REL must be R (else exit 2: no set depends
+# on another set's KWin); and both bounds of each plasma_held_depends name.
 # conflicts holds 'NAME>=MAX' for each plasma_held_conflicts name: pacman then keeps an installed
 # one in the series and never installs an absent one. Bounds carry the member's own epoch. _kwin
 # and _kwin_tag are the record package() installs (kwin=VERSION-REL, tag=TAG), and xdata names the
@@ -576,11 +577,13 @@ stamp_full() {
   local -a pf_pkgs watched v bounds group held_depends held_conflicts epochs qt_modules ws
   local -a deps=() conflicts=() quoted=()
   kver=$(pf_pkgver_of_tag "$tag") || exit 2
-  [[ $kwin =~ ^([A-Za-z0-9._+~]+)-[1-9][0-9]*(\.[1-9][0-9]*)?$ ]] ||
+  check_pkgrel full "$rel"
+  [[ $kwin =~ ^([A-Za-z0-9._+~]+)-([^-]+)$ ]] ||
     die "full: --kwin '$kwin' is not kwin-fusion's VERSION-PKGREL"
   [ "${BASH_REMATCH[1]}" = "$kver" ] || die "full: --kwin $kwin is not the version of $tag, $kver"
+  [ "${BASH_REMATCH[2]}" = "$rel" ] ||
+    die "full: --kwin $kwin is not this set's kwin-fusion: its pkgrel must be --pkgrel $rel"
   [[ $recipes =~ $RE_SHA ]] || die "full: --recipes '$recipes' is not a full commit id"
-  check_pkgrel full "$rel"
   for n in "$in" "$pf" "$gate"; do [ -r "$n" ] || die "full: no file $n"; done
   SHOWN=$in
 
