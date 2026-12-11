@@ -177,9 +177,13 @@ to update.
   - The Plasma series is pinned (for 6.8: `>= 6.8.0` and `< 6.8.80`; KDE numbers the next series'
     pre-releases from x.y.80, so 6.9's betas, 6.8.90 and 6.8.91, stay out): `kwin-fusion` with
     versioned dependencies on the Plasma packages KWin is built against, and `plasma-fusion-full`
-    on every Plasma package the login check watches (`plasma-workspace`, which itself depends on
-    `kwin`, so `kwin-fusion` cannot; `plasma-desktop`, `kscreenlocker`, `libplasma` and
-    `kdecoration`), so no part of Plasma moves to the next series ahead of the rest. Arch's
+    holding every installed package of Arch's `plasma` group at the series: those the set
+    depends on or the login check watches (`plasma-workspace`, which itself depends on `kwin`, so
+    `kwin-fusion` cannot; `plasma-desktop`, `aurorae`, `plasma5support`, `kdecoration` and the
+    rest) through versioned dependencies, and any other installed one through a versioned
+    conflict, which does not install it (the builder tests pacman's handling). The group's
+    members are read from Arch at build time, so no part of Plasma moves to the next series ahead
+    of the rest. Arch's
     bugfix releases install alongside our KWin and only a new series waits for our release
     (owner's decision 1). The pin does not bound the lag within the series: if a fork update is
     late and Arch moves two bugfixes ahead, pacman installs that too. The tag-day pipeline (A)
@@ -195,15 +199,15 @@ to update.
     candidates repository, and only a promotion under the owner's signed tags reaches live),
     checks the artifacts (names, versions, the
     commit they came from) and only then signs and publishes them.
-  - Provenance: the build's inputs are pinned (the container image by digest, the source by
-    commit, the fork by its commit for a candidate and by its signed tag for a Qt rebuild; a
-    candidate reaches live only by promotion, which checks the owner's signed tag against the
-    attested commit), and the build job records a GitHub build-provenance
-    attestation for each package. The publish job accepts packages only from its own workflow
-    run's build job and verifies each attestation (the package's digest, the workflow and the
-    commit) before signing. This proves which pinned build produced a package; it cannot catch a
-    compromised package inside Arch's own repositories, which would affect Arch's own builds the
-    same way.
+  - Provenance: the build's inputs are pinned (the container image by digest, the source by commit,
+    the fork and Plasma Fusion by their commits for a candidate and by their signed tags for a Qt
+    rebuild; a candidate reaches live only by promotion, which checks the owner's signed tags, the
+    fork's and Plasma Fusion's, against the attested commits), and the build job records a GitHub
+    build-provenance attestation for each package. The publish job accepts packages only from its
+    own workflow run's build job and verifies each attestation (the package's digest, the workflow
+    and the commit) before signing. This proves which pinned build produced a package; it cannot
+    catch a compromised package inside Arch's own repositories, which would affect Arch's own builds
+    the same way.
   - The installer carries the armored public key in the repository (as it does
     `.github/release-signing-key.asc`), checks its fingerprint, adds it with `pacman-key --add`
     and locally signs it (`pacman-key --lsign-key`); a fingerprint alone is not key material.
@@ -214,15 +218,15 @@ to update.
   pinned release; adds the repository section to `/etc/pacman.conf` with the key; installs
   `plasma-fusion-full`, which replaces `kwin` (conflicts and provides) and the stock
   `plasma-fusion` packages; records the stock KWin for the restore.
-- **`install.sh --full-restore` on Arch:** removes the repository and the key, puts stock `kwin`
-  and stock Plasma Fusion back, and removes the record. Stock Plasma Fusion is built from the AUR
-  first; because the full builds' `pkgrel` is deliberately higher than any AUR build's, putting
+- **`install.sh --full-restore` on Arch:** first builds stock Plasma Fusion from the AUR; only then
+  removes the repository and the key, puts stock `kwin` and stock Plasma Fusion back, and removes
+  the record. Because the full builds' `pkgrel` is deliberately higher than any AUR build's, putting
   it back is an explicit downgrade of all seven packages (installed from the built files, which
-  pacman accepts with a warning), checked afterwards. The stock packages must be built against
-  stock KWin, not against the fork that provides `kwin` on that machine, so they are built in a
-  clean chroot from Arch's repositories before anything on the machine changes; a failed build
-  leaves the full profile as it was. Then: every one of the seven must be at an AUR
-  `pkgrel` and `kwin` must be Arch's own, or the restore stops and says what is left.
+  pacman accepts with a warning), checked afterwards. The stock packages must be built against stock
+  KWin, not against the fork that provides `kwin` on that machine, so they are built in a clean
+  chroot from Arch's repositories before anything on the machine changes; a failed build leaves the
+  full profile as it was. Then: every one of the seven must be at an AUR `pkgrel` and `kwin` must be
+  Arch's own, or the restore stops and says what is left.
 - **`install.sh update`:** `pacman -Syu`.
 - **`plasma-fusion status`:** reports the profile on Arch as it does on Fedora (the `PROFILE`
   marker and the KWin's advertised capabilities).
