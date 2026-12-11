@@ -44,8 +44,8 @@
 # and _kwin_tag are the record package() installs (kwin=VERSION-REL, tag=TAG), and xdata names the
 # recipes commit. Before writing anything it checks the coverage, else exits 2: every plasma group
 # member but kwin is in exactly one of the two lists, and every package the login check (--gate,
-# read as pins.sh reads it) watches is held by a dependency (kwin by kwin-fusion's, a Qt module by
-# the Qt pins, any other name by its bounds).
+# read by recipe-read.sh, as pins.sh reads it) watches is held by a dependency (kwin by
+# kwin-fusion's, a Qt module by the Qt pins, any other name by its bounds).
 #
 # How a recipe is edited:
 # - One-line top-level variables (_upstream, _pfnum, pkgver, pkgrel, _kwin, _kwin_tag, source,
@@ -67,6 +67,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/rules.sh"
 # shellcheck source=run-makepkg.sh
 . "$HERE/run-makepkg.sh"
+# shellcheck source=recipe-read.sh
+. "$HERE/recipe-read.sh"
 
 die() { echo "stamp.sh: $*" >&2; exit 2; }
 WORK='' # the recipe being stamped, copied to OUT only once it passed every check
@@ -421,26 +423,6 @@ stamp_kwin_fusion() {
   cp -- "$WORK" "$out"
 }
 
-# srcinfo_packages: "PACKAGE ARCH" and "PACKAGE ARCH DEPEND" lines from the .SRCINFO on stdin, a
-# package's own arch and depends replacing pkgbase's, as makepkg builds a split package.
-srcinfo_packages() {
-  awk -F ' = ' '
-    /^pkgbase = / { sec = ""; next }
-    /^pkgname = / { sec = $2; order[++n] = sec; next }
-    /^\tarch = / { if (sec == "") base_arch = $2; else own_arch[sec] = $2; next }
-    /^\tdepends = / {
-      if (sec == "") base[++nb] = $2; else { own[sec] = 1; dep[sec, ++nd[sec]] = $2 }
-    }
-    END {
-      for (i = 1; i <= n; i++) {
-        p = order[i]; a = (p in own_arch) ? own_arch[p] : base_arch
-        print p, a
-        if (p in own) for (j = 1; j <= nd[p]; j++) print p, a, dep[p, j]
-        else for (j = 1; j <= nb; j++) print p, a, base[j]
-      }
-    }'
-}
-
 # compiled_functions FILE: the NAME of each package_NAME() in FILE whose body does not set
 # arch=(any), the last first: a block rewritten from the bottom up leaves the lines above it, and
 # so the line numbers block_read names, as they are in IN.
@@ -491,7 +473,7 @@ stamp_plasma_fusion() {
   local in out
   options plasma-fusion --pins --commit --from --recipes --pkgrel -- "$@"
   local pins=${o[--pins]} commit=${o[--commit]} recipes=${o[--recipes]} rel=${o[--pkgrel]}
-  local values qt srcinfo pkgver i n p a d
+  local values qt srcinfo pkgver i n p d
   local -a compiled v sonames ds
   [[ $commit =~ $RE_SHA ]] || die "plasma-fusion: --commit '$commit' is not a full commit id"
   [[ $recipes =~ $RE_SHA ]] || die "plasma-fusion: --recipes '$recipes' is not a full commit id"
@@ -550,9 +532,7 @@ stamp_plasma_fusion() {
   fi
   local -A arch_of=() depends_of=()
   local -a pkgs=()
-  while read -r p a d; do
-    if [ -z "$d" ]; then pkgs+=("$p") arch_of[$p]=$a; else depends_of[$p]+="$d "; fi
-  done < <(srcinfo_packages <<<"$srcinfo")
+  read_packages pkgs arch_of depends_of < <(srcinfo_packages --versions <<<"$srcinfo") || exit 2
   for p in "${pkgs[@]}"; do
     read -ra ds <<<"${depends_of[$p]-}"
     if [ "${arch_of[$p]}" = any ]; then
@@ -574,22 +554,6 @@ stamp_plasma_fusion() {
   done
   ! grep -q 'plasma-fusion-rebuild' "$WORK" || die "$in: stamped, a line still names the AUR hook"
   cp -- "$WORK" "$out"
-}
-
-# gate_names FILE: the packages the login check watches, one per line, read as pins.sh reads them:
-# its one DB_PACKAGES[pacman]="…" line of package names, as text, never sourced or run.
-gate_names() {
-  local re='^[[:space:]]*(DB_PACKAGES)?\[pacman\]="([^"]*)"[[:space:]]*$' n
-  local -a lines names
-  mapfile -t lines < <(grep -E '^[[:space:]]*(DB_PACKAGES)?\[pacman\]=' "$1" || true)
-  [ "${#lines[@]}" = 1 ] && [[ ${lines[0]} =~ $re ]] ||
-    die "$1: expected one DB_PACKAGES[pacman]=\"…\" line of package names"
-  read -ra names <<<"${BASH_REMATCH[2]}"
-  [ "${#names[@]}" -gt 0 ] || die "$1: the DB_PACKAGES[pacman] line names nothing"
-  for n in "${names[@]}"; do
-    [[ $n =~ $RE_NAME ]] || die "$1: '$n' in DB_PACKAGES[pacman] is not a package name"
-  done
-  printf '%s\n' "${names[@]}"
 }
 
 stamp_full() {

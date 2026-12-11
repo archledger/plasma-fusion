@@ -37,6 +37,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/rules.sh"
 # shellcheck source=run-makepkg.sh
 . "$HERE/run-makepkg.sh"
+# shellcheck source=recipe-read.sh
+. "$HERE/recipe-read.sh"
 
 die() { echo "pins.sh: $*" >&2; exit 2; }
 NAME_RE='^[A-Za-z0-9@_+][A-Za-z0-9@._+-]*$'
@@ -55,52 +57,17 @@ for k in --kwin-pkgbuild --pf-pkgbuild --gate; do
   [ -r "${arg[$k]-}" ] || die "$USAGE ($k names no readable file)"
 done
 
-# The login check's packages: exactly one DB_PACKAGES[pacman]="…" line of plain package names.
-mapfile -t lines < <(grep -E '^[[:space:]]*(DB_PACKAGES)?\[pacman\]=' "${arg[--gate]}" || true)
-gate_re='^[[:space:]]*(DB_PACKAGES)?\[pacman\]="([^"]*)"[[:space:]]*$'
-[ "${#lines[@]}" = 1 ] && [[ ${lines[0]} =~ $gate_re ]] ||
-  die "${arg[--gate]}: expected one DB_PACKAGES[pacman]=\"…\" line of package names"
-read -ra gate_names <<<"${BASH_REMATCH[2]}"
-[ "${#gate_names[@]}" -gt 0 ] || die "${arg[--gate]}: the DB_PACKAGES[pacman] line names nothing"
-for n in "${gate_names[@]}"; do
-  [[ $n =~ $NAME_RE ]] || die "${arg[--gate]}: '$n' in DB_PACKAGES[pacman] is not a package name"
-done
+# The login check's packages (recipe-read.sh, which stamp.sh full reads it with too).
+w=$(gate_names "${arg[--gate]}") || exit 2
+mapfile -t gate_names <<<"$w"
 
-# Each package of the two recipes with its arch and depends (names only): "PACKAGE ARCH" and
-# "PACKAGE ARCH DEPEND" lines from .SRCINFO, where a package's own arch and depends replace
-# pkgbase's.
-srcinfo_packages() {
-  awk -F ' = ' '
-    /^pkgbase = / { sec = ""; next }
-    /^pkgname = / { sec = $2; order[++n] = sec; next }
-    /^\tarch = / { if (sec == "") base_arch = $2; else own_arch[sec] = $2; next }
-    /^\tdepends = / {
-      d = $2; sub(/[<>=].*/, "", d)
-      if (sec == "") base[++nb] = d; else { own[sec] = 1; dep[sec, ++nd[sec]] = d }
-    }
-    END {
-      for (i = 1; i <= n; i++) {
-        p = order[i]; a = (p in own_arch) ? own_arch[p] : base_arch
-        print p, a
-        if (p in own) for (j = 1; j <= nd[p]; j++) print p, a, dep[p, j]
-        else for (j = 1; j <= nb; j++) print p, a, base[j]
-      }
-    }'
-}
+# Each package of the two recipes with its arch and depends, names only (recipe-read.sh).
 declare -A arch_of=() deps_of=()
 kwin_pkgs=() pf_pkgs=()
-read_packages() { # LIST: the packages of one recipe, from srcinfo_packages on stdin
-  local -n list=$1
-  local p a d
-  while read -r p a d; do
-    [[ $p =~ $NAME_RE && ${d:-x} =~ $NAME_RE ]] || die "unexpected .SRCINFO entry: $p $a $d"
-    if [ -z "$d" ]; then list+=("$p") arch_of[$p]=$a; else deps_of[$p]+="$d "; fi
-  done
-}
 kwin_srcinfo=$(run_makepkg "${arg[--kwin-pkgbuild]}" --printsrcinfo)
 pf_srcinfo=$(run_makepkg "${arg[--pf-pkgbuild]}" --printsrcinfo)
-read_packages kwin_pkgs < <(srcinfo_packages <<<"$kwin_srcinfo")
-read_packages pf_pkgs < <(srcinfo_packages <<<"$pf_srcinfo")
+read_packages kwin_pkgs arch_of deps_of < <(srcinfo_packages <<<"$kwin_srcinfo") || exit 2
+read_packages pf_pkgs arch_of deps_of < <(srcinfo_packages <<<"$pf_srcinfo") || exit 2
 [ "${#kwin_pkgs[@]}" -gt 0 ] && [ "${#pf_pkgs[@]}" -gt 0 ] || die "a recipe without packages"
 compiled=()
 for p in "${kwin_pkgs[@]}" "${pf_pkgs[@]}"; do [ "${arch_of[$p]}" = any ] || compiled+=("$p"); done

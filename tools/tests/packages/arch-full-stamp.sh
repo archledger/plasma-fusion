@@ -2,11 +2,11 @@
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# The full repository's recipe helpers (packaging/arch/full-repo/: rules.sh, pins.sh, stamp.sh,
-# records.tsv) and the recipes they stamp (kwin-fusion, Plasma Fusion's own PKGBUILD and the
-# plasma-fusion-full metapackage), in an archlinux container as root, the way the full
-# repository's build calls them: pins.sh and stamp.sh run as root and must run makepkg as the
-# unprivileged builder themselves (makepkg refuses root). The checks named "current Arch" read
+# The full repository's recipe helpers (packaging/arch/full-repo/: rules.sh, recipe-read.sh,
+# pins.sh, stamp.sh, records.tsv) and the recipes they stamp (kwin-fusion, Plasma Fusion's own
+# PKGBUILD and the plasma-fusion-full metapackage), in an archlinux container as root, the way
+# the full repository's build calls them: pins.sh and stamp.sh run as root and must run makepkg as
+# the unprivileged builder themselves (makepkg refuses root). The checks named "current Arch" read
 # Arch's sync databases as they are today; every fixture other than fixtures/pins-6.8.4.json and
 # fixtures/gate-6.8.4.sh (recipes, pacman repositories, parts' build files) is made here. Plasma
 # Fusion's version is read from its PKGBUILD, never written here: it moves with every release.
@@ -964,6 +964,47 @@ check_stock_pkgbuild_never_names_the_fork() {
   lacks "$W/aur.SRCINFO" '^replaces'
 }
 
+# pins.sh and stamp.sh read the login check and the recipes through recipe-read.sh alone, so the
+# pins and the stamped metapackage cannot read them differently.
+check_recipe_reader_is_shared() {
+  local s f
+  local -a fns=(gate_names read_packages srcinfo_packages)
+  # Sourcing it only defines its functions.
+  # shellcheck disable=SC2016 # expanded by the inner shell
+  env -i bash --norc --noprofile -c '
+    : # bash sets PIPESTATUS after its first command
+    { compgen -v; set -o; shopt -p; } >"$2/reader.before"
+    . "$1" >"$2/reader.printed" 2>&1
+    { compgen -v; set -o; shopt -p; } >"$2/reader.after"
+    compgen -A function >"$2/reader.functions"' _ "$FR/recipe-read.sh" "$W"
+  [ ! -s "$W/reader.printed" ] ||
+    fail "sourcing recipe-read.sh printed: $(head -n 3 "$W/reader.printed")"
+  diff "$W/reader.before" "$W/reader.after" >&2 ||
+    fail "sourcing recipe-read.sh set variables or options"
+  printf '%s\n' "${fns[@]}" | diff -u - <(LC_ALL=C sort "$W/reader.functions") >&2 ||
+    fail "recipe-read.sh does not define exactly ${fns[*]}"
+  # Both scripts source it, and neither keeps a copy of its functions.
+  for s in "$PINS" "$STAMP"; do
+    # shellcheck disable=SC2016 # the scripts' own text
+    grep -qxF '. "$HERE/recipe-read.sh"' "$s" || fail "${s##*/} does not source recipe-read.sh"
+    for f in "${fns[@]}"; do
+      if grep -qE "^[[:space:]]*(function[[:space:]]+)?${f}[[:space:]]*\(\)" "$s"; then
+        fail "${s##*/} defines its own $f"
+      fi
+    done
+  done
+  # The same unreadable login check is refused alike, but for the script's name.
+  # shellcheck disable=SC2016 # literal
+  sed 's/\[pacman\]="/&$(echo kwin) /' "$FIX/gate-6.8.4.sh" >"$W/shared-gate.sh"
+  exits 2 "$W/shared-pins" pins "$W/shared-gate.sh" &&
+    exits 2 "$W/shared-stamp" stamp_full "$W/shared.PKGBUILD" "" "$W/shared-gate.sh" &&
+    { diff -u <(sed 's/^pins\.sh: //' "$W/shared-pins.err") \
+      <(sed 's/^stamp\.sh: //' "$W/shared-stamp.err") >&2 ||
+      fail "pins.sh and stamp.sh refuse the same login check differently"; }
+  grep -qF "'\$(echo' in DB_PACKAGES[pacman] is not a package name" "$W/shared-pins.err" ||
+    fail "the refusal does not say why: $(cat "$W/shared-pins.err")"
+}
+
 check_aur_pkgrel_below_full_range() {
   local rel
   rel=$(sed -n 's/^pkgrel=//p' "$PF")
@@ -984,7 +1025,7 @@ for c in check_pkgver_of_tag check_bounds check_kwin_candidate check_kwin_tag_bu
   check_pf_stamp_refuses_unknown_layout check_full_depends check_full_holds_the_whole_group \
   check_full_covers_the_login_checks_packages check_full_refuses_an_uncovered_member \
   check_full_carries_epochs check_full_record check_stock_pkgbuild_never_names_the_fork \
-  check_aur_pkgrel_below_full_range; do
+  check_aur_pkgrel_below_full_range check_recipe_reader_is_shared; do
   run "$c"
 done
 if [ "${#FAILED[@]}" != 0 ]; then
