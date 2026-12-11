@@ -2104,14 +2104,18 @@ archledger/plasma-fusion-full-arch (new):
   7a. **Record moves** (spec B: a same-series rebuild of unchanged source, through the lane).
       At most one Build, and `[extra]` comes first (pre-flight R6):
       - **In `[extra]`:** when `stale_records(live, records_table, extra_versions)` is not
-        empty and no candidate with live's three commits has records matching
-        `extra_versions`, emit `Build(candidate)` from live's sources and recipes, target
-        `extra`. Testing falls through to `[extra]` and shows the same move, but no second
-        Build is emitted for it.
+        empty and no candidate with live's three commits whose artifact is still there
+        (`artifact_ok`) has records matching `extra_versions`, emit `Build(candidate)` from
+        live's sources and recipes, target `extra`. Testing falls through to `[extra]` and
+        shows the same move, but no second Build is emitted for it.
       - **In testing only:** when `stale_records(live, records_table, extra_versions)` is
         empty, `stale_records(live, records_table, testing_versions)` is not, and no candidate
-        with live's three commits has records matching `testing_versions`, emit
-        `Build(candidate)` from live's sources and recipes, target `testing` (built ahead).
+        with live's three commits whose artifact is still there has records matching
+        `testing_versions`, emit `Build(candidate)` from live's sources and recipes, target
+        `testing` (built ahead).
+      - **An expired candidate suppresses nothing:** a matching candidate whose artifact has
+        expired keeps its manifest on `candidates`, but rule 2 cannot promote it and rule 7
+        leaves out sets with live's sources, so only a Build replaces it.
       - **Report:** in both cases, and while such a candidate waits for its Arch lane,
         `Report(record-move-<part>)`: "<part> was built against <key> <recorded>; Arch has
         <available>; the rebuild is held until its Arch lane passes". It adds what the login
@@ -2164,7 +2168,12 @@ archledger/plasma-fusion-full-arch (new):
   - `test_record_move_in_testing_builds_candidate_ahead`: `testing_versions` has kdecoration
     6.8.5 and `[extra]` 6.8.4, so `[Build(candidate, live's commits, target testing),
     Report(record-move-decoration)]`; a second call with that candidate present emits no
-    Build.
+    Build, and a third, with that candidate's artifact expired (`artifact_ok` false), emits
+    the same Build again.
+  - `test_expired_record_move_candidate_does_not_suppress_its_rebuild`: `[extra]` has
+    kdecoration 6.8.5 and a candidate with live's three commits records it. With its artifact
+    there, no Build; with it expired, `[Build(candidate, live's commits, target extra),
+    Report(record-move-decoration)]`.
   - `test_record_move_candidate_held_until_its_arch_lane`: `[extra]` reaches 6.8.5 and the
     candidate has no `full-profile/arch` status, so there is no Promote and the Report stays.
   - `test_record_move_candidate_not_promoted_before_extra_moves`: the lane passed but `[extra]`
@@ -2391,7 +2400,7 @@ the repository facts), where each is applied:
 | R4 versions read from the fixture | 2 (`PFV` in every test), 3 (`<pkgver>` from the set) |
 | R5 Arch asked only for `exact` and `ignore` rows | 2 (records text); 5 (`stale_records`); 11 (`extra_versions`, `test_versions_asked_only_for_arch_rows`) |
 | R6 one record-move Build, `[extra]` first | 11 (rule 7a, `test_plasma_bugfix_needs_no_new_kwin`) |
-| R7 one set per database; promotion from the build artifact; rebuild after expiry | Decisions; plan D interface; 5 (`Manifest.signing`); 6 (90-day artifact); 7 (`publish-candidates.sh`, no `--db-only`); 10 (`promote.sh`); 11 (`artifact_ok`, rules 2, 2a and 7 and their tests) |
+| R7 one set per database; promotion from the build artifact; rebuild after expiry | Decisions; plan D interface; 5 (`Manifest.signing`); 6 (90-day artifact); 7 (`publish-candidates.sh`, no `--db-only`); 10 (`promote.sh`); 11 (`artifact_ok`, rules 2, 2a, 7 and 7a and their tests) |
 | R8 `promote` job permissions | 7 (`test_signing_jobs_can_read_what_they_verify`); 11 (`promote` job) |
 | R9 trial key published with the set | Decisions; 7 (`publish-candidates.sh`, job summary); 8 (KEY_URL, FPR, fingerprint check) |
 | R10 dummies for every dependency, no `-dd`, one transaction | 3 (generator, the names today, S0 and S1, `check_dummies_cover_every_dependency`, `check_replaces_kwin_in_one_transaction`) |
