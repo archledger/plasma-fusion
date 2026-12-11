@@ -177,7 +177,9 @@ to update.
   - The Plasma series is pinned (for 6.8: `>= 6.8.0` and `< 6.8.80`; KDE numbers the next series'
     pre-releases from x.y.80, so 6.9's betas, 6.8.90 and 6.8.91, stay out): `kwin-fusion` with
     versioned dependencies on the Plasma packages KWin is built against, and `plasma-fusion-full`
-    also on `plasma-workspace` (which itself depends on `kwin`, so `kwin-fusion` cannot). Arch's
+    on every Plasma package the login check watches (`plasma-workspace`, which itself depends on
+    `kwin`, so `kwin-fusion` cannot; `plasma-desktop`, `kscreenlocker`, `libplasma` and
+    `kdecoration`), so no part of Plasma moves to the next series ahead of the rest. Arch's
     bugfix releases install alongside our KWin and only a new series waits for our release
     (owner's decision 1). The pin does not bound the lag within the series: if a fork update is
     late and Arch moves two bugfixes ahead, pacman installs that too. The tag-day pipeline (A)
@@ -217,9 +219,9 @@ to update.
   first; because the full builds' `pkgrel` is deliberately higher than any AUR build's, putting
   it back is an explicit downgrade of all seven packages (installed from the built files, which
   pacman accepts with a warning), checked afterwards. The stock packages must be built against
-  stock KWin, not against the fork that provides `kwin` on that machine: in a clean chroot from
-  Arch's repositories, or after stock `kwin` is back with the parts held off meanwhile (plan C
-  chooses). Then: every one of the seven must be at an AUR
+  stock KWin, not against the fork that provides `kwin` on that machine, so they are built in a
+  clean chroot from Arch's repositories before anything on the machine changes; a failed build
+  leaves the full profile as it was. Then: every one of the seven must be at an AUR
   `pkgrel` and `kwin` must be Arch's own, or the restore stops and says what is left.
 - **`install.sh update`:** `pacman -Syu`.
 - **`plasma-fusion status`:** reports the profile on Arch as it does on Fedora (the `PROFILE`
