@@ -14,8 +14,11 @@
 #
 #   podman run --rm -v "$PWD:/src:ro,z" docker.io/library/archlinux:base \
 #     bash /src/tools/tests/packages/arch-full-stamp.sh
+# shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+# shellcheck source=arch-full-lib.sh
+. "$ROOT/tools/tests/packages/arch-full-lib.sh"
 FR=$ROOT/packaging/arch/full-repo
 STAMP=$FR/stamp.sh PINS=$FR/pins.sh RULES=$FR/rules.sh RECORDS=$FR/records.tsv
 FIX=$ROOT/tools/tests/packages/fixtures
@@ -40,66 +43,11 @@ W=$(mktemp -d)
 chmod 755 "$W"
 trap 'rm -rf "$W"' EXIT
 
-# A check is a function; fail records what is wrong and the check goes on to its other assertions.
-BAD=0 FAILED=()
-fail() { echo "  $*" >&2; BAD=1; }
-run() {
-  BAD=0
-  "$1" || BAD=1
-  if [ "$BAD" = 0 ]; then echo "PASS $1"; else FAILED+=("$1"); echo "FAIL $1"; fi
-}
-# exits CODE OUT COMMAND...: COMMAND exits CODE; its stdout is kept in OUT, its stderr in OUT.err.
-exits() {
-  local want=$1 out=$2 rc=0
-  shift 2
-  "$@" >"$out" 2>"$out.err" || rc=$?
-  [ "$rc" = "$want" ] && return 0
-  fail "exit $rc, not $want: ${1##*/} ${*:2}"
-  tail -n 15 "$out.err" | sed 's/^/    | /' >&2
-  return 1
-}
-has() { # FILE LINE...: FILE has each LINE
-  local f=$1 l
-  shift
-  for l in "$@"; do grep -qxF -- "$l" "$f" || fail "${f##*/} lacks '$l'"; done
-}
-lacks() { # FILE ERE: no line of FILE matches
-  if grep -qE -- "$2" "$1"; then fail "${1##*/} has '$(grep -E -- "$2" "$1" | head -n 1)'"; fi
-}
-# in_copy PKGBUILD COMMAND...: COMMAND as builder in a new directory holding a copy of PKGBUILD.
-in_copy() {
-  local d
-  d=$(mktemp -d -p "$W")
-  cp -- "$1" "$d/PKGBUILD"
-  chown -R builder "$d"
-  shift
-  (cd "$d" && runuser -u builder -- "$@")
-}
-# srcinfo PKGBUILD OUT: its .SRCINFO, read as builder, without the tab that indents the fields.
-srcinfo() { in_copy "$1" makepkg --printsrcinfo | sed 's/^\t//' >"$2"; }
 # xdata PKGBUILD OUT: its xdata entries in .SRCINFO's form. makepkg 7.1's .SRCINFO leaves xdata out
 # (makepkg writes it into the built package's .PKGINFO only), so the file is sourced, as builder.
 xdata() {
   # shellcheck disable=SC2016 # expanded by the inner shell
   in_copy "$1" bash -c '. ./PKGBUILD && printf "xdata = %s\n" "${xdata[@]}"' >"$2"
-}
-# jv FILE KEY...: a JSON value, one item per line: a list's items, a map's "key value" pairs (a
-# list value as its words).
-jv() {
-  python3 -I -c '
-import json, sys
-v = json.load(open(sys.argv[1]))
-for k in sys.argv[2:]:
-    v = v[k]
-if isinstance(v, dict):
-    for k, x in v.items():
-        print(k, x if isinstance(x, str) else " ".join(x))
-elif isinstance(v, list):
-    for x in v:
-        print(x)
-else:
-    print(v)
-' "$@"
 }
 # stamp_kwin OUT FROM [PINS] [IN]: stamp kwin-fusion for v6.8.5-pf1, commit A, recipes B, set 157.
 stamp_kwin() {
@@ -118,18 +66,6 @@ stamp_full() {
     --gate "${3:-$FIX/gate-6.8.4.sh}" --kwin 6.8.4.pf1-157 --kwin-tag v6.8.4-pf1 --recipes "$B" \
     --pkgrel 157 "$FULL" "$1"
 }
-# field SRCINFO PACKAGE NAME: NAME's values for PACKAGE in a .SRCINFO read by srcinfo, one per
-# line: the package's own, else pkgbase's (as makepkg reads a split package).
-field() {
-  awk -F ' = ' -v want="$2" -v f="$3" '
-    /^pkgbase = / { sec = ""; next }
-    /^pkgname = / { sec = $2; next }
-    $1 == f { if (sec == "") base[++nb] = $2; else if (sec == want) own[++no] = $2 }
-    END {
-      if (no) for (i = 1; i <= no; i++) print own[i]
-      else for (i = 1; i <= nb; i++) print base[i]
-    }' "$1"
-}
 # compiled SRCINFO: its packages whose arch is not any.
 compiled() {
   local p
@@ -146,14 +82,6 @@ pkg_xdata() {
       get_pkgbuild_attribute "$p" xdata 1 x
       for e in "${x[@]}"; do printf "%s xdata = %s\n" "$p" "$e"; done
     done' >"$2"
-}
-# pins_edit IN OUT PYTHON: OUT is the pins IN with PYTHON run on p (its "pins" object).
-pins_edit() {
-  python3 -I -c 'import json, sys
-d = json.load(open(sys.argv[1]))
-p = d["pins"]
-exec(sys.argv[3])
-json.dump(d, open(sys.argv[2], "w"))' "$@"
 }
 # epoch_of PINS NAME: "E:" for a name with an epoch in the pins, else nothing.
 epoch_of() {
@@ -195,13 +123,9 @@ block_ok() {
   fi
   bash -n "$2" || fail "${2##*/} does not parse"
 }
-# The first Depends On of pacman -Si NAME, one name per line, without version constraints. The
-# field goes on over the lines that start with spaces: pacman wraps it when COLUMNS is exported.
+# The first Depends On of pacman -Si NAME, one name per line, without version constraints.
 arch_depends() {
-  LC_ALL=C pacman -Si "$1" | awk '
-    /^[^ ]/ { if (on) done = 1; on = !done && /^Depends On +: /; sub(/^Depends On +: /, "") }
-    on { for (i = 1; i <= NF; i++) print $i }' |
-    sed 's/[<>=].*//' | grep -vx None | LC_ALL=C sort -u
+  si_field 'Depends On' "$1" | sed 's/[<>=].*//' | grep -vx None | LC_ALL=C sort -u
 }
 upstream() { # NAME: the sync database's version without its pkgrel
   local v

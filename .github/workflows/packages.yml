@@ -3,9 +3,11 @@
 #
 # The release channels from one source tarball (docs/RELEASING.md): the Fedora RPMs with the compiled
 # parts, the Arch PKGBUILD, the Debian packages for Debian testing, Ubuntu 26.10 (the PPA's series)
-# and KDE neon, each built, linted, installed and checked in a container of that system; and the
-# installer's tests (fake systems and a fake signed release, under dash and bash). Weekly too, so
-# that a Plasma or Qt update in one of the systems shows up here.
+# and KDE neon, each built, linted, installed and checked in a container of that system; the
+# installer's tests (fake systems and a fake signed release, under dash and bash); and the full
+# profile's Arch recipes: their pins and stamps, and pacman's behaviour with them on a stub set (the
+# stamp reads the login check's package list, so a change to tools/device/gate/ runs them too).
+# Weekly too, so that a Plasma or Qt update in one of the systems shows up here.
 
 name: packages
 
@@ -14,6 +16,7 @@ on:
     paths:
       - "packaging/**"
       - "scripts/install.sh"
+      - "tools/device/gate/**"
       - "tools/plasma-fusion"
       - "tools/tests/installer/**"
       - "tools/tests/packages/**"
@@ -25,6 +28,7 @@ on:
     paths:
       - "packaging/**"
       - "scripts/install.sh"
+      - "tools/device/gate/**"
       - "tools/plasma-fusion"
       - "tools/tests/installer/**"
       - "tools/tests/packages/**"
@@ -96,6 +100,24 @@ jobs:
           packaging/make-source.sh --top plasma-fusion --output "$RUNNER_TEMP/src"
       - name: makepkg, namcap, install
         run: tools/tests/packages/arch.sh "$RUNNER_TEMP/src/plasma-fusion-$(cat VERSION).tar.gz" "$RUNNER_TEMP/pkg"
+
+  arch-full:
+    name: Arch full-profile recipes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: docker.io/library/archlinux:base
+    permissions:
+      contents: read
+    steps:
+      - name: Install git (checkout runs inside the container)
+        run: pacman -Sy --noconfirm --needed git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pins and stamped recipes (pins.sh, stamp.sh)
+        run: tools/tests/packages/arch-full-stamp.sh
+      - name: pacman with the pins (a stub set in temporary roots)
+        run: tools/tests/packages/arch-full-pins.sh --stubs /tmp/arch-full-work /tmp/arch-full-set
 
   deb:
     name: "${{ matrix.name }} .debs"
