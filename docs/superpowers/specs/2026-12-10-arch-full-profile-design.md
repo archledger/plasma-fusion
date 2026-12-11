@@ -137,9 +137,10 @@ to update.
 - **Builds** run in the Arch container image fork CI already uses: against `[extra]` for the live
   repository, and against Arch's testing repositories (`[extra-testing]`, and `kde-unstable`
   during a beta) for candidates, so they exist before Arch moves.
-- **Packages:** `kwin-fusion` from the fork's signed tag; the seven `plasma-fusion` packages built
-  against `kwin-fusion` (the compiled parts link the fork, as the Fedora full build does with
-  `--with full`); the `plasma-fusion-full` metapackage.
+- **Packages:** `kwin-fusion` from the fork (a candidate from its commit, a Qt rebuild from the
+  owner's signed tag; see Tag day); the seven `plasma-fusion` packages built against `kwin-fusion`
+  (the compiled parts link the fork, as the Fedora full build does with `--with full`); the
+  `plasma-fusion-full` metapackage.
 - **Telling full builds from stock ones:** the seven packages have the same names as the stock AUR
   packages, so a stock build of the same `pkgver` would satisfy a plain dependency. The full
   repository's builds therefore carry a `pkgrel` the AUR never uses, and `plasma-fusion-full`
@@ -191,7 +192,9 @@ to update.
     checks the artifacts (names, versions, the
     commit they came from) and only then signs and publishes them.
   - Provenance: the build's inputs are pinned (the container image by digest, the source by
-    commit, the fork by its signed tag), and the build job records a GitHub build-provenance
+    commit, the fork by its commit for a candidate and by its signed tag for a Qt rebuild; a
+    candidate reaches live only by promotion, which checks the owner's signed tag against the
+    attested commit), and the build job records a GitHub build-provenance
     attestation for each package. The publish job accepts packages only from its own workflow
     run's build job and verifies each attestation (the package's digest, the workflow and the
     commit) before signing. This proves which pinned build produced a package; it cannot catch a
