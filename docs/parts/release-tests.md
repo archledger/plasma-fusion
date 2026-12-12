@@ -157,6 +157,24 @@ matched the board on each (after the fade-in).
 Evidence: the project ledger's artifacts, `plasma-fusion/2026-10-21-splash-vm-lane/`
 (`candidate-5ac4240/` and `final-f1c0597/`).
 
+## Arch repository trial
+
+`arch-repo-trial.sh VM MODE SERVER KEY_URL FPR SET` tests the candidates repository on an
+already running Arch overlay. Keep that overlay running between `install` and `update`:
+`vm.sh start VM run` creates a fresh one. Start with stock KWin and all seven AUR packages at
+0.9.1, including the rebuild hook and script. For each set use the candidates Server URL,
+`SERVER/trial-key-SET.asc`, the full fingerprint from that run's `publish-throwaway` log and
+the numeric set number. The trial checks the downloaded key against the log before adding it.
+
+`install` adds `[plasma-fusion-full-candidates]` with only `Server`, checks that `pacman -Sy`
+rejects the unknown key, then trusts it in the guest and installs `plasma-fusion-full` with a
+system upgrade. `update` trusts the next set's key and runs a system upgrade without a package
+target. Both check pacman's signature policy, the nine versions, KWin's provider and local
+database, the Qt and Plasma pins (including the installed login check's list and each group
+member's epoch), no newly installed group member, the full-profile record, removal of both
+rebuild files and zero crashes. `test-arch-repo-trial.py` runs these checks against a stand-in
+VM in CI. A hosted trial needs separate approval.
+
 ## The full profile's lane
 
 `fulltest.sh` is ADR 0001's virtual-machine lane ([`../full-profile.md`](../full-profile.md)). It

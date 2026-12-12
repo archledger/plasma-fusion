@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Two sets on one stand-in Arch overlay. No network, keys, pacman or VM needed."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+HERE = Path(__file__).resolve().parent
+SERVER = "https://example.org/repo/releases/download/candidates"
+FPR = "AB" * 20
+OTHER = "CD" * 20
+SECTION = "\n[plasma-fusion-full-candidates]\nServer = " + SERVER
+
+CURL = r"""#!/bin/bash
+set -eu
+[[ ${!#} == "$SERVER/trial-key-$TARGET.asc" ]]
+echo "download $TARGET" >>"$HOME/calls"
+echo "fixture $TARGET"
+"""
+
+GPG = r"""#!/bin/bash
+set -eu
+[[ $GNUPGHOME == "$HOME/"* && $GNUPGHOME != "$HOME/.gnupg" ]]
+[[ " $* " == *" --show-keys "* && " $* " == *" --with-colons "* ]]
+[[ $(cat "${!#}") == "fixture $TARGET" ]]
+echo pub:::::::::
+if [[ $FAULT == mismatch ]]; then
+  echo "fpr:::::::::$OTHER:"
+  echo sub:::::::::
+  echo "fpr:::::::::$EXPECTED:"
+else
+  echo "fpr:::::::::$EXPECTED:"
+  if [[ $FAULT == bundle ]]; then echo pub:::::::::; else echo sub:::::::::; fi
+  echo "fpr:::::::::$OTHER:"
+fi
+[[ $FAULT != broken-key ]]
+"""
+
+# Like ssh, join the command arguments. Only the operations below can reach the stand-in.
+VM = r"""#!/bin/bash
+set -euo pipefail
+[[ $1 == ssh && $2 == arch ]]
+shift 2
+cd "$PF_VM_HOME"
+cmd=$*
+echo "$cmd" >>calls
+cmd=${cmd#LC_ALL=C }
+rel=$(cat installed)
+provider=kwin-fusion
+if [[ $rel == 1 || $FAULT == stock || $FAULT == provider ]]; then provider=kwin; fi
+repo=plasma-fusion-full-candidates
+case "$cmd" in
+  'sudo tee -a /etc/pacman.conf') cat >>conf ;;
+  "pacman-conf --repo=$repo Server") sed -n 's/^Server = //p' conf ;;
+  'pacman-conf SigLevel')
+    printf '%s\n' PackageRequired PackageTrustedOnly DatabaseOptional DatabaseTrustedOnly
+    if [[ $FAULT == global ]]; then echo DatabaseTrustAll; fi ;;
+  "pacman-conf --repo=$repo SigLevel")
+    if [[ $FAULT == section ]]; then echo PackageRequired; fi
+    if [[ $rel != 1 && $FAULT == changed-policy ]]; then echo DatabaseNever; fi
+    if [[ $FAULT == conf-error ]]; then exit 1; fi ;;
+  'sudo pacman -Sy')
+    [[ ! -e trusted && $(cat conf) == "$SECTION" ]] || exit 99
+    touch synced
+    if [[ $FAULT == early ]]; then exit 0; fi
+    if [[ $FAULT == offline ]]; then echo "error: $repo.db: timed out" >&2; exit 1; fi
+    echo "error: $repo: key \"$EXPECTED\" is unknown" >&2
+    echo 'error: failed to synchronize all databases (invalid database (PGP signature))' >&2
+    exit 1 ;;
+  'sudo pacman-key --add')
+    [[ $rel != 1 || -e synced ]]
+    [[ $(cat) == "fixture $TARGET" ]]
+    echo "$TARGET" >added ;;
+  "sudo pacman-key --lsign-key $EXPECTED")
+    [[ $(cat added) == "$TARGET" ]]
+    echo "$TARGET" >trusted ;;
+  'sudo pacman -Syu --noconfirm'*)
+    [[ $(cat trusted) == "$TARGET" && $(cat conf) == "$SECTION" ]]
+    target=''
+    if [[ $rel == 1 ]]; then target=' plasma-fusion-full'; fi
+    [[ $cmd == "sudo pacman -Syu --noconfirm$target" ]]
+    if [[ $FAULT != stale ]]; then echo "$TARGET" >installed; fi ;;
+  'pacman -Qq kwin') echo "$provider" ;;
+  'pacman -Q kwin'|'pacman -Q kwin-fusion')
+    if [[ $cmd == 'pacman -Q kwin' && $provider == kwin ]]; then echo 'kwin 6.8.4-1'
+    elif [[ $rel == 1 ]]; then exit 1
+    elif [[ $FAULT == wrong-fork ]]; then echo "kwin-fusion 6.8.4.pf2-$rel"
+    else echo "kwin-fusion 6.8.4.pf1-$rel"; fi ;;
+  'find /var/lib/pacman/local/'*'kwin-[0-9]*'*)
+    if [[ $FAULT == stock || $FAULT == local ]]; then
+      echo /var/lib/pacman/local/kwin-6.8.4-1
+    fi ;;
+  'pacman -Qq'|'pacman -Q')
+    if [[ $cmd == 'pacman -Qq' && $rel != 1 && $FAULT == empty-after ]]; then exit 0; fi
+    {
+      if [[ $rel == 1 ]]; then echo 'kwin 6.8.4-1'
+      else
+        echo "kwin-fusion 6.8.4.pf1-$rel"
+        echo "plasma-fusion-full 0.9.1-$rel"
+      fi
+      for p in plasma-fusion plasma-fusion-{decoration,settings,navigation,quicklook,copytext,style}
+      do
+        if [[ $rel != 1 && $p == plasma-fusion-style ]]; then
+          case $FAULT in
+            partial-update) echo "$p 0.9.1-157"; continue ;;
+            stock-pf) echo "$p 0.9.1-1"; continue ;;
+            wrong-version) echo "$p 0.9.10-$rel"; continue ;;
+            missing) continue ;;
+          esac
+        fi
+        echo "$p 0.9.1-$rel"
+      done
+      echo 'qt6-base 6.12.1-2'
+      echo 'plasma-desktop 6.8.4-1'
+      echo 'libplasma 6.8.4-1'
+      if [[ $rel != 1 && $FAULT == added ]]; then echo 'plasma-nm 6.8.4-1'; fi
+    } | if [[ $cmd == 'pacman -Qq' ]]; then cut -d' ' -f1; else cat; fi ;;
+  'pacman -Q qt6-base') echo 'qt6-base 6.12.1-2' ;;
+  'pacman -Qi kwin-fusion')
+    echo 'Name            : kwin-fusion'
+    echo 'Depends On      : libplasma<6.8.80'
+    if [[ $FAULT == qt ]]; then echo '                  qt6-base=6.12.10'
+    else echo '                  qt6-base=6.12.1'; fi ;;
+  'pacman -Qi plasma-fusion-full')
+    echo 'Depends On      : libplasma>=6.8.0  libplasma<6.8.80'
+    echo '                  plasma-desktop>=6.8.0'
+    if [[ $FAULT != watched ]]; then echo '                  plasma-desktop<6.8.80'; fi
+    echo 'Optional Deps   : plasma-desktop<6.8.80  plasma-nm>=6.8.80'
+    echo 'Conflicts With  : plasma-desktop>=6.8.80'
+    if [[ $FAULT == epoch ]]; then echo '                  bluedevil>=6.8.80'
+    else echo '                  bluedevil>=1:6.8.80'; fi
+    if [[ $FAULT != unheld ]]; then echo '                  plasma-nm>=6.8.80'; fi ;;
+  'pacman -Sgq plasma') printf '%s\n' kwin libplasma plasma-desktop bluedevil plasma-nm ;;
+  'pacman -Si '*)
+    for name in ${cmd#pacman -Si }; do
+      echo "Name            : $name"
+      if [[ $name == bluedevil ]]; then echo 'Version         : 1:6.8.4-1'
+      else echo 'Version         : 6.8.4-1'; fi
+    done ;;
+  'cat /usr/share/plasma-fusion/tools/device/gate/plasma-fusion-gate.sh')
+    echo 'declare -A DB_PACKAGES=('
+    extra=''
+    if [[ $FAULT == more-watched ]]; then extra=' plasma-nm'; fi
+    echo "  [pacman]=\"plasma-desktop kwin libplasma qt6-base qt6-declarative$extra\""
+    echo ')'
+    if [[ $FAULT == gate ]]; then echo 'DB_PACKAGES[pacman]="libplasma"'; fi ;;
+  'cat /usr/share/plasma-fusion/full-profile')
+    if [[ $FAULT == record ]]; then rel=${rel}0; fi
+    if [[ $FAULT == duplicate ]]; then echo 'kwin=6.8.4.pf1-101'; fi
+    echo "kwin=6.8.4.pf1-$rel"
+    echo 'tag=v6.8.4-pf1' ;;
+  'find /usr/share/libalpm '*)
+    if [[ $rel == 1 || $FAULT == hook ]]; then
+      echo /usr/share/libalpm/hooks/plasma-fusion-rebuild.hook
+    fi
+    if [[ $rel == 1 && $FAULT != no-script || $FAULT == script ]]; then
+      echo /usr/share/libalpm/scripts/plasma-fusion-rebuild
+    fi ;;
+  'python3 -')
+    cat >/dev/null
+    case $FAULT in crash) echo 1 ;; collector) exit 1 ;; *) echo 0 ;; esac ;;
+  *) echo "unexpected guest command: $cmd" >&2; exit 99 ;;
+esac
+"""
+
+
+class ArchTrialTest(unittest.TestCase):
+    def setUp(self):
+        trial = HERE / "arch-repo-trial.sh"
+        self.assertTrue(trial.is_file(), f"missing {trial.name}")
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.home = Path(scratch.name)
+        lane = self.home / "tools/tests/release-vm"
+        lane.mkdir(parents=True)
+        self.script = shutil.copy2(trial, lane)
+        shutil.copy2(HERE / "crash-count.py", lane)
+        recipes = self.home / "packaging/arch/full-repo"
+        recipes.mkdir(parents=True)
+        shutil.copy2(HERE.parents[2] / "packaging/arch/full-repo/recipe-read.sh", recipes)
+        (lane / "vm.sh").write_text(VM)
+        for name, text in (("curl", CURL), ("gpg", GPG)):
+            tool = self.home / name
+            tool.write_text(text)
+            tool.chmod(0o755)
+        vm = self.home / "vms/arch"
+        vm.mkdir(parents=True)
+        (vm / "qemu.pid").write_text(str(os.getpid()))
+        self.disk = (vm / "run.qcow2").open("w")
+        self.addCleanup(self.disk.close)
+        (self.home / "installed").write_text("1\n")
+        self.calls = self.home / "calls"
+        self.calls.touch()
+
+    def trial(self, fault="", mode="install", target="157", server=SERVER):
+        url = f"{SERVER}/trial-key-{target}.asc"
+        fingerprint = FPR if mode == "install" else "EF" * 20
+        env = dict(HOME=str(self.home), PF_VM_HOME=str(self.home), TMPDIR=str(self.home),
+                   PATH=f"{self.home}:/usr/bin:/bin", FAULT=fault, TARGET=target,
+                   EXPECTED=fingerprint, OTHER=OTHER, SERVER=SERVER, SECTION=SECTION)
+        args = ["bash", self.script, "arch", mode, server, url, fingerprint, target]
+        result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
+        self.assertNotIn("unexpected guest command", result.stderr)
+        return result
+
+    def passed(self, **args):
+        result = self.trial(**args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("arch-repo-trial: ok", result.stdout)
+
+    def rejected(self, fault, reason, **args):
+        if args.get("mode", "install") == "install":
+            self.reset_stock()
+        result = self.trial(fault, **args)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(reason, result.stderr)
+        self.assertNotIn("arch-repo-trial: ok", result.stdout)
+
+    def test_install_passes_on_a_system_that_behaves(self):
+        self.passed()
+        self.assertEqual((self.home / "conf").read_text(), SECTION + "\n")
+        self.assertEqual((self.home / "installed").read_text(), "157\n")
+
+    def test_update_moves_the_installed_set_on_the_same_overlay(self):
+        self.passed()
+        self.passed(mode="update", target="158")
+        self.assertEqual((self.home / "installed").read_text(), "158\n")
+        self.assertEqual((self.home / "trusted").read_text(), "158\n")
+        self.assertEqual((self.home / "conf").read_text(), SECTION + "\n")
+
+    def test_fails_when_pacman_syncs_before_the_key_is_trusted(self):
+        self.rejected("early", "-Sy")
+        self.assertNotIn("pacman-key", self.calls.read_text())
+
+    def test_a_network_failure_does_not_prove_signature_enforcement(self):
+        self.rejected("offline", "-Sy")
+        self.assertNotIn("pacman-key", self.calls.read_text())
+
+    def test_fails_when_the_section_sets_siglevel(self):
+        self.rejected("section", "SigLevel")
+
+    def test_fails_on_other_defaults_or_an_unreadable_section(self):
+        for fault in ("global", "conf-error"):
+            with self.subTest(fault=fault):
+                self.rejected(fault, "SigLevel")
+
+    def test_the_transaction_must_leave_the_policy_intact(self):
+        self.rejected("changed-policy", "SigLevel")
+
+    def test_fails_when_kwin_remains(self):
+        for fault in ("stock", "provider", "local"):
+            with self.subTest(fault=fault):
+                self.rejected(fault, "kwin")
+
+    def test_kwin_answering_through_kwin_fusion_is_not_a_failure(self):
+        self.passed()
+        self.assertIn("pacman -Qq kwin\n", self.calls.read_text())
+
+    def test_fails_when_a_stock_plasma_fusion_remains(self):
+        self.rejected("stock-pf", "plasma-fusion-style")
+
+    def test_requires_the_exact_nine_packages(self):
+        for fault, package in (("missing", "plasma-fusion-style"),
+                               ("wrong-version", "plasma-fusion-style"),
+                               ("wrong-fork", "kwin-fusion")):
+            with self.subTest(fault=fault):
+                self.rejected(fault, package)
+
+    def test_fails_when_the_metapackage_leaves_a_watched_package_unpinned(self):
+        self.rejected("watched", "plasma-desktop")
+
+    def test_a_member_added_to_the_installed_gate_needs_both_bounds_too(self):
+        self.rejected("more-watched", "plasma-nm")
+
+    def test_fails_when_a_group_member_is_neither_bounded_nor_conflicted(self):
+        self.rejected("unheld", "plasma-nm")
+
+    def test_fails_when_an_absent_group_member_was_installed(self):
+        self.rejected("added", "plasma-nm")
+
+    def test_an_empty_snapshot_is_not_proof_of_no_new_members(self):
+        self.rejected("empty-after", "snapshot")
+
+    def test_rejects_an_ambiguous_profile(self):
+        self.rejected("duplicate", "full-profile")
+
+    def test_requires_epoch_and_qt_pins_gate_and_profile(self):
+        for fault, reason in (("epoch", "bluedevil"), ("qt", "qt6-base"),
+                              ("gate", "DB_PACKAGES"), ("record", "full-profile")):
+            with self.subTest(fault=fault):
+                self.rejected(fault, reason)
+
+    def test_update_fails_when_the_set_did_not_move(self):
+        self.passed()
+        self.rejected("stale", "kwin-fusion", mode="update", target="158")
+
+    def test_update_fails_when_only_one_split_package_stayed_behind(self):
+        self.passed()
+        self.rejected("partial-update", "plasma-fusion-style", mode="update", target="158")
+
+    def test_update_requires_a_lower_full_set_to_start_from(self):
+        self.rejected("", "update", mode="update")
+        self.passed()
+        for target in ("157", "156"):
+            with self.subTest(target=target):
+                self.rejected("", "update", mode="update", target=target)
+
+    def test_fails_when_the_downloaded_key_has_another_fingerprint(self):
+        self.rejected("mismatch", f"the key at {SERVER}/trial-key-157.asc is {OTHER}, not {FPR}")
+        self.assertNotIn("pacman-key", self.calls.read_text())
+
+    def test_a_second_primary_or_a_failed_inspection_cannot_change_trust(self):
+        for fault in ("bundle", "broken-key"):
+            with self.subTest(fault=fault):
+                self.rejected(fault, "key")
+                self.assertNotIn("pacman-key", self.calls.read_text())
+
+    def test_fails_when_the_aur_hook_remains(self):
+        for fault in ("hook", "script", "no-script"):
+            with self.subTest(fault=fault):
+                self.rejected(fault, "plasma-fusion-rebuild")
+
+    def test_crash_or_collector_failure_fails_the_trial(self):
+        for fault in ("crash", "collector"):
+            with self.subTest(fault=fault):
+                self.rejected(fault, "crash")
+
+    def test_refuses_config_injection_and_a_base_boot(self):
+        self.assertNotEqual(self.trial(server=SERVER + "\nSigLevel = Never").returncode, 0)
+        self.disk.close()
+        self.rejected("", "overlay")
+        self.assertNotIn("sudo", self.calls.read_text())
+
+    def reset_stock(self):
+        for name in ("conf", "synced", "added", "trusted"):
+            (self.home / name).unlink(missing_ok=True)
+        (self.home / "installed").write_text("1\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
