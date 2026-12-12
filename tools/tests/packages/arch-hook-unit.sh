@@ -88,6 +88,15 @@ for shell in "${shells[@]}"; do
   check "$shell: kwin upgrade: rebuild the navigation package" grep -qF \
     'rebuild it (for example yay -S --rebuild plasma-fusion-navigation)' <<<"$out"
 
+  versions 6.8.5 6.8.5 6.11.2 6.32.0
+  out=$(run)
+  check "$shell: kwin and kdecoration: rebuild the navigation package" grep -qxF \
+    '  rebuild it (for example yay -S --rebuild plasma-fusion-navigation)' <<<"$out"
+  check "$shell: kwin and kdecoration: rebuild the decoration package" grep -qxF \
+    '  rebuild it (for example yay -S --rebuild plasma-fusion-decoration)' <<<"$out"
+  check "$shell: kwin and kdecoration: no claim that the login check holds both off" \
+    [ "${out#*keeps the parts}" = "$out" ]
+
   versions 6.8.4 6.8.4 6.11.3 6.32.0
   out=$(run)
   check "$shell: Qt upgrade: names the widget style" \

@@ -47,8 +47,7 @@ for entry in decoration:kdecoration navigation:kwin; do
   now=$(upstream "$pkg")
   if changed "$built" "$now"; then
     echo "plasma-fusion-$part was built against $pkg $built, $now is installed:"
-    echo "  rebuild it (for example yay -S --rebuild plasma-fusion-$part); until then the"
-    echo "  Plasma Fusion login check keeps the parts that depend on it off"
+    echo "  rebuild it (for example yay -S --rebuild plasma-fusion-$part)"
   fi
 done
 
