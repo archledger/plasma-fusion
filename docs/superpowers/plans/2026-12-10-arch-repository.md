@@ -311,7 +311,8 @@ the task named in brackets.
     no live set, the newest set's) is built. An older or equal branch needs the explicit
     request below.
   - It is built from the branch head's commit. The tag `v<X.Y.Z>-pf<N>` it is to get only names
-    the version; it need not exist yet.
+    the version; it need not exist yet. A manifest for a different intended tag at the same
+    commits does not cover this branch (Task 11, rule 8).
   - Plasma Fusion is the live set's commit, else the latest Plasma Fusion release's.
   - The recipes are `recipes.ref`.
   - The set reaches live only after the owner signs that tag on the same commit (rule 1).
@@ -334,8 +335,8 @@ the task named in brackets.
   - `install.sh` embeds the key the way it embeds `KEY_ASC` and `KEY_FP`, checks the
     fingerprint, and runs `pacman-key --add` (use `--add -` for stdin) and `--lsign-key`.
     Plan C's test compares the embedded block with the file.
-  - **The rollout step 2 line "write the key's fingerprint into `install.sh`" moves to plan
-    C,** which owns install.sh.
+  - Task 9 pins the public key and fingerprint for the repository trial. Plan C owns
+    embedding them in `install.sh`.
 - **Replacing stock builds:** AUR builds have `pkgrel` ≤ 99 and full builds ≥ 101.
   `plasma-fusion-full` depends on each of the seven at exactly `V-R`, and kwin-fusion has
   `replaces=(kwin)`. Put the full repository before `[extra]` and test
@@ -443,7 +444,8 @@ the task named in brackets.
   the kwin and Plasma Fusion commits.
   - For promotion, require each result to be available and younger than 90 days. Rerun a
     lane whose approval expired. If the artifact expired, qualify a fresh build (rule 7).
-  - A promotion copies the statuses it relied on into the live `set.json` (`approval`).
+  - A promotion independently rechecks the complete required set of statuses (Task 11,
+    rule 1) and copies exactly those verified entries into the live `set.json` (`approval`).
 - **Same-source candidates** (record moves, other moves) are under test like any other. A
   record-move candidate targets `testing` for a change still in testing, or `extra` for one
   already there. Its commits are live's, which already carry the owner's tags, so its `set=<R>`
@@ -1402,7 +1404,8 @@ archledger/plasma-fusion-full-arch (new):
   - `<recipes>` is `${{ inputs.recipes_commit || 'default' }}`: an empty `recipes_commit`
     shows as `default`, which the watch reads as `recipes.ref` (Task 11, rule 9);
   - `<expect>` is `${{ inputs.expect || '-' }}`.
-  - This initial title omits both tag inputs. Task 11 adds them to the workflow, title
+  - This initial title omits both tag inputs. Task 10 adds the `live_set` input for
+    rebuilds. Task 11 includes the tags and rebuild baseline in the workflow title,
     formatter and parser together before using the title for deduplication.
 
   Job `build`:
@@ -1805,6 +1808,10 @@ archledger/plasma-fusion-full-arch (new):
      the trial key's fingerprint `fpr1` in the `publish-throwaway` log.
      Check `attest` on the real packages and `verify-set` against this run. Record the run,
      verified artifact ID and `publish-throwaway` download of that same ID (R21, R22).
+     Retain the actual `gh attestation verify --format json` output for every package in
+     both trial sets, with secrets redacted. If the gate logs only a summary, repeat Task 7's
+     verification on the same immutable artifact with the original workflow, commit, run
+     and attempt checks. Keep the results alongside the IDs, not just the pass message.
   2. `arch-repo-trial.sh arch install <candidates URL> <…/candidates/trial-key-R1.asc> <fpr1>
      R1`. Run it on a VM with the AUR's stock 0.9.1 installed first, so the swap of stock
      builds and the hook's removal are proven too. Expected: `arch-repo-trial: ok`.
@@ -1815,9 +1822,10 @@ archledger/plasma-fusion-full-arch (new):
      and higher R. Check the snapshots, aliases and resumed cleanup. Stop on an incomplete
      alias for maintainer review. Do not overwrite immutable assets or treat a second clean
      build as proof of recovery from a partial upload.
-  5. Copy the run URLs, both `set.json` files, recovery evidence and guest logs into the
-     evidence folder and add a ledger checkpoint. A failure stops the plan here; record the
-     cause and amend the design or the plan first.
+  5. Save the run URLs, verified artifact IDs, redacted verification output, both `set.json`
+     files, recovery evidence and guest logs in the evidence folder. Redact secrets before
+     saving. Add a ledger checkpoint. A failure stops the plan here; record the cause and
+     amend the design or the plan first.
 
 ### Task 9: The repository key and the secrets (rollout step 2)
 
@@ -1828,6 +1836,8 @@ archledger/plasma-fusion-full-arch (new):
   `keys/FINGERPRINT`), `tests/sign-set-unit.sh`, `README.md` (key rotation and revocation)
 - Create (plasma-fusion): `.github/arch-repo-signing-key.asc`,
   `tools/tests/packages/arch-repo-key.sh`
+- Modify (plasma-fusion): `tools/tests/release-vm/arch-repo-trial.sh` and
+  `tools/tests/release-vm/test-arch-repo-trial.py` (separate repository-key trial)
 - Modify (plasma-fusion): `docs/RELEASING.md:7-9` (the repository key line beside the release
   key), `.github/workflows/packages.yml` (`arch-full` also runs `arch-repo-key.sh`),
   `docs/parts/ci.md:13` (the packages row: `arch-full` also checks the repository key file
@@ -1844,6 +1854,15 @@ archledger/plasma-fusion-full-arch (new):
     fingerprint, and removes `GNUPGHOME`.
 - Produces for plan C: `.github/arch-repo-signing-key.asc` (armored public key, the same bytes
   as `keys/plasma-fusion-full-arch.asc`) and its fingerprint in RELEASING.md.
+- Extend the trial in this task with `arch-repo-trial.sh --repo-key VM install SERVER SET`.
+  A `signing=repo` candidate has no `trial-key-<SET>.asc`. Use only the committed public
+  key from the reviewed plasma-fusion checkout and the independently pinned repository
+  fingerprint in `docs/RELEASING.md`. Before changing guest trust, require exactly one public
+  primary key matching that fingerprint and verify the candidate database signature with
+  that key. Reject missing, secret, ambiguous or mismatched material. Use a fresh overlay
+  and keep Task 8's priority, pre-trust refusal, package and guest checks. No key URL or
+  fallback in this mode. Task 8's throwaway interface still requires its exact per-set URL
+  and separately supplied fingerprint.
 - Produces: the secrets `ARCH_REPO_SIGNING_KEY` (dedicated repository, environment
   `repo-signing`) and `COPR_CONFIG` (archledger/kwin, environment `copr-candidates`, branch
   policy `plasma-fusion`; plan A widens it).
@@ -1861,7 +1880,12 @@ archledger/plasma-fusion-full-arch (new):
   - `sign-set-unit.sh`: `check_refuses_other_repo_key`.
   - `arch-repo-key.sh` (plasma-fusion): the file's fingerprint equals RELEASING.md's repository
     key line, differs from the release key, and the file has no secret part.
-- [ ] **Step 2: Run them and see them fail.** Expected: FAIL, `keys/FINGERPRINT` missing.
+  - `test-arch-repo-trial.py`: `test_install_with_pinned_repo_key` uses a fixture key,
+    fingerprint and signed database with no trial key asset. A wrong pin, substituted key or
+    bad database signature fails before trust. `test_trial_key_modes_do_not_fall_back` rejects
+    a missing throwaway asset even when the pinned key is present, and the converse.
+- [ ] **Step 2: Run them and see them fail.** Expected: FAIL, `keys/FINGERPRINT` missing
+  and the trial has no `--repo-key` mode yet.
 - [ ] **Step 3: The owner runs (approval for the key, the secrets and the environment).**
   - `bin/make-repo-key.sh --repo archledger/plasma-fusion-full-arch --revocation-out <owner's
     private path>`.
@@ -1869,12 +1893,13 @@ archledger/plasma-fusion-full-arch (new):
     repos/archledger/kwin/environments/copr-candidates …` (branch policy `plasma-fusion`), then
     `gh secret set COPR_CONFIG --env copr-candidates -R archledger/kwin < ~/.config/copr`.
   - Record the token's expiry date in the README, read from Copr's page.
-- [ ] **Step 4: Commit the public files and run the tests until they pass.** Copy the public
-  key to plasma-fusion's `.github/`. The two `gh api …/environments/<env>/secrets --jq
-  '.secrets[].name'` calls must print `ARCH_REPO_SIGNING_KEY` and `COPR_CONFIG`. Then dispatch
-  one candidate with `signing=repo` (Task 8's inputs). A fresh download's `.db.sig` must verify
-  with `keys/plasma-fusion-full-arch.asc`, and `arch-repo-trial.sh … install` must pass with the
-  real fingerprint.
+- [ ] **Step 4: Commit the public files and run the tests until they pass.** Check the public
+  key copies byte for byte and the documented fingerprint against `keys/FINGERPRINT`.
+  Implement and test the separate trial mode. The two `gh api …/environments/<env>/secrets
+  --jq '.secrets[].name'` calls must print `ARCH_REPO_SIGNING_KEY` and `COPR_CONFIG`. With
+  approval, dispatch one candidate with `signing=repo` (otherwise Task 8's inputs). Verify
+  a fresh database and `.db.sig` with `keys/plasma-fusion-full-arch.asc`, then run
+  `arch-repo-trial.sh --repo-key arch install <candidates URL> <SET>` for that set.
 - [ ] **Step 5: Commit both repositories.** `Add the Arch repository's signing key` in each.
 
 ### Task 10: Live publication
@@ -1885,6 +1910,8 @@ archledger/plasma-fusion-full-arch (new):
 - Modify: `.github/workflows/build.yml` (`publish-repo` with `kind=rebuild` calls
   `publish-live.sh`), `bin/sign-set.sh`, `arch_repo/publish.py`, `tests/sign-set-unit.sh`
   and `tests/test_workflows.py` (R24)
+- Create the `[extra]` probes `bin/resolve.sh`, `bin/arch-versions.sh` and their unit tests
+  here for the signing check. Use the interfaces and fixtures in Task 11, which reuses them.
 
 **Interfaces:**
 - Consumes: Task 7's `check-set.sh` and candidate-only `sign-set.sh`,
@@ -1894,11 +1921,28 @@ archledger/plasma-fusion-full-arch (new):
   approved promotion of a candidate. Keep rejecting throwaway sets and keys, and reject
   direct live signing of an unchecked candidate. Promotion must still accept the tested
   `kind=candidate` bytes, without rebuilding or changing their source form.
+- **Recheck under `arch-repo-publish`.** Serialize both paths through publication. Immediately
+  before signing, before key access, read and verify the current live release, its set number,
+  manifest and pins against the repository-signed database and package metadata. Refuse an
+  unreadable or inconsistent baseline. Only confirmed absence permits first promotion.
+  Neither the dispatcher nor a successful `verify-set` determines eligibility.
+  - **No-lane rebuild:** require `kind=rebuild`, `signing=repo`, `target=extra` and the
+    requested live set number (`live_set`, a new workflow input required for rebuilds).
+    Refuse no live, a different current number or `R <= live.set`. Require the request and
+    verified artifact to match live's fork, Plasma Fusion and recipes commits and the exact
+    two live tags. Recheck both owner signatures and tag targets. Another signed release
+    is not a rebuild of this one.
+  - Resolve live anew against `[extra]`. Require a nonempty failure solely on live's exact Qt
+    pins (`classify == "qt"`), with a real upstream Qt change. Reject a successful resolution,
+    a series, soname or mixed failure, and probe errors. Require `expect` for all live Qt
+    modules to match fresh `[extra]` versions and the rebuilt set's Qt pins. Check the complete
+    nine-package set still resolves on that `[extra]` in the held Plasma series. Refuse stale
+    or missing pins. An incidental record refresh follows R15; it cannot justify a rebuild.
 - Produces: `bin/publish-live.sh --repo OWNER/NAME --keys-dir DIR [--first] OUTDIR`. Exit codes:
   - 2 unless R is greater than the latest `live-<P>` (or `--first` with no live release).
-  - It downloads P's packages and `.sig` files and creates a **draft** `live-<R>` (title
+  - If P exists, download P's packages and `.sig` files. Create a **draft** `live-<R>` (title
     `Plasma Fusion full profile, set <R>`; notes list the sources, Qt, Plasma and bounds). The
-    draft holds the set's files, P's files (Review Focus 2), `plasma-fusion-full.db`,
+    draft holds the set's files, P's files if any (Review Focus 2), `plasma-fusion-full.db`,
     `.db.sig`, `.files`, `.files.sig`, `set.json` and `plasma-fusion-full-arch.asc`.
   - 5 when the draft's names and digests differ from the expected list. Otherwise it runs
     `gh release edit live-<R> --draft=false --latest`.
@@ -1906,8 +1950,8 @@ archledger/plasma-fusion-full-arch (new):
     10 s apart.
   - It keeps the newest 10 `live-*` releases and deletes older ones with `--cleanup-tag`.
 - Produces: `bin/promote.sh --repo OWNER/NAME --set N --keys-dir DIR --extra-versions XFILE
-  --approval AFILE OUTDIR`. It builds nothing: the binaries the lane tested, built from
-  commits, are what reaches live. XFILE holds `NAME VERSION` lines (or `NAME -` when absent)
+  --approval AFILE [--first-promote N] OUTDIR`. It publishes the tested binaries without
+  rebuilding. XFILE holds `NAME VERSION` lines (or `NAME -` when absent)
   for every package in the set's `linked`, read from `[extra]` just before.
   - **Where the packages come from** (pre-flight R7). It reads `set-N.json` from the
     `candidates` release, then downloads the `set-N` artifact of the build run its `run_url`
@@ -1937,12 +1981,23 @@ archledger/plasma-fusion-full-arch (new):
     request, static PKGBUILD at the Plasma Fusion commit, package metadata, digests and
     empty `approval`. Preserve those checks if the workflow's image pin has since changed.
 
-  - **The approval evidence** (pre-flight R17). AFILE holds the statuses the watch's
-    rule 1 relied on (Task 11's `Promote.approval`, as JSON). For each one, `gh api
-    repos/<repo>/commits/<commit>/statuses` must still give it as the newest of its context,
-    with the same state, description and target URL, and younger than 90 days. Otherwise exit
-    11 (`approval <context> on <repo>@<commit> is gone or changed`), before any key is
-    imported. The published `set.json` is the artifact's with `approval` set to those entries.
+  - **Approval evidence (R17).** Require a candidate for exactly N. Independently derive
+    Task 11 rule 1's complete requirements from its verified sources and current live.
+    `--approval` carries the watch's proposed evidence, never the list of checks to perform.
+    - With live, require `N > live.set` and no `--first-promote`. With no live, require the
+      owner's explicit `promote_set` passed as `--first-promote N` matching the candidate.
+      Count all three source commits as new on that first promotion.
+    - For each changed source require `full-profile/arch` with description exactly `set=<N>`
+      (substitute the decimal N), including recipes. For each changed fork or Plasma Fusion
+      commit also require `full-profile/fedora`. If all three commits match live, require
+      `full-profile/arch` for N on the fork commit. Count a shared repo/commit/context once.
+    - Fetch the newest status for each required `(repo, commit, context)` directly from
+      `repos/<repo>/commits/<commit>/statuses`. Never search past a newer failure or another
+      set for an older success. Require `success` and `0 <= now - created_at < 90 days`.
+      Require AFILE to match exactly, including description, target URL and creation time.
+      Reject empty, incomplete, duplicate, extra, stale or wrong-set evidence before key
+      access (exit 11 for approval errors). Write exactly the freshly verified entries to
+      `approval` in the published `set.json`; leave the original artifact untouched.
 
   Only then `sign-set.sh --db plasma-fusion-full --key-env ARCH_REPO_SIGNING_KEY` signs the
   packages and the database into OUTDIR, which `publish-live.sh` publishes (Task 11's
@@ -1952,6 +2007,13 @@ archledger/plasma-fusion-full-arch (new):
   - Keep the pre-key live refusals for throwaway and unchecked inputs. Cover both allowed
     paths, including a promoted `kind=candidate` set. A failed verification or approval
     must prevent signing.
+  - `sign-set-unit.sh`: `check_rebuild_requires_current_live`
+    refuses no live, a different validly signed source, a changed recipes commit, another
+    tag at the same commit and a superseded request even when the commits match.
+    `check_rebuild_requires_current_qt_move` refuses unchanged Qt, mixed failures, stale
+    `expect` or rebuilt pins and an unresolvable set. Exercise a valid Qt-only rebuild.
+    `test_workflows.py`: `test_rebuild_rechecks_live_before_signing` checks serialization
+    and ordering. Simulate live changing after verification and assert refusal before key use.
   - `check_refuses_not_newer`
   - `check_first_publication_needs_flag`
   - `check_carries_previous_generation`
@@ -1975,15 +2037,24 @@ archledger/plasma-fusion-full-arch (new):
     `check_promote_refuses_when_extra_lacks_a_linked_version` (set links `kconfig 6.33.0`;
     XFILE has `kconfig 6.32.0`, giving exit 9 before any key is imported; with `kconfig 6.33.0`
     the run goes on),
-    `check_promote_records_the_approving_statuses` (the published `set.json`'s `approval`
-    equals the input, and the rest of it equals the artifact's),
-    `check_promote_refuses_a_status_gone_or_changed` (a status missing, with another
-    description, or at least 90 days old: exit 11, before any key is imported)
+    `check_promote_records_the_approving_statuses` (only independently verified entries;
+    the rest of `set.json` equals the artifact's),
+    `check_promote_refuses_a_status_gone_or_changed` (missing, superseded by failure,
+    wrong set, changed URL or timestamp, future or at least 90 days old: exit 11 before
+    key access).
+  - `check_promote_requires_complete_approval`: use distinct commits on first promotion.
+    Require the matching explicit set, three Arch successes for N and two Fedora successes.
+    Reject missing or mismatched first-set selection, including when all statuses pass.
+    Reject empty evidence, each omission in turn, duplicates and extras, before key access.
+    Repeat with changed recipes only (Arch on recipes), changed fork only (both on fork)
+    and unchanged sources (Arch on fork for N). Change live after the watch decision and
+    ensure a now-incomplete list cannot pass.
 - [ ] **Step 2: Run them and see them fail.**
 - [ ] **Step 3: Implement, and wire up the rebuild path.** Replace `publish-repo`'s rebuild
   refusal only after the signing checks above are in place. Require `verify-set` success,
   including `verify-tag.py` on both tags, and download only its verified same-run artifact
-  ID. Sign the complete set before `publish-live.sh`.
+  ID. Apply the serialized live and Qt checks before signing the complete set. Keep the
+  publication group held through `publish-live.sh`.
 - [ ] **Step 4: Run them and see them pass,** with `test_workflows.py`, actionlint and zizmor.
 - [ ] **Step 5: Commit.** `Publish a set to the live repository through the latest release`. No
   live publication runs yet; the first one is Task 11's `promote_set`, with the owner's
@@ -1992,16 +2063,17 @@ archledger/plasma-fusion-full-arch (new):
 ### Task 11: The watch: resolve against Arch, decide, report
 
 **Files** (dedicated repository):
-- Create: `bin/resolve.sh`, `bin/arch-versions.sh`, `arch_repo/gather.py`,
-  `arch_repo/decide.py`, `bin/watch.py`, `.github/workflows/watch.yml`
-- Create: `tests/resolve-unit.sh`, `tests/arch-versions-unit.sh`, `tests/test_decide.py`,
-  `tests/test_gather.py`, `tests/fixtures/state/*.json`
+- Reuse Task 10's `bin/resolve.sh`, `bin/arch-versions.sh`, `tests/resolve-unit.sh` and
+  `tests/arch-versions-unit.sh`; cover the watch's testing and candidate inputs below.
+- Create: `arch_repo/gather.py`, `arch_repo/decide.py`, `bin/watch.py`,
+  `.github/workflows/watch.yml`, `tests/test_decide.py`, `tests/test_gather.py`,
+  `tests/fixtures/state/*.json`
 - Modify: `.github/workflows/build.yml` (`run-name`) and `tests/test_workflows.py`
 
 **Interfaces:**
 - Consumes: `versions`, `manifest` and `tags.verify_tag` (Task 5); `report.sh` (Task 7);
   `promote.sh` and `publish-live.sh` (Task 10).
-- Produces: `bin/resolve.sh --target T --repo NAME=URL [--server-root URL] PKG`. In a throwaway
+- Shared probe: `bin/resolve.sh --target T --repo NAME=URL [--server-root URL] PKG`. In a throwaway
   root and dbpath, with the target's Arch repositories (`repos.sh`) plus `[NAME]` (`SigLevel =
   Never`: this only resolves, nothing is installed), it runs `pacman -Sy` then `pacman -Sp
   --print-format '%n %v' PKG`. It prints `ok`, or one `unsatisfied <dep>` line per `unable to
@@ -2010,7 +2082,7 @@ archledger/plasma-fusion-full-arch (new):
   pacman 7.1.0 prints the conflict lines from `src/pacman/sync.c:788-810`, which `-Sp` reaches
   through `alpm_trans_prepare`. A `--repo NAME=file://DIR` repository works the same way. The
   default server root is `https://fastly.mirror.pkgbuild.com`.
-- Produces: `bin/arch-versions.sh --target T [--allow-missing] NAME...` prints `NAME VERSION`
+- Shared probe: `bin/arch-versions.sh --target T [--allow-missing] NAME...` prints `NAME VERSION`
   per name (upstream: epoch kept, pkgrel dropped), and exits 3 when a name is missing. With
   `--allow-missing` it prints `NAME -` and exits 0 instead: a package a candidate links may
   still be only in testing.
@@ -2021,24 +2093,27 @@ archledger/plasma-fusion-full-arch (new):
   - `artifact_ok: dict[int, bool]`: whether each candidate's `set-<R>` artifact is still there
     (`gh api repos/OWNER/NAME/actions/runs/<id>/artifacts`, its `expired` field; pre-flight
     R7);
-  - `live_resolution: Resolution(ok, unsatisfied)` against `[extra]`, and
-    `candidate_resolution: dict[int, Resolution]` for every candidate whose artifact is still
+  - `live_resolution`: `Resolution(ok, unsatisfied)` against `[extra]` if live exists, else
+    `None`; `first_promote` is the explicitly selected first set number or `None`;
+  - `candidate_resolution: dict[int, Resolution]` for every candidate whose artifact is still
     there, each resolved from its own `set-<R>.db` (saved as `c<R>.db` in a `file://`
     repository), so a set that has left its database still resolves. `unsatisfied` holds the
     `unsatisfied` and `conflict` strings that `resolve.sh` prints;
-  - `extra_versions: dict[str, str | None]`, for:
-    - the live set's `qt_modules` and `plasma-workspace`, and the packages of the `exact` and
-      `ignore` rows of `records.tsv` only. A `set` row names `kwin-fusion`, which is in no Arch
-      repository, and `pinned` rows are covered by `qt_modules` (pre-flight R5);
-    - every package named in the `linked` of live and of each candidate whose artifact is
-      still there (`arch-versions.sh --target extra --allow-missing`; `None` when `[extra]`
-      lacks it);
-  - `testing_versions: dict[str, str]`: the same names as Arch's testing repositories show
-    them (`arch-versions.sh --target testing`), for building record moves ahead;
-  - `records_table: list[RecordRow]`: `records.tsv` at the live set's recipes commit, read with
-    `gh api` and never executed;
-  - `statuses: dict[str, dict[str, Status(state, description, target_url, created_at)]]`,
-    keyed by commit, newest per context;
+  - `records_table: dict[str, list[RecordRow]]`, keyed by recipes commit. For live if present
+    and each candidate with an available artifact, read `packaging/arch/full-repo/records.tsv`
+    at that set's recipes commit with `gh api` and parse it as data. For any such set S,
+    `table(S)` means `records_table[S.sources.recipes.commit]`. A missing or invalid table
+    blocks the check; never substitute live's table, `recipes.ref` or an empty list.
+  - `extra_versions: dict[str, str | None]`: collect the union for those same sets, even
+    without live. For each S include `plasma-workspace` for comparison with `S.pins.plasma`,
+    `S.pins.qt_modules`, every `S.linked` package and every package of an `exact` or `ignore`
+    row in `table(S)`. Do not query a `set` row (`kwin-fusion`); the Qt modules cover
+    `pinned` rows (R5). Use `arch-versions.sh --target extra --allow-missing`; a missing
+    package is `None`, distinct from an omitted query.
+  - `testing_versions: dict[str, str]`: for live's record moves, query its record packages
+    (`exact` and `ignore`) with `arch-versions.sh --target testing`. Empty without live.
+  - `statuses`: newest `Status(state, description, target_url, created_at)` per
+    `(repo, commit, context)`;
   - `tags: dict[tuple[str, str, str], TagCheck]`, from `tags.verify_tag` for each set's kwin and
     Plasma Fusion `(repo, tag, commit)`. Tags are read from the manifest, or derived from the
     candidate branch name;
@@ -2050,21 +2125,23 @@ archledger/plasma-fusion-full-arch (new):
 - Produces: `decide.decide(state: WatchState) -> list[Action]`, where `Action = Promote(set,
   approval: list[Approval]) | Build(BuildRequest) | Report(key, title, body) | Resolve(key)`,
   and `BuildRequest(kind, target, signing, kwin: Source, pf: Source, recipes: str, expect:
-  dict[str, str]).title()` equals `build.yml`'s `run-name` (pre-flight R18).
+  dict[str, str], live_set: int | None).title()` equals `build.yml`'s `run-name` (R18).
   - The watch's requests always have `signing="repo"` and an explicit `recipes` commit.
   - Extend Task 6's `run-name`, `BuildRequest.title()` and the parser together. Include
     `kwin_tag` and optional `pf_tag` as well as the commits. Preserve the distinction
-    between an omitted and a supplied `pf_tag` even at identical commits.
+    between an omitted and a supplied `pf_tag` even at identical commits. Include Task 10's
+    `live_set` for rebuilds; candidates have no live baseline input.
   - `title()` writes `expect` with `expect_text` (Task 5), or `-` when it is empty.
-  - `Promote.approval` holds the statuses rule 1 used for that set, which `promote.sh` copies
-    into the published `set.json` (pre-flight R17).
+  - `Promote.approval` contains the complete rule 1 evidence for independent revalidation
+    before signing (Task 10, R17).
 
   The rules, in order:
   1. **Approved.** Every set C first needs an ok owner tag (`TagCheck.ok`) on its kwin commit and
      on its Plasma Fusion commit: the signed release tags, pointing at the commits C was built
-     and tested from. Candidates were built from those commits before any tag existed (spec A).
-     A status must still be available and younger than 90 days (`now - created_at`). Check
-     artifact availability separately (R17). Then:
+     and tested from. Candidates can build before tagging (spec A). Use only the newest
+     status per required `(repo, commit, context)`, counting identical keys once. Require
+     `success` and `0 <= now - created_at < 90 days`. A newer failure or different Arch set
+     invalidates an earlier success. Check artifact availability separately (R17). Then:
      - **Other sources than live's** (all of them when there is no live set): each new kwin or
        Plasma Fusion commit also needs `full-profile/fedora` success, and each new commit
        (recipes too) `full-profile/arch` success with description `set=<C.set>`.
@@ -2075,19 +2152,20 @@ archledger/plasma-fusion-full-arch (new):
        set, say), emit `Report(approval-expired-<set>)` naming each lane and commit to rerun.
        C is not promoted until the lane reruns, so it does not wait unnoticed (pre-flight R17).
   2. **Promote C** when all of these hold:
-     - C is approved, its `set-<R>` artifact is still there, and `candidate_resolution[C.set]`
-       is `ok`;
-     - `C.set > live.set`. C need not be current in its database: promotion takes it from its
-       build artifact (pre-flight R7);
+     - C is a repository-key candidate (`signing=repo`), approved, with its `set-<R>` artifact
+       still there and `candidate_resolution[C.set]` `ok`. It need not be current in its
+       database (R7);
+     - with live, require `C.set > live.set` and either new sources, failed live resolution
+       or stale live records against `[extra]`. Without live, require `first_promote == C.set`
+       instead and apply all the candidate checks;
      - `link_gaps(C, extra_versions)` has no `behind` and no `past` (spec B, e2429500).
        `[extra]` has every package C links at the upstream version C was built against. A Qt
        move's promotion is no exception;
-     - `vercmp(C.pins.plasma, extra plasma-workspace) <= 0`;
-     - `stale_records(C, records_table, extra_versions) == []`: compare `exact` records
-       without Arch epochs (R20), unlike the linked versions above;
-     - C has new sources, or live does not resolve, or live has stale records against `[extra]`.
+     - `[extra]` has `plasma-workspace` and `vercmp(C.pins.plasma, extra plasma-workspace) <= 0`;
+     - `stale_records(C, table(C), extra_versions) == []`: compare `exact` records without
+       Arch epochs (R20), unlike the linked versions above.
 
-     With no live set, only when `first_promote == C.set`.
+     Without live, skip rules 3 through 6 and 7a. Rule 7's first-set case never reads live.
   2a. **What a candidate links and `[extra]`** (spec B, upstream versions), for each
       candidate C that can still be promoted: its artifact is still there, and it is current
       in its database or approved:
@@ -2105,15 +2183,16 @@ archledger/plasma-fusion-full-arch (new):
   4. **Live unsatisfied, `classify == "qt"`, nothing promoted:** `Build(rebuild)` from live's
      signed tags (`live.sources.kwin.tag` and `live.sources.plasma_fusion.tag`, each checked by
      `verify_tag` to point at live's commits; if one does not, `Report(rebuild-tag)` and no
-     Build), with live's recipes commit, target `extra`, and `expect` = `[extra]`'s Qt
-     versions.
+     Build), with `live_set=live.set`, live's recipes commit, target `extra`, and `expect`
+     covering `[extra]`'s upstream versions for every live Qt module. Task 10 rechecks this
+     baseline and the Qt-only failure under the publication lock before signing.
      - It is always the complete set (spec B): `kwin-fusion`, the seven packages, and the
        metapackage pinning their new releases. A partial set cannot install, and Task 5's
        manifest check (`test_load_rejects_incomplete_set`) and Task 7's `check-set.sh` refuse
        one.
      - Task 6 builds it from the tags with makepkg's `?signed` check. Task 7's `verify-set`
        checks both tags again before releasing the artifact ID to Task 10's publisher.
-     - It is published without a lane. If `stale_records(live, records_table,
+     - It is published without a lane. If `stale_records(live, table(live),
        extra_versions)` is not empty, the rebuild, built against `[extra]` itself, also
        refreshes those parts without their lane. That is decided, not a question (pre-flight
        R15; Decisions table): the watch emits `Report(record-refreshed-by-qt-rebuild)` naming
@@ -2132,8 +2211,9 @@ archledger/plasma-fusion-full-arch (new):
      all of these hold:
      - C would be an update: C is not live, its sources are not live's, and its fork or Plasma
        Fusion version is newer than live's (vercmp). With no live set, every approved set;
-     - C cannot be promoted: `C.set <= live.set` (Review Focus 5), or
-       `candidate_resolution[C.set]` is not `ok`, or its `set-<R>` artifact has expired;
+     - C cannot be promoted: its `set-<R>` artifact has expired, or
+       `candidate_resolution[C.set]` is not `ok`, or live exists and `C.set <= live.set`
+       (Review Focus 5);
      - no set newer than C has C's three commits, so it is requested once.
 
      For the expired-artifact case, C's owner tags suffice to request a rebuild. The original
@@ -2154,7 +2234,7 @@ archledger/plasma-fusion-full-arch (new):
         then on (PR #310 review).
 
       The branches:
-      - **In `[extra]`:** when `stale_records(live, records_table, extra_versions)` is not
+      - **In `[extra]`:** when `stale_records(live, table(live), extra_versions)` is not
         empty, and no candidate that holds the move both has records matching
         `extra_versions` and has no link gaps against `[extra]` (`link_gaps(C,
         extra_versions)` with no `behind` and no `past`), emit `Build(candidate)` from live's
@@ -2165,8 +2245,8 @@ archledger/plasma-fusion-full-arch (new):
           (PR #310 review).
         - Testing falls through to `[extra]` and shows the same move, but no second Build is
           emitted for it.
-      - **In testing only:** when `stale_records(live, records_table, extra_versions)` is
-        empty, `stale_records(live, records_table, testing_versions)` is not, and no candidate
+      - **In testing only:** when `stale_records(live, table(live), extra_versions)` is
+        empty, `stale_records(live, table(live), testing_versions)` is not, and no candidate
         that holds the move has records matching `testing_versions`, emit `Build(candidate)`
         from live's sources and recipes, target `testing` (built ahead). Here link gaps against
         `[extra]` do not end a hold: a candidate built ahead links testing's versions by design,
@@ -2191,9 +2271,11 @@ archledger/plasma-fusion-full-arch (new):
           because the check does not read this record (#305).
         - The style has no `exact` row since #301, so it never has a record move.
       - **Publication** is rule 2's, through rule 1's same-source approval.
-  8. **Discovery:** a `Build(candidate)` for each green `candidate/*` branch without a manifest
-     having the same kwin commit, the Plasma Fusion commit (live's, else `pf_release`) and
-     `recipes_ref`.
+  8. **Discovery:** for each eligible green `candidate/*` branch, derive the intended
+     `kwin_tag` from its name before looking for a manifest. Emit `Build(candidate)` unless
+     a candidate manifest matches the branch head, the Plasma Fusion commit (live's, else
+     `pf_release`), `recipes_ref` and both intended tag inputs, including absent versus
+     supplied `pf_tag`. `same_sources` compares commits only and cannot decide this alone.
      - Only a branch whose version `X.Y.Z.pfN` is newer (vercmp) than live's kwin-fusion
        upstream version is considered. With no live set, it must be newer than the newest
        set's; with no set at all, no branch is (pre-flight R14).
@@ -2224,13 +2306,18 @@ archledger/plasma-fusion-full-arch (new):
     pre-flight R8). It runs
     `arch-versions.sh --target extra --allow-missing` over the set's `linked` names again into
     `--extra-versions`, writes the decision's `Promote.approval` to the `--approval` file, then
-    runs `promote.sh`, then `publish-live.sh`, with `--first` only for `promote_set`.
+    runs `promote.sh` and `publish-live.sh` in that group. Only for the owner's explicit
+    first `promote_set=N`, pass `--first-promote N` to the former and `--first` to the latter.
+    Require verified absence of live and the same N throughout.
   - `report`: `issues: write`.
 
 - [ ] **Step 1: Write the failing tests.** `test_decide.py` builds its states from the
   fixtures; each test asserts the exact action list:
-  - `test_no_live_and_no_first_promote_does_nothing`
-  - `test_first_promote_publishes_the_named_approved_set` gives `[Promote(157)]`.
+  - `test_no_live_and_no_first_promote_does_nothing`: the otherwise ready first candidate
+    below, no explicit selection, no other pending actions.
+  - `test_first_promote_publishes_the_named_approved_set`: no live, `first_promote=157`,
+    both owner tags, all three Arch results for 157 and both Fedora results give
+    `[Promote(157)]` with exactly that evidence. No promotion for another requested number.
   - `test_live_resolving_ok_does_nothing`: live resolves and no `exact` record is stale in
     testing or `[extra]`, so `[]`.
   - `test_plasma_bugfix_needs_no_new_kwin`: `[extra]` goes from 6.8.4 to 6.8.5, live still
@@ -2314,8 +2401,8 @@ archledger/plasma-fusion-full-arch (new):
     rebuild, its decoration record differs from `live_previous`'s, and live resolves. Without
     a `set=<live.set>` lane status the report is emitted again; with one it is resolved.
   - `test_qt_move_rebuilds_live_without_lane`: kind `rebuild`, live's kwin and Plasma Fusion
-    tags with live's commits, live's recipes commit, and `expect` from `[extra]`'s Qt. The
-    request covers the complete set; there is no option to build part of one.
+    tags with live's commits, live's recipes commit, `live_set` equal to live's number
+    and `expect` from `[extra]`'s Qt. The request covers the complete set.
   - `test_qt_rebuild_needs_live_tags_on_live_commits`: a live tag that no longer points at
     live's commit, or fails its signature, gives `Report(rebuild-tag)` and no Build.
   - `test_qt_move_promotes_matching_lane_passed_candidate`
@@ -2326,12 +2413,13 @@ archledger/plasma-fusion-full-arch (new):
   - `test_new_series_release_promoted_when_approved_and_installable`
   - `test_soname_move_goes_through_the_lane`: `libinput.so=10-64` unsatisfied gives a
     `Build(candidate)` and `Report(other-move)`, and no rebuild.
-  - `test_same_source_set_promoted_after_its_arch_lane`
+  - `test_same_source_set_promoted_after_its_arch_lane`: require exactly the fork commit's
+    Arch success for this set in `Promote.approval`.
   - `test_fork_update_waits_until_extra_reaches_its_plasma`
   - `test_approved_fork_update_promoted`
   - `test_arch_lane_for_another_set_does_not_approve`
   - `test_status_older_than_ninety_days_does_not_approve` (pre-flight R17): the same lane
-    status 89 days old approves, and 91 days old does not.
+    status 89 days old approves; at 90 and 91 days it does not.
   - `test_aged_out_status_is_reported`: C's tags are ok, its Arch lane status is a day old,
     and its kwin commit's `full-profile/fedora` is 95 days old. The result is
     `[Report(approval-expired-<C>)]`, naming `full-profile/fedora` on that commit, and no
@@ -2367,12 +2455,18 @@ archledger/plasma-fusion-full-arch (new):
     `6.8.4.pf1` (the trial's), and the same two branches: `[]`.
   - `test_discovery_with_no_set_builds_nothing`.
   - `test_candidate_branch_with_green_fork_ci_is_built_once`
+  - `test_discovery_distinguishes_tags_at_identical_commits`: call `decide` with an older
+    live version, no queued runs, a `v6.8.5-pf1` candidate manifest and a green
+    `candidate/6.8.5-pf2` branch at the same three commits. Expect one candidate Build for
+    `v6.8.5-pf2` despite `same_sources` being true. Add the matching pf2 manifest and
+    expect none. Also distinguish omitted and supplied `pf_tag` at manifest lookup.
   - `test_beta_branch_targets_kde_unstable`
   - `test_inflight_build_is_not_dispatched_again`
   - `test_run_with_default_recipes_matches_the_watchs_request` (pre-flight R18): a queued run
     titled `… recipes default …` stops the same request with `recipes_ref`.
   - `test_build_request_title`: round-trip `run-name` through the parser and compare with
-    `title()`, including signing, both tag inputs and `expect` in Task 5's form (or `-`).
+    `title()`, including signing, both tags, rebuild `live_set` and `expect` in Task 5's
+    form (or `-`). A run for an older live number must not suppress its successor.
     At identical commits, two valid `kwin_tag` values must remain distinct, as must blank
     versus supplied `pf_tag` for a candidate. A queued or recently failed run with different
     tags must not suppress the request.
@@ -2392,6 +2486,17 @@ archledger/plasma-fusion-full-arch (new):
   `test_gather.py` (fake `gh`, `curl` and scripts, recording their arguments):
   - `test_versions_asked_only_for_arch_rows` (pre-flight R5): `arch-versions.sh` is asked for
     `kdecoration`, `kconfig`, `kio` and `ki18n`, and never for `kwin-fusion`;
+  - `test_gather_first_promotion_without_live`: pass `gather.state(now, 157)` to `decide`
+    with no live release, the approved candidate above and distinct source commits. Assert
+    the candidate recipes ref, `exact` and `ignore` queries (including names absent from
+    `linked`), Qt modules, linked versions and `plasma-workspace`. No live resolution or
+    testing probe. Matching versions yield only `Promote(157)` with all five statuses.
+    Missing or lagging `plasma-workspace`, a missing table or a stale exact record blocks
+    promotion;
+  - `test_gather_candidate_uses_its_recipes`: give live and C different recipes commits
+    with different record mappings. Check both lookups and the union of requested packages.
+    Through `decide`, a stale candidate-only `exact` row blocks promotion even when live's
+    table would pass. Correct that version and the otherwise eligible C promotes;
   - `test_candidate_resolved_from_its_own_db`: a set that is not current is resolved from
     its `set-<R>.db`;
   - `test_expired_artifact_is_read_from_the_api`: `expired: true` gives `artifact_ok` false;
@@ -2515,7 +2620,7 @@ archledger/plasma-fusion-full-arch (new):
 | R6 one record-move Build, `[extra]` first | 11 (rule 7a, `test_plasma_bugfix_needs_no_new_kwin`) |
 | R7 one set per database; promotion from the build artifact; rebuild after expiry | Decisions; plan D interface; 5 (`Manifest.signing`); 6 (90-day artifact); 7 (`publish-candidates.sh`, no `--db-only`); 10 (`promote.sh`); 11 (`artifact_ok`, rules 2, 2a, 7 and 7a and their tests) |
 | R8 `promote` job permissions | 7 (`test_signing_jobs_can_read_what_they_verify`); 11 (`promote` job) |
-| R9 trial key published with the set | Decisions; 7 (`publish-candidates.sh`, job summary); 8 (KEY_URL, FPR, fingerprint check) |
+| R9 throwaway key published with the set | 7, 8 (KEY_URL, FPR); 9 uses a separate pinned key |
 | R10 dummies for every dependency, no `-dd`, one transaction | 3 (generator, the names today, S0 and S1, `check_dummies_cover_every_dependency`, `check_replaces_kwin_in_one_transaction`) |
 | R11 conflicts computed from the fixture; a mutation that can fail | 1 (the shared fixtures); 2 (`check_full_depends`); 3 (Step 4 mutation) |
 | R12 real-set pins from `set.json` | 3 (real-set mode, 13 checks); 6 (step 11 order, `check_manifest_written_before_the_pins_check`) |
@@ -2533,7 +2638,7 @@ archledger/plasma-fusion-full-arch (new):
 | R23 recoverable candidate uploads and pruning | 7 (snapshots), 8 (throwaway trial) |
 | R24 refuse live signing until checked paths exist | 7 (both modes), 10 (live gates) |
 | Repository priority for stock replacement | 8 (candidates first), plans C and D |
-| Tag-aware deduplication and build report recovery | 11 (rules 9 and 10) |
+| Tag-aware discovery, deduplication and build report recovery | 11 (rules 8, 9 and 10) |
 
 **Step scan.** Each code step names its file, signature and pinned values; each test step names
 its checks and exact strings. No step says "handle errors" without the exit code and message.
@@ -2544,7 +2649,8 @@ its checks and exact strings. No step says "handle errors" without the exit code
   `stale_records` and `verify_tag` (Task 5) are the names Tasks 6, 7, 10 and 11 use.
 - `arch-versions.sh --allow-missing`'s `NAME -` is the `None` that `link_gaps` reads as
   `behind` (Tasks 5, 10, 11).
-- `records.tsv`'s columns (Task 2) are `RecordRow`'s fields.
+- `records.tsv`'s columns (Task 2) are `RecordRow`'s fields. Task 11 selects the table
+  by each set's recipes commit, including the first candidate before live exists.
 - `verify-provenance.sh` takes the same flags in Tasks 7 and 10.
 - `pins.json` (Task 1) is the manifest's `pins`, with `plasma_watched` among its fields;
   `fixtures/pins-6.8.4.json` has the same shape, and `arch-full-pins.sh` reads either.
@@ -2556,8 +2662,9 @@ its checks and exact strings. No step says "handle errors" without the exit code
   is what the resolution reads.
 - `sign-set.sh` has no `--db-only`; Tasks 7, 9 and 10 call it with `--throwaway` or
   `--key-env`.
-- `Approval` and `Manifest.approval` (Task 5) are `Promote.approval` (Task 11) and
-  `promote.sh --approval` (Task 10); `Status` (Task 11) carries the same fields.
+- `Promote.approval` (Task 11) supplies `promote.sh --approval` (Task 10). The status map
+  key and `Status` together supply Task 5's `Approval` fields. `Manifest.approval` records
+  exactly the entries independently verified at promotion.
 - `expect_text` and `parse_expect` (Task 5) are the form of `build.yml`'s `expect` input and
   `build-set.sh --expect` (Task 6) and of `BuildRequest.title()` (Task 11).
 - `rules.sh` (Task 1) and `lib/rules.sh` (Task 7) are the same bytes, tested.

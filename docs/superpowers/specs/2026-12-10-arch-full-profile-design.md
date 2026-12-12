@@ -127,7 +127,7 @@ to update.
    their signatures).
 3. **The next series.** Whenever `upstream-preview` turns red, the port branch is refreshed within
    days, not weekly. At Beta 1 the port branch moves onto KDE's new release branch, and its
-   candidate builds go to the Arch candidates repository against `kde-unstable` (and Fedora's
+    candidate builds go to the Arch candidates repository against `kde-unstable` (and Fedora's
    testing equivalent where one exists).
 
 ### B. The Arch repository (built by GitHub Actions)
@@ -139,7 +139,8 @@ to update.
 - **Builds** run in fork CI's Arch image. Direct builds for live use `[extra]`. Candidates
   normally build ahead against Arch's testing repositories (`[extra-testing]`, and
   `kde-unstable` during a beta). They can also build against `[extra]`, for instance when
-  Arch has already moved and the candidate needs rebuilding.
+  Arch has already moved and the candidate needs rebuilding. Discovery distinguishes intended
+  tags even at identical commits: a `pf1` manifest does not cover `pf2`.
 - **Packages:** `kwin-fusion` from the fork (a candidate from its commit, a Qt rebuild from the
   owner's signed tag; see Tag day); the seven `plasma-fusion` packages built against `kwin-fusion`
   (the compiled parts link the fork, as the Fedora full build does with `--with full`); the
@@ -213,9 +214,10 @@ to update.
     workflow, commit and run, the set's metadata against the request and, for a rebuild,
     both owner-signed tags. The publisher downloads only that verified immutable artifact ID
     from the same run. Promotion instead verifies the tested artifact against its original
-    build run and checks both signed tags against the tested commits. Provenance cannot catch
-    a compromised package inside Arch's own repositories, which would affect Arch's own builds
-    the same way.
+    build run and checks both signed tags against the tested commits. Neither a dispatch nor
+    an attestation authorizes live signing. Apply D's checks before key access, serialized
+    with publication. Provenance cannot catch a compromised package inside Arch's own
+    repositories, which would affect Arch's own builds the same way.
   - The installer carries the armored public key in the repository (as it does
     `.github/release-signing-key.asc`), checks its fingerprint, adds it with `pacman-key --add`
     and locally signs it (`pacman-key --lsign-key`); a fingerprint alone is not key material.
@@ -256,24 +258,33 @@ to update.
   approves, without a full Plasma Fusion release. This replaces `docs/full-profile.md`'s "the pin
   moves only through a release" for both systems; a new Plasma series that Plasma Fusion itself
   must support still comes with a Plasma Fusion release.
-- **Rebuild** (owner's decision 2): unchanged, already-published source rebuilt against a new Qt is
-  published without a lane run, as Arch rebuilds its own `kwin`.
+- **Rebuild** (owner's decision 2): skip the lane only for a Qt move. Immediately before
+  signing, verify the requested live set is still current, including the fork, Plasma Fusion
+  and recipes commits and both signed tags. Confirm that only Qt pins block the live set
+  and the complete rebuild matches the requested and current `[extra]` Qt versions. Refuse
+  a missing or superseded live set.
 - **Approval evidence:** since 2026-10-01 GitHub's Actions retention setting also covers commit
   statuses and workflow runs (at most 90 days for a public repository). Promotion needs the
-  set's build artifact and each required `full-profile/*` success still available and less than
-  90 days old. Rerun a lane whose approval expired. If the artifact expired, rebuild the
-  candidate and qualify the new set. At promotion copy the approving statuses into `approval`
+  build artifact. Independently compare the candidate with current live: require
+  `full-profile/fedora` on each new fork or Plasma Fusion commit and `full-profile/arch`
+  with exactly `set=<R>` on each new commit, including recipes. For unchanged sources require
+  that Arch result on the fork commit. Each required context's newest status must still be
+  available, successful and less than 90 days old. Rerun an expired lane; rebuild and qualify
+  a new candidate if the artifact expired. Copy exactly the verified statuses into `approval`
   in the published `set.json`, so the evidence survives GitHub's cleanup.
-- The first public Arch full release ships only after the lane passes and the owner approves.
+- Check each candidate against its own recipes and Arch's current Plasma, even without a live
+  set. First publication requires the owner's explicit approval of that set after the lanes
+  pass. All three sources count as new.
 
 ## Rollout
 
 1. **Repository trial:** build `kwin-fusion` from `v6.8.4-pf1` and Plasma Fusion 0.9.1 in GitHub
    Actions, sign them with a throwaway key, publish a candidates repository, and in an Arch VM
    prove that pacman installs from it with the default `SigLevel` and takes a rebuild with a higher
-   `pkgrel` as an update.
+   `pkgrel` as an update. Keep the redacted `gh attestation verify` output and artifact IDs.
 2. **Repository key and secrets:** generate the repository's own signing key, store it and the
-   Copr API token as GitHub Actions secrets, and write the key's fingerprint into `install.sh`.
+   Copr API token as GitHub Actions secrets, and trial a repository-signed candidate separately
+   using the pinned public key and fingerprint. The installer step embeds them in `install.sh`.
 3. **Tracking automation** (A).
 4. **Installer and status** (C).
 5. **Arch full lane** (D), and the docs whose rules change: ADR 0001's channel notes and
