@@ -1803,22 +1803,23 @@ PY
 # Write a small text file when its content differs. Returns 0 when it was (or would be) written,
 # 1 when it is already so, 2 when the write failed.
 install_text() { # $1 path, $2 content, $3 mode (default 0644)
-  local mode=${3:-0644}
-  if [ -f "$1" ] && [ "$(cat "$1")" = "$2" ]; then
+  local mode=${3:-0644} current
+  if [ -f "$1" ] && current=$(cat "$1") && [ "$current" = "$2" ]; then
     if [ "$(stat -c %a "$1")" = "${mode#0}" ]; then
       note "$1 (unchanged)"
       return 1
     fi
     note "chmod $mode $1"
     CHANGES=$((CHANGES + 1))
-    [ "$DRY" = 1 ] || chmod "$mode" "$1"
+    [ "$DRY" = 1 ] || chmod "$mode" "$1" || return 2
     return 0
   fi
   note "write $1"
   CHANGES=$((CHANGES + 1))
   [ "$DRY" = 1 ] && return 0
-  mkdir -p "$(dirname "$1")"
-  printf '%s\n' "$2" >"$1.tmp" && chmod "$mode" "$1.tmp" && mv -f "$1.tmp" "$1" || return 2
+  mkdir -p "$(dirname "$1")" || return 2
+  [ ! -L "$1.tmp" ] || return 2
+  printf '%s\n' "$2" >"$1.tmp" && chmod "$mode" "$1.tmp" && mv -fT "$1.tmp" "$1" || return 2
 }
 
 # True when the systemd user manager on the other end of `systemctl --user` belongs to this
@@ -3189,20 +3190,38 @@ navigation_held() {
   [ "$status" != 1 ] # An unreadable record cannot rule out a hold.
 }
 
+# A replacement compositor can take org.kde.KWin between the version check and the load.
+kwin_owner() {
+  bus_json call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
+    GetNameOwner s org.kde.KWin 2>/dev/null |
+    python3 -c '
+import json, re, sys
+reply = json.load(sys.stdin)
+if reply["type"] != "s" or not isinstance(reply["data"], list):
+    sys.exit(1)
+owner, = reply["data"]
+if len(owner) > 255 or not re.fullmatch(r":[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+", owner):
+    sys.exit(1)
+print(owner)
+' 2>/dev/null
+}
+
 # After a package update the executable on disk can be newer than this session's KWin.
 running_kwin_matches() {
-  bus_json call org.kde.KWin /KWin org.kde.KWin supportInformation 2>/dev/null |
+  bus_json call "$1" /KWin org.kde.KWin supportInformation 2>/dev/null |
     python3 -c '
 import json, sys
 reply = json.load(sys.stdin)
+if reply["type"] != "s" or not isinstance(reply["data"], list):
+    sys.exit(1)
 info, = reply["data"]
 versions = [line for line in info.splitlines() if line.startswith("KWin version:")]
-sys.exit(0 if reply["type"] == "s" and versions == ["KWin version: " + sys.argv[1]] else 1)
-' "$1" 2>/dev/null
+sys.exit(0 if versions == ["KWin version: " + sys.argv[1]] else 1)
+' "$2" 2>/dev/null
 }
 
 apply_navigation() {
-  local version
+  local version owner result
   if navigation_held; then
     note "tablet navigation: skipping the effect while the login check holds it off"
     return 0
@@ -3222,11 +3241,15 @@ apply_navigation() {
   # Use KConfig's boolean conversion, including for a restored non-literal true value.
   kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled \
     --type bool --default false || return 0
-  if running_kwin_matches "$version"; then
-    bus call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s plasmafusion_navigation \
-      >/dev/null 2>&1 || true
-  else
+  if ! owner=$(kwin_owner) || ! running_kwin_matches "$owner" "$version"; then
     note "tablet navigation: cannot confirm KWin $version in this session; waiting for next login"
+    return 0
+  fi
+  # KWin also returns false for an already loaded effect. Never retry against a new owner.
+  if ! result=$(bus call "$owner" /Effects org.kde.kwin.Effects loadEffect s \
+      plasmafusion_navigation 2>/dev/null) ||
+    [[ $result != "b true" && $result != "b false" ]]; then
+    note "tablet navigation: no valid reply to the load request; waiting for next login"
   fi
 }
 
@@ -3251,7 +3274,10 @@ else
       fi
     fi
   fi
-  install_text "$CONFIG/$GATE_STUB_REL" "$(gate_stub)" || true
+  # Deploy can restore navigation, so the next login must already have its check.
+  gate_stub_text=$(gate_stub) || die "cannot generate $CONFIG/$GATE_STUB_REL"
+  install_text "$CONFIG/$GATE_STUB_REL" "$gate_stub_text" || [ "$?" = 1 ] ||
+    die "cannot install $CONFIG/$GATE_STUB_REL"
   install_text "$CONFIG/$GATE_UNIT_REL" "$(gate_unit)" && unit_changed=1
   if [ -L "$CONFIG/$GATE_WANTS_REL" ] && [ "$(readlink "$CONFIG/$GATE_WANTS_REL")" = "../$GATE_UNIT_NAME" ]; then
     note "$CONFIG/$GATE_WANTS_REL (unchanged)"

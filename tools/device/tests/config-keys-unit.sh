@@ -182,6 +182,7 @@ NAV_STEP=$BASE/navigation.sh
 cat >"$BASE/gate.sh" <<'EOF'
 set -euo pipefail
 case $* in
+  login) echo login >>"$HOME/events" ;;
   "deploy --dry-run") echo dry >>"$HOME/events" ;;
   deploy)
     echo deploy >>"$HOME/events"
@@ -234,12 +235,28 @@ EOF
     . "$1"
     HERE=$HOME STATE=$HOME CONFIG=$HOME DATA=$HOME/data INSTALL= HELPER_DIRS=("$HOME")
     DRY=0 CHANGES=0 PREV_VERSION=1 CONFIG_VERSION=2
-    case $SCENARIO in dry|install-dry) DRY=1 ;; esac
+    case $SCENARIO in dry|install-dry|stub-dry) DRY=1 ;; esac
     case $SCENARIO in match|older|first-disabled|first-enabled) PREV_VERSION=0 ;; esac
+    stub=$CONFIG/plasma-workspace/env/plasma-fusion-gate.sh
     case $SCENARIO in
       install-copy|install-dry) cp() { echo copy >>"$HOME/events"; return 1; } ;;
       install-mode) chmod() { echo chmod >>"$HOME/events"; return 1; } ;;
       install-move) mv() { echo move >>"$HOME/events"; return 1; } ;;
+      stub-generate) cat() { (( $# )) && command cat "$@"; } ;;
+      stub-tmp) mkdir -p "$stub.tmp" ;;
+      stub-link)
+        mkdir -p "${stub%/*}"
+        ln -s "${stub##*/}" "$stub.tmp" ;;
+      stub-directory) mkdir -p "$stub" ;;
+      stub-old|stub-move|stub-dry)
+        mkdir -p "${stub%/*}"
+        echo "echo stale >>\"\$HOME/events\"" >"$stub"
+        if [ "$SCENARIO" = stub-move ]; then
+          mv() {
+            if [ "${!#}" = "$stub" ]; then echo move >>"$HOME/events"; return 1; fi
+            command mv "$@"
+          }
+        fi ;;
     esac
     export VERSION=6.8.4
     [ "$SCENARIO" != four ] || VERSION=6.8.4.1
@@ -259,18 +276,45 @@ EOF
       echo write >>"$HOME/events"
       [ "$SCENARIO" = ignored ] || command kwriteconfig6 "$@"
     }
+    expected_owner=:1.42
+    [ "$SCENARIO" != departed ] || expected_owner=:1.73
     bus() {
       case $* in
-        "call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s plasmafusion_navigation")
-          echo load >>"$HOME/events" ;;
+        "call $expected_owner /Effects org.kde.kwin.Effects loadEffect s plasmafusion_navigation")
+          echo load >>"$HOME/events"
+          [ "$SCENARIO" != departed ] || return 1
+          if [ "$SCENARIO" = bad-load ]; then echo unexpected; else echo "b true"; fi ;;
+        *loadEffect*) echo "wrong-load:$2" >>"$HOME/events" ;;
       esac
     }
     bus_json() {
-      [ "$*" = "call org.kde.KWin /KWin org.kde.KWin supportInformation" ] || return 1
+      local dbus=org.freedesktop.DBus
+      case $* in
+        "call $dbus /org/freedesktop/DBus $dbus GetNameOwner s org.kde.KWin")
+          echo owner >>"$HOME/events"
+          local name=$expected_owner type=s
+          case $SCENARIO in
+            no-owner) return 1 ;;
+            well-known) name=org.kde.KWin ;;
+            bad-owner) name=:1..42 ;;
+            long-owner) name=:1.$(printf "%0253d" 42) ;;
+            wrong-type) type=o ;;
+            two-owners) name=":1.42\",\":1.43" ;;
+            bad-data) echo "{\"type\":\"s\",\"data\":{\":1.42\":0}}"; return ;;
+          esac
+          printf "%s\n" "{\"type\":\"$type\",\"data\":[\"$name\"]}"
+          [ "$SCENARIO" != failed-owner ]
+          return ;;
+        "call $expected_owner /KWin org.kde.KWin supportInformation") ;;
+        "call org.kde.KWin /KWin org.kde.KWin supportInformation")
+          echo "wrong-probe:$2" >>"$HOME/events" ;;
+        *) echo "wrong-probe:$2" >>"$HOME/events"; return 1 ;;
+      esac
       echo probe >>"$HOME/events"
       [ "$SCENARIO" != unavailable ] || return 1
       local field="KWin version: $VERSION"
       case $SCENARIO in
+        bad-probe) echo "{\"type\":\"s\",\"data\":{\"$field\":0}}"; return ;;
         older) field="KWin version: 6.8.3" ;;
         missing) field="KWin compile version: $VERSION" ;;
         suffix) field="$field-pf1" ;;
@@ -280,9 +324,21 @@ EOF
       printf "%s\n" "{\"type\":\"s\",\"data\":[\"$info\"]}"
       [ "$SCENARIO" != failed-reply ]
     }
+    # Seed an exact stub with the real installer, stopping before it writes the key.
+    case $SCENARIO in
+      stub-unchanged|stub-mode)
+        (SCENARIO=failed; . "$2" >/dev/null)
+        : >"$HOME/events"
+        mkdir "$stub.tmp"
+        if [ "$SCENARIO" = stub-mode ]; then
+          chmod 0600 "$stub"
+          chmod() { echo chmod >>"$HOME/events"; return 1; }
+        fi ;;
+    esac
     . "$2" >"$HOME/notes"
     case $SCENARIO in
-      older|unavailable) grep -q "next login" "$HOME/notes" ;;
+      older|unavailable|departed|bad-load) grep -q "next login" "$HOME/notes" ;;
+      stub-old|stub-unchanged|stub-dry) sh "$stub" ;;
       override) [[ ${UPGRADE_LOG[*]} == kept*plasmafusion_navigationEnabled* ]] ;;
       unrelated) [[ ${UPGRADE_LOG[*]} == changed*plasmafusion_navigationEnabled* ]] ;;
     esac
@@ -293,6 +349,13 @@ EOF
   load_count=$(grep -cx load "$home/events" || true)
   if [[ $scenario == install-* ]] && ! grep -qx 'plasmafusion_navigationEnabled=false' "$home/kwinrc"; then
     got="preference overwritten"
+  fi
+  if [[ $scenario == stub-* && $3 == "(error: 1)" ]]; then
+    [ ! -e "$home/kwinrc" ] || got="preference written"
+    grep -q "plasma-fusion-gate.sh" "$home/errors" || got="missing stub error"
+    if [ "$scenario" = stub-move ]; then
+      grep -q stale "$home/plasma-workspace/env/plasma-fusion-gate.sh" || got="old stub lost"
+    fi
   fi
   if [ "$got" = "$3" ] && [ "$load_count" = "$4" ] && [ "$events" = "$5" ]; then
     PASS=$((PASS + 1)); echo "PASS navigation $scenario: key=$got load_count=$load_count"
@@ -314,21 +377,36 @@ navigation_case absent unset unset 0 "deploy"
 navigation_case held true true 0 "deploy"
 navigation_case new-hold unset unset 0 "deploy"
 navigation_case deleted unset unset 0 "deploy check"
-navigation_case restored false true 1 "deploy check probe load"
-navigation_case unrelated unset true 1 "deploy check write probe load"
-for mismatch in older unavailable failed-reply missing suffix duplicate; do
-  navigation_case "$mismatch" unset true 0 "deploy check write probe"
+navigation_case restored false true 1 "deploy check owner probe load"
+navigation_case unrelated unset true 1 "deploy check write owner probe load"
+for invalid in no-owner failed-owner well-known bad-owner long-owner wrong-type two-owners bad-data
+do
+  navigation_case "$invalid" unset true 0 "deploy check write owner"
 done
-navigation_case match unset true 1 "deploy check write probe load"
-navigation_case four true true 1 "deploy check probe load"
-navigation_case manual-enable yes yes 1 "deploy check probe load"
+for mismatch in older unavailable failed-reply bad-probe missing suffix duplicate; do
+  navigation_case "$mismatch" unset true 0 "deploy check write owner probe"
+done
+navigation_case match unset true 1 "deploy check write owner probe load"
+navigation_case departed unset true 1 "deploy check write owner probe load"
+navigation_case bad-load unset true 1 "deploy check write owner probe load"
+navigation_case four true true 1 "deploy check owner probe load"
+navigation_case manual-enable yes yes 1 "deploy check owner probe load"
 navigation_case manual-disable Off Off 0 "deploy check"
 navigation_case first-disabled NO NO 0 "deploy check"
-navigation_case first-enabled 1 1 1 "deploy check probe load"
+navigation_case first-enabled 1 1 1 "deploy check owner probe load"
 navigation_case install-copy false '(error: 1)' 0 "copy"
 navigation_case install-mode false '(error: 1)' 0 "chmod"
 navigation_case install-move false '(error: 1)' 0 "move"
 navigation_case install-dry false false 0 "dry"
+navigation_case stub-generate unset '(error: 1)' 0 ""
+navigation_case stub-tmp unset '(error: 1)' 0 ""
+navigation_case stub-link unset '(error: 1)' 0 ""
+navigation_case stub-directory unset '(error: 1)' 0 ""
+navigation_case stub-move unset '(error: 1)' 0 "move"
+navigation_case stub-mode unset '(error: 1)' 0 "chmod"
+navigation_case stub-old unset true 1 "deploy check write owner probe load login"
+navigation_case stub-unchanged unset true 1 "deploy check write owner probe load login"
+navigation_case stub-dry unset unset 0 "dry stale"
 
 # Legacy privacy opt-outs are applied once, without enabling either notification option.
 migration_case() {
