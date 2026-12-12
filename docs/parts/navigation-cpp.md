@@ -8,6 +8,21 @@ documented in `packages/navigation-cpp/README.md`. It uses KWin's internal APIs 
 when its compiled KWin version matches the running compositor and the compositor advertises
 the required offscreen-opacity capability.
 
+## Loading the effect
+
+KWin loads the QML package before `FusionNavigationState::init()` runs. Its import can load
+the native library even when initialization would leave the effect idle. For this reason the
+[login check](gate.md) and [setup](device.md) require a tested installation and a single
+`kwin=` in the system `built-against/navigation` record matching the installed upstream KWin
+version, including the patch. Applying settings does not rebuild the library.
+
+Setup saves the enabled setting without a change notification: KWin's
+`EffectsHandler::configChanged` can load an effect on receipt of that signal. Setup asks
+KWin to load it only if the session also reports the matching version. Otherwise the next
+login checks the build again before KWin starts. These checks cannot unload code already
+mapped or prevent a manual load. Even a matching build leaves KWin's normal edges in place
+when the compositor lacks the capability below.
+
 ## Output ownership
 
 KWin creates a `QuickSceneView` for every output, but the navigation state describes one gesture

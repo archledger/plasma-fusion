@@ -4,8 +4,9 @@
 #
 # Unit tests of fusion-config.sh's config writes that must keep a user's choice, against a
 # throw-away XDG_CONFIG_HOME: the key helpers (read_key, set_key, managed_key), the hot-corner
-# step, the on-screen keyboard step, workspace step and privacy migration are taken out as
-# they are and run with the real kreadconfig6 and kwriteconfig6 (KWin's D-Bus calls are stubbed). Test tooling only, not installed; never touches the caller's configuration.
+# step, tablet navigation, on-screen keyboard, workspaces and privacy migration are taken out
+# as they are and run with the real kreadconfig6 and kwriteconfig6 (KWin and the gate are
+# stubbed). Test tooling only, not installed; never touches the caller's configuration.
 #
 #   config-keys-unit.sh BASE
 #
@@ -162,6 +163,135 @@ case_ws() {
 case_ws "the missing named workspaces are created" unset "2 Media;3 Chat;"
 case_ws "dynamic workspaces off: the same" false "2 Media;3 Chat;"
 case_ws "dynamic workspaces on: none is created (the script would remove them again)" true ""
+
+# Run both the KWin step and the later deploy. A notification for the Enabled key would
+# itself ask KWin to load the effect, even without an explicit loadEffect call.
+NAV_STEP=$BASE/navigation.sh
+{
+  grep '^GATE_.*_\(NAME\|REL\)=' "$TOOL"
+  extract say package_dir install_text
+  awk '
+    /^# Tablet navigation / { on = 1 }
+    /^# Snap-zone preview / { on = 0 }
+    /^# Esc, Tab and arrow keys / { on = 1 }
+    /^if \[ "\$WINDOWS_SET"/ { on = 0 }
+    /^# ---------- 8\. login check / { on = 1 }
+    /^notifications_unit_arg\(\)/ { exit }
+    on { print }' "$TOOL"
+} >"$NAV_STEP"
+cat >"$BASE/gate.sh" <<'EOF'
+set -euo pipefail
+case $* in
+  "deploy --dry-run") echo dry >>"$HOME/events" ;;
+  deploy)
+    echo deploy >>"$HOME/events"
+    case $SCENARIO in
+      failed) exit 1 ;;
+      new-hold) printf 'navigation\tupdate\tkey\n' >"$HOME/gate/off" ;;
+      restored|deleted)
+        rm "$HOME/gate/off"
+        if [ "$SCENARIO" = restored ]; then
+          kwriteconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled true
+        fi ;;
+    esac ;;
+  navigation-version)
+    echo check >>"$HOME/events"
+    case $SCENARIO in
+      rejected) exit 1 ;;
+      malformed) echo 6.8.4-pf1 ;;
+      *) echo "$VERSION" ;;
+    esac ;;
+  *) exit 2 ;;
+esac
+EOF
+
+navigation_case() { # SCENARIO BEFORE EXPECTED-KEY LOAD-COUNT EVENTS
+  local scenario=$1 home=$BASE/nav-$1 got events load_count
+  mkdir -p "$home/gate" "$home/data" "$home/defaults"
+  cp "$BASE/gate.sh" "$home/gate/plasma-fusion-gate.sh"
+  if [ "$scenario" != absent ]; then
+    mkdir -p "$home/data/kwin/effects/plasmafusion_navigation"
+    : >"$home/data/kwin/effects/plasmafusion_navigation/metadata.json"
+  fi
+  [ "$2" = unset ] || printf '[Plugins]\nplasmafusion_navigationEnabled=%s\n' "$2" >"$home/kwinrc"
+  case $scenario in
+    restored|deleted|held) printf 'navigation\tupdate\tkey\n' >"$home/gate/off" ;;
+    unrelated) printf 'style\tupdate\tkey\n' >"$home/gate/off" ;;
+  esac
+  : >"$home/events"
+  got=$(env -i PATH="$PATH" HOME="$home" XDG_CONFIG_HOME="$home" XDG_CONFIG_DIRS="$home/defaults" \
+    XDG_DATA_DIRS="$home/data" SCENARIO="$scenario" bash -c '
+    set -euo pipefail
+    . "$1"
+    HERE=$HOME STATE=$HOME CONFIG=$HOME DATA=$HOME/data INSTALL= HELPER_DIRS=("$HOME")
+    DRY=0 CHANGES=0 PREV_VERSION=1 CONFIG_VERSION=2
+    [ "$SCENARIO" != dry ] || DRY=1
+    case $SCENARIO in match|older) PREV_VERSION=0 ;; esac
+    export VERSION=6.8.4
+    [ "$SCENARIO" != four ] || VERSION=6.8.4.1
+    systemctl() { :; }
+    system_data_path() { return 1; }
+    config_write() { echo notify >>"$HOME/events"; kwriteconfig6 "$@"; }
+    kwriteconfig6() {
+      echo write >>"$HOME/events"
+      [ "$SCENARIO" = ignored ] || command kwriteconfig6 "$@"
+    }
+    bus() {
+      case $* in
+        "call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s plasmafusion_navigation")
+          echo load >>"$HOME/events" ;;
+      esac
+    }
+    bus_json() {
+      [ "$*" = "call org.kde.KWin /KWin org.kde.KWin supportInformation" ] || return 1
+      echo probe >>"$HOME/events"
+      [ "$SCENARIO" != unavailable ] || return 1
+      local field="KWin version: $VERSION"
+      case $SCENARIO in
+        older) field="KWin version: 6.8.3" ;;
+        missing) field="KWin compile version: $VERSION" ;;
+        suffix) field="$field-pf1" ;;
+        duplicate) field="$field\\nKWin version: 6.8.3" ;;
+      esac
+      local info="Version\\n=======\\n$field\\nQt Version: 6.12.1\\n"
+      printf "%s\n" "{\"type\":\"s\",\"data\":[\"$info\"]}"
+      [ "$SCENARIO" != failed-reply ]
+    }
+    . "$2" >"$HOME/notes"
+    case $SCENARIO in
+      older|unavailable) grep -q "next login" "$HOME/notes" ;;
+      override) [[ ${UPGRADE_LOG[*]} == kept*plasmafusion_navigationEnabled* ]] ;;
+      unrelated) [[ ${UPGRADE_LOG[*]} == changed*plasmafusion_navigationEnabled* ]] ;;
+    esac
+    kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled --default unset
+    ' _ "$LIB" "$NAV_STEP" 2>"$home/errors") || got="(error: $?)"
+  events=$(paste -sd " " "$home/events")
+  load_count=$(grep -cx load "$home/events" || true)
+  if [ "$got" = "$3" ] && [ "$load_count" = "$4" ] && [ "$events" = "$5" ]; then
+    PASS=$((PASS + 1)); echo "PASS navigation $scenario: key=$got load_count=$load_count"
+  else
+    FAIL=$((FAIL + 1))
+    echo "FAIL navigation $scenario: key=$got load_count=$load_count [$events], want $3 $4 [$5]"
+    cat "$home/errors"
+  fi
+}
+navigation_case failed unset unset 0 "deploy"
+navigation_case rejected unset unset 0 "deploy check"
+navigation_case malformed unset unset 0 "deploy check"
+navigation_case override false false 0 "deploy check"
+navigation_case ignored unset unset 0 "deploy check write"
+navigation_case dry unset unset 0 "dry"
+navigation_case absent unset unset 0 "deploy"
+navigation_case held true true 0 "deploy"
+navigation_case new-hold unset unset 0 "deploy"
+navigation_case deleted unset unset 0 "deploy check"
+navigation_case restored false true 1 "deploy check probe load"
+navigation_case unrelated unset true 1 "deploy check write probe load"
+for mismatch in older unavailable failed-reply missing suffix duplicate; do
+  navigation_case "$mismatch" unset true 0 "deploy check write probe"
+done
+navigation_case match unset true 1 "deploy check write probe load"
+navigation_case four true true 1 "deploy check probe load"
 
 # Legacy privacy opt-outs are applied once, without enabling either notification option.
 migration_case() {

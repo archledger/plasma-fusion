@@ -870,7 +870,7 @@ show() { [ "$1" = "$UNSET" ] && printf '<unset>' || printf '%s' "${1:-<empty>}";
 # Set one config key if it differs. $1 file, $2 group (nested groups separated by "/"),
 # $3 key, $4 value
 set_key() {
-  local cur g groups=() part
+  local cur g groups=() part writer=config_write
   IFS=/ read -r -a g <<<"$2"
   for part in "${g[@]}"; do groups+=(--group "$part"); done
   read_key "$1" "$2" "$3"
@@ -881,7 +881,12 @@ set_key() {
   fi
   note "$1 [${2//\//][}] $3: $(show "$cur") -> $(show "$4")"
   CHANGES=$((CHANGES + 1))
-  [ "$DRY" = 1 ] || config_write --file "$1" "${groups[@]}" --key "$3" -- "$4"
+  # KWin's EffectsHandler::configChanged loads an enabled effect. Save navigation silently
+  # for the next login; only the version-checked load below may start it in this session.
+  if [ "$1/$2/$3" = kwinrc/Plugins/plasmafusion_navigationEnabled ]; then
+    writer=kwriteconfig6
+  fi
+  [ "$DRY" = 1 ] || "$writer" --file "$1" "${groups[@]}" --key "$3" -- "$4"
 }
 
 # Older settings modules wrote one literal group instead of three nested groups.
@@ -2758,19 +2763,9 @@ for script in "${KWIN_SCRIPTS[@]}"; do
 done
 # Modal dialogs slide out of their parent (the attach script places them under its title bar).
 managed_key kwinrc Plugins sheetEnabled true true
-# Tablet navigation (TABLET2 N1): the compiled effect of the plasma-fusion-navigation package. It
-# acts only in tablet posture; the login check switches it off after a KWin or Qt update, and the
-# plugin stays idle under a KWin it was not built for. KWin's reconfigure does not load a newly
-# enabled effect: it is loaded below.
+# Tablet navigation (TABLET2 N1): wait for the login check before enabling the native effect.
 NAV_EFFECT=0
 if package_dir kwin/effects plasmafusion_navigation >/dev/null; then
-  if grep -q '^navigation[[:space:]]' "$STATE/gate/off" 2>/dev/null; then
-    # The login check switched it off after a Plasma update, not the user: its own step below
-    # (section "Login check") turns it back on; the effect is loaded there.
-    note "kwinrc [Plugins] plasmafusion_navigationEnabled: switched off by the login check (turned back on below)"
-  else
-    managed_key kwinrc Plugins plasmafusion_navigationEnabled true true
-  fi
   NAV_EFFECT=1
 else
   note "note: the tablet navigation effect is not installed (plasma-fusion-navigation); tablet posture keeps KWin's edges"
@@ -2823,9 +2818,6 @@ if [ "$DRY" = 0 ]; then
   for effect in blur overview; do
     bus call org.kde.KWin /Effects org.kde.kwin.Effects reconfigureEffect s "$effect" >/dev/null 2>&1 || true
   done
-  if [ "$NAV_EFFECT" = 1 ] && [ "$(kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled)" = true ]; then
-    bus call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s plasmafusion_navigation >/dev/null 2>&1 || true
-  fi
 fi
 if [ "$WINDOWS_SET" = 1 ]; then
   apply_dock_entry_keys claim
@@ -3182,6 +3174,51 @@ WantedBy=xdg-desktop-autostart.target
 EOF
 }
 
+navigation_held() {
+  local status=0
+  [ -e "$STATE/gate/off" ] || return 1
+  grep -q '^navigation[[:space:]]' "$STATE/gate/off" || status=$?
+  [ "$status" != 1 ] # An unreadable record cannot rule out a hold.
+}
+
+# After a package update the executable on disk can be newer than this session's KWin.
+running_kwin_matches() {
+  bus_json call org.kde.KWin /KWin org.kde.KWin supportInformation 2>/dev/null |
+    python3 -c '
+import json, sys
+reply = json.load(sys.stdin)
+info, = reply["data"]
+versions = [line for line in info.splitlines() if line.startswith("KWin version:")]
+sys.exit(0 if reply["type"] == "s" and versions == ["KWin version: " + sys.argv[1]] else 1)
+' "$1" 2>/dev/null
+}
+
+apply_navigation() {
+  local version enabled
+  if navigation_held; then
+    note "tablet navigation: skipping the effect while the login check holds it off"
+    return 0
+  fi
+  if ! version=$(bash "$GATE_ENGINE" navigation-version) ||
+    ! [[ $version =~ ^[0-9]+(\.[0-9]+){2,3}$ ]]; then
+    note "tablet navigation: no verified build for the installed KWin; skipping the effect"
+    return 0
+  fi
+  # Deploy alone restores a held key. If the user removed it, do not treat it as a new install.
+  if [ "$NAV_WAS_HELD" = 0 ]; then
+    managed_key kwinrc Plugins plasmafusion_navigationEnabled true true
+  fi
+  enabled=$(kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled) ||
+    return 0
+  [ "$enabled" = true ] || return 0
+  if running_kwin_matches "$version"; then
+    bus call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s plasmafusion_navigation \
+      >/dev/null 2>&1 || true
+  else
+    note "tablet navigation: cannot confirm KWin $version in this session; waiting for next login"
+  fi
+}
+
 say "Login check"
 if [ ! -f "$GATE_SRC" ]; then
   note "note: $GATE_SRC is missing; the login check is not installed"
@@ -3216,15 +3253,13 @@ else
   fi
   # This run is the test of the installed Plasma: record it, and turn back on what a login switched
   # off (the compiled decoration; the lock screen came back in section 6).
+  NAV_WAS_HELD=0
+  if [ "$NAV_EFFECT" = 1 ] && navigation_held; then NAV_WAS_HELD=1; fi
   if [ "$DRY" = 1 ]; then
     PF_GATE_TOOL=$HERE/fusion-config.sh PF_GATE_TESTED=$GATE_TESTED bash "$GATE_SRC" deploy --dry-run || note "warning: the login check could not read the installed versions"
   elif PF_GATE_TOOL=$HERE/fusion-config.sh PF_GATE_TESTED=$GATE_TESTED bash "$GATE_ENGINE" deploy; then
     bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
-    # A navigation effect the login check had switched off is on again: KWin's reconfigure does not
-    # load a newly enabled effect (PLASMA-68 upgrade test: enabled, not loaded until the next login).
-    if [ "$NAV_EFFECT" = 1 ] && [ "$(kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled)" = true ]; then
-      bus call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s plasmafusion_navigation >/dev/null 2>&1 || true
-    fi
+    if [ "$NAV_EFFECT" = 1 ]; then apply_navigation; fi
   else
     note "warning: the login check could not record the installed versions; the next login uses the safe fallback"
   fi
