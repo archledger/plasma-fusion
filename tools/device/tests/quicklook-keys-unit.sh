@@ -46,7 +46,7 @@ grep -q 'present-file' "$UNDO" || { echo "FAIL: the file loop was not found in f
 # The tools the step uses; nothing else of the system is in its PATH (no Dolphin of the machine).
 SYS=$BASE/sys
 mkdir -p "$SYS"
-for t in cat chmod dirname mkdir mv python3 rm stat; do
+for t in cat chmod dirname mkdir mktemp mv python3 rm stat; do
   ln -s "$(command -v "$t")" "$SYS/$t"
 done
 

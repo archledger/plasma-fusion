@@ -226,19 +226,24 @@ test ! -e "$CONFIG/plasma-workspace/env/plasma-fusion-notifications.sh"
 # the launch on stock, even where the drop-in itself could be written.
 manager_bus=$DBUS_SESSION_BUS_ADDRESS
 watch_unit=$CONFIG/$NOTIFICATIONS_WATCH_REL
+# A unique staging file bypasses any old .tmp path. Fail the actual replacement instead.
+mv() {
+  [ "${!#}" != "$blocked" ] || return 1
+  command mv "$@"
+}
 rm -f -- "$watch_unit"
-mkdir -- "$watch_unit.tmp"
+blocked=$watch_unit
 notifications_setup
 test ! -e "$dropin"
-rmdir -- "$watch_unit.tmp"
+blocked=
 notifications_setup
 test -f "$dropin"
 test -f "$watch_unit"
 printf '# edited\n' >>"$watch_unit"
-mkdir -- "$watch_unit.tmp"
+blocked=$watch_unit
 notifications_setup
 test ! -e "$dropin"
-rmdir -- "$watch_unit.tmp"
+blocked=
 notifications_setup
 test -f "$dropin"
 
@@ -256,8 +261,8 @@ test -L "$CONFIG/$NOTIFICATIONS_WANTS_REL"
 
 # A drop-in that cannot be rewritten is removed rather than left to admit the copy as before.
 printf '# an older drop-in\n' >>"$dropin"
-mkdir -- "$dropin.tmp"
+blocked=$dropin
 notifications_setup
 test ! -e "$dropin"
-rmdir -- "$dropin.tmp"
+unset -f mv
 printf 'PASS per-launch environment, exact selector output, stop step, fallback, foreign unit, dry-run, manager fencing and unit write failures\n'
