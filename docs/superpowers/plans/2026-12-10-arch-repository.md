@@ -1949,10 +1949,10 @@ archledger/plasma-fusion-full-arch (new):
   - 6 unless `curl -fsSL …/releases/latest/download/set.json` reports set R within 5 tries,
     10 s apart.
   - It keeps the newest 10 `live-*` releases and deletes older ones with `--cleanup-tag`.
-- Produces: `bin/promote.sh --repo OWNER/NAME --set N --keys-dir DIR --extra-versions XFILE
-  --approval AFILE [--first-promote N] OUTDIR`. It publishes the tested binaries without
-  rebuilding. XFILE holds `NAME VERSION` lines (or `NAME -` when absent)
-  for every package in the set's `linked`, read from `[extra]` just before.
+- Produces: `bin/promote.sh --repo OWNER/NAME --set N --keys-dir DIR --approval AFILE
+  [--first-promote N] OUTDIR`. It publishes the tested binaries without rebuilding.
+  Under `arch-repo-publish`, repeat all of Task 11 rule 2 on fresh state before any key
+  access. The watch's earlier decision and probe results cannot authorize signing.
   - **Where the packages come from** (pre-flight R7). It reads `set-N.json` from the
     `candidates` release, then downloads the `set-N` artifact of the build run its `run_url`
     names (`gh run download <id> -R OWNER/NAME -n set-N -D DIR`). It never takes the release's
@@ -1964,10 +1964,6 @@ archledger/plasma-fusion-full-arch (new):
     (`set N was built for a throwaway trial`), before any key is imported.
 
   Then run these checks before signing:
-  - **What the set links is in `[extra]`** (spec B, e2429500): `link_gaps(set-N.json, XFILE)`
-    must have no `behind` and no `past`. Otherwise it exits 9 with each package, the version
-    linked and the version `[extra]` has. This repeats the watch's rule-2 check, because
-    `[extra]` can move between the decision and the promotion.
   - `verify-tag.py` for the set's kwin tag (`v<X.Y.Z>-pf<N>`, the name its manifest recorded)
     and its Plasma Fusion tag. Each must be signed by the owner and point at the commit the set
     was built and tested from (spec A: "the owner signs the release tag on that same commit"),
@@ -1981,8 +1977,24 @@ archledger/plasma-fusion-full-arch (new):
     request, static PKGBUILD at the Plasma Fusion commit, package metadata, digests and
     empty `approval`. Preserve those checks if the workflow's image pin has since changed.
 
-  - **Approval evidence (R17).** Require a candidate for exactly N. Independently derive
-    Task 11 rule 1's complete requirements from its verified sources and current live.
+  - **Refresh eligibility.** Require candidate C for exactly N. Resolve `plasma-fusion-full`
+    against fresh `[extra]` using C's archived `set-N.db`, not the current candidates alias.
+    Require the database to match C and `resolve.sh` to report `ok`.
+    - For C and current live if present, load each set's `records.tsv` at its own recipes
+      commit. Query `arch-versions.sh --target extra --allow-missing` for the union of
+      `plasma-workspace`, Qt modules, linked packages and `exact` and `ignore` row packages,
+      even if unlinked. Refuse failed or incomplete probes, missing tables or records and
+      absent versions (`NAME -`). Do not let `stale_records` skipping `None` imply a match.
+    - Require `link_gaps(C, extra_versions)` to have neither `behind` nor `past` (exit 9
+      with each mismatched package and both versions). Require `plasma-workspace` at least
+      `C.pins.plasma` by `vercmp` and `stale_records(C, table(C), extra_versions) == []`.
+    - If live exists, resolve it again against `[extra]`. Require `N > live.set` and either
+      different sources, confirmed unsatisfied dependencies or conflicts on live, or
+      `stale_records(live, table(live), extra_versions)` nonempty. Probe errors do not
+      qualify. Only verified absence of live allows the explicit first-set path below;
+      it still requires every candidate check.
+  - **Approval evidence (R17).** Independently derive Task 11 rule 1's complete requirements
+    from C's verified sources and current live.
     `--approval` carries the watch's proposed evidence, never the list of checks to perform.
     - With live, require `N > live.set` and no `--first-promote`. With no live, require the
       owner's explicit `promote_set` passed as `--first-promote N` matching the candidate.
@@ -2035,13 +2047,19 @@ archledger/plasma-fusion-full-arch (new):
     run twice, once for the fork's tag and once for Plasma Fusion's (fake `verify-tag.py`
     failing for that tag exits 8, before any key is imported),
     `check_promote_refuses_when_extra_lacks_a_linked_version` (set links `kconfig 6.33.0`;
-    XFILE has `kconfig 6.32.0`, giving exit 9 before any key is imported; with `kconfig 6.33.0`
-    the run goes on),
+    the fresh probe gives `6.32.0`, so exit 9 before key access; `6.33.0` passes this check),
     `check_promote_records_the_approving_statuses` (only independently verified entries;
     the rest of `set.json` equals the artifact's),
     `check_promote_refuses_a_status_gone_or_changed` (missing, superseded by failure,
     wrong set, changed URL or timestamp, future or at least 90 days old: exit 11 before
     key access).
+  - `promote-unit.sh`: `check_promote_rechecks_unlinked_requirements` starts with an
+    eligible set built for Plasma 6.8.5. After the watch decision, change only unlinked
+    `plasma-workspace` from 6.8.5 to 6.8.4. Resolution still says `ok` and every link
+    matches. Repeat with only an unlinked `exact` package changing under C's own table.
+    Also cover a missing probe row, failed resolution from `set-N.db` despite a working
+    current alias, and same-source live recovering before promotion. Require each case
+    to fail and assert neither key lookup nor `sign-set.sh` ran.
   - `check_promote_requires_complete_approval`: use distinct commits on first promotion.
     Require the matching explicit set, three Arch successes for N and two Fedora successes.
     Reject missing or mismatched first-set selection, including when all statuses pass.
@@ -2152,6 +2170,8 @@ archledger/plasma-fusion-full-arch (new):
        set, say), emit `Report(approval-expired-<set>)` naming each lane and commit to rerun.
        C is not promoted until the lane reruns, so it does not wait unnoticed (pre-flight R17).
   2. **Promote C** when all of these hold:
+     - all required probes, recipe tables, records and versions for C and any live set are
+       complete. Task 10 repeats these checks under `arch-repo-publish` before key access;
      - C is a repository-key candidate (`signing=repo`), approved, with its `set-<R>` artifact
        still there and `candidate_resolution[C.set]` `ok`. It need not be current in its
        database (R7);
@@ -2303,10 +2323,9 @@ archledger/plasma-fusion-full-arch (new):
   - `promote`: `archlinux:base` (pacman for `arch-versions.sh` and `repo-add`), `environment:
     repo-signing`, group `arch-repo-publish`. Permissions `contents: write`, `attestations:
     read` (`verify-provenance.sh`) and `actions: read` (`gh run download` and the runs API;
-    pre-flight R8). It runs
-    `arch-versions.sh --target extra --allow-missing` over the set's `linked` names again into
-    `--extra-versions`, writes the decision's `Promote.approval` to the `--approval` file, then
-    runs `promote.sh` and `publish-live.sh` in that group. Only for the owner's explicit
+    pre-flight R8). Write `Promote.approval` to AFILE. In that group run `promote.sh` with
+    `--set N --approval AFILE` to refresh and recheck all rule 2 inputs before key access.
+    Run `publish-live.sh` only on success, still in that group. Only for the owner's explicit
     first `promote_set=N`, pass `--first-promote N` to the former and `--first` to the latter.
     Require verified absence of live and the same N throughout.
   - `report`: `issues: write`.
