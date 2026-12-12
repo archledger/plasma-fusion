@@ -375,13 +375,19 @@ the task named in brackets.
      privately and compare navigation's `kwin=` with KWin's upstream version. Keep the host's
      repository section, trusted key and installer restore record until step 5. That record
      must survive removal of the metapackage and its `/usr/share/plasma-fusion/full-profile`.
+     Before stopping Plasma, starting a transaction or changing the host, compare each
+     staged file's `pkgver` with its installed counterpart's using `vercmp`, without `pkgrel`.
+     If any is older, refuse restore. Show both versions, leave the full profile intact and
+     tell the user to retry `--full-restore` with a fresh clean build once the AUR offers
+     all seven at matching or newer `pkgver`.
   2. Keep Plasma stopped through the swap and verification. Configure a libalpm handle for
      the target root and its package database. Exclude the full repository (in production
      `[plasma-fusion-full]`, in the lane its candidates section) only from this handle's
      sync repositories. Honour pacman's architecture, mirrors, signature policy, hooks
      and package protections. Refresh with `alpm_db_update` before `alpm_trans_init(handle, 0)`.
      Under the transaction lock, require the build's Arch repository order and database
-     digests or stop and rebuild. Read the installed set's bounded and conflict-held names
+     digests or stop and rebuild. Reread installed versions and repeat step 1's `pkgver`
+     check before queuing any changes. Read the installed set's bounded and conflict-held names
      from the metapackage, not today's group membership.
   3. Queue exactly `plasma-fusion-full` and `kwin-fusion` from the local database with
      `alpm_remove_pkg`. Look up `kwin` and each installed held member by exact name with
@@ -432,6 +438,11 @@ the task named in brackets.
   Assert no installed package changes before commit. Check retained recovery data and
   diagnostics at each failure, including partial changes. A mock or a pair of pacman
   transactions cannot qualify this path.
+  With full `0.9.1-157` installed, reject a successful stock build of `0.9.0-1` before
+  stopping Plasma, refreshing host databases or starting a transaction. Check the retry
+  message and unchanged host. Advance the installed `pkgver` past the staged one between
+  preflight and lock and require refusal before prepare. From the original state, retry with
+  `0.9.1-1` and `0.9.2-1` separately and require the single verified swap in both cases.
 - **The login check reads KWin through `pacman -Q`, which kwin-fusion breaks** (checked on
   plasma-fusion `main` `99d48213`, read-only):
   - `plasma-fusion-gate.sh` queries `pacman -Q` over its package list (`:82`, queried at
@@ -2212,20 +2223,26 @@ archledger/plasma-fusion-full-arch (new):
   still be only in testing.
 - Produces: `gather.state(now: datetime, first_promote: int | None) -> WatchState`, with:
   - `live: Manifest | None`; `live_previous: Manifest | None`, the newest `live-<P>` release
-    older than live (rule 4's report); `candidates: dict[int, Manifest]`, every `set-*.json`
-    on `candidates`; `current: dict[str, int]`;
-  - `artifact_ok: dict[int, bool]`: for each repository-key candidate verify Task 9's
-    signed `artifact-<R>.json` and both snapshot hashes. Query
-    `repos/OWNER/NAME/actions/artifacts/<artifact_id>` by the signed ID alone. Confirmed
-    loss or expiry gives false (R7). True requires an unexpired artifact and matching
-    metadata and original attempt as in Task 10. Never search by name or substitute a
-    rerun. Report missing or invalid bindings and require a fresh verified candidate.
-    Exclude such sets and throwaways from promotion, rebuild and hold decisions. Failed
-    queries block the check; they do not establish expiry;
+    older than live (rule 4's report); `current: dict[str, int]`;
+  - `candidates: dict[int, Manifest]`: inspect every `set-*.json` on `candidates`. Skip
+    throwaways. Keep only repository-key candidates with a verified Task 9 binding: check
+    `artifact-<R>.json` with the pinned repository key, including the signed request and
+    both snapshot hashes. If a complete inventory confirms a missing binding or verification
+    proves it invalid, keep only the set number and reason in
+    `binding_errors: dict[int, str]`. Neither rejected sets nor throwaways may supply build
+    inputs, authorize promotion, hold a move or count as a matching candidate in any rule;
+  - `artifact_ok: dict[int, bool]`: for each verified binding query
+    `repos/OWNER/NAME/actions/artifacts/<artifact_id>` by the signed ID alone. True requires
+    an unexpired artifact and matching metadata and original attempt as in Task 10. Only
+    confirmed expiry or loss gives false: retain C and check its owner tags for rule 7,
+    even after its run and statuses age out. Never search by name or substitute a rerun.
+    API errors and inconclusive results block decisions; they prove neither expiry nor
+    a missing or invalid binding. Only consider C in rules 1, 2, 2a and 7a when
+    `artifact_ok[C.set]` is true;
   - `live_resolution`: `Resolution(ok, unsatisfied)` against `[extra]` if live exists, else
     `None`; `first_promote` is the explicitly selected first set number or `None`;
-  - `candidate_resolution: dict[int, Resolution]` for every candidate whose artifact is still
-    there, each resolved from its own `set-<R>.db` (saved as `c<R>.db` in a `file://`
+  - `candidate_resolution: dict[int, Resolution]` only for candidates with `artifact_ok` true,
+    each resolved from its own `set-<R>.db` (saved as `c<R>.db` in a `file://`
     repository), so a set that has left its database still resolves. `unsatisfied` holds the
     `unsatisfied` and `conflict` strings that `resolve.sh` prints;
   - `records_table: dict[str, list[RecordRow]]`, keyed by recipes commit. For live if present
@@ -2247,7 +2264,9 @@ archledger/plasma-fusion-full-arch (new):
   - `tags: dict[tuple[str, str, str], TagCheck]`, from `tags.verify_tag` for each set's kwin and
     Plasma Fusion `(repo, tag, commit)`. Tags are read from the manifest, or derived from the
     candidate branch name;
-  - `branches: list[Branch(name, commit, fork_ci_ok)]`;
+  - `branches: list[Branch(name, commit, fork_ci_ok)]`; `discovery_floor: str | None`:
+    live's fork version, else the newest set's independently verified fork version, else
+    `None`. Never take it from a rejected manifest or fall back to an older set;
   - `pf_release: Source`, `runs: list[Run]`, `recipes_ref: str`, `open_reports: set[str]`.
     Keep each relevant `build.yml` run's title, status, conclusion, creation time, run
     number and attempt. Recovery needs the latest terminal result by run and attempt, not
@@ -2310,9 +2329,9 @@ archledger/plasma-fusion-full-arch (new):
         cannot hold there.
       - **any `past`:** `[extra]` has moved beyond what C links and will not come back. Emit
         `Build(candidate)` of C's three commits, target `extra`, and `Report(relink-<set>)`
-        naming the packages. Nothing is emitted when a candidate with the same commits whose
-        `link_gaps` against `[extra]` is empty already exists. The new set reaches live only
-        through rule 1, with a new Arch lane and the owner's tags.
+        naming the packages. Emit nothing if a candidate with `artifact_ok` true, the same
+        commits and tag inputs and no link gaps against `[extra]` exists. The new set reaches
+        live only through rule 1, with a new Arch lane and the owner's tags.
   3. **Live resolves `ok`:** no new KWin and no Qt, series or other-move action. This is the
      Plasma bugfix case; record moves are rule 7a.
   4. **Live unsatisfied, `classify == "qt"`, nothing promoted:** `Build(rebuild)` from live's
@@ -2341,22 +2360,32 @@ archledger/plasma-fusion-full-arch (new):
   6. **`classify == "other"`:** `Build(candidate)` from live's sources and recipes, target
      `extra`, and `Report(other-move)` naming the unsatisfied dependencies. Rule 1's
      same-source case then promotes it after its Arch lane.
-  7. **Approved sources whose set cannot be promoted** (pre-flight R7): `Build(candidate)` of
-     C's three commits, target `extra`, and `Report(relane-<set>)`, for an approved set C when
-     all of these hold:
-     - C would be an update: C is not live, its sources are not live's, and its fork or Plasma
-       Fusion version is newer than live's (vercmp). With no live set, every approved set;
-     - C cannot be promoted: its bound artifact has expired or is confirmed gone, or
-       `candidate_resolution[C.set]` is not `ok`, or live exists and `C.set <= live.set`
-       (Review Focus 5);
-     - no set newer than C has C's three commits, so it is requested once.
+  7. **Qualify a fresh candidate** (pre-flight R7). Require a verified binding for C. If live
+     exists, C must differ from live in source commits and have a newer fork or Plasma Fusion
+     version (vercmp). With or without live:
+     - `artifact_ok[C.set]` false: require both owner tags verified on C's commits. Do not
+       require lane statuses or read the omitted `candidate_resolution`, records or link
+       gaps. The tags suffice to request a build, never to promote it.
+     - `artifact_ok[C.set]` true: require rule 1 approval and either a failed resolution
+       (`candidate_resolution[C.set]` not `ok`) or, with live, `C.set <= live.set`.
 
-     For a lost or expired artifact, C's owner tags suffice to request a rebuild. The original
-     statuses may already be gone. The rebuilt candidate goes through the lanes again.
+     Emit `Build(candidate)` from C's three commits and both tag inputs, target `extra`,
+     and `Report(relane-<set>)`, unless a newer candidate with `artifact_ok` true matches
+     those commits and tag inputs. Qualify the new set through the lanes again.
 
      A set that has only left its database is not rebuilt: rule 2 promotes it from its
      artifact. An approved set with `past` link gaps is rule 2a's; a set only `behind` waits
      and is not rebuilt.
+
+     Separately, emit `Report(binding-<R>)` for each `binding_errors` entry. Never replay
+     its manifest, recipes or run title. Continue independently from verified live for a
+     move, another verified binding under rule 2a or 7, or an eligible green head under
+     rule 8. The report must explain how to recover a still-needed request when none of
+     these supplies it (for example, a first set or a deleted or replaced branch). The
+     maintainer must dispatch `build.yml` on `main` (Plan A's **Explicit request**) with
+     independently checked commits, recipes, tags and target. Require a higher R,
+     `kind=candidate`, `signing=repo`, a verified binding and fresh qualification. First
+     publication still needs the owner's explicit `promote_set` for the new R.
   7a. **Record moves** (spec B: a same-series rebuild of unchanged source, through the lane).
       At most one Build, and `[extra]` comes first (pre-flight R6). A candidate *holds* a
       record move when all of these hold:
@@ -2407,13 +2436,16 @@ archledger/plasma-fusion-full-arch (new):
         - The style has no `exact` row since #301, so it never has a record move.
       - **Publication** is rule 2's, through rule 1's same-source approval.
   8. **Discovery:** for each eligible green `candidate/*` branch, derive the intended
-     `kwin_tag` from its name before looking for a manifest. Emit `Build(candidate)` unless
-     a candidate manifest matches the branch head, the Plasma Fusion commit (live's, else
-     `pf_release`), `recipes_ref` and both intended tag inputs, including absent versus
-     supplied `pf_tag`. `same_sources` compares commits only and cannot decide this alone.
+     `kwin_tag` from its name before looking for a manifest. Use the current branch head,
+     the Plasma Fusion commit (verified live's, else verified `pf_release`), `recipes_ref`
+     and both intended tag inputs, including absent versus supplied `pf_tag`. Emit
+     `Build(candidate)` unless a candidate with `artifact_ok` true matches those three
+     commits and both tag inputs or rule 7 already requests their relane against `extra`.
+     `same_sources` compares commits only and cannot decide this alone.
      - Only a branch whose version `X.Y.Z.pfN` is newer (vercmp) than live's kwin-fusion
        upstream version is considered. With no live set, it must be newer than the newest
-       set's; with no set at all, no branch is (pre-flight R14).
+       set's (pre-flight R14). With no set or `discovery_floor` `None`, discover nothing;
+       use the explicit request.
      - It builds from the branch head's commit. The tag name it is to get is derived from the
        branch name and need not exist.
      - The target is `kde-unstable` when the third version part is 80 or more, else `testing`.
@@ -2423,6 +2455,8 @@ archledger/plasma-fusion-full-arch (new):
      in progress. A matching failure less than 6 h old gives `Report(build-failed-<hash>)`
      instead. Normalize `recipes default` to `recipes <recipes_ref>` before comparing (R18).
      Matching commits alone must never suppress a request with different tag inputs.
+     Apply these checks to recovery too. A retained binding error is never a build trigger
+     by itself; once a verified replacement covers the request, do not dispatch it again.
   10. **Resolve** only reports the watch owns whose conditions have cleared. Reconcile
       Task 7's `build-<kind>-<target>` separately against the newest relevant terminal
       `build.yml` run and attempt for that kind and target. Close on recovery. A late success
@@ -2581,6 +2615,17 @@ archledger/plasma-fusion-full-arch (new):
     present, emits no Build.
   - `test_expired_set_is_rebuilt_after_its_statuses_aged_out`: C's artifact has expired, its
     lane statuses are 91 days old, and its owner tags are ok, so rule 7 still emits the Build.
+  - `test_relane_ignores_an_unbound_successor`: a newer matching snapshot lacks a binding.
+    With the branch gone, expect the binding report and rule 7's one `extra` request and
+    relane report from the older verified, expired C. Repeat with a green matching branch:
+    no second Build. A queued request or an available verified replacement stops redispatch.
+  - `test_bad_binding_needs_trusted_reentry`: with neither live nor a trusted floor, or with
+    the branch deleted and no verified request, expect only the binding report with explicit
+    dispatch instructions. A changed green head above live builds only its own request.
+    Selecting the rejected first set cannot promote its replacement.
+  - `test_unbound_record_move_does_not_hold`: drop the current matching set's binding in
+    the testing-only record move. Require the binding and record reports and one candidate
+    from verified live, then no Build with a verified replacement holding the move.
   - `test_live_and_older_sources_are_never_relaned`: live itself, and an approved set with an
     older fork version than live's, give no Build.
   - `test_discovery_ignores_branches_not_newer_than_live` (pre-flight R14): with live
@@ -2640,7 +2685,14 @@ archledger/plasma-fusion-full-arch (new):
     its `set-<R>.db`;
   - `test_expired_artifact_is_read_from_the_api`: the recorded ID is expired or gone,
     while the fake API offers a later attempt's same-name substitute. Expect `artifact_ok`
-    false, rule 7's rebuild for eligible sources and no promotion;
+    false and no resolution or table for C. With both owner tags but no remaining statuses,
+    pass the state to `decide`: rule 7's rebuild for eligible sources and no promotion.
+    Repeat without live, then with a bad owner tag (no relane);
+  - `test_bad_binding_does_not_block_discovery`: omit the binding, then break its signature
+    or snapshot hash. A matching manifest cannot hold a move or suppress a green branch
+    above live. Expect a report and one fresh repository-key request from rule 8. Substitute
+    bogus source and recipes commits: no lookups from them and the same request. Add a
+    verified matching set and expect no further Build. An API failure blocks all actions;
   - `test_gather_uses_bound_artifact_id`: assert the exact ID and attempt queries even
     after a rerun. Missing or stale binding, mismatched metadata and API errors must not
     select another upload, authorize promotion or count as confirmed expiry;

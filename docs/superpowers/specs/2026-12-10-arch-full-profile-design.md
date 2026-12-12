@@ -242,7 +242,13 @@ to update.
   chroot against current Arch repositories. The host's fork provides `kwin`, so a host
   build could link against it. A failed build leaves the full profile untouched. If
   stock Plasma is a series ahead, the seven target that series and the stock PKGBUILD
-  does not enforce it. Keep Plasma stopped for the swap and verification.
+  does not enforce it.
+  - Before stopping Plasma, starting a transaction or changing the host, compare each
+    stock package's `pkgver` with the installed full build's. If any is older, refuse
+    restore, show both versions and leave the full profile and recovery data intact.
+    Retry `--full-restore` from a fresh clean build when all seven AUR packages have a
+    matching or newer `pkgver`. Repeat the check under the transaction lock before queuing
+    changes. Keep Plasma stopped for the swap and verification.
   - Use one libalpm transaction with the clean build's Arch repository order and database
     snapshot. For stock `kwin` and each installed held member, take the first eligible Arch
     repository that carries that name. In testing and beta lanes this can be `[extra-testing]`
@@ -259,7 +265,8 @@ to update.
     report what remains and how to recover. A failed commit can leave partial changes.
   - Plan C must exercise that path in disposable roots with `[extra]` a series ahead, with
     newer stock KWin in a higher-priority repository and with KWin falling back to `[extra]`.
-    Include prepare, commit, verification and cleanup failures.
+    Test refusal of older stock, version drift before the lock and successful retries
+    with matching and newer stock. Include prepare, commit, verification and cleanup failures.
 - **`install.sh update`:** `pacman -Syu`.
 - **`plasma-fusion status`:** reports the profile on Arch as it does on Fedora (the `PROFILE`
   marker and the KWin's advertised capabilities).
@@ -291,10 +298,16 @@ to update.
   `full-profile/fedora` on each new fork or Plasma Fusion commit and `full-profile/arch`
   with exactly `set=<R>` on each new commit, including recipes. For unchanged sources require
   that Arch result on the fork commit. Each required context's newest status must still be
-  available, successful and less than 90 days old. Rerun an expired lane; rebuild and qualify
-  a new candidate if the bound artifact is gone or expired or the binding is missing or
-  invalid. Copy exactly the verified statuses into `approval` in the published `set.json`,
-  so the evidence survives GitHub's cleanup.
+  available, successful and less than 90 days old. Copy exactly the verified statuses into
+  `approval` in the published `set.json`, so the evidence survives GitHub's cleanup.
+  Rerun an expired lane while the verified artifact remains available.
+  - If a verified binding's artifact has expired or is confirmed lost, both owner tags
+    on the recorded commits suffice to request a fresh eligible candidate even after the
+    statuses disappear. Qualify the new set again.
+  - A confirmed missing or invalid binding cannot authorize promotion, hold a move, supply
+    build inputs or suppress a fresh build. Report it and recover from independently
+    verified rebuild or discovery inputs. Otherwise require an explicit maintainer request
+    with checked inputs. API errors block decisions and never establish loss or expiry.
 - Check each candidate against its own recipes and Arch's current Plasma, even without a live
   set. First publication requires the owner's explicit approval of that set after the lanes
   pass. All three sources count as new.
