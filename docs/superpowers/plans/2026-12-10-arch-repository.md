@@ -2349,9 +2349,14 @@ archledger/plasma-fusion-full-arch (new):
         cannot hold there.
       - **any `past`:** `[extra]` has moved beyond what C links and will not come back. Emit
         `Build(candidate)` of C's three commits, target `extra`, and `Report(relink-<set>)`
-        naming the packages. Emit nothing if a candidate with `artifact_ok` true, the same
-        commits and tag inputs and no link gaps against `[extra]` exists. The new set reaches
-        live only through rule 1, with a new Arch lane and the owner's tags.
+        naming the packages. Suppress both only for a verified repository-key candidate S
+        with the same three commits and both tag inputs, `artifact_ok[S.set]` true and no
+        link gaps against `[extra]`. S must be current in its own database or approved under
+        rule 1. Apply rule 2 to S, including `S.set > live.set` when live exists,
+        `candidate_resolution[S.set]` `ok`, complete probes, compatible Plasma and no stale
+        records. For suppression only, a current S may await approval. Without live, skip
+        the set comparison and require explicit first selection only for promotion. The new
+        set reaches live only through rule 1, with a new Arch lane and the owner's tags.
   3. **Live resolves `ok`:** no Qt, series or other-move action. This does not block a
      fork update under rule 2. Record moves are rule 7a.
   4. **Live unsatisfied, `classify == "qt"`, nothing promoted:** `Build(rebuild)` from live's
@@ -2594,6 +2599,15 @@ archledger/plasma-fusion-full-arch (new):
     gives `[Build(candidate, C's three commits, target extra), Report(relink-<C>)]` and no
     Promote. A second call, with that new candidate present and matching `[extra]`, emits no
     Build.
+  - `test_only_a_qualifying_set_suppresses_relink`: live is 157. Current 160 links
+    `kconfig 6.33.0`; `[extra]` has 6.34.0. Replaced testing set 150 matches 160's three
+    commits and both tags, has a verified available artifact and links 6.34.0. Expect
+    `[Build(candidate, 160's inputs, target extra), Report(relink-160)]`. Repeat with
+    150 approved, with live's own matching snapshot at 157 and with replaced, unapproved 158.
+    For a fork update, approved noncurrent 158 passing rule 2 suppresses both. Separately
+    keep 160 approved and make matching 161 current pending approval: no relink, even
+    without live or first selection. No first promotion either. With live, break 161's
+    resolution or make an exact record stale: both relink actions return.
   - `test_qt_move_promotion_needs_extra_to_have_what_it_links`: a Qt move, with a lane-passed
     candidate whose Qt matches the new `[extra]` but which links `kconfig 6.33.0` while
     `[extra]` has `6.32.0`. It is not promoted, and rule 4's no-lane rebuild of live's tags is
