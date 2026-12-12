@@ -10,7 +10,8 @@
 #   3. the fork without the metapackage: the three capabilities and the note that says so;
 #   4. the full profile: the pin and the fork tag from the metapackage's record;
 #   5. the full profile with the session still on the KWin from before: the note to log in again;
-#   6. the full profile under another Plasma: the note that names both versions;
+#   6. the full profile under another Plasma: the note that names both versions; an Arch pin
+#      only loses its fork suffix for the comparison when it agrees with the tag;
 #   7. an answer that never reaches the journal: said, and the support information still read;
 #   8. no KWin on the session bus: as outside a session;
 #   9. the probe KWin is given reads the properties and the function ADR 0001 names;
@@ -216,11 +217,12 @@ sleep 600 &
 KWIN_PID=$!
 trap 'kill "$KWIN_PID" 2>/dev/null || true' EXIT
 echo "$KWIN_PID" >"$T/pid"
-record() { # the metapackage's record, or none
+record() { # [PIN TAG] (default: Fedora), or none
   if [ "${1:-}" = none ]; then
     rm -f "$SHARE/plasma-fusion/full-profile"
   else
-    printf 'kwin=%s\ntag=%s\n' 6.8.2-3.fc44.pf3 v6.8.2-pf3 >"$SHARE/plasma-fusion/full-profile"
+    printf 'kwin=%s\ntag=%s\n' "${1-6.8.2-3.fc44.pf3}" "${2-v6.8.2-pf3}" \
+      >"$SHARE/plasma-fusion/full-profile"
   fi
 }
 # The compiled parts' records, as the packages install them: "kdecoration=<version>" for the
@@ -238,6 +240,8 @@ record none
 unset DBUS_SESSION_BUS_ADDRESS
 run fork
 has "1 the stock profile" "  profile: stock (the distribution's KWin)"
+has "1 the installed version is available without a session" "  installed KWin: 6.8.2"
+hasnot "1 no running version is claimed" "  running KWin:"
 has "1 where the capabilities can be seen" "the running KWin's capabilities: run this in a terminal inside your Plasma session"
 if [ -e "$T/busctl.calls" ]; then bad "1 nothing is asked of a bus outside a session"; else ok "1 nothing is asked of a bus outside a session"; fi
 
@@ -281,8 +285,49 @@ has "5 the note to log in again" "log out and in (the session still runs the KWi
 
 # 6. the full profile under another Plasma
 run fork 6.9.0
-has "6 both versions are named" "note: the full profile pins KWin 6.8.2 and the running KWin is 6.9.0"
-has "6 the way back" "install.sh --full-restore"
+has "6 both versions are named" \
+  "note: the full profile pins KWin 6.8.2 and the installed KWin is 6.9.0"
+has "6 the Fedora way back" "install.sh --full-restore"
+
+# 6a. Arch puts the fork number in pkgver, before the set's pkgrel (arch-full-stamp.sh).
+record 6.8.4.pf1-157 v6.8.4-pf1
+run fork 6.8.4
+has "6a the exact Arch pin and tag are displayed" \
+  "  profile: full (the maintained KWin fork, pinned at 6.8.4.pf1-157, fork tag v6.8.4-pf1)"
+hasnot "6a no restore advice for the matching Arch build" "the full profile pins KWin"
+record 6.8.4.1.pf12-101 v6.8.4.1-pf12
+run fork 6.8.4.1
+hasnot "6a a matching four-component version" "the full profile pins KWin"
+run fork 6.8.4
+has "6a a different fourth component still warns" \
+  "note: the full profile pins KWin 6.8.4.1 and the installed KWin is 6.8.4:"
+has "6a an Arch mismatch points to the matching package set" "same full profile set"
+hasnot "6a the Fedora restore command cannot restore Arch" "install.sh --full-restore"
+
+# 6b. A suffix alone cannot establish that this is the fork build the record names.
+for tag in v6.8.4-pf2 v6.8.3-pf1 ''; do
+  record 6.8.4.pf1-157 "$tag"
+  run fork 6.8.4
+  has "6b the tag '$tag' does not confirm this pin" "the full profile pins KWin 6.8.4.pf1 "
+  hasnot "6b an unconfirmed Arch pin is not a Fedora pin" "install.sh --full-restore"
+done
+for pin in 6.8.4.pf1 6.8.4.pf1-100 6.8.4.pf1-0101 6.8.4.pf1-157.extra 6.8.4.pf1.extra-157; do
+  record "$pin" v6.8.4-pf1
+  run fork 6.8.4
+  has "6b malformed pin '$pin' is not a match" "the full profile pins KWin"
+done
+record 6.8.4.pf0-157 v6.8.4-pf0
+run fork 6.8.4
+has "6b zero is not a fork number" "the full profile pins KWin"
+record 6.8.4.pf1-157 v6.8.4-pf1
+echo tag=v6.8.4-pf2 >>"$SHARE/plasma-fusion/full-profile"
+run fork 6.8.4
+has "6b conflicting tags are not a match" "the full profile pins KWin"
+record 6.8.4.pf1-157 v6.8.4-pf1
+echo kwin=6.8.5.pf1-157 >>"$SHARE/plasma-fusion/full-profile"
+run fork 6.8.4
+has "6b conflicting pins are not a match" "the full profile pins KWin"
+record
 
 # 7. the probe's answer never reaches the journal
 run silent
@@ -319,12 +364,17 @@ fi
 record none
 sleep 2.2
 chmod +x "$BIN/kwin_wayland"
-run fork
+built navigation kwin=6.8.2 qt=6.11.2
+run fork 6.8.3
 has "11 the stock profile" "  profile: stock (the distribution's KWin)"
+has "11 the version is the installed program's" "  installed KWin: 6.8.3"
+has "11 navigation is compared with the installed KWin" \
+  "  note: the navigation part was built against 6.8.2, KWin is 6.8.3: update or rebuild that package"
 has "11 the capabilities of the KWin that still runs" "    offscreen opacity: version 1"
 has "11 the note names the state" "note: the full profile is not installed and the running KWin still advertises the fork's capabilities:"
 has "11 the note to log in again" "log out and in (the KWin on the disk was put there after this session's KWin started, as after --full-restore)"
 hasnot "11 no note about a fork by hand" "a fork installed by hand"
+nobuilt
 
 # 12. a KWin whose start cannot be read
 rm -f "$T/pid"
@@ -421,7 +471,7 @@ built decoration kdecoration=6.8.3 qt=6.11.2
 run fork 6.8.2
 hasnot "18 rpm's answer is the one read" "the decoration part was built against"
 
-# 19. no database answers: no decoration note, though the record is older than the running KWin
+# 19. no database answers: no decoration note, though the record is older than the installed KWin
 rm -f "$T"/kdecoration-*
 dbnone
 nobuilt
