@@ -5,8 +5,9 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # The full profile on Arch, and a KWin fork that keeps pace with KDE
 
-Status: approved by the owner on 2026-12-10, open to revision if a better path is found; with the
-owner's answers to its questions. Nothing here is built yet.
+Status: approved by the owner on 2026-12-10, with clarifications from #308. The
+[repository plan](../plans/2026-12-10-arch-repository.md) is under way. The hosted trial,
+live publication and Arch installer are still pending.
 
 ## Intent
 
@@ -134,9 +135,10 @@ to update.
 - **Two repositories,** as on Copr (issue #178): a live one for users and a candidates one for test
   builds. Both are signed pacman repositories published from GitHub Actions; where they are hosted
   (release assets or Pages) is left to the builder, behind one stable `Server` URL each.
-- **Builds** run in the Arch container image fork CI already uses: against `[extra]` for the live
-  repository, and against Arch's testing repositories (`[extra-testing]`, and `kde-unstable`
-  during a beta) for candidates, so they exist before Arch moves.
+- **Builds** run in fork CI's Arch image. Direct builds for live use `[extra]`. Candidates
+  normally build ahead against Arch's testing repositories (`[extra-testing]`, and
+  `kde-unstable` during a beta). They can also build against `[extra]`, for instance when
+  Arch has already moved and the candidate needs rebuilding.
 - **Packages:** `kwin-fusion` from the fork (a candidate from its commit, a Qt rebuild from the
   owner's signed tag; see Tag day); the seven `plasma-fusion` packages built against `kwin-fusion`
   (the compiled parts link the fork, as the Fedora full build does with `--with full`); the
@@ -147,19 +149,21 @@ to update.
   depends on each of them at that exact `pkgver-pkgrel` (the scheme is left to the builder, checked
   with `vercmp`); `install.sh --full` replaces any installed stock build.
 - **Publishing when Arch moves:** a scheduled job compares Arch's `[extra]` with the Qt and Plasma
-  our live packages were built against. A candidate built ahead is promoted only once `[extra]` has
-  every package it links at the version it was built against (the build records them); while
-  `[extra]` differs, say with Frameworks still in testing, it waits, and a candidate built against
-  `[extra]` goes through the lane instead. When Arch moves Qt, it publishes the matching candidate
-  if one passed the Arch lane, else it rebuilds the live set's own source (the signed tags it was
+  our live packages were built against. Promotion requires every external package the candidate
+  links to be available in `[extra]` at the recorded upstream version (`[epoch:]pkgver`).
+  A `pkgrel`-only rebuild counts as the same version. Separate soname dependencies still catch
+  soname changes. If `[extra]` is only behind (say, Frameworks is still in testing), the
+  candidate waits. If `[extra]` has passed any linked version, rebuild the candidate against
+  `[extra]` and run the Arch lane again. When Arch moves Qt, the job publishes a matching
+  candidate if approved (D), else it rebuilds the live set's own source (the signed tags it was
   built from, never a candidate that has not passed) against the new `[extra]` (a higher `pkgrel`)
   and publishes that without a lane run, always as the complete set (`kwin-fusion`, the seven
   packages and the metapackage pinning their new releases), since a partial set cannot install: this
   exemption covers Qt moves only (owner's decision 2). A Plasma bugfix within the series needs no
   new KWin (the series pin), but parts whose built-against record names a changed Plasma library
   (the decoration's KDecoration) need a rebuild of unchanged source: like any rebuild other than
-  Qt's, it goes through the Arch lane first, as a candidate built ahead against Arch's testing
-  repositories so it is ready when Arch moves. Until it is published, the login check keeps the
+  Qt's, it goes through the Arch lane first, built ahead against testing if possible or against
+  `[extra]` once the change is there. Until it is published, the login check keeps the
   decoration off only while the new versions are not yet recorded as tested; it does not read the
   decoration's build record (#305), the same for stock users.
   A new Plasma series waits for a release that passed the lanes, and a library's new soname is
@@ -174,17 +178,24 @@ to update.
     `libQt6UiTools`, `qt6-tools`; `libQt6WaylandClient` is part of `qt6-base` 6.12), because KWin
     uses Qt's private interfaces. The compiled Plasma Fusion packages pin their own Qt
     modules the same way.
-  - The Plasma series is pinned (for 6.8: `>= 6.8.0` and `< 6.8.80`; KDE numbers the next series'
-    pre-releases from x.y.80, so 6.9's betas, 6.8.90 and 6.8.91, stay out): `kwin-fusion` with
-    versioned dependencies on the Plasma packages KWin is built against, and `plasma-fusion-full`
-    holding every installed package of Arch's `plasma` group at the series: those the set
-    depends on or the login check watches (`plasma-workspace`, which itself depends on `kwin`, so
-    `kwin-fusion` cannot; `plasma-desktop`, `aurorae`, `plasma5support`, `kdecoration` and the
-    rest) through versioned dependencies, and any other installed one through a versioned
-    conflict, which does not install it (the builder tests pacman's handling). The group's
-    members are read from Arch at build time, so no part of Plasma moves to the next series ahead
-    of the rest. Arch's
-    bugfix releases install alongside our KWin and only a new series waits for our release
+  - Judge the Plasma series on `pkgver` alone. For 6.8 the range is `>= 6.8.0` and `< 6.8.80`.
+    KDE numbers the next series' pre-releases from x.y.80, so 6.9's betas, 6.8.90 and 6.8.91,
+    stay out. In pacman's dependency bounds and conflicts, put back each member's own nonzero
+    epoch. For epoch 1 the bounds are `>=1:6.8.0` and `<1:6.8.80`. A plain conflict
+    `bluedevil>=6.8.80` would already match `1:6.8.4-1`.
+    `bluedevil>=1:6.8.80` blocks the next series instead. `print-manager` and `spectacle`
+    also carried epoch 1 on 2026-12-11.
+  - Each set records Arch's `plasma` group at build time (68 members on 2026-12-11). A member
+    Arch adds later is outside that hold until the next set includes it. `kwin-fusion`
+    replaces `kwin` and bounds the Plasma packages KWin is built against. `plasma-fusion-full`
+    bounds the members the set depends on or the login check watches, including
+    `plasma-workspace` (which itself depends on `kwin`). For the remaining members a versioned
+    conflict blocks an installed one from advancing without installing an absent one.
+  - On such a conflict, pacman 7.1.0 defaults to no. With `--noconfirm` it stops with
+    `unresolvable package conflicts detected` and removes nothing. Answering yes interactively
+    removes the metapackage and drops its group hold. `kwin-fusion` still bounds its own
+    Plasma dependencies. See C for the user message.
+  - Arch's bugfix releases install alongside our KWin and only a new series waits for our release
     (owner's decision 1). The pin does not bound the lag within the series: if a fork update is
     late and Arch moves two bugfixes ahead, pacman installs that too. The tag-day pipeline (A)
     keeps the lag at one bugfix; a bound would hold users' updates, and decision 1 chose
@@ -218,18 +229,22 @@ to update.
   pinned release; adds the repository section to `/etc/pacman.conf` with the key; installs
   `plasma-fusion-full`, which replaces `kwin` (conflicts and provides) and the stock
   `plasma-fusion` packages; records the stock KWin for the restore.
-- **`install.sh --full-restore` on Arch:** first builds stock Plasma Fusion from the AUR; only then
-  removes the repository and the key, puts stock `kwin` and stock Plasma Fusion back, and removes
-  the record. Because the full builds' `pkgrel` is deliberately higher than any AUR build's, putting
-  it back is an explicit downgrade of all seven packages (installed from the built files, which
-  pacman accepts with a warning), checked afterwards. The stock packages must be built against stock
-  KWin, not against the fork that provides `kwin` on that machine, so they are built in a clean
-  chroot from Arch's repositories before anything on the machine changes; a failed build leaves the
-  full profile as it was. Then: every one of the seven must be at an AUR `pkgrel` and `kwin` must be
-  Arch's own, or the restore stops and says what is left.
+- **`install.sh --full-restore` on Arch:** first build all seven stock Plasma Fusion packages
+  from the AUR in a clean chroot against Arch's current repositories. On the machine itself
+  the fork provides `kwin`. A failed build leaves the full profile untouched. Only then
+  remove the repository and key and make one package transaction: remove the metapackage and
+  fork, bring stock `kwin` and the installed, held `plasma` members to Arch's current versions
+  and install the seven stock builds together (an explicit downgrade at the same `pkgver`).
+  If `[extra]` is a series ahead, the seven already target that series and the stock PKGBUILD
+  does not enforce it. They must never run on the old series. Remove the restore record and
+  check the result, including Arch's own `kwin` and an AUR `pkgrel` for all seven. On failure,
+  say what is left. The installer plan chooses the mechanics and tests the series-ahead case.
 - **`install.sh update`:** `pacman -Syu`.
 - **`plasma-fusion status`:** reports the profile on Arch as it does on Fedora (the `PROFILE`
   marker and the KWin's advertised capabilities).
+- Both the installer and `plasma-fusion status` must tell full-profile users: if `pacman -Syu`
+  asks `Remove plasma-fusion-full? [y/N]`, answer **no**. Wait for a matching set. Answering
+  yes drops the group hold described in B.
 
 ### D. Qualification (ADR 0001's gates)
 
@@ -246,6 +261,12 @@ to update.
   must support still comes with a Plasma Fusion release.
 - **Rebuild** (owner's decision 2): unchanged, already-published source rebuilt against a new Qt is
   published without a lane run, as Arch rebuilds its own `kwin`.
+- **Approval evidence:** since 2026-10-01 GitHub's Actions retention setting also covers commit
+  statuses and workflow runs (at most 90 days for a public repository). Promotion needs the
+  set's build artifact and each required `full-profile/*` success still available and less than
+  90 days old. Rerun a lane whose approval expired. If the artifact expired, rebuild the
+  candidate and qualify the new set. At promotion copy the approving statuses into `approval`
+  in the published `set.json`, so the evidence survives GitHub's cleanup.
 - The first public Arch full release ships only after the lane passes and the owner approves.
 
 ## Rollout
@@ -288,8 +309,8 @@ to update.
   parts must be built against the fork.
 - An exact Qt pin and a Plasma series pin replace `IgnorePkg`.
 - A separate candidates repository, as Copr has.
-- Returning to stock (`--full-restore`) builds stock Plasma Fusion from the AUR first and swaps
-  KWin only if that build succeeded.
+- Returning to stock (`--full-restore`) builds stock Plasma Fusion first, then swaps the seven,
+  KWin and the held Plasma packages together.
 - The VM lanes run on archhost from a per-user timer or the coordinator; nothing system-wide.
 
 ## Left to the builder

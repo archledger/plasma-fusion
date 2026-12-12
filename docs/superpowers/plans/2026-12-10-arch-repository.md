@@ -38,8 +38,8 @@ holds the workflows and the only code that handles the repository key:
 (ed25519), podman, GitHub Actions with the gh CLI, Python 3 standard library (unittest),
 the `archlinux:base` and `archlinux:latest` images.
 
-**Spec:** `docs/superpowers/specs/2026-12-10-arch-full-profile-design.md`
-at commit `e2429500` (PR #302, merged as `0a463901`): section B, A's "Tag day" (what
+**Spec:** [Arch full profile](../specs/2026-12-10-arch-full-profile-design.md)
+(PR #302, merged as `0a463901`, clarified in #308): section B, A's "Tag day" (what
 candidates and live sets are built from), D's "Fork update" and "Rebuild", and rollout steps
 1–2. Sections A, C and D are separate plans; this one defines what they consume ("Interfaces
 for the other plans").
@@ -97,7 +97,7 @@ for the other plans").
 - **Workflow hygiene** (ci.md): actions pinned by full commit SHA with a version comment; a
   read-only top-level token; each job widens only what it needs; inputs reach `run:` scripts
   through `env:`, never as `${{ }}` inside a script (zizmor).
-- **Spec requirements, verbatim from A, B and D:**
+- **Spec requirements from A, B and D:**
   - **Candidate source** (A, "Tag day"): "Candidates build from the candidate branch's commit,
     which needs no tag. The release itself stays a human step: once the lanes pass, the owner
     signs the release tag on that same commit and approves. Only code under the owner's signed
@@ -116,24 +116,18 @@ for the other plans").
     every Qt module it depends on: those Arch's own `kwin` lists … and any other Qt package
     whose libraries KWin links, which a build check compares with the pins"; "the compiled
     Plasma Fusion packages pin their own Qt modules the same way".
-  - "The Plasma series is pinned (for 6.8: `>= 6.8.0` and `< 6.8.80`; KDE numbers the next
-    series' pre-releases from x.y.80, so 6.9's betas, 6.8.90 and 6.8.91, stay out):
-    `kwin-fusion` with versioned dependencies on the Plasma packages KWin is built against, and
-    `plasma-fusion-full` holding every installed package of Arch's `plasma` group at the series:
-    those the set depends on or the login check watches (`plasma-workspace`, which itself
-    depends on `kwin`, so `kwin-fusion` cannot; `plasma-desktop`, `aurorae`, `plasma5support`,
-    `kdecoration` and the rest) through versioned dependencies, and any other installed one
-    through a versioned conflict, which does not install it (the builder tests pacman's
-    handling). The group's members are read from Arch at build time, so no part of Plasma moves
-    to the next series ahead of the rest".
+  - **Plasma series:** judge membership on `pkgver` without epoch or `pkgrel`. Stamp the
+    bounds and conflicts with each member's own epoch. `kwin-fusion` bounds its own Plasma
+    dependencies. The metapackage holds the rest of the build-time group as follows:
     - The upper bound is always the series' own `X.Y.80`, never `X.(Y+1)`: 6.9's is
       `>= 6.9.0`, `< 6.9.80`.
     - **The group** is `pacman -Sgq plasma` in the build root, against the target's
       repositories. It is recorded in the manifest (`pins.plasma_group`). `kwin` is a member,
-      held by kwin-fusion instead.
+      held by kwin-fusion instead. A later addition is outside the hold until a new set
+      includes it.
     - **Depended on:** every member that kwin-fusion or any of the seven depends on, plus every
       name the login check watches (`plasma_watched`). These get `NAME>=E:X.Y.0` and
-      `NAME<E:X.Y.80`.
+      `NAME<E:X.Y.80` for a stable set. A beta set starts at the previous series' `X.Y.80`.
     - **Every other member:** `conflicts=('NAME>=E:X.Y.80')`. E is the member's own epoch,
       written only when it is not 0 (see the epoch fact below).
     - **The gate cross-check is a subset check:** every name in `DB_PACKAGES[pacman]` of
@@ -146,11 +140,10 @@ for the other plans").
     `plasma-fusion-full` depends on each of them at that exact `pkgver-pkgrel`".
   - A fork update ships "`kwin-fusion`, the seven Plasma Fusion packages rebuilt against it
     (same version, higher `pkgrel`) … and the metapackage".
-  - **Promotion waits for what a candidate links** (B, "Publishing when Arch moves"): "A
-    candidate built ahead is promoted only once `[extra]` has every package it links at the
-    version it was built against (the build records them); while `[extra]` differs, say with
-    Frameworks still in testing, it waits, and a candidate built against `[extra]` goes through
-    the lane instead."
+  - **Promotion waits for what a candidate links** (B, "Publishing when Arch moves"). Compare
+    `[epoch:]pkgver` for each external package, ignoring `pkgrel` alone. Soname dependencies
+    still apply. Build ahead against testing by default. Wait if `[extra]` is only behind;
+    if it has passed a linked version, rebuild against `[extra]` through the lane (rule 2a).
   - The Qt rebuild: "it rebuilds the live set's own source (the signed tags it was built from,
     never a candidate that has not passed) against the new `[extra]` (a higher `pkgrel`) and
     publishes that without a lane run, always as the complete set (`kwin-fusion`, the seven
@@ -160,14 +153,11 @@ for the other plans").
     late and Arch moves two bugfixes ahead, pacman installs that too. The tag-day pipeline (A)
     keeps the lag at one bugfix". Nothing in this plan bounds it either: the series pins only
     keep out the next series.
-  - "A Plasma bugfix within the series needs no new KWin (the series pin), but parts whose
-    built-against record names a changed Plasma library (the decoration's KDecoration) need a
-    rebuild of unchanged source: like any rebuild other than Qt's, it goes through the Arch lane
-    first, as a candidate built ahead against Arch's testing repositories so it is ready when
-    Arch moves. Until it is published, the login check keeps the decoration off only while the
-    new versions are not yet recorded as tested; it does not read the decoration's build record
-    (#305), the same for stock users." "A new Plasma series waits for a release that passed the
-    lanes, and a library's new soname is another rebuild through the lane."
+  - A Plasma bugfix needs no new KWin. A change to a recorded Plasma library (the decoration's
+    KDecoration) needs an Arch-lane rebuild, ahead against testing or against `[extra]` once
+    there (rule 7a). The login check holds the decoration off only until the new versions are
+    recorded as tested; it does not read the decoration's build record (#305). A new series
+    waits for a release that passed the lanes. A soname change also needs the lane.
 - **Facts checked 2026-12-10 on archhost (pacman 7.1.0):**
   - Arch's default is `SigLevel = Required DatabaseOptional` (TrustedOnly).
   - `pkgrel` must be `integer[.integer]`.
@@ -199,12 +189,8 @@ for the other plans").
       `unresolvable package conflicts detected` (`ALPM_ERR_CONFLICTING_DEPS`), removing nothing.
     - So under `--noconfirm` the conflict holds an installed member without removing
       `plasma-fusion-full`, and a conflict never installs an absent package.
-    - **Finding for the coordinator:** run interactively, the same `-Syu` asks "Remove
-      plasma-fusion-full? [y/N]", and a user who answers y removes the metapackage. kwin-fusion
-      then still holds KWin's ten Plasma depends, but the rest of the group can move to the next
-      series. The default is safe and `--noconfirm` is safe, so this is a note for plan C's
-      docs and installer messages, not a workaround here. Task 3 tests the `--noconfirm`
-      behaviour at runtime.
+    - Task 3 tests the `--noconfirm` behaviour in a fresh root. Plan C covers the interactive
+      question below.
   - **`pacman -Q` resolves provides.** `pacman -Q sh` prints `bash 5.3.20-1` with exit 0, and
     `pacman -Qq sh` prints `bash`.
     - So with kwin-fusion installed, `pacman -Q kwin` prints `kwin-fusion …` and succeeds.
@@ -307,15 +293,15 @@ the task named in brackets.
 | Pinned build inputs | **Image:** `image.ref` (dedicated repository) holds `docker.io/library/archlinux@sha256:<digest>`, and `podman build --from "$(cat image.ref)"` builds the fork's own `Containerfile.arch` on it; it is bumped by pull request. **Candidates:** always built from the candidate branch's commit, kwin and Plasma Fusion alike, which needs no tag. **Builds for live** (Qt rebuilds): only from the owner's signed tags, kwin `v<X.Y.Z>-pf<N>` and Plasma Fusion `v<A.B.C>`, checked by makepkg's `?signed` against the release key. The build stops unless each tag points at the requested, already-tested commit. **Promotion** builds nothing, and publishes only under those tags (Task 11, rule 1). | The fork's Containerfile says `FROM …archlinux:latest`; `--from` pins it without editing the fork. An image too old for Arch's current keyring fails the build loudly (reported); the fix is a digest bump. |
 | Provenance | **Build job:** `actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2`, `subject-path` set to the set's packages, with job permissions `contents: read`, `id-token: write`, `attestations: write`. **Publish job:** downloads `set-<R>` from its own run only, then `bin/verify-provenance.sh` runs before `check-set.sh` and before any key is imported. Each package needs `gh attestation verify FILE --repo <this repo> --signer-workflow <this repo>/.github/workflows/build.yml --source-ref refs/heads/main --source-digest <github.sha> --deny-self-hosted-runners --format json` to pass, plus `runInvocationURI` naming this run's id (any attempt up to this one) and a subject naming the file's name and sha256. Permission `attestations: read`. | The design's requirement, with the command checked (above). The run id is the only run-level identity the certificate carries; the artifact name binds the job. **For the owner:** the action named here is now a wrapper; upstream advises `actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2`, which gives the same SLSA provenance by default and is a one-line swap. |
 | Record moves (same-series rebuilds) | `packaging/arch/full-repo/records.tsv` in plasma-fusion maps each record key of each Arch part to its Arch package, and says whether a change of that library needs a rebuild. `exact` row (rebuild through the lane): `decoration kdecoration kdecoration`. `pinned`: every `qt` (the Qt pins). `set`: `navigation kwin` (rebuilt with the set). `ignore`: the `kf` of `style`, `settings`, `quicklook` and `copytext`. The watch compares each `exact` row of the live set's records with `[extra-testing]` and with `[extra]`. | The design names the decoration's KDecoration as needing a rebuild, so its row is `exact` even though the login check does not read that record (#305). The style's `kf` row is `ignore`. Since plasma-fusion #301 (`f423699e`) the login check keeps the style on for the same or a newer KF, so a KF move needs no style rebuild, and the monthly style rebuild is gone. The opposite case, a style built against a newer KF than `[extra]` has, is what "Linked versions" prevents at promotion. A completeness test keeps the table from missing a record. |
-| Linked versions (spec B, e2429500) | The build records, for every `NEEDED` library of every ELF file in the set, the Arch package that owns it (`pacman -Qo` in the build root) and that package's version. Libraries owned by a package in the set are left out. The manifest's `linked` holds them as `{arch package: version}`. Promotion requires `[extra]` to have each at that version. "Version" here is the **upstream version** (`epoch:pkgver`), with the pkgrel ignored. | An Arch `pkgrel` bump rebuilds the same upstream version: it carries the same interfaces, and the Qt pins already ignore pkgrel by design. Requiring the exact pkgrel would hold promotions on unrelated Arch rebuilds, which are frequent, and send candidates through the lane again for no interface change. Interface changes in a library are caught by its version, and soname changes also by the soname dependencies. A package moved from testing to `[extra]` normally keeps its pkgrel anyway. **Accepted by the owner** (pre-flight R19): "version" in the linked check means the upstream version, pkgrel ignored; the design states it at its next revision (#308). |
+| Linked versions (spec B, R19) | For each `NEEDED` library of every ELF file in the set, record the owning Arch package (`pacman -Qo` in the build root) and its `[epoch:]pkgver` in `linked`. Exclude packages in the set. Promotion requires each version in `[extra]`. | A `pkgrel` change alone does not require another lane run. Pacman still checks the soname dependencies. |
 | Recipes for a Qt rebuild | The live set's own recipes commit, not the newest `recipes.ref`. | A Qt rebuild is then truly unchanged source; new recipes reach users only through a candidate and the lanes. |
 | Failure reporting | One issue per condition, labelled `arch-repo`, in the dedicated repository. It is updated rather than repeated, and closed when the condition clears. Job summaries too, and plasma-fusion's daily watcher checks that the watch is alive. | The `plasma-watch` pattern. `GITHUB_TOKEN` can only write issues in its own repository. |
 | Debug packages | Not published; kept as a 14-day artifact. | The set stays small; no user-facing need. |
 | Key | ed25519, signing only, no expiry. The revocation certificate is kept by the owner in private storage. | With no keyring package, an expiry would break unattended `pacman -Syu`. |
 | Copr token | archledger/kwin, environment `copr-candidates`, secret `COPR_CONFIG`. | It is used by plan A's tag-day pipeline, which runs there. |
 | Trial key | A new throwaway key per trial run, made inside the publish job; the VM trusts each one. Its public half is uploaded to `candidates` as `trial-key-<R>.asc` with the set, and its fingerprint is printed in the publish job's log and summary; the trial checks the downloaded key against that fingerprint (pre-flight R9). | The trial needs no secret, and a throwaway key can never reach live (refused). |
-| Candidate target `extra` | Allowed for candidates (Plasma Fusion release candidates, other-move rebuilds, relinks after `[extra]` moved past a candidate (rule 2a), record moves already in `[extra]` (rule 7a), relanes (rule 7) and the trial). Qt rebuilds use `extra` only. | **Accepted by the owner** (pre-flight R19): the spec's "built ahead against Arch's testing repositories" is the default, not an exclusion, and those candidates must install on plain Arch. The design states it at its next revision (#308). |
-| Approval evidence and retention (pre-flight R17) | Since 2026-10-01 GitHub applies a repository's Actions retention setting (at most 90 days in a public repository) to commit statuses and workflow runs too. So the watch counts a status only while it is younger than 90 days, the set artifact's window, and a promotion copies the statuses that approved the set (repository, commit, context, state, description, target URL, time) into the published `set.json` as `approval`. | Nothing then relies on a status GitHub may already have deleted, and the live record keeps its own evidence. Approvals and the set's 90-day artifact expire together; rule 7's rebuild and a lane rerun cover that. Cost: a lane rerun for a set approved more than 90 days ago, or whose Fedora lane ran more than 90 days ago. Checked by the coordinator against GitHub's changelog of 2026-10-01 and the retention docs. |
+| Candidate target `extra` (R19) | Allowed for Plasma Fusion release candidates, other moves, relinks (rule 2a), record moves already in `[extra]` (rule 7a), relanes (rule 7) and the trial. Qt rebuilds use `extra` only. | Testing is the default for building ahead. These candidates need to install on plain Arch. |
+| Approval evidence and retention (R17) | Since 2026-10-01 GitHub's Actions retention setting also covers commit statuses and workflow runs (at most 90 days for public repositories). Promotion requires the build artifact and available approvals younger than 90 days. Copy each approving status (repository, commit, context, state, description, target URL, time) into the published `set.json` as `approval`. | A lane may have run before the build. Its evidence can expire sooner. The copy preserves the decision after GitHub deletes the original statuses. |
 | The AUR pacman hook (pre-flight R1) | Full builds do not ship it. `stamp.sh plasma-fusion` deletes the two lines of `package_plasma-fusion()` that install `plasma-fusion-rebuild.hook` and its script (`packaging/arch/PKGBUILD:82-83`). On a full machine the repository rebuilds parts, and plan C's status says so. The stock PKGBUILD keeps the hook. | On a full machine the hook's `pacman -Q kwin` answers `kwin-fusion …` through provides, and its advice (rebuild from the AUR) is refused by the metapackage's exact pins. Cost if wrong: full users lose a rebuild hint they could not act on anyway. |
 | Where a promotion takes its packages (pre-flight R7) | From the set's own build run: its `set-<R>` artifact, kept 90 days, checked against that run's attestations, and signed with the repository key at promotion. Never from the `candidates` release, whose database holds one set at a time and drops the previous set's packages. A set's `set-<R>.json` and `set-<R>.db` (its database, for resolving it later) stay on `candidates`. An approved set whose artifact has expired is rebuilt as a candidate (rule 7). | A later candidate in the same database then strands nothing. Cost: a rebuild and a lane rerun after 90 days. GitHub docs (read 2026-12-11): artifacts are kept 90 days by default, a public repository can set 1 to 90 days, and the artifacts API reports `expired`. |
 | Which candidate branches discovery builds (pre-flight R14) | Only `candidate/<X.Y.Z>-pf<N>` branches whose version (`X.Y.Z.pfN`) is newer, by vercmp, than live's kwin-fusion version. With no live set, newer than the newest set's; with no set at all, none (the first set is requested explicitly, Tasks 8 and 9). | archledger/kwin keeps `candidate/6.8.3-pf1` and `candidate/6.8.4-pf1`, which the watch must not build on its first run. vercmp, checked 2026-12-11: `6.8.3.pf1` vs `6.8.4.pf1` is -1, equal versions are 0, and `6.8.4.pf2`, `6.8.4.1.pf1` and `6.8.90.pf1` vs `6.8.4.pf1` are 1. |
@@ -364,12 +350,14 @@ the task named in brackets.
 - **Plasma check before install:** `…/latest/download/set.json`, `pins.bounds` `[min, max)`,
   `pins.plasma_group` (members and versions), `pins.plasma_held_depends` (bounded by the
   metapackage's dependencies) and `pins.plasma_held_conflicts` (held by its versioned
-  conflicts). Every installed group member must be inside the series, with its own epoch.
-- **The conflict prompt** (finding above):
-  - An interactive `pacman -Syu` that meets a next-series group member asks "Remove
-    plasma-fusion-full? [y/N]".
-  - `install.sh update` runs pacman with the default kept (`--noconfirm` keeps it), and plan C's
-    docs and messages should say to answer no.
+  conflicts). Check installed members against the series without their epochs. Enforce each
+  stamped dependency and conflict with its recorded epoch. Later additions to the group have
+  no such pin in this set.
+- **The conflict prompt:** keep pacman's default in `install.sh update`. For a member held by
+  a conflict, `--noconfirm` aborts the upgrade without removing anything. Both the installer
+  and `plasma-fusion status` must say: answer **no** if an interactive `pacman -Syu` asks
+  `Remove plasma-fusion-full? [y/N]`. Answering yes drops the metapackage's group hold.
+  `kwin-fusion` still bounds its own Plasma dependencies.
 - **Record:** `/usr/share/plasma-fusion/full-profile` holds `kwin=<kwin-fusion's pacman
   version>` and `tag=v<X.Y.Z>-pf<N>`. On Arch, status's `${pin%%-*}` gives `6.8.4.pf1`, so it
   must take the upstream version from `tag=`.
@@ -377,20 +365,14 @@ the task named in brackets.
   neither `plasma-fusion-rebuild.hook` nor its script, so the swap removes the stock ones. The
   repository rebuilds parts there. Plan C's status should say so on a full machine, rather than
   name an AUR rebuild, with a test.
-- **The restore** (spec C, `e2429500`; plan C builds and tests it). Its order, verbatim: "first
-  builds stock Plasma Fusion from the AUR; only then removes the repository and the key, puts
-  stock `kwin` and stock Plasma Fusion back, and removes the record":
-  1. Build stock Plasma Fusion from the AUR in a clean chroot from Arch's repositories ("before
-     anything on the machine changes; a failed build leaves the full profile as it was").
+- **The restore** (spec C; plan C builds and tests it):
+  1. Build the seven AUR packages in a clean chroot against Arch's current repositories.
+     A failed build leaves the full profile as it was.
   2. Only then remove the `[plasma-fusion-full]` section and the repository key.
-  3. Swap `kwin-fusion` back to Arch's `kwin`, removing `plasma-fusion-full` (which depends on
-     kwin-fusion), and the seven to the AUR builds. Because full builds carry `pkgrel` ≥ 101
-     and AUR builds ≤ 99 (this plan's scheme, tested in Task 2), that is an explicit downgrade
-     of all seven, installed from the built files (`pacman -U`, which accepts a downgrade with
-     a warning).
-     - The `kwin`/`kwin-fusion` conflict asks the same default-no question as the finding
-       above, so under `--noconfirm` it aborts. Plan C removes kwin-fusion and the metapackage
-       by name rather than relying on that prompt.
+  3. In **one package transaction**, remove `plasma-fusion-full` and `kwin-fusion`, bring
+     stock `kwin` and the installed, held `plasma` members to Arch's current versions and
+     install all seven built files. At the same `pkgver` this requires an explicit downgrade
+     (full `pkgrel` ≥ 101, AUR ≤ 99). Do not rely on `--noconfirm` to accept a conflict.
   4. Remove the restore record.
   5. Check, as below.
 
@@ -400,11 +382,9 @@ the task named in brackets.
   - **A machine held on the previous series** (#308, from #302's last review round): the clean
     chroot builds against Arch's current repositories. If Arch has moved to the next Plasma
     series while the full profile still holds the machine on the previous one, the seven are
-    built against the new series. So step 3 must bring stock `kwin` and the held `plasma` group
-    to Arch's current versions together with the seven, leaving no window in which they run on
-    the old series. Plan C chooses the pacman mechanics (no single `pacman` call both upgrades
-    from the sync repositories and installs local files, so this needs checking) and tests the
-    case with a fixture whose `[extra]` is a series ahead of the installed set.
+    built against the new series. The stock PKGBUILD does not enforce that series. A separate
+    `pacman -U` could leave the seven running on the old one. Plan C chooses the transaction
+    mechanics and tests the swap with `[extra]` a series ahead of the installed set.
   - Why this plan makes it necessary: kwin-fusion provides `kwin=<version>`. So a plain
     `makepkg -s` on a full-profile machine satisfies the AUR PKGBUILD's `kwin` makedepend with
     the fork, and the navigation effect would link it.
@@ -418,6 +398,7 @@ the task named in brackets.
   - `plasma-fusion-full` and `kwin-fusion` are gone, and `kwin` is Arch's own: `pacman -Qq kwin`
     prints `kwin`, not `kwin-fusion`. `pacman -Q kwin` alone proves nothing, because it also
     answers through kwin-fusion's provides;
+  - stock `kwin` and the formerly held members are at Arch's current versions;
   - the `[plasma-fusion-full]` section and the repository key are removed.
 
   Otherwise the restore stops and says what is left. This plan offers nothing that moves a
@@ -455,8 +436,8 @@ the task named in brackets.
   - A database holds one set at a time, so a newer set replaces the one under test. A lane
     reports `set=<R>` only for the set it installed (the installed packages' `xdata =
     set=<R>`).
-  - An approved set that has left the database is still promoted, from its build run's
-    artifact, for 90 days (pre-flight R7).
+  - A set that has left the database remains eligible while its build artifact and approvals
+    are still valid (R7, R17).
 - **A Qt rebuild that refreshed a record:** while `record-refreshed-by-qt-rebuild` is open for
   live set R, the lane runs on set R from the live section and reports `full-profile/arch` `set=<R>`
   on live's kwin commit (pre-flight R15).
@@ -465,12 +446,12 @@ the task named in brackets.
 - **Result:** commit status `full-profile/arch` (`success`/`failure`, description exactly
   `set=<R>`) on each of the set's three source commits. Fedora writes `full-profile/fedora` on
   the kwin and Plasma Fusion commits.
-  - A result counts for 90 days, the retention GitHub now applies to commit statuses
-    (pre-flight R17). After that the watch rebuilds an approved set and the lanes run again.
+  - For promotion, require each result to be available and younger than 90 days. Rerun a
+    lane whose approval expired. If the artifact expired, qualify a fresh build (rule 7).
   - A promotion copies the statuses it relied on into the live `set.json` (`approval`).
 - **Same-source candidates** (record moves, other moves) are under test like any other. A
-  record-move candidate has target `testing`, so its lane VM enables Arch's testing
-  repositories. Its commits are live's, which already carry the owner's tags, so its `set=<R>`
+  record-move candidate targets `testing` for a change still in testing, or `extra` for one
+  already there. Its commits are live's, which already carry the owner's tags, so its `set=<R>`
   status on the kwin commit is the only further approval it needs.
 - **Approval:** the lanes test sets built from commits. After they pass, the owner signs
   `v<X.Y.Z>-pf<N>` (kwin) and `v<A.B.C>` (Plasma Fusion) on those same commits. The watch
@@ -1946,7 +1927,7 @@ archledger/plasma-fusion-full-arch (new):
     `check_promote_records_the_approving_statuses` (the published `set.json`'s `approval`
     equals the input, and the rest of it equals the artifact's),
     `check_promote_refuses_a_status_gone_or_changed` (a status missing, with another
-    description, or older than 90 days: exit 11, before any key is imported)
+    description, or at least 90 days old: exit 11, before any key is imported)
 - [ ] **Step 2: Run them and see them fail.**
 - [ ] **Step 3: Implement, and wire up the rebuild path.** A rebuild reaches `publish-live.sh`
   only after Task 7's publish job has run its `verify-tag.py` step for both tags. Its set is
@@ -2024,15 +2005,15 @@ archledger/plasma-fusion-full-arch (new):
   1. **Approved.** Every set C first needs an ok owner tag (`TagCheck.ok`) on its kwin commit and
      on its Plasma Fusion commit: the signed release tags, pointing at the commits C was built
      and tested from. Candidates were built from those commits before any tag existed (spec A).
-     A status counts only while it is younger than 90 days (`now - created_at`), the window in
-     which GitHub keeps it and the set's artifact lives (pre-flight R17). Then:
+     A status must still be available and younger than 90 days (`now - created_at`). Check
+     artifact availability separately (R17). Then:
      - **Other sources than live's** (all of them when there is no live set): each new kwin or
        Plasma Fusion commit also needs `full-profile/fedora` success, and each new commit
        (recipes too) `full-profile/arch` success with description `set=<C.set>`.
      - **Live's sources:** its kwin commit needs `full-profile/arch` success `set=<C.set>`;
        live's tags already point at those commits.
      - **A status that aged out:** when C's tags are ok, its artifact is still there, and a
-       status it needs exists only older than 90 days (a Fedora lane run long before the Arch
+       status it needs is at least 90 days old (a Fedora lane run long before the Arch
        set, say), emit `Report(approval-expired-<set>)` naming each lane and commit to rerun.
        C is not promoted until the lane reruns, so it does not wait unnoticed (pre-flight R17).
   2. **Promote C** when all of these hold:
@@ -2049,8 +2030,7 @@ archledger/plasma-fusion-full-arch (new):
      - C has new sources, or live does not resolve, or live has stale records against `[extra]`.
 
      With no live set, only when `first_promote == C.set`.
-  2a. **What a candidate links and `[extra]`** (spec B: "while `[extra]` differs … it waits,
-      and a candidate built against `[extra]` goes through the lane instead"), for each
+  2a. **What a candidate links and `[extra]`** (spec B, upstream versions), for each
       candidate C that can still be promoted: its artifact is still there, and it is current
       in its database or approved:
       - **`behind` only:** no Promote, and rule 2a emits no Build. C waits, and the job summary
@@ -2098,9 +2078,8 @@ archledger/plasma-fusion-full-arch (new):
        `candidate_resolution[C.set]` is not `ok`, or its `set-<R>` artifact has expired;
      - no set newer than C has C's three commits, so it is requested once.
 
-     For the expired-artifact case, C's owner tags suffice, without its statuses. Those expire
-     with the artifact by design (pre-flight R17), and the rebuilt candidate goes through the
-     lanes again.
+     For the expired-artifact case, C's owner tags suffice to request a rebuild. The original
+     statuses may already be gone. The rebuilt candidate goes through the lanes again.
 
      A set that has only left its database is not rebuilt: rule 2 promotes it from its
      artifact. An approved set with `past` link gaps is rule 2a's; a set only `behind` waits
@@ -2393,24 +2372,24 @@ archledger/plasma-fusion-full-arch (new):
   keeps one `arch-repo` issue in plasma-fusion, the plasma-watch pattern. Write the docs:
   - URLs, how sets are identified and approved, the pins, and what each Arch move does: a Qt
     move (the complete set rebuilt from the signed tags), a Plasma bugfix (no new KWin; record
-    moves through the lane, built ahead), a new series, and other moves;
+    moves through the lane, built ahead when possible), a new series, and other moves;
   - while a record move waits, the login check holds the decoration off only until the new
     versions are recorded as tested, because it does not read the decoration's record (#305);
   - candidates are built from commits, and live sets only from the owner's signed tags on the
     tested commits;
   - full builds carry no AUR rebuild hook: on a full machine the repository rebuilds parts;
   - a candidate leaves its database when a newer one arrives there, and an approved one is
-    still promoted from its build artifact for 90 days; after that it is rebuilt through the
-    lane;
-  - a candidate is promoted only once `[extra]` has every package it links at the version it was
-    built against (for example, not while the Frameworks it was built against are still in
-    testing), and otherwise waits or is rebuilt against `[extra]` through the lane;
+    still eligible while its artifact and approvals last; after artifact expiry it needs a new
+    build and qualification;
+  - promotion waits for `[extra]` to match the upstream versions of the candidate's external
+    links (for example, while Frameworks is still in testing). If `[extra]` has passed a
+    linked version, rebuild against `[extra]` through the lane;
   - within the series the lag is kept by the tag-day pipeline, not by the pins (spec B);
   - provenance: the pinned inputs, the attestations, and the stated limit ("it cannot catch a
     compromised package inside Arch's own repositories, which would affect Arch's own builds
     the same way");
-  - a live `set.json` carries the statuses that approved it (`approval`). A lane result
-    counts for 90 days, the retention GitHub applies to commit statuses (pre-flight R17);
+  - a live `set.json` carries the statuses that approved it (`approval`). For promotion a lane
+    result must be available and younger than 90 days (R17);
   - a pointer to the dedicated README.
 
   ADR 0001's channel notes and full-profile.md's fork-update rule stay with plan D (rollout
@@ -2431,7 +2410,7 @@ design at `e2429500`):
 | Two signed repositories, one stable `Server` URL each | 4, 7, 10 |
 | Builds in fork CI's Arch image | 6 |
 | Live builds against `[extra]` | 6, 11 |
-| Candidates against `[extra-testing]` and `kde-unstable` | 6, 11 |
+| Candidates against testing, `kde-unstable` or `[extra]` | 6, 11 |
 | Candidates from the candidate branch's commit (no tag needed); live built only from signed tags (the recipe checks the signature); both of the owner's tags, the fork's and Plasma Fusion's, on the tested commits | 1, 2 (`--from commit` and `--from tag` forms), 5 (`verify_tag`, `built_from`), 6 (form from `--kind`; `HEAD` against the tested commit), 7 (`verify-tag.py` before signing a rebuild), 10 (promotion checks both tags), 11 (rule 1 for every set; rule 4 from live's tags) |
 | The seven built against kwin-fusion | 6 (navigation check) |
 | The metapackage | 2 |
@@ -2448,7 +2427,7 @@ design at `e2429500`):
 | Repository-only key, never the release key | 7, 9 |
 | No secrets where source is built or scripts run; artifact check of names, versions and commits | 4 (workflow tests), 7 (`check-set.sh`) |
 | Provenance: pinned inputs (image digest; the fork and Plasma Fusion by commit for a candidate and by the owner's signed tags for a Qt rebuild; promotion checks both tags against the attested commits), an attestation per package, publish only from its own run's build job after verifying each attestation; the limit stated | 4 (`test_image_ref_is_a_digest`), 6 (attestation step, container isolation), 7 (`verify-provenance.sh`, README), 10 (promotion verifies the set's own recorded run, the intended exception: pre-flight R16), 12 (docs) |
-| `--full-restore`: build stock Plasma Fusion first in a clean chroot, only then remove the section and the key, swap kwin and the seven (explicit downgrade), remove the record, and check | plan C (interface above) |
+| `--full-restore`: build stock in a clean chroot, then swap KWin, held Plasma and all seven together | plan C (series-ahead fixture) |
 | Copr token as a secret, handled the same way | 9 (stored), plan A (use) |
 | Installer carries the armored key | 9 (file and fingerprint), plan C (embedding) |
 | Rollout 1: the trial | 8 |
@@ -2477,7 +2456,7 @@ the repository facts), where each is applied:
 | R15 a Qt rebuild that refreshes a record: kept | Decisions; plan D interface; 11 (rule 4, `test_record_refreshed_report_stays_until_the_lane_passes`) |
 | R16 promotion's run is intended | Global Constraints (Provenance); 10 (`promote.sh`) |
 | Repository facts | 2 (`RELEASING.md:140-143`, `PFV`); 8 (`v0.9.1` on `abace0c4…`, the AUR's stock 0.9.1); manifest example (`v0.9.1`) |
-| R17 statuses expire with the artifact; promotion copies them | Decisions; plan D interface; manifest (`approval`); 5 (`Approval`); 10 (`--approval`, exit 11, two tests); 11 (90-day window and the aged-out report in rule 1, `Promote.approval`, rule 7's expired case, four tests); 12 (docs) |
+| R17 time-limited approvals; promotion copies them | Decisions; plan D; `approval`; 5, 10, 11, 12 |
 | R18 the ten small items | 1 (`rules.sh`); 3 (gate path filter); 4 (`EXPECTED_JOBS`, per-job permissions, branch-policy readback, REUSE for `tests/fixtures/**/*.json`); 5 (`git gnupg`, `expect_text`); 6 (`run-name` defaults, `--pf-tag` test, per-job permissions); 7 (`lib/rules.sh`, `rules-copy-unit.sh`, hand-written attestation fixtures); 8 (`build.yml` runs the trial's test); 9 (`ci.md`); 11 (`BuildRequest.signing`, rule 9's `default`) |
 | R19 target `extra` and the upstream version, accepted | Decisions (two rows; #308) |
 
