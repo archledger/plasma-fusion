@@ -89,12 +89,9 @@ boot() { # $1 name of the results, $2 match or differ
   vm ssh "$name" "sudo rm -f /var/log/plymouth-debug.log && sudo mv $AUTOLOGIN $AUTOLOGIN.off" ||
     fail "could not set the tty1 log-in aside ($1)"
   log "reboot ($1)"
-  python3 -u "$HERE/vm_reboot.py" check "$name" 2>&1 | tee -a "$OUT/steps.log" "$OUT/$1-capture.txt" ||
-    fail "reboot failed ($1)"
   : >"$verdict" || fail "could not prepare the splash verdict ($1)"
   python3 -u "$HERE/splash-capture.py" "$H/vms/$name/qmp.sock" "$OUT/$1" --expect "$2" --verdict "$verdict" \
-    --seconds "${PF_SPLASH_SECONDS:-60}" --reset-timeout "${PF_VM_BOOT_TIMEOUT:-240}" -- \
-    bash "$HERE/vm.sh" ssh "$name" 'sudo systemctl reboot' 2>&1 |
+    --seconds "${PF_SPLASH_SECONDS:-60}" --reset-timeout "${PF_VM_BOOT_TIMEOUT:-240}" --vm "$name" 2>&1 |
     tee -a "$OUT/steps.log" "$OUT/$1-capture.txt"
   status=("${PIPESTATUS[@]}")
   [ "${status[1]}" = 0 ] || fail "could not log splash capture ($1)"

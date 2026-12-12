@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Wait out shutdown blockers, then reboot and verify the next boot ID for the SDDM lane.
 
-The splash lane runs only the inhibitor check here: it must connect to QMP before requesting
-the reboot and start capturing at RESET, well before the next boot ID is available over ssh.
+The splash lane calls checked_ssh after connecting to QMP. It starts capturing at RESET,
+well before the next boot ID is available over ssh.
 """
 
 import argparse
@@ -75,11 +75,11 @@ def wait_for_inhibitors(ssh, seconds):
     for timeout in polls(seconds):
         status, output = run([*ssh, command], timeout, capture=True)
         if status:
-            raise SystemExit(f"ListInhibitors failed: rc={status}: {output}")
+            raise RuntimeError(f"ListInhibitors failed: rc={status}: {output}")
         try:
             blockers = shutdown_blockers(output)
         except (ValueError, KeyError, TypeError) as error:
-            raise SystemExit(f"invalid ListInhibitors reply: {error}: {output}") from error
+            raise ValueError(f"invalid ListInhibitors reply: {error}: {output}") from error
         if not blockers:
             print("no shutdown blockers")
             return
@@ -87,7 +87,7 @@ def wait_for_inhibitors(ssh, seconds):
             for holder in blockers:
                 print(f"waiting for shutdown inhibitor: {holder}")
             previous = blockers
-    raise SystemExit(f"shutdown inhibitor timeout after {seconds} s: {'; '.join(previous)}")
+    raise RuntimeError(f"shutdown inhibitor timeout after {seconds} s: {'; '.join(previous)}")
 
 
 def boot_id(ssh, timeout):
@@ -122,8 +122,19 @@ def reboot(ssh, seconds):
 def timeout_seconds(name, default):
     value = os.environ.get(name, str(default))
     if not value.isdecimal() or int(value) == 0:
-        raise SystemExit(f"{name} must be a positive number of seconds")
+        raise ValueError(f"{name} must be a positive number of seconds")
     return int(value)
+
+
+def checked_ssh(name):
+    """Return the ssh command for this VM only after its shutdown blockers have cleared."""
+    ssh = ["bash", str(Path(__file__).with_name("vm.sh")), "ssh", name]
+    try:
+        wait_for_inhibitors(ssh, timeout_seconds("PF_VM_INHIBITOR_TIMEOUT", 300))
+    except (subprocess.TimeoutExpired, OSError, ValueError, RuntimeError) as error:
+        print(f"reboot check failed: {error}")
+        return None
+    return ssh
 
 
 if __name__ == "__main__":
@@ -131,10 +142,11 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=("check", "reboot"))
     parser.add_argument("name")
     args = parser.parse_args()
-    ssh = ["bash", str(Path(__file__).with_name("vm.sh")), "ssh", args.name]
+    ssh = checked_ssh(args.name)
+    if ssh is None:
+        raise SystemExit(1)
     try:
-        wait_for_inhibitors(ssh, timeout_seconds("PF_VM_INHIBITOR_TIMEOUT", 300))
         if args.action == "reboot":
             reboot(ssh, timeout_seconds("PF_VM_BOOT_TIMEOUT", 600))
-    except (subprocess.TimeoutExpired, OSError) as error:
+    except (subprocess.TimeoutExpired, OSError, ValueError) as error:
         raise SystemExit(f"reboot check failed: {error}") from error

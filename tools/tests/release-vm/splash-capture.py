@@ -10,7 +10,10 @@ it to cover the screen (the sun, a plain area left of the logo, the lower middle
 Pillow (on NixOS: nix-shell -p python3Packages.pillow).
 
   splash-capture.py QMP_SOCKET OUTDIR [--expect match|differ] [--board design/previews/Splash.webp]
-                    [--seconds 60] [--interval 0.3] [--tol 6] [--verdict FILE] -- CMD...
+                    [--seconds 60] [--interval 0.3] [--tol 6] [--verdict FILE] (--vm NAME | -- CMD...)
+
+With --vm, wait for shutdown blockers after QMP negotiation and request a normal reboot over
+ssh. With -- CMD, run the supplied command directly.
 
 OUTDIR gets frames.tsv (seconds after the reset, size, largest delta, file kept), first-match.png
 and best.png (the frames closest to the board), last.png and sheet.png (every frame, small, in
@@ -33,7 +36,7 @@ from PIL import Image, ImageStat
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from vm_reboot import request_reboot  # noqa: E402
+from vm_reboot import checked_ssh, request_reboot  # noqa: E402
 
 # The logo's circles, in the theme's 1440x900 frame (the board's coordinates at half its size)
 FRAME_REGIONS = {
@@ -194,7 +197,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("qmp")
     ap.add_argument("out")
-    ap.add_argument("cmd", nargs="+")
+    ap.add_argument("cmd", nargs="*")
+    ap.add_argument("--vm", metavar="NAME", help="wait for shutdown blockers and reboot this release VM")
     ap.add_argument("--board", default=str(HERE.parents[2] / "design/previews/Splash.webp"))
     ap.add_argument("--verdict", type=pathlib.Path)
     ap.add_argument("--expect", choices=("match", "differ"), default="match")
@@ -203,14 +207,23 @@ def main():
     ap.add_argument("--tol", type=float, default=6.0)
     ap.add_argument("--reset-timeout", type=float, default=240)
     args = ap.parse_args()
+    if bool(args.vm) == bool(args.cmd):
+        ap.error("specify either --vm NAME or -- CMD")
     if not math.isfinite(args.reset_timeout) or args.reset_timeout <= 0:
         ap.error("--reset-timeout must be a positive number of seconds")
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     board = Image.open(args.board).convert("RGB")
     q = QMP(args.qmp)
+    command = args.cmd
+    if args.vm:
+        ssh = checked_ssh(args.vm)
+        if ssh is None:
+            return 3
+        command = [*ssh, "sudo systemctl reboot"]
+    # A RESET queued while waiting for a blocker is not evidence of this request.
     requested_us = time.time_ns() // 1000
-    if not request_reboot(args.cmd):
+    if not request_reboot(command):
         return 3
     if not q.wait_reset(requested_us, args.reset_timeout):
         print(f"NO RESET: the VM did not reset within {args.reset_timeout:g} s")

@@ -47,7 +47,10 @@ case "$cmd" in
   ssh)
     case "$*" in
       *ListInhibitors*)
-        if [ "$FAULT" = blocked ] || { [ "$FAULT" = transient ] && [ "$boot" = 0 ] && [ ! -f "$V/held" ]; }; then
+        if [ -f "$V/late" ]; then
+          mv "$V/late" "$V/waiting"
+          echo '{"type":"a(ssssuu)","data":[[["shutdown:sleep","APT","Updating kernels","block",0,456]]]}'
+        elif [ "$FAULT" = blocked ] || { [ "$FAULT" = transient ] && [ "$boot" = 0 ] && [ ! -f "$V/held" ]; }; then
           touch "$V/held"
           echo '{"type":"a(ssssuu)","data":[[["sleep:shutdown","APT","Installing packages","block",0,123]]]}'
         else
@@ -172,6 +175,10 @@ class FakeQMP(threading.Thread):
                         if self.fault == "sameboot":
                             # A reset during negotiation predates the reboot request.
                             self.send_reset(client)
+                        if self.fault == "late" and not (self.home / "boot").exists():
+                            # APT starts after any check done before QMP negotiation.
+                            (self.home / "held").touch()
+                            (self.home / "late").touch()
                     client.sendall(b'{"return": {}}\n')
                     if msg["execute"] == "qmp_capabilities":
                         if self.fault == "noreset":
@@ -185,6 +192,10 @@ class FakeQMP(threading.Thread):
                         # Wait for the stand-in reboot or the client's disconnect on timeout.
                         reset = self.home / "reset"
                         while not reset.exists():
+                            if (self.home / "waiting").exists():
+                                # The first inhibitor probe has seen APT, but it hasn't cleared.
+                                self.send_reset(client)
+                                (self.home / "waiting").unlink()
                             if select.select([client], [], [], 0.01)[0]:
                                 break
                         else:
@@ -306,7 +317,8 @@ case "$*" in *20-stock-capture.txt*) [ ! -f "$PF_VM_HOME/boot" ] ;; esac
                 self.assertFalse(any("restart getty" in call for call in self.calls))
                 if fault == "negotiation":
                     self.assertNotIn("ssh sudo systemctl reboot", self.calls)
-                    self.assertIn("ListInhibitors", self.calls[-2])
+                    self.assertFalse(any("ListInhibitors" in call for call in self.calls))
+                    self.assertIn("autologin.conf.off", self.calls[-2])
                 else:
                     self.assertEqual(self.calls[-2:], ["ssh sudo systemctl reboot", "stop "])
                 self.assert_failed(result, "could not log splash capture" if fault == "logerror" else "splash capture failed")
@@ -335,6 +347,35 @@ case "$*" in *20-stock-capture.txt*) [ ! -f "$PF_VM_HOME/boot" ] ;; esac
         self.assertIn("APT", self.steps)
         self.assertIn("reboot rc=255", self.steps)
         self.assertEqual(self.boots, 3)
+
+    def test_blocker_acquired_during_negotiation(self):
+        result = self.run_lane("late")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        first = self.calls.index("ssh sudo systemctl reboot")
+        self.assertEqual(sum("ListInhibitors" in call for call in self.calls[:first]), 2)
+        self.assertIn("APT", self.steps)
+        self.assertIn("Updating kernels", self.steps)
+        self.assertIn("ignoring RESET from before the reboot request", self.steps)
+        self.assertEqual(self.steps.count("QMP RESET observed"), 3)
+        self.assertEqual(self.boots, 3)
+
+    def test_standalone_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            Image.new("RGB", (800, 600)).save(home / "stock.png")
+            qmp = FakeQMP(home / "qmp.sock", home, "none")
+            qmp.start()
+            try:
+                result = subprocess.run(
+                    [sys.executable, "-P", str(HERE / "splash-capture.py"), str(home / "qmp.sock"), directory,
+                     "--expect", "differ", "--seconds", "1", "--reset-timeout", "2", "--",
+                     "bash", "-c", 'touch "$1"', "stand-in", str(home / "reset")],
+                    capture_output=True, text=True, timeout=10,
+                    env={**os.environ, "PF_VM_HOME": directory, "PF_VM_INHIBITOR_TIMEOUT": "invalid"})
+            finally:
+                qmp.server.close()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertGreater(qmp.dumps, 0)
 
     def test_without_plymouth_before(self):
         # Arch: no Plymouth before the install; uninstall removes the one it brought.
