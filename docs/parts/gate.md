@@ -138,7 +138,9 @@ Theme apply (also the automatic light/dark switch and the quick-settings Dark ti
 user's decoration keys, so the compiled decoration comes back whenever the title bars are still a
 Plasma Fusion Aurorae theme (and the plugin is installed), written to the user file unless
 kdedefaults already names it. The drop-in comes back only when it is not there already and the
-lock-screen package is installed.
+lock-screen package is installed. If an edited override reappears during an update hold,
+the check moves it to a separate `gate/saved/<name>.reintroduced.*` file and logs its path.
+Recovery restores the first original and leaves each edited copy available.
 
 A missing plugin (added 2026-09-30 with LAYOUT-1, whose Global Themes name the compiled decoration
 in their defaults): while `org.plasmafusion.decoration` is named, by the user or by kdedefaults, and
@@ -196,7 +198,9 @@ held=lockscreen decoration
 
 When a fallback fails, `pending=` lists the affected parts separately. The `status` command
 shows them before `switched off:`. The original nine-field records stay in `gate/off` for
-retry. A saved record alone does not mean the fallback took effect.
+retry. Comments there mark pending attempts independently of the display status, so even
+if publishing `gate/status` fails the command can distinguish them from applied holds.
+Deploy reports a publication failure and returns an error.
 
 ### An untested Plasma series
 
@@ -637,7 +641,10 @@ the module. Install or rebuild `plasma-fusion-navigation` for the installed KWin
 matching set on the full profile). Repeating setup does not repeat a delivered notice for the
 same mismatch. A failed notification write is retried at login. Once the versions are tested
 and the build matches, login or `deploy` restores the saved value unless the user changed
-the key. A failed or untested deploy cannot lift the other update holds either.
+the key. Until the write succeeds, `# unwritten=navigation` in `gate/off` means the check
+does not own a later `false` chosen by the user. A successful write that cannot yet be
+verified stays pending but can still be restored. A failed or untested deploy cannot lift
+the other update holds either.
 
 The check respects immutable `kwinrc` policy on the file (`[$i]`), group (`[Plugins][$i]`)
 or key (`plasmafusion_navigationEnabled[$i]`). If policy forces an incompatible effect on,
@@ -654,6 +661,7 @@ the stock lock screen, Aurorae, Breeze or KWin's own edges from taking over on a
 An unreadable `gate/off` prevents changes to settings. An incomplete `deploy` returns failure,
 so setup skips the live load. Login still queues advice for verified fallbacks and retries
 a failed notification write even when a previous run already switched navigation off.
+An earlier lock-screen hold still counts for the same notice when only its files changed.
 
 If only some restores succeed, the check clears their holds and keeps the failed ones for
 retry, including the lock-screen drop-in and service links. During deploy, a restored drop-in

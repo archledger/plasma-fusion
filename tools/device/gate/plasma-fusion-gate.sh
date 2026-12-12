@@ -409,7 +409,7 @@ ini_edit() { # FILE OPS... (each "group<TAB>key<TAB>state")
 # its target), "kept" marks a part the user turned on again.
 RECS=() RESTORING=()
 declare -A RETRY=() PENDING=()
-RECS_CHANGED=0
+RECS_CHANGED=0 SAVED_PENDING='' NAV_UNWRITTEN=0
 valid_part() {
   case $1 in lockscreen | decoration | style | navigation | desktop | snap | attach | placement | workspaces | outline | switcher | tablet | inputmethod | powerfx | pengarage) return 0 ;; esac
   return 1
@@ -421,17 +421,27 @@ read_pending() {
     [[ $line == pending=* ]] || continue
     read -r -a parts <<<"${line#pending=}"
     for p in "${parts[@]}"; do
-      valid_part "$p" && { [ "$MODE" = status ] || rec_has "$p"; } && PENDING[$p]=1
+      # Policy can block a change without creating any undo record.
+      valid_part "$p" && ! rec_has "$p" && PENDING[$p]=1
     done
   done <"$GATE/status"
 }
 load_recs() {
-  local line f bad=0 journal
+  local line f bad=0 journal p
   [ -e "$GATE/off" ] || [ -L "$GATE/off" ] || return 0
   [ -f "$GATE/off" ] || return 1
   journal=$(cat "$GATE/off" 2>/dev/null) || return 1
   while IFS= read -r line || [ -n "$line" ]; do
-    case $line in '#'* | '') continue ;; esac
+    case $line in
+      '# pending='* | '# unwritten=navigation')
+        p=${line#*=}
+        valid_part "$p" && rec_has "$p" || continue
+        PENDING[$p]=1
+        [ "$line" != '# unwritten=navigation' ] || NAV_UNWRITTEN=1
+        SAVED_PENDING+="$line"$'\n'
+        continue ;;
+      '#'* | '') continue ;;
+    esac
     IFS=$'\t' read -r -a f <<<"$line"
     if [ ${#f[@]} -eq 9 ] && valid_part "${f[0]}" && [[ ${f[2]} =~ ^(key|dropin|link|kept)$ ]] &&
       { [ "${f[2]}" != link ] || [ "${f[3]}" = "$WANTS_REL/${UNIT[${f[0]}]-}" ]; }; then
@@ -444,7 +454,6 @@ load_recs() {
 }
 load_settings() {
   load_recs || { SUMMARY="could not read $GATE/off; no settings changed"; return 1; }
-  [ ${#RECS[@]} -eq 0 ] || read_pending
   load_ini && return 0
   SUMMARY="could not read configuration; no settings changed"
   # Do not rewrite a damaged journal or restore from an incomplete configuration.
@@ -490,16 +499,27 @@ rec_drop() { # PART
   RECS_CHANGED=1
 }
 save_recs() {
-  [ "$RECS_CHANGED" = 1 ] && [ "$DRY" = 0 ] || return 0
+  local p pending=''
+  [ "$DRY" = 0 ] || return 0
+  # Keep retry evidence with the originals, even when publishing display status fails.
+  for p in "${!PENDING[@]}"; do
+    rec_has "$p" || continue
+    if [ "$p" = navigation ] && [ "$NAV_UNWRITTEN" = 1 ]; then
+      pending+="# unwritten=navigation"$'\n'
+    else
+      pending+="# pending=$p"$'\n'
+    fi
+  done
+  [ "$RECS_CHANGED" = 1 ] || [ "$pending" != "$SAVED_PENDING" ] || return 0
   [ -d "$GATE" ] || mkdir -p "$GATE" 2>/dev/null
   if [ ${#RECS[@]} -eq 0 ]; then
     rm -f "$GATE/off" || return 1
   else
     { printf '# Plasma Fusion login check: what it switched off (part reason kind file group key before written before-effective)\n'
-      printf '%s\n' "${RECS[@]}"; } >"$GATE/off.tmp" &&
+      printf '%s\n' "${RECS[@]}" && printf '%s' "$pending"; } >"$GATE/off.tmp" &&
       mv -fT "$GATE/off.tmp" "$GATE/off" || return 1
   fi
-  RECS_CHANGED=0
+  RECS_CHANGED=0 SAVED_PENDING=$pending
 }
 
 # set_rec PART REASON FILE GROUP KEY STATE [BEFORE-EFFECTIVE]: record the user value once, then
@@ -937,6 +957,8 @@ off_tablet() {
 }
 off_navigation() {
   VERIFY_NAVIGATION=1
+  # A later user false is not ours unless the write actually succeeds.
+  if [ "$DRY" = 0 ]; then NAV_UNWRITTEN=1 PENDING[navigation]=1; fi
   set_rec navigation "$1" kwinrc Plugins plasmafusion_navigationEnabled =false
   DID+=("navigation effect plasmafusion_navigation off")
 }
@@ -1101,18 +1123,23 @@ restore_part() {
 }
 
 save_aside() { # ACTIVE SAVED
-  local file=$1 saved=$2
+  local file=$1 saved=$2 tmp
   [ -e "$file" ] || return 0
   if [ "$DRY" = 1 ]; then
     say "  would move $file to $saved"
     return 0
   fi
-  # A failed removal can leave both copies. Never overwrite the original on retry.
-  if [ -f "$saved" ]; then
-    cmp -s "$file" "$saved" || return 1
-  else
-    mkdir -p "${saved%/*}" && cp -pT "$file" "$saved.tmp" &&
-      mv -fT "$saved.tmp" "$saved" || return 1
+  # Keep the first original for restore. A different override put back during the
+  # hold must also come out of service, but its edits must survive recovery.
+  if [ -f "$saved" ] && ! cmp -s "$file" "$saved"; then
+    tmp=$(mktemp "$saved.reintroduced.XXXXXXXX") || return 1
+    mv -fT "$file" "$tmp" || { rm -f "$tmp"; return 1; }
+    say "  moved reintroduced $file to $tmp"
+    return 0
+  elif [ ! -f "$saved" ]; then
+    mkdir -p "${saved%/*}" && tmp=$(mktemp "$saved.XXXXXXXX") || return 1
+    cp -pT "$file" "$tmp" && mv -nT "$tmp" "$saved" && [ ! -e "$tmp" ] ||
+      { rm -f "$tmp"; return 1; }
   fi
   rm -f "$file" || return 1
   rmdir "${file%/*}" 2>/dev/null
@@ -1220,11 +1247,12 @@ do_writes() {
 # A run can hold one part and restore another. Save new holds before touching any keys and
 # keep the originals through the write, so an interrupted or failed restore can be retried.
 apply_changes() {
-  local p rc=0
+  local p rc=0 status_error=''
   save_recs || { SUMMARY="could not save $GATE/off; no settings changed"; return 1; }
   do_writes
   do_fileops
   if [ "$VERIFY_NAVIGATION" = 1 ] && [ "$DRY" = 0 ] && [ -z "${RETRY[navigation]-}" ]; then
+    NAV_UNWRITTEN=0
     if load_ini kwinrc && [ "$NAV_STATE" = =false ]; then
       unset 'PENDING[navigation]'
     else
@@ -1244,12 +1272,12 @@ apply_changes() {
       unset 'PENDING[$p]'
     fi
   done
-  save_recs || { SUMMARY="could not update $GATE/off after restore"; return 1; }
   for p in "${!RETRY[@]}"; do PENDING[$p]=1; done
-  write_status
+  save_recs || { SUMMARY="could not update $GATE/off after changes"; return 1; }
+  if ! write_status; then status_error="could not publish $GATE/status"; fi
   notify_holds "${1:-}"
-  if [ "$rc" != 0 ] || [ ${#RETRY[@]} -gt 0 ]; then
-    SUMMARY="could not apply all settings; kept failed changes for retry"
+  if [ "$rc" != 0 ] || [ ${#RETRY[@]} -gt 0 ] || [ -n "$status_error" ]; then
+    SUMMARY=${status_error:-"could not apply all settings; kept failed changes for retry"}
     [ ${#PENDING[@]} -eq 0 ] || SUMMARY+="; pending: ${!PENDING[*]}"
     [ ${#HELD[@]} -eq 0 ] || SUMMARY+="; switched off: ${HELD[*]}"
     [ -z "$NAV_BLOCKED" ] || SUMMARY+="; $NAV_BLOCKED"
@@ -1703,7 +1731,13 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
   STYLE_OK=1
   STYLE_ABI_WHY=''
   read_theme
-  if { part_on navigation || rec_has navigation; } && navigation_installed; then
+  if [ "$NAV_UNWRITTEN" = 1 ] && [ -z "$NAV_POLICY" ] && ! part_on navigation; then
+    # An opt-out after a failed disable belongs to the user, even on a stale build.
+    if [ "${1:-}" != protect ]; then
+      rec_drop navigation
+      unset 'PENDING[navigation]'
+    fi
+  elif { part_on navigation || rec_has navigation; } && navigation_installed; then
     navigation=1 risky=1
   fi
   if [ "$MODE" = deploy ] && [ "${1:-}" != protect ]; then
@@ -1716,16 +1750,15 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
     { [ -f "$DROPIN" ] || rec_has lockscreen; } && check_lock
   fi
   for p in "${PARTS[@]}"; do
-    # An update notice includes earlier holds. With matching packages, skip inactive
-    # parts so an incomplete read never adds a style version query.
-    if [ "${1:-}" = protect ] && [ "$p" != navigation ] && ! part_on "$p"; then
-      [ "${UPDATE_OK:-1}" = 0 ] && rec_has "$p" || continue
-    fi
     need_upd=0 need_theme=0
     case $p in
       lockscreen) [ "${LOCK_OK:-1}" = 1 ] || need_upd=1 ;;
       decoration | style | navigation | desktop) [ "${UPDATE_OK:-1}" = 1 ] || need_upd=1 ;;
     esac
+    # Count earlier holds under each part's own update rule, without probing inactive styles.
+    if [ "${1:-}" = protect ] && [ "$p" != navigation ] && ! part_on "$p"; then
+      [ "$need_upd" = 1 ] && rec_has "$p" || continue
+    fi
     # A failed or untested deploy cannot lift update holds. Check the style and navigation
     # builds now, but keep the usual login timing for the other fallbacks.
     if [ "$deploying" = 1 ] && [ "$need_upd" = 1 ]; then
@@ -1854,7 +1887,7 @@ versions_ok() {
 # ~/.local/state/plasma-fusion/gate/status for other parts (the settings module): which parts are
 # held off and whether the installed Plasma is the tested one. Written only when it changes.
 write_status() {
-  local s p pending=() vers=tested old=
+  local s p pending=() vers=tested old='' tmp
   HELD=()
   [ "$DRY" = 0 ] || return 0
   for p in "${PARTS[@]}"; do
@@ -1873,7 +1906,10 @@ write_status() {
   fi
   [ "$old" = "$s" ] && return 0
   [ -d "$GATE" ] || mkdir -p "$GATE" 2>/dev/null
-  printf '%s' "$s" >"$GATE/status.tmp" && mv -fT "$GATE/status.tmp" "$GATE/status"
+  tmp=$(mktemp "$GATE/status.XXXXXXXX") || return 1
+  printf '%s' "$s" >"$tmp" && mv -fT "$tmp" "$GATE/status" && return 0
+  rm -f "$tmp"
+  return 1
 }
 
 # A Plasma Fusion package update whose settings this account has not applied yet: fusion-config.sh
@@ -2073,12 +2109,12 @@ run_status() {
   echo "Plasma Fusion login check"
   echo "  log:      $LOG"
   if [ -f "$GATE/tested" ]; then echo "  tested:"; sed 's/^/    /' "$GATE/tested"; else echo "  tested:   no record (run tools/device/fusion-config.sh)"; fi
-  read_pending
-  [ ${#PENDING[@]} -eq 0 ] || echo "  pending: ${!PENDING[*]}"
   [ ! -f "$GATE/reload-pending" ] || echo "  user manager reload pending"
   if ! load_recs; then
     echo "  switched off: could not read $GATE/off"
   else
+    read_pending
+    [ ${#PENDING[@]} -eq 0 ] || echo "  pending: ${!PENDING[*]}"
     for r in "${RECS[@]}"; do
       [ -n "${PENDING[${r%%$'\t'*}]-}" ] || active+=("$r")
     done

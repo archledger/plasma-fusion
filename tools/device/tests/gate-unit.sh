@@ -1381,6 +1381,22 @@ mv "$H/decoration.so" "$deco"
 gate login
 check "r6: both holds clear after recovery" grep -qxF 'held=' "$S/status"
 
+make_home "$BASE/r6-mixed"
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+block_read "$H/.config/$APPLETSRC"
+navigation_build 6.7.4
+shell_dir=$H/.local/share/plasma/shells/org.plasmafusion.lockshell
+echo "// changed" >>"$shell_dir/contents/lockscreen/LockScreen.qml"
+gate login
+check "r6: partial login announces the independent lock-screen change" \
+  grep -sqF "Plasma's own lock screen" "$S/notify"
+check "r6: the same notice gives the navigation advice" grep -sqF 'rebuild' "$S/notify"
+rm -f "$S/notify"
+gate login
+check "r6: earlier lock-screen hold still counts for deduplication" [ ! -e "$S/notify" ]
+unblock_read "$H/.config/$APPLETSRC"
+
 # Two independent three-second timeouts used to exhaust the stub's four seconds before
 # any key was written. The second probe ignores TERM, as a wedged package tool might.
 make_home "$BASE/r9"
@@ -1482,6 +1498,9 @@ FAKEBIN=''
 make_home "$BASE/r10"
 S=$H/.local/state/plasma-fusion/gate
 gate deploy >/dev/null 2>&1
+saved=$S/saved/${DROPIN_REL##*/}
+mkdir -p "$S/saved"
+echo unrelated >"$saved.tmp"
 block_read "$H/.config/$APPLETSRC"
 FAKEBIN=$H/bin
 mkdir "$FAKEBIN"
@@ -1511,10 +1530,25 @@ FAKEBIN=''
 gate login
 check "r10: removal retried" [ ! -e "$H/.config/$DROPIN_REL" ]
 check "r10: the hold is active now" grep -qxF 'held=lockscreen decoration navigation' "$S/status"
+cp "$saved" "$H/original"
+for edit in first second; do
+  mkdir -p "$H/.config/${DROPIN_REL%/*}"
+  cp "$H/original" "$H/.config/$DROPIN_REL"
+  echo "# $edit edit" >>"$H/.config/$DROPIN_REL"
+  gate login
+  check "r10: protect against the $edit reintroduced drop-in" [ ! -e "$H/.config/$DROPIN_REL" ]
+  check "r10: keep the first saved original" cmp -s "$H/original" "$saved"
+done
 unblock_read "$H/.config/$APPLETSRC"
 FAKE=''
 gate login
 check "r10: rollback restores the original drop-in" [ -f "$H/.config/$DROPIN_REL" ]
+check "r10: restore the original bytes" cmp -s "$H/original" "$H/.config/$DROPIN_REL"
+check "r10: leave an unrelated staging file intact" grep -sqxF unrelated "$saved.tmp"
+for edit in first second; do
+  check "r10: retain the $edit edited copy after recovery" \
+    grep -rsqxF "# $edit edit" "$S/saved"
+done
 
 make_home "$BASE/r11"
 S=$H/.local/state/plasma-fusion/gate
@@ -1559,6 +1593,54 @@ rmdir "$H/target.pf-gate.tmp"
 gate login
 check "r11: rollback retires the failed batch without overwriting the user" navigation_enabled
 check "r11: rollback clears both active and pending records" [ ! -e "$S/off" ]
+
+for retry in immediate stale; do
+  make_home "$BASE/r11-$retry"
+  S=$H/.local/state/plasma-fusion/gate
+  gate deploy >/dev/null 2>&1
+  navigation_build 6.7.4
+  mkdir "$H/.config/kwinrc.pf-gate.tmp" "$S/status.tmp"
+  gate login >"$H/failed-write" 2>&1
+  check "r11: $retry failed disable leaves the effect on" navigation_enabled
+  check "r11: obsolete staging path cannot block pending status" \
+    grep -sqxF 'pending=navigation' "$S/status"
+  check "r11: leave the unrelated staging path alone" [ -d "$S/status.tmp" ]
+  rmdir "$H/.config/kwinrc.pf-gate.tmp" "$S/status.tmp"
+  rm -f "$S/status"
+  gate status >"$H/status"
+  check "r11: the journal alone distinguishes the failed disable" \
+    grep -qxF '  switched off: nothing' "$H/status"
+  kw kwinrc Plugins plasmafusion_navigationEnabled false
+  if [ "$retry" = stale ]; then
+    gate login
+    check "r11: never claim a user opt-out as a fallback" [ ! -e "$S/notify" ]
+  fi
+  navigation_build 6.7.5
+  gate login
+  check "r11: $retry recovery respects the user's own false" \
+    [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
+  check "r11: retire the failed attempt on $retry recovery" [ ! -e "$S/off" ]
+done
+
+make_home "$BASE/r11-unpublished"
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+navigation_build 6.7.4
+mkdir "$S/status" "$H/.config/kwinrc.pf-gate.tmp"
+gate deploy >"$H/failed-publish" 2>&1
+check "r11: diagnose a failed status replacement" \
+  grep -q 'could not publish .*status' "$H/failed-publish"
+gate status >"$H/status"
+check "r11: a publication failure cannot create a false hold" \
+  grep -qxF '  pending: navigation' "$H/status"
+rmdir "$H/.config/kwinrc.pf-gate.tmp"
+gate deploy >"$H/unpublished" 2>&1
+check "r11: publication failure alone fails deploy" [ $? != 0 ]
+check "r11: the retry really wrote false" not navigation_enabled
+rmdir "$S/status"
+navigation_build 6.7.5
+gate login
+check "r11: the gate owns its successful write even without display status" navigation_enabled
 
 make_home "$BASE/r12"
 S=$H/.local/state/plasma-fusion/gate
