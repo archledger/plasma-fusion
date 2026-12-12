@@ -166,14 +166,20 @@ already running Arch overlay. Keep that overlay running between `install` and `u
 `SERVER/trial-key-SET.asc`, the full fingerprint from that run's `publish-throwaway` log and
 the numeric set number. The trial checks the downloaded key against the log before adding it.
 
-`install` adds `[plasma-fusion-full-candidates]` with only `Server`, checks that `pacman -Sy`
-rejects the unknown key, then trusts it in the guest and installs `plasma-fusion-full` with a
-system upgrade. `update` trusts the next set's key and runs a system upgrade without a package
-target. Both check pacman's signature policy, the nine versions, KWin's provider and local
-database, the Qt and Plasma pins (including the installed login check's list and each group
-member's epoch), no newly installed group member, the full-profile record, removal of both
-rebuild files and zero crashes. `test-arch-repo-trial.py` runs these checks against a stand-in
-VM in CI. A hosted trial needs separate approval.
+`install` inserts `[plasma-fusion-full-candidates]` with only `Server` before the first active
+repository in `/etc/pacman.conf`. Otherwise a pending stock KWin upgrade can take precedence
+over the fork's replacement. An existing candidates section or no matching insertion point
+stops the trial. `pacman -Sy` must reject the unknown key before the guest imports the verified
+bytes with `pacman-key --add -`, signs the key locally and installs `plasma-fusion-full` in
+one system upgrade. `update` trusts the next set's key and upgrades without a package target.
+
+Both modes check `pacman-conf --repo-list` for candidates first, the Server and the signature
+policy before and after the transaction. They check the nine versions, KWin's provider and
+local database, the Qt and Plasma pins (including the installed login check's list and each
+group member's epoch), no newly installed group member, the full-profile record and removal of
+both rebuild files. The crash collector runs under `sudo -n` to read the system journal for
+this boot. A crash or a failed collector fails the trial. `test-arch-repo-trial.py` runs these
+checks against a stand-in VM in CI. A hosted trial needs separate approval.
 
 ## The full profile's lane
 

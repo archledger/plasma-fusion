@@ -14,7 +14,22 @@ HERE = Path(__file__).resolve().parent
 SERVER = "https://example.org/repo/releases/download/candidates"
 FPR = "AB" * 20
 OTHER = "CD" * 20
-SECTION = "\n[plasma-fusion-full-candidates]\nServer = " + SERVER
+OPTIONS = """# Test mirror settings
+[options]
+Architecture = auto
+SigLevel = Required DatabaseOptional
+
+#[core-testing]
+#Include = /etc/pacman.d/mirrorlist
+  # [plasma-fusion-full-candidates]
+"""
+REPOSITORIES = """  [core]\t
+Include = /etc/pacman.d/mirrorlist
+
+[extra]
+Server = https://mirror.example.org/$repo/os/$arch"""
+SECTION = "[plasma-fusion-full-candidates]\nServer = " + SERVER + "\n\n"
+TRIAL_CONFIG = OPTIONS + SECTION + REPOSITORIES
 
 CURL = r"""#!/bin/bash
 set -eu
@@ -55,8 +70,21 @@ provider=kwin-fusion
 if [[ $rel == 1 || $FAULT == stock || $FAULT == provider ]]; then provider=kwin; fi
 repo=plasma-fusion-full-candidates
 case "$cmd" in
-  'sudo tee -a /etc/pacman.conf') cat >>conf ;;
-  "pacman-conf --repo=$repo Server") sed -n 's/^Server = //p' conf ;;
+  "sudo -n python3 -I - /etc/pacman.conf core $repo $SERVER")
+    # Exercise the guest edit verbatim, substituting only the disposable config's path.
+    python3 -I - conf core "$repo" "$SERVER" ;;
+  'pacman-conf --repo-list')
+    if [[ $FAULT == include-only ]]; then
+      printf '%s\n' core extra
+    elif [[ $FAULT == priority && $(cat conf) == "$TRIAL_CONFIG" ||
+            $FAULT == reordered && $rel == "$TARGET" ]]; then
+      printf '%s\n' core extra "$repo"
+    else
+      awk '/^[[:space:]]*\[/ && $1 != "[options]" {gsub(/[][]/, "", $1); print $1}' conf
+    fi ;;
+  "pacman-conf --repo=$repo Server")
+    awk -v wanted="[$repo]" '/^[[:space:]]*\[/ {active = $1 == wanted}
+      active && $1 == "Server" {print $3}' conf ;;
   'pacman-conf SigLevel')
     printf '%s\n' PackageRequired PackageTrustedOnly DatabaseOptional DatabaseTrustedOnly
     if [[ $FAULT == global ]]; then echo DatabaseTrustAll; fi ;;
@@ -65,14 +93,15 @@ case "$cmd" in
     if [[ $rel != 1 && $FAULT == changed-policy ]]; then echo DatabaseNever; fi
     if [[ $FAULT == conf-error ]]; then exit 1; fi ;;
   'sudo pacman -Sy')
-    [[ ! -e trusted && $(cat conf) == "$SECTION" ]] || exit 99
+    [[ ! -e trusted && $(cat conf) == "$TRIAL_CONFIG" ]] || exit 99
     touch synced
     if [[ $FAULT == early ]]; then exit 0; fi
     if [[ $FAULT == offline ]]; then echo "error: $repo.db: timed out" >&2; exit 1; fi
     echo "error: $repo: key \"$EXPECTED\" is unknown" >&2
     echo 'error: failed to synchronize all databases (invalid database (PGP signature))' >&2
     exit 1 ;;
-  'sudo pacman-key --add')
+  'sudo pacman-key --add') echo 'No targets specified' >&2; exit 1 ;;
+  'sudo pacman-key --add -')
     [[ $rel != 1 || -e synced ]]
     [[ $(cat) == "fixture $TARGET" ]]
     echo "$TARGET" >added ;;
@@ -80,7 +109,7 @@ case "$cmd" in
     [[ $(cat added) == "$TARGET" ]]
     echo "$TARGET" >trusted ;;
   'sudo pacman -Syu --noconfirm'*)
-    [[ $(cat trusted) == "$TARGET" && $(cat conf) == "$SECTION" ]]
+    [[ $(cat trusted) == "$TARGET" && $(cat conf) == "$TRIAL_CONFIG" ]]
     target=''
     if [[ $rel == 1 ]]; then target=' plasma-fusion-full'; fi
     [[ $cmd == "sudo pacman -Syu --noconfirm$target" ]]
@@ -161,8 +190,8 @@ case "$cmd" in
     if [[ $rel == 1 && $FAULT != no-script || $FAULT == script ]]; then
       echo /usr/share/libalpm/scripts/plasma-fusion-rebuild
     fi ;;
-  'python3 -')
-    cat >/dev/null
+  'sudo -n python3 -')
+    cat >"collector-$TARGET"
     case $FAULT in crash) echo 1 ;; collector) exit 1 ;; *) echo 0 ;; esac ;;
   *) echo "unexpected guest command: $cmd" >&2; exit 99 ;;
 esac
@@ -193,7 +222,9 @@ class ArchTrialTest(unittest.TestCase):
         (vm / "qemu.pid").write_text(str(os.getpid()))
         self.disk = (vm / "run.qcow2").open("w")
         self.addCleanup(self.disk.close)
-        (self.home / "installed").write_text("1\n")
+        self.config = self.home / "conf"
+        self.stock = OPTIONS + REPOSITORIES
+        self.reset_stock()
         self.calls = self.home / "calls"
         self.calls.touch()
 
@@ -202,7 +233,7 @@ class ArchTrialTest(unittest.TestCase):
         fingerprint = FPR if mode == "install" else "EF" * 20
         env = dict(HOME=str(self.home), PF_VM_HOME=str(self.home), TMPDIR=str(self.home),
                    PATH=f"{self.home}:/usr/bin:/bin", FAULT=fault, TARGET=target,
-                   EXPECTED=fingerprint, OTHER=OTHER, SERVER=SERVER, SECTION=SECTION)
+                   EXPECTED=fingerprint, OTHER=OTHER, SERVER=SERVER, TRIAL_CONFIG=TRIAL_CONFIG)
         args = ["bash", self.script, "arch", mode, server, url, fingerprint, target]
         result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
         self.assertNotIn("unexpected guest command", result.stderr)
@@ -212,6 +243,8 @@ class ArchTrialTest(unittest.TestCase):
         result = self.trial(**args)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("arch-repo-trial: ok", result.stdout)
+        collector = self.home / ("collector-" + args.get("target", "157"))
+        self.assertEqual(collector.read_bytes(), (HERE / "crash-count.py").read_bytes())
 
     def rejected(self, fault, reason, **args):
         if args.get("mode", "install") == "install":
@@ -223,7 +256,8 @@ class ArchTrialTest(unittest.TestCase):
 
     def test_install_passes_on_a_system_that_behaves(self):
         self.passed()
-        self.assertEqual((self.home / "conf").read_text(), SECTION + "\n")
+        self.assertEqual(self.config.read_bytes(), TRIAL_CONFIG.encode())
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o640)
         self.assertEqual((self.home / "installed").read_text(), "157\n")
 
     def test_update_moves_the_installed_set_on_the_same_overlay(self):
@@ -231,7 +265,14 @@ class ArchTrialTest(unittest.TestCase):
         self.passed(mode="update", target="158")
         self.assertEqual((self.home / "installed").read_text(), "158\n")
         self.assertEqual((self.home / "trusted").read_text(), "158\n")
-        self.assertEqual((self.home / "conf").read_text(), SECTION + "\n")
+        self.assertEqual(self.config.read_bytes(), TRIAL_CONFIG.encode())
+
+    def test_update_rejects_a_crash_after_importing_the_new_key(self):
+        # Start from a previous set so an install failure cannot mask an update failure.
+        (self.home / "installed").write_text("157\n")
+        self.config.write_text(TRIAL_CONFIG)
+        self.rejected("crash", "crash count: 1", mode="update", target="158")
+        self.assertEqual((self.home / "trusted").read_text(), "158\n")
 
     def test_fails_when_pacman_syncs_before_the_key_is_trusted(self):
         self.rejected("early", "-Sy")
@@ -251,6 +292,38 @@ class ArchTrialTest(unittest.TestCase):
 
     def test_the_transaction_must_leave_the_policy_intact(self):
         self.rejected("changed-policy", "SigLevel")
+
+    def test_install_does_not_duplicate_a_later_trial_section(self):
+        self.stock += "\n" + SECTION
+        self.rejected("", "already configured")
+        self.assertEqual(self.config.read_text(), self.stock)
+        self.assertNotIn("sudo", self.calls.read_text())
+
+    def test_install_needs_a_real_insertion_point(self):
+        for fault, config in (("", OPTIONS), ("include-only", OPTIONS + "Include = /etc/repos\n")):
+            with self.subTest(fault=fault):
+                self.stock = config
+                self.rejected(fault, "insertion point")
+                self.assertEqual(self.config.read_text(), config)
+                self.assertNotIn("pacman-key", self.calls.read_text())
+
+    def test_install_checks_effective_priority_before_sync(self):
+        self.rejected("priority", "first")
+        self.assertNotIn("pacman -Sy", self.calls.read_text())
+        self.assertNotIn("pacman-key", self.calls.read_text())
+
+    def test_update_checks_effective_priority_before_trust(self):
+        self.passed()
+        self.calls.write_text("")
+        self.rejected("priority", "first", mode="update", target="158")
+        self.assertNotIn("pacman-key", self.calls.read_text())
+        self.assertEqual((self.home / "installed").read_text(), "157\n")
+
+    def test_both_transactions_recheck_effective_priority(self):
+        self.rejected("reordered", "first")
+        self.assertEqual((self.home / "installed").read_text(), "157\n")
+        self.rejected("reordered", "first", mode="update", target="158")
+        self.assertEqual((self.home / "installed").read_text(), "158\n")
 
     def test_fails_when_kwin_remains(self):
         for fault in ("stock", "provider", "local"):
@@ -326,9 +399,9 @@ class ArchTrialTest(unittest.TestCase):
                 self.rejected(fault, "plasma-fusion-rebuild")
 
     def test_crash_or_collector_failure_fails_the_trial(self):
-        for fault in ("crash", "collector"):
+        for fault, reason in (("crash", "crash count: 1"), ("collector", "crash collector failed")):
             with self.subTest(fault=fault):
-                self.rejected(fault, "crash")
+                self.rejected(fault, reason)
 
     def test_refuses_config_injection_and_a_base_boot(self):
         self.assertNotEqual(self.trial(server=SERVER + "\nSigLevel = Never").returncode, 0)
@@ -337,7 +410,9 @@ class ArchTrialTest(unittest.TestCase):
         self.assertNotIn("sudo", self.calls.read_text())
 
     def reset_stock(self):
-        for name in ("conf", "synced", "added", "trusted"):
+        self.config.write_text(self.stock)
+        self.config.chmod(0o640)
+        for name in ("synced", "added", "trusted"):
             (self.home / name).unlink(missing_ok=True)
         (self.home / "installed").write_text("1\n")
 

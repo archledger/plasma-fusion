@@ -89,8 +89,45 @@ snapshot() {
   names=$(cut -d' ' -f1 "$tmp/packages")
   [[ -n $names && $names == "$(<"$tmp/$1")" ]] || fail "incomplete $1 package snapshot"
 }
+
+# A stock kwin upgrade in an earlier repository can win before pacman sees the fork's
+# replacement. Locate pacman's first effective repository, not a commented-out header.
+install_repo() {
+  local repos first
+  repos=$(guest pacman-conf --repo-list) || fail "cannot list repositories"
+  if grep -Fxq "$repo" <<<"$repos"; then fail "$repo is already configured"; fi
+  first=${repos%%$'\n'*}
+  [[ $first =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || fail "no repository insertion point"
+  guest sudo -n python3 -I - /etc/pacman.conf "$first" "$repo" "$server" <<'PY'
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+config, first, repo, server = sys.argv[1:]
+path = Path(config).resolve(strict=True)
+original = path.stat()
+lines = path.read_bytes().splitlines(keepends=True)
+for index, line in enumerate(lines):
+    if line.strip() == f"[{first}]".encode():
+        lines.insert(index, f"[{repo}]\nServer = {server}\n\n".encode())
+        break
+else:
+    raise SystemExit(f"no insertion point for [{first}] in {config}")
+
+with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+    replacement = Path(directory) / path.name
+    replacement.write_bytes(b"".join(lines))
+    os.chown(replacement, original.st_uid, original.st_gid)
+    replacement.chmod(original.st_mode)
+    replacement.replace(path)
+PY
+}
+
 check_policy() {
-  local configured global section
+  local repos configured global section
+  repos=$(guest pacman-conf --repo-list) || fail "cannot list repositories"
+  [[ ${repos%%$'\n'*} == "$repo" ]] || fail "$repo must be the first repository"
   configured=$(guest pacman-conf "--repo=$repo" Server)
   [[ $configured == "$server" ]] || fail "unexpected Server: $configured"
   global=$(guest pacman-conf SigLevel) || fail "cannot read SigLevel"
@@ -110,7 +147,7 @@ if [[ $mode == install ]]; then
   for file in "$hook" "$script"; do
     grep -Fxq "$file" <<<"$files" || fail "stock build lacks $file"
   done
-  printf '\n[%s]\nServer = %s\n' "$repo" "$server" | guest sudo tee -a /etc/pacman.conf
+  install_repo
 else
   [[ $rel =~ ^[1-9][0-9]{2,}$ && $rel != 100 &&
      ( ${#rel} -lt ${#target} || ( ${#rel} -eq ${#target} && $rel < $target ) ) ]] ||
@@ -129,7 +166,7 @@ if [[ $mode == install ]]; then
     fail "pacman -Sy did not reject the candidates key"
   packages=(plasma-fusion-full)
 fi
-guest sudo pacman-key --add <"$tmp/key"
+guest sudo pacman-key --add - <"$tmp/key"
 guest sudo pacman-key --lsign-key "$fpr"
 guest sudo pacman -Syu --noconfirm "${packages[@]}"
 check_policy
@@ -196,6 +233,7 @@ for name in "${group[@]}"; do
     fail "plasma-fusion-full does not hold $name in Plasma 6.8"
   fi
 done
-crashes=$(guest python3 - <"$here/crash-count.py") || fail "crash collector failed"
+# The guest user may see only its own journal, not systemd-coredump's records.
+crashes=$(guest sudo -n python3 - <"$here/crash-count.py") || fail "crash collector failed"
 [[ $crashes == 0 ]] || fail "crash count: $crashes"
 echo "arch-repo-trial: ok"
