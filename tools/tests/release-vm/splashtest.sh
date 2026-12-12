@@ -83,25 +83,35 @@ EOF
 # capture (getty@tty1 restarted with the drop-in back).
 AUTOLOGIN=/etc/systemd/system/getty@tty1.service.d/autologin.conf
 boot() { # $1 name of the results, $2 match or differ
-  local rc=0
+  local verdict=$OUT/$1-verdict.txt
+  local -a status
   # (Plymouth writes its log when it runs; a boot without it would leave the last one)
   vm ssh "$name" "sudo rm -f /var/log/plymouth-debug.log && sudo mv $AUTOLOGIN $AUTOLOGIN.off" ||
     fail "could not set the tty1 log-in aside ($1)"
-  python3 "$HERE/splash-capture.py" "$H/vms/$name/qmp.sock" "$OUT/$1" --expect "$2" \
-    --seconds "${PF_SPLASH_SECONDS:-60}" -- \
-    bash "$HERE/vm.sh" ssh "$name" 'sudo systemctl reboot' >"$OUT/$1-capture.txt" 2>&1 || rc=$?
+  log "reboot ($1)"
+  : >"$verdict" || fail "could not prepare the splash verdict ($1)"
+  python3 -u "$HERE/splash-capture.py" "$H/vms/$name/qmp.sock" "$OUT/$1" --expect "$2" --verdict "$verdict" \
+    --seconds "${PF_SPLASH_SECONDS:-60}" --reset-timeout "${PF_VM_BOOT_TIMEOUT:-240}" --vm "$name" 2>&1 |
+    tee -a "$OUT/steps.log" "$OUT/$1-capture.txt"
+  status=("${PIPESTATUS[@]}")
+  [ "${status[1]}" = 0 ] || fail "could not log splash capture ($1)"
+  # A Python exception can exit 1 before the reboot. Only a comparison writes a verdict.
+  case "${status[0]}:$(<"$verdict")" in
+    0:pass | 1:mismatch) ;;
+    3:*) fail "reboot failed ($1)" ;;
+    2:*) fail "the VM did not reset ($1)" ;;
+    *) fail "splash capture failed ($1, rc=${status[0]})" ;;
+  esac
   vm wait "$name" >/dev/null || fail "no ssh after the reboot ($1)"
   vm ssh "$name" "sudo mv $AUTOLOGIN.off $AUTOLOGIN && sudo systemctl daemon-reload && sudo systemctl restart getty@tty1" ||
     fail "could not log in on tty1 again ($1)"
   wait_plasma || fail "no desktop after the reboot ($1)"
   vm ssh "$name" 'cat /proc/cmdline' >"$OUT/$1-cmdline.txt" 2>&1
   vm ssh "$name" 'sudo cat /var/log/plymouth-debug.log 2>/dev/null' >"$OUT/$1-plymouth-debug.log" 2>&1
-  [ "$rc" != 2 ] || fail "the VM did not reset ($1)"
   for a in splash plymouth.ignore-serial-consoles; do
     grep -qw -- "$a" "$OUT/$1-cmdline.txt" || fail "the boot's command line lacks $a ($1)"
   done
-  log "  $(tail -n 1 "$OUT/$1-capture.txt")"
-  return "$rc"
+  return "${status[0]}"
 }
 
 log "start $name ($lane, boot splash)"
