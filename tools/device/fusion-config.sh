@@ -3307,7 +3307,7 @@ else
     bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
     if [ "$NAV_EFFECT" = 1 ]; then apply_navigation; fi
   else
-    note "warning: the login check could not record the installed versions; the next login uses the safe fallback"
+    note "warning: setup could not complete the login check"
   fi
 fi
 
