@@ -128,9 +128,9 @@ printf '{"KPlugin":{"Id":"plasmafusion_navigation"}}\n' >"$NAV_EFFECT"
 navigation_build() { printf 'kwin=%s\nqt=6.11.2\n' "$1" >"$NAV_RECORD"; }
 navigation_enabled() {
   env -i HOME="$H" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$BASE/run" \
-    XDG_CONFIG_DIRS="$H/.config/kdedefaults:$BASE/xdg-config" \
-    kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled \
-      --type bool --default false
+    XDG_CONFIG_DIRS="$H/.config/kdedefaults:$BASE/xdg-config" KDE_SKIP_KDERC=1 \
+    kreadconfig6 --include-globals --file kwinrc --group Plugins \
+      --key plasmafusion_navigationEnabled --type bool --default false
 }
 navigation_version() { # EXPECTED (empty: refuse, without printing a version)
   local version rc
@@ -1440,6 +1440,7 @@ mkdir "$FAKEBIN"
 cat >"$FAKEBIN/systemctl" <<'EOF'
 #!/bin/bash
 echo "$*" >>"$HOME/systemctl-calls"
+[ -f "$HOME/.local/state/plasma-fusion/gate/reload-pending" ] || : >"$HOME/no-marker"
 [ ! -e "$HOME/reject-reload" ]
 EOF
 chmod +x "$FAKEBIN/systemctl" || exit 1
@@ -1492,6 +1493,26 @@ gate deploy >"$H/settled" 2>&1
 check "r7: accepted reload retires the request" [ "$(wc -l <"$H/systemctl-calls")" = 4 ]
 check "r7: reload retry did not reinstall the drop-in" \
   grep -qxF '# keep this edit' "$H/.config/$DROPIN_REL"
+check "r7: reload request exists before calling the manager" [ ! -e "$H/no-marker" ]
+
+FAKE="qt6-qtbase=6.12.0" gate login
+mkdir "$S/reload-pending"
+: >"$H/reject-reload"
+gate deploy >"$H/blocked-marker" 2>&1
+check "r7: a blocked reload request fails deploy" [ $? != 0 ]
+check "r7: keep the journal when the marker cannot be saved" grep -sq '^lockscreen' "$S/off"
+check "r7: keep the saved drop-in until a retry is possible" [ -f "$S/saved/${DROPIN_REL##*/}" ]
+check "r7: defer installing the drop-in without a reload request" [ ! -e "$H/.config/$DROPIN_REL" ]
+rmdir "$S/reload-pending"
+gate deploy >"$H/rejected-reload" 2>&1
+check "r7: restored drop-in still needs an accepted reload" [ $? != 0 ]
+check "r7: retry is durable after the restore" [ -f "$S/reload-pending" ]
+printf '# latest edit\n' >>"$H/.config/$DROPIN_REL"
+rm "$H/reject-reload"
+gate deploy >"$H/recovered" 2>&1
+check "r7: the manager saw both attempts" [ "$(wc -l <"$H/systemctl-calls")" = 6 ]
+check "r7: an accepted retry clears the request" [ ! -e "$S/reload-pending" ]
+check "r7: reload alone keeps the edited drop-in" grep -qxF '# latest edit' "$H/.config/$DROPIN_REL"
 FAKEBIN=''
 
 # Fail removal after the save, even when the test runs as root in a container.
@@ -1526,9 +1547,15 @@ check "r10: status excludes the active lock screen" not grep -q $'^    lockscree
 gate login
 check "r10: a failed sibling does not block advice" grep -sqF 'rebuild' "$S/notify"
 check "r10: only announce successful fallbacks" not grep -sqF "Plasma's own lock screen" "$S/notify"
+check "r10: the failed removal reached the log" \
+  grep -qF "could not move $H/.config/$DROPIN_REL aside" "$S.log"
+check "r10: no successful move logged after the failed removal" \
+  not grep -qF "moved $H/.config/$DROPIN_REL aside" "$S.log"
 FAKEBIN=''
 gate login
 check "r10: removal retried" [ ! -e "$H/.config/$DROPIN_REL" ]
+check "r10: the successful retry does log the move" \
+  grep -qF "moved $H/.config/$DROPIN_REL aside" "$S.log"
 check "r10: the hold is active now" grep -qxF 'held=lockscreen decoration navigation' "$S/status"
 cp "$saved" "$H/original"
 for edit in first second; do
@@ -1549,6 +1576,66 @@ for edit in first second; do
   check "r10: retain the $edit edited copy after recovery" \
     grep -rsqxF "# $edit edit" "$S/saved"
 done
+
+# A pending retry can find a FIFO in place of a previously regular override.
+make_home "$BASE/r10-fifo"
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+block_read "$H/.config/$APPLETSRC"
+FAKEBIN=$H/bin
+mkdir "$FAKEBIN"
+cat >"$FAKEBIN/rm" <<'EOF'
+#!/bin/bash
+case ${!#} in */plasma-fusion-lockscreen.conf | */org.kde.LogoutPrompt.service) exit 1 ;; esac
+exec /bin/rm "$@"
+EOF
+chmod +x "$FAKEBIN/rm" || exit 1
+FAKE=kwin=6.7.6
+gate login
+FAKEBIN=''
+check "r10: both removals were blocked" grep -qxF 'pending=lockscreen' "$S/status"
+mv "$H/.config/$DROPIN_REL" "$H/regular"
+mkfifo "$H/.config/$DROPIN_REL"
+outer_timeout=(timeout -k 1 2)
+gate deploy >"$H/fifo" 2>&1
+check "r10: refuse a FIFO without waiting for a writer" [ $? = 1 ]
+outer_timeout=()
+check "r10: report the retryable FIFO failure" grep -q 'pending: lockscreen' "$H/fifo"
+check "r10: the FIFO is still in place" [ -p "$H/.config/$DROPIN_REL" ]
+mv -fT "$H/regular" "$H/.config/$DROPIN_REL"
+gate login
+check "r10: retry a regular replacement" [ ! -e "$H/.config/$DROPIN_REL" ]
+unblock_read "$H/.config/$APPLETSRC"
+FAKE=''
+
+# An old saved copy left behind by a failed cleanup belongs to the completed hold.
+make_home "$BASE/r10-cleanup"
+S=$H/.local/state/plasma-fusion/gate
+saved=$S/saved/${DROPIN_REL##*/}
+gate deploy >/dev/null 2>&1
+cp "$H/.config/$DROPIN_REL" "$H/first"
+FAKE=kwin=6.7.6 gate login
+FAKEBIN=$H/bin
+mkdir "$FAKEBIN"
+cat >"$FAKEBIN/rm" <<'EOF'
+#!/bin/bash
+[[ ${!#} != */gate/saved/plasma-fusion-lockscreen.conf ]] || exit 1
+exec /bin/rm "$@"
+EOF
+chmod +x "$FAKEBIN/rm" || exit 1
+gate login
+FAKEBIN=''
+check "r10: first restore succeeds" cmp -s "$H/first" "$H/.config/$DROPIN_REL"
+check "r10: failed cleanup left the previous original" cmp -s "$H/first" "$saved"
+printf '[Service]\n# changed between holds\n' >"$H/.config/$DROPIN_REL"
+cp "$H/.config/$DROPIN_REL" "$H/second"
+FAKE=kwin=6.7.6 gate login
+check "r10: a second hold still removes the active drop-in" [ ! -e "$H/.config/$DROPIN_REL" ]
+check "r10: the second hold saves its own original" cmp -s "$H/second" "$saved"
+gate login
+check "r10: second recovery restores the edit" cmp -s "$H/second" "$H/.config/$DROPIN_REL"
+check "r10: old copy retained separately" \
+  grep -rsqxF 'Environment=PLASMA_DEFAULT_SHELL=org.plasmafusion.lockshell' "$S/saved"
 
 make_home "$BASE/r11"
 S=$H/.local/state/plasma-fusion/gate
@@ -1729,6 +1816,76 @@ navigation_build 6.7.5
 gate login
 rm "$policy"
 check "r12: recovered build restores the original preference" navigation_enabled
+
+# KWin opens kwinrc with FullConfig. Its user globals even outrank system kwinrc defaults.
+make_home "$BASE/r13"
+S=$H/.local/state/plasma-fusion/gate
+key=plasmafusion_navigationEnabled
+kw kwinrc Plugins "$key" --delete
+kw kdeglobals Plugins "$key" true
+gate deploy >/dev/null 2>&1
+navigation_build 6.7.4
+check "r13: KConfig sees the global-only enable" navigation_enabled
+cp "$H/.config/kdeglobals" "$H/globals"
+gate login
+check "r13: stale global enable is effectively off" not navigation_enabled
+check "r13: save absence of an explicit key" grep -sqxF \
+  $'navigation\tupdate\tkey\tkwinrc\tPlugins\tplasmafusion_navigationEnabled\t-\t=false\t-' "$S/off"
+check "r13: globals untouched" cmp -s "$H/globals" "$H/.config/kdeglobals"
+navigation_build 6.7.5
+gate login
+check "r13: restore by removing the local override" [ "$(get kwinrc Plugins "$key")" = '<absent>' ]
+check "r13: the underlying enable is effective again" navigation_enabled
+navigation_build 6.7.4
+kw kdeglobals Plugins "$key" false
+printf '[Plugins]\n%s=true\n' "$key" >"$BASE/xdg-config/kwinrc"
+check "r13: native user global opt-out beats the system default" not navigation_enabled
+gate login
+check "r13: inherited opt-out does not get a hold" [ ! -e "$S/off" ]
+check "r13: leave the inherited opt-out implicit" [ "$(get kwinrc Plugins "$key")" = '<absent>' ]
+rm "$BASE/xdg-config/kwinrc"
+kw kwinrc Plugins "$key" true
+check "r13: explicit enable overrides mutable global false" navigation_enabled
+gate deploy >"$H/stale" 2>&1
+check "r13: still protect the explicit enable" not navigation_enabled
+navigation_build 6.7.5
+gate login
+check "r13: explicit enable comes back" navigation_enabled
+kw kwinrc Plugins "$key" false
+printf '[Plugins][$i]\n%s=true\n' "$key" >"$BASE/xdg-config/kdeglobals"
+navigation_build 6.7.4
+check "r13: immutable global enable beats user false" navigation_enabled
+gate deploy >"$H/policy" 2>&1
+check "r13: global policy blocks stale deploy" [ $? != 0 ]
+check "r13: name the global policy" grep -qF "$BASE/xdg-config/kdeglobals" "$H/policy"
+check "r13: do not claim a hold" grep -sqxF 'pending=navigation' "$S/status"
+navigation_build 6.7.5
+check "r13: setup respects global policy" navigation_version ''
+rm "$BASE/xdg-config/kdeglobals"
+kw kdeglobals Plugins "$key" true
+block_read "$H/.config/kwinrc"
+navigation_build 6.7.4
+gate login
+unblock_read "$H/.config/kwinrc"
+check "r13: no global hold through unreadable user kwinrc" [ ! -e "$S/off" ]
+check "r13: keep the unreadable user opt-out" [ "$(get kwinrc Plugins "$key")" = false ]
+kw kwinrc Plugins "$key" --delete
+kw kdeglobals Plugins "$key" --delete
+printf '[Plugins]\n%s=yes\n' "$key" >"$BASE/xdg-config/system.kdeglobals"
+check "r13: KConfig sees the system global default" navigation_enabled
+gate login
+check "r13: stale system default is overridden" not navigation_enabled
+navigation_build 6.7.5
+gate login
+check "r13: the system default returns after recovery" navigation_enabled
+printf '[Plugins]\n%s[$i]=false\n' "$key" >"$BASE/xdg-config/system.kdeglobals"
+kw kwinrc Plugins "$key" true
+navigation_build 6.7.4
+check "r13: locked system opt-out masks the user key" not navigation_enabled
+gate login
+check "r13: leave the masked user key intact" [ "$(get kwinrc Plugins "$key")" = true ]
+check "r13: an immutable opt-out is not a hold" [ ! -e "$S/off" ]
+rm "$BASE/xdg-config/system.kdeglobals"
 
 # v1: pacman (Arch): epoch and pkgrel dropped, Arch's Qt names, cached until the database changes.
 make_home "$BASE/v1"

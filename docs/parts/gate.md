@@ -141,6 +141,9 @@ kdedefaults already names it. The drop-in comes back only when it is not there a
 lock-screen package is installed. If an edited override reappears during an update hold,
 the check moves it to a separate `gate/saved/<name>.reintroduced.*` file and logs its path.
 Recovery restores the first original and leaves each edited copy available.
+If cleanup left a saved copy from a completed hold, the next hold moves it to
+`gate/saved/<name>.previous.*` before saving the current override. The check refuses
+non-regular overrides, such as a FIFO, and retries instead of waiting for a writer.
 
 A missing plugin (added 2026-09-30 with LAYOUT-1, whose Global Themes name the compiled decoration
 in their defaults): while `org.plasmafusion.decoration` is named, by the user or by kdedefaults, and
@@ -646,7 +649,13 @@ check stops after writing `false`, the next run can still restore the original. 
 confirmed write failure records `# unwritten=navigation`, so a later `false` chosen by
 the user stays in place. A failed or untested deploy cannot lift the other update holds either.
 
-The check respects immutable `kwinrc` policy on the file (`[$i]`), group (`[Plugins][$i]`)
+KWin opens `kwinrc` with global settings. For navigation the check reads system globals,
+system `kwinrc` defaults, user globals and user `kwinrc`, in that order. At each level
+`kdeglobals` follows `system.kdeglobals`. An explicit user key overrides a mutable global
+preference. For an inherited enable the check writes only a temporary user `kwinrc`
+override, then removes it on recovery. An inherited opt-out needs no override.
+
+The check respects immutable policy on the file (`[$i]`), group (`[Plugins][$i]`)
 or key (`plasmafusion_navigationEnabled[$i]`). If policy forces an incompatible effect on,
 the check reports navigation as pending and names the policy in the log and deploy output.
 It cannot prevent KWin from loading that effect. Ask the administrator to disable the
@@ -665,9 +674,11 @@ An earlier lock-screen hold still counts for the same notice when only its files
 
 If only some restores succeed, the check clears their holds and keeps the failed ones for
 retry, including the lock-screen drop-in and service links. During deploy, a restored drop-in
-or link triggers a user manager reload even if another restore fails. If the manager rejects
-the reload, `gate/reload-pending` requests another attempt on the next deploy without
-reinstalling the drop-in. Login and dry runs make no such call.
+or link triggers a user manager reload even if another restore fails. Before restoring
+either, deploy verifies a regular `gate/reload-pending` file. If it cannot record the
+request, it keeps the saved original and defers the restore. If the manager rejects the
+reload, the next deploy retries without reinstalling the drop-in. Login and dry runs
+make no such call.
 
 After a successful deploy, setup runs `bash plasma-fusion-gate.sh navigation-version`. This
 read-only command prints just the matching upstream version for a tested installation, even
@@ -677,7 +688,7 @@ still apply: a matching build alone does not give stock KWin the fork's gestures
 check cannot unload an already mapped library or prevent a manual load.
 
 Offline coverage: `tools/device/tests/gate-unit.sh` cases `b`, `b10`, `c`, `n1` through `n5`,
-`u2` through `u4`, `v1b`, `v2b`, `v4` and `r1` through `r12`.
+`u2` through `u4`, `v1b`, `v2b`, `v4` and `r1` through `r13`.
 
 ## Desktop containment (TABLET2 H1, 2026-10-01)
 

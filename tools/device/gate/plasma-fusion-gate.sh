@@ -138,6 +138,7 @@ DATA=${XDG_DATA_HOME:-$HOME/.local/share}
 IFS=: read -r -a SYSTEM_DATA <<<"${XDG_DATA_DIRS:-$SYSROOT/usr/local/share:$SYSROOT/usr/share}"
 ROOT=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
 GATE=$ROOT/gate
+RELOAD=$GATE/reload-pending
 LOG=$ROOT/gate.log
 DROPIN_DIR=$CONFIG/systemd/user/plasma-kwin_wayland.service.d
 DROPIN=$DROPIN_DIR/plasma-fusion-lockscreen.conf
@@ -245,13 +246,15 @@ read_ini_rows() { # WANTED LABEL FILE ...
 
 # Read high to low. After a failed layer, a lower value in that file cannot be trusted,
 # but a known override and settings from other files can still be protected.
-load_ini() { # Optional single file for read-only queries and checking a navigation write.
+load_ini() { # Optional subset for read-only queries and checking a navigation write.
   local d dirs n=0 seen=: f l args=() g want=$WANT file rows i complete=1 rc=0
-  local files=(kdeglobals kwinrc plasmafusionrc)
+  local files=(kdeglobals system.kdeglobals kwinrc plasmafusionrc)
   local -A blocked=()
   INI=() LAYERS=(u d) DESK_GROUPS=()
-  if [ -n "${1:-}" ]; then
-    files=("$1")
+  if [ "${1:-}" = navigation ]; then
+    files=(kdeglobals system.kdeglobals kwinrc)
+  elif [ "${1:-}" = kdeglobals ]; then
+    files=(kdeglobals)
   elif [ -f "$CONFIG/$APPLETSRC" ]; then
     # No top-level containments (grep exit 1) is a valid layout.
     rows=$(LC_ALL=C grep -E '^\[Containments\]\[[0-9]+\]' "$CONFIG/$APPLETSRC" 2>/dev/null) || rc=$?
@@ -287,6 +290,7 @@ load_ini() { # Optional single file for read-only queries and checking a navigat
       file=$d/$f
       [ -e "$file" ] || [ -L "$file" ] || continue
       if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+        INI["$l|$f|unreadable"]=1
         blocked[$f]=1 complete=0
         continue
       fi
@@ -300,21 +304,45 @@ load_ini() { # Optional single file for read-only queries and checking a navigat
     for ((i = 0; i < ${#args[@]}; i += 2)); do
       f=${args[i]#*|}
       [ -z "${blocked[$f]-}" ] || continue
-      read_ini_rows "$want" "${args[i]}" "${args[i + 1]}" || blocked[$f]=1
+      if ! read_ini_rows "$want" "${args[i]}" "${args[i + 1]}"; then
+        INI["${args[i]#L=}|unreadable"]=1
+        blocked[$f]=1
+      fi
     done
   fi
-  # KConfig reads defaults from low to high. An immutable file, group or entry stops
-  # later layers, including a user false left by an earlier fallback.
-  NAV_POLICY='' NAV_STATE=''
-  for ((i = ${#LAYERS[@]} - 1; i >= 0; i--)); do
-    l=${LAYERS[i]}
-    NAV_STATE=${INI["$l|kwinrc|Plugins|plasmafusion_navigationEnabled"]:-$NAV_STATE}
-    if [ -n "${INI["$l|kwinrc|policy"]-}" ]; then
-      NAV_POLICY="${LAYER_DIR[$l]}/kwinrc ${INI["$l|kwinrc|policy"]}"
-      break
-    fi
-  done
+  [ "${1:-}" = kdeglobals ] || read_navigation
   [ "$complete" = 1 ]
+}
+
+# KWin uses FullConfig: system globals, system kwinrc, user globals, then user kwinrc.
+# A failed read masks lower defaults. A locked key or group wins even over a user setting.
+read_navigation() {
+  local f i source value policy sources=() globals_locked=0
+  NAV_POLICY='' NAV_STATE=''
+  for f in system.kdeglobals kdeglobals kwinrc; do
+    for ((i = ${#LAYERS[@]} - 1; i > 0; i--)); do sources+=("${LAYERS[i]}|$f"); done
+  done
+  sources+=('u|system.kdeglobals' 'u|kdeglobals' 'u|kwinrc')
+  for source in "${sources[@]}"; do
+    f=${source#*|}
+    if [ "$f" = kwinrc ]; then
+      [ -z "$NAV_POLICY" ] || continue
+    elif [ "$globals_locked" = 1 ]; then
+      continue
+    fi
+    [ -z "${INI["$source|unreadable"]-}" ] || NAV_STATE=''
+    value=${INI["$source|Plugins|plasmafusion_navigationEnabled"]-}
+    NAV_STATE=${value:-$NAV_STATE}
+    policy=${INI["$source|policy"]-}
+    [ -n "$policy" ] || continue
+    # A file lock without this key stops only later files of its own kind.
+    if [ "$policy" = '[$i]' ] && [ -z "$value" ] && [ "$f" != kwinrc ]; then
+      globals_locked=1
+      continue
+    fi
+    NAV_POLICY="${LAYER_DIR[${source%%|*}]}/$f $policy"
+    [ "$policy" = '[$i]' ] && [ -z "$value" ] || break
+  done
 }
 
 # ustate FILE GROUP KEY: REPLY = the user file's state ("-": absent or deleted).
@@ -858,7 +886,9 @@ osk_policy_value() { # VALUE
 part_on() {
   local g
   case $1 in
-    lockscreen) [ -f "$DROPIN" ] || { [ "${PENDING[lockscreen]-}" = 1 ] && [ -e "$DBSVC" ]; } ;;
+    lockscreen)
+      [ -f "$DROPIN" ] || { [ "${PENDING[lockscreen]-}" = 1 ] &&
+        { [ -e "$DROPIN" ] || [ -e "$DBSVC" ]; }; } ;;
     decoration) eff kwinrc org.kde.kdecoration2 library && [ "$REPLY" = "$CPP_DECO" ] ;;
     style) eff kdeglobals KDE widgetStyle && [ "$REPLY" = "$CPP_STYLE" ] ;;
     snap) eff kwinrc Plugins plasmafusion-snapEnabled && [ "$REPLY" = true ] ;;
@@ -902,8 +932,28 @@ variant() { # REPLY = Dark or Light
 
 FILEOPS=()
 DID=()
+keep_override() { # FILE PREFIX
+  local tmp
+  [ -f "$1" ] || return 1
+  tmp=$(mktemp "$2.XXXXXXXX") || return 1
+  mv -fT "$1" "$tmp" || { rm -f "$tmp"; return 1; }
+  say "  kept $1 as $tmp"
+}
 off_lockscreen() { # REASON
-  rec_has lockscreen dropin || rec_add lockscreen "$1" dropin - - - =present - -
+  local saved
+  if ! rec_has lockscreen dropin; then
+    # A failed cleanup can leave a completed hold's copies. Move them out of the
+    # restore slots before the new journal can claim them, even across interruption.
+    for saved in "$SAVED_DROPIN" "$SAVED_DBSVC"; do
+      [ "$DRY" = 0 ] && [ -e "$saved" ] || continue
+      if ! keep_override "$saved" "$saved.previous"; then
+        say "  error: could not set aside the previous $saved"
+        RETRY[lockscreen]=1
+        return 1
+      fi
+    done
+    rec_add lockscreen "$1" dropin - - - =present - -
+  fi
   FILEOPS+=(dropin-off)
   DID+=("lock screen: Plasma's own (drop-in and log-out greeter override moved to $GATE/saved/)")
 }
@@ -1124,7 +1174,9 @@ restore_part() {
 
 save_aside() { # ACTIVE SAVED
   local file=$1 saved=$2 tmp
-  [ -e "$file" ] || return 0
+  [ -e "$file" ] || [ -L "$file" ] || return 0
+  # A FIFO can block both cmp and cp waiting for a writer.
+  [ -f "$file" ] || return 1
   if [ "$DRY" = 1 ]; then
     say "  would move $file to $saved"
     return 0
@@ -1132,10 +1184,8 @@ save_aside() { # ACTIVE SAVED
   # Keep the first original for restore. A different override put back during the
   # hold must also come out of service, but its edits must survive recovery.
   if [ -f "$saved" ] && ! cmp -s "$file" "$saved"; then
-    tmp=$(mktemp "$saved.reintroduced.XXXXXXXX") || return 1
-    mv -fT "$file" "$tmp" || { rm -f "$tmp"; return 1; }
-    say "  moved reintroduced $file to $tmp"
-    return 0
+    keep_override "$file" "$saved.reintroduced"
+    return
   elif [ ! -f "$saved" ]; then
     mkdir -p "${saved%/*}" && tmp=$(mktemp "$saved.XXXXXXXX") || return 1
     cp -pT "$file" "$tmp" && mv -nT "$tmp" "$saved" && [ ! -e "$tmp" ] ||
@@ -1144,6 +1194,18 @@ save_aside() { # ACTIVE SAVED
   rm -f "$file" || return 1
   rmdir "${file%/*}" 2>/dev/null
   say "  moved $file aside"
+}
+reload_pending() { [ -f "$RELOAD" ] && [ ! -L "$RELOAD" ]; }
+prepare_reload() {
+  # Startplasma reloads at login. Deploy needs a durable request before replacing
+  # the unit: after a partial restore the next run skips an already present file.
+  [ "$MODE" = deploy ] || return 0
+  if [ ! -e "$RELOAD" ] && [ ! -L "$RELOAD" ]; then
+    touch "$RELOAD" || return 1
+  fi
+  reload_pending && return 0
+  echo "  login check: cannot record the user manager reload in $RELOAD" >&2
+  return 1
 }
 do_fileops() {
   local op p lnk saved
@@ -1162,17 +1224,18 @@ do_fileops() {
       dropin-on)
         if [ "$DRY" = 1 ]; then say "  would put $DROPIN back"; continue; fi
         if [ -f "$SAVED_DROPIN" ] && [ ! -f "$DROPIN" ]; then
-          if mkdir -p "$DROPIN_DIR" && cp -pT "$SAVED_DROPIN" "$DROPIN.tmp" &&
+          if [ ! -e "$DROPIN" ] && [ ! -L "$DROPIN" ] && prepare_reload &&
+            mkdir -p "$DROPIN_DIR" && cp -pT "$SAVED_DROPIN" "$DROPIN.tmp" &&
             mv -fT "$DROPIN.tmp" "$DROPIN"; then
             say "  put $DROPIN back"
-            DROPIN_RESTORED=1
           else
             say "  error: could not put $DROPIN back (kept $SAVED_DROPIN)"
             RETRY[lockscreen]=1
           fi
         fi
         if [ -e "$SAVED_DBSVC" ] && [ ! -f "$DBSVC" ]; then
-          if mkdir -p "$DBSVC_DIR" && cp -pT "$SAVED_DBSVC" "$DBSVC.tmp" &&
+          if [ -f "$SAVED_DBSVC" ] && [ ! -e "$DBSVC" ] && [ ! -L "$DBSVC" ] &&
+            mkdir -p "$DBSVC_DIR" && cp -pT "$SAVED_DBSVC" "$DBSVC.tmp" &&
             mv -fT "$DBSVC.tmp" "$DBSVC"; then
             say "  put $DBSVC back"
           else
@@ -1183,8 +1246,9 @@ do_fileops() {
         ;;
       dropin-forget)
         if [ "$DRY" != 1 ] && [ "${RETRY[lockscreen]:-0}" != 1 ]; then
-          [ ! -e "$SAVED_DROPIN" ] || rm -f "$SAVED_DROPIN"
-          [ ! -e "$SAVED_DBSVC" ] || rm -f "$SAVED_DBSVC"
+          for saved in "$SAVED_DROPIN" "$SAVED_DBSVC"; do
+            [ ! -e "$saved" ] || rm -f "$saved" || say "  error: could not remove $saved"
+          done
         fi
         ;;
       link-off:* | link-on:* | link-forget:*)
@@ -1203,9 +1267,8 @@ do_fileops() {
             ;;
           link-on:*)
             if [ "$DRY" = 1 ]; then say "  would put $lnk back"; continue; fi
-            if mkdir -p "${lnk%/*}" && mv -fT "$saved" "$lnk"; then
+            if prepare_reload && mkdir -p "${lnk%/*}" && mv -fT "$saved" "$lnk"; then
               say "  put $lnk back"
-              DROPIN_RESTORED=1
             else
               say "  error: could not put $lnk back (kept $saved)"
               RETRY[$p]=1
@@ -1254,7 +1317,7 @@ apply_changes() {
   if [ "$VERIFY_NAVIGATION" = 1 ] && [ "$DRY" = 0 ]; then
     if [ "${RETRY[navigation]-}" = 1 ]; then
       NAV_UNWRITTEN=1
-    elif load_ini kwinrc && [ "$NAV_STATE" = =false ]; then
+    elif load_ini navigation && [ "$NAV_STATE" = =false ]; then
       unset 'PENDING[navigation]'
     else
       RETRY[navigation]=1
@@ -2016,7 +2079,7 @@ untested_series() {
 }
 
 run_deploy() {
-  local p rc=0 lock=absent untested='' applied=1 DROPIN_RESTORED=0
+  local p rc=0 lock=absent untested='' applied=1
   VERS_STATE=
   current_versions
   [ "$VERS_FAKED" = 0 ] || say "note: PF_GATE_FAKE_VERSIONS is set; recording the fake versions"
@@ -2061,11 +2124,10 @@ run_deploy() {
   evaluate
   apply_changes || applied=0
   # A restored unit needs a reload now, even if another file still needs a retry.
-  if [ "$DRY" = 0 ] && { [ "$DROPIN_RESTORED" = 1 ] || [ -f "$GATE/reload-pending" ]; }; then
+  if [ "$DRY" = 0 ] && reload_pending; then
     if systemctl --user daemon-reload >/dev/null 2>&1; then
-      rm -f "$GATE/reload-pending"
+      rm -f "$RELOAD" || rc=1
     else
-      touch "$GATE/reload-pending"
       echo "  login check: user manager reload failed; retry deploy" >&2
       rc=1
     fi
@@ -2110,7 +2172,7 @@ run_status() {
   echo "Plasma Fusion login check"
   echo "  log:      $LOG"
   if [ -f "$GATE/tested" ]; then echo "  tested:"; sed 's/^/    /' "$GATE/tested"; else echo "  tested:   no record (run tools/device/fusion-config.sh)"; fi
-  [ ! -f "$GATE/reload-pending" ] || echo "  user manager reload pending"
+  reload_pending && echo "  user manager reload pending"
   if ! load_recs; then
     echo "  switched off: could not read $GATE/off"
   else
@@ -2136,7 +2198,7 @@ case $MODE in
   deploy) run_deploy; exit $? ;;
   navigation-version)
     navigation_installed || exit 1
-    load_ini kwinrc && [ -z "$NAV_POLICY" ] || exit 1
+    load_ini navigation && [ -z "$NAV_POLICY" ] || exit 1
     check_versions
     [ "$UPDATE_OK" = 1 ] && navigation_abi_ok || exit 1
     printf '%s\n' "${CUR[kwin]}" ;;
