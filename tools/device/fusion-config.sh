@@ -863,7 +863,11 @@ read_key() {
   local g groups=() part
   IFS=/ read -r -a g <<<"$2"
   for part in "${g[@]}"; do groups+=(--group "$part"); done
-  REPLY=$(kreadconfig6 --file "$1" "${groups[@]}" --key "$3" --default "$UNSET" 2>/dev/null) || REPLY=$UNSET
+  REPLY=$(kreadconfig6 --file "$1" "${groups[@]}" --key "$3" --default "$UNSET" 2>/dev/null) || {
+    # Only a successful read can tell setup that the user has no navigation override.
+    [ "$1/$2/$3" != kwinrc/Plugins/plasmafusion_navigationEnabled ] || return 1
+    REPLY=$UNSET
+  }
 }
 show() { [ "$1" = "$UNSET" ] && printf '<unset>' || printf '%s' "${1:-<empty>}"; }
 
@@ -873,7 +877,7 @@ set_key() {
   local cur g groups=() part writer=config_write
   IFS=/ read -r -a g <<<"$2"
   for part in "${g[@]}"; do groups+=(--group "$part"); done
-  read_key "$1" "$2" "$3"
+  read_key "$1" "$2" "$3" || return 1
   cur=$REPLY
   if [ "$cur" = "$4" ]; then
     note "$1 [${2//\//][}] $3 = $(show "$4") (unchanged)"
@@ -928,16 +932,16 @@ migrate_lock_notifications() {
 managed_key() {
   local file=$1 group=$2 key=$3 new=$4 cur ok=0 p
   shift 4
-  read_key "$file" "$group" "$key"
+  read_key "$file" "$group" "$key" || return 1
   cur=$REPLY
   if [ "$cur" = "$new" ]; then
     set_key "$file" "$group" "$key" "$new"
-    return 0
+    return
   fi
   { [ "$PREV_VERSION" = 0 ] || [ "$cur" = "$UNSET" ]; } && ok=1
   for p in "$@"; do [ "$cur" = "$p" ] && ok=1; done
   if [ "$ok" = 1 ]; then
-    set_key "$file" "$group" "$key" "$new"
+    set_key "$file" "$group" "$key" "$new" || return
     upgrade_log changed "$file" "$group" "$key" "$cur" "$new"
   else
     note "$file [${group//\//][}] $key = $(show "$cur") (kept: the user's value; Plasma Fusion's is $(show "$new"))"
@@ -3206,7 +3210,10 @@ apply_navigation() {
   fi
   # Deploy alone restores a held key. If the user removed it, do not treat it as a new install.
   if [ "$NAV_WAS_HELD" = 0 ]; then
-    managed_key kwinrc Plugins plasmafusion_navigationEnabled true true
+    if ! managed_key kwinrc Plugins plasmafusion_navigationEnabled true true; then
+      note "warning: could not read or set the tablet navigation preference; skipping the effect"
+      return 0
+    fi
   fi
   enabled=$(kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled) ||
     return 0

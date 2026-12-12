@@ -232,6 +232,15 @@ navigation_case() { # SCENARIO BEFORE EXPECTED-KEY LOAD-COUNT EVENTS
     systemctl() { :; }
     system_data_path() { return 1; }
     config_write() { echo notify >>"$HOME/events"; kwriteconfig6 "$@"; }
+    kreadconfig6() {
+      if [[ $SCENARIO == read-error-* && $* == *plasmafusion_navigationEnabled* &&
+            ! -e $HOME/read-failed ]]; then
+        : >"$HOME/read-failed"
+        echo read-error >>"$HOME/events"
+        return 1
+      fi
+      command kreadconfig6 "$@"
+    }
     kwriteconfig6() {
       echo write >>"$HOME/events"
       [ "$SCENARIO" = ignored ] || command kwriteconfig6 "$@"
@@ -263,7 +272,8 @@ navigation_case() { # SCENARIO BEFORE EXPECTED-KEY LOAD-COUNT EVENTS
       override) [[ ${UPGRADE_LOG[*]} == kept*plasmafusion_navigationEnabled* ]] ;;
       unrelated) [[ ${UPGRADE_LOG[*]} == changed*plasmafusion_navigationEnabled* ]] ;;
     esac
-    kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled --default unset
+    command kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled \
+      --default unset
     ' _ "$LIB" "$NAV_STEP" 2>"$home/errors") || got="(error: $?)"
   events=$(paste -sd " " "$home/events")
   load_count=$(grep -cx load "$home/events" || true)
@@ -279,6 +289,8 @@ navigation_case failed unset unset 0 "deploy"
 navigation_case rejected unset unset 0 "deploy check"
 navigation_case malformed unset unset 0 "deploy check"
 navigation_case override false false 0 "deploy check"
+navigation_case read-error-off false false 0 "deploy check read-error"
+navigation_case read-error-on true true 0 "deploy check read-error"
 navigation_case ignored unset unset 0 "deploy check write"
 navigation_case dry unset unset 0 "dry"
 navigation_case absent unset unset 0 "deploy"
