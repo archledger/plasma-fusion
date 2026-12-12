@@ -362,6 +362,7 @@ case "$*" in *20-stock-capture.txt*) [ ! -f "$PF_VM_HOME/boot" ] ;; esac
     def test_standalone_command(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
+            extra = ["--vm", "other", "--seconds", "0", "--", "two words", ""]
             Image.new("RGB", (800, 600)).save(home / "stock.png")
             qmp = FakeQMP(home / "qmp.sock", home, "none")
             qmp.start()
@@ -369,13 +370,25 @@ case "$*" in *20-stock-capture.txt*) [ ! -f "$PF_VM_HOME/boot" ] ;; esac
                 result = subprocess.run(
                     [sys.executable, "-P", str(HERE / "splash-capture.py"), str(home / "qmp.sock"), directory,
                      "--expect", "differ", "--seconds", "1", "--reset-timeout", "2", "--",
-                     "bash", "-c", 'touch "$1"', "stand-in", str(home / "reset")],
+                     "bash", "-c", 'printf "%s\\n" "${@:2}" >"$1/argv" && touch "$1/reset"', "stand-in", directory, *extra],
                     capture_output=True, text=True, timeout=10,
                     env={**os.environ, "PF_VM_HOME": directory, "PF_VM_INHIBITOR_TIMEOUT": "invalid"})
             finally:
                 qmp.server.close()
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((home / "argv").read_text().splitlines(), extra)
             self.assertGreater(qmp.dumps, 0)
+
+    def test_invalid_command_choices(self):
+        for options in [[], ["--"], ["--", ""], ["--vm", "test", "--"], ["--vm", "test", "--", "true"],
+                        ["--vm", "test", "true"], ["--vm", "", "--", "true"], ["true", "--", "other"]]:
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
+                home = Path(directory)
+                result = subprocess.run(
+                    [sys.executable, "-P", str(HERE / "splash-capture.py"), str(home / "unused.sock"),
+                     str(home / "out"), *options], capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse((home / "out").exists())
 
     def test_without_plymouth_before(self):
         # Arch: no Plymouth before the install; uninstall removes the one it brought.

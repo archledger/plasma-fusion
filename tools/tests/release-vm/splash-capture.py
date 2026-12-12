@@ -197,7 +197,6 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("qmp")
     ap.add_argument("out")
-    ap.add_argument("cmd", nargs="*")
     ap.add_argument("--vm", metavar="NAME", help="wait for shutdown blockers and reboot this release VM")
     ap.add_argument("--board", default=str(HERE.parents[2] / "design/previews/Splash.webp"))
     ap.add_argument("--verdict", type=pathlib.Path)
@@ -206,8 +205,20 @@ def main():
     ap.add_argument("--interval", type=float, default=0.3)
     ap.add_argument("--tol", type=float, default=6.0)
     ap.add_argument("--reset-timeout", type=float, default=240)
-    args = ap.parse_args()
-    if bool(args.vm) == bool(args.cmd):
+    # Older argparse can consume a '*' positional before the capture options. Keep everything
+    # after the first -- out of the parser, including any further -- or --vm arguments.
+    argv = sys.argv[1:]
+    if "--" in argv:
+        split = argv.index("--")
+        args = ap.parse_args(argv[:split])
+        command = argv[split + 1:]
+        if not command or not command[0]:
+            ap.error("missing command after --")
+    else:
+        ap.add_argument("cmd", nargs="*")  # Also accept a bare standalone command.
+        args = ap.parse_args(argv)
+        command = args.cmd
+    if args.vm == "" or bool(args.vm) == bool(command):
         ap.error("specify either --vm NAME or -- CMD")
     if not math.isfinite(args.reset_timeout) or args.reset_timeout <= 0:
         ap.error("--reset-timeout must be a positive number of seconds")
@@ -215,7 +226,6 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     board = Image.open(args.board).convert("RGB")
     q = QMP(args.qmp)
-    command = args.cmd
     if args.vm:
         ssh = checked_ssh(args.vm)
         if ssh is None:
