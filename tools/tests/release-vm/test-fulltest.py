@@ -181,20 +181,20 @@ status() {
   # holds the KDecoration the build compiled against - FAKE_DECO_BUILT, the pin's version by
   # default (a full build from before Fedora's update) - compared with the installed one, which is
   # Fedora's and moves with stock KWin; the navigation part's holds the KWin it was built for,
-  # compared with the running one.
+  # compared with the installed one even while the session still runs the fork.
   case $(get installed stock) in
     six | full | released-full | restored)
       deco=${FAKE_DECO_BUILT:-$(up "$PIN")}
       [ "$deco" = "$(up "$STOCK")" ] ||
         echo "  note: the decoration part was built against $deco, the installed KDecoration is $(up "$STOCK"): update or rebuild that package" ;;
   esac
-  if [ "$installed" = restored ] && [ "$running" != fork ] && [ "$(up "$STOCK")" != "$(up "$PIN")" ]; then
+  if [ "$installed" = restored ] && [ "$(up "$STOCK")" != "$(up "$PIN")" ]; then
     [ "$FAULT" = stock-newer-no-nav-note ] ||
       echo "  note: the navigation part was built against $(up "$PIN"), KWin is $(up "$STOCK"): update or rebuild that package"
     [ "$FAULT" != stock-newer-other-note ] || echo "  note: run 'plasma-fusion update' to apply this version's settings"
   fi
   # A part built for an older KWin of the same series as stock: a rebuild due, whatever the pin.
-  if [ "$FAULT" = restored-stale-build ] && [ "$installed" = restored ] && [ "$running" != fork ]; then
+  if [ "$FAULT" = restored-stale-build ] && [ "$installed" = restored ]; then
     echo "  note: the navigation part was built against 6.8.1, KWin is $(up "$STOCK"): update or rebuild that package"
   fi
   # The release (from before #199) recorded no KWin version: on a stock KWin of another version
@@ -368,6 +368,8 @@ class FullLaneTest(unittest.TestCase):
                 env={**os.environ, "PF_VM_HOME": directory, "PF_PUBLIC": "", "FAULT": fault,
                      "PATH": str(root / "bin") + ":" + os.environ["PATH"], **(env_extra or {})})
             calls = (home / "calls").read_text().splitlines()
+            before_login = home / "results/test-full/33-status-before-login.log"
+            self.restored_status = before_login.read_text() if before_login.is_file() else ""
             self.locked = (home / "vms/test/run.qcow2").exists()
             self.preserved = list((home / "vms/test").glob("failed-full-run-*.qcow2"))
             return result, calls
@@ -387,6 +389,7 @@ class FullLaneTest(unittest.TestCase):
         self.assertNotIn("FAIL", result.stdout)
         self.assertIn("done test (full profile, fresh)", result.stdout)
         self.assertIn("status: the stock profile", result.stdout)
+        self.assertNotIn("the navigation part was built against", self.restored_status)
         self.assertIn("the tiler: refused, it needs the fork", result.stdout)
         self.assertIn("stop", calls)
         self.assertFalse(self.locked)
@@ -624,6 +627,9 @@ class FullLaneTest(unittest.TestCase):
                 result, calls = self.run_lane("none", mode, env_extra=env)
                 self.assertEqual(result.returncode, 0, result.stdout)
                 if mode == "fresh":  # the switch lane has no restore: it uninstalls from the fork
+                    # The restore has replaced KWin on disk. The session still runs the fork.
+                    self.assertIn("the running KWin still advertises the fork's capabilities", self.restored_status)
+                    self.assertIn("the navigation part was built against 6.8.2, KWin is 6.8.3:", self.restored_status)
                     self.assertIn("ok   status: the navigation part's rebuild note (built for the pin's KWin 6.8.2)", result.stdout)
                     self.assertIn("ok   status: no note but the rebuild notes of the parts built for KWin 6.8.2", result.stdout)
                     self.assertIn("ok   navigation: the effect stays idle, built for the pin's KWin 6.8.2", result.stdout)
@@ -633,6 +639,7 @@ class FullLaneTest(unittest.TestCase):
         # rebuild note for it is wrong - only the decoration's (which compares Fedora's
         # KDecoration, #194) is allowed there.
         result = self.rejected("restored-stale-build", "FAIL: status after the restore")
+        self.assertIn("the navigation part was built against 6.8.1, KWin is 6.8.2:", self.restored_status)
         self.assertIn("FAIL status: no note but the decoration part's rebuild note", result.stdout)
 
     def test_restored_with_a_decoration_built_against_another_kdecoration(self):
@@ -647,11 +654,13 @@ class FullLaneTest(unittest.TestCase):
         # KWin: a status without that note does not see it.
         result = self.rejected("stock-newer-no-nav-note", "FAIL: status after the restore",
                                env_extra={"FAKE_STOCK": "6.8.3-1.fc44"})
+        self.assertNotIn("the navigation part was built against", self.restored_status)
         self.assertIn("FAIL status: the navigation part's rebuild note (built for the pin's KWin 6.8.2)", result.stdout)
 
     def test_stock_newer_with_another_note(self):
         result = self.rejected("stock-newer-other-note", "FAIL: status after the restore",
                                env_extra={"FAKE_STOCK": "6.8.3-1.fc44"})
+        self.assertIn("run 'plasma-fusion update' to apply this version's settings", self.restored_status)
         self.assertIn("FAIL status: no note but the rebuild notes of the parts built for KWin 6.8.2", result.stdout)
 
     def test_stock_newer_navigation_that_gives_the_capability_reason(self):
