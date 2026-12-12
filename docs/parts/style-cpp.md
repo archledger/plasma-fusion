@@ -157,9 +157,9 @@ pacman hook's POSIX sh comparison (`kf_usable`) agrees with the login check: com
 as decimal numbers, with a missing part counting as 0. Pacman's `vercmp` orders 6.32 before
 6.32.0 and accepts versions such as `6.34.0.r12.gabc` that the login check does not.
 
-The login check and pacman hook reject a KConfig version if any part falls outside the shell's
-integer range (0 through 9223372036854775807 on the tested 64-bit shells). Leading zeros do
-not count against that limit. Both check the full version before comparing, so even
+The login check, setup, greeter and pacman hook reject a KConfig version if any part falls outside
+the shell's integer range (0 through 9223372036854775807 on the tested 64-bit shells). Leading
+zeros do not count against that limit. Both comparators check the full input before ordering, so even
 `6.33.9223372036854775808` fails for a `6.32.0` build. Qt uses string equality, not arithmetic.
 
 The hook skips missing keys and unavailable package versions. It also skips identical strings

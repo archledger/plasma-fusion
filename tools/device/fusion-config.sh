@@ -756,20 +756,25 @@ style_pkg_version() {
 # Policies), and the style links only their public libraries, so a later release runs a build made
 # against an earlier one; an earlier release may lack what the build uses. Only plain dotted
 # numbers count. The same check is in plasma-fusion-gate.sh, fusion-config.sh and greeter-apply.sh.
+# Return 2 for an out-of-range part so the login notice can distinguish it from a mismatch (1).
 kf_at_least() {
-  local v i
-  local -a b=() l=() vs=()
-  [[ $1 =~ ^[0-9]+(\.[0-9]+)*$ ]] || return 1
-  IFS=. read -r -a b <<<"$1"
-  IFS=, read -r -a vs <<<"$2"
-  [ ${#vs[@]} -gt 0 ] || return 1
+  local v i part
+  local -a b=() l=() vs=() parts=()
+  [[ $1 =~ ^[0-9]+(\.[0-9]+)*$ && $2 =~ ^[0-9]+([.,][0-9]+)*$ ]] || return 1
+  # Arithmetic wraps silently. The test builtin checks the decimal range, including parts
+  # the comparison would skip after finding an earlier difference.
+  IFS=., read -r -a parts <<<"$1,$2" || return 1
+  for part in "${parts[@]}"; do
+    [ "$part" -ge 0 ] 2>/dev/null || return 2
+  done
+  IFS=. read -r -a b <<<"$1" || return 1
+  IFS=, read -r -a vs <<<"$2" || return 1
   for v in "${vs[@]}"; do
-    [[ $v =~ ^[0-9]+(\.[0-9]+)*$ ]] || return 1
-    IFS=. read -r -a l <<<"$v"
-    [ "$((10#${l[0]}))" = "$((10#${b[0]}))" ] || return 1
+    IFS=. read -r -a l <<<"$v" || return 1
+    [ "${l[0]}" -eq "${b[0]}" ] || return 1
     for ((i = 1; i < ${#b[@]} || i < ${#l[@]}; i++)); do
-      if [ "$((10#${l[i]:-0}))" -gt "$((10#${b[i]:-0}))" ]; then break; fi
-      if [ "$((10#${l[i]:-0}))" -lt "$((10#${b[i]:-0}))" ]; then return 1; fi
+      [ "${l[i]:-0}" -gt "${b[i]:-0}" ] && break
+      [ "${l[i]:-0}" -eq "${b[i]:-0}" ] || return 1
     done
   done
   return 0

@@ -542,20 +542,25 @@ current_kf_version() {
 # Policies), and the style links only their public libraries, so a later release runs a build made
 # against an earlier one; an earlier release may lack what the build uses. Only plain dotted
 # numbers count. The same check is in plasma-fusion-gate.sh, fusion-config.sh and greeter-apply.sh.
+# Return 2 for an out-of-range part so the login notice can distinguish it from a mismatch (1).
 kf_at_least() {
-  local v i
-  local -a b=() l=() vs=()
-  [[ $1 =~ ^[0-9]+(\.[0-9]+)*$ ]] || return 1
-  IFS=. read -r -a b <<<"$1"
-  IFS=, read -r -a vs <<<"$2"
-  [ ${#vs[@]} -gt 0 ] || return 1
+  local v i part
+  local -a b=() l=() vs=() parts=()
+  [[ $1 =~ ^[0-9]+(\.[0-9]+)*$ && $2 =~ ^[0-9]+([.,][0-9]+)*$ ]] || return 1
+  # Arithmetic wraps silently. The test builtin checks the decimal range, including parts
+  # the comparison would skip after finding an earlier difference.
+  IFS=., read -r -a parts <<<"$1,$2" || return 1
+  for part in "${parts[@]}"; do
+    [ "$part" -ge 0 ] 2>/dev/null || return 2
+  done
+  IFS=. read -r -a b <<<"$1" || return 1
+  IFS=, read -r -a vs <<<"$2" || return 1
   for v in "${vs[@]}"; do
-    [[ $v =~ ^[0-9]+(\.[0-9]+)*$ ]] || return 1
-    IFS=. read -r -a l <<<"$v"
-    [ "$((10#${l[0]}))" = "$((10#${b[0]}))" ] || return 1
+    IFS=. read -r -a l <<<"$v" || return 1
+    [ "${l[0]}" -eq "${b[0]}" ] || return 1
     for ((i = 1; i < ${#b[@]} || i < ${#l[@]}; i++)); do
-      if [ "$((10#${l[i]:-0}))" -gt "$((10#${b[i]:-0}))" ]; then break; fi
-      if [ "$((10#${l[i]:-0}))" -lt "$((10#${b[i]:-0}))" ]; then return 1; fi
+      [ "${l[i]:-0}" -gt "${b[i]:-0}" ] && break
+      [ "${l[i]:-0}" -eq "${b[i]:-0}" ] || return 1
     done
   done
   return 0
@@ -619,24 +624,15 @@ style_abi_ok() { # [qt]: compare Qt only, from the versions already read (no pac
     STYLE_ABI_WHY="installed KF version could not be determined"
     return 1
   fi
-  if [[ $live_kf =~ $list_re ]]; then
-    # Arithmetic wraps silently. The test builtin checks the decimal range, including parts
-    # the comparison would skip after finding an earlier difference.
-    local part
-    local -a parts
-    IFS=., read -r -a parts <<<"$built_kf,$live_kf"
-    for part in "${parts[@]}"; do
-      [ "$part" -ge 0 ] 2>/dev/null || { STYLE_ABI_RANGE=1; break; }
-    done
-    if [ "$STYLE_ABI_RANGE" = 0 ]; then
-      kf_at_least "$built_kf" "$live_kf" && return 0
-      STYLE_ABI_LIVE=$live_kf
-    fi
-  fi
+  local result=0
+  kf_at_least "$built_kf" "$live_kf" || result=$?
+  [ "$result" != 0 ] || return 0
   STYLE_ABI_NAME="KDE Frameworks" STYLE_ABI_BUILT=$built_kf
-  if [ "$STYLE_ABI_RANGE" = 1 ]; then
+  if [ "$result" = 2 ]; then
+    STYLE_ABI_RANGE=1
     STYLE_ABI_WHY="KF version out of range: built for $built_kf, installed KF is $live_kf"
   else
+    [[ $live_kf =~ $list_re ]] && STYLE_ABI_LIVE=$live_kf
     STYLE_ABI_WHY="style needs KF $built_kf or a later ${built_kf%%.*}.x, installed KF is $live_kf"
   fi
   return 1
