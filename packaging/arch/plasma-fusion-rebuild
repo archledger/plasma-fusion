@@ -29,43 +29,52 @@ kf_usable() {
   done
   return 0
 }
-# part:key in the part's built-against record:Arch package. The widget style is used only with the
-# Qt it was built against, and with that KDE Frameworks (KConfig) release or a later one of the same
-# major version (docs/parts/gate.md); each part is named once.
-told=
-for entry in decoration:kdecoration:kdecoration navigation:kwin:kwin \
-  style:qt:qt6-base style:kf:kconfig; do
-  part=${entry%%:*} rest=${entry#*:}
-  key=${rest%%:*} pkg=${rest#*:}
-  case " $told " in *" $part "*) continue ;; esac
-  f=$root/usr/share/plasma-fusion/built-against/$part
+changed() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ]; }
+records=$root/usr/share/plasma-fusion/built-against
+for entry in decoration:kdecoration navigation:kwin; do
+  part=${entry%%:*} pkg=${entry#*:}
+  f=$records/$part
   [ -f "$f" ] || continue
-  built=$(sed -n "s/^$key=//p" "$f" | head -n 1)
+  built=$(sed -n "s/^$pkg=//p" "$f" | head -n 1)
   now=$(upstream "$pkg")
-  if [ -n "$built" ] && [ -n "$now" ] && [ "$built" != "$now" ]; then
-    older=
-    if [ "$key" = kf ]; then
-      # KDE Frameworks keep binary compatibility within a major version: the login check keeps the
-      # style off only for an earlier KConfig release of its major version, another major
-      # version, or a version that is not a plain number. An earlier release comes back with the
-      # KDE Frameworks release the login notice names (a system update, not kconfig alone).
-      kf_usable "$built" "$now" && continue
-      plain "$built" && plain "$now" && [ "${now%%.*}" -eq "${built%%.*}" ] && older=1
-    fi
+  if changed "$built" "$now"; then
     echo "plasma-fusion-$part was built against $pkg $built, $now is installed:"
-    # The part's own package: an AUR helper may install only the split packages it is given.
-    if [ -n "$older" ]; then
-      echo "  update the system to KDE Frameworks $built or later, or rebuild it"
-      echo "  (for example yay -S --rebuild plasma-fusion-$part); until then the"
-    else
-      echo "  rebuild it (for example yay -S --rebuild plasma-fusion-$part); until then the"
-    fi
-    if [ "$part" = style ]; then
-      echo "  Plasma Fusion login check keeps the widget style on Breeze"
-    else
-      echo "  Plasma Fusion login check keeps the parts that depend on it off"
-    fi
-    told="$told $part"
+    echo "  rebuild it (for example yay -S --rebuild plasma-fusion-$part); until then the"
+    echo "  Plasma Fusion login check keeps the parts that depend on it off"
   fi
 done
+
+# Check both dependencies before suggesting a rebuild: a Qt update can coincide with a KConfig
+# version the style cannot use even after rebuilding. Name the style only once.
+f=$records/style
+[ -f "$f" ] || exit 0
+qt=$(sed -n 's/^qt=//p' "$f" | head -n 1)
+kf=$(sed -n 's/^kf=//p' "$f" | head -n 1)
+live_qt=$(upstream qt6-base)
+live_kf=$(upstream kconfig)
+if changed "$qt" "$live_qt" && ! plain "$live_qt"; then
+  pkg=qt6-base built=$qt now=$live_qt advice=plain
+elif changed "$kf" "$live_kf" && ! plain "$live_kf"; then
+  pkg=kconfig built=$kf now=$live_kf advice=plain
+elif changed "$kf" "$live_kf" && plain "$kf" && ! [ "${kf%%.*}" -eq "${live_kf%%.*}" ] 2>/dev/null; then
+  pkg=kconfig built=$kf now=$live_kf advice=major
+elif changed "$qt" "$live_qt"; then
+  pkg=qt6-base built=$qt now=$live_qt advice=rebuild
+elif changed "$kf" "$live_kf" && ! kf_usable "$kf" "$live_kf"; then
+  pkg=kconfig built=$kf now=$live_kf advice=rebuild
+  plain "$kf" && advice=older
+else
+  exit 0
+fi
+echo "plasma-fusion-style was built against $pkg $built, $now is installed:"
+case $advice in
+  plain) echo "  the login check accepts only plain release numbers for Qt and KDE Frameworks. The" ;;
+  major) echo "  the style needs KDE Frameworks $kf or a later ${kf%%.*}.x release. The" ;;
+  older)
+    echo "  update the system to KDE Frameworks $kf or later, or rebuild it"
+    echo "  (for example yay -S --rebuild plasma-fusion-style); until then the" ;;
+  rebuild)
+    echo "  rebuild it (for example yay -S --rebuild plasma-fusion-style); until then the" ;;
+esac
+echo "  Plasma Fusion login check keeps the widget style on Breeze"
 exit 0

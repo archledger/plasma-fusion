@@ -123,9 +123,18 @@ for shell in "${shells[@]}"; do
   versions 6.8.4 6.8.4 6.11.2 6.32
   check "$shell: KConfig 6.32 for a 6.32.0 build: silent" [ -z "$(run)" ]
   versions 6.8.4 6.8.4 6.11.2 6.34.0.r12.gabc123
+  out=$(run)
   check "$shell: a KConfig version that is not a plain number: names the style" grep -qx \
     'plasma-fusion-style was built against kconfig 6.32.0, 6.34.0.r12.gabc123 is installed:' \
-    <<<"$(run)"
+    <<<"$out"
+  check "$shell: KConfig snapshot: the login check needs plain releases" grep -qF \
+    'the login check accepts only plain release numbers' <<<"$out"
+  check "$shell: KConfig snapshot: no rebuild advice" [ "${out#*rebuild}" = "$out" ]
+  versions 6.8.4 6.8.4 6.11.3.r12.gabc123 6.31.0
+  out=$(run)
+  check "$shell: Qt snapshot: the login check needs plain releases" grep -qF \
+    'the login check accepts only plain release numbers' <<<"$out"
+  check "$shell: Qt snapshot: no rebuild even with an older KConfig" [ "${out#*rebuild}" = "$out" ]
   versions 6.8.4 6.8.4 6.11.2 5.116.0
   check "$shell: KConfig 5: names the widget style" grep -qx \
     'plasma-fusion-style was built against kconfig 6.32.0, 5.116.0 is installed:' <<<"$(run)"
@@ -134,9 +143,15 @@ for shell in "${shells[@]}"; do
   out=$(run)
   check "$shell: KConfig 7: names the widget style" grep -qx \
     'plasma-fusion-style was built against kconfig 6.32.0, 7.0.0 is installed:' <<<"$out"
-  check "$shell: KConfig 7: a rebuild, not a KConfig update" \
-    grep -qx '  rebuild it (for example yay -S --rebuild plasma-fusion-style); until then the' \
-    <<<"$out"
+  check "$shell: KConfig 7: names the required series" \
+    grep -qF 'KDE Frameworks 6.32.0 or a later 6.x release' <<<"$out"
+  check "$shell: KConfig 7: no rebuild advice" [ "${out#*rebuild}" = "$out" ]
+  for kf in 5.116.0 7.0.0 6.34.0.r12.gabc123; do
+    versions 6.8.4 6.8.4 6.11.3 "$kf"
+    out=$(run)
+    check "$shell: a Qt upgrade cannot hide KConfig $kf" grep -qF "kconfig 6.32.0, $kf" <<<"$out"
+    check "$shell: no rebuild for Qt with KConfig $kf" [ "${out#*rebuild}" = "$out" ]
+  done
 
   versions 6.8.4 6.8.4 6.11.3 6.31.0
   out=$(run)

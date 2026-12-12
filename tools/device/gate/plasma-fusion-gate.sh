@@ -565,8 +565,7 @@ STYLE_OK=1
 # For a record that names another Qt than the installed one, or a KDE Frameworks the installed one
 # cannot run (kf_at_least; the notification says so): which of them, the version the style was
 # built for, and the installed version or list.
-# Set only when every installed version is a plain upstream one, as a build records it: no build
-# ever records Debian's 6.11.2+really6.11.1, so the notification names none for it.
+# Leave LIVE empty for non-plain versions: no build records Debian's 6.11.2+really6.11.1.
 STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE=''
 style_abi_ok() { # [qt]: compare Qt only, from the versions already read (no package query)
   local rec line built_kf='' built_qt='' live_kf='' live_qt='' ver_re='^[0-9]+(\.[0-9]+)*$'
@@ -607,8 +606,8 @@ style_abi_ok() { # [qt]: compare Qt only, from the versions already read (no pac
   live_qt=$stripped
   if [ "$built_qt" != "$live_qt" ]; then
     STYLE_ABI_WHY="style built against Qt $built_qt, installed Qt is $live_qt"
-    [[ ! $live_qt =~ $list_re ]] ||
-      STYLE_ABI_NAME=Qt STYLE_ABI_BUILT=$built_qt STYLE_ABI_LIVE=$live_qt
+    STYLE_ABI_NAME=Qt STYLE_ABI_BUILT=$built_qt
+    [[ $live_qt =~ $list_re ]] && STYLE_ABI_LIVE=$live_qt
     return 1
   fi
   [ "${1:-}" != qt ] || return 0
@@ -622,8 +621,8 @@ style_abi_ok() { # [qt]: compare Qt only, from the versions already read (no pac
   fi
   if ! kf_at_least "$built_kf" "$live_kf"; then
     STYLE_ABI_WHY="style needs KF $built_kf or a later ${built_kf%%.*}.x, installed KF is $live_kf"
-    [[ ! $live_kf =~ $list_re ]] ||
-      STYLE_ABI_NAME="KDE Frameworks" STYLE_ABI_BUILT=$built_kf STYLE_ABI_LIVE=$live_kf
+    STYLE_ABI_NAME="KDE Frameworks" STYLE_ABI_BUILT=$built_kf
+    [[ $live_kf =~ $list_re ]] && STYLE_ABI_LIVE=$live_kf
     return 1
   fi
   return 0
@@ -1268,39 +1267,38 @@ join_and() {
 # REPLY = what brings back a style built for another Qt or KDE Frameworks. An untested Plasma series
 # holds the style after any build for the installed Qt, so it waits for the same update as the other
 # parts. KDE Frameworks of the style's major version but older than its build come back with a KDE
-# Frameworks update (kf_at_least: a later release runs the build). Otherwise it follows the package
-# database the versions come from. The AUR builds on this machine; the package's pacman hook
-# (packaging/arch/plasma-fusion-rebuild) names the same rebuild of the style's own package (an AUR
-# helper may install only the split packages it is given), and for an older KDE Frameworks the same
-# release, "KDE Frameworks X or later". Copr rebuilds the packages after a Qt update
+# Frameworks update (kf_at_least: a later release runs the build). A rebuild cannot port the style
+# to another major version. For Qt the advice follows the package database. The AUR builds on this
+# machine; as in the pacman hook, name the style's own package because an AUR helper may install
+# only the split packages it is given. Copr rebuilds the packages after a Qt update
 # (docs/parts/ci.md); no other channel promises a build, so the others say only what is needed. Two
 # installed Qt versions at once (Debian binaries of one source mid-upgrade, or two in a Nix closure)
 # never match one build, and no single version is the one to build for.
 style_way() {
-  local target="$STYLE_ABI_NAME $STYLE_ABI_LIVE" one='' v same=0
+  local target="$STYLE_ABI_NAME $STYLE_ABI_LIVE" one='' v major=${STYLE_ABI_BUILT%%.*}
   local -a vs=()
   if [[ $STYLE_ABI_LIVE == *,* ]]; then
     target=it one="one $STYLE_ABI_NAME version is installed and "
   fi
-  if [ "$STYLE_ABI_NAME" = "KDE Frameworks" ]; then
-    same=1
-    IFS=, read -r -a vs <<<"$STYLE_ABI_LIVE"
-    # Majors as numbers, as kf_at_least compares them (STYLE_ABI_* hold plain versions only).
-    for v in "${vs[@]}"; do
-      [ "$((10#${v%%.*}))" = "$((10#${STYLE_ABI_BUILT%%.*}))" ] || same=0
-    done
-  fi
   if [ -n "$UNTESTED" ]; then
     REPLY="a Plasma Fusion update that supports Plasma $UNTESTED"
-  elif [ "$same" = 1 ] && [ -n "$one" ]; then
-    # Two installed at once: one of them is older, and a later one alone is not enough.
-    REPLY="every installed KDE Frameworks version is $STYLE_ABI_BUILT or later"
-  elif [ "$same" = 1 ]; then
+  elif [ -z "$STYLE_ABI_LIVE" ]; then
+    REPLY="the login check can verify a compatible $STYLE_ABI_NAME release"
+  elif [ "$STYLE_ABI_NAME" = "KDE Frameworks" ]; then
     REPLY="KDE Frameworks $STYLE_ABI_BUILT or later is installed"
+    # With two versions installed at once, a later one alone is not enough.
+    [ -z "$one" ] || REPLY="every installed KDE Frameworks version is $STYLE_ABI_BUILT or later"
+    IFS=, read -r -a vs <<<"$STYLE_ABI_LIVE"
+    for v in "${vs[@]}"; do
+      if ! [ "${v%%.*}" -eq "$major" ] 2>/dev/null; then
+        REPLY="every installed KDE Frameworks version is $STYLE_ABI_BUILT or a later $major.x release"
+        break
+      fi
+    done
   elif [ "$DB" = pacman ]; then
     REPLY="${one}plasma-fusion-style is rebuilt for $target"
     REPLY+=" (for example yay -S --rebuild plasma-fusion-style)"
-  elif [ "$DB" = rpm ] && [ -z "$one" ] && [ "$STYLE_ABI_NAME" = Qt ]; then
+  elif [ "$DB" = rpm ] && [ -z "$one" ]; then
     REPLY="a Plasma Fusion update built for $target"
   else
     REPLY="${one}Plasma Fusion is built for $target"
@@ -1312,9 +1310,7 @@ queue_notification() {
     case $d in
       lockscreen) what+=("Plasma's own lock screen") ;;
       decoration) what+=("the Aurorae title bars") ;;
-      # A style built for another Qt or KDE Frameworks comes back with a Plasma Fusion build for the
-      # installed ones, or a KDE Frameworks update (style_way), not with fusion-config.sh: it gets
-      # a sentence of its own below.
+      # Recording the new versions cannot fix a style mismatch. Give it its own advice below.
       style)
         if [ "$STYLE_OK" = 0 ] && [ -n "$STYLE_ABI_BUILT" ]; then
           style=1
@@ -1333,7 +1329,10 @@ queue_notification() {
   [ -z "$RECORD" ] || body+="Plasma Fusion cannot tell which Plasma it was checked with ($RECORD). "
   [ -z "$UNTESTED" ] || body+="This Plasma Fusion version was not tested with Plasma $UNTESTED. "
   [ -z "$LOCKWHY" ] || body+="${LOCKWHY^}. "
-  if [ "$style" = 1 ]; then
+  if [ "$style" = 1 ] && [ -z "$STYLE_ABI_LIVE" ]; then
+    body+="For the widget style, the login check accepts only plain release numbers for "
+    body+="$STYLE_ABI_NAME. "
+  elif [ "$style" = 1 ]; then
     IFS=, read -r -a live <<<"$STYLE_ABI_LIVE"
     join_and "${live[@]}"
     if [ ${#live[@]} -gt 1 ]; then
