@@ -1983,12 +1983,15 @@ archledger/plasma-fusion-full-arch (new):
     - For C and current live if present, load each set's `records.tsv` at its own recipes
       commit. Query `arch-versions.sh --target extra --allow-missing` for the union of
       `plasma-workspace`, Qt modules, linked packages and `exact` and `ignore` row packages,
-      even if unlinked. Refuse failed or incomplete probes, missing tables or records and
-      absent versions (`NAME -`). Do not let `stale_records` skipping `None` imply a match.
+      even if unlinked. Require valid tables and records and one well-formed result per
+      requested name. Refuse probe errors and missing, duplicate or malformed rows.
+      `NAME -` confirms absence. Accept it for a live-only name. Require a version for
+      every name queried for C, including shared names, since `stale_records` skips `None`.
     - Require `link_gaps(C, extra_versions)` to have neither `behind` nor `past` (exit 9
       with each mismatched package and both versions). Require `plasma-workspace` at least
       `C.pins.plasma` by `vercmp` and `stale_records(C, table(C), extra_versions) == []`.
-    - If live exists, resolve it again against `[extra]`. Require `N > live.set` and either
+    - If live exists, resolve it independently against `[extra]`. A live-only `NAME -`
+      neither proves a resolution failure nor blocks recovery. Require `N > live.set` and either
       different sources, confirmed unsatisfied dependencies or conflicts on live, or
       `stale_records(live, table(live), extra_versions)` nonempty. Probe errors do not
       qualify. Only verified absence of live allows the explicit first-set path below;
@@ -2060,6 +2063,12 @@ archledger/plasma-fusion-full-arch (new):
     Also cover a missing probe row, failed resolution from `set-N.db` despite a working
     current alias, and same-source live recovering before promotion. Require each case
     to fail and assert neither key lookup nor `sign-set.sh` ran.
+  - `check_promote_replaces_missing_live_dependency`: Arch drops `old-lib`, required only
+    by live. The fresh probe returns `old-lib -` and live resolution reports
+    `unsatisfied old-lib`. An approved newer candidate using `new-lib` resolves from its
+    archived database and promotes with all other checks passing. Repeat with `new-lib -`,
+    a shared requirement reported absent, a missing or malformed `old-lib` row, or a live
+    resolver error. Each must fail before key lookup or signing.
   - `check_promote_requires_complete_approval`: use distinct commits on first promotion.
     Require the matching explicit set, three Arch successes for N and two Fedora successes.
     Reject missing or mismatched first-set selection, including when all statuses pass.
@@ -2126,10 +2135,11 @@ archledger/plasma-fusion-full-arch (new):
     without live. For each S include `plasma-workspace` for comparison with `S.pins.plasma`,
     `S.pins.qt_modules`, every `S.linked` package and every package of an `exact` or `ignore`
     row in `table(S)`. Do not query a `set` row (`kwin-fusion`); the Qt modules cover
-    `pinned` rows (R5). Use `arch-versions.sh --target extra --allow-missing`; a missing
-    package is `None`, distinct from an omitted query.
-  - `testing_versions: dict[str, str]`: for live's record moves, query its record packages
-    (`exact` and `ignore`) with `arch-versions.sh --target testing`. Empty without live.
+    `pinned` rows (R5). Use `arch-versions.sh --target extra --allow-missing`.
+  - `testing_versions: dict[str, str | None]`: for live's record moves, query its `exact`
+    and `ignore` packages with `arch-versions.sh --target testing --allow-missing`. Empty
+    without live. For both probes, only an explicit `NAME -` means `None`. Require one
+    valid row per requested name; reject failed probes, missing, duplicate or malformed rows.
   - `statuses`: newest `Status(state, description, target_url, created_at)` per
     `(repo, commit, context)`;
   - `tags: dict[tuple[str, str, str], TagCheck]`, from `tags.verify_tag` for each set's kwin and
@@ -2170,14 +2180,17 @@ archledger/plasma-fusion-full-arch (new):
        set, say), emit `Report(approval-expired-<set>)` naming each lane and commit to rerun.
        C is not promoted until the lane reruns, so it does not wait unnoticed (pre-flight R17).
   2. **Promote C** when all of these hold:
-     - all required probes, recipe tables, records and versions for C and any live set are
-       complete. Task 10 repeats these checks under `arch-repo-publish` before key access;
+     - require complete probes, recipe tables and records. Every name queried for C needs
+       an `[extra]` version, even if shared with live. Confirmed absence of a live-only
+       package is valid data, not a veto or proof that live fails to resolve. Task 10
+       repeats these checks under `arch-repo-publish` before key access;
      - C is a repository-key candidate (`signing=repo`), approved, with its `set-<R>` artifact
        still there and `candidate_resolution[C.set]` `ok`. It need not be current in its
        database (R7);
-     - with live, require `C.set > live.set` and either new sources, failed live resolution
-       or stale live records against `[extra]`. Without live, require `first_promote == C.set`
-       instead and apply all the candidate checks;
+     - with live, resolve it independently. Require `C.set > live.set` and either new sources,
+       confirmed unsatisfied dependencies or conflicts on live, or stale live records against
+       `[extra]`. Without live, require `first_promote == C.set` instead and apply all the
+       candidate checks;
      - `link_gaps(C, extra_versions)` has no `behind` and no `past` (spec B, e2429500).
        `[extra]` has every package C links at the upstream version C was built against. A Qt
        move's promotion is no exception;
@@ -2516,6 +2529,10 @@ archledger/plasma-fusion-full-arch (new):
     with different record mappings. Check both lookups and the union of requested packages.
     Through `decide`, a stale candidate-only `exact` row blocks promotion even when live's
     table would pass. Correct that version and the otherwise eligible C promotes;
+  - `test_gather_missing_live_only_dependency`: in Task 10's fixture, live's `exact` row
+    names `old-lib`, absent from `[extra]` and testing. Preserve both explicit `None`
+    results and check live resolution separately. `decide` emits `Promote(C)` for the
+    approved replacement. A missing candidate version or incomplete probe prevents it;
   - `test_candidate_resolved_from_its_own_db`: a set that is not current is resolved from
     its `set-<R>.db`;
   - `test_expired_artifact_is_read_from_the_api`: `expired: true` gives `artifact_ok` false;
