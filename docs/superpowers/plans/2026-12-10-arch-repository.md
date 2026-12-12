@@ -315,12 +315,14 @@ the task named in brackets.
   - It is built from the branch head's commit. The tag `v<X.Y.Z>-pf<N>` it is to get only names
     the version; it need not exist yet. A manifest for a different intended tag at the same
     commits does not cover this branch (Task 11, rule 8).
-  - Plasma Fusion is the live set's commit, else the latest Plasma Fusion release's.
+  - Copy Plasma Fusion's commit and exact `pf_tag` from verified live, else from the
+    latest verified Plasma Fusion release.
   - The recipes are `recipes.ref`.
   - The set reaches live only after the owner signs that tag on the same commit (rule 1).
 - **Explicit request.** `gh workflow run build.yml -R archledger/plasma-fusion-full-arch -f
   kind=candidate -f target=extra|testing|kde-unstable -f signing=repo -f kwin_tag=… -f
-  kwin_commit=<40 hex> -f pf_commit=<40 hex> [-f pf_tag=…] [-f recipes_commit=<40 hex>]`. It
+  kwin_commit=<40 hex> -f pf_commit=<40 hex> -f pf_tag=v<pkgver> [-f recipes_commit=<40 hex>]`.
+  Plasma Fusion release candidates supply the intended name before tagging. Dispatch
   needs `actions: write` on the dedicated repository.
 - **Copr token:** `COPR_CONFIG` in archledger/kwin's environment `copr-candidates`. It may be
   used only in a job that builds no source and runs no spec, which is the same rule as above.
@@ -1905,6 +1907,11 @@ archledger/plasma-fusion-full-arch (new):
 - **New prerequisite for repository-key candidates.** Tasks 6 and 7 at `21d0c8e3` leave
   `run_url` in schema 1 and pass `artifact-id` between jobs only. Before the first
   `signing=repo` candidate, extend that workflow as follows:
+  - Require an explicit `pf_tag=v<pkgver>` at dispatch, matching the static PKGBUILD at
+    `pf_commit`. Reject missing, blank or mismatched inputs before building. In `verify-set`
+    require that exact name in `sources.plasma_fusion.tag` before publication. Build from
+    commits; the tag need not exist or be signed yet. Keep schema 1 and the throwaway
+    path from Tasks 6 and 7 unchanged.
   - A rerun keeps R, so reject a build retry before it can upload `set-<R>` again.
     Keep `overwrite: false`. The pinned `upload-artifact` rejects a duplicate name by
     default and deletes the original if overwrite is enabled. Never delete or replace the
@@ -1956,6 +1963,8 @@ archledger/plasma-fusion-full-arch (new):
     stdout and stderr have no `PRIVATE KEY BLOCK`. A revocation path inside the repository
     exits 2.
   - `sign-set-unit.sh`: `check_refuses_other_repo_key`.
+  - `test_repo_candidate_requires_intended_pf_tag`: reject omitted, blank and wrong-version
+    names. Accept the intended name before the tag exists and bind it to the unchanged manifest.
   - `test_candidate_preserves_upload_identity`: pin the ID download in `attest`, the
     build attempt and digest through `verify-set` and the publisher's inputs. Check
     verification-only and publisher-only retries and a missing output. Reject a second
@@ -2051,6 +2060,9 @@ archledger/plasma-fusion-full-arch (new):
     `set-N.db` and the exact `run_url` for its `run_id`. Reject missing, duplicate,
     malformed, stale or inconsistent bindings (exit 7). A pre-binding candidate needs
     a fresh verified set and lane, never a reconstructed ID.
+    - Require `pf_tag` in the signed record's dispatch inputs and `sources.plasma_fusion.tag`
+      in the manifest to equal `v<pkgver>` from the static PKGBUILD at `pf_commit`. Reject
+      a missing, blank, null or mismatched name before key access (exit 7). Never backfill it.
     - With `gh api` under `repos/OWNER/NAME/actions/`, read `artifacts/<artifact_id>` by
       the signed ID. Exit 10 on confirmed loss or expiry (`expired: true` or gone), even
       if the API reports a same-name substitute. Rule 7 covers rebuilding. API errors
@@ -2171,6 +2183,9 @@ archledger/plasma-fusion-full-arch (new):
     substitute another set's signature, alter a snapshot, return a different ID, run,
     attempt, workflow SHA or digest, or fail the API after a passing watch decision.
     Require refusal without fallback, signing key lookup or `sign-set.sh` in each case.
+  - `check_promote_requires_bound_pf_tag`: reject a legacy null even if the tag now exists.
+    With the intended name recorded before tagging, refuse until the owner signs that exact
+    tag on the tested commit. With all other gates met, promote the same artifact.
   - `promote-unit.sh`: `check_promote_rechecks_unlinked_requirements` starts with an
     eligible set built for Plasma 6.8.5. After the watch decision, change only unlinked
     `plasma-workspace` from 6.8.5 to 6.8.4. Resolution still says `ok` and every link
@@ -2240,7 +2255,10 @@ archledger/plasma-fusion-full-arch (new):
   - `candidates: dict[int, Manifest]`: inspect every `set-*.json` on `candidates`. Skip
     throwaways. Keep only repository-key candidates with a verified Task 9 binding: check
     `artifact-<R>.json` with the pinned repository key, including the signed request and
-    both snapshot hashes. If a complete inventory confirms a missing binding or verification
+    both snapshot hashes. An omitted or blank `pf_tag`, null `sources.plasma_fusion.tag`
+    or mismatch under Task 9 invalidates the binding even if the tag now exists. Never
+    backfill it. Use rule 7's independently verified inputs to qualify a fresh, higher set.
+    If a complete inventory confirms a missing binding or verification
     proves it invalid, keep only the set number and reason in
     `binding_errors: dict[int, str]`. Neither rejected sets nor throwaways may supply build
     inputs, authorize promotion, hold a move or count as a matching candidate in any rule;
@@ -2290,9 +2308,9 @@ archledger/plasma-fusion-full-arch (new):
   dict[str, str], live_set: int | None).title()` equals `build.yml`'s `run-name` (R18).
   - The watch's requests always have `signing="repo"` and an explicit `recipes` commit.
   - Extend Task 6's `run-name`, `BuildRequest.title()` and the parser together. Include
-    `kwin_tag` and optional `pf_tag` as well as the commits. Preserve the distinction
-    between an omitted and a supplied `pf_tag` even at identical commits. Include Task 10's
-    `live_set` for rebuilds; candidates have no live baseline input.
+    `kwin_tag` and Task 9's required `pf_tag` as well as the commits. Keep blank or omitted
+    legacy values distinct even at identical commits. They cannot suppress a tagged request.
+    Include Task 10's `live_set` for rebuilds; candidates have no live baseline input.
   - `title()` writes `expect` with `expect_text` (Task 5), or `-` when it is empty.
   - `Promote.approval` contains the complete rule 1 evidence for independent revalidation
     before signing (Task 10, R17).
@@ -2484,8 +2502,8 @@ archledger/plasma-fusion-full-arch (new):
       - **Publication** is rule 2's, with rule 1's evidence for live's commits and tags.
   8. **Discovery:** for each eligible green `candidate/*` branch, derive the intended
      `kwin_tag` from its name before looking for a manifest. Use the current branch head,
-     the Plasma Fusion commit (verified live's, else verified `pf_release`), `recipes_ref`
-     and both intended tag inputs, including absent versus supplied `pf_tag`. Emit
+     `recipes_ref` and the verified Plasma Fusion commit and tag together. Copy `pf_tag`
+     exactly from `live.sources.plasma_fusion.tag`, else `pf_release.tag` without live. Emit
      `Build(candidate)` unless a set covers the request under rule 7, rule 2a already
      requests the relink, or rule 7 requests or defers recovery for those inputs.
      Apply rule 9 to that request without falling back to a discovery build.
@@ -2509,8 +2527,8 @@ archledger/plasma-fusion-full-arch (new):
         the regular database; `kde-unstable` is independent. Within a priority choose the
         highest fork `pkgver` by `vercmp`, then the lexicographically first complete request
         title. Include eligible green heads and verified recovery inputs even when covered.
-      - A queued or running candidate reserves its database without making different tags
-        duplicates. If busy, or if the winner is covered under its own rule (including a
+      - A queued or running candidate with both tag names reserves its database. Different tags
+        are not duplicates. If busy, or if the winner is covered under its own rule (including a
         current set awaiting its lane) or in backoff, do not fall through. Neither a past
         successful run nor an untestable snapshot alone reserves the database.
       - For distinct requests delayed by competition, `Report(deferred-<db>)` lists the
@@ -2724,6 +2742,10 @@ archledger/plasma-fusion-full-arch (new):
     `6.8.4.pf1` (the trial's), and the same two branches: `[]`.
   - `test_discovery_with_no_set_builds_nothing`.
   - `test_candidate_branch_with_green_fork_ci_is_built_once`
+  - `test_discovery_requires_intended_pf_tag`: a legacy null tag and a queued run with blank
+    `pf_tag` at identical commits cannot promote, supply recovery inputs or suppress discovery.
+    Expect a binding report and one fresh request with live's exact tag, or `pf_release.tag`
+    without live and above a verified discovery floor. Never infer the name from the legacy set.
   - `test_fork_intents_do_not_alternate`: live is `6.8.4.pf1`. Green A (`6.8.6.pf1`)
     needs rule 7 recovery and green B (`6.8.5.pf1`) needs discovery. In either input order
     expect one regular Build (A, `extra`), the relane report and a deferral naming B,
