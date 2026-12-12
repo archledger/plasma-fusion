@@ -641,10 +641,10 @@ the module. Install or rebuild `plasma-fusion-navigation` for the installed KWin
 matching set on the full profile). Repeating setup does not repeat a delivered notice for the
 same mismatch. A failed notification write is retried at login. Once the versions are tested
 and the build matches, login or `deploy` restores the saved value unless the user changed
-the key. Until the write succeeds, `# unwritten=navigation` in `gate/off` means the check
-does not own a later `false` chosen by the user. A successful write that cannot yet be
-verified stays pending but can still be restored. A failed or untested deploy cannot lift
-the other update holds either.
+the key. Each disable attempt starts with `# pending=navigation` in `gate/off`. If the
+check stops after writing `false`, the next run can still restore the original. Only a
+confirmed write failure records `# unwritten=navigation`, so a later `false` chosen by
+the user stays in place. A failed or untested deploy cannot lift the other update holds either.
 
 The check respects immutable `kwinrc` policy on the file (`[$i]`), group (`[Plugins][$i]`)
 or key (`plasmafusion_navigationEnabled[$i]`). If policy forces an incompatible effect on,

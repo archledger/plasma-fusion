@@ -1622,6 +1622,40 @@ for retry in immediate stale; do
   check "r11: retire the failed attempt on $retry recovery" [ ! -e "$S/off" ]
 done
 
+# Interrupt publication after kwinrc was replaced, both on the first attempt and on retry.
+for attempt in first retry; do
+  make_home "$BASE/r11-interrupted-$attempt"
+  S=$H/.local/state/plasma-fusion/gate
+  gate deploy >/dev/null 2>&1
+  navigation_build 6.7.4
+  if [ "$attempt" = retry ]; then
+    mkdir "$H/.config/kwinrc.pf-gate.tmp"
+    gate login >"$H/failed-write" 2>&1
+    check "r11: first write really failed before retry" navigation_enabled
+    rmdir "$H/.config/kwinrc.pf-gate.tmp"
+  fi
+  FAKEBIN=$H/bin
+  mkdir "$FAKEBIN"
+  cat >"$FAKEBIN/mv" <<'EOF'
+#!/bin/bash
+if [ "${!#}" = "$HOME/.local/state/plasma-fusion/gate/off" ]; then
+  echo off >>"$HOME/renames"
+  [ "$(wc -l <"$HOME/renames")" != 2 ] || exit 1
+fi
+exec /bin/mv "$@"
+EOF
+  chmod +x "$FAKEBIN/mv" || exit 1
+  gate login
+  FAKEBIN=''
+  check "r11: $attempt disable reached the rejected second rename" [ "$(wc -l <"$H/renames")" = 2 ]
+  check "r11: $attempt disable took effect before interruption" not navigation_enabled
+  check "r11: $attempt disable saved the original" grep -qxF "$nav_row" "$S/off"
+  navigation_build 6.7.5
+  gate login
+  check "r11: restore after interrupted $attempt disable" navigation_enabled
+  check "r11: retire the interrupted $attempt hold after restore" [ ! -e "$S/off" ]
+done
+
 make_home "$BASE/r11-unpublished"
 S=$H/.local/state/plasma-fusion/gate
 gate deploy >/dev/null 2>&1

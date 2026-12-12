@@ -957,8 +957,8 @@ off_tablet() {
 }
 off_navigation() {
   VERIFY_NAVIGATION=1
-  # A later user false is not ours unless the write actually succeeds.
-  if [ "$DRY" = 0 ]; then NAV_UNWRITTEN=1 PENDING[navigation]=1; fi
+  # Even on retry, a timeout can land between writing false and updating the journal.
+  if [ "$DRY" = 0 ]; then NAV_UNWRITTEN=0 PENDING[navigation]=1; fi
   set_rec navigation "$1" kwinrc Plugins plasmafusion_navigationEnabled =false
   DID+=("navigation effect plasmafusion_navigation off")
 }
@@ -1251,9 +1251,10 @@ apply_changes() {
   save_recs || { SUMMARY="could not save $GATE/off; no settings changed"; return 1; }
   do_writes
   do_fileops
-  if [ "$VERIFY_NAVIGATION" = 1 ] && [ "$DRY" = 0 ] && [ -z "${RETRY[navigation]-}" ]; then
-    NAV_UNWRITTEN=0
-    if load_ini kwinrc && [ "$NAV_STATE" = =false ]; then
+  if [ "$VERIFY_NAVIGATION" = 1 ] && [ "$DRY" = 0 ]; then
+    if [ "${RETRY[navigation]-}" = 1 ]; then
+      NAV_UNWRITTEN=1
+    elif load_ini kwinrc && [ "$NAV_STATE" = =false ]; then
       unset 'PENDING[navigation]'
     else
       RETRY[navigation]=1
