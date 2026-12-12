@@ -6,8 +6,8 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 # The full profile on Arch, and a KWin fork that keeps pace with KDE
 
 Status: approved by the owner on 2026-12-10, with clarifications from #308. The
-[repository plan](../plans/2026-12-10-arch-repository.md) is under way. The hosted trial,
-live publication and Arch installer are still pending.
+[repository plan](../plans/2026-12-10-arch-repository.md) is under way. Sections A to D describe
+the intended system. The hosted trial, live publication and Arch installer are still pending.
 
 ## Intent
 
@@ -132,9 +132,10 @@ to update.
 
 ### B. The Arch repository (built by GitHub Actions)
 
-- **Two repositories,** as on Copr (issue #178): a live one for users and a candidates one for test
-  builds. Both are signed pacman repositories published from GitHub Actions; where they are hosted
-  (release assets or Pages) is left to the builder, behind one stable `Server` URL each.
+- **Two repositories,** as on Copr (issue #178): a live one for users and a candidates one for
+  test builds. The plan uses release assets in `archledger/plasma-fusion-full-arch`, behind
+  one stable `Server` URL each. The candidates prerelease has separate regular and beta
+  databases. Live signing stays disabled until the publication gates in Task 10.
 - **Builds** run in fork CI's Arch image. Direct builds for live use `[extra]`. Candidates
   normally build ahead against Arch's testing repositories (`[extra-testing]`, and
   `kde-unstable` during a beta). They can also build against `[extra]`, for instance when
@@ -146,8 +147,8 @@ to update.
 - **Telling full builds from stock ones:** the seven packages have the same names as the stock AUR
   packages, so a stock build of the same `pkgver` would satisfy a plain dependency. The full
   repository's builds therefore carry a `pkgrel` the AUR never uses, and `plasma-fusion-full`
-  depends on each of them at that exact `pkgver-pkgrel` (the scheme is left to the builder, checked
-  with `vercmp`); `install.sh --full` replaces any installed stock build.
+  depends on each of them at that exact `pkgver-pkgrel` (full builds start at 101, AUR builds
+  stay at 99 or below). `install.sh --full` replaces any installed stock build.
 - **Publishing when Arch moves:** a scheduled job compares Arch's `[extra]` with the Qt and Plasma
   our live packages were built against. Promotion requires every external package the candidate
   links to be available in `[extra]` at the recorded upstream version (`[epoch:]pkgver`).
@@ -203,21 +204,17 @@ to update.
 - **Signing:** a key made only for this repository, stored as an encrypted GitHub Actions secret
   (never the owner's release key; revocable and replaceable). The Copr API token for unattended
   candidate builds is stored the same way (owner's decision 3).
-  - The secrets are never available where source is built or package scripts run. Build jobs have
-    no secrets and hand their packages over as artifacts; a separate publish job, limited to the
-    workflow repository's protected `main` through a GitHub environment (a fork candidate's
-    commit is an input of that run, not the branch it runs from; candidates go only to the
-    candidates repository, and only a promotion under the owner's signed tags reaches live),
-    checks the artifacts (names, versions, the
-    commit they came from) and only then signs and publishes them.
-  - Provenance: the build's inputs are pinned (the container image by digest, the source by commit,
-    the fork and Plasma Fusion by their commits for a candidate and by their signed tags for a Qt
-    rebuild; a candidate reaches live only by promotion, which checks the owner's signed tags, the
-    fork's and Plasma Fusion's, against the attested commits), and the build job records a GitHub
-    build-provenance attestation for each package. The publish job accepts packages only from its
-    own workflow run's build job and verifies each attestation (the package's digest, the workflow
-    and the commit) before signing. This proves which pinned build produced a package; it cannot
-    catch a compromised package inside Arch's own repositories, which would affect Arch's own builds
+  - The secrets are never available where source is built or package scripts run. A candidate's
+    commit is a build input. Both publishers run only on the workflow repository's protected
+    `main` through the `repo-signing` environment.
+  - Provenance: pin the image by digest and the sources as in A. `build` has only `contents: read`
+    and uploads the set. A separate `attest` job builds nothing and records one GitHub provenance
+    attestation naming every package. Read-only `verify-set` checks each package's digest,
+    workflow, commit and run, the set's metadata against the request and, for a rebuild,
+    both owner-signed tags. The publisher downloads only that verified immutable artifact ID
+    from the same run. Promotion instead verifies the tested artifact against its original
+    build run and checks both signed tags against the tested commits. Provenance cannot catch
+    a compromised package inside Arch's own repositories, which would affect Arch's own builds
     the same way.
   - The installer carries the armored public key in the repository (as it does
     `.github/release-signing-key.asc`), checks its fingerprint, adds it with `pacman-key --add`
@@ -225,10 +222,10 @@ to update.
 
 ### C. Installer and status
 
-- **`install.sh --full` on Arch:** checks that the system is Arch and that its Plasma matches the
-  pinned release; adds the repository section to `/etc/pacman.conf` with the key; installs
-  `plasma-fusion-full`, which replaces `kwin` (conflicts and provides) and the stock
-  `plasma-fusion` packages; records the stock KWin for the restore.
+- **`install.sh --full` on Arch:** check Arch and the Plasma series, record stock KWin for
+  restore and add the key. Put the full repository before `[extra]` in `/etc/pacman.conf`.
+  Otherwise a pending stock `kwin` upgrade can block its replacement by `kwin-fusion` when
+  installing `plasma-fusion-full` and replacing the seven stock packages in one transaction.
 - **`install.sh --full-restore` on Arch:** first build all seven stock Plasma Fusion packages
   from the AUR in a clean chroot against Arch's current repositories. On the machine itself
   the fork provides `kwin`. A failed build leaves the full profile untouched. Only then
@@ -271,7 +268,7 @@ to update.
 
 ## Rollout
 
-1. **Repository trial:** build `kwin-fusion` from `v6.8.4-pf1` and Plasma Fusion 0.9.0 in GitHub
+1. **Repository trial:** build `kwin-fusion` from `v6.8.4-pf1` and Plasma Fusion 0.9.1 in GitHub
    Actions, sign them with a throwaway key, publish a candidates repository, and in an Arch VM
    prove that pacman installs from it with the default `SigLevel` and takes a rebuild with a higher
    `pkgrel` as an update.
@@ -315,5 +312,5 @@ to update.
 
 ## Left to the builder
 
-Hosting details, repository and workflow names, the `pkgrel` scheme within what pacman accepts, how
-KDE's tags and Arch's moves are detected, and how failures are reported.
+The repository plan records the hosting, names, `pkgrel` scheme, detection of Arch moves and
+failure reporting. The tracking plan covers detection of KDE's tags.
