@@ -2389,17 +2389,27 @@ archledger/plasma-fusion-full-arch (new):
      - `artifact_ok[C.set]` false: require both owner tags verified on C's commits. Do not
        require lane statuses or read the omitted `candidate_resolution`, records or link
        gaps. The tags suffice to request a build, never to promote it.
-     - `artifact_ok[C.set]` true: require rule 1 approval and either a failed resolution
-       (`candidate_resolution[C.set]` not `ok`) or, with live, `C.set <= live.set`.
+     - `artifact_ok[C.set]` true: request a fresh set if C has rule 1 approval and either
+       a failed resolution (`candidate_resolution[C.set]` not `ok`) or, with live,
+       `C.set <= live.set`. Also request one for a strictly newer fork at live's three
+       commits if both exact owner tags verify, `C.set < live.set`, C is confirmed noncurrent
+       in its database and the latest fork Arch status no longer approves C. The lane
+       cannot retest C. This exception permits only a Build, never promotion.
+
+     For a fork update at live's three commits, apply rule 7 only to the highest set number
+     with a verified binding for those commits and both tag inputs. Defer recovery while
+     rule 7a has a record move pending in the same database, including the run that promotes
+     it. Recheck against refreshed live. A current replacement above live waits for its
+     own approvals.
 
      Emit `Build(candidate)` from C's three commits and both tag inputs, target `extra`,
      and `Report(relane-<set>)`, unless a newer candidate above live (if present) with
      `artifact_ok` true matches those commits and tag inputs. Qualify the new set through
      the lanes again.
 
-     A set that has only left its database is not rebuilt: rule 2 promotes it from its
-     artifact. An approved set with `past` link gaps is rule 2a's; a set only `behind` waits
-     and is not rebuilt.
+     Displacement alone never triggers a build. Rule 2 can still promote an
+     approved noncurrent set from its artifact. An approved set with `past` link gaps is
+     rule 2a's; an otherwise eligible set only `behind` waits.
 
      Separately, emit `Report(binding-<R>)` for each `binding_errors` entry. Never replay
      its manifest, recipes or run title. Continue independently from verified live for a
@@ -2464,7 +2474,8 @@ archledger/plasma-fusion-full-arch (new):
      the Plasma Fusion commit (verified live's, else verified `pf_release`), `recipes_ref`
      and both intended tag inputs, including absent versus supplied `pf_tag`. Emit
      `Build(candidate)` unless a candidate with `artifact_ok` true matches those three
-     commits and both tag inputs or rule 7 already requests their relane against `extra`.
+     commits and both tag inputs or rule 7 requests or defers their relane against `extra`.
+     Apply rule 9 to that request without falling back to a discovery build.
      `same_sources` compares commits only and cannot decide this alone.
      - Only a branch whose version `X.Y.Z.pfN` is newer (vercmp) than live's kwin-fusion
        upstream version is considered. With no live set, it must be newer than the newest
@@ -2677,6 +2688,21 @@ archledger/plasma-fusion-full-arch (new):
     both owner tags verified. Even a higher-numbered pf1 at the same commits cannot suppress
     the one pf2 `extra` request and relane report. A verified available pf2 replacement
     stops redispatch and needs both lanes. It cannot hold a pf1 record move.
+    Repeat with the verified pf2 upload **still available** and a matching green branch:
+    1. Live is pf1-157. Approved pf2-160 at the same commits links testing's newer
+       `kdecoration`. While `[extra]` is behind, rule 7a builds pf1-161 in testing.
+       It displaces 160 in the regular database. Its fork Arch success `set=161`
+       supersedes `set=160`. No pf2 Build while 161 waits or when `[extra]` catches
+       up and rule 2 emits `Promote(161)`. As a control, if `[extra]` catches up before
+       `set=160` is superseded, require `Promote(160)` from its noncurrent artifact.
+    2. With 161 live and both pf2 owner tags verified, require one pf2 `extra` Build
+       and `Report(relane-160)`, no `Promote(160)` or discovery Build. Include an older
+       expired pf2 snapshot. Repeat with the request queued, running and then pf2-162
+       current: no further Build.
+    3. Neither `set=160` nor `set=161` approves 162. Require its verified binding, both
+       owner tags, fresh fork successes (`full-profile/arch` `set=162` and
+       `full-profile/fedora`) and all other gates before `Promote(162)`.
+       With 162 live, expect no further Build or Promote.
   - `test_beta_branch_targets_kde_unstable`
   - `test_inflight_build_is_not_dispatched_again`
   - `test_run_with_default_recipes_matches_the_watchs_request` (pre-flight R18): a queued run
