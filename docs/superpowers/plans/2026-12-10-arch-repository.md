@@ -2498,6 +2498,26 @@ archledger/plasma-fusion-full-arch (new):
        branch name and need not exist.
      - The target is `kde-unstable` when the third version part is 80 or more, else `testing`.
      - Every `Build(candidate)` in these rules is built from commits.
+  8a. **One candidate at a time per database.** Treat candidate Builds above as proposals.
+      Each watch, choose among eligible inputs **before coverage** and rule 9 filtering.
+      Otherwise the branch just displaced becomes the next build and displaces its successor.
+      - Prioritize live repairs (6, then 7a, retaining the record-move deferral through
+        promotion), then relinks (2a), then recovery and discovery together (7 and 8).
+        For the same three commits and both tag inputs use the highest-priority target,
+        preferring recovery to discovery. Keep all reports for identical requests.
+      - Schedule at most one Build per `candidate_db(target)`: `extra` and `testing` share
+        the regular database; `kde-unstable` is independent. Within a priority choose the
+        highest fork `pkgver` by `vercmp`, then the lexicographically first complete request
+        title. Include eligible green heads and verified recovery inputs even when covered.
+      - A queued or running candidate reserves its database without making different tags
+        duplicates. If busy, or if the winner is covered under its own rule (including a
+        current set awaiting its lane) or in backoff, do not fall through. Neither a past
+        successful run nor an untestable snapshot alone reserves the database.
+      - For distinct requests delayed by competition, `Report(deferred-<db>)` lists the
+        targets, tags, commits, winner and reason. Reconsider on fresh inputs; drop obsolete
+        discoveries and never replay a vanished or no-longer-green head from a report.
+        Give Plan A's explicit request for a still-needed set once the lane is free, with
+        inputs rechecked. Scheduling grants no approval.
   9. **Deduplicate by the complete request**, including both tag inputs. Drop a Build
      another rule already emitted this time (rules 2a and 7a can agree), or one queued or
      in progress. A matching failure less than 6 h old gives `Report(build-failed-<hash>)`
@@ -2704,6 +2724,17 @@ archledger/plasma-fusion-full-arch (new):
     `6.8.4.pf1` (the trial's), and the same two branches: `[]`.
   - `test_discovery_with_no_set_builds_nothing`.
   - `test_candidate_branch_with_green_fork_ci_is_built_once`
+  - `test_fork_intents_do_not_alternate`: live is `6.8.4.pf1`. Green A (`6.8.6.pf1`)
+    needs rule 7 recovery and green B (`6.8.5.pf1`) needs discovery. In either input order
+    expect one regular Build (A, `extra`), the relane report and a deferral naming B,
+    A's priority and how to request B explicitly.
+    With A queued, running, then current and installed for its lane after a successful
+    build, repeat the watch: no more regular Builds even with B displaced and unapproved.
+    Add a green beta while A runs: only `kde-unstable` builds. In rule 9's failure
+    window for A, report the failure without building B. After A qualifies and promotes, B is
+    obsolete, so resolve the deferral. Repeat with B newer and current: no recovery of A.
+    With discovery alone, remove A before dispatch: reconsider only a still-green B.
+    With a competing rule 2a relink, only the relink builds in that database.
   - `test_discovery_distinguishes_tags_at_identical_commits`: call `decide` with an older
     live version, no queued runs, a `v6.8.5-pf1` candidate manifest and a green
     `candidate/6.8.5-pf2` branch at the same three commits. Expect one candidate Build for
