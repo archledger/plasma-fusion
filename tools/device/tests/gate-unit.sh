@@ -1383,8 +1383,8 @@ check "s12: Plasma update: the notice keeps the fusion-config.sh advice" grep -q
 unset PF_GATE_KF_VERSION
 XDGDATA=
 
-# s13: Arch (pacman): the AUR builds on this machine, so the way back is a rebuild, named as the
-# package's pacman hook names it (packaging/arch/plasma-fusion-rebuild).
+# s13: the Qt-first path cannot tell which KDE Frameworks release is installed. A rebuild
+# requires a compatible release even when both packages changed at once.
 make_home "$BASE/s13"
 kwd kdeglobals KDE widgetStyle PlasmaFusion
 N=$H/.local/state/plasma-fusion/gate/notify
@@ -1392,19 +1392,21 @@ REC=$BASE/s13-data/plasma-fusion/built-against/style
 mkdir -p "${REC%/*}"
 printf 'kf=6.31.0\nqt=6.11.2\n' >"$REC"
 XDGDATA=$BASE/s13-data:$BASE/xdg-data
-export PF_GATE_KF_VERSION=6.31.0
 RPM='' FAKEBIN=$FB/pacman ROOT=$BASE/root-pacman-style
 mkdir -p "$ROOT/var/lib/pacman/local/qt6-base-6.11.2-3"
 pacman_versions 6.7.5
+echo 'kconfig 6.31.0-1' >>"$FB/pacman/versions"
 gate deploy >/dev/null 2>&1
 check "s13: pacman: deploy on the style's own Qt keeps PlasmaFusion" \
   [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
 sed -i 's/^qt6-base .*/qt6-base 6.11.3-1/' "$FB/pacman/versions"
 touch -d "@$((EPOCHSECONDS + 60))" "$ROOT/var/lib/pacman/local"
+: >"$FB/pacman/calls"
 gate login
 why_qt='The Plasma Fusion widget style was built for Qt 6.11.2, and Qt 6.11.3 is installed.'
 # The style's own package: an AUR helper may install only the split packages it is given.
-way='until plasma-fusion-style is rebuilt for Qt 6.11.3'
+way='until a compatible KDE Frameworks 6.x release with a plain version number is installed'
+way+=' and plasma-fusion-style is rebuilt for Qt 6.11.3'
 way+=' (for example yay -S --rebuild plasma-fusion-style).'
 check "s13: pacman: Qt update: the notice says why" grep -qF "$why_qt " "$N"
 want="To check and switch back, run tools/device/fusion-config.sh. The Breeze widget style stays"
@@ -1413,7 +1415,42 @@ gate deploy >/dev/null 2>&1
 gate login
 check "s13: pacman: next login: the notice names the rebuild" grep -qxF \
   "$why_qt This session uses the Breeze widget style $way" "$N"
-unset PF_GATE_KF_VERSION
+check "s13: pacman: Qt-only upgrade: no extra KConfig query" not grep -qw kconfig "$FB/pacman/calls"
+# The Qt check runs before the full Frameworks comparison. An unusable recorded major must
+# not become a series in the advice.
+printf 'kf=18446744073709551622.32\nqt=6.11.2\n' >"$REC"
+gate deploy >/dev/null 2>&1
+gate login 2>"$BASE/s13.err"
+check "s13: oversized recorded major: quiet login" test "$?" = 0 -a ! -s "$BASE/s13.err"
+check "s13: oversized recorded major: still requires a compatible release" grep -qF \
+  'until a compatible KDE Frameworks release with a plain version number is installed' "$N"
+check "s13: oversized recorded major: no impossible series" not grep -qF '18446744073709551622' "$N"
+check "s13: oversized recorded major: no extra query" not grep -qw kconfig "$FB/pacman/calls"
+printf 'kf=6.31.0\nqt=6.11.2\n' >"$REC"
+sed -i 's/^qt6-base .*/qt6-base 6.11.3.r12.gabc123-1/' "$FB/pacman/versions"
+touch -d "@$((EPOCHSECONDS + 120))" "$ROOT/var/lib/pacman/local"
+gate login
+check "s13: pacman: a Qt snapshot needs a plain release number" grep -qF \
+  'the login check accepts only plain release numbers for Qt' "$N"
+check "s13: pacman: a rebuild cannot fix a Qt snapshot" not grep -qi rebuild "$N"
+
+for kf in 7.0.0 6.34.0.r12.gabc123; do
+  pacman_versions 6.7.5
+  echo 'kconfig 6.31.0-1' >>"$FB/pacman/versions"
+  touch "$ROOT/var/lib/pacman/local"
+  gate deploy >/dev/null 2>&1
+  sed -i -e 's/^qt6-base .*/qt6-base 6.11.3-1/' -e "s/^kconfig .*/kconfig $kf-1/" \
+    "$FB/pacman/versions"
+  touch -d "@$((EPOCHSECONDS + 60))" "$ROOT/var/lib/pacman/local"
+  : >"$FB/pacman/calls"
+  gate login
+  check "s13: Qt and KConfig $kf: the notice qualifies the rebuild" grep -qF "$want $way" "$N"
+  gate deploy >/dev/null 2>&1
+  gate login
+  check "s13: Qt and KConfig $kf: the condition remains after deploy" grep -qxF \
+    "$why_qt This session uses the Breeze widget style $way" "$N"
+  check "s13: Qt and KConfig $kf: no extra KConfig query" not grep -qw kconfig "$FB/pacman/calls"
+done
 RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
 XDGDATA=
 
@@ -1461,6 +1498,16 @@ check "s15: KDE Frameworks 7 switches a KF 6 build off" \
 check "s15: the notice names the other major version" grep -qF \
   'built for KDE Frameworks 6.31.0, and KDE Frameworks 7.0.0 is installed.' \
   "$H/.local/state/plasma-fusion/gate/notify"
+N=$H/.local/state/plasma-fusion/gate/notify
+check "s15: another major needs a compatible series, not a build for KF 7" grep -qF \
+  'until every installed KDE Frameworks version is 6.31.0 or a later 6.x release.' "$N"
+rm -f "$N"
+export PF_GATE_KF_VERSION=6.32.0,7.0.0
+gate login
+check "s15: the new notice names both installed majors" grep -qF \
+  'KDE Frameworks 6.32.0 and 7.0.0 are installed at once.' "$N"
+check "s15: mixed majors: even a newer KF 6 cannot make KF 7 compatible" grep -qF \
+  'until every installed KDE Frameworks version is 6.31.0 or a later 6.x release.' "$N"
 # Two versions installed at once, one older than the build: a later one alone is not enough.
 printf 'kf=6.32.0\nqt=6.11.2\n' >"$REC"
 export PF_GATE_KF_VERSION=6.31.0,6.33.0
@@ -1475,6 +1522,24 @@ export PF_GATE_KF_VERSION=6.31.0
 gate login
 check "s15: a leading zero in the major version: still a KDE Frameworks update" grep -qF \
   'until KDE Frameworks 06.32.0 or later is installed.' "$H/.local/state/plasma-fusion/gate/notify"
+
+# 2^64 + 6 or + 32 used to wrap to the build's major or minor. Check the entire input, including
+# parts after the first difference and the other versions in a list.
+s15_kf() { # BUILT INSTALLED EXPECTED-STYLE
+  printf 'kf=%s\nqt=6.11.2\n' "$1" >"$REC"
+  PF_GATE_KF_VERSION=$2 gate login 2>"$BASE/s15.err"
+  check "s15: $1 with $2: login exits cleanly" test "$?" = 0 -a ! -s "$BASE/s15.err"
+  check "s15: $1 with $2: $3" [ "$(keff kdeglobals KDE widgetStyle)" = "$3" ]
+}
+s15_kf 6.32.0 000000000000000000000006.032 PlasmaFusion
+s15_kf 6.32.0 18446744073709551622.32 Breeze
+s15_kf 6.32.0 6.18446744073709551648 Breeze
+s15_kf 6.32.0 6.33.9223372036854775808 Breeze
+s15_kf 6.32.0 6.33,6.18446744073709551648 Breeze
+check "s15: out-of-range parts are not an older release" grep -qF 'out of range' "$N"
+s15_kf 6.9223372036854775808 6.32 Breeze
+s15_kf 6.08 6.09 PlasmaFusion
+s15_kf 6.9223372036854775806 6.9223372036854775807 PlasmaFusion
 unset PF_GATE_KF_VERSION
 XDGDATA=
 
@@ -1535,6 +1600,51 @@ nix_system 1 6.6.6 qtbase-6.11.2 qtdeclarative-6.11.2 kconfig-6.33.0 kconfig-6.3
 gate deploy >/dev/null 2>&1
 check "s16: Nix: a closure with KConfig 6.33.0 and 6.31.0 keeps the style off" \
   [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+
+# Older series can coexist with KF6. Check the observed list through the cached login too:
+# one good release must not hide a padded older KF6 or an unrepresentable major.
+s16_pair() { # FIRST SECOND EXPECTED-STYLE
+  local db calls before state stamp
+  for db in dpkg nix; do
+    s16_home "$db-$2"
+    state=$H/.local/state/plasma-fusion/gate
+    if [ "$db" = dpkg ]; then
+      FAKEBIN=$FB/dpkg ROOT=$BASE/root-dpkg-s16 calls=$FB/dpkg/calls
+      dpkg_status 6.7.4
+      printf '%s\n' 'installed kconfig=05.116.0-1' 'installed kconfig=4.14.0-1' \
+        "installed kf6-kconfig=1:$1-1" "installed kf6-kconfig=1:$2-2" >>"$FB/dpkg/lines"
+    else
+      FAKEBIN='' ROOT=$BASE/root-nix-s16
+      calls=$ROOT/nix-calls
+      nix_system 2 6.6.6 qtbase-6.11.2 qtdeclarative-6.11.2 kconfig-05.116.0 kconfig-4.14.0 \
+        "kconfig-$1" "kconfig-$2-dev"
+    fi
+    gate deploy >/dev/null 2>&1
+    check "s16: $db: $1 and $2 alongside KF4 and KF5: $3" \
+      [ "$(keff kdeglobals KDE widgetStyle)" = "$3" ]
+    if [ "$2" = 06.31.0 ]; then
+      # An older gate cached only 6.33.0 for this same database stamp.
+      stamp=$(sed -n 's/^stamp=//p' "$state/cache")
+      printf '%s|%s\n6.33.0\n' "$db" "$stamp" >"$state/style-kf-cache"
+      before=$(wc -l <"$calls")
+      gate login
+      check "s16: $db: a pre-fix cache cannot hide 06.31.0" grep -qF '06.31.0' "$state/notify"
+      check "s16: $db: only the stale KConfig list needs a query" \
+        [ "$(wc -l <"$calls")" = "$((before + 1))" ]
+    fi
+    before=$(wc -l <"$calls")
+    gate login
+    check "s16: $db: $2: cached login keeps $3" [ "$(keff kdeglobals KDE widgetStyle)" = "$3" ]
+    check "s16: $db: $2: cached login makes no query" [ "$(wc -l <"$calls")" = "$before" ]
+    if [ "$2" = 18446744073709551622.32 ]; then
+      check "s16: $db: the oversized major reaches the comparator" \
+        grep -qF 'out of range' "$state/notify"
+    fi
+  done
+}
+s16_pair 06.32.0 006.33.0 PlasmaFusion
+s16_pair 6.33.0 06.31.0 Breeze
+s16_pair 6.33.0 18446744073709551622.32 Breeze
 RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
 XDGDATA=
 
@@ -1559,6 +1669,19 @@ printf 'kf=6.32.0\nqt=6.11.2\n' >"$BASE/s17-data/plasma-fusion/built-against/sty
 s17 pacman
 check "s17: pacman: an older KDE Frameworks names the KDE Frameworks release" \
   grep -qxF "$want" "$H/.local/state/plasma-fusion/gate/notify"
+sed -i 's/^kconfig .*/kconfig 7.0.0-1/' "$FB/pacman/versions"
+s17 pacman-major
+N=$H/.local/state/plasma-fusion/gate/notify
+check "s17: pacman: a different major still needs KF 6" grep -qF '6.32.0 or a later 6.x' "$N"
+check "s17: pacman: a rebuild cannot port the style to KF 7" not grep -qi rebuild "$N"
+sed -i 's/^kconfig .*/kconfig 6.34.0.r12.gabc123-1/' "$FB/pacman/versions"
+s17 pacman-snapshot
+N=$H/.local/state/plasma-fusion/gate/notify
+check "s17: pacman: a KConfig snapshot keeps Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+check "s17: pacman: the notice explains the KConfig version limit" grep -qF \
+  'the login check accepts only plain release numbers for KDE Frameworks' "$N"
+check "s17: pacman: neither a rebuild nor setup fixes a snapshot" \
+  not grep -Eqi 'rebuild|fusion-config\.sh' "$N"
 RPM='' FAKEBIN=$FB/dpkg ROOT=$BASE/root-dpkg-s17
 dpkg_status 6.7.4
 echo 'installed kf6-kconfig=6.31.0-1' >>"$FB/dpkg/lines"
@@ -1594,10 +1717,12 @@ echo 'installed kf6-kconfig=6.32.0-1' >>"$FB/dpkg/lines"
 sed -i 's/^installed qt6-base=.*/installed qt6-base=6.11.2+really6.11.1+dfsg-1/' "$FB/dpkg/lines"
 gate login
 check "s9: dpkg: Qt 6.11.2+really6.11.1 is not taken for 6.11.2" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
-# No build records such a version: no build for it is named, and fusion-config.sh's output says why.
+# No build records such a version. Setup still checks the other parts.
 check "s9: dpkg: no build named for Qt 6.11.2+really6.11.1" not grep -q 'built for Qt 6.11.2+' "$N"
-check "s9: dpkg: +really: the style keeps the fusion-config.sh advice" grep -qF \
-  'the Breeze widget style, KWin' "$N"
+check "s9: dpkg: +really: the notice explains the Qt version limit" grep -qF \
+  'the login check accepts only plain release numbers for Qt' "$N"
+check "s9: dpkg: +really: only the other parts get the fusion-config.sh advice" grep -qF \
+  'To check and switch back, run tools/device/fusion-config.sh. The Breeze widget style stays' "$N"
 dpkg_status 6.7.4
 echo 'installed kf6-kconfig=6.32.0-1' >>"$FB/dpkg/lines"
 gate login

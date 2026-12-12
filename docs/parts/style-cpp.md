@@ -145,18 +145,31 @@ which only gives advice after an upgrade, applies the same rule:
   headers, so a later release runs a build made against an earlier one; an earlier one may lack a
   symbol the build uses. Only KConfig's version is read: KDE Frameworks are released together under
   one version number (on archhost, 2026-12-10: `kconfig`, `kcolorscheme` and `kwindowsystem` are all
-  6.32.0-1), so it stands for the release of all three. Every KConfig version the package database
-  reports counts, and every one has to qualify: Debian binaries of one source mid-upgrade, two
-  instances in the rpm database, two in a Nix closure (pacman reports one). Before #300 the
-  comparison was exact, so every monthly Frameworks release switched the style to Breeze until a
-  rebuild.
+  6.32.0-1), so it stands for the release of all three. Every applicable KConfig version has to
+  qualify: Debian binaries of one source mid-upgrade, two instances in the rpm database, two in a
+  Nix closure (pacman reports one). The dpkg and Nix probes ignore KF5 and earlier series installed
+  alongside KF6. They keep padded and multi-digit majors from 6 onward, so `6.33.0` cannot hide
+  `06.31.0` or an out-of-range version. Before #300 the comparison was exact, so every monthly
+  Frameworks release switched the style to Breeze until a rebuild.
 
 The bash scripts share one function, `kf_at_least`, kept identical in the three
-(`tools/tests/gate_style_test.sh` compares them). The pacman hook compares the same way in POSIX
-sh (`kf_usable`): plain dotted numbers only, compared as numbers, a missing part counting as 0, so
-it names the style exactly when the login check would keep it off. It does not use pacman's
-`vercmp`, which orders 6.32 before 6.32.0 and accepts versions such as `6.34.0.r12.gabc` that the
-login check does not.
+(`tools/tests/gate_style_test.sh` compares them). For each pair of plain KConfig releases, the
+pacman hook's POSIX sh comparison (`kf_usable`) agrees with the login check: compare dotted parts
+as decimal numbers, with a missing part counting as 0. Pacman's `vercmp` orders 6.32 before
+6.32.0 and accepts versions such as `6.34.0.r12.gabc` that the login check does not.
+
+The login check, setup, greeter and pacman hook reject a KConfig version if any part falls outside
+the shell's integer range (0 through 9223372036854775807 on the tested 64-bit shells). Leading
+zeros do not count against that limit. Both comparators check the full input before ordering, so even
+`6.33.9223372036854775808` fails for a `6.32.0` build. Qt uses string equality, not arithmetic.
+
+The hook gives no style advice unless the record and pacman each report both Qt and KConfig
+versions. A missing version does not suppress notices for other parts. Identical strings alone
+do not trigger a notice, except for out-of-range KConfig numbers. If the other dependency triggers
+a notice, an unchanged Qt or KConfig snapshot still rules out a rebuild. For repeated keys the hook
+reads the first value and the login check reads the last. The login check also checks the plugin and
+the complete record. On Arch the probes still read `kconfig`. Which package to query if Arch
+changes that name at a major transition is open (#303).
 
 ## Activation, fallback, and safety
 
@@ -175,12 +188,13 @@ login check does not.
   `kdeglobals [KDE] widgetStyle` to `Breeze`; matching `login` / `deploy` restores `PlasmaFusion`
   once verified while preserving any custom user style chosen during fallback. For such a record,
   the login notification names both versions and what brings the style back: for an older KF6 of
-  the same major version, a KDE Frameworks update to the recorded release or later; otherwise, by
-  channel, rebuilding `plasma-fusion-style` on Arch, an update on Fedora after a Qt update, else a
-  build for the installed version; with an untested Plasma series, the update that supports it.
-  With two Qt versions installed at once it asks for one version and a build for it
-  (`docs/parts/gate.md`). On Arch the package's pacman hook also names the rebuild after a
-  `qt6-base` upgrade, and when `kconfig` falls below the recorded release or changes major version.
+  the same major version, a KDE Frameworks update to the recorded release or later. Another
+  major version needs the compatible series: rebuilding the KF6 project cannot port it. For
+  a Qt change the advice depends on the channel; with two Qt versions installed at once it
+  asks for one version and a build for it (`docs/parts/gate.md`). For a non-plain Qt or KConfig
+  version the notice explains the plain release number requirement. On Arch the pacman hook
+  checks both dependencies before suggesting a rebuild, so a Qt upgrade cannot hide an
+  incompatible KConfig major version or a snapshot that the login check cannot compare.
 - **Greeter (`tools/system/greeter-apply.sh`):** probes Qt 6 `styles/plasmafusionstyle.so` and
   `built-against/style` before writing `widgetStyle=PlasmaFusion` for `plasmalogin`, falling back
   to `Breeze` when absent or ABI-mismatched (the version rule above).
