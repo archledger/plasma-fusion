@@ -81,9 +81,9 @@ type_line() { # $1 text (lower-case letters, digits, -), then Return: QEMU key e
 # Wayland alike), then a screenshot and the boot's SDDM and greeter journal.
 reboot_to_greeter() { # $1 name of the screenshot
   local _
-  vm ssh "$name" 'sudo systemctl reboot' >/dev/null 2>&1 || true
-  for _ in $(seq 1 40); do sleep 3; vm ssh "$name" true 2>/dev/null || break; done
-  vm wait "$name" >/dev/null || fail "no ssh after the reboot ($1)"
+  log "reboot ($1)"
+  python3 -u "$HERE/vm_reboot.py" reboot "$name" 2>&1 | tee -a "$OUT/steps.log" "$OUT/$1-reboot.log" ||
+    fail "reboot failed ($1)"
   for _ in $(seq 1 60); do
     vm ssh "$name" 'sudo journalctl -b --no-pager 2>/dev/null | grep -qE "sddm-greeter[^:]*: Loading [^ ]*/Main\.qml"' && break
     sleep 3

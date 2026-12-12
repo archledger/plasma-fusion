@@ -17,18 +17,19 @@ and best.png (the frames closest to the board), last.png and sheet.png (every fr
 order); the other frames are not kept. match: some frame has every region within --tol (per
 channel, of 255) of the board - the Plasma Fusion splash was shown; differ: every frame has some
 region more than three times --tol off - it never was. The verdict is the last line; exit 1 when
-it fails, 2 when the VM did not reset.
+it fails, 2 when the VM did not reset, 3 when the reboot command failed.
 """
 
 import argparse
 import json
+import math
 import pathlib
 import socket
-import subprocess
 import sys
 import time
 
 from PIL import Image, ImageStat
+from vm_reboot import request_reboot
 
 # The logo's circles, in the theme's 1440x900 frame (the board's coordinates at half its size)
 FRAME_REGIONS = {
@@ -110,19 +111,22 @@ def deltas(shot, board, cache):
 
 
 class QMP:
-    """QEMU's QMP socket: commands, with the events that arrive in between kept."""
+    """QEMU's QMP socket for one reboot and its screendumps."""
 
     def __init__(self, path):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(60)
         self.sock.connect(path)
         self.buf = b""
-        self.events = []
-        self.read()
+        self.read(time.monotonic() + 60)
         self.cmd("qmp_capabilities")
 
-    def read(self, timeout=None):
-        self.sock.settimeout(timeout)
+    def read(self, deadline):
         while b"\n" not in self.buf:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("QMP read timed out")
+            self.sock.settimeout(left)
             chunk = self.sock.recv(65536)
             if not chunk:
                 raise EOFError("QMP closed")
@@ -135,32 +139,31 @@ class QMP:
         if args:
             msg["arguments"] = args
         self.sock.sendall(json.dumps(msg).encode() + b"\n")
+        deadline = time.monotonic() + 60
         while True:
-            r = self.read(timeout=60)
-            if "event" in r:
-                self.events.append(r)
-            elif "error" in r:
+            r = self.read(deadline)
+            if "error" in r:
                 raise RuntimeError(f"{name}: {r['error']}")
             elif "return" in r:
                 return r["return"]
 
-    def wait_event(self, name, timeout):
-        end = time.time() + timeout
-        while True:
-            for e in self.events:
-                if e["event"] == name:
-                    self.events.remove(e)
-                    return e
-            left = end - time.time()
-            if left <= 0:
-                return None
+    def wait_reset(self, requested, timeout):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
             try:
-                r = self.read(timeout=left)
-            except (TimeoutError, socket.timeout, EOFError):
-                # (EOFError: QEMU went away, so there is no reset to wait for)
-                return None
-            if "event" in r:
-                self.events.append(r)
+                event = self.read(end)
+            except (TimeoutError, socket.timeout, EOFError) as error:
+                print(f"waiting for RESET: {error}")
+                return False
+            if event.get("event") != "RESET":
+                continue
+            # QMP stamps events with the host's epoch time. A queued reset can predate CMD.
+            stamp = event.get("timestamp")
+            if stamp and stamp["seconds"] + stamp["microseconds"] / 1_000_000 < requested:
+                print("ignoring RESET from before the reboot request")
+                continue
+            return True
+        return False
 
 
 def sheet(thumbs, path):
@@ -187,24 +190,27 @@ def main():
     ap.add_argument("--tol", type=float, default=6.0)
     ap.add_argument("--reset-timeout", type=float, default=240)
     args = ap.parse_args()
+    if not math.isfinite(args.reset_timeout) or args.reset_timeout <= 0:
+        ap.error("--reset-timeout must be a positive number of seconds")
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     board = Image.open(args.board).convert("RGB")
     q = QMP(args.qmp)
-    # The reboot: ssh's own status does not matter (the connection drops as the VM goes down)
-    subprocess.run(args.cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   timeout=120, check=False)
-    if q.wait_event("RESET", args.reset_timeout) is None:
+    requested = time.time()
+    if not request_reboot(args.cmd):
+        return 3
+    if not q.wait_reset(requested, args.reset_timeout):
         print(f"NO RESET: the VM did not reset within {args.reset_timeout:g} s")
         return 2
-    t0 = time.time()
+    print("QMP RESET observed")
+    t0 = time.monotonic()
     cache, thumbs, rows = {}, [], []
     # (PPM, QEMU's own format: written without compression, so the frames come closer together)
     tmp = out / "frame.ppm"
     best = first = None
     previous = None
-    while time.time() - t0 < args.seconds:
-        t = time.time() - t0
+    while time.monotonic() - t0 < args.seconds:
+        t = time.monotonic() - t0
         q.cmd("screendump", filename=str(tmp.resolve()))
         shot = Image.open(tmp).convert("RGB")
         small = shot.resize(THUMB)
@@ -226,7 +232,7 @@ def main():
             kept = (kept + " best.png").strip()
         shot.save(out / "last.png")
         rows.append(f"{t:.2f}\t{shot.width}x{shot.height}\t{worst:.1f}\t{kept}")
-        time.sleep(max(0.0, args.interval - (time.time() - t0 - t)))
+        time.sleep(max(0.0, args.interval - (time.monotonic() - t0 - t)))
     tmp.unlink(missing_ok=True)
     (out / "frames.tsv").write_text("seconds\tsize\tlargest delta\tkept\n" + "\n".join(rows) + "\n")
     sheet(thumbs, out / "sheet.png")

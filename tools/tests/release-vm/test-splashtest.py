@@ -11,11 +11,13 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import socket
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 from PIL import Image
@@ -43,7 +45,26 @@ case "$cmd" in
   wait|stop) exit 0 ;;
   ssh)
     case "$*" in
-      *'systemctl reboot'*) echo $((boot + 1)) >"$V/boot" ;;
+      *ListInhibitors*)
+        if [ "$FAULT" = blocked ] || { [ "$FAULT" = transient ] && [ "$boot" = 0 ] && [ ! -f "$V/held" ]; }; then
+          touch "$V/held"
+          echo '{"type":"a(ssssuu)","data":[[["sleep:shutdown","APT","Installing packages","block",0,123]]]}'
+        else
+          rm -f "$V/held"
+          echo '{"type":"a(ssssuu)","data":[[]]}'
+        fi ;;
+      'sudo systemctl reboot')
+        [ ! -f "$V/held" ] || exit 98
+        if [ "$boot" = 0 ]; then
+          case "$FAULT" in
+            refused) echo 'request received'; echo 'Operation denied due to active block inhibitor' >&2; exit 1 ;;
+            sameboot|stale) exit 0 ;;
+            lost) exit 255 ;;
+          esac
+        fi
+        echo $((boot + 1)) >"$V/boot"
+        touch "$V/reset"
+        if [ "$FAULT" = transient ] && [ "$boot" = 0 ]; then exit 255; fi ;;
       *'autologin.conf.off'*) [ "$FAULT" != login ] || [ "$boot" = 0 ] ;;
       *os-release*) echo 'PRETTY_NAME="Stand-in"'; echo ID=standin ;;
       *'ARGS='*) [ "$FAULT" != cmdline ] ;;
@@ -95,9 +116,7 @@ esac
 
 
 class FakeQMP(threading.Thread):
-    """QEMU's QMP socket: the greeting, capabilities, a RESET event after them (none with FAULT
-    noreset: the connection closes, as when QEMU goes away), and screendumps of the stock or the
-    Plasma Fusion screen by the boot count in HOME/boot."""
+    """The QMP greeting and capabilities, RESET on reboot and screendumps by the boot count."""
 
     def __init__(self, path, home, fault):
         super().__init__(daemon=True)
@@ -126,11 +145,31 @@ class FakeQMP(threading.Thread):
                         # (QMP's default format, as splash-capture.py asks for it)
                         Image.open(self.image()).save(msg["arguments"]["filename"], format="PPM")
                         self.dumps += 1
+                    if msg["execute"] == "qmp_capabilities" and self.fault == "sameboot":
+                        # A reset during negotiation predates the reboot request.
+                        client.sendall(b'{"event": "RESET"}\n')
                     client.sendall(b'{"return": {}}\n')
                     if msg["execute"] == "qmp_capabilities":
                         if self.fault == "noreset":
                             break
-                        client.sendall(b'{"event": "RESET", "data": {"guest": true, "reason": "guest-reset"}}\n')
+                        if self.fault == "stale":
+                            # The socket can also deliver an older event after negotiation.
+                            client.sendall(b'{"event":"RESET","timestamp":{"seconds":1,"microseconds":0}}\n')
+                            continue
+                        if self.fault == "refused":
+                            client.sendall(b'{"event":"RESET"}\n')
+                            continue
+                        # Wait for the stand-in reboot or the client's disconnect on timeout.
+                        reset = self.home / "reset"
+                        while not reset.exists():
+                            if select.select([client], [], [], 0.01)[0]:
+                                break
+                        else:
+                            reset.unlink()
+                            seconds, micros = divmod(time.time_ns() // 1000, 1_000_000)
+                            event = {"event": "RESET", "data": {"guest": True, "reason": "guest-reset"},
+                                     "timestamp": {"seconds": seconds, "microseconds": micros}}
+                            client.sendall(json.dumps(event).encode() + b"\n")
 
 
 class SplashTest(unittest.TestCase):
@@ -139,7 +178,7 @@ class SplashTest(unittest.TestCase):
             home = Path(directory)
             root = home / "repo/tools/tests/release-vm"
             root.mkdir(parents=True)
-            for filename in ["splashtest.sh", "lane-env.sh", "splash-capture.py", "crash-count.py"]:
+            for filename in ["splashtest.sh", "lane-env.sh", "splash-capture.py", "vm_reboot.py", "crash-count.py"]:
                 shutil.copy2(HERE / filename, root / filename)
             (home / "repo/design/previews").mkdir(parents=True)
             shutil.copy2(TOP / "design/previews/Splash.webp", home / "repo/design/previews/Splash.webp")
@@ -153,9 +192,11 @@ class SplashTest(unittest.TestCase):
             Image.new("RGB", (1280, 800), (40, 100, 140)).save(home / "stock.png")
             qmp = FakeQMP(home / "vms/test/qmp.sock", home, fault)
             qmp.start()
-            result = subprocess.run(["bash", str(root / "splashtest.sh"), "test", lane], capture_output=True,
+            result = subprocess.run(["bash", str(root / "splashtest.sh"), "test", lane], capture_output=True, timeout=30,
                                     text=True, env={**os.environ, "PF_VM_HOME": directory, "PF_PUBLIC": "1",
                                                     "FAULT": fault, "PF_SPLASH_SECONDS": "1",
+                                                    "PF_VM_INHIBITOR_TIMEOUT": "1" if fault == "blocked" else "15",
+                                                    "PF_VM_BOOT_TIMEOUT": "1" if fault in ("sameboot", "stale", "lost") else "15",
                                                     "PATH": str(root / "bin") + ":" + os.environ["PATH"]})
             qmp.server.close()
             self.dumps = qmp.dumps
@@ -164,6 +205,7 @@ class SplashTest(unittest.TestCase):
             self.locked = (home / "vms/test/run.qcow2").exists()
             self.preserved = list((home / "vms/test").glob("failed-splash-run-*.qcow2"))
             out = home / "results/test-splash"
+            self.steps = (out / "steps.log").read_text()
             self.kept = sorted(p.name for p in (out / "32-fusion").iterdir()) if (out / "32-fusion").is_dir() else []
             return result
 
@@ -178,6 +220,8 @@ class SplashTest(unittest.TestCase):
         result = self.run_lane()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.boots, 3)
+        self.assertEqual(sum("ListInhibitors" in call for call in self.calls), 3)
+        self.assertEqual(self.steps.count("reboot rc=0"), 3)
         self.assertGreater(self.dumps, 3)
         self.assertIn("kernel arguments added: quiet splash plymouth.ignore-serial-consoles plymouth.debug", result.stdout)
         self.assertIn("the installer offers the boot splash step", result.stdout)
@@ -202,6 +246,40 @@ class SplashTest(unittest.TestCase):
             self.assertIn("systemctl restart getty@tty1", steps[i + 2])
         self.assertFalse(self.locked)
         self.assertFalse(self.preserved)
+
+    def test_first_reboot_refused_even_with_stray_reset(self):
+        self.assert_failed(self.run_lane("refused"), "reboot failed (20-stock)")
+        self.assertIn("reboot rc=1", self.steps)
+        self.assertIn("request received", self.steps)
+        self.assertIn("Operation denied due to active block inhibitor", self.steps)
+        self.assertEqual(self.dumps, 0)
+        self.assertEqual(self.calls.count("ssh sudo systemctl reboot"), 1)
+        self.assertFalse(any("restart getty" in call for call in self.calls))
+
+    def test_no_fresh_reset(self):
+        for fault, status in [("sameboot", 0), ("stale", 0), ("lost", 255)]:
+            with self.subTest(fault=fault):
+                self.assert_failed(self.run_lane(fault), "the VM did not reset (20-stock)")
+                self.assertIn(f"reboot rc={status}", self.steps)
+                self.assertIn("did not reset within 1 s", self.steps)
+                self.assertEqual(self.dumps, 0)
+                self.assertFalse(any("restart getty" in call for call in self.calls))
+
+    def test_blocker_timeout(self):
+        self.assert_failed(self.run_lane("blocked"), "reboot failed (20-stock)")
+        self.assertIn("shutdown inhibitor timeout after 1 s", self.steps)
+        self.assertIn("APT", self.steps)
+        self.assertIn("Installing packages", self.steps)
+        self.assertFalse(any("systemctl reboot" in call for call in self.calls))
+        self.assertEqual(self.dumps, 0)
+
+    def test_blocker_clears_then_ssh_disconnects(self):
+        result = self.run_lane("transient")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(sum("ListInhibitors" in call for call in self.calls), 4)
+        self.assertIn("APT", self.steps)
+        self.assertIn("reboot rc=255", self.steps)
+        self.assertEqual(self.boots, 3)
 
     def test_without_plymouth_before(self):
         # Arch: no Plymouth before the install; uninstall removes the one it brought.
