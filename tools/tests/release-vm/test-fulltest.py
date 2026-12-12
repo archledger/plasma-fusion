@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """fulltest.sh against a stand-in VM: the full profile's lane passes on a system that behaves as
 the installer promises (fresh, switch and update), and a system that does not fails the run,
-stops the VM and keeps the overlay. The faults, one test each: a dry run that changes something;
+stops the VM and keeps the overlay. The faults, one per run: a dry run that changes something;
 a set that is
 half the fork, not locked, not the metapackage's build (by version, or by the repository it came
 from: #197), or whose restore record is wrong; a repository that is there and switched off; a set
@@ -14,10 +14,9 @@ effect; a journal that cannot be read; a switcher that does not switch, or lands
 window; a tiler without a session; a restore whose plan names another KWin, that leaves the fork
 or the repository, or takes the packages; in switch mode a record directory that is not root's
 alone; a status that takes the session after the restore for a fork installed by hand; a note
-after the restore (any on a stock KWin of the pin's version, any but the two rebuild notes on a
-newer one: #198; the decoration's compares with the installed KDecoration and not with KWin,
-#194) or on the full profile but the decoration part's; on a newer stock KWin no navigation
-rebuild note, or a navigation effect that gives the capability as its reason; a fallback that is
+besides the decoration rebuild (#194) or, on a different stock KWin, the navigation rebuild
+(#198); on that KWin a missing navigation note, a wrong or extra hold, navigation enabled or
+loaded, missing or failed probes, or activity in the session's journal (#305); a fallback that is
 not one; a crash; an uninstall that leaves the lock or a package, or the theme; a VM that does not
 come up; a plan that enables another Copr project than the stamped one. In update mode (from the
 last release's full profile, the live project's, to a candidate's): a move that leaves the live
@@ -53,6 +52,8 @@ STOCK=${FAKE_STOCK:-6.8.2-3.fc44} PIN=6.8.2-3.fc44.pf3 META=0.8.0-1.fc44 RELEASE
 # candidate's, a release without a new fork tag), its fork tag and the live project it came from.
 OLD_PIN=${FAKE_OLD_PIN:-6.8.1-1.fc44.pf2} OLD_TAG=v6.8.1-pf2
 LIVE_ID=copr:copr.fedorainfracloud.org:archledger:plasma-fusion-full
+STOCK_IDLE='plasmafusion-navigation: compositor lacks offscreen opacity capability version 1; the effect stays idle'
+STOCK_TILER='plasmafusion-placement: tiling: the native facade is not available; the tiler needs the fork'
 updated() { [ "$(get updated no)" = yes ]; }
 # The upstream version of an EVR; FAKE_STOCK newer than the pin's is Fedora's KWin past the pin (#198).
 up() { local e=${1#*:}; echo "${e%%-*}"; }
@@ -197,15 +198,28 @@ status() {
   if [ "$FAULT" = restored-stale-build ] && [ "$installed" = restored ]; then
     echo "  note: the navigation part was built against 6.8.1, KWin is $(up "$STOCK"): update or rebuild that package"
   fi
+  echo "Plasma Fusion login check"
   # The release (from before #199) recorded no KWin version: on a stock KWin of another version
   # than its pin, its login is in safe mode. After an update the new installer has recorded it.
   if [ "$installed" = released-full ] && [ "$(up "$STOCK")" != "$(up "$OLD_PIN")" ]; then
     echo "  switched off: the navigation part, the decoration part (why: kwin $(up "$STOCK") -> $(up "$OLD_PIN"))"
   elif [ "$FAULT" = update-safe-mode ] && [ "$installed" = full ] && updated; then
     echo "  switched off: the navigation part (why: kwin $(up "$OLD_PIN") -> $(up "$PIN"))"
+  elif [ "$installed" = restored ] && [ "$(up "$STOCK")" != "$(up "$PIN")" ] && [ "$FAULT" != stock-no-hold ]; then
+    echo "  switched off:"
+    local reason=update key=plasmafusion_navigationEnabled
+    [ "$FAULT" != stock-wrong-reason ] || reason=theme
+    [ "$FAULT" != stock-wrong-key ] || key=plasmafusion-tabletEnabled
+    printf '    navigation\t%s\tkey\tkwinrc\tPlugins\t%s\t=true\t=false\t-\n' "$reason" "$key"
+    if [ "$FAULT" = stock-extra-hold ]; then
+      printf '    style\tupdate\tkey\tkdeglobals\tKDE\twidgetStyle\t=PlasmaFusion\t=Breeze\tPlasmaFusion\n'
+    fi
+    [ "${FAKE_QUEUED:-}" != 1 ] || echo "  queued notification: Plasma Fusion"
   else
     echo "  switched off: nothing"
   fi
+  echo "  last runs:"
+  echo "    2026-12-11T02:16:40+0000 login: theme=org.plasmafusion.dark.desktop versions=tested lock=tested; no change (26 ms)"
 }
 case "$cmd" in
   start) printf overlay >"$PF_VM_HOME/vms/$name/run.qcow2" ;;
@@ -214,17 +228,49 @@ case "$cmd" in
   ssh)
     case "$*" in
       *'full-guest.sh facts'*) facts "$*" ;;
+      *'full-guest.sh navigation')
+        # Run the guest probe itself, with only these two commands available. Even a command
+        # that prints the expected answer can fail.
+        kreadconfig6() {
+          [ "$*" = '--file kwinrc --group Plugins --key plasmafusion_navigationEnabled' ] || return 2
+          case $FAULT in
+            stock-nav-enabled) echo true ;;
+            stock-nav-unset) echo ;;
+            stock-nav-key-failed) echo false; return 1 ;;
+            *) echo false ;;
+          esac
+        }
+        busctl() {
+          [ "$*" = '--user call org.kde.KWin /Effects org.kde.kwin.Effects isEffectLoaded s plasmafusion_navigation' ] || return 2
+          case $FAULT in
+            stock-nav-loaded) echo 'b true' ;;
+            stock-nav-bad-reply) echo false ;;
+            stock-nav-bus-failed) echo 'b false'; return 1 ;;
+            *) echo 'b false' ;;
+          esac
+        }
+        export -f kreadconfig6 busctl
+        PATH=/nonexistent /bin/bash "${0%/*}/full-guest.sh" navigation ;;
       *'full-guest.sh kwinlog'*)
         [ "$FAULT" != kwinlog-fails ] || { echo "no kwin_wayland" >&2; exit 1; }
         if [ "$(get running stock)" = fork ]; then
-          [ "$FAULT" != nav-idle ] || echo "plasmafusion-navigation: compositor lacks offscreen opacity capability version 1; the effect stays idle"
+          [ "$FAULT" != nav-idle ] || echo "$STOCK_IDLE"
           [ "$FAULT" = nav-idle ] || printf 'plasmafusion-navigation: gesture lock on\nplasmafusion-navigation: gesture lock off\n'
-        else
-          if [ "$(up "$STOCK")" != "$(up "$PIN")" ] && [ "$FAULT" != stock-newer-nav-capability ] && [ "$FAULT" != stock-nav-runs ]; then
-            echo "plasmafusion-navigation: built for KWin $(up "$PIN"), running $(up "$STOCK"): the effect stays idle"
-          else
-            [ "$FAULT" = stock-nav-runs ] || echo "plasmafusion-navigation: compositor lacks offscreen opacity capability version 1; the effect stays idle"
+        elif [ "$(up "$STOCK")" != "$(up "$PIN")" ]; then
+          echo "plasmafusion-placement: started"
+          case $FAULT in
+            stock-newer-nav-capability) echo "$STOCK_IDLE" ;;
+            stock-nav-version) echo "plasmafusion-navigation: built for KWin $(up "$PIN"), running $(up "$STOCK"): the effect stays idle" ;;
+            stock-nav-import) echo 'file:///usr/share/kwin/effects/plasmafusion_navigation/contents/ui/main.qml:13: module not installed' ;;
+            stock-nav-runs) echo "plasmafusion-navigation: gesture lock on" ;;
+          esac
+          if [ "$(get stock_tiled no)" = yes ]; then
+            [ "$FAULT" != stock-log-failed ] || exit 1
+            [ "$FAULT" = stock-log-incomplete ] || echo "$STOCK_TILER"
+            [ "$FAULT" != stock-nav-late ] || echo "plasmafusion-navigation: gesture lock off"
           fi
+        else
+          [ "$FAULT" = stock-nav-runs ] || echo "$STOCK_IDLE"
           [ "$FAULT" != stock-nav-runs ] || echo "plasmafusion-navigation: gesture lock on"
         fi ;;
       *'full-guest.sh active'*)
@@ -245,7 +291,8 @@ case "$cmd" in
           [ "$FAULT" = tiler ] || echo "plasmafusion-placement: tiling: on (2 stack window(s))"
           echo "plasmafusion-placement: tiling: off"
         else
-          echo "plasmafusion-placement: tiling: the native facade is not available; the tiler needs the fork"
+          put stock_tiled yes
+          echo "$STOCK_TILER"
         fi ;;
       *'plasma-fusion status'*) status ;;
       *'install.sh --full --dry-run'*)
@@ -390,6 +437,8 @@ class FullLaneTest(unittest.TestCase):
         self.assertIn("done test (full profile, fresh)", result.stdout)
         self.assertIn("status: the stock profile", result.stdout)
         self.assertNotIn("the navigation part was built against", self.restored_status)
+        self.assertIn("ok   navigation: the effect stays idle and says why", result.stdout)
+        self.assertIn("ok   navigation: nothing follows the gesture lock", result.stdout)
         self.assertIn("the tiler: refused, it needs the fork", result.stdout)
         self.assertIn("stop", calls)
         self.assertFalse(self.locked)
@@ -615,8 +664,7 @@ class FullLaneTest(unittest.TestCase):
 
     def test_stock_kwin_newer_than_the_pin_passes(self):
         # Fedora's KWin past the pin (6.8.3 against 6.8.2-pf3, #198): after the restore the parts
-        # built for the pin's KWin are due for a rebuild, and the navigation effect stays idle on
-        # its version check; both modes pass.
+        # built for the pin's KWin are due for a rebuild. Navigation must not load at all.
         # A decoration built against the newer KDecoration (a full build made after the update)
         # has no note of its own.
         for mode, deco in (("fresh", None), ("fresh", "6.8.3"), ("switch", None)):
@@ -632,7 +680,34 @@ class FullLaneTest(unittest.TestCase):
                     self.assertIn("the navigation part was built against 6.8.2, KWin is 6.8.3:", self.restored_status)
                     self.assertIn("ok   status: the navigation part's rebuild note (built for the pin's KWin 6.8.2)", result.stdout)
                     self.assertIn("ok   status: no note but the rebuild notes of the parts built for KWin 6.8.2", result.stdout)
-                    self.assertIn("ok   navigation: the effect stays idle, built for the pin's KWin 6.8.2", result.stdout)
+                    self.assertIn("ok   the login check switched off only navigation", result.stdout)
+                    self.assertIn("ok   navigation after the restore: enabled=false loaded=false", result.stdout)
+                    self.assertIn("ok   navigation: no activity in 45-kwin.log", result.stdout)
+
+    def test_older_stock_kwin_also_keeps_navigation_off(self):
+        result, _ = self.run_lane("none", env_extra={"FAKE_STOCK": "6.8.1-1.fc44", "FAKE_QUEUED": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("ok   navigation after the restore: enabled=false loaded=false", result.stdout)
+
+    def test_stock_needs_the_navigation_update_record_alone(self):
+        for fault in ("stock-no-hold", "stock-wrong-reason", "stock-wrong-key", "stock-extra-hold"):
+            with self.subTest(fault=fault):
+                self.rejected(fault, "FAIL the login check switched off only navigation",
+                              env_extra={"FAKE_STOCK": "6.8.3-1.fc44"})
+
+    def test_stock_needs_both_false_answers(self):
+        for fault, answer in (("stock-nav-enabled", "enabled=true loaded=false"),
+                              ("stock-nav-loaded", "enabled=false loaded=true"),
+                              ("stock-nav-unset", "enabled= loaded=false")):
+            with self.subTest(fault=fault):
+                self.rejected(fault, f"FAIL navigation after the restore: '{answer}'",
+                              env_extra={"FAKE_STOCK": "6.8.3-1.fc44"})
+
+    def test_stock_needs_successful_navigation_probes(self):
+        for fault in ("stock-nav-key-failed", "stock-nav-bus-failed", "stock-nav-bad-reply"):
+            with self.subTest(fault=fault):
+                self.rejected(fault, "FAIL: could not check navigation after the restore",
+                              env_extra={"FAKE_STOCK": "6.8.3-1.fc44"})
 
     def test_a_stale_build_after_the_restore_on_the_pin_s_version(self):
         # Stock KWin at the pin's version: the navigation part's record names that KWin, so a
@@ -666,7 +741,21 @@ class FullLaneTest(unittest.TestCase):
     def test_stock_newer_navigation_that_gives_the_capability_reason(self):
         result = self.rejected("stock-newer-nav-capability", "FAIL: Plasma Fusion on stock KWin after the restore",
                                env_extra={"FAKE_STOCK": "6.8.3-1.fc44"})
-        self.assertIn("FAIL navigation: the effect stays idle, built for the pin's KWin 6.8.2", result.stdout)
+        self.assertIn("FAIL navigation: no activity in 42-kwin.log", result.stdout)
+        self.assertIn("compositor lacks offscreen opacity capability", result.stdout)
+
+    def test_stock_with_navigation_activity_despite_a_hold(self):
+        for fault in ("stock-nav-version", "stock-nav-import", "stock-nav-runs", "stock-nav-late"):
+            with self.subTest(fault=fault):
+                journal = "45-kwin.log" if fault == "stock-nav-late" else "42-kwin.log"
+                self.rejected(fault, f"FAIL navigation: no activity in {journal}",
+                              env_extra={"FAKE_STOCK": "6.8.3-1.fc44"})
+
+    def test_stock_needs_the_current_kwin_journal_through_the_tiler_check(self):
+        for fault, message in (("stock-log-failed", "FAIL: the journal of the session's KWin could not be read"),
+                               ("stock-log-incomplete", "FAIL the session's KWin journal includes the tiler")):
+            with self.subTest(fault=fault):
+                self.rejected(fault, message, env_extra={"FAKE_STOCK": "6.8.3-1.fc44"})
 
     def test_seven_packages_that_are_not_the_metapackage_s_build(self):
         result = self.rejected("seven-old", "FAIL: the full profile's packages")

@@ -16,6 +16,7 @@
 #                                  profile's repository as dnf sees it: OWNER/NAME's Copr project,
 #                                  default archledger/plasma-fusion-full), recordfile yes|no
 #   full-guest.sh kwinlog          the journal of the KWin this session runs
+#   full-guest.sh navigation       the effective enable key and whether KWin loaded the effect
 #   full-guest.sh active           the resource class of the active window (none without one)
 #   full-guest.sh windows          opens Konsole, Dolphin and KWrite, one after the other
 #   full-guest.sh close            closes them
@@ -90,6 +91,17 @@ case ${1:-} in
     [ -n "$pid" ] || { echo "no kwin_wayland" >&2; exit 1; }
     journalctl --user -b --no-pager -o cat "_PID=$pid"
     ;;
+  navigation)
+    # Read the effective key without a default: an absent setting cannot prove a hold.
+    enabled=$(kreadconfig6 --file kwinrc --group Plugins \
+      --key plasmafusion_navigationEnabled) || exit 1
+    loaded=$(busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects \
+      isEffectLoaded s plasmafusion_navigation) || exit 1
+    case $loaded in
+      'b true' | 'b false') printf 'enabled=%s loaded=%s\n' "$enabled" "${loaded#b }" ;;
+      *) echo "unexpected isEffectLoaded reply: $loaded" >&2; exit 1 ;;
+    esac
+    ;;
   active)
     dir=$(mktemp -d) || exit 1
     # This call's own script and answer: both carry the directory's name. A name used twice
@@ -142,7 +154,7 @@ case ${1:-} in
       "Plasma Fusion: Tile Workspace" >/dev/null
     ;;
   *)
-    echo "usage: full-guest.sh facts|kwinlog|active|windows|close|gesturelock|tile" >&2
+    echo "usage: full-guest.sh facts|kwinlog|navigation|active|windows|close|gesturelock|tile" >&2
     exit 2
     ;;
 esac
