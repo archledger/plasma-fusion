@@ -1803,7 +1803,7 @@ PY
 # Write a small text file when its content differs. Returns 0 when it was (or would be) written,
 # 1 when it is already so, 2 when the write failed.
 install_text() { # $1 path, $2 content, $3 mode (default 0644)
-  local mode=${3:-0644} current
+  local mode=${3:-0644} current tmp
   if [ -f "$1" ] && current=$(cat "$1") && [ "$current" = "$2" ]; then
     if [ "$(stat -c %a "$1")" = "${mode#0}" ]; then
       note "$1 (unchanged)"
@@ -1818,8 +1818,11 @@ install_text() { # $1 path, $2 content, $3 mode (default 0644)
   CHANGES=$((CHANGES + 1))
   [ "$DRY" = 1 ] && return 0
   mkdir -p "$(dirname "$1")" || return 2
-  [ ! -L "$1.tmp" ] || return 2
-  printf '%s\n' "$2" >"$1.tmp" && chmod "$mode" "$1.tmp" && mv -fT "$1.tmp" "$1" || return 2
+  tmp=$(mktemp "$1.XXXXXXXX") || return 2
+  if ! printf '%s\n' "$2" >"$tmp" || ! chmod "$mode" "$tmp" || ! mv -fT "$tmp" "$1"; then
+    rm -f "$tmp"
+    return 2
+  fi
 }
 
 # True when the systemd user manager on the other end of `systemctl --user` belongs to this

@@ -385,7 +385,8 @@ upgrade and the former `--keep-shortcuts` setups).
 - **Tablet KWin script**: `[Plugins] plasmafusion-tabletEnabled=true` when installed.
 - **Tablet navigation effect** (TABLET2 N1): setup requires both the login check and the
   `plasma-workspace/env/plasma-fusion-gate.sh` stub that runs it before KWin starts.
-  Setup reuses a matching stub. If installation or a mode change fails, setup stops before
+  Setup reuses a matching stub. It stages a replacement in a unique file beside the stub,
+  leaving any old `.tmp` path alone. If installation or a mode change fails, setup stops before
   `deploy` can restore navigation, even if an older copy exists. A dry run previews the
   changes without installing either file. When the effect is installed, setup waits for
   `deploy` to succeed and for the login check's `navigation-version` to confirm a tested set

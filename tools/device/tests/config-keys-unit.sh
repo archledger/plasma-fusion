@@ -243,20 +243,43 @@ EOF
       install-mode) chmod() { echo chmod >>"$HOME/events"; return 1; } ;;
       install-move) mv() { echo move >>"$HOME/events"; return 1; } ;;
       stub-generate) cat() { (( $# )) && command cat "$@"; } ;;
-      stub-tmp) mkdir -p "$stub.tmp" ;;
+      stub-tmp)
+        mkdir -p "$stub.tmp"
+        : >"$stub.tmp/keep" ;;
       stub-link)
         mkdir -p "${stub%/*}"
-        ln -s "${stub##*/}" "$stub.tmp" ;;
+        echo keep >"$HOME/other"
+        ln -s "$HOME/other" "$stub.tmp" ;;
       stub-directory) mkdir -p "$stub" ;;
-      stub-old|stub-move|stub-dry)
+      stub-old|stub-stage|stub-write|stub-chmod|stub-move|stub-dry)
         mkdir -p "${stub%/*}"
-        echo "echo stale >>\"\$HOME/events\"" >"$stub"
-        if [ "$SCENARIO" = stub-move ]; then
-          mv() {
-            if [ "${!#}" = "$stub" ]; then echo move >>"$HOME/events"; return 1; fi
-            command mv "$@"
-          }
-        fi ;;
+        echo "echo stale >>\"\$HOME/events\"" >"$stub" ;;
+    esac
+    case $SCENARIO in
+      stub-stage|stub-dry)
+        mktemp() {
+          if [[ ${!#} == "$stub".* ]]; then echo stage >>"$HOME/events"; return 1; fi
+          command mktemp "$@"
+        } ;;
+      stub-write)
+        printf() {
+          if [[ ${2-} == "# Plasma Fusion login check."* ]]; then
+            echo write-error >>"$HOME/events"
+            echo partial
+            return 1
+          fi
+          builtin printf "$@"
+        } ;;
+      stub-chmod)
+        chmod() {
+          if [[ ${!#} == "$stub".* ]]; then echo chmod >>"$HOME/events"; return 1; fi
+          command chmod "$@"
+        } ;;
+      stub-move)
+        mv() {
+          if [ "${!#}" = "$stub" ]; then echo move >>"$HOME/events"; return 1; fi
+          command mv "$@"
+        } ;;
     esac
     export VERSION=6.8.4
     [ "$SCENARIO" != four ] || VERSION=6.8.4.1
@@ -329,7 +352,7 @@ EOF
       stub-unchanged|stub-mode)
         (SCENARIO=failed; . "$2" >/dev/null)
         : >"$HOME/events"
-        mkdir "$stub.tmp"
+        mktemp() { echo stage >>"$HOME/events"; return 1; }
         if [ "$SCENARIO" = stub-mode ]; then
           chmod 0600 "$stub"
           chmod() { echo chmod >>"$HOME/events"; return 1; }
@@ -337,8 +360,14 @@ EOF
     esac
     . "$2" >"$HOME/notes"
     case $SCENARIO in
+      stub-tmp) test -f "$stub.tmp/keep" ;;
+      stub-link)
+        test "$(readlink "$stub.tmp")" = "$HOME/other"
+        test "$(cat "$HOME/other")" = keep ;;
+    esac
+    case $SCENARIO in
       older|unavailable|departed|bad-load) grep -q "next login" "$HOME/notes" ;;
-      stub-old|stub-unchanged|stub-dry) sh "$stub" ;;
+      stub-old|stub-unchanged|stub-dry|stub-tmp|stub-link) sh "$stub" ;;
       override) [[ ${UPGRADE_LOG[*]} == kept*plasmafusion_navigationEnabled* ]] ;;
       unrelated) [[ ${UPGRADE_LOG[*]} == changed*plasmafusion_navigationEnabled* ]] ;;
     esac
@@ -353,9 +382,12 @@ EOF
   if [[ $scenario == stub-* && $3 == "(error: 1)" ]]; then
     [ ! -e "$home/kwinrc" ] || got="preference written"
     grep -q "plasma-fusion-gate.sh" "$home/errors" || got="missing stub error"
-    if [ "$scenario" = stub-move ]; then
-      grep -q stale "$home/plasma-workspace/env/plasma-fusion-gate.sh" || got="old stub lost"
-    fi
+    local stub=$home/plasma-workspace/env/plasma-fusion-gate.sh
+    case $scenario in
+      stub-stage|stub-write|stub-chmod|stub-move)
+        grep -q stale "$stub" || got="old stub lost" ;;
+    esac
+    if compgen -G "$stub.*" >/dev/null; then got="staging file left behind"; fi
   fi
   if [ "$got" = "$3" ] && [ "$load_count" = "$4" ] && [ "$events" = "$5" ]; then
     PASS=$((PASS + 1)); echo "PASS navigation $scenario: key=$got load_count=$load_count"
@@ -399,8 +431,11 @@ navigation_case install-mode false '(error: 1)' 0 "chmod"
 navigation_case install-move false '(error: 1)' 0 "move"
 navigation_case install-dry false false 0 "dry"
 navigation_case stub-generate unset '(error: 1)' 0 ""
-navigation_case stub-tmp unset '(error: 1)' 0 ""
-navigation_case stub-link unset '(error: 1)' 0 ""
+navigation_case stub-tmp unset true 1 "deploy check write owner probe load login"
+navigation_case stub-link unset true 1 "deploy check write owner probe load login"
+navigation_case stub-stage unset '(error: 1)' 0 "stage"
+navigation_case stub-write unset '(error: 1)' 0 "write-error"
+navigation_case stub-chmod unset '(error: 1)' 0 "chmod"
 navigation_case stub-directory unset '(error: 1)' 0 ""
 navigation_case stub-move unset '(error: 1)' 0 "move"
 navigation_case stub-mode unset '(error: 1)' 0 "chmod"
