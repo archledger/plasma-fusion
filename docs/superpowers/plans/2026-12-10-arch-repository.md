@@ -299,7 +299,7 @@ the task named in brackets.
 | Candidate target `extra` (R19) | Allowed for Plasma Fusion release candidates, other moves, relinks (rule 2a), record moves already in `[extra]` (rule 7a), relanes (rule 7) and the trial. Qt rebuilds use `extra` only. | Testing is the default for building ahead. These candidates need to install on plain Arch. |
 | Approval evidence and retention (R17) | Since 2026-10-01 GitHub's Actions retention setting also covers commit statuses and workflow runs (at most 90 days for public repositories). Promotion requires the build artifact and available approvals younger than 90 days. Copy each approving status (repository, commit, context, state, description, target URL, time) into the published `set.json` as `approval`. | A lane may have run before the build. Its evidence can expire sooner. The copy preserves the decision after GitHub deletes the original statuses. |
 | The AUR pacman hook (pre-flight R1) | Full builds do not ship it. `stamp.sh plasma-fusion` deletes the two lines of `package_plasma-fusion()` that install `plasma-fusion-rebuild.hook` and its script (`packaging/arch/PKGBUILD:82-83`). On a full machine the repository rebuilds parts, and plan C's status says so. The stock PKGBUILD keeps the hook. | On a full machine the hook's `pacman -Q kwin` answers `kwin-fusion …` through provides, and its advice (rebuild from the AUR) is refused by the metapackage's exact pins. Cost if wrong: full users lose a rebuild hint they could not act on anyway. |
-| Where a promotion takes its packages (pre-flight R7) | From the original build artifact by the verified ID and attempt in `artifact-<R>.json` (Task 9). Keep that signed record, `set-<R>.json` and `set-<R>.db` on `candidates`. Never take packages from the release. Rebuild and requalify after artifact expiry (rule 7). | A later candidate can replace the packages in the database. A rerun can reuse the run ID and `set-<R>` name. Neither changes the recorded artifact ID. |
+| Where a promotion takes its packages (pre-flight R7) | From the original build artifact by the verified ID and attempt in `artifact-<R>.json` (Task 9). Keep that signed record, `set-<R>.json` and `set-<R>.db` on `candidates`. Never take packages from the release. Rebuild and requalify after artifact expiry (rule 7). | A later candidate can replace the packages in the database. A rerun keeps the run ID and set number but must never replace the bound upload. |
 | Which candidate branches discovery builds (pre-flight R14) | Only `candidate/<X.Y.Z>-pf<N>` branches whose version (`X.Y.Z.pfN`) is newer, by vercmp, than live's kwin-fusion version. With no live set, newer than the newest set's; with no set at all, none (the first set is requested explicitly, Tasks 8 and 9). | archledger/kwin keeps `candidate/6.8.3-pf1` and `candidate/6.8.4-pf1`, which the watch must not build on its first run. vercmp, checked 2026-12-11: `6.8.3.pf1` vs `6.8.4.pf1` is -1, equal versions are 0, and `6.8.4.pf2`, `6.8.4.1.pf1` and `6.8.90.pf1` vs `6.8.4.pf1` are 1. |
 | A Qt rebuild that also refreshes a stale record (pre-flight R15) | Kept. Rule 4 publishes it without a lane, built against `[extra]` itself, and opens `record-refreshed-by-qt-rebuild`, naming the set. The Arch lane then runs on the published set (plan D), and the report stays open until `full-profile/arch` success `set=<R>` is on live's kwin commit. | The owner's decision 2 makes a Qt rebuild of unchanged source publish without a lane, and the exact Qt pin would otherwise block every user's `-Syu`. The owner was told on 2026-12-10 and did not overrule. Cost if wrong: a stale-record part runs untested for the lane's duration. |
 
@@ -1891,9 +1891,12 @@ archledger/plasma-fusion-full-arch (new):
 - Produces for plan C: `.github/arch-repo-signing-key.asc` (armored public key, the same bytes
   as `keys/plasma-fusion-full-arch.asc`) and its fingerprint in RELEASING.md.
 - **New prerequisite for repository-key candidates.** Tasks 6 and 7 at `21d0c8e3` leave
-  `run_url` in schema 1 and pass `artifact-id` between jobs only. A rerun keeps the run
-  number and ID, so it can produce a different upload named `set-<R>`. Before the first
+  `run_url` in schema 1 and pass `artifact-id` between jobs only. Before the first
   `signing=repo` candidate, extend that workflow as follows:
+  - A rerun keeps R, so reject a build retry before it can upload `set-<R>` again.
+    Keep `overwrite: false`. The pinned `upload-artifact` rejects a duplicate name by
+    default and deletes the original if overwrite is enabled. Never delete or replace the
+    original to retry. A rebuild requires a fresh dispatch, a higher R and new qualification.
   - Pair the set upload's `artifact-id` and `artifact-digest` with `github.run_attempt`
     from the **build job**. In `attest` replace the name with that single validated ID
     in `artifact-ids`, with `digest-mismatch: error`. Keep its file guards and isolation.
@@ -1904,8 +1907,8 @@ archledger/plasma-fusion-full-arch (new):
     `k <= N` for other paths.
   - Validate positive decimal IDs and attempt numbers and a full SHA-256 digest.
     Only after all checks pass, have `verify-set` forward the verified ID, archive digest
-    and upload attempt to `publish-repo`. A verification or publisher retry uses the
-    original outputs unchanged, never the retry's attempt. If those outputs are missing
+    and upload attempt to `publish-repo`. Only `verify-set` and `publish-repo` may retry.
+    Use the original outputs unchanged, never the retry's attempt. If those outputs are missing
     or only a different attempt attested the packages, require a fresh build.
   - In the candidate signing step, sign `artifact-<R>.json` with the pinned repository
     key (detached `.sig`). Record repository, set, `run_id`, `run_attempt` (upload),
@@ -1942,9 +1945,11 @@ archledger/plasma-fusion-full-arch (new):
     exits 2.
   - `sign-set-unit.sh`: `check_refuses_other_repo_key`.
   - `test_candidate_preserves_upload_identity`: pin the ID download in `attest`, the
-    build attempt and digest through `verify-set` and the publisher's inputs. Check a
-    publisher-only retry and a missing output. In `verify-provenance-unit.sh` reject a
-    different attempt in exact mode even when Task 7's default would accept it.
+    build attempt and digest through `verify-set` and the publisher's inputs. Check
+    verification-only and publisher-only retries and a missing output. Reject a second
+    upload for R, `overwrite: true` or deletion of the original to retry.
+    In `verify-provenance-unit.sh` reject a different attempt in exact mode even when
+    Task 7's default would accept it.
   - `check_signed_artifact_record`: verify the signature and all bindings, unchanged
     manifest bytes, upload before aliases and retention after pruning. Reject a changed
     ID or attempt for the same R, incomplete uploads and a signature from another key.
@@ -2036,7 +2041,7 @@ archledger/plasma-fusion-full-arch (new):
     a fresh verified set and lane, never a reconstructed ID.
     - With `gh api` under `repos/OWNER/NAME/actions/`, read `artifacts/<artifact_id>` by
       the signed ID. Exit 10 on confirmed loss or expiry (`expired: true` or gone), even
-      if a newer attempt has an available `set-N`. Rule 7 covers rebuilding. API errors
+      if the API reports a same-name substitute. Rule 7 covers rebuilding. API errors
       or unverifiable metadata block promotion but do not establish expiry.
     - For an available artifact, require the ID, workflow run, repository, SHA, name and
       digest to agree. Read `runs/<run_id>/attempts/<run_attempt>` by the signed values.
@@ -2125,8 +2130,9 @@ archledger/plasma-fusion-full-arch (new):
     throwaway`, exit 2, before any key is imported),
     `check_promote_refuses_digest_mismatch`, `check_promote_verifies_the_sets_own_run` (an
     attestation from a run other than `set-N.json`'s `run_url` exits 7),
-    `check_promote_takes_packages_from_the_build_artifact` (attempts 1 and 2 both have
-    `set-N`, IDs 41 and 42. With 41 signed, the only package download in the fake `gh`
+    `check_promote_takes_packages_from_the_build_artifact` (adversarial fixture: the fake
+    API claims `set-N` has ID 41 in attempt 1 and ID 42 in attempt 2. This is not a
+    supported retry. With 41 signed, the only package download in the fake `gh`
     log is `actions/artifacts/41/zip`),
     `check_promote_refuses_an_expired_artifact` (41 expired or gone, 42 available: exit 10),
     `check_promote_refuses_an_artifact_manifest_mismatch` (even whitespace: exit 7),
@@ -2633,8 +2639,8 @@ archledger/plasma-fusion-full-arch (new):
   - `test_candidate_resolved_from_its_own_db`: a set that is not current is resolved from
     its `set-<R>.db`;
   - `test_expired_artifact_is_read_from_the_api`: the recorded ID is expired or gone,
-    while a later attempt's same-name artifact exists. Expect `artifact_ok` false,
-    rule 7's rebuild for eligible sources and no promotion;
+    while the fake API offers a later attempt's same-name substitute. Expect `artifact_ok`
+    false, rule 7's rebuild for eligible sources and no promotion;
   - `test_gather_uses_bound_artifact_id`: assert the exact ID and attempt queries even
     after a rerun. Missing or stale binding, mismatched metadata and API errors must not
     select another upload, authorize promotion or count as confirmed expiry;
