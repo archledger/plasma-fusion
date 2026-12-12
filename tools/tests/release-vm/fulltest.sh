@@ -188,12 +188,13 @@ hasf() { # WHAT FILE TEXT: the file has the text, letter for letter
   if grep -a -q -F -- "$3" "$OUT/$2"; then log "  ok   $1"; else log "  FAIL $1 (no '$3' in $2)"; bad=1; fi
 }
 hasnot() { # WHAT FILE PATTERN: no line of the file matches
-  if grep -a -q -E -- "$3" "$OUT/$2"; then
-    log "  FAIL $1 (in $2: $(grep -a -m 1 -E -- "$3" "$OUT/$2" | cut -c1-120))"
-    bad=1
-  else
-    log "  ok   $1"
-  fi
+  local match rc=0
+  match=$(grep -a -m 1 -E -- "$3" "$OUT/$2") || rc=$?
+  case $rc in
+    0) log "  FAIL $1 (in $2: ${match:0:120})"; bad=1 ;;
+    1) log "  ok   $1" ;;
+    *) log "  FAIL $1 (grep failed on $2, rc=$rc)"; bad=1 ;;
+  esac
 }
 phase() { [ "$bad" = 0 ] || { log "FAIL: $1"; exit 1; }; }
 facts() { # FILE [OWNER/NAME]: the package facts, the repository line for that project (default the stamped one)

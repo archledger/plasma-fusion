@@ -266,6 +266,8 @@ case "$cmd" in
           esac
           if [ "$(get stock_tiled no)" = yes ]; then
             [ "$FAULT" != stock-log-failed ] || exit 1
+            # Lose the first capture after the gesture check, before the final journal checks.
+            [ "$FAULT" != stock-log-lost ] || mv "$PF_VM_HOME/results/$name-full/42-kwin.log" "$S/"
             [ "$FAULT" = stock-log-incomplete ] || echo "$STOCK_TILER"
             [ "$FAULT" != stock-nav-late ] || echo "plasmafusion-navigation: gesture lock off"
           fi
@@ -756,6 +758,13 @@ class FullLaneTest(unittest.TestCase):
                                ("stock-log-incomplete", "FAIL the session's KWin journal includes the tiler")):
             with self.subTest(fault=fault):
                 self.rejected(fault, message, env_extra={"FAKE_STOCK": "6.8.3-1.fc44"})
+
+    def test_stock_rejects_a_journal_lost_after_capture(self):
+        result = self.rejected("stock-log-lost", "FAIL: Plasma Fusion on stock KWin after the restore",
+                               env_extra={"FAKE_STOCK": "6.8.3-1.fc44"})
+        self.assertIn("ok   navigation: nothing follows the gesture lock", result.stdout)
+        self.assertIn("FAIL navigation: no activity in 42-kwin.log (grep failed", result.stdout)
+        self.assertNotIn("ok   navigation: no activity in 42-kwin.log", result.stdout)
 
     def test_seven_packages_that_are_not_the_metapackage_s_build(self):
         result = self.rejected("seven-old", "FAIL: the full profile's packages")
