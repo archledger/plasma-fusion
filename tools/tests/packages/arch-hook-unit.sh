@@ -157,6 +157,32 @@ for shell in "${shells[@]}"; do
   check "$shell: Qt snapshot: the login check needs plain releases" grep -qF \
     'the login check accepts only plain release numbers' <<<"$out"
   check "$shell: Qt snapshot: no rebuild even with an older KConfig" [ "${out#*rebuild}" = "$out" ]
+
+  # A matching snapshot does not trigger the notice, but still prevents a useful rebuild
+  # when the other dependency changes.
+  printf 'kf=6.34.0.r12.gabc\nqt=6.11.2\n' >"$REC/style"
+  versions 6.8.4 6.8.4 6.11.2 6.34.0.r12.gabc
+  check "$shell: identical KConfig snapshot alone: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.3 6.34.0.r12.gabc
+  out=$(run)
+  check "$shell: Qt upgrade with a matching KConfig snapshot needs plain releases" \
+    grep -qF 'the login check accepts only plain release numbers' <<<"$out"
+  check "$shell: matching KConfig snapshot: no Qt rebuild" [ "${out#*rebuild}" = "$out" ]
+  printf 'kf=6.32.0\nqt=6.11.2.r12.gabc\n' >"$REC/style"
+  versions 6.8.4 6.8.4 6.11.2.r12.gabc 6.32.0
+  check "$shell: identical Qt snapshot alone: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.2.r12.gabc 6.33.0
+  check "$shell: compatible KConfig upgrade with a matching Qt snapshot: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.2.r12.gabc 6.31.0
+  out=$(run)
+  check "$shell: older KConfig with a matching Qt snapshot needs plain releases" \
+    grep -qF 'the login check accepts only plain release numbers' <<<"$out"
+  check "$shell: matching Qt snapshot: no KConfig rebuild" [ "${out#*rebuild}" = "$out" ]
+  printf 'qt=6.11.2\n' >"$REC/style"
+  printf 'qt6-base 6.11.3-1\n' >"$BASE/bin/versions"
+  check "$shell: missing KConfig data does not hide a Qt rebuild" \
+    grep -qF 'yay -S --rebuild plasma-fusion-style' <<<"$(run)"
+  records
   versions 6.8.4 6.8.4 6.11.2 5.116.0
   check "$shell: KConfig 5: names the widget style" grep -qx \
     'plasma-fusion-style was built against kconfig 6.32.0, 5.116.0 is installed:' <<<"$(run)"

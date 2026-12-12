@@ -1416,6 +1416,17 @@ gate login
 check "s13: pacman: next login: the notice names the rebuild" grep -qxF \
   "$why_qt This session uses the Breeze widget style $way" "$N"
 check "s13: pacman: Qt-only upgrade: no extra KConfig query" not grep -qw kconfig "$FB/pacman/calls"
+# The Qt check runs before the full Frameworks comparison. An unusable recorded major must
+# not become a series in the advice.
+printf 'kf=18446744073709551622.32\nqt=6.11.2\n' >"$REC"
+gate deploy >/dev/null 2>&1
+gate login 2>"$BASE/s13.err"
+check "s13: oversized recorded major: quiet login" test "$?" = 0 -a ! -s "$BASE/s13.err"
+check "s13: oversized recorded major: still requires a compatible release" grep -qF \
+  'until a compatible KDE Frameworks release with a plain version number is installed' "$N"
+check "s13: oversized recorded major: no impossible series" not grep -qF '18446744073709551622' "$N"
+check "s13: oversized recorded major: no extra query" not grep -qw kconfig "$FB/pacman/calls"
+printf 'kf=6.31.0\nqt=6.11.2\n' >"$REC"
 sed -i 's/^qt6-base .*/qt6-base 6.11.3.r12.gabc123-1/' "$FB/pacman/versions"
 touch -d "@$((EPOCHSECONDS + 120))" "$ROOT/var/lib/pacman/local"
 gate login

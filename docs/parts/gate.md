@@ -226,7 +226,7 @@ For a single different Qt release:
 
 | Database | The notice says the style stays Breeze until | Because |
 |---|---|---|
-| pacman (Arch) | "a compatible KDE Frameworks 6.x release with a plain version number is installed and plasma-fusion-style is rebuilt for Qt 6.11.3 (for example yay -S --rebuild plasma-fusion-style)" | A Qt mismatch stops the check before the KConfig query, even after `deploy`. The notice names the required series from the build record and the AUR split package that owns the plugin |
+| pacman (Arch) | "a compatible KDE Frameworks 6.x release with a plain version number is installed and plasma-fusion-style is rebuilt for Qt 6.11.3 (for example yay -S --rebuild plasma-fusion-style)" | A Qt mismatch stops the check before the KConfig query, even after `deploy`. The notice names the AUR split package and the required series from the build record, omitting the series if its major number is out of range |
 | rpm | "a Plasma Fusion update built for Qt 6.11.3" | Copr rebuilds the packages after a Fedora Qt update (`ci.md`, "A `plasma-update` issue") |
 | dpkg; Nix | "Plasma Fusion is built for Qt 6.11.3" | `RELEASING.md` promises PPA and `.deb` builds only after a KWin update. On NixOS the module builds the packages from the system's own `pkgs` at every `nixos-rebuild` (`nixos.md`), so a mismatch should not arise there |
 

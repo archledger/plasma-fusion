@@ -1313,10 +1313,11 @@ style_way() {
       fi
     done
   elif [ "$DB" = pacman ]; then
-    # A Qt mismatch short-circuits the KConfig probe. Name the required series, not an
-    # installed version we have not read.
-    REPLY="a compatible KDE Frameworks $STYLE_KF_MAJOR.x release with a plain version number"
-    REPLY+=" is installed and ${one}plasma-fusion-style is rebuilt for $target"
+    # A Qt mismatch skips the KConfig probe and the range check on the recorded major.
+    REPLY="a compatible KDE Frameworks"
+    [ "$STYLE_KF_MAJOR" -ge 0 ] 2>/dev/null && REPLY+=" $STYLE_KF_MAJOR.x"
+    REPLY+=" release with a plain version number is installed and ${one}plasma-fusion-style"
+    REPLY+=" is rebuilt for $target"
     REPLY+=" (for example yay -S --rebuild plasma-fusion-style)"
   elif [ "$DB" = rpm ] && [ -z "$one" ]; then
     REPLY="a Plasma Fusion update built for $target"

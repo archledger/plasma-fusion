@@ -36,6 +36,8 @@ kf_usable() {
   done
 }
 changed() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ]; }
+# An unchanged snapshot cannot trigger a notice, but rules out rebuilding for the other change.
+same_snapshot() { [ -n "$1" ] && [ "$1" = "$2" ] && ! plain "$2"; }
 records=$root/usr/share/plasma-fusion/built-against
 for entry in decoration:kdecoration navigation:kwin; do
   part=${entry%%:*} pkg=${entry#*:}
@@ -72,9 +74,11 @@ elif changed "$kf" "$live_kf" && plain "$kf" && [ "${kf%%.*}" -ne "${live_kf%%.*
   pkg=kconfig built=$kf now=$live_kf advice=major
 elif changed "$qt" "$live_qt"; then
   pkg=qt6-base built=$qt now=$live_qt advice=rebuild
+  same_snapshot "$kf" "$live_kf" && advice=plain
 elif changed "$kf" "$live_kf" && [ "$kf_result" != 0 ]; then
   pkg=kconfig built=$kf now=$live_kf advice=rebuild
   plain "$kf" && advice=older
+  same_snapshot "$qt" "$live_qt" && advice=plain
 else
   exit 0
 fi
