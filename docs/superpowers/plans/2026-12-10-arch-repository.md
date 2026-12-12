@@ -2262,6 +2262,8 @@ archledger/plasma-fusion-full-arch (new):
     proves it invalid, keep only the set number and reason in
     `binding_errors: dict[int, str]`. Neither rejected sets nor throwaways may supply build
     inputs, authorize promotion, hold a move or count as a matching candidate in any rule;
+  - `acknowledged: set[int]`: exact rule 7 matches only. Keep every abandoned R permanently
+    excluded in `binding_errors`, even if its assets change or disappear;
   - `artifact_ok: dict[int, bool]`: for each verified binding query
     `repos/OWNER/NAME/actions/artifacts/<artifact_id>` by the signed ID alone. True requires
     an unexpired artifact and matching metadata and original attempt as in Task 10. Only
@@ -2442,7 +2444,7 @@ archledger/plasma-fusion-full-arch (new):
      approved noncurrent set from its artifact. An approved set with `past` link gaps is
      rule 2a's; an otherwise eligible set only `behind` waits.
 
-     Separately, emit `Report(binding-<R>)` for each `binding_errors` entry. Never replay
+     Emit `Report(binding-<R>)` for each unacknowledged `binding_errors` entry. Never replay
      its manifest, recipes or run title. Continue independently from verified live for a
      move, another verified binding under rule 2a or 7, or an eligible green head under
      rule 8. The report must explain how to recover a still-needed request when none of
@@ -2451,6 +2453,17 @@ archledger/plasma-fusion-full-arch (new):
      independently checked commits, recipes, tags and target. Require a higher R,
      `kind=candidate`, `signing=repo`, a verified binding and fresh qualification. First
      publication still needs the owner's explicit `promote_set` for the new R.
+
+     A maintainer may record abandonment by reviewed change to `abandoned-sets.json` on
+     protected `main`. Key the acknowledgement by repository and R (from the filenames).
+     Record the reason and each asset ID and SHA-256 or confirmed absence for `set-<R>.json`,
+     `set-<R>.db`, `artifact-<R>.json` and its `.sig`. At review, independently verify the
+     higher published replacement's signed binding and qualification for the intended request.
+     Record its number, binding digest and evidence. Never infer recovery from issue text, the
+     abandoned contents or a later set alone. Compare those four names against a complete
+     inventory each watch, without rechecking expiring statuses for this acknowledgement.
+     Only an exact match silences that report and emits `Resolve(binding-<R>)` if open.
+     Changed evidence reopens it; inconclusive reads cannot clear it. Never modify the snapshot.
   7a. **Record moves** (spec B: a same-series rebuild of unchanged source, through the lane).
       At most one Build, and `[extra]` comes first (pre-flight R6). A candidate *holds* a
       record move when all of these hold:
@@ -2844,6 +2857,10 @@ archledger/plasma-fusion-full-arch (new):
     above live. Expect a report and one fresh repository-key request from rule 8. Substitute
     bogus source and recipes commits: no lookups from them and the same request. Add a
     verified matching set and expect no further Build. An API failure blocks all actions;
+  - `test_abandoned_binding_report`: stop after uploading `set-158.json`. A qualified 160
+    alone leaves `binding-158` open. With the exact reviewed acknowledgement, resolve only
+    that report and keep it quiet after statuses expire. Change an asset ID, digest or
+    missing component to reopen it. An API error cannot resolve it. Always exclude 158;
   - `test_gather_uses_bound_artifact_id`: assert the exact ID and attempt queries even
     after a rerun. Missing or stale binding, mismatched metadata and API errors must not
     select another upload, authorize promotion or count as confirmed expiry;
