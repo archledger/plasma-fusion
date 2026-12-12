@@ -154,12 +154,13 @@ the installer from the draft's URL with `--dry-run` on one system.
 
 ## 6. After a KWin update in a distribution
 
-The navigation effect is built against one KWin and the decoration against one KDecoration;
-either being another version than the build makes the part due for a rebuild. Until it is rebuilt,
-the login check keeps the version-bound part off and `plasma-fusion status` says so: the navigation
-part when the running KWin is not the one in its record, the decoration when the installed
-KDecoration is not the one in its record (upstream versions; the full profile's pin holds KWin
-while Fedora's KDecoration moves, #194).
+`plasma-fusion status` compares the navigation effect's build record with the installed KWin
+and the decoration's with the installed KDecoration (upstream versions, #194). A rebuild note
+does not mean the part is off. After an update the login check compares the installed versions
+with the last tested set. It reads neither of these two build records, so `plasma-fusion update`
+can restore both parts before a rebuild. The navigation effect can load but stays idle if the
+running KWin differs from the one it was built for or lacks the required offscreen opacity
+capability. Log out and back in to check the new KWin.
 
 - Copr (`archledger/plasma-fusion`): the last release's source package again with its release
   raised, built once the new KWin is in Fedora's stable updates (the build root takes it from
@@ -183,8 +184,10 @@ while Fedora's KDecoration moves, #194).
      `plasma-fusion status` lists the navigation part as built against the new KWin, without a
      note to rebuild it.
 
-  The full project (`archledger/plasma-fusion-full`) needs no rebuild: its KWin is the pinned
-  fork, which a distribution's update does not move.
+  A stock KWin update alone does not require a navigation rebuild in the full project
+  (`archledger/plasma-fusion-full`): it builds against the pinned fork. Fedora's KDecoration
+  and Qt can still change. Check the decoration and widget style against those updates and
+  rebuild the full project's packages against the same pinned KWin when needed.
 - AUR: users rebuild (the pacman hook tells them); nothing to publish.
 - PPA and the release `.deb`s: a new upload or release `X.Y.Z-0ppa2~series1` / `X.Y.Z-2~target1`
   built against the new KWin.

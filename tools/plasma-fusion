@@ -119,17 +119,24 @@ full_profile() {
   return 1
 }
 
-profile_lines() { # KWIN (the running compositor's version, or empty)
-  local f pin tag series
+profile_lines() { # KWIN (the installed program's version, or empty)
+  local f pin tag upstream
+  local -a pins tags
+  local arch_pin='^([0-9]+(\.[0-9]+){2,3})\.pf([1-9][0-9]*)-([1-9][0-9]*)$'
   if f=$(full_profile); then
-    pin=$(sed -n 's/^kwin=//p' "$f" | head -1)
-    tag=$(sed -n 's/^tag=//p' "$f" | head -1)
+    mapfile -t pins < <(sed -n 's/^kwin=//p' "$f")
+    mapfile -t tags < <(sed -n 's/^tag=//p' "$f")
+    pin=${pins[0]-} tag=${tags[0]-}
     echo "  profile: full (the maintained KWin fork, pinned at ${pin:-?}, fork tag ${tag:-?})"
-    # The pin holds KWin at one upstream version (6.8.2-3.fc44.pf3 pins 6.8.2). A system
-    # upgrade to another Plasma leaves the two apart (ADR 0001): say so, and the way back.
-    series=${pin%%-*}
-    if [ -n "$1" ] && [ -n "$series" ] && [ "$series" != "$1" ]; then
-      echo "  note: the full profile pins KWin $series and the running KWin is $1: restore the stock KWin"
+    # Fedora puts pfN in the release. Arch puts it in pkgver: only strip it for a matching
+    # tag and a full set's pkgrel (packaging/arch/full-repo/stamp.sh), never on a guess.
+    upstream=${pin%%-*}
+    if (( ${#pins[@]} == 1 && ${#tags[@]} == 1 )) && [[ $pin =~ $arch_pin ]] &&
+      (( BASH_REMATCH[4] >= 101 )) && [ "$tag" = "v${BASH_REMATCH[1]}-pf${BASH_REMATCH[3]}" ]; then
+      upstream=${BASH_REMATCH[1]}
+    fi
+    if [ -n "$1" ] && [ -n "$upstream" ] && [ "$upstream" != "$1" ]; then
+      echo "  note: the full profile pins KWin $upstream and the installed KWin is $1: restore the stock KWin"
       echo "        (install.sh --full-restore) or wait for this Plasma's pinned release"
     fi
   else
@@ -415,7 +422,7 @@ status() {
   series=$(grep -v '^[[:space:]]*#' "$PF/tested-plasma.txt" 2>/dev/null | tr -s '[:space:]' ' ' | sed 's/^ //;s/ $//')
   echo "  tested with Plasma: ${series:-?}"
   kwin=$(kwin_wayland --version 2>/dev/null | awk '{print $2}' || true)
-  [ -z "$kwin" ] || echo "  running KWin: $kwin"
+  [ -z "$kwin" ] || echo "  installed KWin: $kwin"
   profile_lines "$kwin"
   ! full_profile >/dev/null || full=yes
   capability_lines "$full"

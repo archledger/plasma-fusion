@@ -45,20 +45,23 @@ per-user step is `plasma-fusion setup` (`tools/device/fusion-config.sh`; not own
 | `packaging/nix/`, `flake.nix` | the Nix packages and the NixOS module (nixos.md) |
 | `packaging/stamp-installer.sh` | the release's installer (installer.md) |
 
-Each compiled part installs `share/plasma-fusion/built-against/<part>` (the KWin or KDecoration and
-Qt it was built with); `plasma-fusion status` compares the navigation part with the running KWin
-and the decoration with the installed KDecoration (upstream versions only, read from the system's
-own package database, the first of rpm, pacman, dpkg and Nix whose files are there, as the login
-check picks it - pacman's needs an installed package's directory, not just `ALPM_DB_VERSION`;
-that one answers alone, so a package manager installed beside it is never asked;
-the two move apart on the full profile, #194).
-A database that reports two versions of it - a partial upgrade leaves two binaries of Debian's
-source package, or two Nix store paths - is ambiguous and gives no note, and on NixOS the system
-profile's own `nix-store` answers when it is not on the PATH. Every query is bounded as the login
-check's are (`timeout 3`), so a locked database leaves the version unknown instead of hanging
-`status`. The CI
-workflow `packages` builds, lints, installs and checks every channel in a container of its system
-(`tools/tests/packages/`); ci.md.
+Each compiled part installs `share/plasma-fusion/built-against/<part>`. `plasma-fusion status`
+compares the navigation build with the installed KWin (`kwin_wayland --version`) and the
+decoration build with the installed KDecoration. These upstream versions can move independently
+on the full profile (#194). A rebuild note describes the packages on disk. The login check
+compares installed versions with the last tested set, without reading either of these two build
+records. Running `plasma-fusion update` can therefore turn both parts back on before a rebuild.
+The navigation effect can load but stays idle if the running KWin differs from its build or
+lacks the required offscreen opacity capability ([navigation](navigation-cpp.md)).
+
+For KDecoration, `status` asks only the first package database whose files are present (rpm,
+pacman, dpkg or Nix). Pacman needs a package directory, not just `ALPM_DB_VERSION`.
+If the database reports two KDecoration versions (Debian binaries mid-upgrade or two Nix store
+paths), the version is ambiguous and `status` gives no decoration note. On NixOS the system
+profile's own `nix-store` answers when it is not on the PATH. Each database query has a time
+limit (`timeout 3`), so a locked database leaves the version unknown instead of hanging `status`.
+The CI workflow `packages` builds, lints, installs and checks every channel in a container of
+its system (`tools/tests/packages/`); ci.md.
 
 ## The profile and the compositor's capabilities
 
@@ -66,6 +69,7 @@ workflow `packages` builds, lints, installs and checks every channel in a contai
 ([ADR 0001](../adr/0001-two-profile-distribution.md)):
 
 ```
+  installed KWin: 6.8.2
   profile: full (the maintained KWin fork, pinned at 6.8.2-3.fc44.pf3, fork tag v6.8.2-pf3)
   the running KWin's capabilities:
     thumbnail source lifecycle: version 1
@@ -77,11 +81,14 @@ workflow `packages` builds, lints, installs and checks every channel in a contai
   `plasma-fusion-full` metapackage installs (`kwin=` the pinned KWin's exact package version,
   `tag=` the fork tag it is built from; the Fedora spec writes both from `kwin_full_pin`, and
   `packaging/check-full-profile.sh` checks what it writes). Without the file the profile is
-  `stock (the distribution's KWin)`. When the pin's upstream version is not the running
-  KWin's (a system upgrade to another Plasma with the lock holding KWin back) a note names
-  both and the way back (`install.sh --full-restore`).
+  `stock (the distribution's KWin)`. The display keeps the exact pin and tag. For comparison
+  with the installed KWin, Fedora's `6.8.4-1.fc44.pf1` and Arch's `6.8.4.pf1-157` both pin
+  `6.8.4`. The Arch suffix is removed only for a full set's release (101 or higher) and a
+  matching tag (`v6.8.4-pf1` here). A fourth upstream component counts. If the versions differ,
+  a note names both and the way back (`install.sh --full-restore`).
 * **The capabilities** are asked of the running compositor, because a version string does
-  not tell the fork from stock KWin (both say 6.8.2):
+  not tell the fork from stock KWin (both say 6.8.2). After an update, the session can still
+  run the previous KWin until the next login:
   * offscreen opacity (`plasmaFusionOffscreenOpacityVersion`) is a property of every scene
     effect, and KWin's support information (`org.kde.KWin /KWin supportInformation`) lists
     the properties of the effects it has loaded;
