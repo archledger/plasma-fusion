@@ -157,7 +157,6 @@ say() { LOG_LINES+=("$*"); }
 # "[$flags]=value" for a key with KConfig flags such as [$e], or "-" for a key marked deleted
 # ([$d]) or removed here.
 declare -A INI=()
-LAYERS=(u d)
 declare -A LAYER_DIR=([u]="$CONFIG" [d]="$CONFIG/kdedefaults")
 WANT='KDE|LookAndFeelPackage
 KDE|AutomaticLookAndFeel
@@ -221,10 +220,14 @@ FNR == 1 { grp = "" }
 
 # The top-level containment groups of the user's layout file ("Containments][N", as the awk below
 # names a [Containments][N] header); their plugin keys are read with the others.
-DESK_GROUPS=()
-load_ini() {
+load_ini() { # [navigation]: independently read just the effect key across all kwinrc layers
   local d dirs n=0 seen=: f l args=() lbl spec st g want=$WANT file rows
-  if [ -e "$CONFIG/$APPLETSRC" ] || [ -L "$CONFIG/$APPLETSRC" ]; then
+  local files=(kdeglobals kwinrc plasmafusionrc)
+  INI=() LAYERS=(u d) DESK_GROUPS=()
+  if [ "${1:-}" = navigation ]; then
+    files=(kwinrc)
+    want='Plugins|plasmafusion_navigationEnabled'
+  elif [ -e "$CONFIG/$APPLETSRC" ] || [ -L "$CONFIG/$APPLETSRC" ]; then
     [ -f "$CONFIG/$APPLETSRC" ] || return 1
     rows=$(LC_ALL=C grep -E '^\[Containments\]\[[0-9]+\]' "$CONFIG/$APPLETSRC" 2>/dev/null) ||
       [ "$?" = 1 ] || return 1
@@ -247,7 +250,7 @@ load_ini() {
     n=$((n + 1))
   done
   for l in "${LAYERS[@]}"; do
-    for f in kdeglobals kwinrc plasmafusionrc; do
+    for f in "${files[@]}"; do
       file=${LAYER_DIR[$l]}/$f
       [ -e "$file" ] || [ -L "$file" ] || continue
       [ -f "$file" ] && [ -r "$file" ] || return 1
@@ -376,8 +379,23 @@ load_recs() {
   [ "$bad" = 0 ] || { say "ignored $bad unreadable line(s) in $GATE/off"; RECS_CHANGED=1; }
 }
 load_settings() {
-  load_ini || { SUMMARY="could not read configuration; no settings changed"; return 1; }
   load_recs || { SUMMARY="could not read $GATE/off; no settings changed"; return 1; }
+  load_ini && return 0
+  SUMMARY="could not read configuration; no settings changed"
+  # Never restore from a partial read. An unrelated file must not leave a stale effect enabled.
+  if [ "$RECS_CHANGED" = 0 ] && load_ini navigation && part_on navigation && navigation_installed; then
+    check_versions
+    if [ "$MODE" = deploy ] && [ -n "$(untested_series)" ]; then UPDATE_OK=0; fi
+    if ! navigation_abi_ok || [ "$UPDATE_OK" = 0 ]; then
+      off_navigation update
+      apply_changes || return 1
+      write_status
+      SUMMARY="could not read all configuration; navigation held"
+      [ "$DRY" = 0 ] || SUMMARY="could not read all configuration; would hold navigation"
+      [ -z "$NAVIGATION_WHY" ] || SUMMARY+=": $NAVIGATION_WHY"
+    fi
+  fi
+  return 1
 }
 rec_add() { local IFS=$'\t'; RECS+=("$*"); RECS_CHANGED=1; }
 rec_has() { # PART [KIND]
@@ -1792,7 +1810,7 @@ untested_series() {
 }
 
 run_deploy() {
-  local p rc=0 lock=absent untested=''
+  local p rc=0 lock=absent untested='' applied=1 DROPIN_RESTORED=0
   VERS_STATE=
   current_versions
   [ "$VERS_FAKED" = 0 ] || say "note: PF_GATE_FAKE_VERSIONS is set; recording the fake versions"
@@ -1835,13 +1853,17 @@ run_deploy() {
   fi
   UNTESTED=$untested
   evaluate
-  apply_changes || { echo "  login check: $SUMMARY" >&2; return 1; }
+  apply_changes || applied=0
+  # A restored unit needs a reload now, even if another file still needs a retry.
+  if [ "$DRY" = 0 ] && [ "$DROPIN_RESTORED" = 1 ]; then
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  fi
+  [ "$applied" = 1 ] || { echo "  login check: $SUMMARY" >&2; return 1; }
   if [ "$DRY" = 0 ]; then
     # Refresh pending advice at login, but remember a delivered, still-current build warning.
     if [ -z "$NAVIGATION_WHY" ] || [ -e "$GATE/notify" ]; then
       rm -f "$GATE/notify" "$GATE/notified" 2>/dev/null
     fi
-    [ "${DROPIN_RESTORED:-0}" = 0 ] || systemctl --user daemon-reload >/dev/null 2>&1 || true
   fi
   write_status
   if [ ${#DID[@]} -gt 0 ]; then printf -v SUMMARY '%s; ' "${DID[@]}"; SUMMARY=${SUMMARY%; }; else SUMMARY="nothing to turn back on"; fi

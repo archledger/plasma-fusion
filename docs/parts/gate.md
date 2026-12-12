@@ -622,9 +622,14 @@ same mismatch. A failed notification write is retried at login. Once the version
 and the build matches, login or `deploy` restores the saved value unless the user changed
 the key. A failed or untested deploy cannot lift the other update holds either.
 
-If the configuration or `gate/off` cannot be read, the check leaves the keys and journal
-alone. If only some restores succeed, it clears their holds and keeps the failed ones for
-retry, including the lock-screen drop-in and service links.
+An incomplete configuration read never restores a setting. If an unrelated file fails,
+the check reads the navigation key separately across all `kwinrc` layers. With a readable
+journal, it can still hold an enabled effect that fails the tested-set or build check.
+If `kwinrc` or `gate/off` cannot be read, it leaves the keys and journal alone.
+
+If only some restores succeed, the check clears their holds and keeps the failed ones for
+retry, including the lock-screen drop-in and service links. During deploy, a restored drop-in
+or link triggers a user manager reload even if another restore fails. Login makes no such call.
 
 After a successful deploy, setup runs `bash plasma-fusion-gate.sh navigation-version`. This
 read-only command prints just the matching upstream version for a tested installation, even
@@ -634,7 +639,7 @@ still apply: a matching build alone does not give stock KWin the fork's gestures
 check cannot unload an already mapped library or prevent a manual load.
 
 Offline coverage: `tools/device/tests/gate-unit.sh` cases `b`, `b10`, `c`, `n1` through `n5`,
-`u2` through `u4`, `v1b`, `v2b`, `v4` and `r1` through `r5`.
+`u2` through `u4`, `v1b`, `v2b`, `v4` and `r1` through `r7`.
 
 ## Desktop containment (TABLET2 H1, 2026-10-01)
 

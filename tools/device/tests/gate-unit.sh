@@ -1153,6 +1153,124 @@ rm -f "$S/notify"
 gate login
 check "r5: delivered notice is not repeated" [ ! -e "$S/notify" ]
 
+# An unrelated read error cannot authorize a stale effect or clear other pending choices.
+make_home "$BASE/r6"
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+mv "$H/.local/share/plasma/plasmoids/org.plasmafusion.desktop" "$H/desktop"
+gate login
+mv "$H/desktop" "$H/.local/share/plasma/plasmoids/org.plasmafusion.desktop"
+cp "$S/off" "$H/saved"
+cp "$H/.config/$APPLETSRC" "$H/layout"
+navigation_build 6.7.4
+block_read "$H/.config/$APPLETSRC"
+n=$(wc -l <"$BASE/rpm-calls")
+gate check >"$H/check" 2>&1
+check "r6: check with unreadable layout does not change the journal" cmp -s "$H/saved" "$S/off"
+check "r6: check with unreadable layout does not write the key" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = true ]
+gate login
+check "r6: unreadable layout cannot break login" [ $? = 0 ]
+check "r6: unreadable layout cannot leave stale navigation on" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
+check "r6: the new hold saves the original choice" \
+  grep -q $'^navigation\tupdate\tkey\tkwinrc\tPlugins\tplasmafusion_navigationEnabled\t=true\t=false' \
+    "$S/off"
+check "r6: cached login needs no package query" [ "$(wc -l <"$BASE/rpm-calls")" = "$n" ]
+check "r6: desktop record unchanged" cmp -s "$H/saved" <(grep -v '^navigation' "$S/off")
+navigation_build 6.7.5
+gate login
+check "r6: no restore until the whole configuration is readable" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
+unblock_read "$H/.config/$APPLETSRC"
+check "r6: layout untouched" cmp -s "$H/layout" "$H/.config/$APPLETSRC"
+gate login
+check "r6: complete read retries both restores" [ ! -e "$S/off" ]
+check "r6: navigation restored" [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = true ]
+
+make_home "$BASE/r6-link"
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+mv "$H/.config/plasmafusionrc" "$H/saved"
+ln -s missing "$H/.config/plasmafusionrc"
+navigation_build 6.7.4
+rm "$S/cache"
+n=$(wc -l <"$BASE/rpm-calls")
+gate login
+check "r6: dangling plasmafusionrc cannot bypass navigation protection" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
+check "r6: uncached login queries once" [ "$(wc -l <"$BASE/rpm-calls")" = "$((n + 1))" ]
+navigation_build 6.7.5
+gate deploy >"$H/deploy" 2>&1
+check "r6: incomplete configuration still fails deploy" [ $? != 0 ]
+check "r6: failed deploy cannot restore the effect" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
+check "r6: the dangling link survives" [ "$(readlink "$H/.config/plasmafusionrc")" = missing ]
+mv -fT "$H/saved" "$H/.config/plasmafusionrc"
+gate login
+check "r6: complete read releases the hold" [ ! -e "$S/off" ]
+block_read "$H/.config/$APPLETSRC"
+gate login
+check "r6: unrelated failure alone leaves a matching effect enabled" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = true ]
+FAKE="qt6-qtbase=6.12.0"
+gate login
+check "r6: the general version check still applies to navigation" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
+check "r6: fallback only holds navigation" grep -sqxF 'held=navigation' "$S/status"
+check "r6: fallback leaves the drop-in alone" [ -f "$H/.config/$DROPIN_REL" ]
+FAKE=''
+unblock_read "$H/.config/$APPLETSRC"
+
+make_home "$BASE/r6-deploy"
+gate deploy >/dev/null 2>&1
+block_read "$H/.config/$APPLETSRC"
+navigation_build 6.7.4
+n=$(wc -l <"$BASE/rpm-calls")
+gate deploy >"$H/failed-deploy" 2>&1
+check "r6: fallback cannot turn an incomplete deploy into a success" [ $? != 0 ]
+check "r6: deploy itself can hold a stale effect" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
+check "r6: deploy reuses its existing package query" \
+  [ "$(wc -l <"$BASE/rpm-calls")" = "$((n + 1))" ]
+unblock_read "$H/.config/$APPLETSRC"
+
+# The manager must see a successful drop-in restore even when its sibling fails.
+make_home "$BASE/r7"
+S=$H/.local/state/plasma-fusion/gate
+FAKEBIN=$H/bin
+mkdir "$FAKEBIN"
+cat >"$FAKEBIN/systemctl" <<'EOF'
+#!/bin/bash
+echo "$*" >>"$HOME/systemctl-calls"
+EOF
+chmod +x "$FAKEBIN/systemctl" || exit 1
+gate deploy >/dev/null 2>&1
+FAKE="qt6-qtbase=6.12.0"
+gate login
+FAKE=''
+service=$H/.local/share/dbus-1/services/org.kde.LogoutPrompt.service
+mkdir -p "$service.tmp"
+gate deploy --dry-run >"$H/dry" 2>&1
+check "r7: neither login nor dry deploy reloads the manager" [ ! -e "$H/systemctl-calls" ]
+gate deploy >"$H/partial" 2>&1
+check "r7: failed logout-service restore still fails deploy" [ $? != 0 ]
+check "r7: drop-in restored" [ -f "$H/.config/$DROPIN_REL" ]
+check "r7: logout service still held" grep -q '^lockscreen' "$S/off"
+check "r7: partial restore reloads the manager" \
+  grep -sqxF -- '--user daemon-reload' "$H/systemctl-calls"
+rmdir "$service.tmp"
+gate deploy >"$H/retry" 2>&1
+check "r7: retry restores the logout service" [ -f "$service" ]
+check "r7: retry clears the hold" [ ! -e "$S/off" ]
+FAKE="qt6-qtbase=6.12.0"
+gate login
+FAKE=''
+gate login
+check "r7: no extra reload on service retry or login restore" \
+  [ "$(cat "$H/systemctl-calls" 2>/dev/null)" = '--user daemon-reload' ]
+FAKEBIN=''
+
 # v1: pacman (Arch): epoch and pkgrel dropped, Arch's Qt names, cached until the database changes.
 make_home "$BASE/v1"
 S=$H/.local/state/plasma-fusion/gate
