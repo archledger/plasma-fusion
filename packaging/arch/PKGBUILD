@@ -10,7 +10,8 @@
 # KConfig release numbers and a compatible KDE Frameworks series. Otherwise the login check
 # uses Breeze. It compares the installed KWin and KDecoration with the last tested versions.
 # Running plasma-fusion update can restore navigation and the decoration before a rebuild.
-# Navigation stays idle if the running KWin differs from the version it was built for.
+# Navigation stays idle if the running KWin differs from the version it was built for or lacks
+# the required offscreen opacity capability.
 pkgbase=plasma-fusion
 pkgname=(plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook
          plasma-fusion-copytext plasma-fusion-style)

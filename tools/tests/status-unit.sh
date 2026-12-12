@@ -287,7 +287,7 @@ has "5 the note to log in again" "log out and in (the session still runs the KWi
 run fork 6.9.0
 has "6 both versions are named" \
   "note: the full profile pins KWin 6.8.2 and the installed KWin is 6.9.0"
-has "6 the way back" "install.sh --full-restore"
+has "6 the Fedora way back" "install.sh --full-restore"
 
 # 6a. Arch puts the fork number in pkgver, before the set's pkgrel (arch-full-stamp.sh).
 record 6.8.4.pf1-157 v6.8.4-pf1
@@ -301,13 +301,15 @@ hasnot "6a a matching four-component version" "the full profile pins KWin"
 run fork 6.8.4
 has "6a a different fourth component still warns" \
   "note: the full profile pins KWin 6.8.4.1 and the installed KWin is 6.8.4:"
-has "6a a real mismatch still names the way back" "install.sh --full-restore"
+has "6a an Arch mismatch points to the matching package set" "same full profile set"
+hasnot "6a the Fedora restore command cannot restore Arch" "install.sh --full-restore"
 
 # 6b. A suffix alone cannot establish that this is the fork build the record names.
 for tag in v6.8.4-pf2 v6.8.3-pf1 ''; do
   record 6.8.4.pf1-157 "$tag"
   run fork 6.8.4
   has "6b the tag '$tag' does not confirm this pin" "the full profile pins KWin 6.8.4.pf1 "
+  hasnot "6b an unconfirmed Arch pin is not a Fedora pin" "install.sh --full-restore"
 done
 for pin in 6.8.4.pf1 6.8.4.pf1-100 6.8.4.pf1-0101 6.8.4.pf1-157.extra 6.8.4.pf1.extra-157; do
   record "$pin" v6.8.4-pf1

@@ -120,9 +120,10 @@ full_profile() {
 }
 
 profile_lines() { # KWIN (the installed program's version, or empty)
-  local f pin tag upstream
+  local f pin tag upstream mismatch
   local -a pins tags
   local arch_pin='^([0-9]+(\.[0-9]+){2,3})\.pf([1-9][0-9]*)-([1-9][0-9]*)$'
+  local fedora_pin='^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]+\.fc[0-9]+\.pf[0-9]+$'
   if f=$(full_profile); then
     mapfile -t pins < <(sed -n 's/^kwin=//p' "$f")
     mapfile -t tags < <(sed -n 's/^tag=//p' "$f")
@@ -136,8 +137,15 @@ profile_lines() { # KWIN (the installed program's version, or empty)
       upstream=${BASH_REMATCH[1]}
     fi
     if [ -n "$1" ] && [ -n "$upstream" ] && [ "$upstream" != "$1" ]; then
-      echo "  note: the full profile pins KWin $upstream and the installed KWin is $1: restore the stock KWin"
-      echo "        (install.sh --full-restore) or wait for this Plasma's pinned release"
+      mismatch="  note: the full profile pins KWin $upstream and the installed KWin is $1:"
+      # The installer can restore only Fedora's Copr profile (pin format: check-version.sh).
+      if [[ $pin =~ $fedora_pin ]]; then
+        echo "$mismatch restore the stock KWin"
+        echo "        (install.sh --full-restore) or wait for this Plasma's pinned release"
+      else
+        echo "$mismatch"
+        echo "        check that KWin and Plasma Fusion come from the same full profile set"
+      fi
     fi
   else
     echo "  profile: stock (the distribution's KWin)"
