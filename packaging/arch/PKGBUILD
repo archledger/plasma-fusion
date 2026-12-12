@@ -5,10 +5,10 @@
 # Plasma Fusion for Arch Linux (the AUR package plasma-fusion; this file in the Plasma Fusion
 # repository is its source of truth, docs/RELEASING.md). One split package: the shared themes,
 # widgets, icons, fonts and setup tools (any) and the six compiled parts (x86_64), built from the
-# signed release tag. After a dependency update the pacman hook names each part due for a rebuild
-# with its own split package (yay -S --rebuild plasma-fusion-style, for example; a helper may
-# install only the packages it is given). The login check uses Breeze if the widget style is
-# incompatible. It compares the installed KWin and KDecoration with the last tested versions.
+# signed release tag. When the pacman hook recommends a rebuild, use the split package it names
+# (for example yay -S --rebuild plasma-fusion-navigation). The widget style needs plain Qt and
+# KConfig release numbers and a compatible KDE Frameworks series. Otherwise the login check
+# uses Breeze. It compares the installed KWin and KDecoration with the last tested versions.
 # Running plasma-fusion update can restore navigation and the decoration before a rebuild.
 # Navigation stays idle if the running KWin differs from the version it was built for.
 pkgbase=plasma-fusion
