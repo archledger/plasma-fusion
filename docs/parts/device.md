@@ -391,9 +391,14 @@ upgrade and the former `--keep-shortcuts` setups).
   changes without installing either file. When the effect is installed, setup waits for
   `deploy` to succeed and for the login check's `navigation-version` to confirm a tested set
   and a build matching the installed KWin. Only then does setup apply the upgrade rule to
-  `kwinrc [Plugins] plasmafusion_navigationEnabled=true`. An existing choice keeps its original
-  spelling even on first setup. The login check alone restores a
-  held key, so removing it during a hold does not trigger a fresh enable on that run.
+  `kwinrc [Plugins] plasmafusion_navigationEnabled=true`. Setup initializes only a missing
+  preference. It keeps an existing choice, including its spelling, even on first setup.
+  Both the upgrade rule and the live check read `kwinrc` with KWin's global settings
+  (`kreadconfig6 --include-globals`). On older readers without this option, setup checks
+  `kwinrc` first and consults `kdeglobals` only if the key is absent. A local choice therefore
+  overrides a mutable global default. A failed preference read prevents a live load.
+  The login check alone restores a held key, so removing it during a hold does not trigger
+  a fresh enable on that run.
   Setup writes this key silently: notifying KWin could load the effect immediately. It calls
   `org.kde.kwin.Effects.loadEffect` only with no remaining hold, a key KConfig reads as true and
   the same `KWin version:` in the session's `supportInformation`. After a package update,

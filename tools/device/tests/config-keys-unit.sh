@@ -189,7 +189,7 @@ case $* in
     case $SCENARIO in
       failed) exit 1 ;;
       new-hold) printf 'navigation\tupdate\tkey\n' >"$HOME/gate/off" ;;
-      restored|deleted)
+      restored|deleted|restored-global)
         rm "$HOME/gate/off"
         if [ "$SCENARIO" = restored ]; then
           kwriteconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled true
@@ -206,7 +206,7 @@ case $* in
 esac
 EOF
 
-navigation_case() { # SCENARIO BEFORE EXPECTED-KEY LOAD-COUNT EVENTS
+navigation_case() { # SCENARIO BEFORE EXPECTED-KWINRC LOAD-COUNT EVENTS [GLOBAL]
   local scenario=$1 home=$BASE/nav-$1 got events load_count
   mkdir -p "$home/gate" "$home/data" "$home/defaults"
   cp "$BASE/gate.sh" "$home/gate/plasma-fusion-gate.sh"
@@ -224,8 +224,15 @@ EOF
     : >"$home/data/kwin/effects/plasmafusion_navigation/metadata.json"
   fi
   [ "$2" = unset ] || printf '[Plugins]\nplasmafusion_navigationEnabled=%s\n' "$2" >"$home/kwinrc"
+  if [ "$#" = 6 ]; then
+    printf '[Plugins]\nplasmafusion_navigationEnabled=%s\n' "$6" >"$home/kdeglobals"
+  fi
   case $scenario in
-    restored|deleted|held) printf 'navigation\tupdate\tkey\n' >"$home/gate/off" ;;
+    system-global|legacy-system-global)
+      printf '[Plugins]\nplasmafusion_navigationEnabled=no\n' >"$home/defaults/kdeglobals" ;;
+  esac
+  case $scenario in
+    restored|deleted|restored-global|held) printf 'navigation\tupdate\tkey\n' >"$home/gate/off" ;;
     unrelated) printf 'style\tupdate\tkey\n' >"$home/gate/off" ;;
   esac
   : >"$home/events"
@@ -236,7 +243,7 @@ EOF
     HERE=$HOME STATE=$HOME CONFIG=$HOME DATA=$HOME/data INSTALL= HELPER_DIRS=("$HOME")
     DRY=0 CHANGES=0 PREV_VERSION=1 CONFIG_VERSION=2
     case $SCENARIO in dry|install-dry|stub-dry) DRY=1 ;; esac
-    case $SCENARIO in match|older|first-disabled|first-enabled) PREV_VERSION=0 ;; esac
+    case $SCENARIO in match|older|first-*|legacy-first-*) PREV_VERSION=0 ;; esac
     stub=$CONFIG/plasma-workspace/env/plasma-fusion-gate.sh
     case $SCENARIO in
       install-copy|install-dry) cp() { echo copy >>"$HOME/events"; return 1; } ;;
@@ -287,6 +294,33 @@ EOF
     system_data_path() { return 1; }
     config_write() { echo notify >>"$HOME/events"; kwriteconfig6 "$@"; }
     kreadconfig6() {
+      if [[ $SCENARIO == help-error && $1 == --help ]]; then
+        echo help-error >>"$HOME/events"
+        return 1
+      fi
+      if [ "$SCENARIO" = combined-error ]; then
+        if [ "$1" = --help ]; then echo "--file --include-globals"; return; fi
+        if [[ $* == *--include-globals* ]]; then
+          echo combined-error >>"$HOME/events"
+          echo "$UNSET"
+          return 1
+        fi
+      fi
+      # Before KConfig 6.25, the reader could query each file but not the combined view.
+      if [[ $SCENARIO == legacy-* ]]; then
+        if [ "$1" = --help ]; then echo "--file --group --key --type --default"; return; fi
+        if [[ $* == *--include-globals* ]]; then echo unsupported >>"$HOME/events"; return 1; fi
+        if [[ $SCENARIO == legacy-error && $* == *"--file kdeglobals"* ]]; then
+          echo global-error >>"$HOME/events"
+          echo "$UNSET"
+          return 1
+        fi
+      fi
+      if [[ $SCENARIO == bool-error && $* == *plasmafusion_navigationEnabled* &&
+            $* == *"--type bool"* ]]; then
+        echo bool-error >>"$HOME/events"
+        return 2
+      fi
       if [[ $SCENARIO == read-error-* && $* == *plasmafusion_navigationEnabled* &&
             ! -e $HOME/read-failed ]]; then
         : >"$HOME/read-failed"
@@ -368,9 +402,11 @@ EOF
     case $SCENARIO in
       older|unavailable|departed|bad-load) grep -q "next login" "$HOME/notes" ;;
       stub-old|stub-unchanged|stub-dry|stub-tmp|stub-link) sh "$stub" ;;
-      override) [[ ${UPGRADE_LOG[*]} == kept*plasmafusion_navigationEnabled* ]] ;;
+      override|global-off|legacy-global-off)
+        [[ ${UPGRADE_LOG[*]} == kept*plasmafusion_navigationEnabled* ]] ;;
       unrelated) [[ ${UPGRADE_LOG[*]} == changed*plasmafusion_navigationEnabled* ]] ;;
     esac
+    # Check for a newly written override independently of the effective value.
     command kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled \
       --default unset
     ' _ "$LIB" "$NAV_STEP" 2>"$home/errors") || got="(error: $?)"
@@ -426,6 +462,20 @@ navigation_case manual-enable yes yes 1 "deploy check owner probe load"
 navigation_case manual-disable Off Off 0 "deploy check"
 navigation_case first-disabled NO NO 0 "deploy check"
 navigation_case first-enabled 1 1 1 "deploy check owner probe load"
+for reader in "" legacy-; do
+  navigation_case "${reader}first-global" unset unset 0 "deploy check" false
+  navigation_case "${reader}system-global" unset unset 0 "deploy check"
+  navigation_case "${reader}global-off" unset unset 0 "deploy check" Off
+  navigation_case "${reader}global-on" unset unset 1 "deploy check owner probe load" yes
+  navigation_case "${reader}local-off" false false 0 "deploy check" true
+  navigation_case "${reader}local-on" true true 1 "deploy check owner probe load" false
+done
+navigation_case legacy-missing unset true 1 "deploy check write owner probe load"
+navigation_case legacy-error unset unset 0 "deploy check global-error" false
+navigation_case combined-error unset unset 0 "deploy check combined-error" false
+navigation_case help-error unset unset 0 "deploy check help-error" false
+navigation_case bool-error unset unset 0 "deploy check bool-error" true
+navigation_case restored-global unset unset 1 "deploy check owner probe load" yes
 navigation_case install-copy false '(error: 1)' 0 "copy"
 navigation_case install-mode false '(error: 1)' 0 "chmod"
 navigation_case install-move false '(error: 1)' 0 "move"

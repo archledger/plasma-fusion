@@ -861,13 +861,15 @@ apply_widget_style() {
 }
 read_key() {
   local g groups=() part
+  if [ "$1/$2/$3" = kwinrc/Plugins/plasmafusion_navigationEnabled ]; then
+    # Only a successful read can tell setup that the user has no navigation preference.
+    REPLY=$(read_navigation --default "$UNSET" 2>/dev/null)
+    return
+  fi
   IFS=/ read -r -a g <<<"$2"
   for part in "${g[@]}"; do groups+=(--group "$part"); done
-  REPLY=$(kreadconfig6 --file "$1" "${groups[@]}" --key "$3" --default "$UNSET" 2>/dev/null) || {
-    # Only a successful read can tell setup that the user has no navigation override.
-    [ "$1/$2/$3" != kwinrc/Plugins/plasmafusion_navigationEnabled ] || return 1
+  REPLY=$(kreadconfig6 --file "$1" "${groups[@]}" --key "$3" --default "$UNSET" 2>/dev/null) ||
     REPLY=$UNSET
-  }
 }
 show() { [ "$1" = "$UNSET" ] && printf '<unset>' || printf '%s' "${1:-<empty>}"; }
 
@@ -3223,8 +3225,26 @@ sys.exit(0 if versions == ["KWin version: " + sys.argv[1]] else 1)
 ' "$2" 2>/dev/null
 }
 
+# KWin opens kwinrc with FullConfig. Before KConfig 6.25 the reader can only query
+# the two cascades separately, with kwinrc taking precedence over mutable globals.
+read_navigation() {
+  local file=kwinrc current key=(--group Plugins --key plasmafusion_navigationEnabled)
+  if [[ $nav_reader_help == *--include-globals* ]]; then
+    key+=(--include-globals)
+  else
+    current=$(kreadconfig6 --file kwinrc "${key[@]}" --default "$UNSET") || return 1
+    if [ "$current" = "$UNSET" ]; then
+      file=kdeglobals
+    elif [ "$1" = --default ]; then
+      printf '%s\n' "$current"
+      return
+    fi
+  fi
+  kreadconfig6 --file "$file" "${key[@]}" "$@"
+}
+
 apply_navigation() {
-  local version owner result
+  local version owner result nav_reader_help
   if navigation_held; then
     note "tablet navigation: skipping the effect while the login check holds it off"
     return 0
@@ -3232,6 +3252,11 @@ apply_navigation() {
   if ! version=$(bash "$GATE_ENGINE" navigation-version) ||
     ! [[ $version =~ ^[0-9]+(\.[0-9]+){2,3}$ ]]; then
     note "tablet navigation: no verified build for the installed KWin; skipping the effect"
+    return 0
+  fi
+  # Probe once for both the upgrade rule and the live check. A failed read is not a missing option.
+  if ! nav_reader_help=$(kreadconfig6 --help 2>/dev/null); then
+    note "warning: could not query kreadconfig6; skipping tablet navigation"
     return 0
   fi
   # Deploy alone restores a held key. If the user removed it, do not treat it as a new install.
@@ -3242,8 +3267,7 @@ apply_navigation() {
     fi
   fi
   # Use KConfig's boolean conversion, including for a restored non-literal true value.
-  kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled \
-    --type bool --default false || return 0
+  read_navigation --type bool --default false || return 0
   if ! owner=$(kwin_owner) || ! running_kwin_matches "$owner" "$version"; then
     note "tablet navigation: cannot confirm KWin $version in this session; waiting for next login"
     return 0
