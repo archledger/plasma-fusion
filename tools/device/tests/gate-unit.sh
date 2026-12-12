@@ -1316,6 +1316,34 @@ check "r6: deploy reuses its existing package query" \
   [ "$(wc -l <"$BASE/rpm-calls")" = "$((n + 1))" ]
 unblock_read "$H/.config/$APPLETSRC"
 
+# A new decoration fallback republishes status while navigation is already held.
+make_home "$BASE/r6-status"
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+navigation_build 6.7.4
+gate login
+check "r6: stale navigation alone is held" grep -qxF 'held=navigation' "$S/status"
+check "r6: stale build starts changed" grep -qxF 'versions=changed' "$S/status"
+block_read "$H/.config/$APPLETSRC"
+deco=$PLUGINS/org.kde.kdecoration3/org.plasmafusion.decoration.so
+mv "$deco" "$H/decoration.so"
+gate login
+check "r6: partial read publishes both holds" grep -qxF 'held=decoration navigation' "$S/status"
+check "r6: held build mismatch still counts as changed" grep -qxF 'versions=changed' "$S/status"
+navigation_build 6.7.5
+gate login
+check "r6: matching rebuild cannot restore during a partial read" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
+unblock_read "$H/.config/$APPLETSRC"
+gate login
+check "r6: complete read restores matching navigation" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = true ]
+check "r6: only the missing decoration remains held" grep -qxF 'held=decoration' "$S/status"
+check "r6: the matching rebuild is tested" grep -qxF 'versions=tested' "$S/status"
+mv "$H/decoration.so" "$deco"
+gate login
+check "r6: both holds clear after recovery" grep -qxF 'held=' "$S/status"
+
 # Two independent three-second timeouts used to exhaust the stub's four seconds before
 # any key was written. The second probe ignores TERM, as a wedged package tool might.
 make_home "$BASE/r9"

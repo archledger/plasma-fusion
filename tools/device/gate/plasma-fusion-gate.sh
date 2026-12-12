@@ -1632,7 +1632,8 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
     { [ -f "$DROPIN" ] || rec_has lockscreen; } && check_lock
   fi
   for p in "${PARTS[@]}"; do
-    if [ "${1:-}" = protect ] && ! part_on "$p"; then continue; fi
+    # A held navigation build still determines status when another fallback publishes it.
+    if [ "${1:-}" = protect ] && [ "$p" != navigation ] && ! part_on "$p"; then continue; fi
     need_upd=0 need_theme=0
     case $p in
       lockscreen) [ "${LOCK_OK:-1}" = 1 ] || need_upd=1 ;;
