@@ -35,7 +35,7 @@ per-user step is `plasma-fusion setup` (`tools/device/fusion-config.sh`; not own
 | `packaging/install-tree.sh` | requires `--stage DIR` (the HOME stage), `--plymouth DIR` (the built Plymouth theme) and `--sddm DIR` (the built `plasmafusion` theme directory, not its parent). Installs the shared part into a package root for every channel: what `tools/build.sh` staged (including compiled `.mo` locale catalogs when present), the Plymouth theme (as the source `plymouth-install.sh` installs, or on NixOS as a theme), the SDDM theme (with compiled `translations/*.qm` when present), the per-user templates, setup tools, `plasma-fusion` in `bin/`, version records and documentation. Build requirements include `gettext` and Qt Linguist (`lrelease`) for translation compilation (`docs/parts/i18n.md`). `--libexecdir` (Arch: `/usr/lib`) and `--system-share` (NixOS: the system profile) set the helper, polkit, keyboard and icon paths; every replacement must find its text. It fails when the build staged anything it does not install. Installing the theme never selects or restarts a display manager |
 | `packaging/tested-plasma.txt` | the Plasma series this version was tested with (`6.7` and `6.8`); the login check records no other series as tested (gate.md) |
 | `packaging/fedora/plasma-fusion.spec` | the Fedora spec Copr builds (`.packit.yaml`) |
-| `packaging/arch/PKGBUILD` | the AUR package (split: `plasma-fusion` any, the compiled parts x86_64), from the signed tag; a pacman hook names the compiled part due for a rebuild after a kwin or kdecoration upgrade, and the widget style after a qt6-base upgrade or when kconfig falls below its recorded release or changes major version (KDE Frameworks are a minimum: docs/parts/style-cpp.md, "Version rule"), each with its own split package in the command (`yay -S --rebuild plasma-fusion-style`; tests: `tools/tests/packages/arch-hook-unit.sh`, `arch.sh`). Its `pkgrel` stays at or below 99, below the full repository's builds of the same packages (101 and above), and it never names `kwin-fusion` or uses `replaces` (`arch-full-stamp.sh` checks both). The full repository builds the same file stamped (`stamp.sh plasma-fusion`, below), without the hook |
+| `packaging/arch/PKGBUILD` | the AUR package (split: `plasma-fusion` any, the compiled parts x86_64), from the signed tag. A pacman hook checks build records after `kwin`, `kdecoration`, `qt6-base` or `kconfig` updates. When it recommends a rebuild, use the split package it names (`yay -S --rebuild plasma-fusion-navigation`, for example). The widget style needs plain Qt and KConfig release numbers and a compatible KDE Frameworks series. Rebuilding the style cannot change the installed libraries' version strings or port it to another major series ([widget style](style-cpp.md), "Version rule"; tests: `tools/tests/packages/arch-hook-unit.sh`, `arch.sh`). The AUR `pkgrel` stays at or below 99, below the full repository's builds of the same packages (101 and above). The AUR recipe never names the fork package or uses `replaces` (`arch-full-stamp.sh` checks both). The full repository builds the same file stamped (`stamp.sh plasma-fusion`, below), without the hook |
 | `packaging/arch/kwin-fusion.PKGBUILD` | the fork's KWin for the full profile's Arch repository: archledger/plasma-fusion-full-arch builds it (no set is built or published yet), never the AUR, whose PKGBUILD never names it. Its depends follow Arch's own `kwin` (`arch-full-stamp.sh` compares them with `pacman -Si kwin`); it provides, conflicts with and replaces `kwin`, so one transaction swaps Arch's KWin for the fork; the pf sequence is part of `pkgver` (`6.8.4.pf1`), so a new tag of the same upstream version compares newer. Every build stamps it first (`stamp.sh kwin-fusion`, below) |
 | `packaging/arch/plasma-fusion-full.PKGBUILD` | the full profile's metapackage for that repository, never the AUR (`arch=(any)`, no install scriptlet): stamped for each set (`stamp.sh full`, below), it depends on the seven Plasma Fusion packages at exactly `pkgver-R` and on `kwin-fusion` at its exact version, holds Arch's `plasma` group in the series (versioned dependencies and conflicts) and installs the record `share/plasma-fusion/full-profile` (`kwin=`, `tag=`), as Fedora's metapackage does. Those pins replace `IgnorePkg`: pacman refuses an update that would break the set |
 | `packaging/arch/full-repo/pins.sh --kwin-pkgbuild FILE --pf-pkgbuild FILE --gate FILE` | a set's pins, printed as the manifest's `{"pins": …, "built_against": …}`, from the recipes' `.SRCINFO` and the build root's sync databases (`pacman -Si`, `pacman -Sgq plasma`; nothing installed): Qt's version and the `qt6-*` modules kwin-fusion and the compiled packages depend on; plasma-workspace's version and its series bounds; Arch's `plasma` group, each member with its version and epoch; the members kwin-fusion bounds (`plasma_deps`), those the metapackage bounds (`plasma_held_depends`: what the set depends on, plus `plasma_watched`, the login check's `DB_PACKAGES[pacman]` names read as text from `--gate`) and those it holds by a conflict (`plasma_held_conflicts`: the rest but `kwin`); each compiled package's sonames (`so`); the versions built against. Exits 2 without a `plasma` group, with a member outside plasma-workspace's series (judged without its epoch), with a Qt module at another version than `qt6-base` (each is pinned at exactly `qt`), or when the login check watches a package outside the group |
@@ -45,20 +45,23 @@ per-user step is `plasma-fusion setup` (`tools/device/fusion-config.sh`; not own
 | `packaging/nix/`, `flake.nix` | the Nix packages and the NixOS module (nixos.md) |
 | `packaging/stamp-installer.sh` | the release's installer (installer.md) |
 
-Each compiled part installs `share/plasma-fusion/built-against/<part>` (the KWin or KDecoration and
-Qt it was built with); `plasma-fusion status` compares the navigation part with the running KWin
-and the decoration with the installed KDecoration (upstream versions only, read from the system's
-own package database, the first of rpm, pacman, dpkg and Nix whose files are there, as the login
-check picks it - pacman's needs an installed package's directory, not just `ALPM_DB_VERSION`;
-that one answers alone, so a package manager installed beside it is never asked;
-the two move apart on the full profile, #194).
-A database that reports two versions of it - a partial upgrade leaves two binaries of Debian's
-source package, or two Nix store paths - is ambiguous and gives no note, and on NixOS the system
-profile's own `nix-store` answers when it is not on the PATH. Every query is bounded as the login
-check's are (`timeout 3`), so a locked database leaves the version unknown instead of hanging
-`status`. The CI
-workflow `packages` builds, lints, installs and checks every channel in a container of its system
-(`tools/tests/packages/`); ci.md.
+Each compiled part installs `share/plasma-fusion/built-against/<part>`. `plasma-fusion status`
+compares the navigation build with the installed KWin (`kwin_wayland --version`) and the
+decoration build with the installed KDecoration. These upstream versions can move independently
+on the full profile (#194). A rebuild note describes the packages on disk. The login check
+compares installed versions with the last tested set, without reading either of these two build
+records. Running `plasma-fusion update` can therefore turn both parts back on before a rebuild.
+The navigation effect can load but stays idle if the running KWin differs from its build or
+lacks the required offscreen opacity capability ([navigation](navigation-cpp.md)).
+
+For KDecoration, `status` asks only the first package database whose files are present (rpm,
+pacman, dpkg or Nix). Pacman needs a package directory, not just `ALPM_DB_VERSION`.
+If the database reports two KDecoration versions (Debian binaries mid-upgrade or two Nix store
+paths), the version is ambiguous and `status` gives no decoration note. On NixOS the system
+profile's own `nix-store` answers when it is not on the PATH. Each database query has a time
+limit (`timeout 3`), so a locked database leaves the version unknown instead of hanging `status`.
+The CI workflow `packages` builds, lints, installs and checks every channel in a container of
+its system (`tools/tests/packages/`); ci.md.
 
 ## The profile and the compositor's capabilities
 
@@ -66,6 +69,7 @@ workflow `packages` builds, lints, installs and checks every channel in a contai
 ([ADR 0001](../adr/0001-two-profile-distribution.md)):
 
 ```
+  installed KWin: 6.8.2
   profile: full (the maintained KWin fork, pinned at 6.8.2-3.fc44.pf3, fork tag v6.8.2-pf3)
   the running KWin's capabilities:
     thumbnail source lifecycle: version 1
@@ -77,11 +81,15 @@ workflow `packages` builds, lints, installs and checks every channel in a contai
   `plasma-fusion-full` metapackage installs (`kwin=` the pinned KWin's exact package version,
   `tag=` the fork tag it is built from; the Fedora spec writes both from `kwin_full_pin`, and
   `packaging/check-full-profile.sh` checks what it writes). Without the file the profile is
-  `stock (the distribution's KWin)`. When the pin's upstream version is not the running
-  KWin's (a system upgrade to another Plasma with the lock holding KWin back) a note names
-  both and the way back (`install.sh --full-restore`).
+  `stock (the distribution's KWin)`. The display keeps the exact pin and tag. For comparison
+  with the installed KWin, Fedora's `6.8.4-1.fc44.pf1` and Arch's `6.8.4.pf1-157` both pin
+  `6.8.4`. The Arch suffix is removed only for a full set's release (101 or higher) and a
+  matching tag (`v6.8.4-pf1` here). A fourth upstream component counts. If the versions differ,
+  a note names both. On Arch, check that KWin and Plasma Fusion come from the same full
+  profile set. Only Fedora's Copr profile supports `install.sh --full-restore`.
 * **The capabilities** are asked of the running compositor, because a version string does
-  not tell the fork from stock KWin (both say 6.8.2):
+  not tell the fork from stock KWin (both say 6.8.2). After an update, the session can still
+  run the previous KWin until the next login:
   * offscreen opacity (`plasmaFusionOffscreenOpacityVersion`) is a property of every scene
     effect, and KWin's support information (`org.kde.KWin /KWin supportInformation`) lists
     the properties of the effects it has loaded;
