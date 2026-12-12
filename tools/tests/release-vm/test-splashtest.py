@@ -15,6 +15,7 @@ import select
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -60,6 +61,7 @@ case "$cmd" in
             refused) echo 'request received'; echo 'Operation denied due to active block inhibitor' >&2; exit 1 ;;
             sameboot|stale) exit 0 ;;
             lost) exit 255 ;;
+            badreply) echo 'QMP RESET observed'; echo 'differs: closest frame' ;;
           esac
         fi
         echo $((boot + 1)) >"$V/boot"
@@ -131,6 +133,24 @@ class FakeQMP(threading.Thread):
         fusion = {1: self.fault == "stocklook", 2: self.fault != "look", 3: self.fault == "stillfusion"}
         return self.home / ("fusion.png" if fusion.get(boot) else "stock.png")
 
+    def send_reset(self, client):
+        seconds, micros = divmod(time.time_ns() // 1000, 1_000_000)
+        stamp = {"seconds": seconds, "microseconds": micros}
+        event = {"event": "RESET", "data": {"guest": True, "reason": "guest-reset"}, "timestamp": stamp}
+        if self.fault == "stale":
+            stamp["seconds"] -= 60
+        elif self.fault == "nostamp":
+            del event["timestamp"]
+        elif self.fault == "badstamp":
+            stamp["microseconds"] = 1_000_000
+        elif self.fault == "notime":
+            stamp["seconds"] = stamp["microseconds"] = -1
+        elif self.fault == "wrongtype":
+            stamp["seconds"] = str(seconds)
+        elif self.fault == "future":
+            stamp["seconds"] += 60
+        client.sendall(json.dumps(event).encode() + b"\n")
+
     def run(self):
         while True:
             try:
@@ -145,19 +165,22 @@ class FakeQMP(threading.Thread):
                         # (QMP's default format, as splash-capture.py asks for it)
                         Image.open(self.image()).save(msg["arguments"]["filename"], format="PPM")
                         self.dumps += 1
-                    if msg["execute"] == "qmp_capabilities" and self.fault == "sameboot":
-                        # A reset during negotiation predates the reboot request.
-                        client.sendall(b'{"event": "RESET"}\n')
+                    if msg["execute"] == "qmp_capabilities":
+                        if self.fault == "negotiation":
+                            client.sendall(b'{"error":{"class":"GenericError","desc":"capabilities rejected"}}\n')
+                            break
+                        if self.fault == "sameboot":
+                            # A reset during negotiation predates the reboot request.
+                            self.send_reset(client)
                     client.sendall(b'{"return": {}}\n')
                     if msg["execute"] == "qmp_capabilities":
                         if self.fault == "noreset":
                             break
-                        if self.fault == "stale":
-                            # The socket can also deliver an older event after negotiation.
-                            client.sendall(b'{"event":"RESET","timestamp":{"seconds":1,"microseconds":0}}\n')
-                            continue
-                        if self.fault == "refused":
-                            client.sendall(b'{"event":"RESET"}\n')
+                        if self.fault in ("stale", "refused"):
+                            self.send_reset(client)
+                            # On refusal the client closes with this stray event still unread.
+                            if self.fault == "refused":
+                                break
                             continue
                         # Wait for the stand-in reboot or the client's disconnect on timeout.
                         reset = self.home / "reset"
@@ -166,10 +189,10 @@ class FakeQMP(threading.Thread):
                                 break
                         else:
                             reset.unlink()
-                            seconds, micros = divmod(time.time_ns() // 1000, 1_000_000)
-                            event = {"event": "RESET", "data": {"guest": True, "reason": "guest-reset"},
-                                     "timestamp": {"seconds": seconds, "microseconds": micros}}
-                            client.sendall(json.dumps(event).encode() + b"\n")
+                            if self.fault == "badreply":
+                                client.sendall(b'not JSON\n')
+                            else:
+                                self.send_reset(client)
 
 
 class SplashTest(unittest.TestCase):
@@ -187,16 +210,24 @@ class SplashTest(unittest.TestCase):
             (root / "bin").mkdir()
             (root / "bin/sleep").write_text("#!/bin/sh\nexit 0\n")
             (root / "bin/sleep").chmod(0o755)
+            if fault == "logerror":
+                tee = root / "bin/tee"
+                tee.write_text('''#!/bin/bash
+command -p tee "$@" || exit 1
+case "$*" in *20-stock-capture.txt*) [ ! -f "$PF_VM_HOME/boot" ] ;; esac
+''')
+                tee.chmod(0o755)
             board = Image.open(TOP / "design/previews/Splash.webp").convert("RGB")
             splash_capture.expected(board, (1280, 800)).save(home / "fusion.png")
             Image.new("RGB", (1280, 800), (40, 100, 140)).save(home / "stock.png")
             qmp = FakeQMP(home / "vms/test/qmp.sock", home, fault)
             qmp.start()
+            no_reset = ("sameboot", "stale", "lost", "nostamp", "badstamp", "notime", "wrongtype", "future")
             result = subprocess.run(["bash", str(root / "splashtest.sh"), "test", lane], capture_output=True, timeout=30,
                                     text=True, env={**os.environ, "PF_VM_HOME": directory, "PF_PUBLIC": "1",
                                                     "FAULT": fault, "PF_SPLASH_SECONDS": "1",
                                                     "PF_VM_INHIBITOR_TIMEOUT": "1" if fault == "blocked" else "15",
-                                                    "PF_VM_BOOT_TIMEOUT": "1" if fault in ("sameboot", "stale", "lost") else "15",
+                                                    "PF_VM_BOOT_TIMEOUT": "1" if fault in no_reset else "15",
                                                     "PATH": str(root / "bin") + ":" + os.environ["PATH"]})
             qmp.server.close()
             self.dumps = qmp.dumps
@@ -265,6 +296,30 @@ class SplashTest(unittest.TestCase):
                 self.assertEqual(self.dumps, 0)
                 self.assertFalse(any("restart getty" in call for call in self.calls))
 
+    def test_capture_errors_stop_before_guest_actions(self):
+        for fault, diagnostic in [("negotiation", "capabilities rejected"), ("badreply", "Expecting value"),
+                                  ("logerror", "could not log splash capture")]:
+            with self.subTest(fault=fault):
+                result = self.run_lane(fault)
+                self.assertIn(diagnostic, self.steps)
+                self.assertEqual(self.calls.count("wait "), 1, self.calls)
+                self.assertFalse(any("restart getty" in call for call in self.calls))
+                if fault == "negotiation":
+                    self.assertNotIn("ssh sudo systemctl reboot", self.calls)
+                    self.assertIn("ListInhibitors", self.calls[-2])
+                else:
+                    self.assertEqual(self.calls[-2:], ["ssh sudo systemctl reboot", "stop "])
+                self.assert_failed(result, "could not log splash capture" if fault == "logerror" else "splash capture failed")
+
+    def test_unverifiable_reset(self):
+        for fault in ("nostamp", "badstamp", "notime", "wrongtype", "future"):
+            with self.subTest(fault=fault):
+                result = self.run_lane(fault)
+                self.assertEqual(self.dumps, 0)
+                self.assertEqual(self.calls[-2:], ["ssh sudo systemctl reboot", "stop "])
+                self.assertIn("invalid RESET timestamp", self.steps)
+                self.assert_failed(result, "the VM did not reset (20-stock)")
+
     def test_blocker_timeout(self):
         self.assert_failed(self.run_lane("blocked"), "reboot failed (20-stock)")
         self.assertIn("shutdown inhibitor timeout after 1 s", self.steps)
@@ -332,11 +387,20 @@ class SplashTest(unittest.TestCase):
         ]:
             with self.subTest(fault=fault):
                 self.assert_failed(self.run_lane(fault), message)
+                if fault == "stocklook":
+                    # A completed comparison still collects this boot's diagnostics on mismatch.
+                    self.assertIn("TOO CLOSE", self.steps)
+                    self.assertIn("ssh cat /proc/cmdline", self.calls)
 
 
 class CompareTest(unittest.TestCase):
     """The comparison alone: the board as the theme draws it matches on the release VMs' 1280x800
     and on other screens; a dark screen without the logo does not."""
+
+    def test_safe_path(self):
+        result = subprocess.run([sys.executable, "-P", str(HERE / "splash-capture.py"), "--help"],
+                                capture_output=True, text=True, timeout=5, env={**os.environ, "PYTHONPATH": ""})
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_regions(self):
         board = Image.open(TOP / "design/previews/Splash.webp").convert("RGB")

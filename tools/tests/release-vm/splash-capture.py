@@ -10,14 +10,15 @@ it to cover the screen (the sun, a plain area left of the logo, the lower middle
 Pillow (on NixOS: nix-shell -p python3Packages.pillow).
 
   splash-capture.py QMP_SOCKET OUTDIR [--expect match|differ] [--board design/previews/Splash.webp]
-                    [--seconds 60] [--interval 0.3] [--tol 6] -- CMD...
+                    [--seconds 60] [--interval 0.3] [--tol 6] [--verdict FILE] -- CMD...
 
 OUTDIR gets frames.tsv (seconds after the reset, size, largest delta, file kept), first-match.png
 and best.png (the frames closest to the board), last.png and sheet.png (every frame, small, in
 order); the other frames are not kept. match: some frame has every region within --tol (per
 channel, of 255) of the board - the Plasma Fusion splash was shown; differ: every frame has some
 region more than three times --tol off - it never was. The verdict is the last line; exit 1 when
-it fails, 2 when the VM did not reset, 3 when the reboot command failed.
+it fails, 2 when the VM did not reset, 3 when the reboot command failed. Only a completed
+comparison writes "pass" or "mismatch" to --verdict; a Python error can also exit 1.
 """
 
 import argparse
@@ -29,7 +30,10 @@ import sys
 import time
 
 from PIL import Image, ImageStat
-from vm_reboot import request_reboot
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from vm_reboot import request_reboot  # noqa: E402
 
 # The logo's circles, in the theme's 1440x900 frame (the board's coordinates at half its size)
 FRAME_REGIONS = {
@@ -147,7 +151,7 @@ class QMP:
             elif "return" in r:
                 return r["return"]
 
-    def wait_reset(self, requested, timeout):
+    def wait_reset(self, requested_us, timeout):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             try:
@@ -159,7 +163,16 @@ class QMP:
                 continue
             # QMP stamps events with the host's epoch time. A queued reset can predate CMD.
             stamp = event.get("timestamp")
-            if stamp and stamp["seconds"] + stamp["microseconds"] / 1_000_000 < requested:
+            if (not isinstance(stamp, dict) or type(stamp.get("seconds")) is not int
+                    or type(stamp.get("microseconds")) is not int or stamp["seconds"] < 0
+                    or not 0 <= stamp["microseconds"] < 1_000_000):
+                print(f"invalid RESET timestamp: {stamp!r}")
+                return False
+            reset_us = stamp["seconds"] * 1_000_000 + stamp["microseconds"]
+            if reset_us > time.time_ns() // 1000:
+                print(f"invalid RESET timestamp in the future: {stamp!r}")
+                return False
+            if reset_us < requested_us:
                 print("ignoring RESET from before the reboot request")
                 continue
             return True
@@ -178,12 +191,12 @@ def sheet(thumbs, path):
 
 
 def main():
-    here = pathlib.Path(__file__).resolve().parent
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("qmp")
     ap.add_argument("out")
     ap.add_argument("cmd", nargs="+")
-    ap.add_argument("--board", default=str(here.parents[2] / "design/previews/Splash.webp"))
+    ap.add_argument("--board", default=str(HERE.parents[2] / "design/previews/Splash.webp"))
+    ap.add_argument("--verdict", type=pathlib.Path)
     ap.add_argument("--expect", choices=("match", "differ"), default="match")
     ap.add_argument("--seconds", type=float, default=60)
     ap.add_argument("--interval", type=float, default=0.3)
@@ -196,10 +209,10 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     board = Image.open(args.board).convert("RGB")
     q = QMP(args.qmp)
-    requested = time.time()
+    requested_us = time.time_ns() // 1000
     if not request_reboot(args.cmd):
         return 3
-    if not q.wait_reset(requested, args.reset_timeout):
+    if not q.wait_reset(requested_us, args.reset_timeout):
         print(f"NO RESET: the VM did not reset within {args.reset_timeout:g} s")
         return 2
     print("QMP RESET observed")
@@ -239,12 +252,14 @@ def main():
     matching = sum(1 for r in rows if float(r.split("\t")[2]) <= args.tol)
     print(f"frames: {len(rows)} distinct in {args.seconds:g} s after the reset;"
           f" {matching} within the tolerance")
-    if best:
-        for name, delta in best[2].items():
-            print(f"  best frame ({best[0]:.1f} s): {name:11} delta {delta:5.1f}")
+    if best is None:
+        print("no frames captured")
+        return 1
+    for name, delta in best[2].items():
+        print(f"  best frame ({best[0]:.1f} s): {name:11} delta {delta:5.1f}")
     if first:
         print(f"  first match at {first[0]:.1f} s")
-    worst_best = best[1] if best else 255.0
+    worst_best = best[1]
     if args.expect == "match":
         ok = first is not None
         print(f"{'match' if ok else 'NO MATCH'}: closest frame's largest delta {worst_best:.1f}"
@@ -253,6 +268,8 @@ def main():
         ok = worst_best > 3 * args.tol
         print(f"{'differs' if ok else 'TOO CLOSE'}: closest frame's largest delta {worst_best:.1f}"
               f" (needs more than {3 * args.tol:g})")
+    if args.verdict:
+        args.verdict.write_text("pass\n" if ok else "mismatch\n")
     return 0 if ok else 1
 
 
