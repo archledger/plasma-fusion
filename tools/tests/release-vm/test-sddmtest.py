@@ -24,8 +24,7 @@ greeter_compare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(greeter_compare)
 
 THEMES = "/usr/share/sddm/themes"
-# The stand-in vm.sh: the boot count in $PF_VM_HOME/boot, a reboot makes the next "ssh true" fail
-# once (the VM went down), the journal and the screenshot follow the boot and FAULT.
+# The old boot already has a stock greeter. Only its boot ID distinguishes it from the next one.
 BOUNDARY = r'''#!/bin/bash
 set -eu
 cmd=$1; name=$2; shift 2
@@ -40,8 +39,31 @@ case "$cmd" in
     case $boot in 2) [ "$FAULT" = look ] || img=fusion ;; 3) [ "$FAULT" != stillfusion ] || img=fusion ;; esac
     cp "$V/$img.png" "$1" ;;
   ssh)
+    echo "$*" >>"$V/calls"
     case "$*" in
-      *'systemctl reboot'*) echo $((boot + 1)) >"$V/boot"; touch "$V/down" ;;
+      *ListInhibitors*)
+        case "$FAULT" in
+          unreadable) echo 'logind unavailable' >&2; exit 1 ;;
+          stalled) command -p sleep 5; echo '{"type":"a(ssssuu)","data":[[]]}' ;;
+          malformed) echo '{"type":"a(ssssuu)","data":[]}'; exit 0 ;;
+          badmode) echo '{"type":"a(ssssuu)","data":[[["shutdown","APT","Installing packages",null,0,123]]]}' ;;
+          blocked) echo '{"type":"a(ssssuu)","data":[[["shutdown:sleep","APT","Installing packages","block",0,123]]]}' ;;
+          *) echo '{"type":"a(ssssuu)","data":[[["sleep","Locker","shutdown","block",0,5],["shutdown","Power","Saving","delay",1000,8]]]}' ;;
+        esac ;;
+      'cat /proc/sys/kernel/random/boot_id')
+        if [ "$FAULT" = invalid ]; then echo 'not a boot id'; exit 0; fi
+        if [ "$FAULT" = disconnect ] && [ "$boot" = 1 ] && [ -f "$V/down" ]; then rm "$V/down"; exit 255; fi
+        printf '12ab1234-5678-4000-8000-%012d\n' "$boot" ;;
+      'sudo systemctl reboot')
+        if [ "$boot" = 0 ]; then
+          case "$FAULT" in
+            refused) echo 'request received'; echo 'Operation denied due to active block inhibitor' >&2; exit 1 ;;
+            sameboot) exit 0 ;;
+            lost) exit 255 ;;
+          esac
+        fi
+        echo $((boot + 1)) >"$V/boot"; touch "$V/down"
+        if [ "$FAULT" = disconnect ] && [ "$boot" = 0 ]; then exit 255; fi ;;
       true) if [ -f "$V/down" ]; then rm "$V/down"; exit 1; fi ;;
       *'-u sddm'*) [ "$FAULT" != nogreeter ] ;;
       *short-monotonic*)
@@ -109,7 +131,7 @@ class SddmTest(unittest.TestCase):
             home = Path(directory)
             root = home / "repo/tools/tests/release-vm"
             root.mkdir(parents=True)
-            for filename in ["sddmtest.sh", "lane-env.sh", "greeter-compare.py", "crash-count.py"]:
+            for filename in ["sddmtest.sh", "lane-env.sh", "greeter-compare.py", "vm_reboot.py", "crash-count.py"]:
                 shutil.copy2(HERE / filename, root / filename)
             (home / "repo/design/previews").mkdir(parents=True)
             shutil.copy2(TOP / "design/previews/Login.webp", home / "repo/design/previews/Login.webp")
@@ -123,14 +145,16 @@ class SddmTest(unittest.TestCase):
             Image.new("RGB", (1280, 800), (40, 100, 140)).save(home / "stock.png")
             monitor = Monitor(home / "vms/test/mon.sock")
             monitor.start()
-            result = subprocess.run(["bash", str(root / "sddmtest.sh"), "test", "copr"], capture_output=True,
+            result = subprocess.run(["bash", str(root / "sddmtest.sh"), "test", "copr"], capture_output=True, timeout=30,
                                     text=True, env={**os.environ, "PF_VM_HOME": directory, "PF_PUBLIC": "1",
-                                                    "FAULT": fault,
+                                                    "FAULT": fault, "PF_VM_INHIBITOR_TIMEOUT": "1" if fault in ("blocked", "stalled") else "15",
+                                                    "PF_VM_BOOT_TIMEOUT": "1" if fault in ("sameboot", "lost") else "15",
                                                     "PATH": str(root / "bin") + ":" + os.environ["PATH"]})
             monitor.server.close()
             self.keys = monitor.lines
             self.boots = int((home / "boot").read_text()) if (home / "boot").exists() else 0
             self.calls = (home / "calls").read_text().splitlines()
+            self.steps = (home / "results/test-sddm/steps.log").read_text()
             self.locked = (home / "vms/test/run.qcow2").exists()
             self.preserved = list((home / "vms/test").glob("failed-sddm-run-*.qcow2"))
             return result
@@ -146,6 +170,8 @@ class SddmTest(unittest.TestCase):
         result = self.run_lane()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.boots, 3)
+        self.assertEqual(sum("ListInhibitors" in call for call in self.calls), 3)
+        self.assertEqual(self.steps.count("reboot rc=0"), 3)
         self.assertIn(f"stock greeter theme: {THEMES}/debian-theme", result.stdout)
         self.assertIn(f"greeter theme: {THEMES}/plasmafusion", result.stdout)
         self.assertIn("warnings from the theme's files: 0", result.stdout)
@@ -155,6 +181,44 @@ class SddmTest(unittest.TestCase):
         self.assertIn("done test (SDDM)", result.stdout)
         self.assertFalse(self.locked)
         self.assertFalse(self.preserved)
+
+    def test_first_reboot_refused(self):
+        self.assert_failed(self.run_lane("refused"), "reboot failed (20-stock-greeter)")
+        self.assertIn("reboot rc=1", self.steps)
+        self.assertIn("request received", self.steps)
+        self.assertIn("Operation denied due to active block inhibitor", self.steps)
+        self.assertEqual(self.calls.count("sudo systemctl reboot"), 1)
+        self.assertNotIn("shot", self.calls)
+
+    def test_old_greeter_never_counts_as_a_new_boot(self):
+        for fault, status in [("sameboot", 0), ("lost", 255)]:
+            with self.subTest(fault=fault):
+                self.assert_failed(self.run_lane(fault), "reboot failed (20-stock-greeter)")
+                self.assertIn(f"reboot rc={status}", self.steps)
+                self.assertIn("no new boot ID within 1 s", self.steps)
+                self.assertIn("12ab1234-5678-4000-8000-000000000000", self.steps)
+                self.assertFalse(any("journalctl -b" in call for call in self.calls))
+                self.assertNotIn("shot", self.calls)
+
+    def test_disconnect_with_new_boot(self):
+        result = self.run_lane("disconnect")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("reboot rc=255", self.steps)
+        self.assertIn("12ab1234-5678-4000-8000-000000000001", self.steps)
+
+    def test_unsafe_or_unknown_before_reboot(self):
+        for fault, evidence in [("blocked", "shutdown inhibitor timeout after 1 s"),
+                                ("unreadable", "logind unavailable"), ("malformed", "invalid ListInhibitors"),
+                                ("badmode", "invalid ListInhibitors"), ("stalled", "timed out"),
+                                ("invalid", "invalid boot ID")]:
+            with self.subTest(fault=fault):
+                self.assert_failed(self.run_lane(fault), "reboot failed (20-stock-greeter)")
+                self.assertIn(evidence, self.steps)
+                self.assertNotIn("sudo systemctl reboot", self.calls)
+                if fault == "blocked":
+                    self.assertIn("APT", self.steps)
+                    self.assertIn("123", self.steps)
+                    self.assertIn("Installing packages", self.steps)
 
     def test_embedded_stock_theme(self):
         # Fedora without its theme package: SDDM's own theme before and after
