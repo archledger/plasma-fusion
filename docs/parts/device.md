@@ -394,9 +394,9 @@ upgrade and the former `--keep-shortcuts` setups).
   `kwinrc [Plugins] plasmafusion_navigationEnabled=true`. Setup initializes only a missing
   preference. It keeps an existing choice, including its spelling, even on first setup.
   Both the upgrade rule and the live check read `kwinrc` with KWin's global settings
-  (`kreadconfig6 --include-globals`). On older readers without this option, setup checks
-  `kwinrc` first and consults `kdeglobals` only if the key is absent. A local choice therefore
-  overrides a mutable global default. A failed preference read prevents a live load.
+  (`kreadconfig6 --include-globals`). A local choice overrides a mutable default in
+  `kdeglobals`, but an immutable global policy takes precedence. If the reader lacks this
+  option, setup leaves the preference alone and skips the live load.
   The login check alone restores a held key, so removing it during a hold does not trigger
   a fresh enable on that run.
   Setup writes this key silently: notifying KWin could load the effect immediately. It calls

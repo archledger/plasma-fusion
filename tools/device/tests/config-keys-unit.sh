@@ -189,7 +189,7 @@ case $* in
     case $SCENARIO in
       failed) exit 1 ;;
       new-hold) printf 'navigation\tupdate\tkey\n' >"$HOME/gate/off" ;;
-      restored|deleted|restored-global)
+      restored|deleted|restored-global|legacy-restored-global)
         rm "$HOME/gate/off"
         if [ "$SCENARIO" = restored ]; then
           kwriteconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled true
@@ -230,9 +230,12 @@ EOF
   case $scenario in
     system-global|legacy-system-global)
       printf '[Plugins]\nplasmafusion_navigationEnabled=no\n' >"$home/defaults/kdeglobals" ;;
+    locked-global|legacy-locked-global)
+      printf '[Plugins]\nplasmafusion_navigationEnabled[$i]=false\n' >"$home/defaults/kdeglobals" ;;
   esac
   case $scenario in
-    restored|deleted|restored-global|held) printf 'navigation\tupdate\tkey\n' >"$home/gate/off" ;;
+    restored|deleted|restored-global|legacy-restored-global|held)
+      printf 'navigation\tupdate\tkey\n' >"$home/gate/off" ;;
     unrelated) printf 'style\tupdate\tkey\n' >"$home/gate/off" ;;
   esac
   : >"$home/events"
@@ -298,23 +301,15 @@ EOF
         echo help-error >>"$HOME/events"
         return 1
       fi
-      if [ "$SCENARIO" = combined-error ]; then
-        if [ "$1" = --help ]; then echo "--file --include-globals"; return; fi
-        if [[ $* == *--include-globals* ]]; then
-          echo combined-error >>"$HOME/events"
-          echo "$UNSET"
-          return 1
-        fi
+      if [[ $SCENARIO == combined-error && $* == *--include-globals* ]]; then
+        echo combined-error >>"$HOME/events"
+        echo "$UNSET"
+        return 1
       fi
-      # Before KConfig 6.25, the reader could query each file but not the combined view.
+      # A mismatched reader can read each file but cannot enforce policy across both.
       if [[ $SCENARIO == legacy-* ]]; then
         if [ "$1" = --help ]; then echo "--file --group --key --type --default"; return; fi
         if [[ $* == *--include-globals* ]]; then echo unsupported >>"$HOME/events"; return 1; fi
-        if [[ $SCENARIO == legacy-error && $* == *"--file kdeglobals"* ]]; then
-          echo global-error >>"$HOME/events"
-          echo "$UNSET"
-          return 1
-        fi
       fi
       if [[ $SCENARIO == bool-error && $* == *plasmafusion_navigationEnabled* &&
             $* == *"--type bool"* ]]; then
@@ -402,7 +397,7 @@ EOF
     case $SCENARIO in
       older|unavailable|departed|bad-load) grep -q "next login" "$HOME/notes" ;;
       stub-old|stub-unchanged|stub-dry|stub-tmp|stub-link) sh "$stub" ;;
-      override|global-off|legacy-global-off)
+      override|global-off)
         [[ ${UPGRADE_LOG[*]} == kept*plasmafusion_navigationEnabled* ]] ;;
       unrelated) [[ ${UPGRADE_LOG[*]} == changed*plasmafusion_navigationEnabled* ]] ;;
     esac
@@ -462,18 +457,24 @@ navigation_case manual-enable yes yes 1 "deploy check owner probe load"
 navigation_case manual-disable Off Off 0 "deploy check"
 navigation_case first-disabled NO NO 0 "deploy check"
 navigation_case first-enabled 1 1 1 "deploy check owner probe load"
-for reader in "" legacy-; do
-  navigation_case "${reader}first-global" unset unset 0 "deploy check" false
-  navigation_case "${reader}system-global" unset unset 0 "deploy check"
-  navigation_case "${reader}global-off" unset unset 0 "deploy check" Off
-  navigation_case "${reader}global-on" unset unset 1 "deploy check owner probe load" yes
-  navigation_case "${reader}local-off" false false 0 "deploy check" true
-  navigation_case "${reader}local-on" true true 1 "deploy check owner probe load" false
-done
-navigation_case legacy-missing unset true 1 "deploy check write owner probe load"
-navigation_case legacy-error unset unset 0 "deploy check global-error" false
+navigation_case first-global unset unset 0 "deploy check" false
+navigation_case system-global unset unset 0 "deploy check"
+navigation_case global-off unset unset 0 "deploy check" Off
+navigation_case global-on unset unset 1 "deploy check owner probe load" yes
+navigation_case local-off false false 0 "deploy check" true
+navigation_case local-on true true 1 "deploy check owner probe load" false
+navigation_case locked-global yes yes 0 "deploy check"
+navigation_case legacy-first-global unset unset 0 "deploy check unsupported" false
+navigation_case legacy-system-global unset unset 0 "deploy check unsupported"
+navigation_case legacy-global-off unset unset 0 "deploy check unsupported" Off
+navigation_case legacy-global-on unset unset 0 "deploy check unsupported" yes
+navigation_case legacy-local-off false false 0 "deploy check unsupported" true
+navigation_case legacy-local-on true true 0 "deploy check unsupported" false
+navigation_case legacy-locked-global yes yes 0 "deploy check unsupported"
+navigation_case legacy-missing unset unset 0 "deploy check unsupported"
+navigation_case legacy-restored-global unset unset 0 "deploy check unsupported" yes
 navigation_case combined-error unset unset 0 "deploy check combined-error" false
-navigation_case help-error unset unset 0 "deploy check help-error" false
+navigation_case help-error unset unset 1 "deploy check owner probe load" true
 navigation_case bool-error unset unset 0 "deploy check bool-error" true
 navigation_case restored-global unset unset 1 "deploy check owner probe load" yes
 navigation_case install-copy false '(error: 1)' 0 "copy"

@@ -3225,26 +3225,14 @@ sys.exit(0 if versions == ["KWin version: " + sys.argv[1]] else 1)
 ' "$2" 2>/dev/null
 }
 
-# KWin opens kwinrc with FullConfig. Before KConfig 6.25 the reader can only query
-# the two cascades separately, with kwinrc taking precedence over mutable globals.
+# KWin opens kwinrc with FullConfig. Separate reads can miss an immutable global policy.
 read_navigation() {
-  local file=kwinrc current key=(--group Plugins --key plasmafusion_navigationEnabled)
-  if [[ $nav_reader_help == *--include-globals* ]]; then
-    key+=(--include-globals)
-  else
-    current=$(kreadconfig6 --file kwinrc "${key[@]}" --default "$UNSET") || return 1
-    if [ "$current" = "$UNSET" ]; then
-      file=kdeglobals
-    elif [ "$1" = --default ]; then
-      printf '%s\n' "$current"
-      return
-    fi
-  fi
-  kreadconfig6 --file "$file" "${key[@]}" "$@"
+  kreadconfig6 --file kwinrc --include-globals --group Plugins \
+    --key plasmafusion_navigationEnabled "$@"
 }
 
 apply_navigation() {
-  local version owner result nav_reader_help
+  local version owner result
   if navigation_held; then
     note "tablet navigation: skipping the effect while the login check holds it off"
     return 0
@@ -3252,11 +3240,6 @@ apply_navigation() {
   if ! version=$(bash "$GATE_ENGINE" navigation-version) ||
     ! [[ $version =~ ^[0-9]+(\.[0-9]+){2,3}$ ]]; then
     note "tablet navigation: no verified build for the installed KWin; skipping the effect"
-    return 0
-  fi
-  # Probe once for both the upgrade rule and the live check. A failed read is not a missing option.
-  if ! nav_reader_help=$(kreadconfig6 --help 2>/dev/null); then
-    note "warning: could not query kreadconfig6; skipping tablet navigation"
     return 0
   fi
   # Deploy alone restores a held key. If the user removed it, do not treat it as a new install.
