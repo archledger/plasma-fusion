@@ -20,7 +20,7 @@ Covers ADAPTIVE.md fixes 9 and 10, GAPS.md G14 and G15, test matrix M27 (the ada
 
 | Path (repository) | Installed as | What |
 |---|---|---|
-| `tools/device/gate/plasma-fusion-gate.sh` | `~/.local/share/plasma-fusion/gate/plasma-fusion-gate.sh` | the check: `login`, `check`, `deploy [--dry-run]`, `notify`, `status` |
+| `tools/device/gate/plasma-fusion-gate.sh` | `~/.local/share/plasma-fusion/gate/plasma-fusion-gate.sh` | the check: `login`, `check`, `deploy [--dry-run]`, `navigation-version`, `notify`, `status`, `theme` |
 | (written by `fusion-config.sh`, section 8) | `~/.config/plasma-workspace/env/plasma-fusion-gate.sh` | env stub startplasma sources at login |
 | (same) | `~/.config/systemd/user/plasma-fusion-gate-notify.service` + `xdg-desktop-autostart.target.wants/` link | shows the queued notification once the desktop is up |
 | `tools/device/previous-theme.py` | `~/.local/share/plasma/look-and-feel/org.plasmafusion.previous.desktop/` | "My previous desktop" generator |
@@ -80,7 +80,7 @@ it starts KWin; `kwinrc` is read by KWin when it starts.
 | lock screen | `~/.config/systemd/user/plasma-kwin_wayland.service.d/plasma-fusion-lockscreen.conf` exists | Fusion theme, tested versions, tested lock-screen files |
 | decoration | effective `kwinrc [org.kde.kdecoration2] library=org.plasmafusion.decoration` (user file or kdedefaults) | tested versions, `org.plasmafusion.decoration.so` installed |
 | style | effective `kdeglobals [KDE] widgetStyle=PlasmaFusion` (user file or kdedefaults) | tested versions, `styles/plasmafusionstyle.so` installed, `built-against/style` usable: exactly its `qt`, and its `kf` release or a later one of the same major version (`docs/parts/style-cpp.md`, "Version rule") |
-| navigation (TABLET2 N1) | effective `kwinrc [Plugins] plasmafusion_navigationEnabled=true` (the compiled tablet navigation effect, built against KWin's internal classes) | Fusion theme, tested versions |
+| navigation (TABLET2 N1) | installed effect and effective `kwinrc [Plugins] plasmafusion_navigationEnabled=true` | Fusion theme, tested versions, one `kwin` in `built-against/navigation` matching installed KWin exactly |
 | desktop (TABLET2 H1) | a top-level `[Containments][N]` group of the user's `plasma-org.kde.plasma.desktop-appletsrc` has `plugin=org.plasmafusion.desktop` (the Folder View fork, `docs/parts/desktop.md`) | Fusion theme, tested versions, the package installed |
 | snap, attach, placement, workspaces | `kwinrc [Plugins] plasmafusion-snapEnabled` / `plasmafusion-attachEnabled` / `plasmafusion-placementEnabled` / `plasmafusion-workspacesEnabled` = true (the dynamic workspaces only where the user turned them on) | Fusion theme |
 | outline | `kwinrc [Outline] QmlPath` contains `plasmafusion` | Fusion theme |
@@ -102,8 +102,9 @@ distributions" below); a missing or unreadable record, or no package database re
 versions (rpm failing or taking over 3 s on Fedora), counts as untested.
 "Tested lock-screen files": sha256 over the files and relative names of the installed
 `org.plasmafusion.lockshell` (user copy first, as kscreenlocker finds it) equals the record, and the
-package exists. Versions and the lock-screen hash are only looked at while the lock screen or the
-decoration is on (or held off by the check); `rpm -q` only runs after the rpm database changed.
+package exists. Login checks versions only for active or held version-dependent parts and the
+lock-screen hash only for the active or held lock screen. It reuses cached package versions while
+the database stamp matches.
 
 Switching off (recorded first in `gate/off`, then written):
 
@@ -116,7 +117,7 @@ Switching off (recorded first in `gate/off`, then written):
 | outline | `[Outline] QmlPath` removed (KWin's own outline) |
 | switcher | `LayoutName` removed, or set to KWin's default `thumbnail_grid` where kdedefaults still names the Fusion switcher (a Global Theme without a switcher of its own, such as Breeze, leaves it there); `DesktopMode=0` and `HighlightWindows=false` (fusion-config.sh's values for the Fusion switcher) removed |
 | tablet | `plasmafusion-tabletEnabled=false` written (not removed: the script's EnabledByDefault is not the check's to know) |
-| navigation | `plasmafusion_navigationEnabled=false` written; the notification says the session uses "KWin's own edges instead of the tablet gestures". The plugin also checks at start that the running KWin is the one it was built for (`KWIN_VERSION_STRING` against the application version) and otherwise stays idle, for the case where a later fusion-config.sh run turned it back on before the package was rebuilt |
+| navigation | `plasmafusion_navigationEnabled=false` written; the notification says the session uses "KWin's own edges instead of the tablet gestures". A build mismatch needs a matching package, even after setup (see "Navigation effect"). |
 | desktop | each such containment's `plugin` becomes `org.kde.plasma.folder` (stock Folder View reads the same keys: icons, cards, wallpaper stay); the notification says "Folder View instead of the tablet home screen". A missing package does the same without a notification, and the record stays while it is missing |
 | inputmethod | the user key removed, so Fedora's default keyboard (`/usr/share/kde-settings/kde-profile/default/xdg/kwinrc`) returns; another input method the user chose is never touched |
 | powerfx, pengarage | the wants link moved to `gate/saved/` (record kind `link`, checked against the one allowed path); the service does not start at this login because startplasma reloads the systemd user manager after the check. It comes back only while the unit file is still installed |
@@ -293,8 +294,8 @@ update notice follows at the next login. Unit tests: case `v`.
 - section 8, "Login check": copies the check to `~/.local/share/plasma-fusion/gate/`, writes the
   stub and the unit (absolute paths), links the unit into `xdg-desktop-autostart.target.wants`,
   `systemctl --user daemon-reload` when the unit changed, then `plasma-fusion-gate.sh deploy`:
-  records the installed versions and lock-screen hash as tested, turns back on what a login switched
-  off, clears a queued notification, and KWin reconfigures;
+  records the installed versions and lock-screen hash, restores eligible parts, checks navigation
+  even before the first login after an upgrade, clears a queued notification, and KWin reconfigures;
 - the stub, the unit and the link are in the backup list, so a restore of a later backup puts them
   back as they were. A second run reports them unchanged (0 changes from this section).
 
@@ -597,18 +598,37 @@ Still open (not fixed):
   `fusion-config.sh` to record the new versions; until then the device stays in safe mode
   (decision D17).
 
-## Navigation effect (TABLET2 N1, 2026-10-01)
+## Navigation effect
 
-The tablet navigation effect (`packages/navigation-cpp`, RPM plasma-fusion-navigation) uses KWin's
-internal classes, which have no binary compatibility between releases, so it is a version-checked
-part like the compiled decoration: `navigation` joins `PARTS`, the `[Plugins]` key joins `WANT`, a
-login with the effect on checks the versions (also without the lock screen or the decoration), and a
-difference writes `plasmafusion_navigationEnabled=false` and names it in the notification (three
-parts are joined "A, B and C"). Tests (`tools/device/tests/gate-unit.sh`): `b` (off with the lock
-screen and decoration, notification, restored), `b10` (only the effect on: a KWin 6.7.6 update and a
-Qt Quick 6.12 update switch it off, matching logins turn it back on), `c` (another Global Theme):
-128 passed; the 3 `p` failures (plugin-missing cases) fail the same way without this change on a
-machine with plasma-fusion-decoration installed (the laptop since its 314c89a deploy).
+The tablet effect imports a native QML module linked to KWin internals before its own version
+check runs. Even a patch update can change those interfaces. Login and `deploy` therefore check
+an enabled or held effect against the installed KWin from the existing package query. They find
+`kwin/effects/plasmafusion_navigation/metadata.json` in the user's or system data directories.
+An absent optional effect or an intentionally disabled one needs no rebuild notice.
+
+The system data directories (`XDG_DATA_DIRS`) must supply one
+`plasma-fusion/built-against/navigation` record with exactly one `kwin=X.Y.Z` or `kwin=X.Y.Z.W`
+line. It must equal the single installed upstream version. A missing or malformed record, mixed
+versions, an unavailable database or an untested series keeps navigation off. The `qt` line
+does not add a second version rule. The decoration's KDecoration record is advisory.
+
+Before writing `false`, the check saves the previous key in `gate/off`. A stale build alone
+gives `versions=changed` and `held=navigation`. Setup records the new versions but cannot rebuild
+the module. Install or rebuild `plasma-fusion-navigation` for the installed KWin (use the
+matching set on the full profile). Repeating setup does not repeat a delivered notice for the
+same mismatch. Once the versions are tested and the build matches, login or `deploy` restores
+the saved value unless the user changed the key. A failed key write leaves the saved value
+available for retry. A failed or untested deploy cannot lift the other update holds either.
+
+After a successful deploy, setup runs `bash plasma-fusion-gate.sh navigation-version`. This
+read-only command prints just the matching upstream version for a tested installation, even
+before setup sets the key. Otherwise it fails without printing a version. Setup checks the
+running compositor separately before a live load. The native version and capability checks
+still apply: a matching build alone does not give stock KWin the fork's gestures. The login
+check cannot unload an already mapped library or prevent a manual load.
+
+Offline coverage: `tools/device/tests/gate-unit.sh` cases `b`, `b10`, `c`, `n1` through `n5`,
+`u2` through `u4`, `v1b`, `v2b` and `v4`.
 
 ## Desktop containment (TABLET2 H1, 2026-10-01)
 
@@ -653,6 +673,11 @@ pacman and dpkg packages leave `/var/lib/pacman/local` without package directori
 | dpkg (Debian) | `dpkg-query -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n'` over all packages | source packages `qt6-base`, `qt6-declarative` (the binary names change between releases: `kwin-wayland`, `libkscreenlocker6`...) | without epoch and Debian revision (`6.11.2+dfsg`); removed packages that kept their configuration files do not count | `/var/lib/dpkg/status` (rewritten and renamed over by every dpkg run) |
 | Nix (NixOS) | `nix-store --query --requisites /run/current-system/sw` (`nix-store` from PATH, else from the system profile) | store names `qtbase`, `qtdeclarative`, Qt 6 only (a Plasma 6 system's closure also holds Qt 5 5.15, for Plasma's Qt 5 integration); the name ends before the first `-digit`, so `kwin-x11-6.6.6` is not `kwin` | the store name's version (`kwin-6.6.6-dev` gives 6.6.6) | `readlink /run/current-system/sw` |
 
+On Arch, `pacman -Q kwin` can return `kwin-fusion 6.8.4.pf1-157`. For that provider only, with
+a positive `pf` sequence and a full repository set number (101 or higher), the check records
+`kwin=6.8.4` for upstream comparisons. The full set's package pin stays intact.
+The cache key changed so the first login refreshes old pacman results that missed the provider.
+
 The other six names (`plasma-workspace plasma-desktop kwin kscreenlocker libplasma kdecoration`)
 are the same everywhere. A package listed more than once (Debian binaries of one source package,
 Nix outputs) keeps each version once, in version order, whatever order the database lists them in
@@ -680,8 +705,8 @@ and `plasma-fusion-keyboard-keys` (`docs/parts/keyboard.md`), the Plasma version
 
 Tests (`tools/device/tests/gate-unit.sh`) no longer depend on the machine: PATH holds the machine's
 programs without `rpm`, `pacman`, `dpkg-query` and `nix-store` (fakes go in front per case), the
-package databases are below `PF_GATE_ROOT`, and `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS` are empty
-directories (an installed plasma-fusion package's `org.plasmafusion.desktop` failed `b11`; `b6` no
+package databases are below `PF_GATE_ROOT`, and `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS` contain
+only fixtures (an installed plasma-fusion package's `org.plasmafusion.desktop` failed `b11`; `b6` no
 longer needs to be skipped where the compiled decoration is installed). New cases:
 
 - `v1` pacman: record `db=pacman`, `kwin=6.7.5` from `1:6.7.5-2`, `qt6-base`; a matching login

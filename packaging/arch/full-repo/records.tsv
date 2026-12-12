@@ -9,8 +9,10 @@
 #   pinned  covered by the Qt pins
 #   set     rebuilt with every set
 #   ignore  recorded only: a change needs no rebuild
-# The decoration's kdecoration is exact as the design asks, though the login check does not read
-# that record (#305). The style's kf is ignore: since #301 the login check keeps the style on for
+# Navigation is rebuilt with the set: the login check requires its kwin to match the upstream
+# version of kwin-fusion exactly. The decoration's kdecoration stays exact for repository rebuilds,
+# though the login check does not read that record (#305).
+# The style's kf is ignore: since #301 the login check keeps the style on for
 # the same or a newer KDE Frameworks. A change to how the login check compares a record changes its
 # row here in the same pull request (docs/parts/gate.md). tools/tests/packages/arch-full-stamp.sh
 # checks that each key the parts write has exactly one row.
