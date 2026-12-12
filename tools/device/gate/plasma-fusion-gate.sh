@@ -223,15 +223,18 @@ FNR == 1 { grp = "" }
 # names a [Containments][N] header); their plugin keys are read with the others.
 DESK_GROUPS=()
 load_ini() {
-  local d dirs n=0 seen=: f l args=() lbl spec st g want=$WANT
-  if [ -f "$CONFIG/$APPLETSRC" ]; then
+  local d dirs n=0 seen=: f l args=() lbl spec st g want=$WANT file rows
+  if [ -e "$CONFIG/$APPLETSRC" ] || [ -L "$CONFIG/$APPLETSRC" ]; then
+    [ -f "$CONFIG/$APPLETSRC" ] || return 1
+    rows=$(LC_ALL=C grep -E '^\[Containments\]\[[0-9]+\]' "$CONFIG/$APPLETSRC" 2>/dev/null) ||
+      [ "$?" = 1 ] || return 1
     while IFS= read -r g; do
       g=${g%$'\r'}
       [[ $g =~ ^\[Containments\]\[[[:digit:]]+\]$ ]] || continue
       g=${g#[}
       DESK_GROUPS+=("${g%]}")
       want+=$'\n'"${g%]}|plugin"
-    done < <(LC_ALL=C grep -E '^\[Containments\]\[[0-9]+\]' "$CONFIG/$APPLETSRC" 2>/dev/null)
+    done <<<"$rows"
   fi
   IFS=: read -r -a dirs <<<"${XDG_CONFIG_DIRS:-/etc/xdg}"
   for d in "${dirs[@]}"; do
@@ -245,14 +248,20 @@ load_ini() {
   done
   for l in "${LAYERS[@]}"; do
     for f in kdeglobals kwinrc plasmafusionrc; do
-      [ -r "${LAYER_DIR[$l]}/$f" ] && [ -f "${LAYER_DIR[$l]}/$f" ] && args+=("L=$l|$f" "${LAYER_DIR[$l]}/$f")
+      file=${LAYER_DIR[$l]}/$f
+      [ -e "$file" ] || [ -L "$file" ] || continue
+      [ -f "$file" ] && [ -r "$file" ] || return 1
+      args+=("L=$l|$f" "$file")
     done
   done
   [ ${#DESK_GROUPS[@]} -eq 0 ] || args+=("L=u|$APPLETSRC" "$CONFIG/$APPLETSRC")
   [ ${#args[@]} -gt 0 ] || return 0
+  # A partial read must not look like the user removed a key while it was held.
+  rows=$(LC_ALL=C awk -v want="$want" "$INI_AWK" "${args[@]}" 2>/dev/null) || return 1
+  [ -n "$rows" ] || return 0
   while IFS=$'\t' read -r lbl spec st; do
     INI["$lbl|$spec"]=$st
-  done < <(LC_ALL=C awk -v want="$want" "$INI_AWK" "${args[@]}" 2>/dev/null)
+  done <<<"$rows"
 }
 
 # ustate FILE GROUP KEY: REPLY = the user file's state ("-": absent or deleted).
@@ -342,15 +351,18 @@ ini_edit() { # FILE OPS... (each "group<TAB>key<TAB>state")
 # separated, "-" for none; states are "=value" or "-"). kind "key" is a config key, "dropin" the
 # lock-screen drop-in, "link" a user service's wants link (file: its path below ~/.config, before:
 # its target), "kept" marks a part the user turned on again.
-RECS=() RESTORING=()
+RECS=() RESTORING=() RESTORE_OWNER=()
+declare -A RETRY=()
 RECS_CHANGED=0
 valid_part() {
   case $1 in lockscreen | decoration | style | navigation | desktop | snap | attach | placement | workspaces | outline | switcher | tablet | inputmethod | powerfx | pengarage) return 0 ;; esac
   return 1
 }
 load_recs() {
-  local line f bad=0
-  [ -f "$GATE/off" ] || return 0
+  local line f bad=0 journal
+  [ -e "$GATE/off" ] || [ -L "$GATE/off" ] || return 0
+  [ -f "$GATE/off" ] || return 1
+  journal=$(cat "$GATE/off" 2>/dev/null) || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in '#'* | '') continue ;; esac
     IFS=$'\t' read -r -a f <<<"$line"
@@ -360,8 +372,12 @@ load_recs() {
     else
       bad=$((bad + 1))
     fi
-  done <"$GATE/off"
+  done <<<"$journal"
   [ "$bad" = 0 ] || { say "ignored $bad unreadable line(s) in $GATE/off"; RECS_CHANGED=1; }
+}
+load_settings() {
+  load_ini || { SUMMARY="could not read configuration; no settings changed"; return 1; }
+  load_recs || { SUMMARY="could not read $GATE/off; no settings changed"; return 1; }
 }
 rec_add() { local IFS=$'\t'; RECS+=("$*"); RECS_CHANGED=1; }
 rec_has() { # PART [KIND]
@@ -655,7 +671,7 @@ style_abi_ok() { # [qt]: compare Qt only, from the versions already read (no pac
 navigation_installed() {
   local d
   for d in "$DATA" "${SYSTEM_DATA[@]}"; do
-    [ -n "$d" ] && [ -f "$d/kwin/effects/plasmafusion_navigation/metadata.json" ] && return 0
+    [[ $d == /* ]] && [ -f "$d/kwin/effects/plasmafusion_navigation/metadata.json" ] && return 0
   done
   return 1
 }
@@ -676,8 +692,10 @@ navigation_abi_ok() {
 
   NAVIGATION_WHY="Cannot verify built-against/navigation for KWin $installed"
   for d in "${SYSTEM_DATA[@]}"; do
+    # An effect can live in the user's tree, but its build evidence cannot come from there.
+    [[ $d == /* && ! $d -ef $DATA ]] || continue
     file=$d/plasma-fusion/built-against/navigation
-    [ -n "$d" ] && [ -f "$file" ] || continue
+    [ -f "$file" ] || continue
     [ -z "$rec" ] || [ "$rec" -ef "$file" ] || return 1
     rec=$file
   done
@@ -966,13 +984,15 @@ restore_link() { # PART
   RESTORING+=("$1")
 }
 restore_part() {
-  local n=${#WRITES[@]} nops=${#FILEOPS[@]}
+  local i n=${#WRITES[@]} nops=${#FILEOPS[@]}
   case $1 in
     lockscreen) restore_lockscreen ;;
     decoration | style) restore_keys "$1" relaxed ;;
     powerfx | pengarage) restore_link "$1" ;;
     *) restore_keys "$1" ;;
   esac
+  # Writes are batched by file. Only the parts in a failed batch need another restore.
+  for ((i = n; i < ${#WRITES[@]}; i += 4)); do RESTORE_OWNER[i]=$1; done
   if [ ${#WRITES[@]} -gt "$n" ] || { [[ $1 =~ ^(lockscreen|powerfx|pengarage)$ ]] && [ ${#FILEOPS[@]} -gt $((nops + 1)) ]; }; then
     DID+=("$1 back on")
   else
@@ -1008,26 +1028,28 @@ do_fileops() {
         ;;
       dropin-on)
         if [ "$DRY" = 1 ]; then say "  would put $DROPIN back"; continue; fi
-        if [ -f "$SAVED_DROPIN" ]; then
-          if mkdir -p "$DROPIN_DIR" && cp -p "$SAVED_DROPIN" "$DROPIN.tmp" && mv -f "$DROPIN.tmp" "$DROPIN"; then
+        if [ -f "$SAVED_DROPIN" ] && [ ! -f "$DROPIN" ]; then
+          if mkdir -p "$DROPIN_DIR" && cp -pT "$SAVED_DROPIN" "$DROPIN.tmp" &&
+            mv -fT "$DROPIN.tmp" "$DROPIN"; then
             say "  put $DROPIN back"
             DROPIN_RESTORED=1
           else
             say "  error: could not put $DROPIN back (kept $SAVED_DROPIN)"
-            KEEP_SAVED=1
+            RETRY[lockscreen]=1
           fi
         fi
-        if [ -e "$SAVED_DBSVC" ]; then
-          if mkdir -p "$DBSVC_DIR" && cp -p "$SAVED_DBSVC" "$DBSVC.tmp" && mv -f "$DBSVC.tmp" "$DBSVC"; then
+        if [ -e "$SAVED_DBSVC" ] && [ ! -f "$DBSVC" ]; then
+          if mkdir -p "$DBSVC_DIR" && cp -pT "$SAVED_DBSVC" "$DBSVC.tmp" &&
+            mv -fT "$DBSVC.tmp" "$DBSVC"; then
             say "  put $DBSVC back"
           else
             say "  error: could not put $DBSVC back (kept $SAVED_DBSVC)"
-            KEEP_SAVED=1
+            RETRY[lockscreen]=1
           fi
         fi
         ;;
       dropin-forget)
-        if [ "$DRY" != 1 ] && [ "${KEEP_SAVED:-0}" != 1 ]; then
+        if [ "$DRY" != 1 ] && [ "${RETRY[lockscreen]:-0}" != 1 ]; then
           [ ! -e "$SAVED_DROPIN" ] || rm -f "$SAVED_DROPIN"
           [ ! -e "$SAVED_DBSVC" ] || rm -f "$SAVED_DBSVC"
         fi
@@ -1043,23 +1065,22 @@ do_fileops() {
             ;;
           link-on:*)
             if [ "$DRY" = 1 ]; then say "  would put $lnk back"; continue; fi
-            if mkdir -p "${lnk%/*}" && mv -f "$saved" "$lnk"; then
+            if mkdir -p "${lnk%/*}" && mv -fT "$saved" "$lnk"; then
               say "  put $lnk back"
               DROPIN_RESTORED=1
             else
               say "  error: could not put $lnk back (kept $saved)"
-              KEEP_LINK[$p]=1
+              RETRY[$p]=1
             fi
             ;;
           link-forget:*)
-            [ "$DRY" = 1 ] || [ "${KEEP_LINK[$p]:-0}" = 1 ] || { [ ! -L "$saved" ] && [ ! -e "$saved" ]; } || rm -f "$saved"
+            [ "$DRY" = 1 ] || [ "${RETRY[$p]:-0}" = 1 ] || { [ ! -L "$saved" ] && [ ! -e "$saved" ]; } || rm -f "$saved"
             ;;
         esac
         ;;
     esac
   done
 }
-declare -A KEEP_LINK=()
 do_writes() {
   local i f files=() ops what rc=0
   for ((i = 0; i + 3 < ${#WRITES[@]}; i += 4)); do
@@ -1077,6 +1098,9 @@ do_writes() {
     done
     if [ "$DRY" = 0 ] && ! ini_edit "$f" "${ops[@]}"; then
       say "  error: could not write $CONFIG/$f"
+      for i in "${!RESTORE_OWNER[@]}"; do
+        [ "${WRITES[i]}" != "$f" ] || RETRY[${RESTORE_OWNER[i]}]=1
+      done
       rc=1
     fi
   done
@@ -1090,9 +1114,15 @@ apply_changes() {
   save_recs || { SUMMARY="could not save $GATE/off; no settings changed"; return 1; }
   do_writes || rc=1
   do_fileops
-  [ "$rc" = 0 ] || { SUMMARY="could not write settings; kept the saved records"; return 1; }
-  for p in "${RESTORING[@]}"; do rec_drop "$p"; done
+  for p in "${RESTORING[@]}"; do
+    if [ "${RETRY[$p]:-0}" = 1 ]; then rc=1; else rec_drop "$p"; fi
+  done
   save_recs || { SUMMARY="could not update $GATE/off after restore"; return 1; }
+  if [ "$rc" != 0 ]; then
+    write_status
+    SUMMARY="could not apply all settings; kept failed changes for retry"
+    return 1
+  fi
 }
 
 # ---------- versions ----------
@@ -1172,8 +1202,10 @@ db_stamp() {
 # REPLY = the cache's key besides the stamp: the package names and how they were asked.
 cache_list() {
   if [ "$DB" = rpm ]; then REPLY="${PACKAGES[*]} $QUERY_FORMAT"; else REPLY="${PACKAGES[*]} $DB"; fi
-  # Older caches recorded kwin=absent when pacman answered with the provider's name.
-  [ "$DB" != pacman ] || REPLY+=" kwin-fusion"
+  case $DB in
+    pacman) REPLY+=" kwin-fusion" ;; # Older caches missed the provider.
+    dpkg | nix) REPLY+=" complete-scan" ;; # Older caches could hold partial results.
+  esac
 }
 read_cache() {
   local line stamp='' list='' end='' db=rpm p
@@ -1230,6 +1262,9 @@ query_versions() {
     rc=$?
     [ "$rc" != 124 ] || return 1
     [ "$rc" -lt 125 ] || continue
+    # rpm and pacman query named packages and report missing ones with a nonzero exit.
+    # A failed whole-database scan might have omitted another installed KWin version.
+    case $db in dpkg | nix) [ "$rc" = 0 ] || return 1 ;; esac
     got=()
     while IFS= read -r line; do
       case $db in
@@ -1446,7 +1481,7 @@ queue_notification() {
       desktop) what+=("Folder View instead of the tablet home screen") ;;
     esac
   done
-  [ ${#what[@]} -gt 0 ] || [ "$style" = 1 ] || return 0
+  [ ${#what[@]} -gt 0 ] || [ "$style" = 1 ] || return 1
   if [ ${#DIFFS[@]} -gt 0 ]; then
     printf -v j '%s, ' "${DIFFS[@]}"
     body="Plasma changed since Plasma Fusion was checked: ${j%, }. "
@@ -1501,8 +1536,8 @@ queue_notification() {
   fi
   if [ "$DRY" = 1 ]; then say "  would queue a notification: $body"; return 0; fi
   [ -d "$GATE" ] || mkdir -p "$GATE" 2>/dev/null
-  printf 'Safe mode after a Plasma change\n%s\n' "$body" >"$GATE/notify.tmp" && mv -f "$GATE/notify.tmp" "$GATE/notify" &&
-    say "  notification queued"
+  printf 'Safe mode after a Plasma change\n%s\n' "$body" >"$GATE/notify.tmp" &&
+    mv -fT "$GATE/notify.tmp" "$GATE/notify" && say "  notification queued"
 }
 
 # ---------- modes ----------
@@ -1694,8 +1729,7 @@ update_notice() {
 
 run_check() {
   local fp old
-  load_ini
-  load_recs
+  load_settings || { [ "$DRY" = 0 ] || echo "$SUMMARY" >&2; return 1; }
   evaluate
   apply_changes || return 1
   if versions_ok; then
@@ -1707,9 +1741,8 @@ run_check() {
     fp="${WHY[*]}|$LOCK_HASH|${UPD_OFF[*]}"
     old=
     [ -f "$GATE/notified" ] && IFS= read -r old <"$GATE/notified"
-    if [ "$old" != "$fp" ]; then
-      queue_notification
-      [ "$DRY" = 1 ] || { [ -d "$GATE" ] || mkdir -p "$GATE" 2>/dev/null; printf '%s\n' "$fp" >"$GATE/notified"; }
+    if [ "$old" != "$fp" ] && queue_notification && [ "$DRY" = 0 ]; then
+      printf '%s\n' "$fp" >"$GATE/notified"
     fi
   fi
   update_notice
@@ -1773,6 +1806,7 @@ run_deploy() {
     rc=1
   fi
   if lockshell_dir; then lockshell_hash "$REPLY"; lock=$REPLY; fi
+  load_settings || { echo "  login check: $SUMMARY" >&2; return 1; }
   [ "$rc" != 0 ] || untested=$(untested_series)
   if [ -n "$untested" ]; then
     echo "  login check: Plasma $untested is newer than this Plasma Fusion version was tested with ($(grep -v '^[[:space:]]*#' "$PF_GATE_TESTED" | tr -s '[:space:]' ' ' | sed 's/^ //;s/ $//')); the parts that depend on Plasma internals stay off until a Plasma Fusion update" >&2
@@ -1800,8 +1834,6 @@ run_deploy() {
     fi
   fi
   UNTESTED=$untested
-  load_ini
-  load_recs
   evaluate
   apply_changes || { echo "  login check: $SUMMARY" >&2; return 1; }
   if [ "$DRY" = 0 ]; then
@@ -1856,6 +1888,6 @@ case $MODE in
     printf '%s\n' "${CUR[kwin]}" ;;
   notify) run_notify; exit 0 ;;
   status) run_status; exit 0 ;;
-  theme) load_ini; read_theme; [ "$FUSION" = 1 ]; exit $? ;;
+  theme) load_ini || exit 1; read_theme; [ "$FUSION" = 1 ]; exit $? ;;
   *) echo "usage: plasma-fusion-gate.sh [login|check|deploy [--dry-run]|notify|status|theme|navigation-version]" >&2; exit 2 ;;
 esac

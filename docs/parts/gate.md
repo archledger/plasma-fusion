@@ -608,17 +608,23 @@ An absent optional effect or an intentionally disabled one needs no rebuild noti
 
 The system data directories (`XDG_DATA_DIRS`) must supply one
 `plasma-fusion/built-against/navigation` record with exactly one `kwin=X.Y.Z` or `kwin=X.Y.Z.W`
-line. It must equal the single installed upstream version. A missing or malformed record, mixed
-versions, an unavailable database or an untested series keeps navigation off. The `qt` line
-does not add a second version rule. The decoration's KDecoration record is advisory.
+line. The check ignores relative data directories. The user's data directory and its aliases
+can supply the effect but not its build record. The recorded version must equal the single
+installed upstream version. A missing or malformed record, mixed versions, an unavailable
+database or an untested series keeps navigation off. The `qt` line does not add a second
+version rule. The decoration's KDecoration record is advisory.
 
 Before writing `false`, the check saves the previous key in `gate/off`. A stale build alone
 gives `versions=changed` and `held=navigation`. Setup records the new versions but cannot rebuild
 the module. Install or rebuild `plasma-fusion-navigation` for the installed KWin (use the
 matching set on the full profile). Repeating setup does not repeat a delivered notice for the
-same mismatch. Once the versions are tested and the build matches, login or `deploy` restores
-the saved value unless the user changed the key. A failed key write leaves the saved value
-available for retry. A failed or untested deploy cannot lift the other update holds either.
+same mismatch. A failed notification write is retried at login. Once the versions are tested
+and the build matches, login or `deploy` restores the saved value unless the user changed
+the key. A failed or untested deploy cannot lift the other update holds either.
+
+If the configuration or `gate/off` cannot be read, the check leaves the keys and journal
+alone. If only some restores succeed, it clears their holds and keeps the failed ones for
+retry, including the lock-screen drop-in and service links.
 
 After a successful deploy, setup runs `bash plasma-fusion-gate.sh navigation-version`. This
 read-only command prints just the matching upstream version for a tested installation, even
@@ -628,7 +634,7 @@ still apply: a matching build alone does not give stock KWin the fork's gestures
 check cannot unload an already mapped library or prevent a manual load.
 
 Offline coverage: `tools/device/tests/gate-unit.sh` cases `b`, `b10`, `c`, `n1` through `n5`,
-`u2` through `u4`, `v1b`, `v2b` and `v4`.
+`u2` through `u4`, `v1b`, `v2b`, `v4` and `r1` through `r5`.
 
 ## Desktop containment (TABLET2 H1, 2026-10-01)
 
@@ -684,6 +690,11 @@ Nix outputs) keeps each version once, in version order, whatever order the datab
 (`kwin=6.3.6,6.7.4` while `kwin-common` is held back). A database that does not answer within 3 s
 ends the search; a package tool that cannot run (a missing library: exit 127) or crashes is passed
 over, so a broken foreign rpm on Arch does not hide pacman.
+
+The named rpm and pacman queries can report missing packages alongside installed versions.
+The dpkg and Nix queries scan the entire database or closure. If either scan fails, its output
+cannot establish the installed versions, even if it already named KWin. The cache key for
+each of these scans changed so an older partial result cannot be reused.
 
 When no database answers, the versions are unknown: `deploy` records nothing (exit 1, "could not
 read the installed versions: no package database (rpm, pacman, dpkg or Nix) was found" or "... with
