@@ -238,20 +238,25 @@ to update.
 - **`install.sh --full-restore` on Arch:** build all seven stock AUR packages in a clean
   chroot against current Arch repositories. The host's fork provides `kwin`, so a host
   build could link against it. A failed build leaves the full profile untouched. If
-  `[extra]` is a series ahead, the seven already target that series and the stock PKGBUILD
+  stock Plasma is a series ahead, the seven target that series and the stock PKGBUILD
   does not enforce it. Keep Plasma stopped for the swap and verification.
-  - Use one libalpm transaction against the same Arch databases as the build. Exclude the
-    full repository only from transaction configuration. Queue `plasma-fusion-full` and
+  - Use one libalpm transaction with the clean build's Arch repository order and database
+    snapshot. For stock `kwin` and each installed held member, take the first eligible Arch
+    repository that carries that name. In testing and beta lanes this can be `[extra-testing]`
+    or `[kde-unstable]` ahead of `[extra]`. KWin must match the build's repository and full
+    version.
+  - Exclude the full repository only from transaction configuration. Queue `plasma-fusion-full` and
     `kwin-fusion` for removal. Add stock `kwin`, upgrades of installed held `plasma` members
     and all seven local files together with a full system upgrade. Allow downgrades only
     for the seven, from a full to an AUR `pkgrel` at the same `pkgver`. Check the prepared
-    targets and commit once.
+    targets against that selection, commit once and verify the installed versions against it.
   - Keep the installed repository section, key and separate installer restore record until
     the swap succeeds and the installed versions, providers and removals check out. Then
     remove the section and key, verify cleanup and delete the record last. On failure,
     report what remains and how to recover. A failed commit can leave partial changes.
-  - Plan C must exercise that exact path in disposable roots with `[extra]` a series ahead,
-    including prepare, commit, verification and cleanup failures.
+  - Plan C must exercise that path in disposable roots with `[extra]` a series ahead, with
+    newer stock KWin in a higher-priority repository and with KWin falling back to `[extra]`.
+    Include prepare, commit, verification and cleanup failures.
 - **`install.sh update`:** `pacman -Syu`.
 - **`plasma-fusion status`:** reports the profile on Arch as it does on Fedora (the `PROFILE`
   marker and the KWin's advertised capabilities).

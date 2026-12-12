@@ -368,8 +368,11 @@ the task named in brackets.
   against a newer `[extra]` has the opposite risk: the stock PKGBUILD does not require that
   series. A separate `pacman -U` could install the seven on the old series. Use one libalpm
   transaction, not a mix of pacman operations.
-  1. Build all seven stock AUR files in a clean chroot against current Arch repositories.
-     Stage the checked files privately and record the sync database digests. Keep the host's
+  1. Build all seven stock AUR files in a clean chroot using the target's current Arch
+     repositories in priority order (in a lane, `bin/repos.sh` for the manifest's `target`).
+     Record the ordered repository names and sync database digests, plus the repository and
+     full version of the stock `kwin` used to build navigation. Stage the checked files
+     privately and compare navigation's `kwin=` with KWin's upstream version. Keep the host's
      repository section, trusted key and installer restore record until step 5. That record
      must survive removal of the metapackage and its `/usr/share/plasma-fusion/full-profile`.
   2. Keep Plasma stopped through the swap and verification. Configure a libalpm handle for
@@ -377,12 +380,14 @@ the task named in brackets.
      `[plasma-fusion-full]`, in the lane its candidates section) only from this handle's
      sync repositories. Honour pacman's architecture, mirrors, signature policy, hooks
      and package protections. Refresh with `alpm_db_update` before `alpm_trans_init(handle, 0)`.
-     Under the transaction lock, require the same Arch databases as the build or stop and
-     rebuild. Read the installed set's bounded and conflict-held names from the metapackage,
-     not today's group membership.
+     Under the transaction lock, require the build's Arch repository order and database
+     digests or stop and rebuild. Read the installed set's bounded and conflict-held names
+     from the metapackage, not today's group membership.
   3. Queue exactly `plasma-fusion-full` and `kwin-fusion` from the local database with
-     `alpm_remove_pkg`. Use `alpm_db_get_pkg` and `alpm_add_pkg` for `[extra]`'s `kwin` by
-     name and each installed held member needing an upgrade. Do not pull in absent members
+     `alpm_remove_pkg`. Look up `kwin` and each installed held member by exact name with
+     `alpm_db_get_pkg` in the build's repository order. Take the first eligible Arch match
+     regardless of version. Require `kwin` to match the build's repository and full version.
+     Use `alpm_add_pkg` for that `kwin` and each held upgrade. Do not pull in absent members
      just for being in the group. Load each of the seven files with `alpm_pkg_load` (full
      read, configured local-file signature policy) and add it with `alpm_add_pkg`. Only
      those seven may downgrade, from full `pkgrel` ≥ 101 to stock ≤ 99 at the same `pkgver`.
@@ -390,15 +395,16 @@ the task named in brackets.
      skips queued names and does not enable general downgrades (pacman 7.1, `add.c`,
      `remove.c` and `sync.c` in `lib/libalpm/`).
   4. Run `alpm_trans_prepare`. Inspect `alpm_trans_get_add` and `alpm_trans_get_remove`:
-     require the seven exact files, stock KWin, all installed held members at current Arch
-     versions after the swap and exactly the two removals. Reject skipped upgrades, extra
+     require the seven exact files and exactly the two removals. Check the source repository
+     and full version of stock KWin and each held upgrade against step 3. Held members left
+     in place must already match their selected versions. Reject skipped upgrades, extra
      removals, other downgrades and unresolved dependencies or conflicts. Never bypass a
      check or rely on `--noconfirm`. Call `alpm_trans_commit` once. Require both success
      and `ALPM_EVENT_TRANSACTION_DONE` (an interrupted commit can return zero, `trans.c`).
      Check every result and release every initialized transaction with `alpm_trans_release`.
-  5. Verify the installed packages before cleanup:
+  5. Before cleanup, recheck the build's repository order and database digests. Verify that
      `pacman -Qq kwin` prints `kwin` (a plain `-Q` can match a provider), both removals
-     are absent, KWin and the held members match the refreshed versions, and the seven
+     are absent, KWin and the held members match step 3's full versions, and the seven
      match the staged AUR versions (`pkgrel` ≤ 99) without `xdata = set=<R>`. Check `kwin=` in
      `usr/share/plasma-fusion/built-against/navigation` against stock KWin's upstream
      version. Only then remove the installer-managed section and key, verify their removal
@@ -411,12 +417,18 @@ the task named in brackets.
   report which steps remain and recheck stock before retrying cleanup.
 
   Plan C must run the installer's actual libalpm helper in disposable roots with `[extra]`
-  one series ahead of the installed full set.
-  Trace a single prepare and commit covering both removals, stock KWin, dependency-held
+  one series ahead of the installed full set. In the testing and beta fixtures, give the
+  higher-priority repository (`[extra-testing]` for testing, `[kde-unstable]` for beta)
+  newer versions of both stock `kwin` and a held member than `[extra]` offers.
+  Require those versions at prepare and after commit, with another held member from `[extra]`.
+  Check that navigation was built against the selected KWin. Repeat without `kwin` in the
+  higher-priority repositories and require the build and swap to use `[extra]`'s version.
+  In each case trace one prepare and commit covering both removals, stock KWin, dependency-held
   and conflict-held members, the seven same-version downgrades and an unrelated pending
   upgrade. Check an absent member stays absent and verify step 5 and cleanup order. Exercise
-  build failure, snapshot drift, a missing target, a prepare conflict, an unexpected removal
-  or downgrade, commit failure after removal, failed post-check and interrupted cleanup.
+  build failure, reordered repositories with unchanged digests, snapshot drift, a missing
+  target, a prepare conflict, a queued lower-priority `kwin`, an unexpected removal or
+  downgrade, commit failure after removal, failed post-check and interrupted cleanup.
   Assert no installed package changes before commit. Check retained recovery data and
   diagnostics at each failure, including partial changes. A mock or a pair of pacman
   transactions cannot qualify this path.
