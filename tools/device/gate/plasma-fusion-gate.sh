@@ -129,7 +129,7 @@ DRY=0
 case $MODE in check | navigation-version) DRY=1 ;; esac
 [ "${2:-}" = --dry-run ] && DRY=1
 if [ -z "${HOME:-}" ]; then
-  [ "$MODE" != navigation-version ]
+  [ "$MODE" != navigation-version ] && [ "$MODE" != theme ]
   exit $?
 fi
 
@@ -184,17 +184,31 @@ TabBox|HighlightWindows
 TabBoxAlternative|LayoutName
 TabBoxAlternative|DesktopMode
 TabBoxAlternative|HighlightWindows'
-# KConfig syntax: [Group] headers (group flags such as [$i] dropped), key=value with the key and
+# KConfig syntax: [Group] headers, key=value with the key and
 # value trimmed, key[$flags]=value, key[$d] (deleted), key[locale]=value (ignored), # comments.
 INI_AWK='
 BEGIN { n = split(want, w, "\n"); for (i = 1; i <= n; i++) if (w[i] != "") wanted[w[i]] = 1 }
-function emit(k, s) { if ((grp "|" k) in wanted) print L "\t" grp "|" k "\t" s }
-FNR == 1 { grp = "" }
+function emit(k, s) {
+  if (!((grp "|" k) in wanted)) return
+  if (grp == "Plugins" && k == "plasmafusion_navigationEnabled") {
+    if (fixed) return
+    if (line ~ /^plasmafusion_navigationEnabled(\[\$[a-zA-Z]*\])*\[\$[a-zA-Z]*i[a-zA-Z]*\]/) {
+      print L "\tpolicy\t[Plugins] " k "[$i]"
+      fixed = 1
+    } else if (locked) fixed = 1
+  }
+  print L "\t" grp "|" k "\t" s
+}
+FNR == 1 { grp = ""; locked = fixed = 0 }
 {
   line = $0
   sub(/\r$/, "", line); sub(/^[ \t]+/, "", line); sub(/[ \t]+$/, "", line)
   if (line == "" || substr(line, 1, 1) == "#") next
   if (substr(line, 1, 1) == "[") {
+    if (line == "[$i]" || line == "[Plugins][$i]") {
+      print L "\tpolicy\t" line
+      locked = 1
+    }
     g = line
     while (g ~ /\[\$[a-zA-Z]*\]$/) sub(/\[\$[a-zA-Z]*\]$/, "", g)
     grp = substr(g, 2, length(g) - 2)
@@ -231,11 +245,14 @@ read_ini_rows() { # WANTED LABEL FILE ...
 
 # Read high to low. After a failed layer, a lower value in that file cannot be trusted,
 # but a known override and settings from other files can still be protected.
-load_ini() {
+load_ini() { # Optional single file for read-only queries and checking a navigation write.
   local d dirs n=0 seen=: f l args=() g want=$WANT file rows i complete=1 rc=0
+  local files=(kdeglobals kwinrc plasmafusionrc)
   local -A blocked=()
   INI=() LAYERS=(u d) DESK_GROUPS=()
-  if [ -f "$CONFIG/$APPLETSRC" ]; then
+  if [ -n "${1:-}" ]; then
+    files=("$1")
+  elif [ -f "$CONFIG/$APPLETSRC" ]; then
     # No top-level containments (grep exit 1) is a valid layout.
     rows=$(LC_ALL=C grep -E '^\[Containments\]\[[0-9]+\]' "$CONFIG/$APPLETSRC" 2>/dev/null) || rc=$?
     if [ "$rc" -gt 1 ]; then rows='' complete=0; fi
@@ -265,7 +282,7 @@ load_ini() {
       complete=0
       break
     fi
-    for f in kdeglobals kwinrc plasmafusionrc; do
+    for f in "${files[@]}"; do
       [ -z "${blocked[$f]-}" ] || continue
       file=$d/$f
       [ -e "$file" ] || [ -L "$file" ] || continue
@@ -286,6 +303,17 @@ load_ini() {
       read_ini_rows "$want" "${args[i]}" "${args[i + 1]}" || blocked[$f]=1
     done
   fi
+  # KConfig reads defaults from low to high. An immutable file, group or entry stops
+  # later layers, including a user false left by an earlier fallback.
+  NAV_POLICY='' NAV_STATE=''
+  for ((i = ${#LAYERS[@]} - 1; i >= 0; i--)); do
+    l=${LAYERS[i]}
+    NAV_STATE=${INI["$l|kwinrc|Plugins|plasmafusion_navigationEnabled"]:-$NAV_STATE}
+    if [ -n "${INI["$l|kwinrc|policy"]-}" ]; then
+      NAV_POLICY="${LAYER_DIR[$l]}/kwinrc ${INI["$l|kwinrc|policy"]}"
+      break
+    fi
+  done
   [ "$complete" = 1 ]
 }
 
@@ -314,8 +342,11 @@ eff() {
 # key[$d] included, so ~/.config/kdedefaults shows through again (kwriteconfig6 with a relative
 # --file would write key[$d] and mask it; it also costs 15-20 ms per key at login). Values are
 # written as stored, so a recorded value comes back byte for byte (KConfig escapes included).
-WRITES=()
-queue_write() { WRITES+=("$1" "$2" "$3" "$4"); } # FILE GROUP KEY STATE ("=value" or "-")
+WRITES=() WRITE_OWNER=()
+queue_write() { # PART FILE GROUP KEY STATE ("=value" or "-")
+  WRITE_OWNER[${#WRITES[@]}]=$1
+  WRITES+=("$2" "$3" "$4" "$5")
+}
 INI_EDIT_AWK='
 function header(t) { while (t ~ /\[\$[a-zA-Z]*\]$/) sub(/\[\$[a-zA-Z]*\]$/, "", t); return substr(t, 2, length(t) - 2) }
 function keyof(t,   k, eq, opt) {
@@ -376,12 +407,23 @@ ini_edit() { # FILE OPS... (each "group<TAB>key<TAB>state")
 # separated, "-" for none; states are "=value" or "-"). kind "key" is a config key, "dropin" the
 # lock-screen drop-in, "link" a user service's wants link (file: its path below ~/.config, before:
 # its target), "kept" marks a part the user turned on again.
-RECS=() RESTORING=() RESTORE_OWNER=()
-declare -A RETRY=()
+RECS=() RESTORING=()
+declare -A RETRY=() PENDING=()
 RECS_CHANGED=0
 valid_part() {
   case $1 in lockscreen | decoration | style | navigation | desktop | snap | attach | placement | workspaces | outline | switcher | tablet | inputmethod | powerfx | pengarage) return 0 ;; esac
   return 1
+}
+read_pending() {
+  local line parts p
+  [ -f "$GATE/status" ] || return 0
+  while IFS= read -r line; do
+    [[ $line == pending=* ]] || continue
+    read -r -a parts <<<"${line#pending=}"
+    for p in "${parts[@]}"; do
+      valid_part "$p" && { [ "$MODE" = status ] || rec_has "$p"; } && PENDING[$p]=1
+    done
+  done <"$GATE/status"
 }
 load_recs() {
   local line f bad=0 journal
@@ -402,17 +444,21 @@ load_recs() {
 }
 load_settings() {
   load_recs || { SUMMARY="could not read $GATE/off; no settings changed"; return 1; }
+  [ ${#RECS[@]} -eq 0 ] || read_pending
   load_ini && return 0
   SUMMARY="could not read configuration; no settings changed"
   # Do not rewrite a damaged journal or restore from an incomplete configuration.
   [ "$RECS_CHANGED" = 0 ] || return 1
   evaluate protect
-  if [ ${#DID[@]} -gt 0 ]; then
-    apply_changes || return 1
-    write_status
+  if [ ${#DID[@]} -gt 0 ] || [ ${#UPD_OFF[@]} -gt 0 ] || [ ${#RETRY[@]} -gt 0 ]; then
+    apply_changes protect || { SUMMARY="could not read all configuration; $SUMMARY"; return 1; }
     SUMMARY="could not read all configuration; "
-    [ "$DRY" = 0 ] || SUMMARY+="would change: "
-    SUMMARY+="${DID[*]}"
+    if [ ${#DID[@]} -gt 0 ]; then
+      [ "$DRY" = 0 ] || SUMMARY+="would change: "
+      SUMMARY+="${DID[*]}"
+    else
+      SUMMARY+="no change"
+    fi
     [ ${#WHY[@]} -eq 0 ] || SUMMARY+=": ${WHY[*]}"
   fi
   return 1
@@ -461,7 +507,7 @@ save_recs() {
 set_rec() {
   ustate "$3" "$4" "$5"
   rec_has_key "$1" "$3" "$4" "$5" || rec_add "$1" "$2" key "$3" "$4" "$5" "$REPLY" "$6" "${7:--}"
-  [ "$REPLY" = "$6" ] || queue_write "$3" "$4" "$5" "$6"
+  [ "$REPLY" = "$6" ] || queue_write "$1" "$3" "$4" "$5" "$6"
 }
 
 # ---------- the parts ----------
@@ -729,7 +775,7 @@ navigation_installed() {
 
 # The QML effect imports KWin internals before the plugin can check the running version.
 # Use the installed version already queried for the tested set, never a session probe at login.
-NAVIGATION_WHY=''
+NAVIGATION_WHY='' NAV_BLOCKED='' VERIFY_NAVIGATION=0
 KWIN_VERSION_RE='^[0-9]+(\.[0-9]+){2,3}$'
 navigation_abi_ok() {
   local d file rec='' text='' line built='' installed=${CUR[kwin]-}
@@ -792,7 +838,7 @@ osk_policy_value() { # VALUE
 part_on() {
   local g
   case $1 in
-    lockscreen) [ -f "$DROPIN" ] ;;
+    lockscreen) [ -f "$DROPIN" ] || { [ "${PENDING[lockscreen]-}" = 1 ] && [ -e "$DBSVC" ]; } ;;
     decoration) eff kwinrc org.kde.kdecoration2 library && [ "$REPLY" = "$CPP_DECO" ] ;;
     style) eff kdeglobals KDE widgetStyle && [ "$REPLY" = "$CPP_STYLE" ] ;;
     snap) eff kwinrc Plugins plasmafusion-snapEnabled && [ "$REPLY" = true ] ;;
@@ -806,7 +852,8 @@ part_on() {
     tablet) eff kwinrc Plugins plasmafusion-tabletEnabled && [ "$REPLY" = true ] ;;
     navigation)
       # KWin checks hasKey first. KConfig treats every other present bool spelling as true.
-      eff kwinrc Plugins plasmafusion_navigationEnabled || return 1
+      [[ $NAV_STATE == *=* ]] || return 1
+      REPLY=${NAV_STATE#*=}
       case ${REPLY,,} in false | no | off | 0) return 1 ;; *) return 0 ;; esac ;;
     desktop)
       for g in "${DESK_GROUPS[@]}"; do ustate "$APPLETSRC" "$g" plugin && [ "$REPLY" = "=$DESKTOP" ] && return 0; done
@@ -889,6 +936,7 @@ off_tablet() {
   DID+=("KWin script plasmafusion-tablet off")
 }
 off_navigation() {
+  VERIFY_NAVIGATION=1
   set_rec navigation "$1" kwinrc Plugins plasmafusion_navigationEnabled =false
   DID+=("navigation effect plasmafusion_navigation off")
 }
@@ -993,12 +1041,12 @@ restore_keys() { # PART [relaxed]
       [ "$ok" = 1 ] || continue
       # Back to the effective value from before: leave it to kdedefaults when that gives it.
       if [[ ${f[8]} == =* ]] && ! { lower "${f[3]}" "${f[4]}" "${f[5]}" && [ "=$REPLY" = "${f[8]}" ]; }; then
-        [ "$cur" = "${f[8]}" ] || queue_write "${f[3]}" "${f[4]}" "${f[5]}" "${f[8]}"
+        [ "$cur" = "${f[8]}" ] || queue_write "$1" "${f[3]}" "${f[4]}" "${f[5]}" "${f[8]}"
       else
-        [ "$cur" = - ] || queue_write "${f[3]}" "${f[4]}" "${f[5]}" -
+        [ "$cur" = - ] || queue_write "$1" "${f[3]}" "${f[4]}" "${f[5]}" -
       fi
     elif [ "$cur" = "${f[7]}" ]; then
-      [ "$cur" = "${f[6]}" ] || queue_write "${f[3]}" "${f[4]}" "${f[5]}" "${f[6]}"
+      [ "$cur" = "${f[6]}" ] || queue_write "$1" "${f[3]}" "${f[4]}" "${f[5]}" "${f[6]}"
     else
       say "  $1: ${f[3]} [${f[4]}] ${f[5]} left as it is (changed since it was switched)"
     fi
@@ -1038,15 +1086,13 @@ restore_link() { # PART
   RESTORING+=("$1")
 }
 restore_part() {
-  local i n=${#WRITES[@]} nops=${#FILEOPS[@]}
+  local n=${#WRITES[@]} nops=${#FILEOPS[@]}
   case $1 in
     lockscreen) restore_lockscreen ;;
     decoration | style) restore_keys "$1" relaxed ;;
     powerfx | pengarage) restore_link "$1" ;;
     *) restore_keys "$1" ;;
   esac
-  # Writes are batched by file. Only the parts in a failed batch need another restore.
-  for ((i = n; i < ${#WRITES[@]}; i += 4)); do RESTORE_OWNER[i]=$1; done
   if [ ${#WRITES[@]} -gt "$n" ] || { [[ $1 =~ ^(lockscreen|powerfx|pengarage)$ ]] && [ ${#FILEOPS[@]} -gt $((nops + 1)) ]; }; then
     DID+=("$1 back on")
   else
@@ -1054,30 +1100,36 @@ restore_part() {
   fi
 }
 
+save_aside() { # ACTIVE SAVED
+  local file=$1 saved=$2
+  [ -e "$file" ] || return 0
+  if [ "$DRY" = 1 ]; then
+    say "  would move $file to $saved"
+    return 0
+  fi
+  # A failed removal can leave both copies. Never overwrite the original on retry.
+  if [ -f "$saved" ]; then
+    cmp -s "$file" "$saved" || return 1
+  else
+    mkdir -p "${saved%/*}" && cp -pT "$file" "$saved.tmp" &&
+      mv -fT "$saved.tmp" "$saved" || return 1
+  fi
+  rm -f "$file" || return 1
+  rmdir "${file%/*}" 2>/dev/null
+  say "  moved $file aside"
+}
 do_fileops() {
   local op p lnk saved
   for op in "${FILEOPS[@]}"; do
     case $op in
       dropin-off)
-        if [ -f "$DROPIN" ]; then
-          if [ "$DRY" = 1 ]; then
-            say "  would move $DROPIN to $SAVED_DROPIN"
-          elif { [ -d "${SAVED_DROPIN%/*}" ] || mkdir -p "${SAVED_DROPIN%/*}"; } && cp -p "$DROPIN" "$SAVED_DROPIN.tmp" && mv -f "$SAVED_DROPIN.tmp" "$SAVED_DROPIN" &&
-            rm -f "$DROPIN" && { rmdir "$DROPIN_DIR" 2>/dev/null; say "  moved $DROPIN aside"; }; then
-            :
-          else
-            say "  error: could not move $DROPIN aside"
-          fi
+        if ! save_aside "$DROPIN" "$SAVED_DROPIN"; then
+          say "  error: could not move $DROPIN aside"
+          RETRY[lockscreen]=1
         fi
-        if [ -e "$DBSVC" ]; then
-          if [ "$DRY" = 1 ]; then
-            say "  would move $DBSVC to $SAVED_DBSVC"
-          elif { [ -d "${SAVED_DBSVC%/*}" ] || mkdir -p "${SAVED_DBSVC%/*}"; } && cp -p "$DBSVC" "$SAVED_DBSVC.tmp" && mv -f "$SAVED_DBSVC.tmp" "$SAVED_DBSVC" &&
-            rm -f "$DBSVC" && { rmdir "$DBSVC_DIR" 2>/dev/null; say "  moved $DBSVC aside"; }; then
-            :
-          else
-            say "  error: could not move $DBSVC aside"
-          fi
+        if ! save_aside "$DBSVC" "$SAVED_DBSVC"; then
+          say "  error: could not move $DBSVC aside"
+          RETRY[lockscreen]=1
         fi
         ;;
       dropin-on)
@@ -1114,8 +1166,13 @@ do_fileops() {
           link-off:*)
             [ -L "$lnk" ] || [ -e "$lnk" ] || continue
             if [ "$DRY" = 1 ]; then say "  would move $lnk to $saved"; continue; fi
-            { [ -d "$GATE/saved" ] || mkdir -p "$GATE/saved"; } && mv -f "$lnk" "$saved" &&
-              { rmdir "${lnk%/*}" 2>/dev/null; say "  moved $lnk aside"; } || say "  error: could not move $lnk aside"
+            if mkdir -p "$GATE/saved" && mv -fT "$lnk" "$saved"; then
+              rmdir "${lnk%/*}" 2>/dev/null
+              say "  moved $lnk aside"
+            else
+              say "  error: could not move $lnk aside"
+              RETRY[$p]=1
+            fi
             ;;
           link-on:*)
             if [ "$DRY" = 1 ]; then say "  would put $lnk back"; continue; fi
@@ -1136,29 +1193,28 @@ do_fileops() {
   done
 }
 do_writes() {
-  local i f files=() ops what rc=0
+  local i f files=() ops what messages
   for ((i = 0; i + 3 < ${#WRITES[@]}; i += 4)); do
     case " ${files[*]} " in *" ${WRITES[i]} "*) ;; *) files+=("${WRITES[i]}") ;; esac
   done
   for f in "${files[@]}"; do
-    ops=()
+    ops=() messages=()
     for ((i = 0; i + 3 < ${#WRITES[@]}; i += 4)); do
       [ "${WRITES[i]}" = "$f" ] || continue
       ops+=("${WRITES[i + 1]}"$'\t'"${WRITES[i + 2]}"$'\t'"${WRITES[i + 3]}")
       if [ "${WRITES[i + 3]}" = - ]; then what="remove $f [${WRITES[i + 1]}] ${WRITES[i + 2]}"; else what="$f [${WRITES[i + 1]}] ${WRITES[i + 2]}${WRITES[i + 3]}"; fi
       [ "$DRY" = 1 ] && what="would write: $what"
-      say "  $what"
-      INI["u|$f|${WRITES[i + 1]}|${WRITES[i + 2]}"]=${WRITES[i + 3]}
+      messages+=("  $what")
     done
     if [ "$DRY" = 0 ] && ! ini_edit "$f" "${ops[@]}"; then
       say "  error: could not write $CONFIG/$f"
-      for i in "${!RESTORE_OWNER[@]}"; do
-        [ "${WRITES[i]}" != "$f" ] || RETRY[${RESTORE_OWNER[i]}]=1
+      for i in "${!WRITE_OWNER[@]}"; do
+        [ "${WRITES[i]}" != "$f" ] || RETRY[${WRITE_OWNER[i]}]=1
       done
-      rc=1
+    else
+      LOG_LINES+=("${messages[@]}")
     fi
   done
-  return "$rc"
 }
 
 # A run can hold one part and restore another. Save new holds before touching any keys and
@@ -1166,17 +1222,40 @@ do_writes() {
 apply_changes() {
   local p rc=0
   save_recs || { SUMMARY="could not save $GATE/off; no settings changed"; return 1; }
-  do_writes || rc=1
+  do_writes
   do_fileops
+  if [ "$VERIFY_NAVIGATION" = 1 ] && [ "$DRY" = 0 ] && [ -z "${RETRY[navigation]-}" ]; then
+    if load_ini kwinrc && [ "$NAV_STATE" = =false ]; then
+      unset 'PENDING[navigation]'
+    else
+      RETRY[navigation]=1
+      NAV_BLOCKED="could not verify that navigation is disabled"
+    fi
+  fi
+  # Failed restores keep their holds; failed disables have only a saved original.
   for p in "${RESTORING[@]}"; do
-    if [ "${RETRY[$p]:-0}" = 1 ]; then rc=1; else rec_drop "$p"; fi
+    if [ "${RETRY[$p]-}" = 1 ]; then
+      rc=1
+      # The logout service can still be missing after the drop-in came back.
+      if [ "$p" = lockscreen ] && [ -f "$DROPIN" ]; then PENDING[$p]=1; fi
+      unset 'RETRY[$p]'
+    else
+      rec_drop "$p"
+      unset 'PENDING[$p]'
+    fi
   done
   save_recs || { SUMMARY="could not update $GATE/off after restore"; return 1; }
-  if [ "$rc" != 0 ]; then
-    write_status
+  for p in "${!RETRY[@]}"; do PENDING[$p]=1; done
+  write_status
+  notify_holds "${1:-}"
+  if [ "$rc" != 0 ] || [ ${#RETRY[@]} -gt 0 ]; then
     SUMMARY="could not apply all settings; kept failed changes for retry"
+    [ ${#PENDING[@]} -eq 0 ] || SUMMARY+="; pending: ${!PENDING[*]}"
+    [ ${#HELD[@]} -eq 0 ] || SUMMARY+="; switched off: ${HELD[*]}"
+    [ -z "$NAV_BLOCKED" ] || SUMMARY+="; $NAV_BLOCKED"
     return 1
   fi
+  return 0
 }
 
 # ---------- versions ----------
@@ -1614,6 +1693,11 @@ read_theme() {
   fi
 }
 
+hold_part() {
+  unset 'PENDING[$1]'
+  "off_$1" "$2"
+}
+
 evaluate() { # [protect]: only independent fallbacks, never a theme change or a restore
   local p need_upd need_theme missing risky=0 navigation=0 deploying=0
   STYLE_OK=1
@@ -1632,8 +1716,11 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
     { [ -f "$DROPIN" ] || rec_has lockscreen; } && check_lock
   fi
   for p in "${PARTS[@]}"; do
-    # A held navigation build still determines status when another fallback publishes it.
-    if [ "${1:-}" = protect ] && [ "$p" != navigation ] && ! part_on "$p"; then continue; fi
+    # An update notice includes earlier holds. With matching packages, skip inactive
+    # parts so an incomplete read never adds a style version query.
+    if [ "${1:-}" = protect ] && [ "$p" != navigation ] && ! part_on "$p"; then
+      [ "${UPDATE_OK:-1}" = 0 ] && rec_has "$p" || continue
+    fi
     need_upd=0 need_theme=0
     case $p in
       lockscreen) [ "${LOCK_OK:-1}" = 1 ] || need_upd=1 ;;
@@ -1689,6 +1776,23 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
           say "  $NAVIGATION_WHY. $REPLY."
         fi
       fi
+      if [ -n "$NAV_POLICY" ]; then
+        # No user override can disable the effect or restore a saved choice under this policy.
+        if part_on navigation && { [ "$need_upd" = 1 ] || [ "$need_theme" = 1 ]; }; then
+          NAV_BLOCKED="navigation is still enabled by immutable policy in $NAV_POLICY"
+          RETRY[navigation]=1
+        elif rec_has navigation; then
+          PENDING[navigation]=1
+        fi
+        continue
+      fi
+      if [ "$need_upd" = 1 ] && rec_has navigation && ! part_on navigation; then
+        # A previously blocked hold may now be effective without a new write.
+        [ "$NAV_STATE" = =false ] || continue
+        if [ "${1:-}" = protect ] || [ -n "${PENDING[navigation]-}" ]; then
+          VERIFY_NAVIGATION=1
+        fi
+      fi
     elif [ "$p" = desktop ] && [ "$need_upd" = 0 ] && [ "$MODE" != deploy ] && ! desktop_installed; then
       if part_on desktop; then
         missing=1
@@ -1698,10 +1802,10 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
       fi
     fi
     if [ "$missing" = 1 ]; then
-      "off_$p" missing
+      hold_part "$p" missing
     elif [ "$need_upd" = 1 ]; then
       if part_on "$p"; then
-        "off_$p" update
+        hold_part "$p" update
         { [ "$p" = decoration ] || [ "$p" = style ] || [ "$FUSION" = 1 ]; } && UPD_OFF+=("$p")
       elif rec_has "$p"; then
         # Held off from an earlier login: still worth one notification per change.
@@ -1713,10 +1817,10 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
     elif [ "$need_theme" = 1 ]; then
       [ "$MODE" = deploy ] && continue
       part_on "$p" || continue
-      if rec_has "$p"; then
+      if rec_has "$p" && [ -z "${PENDING[$p]-}" ]; then
         rec_has "$p" kept || { rec_add "$p" theme kept - - - - - -; say "$p: turned on again under $LNF; left on"; }
       else
-        "off_$p" theme
+        hold_part "$p" theme
       fi
     elif rec_has "$p"; then
       restore_part "$p"
@@ -1750,19 +1854,26 @@ versions_ok() {
 # ~/.local/state/plasma-fusion/gate/status for other parts (the settings module): which parts are
 # held off and whether the installed Plasma is the tested one. Written only when it changes.
 write_status() {
-  local s p held=() vers=tested old=
+  local s p pending=() vers=tested old=
+  HELD=()
   [ "$DRY" = 0 ] || return 0
-  for p in "${PARTS[@]}"; do rec_has "$p" && held+=("$p"); done
+  for p in "${PARTS[@]}"; do
+    if [ "${PENDING[$p]-}" = 1 ]; then pending+=("$p")
+    elif rec_has "$p"; then HELD+=("$p")
+    fi
+  done
   versions_ok || vers=changed
-  printf -v s 'format=%s\nlookandfeel=%s\nversions=%s\nheld=%s\n' "$FORMAT" "$LNF" "$vers" "${held[*]}"
+  printf -v s 'format=%s\nlookandfeel=%s\nversions=%s\nheld=%s\n' \
+    "$FORMAT" "$LNF" "$vers" "${HELD[*]}"
+  [ ${#pending[@]} -eq 0 ] || s+="pending=${pending[*]}"$'\n'
   if [ -f "$GATE/status" ]; then
     IFS= read -r -d '' old <"$GATE/status"
-  elif [ ${#held[@]} -eq 0 ] && [ "$vers" = tested ]; then
+  elif [ ${#HELD[@]} -eq 0 ] && [ ${#pending[@]} -eq 0 ] && [ "$vers" = tested ]; then
     return 0
   fi
   [ "$old" = "$s" ] && return 0
   [ -d "$GATE" ] || mkdir -p "$GATE" 2>/dev/null
-  printf '%s' "$s" >"$GATE/status.tmp" && mv -f "$GATE/status.tmp" "$GATE/status"
+  printf '%s' "$s" >"$GATE/status.tmp" && mv -fT "$GATE/status.tmp" "$GATE/status"
 }
 
 # A Plasma Fusion package update whose settings this account has not applied yet: fusion-config.sh
@@ -1786,26 +1897,43 @@ update_notice() {
     >"$GATE/notify.tmp" && mv -f "$GATE/notify.tmp" "$GATE/notify" && printf '%s\n' "$pkg" >"$GATE/update-notified"
 }
 
-run_check() {
-  local fp old
-  load_settings || { [ "$DRY" = 0 ] || echo "$SUMMARY" >&2; return 1; }
-  evaluate
-  apply_changes || return 1
+notify_holds() {
+  local fp old='' p title verified=()
+  [ -f "$GATE/notified" ] && IFS= read -r old <"$GATE/notified"
+  # A policy change or failed reapply can invalidate advice still waiting for delivery.
+  if [ "$DRY" = 0 ] && [ ${#PENDING[@]} -gt 0 ] && [ -f "$GATE/notify" ] &&
+    IFS= read -r title <"$GATE/notify" && [ "$title" = 'Safe mode after a Plasma change' ]; then
+    for p in "${!PENDING[@]}"; do
+      [[ " ${old##*|} " == *" $p "* ]] || continue
+      rm -f "$GATE/notify" "$GATE/notified"
+      old=''
+      break
+    done
+  fi
+  [ "$MODE" != deploy ] || return 0
+  for p in "${UPD_OFF[@]}"; do
+    [ -n "${PENDING[$p]-}" ] || verified+=("$p")
+  done
+  UPD_OFF=("${verified[@]}")
   if versions_ok; then
+    [ "$1" != protect ] || return 0
     if [ "$DRY" = 0 ] && { [ -e "$GATE/notified" ] || [ -e "$GATE/notify" ]; }; then
       rm -f "$GATE/notified" "$GATE/notify"
     fi
   elif [ ${#UPD_OFF[@]} -gt 0 ]; then
     # One notification per change: the same versions and parts are not reported twice.
     fp="${WHY[*]}|$LOCK_HASH|${UPD_OFF[*]}"
-    old=
-    [ -f "$GATE/notified" ] && IFS= read -r old <"$GATE/notified"
     if [ "$old" != "$fp" ] && queue_notification && [ "$DRY" = 0 ]; then
       printf '%s\n' "$fp" >"$GATE/notified"
     fi
   fi
+}
+
+run_check() {
+  load_settings || { [ "$DRY" = 0 ] || echo "$SUMMARY" >&2; return 1; }
+  evaluate
+  apply_changes || { [ "$DRY" = 0 ] || echo "$SUMMARY" >&2; return 1; }
   update_notice
-  write_status
   local vers=not-needed lock='' j
   [ -z "$UPDATE_OK" ] || { [ "$UPDATE_OK" = 1 ] && vers=tested || vers=changed; }
   [ "${STYLE_OK:-1}" = 1 ] && [ -z "$NAVIGATION_WHY" ] || vers=changed
@@ -1896,17 +2024,26 @@ run_deploy() {
   evaluate
   apply_changes || applied=0
   # A restored unit needs a reload now, even if another file still needs a retry.
-  if [ "$DRY" = 0 ] && [ "$DROPIN_RESTORED" = 1 ]; then
-    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  if [ "$DRY" = 0 ] && { [ "$DROPIN_RESTORED" = 1 ] || [ -f "$GATE/reload-pending" ]; }; then
+    if systemctl --user daemon-reload >/dev/null 2>&1; then
+      rm -f "$GATE/reload-pending"
+    else
+      touch "$GATE/reload-pending"
+      echo "  login check: user manager reload failed; retry deploy" >&2
+      rc=1
+    fi
   fi
-  [ "$applied" = 1 ] || { echo "  login check: $SUMMARY" >&2; return 1; }
+  if [ "$applied" != 1 ]; then
+    echo "  login check: $SUMMARY" >&2
+    [ "$DRY" = 1 ] || finish_log
+    return 1
+  fi
   if [ "$DRY" = 0 ]; then
     # Refresh pending advice at login, but remember a delivered, still-current build warning.
     if [ -z "$NAVIGATION_WHY" ] || [ -e "$GATE/notify" ]; then
       rm -f "$GATE/notify" "$GATE/notified" 2>/dev/null
     fi
   fi
-  write_status
   if [ ${#DID[@]} -gt 0 ]; then printf -v SUMMARY '%s; ' "${DID[@]}"; SUMMARY=${SUMMARY%; }; else SUMMARY="nothing to turn back on"; fi
   echo "  login check: $SUMMARY"
   [ ${#LOG_LINES[@]} -eq 0 ] || printf '  %s\n' "${LOG_LINES[@]}"
@@ -1932,10 +2069,26 @@ run_notify() {
 }
 
 run_status() {
+  local r active=()
   echo "Plasma Fusion login check"
   echo "  log:      $LOG"
   if [ -f "$GATE/tested" ]; then echo "  tested:"; sed 's/^/    /' "$GATE/tested"; else echo "  tested:   no record (run tools/device/fusion-config.sh)"; fi
-  if [ -f "$GATE/off" ]; then echo "  switched off:"; grep -v '^#' "$GATE/off" | sed 's/^/    /'; else echo "  switched off: nothing"; fi
+  read_pending
+  [ ${#PENDING[@]} -eq 0 ] || echo "  pending: ${!PENDING[*]}"
+  [ ! -f "$GATE/reload-pending" ] || echo "  user manager reload pending"
+  if ! load_recs; then
+    echo "  switched off: could not read $GATE/off"
+  else
+    for r in "${RECS[@]}"; do
+      [ -n "${PENDING[${r%%$'\t'*}]-}" ] || active+=("$r")
+    done
+    if [ ${#active[@]} -gt 0 ]; then
+      echo "  switched off:"
+      printf '    %s\n' "${active[@]}"
+    else
+      echo "  switched off: nothing"
+    fi
+  fi
   [ -f "$GATE/notify" ] && echo "  queued notification: $(head -n 1 "$GATE/notify")"
   if [ -f "$LOG" ]; then echo "  last runs:"; tail -n 8 "$LOG" | sed 's/^/    /'; fi
 }
@@ -1946,11 +2099,12 @@ case $MODE in
   deploy) run_deploy; exit $? ;;
   navigation-version)
     navigation_installed || exit 1
+    load_ini kwinrc && [ -z "$NAV_POLICY" ] || exit 1
     check_versions
     [ "$UPDATE_OK" = 1 ] && navigation_abi_ok || exit 1
     printf '%s\n' "${CUR[kwin]}" ;;
   notify) run_notify; exit 0 ;;
   status) run_status; exit 0 ;;
-  theme) load_ini || exit 1; read_theme; [ "$FUSION" = 1 ]; exit $? ;;
+  theme) load_ini kdeglobals || exit 1; read_theme; [ "$FUSION" = 1 ]; exit $? ;;
   *) echo "usage: plasma-fusion-gate.sh [login|check|deploy [--dry-run]|notify|status|theme|navigation-version]" >&2; exit 2 ;;
 esac

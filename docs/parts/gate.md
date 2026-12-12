@@ -29,8 +29,8 @@ Covers ADAPTIVE.md fixes 9 and 10, GAPS.md G14 and G15, test matrix M27 (the ada
 State, all under `~/.local/state/plasma-fusion/`: `gate.log` (one line per run plus details),
 `gate/tested` (the record `fusion-config.sh` writes: package versions, lock-screen hash and the
 path of the `fusion-config.sh` that wrote it), `gate/cache` (installed versions keyed by the
-package database's stamp: the rpm database's inode, size and time on Fedora), `gate/off` (what
-the check switched off), `gate/saved/` (the
+package database's stamp: the rpm database's inode, size and time on Fedora), `gate/off` (original
+settings saved before switching parts off), `gate/saved/` (the
 lock-screen drop-in while it is aside), `gate/notify` (queued notification), `gate/notified`
 (the change already reported), `gate/status` (for other parts, see below).
 
@@ -193,6 +193,10 @@ lookandfeel=org.plasmafusion.dark.desktop
 versions=changed        # or tested
 held=lockscreen decoration
 ```
+
+When a fallback fails, `pending=` lists the affected parts separately. The `status` command
+shows them before `switched off:`. The original nine-field records stay in `gate/off` for
+retry. A saved record alone does not mean the fallback took effect.
 
 ### An untested Plasma series
 
@@ -358,8 +362,9 @@ not saved as a scheme, workspaces and shortcuts. `fusion-restore.sh` is the full
 ## Commands
 
 The notification applet has a separate startup selector. It calls this engine's read-only
-`theme` mode to share the existing effective-theme rule; it neither runs `deploy` nor uses the
-login check's package cache. The selector checks the installed Plasma version against both
+`theme` mode to share the existing effective-theme rule. This reads only the `kdeglobals`
+layers. An unreadable layer prevents admission, but an unreadable desktop layout does not.
+The selector checks the installed Plasma version against both
 versions in the applet's build record and verifies a load before returning the private plugin
 path. Its own cached pass is tied to the RPM database, including its WAL if present, and the
 payload. An unsuccessful check returns no path and is not cached. A managed start whose
@@ -634,17 +639,27 @@ same mismatch. A failed notification write is retried at login. Once the version
 and the build matches, login or `deploy` restores the saved value unless the user changed
 the key. A failed or untested deploy cannot lift the other update holds either.
 
+The check respects immutable `kwinrc` policy on the file (`[$i]`), group (`[Plugins][$i]`)
+or key (`plasmafusion_navigationEnabled[$i]`). If policy forces an incompatible effect on,
+the check reports navigation as pending and names the policy in the log and deploy output.
+It cannot prevent KWin from loading that effect. Ask the administrator to disable the
+effect or install a compatible build. Setup skips explicit loading under immutable policy.
+The check leaves the user's preference and any earlier saved original intact.
+
 An incomplete configuration read never restores a setting or clears an existing hold.
 The check discards a failed reader's output and retries the files separately. For each
 file it trusts only layers above the first unreadable one. An explicit enable in the user's
 `kwinrc` still counts if a lower layer fails. An unreadable desktop layout cannot prevent
 the stock lock screen, Aurorae, Breeze or KWin's own edges from taking over on an update.
 An unreadable `gate/off` prevents changes to settings. An incomplete `deploy` returns failure,
-so setup skips the live load.
+so setup skips the live load. Login still queues advice for verified fallbacks and retries
+a failed notification write even when a previous run already switched navigation off.
 
 If only some restores succeed, the check clears their holds and keeps the failed ones for
 retry, including the lock-screen drop-in and service links. During deploy, a restored drop-in
-or link triggers a user manager reload even if another restore fails. Login makes no such call.
+or link triggers a user manager reload even if another restore fails. If the manager rejects
+the reload, `gate/reload-pending` requests another attempt on the next deploy without
+reinstalling the drop-in. Login and dry runs make no such call.
 
 After a successful deploy, setup runs `bash plasma-fusion-gate.sh navigation-version`. This
 read-only command prints just the matching upstream version for a tested installation, even
@@ -654,7 +669,7 @@ still apply: a matching build alone does not give stock KWin the fork's gestures
 check cannot unload an already mapped library or prevent a manual load.
 
 Offline coverage: `tools/device/tests/gate-unit.sh` cases `b`, `b10`, `c`, `n1` through `n5`,
-`u2` through `u4`, `v1b`, `v2b`, `v4` and `r1` through `r9`.
+`u2` through `u4`, `v1b`, `v2b`, `v4` and `r1` through `r12`.
 
 ## Desktop containment (TABLET2 H1, 2026-10-01)
 
