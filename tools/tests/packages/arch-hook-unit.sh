@@ -122,10 +122,96 @@ for shell in "${shells[@]}"; do
   records
   versions 6.8.4 6.8.4 6.11.2 6.32
   check "$shell: KConfig 6.32 for a 6.32.0 build: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.2 000000000000000000000006.032
+  check "$shell: leading zeros are decimal and do not limit the range" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.2 6.9223372036854775807
+  check "$shell: largest signed 64-bit component: silent" [ -z "$(run)" ]
+
+  # An out-of-range part used to fail both comparisons, counting as equal.
+  for kf in 6.9223372036854775808 18446744073709551622.32 6.33.9223372036854775808; do
+    versions 6.8.4 6.8.4 6.11.2 "$kf"
+    out=$(run 2>"$BASE/kf.err")
+    check "$shell: $kf: no shell diagnostics" [ ! -s "$BASE/kf.err" ]
+    check "$shell: $kf: out-of-range KConfig holds the style" grep -qF 'out of range' <<<"$out"
+    check "$shell: $kf: no rebuild advice" [ "${out#*rebuild}" = "$out" ]
+  done
+  printf 'kf=6.9223372036854775808\nqt=6.11.2\n' >"$REC/style"
+  versions 6.8.4 6.8.4 6.11.2 6.32.0
+  out=$(run 2>"$BASE/kf.err")
+  check "$shell: oversized build: no shell diagnostics" [ ! -s "$BASE/kf.err" ]
+  check "$shell: oversized build: not taken as 6.32" grep -qF 'out of range' <<<"$out"
+  versions 6.8.4 6.8.4 6.11.2 6.9223372036854775808
+  check "$shell: identical oversized versions still cannot be checked" \
+    grep -qF 'out of range' <<<"$(run)"
+  records
   versions 6.8.4 6.8.4 6.11.2 6.34.0.r12.gabc123
+  out=$(run)
   check "$shell: a KConfig version that is not a plain number: names the style" grep -qx \
     'plasma-fusion-style was built against kconfig 6.32.0, 6.34.0.r12.gabc123 is installed:' \
-    <<<"$(run)"
+    <<<"$out"
+  check "$shell: KConfig snapshot: the login check needs plain releases" grep -qF \
+    'the login check accepts only plain release numbers' <<<"$out"
+  check "$shell: KConfig snapshot: no rebuild advice" [ "${out#*rebuild}" = "$out" ]
+  versions 6.8.4 6.8.4 6.11.3.r12.gabc123 6.31.0
+  out=$(run)
+  check "$shell: Qt snapshot: the login check needs plain releases" grep -qF \
+    'the login check accepts only plain release numbers' <<<"$out"
+  check "$shell: Qt snapshot: no rebuild even with an older KConfig" [ "${out#*rebuild}" = "$out" ]
+
+  # A matching snapshot does not trigger the notice, but still prevents a useful rebuild
+  # when the other dependency changes.
+  printf 'kf=6.34.0.r12.gabc\nqt=6.11.2\n' >"$REC/style"
+  versions 6.8.4 6.8.4 6.11.2 6.34.0.r12.gabc
+  check "$shell: identical KConfig snapshot alone: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.3 6.34.0.r12.gabc
+  out=$(run)
+  check "$shell: Qt upgrade with a matching KConfig snapshot needs plain releases" \
+    grep -qF 'the login check accepts only plain release numbers' <<<"$out"
+  check "$shell: matching KConfig snapshot: no Qt rebuild" [ "${out#*rebuild}" = "$out" ]
+  printf 'kf=6.32.0\nqt=6.11.2.r12.gabc\n' >"$REC/style"
+  versions 6.8.4 6.8.4 6.11.2.r12.gabc 6.32.0
+  check "$shell: identical Qt snapshot alone: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.2.r12.gabc 6.33.0
+  check "$shell: compatible KConfig upgrade with a matching Qt snapshot: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.2.r12.gabc 6.31.0
+  out=$(run)
+  check "$shell: older KConfig with a matching Qt snapshot needs plain releases" \
+    grep -qF 'the login check accepts only plain release numbers' <<<"$out"
+  check "$shell: matching Qt snapshot: no KConfig rebuild" [ "${out#*rebuild}" = "$out" ]
+
+  # A mismatch in one dependency is not enough to give advice without the other.
+  printf 'qt=6.11.2\n' >"$REC/style"
+  printf 'qt6-base 6.11.3-1\n' >"$BASE/bin/versions"
+  check "$shell: Qt upgrade, both KConfig versions missing: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.3 6.32.0
+  check "$shell: Qt upgrade, no recorded KConfig: silent" [ -z "$(run)" ]
+  records
+  printf 'qt6-base 6.11.3-1\n' >"$BASE/bin/versions"
+  check "$shell: Qt upgrade, no installed KConfig: silent" [ -z "$(run)" ]
+  printf 'kconfig 6.32.0-1\n' >>"$BASE/bin/versions"
+  check "$shell: complete versions restore the Qt rebuild advice" \
+    grep -qF 'yay -S --rebuild plasma-fusion-style' <<<"$(run)"
+
+  printf 'kf=6.32.0\n' >"$REC/style"
+  printf 'kconfig 6.31.0-1\n' >"$BASE/bin/versions"
+  check "$shell: older KConfig, both Qt versions missing: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.2 6.31.0
+  check "$shell: older KConfig, no recorded Qt: silent" [ -z "$(run)" ]
+  : >"$REC/style"
+  check "$shell: both style record fields missing: silent" [ -z "$(run)" ]
+  records
+  printf '%s\n' 'kwin 1:6.8.4-2' 'kdecoration 6.8.4-1' >"$BASE/bin/versions"
+  check "$shell: both installed style versions missing: silent" [ -z "$(run)" ]
+  printf 'kconfig 6.31.0-1\n' >"$BASE/bin/versions"
+  check "$shell: older KConfig, no installed Qt: silent" [ -z "$(run)" ]
+  printf '%s\n' 'kwin 1:6.8.5-2' 'kdecoration 6.8.5-1' >>"$BASE/bin/versions"
+  out=$(run)
+  check "$shell: incomplete style inputs: decoration still named" \
+    grep -q '^plasma-fusion-decoration was built against' <<<"$out"
+  check "$shell: incomplete style inputs: navigation still named" \
+    grep -q '^plasma-fusion-navigation was built against' <<<"$out"
+  check "$shell: incomplete style inputs: no style notice" [ "${out#*plasma-fusion-style}" = "$out" ]
+
   versions 6.8.4 6.8.4 6.11.2 5.116.0
   check "$shell: KConfig 5: names the widget style" grep -qx \
     'plasma-fusion-style was built against kconfig 6.32.0, 5.116.0 is installed:' <<<"$(run)"
@@ -134,9 +220,15 @@ for shell in "${shells[@]}"; do
   out=$(run)
   check "$shell: KConfig 7: names the widget style" grep -qx \
     'plasma-fusion-style was built against kconfig 6.32.0, 7.0.0 is installed:' <<<"$out"
-  check "$shell: KConfig 7: a rebuild, not a KConfig update" \
-    grep -qx '  rebuild it (for example yay -S --rebuild plasma-fusion-style); until then the' \
-    <<<"$out"
+  check "$shell: KConfig 7: names the required series" \
+    grep -qF 'KDE Frameworks 6.32.0 or a later 6.x release' <<<"$out"
+  check "$shell: KConfig 7: no rebuild advice" [ "${out#*rebuild}" = "$out" ]
+  for kf in 5.116.0 7.0.0 6.34.0.r12.gabc123; do
+    versions 6.8.4 6.8.4 6.11.3 "$kf"
+    out=$(run)
+    check "$shell: a Qt upgrade cannot hide KConfig $kf" grep -qF "kconfig 6.32.0, $kf" <<<"$out"
+    check "$shell: no rebuild for Qt with KConfig $kf" [ "${out#*rebuild}" = "$out" ]
+  done
 
   versions 6.8.4 6.8.4 6.11.3 6.31.0
   out=$(run)

@@ -149,6 +149,8 @@ check "greeter-apply: two newer KDE Frameworks versions keep PlasmaFusion" \
   [ "$(greeter_kf list-newer 6.32.0,6.33.0)" = PlasmaFusion ]
 check "greeter-apply: two KDE Frameworks versions, one older, fall back to Breeze" \
   [ "$(greeter_kf list-older 6.31.0,6.33.0)" = Breeze ]
+check "greeter-apply: an oversized KF component after a newer minor keeps Breeze" \
+  [ "$(greeter_kf range 6.33.9223372036854775808)" = Breeze ]
 
 # 2c3. The same through the package probes (no PF_GREETER_*_VERSION): every KConfig version the
 # database reports counts. Fake rpm and nix-store tools; SYSBIN has none of the real ones.
@@ -524,6 +526,8 @@ check "fusion-config: two newer KDE Frameworks versions keep PlasmaFusion" \
   [ "$(fc_kf list-newer 6.32.0,6.33.0)" = PlasmaFusion ]
 check "fusion-config: two KDE Frameworks versions, one older, fall back to Breeze" \
   [ "$(fc_kf list-older 6.31.0,6.33.0)" = Breeze ]
+check "fusion-config: an oversized KF major cannot wrap to 6" \
+  [ "$(fc_kf range 18446744073709551622.32)" = Breeze ]
 fc_probe() { # NAME BIN: widgetStyle after apply_widget_style, versions from the tools in BIN
   local h=$BASE/home-fc-probe-$1 rc=0
   fc_record
@@ -550,6 +554,36 @@ check "fusion-config: rpm reports KConfig 6.33.0 and 6.31.0: Breeze" \
 check "fusion-config: a Nix closure with KConfig 6.33.0 and 6.31.0: Breeze" \
   [ "$(fc_probe nix-two "$KF_NIX2")" = Breeze ]
 
+# The package probes must pass both versions to kf_at_least, even when the major is padded
+# or too large to compare. Unrelated releases before KF6 do not count.
+kf_pair() { # FIRST SECOND EXPECTED-STYLE
+  local bin=$BASE/kf-pair-$2 db
+  mkdir -p "$bin/dpkg" "$bin/nix"
+  cat >"$bin/dpkg/dpkg-query" <<EOF
+#!/bin/bash
+printf '%s\n' 'installed qt6-base=6.12.1+dfsg-1' 'installed kconfig=05.116.0-1' \
+  'installed kconfig=4.14.0-1' 'installed kf6-kconfig=1:$1-1' 'installed kf6-kconfig=1:$2-2'
+EOF
+  cat >"$bin/nix/nix-store" <<EOF
+#!/bin/bash
+printf '%s\n' /nix/store/11111111111111111111111111111111-qtbase-6.12.1 \
+  /nix/store/22222222222222222222222222222222-kconfig-05.116.0 \
+  /nix/store/33333333333333333333333333333333-kconfig-4.14.0 \
+  /nix/store/44444444444444444444444444444444-kconfig-$1 \
+  /nix/store/55555555555555555555555555555555-kconfig-$2-dev
+EOF
+  chmod +x "$bin/dpkg/dpkg-query" "$bin/nix/nix-store"
+  for db in dpkg nix; do
+    check "greeter-apply: $db: $1 and $2 alongside KF4 and KF5: $3" \
+      [ "$(greeter_probe "$db-$2" "$bin/$db")" = "$3" ]
+    check "fusion-config: $db: $1 and $2 alongside KF4 and KF5: $3" \
+      [ "$(fc_probe "$db-$2" "$bin/$db")" = "$3" ]
+  done
+}
+kf_pair 06.32.0 006.33.0 PlasmaFusion
+kf_pair 6.33.0 06.31.0 Breeze
+kf_pair 6.33.0 18446744073709551622.32 Breeze
+
 # 3h. kf_at_least itself: numeric, same major version, every listed version, plain numbers only;
 # and the same function in the login check, fusion-config.sh and greeter-apply.sh.
 kf_cases() { # BUILT INSTALLED yes|no ...
@@ -567,6 +601,25 @@ check "kf_at_least: another major version, a version that is not a plain one, no
   6.32.0 7.0.0 no 6.32.0 5.116.0 no 6.32.0 6.32.0+ds no 6.32.0 "" no x 6.32.0 no
 check "kf_at_least: every installed version of a list" kf_cases \
   6.32.0 6.32.0,6.33.0 yes 6.32.0 6.33.0,6.31.0 no
+check "kf_at_least: leading zeros are decimal, including at the signed limit" kf_cases \
+  6.32.0 000000000000000000000006.032 yes 6.08 06.09,6.8.0 yes \
+  6.9223372036854775806 6.09223372036854775807 yes 6.9223372036854775807 6.9223372036854775806 no
+check "kf_at_least: empty list entries are not releases" kf_cases \
+  6.32 6.33, no 6.32 6.33,,6.34 no
+
+# The login notice distinguishes a range error from an ordinary mismatch. Neither the login
+# check nor the independent setup and greeter callers should get shell diagnostics.
+kf_range() { # BUILT INSTALLED
+  local out rc=0
+  out=$(bash -c '. "$1"; kf_at_least "$2" "$3"' _ "$FC_LIB" "$1" "$2" 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [ -z "$out" ]
+}
+check "kf_at_least: oversized major" kf_range 6.32 18446744073709551622.32
+check "kf_at_least: oversized build component" kf_range 6.9223372036854775808 6.32
+check "kf_at_least: oversized component after a decisive difference" \
+  kf_range 6.32 6.33.9223372036854775808
+check "kf_at_least: oversized component in a later list entry" \
+  kf_range 6.32 6.33,6.18446744073709551648
 for f in tools/device/fusion-config.sh tools/system/greeter-apply.sh; do
   check "kf_at_least: the same function in the login check and $f" bash -c '
     diff <(sed -n "/^kf_at_least() {/,/^}/p" "$1") <(sed -n "/^kf_at_least() {/,/^}/p" "$2") &&
