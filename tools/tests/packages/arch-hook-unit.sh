@@ -122,6 +122,28 @@ for shell in "${shells[@]}"; do
   records
   versions 6.8.4 6.8.4 6.11.2 6.32
   check "$shell: KConfig 6.32 for a 6.32.0 build: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.2 000000000000000000000006.032
+  check "$shell: leading zeros are decimal and do not limit the range" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.2 6.9223372036854775807
+  check "$shell: largest signed 64-bit component: silent" [ -z "$(run)" ]
+
+  # An out-of-range part used to fail both comparisons, counting as equal.
+  for kf in 6.9223372036854775808 18446744073709551622.32 6.33.9223372036854775808; do
+    versions 6.8.4 6.8.4 6.11.2 "$kf"
+    out=$(run 2>"$BASE/kf.err")
+    check "$shell: $kf: no shell diagnostics" [ ! -s "$BASE/kf.err" ]
+    check "$shell: $kf: out-of-range KConfig holds the style" grep -qF 'out of range' <<<"$out"
+    check "$shell: $kf: no rebuild advice" [ "${out#*rebuild}" = "$out" ]
+  done
+  printf 'kf=6.9223372036854775808\nqt=6.11.2\n' >"$REC/style"
+  versions 6.8.4 6.8.4 6.11.2 6.32.0
+  out=$(run 2>"$BASE/kf.err")
+  check "$shell: oversized build: no shell diagnostics" [ ! -s "$BASE/kf.err" ]
+  check "$shell: oversized build: not taken as 6.32" grep -qF 'out of range' <<<"$out"
+  versions 6.8.4 6.8.4 6.11.2 6.9223372036854775808
+  check "$shell: identical oversized versions still cannot be checked" \
+    grep -qF 'out of range' <<<"$(run)"
+  records
   versions 6.8.4 6.8.4 6.11.2 6.34.0.r12.gabc123
   out=$(run)
   check "$shell: a KConfig version that is not a plain number: names the style" grep -qx \

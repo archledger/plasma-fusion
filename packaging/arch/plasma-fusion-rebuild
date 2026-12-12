@@ -16,18 +16,24 @@ plain() { case $1 in '' | .* | *. | *..* | *[!0-9.]*) return 1 ;; esac; }
 # kf_usable BUILT INSTALLED: the login check's kf_at_least for one installed version, in POSIX sh:
 # both plain, the same major version, and not an earlier release; parts compare as numbers (06 is
 # 6) and a missing part is 0 (6.32 is 6.32.0). pacman's vercmp orders 6.32 before 6.32.0.
+# Return 2 for a part outside the shell's integer range, even after a decisive earlier part.
 kf_usable() {
   plain "$1" && plain "$2" || return 1
+  for v in "$@"; do
+    while :; do
+      [ "${v%%.*}" -ge 0 ] 2>/dev/null || return 2
+      case $v in *.*) v=${v#*.} ;; *) break ;; esac
+    done
+  done
   b=$1 n=$2
   [ "${n%%.*}" -eq "${b%%.*}" ] || return 1
-  while [ -n "$b$n" ]; do
+  while :; do
     [ "${n%%.*}" -gt "${b%%.*}" ] && return 0
-    [ "${n%%.*}" -lt "${b%%.*}" ] && return 1
+    [ "${n%%.*}" -eq "${b%%.*}" ] || return 1
     case $b in *.*) b=${b#*.} ;; *) b=0 ;; esac
     case $n in *.*) n=${n#*.} ;; *) n=0 ;; esac
     [ "$b$n" != 00 ] || return 0
   done
-  return 0
 }
 changed() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ]; }
 records=$root/usr/share/plasma-fusion/built-against
@@ -52,15 +58,21 @@ qt=$(sed -n 's/^qt=//p' "$f" | head -n 1)
 kf=$(sed -n 's/^kf=//p' "$f" | head -n 1)
 live_qt=$(upstream qt6-base)
 live_kf=$(upstream kconfig)
+kf_result=0
+if [ -n "$kf" ] && [ -n "$live_kf" ]; then
+  kf_usable "$kf" "$live_kf" || kf_result=$?
+fi
 if changed "$qt" "$live_qt" && ! plain "$live_qt"; then
   pkg=qt6-base built=$qt now=$live_qt advice=plain
+elif [ "$kf_result" = 2 ]; then
+  pkg=kconfig built=$kf now=$live_kf advice=range
 elif changed "$kf" "$live_kf" && ! plain "$live_kf"; then
   pkg=kconfig built=$kf now=$live_kf advice=plain
-elif changed "$kf" "$live_kf" && plain "$kf" && ! [ "${kf%%.*}" -eq "${live_kf%%.*}" ] 2>/dev/null; then
+elif changed "$kf" "$live_kf" && plain "$kf" && [ "${kf%%.*}" -ne "${live_kf%%.*}" ]; then
   pkg=kconfig built=$kf now=$live_kf advice=major
 elif changed "$qt" "$live_qt"; then
   pkg=qt6-base built=$qt now=$live_qt advice=rebuild
-elif changed "$kf" "$live_kf" && ! kf_usable "$kf" "$live_kf"; then
+elif changed "$kf" "$live_kf" && [ "$kf_result" != 0 ]; then
   pkg=kconfig built=$kf now=$live_kf advice=rebuild
   plain "$kf" && advice=older
 else
@@ -69,6 +81,7 @@ fi
 echo "plasma-fusion-style was built against $pkg $built, $now is installed:"
 case $advice in
   plain) echo "  the login check accepts only plain release numbers for Qt and KDE Frameworks. The" ;;
+  range) echo "  a KDE Frameworks version number is out of range. The" ;;
   major) echo "  the style needs KDE Frameworks $kf or a later ${kf%%.*}.x release. The" ;;
   older)
     echo "  update the system to KDE Frameworks $kf or later, or rebuild it"

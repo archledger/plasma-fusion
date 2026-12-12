@@ -155,10 +155,12 @@ not) from the installed Qt version and nothing else: `6.11.2+really6.11.1` (a do
 of two installed Qt versions still never match (case `s9`). KDE Frameworks are a minimum, not an
 exact match (#300): KDE keeps their binary compatibility within a major version, and the style
 links only their public libraries, so a later release runs it (`kf_at_least`; cases `s10` and
-`s15`; the reasons in `docs/parts/style-cpp.md`, "Version rule"). The same comparisons are in
-`fusion-config.sh` (`config-keys-unit.sh`, `gate_style_test.sh`) and in `greeter-apply.sh`'s
-plasma-login-manager probe, whose dpkg probes also keep every installed version, so Qt's binaries
-at two versions mid-upgrade keep Breeze there too.
+`s15`; the reasons in `docs/parts/style-cpp.md`, "Version rule"). Before comparing, the login
+check verifies that every decimal part of the recorded and installed KDE Frameworks versions
+fits the shell's integer range. An out-of-range number keeps Breeze and the notice says why.
+`fusion-config.sh` (`config-keys-unit.sh`, `gate_style_test.sh`) and `greeter-apply.sh` use
+the same release comparison for setup and plasma-login-manager. Their dpkg probes also keep
+every installed version, so Qt's binaries at two versions mid-upgrade keep Breeze there too.
 
 A part switched off because of the Global Theme is switched off once: if the user turns it on
 again under that theme (for example snap layouts under Breeze), it stays on. Parts held off because
@@ -259,10 +261,10 @@ login, then a newer KDE Frameworks that keeps the style and an older one that do
 unreadable record and a matching rebuild), `s11` (a Plasma-only update asks no package database for
 KDE Frameworks), `s12` (only the style held while the versions still have to be recorded), `s13`
 (pacman), `s14` (an untested series) and the last checks of `s9` (dpkg: two Qt versions, `+really`),
-`s15` (different or mixed KDE Frameworks majors), `s16` (two KConfig versions through the rpm,
-dpkg and Nix probes), `s17` (older KConfig on pacman and dpkg, other major and snapshot on
-pacman). `tools/tests/packages/arch-hook-unit.sh` tests the pacman hook, and `arch.sh` runs the
-installed hook against Arch's own database.
+`s15` (different or mixed KDE Frameworks majors, decimal padding and integer limits), `s16`
+(two KConfig versions through the rpm, dpkg and Nix probes), `s17` (older KConfig on pacman and
+dpkg, other major and snapshot on pacman). `tools/tests/packages/arch-hook-unit.sh` tests the
+pacman hook, and `arch.sh` runs the installed hook against Arch's own database.
 
 A change to how the check compares a part's built-against record, such as #301's KDE Frameworks
 minimum for the style, changes that part's row of `packaging/arch/full-repo/records.tsv` (the full

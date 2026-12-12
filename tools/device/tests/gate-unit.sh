@@ -1488,6 +1488,24 @@ export PF_GATE_KF_VERSION=6.31.0
 gate login
 check "s15: a leading zero in the major version: still a KDE Frameworks update" grep -qF \
   'until KDE Frameworks 06.32.0 or later is installed.' "$H/.local/state/plasma-fusion/gate/notify"
+
+# 2^64 + 6 or + 32 used to wrap to the build's major or minor. Check the entire input, including
+# parts after the first difference and the other versions in a list.
+s15_kf() { # BUILT INSTALLED EXPECTED-STYLE
+  printf 'kf=%s\nqt=6.11.2\n' "$1" >"$REC"
+  PF_GATE_KF_VERSION=$2 gate login 2>"$BASE/s15.err"
+  check "s15: $1 with $2: login exits cleanly" test "$?" = 0 -a ! -s "$BASE/s15.err"
+  check "s15: $1 with $2: $3" [ "$(keff kdeglobals KDE widgetStyle)" = "$3" ]
+}
+s15_kf 6.32.0 000000000000000000000006.032 PlasmaFusion
+s15_kf 6.32.0 18446744073709551622.32 Breeze
+s15_kf 6.32.0 6.18446744073709551648 Breeze
+s15_kf 6.32.0 6.33.9223372036854775808 Breeze
+s15_kf 6.32.0 6.33,6.18446744073709551648 Breeze
+check "s15: out-of-range parts are not an older release" grep -qF 'out of range' "$N"
+s15_kf 6.9223372036854775808 6.32 Breeze
+s15_kf 6.08 6.09 PlasmaFusion
+s15_kf 6.9223372036854775806 6.9223372036854775807 PlasmaFusion
 unset PF_GATE_KF_VERSION
 XDGDATA=
 

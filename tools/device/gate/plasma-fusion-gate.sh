@@ -566,11 +566,11 @@ STYLE_OK=1
 # cannot run (kf_at_least; the notification says so): which of them, the version the style was
 # built for, and the installed version or list.
 # Leave LIVE empty for non-plain versions: no build records Debian's 6.11.2+really6.11.1.
-STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE=''
+STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE='' STYLE_ABI_RANGE=0
 style_abi_ok() { # [qt]: compare Qt only, from the versions already read (no package query)
   local rec line built_kf='' built_qt='' live_kf='' live_qt='' ver_re='^[0-9]+(\.[0-9]+)*$'
   local list_re='^[0-9]+(\.[0-9]+)*(,[0-9]+(\.[0-9]+)*)*$'
-  STYLE_ABI_WHY='' STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE=''
+  STYLE_ABI_WHY='' STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE='' STYLE_ABI_RANGE=0
   if ! style_record; then
     STYLE_ABI_WHY="built-against/style record is missing"
     return 1
@@ -619,13 +619,27 @@ style_abi_ok() { # [qt]: compare Qt only, from the versions already read (no pac
     STYLE_ABI_WHY="installed KF version could not be determined"
     return 1
   fi
-  if ! kf_at_least "$built_kf" "$live_kf"; then
-    STYLE_ABI_WHY="style needs KF $built_kf or a later ${built_kf%%.*}.x, installed KF is $live_kf"
-    STYLE_ABI_NAME="KDE Frameworks" STYLE_ABI_BUILT=$built_kf
-    [[ $live_kf =~ $list_re ]] && STYLE_ABI_LIVE=$live_kf
-    return 1
+  if [[ $live_kf =~ $list_re ]]; then
+    # Arithmetic wraps silently. The test builtin checks the decimal range, including parts
+    # the comparison would skip after finding an earlier difference.
+    local part
+    local -a parts
+    IFS=., read -r -a parts <<<"$built_kf,$live_kf"
+    for part in "${parts[@]}"; do
+      [ "$part" -ge 0 ] 2>/dev/null || { STYLE_ABI_RANGE=1; break; }
+    done
+    if [ "$STYLE_ABI_RANGE" = 0 ]; then
+      kf_at_least "$built_kf" "$live_kf" && return 0
+      STYLE_ABI_LIVE=$live_kf
+    fi
   fi
-  return 0
+  STYLE_ABI_NAME="KDE Frameworks" STYLE_ABI_BUILT=$built_kf
+  if [ "$STYLE_ABI_RANGE" = 1 ]; then
+    STYLE_ABI_WHY="KF version out of range: built for $built_kf, installed KF is $live_kf"
+  else
+    STYLE_ABI_WHY="style needs KF $built_kf or a later ${built_kf%%.*}.x, installed KF is $live_kf"
+  fi
+  return 1
 }
 
 desktop_installed() {
@@ -1329,7 +1343,9 @@ queue_notification() {
   [ -z "$RECORD" ] || body+="Plasma Fusion cannot tell which Plasma it was checked with ($RECORD). "
   [ -z "$UNTESTED" ] || body+="This Plasma Fusion version was not tested with Plasma $UNTESTED. "
   [ -z "$LOCKWHY" ] || body+="${LOCKWHY^}. "
-  if [ "$style" = 1 ] && [ -z "$STYLE_ABI_LIVE" ]; then
+  if [ "$style" = 1 ] && [ "$STYLE_ABI_RANGE" = 1 ]; then
+    body+="A KDE Frameworks version number is out of range. "
+  elif [ "$style" = 1 ] && [ -z "$STYLE_ABI_LIVE" ]; then
     body+="For the widget style, the login check accepts only plain release numbers for "
     body+="$STYLE_ABI_NAME. "
   elif [ "$style" = 1 ]; then
