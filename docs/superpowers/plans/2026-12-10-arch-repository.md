@@ -2401,16 +2401,24 @@ archledger/plasma-fusion-full-arch (new):
        in its database and the latest fork Arch status no longer approves C. The lane
        cannot retest C. This exception permits only a Build, never promotion.
 
-     For a fork update at live's three commits, apply rule 7 only to the highest set number
-     with a verified binding for those commits and both tag inputs. Defer recovery while
-     rule 7a has a record move pending in the same database, including the run that promotes
-     it. Recheck against refreshed live. A current replacement above live waits for its
-     own approvals.
+     First filter for the recovery conditions above. For each combination of three commits
+     and both tag inputs, take the highest set number **among those needing recovery**.
+     Emit one `Build(candidate)` with those inputs, target `extra`, and `Report(relane-<set>)`
+     unless a newer set covers the request or rule 2a already requests that relink.
+     Qualify the new set through the lanes again.
 
-     Emit `Build(candidate)` from C's three commits and both tag inputs, target `extra`,
-     and `Report(relane-<set>)`, unless a newer candidate above live (if present) with
-     `artifact_ok` true matches those commits and tag inputs. Qualify the new set through
-     the lanes again.
+     For rules 7 and 8, S **covers** a request only if it matches those commits and both
+     tag inputs and meets rule 2a's suppression checks: verified binding, `artifact_ok[S.set]`
+     true, `S.set > live.set` when live exists, current in its own database or approved,
+     and otherwise eligible under rule 2. A current S may await approval; first selection
+     is required only for promotion. In these two rules alone, an otherwise qualifying
+     testing or beta set still covers the request while waiting solely for `[extra]`
+     (`behind`, no `past`). Such a wait does not itself trigger recovery. An unrelated
+     resolution failure or stale record disqualifies S.
+
+     For a fork update at live's three commits, defer both recovery and discovery while
+     rule 7a has a record move pending in the same database, including the run that promotes
+     it. Recheck against refreshed live.
 
      Displacement alone never triggers a build. Rule 2 can still promote an
      approved noncurrent set from its artifact. An approved set with `past` link gaps is
@@ -2478,8 +2486,8 @@ archledger/plasma-fusion-full-arch (new):
      `kwin_tag` from its name before looking for a manifest. Use the current branch head,
      the Plasma Fusion commit (verified live's, else verified `pf_release`), `recipes_ref`
      and both intended tag inputs, including absent versus supplied `pf_tag`. Emit
-     `Build(candidate)` unless a candidate with `artifact_ok` true matches those three
-     commits and both tag inputs or rule 7 requests or defers their relane against `extra`.
+     `Build(candidate)` unless a set covers the request under rule 7, rule 2a already
+     requests the relink, or rule 7 requests or defers recovery for those inputs.
      Apply rule 9 to that request without falling back to a discovery build.
      `same_sources` compares commits only and cannot decide this alone.
      - Only a branch whose version `X.Y.Z.pfN` is newer (vercmp) than live's kwin-fusion
@@ -2667,7 +2675,19 @@ archledger/plasma-fusion-full-arch (new):
   - `test_relane_ignores_an_unbound_successor`: a newer matching snapshot lacks a binding.
     With the branch gone, expect the binding report and rule 7's one `extra` request and
     relane report from the older verified, expired C. Repeat with a green matching branch:
-    no second Build. A queued request or an available verified replacement stops redispatch.
+    no second Build. A queued request or a replacement covering it stops redispatch.
+  - `test_untestable_replacement_does_not_suppress_relane`: live is 157. Newer fork set
+    158 has a verified binding, both owner tags and an expired upload. Matching 160 has
+    an available verified upload but is replaced and unapproved. With a green matching
+    branch and an older expired match, expect only `[Build(candidate, 158's inputs,
+    target extra), Report(relane-158)]`. Repeat at live's three commits with a newer fork
+    tag. Without the expired sets, discovery alone requests one build.
+    Make 160 current awaiting approval or approved noncurrent: if otherwise eligible,
+    no Build or relane report, including while testing is only `behind`. Once links match,
+    approved 160 promotes. With 160 current but unapproved, an unrelated resolution failure
+    or stale record restores the request for 158. With `past` links instead, expect only
+    rule 2a's relink. A queued recovery or current qualifying replacement prevents
+    redispatch. Without live, no promotion without explicit selection.
   - `test_bad_binding_needs_trusted_reentry`: with neither live nor a trusted floor, or with
     the branch deleted and no verified request, expect only the binding report with explicit
     dispatch instructions. A changed green head above live builds only its own request.
@@ -2701,7 +2721,8 @@ archledger/plasma-fusion-full-arch (new):
   - `test_same_commit_fork_update_relanes`: lose pf2's bound upload and statuses with
     both owner tags verified. Even a higher-numbered pf1 at the same commits cannot suppress
     the one pf2 `extra` request and relane report. A verified available pf2 replacement
-    stops redispatch and needs both lanes. It cannot hold a pf1 record move.
+    that covers the request stops redispatch and needs both lanes. It cannot hold a pf1
+    record move.
     Repeat with the verified pf2 upload **still available** and a matching green branch:
     1. Live is pf1-157. Approved pf2-160 at the same commits links testing's newer
        `kdecoration`. While `[extra]` is behind, rule 7a builds pf1-161 in testing.
