@@ -47,6 +47,12 @@ case "$cmd" in
           stalled) command -p sleep 5; echo '{"type":"a(ssssuu)","data":[[]]}' ;;
           malformed) echo '{"type":"a(ssssuu)","data":[]}'; exit 0 ;;
           badmode) echo '{"type":"a(ssssuu)","data":[[["shutdown","APT","Installing packages",null,0,123]]]}' ;;
+          unknownmode) echo '{"type":"a(ssssuu)","data":[[["sleep","Locker","Saving","unknown",1000,9]]]}' ;;
+          weak|weakrefused) echo '{"type":"a(ssssuu)","data":[[["shutdown","Editor","Saving","block-weak",1000,9]]]}' ;;
+          mixed) echo '{"type":"a(ssssuu)","data":[[
+            ["shutdown","Editor","Saving","block-weak",1000,9],
+            ["sleep:shutdown","APT","Installing packages","block",0,123]
+          ]]}' ;;
           blocked) echo '{"type":"a(ssssuu)","data":[[["shutdown:sleep","APT","Installing packages","block",0,123]]]}' ;;
           *) echo '{"type":"a(ssssuu)","data":[[["sleep","Locker","shutdown","block",0,5],["shutdown","Power","Saving","delay",1000,8]]]}' ;;
         esac ;;
@@ -57,6 +63,7 @@ case "$cmd" in
       'sudo systemctl reboot')
         if [ "$boot" = 0 ]; then
           case "$FAULT" in
+            weakrefused) echo 'Reboot denied by policy' >&2; exit 1 ;;
             refused) echo 'request received'; echo 'Operation denied due to active block inhibitor' >&2; exit 1 ;;
             sameboot) exit 0 ;;
             lost) exit 255 ;;
@@ -145,9 +152,10 @@ class SddmTest(unittest.TestCase):
             Image.new("RGB", (1280, 800), (40, 100, 140)).save(home / "stock.png")
             monitor = Monitor(home / "vms/test/mon.sock")
             monitor.start()
+            short_wait = fault in ("blocked", "stalled", "weak", "weakrefused", "mixed")
             result = subprocess.run(["bash", str(root / "sddmtest.sh"), "test", "copr"], capture_output=True, timeout=30,
                                     text=True, env={**os.environ, "PF_VM_HOME": directory, "PF_PUBLIC": "1",
-                                                    "FAULT": fault, "PF_VM_INHIBITOR_TIMEOUT": "1" if fault in ("blocked", "stalled") else "15",
+                                                    "FAULT": fault, "PF_VM_INHIBITOR_TIMEOUT": "1" if short_wait else "15",
                                                     "PF_VM_BOOT_TIMEOUT": "1" if fault in ("sameboot", "lost") else "15",
                                                     "PATH": str(root / "bin") + ":" + os.environ["PATH"]})
             monitor.server.close()
@@ -182,6 +190,26 @@ class SddmTest(unittest.TestCase):
         self.assertFalse(self.locked)
         self.assertFalse(self.preserved)
 
+    def test_weak_inhibitor_allows_plain_reboot(self):
+        result = self.run_lane("weak")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls.count("sudo systemctl reboot"), 3)
+        self.assertEqual(self.boots, 3)
+
+    def test_strong_inhibitor_still_blocks_after_weak_one(self):
+        self.assert_failed(self.run_lane("mixed"), "reboot failed (20-stock-greeter)")
+        self.assertIn("shutdown inhibitor timeout after 1 s", self.steps)
+        self.assertIn("APT", self.steps)
+        self.assertNotIn("Editor", self.steps)
+        self.assertNotIn("sudo systemctl reboot", self.calls)
+
+    def test_weak_inhibitor_does_not_hide_refusal(self):
+        self.assert_failed(self.run_lane("weakrefused"), "reboot failed (20-stock-greeter)")
+        self.assertIn("Reboot denied by policy", self.steps)
+        self.assertIn("reboot rc=1", self.steps)
+        self.assertEqual(self.calls.count("sudo systemctl reboot"), 1)
+        self.assertNotIn("shot", self.calls)
+
     def test_first_reboot_refused(self):
         self.assert_failed(self.run_lane("refused"), "reboot failed (20-stock-greeter)")
         self.assertIn("reboot rc=1", self.steps)
@@ -209,7 +237,8 @@ class SddmTest(unittest.TestCase):
     def test_unsafe_or_unknown_before_reboot(self):
         for fault, evidence in [("blocked", "shutdown inhibitor timeout after 1 s"),
                                 ("unreadable", "logind unavailable"), ("malformed", "invalid ListInhibitors"),
-                                ("badmode", "invalid ListInhibitors"), ("stalled", "timed out"),
+                                ("badmode", "invalid ListInhibitors"), ("unknownmode", "invalid ListInhibitors"),
+                                ("stalled", "timed out"),
                                 ("invalid", "invalid boot ID")]:
             with self.subTest(fault=fault):
                 self.assert_failed(self.run_lane(fault), "reboot failed (20-stock-greeter)")

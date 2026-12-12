@@ -63,7 +63,8 @@ def shutdown_blockers(output):
         what, who, why, mode, uid, pid = row
         if mode not in ("block", "block-weak", "delay") or not what:
             raise ValueError("unknown inhibitor mode or operation")
-        if mode != "delay" and "shutdown" in what.split(":"):
+        # A weak lock need not prevent root's plain reboot request. Let logind decide.
+        if mode == "block" and "shutdown" in what.split(":"):
             blockers.append(f"{who!r} (uid={uid}, pid={pid}, {what}, {mode}): {why!r}")
     return blockers
 
@@ -81,7 +82,7 @@ def wait_for_inhibitors(ssh, seconds):
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError(f"invalid ListInhibitors reply: {error}: {output}") from error
         if not blockers:
-            print("no shutdown blockers")
+            print("no strong shutdown blockers")
             return
         if blockers != previous:
             for holder in blockers:
