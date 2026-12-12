@@ -4,8 +4,9 @@
 #
 # Unit tests of fusion-config.sh's config writes that must keep a user's choice, against a
 # throw-away XDG_CONFIG_HOME: the key helpers (read_key, set_key, managed_key), the hot-corner
-# step, the on-screen keyboard step, workspace step and privacy migration are taken out as
-# they are and run with the real kreadconfig6 and kwriteconfig6 (KWin's D-Bus calls are stubbed). Test tooling only, not installed; never touches the caller's configuration.
+# step, tablet navigation, on-screen keyboard, workspaces and privacy migration are taken out
+# as they are and run with the real kreadconfig6 and kwriteconfig6 (KWin and the gate are
+# stubbed). Test tooling only, not installed; never touches the caller's configuration.
 #
 #   config-keys-unit.sh BASE
 #
@@ -162,6 +163,336 @@ case_ws() {
 case_ws "the missing named workspaces are created" unset "2 Media;3 Chat;"
 case_ws "dynamic workspaces off: the same" false "2 Media;3 Chat;"
 case_ws "dynamic workspaces on: none is created (the script would remove them again)" true ""
+
+# Run both the KWin step and the later deploy. A notification for the Enabled key would
+# itself ask KWin to load the effect, even without an explicit loadEffect call.
+NAV_STEP=$BASE/navigation.sh
+{
+  grep '^GATE_.*_\(NAME\|REL\)=' "$TOOL"
+  extract say die package_dir install_text
+  awk '
+    /^# Tablet navigation / { on = 1 }
+    /^# Snap-zone preview / { on = 0 }
+    /^# Esc, Tab and arrow keys / { on = 1 }
+    /^if \[ "\$WINDOWS_SET"/ { on = 0 }
+    /^# ---------- 8\. login check / { on = 1 }
+    /^notifications_unit_arg\(\)/ { exit }
+    on { print }' "$TOOL"
+} >"$NAV_STEP"
+cat >"$BASE/gate.sh" <<'EOF'
+set -euo pipefail
+case $* in
+  login) echo login >>"$HOME/events" ;;
+  "deploy --dry-run") echo dry >>"$HOME/events" ;;
+  deploy)
+    echo deploy >>"$HOME/events"
+    case $SCENARIO in
+      failed) exit 1 ;;
+      new-hold) printf 'navigation\tupdate\tkey\n' >"$HOME/gate/off" ;;
+      restored|deleted|restored-global|legacy-restored-global)
+        rm "$HOME/gate/off"
+        if [ "$SCENARIO" = restored ]; then
+          kwriteconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled true
+        fi ;;
+    esac ;;
+  navigation-version)
+    echo check >>"$HOME/events"
+    case $SCENARIO in
+      rejected) exit 1 ;;
+      malformed) echo 6.8.4-pf1 ;;
+      *) echo "$VERSION" ;;
+    esac ;;
+  *) exit 2 ;;
+esac
+EOF
+
+navigation_case() { # SCENARIO BEFORE EXPECTED-KWINRC LOAD-COUNT EVENTS [GLOBAL]
+  local scenario=$1 home=$BASE/nav-$1 got events load_count
+  mkdir -p "$home/gate" "$home/data" "$home/defaults"
+  cp "$BASE/gate.sh" "$home/gate/plasma-fusion-gate.sh"
+  case $scenario in
+    install-*)
+      mkdir -p "$home/data/plasma-fusion/gate"
+      cat >"$home/data/plasma-fusion/gate/plasma-fusion-gate.sh" <<'EOF'
+echo stale >>"$HOME/events"
+kwriteconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled true
+EOF
+      ;;
+  esac
+  if [ "$scenario" != absent ]; then
+    mkdir -p "$home/data/kwin/effects/plasmafusion_navigation"
+    : >"$home/data/kwin/effects/plasmafusion_navigation/metadata.json"
+  fi
+  [ "$2" = unset ] || printf '[Plugins]\nplasmafusion_navigationEnabled=%s\n' "$2" >"$home/kwinrc"
+  if [ "$#" = 6 ]; then
+    printf '[Plugins]\nplasmafusion_navigationEnabled=%s\n' "$6" >"$home/kdeglobals"
+  fi
+  case $scenario in
+    system-global|legacy-system-global)
+      printf '[Plugins]\nplasmafusion_navigationEnabled=no\n' >"$home/defaults/kdeglobals" ;;
+    locked-global|legacy-locked-global)
+      printf '[Plugins]\nplasmafusion_navigationEnabled[$i]=false\n' >"$home/defaults/kdeglobals" ;;
+  esac
+  case $scenario in
+    restored|deleted|restored-global|legacy-restored-global|held)
+      printf 'navigation\tupdate\tkey\n' >"$home/gate/off" ;;
+    unrelated) printf 'style\tupdate\tkey\n' >"$home/gate/off" ;;
+  esac
+  : >"$home/events"
+  got=$(env -i PATH="$PATH" HOME="$home" XDG_CONFIG_HOME="$home" XDG_CONFIG_DIRS="$home/defaults" \
+    XDG_DATA_DIRS="$home/data" SCENARIO="$scenario" bash -c '
+    set -euo pipefail
+    . "$1"
+    HERE=$HOME STATE=$HOME CONFIG=$HOME DATA=$HOME/data INSTALL= HELPER_DIRS=("$HOME")
+    DRY=0 CHANGES=0 PREV_VERSION=1 CONFIG_VERSION=2
+    case $SCENARIO in dry|install-dry|stub-dry) DRY=1 ;; esac
+    case $SCENARIO in match|older|first-*|legacy-first-*) PREV_VERSION=0 ;; esac
+    stub=$CONFIG/plasma-workspace/env/plasma-fusion-gate.sh
+    case $SCENARIO in
+      install-copy|install-dry) cp() { echo copy >>"$HOME/events"; return 1; } ;;
+      install-mode) chmod() { echo chmod >>"$HOME/events"; return 1; } ;;
+      install-move) mv() { echo move >>"$HOME/events"; return 1; } ;;
+      stub-generate) cat() { (( $# )) && command cat "$@"; } ;;
+      stub-tmp)
+        mkdir -p "$stub.tmp"
+        : >"$stub.tmp/keep" ;;
+      stub-link)
+        mkdir -p "${stub%/*}"
+        echo keep >"$HOME/other"
+        ln -s "$HOME/other" "$stub.tmp" ;;
+      stub-directory) mkdir -p "$stub" ;;
+      stub-old|stub-stage|stub-write|stub-chmod|stub-move|stub-dry)
+        mkdir -p "${stub%/*}"
+        echo "echo stale >>\"\$HOME/events\"" >"$stub" ;;
+    esac
+    case $SCENARIO in
+      stub-stage|stub-dry)
+        mktemp() {
+          if [[ ${!#} == "$stub".* ]]; then echo stage >>"$HOME/events"; return 1; fi
+          command mktemp "$@"
+        } ;;
+      stub-write)
+        printf() {
+          if [[ ${2-} == "# Plasma Fusion login check."* ]]; then
+            echo write-error >>"$HOME/events"
+            echo partial
+            return 1
+          fi
+          builtin printf "$@"
+        } ;;
+      stub-chmod)
+        chmod() {
+          if [[ ${!#} == "$stub".* ]]; then echo chmod >>"$HOME/events"; return 1; fi
+          command chmod "$@"
+        } ;;
+      stub-move)
+        mv() {
+          if [ "${!#}" = "$stub" ]; then echo move >>"$HOME/events"; return 1; fi
+          command mv "$@"
+        } ;;
+    esac
+    export VERSION=6.8.4
+    [ "$SCENARIO" != four ] || VERSION=6.8.4.1
+    systemctl() { :; }
+    system_data_path() { return 1; }
+    config_write() { echo notify >>"$HOME/events"; kwriteconfig6 "$@"; }
+    kreadconfig6() {
+      if [[ $SCENARIO == help-error && $1 == --help ]]; then
+        echo help-error >>"$HOME/events"
+        return 1
+      fi
+      if [[ $SCENARIO == combined-error && $* == *--include-globals* ]]; then
+        echo combined-error >>"$HOME/events"
+        echo "$UNSET"
+        return 1
+      fi
+      # A mismatched reader can read each file but cannot enforce policy across both.
+      if [[ $SCENARIO == legacy-* ]]; then
+        if [ "$1" = --help ]; then echo "--file --group --key --type --default"; return; fi
+        if [[ $* == *--include-globals* ]]; then echo unsupported >>"$HOME/events"; return 1; fi
+      fi
+      if [[ $SCENARIO == bool-error && $* == *plasmafusion_navigationEnabled* &&
+            $* == *"--type bool"* ]]; then
+        echo bool-error >>"$HOME/events"
+        return 2
+      fi
+      if [[ $SCENARIO == read-error-* && $* == *plasmafusion_navigationEnabled* &&
+            ! -e $HOME/read-failed ]]; then
+        : >"$HOME/read-failed"
+        echo read-error >>"$HOME/events"
+        return 1
+      fi
+      command kreadconfig6 "$@"
+    }
+    kwriteconfig6() {
+      echo write >>"$HOME/events"
+      [ "$SCENARIO" = ignored ] || command kwriteconfig6 "$@"
+    }
+    expected_owner=:1.42
+    [ "$SCENARIO" != departed ] || expected_owner=:1.73
+    bus() {
+      case $* in
+        "call $expected_owner /Effects org.kde.kwin.Effects loadEffect s plasmafusion_navigation")
+          echo load >>"$HOME/events"
+          [ "$SCENARIO" != departed ] || return 1
+          if [ "$SCENARIO" = bad-load ]; then echo unexpected; else echo "b true"; fi ;;
+        *loadEffect*) echo "wrong-load:$2" >>"$HOME/events" ;;
+      esac
+    }
+    bus_json() {
+      local dbus=org.freedesktop.DBus
+      case $* in
+        "call $dbus /org/freedesktop/DBus $dbus GetNameOwner s org.kde.KWin")
+          echo owner >>"$HOME/events"
+          local name=$expected_owner type=s
+          case $SCENARIO in
+            no-owner) return 1 ;;
+            well-known) name=org.kde.KWin ;;
+            bad-owner) name=:1..42 ;;
+            long-owner) name=:1.$(printf "%0253d" 42) ;;
+            wrong-type) type=o ;;
+            two-owners) name=":1.42\",\":1.43" ;;
+            bad-data) echo "{\"type\":\"s\",\"data\":{\":1.42\":0}}"; return ;;
+          esac
+          printf "%s\n" "{\"type\":\"$type\",\"data\":[\"$name\"]}"
+          [ "$SCENARIO" != failed-owner ]
+          return ;;
+        "call $expected_owner /KWin org.kde.KWin supportInformation") ;;
+        "call org.kde.KWin /KWin org.kde.KWin supportInformation")
+          echo "wrong-probe:$2" >>"$HOME/events" ;;
+        *) echo "wrong-probe:$2" >>"$HOME/events"; return 1 ;;
+      esac
+      echo probe >>"$HOME/events"
+      [ "$SCENARIO" != unavailable ] || return 1
+      local field="KWin version: $VERSION"
+      case $SCENARIO in
+        bad-probe) echo "{\"type\":\"s\",\"data\":{\"$field\":0}}"; return ;;
+        older) field="KWin version: 6.8.3" ;;
+        missing) field="KWin compile version: $VERSION" ;;
+        suffix) field="$field-pf1" ;;
+        duplicate) field="$field\\nKWin version: 6.8.3" ;;
+      esac
+      local info="Version\\n=======\\n$field\\nQt Version: 6.12.1\\n"
+      printf "%s\n" "{\"type\":\"s\",\"data\":[\"$info\"]}"
+      [ "$SCENARIO" != failed-reply ]
+    }
+    # Seed an exact stub with the real installer, stopping before it writes the key.
+    case $SCENARIO in
+      stub-unchanged|stub-mode)
+        (SCENARIO=failed; . "$2" >/dev/null)
+        : >"$HOME/events"
+        mktemp() { echo stage >>"$HOME/events"; return 1; }
+        if [ "$SCENARIO" = stub-mode ]; then
+          chmod 0600 "$stub"
+          chmod() { echo chmod >>"$HOME/events"; return 1; }
+        fi ;;
+    esac
+    . "$2" >"$HOME/notes"
+    case $SCENARIO in
+      stub-tmp) test -f "$stub.tmp/keep" ;;
+      stub-link)
+        test "$(readlink "$stub.tmp")" = "$HOME/other"
+        test "$(cat "$HOME/other")" = keep ;;
+    esac
+    case $SCENARIO in
+      older|unavailable|departed|bad-load) grep -q "next login" "$HOME/notes" ;;
+      stub-old|stub-unchanged|stub-dry|stub-tmp|stub-link) sh "$stub" ;;
+      override|global-off)
+        [[ ${UPGRADE_LOG[*]} == kept*plasmafusion_navigationEnabled* ]] ;;
+      unrelated) [[ ${UPGRADE_LOG[*]} == changed*plasmafusion_navigationEnabled* ]] ;;
+    esac
+    # Check for a newly written override independently of the effective value.
+    command kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled \
+      --default unset
+    ' _ "$LIB" "$NAV_STEP" 2>"$home/errors") || got="(error: $?)"
+  events=$(paste -sd " " "$home/events")
+  load_count=$(grep -cx load "$home/events" || true)
+  if [[ $scenario == install-* ]] && ! grep -qx 'plasmafusion_navigationEnabled=false' "$home/kwinrc"; then
+    got="preference overwritten"
+  fi
+  if [[ $scenario == stub-* && $3 == "(error: 1)" ]]; then
+    [ ! -e "$home/kwinrc" ] || got="preference written"
+    grep -q "plasma-fusion-gate.sh" "$home/errors" || got="missing stub error"
+    local stub=$home/plasma-workspace/env/plasma-fusion-gate.sh
+    case $scenario in
+      stub-stage|stub-write|stub-chmod|stub-move)
+        grep -q stale "$stub" || got="old stub lost" ;;
+    esac
+    if compgen -G "$stub.*" >/dev/null; then got="staging file left behind"; fi
+  fi
+  if [ "$got" = "$3" ] && [ "$load_count" = "$4" ] && [ "$events" = "$5" ]; then
+    PASS=$((PASS + 1)); echo "PASS navigation $scenario: key=$got load_count=$load_count"
+  else
+    FAIL=$((FAIL + 1))
+    echo "FAIL navigation $scenario: key=$got load_count=$load_count [$events], want $3 $4 [$5]"
+    cat "$home/errors"
+  fi
+}
+navigation_case failed unset unset 0 "deploy"
+navigation_case rejected unset unset 0 "deploy check"
+navigation_case malformed unset unset 0 "deploy check"
+navigation_case override false false 0 "deploy check"
+navigation_case read-error-off false false 0 "deploy check read-error"
+navigation_case read-error-on true true 0 "deploy check read-error"
+navigation_case ignored unset unset 0 "deploy check write"
+navigation_case dry unset unset 0 "dry"
+navigation_case absent unset unset 0 "deploy"
+navigation_case held true true 0 "deploy"
+navigation_case new-hold unset unset 0 "deploy"
+navigation_case deleted unset unset 0 "deploy check"
+navigation_case restored false true 1 "deploy check owner probe load"
+navigation_case unrelated unset true 1 "deploy check write owner probe load"
+for invalid in no-owner failed-owner well-known bad-owner long-owner wrong-type two-owners bad-data
+do
+  navigation_case "$invalid" unset true 0 "deploy check write owner"
+done
+for mismatch in older unavailable failed-reply bad-probe missing suffix duplicate; do
+  navigation_case "$mismatch" unset true 0 "deploy check write owner probe"
+done
+navigation_case match unset true 1 "deploy check write owner probe load"
+navigation_case departed unset true 1 "deploy check write owner probe load"
+navigation_case bad-load unset true 1 "deploy check write owner probe load"
+navigation_case four true true 1 "deploy check owner probe load"
+navigation_case manual-enable yes yes 1 "deploy check owner probe load"
+navigation_case manual-disable Off Off 0 "deploy check"
+navigation_case first-disabled NO NO 0 "deploy check"
+navigation_case first-enabled 1 1 1 "deploy check owner probe load"
+navigation_case first-global unset unset 0 "deploy check" false
+navigation_case system-global unset unset 0 "deploy check"
+navigation_case global-off unset unset 0 "deploy check" Off
+navigation_case global-on unset unset 1 "deploy check owner probe load" yes
+navigation_case local-off false false 0 "deploy check" true
+navigation_case local-on true true 1 "deploy check owner probe load" false
+navigation_case locked-global yes yes 0 "deploy check"
+navigation_case legacy-first-global unset unset 0 "deploy check unsupported" false
+navigation_case legacy-system-global unset unset 0 "deploy check unsupported"
+navigation_case legacy-global-off unset unset 0 "deploy check unsupported" Off
+navigation_case legacy-global-on unset unset 0 "deploy check unsupported" yes
+navigation_case legacy-local-off false false 0 "deploy check unsupported" true
+navigation_case legacy-local-on true true 0 "deploy check unsupported" false
+navigation_case legacy-locked-global yes yes 0 "deploy check unsupported"
+navigation_case legacy-missing unset unset 0 "deploy check unsupported"
+navigation_case legacy-restored-global unset unset 0 "deploy check unsupported" yes
+navigation_case combined-error unset unset 0 "deploy check combined-error" false
+navigation_case help-error unset unset 1 "deploy check owner probe load" true
+navigation_case bool-error unset unset 0 "deploy check bool-error" true
+navigation_case restored-global unset unset 1 "deploy check owner probe load" yes
+navigation_case install-copy false '(error: 1)' 0 "copy"
+navigation_case install-mode false '(error: 1)' 0 "chmod"
+navigation_case install-move false '(error: 1)' 0 "move"
+navigation_case install-dry false false 0 "dry"
+navigation_case stub-generate unset '(error: 1)' 0 ""
+navigation_case stub-tmp unset true 1 "deploy check write owner probe load login"
+navigation_case stub-link unset true 1 "deploy check write owner probe load login"
+navigation_case stub-stage unset '(error: 1)' 0 "stage"
+navigation_case stub-write unset '(error: 1)' 0 "write-error"
+navigation_case stub-chmod unset '(error: 1)' 0 "chmod"
+navigation_case stub-directory unset '(error: 1)' 0 ""
+navigation_case stub-move unset '(error: 1)' 0 "move"
+navigation_case stub-mode unset '(error: 1)' 0 "chmod"
+navigation_case stub-old unset true 1 "deploy check write owner probe load login"
+navigation_case stub-unchanged unset true 1 "deploy check write owner probe load login"
+navigation_case stub-dry unset unset 0 "dry stale"
 
 # Legacy privacy opt-outs are applied once, without enabling either notification option.
 migration_case() {

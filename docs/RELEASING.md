@@ -155,12 +155,15 @@ the installer from the draft's URL with `--dry-run` on one system.
 ## 6. After a KWin update in a distribution
 
 `plasma-fusion status` compares the navigation effect's build record with the installed KWin
-and the decoration's with the installed KDecoration (upstream versions, #194). A rebuild note
-does not mean the part is off. After an update the login check compares the installed versions
-with the last tested set. It reads neither of these two build records, so `plasma-fusion update`
-can restore both parts before a rebuild. The navigation effect can load but stays idle if the
-running KWin differs from the one it was built for or lacks the required offscreen opacity
-capability. Log out and back in to check the new KWin.
+and the decoration's with the installed KDecoration (upstream versions, #194). Read the login
+check's `switched off` list separately from the rebuild notes. A KDecoration mismatch is
+advisory. `plasma-fusion update` records the new versions on a tested series and can restore
+the decoration. It does not rebuild packages.
+
+Setup and login keep tablet navigation off unless its build record matches the installed KWin
+exactly, including the patch version. KWin's own edges remain available. Setup also requires a
+matching running KWin before requesting a live load. Log out and back in to check the new KWin.
+Even with a matching build, the effect stays idle on stock KWin without offscreen opacity.
 
 - Copr (`archledger/plasma-fusion`): the last release's source package again with its release
   raised, built once the new KWin is in Fedora's stable updates (the build root takes it from
@@ -187,10 +190,19 @@ capability. Log out and back in to check the new KWin.
   A stock KWin update alone does not require a navigation rebuild in the full project
   (`archledger/plasma-fusion-full`): it builds against the pinned fork. Fedora's KDecoration
   and Qt can still change. Check the decoration and widget style against those updates and
-  rebuild the full project's packages against the same pinned KWin when needed.
-- AUR: users rebuild (the pacman hook tells them); nothing to publish.
+  rebuild the full project's packages against the same pinned KWin when needed. Update the
+  full set with `install.sh update`. Fedora's `install.sh --full-restore` keeps the seven
+  Plasma Fusion packages. If it restores a different upstream KWin, navigation stays off
+  at the next login. Install stock Plasma Fusion packages built for that KWin.
+- AUR: users rebuild the split package the pacman hook names. For KWin, run
+  `yay -S --rebuild plasma-fusion-navigation`; for KDecoration, run
+  `yay -S --rebuild plasma-fusion-decoration`. No AUR upload is needed. The separate Arch
+  full profile requires a matching repository set and omits the AUR hook.
 - PPA and the release `.deb`s: a new upload or release `X.Y.Z-0ppa2~series1` / `X.Y.Z-2~target1`
-  built against the new KWin.
+  built against the new KWin. The package dependency allows later patches in the same series,
+  but the navigation check still requires an exact match.
+- NixOS: rebuild the system with the [module](parts/nixos.md) so the compiled parts and KWin
+  come from the same `kdePackages`.
 
 A new Plasma series (6.8) needs a Plasma Fusion release that lists it in `tested-plasma.txt`; the
 installer refuses an untested series, and the login check keeps the version-bound parts off on it.

@@ -861,19 +861,25 @@ apply_widget_style() {
 }
 read_key() {
   local g groups=() part
+  if [ "$1/$2/$3" = kwinrc/Plugins/plasmafusion_navigationEnabled ]; then
+    # Only a successful read can tell setup that the user has no navigation preference.
+    REPLY=$(read_navigation --default "$UNSET" 2>/dev/null)
+    return
+  fi
   IFS=/ read -r -a g <<<"$2"
   for part in "${g[@]}"; do groups+=(--group "$part"); done
-  REPLY=$(kreadconfig6 --file "$1" "${groups[@]}" --key "$3" --default "$UNSET" 2>/dev/null) || REPLY=$UNSET
+  REPLY=$(kreadconfig6 --file "$1" "${groups[@]}" --key "$3" --default "$UNSET" 2>/dev/null) ||
+    REPLY=$UNSET
 }
 show() { [ "$1" = "$UNSET" ] && printf '<unset>' || printf '%s' "${1:-<empty>}"; }
 
 # Set one config key if it differs. $1 file, $2 group (nested groups separated by "/"),
 # $3 key, $4 value
 set_key() {
-  local cur g groups=() part
+  local cur g groups=() part writer=config_write
   IFS=/ read -r -a g <<<"$2"
   for part in "${g[@]}"; do groups+=(--group "$part"); done
-  read_key "$1" "$2" "$3"
+  read_key "$1" "$2" "$3" || return 1
   cur=$REPLY
   if [ "$cur" = "$4" ]; then
     note "$1 [${2//\//][}] $3 = $(show "$4") (unchanged)"
@@ -881,7 +887,12 @@ set_key() {
   fi
   note "$1 [${2//\//][}] $3: $(show "$cur") -> $(show "$4")"
   CHANGES=$((CHANGES + 1))
-  [ "$DRY" = 1 ] || config_write --file "$1" "${groups[@]}" --key "$3" -- "$4"
+  # KWin's EffectsHandler::configChanged loads an enabled effect. Save navigation silently
+  # for the next login; only the version-checked load below may start it in this session.
+  if [ "$1/$2/$3" = kwinrc/Plugins/plasmafusion_navigationEnabled ]; then
+    writer=kwriteconfig6
+  fi
+  [ "$DRY" = 1 ] || "$writer" --file "$1" "${groups[@]}" --key "$3" -- "$4"
 }
 
 # Older settings modules wrote one literal group instead of three nested groups.
@@ -923,16 +934,20 @@ migrate_lock_notifications() {
 managed_key() {
   local file=$1 group=$2 key=$3 new=$4 cur ok=0 p
   shift 4
-  read_key "$file" "$group" "$key"
+  read_key "$file" "$group" "$key" || return 1
   cur=$REPLY
   if [ "$cur" = "$new" ]; then
     set_key "$file" "$group" "$key" "$new"
-    return 0
+    return
   fi
-  { [ "$PREV_VERSION" = 0 ] || [ "$cur" = "$UNSET" ]; } && ok=1
+  # The optional effect may already have a user preference before the first setup.
+  [ "$cur" = "$UNSET" ] && ok=1
+  if [ "$PREV_VERSION" = 0 ]; then
+    [ "$file/$group/$key" = kwinrc/Plugins/plasmafusion_navigationEnabled ] || ok=1
+  fi
   for p in "$@"; do [ "$cur" = "$p" ] && ok=1; done
   if [ "$ok" = 1 ]; then
-    set_key "$file" "$group" "$key" "$new"
+    set_key "$file" "$group" "$key" "$new" || return
     upgrade_log changed "$file" "$group" "$key" "$cur" "$new"
   else
     note "$file [${group//\//][}] $key = $(show "$cur") (kept: the user's value; Plasma Fusion's is $(show "$new"))"
@@ -1790,22 +1805,26 @@ PY
 # Write a small text file when its content differs. Returns 0 when it was (or would be) written,
 # 1 when it is already so, 2 when the write failed.
 install_text() { # $1 path, $2 content, $3 mode (default 0644)
-  local mode=${3:-0644}
-  if [ -f "$1" ] && [ "$(cat "$1")" = "$2" ]; then
+  local mode=${3:-0644} current tmp
+  if [ -f "$1" ] && current=$(cat "$1") && [ "$current" = "$2" ]; then
     if [ "$(stat -c %a "$1")" = "${mode#0}" ]; then
       note "$1 (unchanged)"
       return 1
     fi
     note "chmod $mode $1"
     CHANGES=$((CHANGES + 1))
-    [ "$DRY" = 1 ] || chmod "$mode" "$1"
+    [ "$DRY" = 1 ] || chmod "$mode" "$1" || return 2
     return 0
   fi
   note "write $1"
   CHANGES=$((CHANGES + 1))
   [ "$DRY" = 1 ] && return 0
-  mkdir -p "$(dirname "$1")"
-  printf '%s\n' "$2" >"$1.tmp" && chmod "$mode" "$1.tmp" && mv -f "$1.tmp" "$1" || return 2
+  mkdir -p "$(dirname "$1")" || return 2
+  tmp=$(mktemp "$1.XXXXXXXX") || return 2
+  if ! printf '%s\n' "$2" >"$tmp" || ! chmod "$mode" "$tmp" || ! mv -fT "$tmp" "$1"; then
+    rm -f "$tmp"
+    return 2
+  fi
 }
 
 # True when the systemd user manager on the other end of `systemctl --user` belongs to this
@@ -2758,19 +2777,9 @@ for script in "${KWIN_SCRIPTS[@]}"; do
 done
 # Modal dialogs slide out of their parent (the attach script places them under its title bar).
 managed_key kwinrc Plugins sheetEnabled true true
-# Tablet navigation (TABLET2 N1): the compiled effect of the plasma-fusion-navigation package. It
-# acts only in tablet posture; the login check switches it off after a KWin or Qt update, and the
-# plugin stays idle under a KWin it was not built for. KWin's reconfigure does not load a newly
-# enabled effect: it is loaded below.
+# Tablet navigation (TABLET2 N1): wait for the login check before enabling the native effect.
 NAV_EFFECT=0
 if package_dir kwin/effects plasmafusion_navigation >/dev/null; then
-  if grep -q '^navigation[[:space:]]' "$STATE/gate/off" 2>/dev/null; then
-    # The login check switched it off after a Plasma update, not the user: its own step below
-    # (section "Login check") turns it back on; the effect is loaded there.
-    note "kwinrc [Plugins] plasmafusion_navigationEnabled: switched off by the login check (turned back on below)"
-  else
-    managed_key kwinrc Plugins plasmafusion_navigationEnabled true true
-  fi
   NAV_EFFECT=1
 else
   note "note: the tablet navigation effect is not installed (plasma-fusion-navigation); tablet posture keeps KWin's edges"
@@ -2823,9 +2832,6 @@ if [ "$DRY" = 0 ]; then
   for effect in blur overview; do
     bus call org.kde.KWin /Effects org.kde.kwin.Effects reconfigureEffect s "$effect" >/dev/null 2>&1 || true
   done
-  if [ "$NAV_EFFECT" = 1 ] && [ "$(kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled)" = true ]; then
-    bus call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s plasmafusion_navigation >/dev/null 2>&1 || true
-  fi
 fi
 if [ "$WINDOWS_SET" = 1 ]; then
   apply_dock_entry_keys claim
@@ -3182,6 +3188,81 @@ WantedBy=xdg-desktop-autostart.target
 EOF
 }
 
+navigation_held() {
+  local status=0
+  [ -e "$STATE/gate/off" ] || return 1
+  grep -q '^navigation[[:space:]]' "$STATE/gate/off" || status=$?
+  [ "$status" != 1 ] # An unreadable record cannot rule out a hold.
+}
+
+# A replacement compositor can take org.kde.KWin between the version check and the load.
+kwin_owner() {
+  bus_json call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
+    GetNameOwner s org.kde.KWin 2>/dev/null |
+    python3 -c '
+import json, re, sys
+reply = json.load(sys.stdin)
+if reply["type"] != "s" or not isinstance(reply["data"], list):
+    sys.exit(1)
+owner, = reply["data"]
+if len(owner) > 255 or not re.fullmatch(r":[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+", owner):
+    sys.exit(1)
+print(owner)
+' 2>/dev/null
+}
+
+# After a package update the executable on disk can be newer than this session's KWin.
+running_kwin_matches() {
+  bus_json call "$1" /KWin org.kde.KWin supportInformation 2>/dev/null |
+    python3 -c '
+import json, sys
+reply = json.load(sys.stdin)
+if reply["type"] != "s" or not isinstance(reply["data"], list):
+    sys.exit(1)
+info, = reply["data"]
+versions = [line for line in info.splitlines() if line.startswith("KWin version:")]
+sys.exit(0 if versions == ["KWin version: " + sys.argv[1]] else 1)
+' "$2" 2>/dev/null
+}
+
+# KWin opens kwinrc with FullConfig. Separate reads can miss an immutable global policy.
+read_navigation() {
+  kreadconfig6 --file kwinrc --include-globals --group Plugins \
+    --key plasmafusion_navigationEnabled "$@"
+}
+
+apply_navigation() {
+  local version owner result
+  if navigation_held; then
+    note "tablet navigation: skipping the effect while the login check holds it off"
+    return 0
+  fi
+  if ! version=$(bash "$GATE_ENGINE" navigation-version) ||
+    ! [[ $version =~ ^[0-9]+(\.[0-9]+){2,3}$ ]]; then
+    note "tablet navigation: no verified build for the installed KWin; skipping the effect"
+    return 0
+  fi
+  # Deploy alone restores a held key. If the user removed it, do not treat it as a new install.
+  if [ "$NAV_WAS_HELD" = 0 ]; then
+    if ! managed_key kwinrc Plugins plasmafusion_navigationEnabled true true; then
+      note "warning: could not read or set the tablet navigation preference; skipping the effect"
+      return 0
+    fi
+  fi
+  # Use KConfig's boolean conversion, including for a restored non-literal true value.
+  read_navigation --type bool --default false || return 0
+  if ! owner=$(kwin_owner) || ! running_kwin_matches "$owner" "$version"; then
+    note "tablet navigation: cannot confirm KWin $version in this session; waiting for next login"
+    return 0
+  fi
+  # KWin also returns false for an already loaded effect. Never retry against a new owner.
+  if ! result=$(bus call "$owner" /Effects org.kde.kwin.Effects loadEffect s \
+      plasmafusion_navigation 2>/dev/null) ||
+    [[ $result != "b true" && $result != "b false" ]]; then
+    note "tablet navigation: no valid reply to the load request; waiting for next login"
+  fi
+}
+
 say "Login check"
 if [ ! -f "$GATE_SRC" ]; then
   note "note: $GATE_SRC is missing; the login check is not installed"
@@ -3193,11 +3274,20 @@ else
     note "install $GATE_ENGINE"
     CHANGES=$((CHANGES + 1))
     if [ "$DRY" = 0 ]; then
-      mkdir -p "$(dirname "$GATE_ENGINE")"
-      cp "$GATE_SRC" "$GATE_ENGINE.tmp" && chmod 0755 "$GATE_ENGINE.tmp" && mv -f "$GATE_ENGINE.tmp" "$GATE_ENGINE"
+      # An older engine can restore an incompatible effect during deploy itself.
+      mkdir -p "${GATE_ENGINE%/*}" || die "cannot create the login check directory"
+      gate_tmp=$(mktemp "$GATE_ENGINE.XXXXXXXX") || die "cannot stage $GATE_ENGINE"
+      if ! cp "$GATE_SRC" "$gate_tmp" || ! chmod 0755 "$gate_tmp" ||
+        ! mv -fT "$gate_tmp" "$GATE_ENGINE"; then
+        rm -f "$gate_tmp"
+        die "cannot install $GATE_ENGINE"
+      fi
     fi
   fi
-  install_text "$CONFIG/$GATE_STUB_REL" "$(gate_stub)" || true
+  # Deploy can restore navigation, so the next login must already have its check.
+  gate_stub_text=$(gate_stub) || die "cannot generate $CONFIG/$GATE_STUB_REL"
+  install_text "$CONFIG/$GATE_STUB_REL" "$gate_stub_text" || [ "$?" = 1 ] ||
+    die "cannot install $CONFIG/$GATE_STUB_REL"
   install_text "$CONFIG/$GATE_UNIT_REL" "$(gate_unit)" && unit_changed=1
   if [ -L "$CONFIG/$GATE_WANTS_REL" ] && [ "$(readlink "$CONFIG/$GATE_WANTS_REL")" = "../$GATE_UNIT_NAME" ]; then
     note "$CONFIG/$GATE_WANTS_REL (unchanged)"
@@ -3216,17 +3306,15 @@ else
   fi
   # This run is the test of the installed Plasma: record it, and turn back on what a login switched
   # off (the compiled decoration; the lock screen came back in section 6).
+  NAV_WAS_HELD=0
+  if [ "$NAV_EFFECT" = 1 ] && navigation_held; then NAV_WAS_HELD=1; fi
   if [ "$DRY" = 1 ]; then
     PF_GATE_TOOL=$HERE/fusion-config.sh PF_GATE_TESTED=$GATE_TESTED bash "$GATE_SRC" deploy --dry-run || note "warning: the login check could not read the installed versions"
   elif PF_GATE_TOOL=$HERE/fusion-config.sh PF_GATE_TESTED=$GATE_TESTED bash "$GATE_ENGINE" deploy; then
     bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
-    # A navigation effect the login check had switched off is on again: KWin's reconfigure does not
-    # load a newly enabled effect (PLASMA-68 upgrade test: enabled, not loaded until the next login).
-    if [ "$NAV_EFFECT" = 1 ] && [ "$(kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled)" = true ]; then
-      bus call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s plasmafusion_navigation >/dev/null 2>&1 || true
-    fi
+    if [ "$NAV_EFFECT" = 1 ]; then apply_navigation; fi
   else
-    note "warning: the login check could not record the installed versions; the next login uses the safe fallback"
+    note "warning: setup could not complete the login check"
   fi
 fi
 

@@ -214,8 +214,23 @@ Fusion:
 | the new login | status: the full profile, the three capabilities, no note but the decoration part's rebuild note (it compares with the installed KDecoration, which Fedora's updates move on their own, #194), the login check switched nothing off; the look-and-feel is Plasma Fusion's |
 | the features on the fork | the navigation effect is not idle and follows the gesture lock (its two journal lines); the switcher is held open by a real Alt (a screenshot is taken then, for the eye: nothing reads it) and another of the three test windows is in front afterwards; the tiler's shortcut starts a session and ends it; no script error in the journal of the session's KWin (KWin's own QML included); no crash |
 | `--full-restore` | the dry run names the three recorded versions and changes nothing; then the three packages at the recorded versions, no lock (in a lock list that was read), no metapackage, no repository, no record, the seven packages unchanged; status before the new login: the stock profile and the note to log in again, not the one about a fork installed by hand |
-| the new login on stock KWin | status: the stock profile, none of the fork's capabilities, no note; the session is still Plasma Fusion's; the navigation effect stays idle and says why, and nothing follows the gesture lock. While Fedora's KWin is another version than the pin's (#198), the navigation part's rebuild note is required (it is built against the pin), the decoration's is allowed (it compares with the installed KDecoration, which a full build takes from Fedora while KWin is pinned, #194), no other note is, and the navigation effect's reason is that version ("built for KWin 6.8.2, running 6.8.3"), not the capability; the switcher as above; the tiler's shortcut is refused ("the tiler needs the fork"); no script error, no crash |
+| the new login on stock KWin | status: the stock profile, none of the fork's capabilities; the session is still Plasma Fusion's; navigation checked against the pin (below), nothing follows the gesture lock; the switcher as above; the tiler's shortcut is refused ("the tiler needs the fork"); no script error, no crash |
 | uninstall | the stock KWin, no lock, no repository, no package; after the login a session runs and its look-and-feel is not Plasma Fusion's; no crash |
+
+The restore keeps navigation built for the fork's pin. Compare the upstream KWin versions,
+without the RPM release. The decoration rebuild note is allowed in either case because Fedora
+updates KDecoration independently (#194). The only other allowed note is the one required below.
+
+- **Same version:** the login check switched nothing off. Navigation must say it stays idle
+  because stock KWin lacks offscreen opacity capability version 1.
+- **Different version:** status must name both versions in the navigation rebuild note and
+  show exactly one `update` record, changing `kwinrc [Plugins] plasmafusion_navigationEnabled`
+  from `true` to `false`. After the new login, `full-guest.sh navigation` reads the effective
+  key with `kreadconfig6` and asks KWin `isEffectLoaded` for `plasmafusion_navigation`.
+  Both must answer `false`. A failed probe or missing answer fails the run. The current KWin's
+  journal must show no navigation activity, including import errors or either idle message,
+  through the tiler check. Its refusal must appear in the final journal too. Even an idle
+  message means the native library already ran (#305).
 
 `switch` installs the stock profile first, with the published installer from the public Copr
 project, checks that it left KWin alone, then runs the same `--full` phases on top (the seven
@@ -251,11 +266,10 @@ run on it, and that they work by their fallbacks on stock KWin with the same pac
 does with its property is the subject of the parts' own tests (kwin.md, navigation-cpp.md).
 
 `test-fulltest.py` (CI `build`) runs the lane against a stand-in VM: the three modes pass
-(`update` also with an unchanged pin), and fifty-three fault tests, one fault each, fail the run,
-stop the VM and keep the overlay: thirty-nine for `fresh` and `switch` (from a dry run that
-changes something to a plan that enables another project than the stamped one) and fourteen for
-`update` (from a move that leaves the live project to an update whose login is in safe mode);
-the file's first lines name them. Not every check has a fault: the lane's plumbing (the copies
+(`update` also with an unchanged pin, `fresh` with older, matching and newer stock KWin).
+For a different version the suite runs the guest's navigation probe with stand-ins for
+`kreadconfig6` and `busctl`. The faults listed at the top of the file must fail the run,
+stop the VM and keep the overlay. Not every check has a fault: the lane's plumbing (the copies
 into the VM, a crash collector that cannot count), the wording of the `--full` plan and
 `update`'s check that its transaction is a new one (the pin and repository checks fail first
 wherever it would) are covered by the passing runs only. Of the stamp, the tests check the project it is given (the live one by

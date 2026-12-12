@@ -35,7 +35,7 @@
 #
 # The gated features (ADR 0001): the switcher's thumbnails (plasmaFusionThumbnailSourceLifecycle-
 # Version: a hidden card lets go of its window; on stock it keeps it) and the navigation effect
-# (plasmaFusionOffscreenOpacityVersion: it runs; on stock it stays idle and says so). What each
+# (plasmaFusionOffscreenOpacityVersion: it runs; on stock it stays idle or is held off). What each
 # one does with the property is the subject of the parts' own tests; here the session shows that
 # the fork advertises them, that the features run on it and that they still work, by their
 # fallbacks, on stock KWin with the same packages.
@@ -188,12 +188,13 @@ hasf() { # WHAT FILE TEXT: the file has the text, letter for letter
   if grep -a -q -F -- "$3" "$OUT/$2"; then log "  ok   $1"; else log "  FAIL $1 (no '$3' in $2)"; bad=1; fi
 }
 hasnot() { # WHAT FILE PATTERN: no line of the file matches
-  if grep -a -q -E -- "$3" "$OUT/$2"; then
-    log "  FAIL $1 (in $2: $(grep -a -m 1 -E -- "$3" "$OUT/$2" | cut -c1-120))"
-    bad=1
-  else
-    log "  ok   $1"
-  fi
+  local match rc=0
+  match=$(grep -a -m 1 -E -- "$3" "$OUT/$2") || rc=$?
+  case $rc in
+    0) log "  FAIL $1 (in $2: ${match:0:120})"; bad=1 ;;
+    1) log "  ok   $1" ;;
+    *) log "  FAIL $1 (grep failed on $2, rc=$rc)"; bad=1 ;;
+  esac
 }
 phase() { [ "$bad" = 0 ] || { log "FAIL: $1"; exit 1; }; }
 facts() { # FILE [OWNER/NAME]: the package facts, the repository line for that project (default the stamped one)
@@ -572,22 +573,21 @@ if [ "$mode" = fresh ]; then
   status 41-status.log
   has "status: the stock profile" 41-status.log 'profile: stock \(the distribution.s KWin\)'
   has "status: none of the fork's capabilities" 41-status.log "capabilities: none of the fork's \(every feature uses its stock fallback\)"
-  # While Fedora's KWin is another version than the pin's (#198), the parts built for the pin's
-  # KWin are due for a rebuild on stock KWin, and status says so besides the decoration's. The
-  # navigation part is built against the pin (the full build requires it), so its note is always
-  # there. The decoration's compares the installed KDecoration (Fedora's, #194), which Fedora's
-  # updates move independently of the pin: a full build made after Fedora's update has the newer
-  # one and no note, one from before it has a note naming the two KDecoration versions - on a
-  # stock KWin of the pin's version too. Either way it is the only note besides the navigation
-  # part's, and the only one allowed at all when the versions are the same.
+  # Navigation was built for the pin. The decoration compares Fedora's KDecoration instead,
+  # so its rebuild note is allowed with either KWin (#194).
   pin_up=$(upstream "$(fact 12-facts.txt pin)") stock_up=$(upstream "${STOCK[kwin]}")
+  # Compare the whole block: the gate prints one tab-separated record per change, then
+  # optionally a queued notification and the log tail.
+  switched=$(awk '
+    /^  switched off:/ {show = 1}
+    /^  (queued notification|last runs):/ {show = 0}
+    show
+  ' "$OUT/41-status.log") || { log "FAIL: could not read the login check's status"; exit 1; }
   if [ "$pin_up" = "$stock_up" ]; then
-    # The navigation part's record names that same KWin, so it has no note; the decoration's
-    # compares the installed KDecoration, which Fedora's updates move independently of the pin, so
-    # its rebuild note is right here too (#194).
     others=$(grep -a '^  note:' "$OUT/41-status.log" |
       grep -a -v -E '^  note: the decoration part was built against [0-9.]+, the installed KDecoration is [0-9.]+: update or rebuild that package$' || true)
     want "status: no note but the decoration part's rebuild note" "$others" ""
+    want "the login check switched nothing off" "$switched" "  switched off: nothing"
   else
     hasf "status: the navigation part's rebuild note (built for the pin's KWin $pin_up)" 41-status.log \
       "  note: the navigation part was built against $pin_up, KWin is $stock_up: update or rebuild that package"
@@ -595,8 +595,12 @@ if [ "$mode" = fresh ]; then
       grep -a -v -E -e "^  note: the navigation part was built against ${pin_up//./\\.}, KWin is ${stock_up//./\\.}: update or rebuild that package\$" \
         -e '^  note: the decoration part was built against [0-9.]+, the installed KDecoration is [0-9.]+: update or rebuild that package$' || true)
     want "status: no note but the rebuild notes of the parts built for KWin $pin_up" "$others" ""
+    want "the login check switched off only navigation" "$switched" \
+      $'  switched off:\n    navigation\tupdate\tkey\tkwinrc\tPlugins\tplasmafusion_navigationEnabled\t=true\t=false\t-'
+    navigation=$(guest navigation) ||
+      { log "FAIL: could not check navigation after the restore"; exit 1; }
+    want "navigation after the restore" "$navigation" "enabled=false loaded=false"
   fi
-  has "the login check switched nothing off" 41-status.log 'switched off: nothing'
   vm ssh "$name" 'grep -h LookAndFeelPackage ~/.config/kdeglobals' >"$OUT/41-theme.txt" 2>&1
   has "the session is still Plasma Fusion's" 41-theme.txt 'org\.plasmafusion\.'
   phase "status after the restore"
@@ -605,19 +609,23 @@ if [ "$mode" = fresh ]; then
   kwinlog 42-kwin.log
   if [ "$pin_up" = "$stock_up" ]; then
     has "navigation: the effect stays idle and says why" 42-kwin.log 'plasmafusion-navigation: compositor lacks offscreen opacity capability version 1; the effect stays idle'
-  else
-    # Built for the pin's KWin, the effect stops at its version check before it asks for the
-    # capability.
-    hasf "navigation: the effect stays idle, built for the pin's KWin $pin_up" 42-kwin.log \
-      "plasmafusion-navigation: built for KWin $pin_up, running $stock_up: the effect stays idle"
   fi
   hasnot "navigation: nothing follows the gesture lock" 42-kwin.log 'plasmafusion-navigation: gesture lock'
   switcher 43-stock
   tiler 44-stock
-  has "the tiler: refused, it needs the fork" 44-stock-tiler.log 'tiling: the native facade is not available; the tiler needs the fork'
+  refusal='tiling: the native facade is not available; the tiler needs the fork'
+  has "the tiler: refused, it needs the fork" 44-stock-tiler.log "$refusal"
   hasnot "the tiler: no session on stock KWin" 44-stock-tiler.log 'tiling: on \('
   guest close
   guest kwinlog >"$OUT/45-kwin.log" 2>&1 || { log "FAIL: the journal of the session's KWin could not be read (45-kwin.log)"; exit 1; }
+  if [ "$pin_up" != "$stock_up" ]; then
+    # Even an idle message means the native plugin already ran. Check through the last
+    # shortcut, and require its known response so an empty journal cannot pass.
+    has "the session's KWin journal includes the tiler" 45-kwin.log "plasmafusion-placement: $refusal"
+    for journal in 42-kwin.log 45-kwin.log; do
+      hasnot "navigation: no activity in $journal" "$journal" 'plasmafusion[-_.]navigation'
+    done
+  fi
   hasnot "no script error in KWin's journal" 45-kwin.log 'TypeError|ReferenceError|SyntaxError'
   crashes "after the restore"
   phase "Plasma Fusion on stock KWin after the restore"

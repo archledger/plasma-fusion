@@ -77,7 +77,7 @@ version 1 when an earlier Plasma Fusion configured it (the Global Theme is `org.
 
 Every setting the script owns goes through `managed_key FILE GROUP KEY VALUE PREVIOUS...`:
 
-- version 0 (first run): set;
+- version 0 (first run): set, except for an existing tablet navigation preference;
 - otherwise set only while the key is unset or still holds a value an earlier release wrote
   (`PREVIOUS`); a value the user chose is kept and reported.
 
@@ -383,9 +383,30 @@ upgrade and the former `--keep-shortcuts` setups).
   1.3.7's Open dialog does).
 - **Window switcher**: `kwinrc [TabBox] DelayTime=120` (KWin's default 90).
 - **Tablet KWin script**: `[Plugins] plasmafusion-tabletEnabled=true` when installed.
-- **Tablet navigation effect** (TABLET2 N1): `[Plugins] plasmafusion_navigationEnabled=true` when the
-  plasma-fusion-navigation package is installed, then loaded through `org.kde.kwin.Effects.loadEffect`
-  (KWin's reconfigure does not load a newly enabled effect; private session `n5`: unset -> true, loaded).
+- **Tablet navigation effect** (TABLET2 N1): setup requires both the login check and the
+  `plasma-workspace/env/plasma-fusion-gate.sh` stub that runs it before KWin starts.
+  Setup reuses a matching stub. It stages a replacement in a unique file beside the stub,
+  leaving any old `.tmp` path alone. If installation or a mode change fails, setup stops before
+  `deploy` can restore navigation, even if an older copy exists. A dry run previews the
+  changes without installing either file. When the effect is installed, setup waits for
+  `deploy` to succeed and for the login check's `navigation-version` to confirm a tested set
+  and a build matching the installed KWin. Only then does setup apply the upgrade rule to
+  `kwinrc [Plugins] plasmafusion_navigationEnabled=true`. Setup initializes only a missing
+  preference. It keeps an existing choice, including its spelling, even on first setup.
+  Both the upgrade rule and the live check read `kwinrc` with KWin's global settings
+  (`kreadconfig6 --include-globals`). A local choice overrides a mutable default in
+  `kdeglobals`, but an immutable global policy takes precedence. If the reader lacks this
+  option, setup leaves the preference alone and skips the live load.
+  The login check alone restores a held key, so removing it during a hold does not trigger
+  a fresh enable on that run.
+  Setup writes this key silently: notifying KWin could load the effect immediately. It calls
+  `org.kde.kwin.Effects.loadEffect` only with no remaining hold, a key KConfig reads as true and
+  the same `KWin version:` in the session's `supportInformation`. After a package update,
+  the session can still run the old KWin. Setup resolves the owner of `org.kde.KWin` once
+  and sends both calls to that unique D-Bus name. If the owner disappears, the load cannot
+  reach a replacement compositor. If setup cannot verify the owner or match the version,
+  the setting stays ready for the next login. `tests/config-keys-unit.sh` exercises stub
+  installation and the live load with a stand-in gate and bus.
 - **On-screen keyboard** (T6): in laptop posture `kwinrc [Wayland] InputMethod=` (empty) unless the
   user chose another input method or quick settings' keyboard policy is "On touch" (asked of the
   running plasmashell, else read from the layout file; 0.5.0: before, every run turned the
@@ -476,7 +497,7 @@ In addition to what `gate.md` describes, for the chosen backup and every later r
 | Part | "On" when | Switched off (Fusion not the Global Theme) |
 |---|---|---|
 | `tablet` | `kwinrc [Plugins] plasmafusion-tabletEnabled=true` | written `false` (not removed: the script's EnabledByDefault is not the check's to know) |
-| `navigation` | `kwinrc [Plugins] plasmafusion_navigationEnabled=true` | written `false`; also after a KWin or Qt update (version-checked like the compiled decoration) |
+| `navigation` | `kwinrc [Plugins] plasmafusion_navigationEnabled` present and true according to [KConfig's boolean rule](gate.md#navigation-effect) | written `false` also for an untested set or an installed effect without a verified build for the exact installed KWin version |
 | `inputmethod` | user `kwinrc [Wayland] InputMethod` is empty or `/usr/share/applications/org.kde.plasma.keyboard.desktop` (the values the Fusion policy writes; on other distributions the same file in another system data directory, such as `/run/current-system/sw/share/applications/`) | the user key removed, so Fedora's default keyboard returns; another input method is never touched |
 | `powerfx`, `pengarage` | `~/.config/systemd/user/graphical-session.target.wants/plasma-fusion-{powerfx,pen-garage}.service` exists | the link moved to `~/.local/state/plasma-fusion/gate/saved/` (no systemd call at login: startplasma reloads the manager after the check, so the service does not start at this login) |
 
