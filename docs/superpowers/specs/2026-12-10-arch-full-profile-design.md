@@ -287,16 +287,23 @@ to update.
   approves, without a full Plasma Fusion release. This replaces `docs/full-profile.md`'s "the pin
   moves only through a release" for both systems; a new Plasma series that Plasma Fusion itself
   must support still comes with a Plasma Fusion release.
+  On Arch a strictly newer `kwin-fusion` `pkgver` (`vercmp`, ignoring `pkgrel`) is a fork
+  update even when all three commits match healthy live. For example, `v6.8.5-pf2` can
+  replace `v6.8.5-pf1` after both lanes and owner approval. Match the exact signed tag to
+  the tested commit and package version. Recheck against live under the publication lock.
+  A higher set number alone never justifies promotion. Keep live's exact fork tag at
+  equal `pkgver` and never promote an older fork.
 - **Rebuild** (owner's decision 2): skip the lane only for a Qt move. Immediately before
   signing, verify the requested live set is still current, including the fork, Plasma Fusion
-  and recipes commits and both signed tags. Confirm that only Qt pins block the live set
+  and recipes commits, fork `pkgver` and both signed tags. Confirm that only Qt pins block live
   and the complete rebuild matches the requested and current `[extra]` Qt versions. Refuse
   a missing or superseded live set.
 - **Approval evidence:** since 2026-10-01 GitHub's Actions retention setting also covers commit
   statuses and workflow runs (at most 90 days for a public repository). Promotion needs the
   build artifact. Independently compare the candidate with current live: require
   `full-profile/fedora` on each new fork or Plasma Fusion commit and `full-profile/arch`
-  with exactly `set=<R>` on each new commit, including recipes. For unchanged sources require
+  with exactly `set=<R>` on each new commit, including recipes. A fork update needs both
+  results on the fork commit even if unchanged. With live's commits and tags require only
   that Arch result on the fork commit. Each required context's newest status must still be
   available, successful and less than 90 days old. Copy exactly the verified statuses into
   `approval` in the published `set.json`, so the evidence survives GitHub's cleanup.

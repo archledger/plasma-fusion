@@ -284,7 +284,7 @@ the task named in brackets.
 | Soname moves | Each compiled package (kwin-fusion and the six) also depends on `libX.so` for every one of its dependencies whose Arch package provides `libX.so=…` (libinput, libdisplay-info, libei, libxkbcommon, tesseract, …). makepkg versions them. | The spec sends soname moves through the lane, and that needs pacman to refuse them first. Without these, `pacman -Syu` would install the new library under a KWin linked to the old one. |
 | Detecting Arch's moves | Hourly (`17 * * * *`), pacman resolves `plasma-fusion-full` from `[core]`, `[extra]` and our repository in a throwaway root, using `fastly.mirror.pkgbuild.com` (the image's first mirror). Unsatisfied dependencies and conflicts are classed: only pinned Qt is a **Qt move**; a bound or conflict on a held Plasma package (`plasma_deps`, `plasma_held_depends` or `plasma_held_conflicts`) is a **new series**; anything else (a soname, a package gone) is an **other move**. | pacman's own answer is what a user's `-Syu` will meet, and it covers every pin at once. The build root uses the same mirror. A next-series group member pulled in by a dependency meets the metapackage's conflict rather than a bound, so `resolve.sh` reports conflicts too, and they classify as a series move like the bounds (pre-flight R13): otherwise rule 6 would build a candidate that `pins.sh` refuses, every hour. |
 | Publishing rules | **Qt move:** promote a lane-passed candidate that installs, else rebuild the live sources from their signed tags and publish without a lane, always the complete set (`kwin-fusion`, the seven, and the metapackage pinning their new releases). **Plasma bugfix:** no new KWin. A part whose record names a changed library (see "Record moves") gets a candidate of the live sources built ahead, published after its Arch lane. **New series:** held, reported, until an approved release installs. **Other move:** a candidate of the live sources, published only after its Arch lane. **New source** (fork update, Plasma Fusion release): promoted once approved, installable, and `[extra]` has every package it links at the version it was built against. **Every promotion**, a Qt move's included, waits while `[extra]` is behind what the candidate links, and becomes a candidate built against `[extra]`, through the lane, once `[extra]` has moved past it (see "Linked versions"). | Spec B and D at `e2429500` (record moves; what a candidate links). Goal 1: a fork update is published as soon as Arch's Plasma for that version reaches `[extra]`. |
-| Approval record | **Every set that reaches live** needs both of the owner's signed tags: the fork's `v<X.Y.Z>-pf<N>` on its kwin commit and Plasma Fusion's `v<A.B.C>` on its Plasma Fusion commit (the tested, attested commits), checked at promotion and before a Qt rebuild is signed (spec B, `e2429500`). New source also needs `full-profile/fedora` success on each new kwin or Plasma Fusion commit, and `full-profile/arch` success with `set=<R>` for this exact set on each new commit (recipes too). A same-source set (after an other move, or for a record move) needs, beyond the tags, only its Arch lane. | Spec A: "once the lanes pass, the owner signs the release tag on that same commit and approves". The owner's tag cannot be made in CI. Binding the lane to the set id means every published binary of new or relinked source was the one the lane tested. |
+| Approval record | **Every set that reaches live** needs both of the owner's signed tags: the fork's `v<X.Y.Z>-pf<N>` on its kwin commit and Plasma Fusion's `v<A.B.C>` on its Plasma Fusion commit (the tested, attested commits), checked at promotion and before a Qt rebuild is signed (spec B, `e2429500`). New source also needs `full-profile/fedora` success on each new kwin or Plasma Fusion commit, and `full-profile/arch` success with `set=<R>` for this exact set on each new commit (recipes too). A newer fork `pkgver` needs both lanes on the fork commit even if unchanged. A candidate retaining live's commits and tags needs only the fork's Arch result. | Spec A: "once the lanes pass, the owner signs the release tag on that same commit and approves". The owner's tag cannot be made in CI. Binding the lane to the set id means every published binary of new or relinked source was the one the lane tested. |
 | Source commit in each package | The stamp adds `xdata=("source=<owner/repo>@<sha>" "recipes=<sha>" "set=<R>")`. The build checks the checked-out `HEAD` equals the requested commit. | `verify-set` can check each package against the workflow inputs without executing a recipe. |
 | Pinned build inputs | **Image:** `image.ref` (dedicated repository) holds `docker.io/library/archlinux@sha256:<digest>`, and `podman build --from "$(cat image.ref)"` builds the fork's own `Containerfile.arch` on it; it is bumped by pull request. **Candidates:** always built from the candidate branch's commit, kwin and Plasma Fusion alike, which needs no tag. **Builds for live** (Qt rebuilds): only from the owner's signed tags, kwin `v<X.Y.Z>-pf<N>` and Plasma Fusion `v<A.B.C>`, checked by makepkg's `?signed` against the release key. The build stops unless each tag points at the requested, already-tested commit. **Promotion** builds nothing, and publishes only under those tags (Task 11, rule 1). | The fork's Containerfile says `FROM …archlinux:latest`; `--from` pins it without editing the fork. An image too old for Arch's current keyring fails the build loudly (reported); the fix is a digest bump. |
 | Provenance (R21, R22) | `build` uploads, `attest` attests, `verify-set` verifies the exact upload and the publisher signs that ID's contents (Tasks 6 and 7). | Keep attestation writes away from build code and verification separate from signing credentials. |
@@ -492,8 +492,9 @@ the task named in brackets.
     rule 1) and copies exactly those verified entries into the live `set.json` (`approval`).
 - **Same-source candidates** (record moves, other moves) are under test like any other. A
   record-move candidate targets `testing` for a change still in testing, or `extra` for one
-  already there. Its commits are live's, which already carry the owner's tags, so its `set=<R>`
-  status on the kwin commit is the only further approval it needs.
+  already there. It keeps live's commits and tags, so its `set=<R>` status on the kwin commit
+  is the only further approval it needs. A newer fork `pkgver` needs both lanes even at
+  identical commits.
 - **Approval:** the lanes test sets built from commits. After they pass, the owner signs
   `v<X.Y.Z>-pf<N>` (kwin) and `v<A.B.C>` (Plasma Fusion) on those same commits. The watch
   checks each tag's signature and that it points at the tested commit before anything reaches
@@ -2019,8 +2020,8 @@ archledger/plasma-fusion-full-arch (new):
     requested live set number (`live_set`, a new workflow input required for rebuilds).
     Refuse no live, a different current number or `R <= live.set`. Require the request and
     verified artifact to match live's fork, Plasma Fusion and recipes commits and the exact
-    two live tags. Recheck both owner signatures and tag targets. Another signed release
-    is not a rebuild of this one.
+    two live tags. Require the same fork `pkgver`. Recheck both owner signatures and tag
+    targets. Another signed release is not a rebuild of this one.
   - Resolve live anew against `[extra]`. Require a nonempty failure solely on live's exact Qt
     pins (`classify == "qt"`), with a real upstream Qt change. Reject a successful resolution,
     a series, soname or mixed failure, and probe errors. Require `expect` for all live Qt
@@ -2092,11 +2093,16 @@ archledger/plasma-fusion-full-arch (new):
       with each mismatched package and both versions). Require `plasma-workspace` at least
       `C.pins.plasma` by `vercmp` and `stale_records(C, table(C), extra_versions) == []`.
     - If live exists, resolve it independently against `[extra]`. A live-only `NAME -`
-      neither proves a resolution failure nor blocks recovery. Require `N > live.set` and either
-      different sources, confirmed unsatisfied dependencies or conflicts on live, or
-      `stale_records(live, table(live), extra_versions)` nonempty. Probe errors do not
-      qualify. Only verified absence of live allows the explicit first-set path below;
-      it still requires every candidate check.
+      neither proves a resolution failure nor blocks recovery. Recompute the fork comparison
+      under the lock. For each set, require `kwin-fusion` at `pf_pkgver_of_tag(kwin_tag)-R`
+      for its exact owner-signed tag and tested commit (Task 7). Compare those `pkgver`
+      values without `pkgrel` using `vercmp`. Reject any fork downgrade. On equality require
+      live's exact fork tag. A strictly newer version is a fork update even at identical
+      commits. Require `N > live.set` and either a fork update, different source commits,
+      confirmed unsatisfied dependencies or conflicts on live, or nonempty
+      `stale_records(live, table(live), extra_versions)`. Probe errors do not qualify.
+      Only verified absence of live allows the explicit first-set path below; it still
+      requires every candidate check.
   - **Approval evidence (R17).** Independently derive Task 11 rule 1's complete requirements
     from C's verified sources and current live.
     `--approval` carries the watch's proposed evidence, never the list of checks to perform.
@@ -2105,8 +2111,9 @@ archledger/plasma-fusion-full-arch (new):
       Count all three source commits as new on that first promotion.
     - For each changed source require `full-profile/arch` with description exactly `set=<N>`
       (substitute the decimal N), including recipes. For each changed fork or Plasma Fusion
-      commit also require `full-profile/fedora`. If all three commits match live, require
-      `full-profile/arch` for N on the fork commit. Count a shared repo/commit/context once.
+      commit also require `full-profile/fedora`. For a fork update require both results on
+      the fork commit even if unchanged. With live's commits and tags require only the
+      `full-profile/arch` result for N on the fork commit. Count a shared repo/commit/context once.
     - Fetch the newest status for each required `(repo, commit, context)` directly from
       `repos/<repo>/commits/<commit>/statuses`. Never search past a newer failure or another
       set for an older success. Require `success` and `0 <= now - created_at < 90 days`.
@@ -2169,8 +2176,8 @@ archledger/plasma-fusion-full-arch (new):
     `plasma-workspace` from 6.8.5 to 6.8.4. Resolution still says `ok` and every link
     matches. Repeat with only an unlinked `exact` package changing under C's own table.
     Also cover a missing probe row, failed resolution from `set-N.db` despite a working
-    current alias, and same-source live recovering before promotion. Require each case
-    to fail and assert neither key lookup nor `sign-set.sh` ran.
+    current alias, and live recovering before promotion with unchanged commits and tags.
+    Require each case to fail and assert neither key lookup nor `sign-set.sh` ran.
   - `check_promote_replaces_missing_live_dependency`: Arch drops `old-lib`, required only
     by live. The fresh probe returns `old-lib -` and live resolution reports
     `unsatisfied old-lib`. An approved newer candidate using `new-lib` resolves from its
@@ -2182,8 +2189,14 @@ archledger/plasma-fusion-full-arch (new):
     Reject missing or mismatched first-set selection, including when all statuses pass.
     Reject empty evidence, each omission in turn, duplicates and extras, before key access.
     Repeat with changed recipes only (Arch on recipes), changed fork only (both on fork)
-    and unchanged sources (Arch on fork for N). Change live after the watch decision and
+    and unchanged commits and tags (Arch on fork for N). Change live after the watch decision and
     ensure a now-incomplete list cannot pass.
+  - `check_promote_rechecks_fork_release`: under `arch-repo-publish`, promote verified
+    `6.8.5.pf2-160` over healthy `6.8.5.pf1-157` at identical commits with both fork
+    results. Reject missing Fedora success, Arch for another set, or a mismatched tag,
+    commit or package. After the watch approves, change live to healthy pf2 or newer pf3
+    at set 159. Even with otherwise valid evidence for the refreshed baseline, both must
+    stop before key lookup or signing despite `160 > 159`. A broken pf3 must also refuse pf2.
 - [ ] **Step 2: Run them and see them fail.**
 - [ ] **Step 3: Implement, and wire up the rebuild path.** Replace `publish-repo`'s rebuild
   refusal only after the signing checks above are in place. Require `verify-set` success,
@@ -2290,12 +2303,18 @@ archledger/plasma-fusion-full-arch (new):
      and tested from. Candidates can build before tagging (spec A). Use only the newest
      status per required `(repo, commit, context)`, counting identical keys once. Require
      `success` and `0 <= now - created_at < 90 days`. A newer failure or different Arch set
-     invalidates an earlier success. Check artifact availability separately (R17). Then:
-     - **Other sources than live's** (all of them when there is no live set): each new kwin or
+     invalidates an earlier success. Check artifact availability separately (R17).
+     Compare the verified `kwin-fusion` `pkgver` of C and live, when present, with `vercmp`.
+     Require the bound request's exact fork tag and commit and Task 7's package version
+     `pf_pkgver_of_tag(kwin_tag)-R`. Only a strictly newer `pkgver` is a fork update;
+     neither a higher `pkgrel` nor different tag text suffices. On equality require live's
+     exact fork tag.
+     - **New sources or fork update** (all sources on first publication): each new kwin or
        Plasma Fusion commit also needs `full-profile/fedora` success, and each new commit
-       (recipes too) `full-profile/arch` success with description `set=<C.set>`.
-     - **Live's sources:** its kwin commit needs `full-profile/arch` success `set=<C.set>`;
-       live's tags already point at those commits.
+       (recipes too) `full-profile/arch` success with description `set=<C.set>`. Count the
+       fork commit as new for both lanes on a fork update, even if `same_sources` is true.
+     - **Live's commits and tags:** its kwin commit needs `full-profile/arch` success
+       `set=<C.set>`.
      - **A status that aged out:** when C's tags are ok, its artifact is still there, and a
        status it needs is at least 90 days old (a Fedora lane run long before the Arch
        set, say), emit `Report(approval-expired-<set>)` naming each lane and commit to rerun.
@@ -2308,8 +2327,9 @@ archledger/plasma-fusion-full-arch (new):
      - C is a repository-key candidate (`signing=repo`), approved, with `artifact_ok[C.set]`
        true and `candidate_resolution[C.set]` `ok`. It need not be current in its
        database (R7);
-     - with live, resolve it independently. Require `C.set > live.set` and either new sources,
-       confirmed unsatisfied dependencies or conflicts on live, or stale live records against
+     - with live, resolve it independently. Reject any fork downgrade. Require
+       `C.set > live.set` and either a fork update, different source commits, confirmed
+       unsatisfied dependencies or conflicts on live, or stale live records against
        `[extra]`. Without live, require `first_promote == C.set` instead and apply all the
        candidate checks;
      - `link_gaps(C, extra_versions)` has no `behind` and no `past` (spec B, e2429500).
@@ -2321,8 +2341,8 @@ archledger/plasma-fusion-full-arch (new):
 
      Without live, skip rules 3 through 6 and 7a. Rule 7's first-set case never reads live.
   2a. **What a candidate links and `[extra]`** (spec B, upstream versions), for each
-      candidate C that can still be promoted: its artifact is still there, and it is current
-      in its database or approved:
+      candidate C that can still be promoted: no fork downgrade, its artifact is still there,
+      and it is current in its database or approved:
       - **`behind` only:** no Promote, and rule 2a emits no Build. C waits, and the job summary
         names each package and the two versions (for example Frameworks still in testing).
         Rule 7a may still build live's sources against `[extra]` for a record move that C
@@ -2332,14 +2352,15 @@ archledger/plasma-fusion-full-arch (new):
         naming the packages. Emit nothing if a candidate with `artifact_ok` true, the same
         commits and tag inputs and no link gaps against `[extra]` exists. The new set reaches
         live only through rule 1, with a new Arch lane and the owner's tags.
-  3. **Live resolves `ok`:** no new KWin and no Qt, series or other-move action. This is the
-     Plasma bugfix case; record moves are rule 7a.
+  3. **Live resolves `ok`:** no Qt, series or other-move action. This does not block a
+     fork update under rule 2. Record moves are rule 7a.
   4. **Live unsatisfied, `classify == "qt"`, nothing promoted:** `Build(rebuild)` from live's
      signed tags (`live.sources.kwin.tag` and `live.sources.plasma_fusion.tag`, each checked by
      `verify_tag` to point at live's commits; if one does not, `Report(rebuild-tag)` and no
      Build), with `live_set=live.set`, live's recipes commit, target `extra`, and `expect`
-     covering `[extra]`'s upstream versions for every live Qt module. Task 10 rechecks this
-     baseline and the Qt-only failure under the publication lock before signing.
+     covering `[extra]`'s upstream versions for every live Qt module. Keep live's exact fork
+     `pkgver`. Task 10 rechecks this baseline and the Qt-only failure under the publication
+     lock before signing.
      - It is always the complete set (spec B): `kwin-fusion`, the seven packages, and the
        metapackage pinning their new releases. A partial set cannot install, and Task 5's
        manifest check (`test_load_rejects_incomplete_set`) and Task 7's `check-set.sh` refuse
@@ -2358,11 +2379,13 @@ archledger/plasma-fusion-full-arch (new):
   5. **`classify == "series"`:** `Report(held-series-<a.b>)`. Users are held by the pin until
      rule 2 promotes an approved release.
   6. **`classify == "other"`:** `Build(candidate)` from live's sources and recipes, target
-     `extra`, and `Report(other-move)` naming the unsatisfied dependencies. Rule 1's
-     same-source case then promotes it after its Arch lane.
-  7. **Qualify a fresh candidate** (pre-flight R7). Require a verified binding for C. If live
-     exists, C must differ from live in source commits and have a newer fork or Plasma Fusion
-     version (vercmp). With or without live:
+     `extra`, and `Report(other-move)` naming the unsatisfied dependencies. Keep live's
+     tags and require the Arch lane under rule 1.
+  7. **Qualify a fresh candidate** (pre-flight R7). Require a verified binding for C. With
+     live, reject fork downgrades and require either a fork update (even at identical commits)
+     or both different source commits and a newer Plasma Fusion version (`vercmp`). Compare
+     verified snapshots as in rule 1 even when C's upload is gone. Without live skip that
+     comparison. In either case:
      - `artifact_ok[C.set]` false: require both owner tags verified on C's commits. Do not
        require lane statuses or read the omitted `candidate_resolution`, records or link
        gaps. The tags suffice to request a build, never to promote it.
@@ -2370,8 +2393,9 @@ archledger/plasma-fusion-full-arch (new):
        (`candidate_resolution[C.set]` not `ok`) or, with live, `C.set <= live.set`.
 
      Emit `Build(candidate)` from C's three commits and both tag inputs, target `extra`,
-     and `Report(relane-<set>)`, unless a newer candidate with `artifact_ok` true matches
-     those commits and tag inputs. Qualify the new set through the lanes again.
+     and `Report(relane-<set>)`, unless a newer candidate above live (if present) with
+     `artifact_ok` true matches those commits and tag inputs. Qualify the new set through
+     the lanes again.
 
      A set that has only left its database is not rebuilt: rule 2 promotes it from its
      artifact. An approved set with `past` link gaps is rule 2a's; a set only `behind` waits
@@ -2389,7 +2413,7 @@ archledger/plasma-fusion-full-arch (new):
   7a. **Record moves** (spec B: a same-series rebuild of unchanged source, through the lane).
       At most one Build, and `[extra]` comes first (pre-flight R6). A candidate *holds* a
       record move when all of these hold:
-      - it has live's three commits;
+      - it has live's three commits and both exact tags;
       - its artifact is still there (`artifact_ok`);
       - it is current in its database (`current`: the lane can test it) or approved (rule 2
         can promote it from its artifact);
@@ -2423,10 +2447,10 @@ archledger/plasma-fusion-full-arch (new):
         - with a set number not above live's, rule 2 cannot promote it;
         - in the `[extra]` branch, with link gaps against `[extra]`, rule 2a keeps it waiting
           (`behind`) or rebuilds it (`past`), while the move is already in `[extra]`;
-        - rule 7 leaves out sets with live's sources.
+        - rule 7 leaves out sets with live's commits and tags.
 
         Only a Build replaces it. When rule 2a emits the same request for C's `past` gaps (C's
-        three commits are live's, target `extra`), it is one Build (rule 9).
+        three commits and both tags are live's, target `extra`), it is one Build (rule 9).
       - **Report:** in both cases, and while a candidate that holds the move waits for its lane,
         `Report(record-move-<part>)`: "<part> was built against <key> <recorded>; Arch has
         <available>; the rebuild is held until its Arch lane passes". It adds what the login
@@ -2434,7 +2458,7 @@ archledger/plasma-fusion-full-arch (new):
         - the decoration: off only while the new versions are not yet recorded as tested,
           because the check does not read this record (#305).
         - The style has no `exact` row since #301, so it never has a record move.
-      - **Publication** is rule 2's, through rule 1's same-source approval.
+      - **Publication** is rule 2's, with rule 1's evidence for live's commits and tags.
   8. **Discovery:** for each eligible green `candidate/*` branch, derive the intended
      `kwin_tag` from its name before looking for a manifest. Use the current branch head,
      the Plasma Fusion commit (verified live's, else verified `pf_release`), `recipes_ref`
@@ -2583,7 +2607,7 @@ archledger/plasma-fusion-full-arch (new):
   - `test_soname_move_goes_through_the_lane`: `libinput.so=10-64` unsatisfied gives a
     `Build(candidate)` and `Report(other-move)`, and no rebuild.
   - `test_same_source_set_promoted_after_its_arch_lane`: require exactly the fork commit's
-    Arch success for this set in `Promote.approval`.
+    Arch success for this set in `Promote.approval` when both tags also match live.
   - `test_fork_update_waits_until_extra_reaches_its_plasma`
   - `test_approved_fork_update_promoted`
   - `test_arch_lane_for_another_set_does_not_approve`
@@ -2640,6 +2664,19 @@ archledger/plasma-fusion-full-arch (new):
     `candidate/6.8.5-pf2` branch at the same three commits. Expect one candidate Build for
     `v6.8.5-pf2` despite `same_sources` being true. Add the matching pf2 manifest and
     expect none. Also distinguish omitted and supplied `pf_tag` at manifest lookup.
+    Repeat with healthy live `6.8.5.pf1-157`, current records and all three commits identical.
+    Expect one pf2 Build, then no repeat with repository-key candidate `6.8.5.pf2-160`
+    bound and available. With matching links and probes, both exact owner tags and fresh
+    fork successes (`full-profile/arch` `set=160` and `full-profile/fedora`), expect only
+    `Promote(160)` carrying those two results. After promotion expect `[]`.
+    No promotion with an absent or wrong tag, wrong commit or package, invalid binding,
+    missing or failed Fedora result, failed Arch lane or Arch success for 157. A higher
+    set alone, equal `6.8.05.pf1` or older `6.8.4.pf2` cannot advance healthy pf1.
+    Even changed recipes or stale live records cannot justify the older fork.
+  - `test_same_commit_fork_update_relanes`: lose pf2's bound upload and statuses with
+    both owner tags verified. Even a higher-numbered pf1 at the same commits cannot suppress
+    the one pf2 `extra` request and relane report. A verified available pf2 replacement
+    stops redispatch and needs both lanes. It cannot hold a pf1 record move.
   - `test_beta_branch_targets_kde_unstable`
   - `test_inflight_build_is_not_dispatched_again`
   - `test_run_with_default_recipes_matches_the_watchs_request` (pre-flight R18): a queued run
