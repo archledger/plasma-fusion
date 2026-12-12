@@ -218,19 +218,27 @@ FNR == 1 { grp = "" }
   emit(k, "=" v)
 }'
 
-# The top-level containment groups of the user's layout file ("Containments][N", as the awk below
-# names a [Containments][N] header); their plugin keys are read with the others.
-load_ini() { # [navigation]: independently read just the effect key across all kwinrc layers
-  local d dirs n=0 seen=: f l args=() lbl spec st g want=$WANT file rows
-  local files=(kdeglobals kwinrc plasmafusionrc)
+read_ini_rows() { # WANTED LABEL FILE ...
+  local want=$1 rows lbl spec st
+  shift
+  # Never interpret partial output as a missing key.
+  rows=$(LC_ALL=C awk -v want="$want" "$INI_AWK" "$@" 2>/dev/null) || return 1
+  [ -n "$rows" ] || return 0
+  while IFS=$'\t' read -r lbl spec st; do
+    INI["$lbl|$spec"]=$st
+  done <<<"$rows"
+}
+
+# Read high to low. After a failed layer, a lower value in that file cannot be trusted,
+# but a known override and settings from other files can still be protected.
+load_ini() {
+  local d dirs n=0 seen=: f l args=() g want=$WANT file rows i complete=1 rc=0
+  local -A blocked=()
   INI=() LAYERS=(u d) DESK_GROUPS=()
-  if [ "${1:-}" = navigation ]; then
-    files=(kwinrc)
-    want='Plugins|plasmafusion_navigationEnabled'
-  elif [ -e "$CONFIG/$APPLETSRC" ] || [ -L "$CONFIG/$APPLETSRC" ]; then
-    [ -f "$CONFIG/$APPLETSRC" ] || return 1
-    rows=$(LC_ALL=C grep -E '^\[Containments\]\[[0-9]+\]' "$CONFIG/$APPLETSRC" 2>/dev/null) ||
-      [ "$?" = 1 ] || return 1
+  if [ -f "$CONFIG/$APPLETSRC" ]; then
+    # No top-level containments (grep exit 1) is a valid layout.
+    rows=$(LC_ALL=C grep -E '^\[Containments\]\[[0-9]+\]' "$CONFIG/$APPLETSRC" 2>/dev/null) || rc=$?
+    if [ "$rc" -gt 1 ]; then rows='' complete=0; fi
     while IFS= read -r g; do
       g=${g%$'\r'}
       [[ $g =~ ^\[Containments\]\[[[:digit:]]+\]$ ]] || continue
@@ -238,6 +246,8 @@ load_ini() { # [navigation]: independently read just the effect key across all k
       DESK_GROUPS+=("${g%]}")
       want+=$'\n'"${g%]}|plugin"
     done <<<"$rows"
+  elif [ -e "$CONFIG/$APPLETSRC" ] || [ -L "$CONFIG/$APPLETSRC" ]; then
+    complete=0
   fi
   IFS=: read -r -a dirs <<<"${XDG_CONFIG_DIRS:-/etc/xdg}"
   for d in "${dirs[@]}"; do
@@ -250,21 +260,33 @@ load_ini() { # [navigation]: independently read just the effect key across all k
     n=$((n + 1))
   done
   for l in "${LAYERS[@]}"; do
-    for f in "${files[@]}"; do
-      file=${LAYER_DIR[$l]}/$f
+    d=${LAYER_DIR[$l]}
+    if { [ -e "$d" ] || [ -L "$d" ]; } && { [ ! -d "$d" ] || [ ! -x "$d" ]; }; then
+      complete=0
+      break
+    fi
+    for f in kdeglobals kwinrc plasmafusionrc; do
+      [ -z "${blocked[$f]-}" ] || continue
+      file=$d/$f
       [ -e "$file" ] || [ -L "$file" ] || continue
-      [ -f "$file" ] && [ -r "$file" ] || return 1
+      if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+        blocked[$f]=1 complete=0
+        continue
+      fi
       args+=("L=$l|$f" "$file")
     done
   done
   [ ${#DESK_GROUPS[@]} -eq 0 ] || args+=("L=u|$APPLETSRC" "$CONFIG/$APPLETSRC")
-  [ ${#args[@]} -gt 0 ] || return 0
-  # A partial read must not look like the user removed a key while it was held.
-  rows=$(LC_ALL=C awk -v want="$want" "$INI_AWK" "${args[@]}" 2>/dev/null) || return 1
-  [ -n "$rows" ] || return 0
-  while IFS=$'\t' read -r lbl spec st; do
-    INI["$lbl|$spec"]=$st
-  done <<<"$rows"
+  if [ ${#args[@]} -gt 0 ] && ! read_ini_rows "$want" "${args[@]}"; then
+    # A read can still fail after the access check. Isolate it only on that error path.
+    complete=0 blocked=()
+    for ((i = 0; i < ${#args[@]}; i += 2)); do
+      f=${args[i]#*|}
+      [ -z "${blocked[$f]-}" ] || continue
+      read_ini_rows "$want" "${args[i]}" "${args[i + 1]}" || blocked[$f]=1
+    done
+  fi
+  [ "$complete" = 1 ]
 }
 
 # ustate FILE GROUP KEY: REPLY = the user file's state ("-": absent or deleted).
@@ -382,18 +404,16 @@ load_settings() {
   load_recs || { SUMMARY="could not read $GATE/off; no settings changed"; return 1; }
   load_ini && return 0
   SUMMARY="could not read configuration; no settings changed"
-  # Never restore from a partial read. An unrelated file must not leave a stale effect enabled.
-  if [ "$RECS_CHANGED" = 0 ] && load_ini navigation && part_on navigation && navigation_installed; then
-    check_versions
-    if [ "$MODE" = deploy ] && [ -n "$(untested_series)" ]; then UPDATE_OK=0; fi
-    if ! navigation_abi_ok || [ "$UPDATE_OK" = 0 ]; then
-      off_navigation update
-      apply_changes || return 1
-      write_status
-      SUMMARY="could not read all configuration; navigation held"
-      [ "$DRY" = 0 ] || SUMMARY="could not read all configuration; would hold navigation"
-      [ -z "$NAVIGATION_WHY" ] || SUMMARY+=": $NAVIGATION_WHY"
-    fi
+  # Do not rewrite a damaged journal or restore from an incomplete configuration.
+  [ "$RECS_CHANGED" = 0 ] || return 1
+  evaluate protect
+  if [ ${#DID[@]} -gt 0 ]; then
+    apply_changes || return 1
+    write_status
+    SUMMARY="could not read all configuration; "
+    [ "$DRY" = 0 ] || SUMMARY+="would change: "
+    SUMMARY+="${DID[*]}"
+    [ ${#WHY[@]} -eq 0 ] || SUMMARY+=": ${WHY[*]}"
   fi
   return 1
 }
@@ -507,6 +527,19 @@ style_record() {
   done
   return 1
 }
+# Login has four seconds for all probes and writes. Keep the three-second per-query cap,
+# leaving 100 ms for forced termination and at least 600 ms for the fallbacks.
+package_probe() {
+  local limit=3 remaining
+  if [ "$MODE" = login ]; then
+    remaining=$((3300000 - (${EPOCHREALTIME/[.,]/} - T0)))
+    [ "$remaining" -gt 0 ] || return 124 # timeout 0 would disable the limit
+    if [ "$remaining" -lt 3000000 ]; then
+      printf -v limit '%d.%06d' "$((remaining / 1000000))" "$((remaining % 1000000))"
+    fi
+  fi
+  LC_ALL=C timeout -k .1 "$limit" "$@"
+}
 current_kf_version() {
   local db=${DB:-} prog out line d v='' cached_key='' cached_v='' key='' sorted
   # Ignore pre-KF6 releases without converting the major: 06 is 6 and huge majors must
@@ -535,16 +568,16 @@ current_kf_version() {
     fi
   fi
   case $db in
-    rpm) out=$(LC_ALL=C timeout 3 "$prog" -q --qf '%{VERSION}\n' kf6-kconfig 2>/dev/null) || out='' ;;
+    rpm) out=$(package_probe "$prog" -q --qf '%{VERSION}\n' kf6-kconfig 2>/dev/null) || out='' ;;
     pacman)
-      out=$(LC_ALL=C timeout 3 "$prog" -Q kconfig 2>/dev/null) || out=''
+      out=$(package_probe "$prog" -Q kconfig 2>/dev/null) || out=''
       if [ -n "$out" ]; then
         v=${out#* }; v=${v#*:}; v=${v%%-*}
       fi ;;
     # Every installed version, once (kf_at_least needs each to qualify): binaries of one source
     # at two versions mid-upgrade, two instances in the rpm database, two in a Nix closure.
     dpkg)
-      out=$(LC_ALL=C timeout 3 "$prog" -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n' 2>/dev/null) || out=''
+      out=$(package_probe "$prog" -W -f "$DPKG_FORMAT" 2>/dev/null) || out=''
       while IFS= read -r line; do
         case $line in
           "installed kf6-kconfig="* | "installed kconfig="*)
@@ -554,7 +587,7 @@ current_kf_version() {
         esac
       done <<<"$out" ;;
     nix)
-      out=$(LC_ALL=C timeout 3 "$prog" --query --requisites "$NIX_SW" 2>/dev/null) || out=''
+      out=$(package_probe "$prog" --query --requisites "$NIX_SW" 2>/dev/null) || out=''
       while IFS= read -r line; do
         line=${line##*/}; line=${line#*-}
         case $line in
@@ -771,7 +804,10 @@ part_on() {
       { eff kwinrc TabBox LayoutName && [ "$REPLY" = "$SWITCHER" ]; } ||
         { eff kwinrc TabBoxAlternative LayoutName && [ "$REPLY" = "$SWITCHER" ]; } ;;
     tablet) eff kwinrc Plugins plasmafusion-tabletEnabled && [ "$REPLY" = true ] ;;
-    navigation) eff kwinrc Plugins plasmafusion_navigationEnabled && [ "$REPLY" = true ] ;;
+    navigation)
+      # KWin checks hasKey first. KConfig treats every other present bool spelling as true.
+      eff kwinrc Plugins plasmafusion_navigationEnabled || return 1
+      case ${REPLY,,} in false | no | off | 0) return 1 ;; *) return 0 ;; esac ;;
     desktop)
       for g in "${DESK_GROUPS[@]}"; do ustate "$APPLETSRC" "$g" plugin && [ "$REPLY" = "=$DESKTOP" ] && return 0; done
       return 1 ;;
@@ -1252,8 +1288,8 @@ read_cache() {
   return 0
 }
 # CUR from the first package database that knows one of its packages: VERS_STATE ok, with DB,
-# PACKAGES and STAMP that database's. A database that does not answer within 3 s ends the search;
-# one whose tool cannot run (timeout's 125-127) or dies of a signal is passed over. VERS_ASKED
+# PACKAGES and STAMP that database's. A timeout or forced kill ends the search; a tool that
+# cannot run (timeout's 125-127) or crashes is passed over. VERS_ASKED
 # names the databases asked ("rpm", "rpm and pacman"; empty: none is installed or has packages).
 query_versions() {
   local db prog out rc line n v p vs sorted asked=()
@@ -1272,13 +1308,13 @@ query_versions() {
     db_stamp "$db"
     STAMP=$REPLY
     case $db in
-      rpm) out=$(LC_ALL=C timeout 3 "$prog" -q --qf "$QUERY_FORMAT" "${PACKAGES[@]}" 2>/dev/null) ;;
-      pacman) out=$(LC_ALL=C timeout 3 "$prog" -Q "${PACKAGES[@]}" 2>/dev/null) ;;
-      dpkg) out=$(LC_ALL=C timeout 3 "$prog" -W -f "$DPKG_FORMAT" 2>/dev/null) ;;
-      nix) out=$(LC_ALL=C timeout 3 "$prog" --query --requisites "$NIX_SW" 2>/dev/null) ;;
+      rpm) out=$(package_probe "$prog" -q --qf "$QUERY_FORMAT" "${PACKAGES[@]}" 2>/dev/null) ;;
+      pacman) out=$(package_probe "$prog" -Q "${PACKAGES[@]}" 2>/dev/null) ;;
+      dpkg) out=$(package_probe "$prog" -W -f "$DPKG_FORMAT" 2>/dev/null) ;;
+      nix) out=$(package_probe "$prog" --query --requisites "$NIX_SW" 2>/dev/null) ;;
     esac
     rc=$?
-    [ "$rc" != 124 ] || return 1
+    case $rc in 124 | 137) return 1 ;; esac
     [ "$rc" -lt 125 ] || continue
     # rpm and pacman query named packages and report missing ones with a nonzero exit.
     # A failed whole-database scan might have omitted another installed KWin version.
@@ -1578,23 +1614,25 @@ read_theme() {
   fi
 }
 
-evaluate() {
-  local p need_upd need_theme missing risky=0 navigation=0
+evaluate() { # [protect]: only independent fallbacks, never a theme change or a restore
+  local p need_upd need_theme missing risky=0 navigation=0 deploying=0
   STYLE_OK=1
   STYLE_ABI_WHY=''
   read_theme
   if { part_on navigation || rec_has navigation; } && navigation_installed; then
     navigation=1 risky=1
   fi
-  if [ "$MODE" = deploy ]; then
-    UPDATE_OK=1 LOCK_OK=1
+  if [ "$MODE" = deploy ] && [ "${1:-}" != protect ]; then
+    deploying=1 UPDATE_OK=1 LOCK_OK=1
     if [ "$VERS_STATE" != ok ] || [ -n "$UNTESTED" ]; then UPDATE_OK=0 LOCK_OK=0; fi
   else
     for p in lockscreen decoration style desktop; do part_on "$p" || rec_has "$p" && risky=1; done
     [ "$risky" = 1 ] && check_versions
+    if [ "$MODE" = deploy ] && [ -n "$(untested_series)" ]; then UPDATE_OK=0; fi
     { [ -f "$DROPIN" ] || rec_has lockscreen; } && check_lock
   fi
   for p in "${PARTS[@]}"; do
+    if [ "${1:-}" = protect ] && ! part_on "$p"; then continue; fi
     need_upd=0 need_theme=0
     case $p in
       lockscreen) [ "${LOCK_OK:-1}" = 1 ] || need_upd=1 ;;
@@ -1602,7 +1640,7 @@ evaluate() {
     esac
     # A failed or untested deploy cannot lift update holds. Check the style and navigation
     # builds now, but keep the usual login timing for the other fallbacks.
-    if [ "$MODE" = deploy ] && [ "$need_upd" = 1 ]; then
+    if [ "$deploying" = 1 ] && [ "$need_upd" = 1 ]; then
       case $p in lockscreen | decoration | desktop) continue ;; esac
     fi
     [ "$p" != decoration ] && [ "$p" != style ] && [ "$FUSION" = 0 ] && need_theme=1
@@ -1669,6 +1707,8 @@ evaluate() {
         { [ "$p" = decoration ] || [ "$p" = style ] || [ "$FUSION" = 1 ]; } && UPD_OFF+=("$p")
         [ "$p" = style ] && [ "$STYLE_OK" = 0 ] && say "  style: $CPP_STYLE (${STYLE_ABI_WHY:-ABI mismatch}); widget style stays $BREEZE_STYLE"
       fi
+    elif [ "${1:-}" = protect ]; then
+      continue
     elif [ "$need_theme" = 1 ]; then
       [ "$MODE" = deploy ] && continue
       part_on "$p" || continue

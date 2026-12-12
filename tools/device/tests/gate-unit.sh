@@ -87,13 +87,14 @@ FAKEBIN=
 PLUGINS=$BASE/plugins
 mkdir -p "$PLUGINS/org.kde.kdecoration3" && : >"$PLUGINS/org.kde.kdecoration3/org.plasmafusion.decoration.so"
 XDGDATA= # system data directories (a case can add to the default one)
+outer_timeout=()
 gate() { # MODE... in the current HOME $H
   env -i HOME="$H" PATH="${FAKEBIN:+$FAKEBIN:}$SYSBIN" XDG_RUNTIME_DIR="$BASE/run" XDG_CONFIG_DIRS="$BASE/xdg-config" \
     XDG_DATA_DIRS="${XDGDATA:-$BASE/xdg-data}" LANG="${GATE_LANG:-C.UTF-8}" PF_GATE_RPM="$RPM" QT_PLUGIN_PATH="$PLUGINS" \
     PF_GATE_SYSTEM_PLUGINS= PF_GATE_ROOT="$ROOT" \
     ${FAKE:+PF_GATE_FAKE_VERSIONS="$FAKE"} ${TOOL:+PF_GATE_TOOL="$TOOL"} ${TESTED:+PF_GATE_TESTED="$TESTED"} \
     ${PF_GATE_KF_VERSION:+PF_GATE_KF_VERSION="$PF_GATE_KF_VERSION"} \
-    bash "$ENGINE" "$@"
+    "${outer_timeout[@]}" bash "$ENGINE" "$@"
 }
 kw() { # FILE GROUP KEY VALUE|--delete, user file of $H
   if [ "$4" = --delete ]; then
@@ -1153,6 +1154,42 @@ rm -f "$S/notify"
 gate login
 check "r5: delivered notice is not repeated" [ ! -e "$S/notify" ]
 
+# KWin checks for a present key and then reads a KConfig bool, not a literal "true".
+make_home "$BASE/r8"
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+for value in 1 yes on True TRUE unexpected ''; do
+  kw kwinrc Plugins plasmafusion_navigationEnabled "$value"
+  navigation_build 6.7.4
+  gate login
+  check "r8: enabled '$value' cannot bypass the KWin check" \
+    [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
+  navigation_build 6.7.5
+  gate login
+  check "r8: restore the spelling '$value'" \
+    [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = "$value" ]
+done
+navigation_build 6.7.4
+for value in 0 no Off FALSE fAlSe NO --delete; do
+  kw kwinrc Plugins plasmafusion_navigationEnabled "$value"
+  before=$(sums)
+  gate login
+  check "r8: disabled or missing '$value' stays untouched" [ "$(sums)" = "$before" ]
+  check "r8: disabled or missing '$value' is not held" [ ! -e "$S/off" ]
+done
+kwd kwinrc Plugins plasmafusion_navigationEnabled YES
+kw kwinrc Plugins plasmafusion_navigationEnabled off
+gate login
+check "r8: explicit off masks an inherited YES" [ ! -e "$S/off" ]
+kw kwinrc Plugins plasmafusion_navigationEnabled --delete
+gate deploy >/dev/null 2>&1
+check "r8: deploy holds an inherited YES" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
+navigation_build 6.7.5
+gate login
+check "r8: return control to the inherited setting" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = '<absent>' ]
+
 # An unrelated read error cannot authorize a stale effect or clear other pending choices.
 make_home "$BASE/r6"
 S=$H/.local/state/plasma-fusion/gate
@@ -1209,6 +1246,11 @@ check "r6: the dangling link survives" [ "$(readlink "$H/.config/plasmafusionrc"
 mv -fT "$H/saved" "$H/.config/plasmafusionrc"
 gate login
 check "r6: complete read releases the hold" [ ! -e "$S/off" ]
+kw kdeglobals KDE widgetStyle PlasmaFusion
+mkdir -p "$PLUGINS/styles"
+: >"$PLUGINS/styles/plasmafusionstyle.so"
+printf 'kf=6.31.0\nqt=6.11.2\n' >"${NAV_RECORD%/*}/style"
+export PF_GATE_KF_VERSION=6.31.0
 block_read "$H/.config/$APPLETSRC"
 gate login
 check "r6: unrelated failure alone leaves a matching effect enabled" \
@@ -1217,10 +1259,49 @@ FAKE="qt6-qtbase=6.12.0"
 gate login
 check "r6: the general version check still applies to navigation" \
   [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
-check "r6: fallback only holds navigation" grep -sqxF 'held=navigation' "$S/status"
-check "r6: fallback leaves the drop-in alone" [ -f "$H/.config/$DROPIN_REL" ]
+check "r6: hold every readable version-bound part" \
+  grep -sqxF 'held=lockscreen decoration style navigation' "$S/status"
+check "r6: switch to the stock lock screen despite layout failure" [ ! -e "$H/.config/$DROPIN_REL" ]
+check "r6: the lock-screen drop-in was saved" [ -f "$S/saved/${DROPIN_REL##*/}" ]
+check "r6: use Aurorae despite layout failure" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.kwin.aurorae.v2 ]
+check "r6: use Breeze despite layout failure" [ "$(get kdeglobals KDE widgetStyle)" = Breeze ]
 FAKE=''
+cp "$S/off" "$H/all-holds"
+gate login
+check "r6: a partial read cannot retire holds after a rollback" cmp -s "$S/off" "$H/all-holds"
+check "r6: do not restore the drop-in until a complete read" [ ! -e "$H/.config/$DROPIN_REL" ]
 unblock_read "$H/.config/$APPLETSRC"
+gate login
+check "r6: complete read restores all four parts" [ ! -e "$S/off" ]
+check "r6: complete read restores the style" [ "$(get kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+unset PF_GATE_KF_VERSION
+rm "$PLUGINS/styles/plasmafusionstyle.so" "${NAV_RECORD%/*}/style"
+
+make_home "$BASE/r6-lower"
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+block_read "$H/.config/kdedefaults/kwinrc"
+navigation_build 6.7.4
+gate login
+check "r6: broken lower layer cannot conceal an explicit enable" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
+navigation_build 6.7.5
+gate login
+check "r6: lower-layer failure cannot discard the hold" grep -sq '^navigation' "$S/off"
+unblock_read "$H/.config/kdedefaults/kwinrc"
+gate login
+check "r6: recovery restores the explicit value" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = true ]
+kw kwinrc Plugins plasmafusion_navigationEnabled --delete
+printf '[Plugins]\nplasmafusion_navigationEnabled=true\n' >"$BASE/xdg-config/kwinrc"
+block_read "$H/.config/kdedefaults/kwinrc"
+navigation_build 6.7.4
+gate login
+check "r6: never look through an unknown layer for a lower enable" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = '<absent>' ]
+unblock_read "$H/.config/kdedefaults/kwinrc"
+rm "$BASE/xdg-config/kwinrc"
 
 make_home "$BASE/r6-deploy"
 gate deploy >/dev/null 2>&1
@@ -1234,6 +1315,41 @@ check "r6: deploy itself can hold a stale effect" \
 check "r6: deploy reuses its existing package query" \
   [ "$(wc -l <"$BASE/rpm-calls")" = "$((n + 1))" ]
 unblock_read "$H/.config/$APPLETSRC"
+
+# Two independent three-second timeouts used to exhaust the stub's four seconds before
+# any key was written. The second probe ignores TERM, as a wedged package tool might.
+make_home "$BASE/r9"
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+rm "$S/cache"
+kw kdeglobals KDE widgetStyle PlasmaFusion
+: >"$PLUGINS/styles/plasmafusionstyle.so"
+printf 'kf=6.31.0\nqt=6.11.2\n' >"${NAV_RECORD%/*}/style"
+navigation_build 6.7.4
+cat >"$BASE/slow-rpm" <<'EOF'
+#!/bin/bash
+if [ "${!#}" = kf6-kconfig ]; then
+  echo style >>"$HOME/probes"
+  trap '' TERM
+  exec sleep 4
+fi
+echo packages >>"$HOME/probes"
+sleep 2
+exec "${0%/*}/fake-rpm" "$@"
+EOF
+chmod +x "$BASE/slow-rpm" || exit 1
+RPM=$BASE/slow-rpm
+outer_timeout=(timeout -k 1 4)
+gate login >"$H/login" 2>&1
+check "r9: slow sequential probes finish inside the login stub" [ $? = 0 ]
+outer_timeout=()
+RPM=$BASE/fake-rpm
+check "r9: one package and one style probe" [ "$(paste -sd ' ' "$H/probes")" = 'packages style' ]
+check "r9: stale navigation actually disabled before the deadline" \
+  [ "$(get kwinrc Plugins plasmafusion_navigationEnabled)" = false ]
+check "r9: uncertain style falls back to Breeze" [ "$(get kdeglobals KDE widgetStyle)" = Breeze ]
+check "r9: both holds published" grep -sqxF 'held=style navigation' "$S/status"
+rm "$PLUGINS/styles/plasmafusionstyle.so" "${NAV_RECORD%/*}/style"
 
 # The manager must see a successful drop-in restore even when its sibling fails.
 make_home "$BASE/r7"

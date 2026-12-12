@@ -68,10 +68,16 @@ Debian the stub and the unit therefore keep `/bin/bash`, so a bash a user puts e
 (Nix, a personal `~/bin`) never runs the check.
 
 Worst case (a hung check) the login waits 5 s. The check itself runs no GUI or Qt program, makes
-no D-Bus or systemd call at login, reads the configuration with one `awk` run, edits files in place
-(one `awk` run per file, written next to the file and renamed over it, permissions kept) and always
-exits 0. A drop-in it moves aside counts for this login because startplasma reloads systemd before
-it starts KWin; `kwinrc` is read by KWin when it starts.
+no D-Bus or systemd call at login and normally reads the configuration with one `awk` run.
+It edits files in place (one `awk` run per file, written next to the file and renamed over it,
+permissions kept) and always exits 0. A drop-in it moves aside counts for this login because
+startplasma reloads systemd before it starts KWin; `kwinrc` is read by KWin when it starts.
+
+At login the package queries, including the style's KConfig query, share a deadline 3.3 s
+after the check starts. Each query gets at most 3 s. When no time remains, the check treats
+the version as unknown without starting the query. A tool ignoring termination gets another
+0.1 s before a forced kill. This reserves time for saving holds and switching off incompatible
+parts before the stub's 4 s timeout (`tests/gate-unit.sh`, `r9`).
 
 ## What the check decides
 
@@ -80,7 +86,7 @@ it starts KWin; `kwinrc` is read by KWin when it starts.
 | lock screen | `~/.config/systemd/user/plasma-kwin_wayland.service.d/plasma-fusion-lockscreen.conf` exists | Fusion theme, tested versions, tested lock-screen files |
 | decoration | effective `kwinrc [org.kde.kdecoration2] library=org.plasmafusion.decoration` (user file or kdedefaults) | tested versions, `org.plasmafusion.decoration.so` installed |
 | style | effective `kdeglobals [KDE] widgetStyle=PlasmaFusion` (user file or kdedefaults) | tested versions, `styles/plasmafusionstyle.so` installed, `built-against/style` usable: exactly its `qt`, and its `kf` release or a later one of the same major version (`docs/parts/style-cpp.md`, "Version rule") |
-| navigation (TABLET2 N1) | installed effect and effective `kwinrc [Plugins] plasmafusion_navigationEnabled=true` | Fusion theme, tested versions, one `kwin` in `built-against/navigation` matching installed KWin exactly |
+| navigation (TABLET2 N1) | installed effect and `kwinrc [Plugins] plasmafusion_navigationEnabled` enabled according to KConfig (see "Navigation effect") | Fusion theme, tested versions, one `kwin` in `built-against/navigation` matching installed KWin exactly |
 | desktop (TABLET2 H1) | a top-level `[Containments][N]` group of the user's `plasma-org.kde.plasma.desktop-appletsrc` has `plugin=org.plasmafusion.desktop` (the Folder View fork, `docs/parts/desktop.md`) | Fusion theme, tested versions, the package installed |
 | snap, attach, placement, workspaces | `kwinrc [Plugins] plasmafusion-snapEnabled` / `plasmafusion-attachEnabled` / `plasmafusion-placementEnabled` / `plasmafusion-workspacesEnabled` = true (the dynamic workspaces only where the user turned them on) | Fusion theme |
 | outline | `kwinrc [Outline] QmlPath` contains `plasmafusion` | Fusion theme |
@@ -606,6 +612,12 @@ an enabled or held effect against the installed KWin from the existing package q
 `kwin/effects/plasmafusion_navigation/metadata.json` in the user's or system data directories.
 An absent optional effect or an intentionally disabled one needs no rebuild notice.
 
+KWin's effect loader checks whether the key exists before reading it as a boolean. A missing
+key leaves this effect disabled. For a present key, KConfig treats `false`, `no`, `off` and
+`0` as false regardless of case. All other values, including `1`, `yes`, `on`, `True` and an
+empty value, enable the effect. The check saves the original spelling and restores it, or
+removes its own override if the setting came from a lower layer.
+
 The system data directories (`XDG_DATA_DIRS`) must supply one
 `plasma-fusion/built-against/navigation` record with exactly one `kwin=X.Y.Z` or `kwin=X.Y.Z.W`
 line. The check ignores relative data directories. The user's data directory and its aliases
@@ -622,10 +634,13 @@ same mismatch. A failed notification write is retried at login. Once the version
 and the build matches, login or `deploy` restores the saved value unless the user changed
 the key. A failed or untested deploy cannot lift the other update holds either.
 
-An incomplete configuration read never restores a setting. If an unrelated file fails,
-the check reads the navigation key separately across all `kwinrc` layers. With a readable
-journal, it can still hold an enabled effect that fails the tested-set or build check.
-If `kwinrc` or `gate/off` cannot be read, it leaves the keys and journal alone.
+An incomplete configuration read never restores a setting or clears an existing hold.
+The check discards a failed reader's output and retries the files separately. For each
+file it trusts only layers above the first unreadable one. An explicit enable in the user's
+`kwinrc` still counts if a lower layer fails. An unreadable desktop layout cannot prevent
+the stock lock screen, Aurorae, Breeze or KWin's own edges from taking over on an update.
+An unreadable `gate/off` prevents changes to settings. An incomplete `deploy` returns failure,
+so setup skips the live load.
 
 If only some restores succeed, the check clears their holds and keeps the failed ones for
 retry, including the lock-screen drop-in and service links. During deploy, a restored drop-in
@@ -639,7 +654,7 @@ still apply: a matching build alone does not give stock KWin the fork's gestures
 check cannot unload an already mapped library or prevent a manual load.
 
 Offline coverage: `tools/device/tests/gate-unit.sh` cases `b`, `b10`, `c`, `n1` through `n5`,
-`u2` through `u4`, `v1b`, `v2b`, `v4` and `r1` through `r7`.
+`u2` through `u4`, `v1b`, `v2b`, `v4` and `r1` through `r9`.
 
 ## Desktop containment (TABLET2 H1, 2026-10-01)
 
@@ -692,8 +707,8 @@ The cache key changed so the first login refreshes old pacman results that misse
 The other six names (`plasma-workspace plasma-desktop kwin kscreenlocker libplasma kdecoration`)
 are the same everywhere. A package listed more than once (Debian binaries of one source package,
 Nix outputs) keeps each version once, in version order, whatever order the database lists them in
-(`kwin=6.3.6,6.7.4` while `kwin-common` is held back). A database that does not answer within 3 s
-ends the search; a package tool that cannot run (a missing library: exit 127) or crashes is passed
+(`kwin=6.3.6,6.7.4` while `kwin-common` is held back). A timeout or forced kill ends the search.
+A package tool that cannot run (a missing library: exit 127) or crashes is passed
 over, so a broken foreign rpm on Arch does not hide pacman.
 
 The named rpm and pacman queries can report missing packages alongside installed versions.

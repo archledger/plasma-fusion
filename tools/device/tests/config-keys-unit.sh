@@ -169,7 +169,7 @@ case_ws "dynamic workspaces on: none is created (the script would remove them ag
 NAV_STEP=$BASE/navigation.sh
 {
   grep '^GATE_.*_\(NAME\|REL\)=' "$TOOL"
-  extract say package_dir install_text
+  extract say die package_dir install_text
   awk '
     /^# Tablet navigation / { on = 1 }
     /^# Snap-zone preview / { on = 0 }
@@ -209,6 +209,15 @@ navigation_case() { # SCENARIO BEFORE EXPECTED-KEY LOAD-COUNT EVENTS
   local scenario=$1 home=$BASE/nav-$1 got events load_count
   mkdir -p "$home/gate" "$home/data" "$home/defaults"
   cp "$BASE/gate.sh" "$home/gate/plasma-fusion-gate.sh"
+  case $scenario in
+    install-*)
+      mkdir -p "$home/data/plasma-fusion/gate"
+      cat >"$home/data/plasma-fusion/gate/plasma-fusion-gate.sh" <<'EOF'
+echo stale >>"$HOME/events"
+kwriteconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled true
+EOF
+      ;;
+  esac
   if [ "$scenario" != absent ]; then
     mkdir -p "$home/data/kwin/effects/plasmafusion_navigation"
     : >"$home/data/kwin/effects/plasmafusion_navigation/metadata.json"
@@ -225,8 +234,13 @@ navigation_case() { # SCENARIO BEFORE EXPECTED-KEY LOAD-COUNT EVENTS
     . "$1"
     HERE=$HOME STATE=$HOME CONFIG=$HOME DATA=$HOME/data INSTALL= HELPER_DIRS=("$HOME")
     DRY=0 CHANGES=0 PREV_VERSION=1 CONFIG_VERSION=2
-    [ "$SCENARIO" != dry ] || DRY=1
-    case $SCENARIO in match|older) PREV_VERSION=0 ;; esac
+    case $SCENARIO in dry|install-dry) DRY=1 ;; esac
+    case $SCENARIO in match|older|first-disabled|first-enabled) PREV_VERSION=0 ;; esac
+    case $SCENARIO in
+      install-copy|install-dry) cp() { echo copy >>"$HOME/events"; return 1; } ;;
+      install-mode) chmod() { echo chmod >>"$HOME/events"; return 1; } ;;
+      install-move) mv() { echo move >>"$HOME/events"; return 1; } ;;
+    esac
     export VERSION=6.8.4
     [ "$SCENARIO" != four ] || VERSION=6.8.4.1
     systemctl() { :; }
@@ -277,6 +291,9 @@ navigation_case() { # SCENARIO BEFORE EXPECTED-KEY LOAD-COUNT EVENTS
     ' _ "$LIB" "$NAV_STEP" 2>"$home/errors") || got="(error: $?)"
   events=$(paste -sd " " "$home/events")
   load_count=$(grep -cx load "$home/events" || true)
+  if [[ $scenario == install-* ]] && ! grep -qx 'plasmafusion_navigationEnabled=false' "$home/kwinrc"; then
+    got="preference overwritten"
+  fi
   if [ "$got" = "$3" ] && [ "$load_count" = "$4" ] && [ "$events" = "$5" ]; then
     PASS=$((PASS + 1)); echo "PASS navigation $scenario: key=$got load_count=$load_count"
   else
@@ -304,6 +321,14 @@ for mismatch in older unavailable failed-reply missing suffix duplicate; do
 done
 navigation_case match unset true 1 "deploy check write probe load"
 navigation_case four true true 1 "deploy check probe load"
+navigation_case manual-enable yes yes 1 "deploy check probe load"
+navigation_case manual-disable Off Off 0 "deploy check"
+navigation_case first-disabled NO NO 0 "deploy check"
+navigation_case first-enabled 1 1 1 "deploy check probe load"
+navigation_case install-copy false '(error: 1)' 0 "copy"
+navigation_case install-mode false '(error: 1)' 0 "chmod"
+navigation_case install-move false '(error: 1)' 0 "move"
+navigation_case install-dry false false 0 "dry"
 
 # Legacy privacy opt-outs are applied once, without enabling either notification option.
 migration_case() {

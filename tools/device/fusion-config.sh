@@ -938,7 +938,11 @@ managed_key() {
     set_key "$file" "$group" "$key" "$new"
     return
   fi
-  { [ "$PREV_VERSION" = 0 ] || [ "$cur" = "$UNSET" ]; } && ok=1
+  # The optional effect may already have a user preference before the first setup.
+  [ "$cur" = "$UNSET" ] && ok=1
+  if [ "$PREV_VERSION" = 0 ]; then
+    [ "$file/$group/$key" = kwinrc/Plugins/plasmafusion_navigationEnabled ] || ok=1
+  fi
   for p in "$@"; do [ "$cur" = "$p" ] && ok=1; done
   if [ "$ok" = 1 ]; then
     set_key "$file" "$group" "$key" "$new" || return
@@ -3198,7 +3202,7 @@ sys.exit(0 if reply["type"] == "s" and versions == ["KWin version: " + sys.argv[
 }
 
 apply_navigation() {
-  local version enabled
+  local version
   if navigation_held; then
     note "tablet navigation: skipping the effect while the login check holds it off"
     return 0
@@ -3215,9 +3219,9 @@ apply_navigation() {
       return 0
     fi
   fi
-  enabled=$(kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled) ||
-    return 0
-  [ "$enabled" = true ] || return 0
+  # Use KConfig's boolean conversion, including for a restored non-literal true value.
+  kreadconfig6 --file kwinrc --group Plugins --key plasmafusion_navigationEnabled \
+    --type bool --default false || return 0
   if running_kwin_matches "$version"; then
     bus call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s plasmafusion_navigation \
       >/dev/null 2>&1 || true
@@ -3237,8 +3241,14 @@ else
     note "install $GATE_ENGINE"
     CHANGES=$((CHANGES + 1))
     if [ "$DRY" = 0 ]; then
-      mkdir -p "$(dirname "$GATE_ENGINE")"
-      cp "$GATE_SRC" "$GATE_ENGINE.tmp" && chmod 0755 "$GATE_ENGINE.tmp" && mv -f "$GATE_ENGINE.tmp" "$GATE_ENGINE"
+      # An older engine can restore an incompatible effect during deploy itself.
+      mkdir -p "${GATE_ENGINE%/*}" || die "cannot create the login check directory"
+      gate_tmp=$(mktemp "$GATE_ENGINE.XXXXXXXX") || die "cannot stage $GATE_ENGINE"
+      if ! cp "$GATE_SRC" "$gate_tmp" || ! chmod 0755 "$gate_tmp" ||
+        ! mv -fT "$gate_tmp" "$GATE_ENGINE"; then
+        rm -f "$gate_tmp"
+        die "cannot install $GATE_ENGINE"
+      fi
     fi
   fi
   install_text "$CONFIG/$GATE_STUB_REL" "$(gate_stub)" || true
