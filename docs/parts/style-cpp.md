@@ -163,10 +163,11 @@ the shell's integer range (0 through 9223372036854775807 on the tested 64-bit sh
 zeros do not count against that limit. Both comparators check the full input before ordering, so even
 `6.33.9223372036854775808` fails for a `6.32.0` build. Qt uses string equality, not arithmetic.
 
-The hook skips missing keys and unavailable package versions. Identical strings alone do not
-trigger a notice, except for out-of-range KConfig numbers. If the other dependency triggers a
-notice, an unchanged Qt or KConfig snapshot still rules out a rebuild. For a repeated key it reads the
-first value, while the login check reads the last. The login check also checks the plugin and
+The hook gives no style advice unless the record and pacman each report both Qt and KConfig
+versions. A missing version does not suppress notices for other parts. Identical strings alone
+do not trigger a notice, except for out-of-range KConfig numbers. If the other dependency triggers
+a notice, an unchanged Qt or KConfig snapshot still rules out a rebuild. For repeated keys the hook
+reads the first value and the login check reads the last. The login check also checks the plugin and
 the complete record. On Arch the probes still read `kconfig`. Which package to query if Arch
 changes that name at a major transition is open (#303).
 

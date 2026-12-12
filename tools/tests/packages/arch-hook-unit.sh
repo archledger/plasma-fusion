@@ -178,11 +178,40 @@ for shell in "${shells[@]}"; do
   check "$shell: older KConfig with a matching Qt snapshot needs plain releases" \
     grep -qF 'the login check accepts only plain release numbers' <<<"$out"
   check "$shell: matching Qt snapshot: no KConfig rebuild" [ "${out#*rebuild}" = "$out" ]
+
+  # A mismatch in one dependency is not enough to give advice without the other.
   printf 'qt=6.11.2\n' >"$REC/style"
   printf 'qt6-base 6.11.3-1\n' >"$BASE/bin/versions"
-  check "$shell: missing KConfig data does not hide a Qt rebuild" \
-    grep -qF 'yay -S --rebuild plasma-fusion-style' <<<"$(run)"
+  check "$shell: Qt upgrade, both KConfig versions missing: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.3 6.32.0
+  check "$shell: Qt upgrade, no recorded KConfig: silent" [ -z "$(run)" ]
   records
+  printf 'qt6-base 6.11.3-1\n' >"$BASE/bin/versions"
+  check "$shell: Qt upgrade, no installed KConfig: silent" [ -z "$(run)" ]
+  printf 'kconfig 6.32.0-1\n' >>"$BASE/bin/versions"
+  check "$shell: complete versions restore the Qt rebuild advice" \
+    grep -qF 'yay -S --rebuild plasma-fusion-style' <<<"$(run)"
+
+  printf 'kf=6.32.0\n' >"$REC/style"
+  printf 'kconfig 6.31.0-1\n' >"$BASE/bin/versions"
+  check "$shell: older KConfig, both Qt versions missing: silent" [ -z "$(run)" ]
+  versions 6.8.4 6.8.4 6.11.2 6.31.0
+  check "$shell: older KConfig, no recorded Qt: silent" [ -z "$(run)" ]
+  : >"$REC/style"
+  check "$shell: both style record fields missing: silent" [ -z "$(run)" ]
+  records
+  printf '%s\n' 'kwin 1:6.8.4-2' 'kdecoration 6.8.4-1' >"$BASE/bin/versions"
+  check "$shell: both installed style versions missing: silent" [ -z "$(run)" ]
+  printf 'kconfig 6.31.0-1\n' >"$BASE/bin/versions"
+  check "$shell: older KConfig, no installed Qt: silent" [ -z "$(run)" ]
+  printf '%s\n' 'kwin 1:6.8.5-2' 'kdecoration 6.8.5-1' >>"$BASE/bin/versions"
+  out=$(run)
+  check "$shell: incomplete style inputs: decoration still named" \
+    grep -q '^plasma-fusion-decoration was built against' <<<"$out"
+  check "$shell: incomplete style inputs: navigation still named" \
+    grep -q '^plasma-fusion-navigation was built against' <<<"$out"
+  check "$shell: incomplete style inputs: no style notice" [ "${out#*plasma-fusion-style}" = "$out" ]
+
   versions 6.8.4 6.8.4 6.11.2 5.116.0
   check "$shell: KConfig 5: names the widget style" grep -qx \
     'plasma-fusion-style was built against kconfig 6.32.0, 5.116.0 is installed:' <<<"$(run)"

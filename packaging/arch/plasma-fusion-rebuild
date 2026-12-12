@@ -58,12 +58,12 @@ f=$records/style
 [ -f "$f" ] || exit 0
 qt=$(sed -n 's/^qt=//p' "$f" | head -n 1)
 kf=$(sed -n 's/^kf=//p' "$f" | head -n 1)
+[ -n "$qt" ] && [ -n "$kf" ] || exit 0
 live_qt=$(upstream qt6-base)
 live_kf=$(upstream kconfig)
+[ -n "$live_qt" ] && [ -n "$live_kf" ] || exit 0
 kf_result=0
-if [ -n "$kf" ] && [ -n "$live_kf" ]; then
-  kf_usable "$kf" "$live_kf" || kf_result=$?
-fi
+kf_usable "$kf" "$live_kf" || kf_result=$?
 if changed "$qt" "$live_qt" && ! plain "$live_qt"; then
   pkg=qt6-base built=$qt now=$live_qt advice=plain
 elif [ "$kf_result" = 2 ]; then
