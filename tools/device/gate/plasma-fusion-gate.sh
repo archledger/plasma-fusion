@@ -468,6 +468,9 @@ style_record() {
 }
 current_kf_version() {
   local db=${DB:-} prog out line d v='' cached_key='' cached_v='' key='' sorted
+  # Ignore pre-KF6 releases without converting the major: 06 is 6 and huge majors must
+  # reach kf_at_least for range checking.
+  local kf_re='^0*([6-9]|[1-9][0-9]+)(\.[0-9]|$)'
   local -a vs=()
   REPLY=
   [ -n "$db" ] || return 1
@@ -479,6 +482,8 @@ current_kf_version() {
   fi
   if [ -n "${STAMP:-}" ]; then
     key=$db\|$STAMP
+    # Earlier probes cached incomplete lists for padded or multi-digit majors.
+    case $db in dpkg | nix) key="kf2|$key" ;; esac
     if [ "$MODE" != deploy ] && [ -f "$GATE/style-kf-cache" ]; then
       { IFS= read -r cached_key; IFS= read -r cached_v; } <"$GATE/style-kf-cache" 2>/dev/null || true
       if [ "$cached_key" = "$key" ]; then
@@ -503,7 +508,8 @@ current_kf_version() {
         case $line in
           "installed kf6-kconfig="* | "installed kconfig="*)
             d=${line#*=}; d=${d#*:}; [[ $d != *-* ]] || d=${d%-*}
-            [[ $d == [6-9].[0-9]* ]] && [[ ,$v, != *",$d,"* ]] && v+=${v:+,}$d ;;
+            [[ $d =~ $kf_re ]] || continue
+            [[ ,$v, == *",$d,"* ]] || v+=${v:+,}$d ;;
         esac
       done <<<"$out" ;;
     nix)
@@ -511,8 +517,9 @@ current_kf_version() {
       while IFS= read -r line; do
         line=${line##*/}; line=${line#*-}
         case $line in
-          kf6-kconfig-[6-9].[0-9]* | kconfig-[6-9].[0-9]*)
+          kf6-kconfig-[0-9]* | kconfig-[0-9]*)
             d=${line#*config-}; d=${d%%-*}
+            [[ $d =~ $kf_re ]] || continue
             [[ ,$v, == *",$d,"* ]] || v+=${v:+,}$d ;;
         esac
       done <<<"$out" ;;
@@ -571,11 +578,11 @@ STYLE_OK=1
 # cannot run (kf_at_least; the notification says so): which of them, the version the style was
 # built for, and the installed version or list.
 # Leave LIVE empty for non-plain versions: no build records Debian's 6.11.2+really6.11.1.
-STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE='' STYLE_ABI_RANGE=0
+STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE='' STYLE_ABI_RANGE=0 STYLE_KF_MAJOR=''
 style_abi_ok() { # [qt]: compare Qt only, from the versions already read (no package query)
   local rec line built_kf='' built_qt='' live_kf='' live_qt='' ver_re='^[0-9]+(\.[0-9]+)*$'
   local list_re='^[0-9]+(\.[0-9]+)*(,[0-9]+(\.[0-9]+)*)*$'
-  STYLE_ABI_WHY='' STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE='' STYLE_ABI_RANGE=0
+  STYLE_ABI_WHY='' STYLE_ABI_NAME='' STYLE_ABI_BUILT='' STYLE_ABI_LIVE='' STYLE_ABI_RANGE=0 STYLE_KF_MAJOR=''
   if ! style_record; then
     STYLE_ABI_WHY="built-against/style record is missing"
     return 1
@@ -611,7 +618,7 @@ style_abi_ok() { # [qt]: compare Qt only, from the versions already read (no pac
   live_qt=$stripped
   if [ "$built_qt" != "$live_qt" ]; then
     STYLE_ABI_WHY="style built against Qt $built_qt, installed Qt is $live_qt"
-    STYLE_ABI_NAME=Qt STYLE_ABI_BUILT=$built_qt
+    STYLE_ABI_NAME=Qt STYLE_ABI_BUILT=$built_qt STYLE_KF_MAJOR=${built_kf%%.*}
     [[ $live_qt =~ $list_re ]] && STYLE_ABI_LIVE=$live_qt
     return 1
   fi
@@ -1306,7 +1313,10 @@ style_way() {
       fi
     done
   elif [ "$DB" = pacman ]; then
-    REPLY="${one}plasma-fusion-style is rebuilt for $target"
+    # A Qt mismatch short-circuits the KConfig probe. Name the required series, not an
+    # installed version we have not read.
+    REPLY="a compatible KDE Frameworks $STYLE_KF_MAJOR.x release with a plain version number"
+    REPLY+=" is installed and ${one}plasma-fusion-style is rebuilt for $target"
     REPLY+=" (for example yay -S --rebuild plasma-fusion-style)"
   elif [ "$DB" = rpm ] && [ -z "$one" ]; then
     REPLY="a Plasma Fusion update built for $target"

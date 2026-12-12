@@ -226,7 +226,7 @@ For a single different Qt release:
 
 | Database | The notice says the style stays Breeze until | Because |
 |---|---|---|
-| pacman (Arch) | "plasma-fusion-style is rebuilt for Qt 6.11.3 (for example yay -S --rebuild plasma-fusion-style)" | the AUR builds on the machine. The plugin and record belong to the split package `plasma-fusion-style`; an AUR helper may install only the split packages it is given |
+| pacman (Arch) | "a compatible KDE Frameworks 6.x release with a plain version number is installed and plasma-fusion-style is rebuilt for Qt 6.11.3 (for example yay -S --rebuild plasma-fusion-style)" | A Qt mismatch stops the check before the KConfig query, even after `deploy`. The notice names the required series from the build record and the AUR split package that owns the plugin |
 | rpm | "a Plasma Fusion update built for Qt 6.11.3" | Copr rebuilds the packages after a Fedora Qt update (`ci.md`, "A `plasma-update` issue") |
 | dpkg; Nix | "Plasma Fusion is built for Qt 6.11.3" | `RELEASING.md` promises PPA and `.deb` builds only after a KWin update. On NixOS the module builds the packages from the system's own `pkgs` at every `nixos-rebuild` (`nixos.md`), so a mismatch should not arise there |
 
@@ -262,9 +262,12 @@ unreadable record and a matching rebuild), `s11` (a Plasma-only update asks no p
 KDE Frameworks), `s12` (only the style held while the versions still have to be recorded), `s13`
 (pacman), `s14` (an untested series) and the last checks of `s9` (dpkg: two Qt versions, `+really`),
 `s15` (different or mixed KDE Frameworks majors, decimal padding and integer limits), `s16`
-(two KConfig versions through the rpm, dpkg and Nix probes), `s17` (older KConfig on pacman and
-dpkg, other major and snapshot on pacman). `tools/tests/packages/arch-hook-unit.sh` tests the
-pacman hook, and `arch.sh` runs the installed hook against Arch's own database.
+(mixed KConfig versions through rpm, dpkg and Nix, including cached lists), `s17` (older KConfig
+on pacman and dpkg, other major and snapshot on pacman). `tools/tests/packages/arch-hook-unit.sh`
+tests the pacman hook, and `arch.sh` runs the installed hook against Arch's own database.
+
+The dpkg and Nix KConfig caches from the earlier single-digit major filter can omit versions.
+The check refreshes those lists once, then reuses them until the database stamp changes.
 
 A change to how the check compares a part's built-against record, such as #301's KDE Frameworks
 minimum for the style, changes that part's row of `packaging/arch/full-repo/records.tsv` (the full

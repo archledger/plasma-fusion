@@ -145,11 +145,12 @@ which only gives advice after an upgrade, applies the same rule:
   headers, so a later release runs a build made against an earlier one; an earlier one may lack a
   symbol the build uses. Only KConfig's version is read: KDE Frameworks are released together under
   one version number (on archhost, 2026-12-10: `kconfig`, `kcolorscheme` and `kwindowsystem` are all
-  6.32.0-1), so it stands for the release of all three. Every KConfig version the package database
-  reports counts, and every one has to qualify: Debian binaries of one source mid-upgrade, two
-  instances in the rpm database, two in a Nix closure (pacman reports one). Before #300 the
-  comparison was exact, so every monthly Frameworks release switched the style to Breeze until a
-  rebuild.
+  6.32.0-1), so it stands for the release of all three. Every applicable KConfig version has to
+  qualify: Debian binaries of one source mid-upgrade, two instances in the rpm database, two in a
+  Nix closure (pacman reports one). The dpkg and Nix probes ignore KF5 and earlier series installed
+  alongside KF6. They keep padded and multi-digit majors from 6 onward, so `6.33.0` cannot hide
+  `06.31.0` or an out-of-range version. Before #300 the comparison was exact, so every monthly
+  Frameworks release switched the style to Breeze until a rebuild.
 
 The bash scripts share one function, `kf_at_least`, kept identical in the three
 (`tools/tests/gate_style_test.sh` compares them). For each pair of plain KConfig releases, the

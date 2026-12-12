@@ -729,12 +729,15 @@ greeter_style_record() {
 }
 greeter_style_pkg_version() { # qt | kf -> prints upstream version or nothing
   local kind=$1 rpm_pkg pac_pkg dpkg_re nix_re out line n d v='' prog='' nosw=/run/current-system/sw
+  # Ignore pre-KF6 releases without converting the major: 06 is 6 and huge majors must
+  # reach kf_at_least for range checking.
+  local kf_re='^0*([6-9]|[1-9][0-9]+)(\.[0-9]|$)'
   local -a tmo=()
   command -v timeout >/dev/null 2>&1 && tmo=(timeout 3)
   if [ "$kind" = qt ]; then
     rpm_pkg=qt6-qtbase pac_pkg=qt6-base dpkg_re='installed (qt6-base|qt6-qtbase)=' nix_re='qtbase-6\.[0-9]'
   else
-    rpm_pkg=kf6-kconfig pac_pkg=kconfig dpkg_re='installed (kf6-kconfig|kconfig)=' nix_re='(kf6-kconfig|kconfig)-[6-9]\.[0-9]'
+    rpm_pkg=kf6-kconfig pac_pkg=kconfig dpkg_re='installed (kf6-kconfig|kconfig)=' nix_re='(kf6-kconfig|kconfig)-[0-9]'
   fi
   if command -v rpm >/dev/null 2>&1 && out=$(LC_ALL=C "${tmo[@]}" rpm -q --qf '%{VERSION}\n' "$rpm_pkg" 2>/dev/null) && [ -n "$out" ]; then
     # KConfig: every installed instance, once (kf_at_least needs each to qualify); Qt: the first.
@@ -751,7 +754,7 @@ greeter_style_pkg_version() { # qt | kf -> prints upstream version or nothing
     while IFS= read -r line; do
       [[ $line =~ ^$dpkg_re ]] || continue
       d=${line#*=}; d=${d#*:}; [[ $d != *-* ]] || d=${d%-*}
-      if [ "$kind" = kf ] && [[ ! $d =~ ^[6-9]\.[0-9] ]]; then continue; fi
+      if [ "$kind" = kf ] && [[ ! $d =~ $kf_re ]]; then continue; fi
       [[ ,$v, == *",$d,"* ]] || v+=${v:+,}$d
     done <<<"$out"
   elif { prog=$(command -v nix-store 2>/dev/null) || { [ -x "$nosw/bin/nix-store" ] && prog=$nosw/bin/nix-store; }; } &&
@@ -761,6 +764,7 @@ greeter_style_pkg_version() { # qt | kf -> prints upstream version or nothing
       if [[ $line =~ ^$nix_re ]]; then
         n=${line%%-[0-9]*}
         d=${line#"$n"-}; d=${d%%-*}
+        if [ "$kind" = kf ] && [[ ! $d =~ $kf_re ]]; then continue; fi
         # KConfig: every version in the closure, once; Qt: the first.
         [[ ,$v, == *",$d,"* ]] || v+=${v:+,}$d
         [ "$kind" = kf ] || break

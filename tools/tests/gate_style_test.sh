@@ -554,6 +554,36 @@ check "fusion-config: rpm reports KConfig 6.33.0 and 6.31.0: Breeze" \
 check "fusion-config: a Nix closure with KConfig 6.33.0 and 6.31.0: Breeze" \
   [ "$(fc_probe nix-two "$KF_NIX2")" = Breeze ]
 
+# The package probes must pass both versions to kf_at_least, even when the major is padded
+# or too large to compare. Unrelated releases before KF6 do not count.
+kf_pair() { # FIRST SECOND EXPECTED-STYLE
+  local bin=$BASE/kf-pair-$2 db
+  mkdir -p "$bin/dpkg" "$bin/nix"
+  cat >"$bin/dpkg/dpkg-query" <<EOF
+#!/bin/bash
+printf '%s\n' 'installed qt6-base=6.12.1+dfsg-1' 'installed kconfig=05.116.0-1' \
+  'installed kconfig=4.14.0-1' 'installed kf6-kconfig=1:$1-1' 'installed kf6-kconfig=1:$2-2'
+EOF
+  cat >"$bin/nix/nix-store" <<EOF
+#!/bin/bash
+printf '%s\n' /nix/store/11111111111111111111111111111111-qtbase-6.12.1 \
+  /nix/store/22222222222222222222222222222222-kconfig-05.116.0 \
+  /nix/store/33333333333333333333333333333333-kconfig-4.14.0 \
+  /nix/store/44444444444444444444444444444444-kconfig-$1 \
+  /nix/store/55555555555555555555555555555555-kconfig-$2-dev
+EOF
+  chmod +x "$bin/dpkg/dpkg-query" "$bin/nix/nix-store"
+  for db in dpkg nix; do
+    check "greeter-apply: $db: $1 and $2 alongside KF4 and KF5: $3" \
+      [ "$(greeter_probe "$db-$2" "$bin/$db")" = "$3" ]
+    check "fusion-config: $db: $1 and $2 alongside KF4 and KF5: $3" \
+      [ "$(fc_probe "$db-$2" "$bin/$db")" = "$3" ]
+  done
+}
+kf_pair 06.32.0 006.33.0 PlasmaFusion
+kf_pair 6.33.0 06.31.0 Breeze
+kf_pair 6.33.0 18446744073709551622.32 Breeze
+
 # 3h. kf_at_least itself: numeric, same major version, every listed version, plain numbers only;
 # and the same function in the login check, fusion-config.sh and greeter-apply.sh.
 kf_cases() { # BUILT INSTALLED yes|no ...
