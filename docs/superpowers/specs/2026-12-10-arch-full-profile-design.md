@@ -213,7 +213,10 @@ to update.
     attestation naming every package. Read-only `verify-set` checks each package's digest,
     workflow, commit and run, the set's metadata against the request and, for a rebuild,
     both owner-signed tags. Tasks 6 and 7 pass the verified immutable artifact ID to the
-    publisher in that run. A rerun can reuse the run URL and artifact name.
+    publisher in that run. The run URL and artifact name alone do not identify the verified
+    upload. For repository-key candidates, only `verify-set` and `publish-repo` may retry,
+    using the original artifact ID, digest and upload attempt. Never reupload or overwrite
+    `set-<R>`. A rebuild requires a fresh dispatch, a higher set number and new qualification.
   - Before the first promotable repository-key candidate, Task 9 must retain a signed
     `artifact-<R>.json` binding the verified upload ID, digest, original run, upload attempt
     and workflow commit to the exact candidate manifest and database. Keep this record
