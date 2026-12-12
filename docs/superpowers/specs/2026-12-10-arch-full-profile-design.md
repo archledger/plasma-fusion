@@ -212,12 +212,19 @@ to update.
     and uploads the set. A separate `attest` job builds nothing and records one GitHub provenance
     attestation naming every package. Read-only `verify-set` checks each package's digest,
     workflow, commit and run, the set's metadata against the request and, for a rebuild,
-    both owner-signed tags. The publisher downloads only that verified immutable artifact ID
-    from the same run. Promotion instead verifies the tested artifact against its original
-    build run and checks both signed tags against the tested commits. Neither a dispatch nor
-    an attestation authorizes live signing. Apply D's checks before key access, serialized
-    with publication. Provenance cannot catch a compromised package inside Arch's own
-    repositories, which would affect Arch's own builds the same way.
+    both owner-signed tags. Tasks 6 and 7 pass the verified immutable artifact ID to the
+    publisher in that run. A rerun can reuse the run URL and artifact name.
+  - Before the first promotable repository-key candidate, Task 9 must retain a signed
+    `artifact-<R>.json` binding the verified upload ID, digest, original run, upload attempt
+    and workflow commit to the exact candidate manifest and database. Keep this record
+    separate from schema 1. Promotion verifies the record with the pinned public key,
+    downloads only by that ID and compares the unmodified `set.json` byte for byte with
+    `set-<R>.json`. Recheck each package's provenance for that exact run and attempt and
+    both owner-signed tags against the tested commits. Never substitute a same-name upload
+    or the latest attempt. Neither a dispatch nor an attestation authorizes live signing.
+    Apply D's checks under the publication lock before accessing the signing key. Provenance
+    cannot catch a compromised package inside Arch's own repositories, which would affect
+    Arch's own builds the same way.
   - The installer carries the armored public key in the repository (as it does
     `.github/release-signing-key.asc`), checks its fingerprint, adds it with `pacman-key --add`
     and locally signs it (`pacman-key --lsign-key`); a fingerprint alone is not key material.
@@ -228,16 +235,23 @@ to update.
   restore and add the key. Put the full repository before `[extra]` in `/etc/pacman.conf`.
   Otherwise a pending stock `kwin` upgrade can block its replacement by `kwin-fusion` when
   installing `plasma-fusion-full` and replacing the seven stock packages in one transaction.
-- **`install.sh --full-restore` on Arch:** first build all seven stock Plasma Fusion packages
-  from the AUR in a clean chroot against Arch's current repositories. On the machine itself
-  the fork provides `kwin`. A failed build leaves the full profile untouched. Only then
-  remove the repository and key and make one package transaction: remove the metapackage and
-  fork, bring stock `kwin` and the installed, held `plasma` members to Arch's current versions
-  and install the seven stock builds together (an explicit downgrade at the same `pkgver`).
-  If `[extra]` is a series ahead, the seven already target that series and the stock PKGBUILD
-  does not enforce it. They must never run on the old series. Remove the restore record and
-  check the result, including Arch's own `kwin` and an AUR `pkgrel` for all seven. On failure,
-  say what is left. The installer plan chooses the mechanics and tests the series-ahead case.
+- **`install.sh --full-restore` on Arch:** build all seven stock AUR packages in a clean
+  chroot against current Arch repositories. The host's fork provides `kwin`, so a host
+  build could link against it. A failed build leaves the full profile untouched. If
+  `[extra]` is a series ahead, the seven already target that series and the stock PKGBUILD
+  does not enforce it. Keep Plasma stopped for the swap and verification.
+  - Use one libalpm transaction against the same Arch databases as the build. Exclude the
+    full repository only from transaction configuration. Queue `plasma-fusion-full` and
+    `kwin-fusion` for removal. Add stock `kwin`, upgrades of installed held `plasma` members
+    and all seven local files together with a full system upgrade. Allow downgrades only
+    for the seven, from a full to an AUR `pkgrel` at the same `pkgver`. Check the prepared
+    targets and commit once.
+  - Keep the installed repository section, key and separate installer restore record until
+    the swap succeeds and the installed versions, providers and removals check out. Then
+    remove the section and key, verify cleanup and delete the record last. On failure,
+    report what remains and how to recover. A failed commit can leave partial changes.
+  - Plan C must exercise that exact path in disposable roots with `[extra]` a series ahead,
+    including prepare, commit, verification and cleanup failures.
 - **`install.sh update`:** `pacman -Syu`.
 - **`plasma-fusion status`:** reports the profile on Arch as it does on Fedora (the `PROFILE`
   marker and the KWin's advertised capabilities).
@@ -270,8 +284,9 @@ to update.
   with exactly `set=<R>` on each new commit, including recipes. For unchanged sources require
   that Arch result on the fork commit. Each required context's newest status must still be
   available, successful and less than 90 days old. Rerun an expired lane; rebuild and qualify
-  a new candidate if the artifact expired. Copy exactly the verified statuses into `approval`
-  in the published `set.json`, so the evidence survives GitHub's cleanup.
+  a new candidate if the bound artifact is gone or expired or the binding is missing or
+  invalid. Copy exactly the verified statuses into `approval` in the published `set.json`,
+  so the evidence survives GitHub's cleanup.
 - Check each candidate against its own recipes and Arch's current Plasma, even without a live
   set. First publication requires the owner's explicit approval of that set after the lanes
   pass. All three sources count as new.
@@ -283,8 +298,9 @@ to update.
    prove that pacman installs from it with the default `SigLevel` and takes a rebuild with a higher
    `pkgrel` as an update. Keep the redacted `gh attestation verify` output and artifact IDs.
 2. **Repository key and secrets:** generate the repository's own signing key, store it and the
-   Copr API token as GitHub Actions secrets, and trial a repository-signed candidate separately
-   using the pinned public key and fingerprint. The installer step embeds them in `install.sh`.
+   Copr API token as GitHub Actions secrets, then implement the signed artifact record in B.
+   Trial a repository-signed candidate separately using the pinned public key and fingerprint.
+   The installer step embeds them in `install.sh`.
 3. **Tracking automation** (A).
 4. **Installer and status** (C).
 5. **Arch full lane** (D), and the docs whose rules change: ADR 0001's channel notes and
