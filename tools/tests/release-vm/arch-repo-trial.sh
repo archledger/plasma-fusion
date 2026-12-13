@@ -3,27 +3,37 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # arch-repo-trial.sh VM install|update SERVER KEY_URL FPR SET
-# Run both trials on the same running Arch overlay, starting with the AUR's stock 0.9.1.
-# Use the candidates Server, trial-key-SET.asc URL and the fingerprint from the publish job.
+# For throwaway sets, keep the overlay running between install and update. Pass the candidates
+# Server, trial-key-SET.asc URL and the fingerprint from the publish job for each set.
+# arch-repo-trial.sh --repo-key VM install SERVER SET
+# Use the reviewed checkout's repository key on a fresh overlay. Start both kinds of trial
+# with the AUR's stock 0.9.1.
 set -euo pipefail
 export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=packaging/arch/full-repo/recipe-read.sh
 source "$here/../../../packaging/arch/full-repo/recipe-read.sh"
 
-usage() { sed -n '5,7s/^# //p' "$0"; }
+usage() { sed -n '5,10s/^# //p' "$0"; }
 fail() { echo "arch-repo-trial: $*" >&2; exit 1; }
 if [[ ${1-} == --help ]]; then usage; exit 0; fi
-if (( $# != 6 )); then usage >&2; exit 2; fi
-vm=$1 mode=$2 server=$3 key_url=$4 fpr=$5 target=$6
+if [[ ${1-} == --repo-key ]]; then
+  if [[ $# != 5 || $3 != install ]]; then usage >&2; exit 2; fi
+  vm=$2 mode=$3 server=$4 target=$5
+else
+  if (( $# != 6 )); then usage >&2; exit 2; fi
+  vm=$1 mode=$2 server=$3 key_url=$4 fpr=$5 target=$6
+fi
 repo=plasma-fusion-full-candidates
 [[ $vm =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || fail "invalid VM name"
 [[ $mode == install || $mode == update ]] || fail "expected install or update"
 [[ $target =~ ^[1-9][0-9]{2,}$ && $target != 100 ]] || fail "expected a set above 100"
 [[ $server =~ ^https://[a-zA-Z0-9._/-]+/releases/download/candidates$ ]] ||
   fail "expected the candidates Server"
-[[ $key_url == "$server/trial-key-$target.asc" ]] || fail "wrong key URL for set $target"
-[[ $fpr =~ ^[A-F0-9]{40}$ ]] || fail "expected the full trial key fingerprint"
+if [[ $1 != --repo-key ]]; then
+  [[ $key_url == "$server/trial-key-$target.asc" ]] || fail "wrong key URL for set $target"
+  [[ $fpr =~ ^[A-F0-9]{40}$ ]] || fail "expected the full trial key fingerprint"
+fi
 
 # Starting another run would replace the install we need to update. A leftover run.qcow2
 # alone is not proof that the running VM is using it rather than the provisioned base.
@@ -42,18 +52,36 @@ guest() { bash "$here/vm.sh" ssh "$vm" "LC_ALL=C $*"; }
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
-# Inspect and import the same bytes. A subkey fingerprint or one match in a bundle is not
-# the one public key the publish job identified through its log.
-curl -q -fsSL --proto '=https' -- "$key_url" >"$tmp/key"
-actual=$(GNUPGHOME="$tmp" gpg --batch --no-autostart --show-keys --with-colons "$tmp/key" |
-  awk -F: '
-    $1 == "pub" { count++; primary = 1 }
-    $1 == "sec" || $1 == "ssb" { exit 1 }
-    $1 == "sub" { primary = 0 }
-    $1 == "fpr" && primary { print $10; primary = 0 }
-    END { if (count != 1) exit 1 }
-  ') || fail "cannot read one public key at $key_url"
-[[ $actual == "$fpr" ]] || fail "the key at $key_url is $actual, not $fpr"
+if [[ $1 == --repo-key ]]; then
+  # shellcheck source=tools/tests/packages/arch-repo-key.sh
+  source "$here/../packages/arch-repo-key.sh"
+  fpr=$(arch_repo_key "$tmp")
+  for asset in "$repo.db" "$repo.db.sig"; do
+    curl -q -fsSL --proto '=https' -- "$server/$asset" >"$tmp/$asset"
+  done
+  # VALIDSIG also accompanies expired and revoked signatures. Require one good binary signature.
+  GNUPGHOME="$tmp" gpg --no-options --batch --no-autostart --status-fd 1 \
+    --verify "$tmp/$repo.db.sig" "$tmp/$repo.db" |
+    awk -v pin="$fpr" '
+      $1 == "[GNUPG:]" && $2 == "NEWSIG" { count++ }
+      $1 == "[GNUPG:]" && $2 == "GOODSIG" { good++ }
+      $1 == "[GNUPG:]" && $2 == "VALIDSIG" && $11 == "00" && $12 == pin { valid++ }
+      END { if (count != 1 || good != 1 || valid != 1) exit 1 }
+    ' || fail "invalid candidates database signature"
+else
+  # Inspect and import the same bytes. A subkey fingerprint or one match in a bundle is not
+  # the one public key the publish job identified through its log.
+  curl -q -fsSL --proto '=https' -- "$key_url" >"$tmp/key"
+  actual=$(GNUPGHOME="$tmp" gpg --batch --no-autostart --show-keys --with-colons "$tmp/key" |
+    awk -F: '
+      $1 == "pub" { count++; primary = 1 }
+      $1 == "sec" || $1 == "ssb" { exit 1 }
+      $1 == "sub" { primary = 0 }
+      $1 == "fpr" && primary { print $10; primary = 0 }
+      END { if (count != 1) exit 1 }
+    ') || fail "cannot read one public key at $key_url"
+  [[ $actual == "$fpr" ]] || fail "the key at $key_url is $actual, not $fpr"
+fi
 
 hook=/usr/share/libalpm/hooks/plasma-fusion-rebuild.hook
 script=/usr/share/libalpm/scripts/plasma-fusion-rebuild
@@ -158,11 +186,11 @@ fi
 check_policy
 packages=()
 if [[ $mode == install ]]; then
-  # A transport error is not evidence that pacman rejected the untrusted database.
+  # The alias can change between downloads. Require rejection of the key we checked.
   status=0
   sync=$(guest sudo pacman -Sy </dev/null 2>&1) || status=$?
   echo "$sync"
-  [[ $status == 1 && $sync == *"$repo: key "*" is unknown"* ]] ||
+  [[ $status == 1 && $sync == *"$repo: key \"$fpr\" is unknown"* ]] ||
     fail "pacman -Sy did not reject the candidates key"
   packages=(plasma-fusion-full)
 fi

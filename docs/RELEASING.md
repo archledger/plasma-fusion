@@ -8,6 +8,13 @@ The release key: F350 5339 8E3C 80FE 2089 1B82 C10B 8492 BD7F 30C6 (ed25519, exp
 `.github/release-signing-key.asc`). It signs the tag, `SHA256SUMS` and the PPA uploads, and is the
 key in the AUR package's `validpgpkeys` and the installer.
 
+Arch repository key: `1F324F69214A9DCCCDD8B33857056F29967C6E0E`
+
+The Arch full-profile repository uses a separate Ed25519 signing key. Its public key,
+`.github/arch-repo-signing-key.asc`, must match `keys/plasma-fusion-full-arch.asc` in
+`archledger/plasma-fusion-full-arch` byte for byte. Check both fingerprints before a trial.
+For rotation or revocation, follow that repository's README and update both pins together.
+
 ## 1. Prepare (pull request)
 
 1. `VERSION`, the spec's `Version:`, the PKGBUILD's `pkgver=` and a new top entry in

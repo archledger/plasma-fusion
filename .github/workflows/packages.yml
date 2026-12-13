@@ -5,7 +5,7 @@
 # parts, the Arch PKGBUILD, the Debian packages for Debian testing, Ubuntu 26.10 (the PPA's series)
 # and KDE neon, each built, linted, installed and checked in a container of that system; the
 # installer's tests (fake systems and a fake signed release, under dash and bash); and the full
-# profile's Arch recipes: their pins and stamps, and pacman's behaviour with them on a stub set (the
+# profile's Arch repository key, recipe pins and stamps, and pacman's behaviour on a stub set (the
 # stamp reads the login check's package list, so a change to tools/device/gate/ runs them too).
 # Weekly too, so that a Plasma or Qt update in one of the systems shows up here.
 
@@ -20,6 +20,9 @@ on:
       - "tools/plasma-fusion"
       - "tools/tests/installer/**"
       - "tools/tests/packages/**"
+      - "docs/RELEASING.md"
+      - ".github/arch-repo-signing-key.asc"
+      - ".github/release-signing-key.asc"
       - "VERSION"
       - ".packit.yaml"
       - ".github/workflows/packages.yml"
@@ -32,6 +35,9 @@ on:
       - "tools/plasma-fusion"
       - "tools/tests/installer/**"
       - "tools/tests/packages/**"
+      - "docs/RELEASING.md"
+      - ".github/arch-repo-signing-key.asc"
+      - ".github/release-signing-key.asc"
       - "VERSION"
       - ".packit.yaml"
       - ".github/workflows/packages.yml"
@@ -109,11 +115,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Install git (checkout runs inside the container)
-        run: pacman -Sy --noconfirm --needed git >/dev/null
+      - name: Install git and the repository key check's tools
+        run: pacman -Sy --noconfirm --needed git gnupg diffutils >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check the Arch repository key against docs/RELEASING.md
+        run: tools/tests/packages/arch-repo-key.sh
       - name: Pins and stamped recipes (pins.sh, stamp.sh)
         run: tools/tests/packages/arch-full-stamp.sh
       - name: pacman with the pins (a stub set in temporary roots)

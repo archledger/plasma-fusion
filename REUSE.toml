@@ -60,6 +60,7 @@ path = [
     "flake.lock",
     "VERSION",
     ".github/release-signing-key.asc",
+    ".github/arch-repo-signing-key.asc",
     "packaging/debian/control",
     "packaging/debian/changelog",
     "packaging/debian/copyright",
