@@ -202,8 +202,8 @@ jobs:
           refresh, SDDM, splash and full-profile lanes, Arch repository trial)
         run: |
           set -euo pipefail
-          # The SDDM and splash lanes compare their screenshots with the boards through Pillow
-          dnf install -y -q python3-pillow
+          # Screenshot checks use Pillow; the Arch trial signs disposable fixture databases.
+          dnf install -y -q python3-pillow gnupg2 gnupg2-gpg-agent gnupg2-gpgconf diffutils
           python3 tools/tests/release-vm/test-crash-count.py
           python3 tools/tests/release-vm/test-run-all.py
           python3 tools/tests/release-vm/test-vm-cleanup.py

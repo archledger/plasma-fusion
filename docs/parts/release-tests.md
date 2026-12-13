@@ -159,12 +159,26 @@ Evidence: the project ledger's artifacts, `plasma-fusion/2026-10-21-splash-vm-la
 
 ## Arch repository trial
 
-`arch-repo-trial.sh VM MODE SERVER KEY_URL FPR SET` tests the candidates repository on an
-already running Arch overlay. Keep that overlay running between `install` and `update`:
-`vm.sh start VM run` creates a fresh one. Start with stock KWin and all seven AUR packages at
-0.9.1, including the rebuild hook and script. For each set use the candidates Server URL,
-`SERVER/trial-key-SET.asc`, the full fingerprint from that run's `publish-throwaway` log and
-the numeric set number. The trial checks the downloaded key against the log before adding it.
+Start a fresh Arch overlay (`vm.sh start VM run`) with stock KWin and all seven AUR packages at
+0.9.1, including the rebuild hook and script. Use the candidates Server URL for `SERVER` and
+the numeric set number for `SET`. Choose the command for the key that signed the set:
+
+- `arch-repo-trial.sh VM MODE SERVER KEY_URL FPR SET` for throwaway keys. Keep the same overlay
+  running between `install` and `update`. For each set pass exactly `SERVER/trial-key-SET.asc`
+  and the full fingerprint from that run's `publish-throwaway` log. The trial checks the
+  downloaded key against that fingerprint.
+- `arch-repo-trial.sh --repo-key VM install SERVER SET` for a repository-signed candidate.
+  Use a separate fresh overlay and a reviewed checkout. Before touching the guest, the trial
+  checks `.github/arch-repo-signing-key.asc` against the Arch repository fingerprint in
+  `docs/RELEASING.md` and verifies `SERVER/plasma-fusion-full-candidates.db` against its
+  `.db.sig` in a temporary GnuPG home containing only that key. It takes no key URL or
+  fingerprint argument. Neither command falls back to the other's key.
+
+Before a repository-key trial, verify the signed `artifact-SET.json` against the original
+upload and both `set-SET` snapshots. Check that the database alias matches `set-SET.db` and
+keep that set current throughout the trial. The guest must reject the expected fingerprint
+before import, but a later database signed by the same key can pass that check. The trial
+checks the installed set number after the transaction.
 
 `install` inserts `[plasma-fusion-full-candidates]` with only `Server` before the first active
 repository in `/etc/pacman.conf`. Otherwise a pending stock KWin upgrade can take precedence
@@ -179,7 +193,9 @@ local database, the Qt and Plasma pins (including the installed login check's li
 group member's epoch), no newly installed group member, the full-profile record and removal of
 both rebuild files. The crash collector runs under `sudo -n` to read the system journal for
 this boot. A crash or a failed collector fails the trial. `test-arch-repo-trial.py` runs these
-checks against a stand-in VM in CI. A hosted trial needs separate approval.
+checks against a stand-in VM in CI. It signs fixture databases with disposable GnuPG keys and
+checks that a wrong pin, substituted key or bad signature stops the trial before guest trust
+changes. A hosted trial needs separate approval.
 
 ## The full profile's lane
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Two sets on one stand-in Arch overlay. No network, keys, pacman or VM needed."""
+"""Stand-in Arch overlays and disposable GnuPG keys. No network, pacman or VM needed."""
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +12,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 SERVER = "https://example.org/repo/releases/download/candidates"
+DATABASE = "plasma-fusion-full-candidates.db"
 FPR = "AB" * 20
 OTHER = "CD" * 20
 OPTIONS = """# Test mirror settings
@@ -33,6 +34,16 @@ TRIAL_CONFIG = OPTIONS + SECTION + REPOSITORIES
 
 CURL = r"""#!/bin/bash
 set -eu
+if [[ -d $HOME/assets ]]; then
+  echo "fetch ${!#}" >>"$HOME/calls"
+  case ${!#} in
+    "$SERVER/plasma-fusion-full-candidates.db"|"$SERVER/plasma-fusion-full-candidates.db.sig"|\
+    "$SERVER/trial-key-$TARGET.asc")
+      url=${!#}
+      exec cat "$HOME/assets/${url##*/}" ;;
+    *) exit 99 ;;
+  esac
+fi
 [[ ${!#} == "$SERVER/trial-key-$TARGET.asc" ]]
 echo "download $TARGET" >>"$HOME/calls"
 echo "fixture $TARGET"
@@ -97,13 +108,15 @@ case "$cmd" in
     touch synced
     if [[ $FAULT == early ]]; then exit 0; fi
     if [[ $FAULT == offline ]]; then echo "error: $repo.db: timed out" >&2; exit 1; fi
-    echo "error: $repo: key \"$EXPECTED\" is unknown" >&2
+    signer=$EXPECTED
+    if [[ $FAULT == different-signer ]]; then signer=$OTHER; fi
+    echo "error: $repo: key \"$signer\" is unknown" >&2
     echo 'error: failed to synchronize all databases (invalid database (PGP signature))' >&2
     exit 1 ;;
   'sudo pacman-key --add') echo 'No targets specified' >&2; exit 1 ;;
   'sudo pacman-key --add -')
     [[ $rel != 1 || -e synced ]]
-    [[ $(cat) == "fixture $TARGET" ]]
+    if [[ -d assets ]]; then cmp -s - expected.asc; else [[ $(cat) == "fixture $TARGET" ]]; fi
     echo "$TARGET" >added ;;
   "sudo pacman-key --lsign-key $EXPECTED")
     [[ $(cat added) == "$TARGET" ]]
@@ -227,15 +240,23 @@ class ArchTrialTest(unittest.TestCase):
         self.reset_stock()
         self.calls = self.home / "calls"
         self.calls.touch()
+        self.pin = FPR
 
-    def trial(self, fault="", mode="install", target="157", server=SERVER):
-        url = f"{SERVER}/trial-key-{target}.asc"
-        fingerprint = FPR if mode == "install" else "EF" * 20
+    def trial(self, fault="", mode="install", target="157", server=SERVER, repo_key=False,
+              url=None, extra=()):
+        fingerprint = self.pin if mode == "install" else "EF" * 20
         env = dict(HOME=str(self.home), PF_VM_HOME=str(self.home), TMPDIR=str(self.home),
                    PATH=f"{self.home}:/usr/bin:/bin", FAULT=fault, TARGET=target,
                    EXPECTED=fingerprint, OTHER=OTHER, SERVER=SERVER, TRIAL_CONFIG=TRIAL_CONFIG)
-        args = ["bash", self.script, "arch", mode, server, url, fingerprint, target]
+        args = ["bash", self.script]
+        if repo_key:
+            args.extend(["--repo-key", "arch", mode, server, target, *extra])
+        else:
+            if url is None:
+                url = f"{SERVER}/trial-key-{target}.asc"
+            args.extend(["arch", mode, server, url, fingerprint, target])
         result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
+        self.assertFalse("PRIVATE KEY BLOCK" in result.stdout + result.stderr)
         self.assertNotIn("unexpected guest command", result.stderr)
         return result
 
@@ -259,6 +280,144 @@ class ArchTrialTest(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), TRIAL_CONFIG.encode())
         self.assertEqual(self.config.stat().st_mode & 0o777, 0o640)
         self.assertEqual((self.home / "installed").read_text(), "157\n")
+
+    def gpg(self, *args):
+        return subprocess.run(["gpg", "--batch", "--no-options", *args], env=self.key_env,
+                              capture_output=True, check=True, timeout=15).stdout
+
+    def repo_fixture(self):
+        # Use real signatures, including one from a key available in the caller's keyring only.
+        (self.home / "gpg").unlink()
+        keys = self.home / ".gnupg"
+        keys.mkdir(mode=0o700)
+        self.key_env = dict(HOME=str(self.home), TMPDIR=str(self.home), PATH="/usr/bin:/bin",
+                            GNUPGHOME=str(keys))
+        self.addCleanup(subprocess.run, ["gpgconf", "--kill", "gpg-agent"], env=self.key_env,
+                        check=True, timeout=10)
+        for name in ("repo", "release"):
+            self.gpg("--passphrase", "", "--quick-gen-key", f"{name} <{name}@example.invalid>",
+                     "ed25519", "sign", "never")
+        listing = self.gpg("--with-colons", "--list-keys").decode()
+        self.pin, self.release = [line.split(":")[9] for line in listing.splitlines()
+                                  if line.startswith("fpr:")]
+        self.key = self.home / ".github/arch-repo-signing-key.asc"
+        self.key.parent.mkdir()
+        self.public = self.gpg("--armor", "--export", self.pin)
+        self.other = self.gpg("--armor", "--export", self.release)
+        self.key.write_bytes(self.public)
+        (self.home / "expected.asc").write_bytes(self.public)
+        (self.key.parent / "release-signing-key.asc").write_bytes(self.other)
+        self.doc = self.home / "docs/RELEASING.md"
+        self.doc.parent.mkdir()
+        self.pin_line = f"Arch repository key: `{self.pin}`\n"
+        self.doc.write_text(self.pin_line)
+        self.db = self.home / "assets" / DATABASE
+        self.db.parent.mkdir()
+        self.db.write_bytes(b"candidate database for set 157\n")
+        self.sig = self.db.with_suffix(".db.sig")
+        self.gpg("--local-user", self.pin, "--detach-sign", self.db)
+        checker = HERE.parent / "packages/arch-repo-key.sh"
+        self.checker = self.home / "tools/tests/packages" / checker.name
+        self.checker.parent.mkdir()
+        shutil.copy2(checker, self.checker)
+
+    def test_install_with_pinned_repo_key(self):
+        self.repo_fixture()
+        self.passed(repo_key=True)
+        self.assertEqual(self.config.read_text(), TRIAL_CONFIG)
+        self.assertEqual((self.home / "installed").read_text(), "157\n")
+        calls = self.calls.read_text().splitlines()
+        self.assertCountEqual([line for line in calls if line.startswith("fetch ")],
+                              [f"fetch {SERVER}/{DATABASE}", f"fetch {SERVER}/{DATABASE}.sig"])
+        self.assertLess(calls.index("LC_ALL=C sudo pacman -Sy"),
+                        calls.index("LC_ALL=C sudo pacman-key --add -"))
+        self.assertIn(f"LC_ALL=C sudo pacman-key --lsign-key {self.pin}", calls)
+
+    def test_repo_key_keeps_the_guest_checks(self):
+        self.repo_fixture()
+        for fault, reason in (("priority", "first"), ("section", "SigLevel"), ("early", "-Sy")):
+            with self.subTest(fault=fault):
+                self.rejected(fault, reason, repo_key=True)
+                self.assertNotIn("pacman-key", self.calls.read_text())
+        self.rejected("stale", "pacman -Qq kwin: kwin", repo_key=True)
+        self.rejected("wrong-fork", "expected kwin-fusion 6.8.4.pf1-157", repo_key=True)
+        self.rejected("crash", "crash count: 1", repo_key=True)
+
+    def test_guest_must_reject_the_verified_database_signer(self):
+        self.repo_fixture()
+        self.rejected("different-signer", "pacman -Sy", repo_key=True)
+        self.assertNotIn("pacman-key", self.calls.read_text())
+
+    def test_repo_key_rejects_a_wrong_or_ambiguous_pin_and_key(self):
+        self.repo_fixture()
+        check = [str(self.checker)]
+        result = subprocess.run(check, env=self.key_env, timeout=15, check=True, capture_output=True)
+        self.assertEqual(result.stdout, f"{self.pin}\n".encode())
+        secret = self.gpg("--armor", "--export-secret-keys", self.pin)
+        for fault, doc, key in (
+            ("missing pin", "", self.public),
+            ("wrong pin", f"Arch repository key: `{OTHER}`\n", self.public),
+            ("duplicate pin", self.pin_line * 2, self.public),
+            ("extra bad pin", self.pin_line + "Arch repository key: `bad`\n", self.public),
+            ("malformed pin", self.pin_line.rstrip() + " extra\n", self.public),
+            ("substitution", self.pin_line, self.other),
+            ("release key", f"Arch repository key: `{self.release}`\n", self.other),
+            ("bundle", self.pin_line, self.public + self.other),
+            ("two primary keys", self.pin_line, self.gpg("--armor", "--export")),
+            ("trailing data", self.pin_line, self.public + b"not part of the key\n"),
+            ("binary", self.pin_line, self.gpg("--export", self.pin)),
+            ("secret", self.pin_line, secret),
+            ("mislabeled secret", self.pin_line, secret.replace(b"PRIVATE", b"PUBLIC")),
+            ("appended secret", self.pin_line, self.public + secret),
+        ):
+            with self.subTest(fault=fault):
+                self.doc.write_text(doc)
+                self.key.write_bytes(key)
+                result = subprocess.run(check, env=self.key_env, timeout=15, capture_output=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse(b"PRIVATE KEY BLOCK" in result.stdout + result.stderr)
+                self.rejected("", "key", repo_key=True)
+                self.assertEqual(self.calls.read_text(), "")
+
+    def test_repo_key_requires_the_database_signature_before_trust(self):
+        self.repo_fixture()
+        signature = self.sig.read_bytes()
+        self.sig.unlink()
+        self.gpg("--local-user", self.release, "--detach-sign", self.db)
+        self.rejected("", "signature", repo_key=True)
+        self.sig.write_bytes(signature * 2)
+        self.rejected("", "signature", repo_key=True)
+        self.sig.unlink()
+        self.gpg("--local-user", self.pin, "--textmode", "--detach-sign", self.db)
+        self.rejected("", "signature", repo_key=True)
+        self.sig.write_bytes(signature)
+        self.db.write_bytes(b"changed after signing")
+        self.rejected("", "signature", repo_key=True)
+        self.sig.unlink()
+        self.assertNotEqual(self.trial(repo_key=True).returncode, 0)
+        self.assertNotIn("pacman-key", self.calls.read_text())
+        self.assertNotIn("LC_ALL=C ", self.calls.read_text())
+        self.assertEqual(self.config.read_text(), self.stock)
+
+    def test_trial_key_modes_do_not_fall_back(self):
+        self.repo_fixture()
+        self.rejected("", "wrong key URL", url=f"{SERVER}/trial-key-158.asc")
+        self.rejected("", "wrong key URL", url="https://example.org/other.asc")
+        self.assertEqual(self.calls.read_text(), "")
+        self.assertNotEqual(self.trial().returncode, 0)
+        self.assertEqual(self.calls.read_text(), f"fetch {SERVER}/trial-key-157.asc\n")
+        self.calls.write_text("")
+        self.key.rename(self.db.parent / "trial-key-157.asc")
+        self.rejected("", "key", repo_key=True)
+        self.assertEqual(self.calls.read_text(), "")
+
+    def test_repo_key_is_install_only_and_takes_no_key_arguments(self):
+        self.repo_fixture()
+        self.assertEqual(self.trial(repo_key=True, mode="update").returncode, 2)
+        for extra in ((f"{SERVER}/trial-key-157.asc",), (FPR,), ("https://example.org/key", FPR)):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.trial(repo_key=True, extra=extra).returncode, 2)
+        self.assertEqual(self.calls.read_text(), "")
 
     def test_update_moves_the_installed_set_on_the_same_overlay(self):
         self.passed()
