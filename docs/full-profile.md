@@ -73,7 +73,7 @@ lanes exist, and the first live set needs the owner's `promote_set`
 - **Pins.** Each Qt module at exactly the version the set was built with (`kwin-fusion` and the
   compiled packages), the Plasma series over Arch's whole `plasma` group, and the set's own
   packages at exactly `pkgver-R` (the two rows above). The repository pins its own inputs as well,
-  the recipes commit and the build image by digest (the README's "Pins").
+  the recipes commit and the base image by digest (the README's "Pins").
 - **From commits to signed tags.** A candidate is built from commits (the fork's
   `candidate/<X.Y.Z>-pf<N>` branch, a Plasma Fusion commit and the recipes; no tag needed) and
   goes to the candidates repository. It reaches live only by promotion, once the lanes have passed
@@ -106,14 +106,15 @@ lanes exist, and the first live set needs the owner's `promote_set`
   at one bugfix.
 - **No AUR hook.** Full builds of the seven carry no AUR rebuild hook: on a full machine the
   repository rebuilds the parts.
-- **Provenance.** The inputs are pinned: the image by digest, the sources by commit for a
+- **Provenance.** The inputs are pinned: the base image by digest, the sources by commit for a
   candidate and by the owner's signed tags for a Qt rebuild, and a promotion checks both signed
   tags against the attested commits. The build records a build-provenance attestation for every
   package, and each is verified before the set is signed. It cannot catch a compromised package
   inside Arch's own repositories, which would affect Arch's own builds the same way.
-- **Watching.** The watch runs every hour and reports its own failures as `arch-repo` issues in
-  its repository. When it stops running, other than paused by a maintainer, `plasma-watch`'s
-  `arch-repo` job opens an `arch-repo` issue here ([`parts/ci.md`](parts/ci.md)).
+- **Watching.** The watch runs every hour and reports the conditions it finds (failed builds,
+  refusals) as `arch-repo` issues in its repository. A run that fails, or a watch that stops
+  running other than paused by a maintainer, is caught here: `plasma-watch`'s `arch-repo` job
+  opens an `arch-repo` issue ([`parts/ci.md`](parts/ci.md)), and a failed run's log says why.
 
 ## Verification before anything ships (ADR 0001)
 

@@ -3,11 +3,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Is the Arch repository's watch still running? The hourly watch of the full profile's Arch
-# repository (REPO's .github/workflows/watch.yml) reports its own failures as issues there, but a
-# watch that no longer runs reports nothing, for example once GitHub has disabled its schedule for
-# inactivity. This reads the workflow's state and its newest successful run on main, and says in
-# one line on stdout whether the watch is alive; plasma-watch.yml's arch-repo job keeps one issue
-# from that line (docs/parts/ci.md).
+# repository (REPO's .github/workflows/watch.yml) reports the conditions it finds (failed builds,
+# refusals) as issues there, but a run that fails, or a watch that no longer runs, reports nothing
+# there: for example once GitHub has disabled its schedule for inactivity. This reads the
+# workflow's state and its newest successful run on main, and says in one line on stdout whether
+# the watch is alive; plasma-watch.yml's arch-repo job keeps one issue from that line
+# (docs/parts/ci.md).
 #
 #   tools/checks/arch-repo-alive.sh REPO [MAX_HOURS]
 #

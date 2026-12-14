@@ -83,13 +83,12 @@ users, and a candidate there would reach them: its version sorts above the last 
 With the full profile on Arch, a candidate set in archledger/plasma-fusion-full-arch's candidates
 repository ([full-profile.md](full-profile.md), "Arch: the full profile's repository"). Its watch
 builds one for each new `candidate/<X.Y.Z>-pf<N>` branch of the fork whose fork CI passed; a
-candidate of the release commit is requested by hand, with `kind=candidate`, the fork's tag and
-commit, `pf_tag=vX.Y.Z` and the merged commit as `pf_commit` (that repository's README,
-"Requesting a build"). It is built from the commits, so the tags need not exist yet. The lanes
-then post its statuses, `full-profile/arch` with `set=<N>` on the set's source commits and
-`full-profile/fedora` on the fork's and Plasma Fusion's (the README's "Promoting a candidate" says
-which a promotion needs); each must be successful and younger than 90 days when the set is
-promoted (step 5). Those lanes are not in place yet, so no Arch set can be approved today.
+candidate of the release commit is requested by hand (that repository's README, "Requesting a
+build"). It is built from the commits, so the tags need not exist yet. The lanes then post its
+statuses, `full-profile/arch` with `set=<N>` on the set's source commits and `full-profile/fedora`
+on the fork's and Plasma Fusion's (the README's "Promoting a candidate" says which a promotion
+needs); each must be successful and younger than 90 days when the set is promoted (step 5). Those
+lanes are not in place yet, so no Arch set can be approved today.
 
 Then the depth features' check on the merged commit's HOME tree, on the test host and on the
 Plasma beta container (`tools/tests/depth/run.sh`, docs/parts/testing.md "Depth features"): window
@@ -169,8 +168,10 @@ the installer from the draft's URL with `--dry-run` on one system.
    `gh workflow run watch.yml -R archledger/plasma-fusion-full-arch -f promote_set=<N>`. Check
    `https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download/set.json`:
    `set` is N, `sources` names both tags, and `approval` lists the lane statuses that approved it.
-   A refusal opens `promote-refused-<N>` or `publish-live-<N>` in that repository (its README,
-   "The watch").
+   A refusal opens `promote-refused-<N>` in that repository. `publish-live-<N>` is not a
+   refusal: live may be published but not verified (exit 6), is published with pruning
+   incomplete (13), or publication ended otherwise; a maintainer checks it and closes the issue
+   (its README, "The watch").
 7. **PPA** (owner signs): `debsign -k F35053398E3C80FE20891B82C10B8492BD7F30C6 ppa/*_source.changes`,
    then `dput ppa:archledger/plasma-fusion ppa/<file>_source.changes`. The lane is done when
    Launchpad shows the amd64 build published for each series (a build failure leaves users on the

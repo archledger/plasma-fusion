@@ -538,9 +538,9 @@ Checked on 2026-10-02 in Fedora 44 containers.
   - Rebuild the packages against the new Qt once the update is stable, not before: a build made
     while it is still in updates-testing records the old Qt again.
 - **An `arch-repo` issue**: the Arch repository's watch (`watch.yml` in
-  archledger/plasma-fusion-full-arch) has stopped running; the issue's title says why. A workflow
-  GitHub disabled (`disabled_inactivity`) is enabled again with
-  `gh workflow enable watch.yml -R archledger/plasma-fusion-full-arch`; for failing runs, read
+  archledger/plasma-fusion-full-arch) has stopped running or could not be read from GitHub; the
+  issue's title says which. A workflow GitHub disabled (`disabled_inactivity`) is enabled again
+  with `gh workflow enable watch.yml -R archledger/plasma-fusion-full-arch`; for failing runs, read
   that repository's own `arch-repo` issues and the run's log. A maintainer pausing the watch
   (`gh workflow disable`, state `disabled_manually`) raises no issue. The issue closes itself at
   the next daily run that finds the watch running or paused ([full-profile.md](../full-profile.md),
