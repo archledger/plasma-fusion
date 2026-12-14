@@ -1,0 +1,2103 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Stand-in VM tests for fulltest-arch.sh across all modes, status posting, and faults."""
+
+import hashlib
+import http.server
+import io
+import json
+import os
+import shutil
+import socketserver
+import subprocess
+import tarfile
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+LANE_SCRIPT = "fulltest-arch.sh"
+ARCH_REPO = "archledger/plasma-fusion-full-arch"
+KWIN_REPO = "archledger/kwin"
+PF_REPO = "archledger/plasma-fusion"
+
+SHA_KWIN = "1" * 40
+SHA_PF = "2" * 40
+SHA_RECIPES = "3" * 40
+SHA_HEAD = "4" * 40
+IMAGE_REF = "ghcr.io/archledger/arch-build@sha256:" + ("a" * 64)
+
+STOCK_KWIN = "6.8.4-1"
+FULL_ARCH_WARNING = (
+    'If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", '
+    "answer no and wait for a matching set."
+)
+SEVEN = (
+    "plasma-fusion",
+    "plasma-fusion-decoration",
+    "plasma-fusion-settings",
+    "plasma-fusion-navigation",
+    "plasma-fusion-quicklook",
+    "plasma-fusion-copytext",
+    "plasma-fusion-style",
+)
+SET_NAMES = ("kwin-fusion", *SEVEN, "plasma-fusion-full")
+QT_MODULES = (
+    "qt6-5compat",
+    "qt6-base",
+    "qt6-declarative",
+    "qt6-multimedia",
+    "qt6-svg",
+    "qt6-tools",
+)
+PLASMA_DEPS = (
+    "aurorae",
+    "breeze",
+    "kdecoration",
+    "kglobalacceld",
+    "knighttime",
+    "kscreenlocker",
+    "kwayland",
+    "libplasma",
+    "milou",
+    "plasma-activities",
+)
+PLASMA_WATCHED = (
+    "kdecoration",
+    "kscreenlocker",
+    "libplasma",
+    "plasma-desktop",
+    "plasma-workspace",
+    "powerdevil",
+)
+PLASMA_HELD_DEPENDS = (
+    "aurorae",
+    "breeze",
+    "kdecoration",
+    "kglobalacceld",
+    "knighttime",
+    "kscreenlocker",
+    "kwayland",
+    "layer-shell-qt",
+    "libplasma",
+    "milou",
+    "plasma-activities",
+    "plasma-desktop",
+    "plasma-workspace",
+    "plasma5support",
+    "powerdevil",
+    "systemsettings",
+)
+PLASMA_HELD_CONFLICTS = ("bluedevil", "plasma-nm", "plasma-pa", "print-manager", "spectacle")
+PLASMA_EPOCHS = {"bluedevil": "1", "print-manager": "2"}
+GLOBAL_SIGLEVEL = (
+    "PackageRequired",
+    "PackageTrustedOnly",
+    "DatabaseOptional",
+    "DatabaseTrustedOnly",
+)
+ARCH_REPO_ORDER = {
+    "extra": ["core", "extra"],
+    "testing": ["core-testing", "core", "extra-testing", "extra"],
+    "kde-unstable": ["kde-unstable", "core-testing", "core", "extra-testing", "extra"],
+}
+
+BASE_PACMAN_CONF = """# Arch test VM pacman.conf
+[options]
+HoldPkg = pacman glibc
+Architecture = auto
+SigLevel = Required DatabaseOptional
+
+[core]
+Include = /etc/pacman.d/mirrorlist
+
+[extra]
+Include = /etc/pacman.d/mirrorlist
+"""
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def make_pins() -> tuple[dict, dict]:
+    group = {name: "6.8.4" for name in [*PLASMA_HELD_DEPENDS, *PLASMA_HELD_CONFLICTS, "kwin"]}
+    for name, ep in PLASMA_EPOCHS.items():
+        group[name] = f"{ep}:6.8.4"
+    so = {
+        "kwin-fusion": ["libinput.so"],
+        "plasma-fusion-copytext": ["libtesseract.so"],
+        "plasma-fusion-decoration": [],
+        "plasma-fusion-navigation": [],
+        "plasma-fusion-quicklook": [],
+        "plasma-fusion-settings": [],
+        "plasma-fusion-style": [],
+    }
+    pins = {
+        "qt": "6.12.1",
+        "qt_modules": list(QT_MODULES),
+        "plasma": "6.8.4",
+        "bounds": ["6.8.0", "6.8.80"],
+        "plasma_deps": list(PLASMA_DEPS),
+        "plasma_watched": list(PLASMA_WATCHED),
+        "plasma_group": group,
+        "plasma_held_depends": list(PLASMA_HELD_DEPENDS),
+        "plasma_held_conflicts": list(PLASMA_HELD_CONFLICTS),
+        "epoch": dict(PLASMA_EPOCHS),
+        "so": so,
+    }
+    built_against = {m: "6.12.1" for m in QT_MODULES}
+    for name in PLASMA_HELD_DEPENDS:
+        built_against[name] = group[name]
+    return pins, built_against
+
+
+def pkg_depends_map(kwin_ver: str, pf_ver: str, qt: str = "6.12.1") -> dict[str, list[str]]:
+    kwin_deps = [
+        f"{m}={qt}"
+        for m in ("qt6-5compat", "qt6-base", "qt6-declarative", "qt6-svg", "qt6-tools")
+    ]
+    for dep in PLASMA_DEPS:
+        kwin_deps.extend([f"{dep}>=6.8.0", f"{dep}<6.8.80"])
+    deps: dict[str, list[str]] = {
+        "kwin-fusion": kwin_deps,
+        "plasma-fusion": ["plasma-workspace", "qt6-declarative"],
+        "plasma-fusion-decoration": [f"plasma-fusion={pf_ver}", "kdecoration", f"qt6-base={qt}"],
+        "plasma-fusion-settings": [
+            f"plasma-fusion={pf_ver}",
+            f"qt6-declarative={qt}",
+            f"qt6-base={qt}",
+        ],
+        "plasma-fusion-navigation": [
+            f"plasma-fusion={pf_ver}",
+            f"qt6-declarative={qt}",
+            f"qt6-base={qt}",
+        ],
+        "plasma-fusion-quicklook": [
+            f"plasma-fusion={pf_ver}",
+            f"qt6-declarative={qt}",
+            f"qt6-multimedia={qt}",
+            f"qt6-base={qt}",
+        ],
+        "plasma-fusion-copytext": [
+            f"plasma-fusion={pf_ver}",
+            f"qt6-declarative={qt}",
+            f"qt6-base={qt}",
+        ],
+        "plasma-fusion-style": [f"plasma-fusion={pf_ver}", "breeze", f"qt6-base={qt}"],
+    }
+    full_deps = [f"kwin-fusion={kwin_ver}", *(f"{n}={pf_ver}" for n in SEVEN)]
+    for name in PLASMA_HELD_DEPENDS:
+        ep = PLASMA_EPOCHS.get(name, "")
+        prefix = f"{ep}:" if ep else ""
+        full_deps.extend([f"{name}>={prefix}6.8.0", f"{name}<{prefix}6.8.80"])
+    deps["plasma-fusion-full"] = full_deps
+    return deps
+
+
+def make_manifest(
+    set_num: int,
+    kind: str = "candidate",
+    target: str = "extra",
+    built_from: str = "commit",
+    signing: str = "repo",
+    kwin_tag: str = "v6.8.4-pf1",
+    pf_tag: str = "v0.9.1",
+    recipes_commit: str = SHA_RECIPES,
+    pf_commit: str = SHA_PF,
+    kwin_commit: str = SHA_KWIN,
+    run_id: int = 123456,
+    approval: list[dict] | None = None,
+) -> dict:
+    pins, built_against = make_pins()
+    kwin_pkgver = f"{kwin_tag[1:].replace('-pf', '.pf')}-{set_num}"
+    pf_pkgver = f"{pf_tag[1:]}-{set_num}"
+    packages = []
+    for name in SET_NAMES:
+        ver = kwin_pkgver if name == "kwin-fusion" else pf_pkgver
+        arch = "any" if name in ("plasma-fusion", "plasma-fusion-full") else "x86_64"
+        fname = f"{name}-{ver}-{arch}.pkg.tar.zst"
+        digest = sha256_hex(f"{fname}:{set_num}:{target}".encode())
+        packages.append(
+            {"name": name, "version": ver, "arch": arch, "file": fname, "sha256": digest}
+        )
+    return {
+        "schema": 1,
+        "set": set_num,
+        "kind": kind,
+        "target": target,
+        "built_from": built_from,
+        "signing": signing,
+        "sources": {
+            "kwin": {"repo": KWIN_REPO, "commit": kwin_commit, "tag": kwin_tag},
+            "plasma_fusion": {"repo": PF_REPO, "commit": pf_commit, "tag": pf_tag},
+            "recipes": {"repo": PF_REPO, "commit": recipes_commit, "tag": None},
+        },
+        "pins": pins,
+        "built_against": built_against,
+        "records": {
+            "decoration": {"kdecoration": "6.8.4"},
+            "settings": {"kf6": "6.30.0"},
+            "navigation": {"kwin": "6.8.4"},
+            "quicklook": {"qt6": "6.12.1"},
+            "copytext": {"tesseract": "5.5.0"},
+            "style": {"qt6": "6.12.1"},
+        },
+        "linked": {"libplasma": "6.8.4", "kdecoration": "6.8.4"},
+        "image": IMAGE_REF,
+        "packages": packages,
+        "run_url": f"https://github.com/{ARCH_REPO}/actions/runs/{run_id}",
+        "built_at": "2026-12-14T10:00:00Z",
+        "approval": [] if approval is None else approval,
+    }
+
+
+def build_repo_db(manifest: dict, depends_map: dict[str, list[str]]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for pkg in manifest["packages"]:
+            entry_dir = f"{pkg['name']}-{pkg['version']}"
+            dinfo = tarfile.TarInfo(entry_dir)
+            dinfo.type = tarfile.DIRTYPE
+            dinfo.mode = 0o755
+            tar.addfile(dinfo)
+
+            blocks = [
+                f"%FILENAME%\n{pkg['file']}",
+                f"%NAME%\n{pkg['name']}",
+                f"%BASE%\n{pkg['name']}",
+                f"%VERSION%\n{pkg['version']}",
+                f"%ARCH%\n{pkg['arch']}",
+                f"%SHA256SUM%\n{pkg['sha256']}",
+            ]
+            if pkg["name"] in depends_map and depends_map[pkg["name"]]:
+                blocks.append("%DEPENDS%\n" + "\n".join(depends_map[pkg["name"]]))
+            desc_bytes = ("\n\n".join(blocks) + "\n").encode("utf-8")
+            finfo = tarfile.TarInfo(f"{entry_dir}/desc")
+            finfo.size = len(desc_bytes)
+            finfo.mode = 0o644
+            tar.addfile(finfo, io.BytesIO(desc_bytes))
+
+            files_bytes = b"%FILES%\n"
+            files_info = tarfile.TarInfo(f"{entry_dir}/files")
+            files_info.size = len(files_bytes)
+            files_info.mode = 0o644
+            tar.addfile(files_info, io.BytesIO(files_bytes))
+    return buf.getvalue()
+
+
+def make_artifact_record(
+    manifest: dict,
+    set_bytes: bytes,
+    db_bytes: bytes,
+    db_name: str,
+    db_sig_bytes: bytes,
+    run_id: int = 123456,
+) -> dict:
+    signed_files = {
+        f"{db_name}.db.sig": sha256_hex(db_sig_bytes),
+        f"{db_name}.files": sha256_hex(b"files-db"),
+        f"{db_name}.files.sig": sha256_hex(b"files-sig"),
+    }
+    for pkg in manifest["packages"]:
+        signed_files[f"{pkg['file']}.sig"] = sha256_hex(f"sig:{pkg['file']}".encode())
+    inputs = {
+        "kind": manifest["kind"],
+        "target": manifest["target"],
+        "signing": manifest["signing"],
+        "kwin_tag": manifest["sources"]["kwin"]["tag"],
+        "kwin_commit": manifest["sources"]["kwin"]["commit"],
+        "pf_commit": manifest["sources"]["plasma_fusion"]["commit"],
+        "pf_tag": manifest["sources"]["plasma_fusion"]["tag"],
+        "recipes_commit": manifest["sources"]["recipes"]["commit"],
+    }
+    return {
+        "artifact_id": 9991,
+        "artifact_sha256": sha256_hex(b"artifact-zip-bytes"),
+        "database_sha256": sha256_hex(db_bytes),
+        "head_sha": SHA_HEAD,
+        "inputs": inputs,
+        "manifest_sha256": sha256_hex(set_bytes),
+        "repository": ARCH_REPO,
+        "run_attempt": 1,
+        "run_id": run_id,
+        "set": manifest["set"],
+        "signed_files_sha256": signed_files,
+    }
+
+
+def _quiet_handler(directory: Path):
+    class QuietHandler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(directory), **kwargs)
+
+        def log_message(self, format, *args):
+            pass
+
+    return QuietHandler
+
+
+class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+
+
+STANDIN_GH = r"""#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+log_path = Path(os.environ["PF_VM_HOME"]) / "gh-calls.jsonl"
+args = sys.argv[1:]
+with log_path.open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps(args) + "\n")
+
+if os.environ.get("GH_FAIL_ALL") == "1":
+    sys.stderr.write("gh: simulated failure\n")
+    sys.exit(1)
+
+if len(args) >= 2 and args[0] == "api":
+    endpoint = next((a for a in args[1:] if a.startswith("repos/")), None)
+    if endpoint and "/statuses" in endpoint:
+        fail_sha = os.environ.get("GH_FAIL_STATUS_SHA", "")
+        if os.environ.get("GH_FAIL_STATUS") == "1" or (
+            fail_sha and fail_sha in endpoint
+        ):
+            sys.stderr.write(f"gh: HTTP 422 failed for {endpoint}\n")
+            sys.exit(1)
+        sys.stdout.write('{"state": "ok"}\n')
+        sys.exit(0)
+
+sys.stderr.write(f"unexpected gh args: {args}\n")
+sys.exit(1)
+"""
+
+STANDIN_KEYS = r"""#!/usr/bin/env python3
+import sys
+for step in sys.argv[2:]:
+    if step.startswith("shot:"):
+        with open(step[5:], "w", encoding="utf-8") as fh:
+            fh.write("png")
+"""
+
+STANDIN_STAMP = r"""#!/usr/bin/env python3
+import os
+import shlex
+import sys
+from pathlib import Path
+
+home = Path(os.environ["PF_VM_HOME"])
+with (home / "calls").open("a", encoding="utf-8") as fh:
+    fh.write("stamp " + " ".join(sys.argv[1:]) + "\n")
+
+args = sys.argv[1:]
+full_arch = False
+arch_repo = ""
+out_path = ""
+i = 0
+while i < len(args):
+    a = args[i]
+    if a == "--full-arch":
+        full_arch = True
+    elif a == "--full-arch-repo" and i + 1 < len(args):
+        arch_repo = args[i + 1]
+        i += 1
+    elif a in ("--copr", "--ppa", "--deb", "--full-fedora", "--full-pin", "--full-repo"):
+        i += 1
+    elif not a.startswith("-"):
+        out_path = a
+    i += 1
+
+if not full_arch or "=" not in arch_repo or not out_path:
+    sys.stderr.write("stamp-installer.sh: missing --full-arch or --full-arch-repo\n")
+    sys.exit(2)
+
+script = (
+    "#!/bin/sh\n"
+    "PF_VERSION='0.9.1'\n"
+    "PF_FULL_ARCH='1'\n"
+    f"PF_FULL_ARCH_REPO={shlex.quote(arch_repo)}\n"
+    "export PF_FULL_ARCH_REPO\n"
+    f"exec {shlex.quote(sys.executable)} "
+    f"{shlex.quote(str(home / 'guest_installer.py'))} \"$@\"\n"
+)
+out = Path(out_path)
+out.write_text(script, encoding="utf-8")
+out.chmod(0o755)
+"""
+
+GUEST_PACMAN = r"""#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+root = Path(os.environ["PF_GUEST_ROOT"])
+state = json.loads((root / "state.json").read_text(encoding="utf-8"))
+args = sys.argv[1:]
+
+if args == ["-Qq", "kwin"]:
+    print(state["kwin_provider"])
+    sys.exit(0)
+if args == ["-Q"]:
+    for line in state["packages"]:
+        print(line)
+    sys.exit(0)
+if args == ["-Qq"]:
+    for line in state["packages"]:
+        print(line.split()[0])
+    sys.exit(0)
+if args[:1] == ["-Qi"]:
+    qi = state.get("qi_blocks", {})
+    out = []
+    rc = 0
+    for name in args[1:]:
+        if name in qi:
+            out.append(qi[name])
+        else:
+            sys.stderr.write(f"error: package '{name}' was not found\n")
+            rc = 1
+    if out:
+        print("\n\n".join(out))
+    sys.exit(rc)
+if args == ["-Sgq", "plasma"]:
+    for gname in state["plasma_group"]:
+        print(gname)
+    sys.exit(0)
+if args[:1] == ["-Si"]:
+    print("\n\n".join(state["si_blocks"]))
+    sys.exit(0)
+
+sys.stderr.write(f"standin pacman: unexpected args {args}\n")
+sys.exit(99)
+"""
+
+GUEST_PACMAN_CONF = r"""#!/usr/bin/env python3
+import os
+import sys
+from pathlib import Path
+
+GLOBAL_SIGLEVEL = [
+    "PackageRequired",
+    "PackageTrustedOnly",
+    "DatabaseOptional",
+    "DatabaseTrustedOnly",
+]
+
+args = sys.argv[1:]
+conf_path = None
+filtered = []
+i = 0
+while i < len(args):
+    if args[i] == "--config" and i + 1 < len(args):
+        conf_path = Path(args[i + 1])
+        i += 2
+        continue
+    filtered.append(args[i])
+    i += 1
+if conf_path is None:
+    conf_path = Path(os.environ["PF_PACMAN_CONF"])
+
+sections = {}
+order = []
+cur = None
+for raw in conf_path.read_text(encoding="utf-8").splitlines():
+    line = raw.strip()
+    if not line or line.startswith("#"):
+        continue
+    if line.startswith("[") and line.endswith("]"):
+        cur = line[1:-1]
+        if cur != "options" and cur not in sections:
+            sections[cur] = {"Server": [], "SigLevel": []}
+            order.append(cur)
+        continue
+    if cur and cur != "options" and "=" in line:
+        k, _, v = line.partition("=")
+        k = k.strip()
+        v = v.strip()
+        if k in ("Server", "SigLevel"):
+            sections[cur][k].append(v)
+
+if filtered == ["--repo-list"]:
+    for name in order:
+        print(name)
+    sys.exit(0)
+if len(filtered) == 2 and filtered[0].startswith("--repo="):
+    repo = filtered[0].split("=", 1)[1]
+    key = filtered[1]
+    if repo not in sections:
+        sys.stderr.write(f"error: repo '{repo}' not configured\n")
+        sys.exit(1)
+    for val in sections[repo].get(key, []):
+        print(val)
+    sys.exit(0)
+if filtered == ["SigLevel"]:
+    for item in GLOBAL_SIGLEVEL:
+        print(item)
+    sys.exit(0)
+
+sys.stderr.write(f"standin pacman-conf: unexpected args {args}\n")
+sys.exit(99)
+"""
+
+GUEST_SUDO = r"""#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(os.environ["PF_GUEST_ROOT"])
+args = sys.argv[1:]
+if not args or args[0] != "-n":
+    sys.stderr.write("standin sudo requires -n\n")
+    sys.exit(1)
+cmd = args[1:]
+if len(cmd) >= 2 and cmd[0] == "cat":
+    target = Path(cmd[-1])
+    rec = root / "var/lib/plasma-fusion/full-restore.txt"
+    secret = root / ".hidden-restore.txt"
+    if target == rec and secret.is_file():
+        sys.stdout.write(secret.read_text(encoding="utf-8"))
+        sys.exit(0)
+    if target.is_file():
+        sys.stdout.write(target.read_text(encoding="utf-8"))
+        sys.exit(0)
+    sys.stderr.write(f"cat: {target}: No such file or directory\n")
+    sys.exit(1)
+if cmd and Path(cmd[0]).name == "python3":
+    res = subprocess.run([sys.executable, *cmd[1:]])
+    sys.exit(res.returncode)
+
+sys.stderr.write(f"standin sudo: unexpected cmd {cmd}\n")
+sys.exit(99)
+"""
+
+GUEST_INSTALLER = r"""#!/usr/bin/env python3
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+WARNING = (
+    'If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", '
+    "answer no and wait for a matching set."
+)
+SEVEN = (
+    "plasma-fusion",
+    "plasma-fusion-decoration",
+    "plasma-fusion-settings",
+    "plasma-fusion-navigation",
+    "plasma-fusion-quicklook",
+    "plasma-fusion-copytext",
+    "plasma-fusion-style",
+)
+SET_NAMES = ("kwin-fusion", *SEVEN, "plasma-fusion-full")
+QT_MODULES = (
+    "qt6-5compat",
+    "qt6-base",
+    "qt6-declarative",
+    "qt6-multimedia",
+    "qt6-svg",
+    "qt6-tools",
+)
+PLASMA_DEPS = (
+    "aurorae",
+    "breeze",
+    "kdecoration",
+    "kglobalacceld",
+    "knighttime",
+    "kscreenlocker",
+    "kwayland",
+    "libplasma",
+    "milou",
+    "plasma-activities",
+)
+PLASMA_HELD_DEPENDS = (
+    "aurorae",
+    "breeze",
+    "kdecoration",
+    "kglobalacceld",
+    "knighttime",
+    "kscreenlocker",
+    "kwayland",
+    "layer-shell-qt",
+    "libplasma",
+    "milou",
+    "plasma-activities",
+    "plasma-desktop",
+    "plasma-workspace",
+    "plasma5support",
+    "powerdevil",
+    "systemsettings",
+)
+PLASMA_HELD_CONFLICTS = (
+    "bluedevil",
+    "plasma-nm",
+    "plasma-pa",
+    "print-manager",
+    "spectacle",
+)
+PLASMA_EPOCHS = {"bluedevil": "1", "print-manager": "2"}
+
+home = Path(os.environ["PF_VM_HOME"])
+root = Path(os.environ["PF_GUEST_ROOT"])
+fault = os.environ.get("FAULT", "none")
+repo_spec = os.environ["PF_FULL_ARCH_REPO"]
+section, server = repo_spec.split("=", 1)
+
+with (home / "calls").open("a", encoding="utf-8") as fh:
+    fh.write(f"installer {section}={server} " + " ".join(sys.argv[1:]) + "\n")
+
+args = set(sys.argv[1:])
+state_path = root / "state.json"
+state = json.loads(state_path.read_text(encoding="utf-8"))
+catalog = json.loads((home / "catalog.json").read_text(encoding="utf-8"))
+
+
+def save_state():
+    state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+
+def pkg_depends(kwin_ver, pf_ver, qt="6.12.1"):
+    kwin_deps = [
+        f"{m}={qt}"
+        for m in ("qt6-5compat", "qt6-base", "qt6-declarative", "qt6-svg", "qt6-tools")
+    ]
+    for dep in PLASMA_DEPS:
+        kwin_deps.extend([f"{dep}>=6.8.0", f"{dep}<6.8.80"])
+    if fault == "bad-pin":
+        kwin_deps = [d for d in kwin_deps if d != "libplasma<6.8.80"]
+    deps = {
+        "kwin-fusion": kwin_deps,
+        "plasma-fusion": ["plasma-workspace", "qt6-declarative"],
+        "plasma-fusion-decoration": [f"plasma-fusion={pf_ver}", "kdecoration", f"qt6-base={qt}"],
+        "plasma-fusion-settings": [
+            f"plasma-fusion={pf_ver}",
+            f"qt6-declarative={qt}",
+            f"qt6-base={qt}",
+        ],
+        "plasma-fusion-navigation": [
+            f"plasma-fusion={pf_ver}",
+            f"qt6-declarative={qt}",
+            f"qt6-base={qt}",
+        ],
+        "plasma-fusion-quicklook": [
+            f"plasma-fusion={pf_ver}",
+            f"qt6-declarative={qt}",
+            f"qt6-multimedia={qt}",
+            f"qt6-base={qt}",
+        ],
+        "plasma-fusion-copytext": [
+            f"plasma-fusion={pf_ver}",
+            f"qt6-declarative={qt}",
+            f"qt6-base={qt}",
+        ],
+        "plasma-fusion-style": [f"plasma-fusion={pf_ver}", "breeze", f"qt6-base={qt}"],
+    }
+    full_deps = [f"kwin-fusion={kwin_ver}", *(f"{n}={pf_ver}" for n in SEVEN)]
+    for name in PLASMA_HELD_DEPENDS:
+        ep = PLASMA_EPOCHS.get(name, "")
+        prefix = f"{ep}:" if ep else ""
+        full_deps.extend([f"{name}>={prefix}6.8.0", f"{name}<{prefix}6.8.80"])
+    deps["plasma-fusion-full"] = full_deps
+    return deps
+
+
+def ensure_section_first():
+    conf = root / "etc/pacman.conf"
+    raw = conf.read_text(encoding="utf-8")
+    lines = raw.splitlines()
+    target_hdr = f"[{section}]"
+    if target_hdr in [ln.strip() for ln in lines]:
+        return
+    out = []
+    inserted = False
+    for ln in lines:
+        s = ln.strip()
+        if not inserted and s.startswith("[") and s.endswith("]") and s != "[options]":
+            out.append(target_hdr)
+            out.append(f"Server = {server}")
+            out.append("")
+            inserted = True
+        out.append(ln)
+    conf.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+def write_full_set(manifest, is_update=False):
+    set_num = manifest["set"]
+    kwin_ver = manifest["packages"][0]["version"]
+    pf_ver = manifest["packages"][1]["version"]
+    kwin_tag = manifest["sources"]["kwin"]["tag"]
+    src = manifest["sources"]
+
+    ensure_section_first()
+    local_dir = root / "var/lib/pacman/local"
+    local_dir.mkdir(parents=True, exist_ok=True)
+    for d in list(local_dir.iterdir()):
+        if d.is_dir() and (
+            d.name.startswith("kwin-") or d.name.startswith("plasma-fusion")
+        ):
+            if not d.name.startswith("plasma-fusion-debug-"):
+                shutil.rmtree(d)
+
+    for pkg in manifest["packages"]:
+        name = pkg["name"]
+        ver = pkg["version"]
+        pkg_dir = local_dir / f"{name}-{ver}"
+        pkg_dir.mkdir(parents=True, exist_ok=True)
+        if name == "kwin-fusion":
+            s = dict(src["kwin"])
+            if fault == "bad-xdata":
+                s["commit"] = "9" * 40
+            pkgtype = "pkg"
+        elif name == "plasma-fusion-full":
+            s = src["recipes"]
+            pkgtype = "pkg"
+        else:
+            s = src["plasma_fusion"]
+            pkgtype = "split"
+        xdata_lines = [
+            f"pkgtype={pkgtype}",
+            f"source={s['repo']}@{s['commit']}",
+            f"recipes={src['recipes']['commit']}",
+            f"set={set_num}",
+        ]
+        blocks = [
+            f"%NAME%\n{name}",
+            f"%VERSION%\n{ver}",
+            "%XDATA%\n" + "\n".join(xdata_lines),
+            "%VALIDATION%\npgp",
+        ]
+        (pkg_dir / "desc").write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
+
+    # Remove AUR rebuild hook/script unless fault is injected.
+    libalpm = root / "usr/share/libalpm"
+    if fault == "leftover-hook":
+        (libalpm / "hooks").mkdir(parents=True, exist_ok=True)
+        (libalpm / "hooks/plasma-fusion-rebuild.hook").write_text(
+            "[Trigger]\n", encoding="utf-8"
+        )
+    else:
+        for p in (
+            libalpm / "hooks/plasma-fusion-rebuild.hook",
+            libalpm / "scripts/plasma-fusion-rebuild",
+        ):
+            if p.exists():
+                p.unlink()
+
+    pf_dir = root / "usr/share/plasma-fusion"
+    pf_dir.mkdir(parents=True, exist_ok=True)
+    (pf_dir / "full-profile").write_text(
+        f"kwin={kwin_ver}\ntag={kwin_tag}\n", encoding="utf-8"
+    )
+
+    rec = root / "var/lib/plasma-fusion/full-restore.txt"
+    rec.parent.mkdir(parents=True, exist_ok=True)
+    if not is_update:
+        rec_text = "system=arch\nkwin=6.8.4-1\nkey=added\nsection=added\ncomplete=1\n"
+        if state.get("record_hidden") and fault != "record-readable":
+            (root / ".hidden-restore.txt").write_text(rec_text, encoding="utf-8")
+            rec.write_text("", encoding="utf-8")
+            rec.chmod(0o000)
+        else:
+            rec.write_text(rec_text, encoding="utf-8")
+
+    deps_map = pkg_depends(kwin_ver, pf_ver)
+    qi_blocks = {}
+    for pkg in manifest["packages"]:
+        name = pkg["name"]
+        lines = [
+            f"Name            : {name}",
+            f"Version         : {pkg['version']}",
+            f"Architecture    : {pkg['arch']}",
+            f"Depends On      : {deps_map[name][0]}",
+        ]
+        for dep in deps_map[name][1:]:
+            lines.append(f"                  {dep}")
+        if name == "plasma-fusion-full":
+            lines.append("Optional Deps   : plasma-nm>=6.8.80  bluedevil>=6.8.80")
+            confs = []
+            for cname in PLASMA_HELD_CONFLICTS:
+                ep = PLASMA_EPOCHS.get(cname, "")
+                prefix = f"{ep}:" if ep else ""
+                confs.append(f"{cname}>={prefix}6.8.80")
+            lines.append(f"Conflicts With  : {confs[0]}")
+            for conf in confs[1:]:
+                lines.append(f"                  {conf}")
+        else:
+            lines.append("Optional Deps   : None")
+            lines.append("Conflicts With  : kwin" if name == "kwin-fusion" else "None")
+        qi_blocks[name] = "\n".join(lines)
+
+    keep_pkgs = [
+        ln
+        for ln in state["packages"]
+        if not ln.startswith(("kwin ", "kwin-fusion "))
+        and (not ln.startswith("plasma-fusion") or ln.startswith("plasma-fusion-debug "))
+    ]
+    new_pkgs = [f"{p['name']} {p['version']}" for p in manifest["packages"]]
+    state["packages"] = new_pkgs + keep_pkgs
+    state["kwin_provider"] = "kwin" if fault == "stock-provider" else "kwin-fusion"
+    state["installed"] = "full"
+    state["active_set"] = set_num
+    state["kwin_version"] = kwin_ver
+    state["kwin_tag"] = kwin_tag
+    state["qi_blocks"] = qi_blocks
+    save_state()
+
+    plog = root / "var/log/pacman.log"
+    plog.parent.mkdir(parents=True, exist_ok=True)
+    log_lines = []
+    if fault == "two-transactions":
+        log_lines.extend([
+            "[2026-12-14T10:05:00+0000] [ALPM] transaction started",
+            f"[2026-12-14T10:05:01+0000] [ALPM] installed kwin-fusion ({kwin_ver})",
+            "[2026-12-14T10:05:01+0000] [ALPM] transaction completed",
+            "[2026-12-14T10:05:02+0000] [ALPM] transaction started",
+        ])
+        for n in SEVEN:
+            log_lines.append(
+                f"[2026-12-14T10:05:02+0000] [ALPM] upgraded {n} (0.9.1-1 -> {pf_ver})"
+            )
+        log_lines.append(
+            f"[2026-12-14T10:05:02+0000] [ALPM] installed plasma-fusion-full ({pf_ver})"
+        )
+        log_lines.append("[2026-12-14T10:05:02+0000] [ALPM] transaction completed")
+    else:
+        log_lines.append("[2026-12-14T10:05:00+0000] [ALPM] transaction started")
+        if is_update:
+            log_lines.append(
+                f"[2026-12-14T10:05:01+0000] [ALPM] upgraded kwin-fusion ({kwin_ver})"
+            )
+            for n in SEVEN:
+                log_lines.append(
+                    f"[2026-12-14T10:05:01+0000] [ALPM] upgraded {n} ({pf_ver})"
+                )
+            log_lines.append(
+                f"[2026-12-14T10:05:02+0000] [ALPM] upgraded plasma-fusion-full ({pf_ver})"
+            )
+        else:
+            log_lines.append(
+                f"[2026-12-14T10:05:01+0000] [ALPM] removed kwin ({state['stock_kwin']})"
+            )
+            log_lines.append(
+                f"[2026-12-14T10:05:01+0000] [ALPM] installed kwin-fusion ({kwin_ver})"
+            )
+            for n in SEVEN:
+                log_lines.append(
+                    f"[2026-12-14T10:05:01+0000] [ALPM] installed {n} ({pf_ver})"
+                )
+            log_lines.append(
+                f"[2026-12-14T10:05:02+0000] [ALPM] installed plasma-fusion-full ({pf_ver})"
+            )
+        log_lines.append("[2026-12-14T10:05:02+0000] [ALPM] transaction completed")
+    with plog.open("a", encoding="utf-8") as fh:
+        fh.write("\n".join(log_lines) + "\n")
+
+
+if "--full-restore" in args:
+    sys.stderr.write("[plasma-fusion] this system runs the full profile on Arch\n")
+    sys.stderr.write("[plasma-fusion] Nothing was changed.\n")
+    if fault == "restore-mutates":
+        state["packages"] = [
+            p for p in state["packages"] if not p.startswith("plasma-fusion-style ")
+        ]
+        save_state()
+    sys.exit(0 if fault == "restore-bad-exit" else 3)
+
+if "uninstall" in args:
+    sys.stderr.write("[plasma-fusion] this system runs the full profile on Arch\n")
+    sys.stderr.write("[plasma-fusion] Nothing was changed.\n")
+    if fault == "uninstall-mutates":
+        conf = root / "etc/pacman.conf"
+        conf.write_text(conf.read_text(encoding="utf-8") + "# mutated\n", encoding="utf-8")
+    sys.exit(0 if fault == "uninstall-bad-exit" else 3)
+
+if "update" in args and "--dry-run" in args:
+    if fault == "update-dry-changes":
+        state["packages"].append("plasma-fusion-extra 1.0-1")
+        save_state()
+    sys.stderr.write("[plasma-fusion] Plan:\n")
+    sys.stderr.write("  sudo pacman -Syu   (the full profile's repository moves the set)\n")
+    sys.stderr.write(f"  note: {WARNING}\n")
+    sys.stderr.write("  plasma-fusion update   (as you, in this session)\n")
+    sys.stderr.write("[plasma-fusion] Dry run: nothing was changed.\n")
+    sys.exit(0)
+
+if "update" in args and "--yes" in args:
+    key = f"{section}={server}"
+    target_manifest = catalog[key]
+    if state.get("active_set") == target_manifest["set"]:
+        print(" there is nothing to do")
+        sys.stderr.write(f"[plasma-fusion] {WARNING}\n")
+        sys.stderr.write("[plasma-fusion] Done. Log out and back in once.\n")
+        sys.exit(0)
+    with open("/dev/tty", "r", encoding="utf-8") as tty:
+        if fault == "pty-remove-prompt":
+            sys.stdout.write(":: Remove plasma-fusion-full? [y/N] ")
+            sys.stdout.flush()
+            ans = tty.readline().strip()
+            if ans.lower() != "y":
+                sys.stderr.write("error: aborted by user\n")
+                sys.exit(1)
+        sys.stdout.write(f":: Replace kwin with {section}/kwin-fusion? [Y/n] ")
+        sys.stdout.flush()
+        ans1 = tty.readline().strip()
+        if ans1.lower() not in ("", "y"):
+            sys.exit(1)
+        sys.stdout.write(":: Proceed with installation? [Y/n] ")
+        sys.stdout.flush()
+        ans2 = tty.readline().strip()
+        if ans2.lower() not in ("", "y"):
+            sys.exit(1)
+    if fault == "midrun-replace" and "midrun_alt" in catalog:
+        target_manifest = catalog["midrun_alt"]
+    write_full_set(target_manifest, is_update=True)
+    sys.stderr.write(f"[plasma-fusion] {WARNING}\n")
+    sys.stderr.write("[plasma-fusion] Done. Log out and back in once.\n")
+    sys.exit(0)
+
+if "--full" in args and "--dry-run" in args:
+    if fault == "dry-changes":
+        state["packages"].append("plasma-fusion-extra 1.0-1")
+        save_state()
+    sys.stderr.write("[plasma-fusion] Plan:\n")
+    sys.stderr.write("  sudo tee /var/lib/plasma-fusion/full-restore.txt\n")
+    sys.stderr.write(
+        f"  [{section}] with Server = {server} before the first repository\n"
+    )
+    sys.stderr.write("  sudo pacman -Syu --noconfirm plasma-fusion-full\n")
+    sys.stderr.write(f"  note: {WARNING}\n")
+    sys.stderr.write("[plasma-fusion] Dry run: nothing was changed.\n")
+    sys.exit(0)
+
+if "--full" in args and "--yes" in args:
+    if fault == "install-mirror-fail":
+        sys.stderr.write("error: failed retrieving file from mirror\n")
+        sys.exit(1)
+    key = f"{section}={server}"
+    manifest = catalog[key]
+    if fault == "midrun-replace" and "midrun_alt" in catalog and not state.get("installed_start"):
+        manifest = catalog["midrun_alt"]
+    write_full_set(manifest, is_update=False)
+    state["installed_start"] = True
+    save_state()
+    sys.stderr.write(f"[plasma-fusion] {WARNING}\n")
+    sys.stderr.write("[plasma-fusion] Done. Log out and back in once.\n")
+    sys.exit(0)
+
+sys.stderr.write(f"guest_installer: unexpected args {sys.argv[1:]}\n")
+sys.exit(2)
+"""
+
+STANDIN_VM = r"""#!/usr/bin/env python3
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+home = Path(os.environ["PF_VM_HOME"])
+root = Path(os.environ["PF_GUEST_ROOT"])
+guest_home = home / "guest-home"
+guest_home.mkdir(parents=True, exist_ok=True)
+fault = os.environ.get("FAULT", "none")
+SEVEN = (
+    "plasma-fusion",
+    "plasma-fusion-decoration",
+    "plasma-fusion-settings",
+    "plasma-fusion-navigation",
+    "plasma-fusion-quicklook",
+    "plasma-fusion-copytext",
+    "plasma-fusion-style",
+)
+
+cmd = sys.argv[1]
+name = sys.argv[2]
+rest = sys.argv[3:]
+
+with (home / "calls").open("a", encoding="utf-8") as fh:
+    fh.write(f"{cmd}\n")
+
+if cmd == "start":
+    run_disk = home / "vms" / name / "run.qcow2"
+    run_disk.parent.mkdir(parents=True, exist_ok=True)
+    run_disk.write_text("overlay", encoding="utf-8")
+    sys.exit(0)
+
+if cmd == "wait":
+    sys.exit(1 if fault == "wait" else 0)
+
+if cmd in ("stop", "shot"):
+    sys.exit(0)
+
+if cmd != "ssh":
+    sys.exit(2)
+
+ssh_str = " ".join(rest)
+state_path = root / "state.json"
+state = json.loads(state_path.read_text(encoding="utf-8"))
+
+
+def save_state():
+    state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+
+def bump(key):
+    val = int(state.get(key, 0)) + 1
+    state[key] = val
+    save_state()
+    return val
+
+
+def guest_env():
+    env = dict(os.environ)
+    env["PF_GUEST_ROOT"] = str(root)
+    env["PF_PACMAN_CONF"] = str(root / "etc/pacman.conf")
+    env["PATH"] = f"{home / 'guest-bin'}:{os.environ['PATH']}"
+    return env
+
+
+if ssh_str.startswith("cat >~/"):
+    fname = ssh_str.split("cat >~/", 1)[1].strip()
+    dest = guest_home / fname
+    dest.write_bytes(sys.stdin.buffer.read())
+    dest.chmod(0o755)
+    sys.exit(0)
+
+if ssh_str == "cat /etc/pacman.conf":
+    sys.stdout.write((root / "etc/pacman.conf").read_text(encoding="utf-8"))
+    sys.exit(0)
+
+if ssh_str == "pacman -Q":
+    for pkg_line in state["packages"]:
+        print(pkg_line)
+    sys.exit(0)
+
+if "sudo -n python3 -" in ssh_str:
+    _ = sys.stdin.read()
+    if fault == "crash-collector-fail":
+        sys.stderr.write("crash-count: coredumpctl unavailable\n")
+        sys.exit(1)
+    n = bump("crash_calls")
+    print(1 if (fault == "crash" and n == 1) else 0)
+    sys.exit(0)
+
+if "full-arch-guest.sh pty-update" in ssh_str:
+    m = re.search(r"pty-update\s+(\S+)", ssh_str)
+    target = guest_home / Path(m.group(1)).name
+    res = subprocess.run(
+        ["bash", str(guest_home / "full-arch-guest.sh"), "pty-update", str(target)],
+        env=guest_env(),
+    )
+    sys.exit(res.returncode)
+
+if "full-arch-guest.sh" in ssh_str:
+    idx = ssh_str.find("full-arch-guest.sh")
+    tail = shlex.split(ssh_str[idx:])
+    sub = tail[1]
+    script = str(guest_home / "full-arch-guest.sh")
+    if sub == "configure-repos":
+        args = ["bash", script, "configure-repos", tail[2], str(root / "etc/pacman.conf")]
+    elif sub == "switch-repo":
+        args = [
+            "bash", script, "switch-repo",
+            tail[2], tail[3], tail[4], tail[5], str(root / "etc/pacman.conf"),
+        ]
+    elif sub == "snapshot":
+        if fault == "snapshot-fails" and bump("snap_n") == 2:
+            sys.stderr.write("snapshot collector failed\n")
+            sys.exit(1)
+        args = ["bash", script, "snapshot", tail[2], str(root / "var/lib/pacman")]
+    elif sub == "pacman-log-lines":
+        args = ["bash", script, "pacman-log-lines", str(root / "var/log/pacman.log")]
+    elif sub == "pacman-log-since":
+        args = ["bash", script, "pacman-log-since", tail[2], str(root / "var/log/pacman.log")]
+    else:
+        sys.stderr.write(f"unexpected full-arch-guest subcommand: {tail}\n")
+        sys.exit(2)
+    res = subprocess.run(args, env=guest_env())
+    sys.exit(res.returncode)
+
+if "install.sh" in ssh_str or "install-start.sh" in ssh_str:
+    for line in ssh_str.splitlines():
+        s = line.strip()
+        if s.startswith("sh ~/") or s.startswith("env "):
+            tokens = shlex.split(s)
+            if "install-stock.sh" in s:
+                break
+            sh_idx = next(
+                (
+                    i
+                    for i, t in enumerate(tokens)
+                    if t.endswith("install.sh") or t.endswith("install-start.sh")
+                ),
+                None,
+            )
+            if sh_idx is not None:
+                script_name = Path(tokens[sh_idx]).name
+                res = subprocess.run(
+                    ["sh", str(guest_home / script_name), *tokens[sh_idx + 1 :]],
+                    env=guest_env(),
+                )
+                sys.exit(res.returncode)
+
+if "curl -fsSL -o ~/install.sh" in ssh_str or "curl -fsS -o ~/install.sh" in ssh_str:
+    (guest_home / "install.sh").write_text("#!/bin/sh\nPF_VERSION='0.9.1'\n", encoding="utf-8")
+    sys.exit(0)
+
+if 'grep -m 1 "^PF_VERSION=" ~/install.sh' in ssh_str:
+    print("PF_VERSION='0.9.1'")
+    sys.exit(0)
+
+if "command -v yay" in ssh_str:
+    print("/usr/bin/yay")
+    sys.exit(0)
+
+if "mkdir -p ~/aur" in ssh_str:
+    print("/usr/bin/debugedit\n/usr/bin/fakeroot")
+    sys.exit(0)
+
+if "test -s ~/install.sh && mv ~/install.sh" in ssh_str:
+    src_f = guest_home / "install.sh"
+    if not src_f.is_file():
+        sys.exit(1)
+    dst = guest_home / ssh_str.split("mv ~/install.sh ~/", 1)[1].strip()
+    shutil.move(src_f, dst)
+    sys.exit(0)
+
+if "install-stock.sh --yes" in ssh_str:
+    state["installed"] = "stock-aur"
+    state["kwin_provider"] = "kwin"
+    state["packages"] = [
+        p for p in state["packages"] if not p.startswith("plasma-fusion")
+    ]
+    for pkg in SEVEN:
+        state["packages"].append(f"{pkg} 0.9.1-1")
+    state["packages"].append("plasma-fusion-debug 0.9.1-1")
+    save_state()
+    libalpm = root / "usr/share/libalpm"
+    (libalpm / "hooks").mkdir(parents=True, exist_ok=True)
+    (libalpm / "scripts").mkdir(parents=True, exist_ok=True)
+    (libalpm / "hooks/plasma-fusion-rebuild.hook").write_text("[Trigger]\n", encoding="utf-8")
+    (libalpm / "scripts/plasma-fusion-rebuild").write_text("#!/bin/sh\n", encoding="utf-8")
+    sys.exit(0)
+
+if "sudo install -d -m 0700 /var/lib/plasma-fusion" in ssh_str:
+    (root / "var/lib/plasma-fusion").mkdir(parents=True, exist_ok=True)
+    state["record_hidden"] = True
+    save_state()
+    sys.exit(0)
+
+if "cat /var/lib/plasma-fusion/full-restore.txt" in ssh_str:
+    rec = root / "var/lib/plasma-fusion/full-restore.txt"
+    if rec.is_file() and os.access(rec, os.R_OK):
+        print("readable")
+    else:
+        print("hidden")
+    sys.exit(0)
+
+if "test ! -e /var/lib/plasma-fusion/full-restore.txt" in ssh_str:
+    rec = root / "var/lib/plasma-fusion/full-restore.txt"
+    sys.exit(0 if not rec.exists() else 1)
+
+if "plasma-fusion status" in ssh_str:
+    inst = state.get("installed", "stock")
+    run = state.get("running", "stock")
+    kver = state.get("kwin_version", "")
+    ktag = state.get("kwin_tag", "")
+    print("Plasma Fusion 0.9.1 (/usr/share/plasma-fusion)")
+    if inst == "full":
+        print(f"  profile: full (the maintained KWin fork, pinned at {kver}, fork tag {ktag})")
+        if not (fault == "missing-full-arch-warning" and run == "fork"):
+            print(f"  note: {os.environ.get('PF_ARCH_WARN', '')}")
+    else:
+        print("  profile: stock (the distribution's KWin)")
+    if run == "fork":
+        print("  the running KWin's capabilities:")
+        print("    thumbnail source lifecycle: version 1")
+        print("    offscreen opacity: version 1")
+        print("    transient tiling (dynamic tiling): yes")
+        if fault == "aur-rebuild-hint":
+            print(
+                "  note: the decoration part was built against 6.8.3, "
+                "the installed KDecoration is 6.8.4: update or rebuild that package"
+            )
+        if fault == "unexpected-note":
+            print("  note: run 'plasma-fusion update' to apply this version's settings")
+    else:
+        print(
+            "  the running KWin's capabilities: none of the fork's "
+            "(every feature uses its stock fallback)"
+        )
+        if inst == "full":
+            print(
+                "  note: the full profile is installed and the running KWin "
+                "advertises none of its capabilities:"
+            )
+            print(
+                "        log out and in (the session still runs the KWin from "
+                "before the profile)"
+            )
+    print("Plasma Fusion login check")
+    if fault == "safe-mode" and run == "fork":
+        print("  switched off: the navigation part (why: kwin 6.8.4 -> 6.8.3)")
+    else:
+        print("  switched off: nothing")
+    print("  last runs:")
+    print("    2026-12-14T10:15:00+0000 login: theme=org.plasmafusion.dark.desktop")
+    sys.exit(0)
+
+if "org.kde.Shutdown logout" in ssh_str:
+    state["running"] = "fork" if state.get("installed") == "full" else "stock"
+    save_state()
+    sys.exit(0)
+
+if "tty1_session" in ssh_str:
+    print(bump("session_n"))
+    sys.exit(0)
+
+if "is-active plasma-ksplash.service" in ssh_str:
+    print("inactive")
+    sys.exit(0)
+
+if "LookAndFeelPackage" in ssh_str:
+    if state.get("installed") in ("stock-aur", "full"):
+        print("LookAndFeelPackage=org.plasmafusion.dark.desktop")
+    else:
+        print("LookAndFeelPackage=org.kde.breeze.desktop")
+    sys.exit(0)
+
+if "full-guest.sh kwinlog" in ssh_str:
+    if fault == "nav-idle":
+        print(
+            "plasmafusion-navigation: compositor lacks offscreen opacity "
+            "capability version 1; the effect stays idle"
+        )
+    else:
+        print("plasmafusion-navigation: gesture lock on")
+        print("plasmafusion-navigation: gesture lock off")
+    sys.exit(0)
+
+if "full-guest.sh active" in ssh_str:
+    n = bump("active_n")
+    if fault == "switcher-stuck" or n % 2 == 1:
+        print("org.kde.konsole")
+    else:
+        print("systemsettings")
+    sys.exit(0)
+
+if "plasmafusion-placement: tiling" in ssh_str:
+    if fault != "tiler-missing":
+        print("plasmafusion-placement: tiling: on (2 stack window(s))")
+    print("plasmafusion-placement: tiling: off")
+    sys.exit(0)
+
+if "kde-baloo.service" in ssh_str:
+    print("applied (kde-baloo.service)")
+    sys.exit(0)
+
+if "date +%s" in ssh_str:
+    print("100")
+    sys.exit(0)
+
+sys.exit(0)
+"""
+
+
+class FulltestArchTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._class_tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._class_tmp.cleanup)
+        cls.key_root = Path(cls._class_tmp.name)
+        cls.gnupg = cls.key_root / "gnupg"
+        cls.gnupg.mkdir(mode=0o700)
+        cls.gpg_env = {
+            "HOME": str(cls.key_root),
+            "TMPDIR": str(cls.key_root),
+            "GNUPGHOME": str(cls.gnupg),
+            "PATH": "/usr/bin:/bin",
+            "LC_ALL": "C",
+        }
+        cls.addClassCleanup(
+            subprocess.run,
+            ["gpgconf", "--kill", "all"],
+            env=cls.gpg_env,
+            capture_output=True,
+        )
+        cls.repo_fpr = cls._gen_key("Arch Repo Key <arch@example.invalid>")
+        cls.other_fpr = cls._gen_key("Other Key <other@example.invalid>")
+        cls.repo_pub = cls._gpg("--armor", "--export", cls.repo_fpr)
+
+    @classmethod
+    def _gpg(cls, *args: str, stdin: bytes | None = None) -> bytes:
+        return subprocess.run(
+            ["gpg", "--batch", "--no-options", *args],
+            input=stdin,
+            env=cls.gpg_env,
+            capture_output=True,
+            check=True,
+            timeout=15,
+        ).stdout
+
+    @classmethod
+    def _gen_key(cls, uid: str) -> str:
+        before = {
+            r.split(":")[9]
+            for r in cls._gpg("--with-colons", "--list-keys").decode().splitlines()
+            if r.startswith("fpr:")
+        }
+        cls._gpg("--passphrase", "", "--quick-gen-key", uid, "ed25519", "sign", "never")
+        after = {
+            r.split(":")[9]
+            for r in cls._gpg("--with-colons", "--list-keys").decode().splitlines()
+            if r.startswith("fpr:")
+        }
+        return list(after - before)[0]
+
+    @classmethod
+    def _detach_sign(cls, data: bytes, fpr: str) -> bytes:
+        return cls._gpg("--local-user", fpr, "--detach-sign", stdin=data)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        self.serve_dir = self.home / "serve"
+        self.serve_dir.mkdir()
+        self.httpd = ThreadedHTTPServer(("127.0.0.1", 0), _quiet_handler(self.serve_dir))
+        self.addCleanup(self.httpd.shutdown)
+        self.addCleanup(self.httpd.server_close)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.base_url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.catalog: dict[str, dict] = {}
+        self._build_checkout()
+
+    def _build_checkout(self):
+        repo = self.home / "repo"
+        rvm = repo / "tools/tests/release-vm"
+        rvm.mkdir(parents=True)
+        for name in (
+            "fulltest-arch.sh",
+            "full-common.sh",
+            "full-guest.sh",
+            "full-arch-guest.sh",
+            "full-lane-tool.py",
+            "lane-env.sh",
+            "crash-count.py",
+        ):
+            src = HERE / name
+            if src.is_file():
+                shutil.copy2(src, rvm / name)
+        (rvm / "vm.sh").write_text(
+            "#!/bin/bash\nexec python3 \"$PF_VM_HOME/vm_impl.py\" \"$@\"\n",
+            encoding="utf-8",
+        )
+        (rvm / "vm.sh").chmod(0o755)
+        (self.home / "vm_impl.py").write_text(STANDIN_VM, encoding="utf-8")
+        (rvm / "vm-keys.py").write_text(STANDIN_KEYS, encoding="utf-8")
+        (rvm / "vm-keys.py").chmod(0o755)
+
+        (repo / "VERSION").write_text("0.9.1\n", encoding="utf-8")
+        (repo / "packaging").mkdir(parents=True)
+        stamp = repo / "packaging/stamp-installer.sh"
+        stamp.write_text(STANDIN_STAMP, encoding="utf-8")
+        stamp.chmod(0o755)
+
+        (repo / ".github").mkdir(parents=True)
+        (repo / ".github/arch-repo-signing-key.asc").write_bytes(self.repo_pub)
+        (repo / "docs").mkdir(parents=True)
+        (repo / "docs/RELEASING.md").write_text(
+            f"# Releasing\n\nArch repository key: `{self.repo_fpr}`\n",
+            encoding="utf-8",
+        )
+
+        bin_dir = self.home / "bin"
+        bin_dir.mkdir()
+        for name, body in (
+            ("gh", STANDIN_GH),
+            ("sleep", "#!/bin/sh\nexit 0\n"),
+        ):
+            p = bin_dir / name
+            p.write_text(body, encoding="utf-8")
+            p.chmod(0o755)
+
+        gbin = self.home / "guest-bin"
+        gbin.mkdir()
+        for name, body in (
+            ("pacman", GUEST_PACMAN),
+            ("pacman-conf", GUEST_PACMAN_CONF),
+            ("sudo", GUEST_SUDO),
+        ):
+            p = gbin / name
+            p.write_text(body, encoding="utf-8")
+            p.chmod(0o755)
+
+        (self.home / "guest_installer.py").write_text(GUEST_INSTALLER, encoding="utf-8")
+
+    def _reset_guest_root(self):
+        groot = self.home / "guest-root"
+        if groot.exists():
+            shutil.rmtree(groot)
+        (groot / "etc").mkdir(parents=True)
+        (groot / "etc/pacman.conf").write_text(BASE_PACMAN_CONF, encoding="utf-8")
+        local_dir = groot / "var/lib/pacman/local"
+        local_dir.mkdir(parents=True)
+        (local_dir / f"kwin-{STOCK_KWIN}").mkdir()
+        (local_dir / f"kwin-{STOCK_KWIN}/desc").write_text(
+            f"%NAME%\nkwin\n\n%VERSION%\n{STOCK_KWIN}\n", encoding="utf-8"
+        )
+        gate = groot / "usr/share/plasma-fusion/tools/device/gate/plasma-fusion-gate.sh"
+        gate.parent.mkdir(parents=True)
+        gate.write_text(
+            'declare -A DB_PACKAGES=(\n'
+            f'  [pacman]="{" ".join(["kwin", *PLASMA_WATCHED, "qt6-base", "qt6-declarative"])}"\n'
+            ')\n',
+            encoding="utf-8",
+        )
+        (groot / "var/log").mkdir(parents=True)
+        (groot / "var/log/pacman.log").write_text(
+            "[2026-12-14T09:00:00+0000] [ALPM] transaction started\n"
+            "[2026-12-14T09:00:01+0000] [ALPM] transaction completed\n",
+            encoding="utf-8",
+        )
+
+        group_names = sorted([*PLASMA_HELD_DEPENDS, *PLASMA_HELD_CONFLICTS, "kwin"])
+        si_blocks = [
+            "Repository      : extra-testing\n"
+            "Name            : bluedevil\n"
+            "Version         : 1:6.8.4-2"
+        ]
+        for gname in group_names:
+            ep = PLASMA_EPOCHS.get(gname, "")
+            prefix = f"{ep}:" if ep else ""
+            si_blocks.append(
+                f"Repository      : extra\nName            : {gname}\n"
+                f"Version         : {prefix}6.8.4-1"
+            )
+        pkg_list = [f"kwin {STOCK_KWIN}"]
+        pkg_list.extend(f"{m} 6.12.1-2" for m in QT_MODULES)
+        pkg_list.extend([
+            "plasma-desktop 6.8.4-1",
+            "plasma-workspace 6.8.4-1",
+            "libplasma 6.8.4-1",
+            "kdecoration 6.8.4-1",
+            "kscreenlocker 6.8.4-1",
+            "powerdevil 6.8.4-1",
+            "bluedevil 1:6.8.4-1",
+            "plasma-nm 6.8.4-1",
+            "plasma-pa 6.8.4-1",
+        ])
+        state = {
+            "kwin_provider": "kwin",
+            "stock_kwin": STOCK_KWIN,
+            "packages": pkg_list,
+            "plasma_group": group_names,
+            "si_blocks": si_blocks,
+            "installed": "stock",
+            "running": "stock",
+            "record_hidden": False,
+        }
+        (groot / "state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
+        return groot
+
+    def _serve_candidate(
+        self,
+        subpath: str,
+        manifest: dict,
+        db_name: str,
+        signer_fpr: str | None = None,
+        alias_manifest: dict | None = None,
+    ) -> str:
+        fpr = signer_fpr or self.repo_fpr
+        sdir = self.serve_dir / subpath
+        if sdir.exists():
+            shutil.rmtree(sdir)
+        sdir.mkdir(parents=True)
+        set_num = manifest["set"]
+        set_bytes = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+        deps = pkg_depends_map(
+            manifest["packages"][0]["version"], manifest["packages"][1]["version"]
+        )
+        db_bytes = build_repo_db(manifest, deps)
+        db_sig = self._detach_sign(db_bytes, fpr)
+        rec = make_artifact_record(manifest, set_bytes, db_bytes, db_name, db_sig)
+        rec_bytes = (json.dumps(rec, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        rec_sig = self._detach_sign(rec_bytes, fpr)
+
+        if alias_manifest is not None:
+            alias_deps = pkg_depends_map(
+                alias_manifest["packages"][0]["version"],
+                alias_manifest["packages"][1]["version"],
+            )
+            alias_db = build_repo_db(alias_manifest, alias_deps)
+            alias_sig = self._detach_sign(alias_db, fpr)
+            (sdir / f"current-{db_name}.json").write_bytes(
+                (json.dumps(alias_manifest, indent=2) + "\n").encode("utf-8")
+            )
+            (sdir / f"{db_name}.db").write_bytes(alias_db)
+            (sdir / f"{db_name}.db.sig").write_bytes(alias_sig)
+        else:
+            (sdir / f"current-{db_name}.json").write_bytes(set_bytes)
+            (sdir / f"{db_name}.db").write_bytes(db_bytes)
+            (sdir / f"{db_name}.db.sig").write_bytes(db_sig)
+
+        (sdir / f"set-{set_num}.json").write_bytes(set_bytes)
+        (sdir / f"set-{set_num}.db").write_bytes(db_bytes)
+        (sdir / f"artifact-{set_num}.json").write_bytes(rec_bytes)
+        (sdir / f"artifact-{set_num}.json.sig").write_bytes(rec_sig)
+
+        url = f"{self.base_url}/{subpath}"
+        self.catalog[f"{db_name}={url}"] = manifest
+        return url
+
+    def _serve_live(
+        self,
+        subpath: str,
+        manifest: dict,
+        db_name: str = "plasma-fusion-full",
+        signer_fpr: str | None = None,
+    ) -> str:
+        fpr = signer_fpr or self.repo_fpr
+        sdir = self.serve_dir / subpath
+        if sdir.exists():
+            shutil.rmtree(sdir)
+        sdir.mkdir(parents=True)
+        set_bytes = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+        deps = pkg_depends_map(
+            manifest["packages"][0]["version"], manifest["packages"][1]["version"]
+        )
+        db_bytes = build_repo_db(manifest, deps)
+        db_sig = self._detach_sign(db_bytes, fpr)
+        (sdir / "set.json").write_bytes(set_bytes)
+        (sdir / f"{db_name}.db").write_bytes(db_bytes)
+        (sdir / f"{db_name}.db.sig").write_bytes(db_sig)
+        url = f"{self.base_url}/{subpath}"
+        self.catalog[f"{db_name}={url}"] = manifest
+        return url
+
+    def _run_lane(
+        self,
+        args: list[str],
+        fault: str = "none",
+        env_extra: dict[str, str] | None = None,
+        allow_local_url: bool = True,
+        include_gh: bool = True,
+    ):
+        groot = self._reset_guest_root()
+        for artifact in ("calls", "gh-calls.jsonl"):
+            p = self.home / artifact
+            if p.exists():
+                p.unlink()
+        for stale_dir in ("results", "vms/arch", "guest-home"):
+            shutil.rmtree(self.home / stale_dir, ignore_errors=True)
+        (self.home / "vms/arch").mkdir(parents=True, exist_ok=True)
+        (self.home / "catalog.json").write_text(
+            json.dumps(self.catalog, indent=2), encoding="utf-8"
+        )
+        if not include_gh:
+            gh_bin = self.home / "bin/gh"
+            if gh_bin.exists():
+                gh_bin.unlink()
+            path_val = f"{self.home / 'bin'}:/usr/bin:/bin"
+        else:
+            gh_bin = self.home / "bin/gh"
+            if not gh_bin.exists():
+                gh_bin.write_text(STANDIN_GH, encoding="utf-8")
+                gh_bin.chmod(0o755)
+            path_val = f"{self.home / 'bin'}:{os.environ['PATH']}"
+
+        env = {
+            **os.environ,
+            "PF_VM_HOME": str(self.home),
+            "PF_GUEST_ROOT": str(groot),
+            "PF_ARCH_WARN": FULL_ARCH_WARNING,
+            "FAULT": fault,
+            "PATH": path_val,
+        }
+        if allow_local_url:
+            env["PF_ALLOW_LOCAL_URL"] = "1"
+        else:
+            env.pop("PF_ALLOW_LOCAL_URL", None)
+        if env_extra:
+            env.update(env_extra)
+
+        script = self.home / "repo/tools/tests/release-vm" / LANE_SCRIPT
+        res = subprocess.run(
+            ["bash", str(script), *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+        )
+        calls_f = self.home / "calls"
+        self.calls = calls_f.read_text(encoding="utf-8").splitlines() if calls_f.is_file() else []
+        gh_f = self.home / "gh-calls.jsonl"
+        self.gh_calls = (
+            [json.loads(ln) for ln in gh_f.read_text(encoding="utf-8").splitlines()]
+            if gh_f.is_file()
+            else []
+        )
+        self.run_qcow2 = (self.home / "vms/arch/run.qcow2").exists()
+        self.preserved = list((self.home / "vms/arch").glob("failed-arch-full-run-*.qcow2"))
+        return res
+
+    def _status_posts(self):
+        return [
+            c for c in self.gh_calls if any(isinstance(a, str) and "/statuses" in a for a in c)
+        ]
+
+    def _assert_overlay_preserved(self, res):
+        self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("stop", self.calls)
+        self.assertFalse(self.run_qcow2)
+        self.assertEqual(len(self.preserved), 1, self.preserved)
+
+    def test_fresh_extra_testing_and_kde_unstable(self):
+        cases = (
+            ("extra", "plasma-fusion-full-candidates", 103),
+            ("testing", "plasma-fusion-full-candidates", 104),
+            ("kde-unstable", "plasma-fusion-full-beta", 105),
+        )
+        for target, db_name, set_num in cases:
+            with self.subTest(target=target):
+                m = make_manifest(set_num=set_num, target=target)
+                url = self._serve_candidate(f"cand-{set_num}", m, db_name)
+                res = self._run_lane([
+                    "arch", "fresh", "--db", db_name, "--set", str(set_num), "--server", url,
+                ])
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertNotIn("FAIL", res.stdout)
+                self.assertIn("done arch (Arch full profile, fresh)", res.stdout)
+                self.assertFalse(self.run_qcow2)
+                self.assertFalse(self.preserved)
+                self.assertEqual(self.gh_calls, [])
+
+                pol = json.loads(
+                    (self.home / "results/arch-arch-full/12-snap/policy.json").read_text()
+                )
+                self.assertEqual(pol["repo_list"], [db_name, *ARCH_REPO_ORDER[target]])
+                self.assertTrue(
+                    any(
+                        c.startswith("stamp ")
+                        and "--full-arch" in c
+                        and f"--full-arch-repo {db_name}={url}" in c
+                        for c in self.calls
+                    ),
+                    self.calls,
+                )
+
+    def test_switch_stays_on_extra_for_aur_handles_debug_and_hides_record(self):
+        m = make_manifest(set_num=104, target="testing")
+        url = self._serve_candidate("cand-switch", m, "plasma-fusion-full-candidates")
+        res = self._run_lane([
+            "arch", "switch",
+            "--db", "plasma-fusion-full-candidates",
+            "--set", "104",
+            "--server", url,
+            "--aur-channel", "public",
+        ])
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("FAIL", res.stdout)
+        self.assertIn("done arch (Arch full profile, switch)", res.stdout)
+        self.assertIn("ok   restore record is hidden from user: hidden", res.stdout)
+        self.assertFalse(self.preserved)
+
+        # Stock AUR ran on [extra] while target install ran on [testing].
+        stock_pol = json.loads(
+            (self.home / "results/arch-arch-full-switch/06-snap/policy.json").read_text()
+        )
+        self.assertEqual(stock_pol["repo_list"], ["core", "extra"])
+        full_pol = json.loads(
+            (self.home / "results/arch-arch-full-switch/12-snap/policy.json").read_text()
+        )
+        self.assertEqual(
+            full_pol["repo_list"],
+            ["plasma-fusion-full-candidates", *ARCH_REPO_ORDER["testing"]],
+        )
+        # plasma-fusion-debug remained installed and exempted; AUR hook removed.
+        pkgs = (self.home / "results/arch-arch-full-switch/12-snap/packages.txt").read_text()
+        self.assertIn("plasma-fusion-debug 0.9.1-1", pkgs)
+        reb = (self.home / "results/arch-arch-full-switch/12-snap/rebuild-files.txt").read_text()
+        self.assertEqual(reb.strip(), "")
+
+        # --aur-channel local also passes.
+        res_local = self._run_lane([
+            "arch", "switch",
+            "--db", "plasma-fusion-full-candidates",
+            "--set", "104",
+            "--server", url,
+            "--aur-channel", "local",
+        ])
+        self.assertEqual(res_local.returncode, 0, res_local.stdout + res_local.stderr)
+
+    def test_update_from_promoted_testing_live_and_from_candidate_override(self):
+        live_approval = [{
+            "repo": KWIN_REPO,
+            "commit": SHA_KWIN,
+            "context": "full-profile/arch",
+            "state": "success",
+            "description": "set=101",
+            "target_url": None,
+            "created_at": "2026-12-14T09:00:00Z",
+        }]
+        m_live = make_manifest(
+            set_num=101, target="testing", kwin_tag="v6.8.4-pf1", approval=live_approval
+        )
+        live_url = self._serve_live("live-101", m_live, db_name="plasma-fusion-full")
+        m_cand = make_manifest(set_num=104, target="testing", kwin_tag="v6.8.4-pf2")
+        cand_url = self._serve_candidate(
+            "cand-104", m_cand, "plasma-fusion-full-candidates"
+        )
+
+        res = self._run_lane([
+            "arch", "update",
+            "--from-repo", f"plasma-fusion-full={live_url}",
+            "--db", "plasma-fusion-full-candidates",
+            "--set", "104",
+            "--server", cand_url,
+        ])
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("FAIL", res.stdout)
+        self.assertIn("done arch (Arch full profile, update)", res.stdout)
+        self.assertFalse(self.preserved)
+
+        # Live starting baseline ran on [extra] even though promoted target was testing.
+        start_pol = json.loads(
+            (self.home / "results/arch-arch-full-update/06-snap/policy.json").read_text()
+        )
+        self.assertEqual(
+            start_pol["repo_list"], ["plasma-fusion-full", *ARCH_REPO_ORDER["extra"]]
+        )
+        # switch-repo moved leading section + Arch repos to target testing without pkg change.
+        sw_pol = json.loads(
+            (self.home / "results/arch-arch-full-update/07-snap/policy.json").read_text()
+        )
+        self.assertEqual(
+            sw_pol["repo_list"],
+            ["plasma-fusion-full-candidates", *ARCH_REPO_ORDER["testing"]],
+        )
+        final_pol = json.loads(
+            (self.home / "results/arch-arch-full-update/12-snap/policy.json").read_text()
+        )
+        self.assertEqual(
+            final_pol["repo_list"],
+            ["plasma-fusion-full-candidates", *ARCH_REPO_ORDER["testing"]],
+        )
+
+        # Pre-live candidate -> candidate override (--from-repo/--from-set) with P < R.
+        m_c103 = make_manifest(set_num=103, target="extra", kwin_tag="v6.8.4-pf1")
+        c103_url = self._serve_candidate("cand-103", m_c103, "plasma-fusion-full-candidates")
+        res_cand = self._run_lane([
+            "arch", "update",
+            "--from-repo", f"plasma-fusion-full-candidates={c103_url}",
+            "--from-set", "103",
+            "--db", "plasma-fusion-full-candidates",
+            "--set", "104",
+            "--server", cand_url,
+        ])
+        self.assertEqual(res_cand.returncode, 0, res_cand.stdout + res_cand.stderr)
+        self.assertNotIn("FAIL", res_cand.stdout)
+
+        # P >= R refused exit 2 before VM starts, no results dir left.
+        for bad_from_set in ("104", "105"):
+            with self.subTest(bad_from_set=bad_from_set):
+                m_high = make_manifest(set_num=int(bad_from_set), target="extra")
+                h_url = self._serve_candidate(
+                    f"cand-{bad_from_set}", m_high, "plasma-fusion-full-candidates"
+                )
+                r_bad = self._run_lane([
+                    "arch", "update",
+                    "--from-repo", f"plasma-fusion-full-candidates={h_url}",
+                    "--from-set", bad_from_set,
+                    "--db", "plasma-fusion-full-candidates",
+                    "--set", "104",
+                    "--server", cand_url,
+                ])
+                self.assertEqual(r_bad.returncode, 2, r_bad.stdout + r_bad.stderr)
+                self.assertEqual(self.calls, [])
+                self.assertFalse((self.home / "results").exists())
+
+    def test_live_check_smoke_and_rebuild_post_status(self):
+        approval = [{
+            "repo": KWIN_REPO,
+            "commit": SHA_KWIN,
+            "context": "full-profile/arch",
+            "state": "success",
+            "description": "set=101",
+            "target_url": None,
+            "created_at": "2026-12-14T09:00:00Z",
+        }]
+        m_live = make_manifest(
+            set_num=101, kind="candidate", target="testing", approval=approval
+        )
+        live_url = self._serve_live("live-smoke", m_live)
+
+        # Smoke test on candidate-promoted testing set without --post-status passes on [extra].
+        res_smoke = self._run_lane(["arch", "live-check", "--server", live_url])
+        self.assertEqual(res_smoke.returncode, 0, res_smoke.stdout + res_smoke.stderr)
+        self.assertEqual(self.gh_calls, [])
+        pol = json.loads(
+            (self.home / "results/arch-arch-full-live-check/12-snap/policy.json").read_text()
+        )
+        self.assertEqual(pol["repo_list"], ["plasma-fusion-full", *ARCH_REPO_ORDER["extra"]])
+
+        # --post-status on non-rebuild live set refuses exit 2 before VM starts.
+        res_refused = self._run_lane([
+            "arch", "live-check", "--server", live_url, "--post-status",
+        ])
+        self.assertEqual(res_refused.returncode, 2, res_refused.stdout + res_refused.stderr)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.gh_calls, [])
+        self.assertFalse((self.home / "results").exists())
+
+        # --post-status on kind=rebuild passes and posts ONLY to kwin commit.
+        m_reb = make_manifest(
+            set_num=102,
+            kind="rebuild",
+            target="extra",
+            built_from="tag",
+            approval=approval,
+        )
+        reb_url = self._serve_live("live-rebuild", m_reb)
+        res_reb = self._run_lane([
+            "arch", "live-check", "--set", "102", "--server", reb_url, "--post-status",
+        ])
+        self.assertEqual(res_reb.returncode, 0, res_reb.stdout + res_reb.stderr)
+        posts = self._status_posts()
+        self.assertEqual(len(posts), 1, posts)
+        self.assertEqual(
+            posts[0],
+            [
+                "api", "--method", "POST",
+                f"repos/{KWIN_REPO}/commits/{SHA_KWIN}/statuses",
+                "-f", "state=success",
+                "-f", "context=full-profile/arch",
+                "-f", "description=set=102",
+            ],
+        )
+
+    def test_post_status_fresh_dedup_and_api_failure(self):
+        # 2 deduplicated targets when plasma_fusion == recipes, 3 when all differ.
+        m_dedup = make_manifest(set_num=103, target="extra", recipes_commit=SHA_PF)
+        url_d = self._serve_candidate("cand-dedup", m_dedup, "plasma-fusion-full-candidates")
+        s_url = "https://github.com/archledger/plasma-fusion/actions/runs/777"
+        res_d = self._run_lane([
+            "arch", "fresh", "--server", url_d, "--post-status", "--status-url", s_url,
+        ])
+        self.assertEqual(res_d.returncode, 0, res_d.stdout + res_d.stderr)
+        posts_d = self._status_posts()
+        self.assertEqual(len(posts_d), 2, posts_d)
+        self.assertIn(SHA_KWIN, posts_d[0][3])
+        self.assertIn(SHA_PF, posts_d[1][3])
+        for p in posts_d:
+            self.assertIn("state=success", p)
+            self.assertIn("context=full-profile/arch", p)
+            self.assertIn("description=set=103", p)
+            self.assertIn(f"target_url={s_url}", p)
+
+        m_three = make_manifest(set_num=106, target="extra")
+        url_3 = self._serve_candidate("cand-three", m_three, "plasma-fusion-full-candidates")
+        res_3 = self._run_lane(["arch", "fresh", "--server", url_3, "--post-status"])
+        self.assertEqual(res_3.returncode, 0, res_3.stdout + res_3.stderr)
+        posts_3 = self._status_posts()
+        self.assertEqual(len(posts_3), 3, posts_3)
+
+        # gh API error on 2nd of 3 commits fails the passing lane (Review Focus #5).
+        res_api_fail = self._run_lane(
+            ["arch", "fresh", "--server", url_3, "--post-status"],
+            env_extra={"GH_FAIL_STATUS_SHA": SHA_PF},
+        )
+        self.assertEqual(res_api_fail.returncode, 1, res_api_fail.stdout + res_api_fail.stderr)
+        self.assertIn("FAIL: could not post commit status", res_api_fail.stdout)
+        self.assertNotIn("done arch (Arch full profile, fresh)", res_api_fail.stdout)
+
+    def test_pre_flight_and_pre_arming_faults_post_nothing(self):
+        m103 = make_manifest(set_num=103, target="extra")
+        m104 = make_manifest(set_num=104, target="extra")
+        good_url = self._serve_candidate("cand-good", m103, "plasma-fusion-full-candidates")
+        self._serve_candidate("cand-alt", m104, "plasma-fusion-full-candidates")
+        self.catalog["midrun_alt"] = m104
+
+        bad_sig_url = self._serve_candidate(
+            "cand-badsig", m103, "plasma-fusion-full-candidates", signer_fpr=self.other_fpr
+        )
+        alias_url = self._serve_candidate(
+            "cand-alias", m103, "plasma-fusion-full-candidates", alias_manifest=m104
+        )
+
+        # Pre-flight refusals exit 2 before VM starts, leave no results, post nothing.
+        preflight_cases = [
+            ("bad_sig", ["arch", "fresh", "--server", bad_sig_url, "--post-status"], True, True),
+            (
+                "alias_moved",
+                ["arch", "fresh", "--set", "103", "--server", alias_url, "--post-status"],
+                True,
+                True,
+            ),
+            (
+                "bad_db_fresh",
+                ["arch", "fresh", "--db", "plasma-fusion-full", "--server", good_url],
+                True,
+                True,
+            ),
+            (
+                "from_repo_on_fresh",
+                ["arch", "fresh", "--from-repo", f"x={good_url}", "--server", good_url],
+                True,
+                True,
+            ),
+            (
+                "aur_channel_on_fresh",
+                ["arch", "fresh", "--aur-channel", "local", "--server", good_url],
+                True,
+                True,
+            ),
+            (
+                "http_status_url",
+                [
+                    "arch", "fresh", "--server", good_url,
+                    "--post-status", "--status-url", "http://example.invalid/run",
+                ],
+                True,
+                True,
+            ),
+            (
+                "local_url_without_flag",
+                ["arch", "fresh", "--server", good_url, "--post-status"],
+                False,
+                True,
+            ),
+            (
+                "missing_gh",
+                ["arch", "fresh", "--server", good_url, "--post-status"],
+                True,
+                False,
+            ),
+        ]
+        for label, argv, allow_loc, has_gh in preflight_cases:
+            with self.subTest(preflight=label):
+                res = self._run_lane(
+                    argv, allow_local_url=allow_loc, include_gh=has_gh
+                )
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertEqual(self.calls, [])
+                self.assertEqual(self._status_posts(), [])
+                self.assertFalse((self.home / "results").exists())
+
+        # Pre-arming runtime faults stop VM, preserve overlay, and post ZERO statuses.
+        pre_arm_faults = (
+            "wait",
+            "install-mirror-fail",
+            "snapshot-fails",
+            "midrun-replace",
+            "bad-xdata",
+            "two-transactions",
+            "stock-provider",
+            "leftover-hook",
+            "bad-pin",
+        )
+        for fault in pre_arm_faults:
+            with self.subTest(fault=fault):
+                res = self._run_lane(
+                    ["arch", "fresh", "--server", good_url, "--post-status"],
+                    fault=fault,
+                )
+                self._assert_overlay_preserved(res)
+                self.assertEqual(self._status_posts(), [], self.gh_calls)
+                if fault == "midrun-replace":
+                    self.assertIn("installed %XDATA% set mismatch (exit 4)", res.stdout)
+
+    def test_post_arming_faults_post_failure_and_preserve_overlay(self):
+        m103 = make_manifest(set_num=103, target="extra")
+        good_url = self._serve_candidate("cand-post-arm", m103, "plasma-fusion-full-candidates")
+        post_arm_faults = (
+            "missing-full-arch-warning",
+            "aur-rebuild-hint",
+            "unexpected-note",
+            "safe-mode",
+            "nav-idle",
+            "switcher-stuck",
+            "tiler-missing",
+            "restore-bad-exit",
+            "restore-mutates",
+            "uninstall-bad-exit",
+            "uninstall-mutates",
+            "crash",
+            "crash-collector-fail",
+        )
+        for fault in post_arm_faults:
+            with self.subTest(fault=fault):
+                res = self._run_lane(
+                    ["arch", "fresh", "--server", good_url, "--post-status"],
+                    fault=fault,
+                )
+                self._assert_overlay_preserved(res)
+                posts = self._status_posts()
+                self.assertEqual(len(posts), 3, posts)
+                for p in posts:
+                    self.assertIn("state=failure", p)
+                    self.assertIn("context=full-profile/arch", p)
+                    self.assertIn("description=set=103", p)
+
+        # switch mode: readable restore-record fails after arming and posts failure.
+        res_rec = self._run_lane(
+            ["arch", "switch", "--server", good_url, "--post-status"],
+            fault="record-readable",
+        )
+        self._assert_overlay_preserved(res_rec)
+        self.assertIn("FAIL restore record is hidden from user", res_rec.stdout)
+        rec_posts = self._status_posts()
+        self.assertEqual(len(rec_posts), 3, rec_posts)
+        for p in rec_posts:
+            self.assertIn("state=failure", p)
+
+    def test_dry_run_mutation_and_pty_removal_prompt_rejected(self):
+        m103 = make_manifest(set_num=103, target="extra")
+        m104 = make_manifest(set_num=104, target="testing", kwin_tag="v6.8.4-pf2")
+        u103 = self._serve_candidate("cand-dr-103", m103, "plasma-fusion-full-candidates")
+        u104 = self._serve_candidate("cand-dr-104", m104, "plasma-fusion-full-candidates")
+
+        res_dry = self._run_lane(
+            ["arch", "fresh", "--server", u103, "--post-status"],
+            fault="dry-changes",
+        )
+        self._assert_overlay_preserved(res_dry)
+        self.assertEqual(self._status_posts(), [])
+
+        res_up_dry = self._run_lane(
+            [
+                "arch", "update",
+                "--from-repo", f"plasma-fusion-full-candidates={u103}",
+                "--from-set", "103",
+                "--server", u104,
+                "--post-status",
+            ],
+            fault="update-dry-changes",
+        )
+        self._assert_overlay_preserved(res_up_dry)
+        self.assertEqual(self._status_posts(), [])
+
+        res_pty = self._run_lane(
+            [
+                "arch", "update",
+                "--from-repo", f"plasma-fusion-full-candidates={u103}",
+                "--from-set", "103",
+                "--server", u104,
+                "--post-status",
+            ],
+            fault="pty-remove-prompt",
+        )
+        self._assert_overlay_preserved(res_pty)
+        self.assertEqual(self._status_posts(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
