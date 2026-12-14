@@ -307,6 +307,11 @@ class ArchTrialTest(unittest.TestCase):
         self.key.write_bytes(self.public)
         (self.home / "expected.asc").write_bytes(self.public)
         (self.key.parent / "release-signing-key.asc").write_bytes(self.other)
+        # The checker run on its own also compares the installer's copy of the key.
+        installer = self.home / "scripts/install.sh"
+        installer.parent.mkdir()
+        literal = self.public.decode().removesuffix("\n")
+        installer.write_text(f"ARCH_KEY_FP={self.pin}\nARCH_KEY_ASC='{literal}'\n")
         self.doc = self.home / "docs/RELEASING.md"
         self.doc.parent.mkdir()
         self.pin_line = f"Arch repository key: `{self.pin}`\n"

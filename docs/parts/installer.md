@@ -290,8 +290,9 @@ With `PLASMA_FUSION_DEV=1` an unstamped copy runs with test values: `PLASMA_FUSI
 (default the live `SECTION=URL`), test channels
 (`PLASMA_FUSION_DEV_DNF_REPO` a dnf base URL, `_APT_REPO` an apt line, `_AUR_SRC` a directory with a
 PKGBUILD, `_RELEASE_BASE` a release URL), `_ROOT` (a directory with `etc/os-release`), `_TTY` (a
-file the profile question reads its answer from, instead of the terminal) and `_KEY`,
-`_KEY_FP` (a test signing key). A stamped copy reads none of these.
+file the profile question reads its answer from, instead of the terminal), `_KEY`,
+`_KEY_FP` (a test signing key) and `_ARCH_KEY`, `_ARCH_KEY_FP` (a test Arch repository key in
+place of the pinned one). A stamped copy reads none of these.
 
 `tools/tests/installer/run.sh` runs the installer under dash and bash against fake systems (one
 os-release file per system), fake package managers that only log their calls, and a fake release

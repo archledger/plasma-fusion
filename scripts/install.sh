@@ -78,6 +78,20 @@ OVaN4hHNC2WQGSEIxmgWcw+bvokBAKprgT0zy7fyVzO3Za4V8BGaSWypCWCLA4Uv
 PLCYfTcC
 =PsGk
 -----END PGP PUBLIC KEY BLOCK-----'
+# The full profile's Arch repository has its own signing key, pinned (docs/RELEASING.md), for
+# pacman's keyring. tools/tests/packages/arch-repo-key.sh keeps this copy identical to
+# .github/arch-repo-signing-key.asc.
+ARCH_KEY_FP=1F324F69214A9DCCCDD8B33857056F29967C6E0E
+ARCH_KEY_ASC='-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEax3toxYJKwYBBAHaRw8BAQdANzt9vtyA+TIJ6OlGS3fs31WxgzDKT8zMPLzV
+vTUvoIy0K1BsYXNtYSBGdXNpb24gZnVsbCBwcm9maWxlLCBBcmNoIHJlcG9zaXRv
+cnmIkAQTFgoAOBYhBB8yT2khSp3MzdizOFcFbymWfG4OBQJrHe2jAhsDBQsJCAcC
+BhUKCQgLAgQWAgMBAh4BAheAAAoJEFcFbymWfG4O1RwA/06N875BOUBg63E9/AEc
+YykzK0/Fvb8X+gQSL+w/E+LdAP9T6rBcJLeAENFzWHHkasqSq833TrKT1vXIQOj3
+3I2kCQ==
+=YYvO
+-----END PGP PUBLIC KEY BLOCK-----'
 
 say() { printf '[plasma-fusion] %s\n' "$*" >&2; }
 warn() { printf '[plasma-fusion] warning: %s\n' "$*" >&2; }
@@ -846,6 +860,10 @@ main() {
       TEST_ROOT=${PLASMA_FUSION_DEV_ROOT:-} ASK_TTY=${PLASMA_FUSION_DEV_TTY:-/dev/tty}
       if [ -n "${PLASMA_FUSION_DEV_KEY:-}" ]; then
         KEY_ASC=$(cat "$PLASMA_FUSION_DEV_KEY") KEY_FP=${PLASMA_FUSION_DEV_KEY_FP:?}
+      fi
+      if [ -n "${PLASMA_FUSION_DEV_ARCH_KEY:-}" ]; then
+        ARCH_KEY_ASC=$(cat "$PLASMA_FUSION_DEV_ARCH_KEY")
+        ARCH_KEY_FP=${PLASMA_FUSION_DEV_ARCH_KEY_FP:?}
       fi
       warn "test mode (unstamped installer, PLASMA_FUSION_DEV=1)" ;;
   esac
