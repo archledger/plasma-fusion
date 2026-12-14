@@ -19,7 +19,7 @@ do when one of them speaks up. Set up 2026-10-01 (CI) and 2026-10-02 (automation
 | `style` | push, pull request | Python: `ruff check` with `ruff.toml`; C++: `git clang-format` over the C++ lines the change touches, against `.clang-format` (KDE's style); shell: ShellCheck at severity warning (`tools/checks/shellcheck.sh`). See "Coding style" |
 | `sanitizers` | changes to the compiled parts, weekly | the seven compiled parts built with AddressSanitizer and UndefinedBehaviorSanitizer and their tests run, the random tests among them (a fixed seed on pull requests, a new seed and more runs weekly), so that a memory error, a leak or undefined behaviour fails the job (`tools/sanitizers/run.sh`). See "Dynamic analysis" |
 | `codeql` | push, pull request, weekly | CodeQL over the workflows, the C++ parts (without building), the shell's JavaScript and the Python tools; results in the Security tab |
-| `plasma-watch` | daily 06:25 UTC, by hand | Fedora 44's versions (stable updates and updates-testing) of the packages the login check watches, against `packaging/tested-versions.txt`; opens or updates one issue labelled `plasma-update` when Fedora has a newer one |
+| `plasma-watch` | daily 06:25 UTC, by hand | Fedora 44's versions (stable updates and updates-testing) of the packages the login check watches, against `packaging/tested-versions.txt`; opens or updates one issue labelled `plasma-update` when Fedora has a newer one. Its `arch-repo` job checks that the full profile's Arch repository is still watched (`tools/checks/arch-repo-alive.sh`, tested by `tools/checks/tests/arch-repo-alive-test.sh` with a fake `gh`): archledger/plasma-fusion-full-arch's `watch.yml` must be `active` with a successful run on `main` in the last 6 hours, or paused by a maintainer (`disabled_manually`, no alarm); otherwise it opens or updates one issue labelled `arch-repo`, and closes it once the watch runs again or is paused |
 | `scorecard` | push to `main`, weekly, branch-protection changes | OpenSSF Scorecard: findings in the Security tab, published score for the README badge |
 | `labeler` | pull requests | labels by the parts a pull request changes (`.github/labeler.yml`: icons, shell, kwin, settings, theme, boot, system, packaging, design, docs, ci) |
 | `cflite-pr` | pull requests that change a fuzzed tool, `fuzz/` or `.clusterfuzzlite/` | ClusterFuzzLite: the fuzzers (below) for 5 minutes in all against the change; a crash fails the check |
@@ -27,9 +27,10 @@ do when one of them speaks up. Set up 2026-10-01 (CI) and 2026-10-02 (automation
 
 Every action is pinned to a commit hash with its version in a comment (the ClusterFuzzLite actions
 still run container images by a moving tag: "Fuzzing", below); every job starts with a
-read-only token and widens only what it needs (`issues: write` for the watcher's issue,
+read-only token and widens only what it needs (`issues: write` for the watcher's issues,
 `pull-requests: write` for the labeler, `security-events`/`id-token` for Scorecard, `actions: read`
-for ClusterFuzzLite's corpus artifacts). The labeler
+for the watcher's read of the Arch repository's watch and for ClusterFuzzLite's corpus
+artifacts). The labeler
 uses `pull_request_target` to label pull requests from forks; it checks nothing out and runs no
 code from the pull request (zizmor's warning about the trigger is suppressed there, with that
 reason).
@@ -537,6 +538,16 @@ Checked on 2026-10-02 in Fedora 44 containers.
     both exactly.
   - Rebuild the packages against the new Qt once the update is stable, not before: a build made
     while it is still in updates-testing records the old Qt again.
+- **An `arch-repo` issue**: the Arch repository's watch (`watch.yml` in
+  archledger/plasma-fusion-full-arch) has had no successful run on `main` for 6 hours, is not
+  active without a maintainer's pause, or could not be read from GitHub; the issue's title says
+  which. A failed run alone raises nothing while a recent success exists. A workflow GitHub
+  disabled (`disabled_inactivity`) is enabled again with
+  `gh workflow enable watch.yml -R archledger/plasma-fusion-full-arch`; for failing runs, read
+  that repository's own `arch-repo` issues and the run's log. A maintainer pausing the watch
+  (`gh workflow disable`, state `disabled_manually`) raises no issue. The issue closes itself at
+  the next daily run that finds the watch running or paused ([full-profile.md](../full-profile.md),
+  "Arch: the full profile's repository").
 - **`QML compiles with the newest Qt (Arch)` fails**: a new Qt release rejects a shipped file that
   the older Qt of the other jobs still accepts. The log names file, line and the compiler's
   message (`tools/checks/qml-compile.sh`); change the code so that both accept it, as for #285.

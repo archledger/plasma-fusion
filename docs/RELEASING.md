@@ -80,6 +80,16 @@ users, and a candidate there would reach them: its version sorts above the last 
   tools/tests/release-vm/fulltest.sh fedora44lane update` runs it, with these steps and checks
   (docs/parts/release-tests.md).
 
+With the full profile on Arch, a candidate set in archledger/plasma-fusion-full-arch's candidates
+repository ([full-profile.md](full-profile.md), "Arch: the full profile's repository"). Its watch
+builds one for each new `candidate/<X.Y.Z>-pf<N>` branch of the fork whose fork CI passed; a
+candidate of the release commit is requested by hand (that repository's README, "Requesting a
+build"). It is built from the commits, so the tags need not exist yet. The lanes then post its
+statuses, `full-profile/arch` with `set=<N>` on the set's source commits and `full-profile/fedora`
+on the fork's and Plasma Fusion's (the README's "Promoting a candidate" says which a promotion
+needs); each must be successful and younger than 90 days when the set is promoted (step 5). Those
+lanes are not in place yet, so no Arch set can be approved today.
+
 Then the depth features' check on the merged commit's HOME tree, on the test host and on the
 Plasma beta container (`tools/tests/depth/run.sh`, docs/parts/testing.md "Depth features"): window
 placement memory, snap groups, dynamic workspaces, copy text, Quick Look and live chips, each
@@ -151,13 +161,24 @@ the installer from the draft's URL with `--dry-run` on one system.
    full profile's Arch repository builds the same packages with 101 and above, so a full build
    always replaces an AUR build of the same version and no AUR build satisfies the metapackage's
    exact pins (`tools/tests/packages/arch-full-stamp.sh` checks it).
-6. **PPA** (owner signs): `debsign -k F35053398E3C80FE20891B82C10B8492BD7F30C6 ppa/*_source.changes`,
+6. **Arch, full profile** (with an approved Arch candidate): nothing to upload. Once both release
+   tags are on the commits the candidate was built from (the fork's `v<X.Y.Z>-pf<N>` and this
+   release's `vX.Y.Z`), the watch promotes it on a later hourly run and publishes it as
+   `live-<N>`. The first live set is promoted only on the owner's
+   `gh workflow run watch.yml -R archledger/plasma-fusion-full-arch -f promote_set=<N>`. Check
+   `https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download/set.json`:
+   `set` is N, `sources` names both tags, and `approval` lists the lane statuses that approved it.
+   A refusal opens `promote-refused-<N>` in that repository. `publish-live-<N>` is not a
+   refusal: live may be published but not verified (exit 6), is published with pruning
+   incomplete (13), or publication ended otherwise; a maintainer checks it and closes the issue
+   (its README, "The watch").
+7. **PPA** (owner signs): `debsign -k F35053398E3C80FE20891B82C10B8492BD7F30C6 ppa/*_source.changes`,
    then `dput ppa:archledger/plasma-fusion ppa/<file>_source.changes`. The lane is done when
    Launchpad shows the amd64 build published for each series (a build failure leaves users on the
    old version).
-7. **NixOS**: nothing to build; the flake and the module are in the tag. Users move their input or
+8. **NixOS**: nothing to build; the flake and the module are in the tag. Users move their input or
    `fetchGit` pin.
-8. Ledger: the release, every channel's result and the evidence.
+9. Ledger: the release, every channel's result and the evidence.
 
 ## 6. After a KWin update in a distribution
 

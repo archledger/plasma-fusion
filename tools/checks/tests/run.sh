@@ -175,4 +175,6 @@ else
   echo "FAIL qml-compile with an unusable PF_QMLCACHEGEN exited $status, not 3"
   fail=1
 fi
+# The alarm for the Arch repository's watch (plasma-watch.yml's arch-repo job), with a fake gh.
+bash "$HERE/arch-repo-alive-test.sh" || fail=1
 exit "$fail"
