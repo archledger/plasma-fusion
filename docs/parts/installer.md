@@ -37,7 +37,7 @@ The key is in the repository as `.github/release-signing-key.asc`; it also signs
 | Fedora (a release Copr builds) | Copr `archledger/plasma-fusion` | `sudo dnf copr enable archledger/plasma-fusion fedora-N-x86_64`, `sudo dnf install` the seven packages |
 | Fedora Atomic (`/run/ostree-booted`) | prints the steps | the Copr repository file, `rpm-ostree install`, reboot |
 | RHEL family, other Fedora-likes | refused | no Copr chroot |
-| Arch and derivatives (`arch` in `ID`/`ID_LIKE`) | AUR | `yay -S --needed` (or `paru`) the seven packages, as the user; without a helper it prints the makepkg steps and stops |
+| Arch and derivatives (`arch` in `ID`/`ID_LIKE`) | AUR | `yay -S --needed` (or `paru`) the seven packages, as the user; without a helper it prints the makepkg steps and stops; `--full` only where the release stamps it (the full profile, below) |
 | SteamOS | refused | read-only image |
 | Ubuntu (`ID=ubuntu`) on a series the PPA builds (`stonking`, 26.10) | PPA `ppa:archledger/plasma-fusion` | `add-apt-repository`, `apt-get install` the seven packages |
 | KDE neon (`ID=neon`) | release `.deb`s for neon | the seven `~neon1` packages from the release, checked against the signed `SHA256SUMS`, in one `apt-get install` |
@@ -58,18 +58,25 @@ Fedora releases the full profile builds; empty until the full Copr project goes 
 `--full` refuses), the full profile's Copr project, `PF_FULL_REPO` (OWNER/NAME: the live
 `archledger/plasma-fusion-full` in a release; the release tests stamp a candidate's own project,
 docs/RELEASING.md), and its pinned KWin, `PF_FULL_PIN` (the spec's `%global kwin_full_pin`; empty
-when the spec has none, and then the plan says nothing of KWin's version), with
-`packaging/stamp-installer.sh` (`--full-fedora`, `--full-pin`, `--full-repo`). The stamp refuses a
-pin that is not a version-release EVR; the installer refuses a project that is not OWNER/NAME (exit
-3). An unstamped copy (the repository's) refuses to run outside test mode.
+when the spec has none, and then the plan says nothing of KWin's version), `PF_FULL_ARCH` (`1`
+where the release offers `--full` on Arch, else empty) and the Arch repository, `PF_FULL_ARCH_REPO`
+(`SECTION=URL`: the live `plasma-fusion-full` section at
+`https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download` in a release; the
+release tests stamp their candidates section and server), with `packaging/stamp-installer.sh`
+(`--full-fedora`, `--full-pin`, `--full-repo`, `--full-arch`, `--full-arch-repo`). The stamp refuses
+a pin that is not a version-release EVR and an Arch repository whose section is not `a-z`, `0-9`
+and `-` or whose server is not `https://` or `file://` in plain characters (exit 2); the installer
+refuses a project that is not OWNER/NAME and an Arch repository of another shape (exit 3). An
+unstamped copy (the repository's) refuses to run outside test mode.
 
 ## The full profile (`--full`, `--full-restore`)
 
 [ADR 0001](../adr/0001-two-profile-distribution.md): the full profile replaces the stock KWin with
 the maintained fork through a **separate Copr repository** (`archledger/plasma-fusion-full`), so a
-stock user can never be offered a KWin replacement. It is Fedora's Copr channel only, and only on a
-release that stamps `PF_FULL_FEDORA` for that Fedora release; anything else is refused with exit 3
-before anything changes (the other channels and Fedora Atomic keep the stock profile). The plan
+stock user can never be offered a KWin replacement. On Fedora it is the Copr channel only, and only
+on a release that stamps `PF_FULL_FEDORA` for that Fedora release; Arch has a gate of its own ("On
+Arch", below). Anything else is refused with exit 3 before anything changes (the other channels and
+Fedora Atomic keep the stock profile). The plan
 states the fork's honest limit: KWin security fixes arrive on the fork's weekly integration
 cadence, which can lag Fedora by days.
 
@@ -153,6 +160,26 @@ The installer's `status` reports the profile (`full` with the pinned
 KWin, or `stock`); the packaged
 `plasma-fusion status` reports the profile, the pin, the fork tag and what the running KWin
 advertises (system.md, "The profile and the compositor's capabilities").
+
+**On Arch** the full profile comes from its own signed pacman repository (docs/full-profile.md),
+behind a stamp of its own: `--full` runs on the `aur` channel only where the release stamps
+`PF_FULL_ARCH=1` (`stamp-installer.sh --full-arch`; test mode: `PLASMA_FUSION_DEV_FULL_ARCH=1`).
+Without it, `--full` there is refused with exit 3: the release does not offer the full profile on
+Arch yet. On an Arch-like system whose `ID` is not `arch` (EndeavourOS, Manjaro), `--full` warns
+that no lane has tested the full profile with that system's own builds: the lanes test Arch itself.
+The install itself is not in the installer yet, so a stamped `--full` on Arch stops there with
+exit 3, before anything changes; it never reaches the stock AUR plan or Fedora's swap.
+
+A full Arch machine has `plasma-fusion-full` installed, or `kwin-fusion` answering pacman's query
+of `kwin` (`pacman -Qq kwin`; the fork provides `kwin`). There the installer's `status` reports
+`profile: full` with the fork's package (`kwin-fusion 6.8.4.pf1-157`), and the session check reads
+the fork's KWin as the one that runs: kwin-fusion carries `pfN` in its pkgver, so `6.8.4.pf1-157`
+counts as the running `6.8.4`. That is the rule `plasma-fusion status` reads the pin with: only a
+full set's pkgrel (101 or more) is read that way, never a guess. `uninstall` and `--full-restore`
+refuse there with exit 3 and change nothing: a safe way back needs a clean build of the seven
+packages on stock KWin, which arrives before the public Arch release of the full profile. Until
+then they print no manual steps, and Fedora's restore never runs on Arch. On a stock Arch machine
+`--full-restore` has nothing to do.
 
 ## Checks before anything changes
 
@@ -259,7 +286,8 @@ Exit codes: 0 done or nothing to do, 1 error, 2 usage, 3 refused (nothing change
 
 With `PLASMA_FUSION_DEV=1` an unstamped copy runs with test values: `PLASMA_FUSION_DEV_VERSION`,
 `_SERIES`, `_COPR_FEDORA`, `_PPA_SERIES`, `_DEB_TARGETS`, `_FULL_FEDORA`, `_FULL_PIN`, `_FULL_REPO`
-(default `archledger/plasma-fusion-full`), test channels
+(default `archledger/plasma-fusion-full`), `_FULL_ARCH` (default empty), `_FULL_ARCH_REPO`
+(default the live `SECTION=URL`), test channels
 (`PLASMA_FUSION_DEV_DNF_REPO` a dnf base URL, `_APT_REPO` an apt line, `_AUR_SRC` a directory with a
 PKGBUILD, `_RELEASE_BASE` a release URL), `_ROOT` (a directory with `etc/os-release`), `_TTY` (a
 file the profile question reads its answer from, instead of the terminal) and `_KEY`,
@@ -281,7 +309,10 @@ Copr project from the stamp or `_FULL_REPO`, never from a stamped copy's environ
 the profile question with Enter, `1`, `2` and another answer, and no question without a terminal,
 with `--full` or `--yes`, on an installed system or `update`, without the full profile for that
 Fedora, or on Arch, 2026-11-15; the pin in the plan's words, with a stock KWin newer or older than
-it, of its own version, with no pin from the stamp and with no KWin to compare, 2026-11-16).
+it, of its own version, with no pin from the stamp and with no KWin to compare, 2026-11-16; the full
+profile on Arch, whose fake pacman answers `-Qq` and resolves a provider (kwin-fusion for kwin):
+the stamp's gate and repository, the derivative's warning, and a full machine's status, session
+check, `uninstall` and `--full-restore`; and `-h` printing the whole header, 2026-12-14).
 The `packages` workflow runs it with ShellCheck, `dash -n` and `busybox sh -n`.
 
 The release-test VMs (docs/RELEASING.md) run it for real on Fedora 44, Arch, Ubuntu 26.10, KDE neon

@@ -54,6 +54,11 @@ PF_FULL_REPO='@PF_FULL_REPO@'
 # plan names it against the stock KWin where the two upstream versions differ (a downgrade
 # included, #198). Empty when this release names no pin: the plan then says nothing of versions.
 PF_FULL_PIN='@PF_FULL_PIN@'
+# The full profile on Arch: 1 where this release offers --full there; empty, and --full refuses.
+PF_FULL_ARCH='@PF_FULL_ARCH@'
+# Its repository, SECTION=URL: the pacman.conf section and Server line --full adds. A release
+# stamps the live [plasma-fusion-full]; the release tests stamp their candidates section.
+PF_FULL_ARCH_REPO='@PF_FULL_ARCH_REPO@'
 
 REPO=archledger/plasma-fusion
 PKGS="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
@@ -142,12 +147,32 @@ in_plasma_session() {
   [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && has plasma-fusion
 }
 # The fork's KWin alone carries the pf distag (6.8.2-3.fc44.pf3); stock and fork report the same
-# version string, so the distag - not a version comparison - is what tells them apart.
+# version string, so the distag - not a version comparison - is what tells them apart. On Arch the
+# fork is a package of its own, kwin-fusion, which provides kwin: pacman's query of kwin names it.
 kwin_is_fork() {
+  if [ "$LANE" = aur ]; then
+    [ "$(LC_ALL=C pacman -Qq kwin 2>/dev/null)" = kwin-fusion ]
+    return
+  fi
   case $(pkg_evr kwin) in *.pf[0-9]*) return 0 ;; esac
   return 1
 }
 full_meta_installed() { [ -n "$(pf_installed plasma-fusion-full)" ]; }
+# The upstream version of the fork's KWin on Arch, what the running KWin reports: kwin-fusion
+# carries pfN in its pkgver (6.8.4.pf1-157 is 6.8.4). Read as tools/plasma-fusion's profile_lines
+# reads the pin, only for a full set's pkgrel (101 or more), never on a guess; empty otherwise.
+arch_fork_upstream() {
+  afu=$(LC_ALL=C pacman -Q kwin 2>/dev/null | awk '{print $2}' | sed 's/^[0-9]*://' |
+    sed -n 's/^\([0-9][0-9]*\(\.[0-9][0-9]*\)\{2,3\}\)\.pf[1-9][0-9]*-\([1-9][0-9]*\)$/\1 \3/p')
+  [ -n "$afu" ] && [ "${afu#* }" -ge 101 ] && printf '%s\n' "${afu% *}"
+}
+# This installer has no way back from the full profile on Arch yet: a safe one needs a clean build
+# of the seven packages on stock KWin, which comes before the public Arch release. Until then
+# uninstall and --full-restore change nothing on a full Arch machine and print no manual steps
+# (Fedora's restore never runs there).
+arch_full_no_way_back() {
+  refuse "this system runs the full profile on Arch, and this installer cannot take it back to stock KWin yet: a safe way back needs a clean build of the seven packages, and it arrives before the public Arch release of the full profile."
+}
 full_restore_file() { printf '%s/var/lib/plasma-fusion/full-restore.txt' "$TEST_ROOT"; }
 # Whether the record may be there without this user being able to read it. Its directory can
 # be root's alone: greeter-apply.sh keeps the login screen's backups in it and makes it 0700,
@@ -383,8 +408,13 @@ check_session() {
     refuse "no session bus: run this in a terminal inside your Plasma session (or use --package-only)."
   [ "${XDG_SESSION_TYPE:-}" = wayland ] || warn "this is not a Wayland session; Plasma Fusion is tested on Wayland."
   running=$(running_kwin)
-  if [ -n "$running" ] && [ -n "$KWIN" ] && [ "$running" != "$KWIN" ]; then
-    refuse "Plasma was updated since you logged in (KWin $running runs, $KWIN is installed): log out and in, then run this again."
+  installed_kwin=$KWIN
+  if [ "$LANE" = aur ] && kwin_is_fork; then
+    up=$(arch_fork_upstream)
+    [ -z "$up" ] || installed_kwin=$up
+  fi
+  if [ -n "$running" ] && [ -n "$installed_kwin" ] && [ "$running" != "$installed_kwin" ]; then
+    refuse "Plasma was updated since you logged in (KWin $running runs, $installed_kwin is installed): log out and in, then run this again."
   fi
 }
 
@@ -763,6 +793,8 @@ status() {
   echo "system: $OS_PRETTY_NAME (channel: $LANE)"
   if [ "$LANE" = copr ] && { full_meta_installed || kwin_is_fork; }; then
     echo "profile: full (the pinned KWin fork, $(pkg_evr kwin))"
+  elif [ "$LANE" = aur ] && { full_meta_installed || kwin_is_fork; }; then
+    echo "profile: full (the KWin fork, $(LC_ALL=C pacman -Q kwin 2>/dev/null))"
   else
     echo "profile: stock"
   fi
@@ -787,7 +819,7 @@ main() {
       --package-only) PACKAGE_ONLY=1 ;;
       --insecure-no-sig) INSECURE=1 ;;
       --light | --dark | --auto | --no-auto | --keep-layout | --keep-shortcuts) SETUP_FLAGS="$SETUP_FLAGS $1" ;;
-      -h | --help) sed -n '5,38p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' >&2 || say "see docs/parts/installer.md"; exit 0 ;;
+      -h | --help) sed -n '5,40p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' >&2 || say "see docs/parts/installer.md"; exit 0 ;;
       *) say "unknown option: $1 (see --help)"; exit 2 ;;
     esac
     shift
@@ -807,7 +839,8 @@ main() {
       PF_COPR_FEDORA=${PLASMA_FUSION_DEV_COPR_FEDORA:-44} PF_PPA_SERIES=${PLASMA_FUSION_DEV_PPA_SERIES:-stonking}
       PF_DEB_TARGETS=${PLASMA_FUSION_DEV_DEB_TARGETS:-neon testing} PF_FULL_FEDORA=${PLASMA_FUSION_DEV_FULL_FEDORA:-}
       PF_FULL_REPO=${PLASMA_FUSION_DEV_FULL_REPO:-archledger/plasma-fusion-full}
-      PF_FULL_PIN=${PLASMA_FUSION_DEV_FULL_PIN:-}
+      PF_FULL_PIN=${PLASMA_FUSION_DEV_FULL_PIN:-} PF_FULL_ARCH=${PLASMA_FUSION_DEV_FULL_ARCH:-}
+      PF_FULL_ARCH_REPO=${PLASMA_FUSION_DEV_FULL_ARCH_REPO:-plasma-fusion-full=https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download}
       DEV_DNF_REPO=${PLASMA_FUSION_DEV_DNF_REPO:-} DEV_APT_REPO=${PLASMA_FUSION_DEV_APT_REPO:-}
       DEV_AUR_SRC=${PLASMA_FUSION_DEV_AUR_SRC:-} RELEASE_BASE=${PLASMA_FUSION_DEV_RELEASE_BASE:-}
       TEST_ROOT=${PLASMA_FUSION_DEV_ROOT:-} ASK_TTY=${PLASMA_FUSION_DEV_TTY:-/dev/tty}
@@ -824,6 +857,15 @@ main() {
     */*) : ;;
     *) refuse "the full profile's Copr project '$FULL_REPO' is not OWNER/NAME." ;;
   esac
+  # The full profile's Arch repository, SECTION=URL: --full writes the two into pacman.conf, so
+  # only a plain section name and an https:// (file:// for the tests) URL of plain characters pass.
+  FULL_ARCH_SECTION=${PF_FULL_ARCH_REPO%%=*} FULL_ARCH_SERVER=${PF_FULL_ARCH_REPO#*=} arch_repo_ok=1
+  case $PF_FULL_ARCH_REPO in *=*) : ;; *) arch_repo_ok=0 ;; esac
+  case $FULL_ARCH_SECTION in '' | [!a-z0-9]* | *[!a-z0-9-]*) arch_repo_ok=0 ;; esac
+  case $FULL_ARCH_SERVER in https://?* | file://?*) : ;; *) arch_repo_ok=0 ;; esac
+  case $FULL_ARCH_SERVER in *[!A-Za-z0-9._~:/%+-]*) arch_repo_ok=0 ;; esac
+  [ "$arch_repo_ok" = 1 ] ||
+    refuse "the full profile's Arch repository '$PF_FULL_ARCH_REPO' is not SECTION=URL (a section of a-z, 0-9 and -; an https:// or file:// server)."
 
   [ "$(id -u)" != 0 ] || refuse "run it as your own user, not as root (or with sudo): it asks for sudo when it needs it."
   has curl || die "this installer needs curl."
@@ -831,12 +873,22 @@ main() {
   detect_lane
   say "Plasma Fusion $PF_VERSION installer on $OS_PRETTY_NAME"
 
-  # The full profile (ADR 0001): Fedora's Copr channel only, and - for --full - only a release
-  # that stamps the full build. --full-restore needs no stamp: a system on the full profile must
-  # always be able to get back.
+  # The full profile (ADR 0001): Fedora's Copr channel and Arch's repository, and - for --full -
+  # only a release that stamps the full build there. --full-restore needs no stamp: a system on the
+  # full profile must always be able to get back.
   if [ "$FULL" = 1 ] || [ "$MODE" = full-restore ]; then
-    [ "$LANE" = copr ] || refuse "the full profile is Fedora-only for now (ADR 0001): this channel keeps the stock profile."
-    if [ "$FULL" = 1 ]; then
+    [ "$LANE" = copr ] || [ "$LANE" = aur ] ||
+      refuse "the full profile is for Fedora and Arch only for now (ADR 0001): this channel keeps the stock profile."
+    if [ "$FULL" = 1 ] && [ "$LANE" = aur ]; then
+      [ "$PF_FULL_ARCH" = 1 ] ||
+        refuse "this Plasma Fusion $PF_VERSION release does not offer the full profile on Arch yet; this system keeps the stock profile."
+      # The lanes test Arch itself; a derivative's own builds can differ from Arch's.
+      [ "$OS_ID" = arch ] ||
+        warn "$OS_PRETTY_NAME is not Arch itself: no lane has tested the full profile with its own builds."
+      # The install itself is not in this installer yet: stop before the stock AUR plan or
+      # Fedora's swap could run.
+      refuse "this installer cannot install the full profile on Arch yet."
+    elif [ "$FULL" = 1 ]; then
       [ -n "$PF_FULL_FEDORA" ] || refuse "this Plasma Fusion $PF_VERSION release has no full profile yet; the full Copr project $FULL_REPO follows the pinned fork tag."
       in_list "$FEDORA" "$PF_FULL_FEDORA" || refuse "the full profile builds Fedora $PF_FULL_FEDORA only (this is Fedora $FEDORA)."
     fi
@@ -878,10 +930,12 @@ main() {
       [ -z "$SETUP_FLAGS" ] || refuse "update keeps your choices and takes no setup options."
       SETUP_CMD=update ;;
     uninstall)
-      [ -n "$installed" ] || { say "Plasma Fusion is not installed; nothing to do."; exit 0; } ;;
+      [ -n "$installed" ] || { say "Plasma Fusion is not installed; nothing to do."; exit 0; }
+      if [ "$LANE" = aur ] && { full_meta_installed || kwin_is_fork; }; then arch_full_no_way_back; fi ;;
     full-restore)
       [ -z "$SETUP_FLAGS" ] || refuse "--full-restore runs no setup and takes no setup options."
-      full_meta_installed || kwin_is_fork || { say "the full profile is not installed (this system runs the stock profile); nothing to do."; exit 0; } ;;
+      full_meta_installed || kwin_is_fork || { say "the full profile is not installed (this system runs the stock profile); nothing to do."; exit 0; }
+      [ "$LANE" != aur ] || arch_full_no_way_back ;;
   esac
   [ "$MODE" = full-restore ] || check_session
 

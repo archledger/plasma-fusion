@@ -56,11 +56,20 @@ case \$1 in
       else case \$fmt in *RELEASE* | *EVR*) echo \"\$v-1.fc44\" ;; *) echo \"\$v\" ;; esac
       fi ;;
 esac"
+# pacman -Q NAME and -Qq NAME: as pacman's local query, a NAME that no installed package carries
+# resolves to the one that provides it (FAKE_PROVIDES "name=provider ...": kwin-fusion provides
+# kwin). A leading + marks a whole version (kwin-fusion=+6.8.4.pf1-157), as for rpm above;
+# otherwise the fake adds an epoch and a pkgrel.
 fake pacman "$LOGLINE
-[ \"\$1\" = -Q ] || exit 0
+case \$1 in -Q | -Qq) q=\$1 ;; *) exit 0 ;; esac
 set -- \"\$2\"; $LOOKUP
+if [ -z \"\$v\" ]; then
+  for p in \${FAKE_PROVIDES:-}; do [ \"\${p%%=*}\" = \"\$1\" ] && { set -- \"\${p#*=}\"; break; }; done
+  $LOOKUP
+fi
 [ -n \"\$v\" ] || { echo \"error: package '\$1' was not found\" >&2; exit 1; }
-echo \"\$1 1:\$v-1\""
+[ \"\$q\" = -Qq ] && { echo \"\$1\"; exit 0; }
+case \$v in +*) echo \"\$1 \${v#+}\" ;; *) echo \"\$1 1:\$v-1\" ;; esac"
 fake dpkg-query "$LOGLINE
 for a; do n=\$a; done; set -- \"\$n\"; $LOOKUP
 [ -n \"\$v\" ] || exit 1
@@ -203,7 +212,7 @@ run() {
   rm -f "$CASE/log.updates"
   OUT=$(env -i HOME="$CASE/home" PATH="$FB:/usr/bin:/bin" FAKE_BIN="$FB" FAKE_LOG="$CASE/log" \
     FAKE_VERSIONS="${VERSIONS:-}" FAKE_FEDORA="${FEDORA:-}" FAKE_KWIN_RUNNING="${KWIN_RUNNING:-}" FAKE_APT_SIM="${APT_SIM:-}" FAKE_APT_SIM_RC="${APT_SIM_RC:-0}" FAKE_APT_SIM_ERR="${APT_SIM_ERR:-}" \
-    FAKE_LOCKS="${LOCKS:-}" FAKE_KWIN_FULL="${KWIN_FULL:-}" FAKE_KWIN_STOCK="${KWIN_STOCK:-}" \
+    FAKE_LOCKS="${LOCKS:-}" FAKE_KWIN_FULL="${KWIN_FULL:-}" FAKE_KWIN_STOCK="${KWIN_STOCK:-}" FAKE_PROVIDES="${PROVIDES:-}" \
     FAKE_APT_UPDATE_FAILS="${APT_UPDATE_FAILS:-0}" \
     FAKE_UID="${UID_FAKE:-1000}" FAKE_PF_VERSION=$V GNUPGHOME="$BASE/no-such-keyring" \
     ${SESSION:+XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null XDG_RUNTIME_DIR=$CASE} \
@@ -246,6 +255,10 @@ for SHNAME in "${shells[@]}"; do
   UID_FAKE=0 run "$sh" $FED -- --dry-run
   expect "root is refused" [ "$RC" = 3 ]
   expect "  with the reason" has_out "not as root"
+  # -h prints the header comment down to its last line (the one before the blank line that ends it)
+  run "$sh" $FED -- -h
+  hdr_last=$(awk 'NR > 4 && /^$/ { print prev; exit } { prev = $0 }' "$INSTALLER" | sed 's/^# \{0,1\}//')
+  expect "-h prints the whole header" bash -c '[ "$(tail -n 1 <<<"$0")" = "$1" ]' "$OUT" "$hdr_last"
   # Fedora 44, dry run
   run "$sh" $FED -- --dry-run
   expect "Fedora 44 dry run exits 0" [ "$RC" = 0 ]
@@ -891,6 +904,49 @@ for SHNAME in "${shells[@]}"; do
       ok "$SHNAME: --full-pin refuses '$badpin'"
     fi
   done
+  # The full profile on Arch: --full-arch turns --full on there, and --full-arch-repo names the
+  # repository's section and server (SECTION=URL): the live one unless given, a lane's candidates
+  # otherwise. Nothing else reaches the installer, which writes both into pacman.conf.
+  ARCH_LIVE='plasma-fusion-full=https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download'
+  ARCH_CAND='plasma-fusion-full-candidates=https://github.com/archledger/plasma-fusion-full-arch/releases/download/candidates'
+  grep -qx "PF_FULL_ARCH=''" "$STAMPED" &&
+    ok "$SHNAME: a stamp without --full-arch leaves the full profile off on Arch" ||
+    bad "$SHNAME: a stamp without --full-arch leaves the full profile off on Arch"
+  grep -qx "PF_FULL_ARCH_REPO='$ARCH_LIVE'" "$STAMPED" &&
+    ok "$SHNAME: a stamp without --full-arch-repo names the live Arch repository" ||
+    bad "$SHNAME: a stamp without --full-arch-repo names the live Arch repository"
+  ! grep -q '@PF_' "$STAMPED" &&
+    ok "$SHNAME: a stamp leaves no @PF_ placeholder" ||
+    bad "$SHNAME: a stamp leaves no @PF_ placeholder"
+  STAMPED_ARCH=$CASE/install-stamped-arch.sh
+  "$ROOT/packaging/stamp-installer.sh" --copr "44" --ppa stonking --deb "neon testing" --full-arch \
+    --full-arch-repo "$ARCH_CAND" "$STAMPED_ARCH" >/dev/null 2>&1
+  grep -qx "PF_FULL_ARCH='1'" "$STAMPED_ARCH" 2>/dev/null &&
+    ok "$SHNAME: --full-arch turns the full profile on for Arch" ||
+    bad "$SHNAME: --full-arch turns the full profile on for Arch"
+  grep -qx "PF_FULL_ARCH_REPO='$ARCH_CAND'" "$STAMPED_ARCH" 2>/dev/null &&
+    ok "$SHNAME: --full-arch-repo stamps the candidates section and server" ||
+    bad "$SHNAME: --full-arch-repo stamps the candidates section and server"
+  [ -s "$STAMPED_ARCH" ] && ! grep -q '@PF_' "$STAMPED_ARCH" &&
+    ok "$SHNAME: an Arch full stamp leaves no @PF_ placeholder" ||
+    bad "$SHNAME: an Arch full stamp leaves no @PF_ placeholder"
+  for badrepo in 'Plasma-Fusion=https://example.org/r' '-full=https://example.org/r' '=https://example.org/r' \
+    'plasma-fusion-full=http://example.org/r' 'plasma-fusion-full=https://' 'plasma-fusion-full' \
+    'plasma-fusion-full=https://example.org/r x' "plasma-fusion-full=https://example.org/r'" \
+    'plasma-fusion-full=https://example.org/r|x' 'plasma-fusion-full=https://example.org/$repo' \
+    'plasma-fusion-full=https://example.org/r&x'; do
+    "$ROOT/packaging/stamp-installer.sh" --copr "44" --ppa stonking --deb "neon testing" --full-arch \
+      --full-arch-repo "$badrepo" "$CASE/install-stamped-badrepo.sh" >/dev/null 2>&1
+    [ "$?" = 2 ] &&
+      ok "$SHNAME: --full-arch-repo refuses '$badrepo' (exit 2)" ||
+      bad "$SHNAME: --full-arch-repo refuses '$badrepo' (exit 2)"
+  done
+  # A stamped copy reads the real os-release: on an Arch host this is the gate itself, elsewhere
+  # the channel's refusal. Either way the environment turns nothing on.
+  DEV='' SCRIPT=$STAMPED EXTRA_ENV="PLASMA_FUSION_DEV_FULL_ARCH=1 PLASMA_FUSION_DEV_FULL_ARCH_REPO=evil=https://evil.invalid" \
+    run "$sh" $AUR -- --full --dry-run
+  expect "a stamped copy takes no Arch full gate from the environment" [ "$RC" = 3 ]
+  expect "  nor its repository" bash -c '! grep -q evil <<<"$0$1"' "$OUT" "$LOG"
   # A stamped copy stops at the real os-release before any plan off Fedora, but it checks the
   # project's shape before any system check: a copy that took this malformed one from the
   # environment would name it in its refusal on every system the tests run on.
@@ -910,6 +966,71 @@ for SHNAME in "${shells[@]}"; do
   osr arch "" "" "" "Arch Linux"
   EXTRA_ENV="PLASMA_FUSION_DEV_AUR_SRC=$CASE" run "$sh" pacman sudo makepkg busctl id -- --yes
   expect "a test PKGBUILD is built with makepkg -si" has_log "makepkg -si --noconfirm"
+  # The full profile on Arch (Plan C, stage 1). --full there runs only where the release stamps it
+  # (--full-arch; test mode: PLASMA_FUSION_DEV_FULL_ARCH=1).
+  # full_arch_unstamped_refuses
+  run "$sh" $AUR -- --full --dry-run
+  expect "--full on Arch without the stamp is refused" [ "$RC" = 3 ]
+  expect "  saying the release does not offer it there yet" has_out "does not offer the full profile on Arch yet"
+  expect "  with nothing changed" no_change
+  # full_arch_derivative_warns: only Arch itself has a lane that tests the full profile
+  osr endeavouros arch "" "" "EndeavourOS"
+  EXTRA_ENV="PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" $AUR -- --full --dry-run
+  expect "--full on an Arch derivative warns" has_out "no lane has tested"
+  expect "  with nothing changed" no_change
+  osr arch "" "" "" "Arch Linux"
+  EXTRA_ENV="PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" $AUR -- --full --dry-run
+  expect "--full on Arch itself passes the gate" hasnt_out "does not offer the full profile on Arch yet"
+  expect "  without the derivative's warning" hasnt_out "no lane has tested"
+  # Until the install lands in this installer, a stamped --full stops before any change instead of
+  # reaching the stock AUR plan or Fedora's swap.
+  EXTRA_ENV="PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" $AUR -- --full --yes
+  expect "--full on Arch changes nothing yet" no_change
+  expect "  and is refused" [ "$RC" = 3 ]
+  # The repository's SECTION=URL, as --full will write it into pacman.conf.
+  for badrepo in 'Plasma=https://example.org/r' 'plasma-fusion-full=http://example.org/r' \
+    'plasma-fusion-full=https://example.org/r;reboot' 'plasma-fusion-full'; do
+    EXTRA_ENV="PLASMA_FUSION_DEV_FULL_ARCH_REPO=$badrepo" run "$sh" $AUR -- --dry-run
+    expect "an Arch repository '$badrepo' that is not SECTION=URL is refused" [ "$RC" = 3 ]
+    expect "  naming it" has_out "is not SECTION=URL"
+  done
+  EXTRA_ENV="PLASMA_FUSION_DEV_FULL_ARCH_REPO=plasma-fusion-full-candidates=file:///srv/full-repo" run "$sh" $AUR -- --dry-run
+  expect "a file:// candidates repository is taken" [ "$RC" = 0 ]
+  # A full Arch machine: the metapackage installed and kwin-fusion providing kwin, whose pkgver
+  # carries the fork's pfN (6.8.4.pf1-157: a full set's pkgrel, 101 or more).
+  ARCHFULL="plasma-workspace=6.8.4 plasma-fusion=0.9.1 plasma-fusion-full=0.9.1 kwin-fusion=+6.8.4.pf1-157"
+  S68="PLASMA_FUSION_DEV_SERIES=6.8"
+  # full_arch_uninstall_refuses: the way back needs a clean build of the seven (stage 2)
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- uninstall --yes --package-only
+  expect "uninstall on a full Arch machine is refused" [ "$RC" = 3 ]
+  expect "  saying when the way back arrives" has_out "arrives before the public Arch release"
+  expect "  running no dnf and no pacman -R" bash -c '! grep -qE "dnf|pacman -R" <<<"$0$1"' "$LOG" "$OUT"
+  expect "  with nothing changed" no_change
+  # full_arch_restore_refuses
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 run "$sh" $AUR -- --full-restore --yes
+  expect "--full-restore on a full Arch machine is refused" [ "$RC" = 3 ]
+  expect "  saying when the way back arrives" has_out "arrives before the public Arch release"
+  expect "  with nothing changed" no_change
+  VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4 plasma-fusion=0.9.1" KWIN_RUNNING=6.8.4 run "$sh" $AUR -- --full-restore --yes
+  expect "--full-restore on a stock Arch machine is nothing to do" [ "$RC" = 0 ]
+  expect "  changing nothing" no_change
+  # full_arch_status_full
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- status
+  expect "status on a full Arch machine says the full profile" has_out "profile: full"
+  expect "  naming the fork's KWin package" has_out "kwin-fusion 6.8.4.pf1-157"
+  VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4 plasma-fusion=0.9.1" KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- status
+  expect "status on a stock Arch machine says the stock profile" has_out "profile: stock"
+  # full_arch_session_fork_kwin: the running KWin says 6.8.4 for kwin-fusion 6.8.4.pf1-157
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- update --dry-run
+  expect "update on a full Arch machine reads the fork's KWin as the one that runs" [ "$RC" = 0 ]
+  expect "  (no log-out advice)" hasnt_out "Plasma was updated since you logged in"
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.3 EXTRA_ENV=$S68 run "$sh" $AUR -- update --dry-run
+  expect "an older running KWin is still refused" [ "$RC" = 3 ]
+  expect "  naming the two versions" has_out "KWin 6.8.3 runs, 6.8.4 is installed"
+  # Only a full set's pkgrel is read that way (as tools/plasma-fusion's profile_lines does).
+  PROVIDES=kwin=kwin-fusion VERSIONS="plasma-workspace=6.8.4 plasma-fusion=0.9.1 plasma-fusion-full=0.9.1 kwin-fusion=+6.8.4.pf1-3" \
+    KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- update --dry-run
+  expect "a fork pkgrel below a full set's is not stripped" [ "$RC" = 3 ]
   # Ubuntu
   osr ubuntu debian 26.10 stonking "Ubuntu 26.10"
   run "$sh" $DEB -- --yes
