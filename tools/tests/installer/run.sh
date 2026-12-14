@@ -1015,6 +1015,14 @@ for SHNAME in "${shells[@]}"; do
   expect "  saying when the way back arrives" has_out "arrives before the public Arch release"
   expect "  running no dnf and no pacman -R" bash -c '! grep -qE "dnf|pacman -R" <<<"$0$1"' "$LOG" "$OUT"
   expect "  with nothing changed" no_change
+  PROVIDES=kwin=kwin-fusion VERSIONS="plasma-workspace=6.8.4 kwin-fusion=+6.8.4.pf1-157" KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 \
+    run "$sh" $AUR -- uninstall --yes --package-only
+  expect "uninstall with kwin-fusion alone (no plasma-fusion) is also refused" [ "$RC" = 3 ]
+  expect "  saying when the way back arrives" has_out "arrives before the public Arch release"
+  expect "  with nothing changed" no_change
+  VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4" KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- uninstall --yes --package-only
+  expect "uninstall on stock Arch with no plasma-fusion is still nothing to do" [ "$RC" = 0 ]
+  expect "  changing nothing" no_change
   # full_arch_restore_refuses
   PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 run "$sh" $AUR -- --full-restore --yes
   expect "--full-restore on a full Arch machine is refused" [ "$RC" = 3 ]

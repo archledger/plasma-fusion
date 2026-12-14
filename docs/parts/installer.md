@@ -206,9 +206,10 @@ fails:
    the record says it added: `sudo cp <backup> /etc/pacman.conf` and `sudo pacman-key --delete
    <fingerprint>`. Where packages did change (a failure while committing), it says so and names
    `sudo pacman -Syu plasma-fusion-full`.
-6. On success it verifies the result (`pacman -Qq kwin` answers `kwin-fusion`, the seven are full
-   builds with a `pkgrel` of 101 or more, the package's record
-   `/usr/share/plasma-fusion/full-profile` is there), appends `complete=1` and prints the warning
+6. On success it verifies the result (`pacman -Qq kwin` answers `kwin-fusion` with a full-set
+   version and `pkgrel` of 101 or more, the seven are full builds with a `pkgrel` of 101 or more,
+   the package's record `/usr/share/plasma-fusion/full-profile` is there), appends `complete=1` and
+   prints the warning
    `If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a matching set.`
    (`FULL_ARCH_WARNING`; the plan says it too), and that the way back to stock KWin arrives before
    the public Arch release. The per-user step follows as on Fedora.
@@ -444,8 +445,9 @@ rerun, a fresh `--add` failure (no `--delete` undo), a missing backup file and a
 user executed the printed undo commands and edited `pacman.conf`, whose record keeps the right
 backup; a key present before any run recorded as `present` (also past a complete old record); a
 testing repository judged; pacman's lock held by another pacman; a concurrent edit to `pacman.conf`
-during `pacman-key` leaving the user's edit untouched and printing only the key undo; and
-`DisableDownloadTimeout` preserved in `scratch.conf` only when configured (15 checks, each under
+during `pacman-key` leaving the user's edit untouched and printing only the key undo;
+`DisableDownloadTimeout` preserved in `scratch.conf` only when configured; and a malformed set
+whose `kwin-fusion` `pkgrel` is below 101 rejected without `complete=1` (16 checks, each under
 dash and sh, with `cmp` shadowed on PATH, 2026-12-14). The `packages` workflow's `arch-full` job
 runs it.
 

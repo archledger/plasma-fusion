@@ -636,8 +636,11 @@ $undo}"
     die "pacman stopped partway and packages changed (/var/log/pacman.log says which). Fix what pacman says, then run: sudo pacman -Syu plasma-fusion-full. The record $rf stays."
   fi
   bad=
-  [ "$(LC_ALL=C pacman -Qq kwin 2>/dev/null)" = kwin-fusion ] ||
+  if [ "$(LC_ALL=C pacman -Qq kwin 2>/dev/null)" != kwin-fusion ]; then
     bad="kwin is $(LC_ALL=C pacman -Q kwin 2>/dev/null), not kwin-fusion"
+  elif [ -z "$(arch_fork_upstream)" ]; then
+    bad="kwin-fusion is $(LC_ALL=C pacman -Q kwin 2>/dev/null), not a full-set build"
+  fi
   for p in $PKGS; do
     rel=$(LC_ALL=C pacman -Q "$p" 2>/dev/null |
       awk -v n="$p" '$1 == n { v = $2; sub(/.*-/, "", v); sub(/\..*/, "", v); print v }')
@@ -1318,8 +1321,8 @@ main() {
         ARCH_FULL_UPDATE=1
       fi ;;
     uninstall)
-      [ -n "$installed" ] || { say "Plasma Fusion is not installed; nothing to do."; exit 0; }
-      if [ "$LANE" = aur ] && { full_meta_installed || kwin_is_fork; }; then arch_full_no_way_back; fi ;;
+      if [ "$LANE" = aur ] && { full_meta_installed || kwin_is_fork; }; then arch_full_no_way_back; fi
+      [ -n "$installed" ] || { say "Plasma Fusion is not installed; nothing to do."; exit 0; } ;;
     full-restore)
       [ -z "$SETUP_FLAGS" ] || refuse "--full-restore runs no setup and takes no setup options."
       full_meta_installed || kwin_is_fork || { say "the full profile is not installed (this system runs the stock profile); nothing to do."; exit 0; }

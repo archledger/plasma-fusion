@@ -175,7 +175,7 @@ reset() {
   gpgconf --homedir "$GPGDIR" --kill all >/dev/null 2>&1 || true
   rm -rf -- "$GPGDIR" /var/lib/pacman/local /var/lib/plasma-fusion /var/cache/pacman/pkg/* \
     /var/lib/pacman/sync/* /var/lib/pacman/db.lck /usr/share/plasma-fusion \
-    "$W/fail-add" "$W/fail-lsign"
+    "$W/fail-add" "$W/fail-lsign" "$W/edit-conf-on-lsign" "$W/dump-scratch-conf"
   cp -a "$W/snap/gnupg" "$GPGDIR"
   cp -a "$W/snap/local" /var/lib/pacman/local
   cp -a "$W/snap/pacman.conf" /etc/pacman.conf
@@ -653,12 +653,40 @@ check_scratch_preserves_download_timeout() {
     fail "DisableDownloadTimeout set in scratch.conf when absent from pacman.conf"
 }
 
+# A malformed repository set whose kwin-fusion pkgrel is below the full-set range (< 101) fails
+# post-transaction verification and never marks complete=1.
+check_nonfull_kwin_fusion_rejected() {
+  local d n f
+  local -a bdeps=() bfiles=()
+  reset || return 1
+  d=$W/badset-$SH
+  rm -rf "$d" && mkdir -p "$d"
+  mkpkg "$d" kwin-fusion 6.8.4.pf1-1 x86_64 "provides = kwin=6.8.4" "conflict = kwin" \
+    "replaces = kwin"
+  for n in $SEVEN; do cp -- "$W/set/$n-0.9.1-157-any.pkg.tar.zst" "$d/"; done
+  bdeps=("depend = kwin-fusion=6.8.4.pf1-1")
+  for n in $SEVEN; do bdeps+=("depend = $n=0.9.1-157"); done
+  for n in plasma-desktop plasma-workspace; do
+    bdeps+=("depend = $n>=6.8.0" "depend = $n<6.8.80")
+  done
+  MKPKG_TREE=$W/tree mkpkg "$d" plasma-fusion-full 0.9.1-157 any "${bdeps[@]}" \
+    "conflict = bluedevil>=1:6.8.80" "conflict = plasma-nm>=6.8.80" "conflict = plasma-pa>=6.8.80"
+  for f in "$d"/*.pkg.tar.zst; do gpg --batch --detach-sign -u "$FP" "$f"; done
+  bfiles=("$d"/*)
+  publish "$SECTION" "${bfiles[@]}" || return 1
+  inst "$W/o16" --full --yes
+  rc 1 "$W/o16" || return 1
+  said "$W/o16" "not a full-set build"
+  [ -f "$RECORD" ] && ! grep -qx complete=1 "$RECORD" ||
+    fail "malformed kwin-fusion set must not mark complete=1"
+}
+
 CHECKS=(check_installs_in_one_transaction check_series_ahead_refuses check_behind_passes
   check_unsatisfied_refuses check_conflict_aborts_without_change check_wrong_key_refuses
   check_section_goes_before_core check_existing_section check_rerun_after_interruption
   check_rerun_after_undo check_present_key_recorded_present check_testing_repos_are_judged
   check_locked_database_reports check_concurrent_conf_edit_during_key
-  check_scratch_preserves_download_timeout)
+  check_scratch_preserves_download_timeout check_nonfull_kwin_fusion_rejected)
 for SH in dash sh; do
   for c in "${CHECKS[@]}"; do
     BAD=0
