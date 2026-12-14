@@ -19,14 +19,19 @@ enabling the stock repository never offers a KWin replacement.
 The pin lives in the Fedora spec (`%global kwin_full_pin`): unset means the metapackage is not
 built; a release pair sets it to the fork tag's exact EVR (for example `6.8.2-3.fc44.pf2`) in
 the same release PR that bumps the version, and `packaging/check-version.sh` validates its
-shape. The pin moves only through a release, never in place. 0.8.0 pinned `6.8.2-3.fc44.pf5`
-(fork tag `v6.8.2-pf5`); 0.8.1 pinned `6.8.3-1.fc44.pf1` (fork tag `v6.8.3-pf1`, the fork's
-candidate pipeline: KDE's tag plus the fork's commits, archledger/kwin#34); 0.9.0 pins
+shape. Per the 2026-12-14 amendment to [ADR 0001](adr/0001-two-profile-distribution.md), a fork
+update moves the pin on both Fedora and Arch once both full-profile lanes (`fulltest.sh` and
+`fulltest-arch.sh`) pass and the owner approves (signing the fork tag on the tested commit),
+without requiring a full Plasma Fusion release; the pin still never moves silently in place for
+users (`install.sh update` upgrades the pinned set in one transaction), and a new Plasma series
+still ships with a Plasma Fusion release (`packaging/tested-plasma.txt`). 0.8.0 pinned
+`6.8.2-3.fc44.pf5` (fork tag `v6.8.2-pf5`); 0.8.1 pinned `6.8.3-1.fc44.pf1` (fork tag `v6.8.3-pf1`,
+the fork's candidate pipeline: KDE's tag plus the fork's commits, archledger/kwin#34); 0.9.0 pins
 `6.8.4-1.fc44.pf1` (fork tag `v6.8.4-pf1`: KDE's `v6.8.4` and the fork's commits, the window
-layout API of archledger/kwin#40-#52 included). The metapackage
-builds only when three conditions meet: the full profile's own project builds the spec `--with
-full`, the target is the Fedora release the pin carries, and the pin is set — so the stock
-repository's builds never emit it, even with the pin present in the spec.
+layout API of archledger/kwin#40-#52 included). The metapackage builds only when three conditions
+meet: the full profile's own project builds the spec `--with full`, the target is the Fedora release
+the pin carries, and the pin is set — so the stock repository's builds never emit it, even with
+the pin present in the spec.
 
 ## What is built and what is not
 
@@ -52,8 +57,12 @@ Each lane's scaffolding is packaging-only: it builds and installs, but the quali
 On Arch the full profile is a signed pacman repository of its own, built, signed and published by
 archledger/plasma-fusion-full-arch from the recipes in `packaging/arch/`; nothing of it goes to the
 AUR. Its [README](https://github.com/archledger/plasma-fusion-full-arch#readme) is the reference
-for the details; this is the summary. There is no live set yet: its watch is paused until the test
-lanes exist, and the first live set needs the owner's `promote_set`
+for the details; this is the summary. Installer Stage 1 (`install.sh --full`, `install.sh update`,
+`plasma-fusion status`) and the on-demand Arch qualification lane (`fulltest-arch.sh` with
+`full-lane-tool.py`, [`parts/release-tests.md`](parts/release-tests.md)) are implemented; Stage 1
+refuses `--full-restore` and `uninstall` on a full Arch machine with exit 3 until Stage 2 lands. No
+live set has been published yet: `watch.yml` remains paused, and the first live set (rollout step
+8) waits for Stage 2's `--full-restore` qualification plus the owner's explicit `promote_set`
 (`gh workflow run watch.yml -R archledger/plasma-fusion-full-arch -f promote_set=<N>`).
 
 - **Where.** The live repository is `[plasma-fusion-full]` with
@@ -87,18 +96,25 @@ lanes exist, and the first live set needs the owner's `promote_set`
   tested.
 - **Approval.** A promotion needs the lanes' `full-profile/arch` (`set=<N>`) and
   `full-profile/fedora` statuses on the set's source commits (the README's "Promoting a candidate"
-  says which), each successful and younger than 90 days. The live `set.json` carries the statuses
-  that approved it, `approval`. A candidate that has left its database still qualifies while its
-  signed record (`artifact-<R>.json`) binds the original artifact ID and run attempt, the build's
-  artifact (kept 90 days) is still there and its approvals still hold. After the artifact expires,
-  or without a valid binding, it needs a new build and qualification.
+  says which), each successful and younger than 90 days. Both `fulltest-arch.sh --post-status` and
+  `fulltest.sh` (`PF_POST_STATUS=1` with `PF_STATUS_KWIN_COMMIT` and `PF_STATUS_PF_COMMIT`) keep
+  GitHub status posting opt-in and arm it only after `full-lane-tool.py` positively verifies the
+  installed packages and commits (`verify-installed` on Arch; `check-fedora-commits` on Fedora). The
+  live `set.json` carries the statuses that approved it, `approval`. A candidate that has left its
+  database still qualifies while its signed record (`artifact-<R>.json`) binds the original artifact
+  ID and run attempt, the build's artifact (kept 90 days) is still there and its approvals still
+  hold. After the artifact expires, or without a valid binding, it needs a new build and
+  qualification.
 - **Waiting for `[extra]`.** A candidate built ahead is promoted only once `[extra]` has every
   package it links at the upstream version it was built against, so it waits while, say,
   Frameworks is still in testing. When `[extra]` has passed a linked version, a candidate of the
   same sources is built against `[extra]` and goes through the lane.
 - **When Arch moves.**
   - Qt: the complete set is rebuilt from live's own signed tags against the new `[extra]` and
-    published without a lane run, the only build that goes straight to live.
+    published without a lane run, the only build that goes straight to live. When a Qt rebuild
+    also refreshes a stale built-against record (`record-refreshed-by-qt-rebuild`),
+    `fulltest-arch.sh NAME live-check --post-status` verifies the published rebuild on `[extra]`
+    and posts `full-profile/arch` (`set=<R>`) on live's `kwin` commit.
   - A Plasma bugfix needs no new KWin (the series pin). A part whose built-against record names a
     changed library (the decoration's KDecoration, `records.tsv`'s `exact` rows) is rebuilt from
     unchanged source through the lane, built ahead against Arch's testing repositories when
@@ -132,19 +148,38 @@ lanes exist, and the first live set needs the owner's `promote_set`
    fork's 27 suites on each tag's line before the tag, and Plasma Fusion's own `%check` in each
    of its Copr builds (the KWin spec has none). The same for `v6.8.3-pf1` and the candidates of
    0.8.1, the fork's CI on the candidate commit before the tag.
-2. A Fedora virtual-machine lane installs the full profile (plan, packages, lock, setup, login
+2. On Fedora, a virtual-machine lane installs the full profile (plan, packages, lock, setup, login
    check, no crash), exercises both gated features and their fallbacks, then `--full-restore`
    returns the machine to stock KWin with Plasma Fusion still working
    (`tools/tests/release-vm/fulltest.sh`: `fresh`, and `switch` from the stock profile with the
-   record's directory root's alone). Run on the 0.8.0 candidates.
+   record's directory root's alone; opt-in `PF_POST_STATUS=1` runs
+   `full-lane-tool.py check-fedora-commits` against GitHub `VERSION` and `CMakeLists.txt` before
+   arming `full-profile/fedora`). Run on the 0.8.0 candidates. On Arch,
+   `tools/tests/release-vm/fulltest-arch.sh` (`fresh`, `switch`, `update`, and `live-check`) runs
+   `full-lane-tool.py verify-candidate` or `verify-live` before VM boot (pinning
+   `.github/arch-repo-signing-key.asc` against `docs/RELEASING.md` and verifying signed
+   `artifact-<R>.json` or `.db` signatures via `gpgv`), then runs `--full` (or `pty-update`),
+   `full-lane-tool.py verify-installed` (all nine packages' signed `%XDATA%`, single transaction,
+   `pacman.conf` policy, whole-set Qt pins, `plasma` group bounds/conflicts) before arming opt-in
+   `--post-status` (`full-profile/arch`, `description="set=<R>"`), post-relogin `plasma-fusion
+   status` and login check, gated features, `update`, and zero crashes. Stage 1 checks the exit-3
+   refusals of `--full-restore` and `uninstall`; **before rollout step 8 (the first public Arch
+   full release), Stage 2 must implement and qualify `--full-restore` and stock-KWin fallback
+   checks in `fulltest-arch.sh`**.
 3. The same on the physical test convertible, including a reboot between the profile switches.
    Done on the ThinkPad X13 Yoga with the pf3 candidates: `--full`, a reboot, the checks (37),
    the tiler's matrix, `--full-restore` to the recorded versions, a reboot, the stock checks
    (28), `--full` again, a reboot, the checks (37).
-4. `plasma-fusion status` is correct on stock, on full, and after restore. Done in both lanes.
-5. A security-cadence round: publisher integration → new tag → Copr rebuild → one `dnf update`
-   transaction on a full-profile machine. Done with the real `v6.8.2-pf4`: a Fedora 44 VM on the
-   pf3 candidate ran `install.sh update`, which was one dnf transaction (the KWin packages to
-   `pf4`, the metapackage and the six stock-released packages at the time to the pf4 candidate) and left the version lock at
-   `pf4`. `tools/tests/release-vm/fulltest.sh NAME update` runs this round from the last
-   release's full profile to a candidate's (RELEASING.md, step 2).
+4. `plasma-fusion status` is correct on stock, on full, and after restore (including
+   `FULL_ARCH_WARNING` and zero unexpected `note:` lines on Arch). Done on Fedora; partial live
+   Arch VM coverage waits on a post-`3816a638` candidate (`parts/release-tests.md`).
+5. A security-cadence round: publisher integration → new tag → package rebuild → single-transaction
+   update on a full-profile machine. Done on Fedora with the real `v6.8.2-pf4`: a Fedora 44 VM on
+   the pf3 candidate ran `install.sh update`, which was one dnf transaction (the KWin packages to
+   `pf4`, the metapackage and the six stock-released packages at the time to the pf4 candidate) and
+   left the version lock at `pf4`. `tools/tests/release-vm/fulltest.sh NAME update` runs this
+   round from the last release's full profile to a candidate's (RELEASING.md, step 2). On Arch,
+   `tools/tests/release-vm/fulltest-arch.sh NAME update` covers the same round from live
+   `[plasma-fusion-full]` (or `--from-repo` / `--from-set P` before live exists) through
+   `full-arch-guest.sh switch-repo` and `pty-update`, and `fulltest-arch.sh NAME live-check`
+   verifies published live sets and Qt-rebuild refreshes.

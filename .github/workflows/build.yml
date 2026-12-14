@@ -199,10 +199,10 @@ jobs:
 
       - name: >-
           Release VM tools' unit tests (crash collector, run-all, cleanup, copy-text check,
-          refresh, SDDM, splash and full-profile lanes, Arch repository trial)
+          refresh, SDDM, splash and Fedora/Arch full-profile lanes, Arch repository trial)
         run: |
           set -euo pipefail
-          # Screenshot checks use Pillow; the Arch trial signs disposable fixture databases.
+          # Screenshot checks use Pillow; the Arch trial and lane tests sign disposable databases.
           dnf install -y -q python3-pillow gnupg2 gnupg2-gpg-agent gnupg2-gpgconf diffutils
           python3 tools/tests/release-vm/test-crash-count.py
           python3 tools/tests/release-vm/test-run-all.py
@@ -213,6 +213,9 @@ jobs:
           python3 tools/tests/release-vm/test-splashtest.py
           python3 tools/tests/release-vm/test-fulltest.py
           python3 tools/tests/release-vm/test-arch-repo-trial.py
+          python3 tools/tests/release-vm/test-full-lane-tool.py
+          python3 tools/tests/release-vm/test-full-arch-guest.py
+          python3 tools/tests/release-vm/test-fulltest-arch.py
 
       - name: SDDM avatar mask on OpenGL (Xvfb with Mesa's llvmpipe; the build part checks software)
         run: |

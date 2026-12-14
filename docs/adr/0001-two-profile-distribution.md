@@ -177,3 +177,36 @@ Before the full profile ships, all of this must pass, and it repeats per series:
 
 The capability-gating behaviour itself is already covered by the switcher's enabled/fallback
 matrix and the navigation capability tests; each new capability adds its own pair there.
+
+## Amendment (2026-12-14): Arch channel and fork-update cadence
+
+The 2026-11-11 decision above stays historically intact for the Fedora launch; the owner approved
+two channel and cadence updates while rolling the full profile out to Arch:
+
+- **Arch channel (`archledger/plasma-fusion-full-arch`):** Arch is the next full-profile system.
+  Rather than the AUR (where a Qt update would leave stock users' `kwin` unrebuildable or full users
+  broken until a manual rebuild), the Arch full profile ships through a separate signed pacman
+  repository,
+  [`archledger/plasma-fusion-full-arch`](https://github.com/archledger/plasma-fusion-full-arch)
+  (`[plasma-fusion-full]` live, `[plasma-fusion-full-candidates]` and `[plasma-fusion-full-beta]`
+  for test candidates, signed with the repository's own Ed25519 key in
+  `.github/arch-repo-signing-key.asc`, never the owner's release key). It carries `kwin-fusion`
+  (replacing `kwin`), the seven Plasma Fusion packages rebuilt against it at `pkgrel >= 101`
+  without the AUR rebuild hook, and `plasma-fusion-full`, using exact Qt-module pins and
+  epoch-preserving `plasma` group bounds (`>= X.Y.0`, `< X.Y.80`) and conflicts in place of
+  `IgnorePkg`. The AUR stays stock-only. Installer Stage 1 (`install.sh --full`,
+  `install.sh update`, `plasma-fusion status`) and the on-demand Arch VM lane
+  (`tools/tests/release-vm/fulltest-arch.sh`) are in place; public Arch releases remain gated on
+  Stage 2 (`install.sh --full-restore` and stock-fallback qualification in the lane) and explicit
+  owner approval.
+- **Fork-update and rebuild cadence (owner decision 2):** Updating "KWin security-update cadence"
+  and "Release lanes and upgrades" for both Fedora and Arch, a fork update (`kwin` / `kwin-fusion`,
+  the Plasma Fusion packages rebuilt against it, and `plasma-fusion-full`) ships once both
+  full-profile VM lanes (`full-profile/fedora` and `full-profile/arch`) pass and the owner
+  approves (signing the fork tag on the tested commit), without requiring a full `plasma-fusion`
+  release. A new Plasma series that Plasma Fusion itself must support still ships with a
+  `plasma-fusion` release (`packaging/tested-plasma.txt`). On Arch, a rebuild of unchanged,
+  already-published live source under existing owner-signed tags triggered only by a Qt update
+  publishes straight to live without a lane run (any other move or changed library record goes
+  through the Arch lane first), and Plasma bugfixes within the pinned series install alongside the
+  fork so only a new series is held.

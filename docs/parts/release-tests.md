@@ -42,6 +42,11 @@ tools/tests/release-vm/fulltest.sh fedora44
 tools/tests/release-vm/fulltest.sh fedora44 switch
 # and the update from the last release's full profile to a candidate's (ADR 0001's round)
 PF_FULL_REPO=archledger/plasma-fusion-full-candidates tools/tests/release-vm/fulltest.sh fedora44 update
+# the Arch full-profile lane (on-demand; read-only to GitHub unless --post-status is passed)
+tools/tests/release-vm/fulltest-arch.sh arch fresh
+tools/tests/release-vm/fulltest-arch.sh arch switch
+tools/tests/release-vm/fulltest-arch.sh arch update
+tools/tests/release-vm/fulltest-arch.sh arch live-check
 ```
 
 | Script | What |
@@ -56,8 +61,12 @@ PF_FULL_REPO=archledger/plasma-fusion-full-candidates tools/tests/release-vm/ful
 | `greeter-compare.py SHOT` | a greeter screenshot against `design/previews/Login.webp` where the board shows only its background (four regions: mid-left, the sun, the far right, the hills between the session pill and the power buttons), the board scaled and cropped to the screen as the theme fills it: each region's mean colour within 4/255 (`--expect match`) or some region more than 12/255 off (`--expect differ`, another theme). Needs Pillow (on NixOS `nix-shell -p python3Packages.pillow`) |
 | `splashtest.sh NAME LANE` | the boot splash on real boots, in one VM from its base: the kernel arguments of a desktop's boot through the system's boot loader (`quiet splash`; `plymouth.ignore-serial-consoles`, since the VMs also log to a serial console and Plymouth then shows only its text splash; `plymouth.debug` for Plymouth's log; Fedora's `grubby`, a drop-in in `/etc/default/grub.d` on Debian, Ubuntu and neon, `/etc/default/grub` on Arch); the installer as `vmtest.sh` runs it, which must offer the boot splash step; a reboot with the system's own splash (installing the package never changes it), which must not look like the Splash board; `plymouth-install.sh --select`, which must select the theme, with its installed packages recorded; a reboot with it: one frame must match the board (`splash-capture.py`), Plymouth's log must show a pixel display (not the text splash) and the script plugin; no crash; the installer's `uninstall`, which leaves no theme, state or recorded package, and the exact original theme selected again (on Arch, no Plymouth); a reboot without the board's look. Each captured boot runs without the tty1 log-in, since Plasma Fusion's log-in splash (KSplash) looks like the board too: the lane sets the base's autologin drop-in aside before the reboot and logs in after the capture, and the desktop must start. The lane passes `--vm NAME` to `splash-capture.py` for each reboot. Results in `NAME-splash/` (`steps.log`, each boot's reboot output and status, command line, Plymouth's log and capture: `frames.tsv`, the closest frame, the first match, the last frame and a sheet of every frame) |
 | `splash-capture.py QMP OUT --vm NAME` | negotiates QMP, then keeps the connection open while waiting for shutdown blockers as in `sddmtest.sh`. It timestamps the request after that wait and reboots over ssh. Standalone `-- CMD` in place of `--vm NAME` runs the supplied command directly. Either command has 120 s; a refusal fails immediately. On success or an ssh disconnect (255), QEMU must report a `RESET` timestamped since the request within 240 s (`PF_VM_BOOT_TIMEOUT` in `splashtest.sh`) before the first screendump. Takes a screendump every 0.3 s for 60 s (`PF_SPLASH_SECONDS` in `splashtest.sh`), only the frames that changed kept in order; each measured against `design/previews/Splash.webp`: the logo's three circles where the theme centres its 1440x900 frame at the scale its script picks, the wallpaper where the script scales it to cover the screen (the sun, a plain area, the lower middle, the top): every region within 6/255 in some frame (`--expect match`) or more than 18/255 off in every frame (`--expect differ`). Only a completed comparison writes `pass` or `mismatch` to `--verdict FILE`. The lane checks it against the exit status before logging in on tty1, so a capture error cannot count as a mismatch. Needs Pillow |
-| `fulltest.sh NAME [fresh\|switch\|update]` | the full profile in one Fedora VM from its base (below, "The full profile's lane"): the installer stamped as a release stamps it, `--full` (dry run, packages, lock, record, setup), a new login (status, both gated features, the tiler, no crash), `--full-restore` and the fallbacks on stock KWin, uninstall; `switch`: the published stock profile first, `--full` on top, uninstall on the full system; `update`: the last release's full profile from the live project, the move to the candidate's project, `install.sh update` in one rpm transaction to the new pin, the same checks on the new fork, uninstall on the full system |
-| `full-guest.sh` | the guest's side of `fulltest.sh`, copied into the VM: the package facts (`pkg`, `tid`, `from`, `locklist`, `lock`, `record`, `pin`, `tag`, `repo`, `recordfile` lines; `tid` is the rpm transaction that installed each package, rpm's `INSTALLTID`; `from` names the repository each of the seven came from; a package rpm cannot answer for is `error`, not `none`; a lock list dnf cannot read is `failed`, not empty; the repository as `dnf repo list` has it: enabled, disabled or not there), the journal of the session's KWin, the active window (a moment's KWin script), the test windows, the gesture lock as quick settings writes it (the package's `plasma-fusion-config-write`; without it the step fails), the tiler's shortcut |
+| `fulltest.sh NAME [fresh\|switch\|update]` | the full profile in one Fedora VM from its base (below, "The full profile's lane"): the installer stamped as a release stamps it, `--full` (dry run, packages, lock, record, setup), a new login (status, both gated features, the tiler, no crash), `--full-restore` and the fallbacks on stock KWin, uninstall; `switch`: the published stock profile first, `--full` on top, uninstall on the full system; `update`: the last release's full profile from the live project, the move to the candidate's project, `install.sh update` in one rpm transaction to the new pin, the same checks on the new fork, uninstall on the full system; optional `PF_POST_STATUS=1` posts `full-profile/fedora` after cross-checking RPM versions against GitHub commits |
+| `fulltest-arch.sh NAME [fresh\|switch\|update\|live-check] [OPTIONS]` | the Arch full-profile lane in one Arch VM from its base (below, "The full profile's Arch lane"): pre-flight metadata/signature verification (`full-lane-tool.py`) and `--full-arch` installer stamping, mode setup (`fresh`, `switch` from AUR, `update` from live or `--from-repo`, `live-check`), dry run, `--full --yes` or `pty-update`, cryptographic installed-set verification (`verify-installed`) before arming opt-in `--post-status` (`full-profile/arch` `set=<R>`), `plasma-fusion status`, gated features, current-set `update`, Stage 1 `--full-restore` / `uninstall` exit-3 refusals (C2 seam), zero crashes |
+| `full-common.sh` | shared VM session, assertion, feature-probe (`switcher`, `tiler`, `kwinlog`, `status`, `crashes`), and overlay-preserving cleanup helpers sourced by `fulltest.sh` and `fulltest-arch.sh` |
+| `full-guest.sh` | the guest's side of `fulltest.sh` and `fulltest-arch.sh`, copied into the VM: the package facts (`pkg`, `tid`, `from`, `locklist`, `lock`, `record`, `pin`, `tag`, `repo`, `recordfile` lines; `tid` is the rpm transaction that installed each package, rpm's `INSTALLTID`; `from` names the repository each of the seven came from; a package rpm cannot answer for is `error`, not `none`; a lock list dnf cannot read is `failed`, not empty; the repository as `dnf repo list` has it: enabled, disabled or not there), the journal of the session's KWin, the active window (a moment's KWin script), the test windows (`konsole`, `dolphin`, and `kwrite` or `systemsettings`), the gesture lock as quick settings writes it (the package's `plasma-fusion-config-write` in `/usr/libexec/plasma-fusion` or `/usr/lib/plasma-fusion`, overridable via `PF_CONFIG_WRITE_DIRS`; without it the step fails), the tiler's shortcut |
+| `full-arch-guest.sh` | Arch guest helper copied into the VM alongside `full-guest.sh`: `configure-repos` in `bin/repos.sh` order, atomic `switch-repo` for `update`, `snapshot` collecting pacman state/`%XDATA%`/`policy.json`/`pacman -Qi`/group pins as tar, `pacman-log-lines` / `pacman-log-since`, and `pty-update` |
+| `full-lane-tool.py` | stdlib Python helper for cryptographic verification and opt-in GitHub commit-status posting: `verify-candidate`, `verify-live`, `verify-installed`, `check-fedora-commits`, and `post-status` |
 | `vm-keys.py QMP STEP...` | keys on the VM's keyboard with screenshots in between, through QEMU's QMP socket (`down:alt tap:tab sleep:2 shot:FILE up:alt`): a switcher is on the screen only while its modifier is held, which a shortcut called over the bus cannot do; keys still down at the end are released |
 | `lane-env.sh` | the installer and its test-mode environment for one lane (sourced by `vmtest.sh`, `sddmtest.sh` and `splashtest.sh`; `fulltest.sh` takes the published installer through it) |
 | `refresh.sh NAME...` | each base updated the way its system updates itself (Fedora: `dnf upgrade`, with the RPM database verified, and rebuilt if it fails, before the upgrade and after it; Arch: `pacman -Syu`; KDE neon: `apt-get full-upgrade --allow-downgrades`, as neon's updater; Ubuntu, Debian: `apt-get full-upgrade`; on the apt systems `apt-get update --error-on=any`, since without it an index that failed to download is only a warning and the update exits 0; NixOS: nothing), the Plasma versions after; a failed update, or a VM that cannot be stopped after it, fails it |
@@ -199,19 +208,25 @@ changes. A hosted trial needs separate approval.
 
 ## The full profile's lane
 
-`fulltest.sh` is ADR 0001's virtual-machine lane ([`../full-profile.md`](../full-profile.md)). It
-is not part of `run-all.sh`: the full profile has one channel, its own Copr project, and the
-installer knows no other place for the fork, so the lane runs on a Copr project's builds (the
-fork tag's KWin and the metapackage) and needs no served channel. The installer is the tree's
-own, stamped by `packaging/stamp-installer.sh` with `--full-fedora` (`PF_FULL_FEDORA`, default
-`44`), `--full-pin` (the spec's `%global kwin_full_pin`, so the plan names the version change
-against the VM's KWin, #198) and `--full-repo` (`PF_FULL_REPO`, default the live
-`archledger/plasma-fusion-full`). A candidate runs with
+`fulltest.sh` is ADR 0001's Fedora virtual-machine lane
+([`../full-profile.md`](../full-profile.md)), sourcing `full-common.sh` for VM session, assertion,
+feature-probe, and cleanup helpers. It is not part of `run-all.sh`: the full profile has one
+channel, its own Copr project, and the installer knows no other place for the fork, so the lane runs
+on a Copr project's builds (the fork tag's KWin and the metapackage) and needs no served channel.
+The installer is the tree's own, stamped by `packaging/stamp-installer.sh` with `--full-fedora`
+(`PF_FULL_FEDORA`, default `44`), `--full-pin` (the spec's `%global kwin_full_pin`, so the plan
+names the version change against the VM's KWin, #198) and `--full-repo` (`PF_FULL_REPO`, default
+the live `archledger/plasma-fusion-full`). A candidate runs with
 `PF_FULL_REPO=archledger/plasma-fusion-full-candidates`: the live project has users and never
 carries a candidate (RELEASING.md, step 2). `PF_PUBLIC=1` takes the published
 installer instead, after a release, and that one names the live project. Before a VM starts, the
 lane refuses a `PF_FULL_REPO` that is not OWNER/NAME, and `PF_PUBLIC=1` with any project but the
-live one. Results: `$PF_VM_HOME/results/NAME-full/`, `NAME-full-switch/` and `NAME-full-update/`.
+live one. Opt-in commit-status posting (`PF_POST_STATUS=1`, default `0`) requires 40-hex lowercase
+SHAs in `PF_STATUS_KWIN_COMMIT` and `PF_STATUS_PF_COMMIT` (optional `PF_STATUS_KWIN_REPO`
+defaulting to `archledger/kwin`, `PF_STATUS_PF_REPO` defaulting to `archledger/plasma-fusion`,
+`PF_STATUS_URL` `https://...`, and `gh` on `PATH`); malformed or missing inputs fail pre-flight
+with exit 2 before any VM starts. Results: `$PF_VM_HOME/results/NAME-full/`, `NAME-full-switch/`
+and `NAME-full-update/`.
 
 Every check is a line in `steps.log` (`ok` or `FAIL`, with what was found); a phase fails at its
 end, with all of its checks known. Every login must bring a new session on tty1 and a running
@@ -279,18 +294,29 @@ and the features on the new fork as in `fresh`, and `uninstall` on the full syst
 
 What the lane shows of the two gated features is that the fork advertises them, that the features
 run on it, and that they work by their fallbacks on stock KWin with the same packages. What each
-does with its property is the subject of the parts' own tests (kwin.md, navigation-cpp.md).
+does with its property is the subject of the parts' own tests (kwin.md, navigation-cpp.md). When
+`PF_POST_STATUS=1`, `fulltest.sh` does not arm status posting until `check_full_packages` succeeds
+on `12-facts.txt` and `full-lane-tool.py check-fedora-commits` confirms via GitHub (`VERSION` at
+`PF_STATUS_PF_COMMIT`, `CMakeLists.txt` `PROJECT_VERSION` at `PF_STATUS_KWIN_COMMIT`) that those
+commits match the installed RPM upstream versions. Only then does cleanup post `full-profile/fedora`
+(`success` with `"<name> <mode>: kwin <pin>, plasma-fusion <meta>"`, capped at 140 characters, or
+`failure` with `"<name> <mode>: failed"` on a later fault); any failure before arming exits
+non-zero, preserves the overlay, and posts nothing, and a posting failure on a passing run fails
+the lane with exit 1.
 
 `test-fulltest.py` (CI `build`) runs the lane against a stand-in VM: the three modes pass
-(`update` also with an unchanged pin, `fresh` with older, matching and newer stock KWin).
-For a different version the suite runs the guest's navigation probe with stand-ins for
-`kreadconfig6` and `busctl`. The faults listed at the top of the file must fail the run,
-stop the VM and keep the overlay. Not every check has a fault: the lane's plumbing (the copies
-into the VM, a crash collector that cannot count), the wording of the `--full` plan and
-`update`'s check that its transaction is a new one (the pin and repository checks fail first
-wherever it would) are covered by the passing runs only. Of the stamp, the tests check the project it is given (the live one by
-default, the candidates' when named) and that the lock check leaves out that project's
-repository by its exact id.
+(`update` also with an unchanged pin, `fresh` with older, matching and newer stock KWin), plus the
+opt-in `PF_POST_STATUS=1` paths (default silence, pre-flight commit/URL/`gh` refusals,
+cross-check match and mismatch refusal, pre-arming silence, post-arming `failure`, and API failure),
+`full-guest.sh` (`/usr/lib/plasma-fusion` writer lookup and `systemsettings` fallback), and
+`full-common.sh` under `set -euo pipefail`. For a different version the suite runs the guest's
+navigation probe with stand-ins for `kreadconfig6` and `busctl`. The faults listed at the top of
+the file must fail the run, stop the VM and keep the overlay. Not every check has a fault: the
+lane's plumbing (the copies into the VM, a crash collector that cannot count), the wording of the
+`--full` plan and `update`'s check that its transaction is a new one (the pin and repository checks
+fail first wherever it would) are covered by the passing runs only. Of the stamp, the tests check
+the project it is given (the live one by default, the candidates' when named) and that the lock
+check leaves out that project's repository by its exact id.
 
 The first run (2026-11-14, on the first candidate builds) found one defect, in status: between
 `--full-restore` and the next login it called the session's KWin "a fork installed by hand". The
@@ -302,6 +328,176 @@ The same checks on the ThinkPad found a second one, which no VM had: its
 installer did not find the restore record it had just written there. The VMs' directory was
 always the installer's own, readable by all. `switch` now runs with the directory as the
 ThinkPad's was.
+
+## The full profile's Arch lane
+
+`fulltest-arch.sh NAME [fresh|switch|update|live-check] [OPTIONS]` is the on-demand Arch
+full-profile VM lane ([`../full-profile.md`](../full-profile.md)), sharing `full-common.sh` and
+`full-guest.sh` with `fulltest.sh`. Unlike Fedora, Arch's full profile comes from the signed
+pacman repository `archledger/plasma-fusion-full-arch` rather than Copr, so the lane uses
+`full-lane-tool.py` for cryptographic pre-flight and installed-package verification and
+`full-arch-guest.sh` for Arch repository switching, pacman snapshots, and PTY updates. Results land
+in `$PF_VM_HOME/results/NAME-arch-full/` (`fresh`), `NAME-arch-full-switch/`,
+`NAME-arch-full-update/`, or `NAME-arch-full-live-check/`. Exit codes: `0` pass, `1` lane or
+status-posting failure, `2` usage or pre-flight refusal (before touching `OUT` or starting a VM).
+
+### CLI options and environment (`fulltest-arch.sh`)
+
+- `--db plasma-fusion-full-candidates|plasma-fusion-full-beta`: candidate database (default
+  `plasma-fusion-full-candidates`; fixed to `plasma-fusion-full` in `live-check`, where any other
+  `--db` exits 2).
+- `--set R`: explicit set integer (`>= 101`); when omitted, pre-flight reads `current-<db>.json`
+  (candidates) or live `set.json`.
+- `--server URL`: repository base URL (default
+  `https://github.com/archledger/plasma-fusion-full-arch/releases/download/candidates`, or
+  `.../releases/latest/download` for `live-check`).
+- `--from-repo SECTION=URL` and `--from-set P`: `update` mode only. Without `--from-repo`,
+  `update` starts from live `plasma-fusion-full` at `.../releases/latest/download`; `--from-set P`
+  pins the expected starting set `P < R`. When `SECTION` is `plasma-fusion-full-candidates` or
+  `plasma-fusion-full-beta`, pre-flight verifies candidate layout; otherwise it verifies live
+  layout (`set.json` + `<SECTION>.db[.sig]`).
+- `--post-status`: opt-in GitHub commit-status posting (`full-profile/arch`, exact description
+  `set=<R>`, requiring `gh` on `PATH`); default off so local runs never touch GitHub.
+- `--status-url URL`: optional `https://` `target_url` attached to posted commit statuses.
+- `--aur-channel public|local`: `switch` mode only (default `public`, taking the published AUR
+  installer via `lane-env.sh` `PF_PUBLIC=1`, or `local` for served `channels.sh` AUR output).
+- Environment: `PF_VM_HOME` (default `~/pf-vm`), `PF_REL` (default `~/pf-rel`),
+  `PF_ALLOW_LOCAL_URL=0|1` (default `0`; passes `--allow-local-url` to `full-lane-tool.py` for
+  offline loopback/`file://` tests), `PF_FULL_ARCH_REPO` (default
+  `archledger/plasma-fusion-full-arch`), and installer stamp overrides (`PF_COPR_FEDORA`,
+  `PF_PPA_SERIES`, `PF_DEB_TARGETS`, `PF_FULL_FEDORA`).
+
+### Pre-flight, guest helper, and verification (`full-lane-tool.py`, `full-arch-guest.sh`)
+
+`full-lane-tool.py` (stdlib Python 3; exit codes `0` ok, `1` verification/API error, `2` usage or
+pre-flight error, `4` installed `%XDATA%` `set=` mismatch) provides five subcommands:
+
+- `verify-candidate`: pins `.github/arch-repo-signing-key.asc` against `docs/RELEASING.md`'s `Arch
+  repository key:` fingerprint (refusing the owner's release key
+  `F35053398E3C80FE20891B82C10B8492BD7F30C6`, key bundles, secret keys, or revoked/expired keys),
+  verifies `artifact-<R>.json.sig` with `gpgv` in a private temporary keyring, enforces canonical
+  JSON and exact `RECORD_FIELDS`, validates `set-<R>.json` (`schema == 1`, `signing == "repo"`,
+  `kind == "candidate"`, `target` matching `DB`), checks `manifest_sha256`, `database_sha256`,
+  `run_url`, `inputs`, and `signed_files_sha256`, verifies `<db>.db` and `<db>.db.sig` match
+  `artifact-<R>.json` and pass `gpgv` against the database entries, and emits `verified.json` plus
+  `shlex`-quoted metadata (`SET`, `DB`, `KIND`, `TARGET`, `GUEST_TARGET`, `KWIN_VERSION`,
+  `KWIN_TAG`, `PF_VERSION`, `STATUS_TARGETS`).
+- `verify-live`: verifies `<db>.db.sig` over `<db>.db` via `gpgv`, validates `set.json` (`target`
+  in `{"extra", "testing"}`, rejecting `"kde-unstable"`, `set >= 101`, and `kind == "rebuild"`
+  when `--require-rebuild` is passed — required by `live-check --post-status` for
+  `record-refreshed-by-qt-rebuild`), matches database entries one-for-one, sets `guest_target` to
+  `"extra"`, and targets live's `kwin` commit.
+- `verify-installed --verified FILE --guest-dir DIR [--pacman-log FILE] [--before-pkgs FILE]`:
+  checks all 12 guest invariants from `full-arch-guest.sh snapshot`: `kwin` provider ==
+  `kwin-fusion`, no `/var/lib/pacman/local/kwin-[0-9]*`, all 9 set packages at exact manifest
+  versions with no other `plasma-fusion*` except `plasma-fusion-debug` (exempted from AUR `switch`
+  builds), exact `%XDATA%` bindings (`set=<R>`, `source=<repo>@<commit>`, `recipes=<commit>`) on all
+  9 packages (exiting `4` if `set=` disagrees), empty `rebuild-files.txt`,
+  `/usr/share/plasma-fusion/full-profile` `kwin=`/`tag=`, `/etc/pacman.conf` policy (`pacman-conf`:
+  leading `[<db>]`, matching `Server`, empty section `SigLevel`, Arch's default 4-line global
+  `SigLevel`), 9-package `pacman -Qi`, whole-set exact Qt pins across all 9 packages (allowing plain
+  unversioned `qt6-declarative` on `plasma-fusion`), `kwin-fusion` `pins.plasma_deps` bounds,
+  `plasma-fusion-full` `Depends On` / `Conflicts With` across Arch's `plasma` group with sync
+  epochs (and no newly installed absent group member when `--before-pkgs` is given), and one
+  complete `[ALPM]` transaction in `--pacman-log` installing or upgrading all 9 packages.
+- `check-fedora-commits`: used by `fulltest.sh` to verify `VERSION` and `CMakeLists.txt`
+  `PROJECT_VERSION` on GitHub against installed RPM upstream versions.
+- `post-status`: posts deduplicated `full-profile/arch` (`description` matching `^set=[1-9][0-9]*$`)
+  or `full-profile/fedora` statuses via `gh api`.
+
+`full-arch-guest.sh` is copied into the Arch VM alongside `full-guest.sh` and provides:
+`configure-repos TARGET [CONF]` (preserving `[options]` and header comments while writing Arch
+repositories in `bin/repos.sh` order — `extra`: `core extra`; `testing`: `core-testing core
+extra-testing extra`; `kde-unstable`: `kde-unstable core-testing core extra-testing extra` — using
+`[core]` mirrors and preserving file mode/ownership), `switch-repo OLD NEW SERVER TARGET [CONF]`
+(atomically replacing the leading repository section and Arch repository order for `update` without
+touching packages or restore records), `snapshot SECTION [DB_ROOT]` (collecting local `%XDATA%`,
+`pacman -Qi`, `policy.json`, `plasma-group.txt`, `si-group.txt`, `gate.sh`, and `sudo -n` restore
+record as a tar stream; honors `PF_GUEST_ROOT` and `PF_PACMAN_CONF` for offline tests),
+`pacman-log-lines [LOG]` / `pacman-log-since N [LOG]`, and `pty-update SCRIPT` (driving `sh SCRIPT
+update --yes` in a Python PTY with `PF_PTY_TIMEOUT`, default `600` s, echoing output verbatim,
+answering `Y\n` only to `:: Proceed with installation? [Y/n]` and `:: Replace ...? [Y/n]`, ignoring
+`FULL_ARCH_WARNING`, and immediately sending `n\n` and failing non-zero on `Remove
+plasma-fusion-full` or any other `[y/N]` / `[Y/n]` prompt).
+
+### Lifecycle, status-arming boundary, and the C2 seam
+
+Pre-flight verifies target (and `update` starting) metadata and stamps `install.sh` (plus
+`install-start.sh` in `update`) via `packaging/stamp-installer.sh --full-arch --full-arch-repo
+<db>=<server>`. The VM then boots a disposable overlay of `base.qcow2`, applies KDE bug 524392's
+`kde-baloo.service` workaround (`02-workarounds.log`) and `powerdevilrc`, and checks the clean
+stock base (`01-snap/`). Repository transitions depend on mode: `fresh` switches guest Arch repos
+to `<R>`'s `target`; `live-check` uses `extra`; `switch` stays on `extra` to install stock AUR
+Plasma Fusion (`05-stock-install.log`, `06-snap/`, verifying AUR rebuild hook present and zero
+crashes), sets `/var/lib/plasma-fusion` to `0700` root-only, then configures `<R>`'s `target`;
+`update` installs `<P>` on the starting set's `guest_target` (`05-start-install.log`, `06-snap/`,
+`verify-installed`, `relogin`, status, crashes), then atomically moves to `[TARGET_DB]` +
+`<R>`'s `target` with `switch-repo` (`07-snap/`).
+
+Through `--full --dry-run` (`10-dry-run.log`), `--full --yes` or `pty-update` (`11-install.log`),
+and `verify-installed` (`12-verify-installed.log` over `12-snap/` and `12-pacman.log`),
+`status_armed` stays `0`. Only after `verify-installed` exits `0` does `fulltest-arch.sh` set
+`status_armed=1`. Any pre-flight, VM boot, mirror, mid-run alias-replacement (`exit 4` -> `1`), or
+`verify-installed` failure preserves `$PF_VM_HOME/vms/NAME/failed-arch-full-run-<UTC>-<PID>.qcow2`
+and posts nothing to GitHub. Once armed, the lane checks the restore record (`system=arch`,
+`kwin=<STOCK_KWIN>`, `complete=1`, hidden from user in `switch`), pre-relogin status
+(`13-status-before-login.log`), `relogin`, post-relogin `plasma-fusion status` (`21-status.log`:
+full profile, pin, tag, three fork capabilities, `FULL_ARCH_WARNING`, no AUR rebuild hint, zero
+unexpected `note:` lines, `switched off: nothing`, `LookAndFeelPackage` `org.plasmafusion.*`), gated
+features (`22-kwin.log`, `23-full` switcher across `konsole`/`dolphin`/`systemsettings`, `24-full`
+tiler, `25-kwin.log` free of script errors), current-set `update --dry-run` / `update --yes`
+(`27-update-dry-run.log`, `28-update-run.log` in `fresh`, `switch`, `live-check`), Step 7's C2
+seam, and `crashes "on the full profile"` (`CRASH_SUDO=1`, `sudo -n python3 - < crash-count.py`). At
+cleanup, `--post-status` posts `full-profile/arch` (`success` or `failure` with `set=<R>`) only if
+`status_armed=1` (failing a passing run with exit 1 if posting fails).
+
+**Stage 1 vs C2 restore check seam (Step 7):** Stage 1 of the Arch installer (`3816a638`) refuses
+`--full-restore` and `uninstall` on full Arch machines with exit 3 (`Nothing was changed.`). Step 7
+currently tests both refusals (`30-full-restore-refusal.log`, `31-uninstall-refusal.log`) and
+confirms packages, `kwin` provider, `full-profile`, `/etc/pacman.conf`, and restore record stay
+unchanged. Plan C stage 2 replaces Step 7 with `--full-restore`, relogin, stock-KWin fallback
+checks, and `uninstall` qualification before the first public Arch release (rollout step 8).
+
+### Offline CI suites and live Arch VM check
+
+Three offline Python suites run in CI (`build`):
+
+- `test-full-lane-tool.py`: tests `verify-candidate`, `verify-live`, `verify-installed` (including
+  exit-4 `%XDATA%` set mismatch, whole-set Qt pins, `plasma-fusion-debug` exemption, group holds,
+  and single ALPM transaction), `check-fedora-commits`, and `post-status` using disposable GnuPG
+  keys, a local HTTP server, and a stand-in `gh`.
+- `test-full-arch-guest.py`: tests `configure-repos`, `switch-repo`, `snapshot`, `pacman-log-*`,
+  real PTY `pty-update` prompt splitting and `[y/N]` abort handling, and end-to-end integration with
+  `full-lane-tool.py verify-installed`.
+- `test-fulltest-arch.py`: tests `fulltest-arch.sh` end-to-end against stand-in `vm.sh`,
+  `vm-keys.py`, `stamp-installer.sh`, `gh`, and signed local HTTP candidate/live fixtures across
+  all four modes, `extra`/`testing`/`kde-unstable` orderings, `switch` (`plasma-fusion-debug`,
+  `0700` record), `update` (live -> candidate and candidate -> candidate), `live-check` (smoke vs
+  rebuild), pre-flight/pre-arming status silence, post-arming `failure` posting, and fault classes.
+
+**Live Arch VM check (2026-12-14):** A read-only run without `--post-status`
+(`PF_VM_VGA='VGA,xres=1920,yres=1200,vgamem_mb=64' tools/tests/release-vm/fulltest-arch.sh arch
+fresh`, on a disposable overlay of `~/pf-vm/vms/arch/base.qcow2`, base unchanged) ran against
+published candidate set `103` (built from pre-Stage-1 `v0.9.1` `abace0c4`, before `3816a638`):
+
+- **Verified live:** GitHub Releases pre-flight (`artifact-103.json.sig` via `gpgv`, `set-103.json`,
+  `set-103.db`, and `plasma-fusion-full-candidates.db` matched across GitHub 302 CDN redirects);
+  VM boot, KDE bug 524392 workaround, and stock base (`kwin 6.8.4-1`, `plasma-workspace 6.8.4-1`);
+  `--full --dry-run` (zero mutations); `install.sh --full --yes` (`rc=0`, real `pacman 7.1`
+  Landlock/seccomp sandbox with `DownloadUser = alpm`, single transaction of 96 packages replacing
+  `kwin-6.8.4-1` with `kwin-fusion-6.8.4.pf1-103` and installing all 9 set-103 packages alongside
+  Arch's KF 6.33.0 upgrade); all 12 `full-lane-tool.py verify-installed` invariants (`kwin-fusion`
+  provider, no `kwin-[0-9]*` local dir, 9 packages at set `103`, all 9 `%XDATA%` bindings, no AUR
+  rebuild hook, `full-profile` record, `pacman.conf` policy, 9-package `pacman -Qi`, 6 whole-set Qt
+  pins, 10 `kwin-fusion` `plasma_deps` bounds, 67 `plasma` group bounds/conflicts, single ALPM
+  transaction); and the restore record (`system=arch`, `kwin=6.8.4-1`, `complete=1`).
+- **Pending a post-`3816a638` candidate:** the run stopped as expected at
+  `13-status-before-login.log` (overlay preserved then discarded, `base.qcow2` unchanged) because
+  set `103`'s packaged `plasma-fusion status` came from pre-Stage-1 `v0.9.1` (`abace0c4`), which
+  lacked `FULL_ARCH_WARNING` and whose login check still reported `kwin=absent`. Post-relogin
+  `plasma-fusion status`, gated features (`navigation`, `switcher`, `tiler`), `update`, Stage 1
+  exit-3 refusals, and final crash gate on Arch wait for a candidate set built from `main` (`>=
+  3816a638`).
 
 ## Final round
 
