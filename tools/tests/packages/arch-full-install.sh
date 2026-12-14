@@ -75,14 +75,27 @@ printf '%s\n' '#!/bin/sh' 'echo "s \"KWin version: 6.8.4\nQt Version: 6.12.1\""'
 printf '%s\n' '#!/bin/sh' "printf '%s\n' \"plasma-fusion \$*\" >>$W/fake.log" \
   '[ "$1" = version ] && echo 0.9.1' 'exit 0' >"$W/bin/plasma-fusion"
 chmod 755 "$W/bin/cmp" "$W/bin/busctl" "$W/bin/plasma-fusion"
-# pacman-key as the installer meets it through sudo (secure_path puts /usr/local/bin first).
-# Sentinel files $W/fail-add and $W/fail-lsign simulate failures at those steps.
+# pacman-key and pacman as the installer meets them through sudo (secure_path puts /usr/local/bin
+# first). Sentinel files simulate failures/races or capture scratch.conf during -Sy.
 # shellcheck disable=SC2016 # the wrapper's own expansions
 printf '%s\n' '#!/bin/sh' "printf '%s\n' \"\$*\" >>$SPY" \
   "[ -e $W/fail-add ] && case \" \$* \" in *' --add '*) exit 1 ;; esac" \
   "[ -e $W/fail-lsign ] && case \" \$* \" in *' --lsign-key '*) exit 1 ;; esac" \
+  "[ -e $W/edit-conf-on-lsign ] && case \" \$* \" in *' --lsign-key '*)" \
+  "  printf '\n# concurrent edit during lsign\n' >>/etc/pacman.conf ;; esac" \
   'exec /usr/bin/pacman-key "$@"' >/usr/local/bin/pacman-key
-chmod 755 /usr/local/bin/pacman-key
+# shellcheck disable=SC2016 # the wrapper's own expansions
+printf '%s\n' '#!/bin/sh' \
+  "if [ -e $W/dump-scratch-conf ]; then" \
+  '  prev=; for a in "$@"; do' \
+  '    if [ "$prev" = --config ]; then' \
+  "      case \$a in */scratch.conf) cp -- \"\$a\" $W/scratch.conf.seen ;; esac" \
+  '    fi' \
+  '    prev=$a' \
+  '  done' \
+  'fi' \
+  'exec /usr/bin/pacman "$@"' >/usr/local/bin/pacman
+chmod 755 /usr/local/bin/pacman-key /usr/local/bin/pacman
 
 # The packages. POOL holds every package a check offers or installs, made once by pkg.
 POOL=$W/pool
@@ -595,11 +608,57 @@ check_locked_database_reports() {
   undo "$W/o11"
 }
 
+# Concurrent /etc/pacman.conf edit during pacman-key: rechecked before backup/write, so the user's
+# edit is never overwritten and undo removes only the key that was added.
+check_concurrent_conf_edit_during_key() {
+  reset && : >"$W/edit-conf-on-lsign" || return 1
+  packages >"$W/p14"
+  inst "$W/o14" --full --yes
+  rm -f "$W/edit-conf-on-lsign"
+  rc 1 "$W/o14" || return 1
+  said "$W/o14" "changed while the repository key was added" "  sudo pacman-key --delete $FP"
+  lacks "$W/o14" '^  sudo cp .* /etc/pacman\.conf$'
+  grep -qF '# concurrent edit during lsign' /etc/pacman.conf ||
+    fail "concurrent /etc/pacman.conf edit was overwritten"
+  ! grep -q "^\[$SECTION\]" /etc/pacman.conf || fail "section was written despite concurrent edit"
+  packages | diff -u "$W/p14" - >&2 || fail "packages changed after concurrent edit abort"
+  [ -f "$RECORD" ] && ! grep -qx complete=1 "$RECORD" || fail "record must stay incomplete"
+  [ -z "$(field pacman_conf_backup)" ] || fail "unexpected backup recorded after concurrent edit"
+  key_signed
+  grep -x "  sudo pacman-key --delete $FP" "$W/o14" |
+    runuser -u tester -- sh -e >/dev/null 2>&1 || fail "printed key undo failed"
+  key_absent
+  grep -qF '# concurrent edit during lsign' /etc/pacman.conf ||
+    fail "concurrent edit was lost during key undo"
+}
+
+# DisableDownloadTimeout is preserved in scratch.conf when enabled, and omitted when absent.
+check_scratch_preserves_download_timeout() {
+  reset && : >"$W/dump-scratch-conf" || return 1
+  rm -f "$W/scratch.conf.seen"
+  { cat "$W/options"; printf 'DisableDownloadTimeout\n'; repo core; repo extra; } >/etc/pacman.conf
+  inst "$W/o15a" --full --yes
+  rm -f "$W/dump-scratch-conf"
+  rc 0 "$W/o15a" || return 1
+  [ -f "$W/scratch.conf.seen" ] || fail "scratch.conf was not captured"
+  grep -qx DisableDownloadTimeout "$W/scratch.conf.seen" ||
+    fail "DisableDownloadTimeout missing from scratch.conf"
+  reset && : >"$W/dump-scratch-conf" || return 1
+  rm -f "$W/scratch.conf.seen"
+  inst "$W/o15b" --full --yes
+  rm -f "$W/dump-scratch-conf"
+  rc 0 "$W/o15b" || return 1
+  [ -f "$W/scratch.conf.seen" ] || fail "scratch.conf was not captured (absent control)"
+  ! grep -qx DisableDownloadTimeout "$W/scratch.conf.seen" ||
+    fail "DisableDownloadTimeout set in scratch.conf when absent from pacman.conf"
+}
+
 CHECKS=(check_installs_in_one_transaction check_series_ahead_refuses check_behind_passes
   check_unsatisfied_refuses check_conflict_aborts_without_change check_wrong_key_refuses
   check_section_goes_before_core check_existing_section check_rerun_after_interruption
   check_rerun_after_undo check_present_key_recorded_present check_testing_repos_are_judged
-  check_locked_database_reports)
+  check_locked_database_reports check_concurrent_conf_edit_during_key
+  check_scratch_preserves_download_timeout)
 for SH in dash sh; do
   for c in "${CHECKS[@]}"; do
     BAD=0

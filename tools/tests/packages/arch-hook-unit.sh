@@ -133,6 +133,10 @@ for shell in "${shells[@]}"; do
   check "$shell: KConfig 6.32 for a 6.32.0 build: silent" [ -z "$(run)" ]
   versions 6.8.4 6.8.4 6.11.2 000000000000000000000006.032
   check "$shell: leading zeros are decimal and do not limit the range" [ -z "$(run)" ]
+  printf 'kf=08.09.0\nqt=6.11.2\n' >"$REC/style"
+  versions 6.8.4 6.8.4 6.11.2 08.09.0
+  check "$shell: leading zeros 08/09 are decimal, not octal" [ -z "$(run)" ]
+  records
   versions 6.8.4 6.8.4 6.11.2 6.9223372036854775807
   check "$shell: largest signed 64-bit component: silent" [ -z "$(run)" ]
 

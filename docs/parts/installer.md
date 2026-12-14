@@ -277,22 +277,25 @@ nothing changed: no record, no key, `pacman.conf` and the packages as they were.
   section that is there already must appear once, be the first repository, use this `Server` and
   set no `SigLevel` of its own. The copy with the new section, read back with `pacman-conf`, must
   list it first and the system's repositories after it in their order; a first repository that only
-  an `Include` brings in fails that, and the user adds the two lines by hand. Before changing the
-  file, the swap verifies with `sha256sum` (`coreutils`; `diffutils` is not in Arch `base`) that
-  `pacman.conf` did not change during the check.
+  an `Include` brings in fails that, and the user adds the two lines by hand. Before changing
+  anything and again right before backing up and writing the file after `pacman-key`, the swap
+  verifies with `sha256sum` (`coreutils`; `diffutils` is not in Arch `base`) that `pacman.conf` did
+  not change since the check.
 - **The scratch root.** pacman resolves the transaction the install will run in a scratch root
   under the installer's temporary directory, never in `/etc` or `/var/lib/pacman`: a configuration
   with `SigLevel = Never` (it only resolves), the full profile's section first and then the
   system's repositories in their order with their servers (`pacman-conf --repo-list`, `-r NAME
   Server`, `Usage`; `[*-testing]` and `[kde-unstable]` too, as the user's next `pacman -Syu` uses
-  them), the system's `Architecture`, `IgnorePkg`, `IgnoreGroup`, `XferCommand` and sandbox
-  options, and a database directory of its own: fresh sync databases (`sudo pacman -Sy` there,
-  which then gives them to the user, so the temporary directory goes as a whole) and `local`, a
-  symbolic link to the system's local database. Nothing there writes it: `-Sy` refreshes sync
-  databases only, and `-Sup` and `-Si` run as the user and only read. The lock and the log are the
-  scratch root's own, so another pacman holding the system's lock does not stop the check (the
-  transaction then fails, with no package changed). The container test compares every entry of the
-  local database, its size and time, before and after a refusal.
+  them), the system's `Architecture`, `IgnorePkg`, `IgnoreGroup`, `XferCommand`,
+  `DisableDownloadTimeout` and sandbox options (`DownloadUser` is omitted so pacman does not drop
+  to a user that cannot enter the private temporary directory), and a database directory of its
+  own: fresh sync databases (`sudo pacman -Sy` there, which then gives them to the user, so the
+  temporary directory goes as a whole) and `local`, a symbolic link to the system's local
+  database. Nothing there writes it: `-Sy` refreshes sync databases only, and `-Sup` and `-Si` run
+  as the user and only read. The lock and the log are the scratch root's own, so another pacman
+  holding the system's lock does not stop the check (the transaction then fails, with no package
+  changed). The container test compares every entry of the local database, its size and time,
+  before and after a refusal.
 - **The post-upgrade state.** `pacman -Sup plasma-fusion-full` resolves the full upgrade and the
   metapackage together, so the system is judged as the transaction would leave it, not as it is: a
   system merely behind passes (the same transaction upgrades it), and an unsatisfied dependency
@@ -440,9 +443,11 @@ after a run stopped once the key and section were added, including a `--lsign-ke
 rerun, a fresh `--add` failure (no `--delete` undo), a missing backup file and a rerun after the
 user executed the printed undo commands and edited `pacman.conf`, whose record keeps the right
 backup; a key present before any run recorded as `present` (also past a complete old record); a
-testing repository judged; and pacman's lock held by another pacman (13 checks, each under dash
-and sh, with `cmp` shadowed on PATH, 2026-12-14). The `packages` workflow's `arch-full` job runs
-it.
+testing repository judged; pacman's lock held by another pacman; a concurrent edit to `pacman.conf`
+during `pacman-key` leaving the user's edit untouched and printing only the key undo; and
+`DisableDownloadTimeout` preserved in `scratch.conf` only when configured (15 checks, each under
+dash and sh, with `cmp` shadowed on PATH, 2026-12-14). The `packages` workflow's `arch-full` job
+runs it.
 
 The release-test VMs (docs/RELEASING.md) run it for real on Fedora 44, Arch, Ubuntu 26.10, KDE neon
 and Debian testing, with the channels served from the test host.

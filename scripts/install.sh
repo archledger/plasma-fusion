@@ -501,8 +501,12 @@ arch_full_check() {
     for o in Architecture IgnorePkg IgnoreGroup XferCommand; do
       pacman-conf --config "$ac/pacman.conf.old" "$o" 2>/dev/null | sed "s|^|$o = |"
     done
-    # Its values are the directives themselves (DisableSandboxFilesystem); none before pacman 7.
-    pacman-conf --config "$ac/pacman.conf.old" DisableSandbox 2>/dev/null
+    # Boolean directives whose values are the directives themselves (DisableSandbox covers both
+    # DisableSandboxFilesystem and DisableSandboxSyscalls in pacman 7.1; none before pacman 7).
+    # DownloadUser is omitted so pacman does not drop to a user that cannot enter $TMP (0700).
+    for o in DisableDownloadTimeout DisableSandbox; do
+      pacman-conf --config "$ac/pacman.conf.old" "$o" 2>/dev/null
+    done
     printf '%s\n' "$want" | while read -r r; do
       printf '[%s]\n' "$r"
       u=$(pacman-conf --config "$ac/pacman.conf.new" -r "$r" Usage 2>/dev/null | paste -sd' ' -)
@@ -611,6 +615,9 @@ arch_full_swap() {
   $SUDO pacman-key --lsign-key "$ARCH_KEY_FP" >&2 ||
     arch_full_undo "pacman-key could not sign the repository key $ARCH_KEY_FP; pacman.conf and the packages are unchanged."
   if [ "$ARCH_SECTION_STATE" = added ]; then
+    s_now=$(sha256sum <"$conf" 2>/dev/null)
+    [ -n "$s_now" ] && [ "$s_now" = "$s_old" ] ||
+      arch_full_undo "$conf changed while the repository key was added; $conf and the packages are unchanged. Run this again."
     backup=$($SUDO mktemp "$rdir/pacman.conf.XXXXXX") && $SUDO cp -- "$conf" "$backup" ||
       arch_full_undo "could not back up $conf in $rdir; it is unchanged."
     printf 'pacman_conf_backup=%s\n' "$backup" | $SUDO tee -a "$rf" >/dev/null ||
