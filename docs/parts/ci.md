@@ -29,7 +29,8 @@ Every action is pinned to a commit hash with its version in a comment (the Clust
 still run container images by a moving tag: "Fuzzing", below); every job starts with a
 read-only token and widens only what it needs (`issues: write` for the watcher's issues,
 `pull-requests: write` for the labeler, `security-events`/`id-token` for Scorecard, `actions: read`
-for ClusterFuzzLite's corpus artifacts). The labeler
+for the watcher's read of the Arch repository's watch and for ClusterFuzzLite's corpus
+artifacts). The labeler
 uses `pull_request_target` to label pull requests from forks; it checks nothing out and runs no
 code from the pull request (zizmor's warning about the trigger is suppressed there, with that
 reason).
@@ -538,9 +539,11 @@ Checked on 2026-10-02 in Fedora 44 containers.
   - Rebuild the packages against the new Qt once the update is stable, not before: a build made
     while it is still in updates-testing records the old Qt again.
 - **An `arch-repo` issue**: the Arch repository's watch (`watch.yml` in
-  archledger/plasma-fusion-full-arch) has stopped running or could not be read from GitHub; the
-  issue's title says which. A workflow GitHub disabled (`disabled_inactivity`) is enabled again
-  with `gh workflow enable watch.yml -R archledger/plasma-fusion-full-arch`; for failing runs, read
+  archledger/plasma-fusion-full-arch) has had no successful run on `main` for 6 hours, is not
+  active without a maintainer's pause, or could not be read from GitHub; the issue's title says
+  which. A failed run alone raises nothing while a recent success exists. A workflow GitHub
+  disabled (`disabled_inactivity`) is enabled again with
+  `gh workflow enable watch.yml -R archledger/plasma-fusion-full-arch`; for failing runs, read
   that repository's own `arch-repo` issues and the run's log. A maintainer pausing the watch
   (`gh workflow disable`, state `disabled_manually`) raises no issue. The issue closes itself at
   the next daily run that finds the watch running or paused ([full-profile.md](../full-profile.md),

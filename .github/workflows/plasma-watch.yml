@@ -9,10 +9,12 @@
 #
 # The arch-repo job checks that the full profile's Arch repository is still watched. Its hourly
 # watch (archledger/plasma-fusion-full-arch, watch.yml) reports the conditions it finds (failed
-# builds, refusals) as issues there; a run that fails, or a watch that stops running, is caught
-# here (tools/checks/arch-repo-alive.sh), and a failed run's log says why. It keeps one issue
-# labelled arch-repo here, the same way, and closes it once the watch runs again or a maintainer
-# has paused it.
+# builds, refusals) as issues there, but not its own failed or missing runs. Once a day this job
+# raises an alarm when the watch has had no successful run on main for 6 hours, is not active
+# (GitHub disabled it, say) without a maintainer's pause, or cannot be read
+# (tools/checks/arch-repo-alive.sh); a failed run alone raises nothing while a recent success
+# exists. It keeps one issue labelled arch-repo here, the same way, and closes it once the watch
+# runs again or a maintainer has paused it.
 
 name: plasma-watch
 
@@ -128,6 +130,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read # archledger/plasma-fusion-full-arch's watch.yml state and runs
       issues: write # the one arch-repo issue in this repository
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,8 +139,8 @@ jobs:
           sparse-checkout: tools/checks/arch-repo-alive.sh
           sparse-checkout-cone-mode: false
 
-      # The watch's repository is public: this job's token reads its workflow and runs, and writes
-      # issues only here.
+      # The token reads the watch's workflow and runs in its repository (actions: read, as the
+      # watch's own check job reads archledger/kwin's runs) and writes issues only here.
       - name: Open, update or close the arch-repo issue
         env:
           GH_TOKEN: ${{ github.token }}
@@ -165,8 +168,10 @@ jobs:
             "needs attention: **$line**." \
             "" \
             "It reports the conditions it finds (failed builds, refusals) as issues in its" \
-            "repository; a run that fails, or a watch that no longer runs, reports nothing there," \
-            "so this issue does. Its runs:" \
+            "repository, but not its own failed or missing runs. This daily check opens this" \
+            "issue when the watch has had no successful run on main for 6 hours, is not active" \
+            "(GitHub disabled it, say) without a maintainer's pause, or cannot be read; a failed" \
+            "run alone opens nothing while a recent success exists. Its runs:" \
             "https://github.com/$WATCH_REPO/actions/workflows/watch.yml." \
             "If GitHub disabled it (\`disabled_inactivity\`), a maintainer enables it again:" \
             "\`gh workflow enable watch.yml -R $WATCH_REPO\`. If its runs fail, their logs say" \

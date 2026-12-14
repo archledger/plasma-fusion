@@ -101,9 +101,10 @@ lanes exist, and the first live set needs the owner's `promote_set`
     new versions are recorded as tested, because it does not read the decoration's record (#305).
   - A new Plasma series is held until a release that passed the lanes supports it.
   - Any other move, a library's new soname among them, is a rebuild through the lane.
-- **The lag.** The pins keep out the next series, not the lag within one: if a fork update is late
-  and Arch moves two bugfixes ahead, pacman installs that too. The tag-day pipeline keeps the lag
-  at one bugfix.
+- **The lag.** The pins keep out the next series, not the lag within one. The tag-day pipeline
+  keeps the lag at one bugfix only while fork updates keep pace with it: when a fork update is
+  late, Arch's other Plasma packages can move two or more bugfixes ahead of the fork's KWin within
+  the series, and pacman installs them.
 - **No AUR hook.** Full builds of the seven carry no AUR rebuild hook: on a full machine the
   repository rebuilds the parts.
 - **Provenance.** The inputs are pinned: the base image by digest, the sources by commit for a
@@ -112,9 +113,12 @@ lanes exist, and the first live set needs the owner's `promote_set`
   package, and each is verified before the set is signed. It cannot catch a compromised package
   inside Arch's own repositories, which would affect Arch's own builds the same way.
 - **Watching.** The watch runs every hour and reports the conditions it finds (failed builds,
-  refusals) as `arch-repo` issues in its repository. A run that fails, or a watch that stops
-  running other than paused by a maintainer, is caught here: `plasma-watch`'s `arch-repo` job
-  opens an `arch-repo` issue ([`parts/ci.md`](parts/ci.md)), and a failed run's log says why.
+  refusals) as `arch-repo` issues in its repository, but not its own failed or missing runs.
+  `plasma-watch`'s `arch-repo` job checks it here once a day ([`parts/ci.md`](parts/ci.md)): it
+  opens an `arch-repo` issue when the newest successful watch run on `main` is older than 6
+  hours, the watch is not active (GitHub disabled it, say) without a maintainer's pause, or its
+  state cannot be read. A failed run alone opens nothing while a recent success exists; the
+  failed run's log says why it failed.
 
 ## Verification before anything ships (ADR 0001)
 
