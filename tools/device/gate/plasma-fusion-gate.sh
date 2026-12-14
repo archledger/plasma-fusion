@@ -1506,9 +1506,9 @@ query_versions() {
           n=${line%% *} v=${line#* }
           if [ "$n" = kwin-fusion ]; then
             # Only the full repository's provider has a fork suffix and set pkgrel (stamp.sh).
-            n=kwin fusion=1
+            n=kwin
             if [[ $v =~ $fork ]] && [ "${BASH_REMATCH[3]}" -ge 101 ] 2>/dev/null; then
-              v=${BASH_REMATCH[1]}
+              v=${BASH_REMATCH[1]} fusion=1
             else
               v=unknown
             fi

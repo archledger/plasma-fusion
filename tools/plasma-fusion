@@ -124,11 +124,26 @@ full_profile() {
 # The installer's FULL_ARCH_WARNING says it in the same words (tools/tests/status-unit.sh
 # compares the two).
 FULL_ARCH_WARNING='If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a matching set.'
+ARCH_FULL_PIN_RE='^([0-9]+(\.[0-9]+){2,3})\.pf([1-9][0-9]*)-([1-9][0-9]*)$'
+
+# Whether PIN is a full Arch repository kwin-fusion pin (pkgver with pfN and set pkgrel >= 101,
+# packaging/arch/full-repo/stamp.sh). Leaves BASH_REMATCH populated on match.
+is_arch_full_pin() { # PIN
+  [[ ${1:-} =~ $ARCH_FULL_PIN_RE ]] && (( BASH_REMATCH[4] >= 101 ))
+}
+
+# Whether the installed full-profile record carries an Arch full-repository pin.
+is_arch_full_profile() {
+  local f
+  local -a pins
+  f=$(full_profile) || return 1
+  mapfile -t pins < <(sed -n 's/^kwin=//p' "$f")
+  (( ${#pins[@]} == 1 )) && is_arch_full_pin "${pins[0]}"
+}
 
 profile_lines() { # KWIN (the installed program's version, or empty)
   local f pin tag upstream mismatch
   local -a pins tags
-  local arch_pin='^([0-9]+(\.[0-9]+){2,3})\.pf([1-9][0-9]*)-([1-9][0-9]*)$'
   local fedora_pin='^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]+\.fc[0-9]+\.pf[0-9]+$'
   if f=$(full_profile); then
     mapfile -t pins < <(sed -n 's/^kwin=//p' "$f")
@@ -138,8 +153,8 @@ profile_lines() { # KWIN (the installed program's version, or empty)
     # Fedora puts pfN in the release. Arch puts it in pkgver: only strip it for a matching
     # tag and a full set's pkgrel (packaging/arch/full-repo/stamp.sh), never on a guess.
     upstream=${pin%%-*}
-    if (( ${#pins[@]} == 1 && ${#tags[@]} == 1 )) && [[ $pin =~ $arch_pin ]] &&
-      (( BASH_REMATCH[4] >= 101 )) && [ "$tag" = "v${BASH_REMATCH[1]}-pf${BASH_REMATCH[3]}" ]; then
+    if (( ${#pins[@]} == 1 && ${#tags[@]} == 1 )) && is_arch_full_pin "$pin" &&
+      [ "$tag" = "v${BASH_REMATCH[1]}-pf${BASH_REMATCH[3]}" ]; then
       upstream=${BASH_REMATCH[1]}
     fi
     if [ -n "$1" ] && [ -n "$upstream" ] && [ "$upstream" != "$1" ]; then
@@ -153,8 +168,8 @@ profile_lines() { # KWIN (the installed program's version, or empty)
         echo "        check that KWin and Plasma Fusion come from the same full profile set"
       fi
     fi
-    # Only Arch's metapackage writes a pin in Arch's form.
-    if [[ $pin =~ $arch_pin ]]; then
+    # Only Arch's metapackage writes a pin in Arch's form (set pkgrel 101 or more).
+    if (( ${#pins[@]} == 1 )) && is_arch_full_pin "$pin"; then
       echo "  note: $FULL_ARCH_WARNING"
     fi
   else
@@ -423,7 +438,7 @@ installed_kdecoration() {
 }
 
 status() {
-  local p f series kwin built installed full=no
+  local p f series kwin built installed full=no rebuild_advice
   echo "Plasma Fusion $VERSION ($PF)"
   for p in decoration settings navigation quicklook copytext style; do
     if f=$(built_record "$p"); then
@@ -447,17 +462,22 @@ status() {
   # A compiled part built against another version of what it is compiled into is due for a rebuild:
   # the decoration against KDecoration, the navigation effect against KWin. The decoration's record
   # holds KDecoration's version, never KWin's, and the two move apart on the full profile (#194).
+  # On Arch's full profile the repository rebuilds the parts, so do not advise a local AUR rebuild.
+  rebuild_advice="update or rebuild that package"
+  if is_arch_full_profile; then
+    rebuild_advice="the full profile's repository rebuilds the parts (update with sudo pacman -Syu once a matching set is published)"
+  fi
   if f=$(built_record decoration); then
     built=$(sed -n 's/^kdecoration=//p' "$f" | head -1)
     installed=
     [ -z "$built" ] || installed=$(installed_kdecoration) || installed=
     [ -z "$built" ] || [ -z "$installed" ] || [ "$built" = "$installed" ] ||
-      echo "  note: the decoration part was built against $built, the installed KDecoration is $installed: update or rebuild that package"
+      echo "  note: the decoration part was built against $built, the installed KDecoration is $installed: $rebuild_advice"
   fi
   if f=$(built_record navigation) && [ -n "$kwin" ]; then
     built=$(sed -n 's/^kwin=//p' "$f" | head -1)
     [ -z "$built" ] || [ "$built" = "$kwin" ] ||
-      echo "  note: the navigation part was built against $built, KWin is $kwin: update or rebuild that package"
+      echo "  note: the navigation part was built against $built, KWin is $kwin: $rebuild_advice"
   fi
   if [ -f "$STATE/setup-version" ]; then
     echo "  set up for this account: $(cat "$STATE/setup-version")"

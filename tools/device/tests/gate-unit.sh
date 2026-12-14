@@ -2708,6 +2708,16 @@ gate login
 check "s13b: full profile: an older cache is read again" grep -q . "$FB/pacman/calls"
 check "s13b: full profile: and the advice stays the repository's" grep -qxF \
   "$why_qt This session uses the Breeze widget style $full_way" "$N"
+# A non-full-repository kwin-fusion (pkgrel below 101) must not trigger full-repository advice.
+sed -i 's/^kwin-fusion .*/kwin-fusion 6.7.5.pf1-1/' "$FB/pacman/versions"
+touch -d "@$((EPOCHSECONDS + 120))" "$ROOT/var/lib/pacman/local"
+rm -f "$N"
+gate login
+check "s13b: non-full kwin-fusion: no provider cached" not grep -qxF 'provider=kwin-fusion' "$S/cache"
+check "s13b: non-full kwin-fusion: no full-repository advice" not grep -qF \
+  "the full profile's repository" "$N"
+check "s13b: non-full kwin-fusion: keeps AUR rebuild advice" grep -qF \
+  'yay -S --rebuild plasma-fusion-style' "$N"
 pacman_versions 6.7.5
 RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
 XDGDATA=

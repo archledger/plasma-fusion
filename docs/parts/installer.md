@@ -178,11 +178,14 @@ fails:
 1. The installer's restore record, `/var/lib/plasma-fusion/full-restore.txt`, for the way back:
    a `#` line, `system=arch`, `kwin=` the stock `kwin`'s version (empty without one), `key=` and
    `section=` (`added`, or `present` where pacman.conf or the keyring had them before the
-   installer), then `pacman_conf_backup=` and, last, `complete=1` once the profile is installed.
-   A rerun after an interrupted `--full` (a record without `complete=1`) keeps that record's
-   `added` values and its backup, the `pacman.conf` from before the first change, so that the way
-   back still takes off what the first run added; a complete record on a system without the full
-   profile is no interrupted run, and the new run records afresh.
+   installer), then `pacman_conf_backup=` (empty when the section was already present or an earlier
+   backup file is gone) and, last, `complete=1` once the profile is installed. A rerun after an
+   interrupted `--full` (a record without `complete=1`) keeps that record's `added` values and,
+   while the section is still present and the backup file exists, writes its backup path right away
+   and seeds the undo command before `pacman-key` runs, so a later key-signing failure never loses
+   the original backup. If the user already ran the printed undo commands, the section is absent
+   again and a rerun creates a fresh backup of the current `/etc/pacman.conf`; a complete record on
+   a system without the full profile is no interrupted run, and the new run records afresh.
 2. The repository's key, checked against its pinned fingerprint before anything (`ARCH_KEY_FP`,
    docs/RELEASING.md): `pacman-key --add -` unless pacman has it, then `--lsign-key` (again where
    pacman had it: a run that stopped after `--add` left it unsigned).
@@ -271,10 +274,12 @@ nothing changed: no record, no key, `pacman.conf` and the packages as they were.
   keyring): `pacman-key --add` would add every key of the block. pacman's keyring has a key of its
   own to sign with (`pacman-key --init` made one).
 - `pacman.conf`, read once with `pacman-conf` and changed only in a copy: a `[plasma-fusion-full]`
-  section that is there already must be the first repository, with this `Server` and no `SigLevel`
-  of its own. The copy with the new section, read back with `pacman-conf`, must list it first and
-  the system's repositories after it in their order; a first repository that only an `Include`
-  brings in fails that, and the user adds the two lines by hand.
+  section that is there already must appear once, be the first repository, use this `Server` and
+  set no `SigLevel` of its own. The copy with the new section, read back with `pacman-conf`, must
+  list it first and the system's repositories after it in their order; a first repository that only
+  an `Include` brings in fails that, and the user adds the two lines by hand. Before changing the
+  file, the swap verifies with `sha256sum` (`coreutils`; `diffutils` is not in Arch `base`) that
+  `pacman.conf` did not change during the check.
 - **The scratch root.** pacman resolves the transaction the install will run in a scratch root
   under the installer's temporary directory, never in `/etc` or `/var/lib/pacman`: a configuration
   with `SigLevel = Never` (it only resolves), the full profile's section first and then the
@@ -429,12 +434,15 @@ changed; a system behind upgraded; a conflict print mode cannot see stopping the
 no package changed and the printed undo commands restoring `pacman.conf` and the keyring; a wrong
 fingerprint, a second key or a keyring without a key of its own refused before `pacman-key`; the
 section's place past `[options]`, a commented-out section and an `Include`, and a first repository
-only an `Include` brings in refused; an existing section kept, or refused with another server or in
-another place; a rerun after a run stopped once the key and section were added, whose record keeps
-`key=added`, `section=added` and the first run's backup, and its control, a key present before
-any run recorded as `present` (also past a complete old record); a testing repository judged; and
-pacman's lock held by another pacman (12 checks, each under dash and sh, 2026-12-14). The
-`packages` workflow's `arch-full` job runs it.
+only an `Include` brings in refused; an existing section kept (without creating a backup), or
+refused with another server, in another place, duplicated or carrying a `SigLevel` line; a rerun
+after a run stopped once the key and section were added, including a `--lsign-key` failure on
+rerun, a fresh `--add` failure (no `--delete` undo), a missing backup file and a rerun after the
+user executed the printed undo commands and edited `pacman.conf`, whose record keeps the right
+backup; a key present before any run recorded as `present` (also past a complete old record); a
+testing repository judged; and pacman's lock held by another pacman (13 checks, each under dash
+and sh, with `cmp` shadowed on PATH, 2026-12-14). The `packages` workflow's `arch-full` job runs
+it.
 
 The release-test VMs (docs/RELEASING.md) run it for real on Fedora 44, Arch, Ubuntu 26.10, KDE neon
 and Debian testing, with the channels served from the test host.

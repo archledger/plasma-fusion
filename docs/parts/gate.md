@@ -282,7 +282,8 @@ login, then a newer KDE Frameworks that keeps the style and an older one that do
 unreadable record and a matching rebuild), `s11` (a Plasma-only update asks no package database for
 KDE Frameworks), `s12` (only the style held while the versions still have to be recorded), `s13`
 (pacman), `s13b` (pacman on the full profile: the repository's build, also at a login that reads
-the cache, and a cache from before the provider was kept read again), `s14` (an untested series)
+the cache, a cache from before the provider was kept read again, and a non-full-repository
+`kwin-fusion` with `pkgrel` below 101 keeping AUR rebuild advice), `s14` (an untested series)
 and the last checks of `s9` (dpkg: two Qt versions, `+really`), `s15` (different or mixed KDE
 Frameworks majors, decimal padding and integer limits), `s16` (mixed KConfig versions through rpm,
 dpkg and Nix, including cached lists), `s17` (older KConfig on pacman and dpkg, other major and
@@ -740,12 +741,12 @@ pacman and dpkg packages leave `/var/lib/pacman/local` without package directori
 
 On Arch, `pacman -Q kwin` can return `kwin-fusion 6.8.4.pf1-157`. For that provider only, with
 a positive `pf` sequence and a full repository set number (101 or higher), the check records
-`kwin=6.8.4` for upstream comparisons. The full set's package pin stays intact.
-The cache key changed so the first login refreshes old pacman results that missed the provider.
-The cache also keeps the provider itself (a `provider=kwin-fusion` line), which the widget style's
-advice follows (above, "A widget style built for another Qt"). The key changed again (the pacman
-list now ends in `kwin-fusion provider`), so a pacman cache from before that line is read again
-once (case `s13b`).
+`kwin=6.8.4` for upstream comparisons and keeps a `provider=kwin-fusion` line in the cache so the
+widget style's advice names the full repository (above, "A widget style built for another Qt"). A
+`kwin-fusion` build outside that form (for example a `pkgrel` below 101) is not recorded as the
+full repository. The full set's package pin stays intact. The cache key changed so the first login
+refreshes old pacman results that missed the provider, and changed again (the pacman list now ends
+in `kwin-fusion provider`) so a pacman cache from before that line is read again once (case `s13b`).
 
 The other six names (`plasma-workspace plasma-desktop kwin kscreenlocker libplasma kdecoration`)
 are the same everywhere. A package listed more than once (Debian binaries of one source package,

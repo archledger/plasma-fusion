@@ -51,7 +51,10 @@ Each compiled part installs `share/plasma-fusion/built-against/<part>`. `plasma-
 compares the navigation build with the installed KWin (`kwin_wayland --version`) and the
 decoration build with the installed KDecoration. These upstream versions can move independently
 on the full profile (#194). Rebuild notes here and in the AUR pacman hook describe the packages
-on disk. The [login check](gate.md) reports what it switched off separately in `status`.
+on disk; on an Arch full-profile machine (a `full-profile` record whose `kwin=` pin has a full-set
+`pkgrel` of 101 or higher), decoration and navigation mismatch notes point to the full profile's
+repository (`sudo pacman -Syu` once a matching set is published) instead of advising a local package
+rebuild. The [login check](gate.md) reports what it switched off separately in `status`.
 
 * **Decoration:** a KDecoration mismatch is a reason to rebuild, but the login check does
   not require an exact patch match. `plasma-fusion update` can restore the compiled title
@@ -98,10 +101,12 @@ its system (`tools/tests/packages/`); ci.md.
   matching tag (`v6.8.4-pf1` here). A fourth upstream component counts. If the versions differ,
   a note names both. On Arch, check that KWin and Plasma Fusion come from the same full
   profile set. Only Fedora's Copr profile supports `install.sh --full-restore`. A pin in
-  Arch's form, which only Arch's metapackage writes, adds `note: If pacman -Syu asks "Remove
-  plasma-fusion-full? [y/N]", answer no and wait for a matching set.`: the installer's
-  `FULL_ARCH_WARNING` in the same words (installer.md, "On Arch"; `status-unit.sh` case 6c
-  compares the two texts).
+  Arch's form with a full set's `pkgrel` (101 or higher), which only Arch's metapackage writes,
+  adds `note: If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a
+  matching set.`: the installer's `FULL_ARCH_WARNING` in the same words (installer.md, "On Arch";
+  `status-unit.sh` case 6c compares the two texts, and case 6d checks that `status`'s only pacman
+  query is `pacman -Q kdecoration`, unaffected by `kwin-fusion` providing `kwin`, and that
+  decoration and navigation mismatch notes point to the full repository).
 * **The capabilities** are asked of the running compositor, because a version string does
   not tell the fork from stock KWin (both say 6.8.2). After an update, the session can still
   run the previous KWin until the next login:

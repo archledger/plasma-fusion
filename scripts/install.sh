@@ -179,7 +179,7 @@ full_meta_installed() { [ -n "$(pf_installed plasma-fusion-full)" ]; }
 # carries pfN in its pkgver (6.8.4.pf1-157 is 6.8.4). Read as tools/plasma-fusion's profile_lines
 # reads the pin, only for a full set's pkgrel (101 or more), never on a guess; empty otherwise.
 arch_fork_upstream() {
-  afu=$(LC_ALL=C pacman -Q kwin 2>/dev/null | awk '{print $2}' | sed 's/^[0-9]*://' |
+  afu=$(LC_ALL=C pacman -Q kwin 2>/dev/null | awk '$1 == "kwin-fusion" {print $2}' | sed 's/^[0-9]*://' |
     sed -n 's/^\([0-9][0-9]*\(\.[0-9][0-9]*\)\{2,3\}\)\.pf[1-9][0-9]*-\([1-9][0-9]*\)$/\1 \3/p')
   [ -n "$afu" ] && [ "${afu#* }" -ge 101 ] && printf '%s\n' "${afu% *}"
 }
@@ -404,8 +404,9 @@ arch_full_check() {
   for c in pacman-conf pacman-key vercmp gpg; do
     has "$c" || refuse "$c is missing; it comes with pacman, which the full profile needs."
   done
+  has sha256sum || refuse "sha256sum is missing; coreutils is required."
   ac=$TMP/arch conf=$(arch_conf) s=$FULL_ARCH_SECTION
-  { mkdir -p "$ac/gnupg" "$ac/db" "$ac/cache" && chmod 700 "$ac/gnupg"; } ||
+  { mkdir -p "$ac/gnupg" "$ac/db/sync" "$ac/cache" && chmod 700 "$ac/gnupg"; } ||
     refuse "cannot make the scratch root in $TMP."
 
   # The key: one primary key, the pinned one (pacman-key --add would add every key in the block).
@@ -421,8 +422,10 @@ arch_full_check() {
   [ -n "$repos" ] || refuse "pacman-conf finds no repository in $conf."
   first=$(printf '%s\n' "$repos" | head -n 1)
   if printf '%s\n' "$repos" | grep -qxF -- "$s"; then
-    # Kept only as the installer would write it: first (a stock kwin upgrade in an earlier
+    # Kept only as the installer would write it: once, first (a stock kwin upgrade in an earlier
     # repository wins over the fork's replacement), this server, and no SigLevel of its own.
+    [ "$(printf '%s\n' "$repos" | grep -cxF -- "$s")" = 1 ] ||
+      refuse "$conf defines [$s] more than once; keep one section before every other repository, then run this again."
     [ "$first" = "$s" ] ||
       refuse "$conf has a [$s] section after [$first]: the full profile's section goes before every other repository, or a stock kwin upgrade wins over the fork. Move it first, then run this again."
     srv=$(pacman-conf --config "$ac/pacman.conf.old" -r "$s" Server 2>/dev/null)
@@ -475,8 +478,14 @@ arch_full_check() {
   if printf '%s\n' "$earlier" | grep -qx 'system=arch' &&
     ! printf '%s\n' "$earlier" | grep -qx 'complete=1'; then
     ! printf '%s\n' "$earlier" | grep -qx 'key=added' || ARCH_KEY_REC=added
-    ! printf '%s\n' "$earlier" | grep -qx 'section=added' || ARCH_SECTION_REC=added
-    ARCH_FIRST_BACKUP=$(printf '%s\n' "$earlier" | sed -n 's/^pacman_conf_backup=//p' | head -n 1)
+    if [ "$ARCH_SECTION_STATE" = present ] &&
+      printf '%s\n' "$earlier" | grep -qx 'section=added'; then
+      ARCH_SECTION_REC=added
+      b=$(printf '%s\n' "$earlier" | sed -n 's/^pacman_conf_backup=//p' | head -n 1)
+      if [ -n "$b" ] && $SUDO test -f "$b" 2>/dev/null; then
+        ARCH_FIRST_BACKUP=$b
+      fi
+    fi
     say "an earlier --full stopped before it installed; its record stays: key $ARCH_KEY_REC, section $ARCH_SECTION_REC${ARCH_FIRST_BACKUP:+, the backup $ARCH_FIRST_BACKUP}"
   fi
 
@@ -535,7 +544,7 @@ arch_full_check() {
     arch_dep_split "$c"
     have=$(awk -v n="$AV_NAME" '$1 == "pf-plan" && $2 == n { print $3; exit }' "$ac/plan")
     [ -n "$have" ] ||
-      have=$(LC_ALL=C pacman -Q "$AV_NAME" 2>/dev/null | awk -v n="$AV_NAME" '$1 == n { print $2 }')
+      have=$(arch_pm -Q "$AV_NAME" 2>/dev/null | awk -v n="$AV_NAME" '$1 == n { print $2 }')
     [ -n "$have" ] || continue
     [ -z "$AV_OP" ] || arch_ver_holds "$have" "$AV_OP" "$AV_BOUND" || continue
     case $AV_OP in
@@ -563,36 +572,51 @@ arch_misfit() {
 # C2) stays, complete=1 only once installed.
 arch_full_swap() {
   ac=$TMP/arch conf=$(arch_conf) rdir=$TEST_ROOT/var/lib/plasma-fusion rf=$(full_restore_file)
-  undo=
-  cmp -s "$conf" "$ac/pacman.conf.old" || refuse "$conf changed while it was checked; run this again."
+  undo='' arch_backup_missing=0
+  s_now=$(sha256sum <"$conf" 2>/dev/null)
+  s_old=$(sha256sum <"$ac/pacman.conf.old" 2>/dev/null)
+  [ -n "$s_now" ] && [ "$s_now" = "$s_old" ] ||
+    refuse "$conf changed while it was checked; run this again."
   stock=$(LC_ALL=C pacman -Q kwin 2>/dev/null | awk '$1 == "kwin" { print $2 }')
   say "recording the stock KWin (${stock:-none}) and what --full adds, for the way back"
   { $SUDO mkdir -p "$rdir" &&
-    printf '%s\n' \
-      "# Plasma Fusion full profile on Arch: the system before install.sh --full (complete=1: it installed)" \
-      system=arch "kwin=$stock" "key=$ARCH_KEY_REC" "section=$ARCH_SECTION_REC" |
-    $SUDO tee "$rf" >/dev/null; } ||
+    {
+      printf '%s\n' \
+        "# Plasma Fusion full profile on Arch: the system before install.sh --full (complete=1: it installed)" \
+        system=arch "kwin=$stock" "key=$ARCH_KEY_REC" "section=$ARCH_SECTION_REC"
+      if [ "$ARCH_SECTION_STATE" = present ]; then
+        printf 'pacman_conf_backup=%s\n' "$ARCH_FIRST_BACKUP"
+      fi
+    } | $SUDO tee "$rf" >/dev/null; } ||
     die "could not write the restore record $rf; nothing else was changed."
   # The undo commands take off what the installer added, an interrupted run's share included.
-  [ "$ARCH_KEY_REC" != added ] || undo="  sudo pacman-key --delete $ARCH_KEY_FP"
+  if [ "$ARCH_SECTION_STATE" = present ] && [ "$ARCH_SECTION_REC" = added ]; then
+    if [ -n "$ARCH_FIRST_BACKUP" ]; then
+      undo="  sudo cp $ARCH_FIRST_BACKUP $conf"
+    else
+      arch_backup_missing=1
+    fi
+  fi
+  if [ "$ARCH_KEY_STATE" = present ] && [ "$ARCH_KEY_REC" = added ]; then
+    undo="${undo:+$undo
+}  sudo pacman-key --delete $ARCH_KEY_FP"
+  fi
   if [ "$ARCH_KEY_STATE" = added ]; then
     $SUDO pacman-key --add - <"$ac/key.asc" >&2 ||
       arch_full_undo "pacman-key could not add the full profile's repository key; pacman.conf and the packages are unchanged."
+    undo="${undo:+$undo
+}  sudo pacman-key --delete $ARCH_KEY_FP"
   fi
   # Again where pacman had it: a run that stopped after --add left it unsigned.
   $SUDO pacman-key --lsign-key "$ARCH_KEY_FP" >&2 ||
     arch_full_undo "pacman-key could not sign the repository key $ARCH_KEY_FP; pacman.conf and the packages are unchanged."
-  if [ -n "$ARCH_FIRST_BACKUP" ]; then
-    backup=$ARCH_FIRST_BACKUP
-  else
+  if [ "$ARCH_SECTION_STATE" = added ]; then
     backup=$($SUDO mktemp "$rdir/pacman.conf.XXXXXX") && $SUDO cp -- "$conf" "$backup" ||
       arch_full_undo "could not back up $conf in $rdir; it is unchanged."
-  fi
-  printf 'pacman_conf_backup=%s\n' "$backup" | $SUDO tee -a "$rf" >/dev/null ||
-    arch_full_undo "could not add the backup's path to the record $rf; $conf is unchanged."
-  [ "$ARCH_SECTION_REC" != added ] || undo="  sudo cp $backup $conf${undo:+
+    printf 'pacman_conf_backup=%s\n' "$backup" | $SUDO tee -a "$rf" >/dev/null ||
+      arch_full_undo "could not add the backup's path to the record $rf; $conf is unchanged."
+    undo="  sudo cp $backup $conf${undo:+
 $undo}"
-  if [ "$ARCH_SECTION_STATE" = added ]; then
     $SUDO cp -- "$ac/pacman.conf.new" "$conf" ||
       arch_full_undo "could not write the full profile's section into $conf."
     say "added [$FULL_ARCH_SECTION] to $conf, as its first repository (the old file: $backup)"
@@ -630,6 +654,9 @@ arch_full_undo() {
   if [ -n "$undo" ]; then
     say "To take off what --full added (or fix the cause and run --full again):"
     printf '%s\n' "$undo" >&2
+  fi
+  if [ "${arch_backup_missing:-0}" = 1 ]; then
+    say "Note: the earlier run's backup of $(arch_conf) is missing; remove [$FULL_ARCH_SECTION] from $(arch_conf) by hand to undo it."
   fi
   die "The record $(full_restore_file) stays, without complete=1."
 }

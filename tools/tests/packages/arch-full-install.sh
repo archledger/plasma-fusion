@@ -67,16 +67,21 @@ gpg --armor --export "$FP" "$OTHER_FP" >"$W/two-keys.asc"
 chmod 644 "$W/key.asc" "$W/two-keys.asc"
 
 # The fake session: busctl answers the running KWin, plasma-fusion logs and answers its version.
+# diffutils is not in Arch base, so shadow cmp on the installer's PATH to ensure it never calls cmp.
 mkdir -p "$W/bin"
+printf '%s\n' '#!/bin/sh' 'echo "cmp: not installed" >&2' 'exit 127' >"$W/bin/cmp"
 printf '%s\n' '#!/bin/sh' 'echo "s \"KWin version: 6.8.4\nQt Version: 6.12.1\""' >"$W/bin/busctl"
 # shellcheck disable=SC2016 # the fake's own expansions
 printf '%s\n' '#!/bin/sh' "printf '%s\n' \"plasma-fusion \$*\" >>$W/fake.log" \
   '[ "$1" = version ] && echo 0.9.1' 'exit 0' >"$W/bin/plasma-fusion"
-chmod 755 "$W/bin/busctl" "$W/bin/plasma-fusion"
+chmod 755 "$W/bin/cmp" "$W/bin/busctl" "$W/bin/plasma-fusion"
 # pacman-key as the installer meets it through sudo (secure_path puts /usr/local/bin first).
+# Sentinel files $W/fail-add and $W/fail-lsign simulate failures at those steps.
 # shellcheck disable=SC2016 # the wrapper's own expansions
-printf '%s\n' '#!/bin/sh' "printf '%s\n' \"\$*\" >>$SPY" 'exec /usr/bin/pacman-key "$@"' \
-  >/usr/local/bin/pacman-key
+printf '%s\n' '#!/bin/sh' "printf '%s\n' \"\$*\" >>$SPY" \
+  "[ -e $W/fail-add ] && case \" \$* \" in *' --add '*) exit 1 ;; esac" \
+  "[ -e $W/fail-lsign ] && case \" \$* \" in *' --lsign-key '*) exit 1 ;; esac" \
+  'exec /usr/bin/pacman-key "$@"' >/usr/local/bin/pacman-key
 chmod 755 /usr/local/bin/pacman-key
 
 # The packages. POOL holds every package a check offers or installs, made once by pkg.
@@ -156,7 +161,8 @@ cp -a /var/lib/pacman/local "$W/snap/local"
 reset() {
   gpgconf --homedir "$GPGDIR" --kill all >/dev/null 2>&1 || true
   rm -rf -- "$GPGDIR" /var/lib/pacman/local /var/lib/plasma-fusion /var/cache/pacman/pkg/* \
-    /var/lib/pacman/sync/* /var/lib/pacman/db.lck /usr/share/plasma-fusion
+    /var/lib/pacman/sync/* /var/lib/pacman/db.lck /usr/share/plasma-fusion \
+    "$W/fail-add" "$W/fail-lsign"
   cp -a "$W/snap/gnupg" "$GPGDIR"
   cp -a "$W/snap/local" /var/lib/pacman/local
   cp -a "$W/snap/pacman.conf" /etc/pacman.conf
@@ -321,7 +327,7 @@ check_unsatisfied_refuses() {
   state "$W/s4"
   inst "$W/o4" --full --yes
   rc 3 "$W/o4"
-  said "$W/o4" "plasma-desktop" "Nothing was changed."
+  said "$W/o4" "plasma-desktop" "series ahead" "wait for its release" "Nothing was changed."
   unchanged "$W/s4"
   no_record
   no_key_added
@@ -363,7 +369,8 @@ check_wrong_key_refuses() {
   said "$W/o6c" "pacman-key --init"
   unchanged "$W/s6c"
   no_record
-  [ ! -s "$SPY" ] || fail "pacman-key ran without a key of the keyring's own: $(paste -sd';' "$SPY")"
+  [ ! -s "$SPY" ] ||
+    fail "pacman-key ran without a key of the keyring's own: $(paste -sd';' "$SPY")"
 }
 
 # Review Focus 1: the section goes directly before the first repository, past [options], a
@@ -400,8 +407,8 @@ check_section_goes_before_core() {
   no_record
 }
 
-# Review Focus 2: an identical section is kept; another Server, or the section after the
-# repositories it must come before, is refused with nothing changed.
+# Review Focus 2: an identical section is kept; another Server, a duplicate section, a SigLevel
+# line, or the section after the repositories it must come before, is refused with nothing changed.
 check_existing_section() {
   reset || return 1
   conf "$(section)"$'\n\n'
@@ -410,6 +417,8 @@ check_existing_section() {
   rc 0 "$W/o8" || return 1
   cmp -s "$W/before8" /etc/pacman.conf || fail "an identical section was changed"
   complete_record added present
+  [ -z "$(field pacman_conf_backup)" ] ||
+    fail "present section created a backup: $(field pacman_conf_backup)"
   full_installed
   reset || return 1
   conf "$(section "file://$W/repo/elsewhere")"$'\n\n'
@@ -427,12 +436,34 @@ check_existing_section() {
   said "$W/o8c" "[$SECTION]"
   unchanged "$W/s8c"
   no_record
+  # Duplicate [$SECTION]: first identical, second later with another Server.
+  reset || return 1
+  { cat "$W/options"; section; repo core; repo extra; section "file://$W/repo/elsewhere"; } \
+    >/etc/pacman.conf
+  state "$W/s8d"
+  inst "$W/o8d" --full --yes
+  rc 3 "$W/o8d"
+  said "$W/o8d" "[$SECTION]" "more than once" "Nothing was changed."
+  unchanged "$W/s8d"
+  no_record
+  # Existing [$SECTION] first, but carrying a SigLevel line of its own.
+  reset || return 1
+  { cat "$W/options"; printf '[%s]\nSigLevel = Never\nServer = %s\n\n' "$SECTION" "$SERVER";
+    repo core; repo extra; } >/etc/pacman.conf
+  state "$W/s8e"
+  inst "$W/o8e" --full --yes
+  rc 3 "$W/o8e"
+  said "$W/o8e" "SigLevel" "Nothing was changed."
+  unchanged "$W/s8e"
+  no_record
 }
 
 # Review Focus 3, as ruled (the plan's ledger): a first run is interrupted after it added the key
-# and the section, before the transaction (another pacman holds the lock). The rerun adds neither
-# again and installs, and its record keeps what the installer added and the first run's backup,
-# the pacman.conf from before the first change: stage 2's way back takes them off.
+# and the section, before the transaction (another pacman holds the lock). A failing --lsign-key on
+# rerun must keep the original backup path and undo commands; a succeeding rerun adds neither again
+# and installs, keeping what the installer added and the first run's backup. A fresh run failing at
+# --add must not suggest --delete; an interrupted rerun whose backup file vanished must not record a
+# backup of the already-modified pacman.conf.
 check_rerun_after_interruption() {
   local b1
   reset && touch /var/lib/pacman/db.lck || return 1
@@ -443,10 +474,22 @@ check_rerun_after_interruption() {
   b1=$(field pacman_conf_backup)
   [ -n "$b1" ] || { fail "the first run's record names no backup"; return 1; }
   rm -f /var/lib/pacman/db.lck
+  # Simulate --lsign-key failing on rerun: record backup and sudo cp undo must stay intact.
+  : >"$W/fail-lsign"
+  inst "$W/o9-lsign" --full --yes
+  rm -f "$W/fail-lsign"
+  rc 1 "$W/o9-lsign" || return 1
+  [ "$(grep -c '^pacman_conf_backup=' "$RECORD")" = 1 ] ||
+    fail "pacman_conf_backup appears $(grep -c '^pacman_conf_backup=' "$RECORD") times after lsign"
+  [ "$(field pacman_conf_backup)" = "$b1" ] ||
+    fail "lsign failure lost backup: got '$(field pacman_conf_backup)', expected '$b1'"
+  said "$W/o9-lsign" "  sudo cp $b1 /etc/pacman.conf" "  sudo pacman-key --delete $FP"
   : >"$SPY"
   inst "$W/o9b" --full --yes
   rc 0 "$W/o9b" || return 1
   complete_record added added
+  [ "$(grep -c '^pacman_conf_backup=' "$RECORD")" = 1 ] ||
+    fail "pacman_conf_backup appears $(grep -c '^pacman_conf_backup=' "$RECORD") times"
   [ "$(field pacman_conf_backup)" = "$b1" ] ||
     fail "the record names the backup $(field pacman_conf_backup), not the first run's $b1"
   cmp -s "$b1" "$W/snap/pacman.conf" || fail "the first run's backup is not the old pacman.conf"
@@ -455,6 +498,48 @@ check_rerun_after_interruption() {
   [ "$(gpg --homedir "$GPGDIR" --no-permission-warning --batch --with-colons --list-keys "$FP" \
     2>/dev/null | grep -c '^pub')" = 1 ] || fail "the key is not in pacman's keyring once"
   key_signed
+  full_installed
+  # Fresh run failing at pacman-key --add must not suggest pacman-key --delete.
+  reset && : >"$W/fail-add" || return 1
+  inst "$W/o9-addfail" --full --yes
+  rm -f "$W/fail-add"
+  rc 1 "$W/o9-addfail" || return 1
+  lacks "$W/o9-addfail" "pacman-key --delete"
+  # Interrupted rerun whose backup file was removed must not back up the already-modified file.
+  reset && touch /var/lib/pacman/db.lck || return 1
+  inst "$W/o9-nobak1" --full --yes
+  rc 1 "$W/o9-nobak1" || return 1
+  rm -f "$(field pacman_conf_backup)"
+  inst "$W/o9-nobak2" --full --yes
+  rc 1 "$W/o9-nobak2" || return 1
+  [ "$(field section)" = added ] || fail "missing-backup rerun lost section=added"
+  [ -z "$(field pacman_conf_backup)" ] ||
+    fail "missing-backup rerun recorded fake backup: $(field pacman_conf_backup)"
+  lacks "$W/o9-nobak2" '^  sudo cp .* /etc/pacman\.conf$'
+  said "$W/o9-nobak2" "backup" "  sudo pacman-key --delete $FP"
+}
+
+# After the user runs the printed undo commands and edits /etc/pacman.conf, a rerun must create a
+# fresh backup of the modified file rather than reusing the pre-undo backup.
+check_rerun_after_undo() {
+  local b1 b2
+  reset && touch /var/lib/pacman/db.lck || return 1
+  inst "$W/o13a" --full --yes
+  rc 1 "$W/o13a" || return 1
+  b1=$(field pacman_conf_backup)
+  rm -f /var/lib/pacman/db.lck
+  undo "$W/o13a" || return 1
+  printf '\n# user edit after undo\n' >>/etc/pacman.conf
+  cp /etc/pacman.conf "$W/after13.conf"
+  inst "$W/o13b" --full --yes
+  rc 0 "$W/o13b" || return 1
+  complete_record added added
+  b2=$(field pacman_conf_backup)
+  [ -n "$b2" ] && [ "$b2" != "$b1" ] ||
+    fail "rerun after undo reused backup '$b2' (old '$b1')"
+  cmp -s "$b2" "$W/after13.conf" || fail "new backup '$b2' does not match modified pacman.conf"
+  grep -qF '# user edit after undo' /etc/pacman.conf ||
+    fail "user edit after undo was lost from /etc/pacman.conf"
   full_installed
 }
 
@@ -513,7 +598,7 @@ check_locked_database_reports() {
 CHECKS=(check_installs_in_one_transaction check_series_ahead_refuses check_behind_passes
   check_unsatisfied_refuses check_conflict_aborts_without_change check_wrong_key_refuses
   check_section_goes_before_core check_existing_section check_rerun_after_interruption
-  check_present_key_recorded_present check_testing_repos_are_judged
+  check_rerun_after_undo check_present_key_recorded_present check_testing_repos_are_judged
   check_locked_database_reports)
 for SH in dash sh; do
   for c in "${CHECKS[@]}"; do

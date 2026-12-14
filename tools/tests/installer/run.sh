@@ -1040,6 +1040,9 @@ for SHNAME in "${shells[@]}"; do
   PROVIDES=kwin=kwin-fusion VERSIONS="plasma-workspace=6.8.4 plasma-fusion=0.9.1 plasma-fusion-full=0.9.1 kwin-fusion=+6.8.4.pf1-3" \
     KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- update --dry-run
   expect "a fork pkgrel below a full set's is not stripped" [ "$RC" = 3 ]
+  PROVIDES=kwin=kwin-custom VERSIONS="plasma-workspace=6.8.4 plasma-fusion=0.9.1 plasma-fusion-full=0.9.1 kwin-custom=+6.8.4.pf1-157" \
+    KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- update --dry-run
+  expect "another provider with a .pf version is not read as kwin-fusion" [ "$RC" = 3 ]
   # full_arch_already_full: --full on a full Arch machine says so and runs nothing
   PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 \
     EXTRA_ENV="$S68 PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" $AUR -- --full --yes
