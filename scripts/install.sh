@@ -396,7 +396,8 @@ arch_dep_split() {
 # behind passes, one whose Plasma would move outside the set's series is refused. Print mode skips
 # conflicts (pacman 7.1), so the metapackage's versioned conflicts are compared with vercmp here.
 # It also checks the embedded key, and where the section would go. It refuses (exit 3, nothing
-# changed) or sets ARCH_KEY_STATE and ARCH_SECTION_STATE (added or present) and leaves
+# changed) or sets ARCH_KEY_STATE and ARCH_SECTION_STATE (added or present: what this run does),
+# ARCH_KEY_REC, ARCH_SECTION_REC and ARCH_FIRST_BACKUP (what the record says, below), and leaves
 # arch_full_swap the checked key and the new pacman.conf.
 arch_full_check() {
   say "checking the full profile against this system in a scratch pacman root (nothing changes)"
@@ -462,6 +463,21 @@ arch_full_check() {
     ARCH_KEY_STATE=present
   else
     ARCH_KEY_STATE=added
+  fi
+  # What the record says (ARCH_KEY_REC, ARCH_SECTION_REC) is what the installer added, which an
+  # interrupted --full (its record without complete=1) may have done already: the key and section
+  # are then present, yet still the installer's to take off (the way back, stage 2), and its
+  # backup stays the pacman.conf from before the first change (ARCH_FIRST_BACKUP). A complete
+  # record on a system without the full profile is no interrupted run: this run records afresh.
+  ARCH_KEY_REC=$ARCH_KEY_STATE ARCH_SECTION_REC=$ARCH_SECTION_STATE ARCH_FIRST_BACKUP=
+  earlier=$(full_record_lines) ||
+    refuse "sudo cannot read the restore record $(full_restore_file) of an earlier --full, which says what that run added."
+  if printf '%s\n' "$earlier" | grep -qx 'system=arch' &&
+    ! printf '%s\n' "$earlier" | grep -qx 'complete=1'; then
+    ! printf '%s\n' "$earlier" | grep -qx 'key=added' || ARCH_KEY_REC=added
+    ! printf '%s\n' "$earlier" | grep -qx 'section=added' || ARCH_SECTION_REC=added
+    ARCH_FIRST_BACKUP=$(printf '%s\n' "$earlier" | sed -n 's/^pacman_conf_backup=//p' | head -n 1)
+    say "an earlier --full stopped before it installed; its record stays: key $ARCH_KEY_REC, section $ARCH_SECTION_REC${ARCH_FIRST_BACKUP:+, the backup $ARCH_FIRST_BACKUP}"
   fi
 
   # The scratch root. SigLevel Never: it only resolves; the real transaction checks signatures.
@@ -542,8 +558,9 @@ arch_misfit() {
 # --full's changes on Arch, after arch_full_check, in the design's order: the restore record, the
 # key, a backup of pacman.conf and the section, then one pacman -Syu --noconfirm transaction, which
 # takes pacman's defaults: yes to replacing stock packages, no to removing a conflicting one, so an
-# unexpected conflict stops it with no package changed. A failure says what this run added and
-# how to take it off; the record (for the way back, C2) stays, complete=1 only once installed.
+# unexpected conflict stops it with no package changed. A failure says what the installer added
+# (an interrupted earlier run's share too) and how to take it off; the record (for the way back,
+# C2) stays, complete=1 only once installed.
 arch_full_swap() {
   ac=$TMP/arch conf=$(arch_conf) rdir=$TEST_ROOT/var/lib/plasma-fusion rf=$(full_restore_file)
   undo=
@@ -553,24 +570,29 @@ arch_full_swap() {
   { $SUDO mkdir -p "$rdir" &&
     printf '%s\n' \
       "# Plasma Fusion full profile on Arch: the system before install.sh --full (complete=1: it installed)" \
-      system=arch "kwin=$stock" "key=$ARCH_KEY_STATE" "section=$ARCH_SECTION_STATE" |
+      system=arch "kwin=$stock" "key=$ARCH_KEY_REC" "section=$ARCH_SECTION_REC" |
     $SUDO tee "$rf" >/dev/null; } ||
     die "could not write the restore record $rf; nothing else was changed."
+  # The undo commands take off what the installer added, an interrupted run's share included.
+  [ "$ARCH_KEY_REC" != added ] || undo="  sudo pacman-key --delete $ARCH_KEY_FP"
   if [ "$ARCH_KEY_STATE" = added ]; then
-    undo="  sudo pacman-key --delete $ARCH_KEY_FP"
     $SUDO pacman-key --add - <"$ac/key.asc" >&2 ||
       arch_full_undo "pacman-key could not add the full profile's repository key; pacman.conf and the packages are unchanged."
   fi
   # Again where pacman had it: a run that stopped after --add left it unsigned.
   $SUDO pacman-key --lsign-key "$ARCH_KEY_FP" >&2 ||
     arch_full_undo "pacman-key could not sign the repository key $ARCH_KEY_FP; pacman.conf and the packages are unchanged."
-  backup=$($SUDO mktemp "$rdir/pacman.conf.XXXXXX") && $SUDO cp -- "$conf" "$backup" ||
-    arch_full_undo "could not back up $conf in $rdir; it is unchanged."
+  if [ -n "$ARCH_FIRST_BACKUP" ]; then
+    backup=$ARCH_FIRST_BACKUP
+  else
+    backup=$($SUDO mktemp "$rdir/pacman.conf.XXXXXX") && $SUDO cp -- "$conf" "$backup" ||
+      arch_full_undo "could not back up $conf in $rdir; it is unchanged."
+  fi
   printf 'pacman_conf_backup=%s\n' "$backup" | $SUDO tee -a "$rf" >/dev/null ||
     arch_full_undo "could not add the backup's path to the record $rf; $conf is unchanged."
-  if [ "$ARCH_SECTION_STATE" = added ]; then
-    undo="  sudo cp $backup $conf${undo:+
+  [ "$ARCH_SECTION_REC" != added ] || undo="  sudo cp $backup $conf${undo:+
 $undo}"
+  if [ "$ARCH_SECTION_STATE" = added ]; then
     $SUDO cp -- "$ac/pacman.conf.new" "$conf" ||
       arch_full_undo "could not write the full profile's section into $conf."
     say "added [$FULL_ARCH_SECTION] to $conf, as its first repository (the old file: $backup)"
@@ -602,7 +624,7 @@ $undo}"
   say "$FULL_ARCH_WARNING"
   say "This installer has no way back to stock KWin on Arch yet: it arrives before the public Arch release of the full profile."
 }
-# WHY: stop, with the commands that take off what this --full run added (arch_full_swap's undo).
+# WHY: stop, with the commands that take off what --full added (arch_full_swap's undo).
 arch_full_undo() {
   say "$1"
   if [ -n "$undo" ]; then

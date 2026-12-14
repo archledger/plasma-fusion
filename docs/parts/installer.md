@@ -176,8 +176,12 @@ fails:
 
 1. The installer's restore record, `/var/lib/plasma-fusion/full-restore.txt`, for the way back:
    a `#` line, `system=arch`, `kwin=` the stock `kwin`'s version (empty without one), `key=` and
-   `section=` (`added`, or `present` where pacman.conf or the keyring had them before this run),
-   then `pacman_conf_backup=` and, last, `complete=1` once the profile is installed.
+   `section=` (`added`, or `present` where pacman.conf or the keyring had them before the
+   installer), then `pacman_conf_backup=` and, last, `complete=1` once the profile is installed.
+   A rerun after an interrupted `--full` (a record without `complete=1`) keeps that record's
+   `added` values and its backup, the `pacman.conf` from before the first change, so that the way
+   back still takes off what the first run added; a complete record on a system without the full
+   profile is no interrupted run, and the new run records afresh.
 2. The repository's key, checked against its pinned fingerprint before anything (`ARCH_KEY_FP`,
    docs/RELEASING.md): `pacman-key --add -` unless pacman has it, then `--lsign-key` (again where
    pacman had it: a run that stopped after `--add` left it unsigned).
@@ -195,7 +199,7 @@ fails:
    upgraded with it, as with any `-Syu`.
 5. If pacman fails and no package changed (the installer compares `pacman -Q` before and after),
    the record stays without `complete=1`, and the installer prints the commands that take off what
-   this run added: `sudo cp <backup> /etc/pacman.conf` and `sudo pacman-key --delete
+   the record says it added: `sudo cp <backup> /etc/pacman.conf` and `sudo pacman-key --delete
    <fingerprint>`. Where packages did change (a failure while committing), it says so and names
    `sudo pacman -Syu plasma-fusion-full`.
 6. On success it verifies the result (`pacman -Qq kwin` answers `kwin-fusion`, the seven are full
@@ -411,9 +415,11 @@ no package changed and the printed undo commands restoring `pacman.conf` and the
 fingerprint, a second key or a keyring without a key of its own refused before `pacman-key`; the
 section's place past `[options]`, a commented-out section and an `Include`, and a first repository
 only an `Include` brings in refused; an existing section kept, or refused with another server or in
-another place; a rerun after a stopped run; a testing repository judged; and pacman's lock held by
-another pacman (11 checks, each under dash and sh, 2026-12-14). The `packages` workflow's
-`arch-full` job runs it.
+another place; a rerun after a run stopped once the key and section were added, whose record keeps
+`key=added`, `section=added` and the first run's backup, and its control, a key present before
+any run recorded as `present` (also past a complete old record); a testing repository judged; and
+pacman's lock held by another pacman (12 checks, each under dash and sh, 2026-12-14). The
+`packages` workflow's `arch-full` job runs it.
 
 The release-test VMs (docs/RELEASING.md) run it for real on Fedora 44, Arch, Ubuntu 26.10, KDE neon
 and Debian testing, with the channels served from the test host.

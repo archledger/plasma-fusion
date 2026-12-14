@@ -429,29 +429,59 @@ check_existing_section() {
   no_record
 }
 
-# Review Focus 3: a first run added the key and stopped before trusting it; the second run adds
-# neither the key nor the section again and installs. Then a run the transaction stopped: the
-# next one goes on from the key and section it left.
+# Review Focus 3, as ruled (the plan's ledger): a first run is interrupted after it added the key
+# and the section, before the transaction (another pacman holds the lock). The rerun adds neither
+# again and installs, and its record keeps what the installer added and the first run's backup,
+# the pacman.conf from before the first change: stage 2's way back takes them off.
 check_rerun_after_interruption() {
-  reset && /usr/bin/pacman-key --add "$W/key.asc" >/dev/null 2>&1 || return 1
-  inst "$W/o9" --full --yes
-  rc 0 "$W/o9" || return 1
-  [ "$(field key)" = present ] || fail "the record says key=$(field key)"
-  no_key_added
-  has "$SPY" "--lsign-key $FP"
-  key_signed
-  full_installed
+  local b1
   reset && touch /var/lib/pacman/db.lck || return 1
-  inst "$W/o9b" --full --yes
-  rc 1 "$W/o9b" || return 1
+  inst "$W/o9" --full --yes
+  rc 1 "$W/o9" || return 1
+  [ "$(field key) $(field section)" = "added added" ] ||
+    fail "the first run's record says key=$(field key) section=$(field section)"
+  b1=$(field pacman_conf_backup)
+  [ -n "$b1" ] || { fail "the first run's record names no backup"; return 1; }
   rm -f /var/lib/pacman/db.lck
   : >"$SPY"
-  inst "$W/o9c" --full --yes
-  rc 0 "$W/o9c" || return 1
-  complete_record present present
+  inst "$W/o9b" --full --yes
+  rc 0 "$W/o9b" || return 1
+  complete_record added added
+  [ "$(field pacman_conf_backup)" = "$b1" ] ||
+    fail "the record names the backup $(field pacman_conf_backup), not the first run's $b1"
+  cmp -s "$b1" "$W/snap/pacman.conf" || fail "the first run's backup is not the old pacman.conf"
   no_key_added
-  [ "$(grep -c "^\[$SECTION\]" /etc/pacman.conf)" = 1 ] || fail "the section is there twice"
+  [ "$(grep -c "^\[$SECTION\]" /etc/pacman.conf)" = 1 ] || fail "the section is not there once"
+  [ "$(gpg --homedir "$GPGDIR" --no-permission-warning --batch --with-colons --list-keys "$FP" \
+    2>/dev/null | grep -c '^pub')" = 1 ] || fail "the key is not in pacman's keyring once"
+  key_signed
   full_installed
+}
+
+# The control: where pacman had the key before any installer run, the record says key=present.
+# The rerun's rule takes no complete record for an interrupted run's: one left on a system without
+# the full profile (here saying key=added) changes nothing in what this run records.
+check_present_key_recorded_present() {
+  local how
+  for how in fresh after-complete-record; do
+    reset && /usr/bin/pacman-key --add "$W/key.asc" >/dev/null 2>&1 || return 1
+    if [ "$how" = after-complete-record ]; then
+      mkdir -p /var/lib/plasma-fusion
+      printf '%s\n' '# an old run' system=arch kwin=6.8.4-1 key=added section=added \
+        pacman_conf_backup=/var/lib/plasma-fusion/pacman.conf.old complete=1 >"$RECORD"
+    fi
+    inst "$W/o12-$how" --full --yes
+    rc 0 "$W/o12-$how" || return 1
+    complete_record present added
+    [ "$(field pacman_conf_backup)" != /var/lib/plasma-fusion/pacman.conf.old ] ||
+      fail "$how: the record names the old record's backup"
+    cmp -s "$(field pacman_conf_backup)" "$W/snap/pacman.conf" ||
+      fail "$how: the backup is not the old pacman.conf"
+    no_key_added
+    has "$SPY" "--lsign-key $FP"
+    key_signed
+    full_installed
+  done
 }
 
 # Review Focus 4: the user's testing repository is judged, as their next -Syu uses it.
@@ -483,7 +513,8 @@ check_locked_database_reports() {
 CHECKS=(check_installs_in_one_transaction check_series_ahead_refuses check_behind_passes
   check_unsatisfied_refuses check_conflict_aborts_without_change check_wrong_key_refuses
   check_section_goes_before_core check_existing_section check_rerun_after_interruption
-  check_testing_repos_are_judged check_locked_database_reports)
+  check_present_key_recorded_present check_testing_repos_are_judged
+  check_locked_database_reports)
 for SH in dash sh; do
   for c in "${CHECKS[@]}"; do
     BAD=0
