@@ -349,10 +349,21 @@ def make_artifact_record(
     }
 
 
-def _quiet_handler(directory: Path):
+def _quiet_handler(directory: Path, redirects: dict[str, str] | None = None):
+    table = redirects if redirects is not None else {}
+
     class QuietHandler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(directory), **kwargs)
+
+        def do_GET(self):
+            req_path = self.path.split("?", 1)[0]
+            if req_path in table:
+                self.send_response(302)
+                self.send_header("Location", table[req_path])
+                self.end_headers()
+                return
+            super().do_GET()
 
         def log_message(self, format, *args):
             pass
@@ -450,7 +461,10 @@ class FullLaneToolTest(unittest.TestCase):
 
         self.serve_dir = self.root / "serve"
         self.serve_dir.mkdir()
-        self.httpd = ThreadedHTTPServer(("127.0.0.1", 0), _quiet_handler(self.serve_dir))
+        self.redirects: dict[str, str] = {}
+        self.httpd = ThreadedHTTPServer(
+            ("127.0.0.1", 0), _quiet_handler(self.serve_dir, self.redirects)
+        )
         self.addCleanup(self.httpd.shutdown)
         self.addCleanup(self.httpd.server_close)
         thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
@@ -1111,6 +1125,42 @@ class FullLaneToolTest(unittest.TestCase):
             "--out", str(self.root / "out-live-db-mismatch"),
         ), code=1)
 
+        # GitHub Releases returns 302 redirects to CDN URLs carrying query strings.
+        for asset in ("set.json", "plasma-fusion-full.db", "plasma-fusion-full.db.sig"):
+            self.redirects[f"/live-redir/{asset}"] = (
+                f"{self.base_url}/live-extra-candidate/{asset}"
+                "?X-Amz-Algorithm=AWS4-HMAC-SHA256&token=abc#frag"
+            )
+        out_redir = self.root / "out-live-redir"
+        res_redir = self._run(
+            "verify-live", "--server", f"{self.base_url}/live-redir",
+            "--set", "101", "--repo-root", str(self.checkout), "--allow-local-url",
+            "--out", str(out_redir),
+        )
+        self.assertEqual(res_redir.returncode, 0, res_redir.stderr + res_redir.stdout)
+
+        # Even with --allow-local-url, redirects must reject file:// and non-loopback http://,
+        # and user-supplied --server must still reject query strings or fragments.
+        self.redirects["/live-redir-file/set.json"] = (
+            self.serve_dir / "live-extra-candidate/set.json"
+        ).as_uri()
+        self._assert_rejected(self._run(
+            "verify-live", "--server", f"{self.base_url}/live-redir-file",
+            "--repo-root", str(self.checkout), "--allow-local-url",
+            "--out", str(self.root / "out-live-redir-file"),
+        ), code=1, hint="file://")
+        self.redirects["/live-redir-http/set.json"] = "http://example.invalid/set.json?x=1"
+        self._assert_rejected(self._run(
+            "verify-live", "--server", f"{self.base_url}/live-redir-http",
+            "--repo-root", str(self.checkout), "--allow-local-url",
+            "--out", str(self.root / "out-live-redir-http"),
+        ), code=1, hint="https")
+        self._assert_rejected(self._run(
+            "verify-live", "--server", f"{self.base_url}/live-extra-candidate?q=1",
+            "--repo-root", str(self.checkout), "--allow-local-url",
+            "--out", str(self.root / "out-live-server-query"),
+        ), code=2, hint="query")
+
     def test_verify_installed_passes_with_whole_set_qt_and_debug_exemption(self):
         manifest = make_manifest(set_num=103, target="extra")
         self._populate_candidate("inst-cand", manifest, "plasma-fusion-full-candidates")
@@ -1245,6 +1295,30 @@ class FullLaneToolTest(unittest.TestCase):
                 out.append(line)
             (g / "qi-packages.txt").write_text("\n".join(out) + "\n")
 
+        def m_unpinned_qt_base_on_pf(g, _p, _b):
+            lines = (g / "qi-packages.txt").read_text().splitlines()
+            out, in_pf = [], False
+            for line in lines:
+                if line.startswith("Name            : "):
+                    in_pf = line.endswith(" : plasma-fusion")
+                out.append(line)
+                if in_pf and line.strip() == "qt6-declarative":
+                    out.append("                  qt6-base")
+            (g / "qi-packages.txt").write_text("\n".join(out) + "\n")
+
+        def m_unpinned_qt_decl_on_full(g, _p, _b):
+            lines = (g / "qi-packages.txt").read_text().splitlines()
+            out, in_full, added = [], False, False
+            for line in lines:
+                if line.startswith("Name            : "):
+                    in_full = line.endswith(" : plasma-fusion-full")
+                out.append(line)
+                if in_full and line.startswith("Depends On      : "):
+                    out.append("                  qt6-declarative")
+                    added = True
+            self.assertTrue(added)
+            (g / "qi-packages.txt").write_text("\n".join(out) + "\n")
+
         def m_wrong_qt_version(g, _p, _b):
             txt = (g / "qi-packages.txt").read_text().replace(
                 "qt6-base=6.12.1", "qt6-base=6.12.10", 1
@@ -1330,6 +1404,8 @@ class FullLaneToolTest(unittest.TestCase):
             ("stray_non_debug_pkg", m_stray_pkg, False),
             ("missing_qt_pin_compiled", m_missing_qt_pin_compiled, False),
             ("missing_qt_base_compiled", m_missing_qt_base_compiled, False),
+            ("unpinned_qt_base_on_pf", m_unpinned_qt_base_on_pf, False),
+            ("unpinned_qt_decl_on_full", m_unpinned_qt_decl_on_full, False),
             ("wrong_qt_version", m_wrong_qt_version, False),
             ("missing_kwin_plasma_dep", m_missing_kwin_plasma_dep, False),
             ("unheld_group_member", m_unheld_group_member, False),
@@ -1429,15 +1505,24 @@ class FullLaneToolTest(unittest.TestCase):
 
         call_log.unlink()
         desc_140 = "x" * 140
+        target_with_qf = (
+            "https://github.com/archledger/plasma-fusion/actions/runs/123/job/456"
+            "?attempt=1#step:4:1"
+        )
         res_fed = self._run(
             "post-status",
             "--context", "full-profile/fedora",
             "--state", "success",
             "--description", desc_140,
+            "--target-url", target_with_qf,
             "--target", t1,
         )
         self.assertEqual(res_fed.returncode, 0, res_fed.stderr + res_fed.stdout)
-        self.assertEqual(len(call_log.read_text(encoding="utf-8").splitlines()), 1)
+        fed_calls = [
+            json.loads(line) for line in call_log.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertEqual(len(fed_calls), 1)
+        self.assertIn(f"target_url={target_with_qf}", fed_calls[0])
 
         call_log.unlink()
         invalid_invocations = [

@@ -834,25 +834,33 @@ def _kill_gpg_daemons(home: Path) -> None:
         pass
 
 
-def _is_allowed_url(url: str, allow_local: bool, require_https_only: bool = False) -> str:
+def _is_allowed_url(
+    url: str,
+    allow_local: bool,
+    require_https_only: bool = False,
+    allow_file: bool | None = None,
+    allow_query_fragment: bool = False,
+) -> str:
+    if allow_file is None:
+        allow_file = allow_local
     if any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in url):
         raise UsageError(f"invalid URL {url!r}: control characters or whitespace")
     parsed = urllib.parse.urlsplit(url)
-    if parsed.query or parsed.fragment:
+    if not allow_query_fragment and (parsed.query or parsed.fragment):
         raise UsageError(f"URL must not carry query or fragment: {url!r}")
     if parsed.scheme == "https":
-        if not parsed.netloc or parsed.username or parsed.password:
+        if not parsed.netloc or not parsed.hostname or parsed.username or parsed.password:
             raise UsageError(f"invalid https URL: {url!r}")
-        return url.rstrip("/")
+        return url if allow_query_fragment else url.rstrip("/")
     if not require_https_only and allow_local:
         if parsed.scheme == "http":
             host = (parsed.hostname or "").lower()
             if host in ("127.0.0.1", "localhost", "::1") and not (
                 parsed.username or parsed.password
             ):
-                return url.rstrip("/")
+                return url if allow_query_fragment else url.rstrip("/")
             raise UsageError(f"http:// requires https:// except local loopback: {url!r}")
-        if parsed.scheme == "file":
+        if allow_file and parsed.scheme == "file":
             if parsed.netloc not in ("", "localhost") or not parsed.path:
                 raise UsageError(f"invalid file:// URL: {url!r}")
             return url.rstrip("/")
@@ -872,7 +880,12 @@ def fetch_bytes(url: str, allow_local: bool) -> bytes:
 
     class CheckedRedirectHandler(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
-            _is_allowed_url(newurl, allow_local)
+            _is_allowed_url(
+                newurl,
+                allow_local,
+                allow_file=False,
+                allow_query_fragment=True,
+            )
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
     opener = urllib.request.build_opener(CheckedRedirectHandler)
@@ -1551,7 +1564,7 @@ def _check_qt_pins(
             if dep.name not in modules:
                 continue
             if not dep.op:
-                if compiled:
+                if not (pkg_name == "plasma-fusion" and dep.name == "qt6-declarative"):
                     qt_errors.append(f"{pkg_name}: unpinned Qt dependency {dep_text}")
                 continue
             want = built_against[dep.name]
@@ -1982,7 +1995,13 @@ def cmd_post_status(args: argparse.Namespace) -> int:
 
     target_url: str | None = args.target_url
     if target_url is not None:
-        _is_allowed_url(target_url, allow_local=False, require_https_only=True)
+        _is_allowed_url(
+            target_url,
+            allow_local=False,
+            require_https_only=True,
+            allow_file=False,
+            allow_query_fragment=True,
+        )
 
     raw_targets = [item for group in args.target for item in group]
     if not raw_targets:
