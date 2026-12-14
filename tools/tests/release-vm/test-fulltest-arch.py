@@ -800,7 +800,7 @@ def write_full_set(manifest, is_update=False):
         rec_text = "system=arch\nkwin=6.8.4-1\nkey=added\nsection=added\ncomplete=1\n"
         if state.get("record_hidden") and fault != "record-readable":
             (root / ".hidden-restore.txt").write_text(rec_text, encoding="utf-8")
-            rec.write_text("", encoding="utf-8")
+            rec.write_text(rec_text, encoding="utf-8")
             rec.chmod(0o000)
         else:
             rec.write_text(rec_text, encoding="utf-8")
@@ -1197,7 +1197,8 @@ if "sudo install -d -m 0700 /var/lib/plasma-fusion" in ssh_str:
 
 if "cat /var/lib/plasma-fusion/full-restore.txt" in ssh_str:
     rec = root / "var/lib/plasma-fusion/full-restore.txt"
-    if rec.is_file() and os.access(rec, os.R_OK):
+    hidden = state.get("record_hidden") and fault != "record-readable"
+    if rec.is_file() and not hidden and os.access(rec, os.R_OK):
         print("readable")
     else:
         print("hidden")
@@ -1583,6 +1584,24 @@ class FulltestArchTest(unittest.TestCase):
         self.catalog[f"{db_name}={url}"] = manifest
         return url
 
+    @staticmethod
+    def _build_no_gh_bin(
+        dest: Path, search_dirs: tuple[str, ...] = ("/usr/bin", "/bin")
+    ) -> Path:
+        shutil.rmtree(dest, ignore_errors=True)
+        dest.mkdir(parents=True)
+        for sys_dir in search_dirs:
+            sdir = Path(sys_dir)
+            if not sdir.is_dir():
+                continue
+            for entry in sdir.iterdir():
+                if entry.name == "gh":
+                    continue
+                target = dest / entry.name
+                if not target.exists() and not target.is_symlink():
+                    target.symlink_to(entry)
+        return dest
+
     def _run_lane(
         self,
         args: list[str],
@@ -1590,6 +1609,7 @@ class FulltestArchTest(unittest.TestCase):
         env_extra: dict[str, str] | None = None,
         allow_local_url: bool = True,
         include_gh: bool = True,
+        fallback_dirs: tuple[str, ...] = ("/usr/bin", "/bin"),
     ):
         groot = self._reset_guest_root()
         for artifact in ("calls", "gh-calls.jsonl"):
@@ -1606,7 +1626,8 @@ class FulltestArchTest(unittest.TestCase):
             gh_bin = self.home / "bin/gh"
             if gh_bin.exists():
                 gh_bin.unlink()
-            path_val = f"{self.home / 'bin'}:/usr/bin:/bin"
+            no_gh_bin = self._build_no_gh_bin(self.home / "no-gh-bin", fallback_dirs)
+            path_val = f"{self.home / 'bin'}:{no_gh_bin}"
         else:
             gh_bin = self.home / "bin/gh"
             if not gh_bin.exists():
@@ -1991,6 +2012,22 @@ class FulltestArchTest(unittest.TestCase):
                 self.assertEqual(self.calls, [])
                 self.assertEqual(self._status_posts(), [])
                 self.assertFalse((self.home / "results").exists())
+
+        with self.subTest(preflight="missing_gh_excluded_from_system_dir"):
+            fake_usr_bin = self.home / "fake-usr-bin"
+            fake_usr_bin.mkdir()
+            fake_gh = fake_usr_bin / "gh"
+            fake_gh.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_gh.chmod(0o755)
+            res = self._run_lane(
+                ["arch", "fresh", "--server", good_url, "--post-status"],
+                include_gh=False,
+                fallback_dirs=(str(fake_usr_bin), "/usr/bin", "/bin"),
+            )
+            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+            self.assertEqual(self.calls, [])
+            self.assertEqual(self._status_posts(), [])
+            self.assertFalse((self.home / "results").exists())
 
         # Pre-arming runtime faults stop VM, preserve overlay, and post ZERO statuses.
         pre_arm_faults = (
