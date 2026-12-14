@@ -1,0 +1,33 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# A fake gh for arch-repo-alive-test.sh. It answers exactly the two reads arch-repo-alive.sh makes
+# and nothing else, so a changed query fails the test instead of reaching GitHub. Each call is
+# appended to FAKE_GH_LOG.
+#   FAKE_GH_STATE  watch.yml's state, or "error" for an API failure
+#   FAKE_GH_RUN    the newest successful run's updated_at, empty for none, or "error"
+set -euo pipefail
+printf '%s\n' "$*" >>"$FAKE_GH_LOG"
+workflow=repos/archledger/plasma-fusion-full-arch/actions/workflows/watch.yml
+answer() {  # VALUE: "error" fails as gh does on an HTTP error; anything else is the --jq result
+  if [ "$1" = error ]; then
+    echo "HTTP 502: Bad Gateway (https://api.github.com/$2)" >&2
+    exit 1
+  fi
+  [ -z "$1" ] || printf '%s\n' "$1"
+}
+if [ $# -eq 4 ] && [ "$1" = api ] && [ "$3" = --jq ]; then
+  case "$2|$4" in
+    "$workflow|.state")
+      answer "$FAKE_GH_STATE" "$2"
+      exit 0
+      ;;
+    "$workflow/runs?branch=main&status=success&per_page=1|.workflow_runs[0].updated_at // empty")
+      answer "$FAKE_GH_RUN" "$2"
+      exit 0
+      ;;
+  esac
+fi
+echo "fake gh: unexpected call: gh $*" >&2
+exit 97

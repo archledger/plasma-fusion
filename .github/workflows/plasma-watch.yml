@@ -6,6 +6,11 @@
 # Plasma Fusion is tested on (packaging/tested-versions.txt). When Fedora has a newer one, an issue
 # labelled plasma-update says which, so the update is tested before the dnf hold on the test
 # machines is lifted. The issue is updated, not repeated, while it stays open.
+#
+# The arch-repo job checks that the full profile's Arch repository is still watched: its hourly
+# watch (archledger/plasma-fusion-full-arch, watch.yml) reports its own failures there, but not
+# that it stopped running (tools/checks/arch-repo-alive.sh). It keeps one issue labelled arch-repo
+# here, the same way, and closes it once the watch runs again or a maintainer has paused it.
 
 name: plasma-watch
 
@@ -112,5 +117,65 @@ jobs:
             if [ "$old" != "$REPORT" ]; then
               gh issue edit "$number" --title "$TITLE" --body "$REPORT"
               gh issue comment "$number" --body "The versions in Fedora 44 changed; the table above is current."
+            fi
+          fi
+
+  arch-repo:
+    name: "Arch repository watch"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # the one arch-repo issue in this repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/checks/arch-repo-alive.sh
+          sparse-checkout-cone-mode: false
+
+      # The watch's repository is public: this job's token reads its workflow and runs, and writes
+      # issues only here.
+      - name: Open, update or close the arch-repo issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WATCH_REPO: archledger/plasma-fusion-full-arch
+        run: |
+          set -euo pipefail
+          status=0
+          line=$(tools/checks/arch-repo-alive.sh "$WATCH_REPO") || status=$?
+          printf '%s\n' "$line" | tee -a "$GITHUB_STEP_SUMMARY"
+          case $status in 0|1) ;; *) exit "$status" ;; esac
+          gh label create arch-repo --color d93f0b \
+            --description "The Arch repository's watch stopped running" --force >/dev/null
+          number=$(gh issue list --label arch-repo --state open --limit 1 --json number \
+            --jq '.[0].number // empty')
+          if [ "$status" = 0 ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "Cleared: $line."
+            fi
+            exit 0
+          fi
+          title="The Arch repository's watch stopped: $line"
+          body=$(printf '%s\n' \
+            "The watch of the full profile's Arch repository (\`watch.yml\` in $WATCH_REPO)" \
+            "is not running: **$line**." \
+            "" \
+            "It reports its own failures as issues in its repository; a watch that no longer runs" \
+            "reports nothing, so this issue does. Its runs:" \
+            "https://github.com/$WATCH_REPO/actions/workflows/watch.yml." \
+            "If GitHub disabled it (\`disabled_inactivity\`), a maintainer enables it again:" \
+            "\`gh workflow enable watch.yml -R $WATCH_REPO\`. If its runs fail, its own" \
+            "\`arch-repo\` issues say why. A watch a maintainer paused (\`disabled_manually\`) is" \
+            "no alarm: this issue closes itself once the watch runs again or is paused" \
+            "(docs/full-profile.md, docs/parts/ci.md).")
+          if [ -z "$number" ]; then
+            gh issue create --title "$title" --label arch-repo --body "$body"
+          else
+            old=$(gh issue view "$number" --json body --jq .body)
+            if [ "$old" != "$body" ]; then
+              gh issue edit "$number" --title "$title" --body "$body"
+              gh issue comment "$number" --body "The reason changed; the text above is current."
             fi
           fi
