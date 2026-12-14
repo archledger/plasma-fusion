@@ -1354,6 +1354,7 @@ apply_changes() {
 
 declare -A TESTED=() CUR=()
 TESTED_STATE=missing TESTED_LOCK='' TESTED_TOOL='' TESTED_UNTESTED='' TESTED_DB=rpm VERS_STATE='' VERS_FAKED=0 VERS_ASKED='' STAMP=''
+KWIN_FUSION=0
 load_tested() {
   local line fmt='' end='' p
   [ -f "$GATE/tested" ] || { TESTED_STATE=missing; return; }
@@ -1428,12 +1429,13 @@ db_stamp() {
 cache_list() {
   if [ "$DB" = rpm ]; then REPLY="${PACKAGES[*]} $QUERY_FORMAT"; else REPLY="${PACKAGES[*]} $DB"; fi
   case $DB in
-    pacman) REPLY+=" kwin-fusion" ;; # Older caches missed the provider.
+    # Older caches missed the provider, then did not keep whether it is kwin-fusion.
+    pacman) REPLY+=" kwin-fusion provider" ;;
     dpkg | nix) REPLY+=" complete-scan" ;; # Older caches could hold partial results.
   esac
 }
 read_cache() {
-  local line stamp='' list='' end='' db=rpm p
+  local line stamp='' list='' end='' db=rpm p provider=''
   [ -f "$GATE/cache" ] || return 1
   declare -A got=()
   while IFS= read -r line || [ -n "$line" ]; do
@@ -1441,6 +1443,7 @@ read_cache() {
       db=*) db=${line#db=} ;;
       stamp=*) stamp=${line#stamp=} ;;
       list=*) list=${line#list=} ;;
+      provider=*) provider=${line#provider=} ;;
       "pkg "*=*)
         p=${line#pkg }
         [[ ${p%%=*} =~ $NAME_RE ]] && [ -z "${got[${p%%=*}]+set}" ] || return 1
@@ -1456,17 +1459,20 @@ read_cache() {
   [ "$list" = "$REPLY" ] || return 1
   for p in "${PACKAGES[@]}"; do [ -n "${got[$p]-}" ] || return 1; CUR[$p]=${got[$p]}; done
   STAMP=$stamp
+  KWIN_FUSION=0
+  if [ "$provider" = kwin-fusion ]; then KWIN_FUSION=1; fi
   return 0
 }
 # CUR from the first package database that knows one of its packages: VERS_STATE ok, with DB,
 # PACKAGES and STAMP that database's. A timeout or forced kill ends the search; a tool that
 # cannot run (timeout's 125-127) or crashes is passed over. VERS_ASKED
 # names the databases asked ("rpm", "rpm and pacman"; empty: none is installed or has packages).
+# KWIN_FUSION 1: pacman's kwin is kwin-fusion, the full profile's KWin on Arch.
 query_versions() {
-  local db prog out rc line n v p vs sorted asked=()
+  local db prog out rc line n v p vs sorted fusion asked=()
   local fork='^([0-9]+(\.[0-9]+){2,3})\.pf[1-9][0-9]*-([1-9][0-9]*)$'
   declare -A got=()
-  VERS_STATE=unknown VERS_ASKED='' STAMP=''
+  VERS_STATE=unknown VERS_ASKED='' STAMP='' KWIN_FUSION=0
   for db in "${DBS[@]}"; do
     db_tool "$db" || continue
     prog=$REPLY
@@ -1490,7 +1496,7 @@ query_versions() {
     # rpm and pacman query named packages and report missing ones with a nonzero exit.
     # A failed whole-database scan might have omitted another installed KWin version.
     case $db in dpkg | nix) [ "$rc" = 0 ] || return 1 ;; esac
-    got=()
+    got=() fusion=0
     while IFS= read -r line; do
       case $db in
         rpm) [[ $line == *=* ]] || continue; n=${line%%=*} v=${line#*=} ;;
@@ -1502,7 +1508,7 @@ query_versions() {
             # Only the full repository's provider has a fork suffix and set pkgrel (stamp.sh).
             n=kwin
             if [[ $v =~ $fork ]] && [ "${BASH_REMATCH[3]}" -ge 101 ] 2>/dev/null; then
-              v=${BASH_REMATCH[1]}
+              v=${BASH_REMATCH[1]} fusion=1
             else
               v=unknown
             fi
@@ -1539,7 +1545,7 @@ query_versions() {
       fi
       CUR[$p]=$v
     done
-    VERS_STATE=ok
+    VERS_STATE=ok KWIN_FUSION=$fusion
     return 0
   done
   return 1
@@ -1555,6 +1561,7 @@ current_versions() {
     { printf 'format=%s\n' "$FORMAT"
       [ "$DB" = rpm ] || printf 'db=%s\n' "$DB"
       printf 'stamp=%s\nlist=%s\n' "$STAMP" "$REPLY"
+      [ "$KWIN_FUSION" = 0 ] || printf 'provider=kwin-fusion\n'
       for p in "${PACKAGES[@]}"; do printf 'pkg %s=%s\n' "$p" "${CUR[$p]}"; done
       printf 'end=1\n'; } >"$GATE/cache.tmp" 2>/dev/null && mv -f "$GATE/cache.tmp" "$GATE/cache"
   fi
@@ -1640,7 +1647,9 @@ join_and() {
 # Frameworks update (kf_at_least: a later release runs the build). A rebuild cannot port the style
 # to another major version. For Qt the advice follows the package database. The AUR builds on this
 # machine; as in the pacman hook, name the style's own package because an AUR helper may install
-# only the split packages it is given. Copr rebuilds the packages after a Qt update
+# only the split packages it is given. A pacman machine whose kwin is kwin-fusion runs the full
+# profile, whose repository builds the parts: a system update brings the build. Copr rebuilds the
+# packages after a Qt update
 # (docs/parts/ci.md); no other channel promises a build, so the others say only what is needed. Two
 # installed Qt versions at once (Debian binaries of one source mid-upgrade, or two in a Nix closure)
 # never match one build, and no single version is the one to build for.
@@ -1669,9 +1678,15 @@ style_way() {
     # A Qt mismatch skips the KConfig probe and the range check on the recorded major.
     REPLY="a compatible KDE Frameworks"
     [ "$STYLE_KF_MAJOR" -ge 0 ] 2>/dev/null && REPLY+=" $STYLE_KF_MAJOR.x"
-    REPLY+=" release with a plain version number is installed and ${one}plasma-fusion-style"
-    REPLY+=" is rebuilt for $target"
-    REPLY+=" (for example yay -S --rebuild plasma-fusion-style)"
+    REPLY+=" release with a plain version number is installed and ${one}"
+    if [ "$KWIN_FUSION" = 1 ]; then
+      # The full profile: its repository builds the parts, and its builds carry no rebuild hook.
+      REPLY+="the full profile's repository has plasma-fusion-style built for $target"
+      REPLY+=" (update with sudo pacman -Syu)"
+    else
+      REPLY+="plasma-fusion-style is rebuilt for $target"
+      REPLY+=" (for example yay -S --rebuild plasma-fusion-style)"
+    fi
   elif [ "$DB" = rpm ] && [ -z "$one" ]; then
     REPLY="a Plasma Fusion update built for $target"
   else

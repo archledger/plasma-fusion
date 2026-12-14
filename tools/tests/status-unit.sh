@@ -11,7 +11,9 @@
 #   4. the full profile: the pin and the fork tag from the metapackage's record;
 #   5. the full profile with the session still on the KWin from before: the note to log in again;
 #   6. the full profile under another Plasma: the note that names both versions; an Arch pin
-#      only loses its fork suffix for the comparison when it agrees with the tag;
+#      only loses its fork suffix for the comparison when it agrees with the tag; an Arch pin
+#      brings the installer's warning about pacman's offer to remove the metapackage, and only
+#      an Arch pin does;
 #   7. an answer that never reaches the journal: said, and the support information still read;
 #   8. no KWin on the session bus: as outside a session;
 #   9. the probe KWin is given reads the properties and the function ADR 0001 names;
@@ -161,9 +163,20 @@ echo "$v"
 EOF
 cat >"$BIN/pacman" <<'EOF'
 #!/bin/bash
-v=$(cat "$T/kdecoration-pacman" 2>/dev/null) || exit 1
-[ -n "$v" ] || exit 1
-echo "kdecoration $v"
+printf '%s\n' "$*" >>"$T/pacman.calls"
+case $* in
+  '-Q kwin')
+    if [ -e "$T/kwin-pacman" ]; then
+      cat "$T/kwin-pacman"
+      exit 0
+    fi
+    exit 1 ;;
+  '-Q kdecoration')
+    v=$(cat "$T/kdecoration-pacman" 2>/dev/null) || exit 1
+    [ -n "$v" ] || exit 1
+    echo "kdecoration $v" ;;
+  *) exit 1 ;;
+esac
 EOF
 cat >"$BIN/dpkg-query" <<'EOF'
 #!/bin/bash
@@ -208,7 +221,7 @@ dbnone() { rm -rf "$ROOTFS"; mkdir -p "$ROOTFS"; }
 run() { # MODE [KWIN VERSION]: the command's output in OUT
   echo "$1" >"$T/mode"
   echo "${2:-6.8.2}" >"$T/kwin"
-  rm -f "$T/journal" "$T/busctl.calls" "$T/unloaded" "$T/nonce" "$T/probe.qml"
+  rm -f "$T/journal" "$T/busctl.calls" "$T/unloaded" "$T/nonce" "$T/probe.qml" "$T/pacman.calls"
   OUT=$(bash "$CLI" status 2>&1) || { bad "status exits 0 ($1)"; OUT=; }
 }
 # The session's KWin, for the process the bus names: a process of this test, started now.
@@ -327,6 +340,94 @@ record 6.8.4.pf1-157 v6.8.4-pf1
 echo kwin=6.8.5.pf1-157 >>"$SHARE/plasma-fusion/full-profile"
 run fork 6.8.4
 has "6b conflicting pins are not a match" "the full profile pins KWin"
+record
+
+# 6c. On Arch, pacman -Syu can offer to remove the metapackage once Arch moves past the set: status
+# says to answer no, in the installer's own words (both files define FULL_ARCH_WARNING).
+warning_of() { sed -n "s/^FULL_ARCH_WARNING='\(.*\)'\$/\1/p" "$1"; }
+WARNING=$(warning_of "$TOP/scripts/install.sh")
+if [ -n "$WARNING" ] && [ "$(warning_of "$CLI")" = "$WARNING" ]; then
+  ok "6c status and the installer have one warning text"
+else
+  bad "6c status and the installer have one warning text ('$(warning_of "$CLI")' and '$WARNING')"
+fi
+WARNING=${WARNING:-no FULL_ARCH_WARNING in scripts/install.sh}
+record 6.8.4.pf1-157 v6.8.4-pf1
+run fork 6.8.4
+has "6c an Arch full profile says what not to answer" "  note: $WARNING"
+record 6.8.4.pf1-100 v6.8.4-pf1
+run fork 6.8.4
+hasnot "6c pkgrel below 101 does not print the Arch full warning" "Remove plasma-fusion-full"
+record
+run fork
+hasnot "6c a Fedora full profile does not" "Remove plasma-fusion-full"
+record none
+run fork
+hasnot "6c nor the stock profile" "Remove plasma-fusion-full"
+
+# 6d. On an Arch full-profile machine: status's only pacman query is pacman -Q kdecoration
+# (never kwin), kwin-fusion providing kwin does not affect the kdecoration check, and compiled-part
+# mismatch notes point to the full profile's repository instead of "rebuild that package".
+REPO_ADVICE="the full profile's repository rebuilds the parts (update with sudo pacman -Syu once a matching set is published)"
+record 6.8.4.pf1-157 v6.8.4-pf1
+dbev pacman
+mkdir -p "$ROOTFS/var/lib/pacman/local/kwin-fusion-6.8.4.pf1-157"
+echo 'kwin-fusion 6.8.4.pf1-157' >"$T/kwin-pacman"
+echo '6.8.4-1' >"$T/kdecoration-pacman"
+built decoration kdecoration=6.8.3 qt=6.12.1
+built navigation kwin=6.8.3 qt=6.12.1
+run fork 6.8.4
+if [ "$(cat "$T/pacman.calls" 2>/dev/null)" = "-Q kdecoration" ]; then
+  ok "6d status's only pacman query is pacman -Q kdecoration"
+else
+  bad "6d status's only pacman query is pacman -Q kdecoration (got: $(paste -sd';' "$T/pacman.calls" 2>/dev/null))"
+fi
+has "6d decoration mismatch names repository rebuild" \
+  "  note: the decoration part was built against 6.8.3, the installed KDecoration is 6.8.4: $REPO_ADVICE"
+has "6d navigation mismatch names repository rebuild" \
+  "  note: the navigation part was built against 6.8.3, KWin is 6.8.4: $REPO_ADVICE"
+hasnot "6d no 'rebuild that package' on Arch full profile" "rebuild that package"
+hasnot "6d no AUR helper hint on Arch full profile" "yay"
+built decoration kdecoration=6.8.4 qt=6.12.1
+built navigation kwin=6.8.4 qt=6.12.1
+run fork 6.8.4
+if [ "$(cat "$T/pacman.calls" 2>/dev/null)" = "-Q kdecoration" ]; then
+  ok "6d matching kdecoration still queries only pacman -Q kdecoration"
+else
+  bad "6d matching kdecoration still queries only pacman -Q kdecoration"
+fi
+hasnot "6d kwin-fusion providing kwin leaves matching kdecoration quiet" \
+  "the decoration part was built against"
+hasnot "6d matching navigation stays quiet" "the navigation part was built against"
+# pkgrel below 101 is not a full-repository set: no full-repository advice or warning.
+record 6.8.4.pf1-100 v6.8.4-pf1
+built decoration kdecoration=6.8.3 qt=6.12.1
+built navigation kwin=6.8.3 qt=6.12.1
+run fork 6.8.4
+hasnot "6d pkgrel below 101 gives no Arch full repository advice" \
+  "the full profile's repository rebuilds the parts"
+has "6d pkgrel below 101 keeps default decoration rebuild note" \
+  "  note: the decoration part was built against 6.8.3, the installed KDecoration is 6.8.4: update or rebuild that package"
+has "6d pkgrel below 101 keeps default navigation rebuild note" \
+  "  note: the navigation part was built against 6.8.3, KWin is 6.8.4: update or rebuild that package"
+# Stock Arch and Fedora full profile keep "update or rebuild that package".
+record none
+run stock 6.8.4
+has "6d stock Arch keeps 'update or rebuild that package' for decoration" \
+  "  note: the decoration part was built against 6.8.3, the installed KDecoration is 6.8.4: update or rebuild that package"
+has "6d stock Arch keeps 'update or rebuild that package' for navigation" \
+  "  note: the navigation part was built against 6.8.3, KWin is 6.8.4: update or rebuild that package"
+record
+dbev rpm
+echo 6.8.4 >"$T/kdecoration-rpm"
+run fork 6.8.4
+has "6d Fedora full keeps 'update or rebuild that package' for decoration" \
+  "  note: the decoration part was built against 6.8.3, the installed KDecoration is 6.8.4: update or rebuild that package"
+has "6d Fedora full keeps 'update or rebuild that package' for navigation" \
+  "  note: the navigation part was built against 6.8.3, KWin is 6.8.4: update or rebuild that package"
+nobuilt
+dbnone
+rm -f "$T"/kdecoration-* "$T/kwin-pacman"
 record
 
 # 7. the probe's answer never reaches the journal

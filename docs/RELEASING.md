@@ -13,7 +13,8 @@ Arch repository key: `1F324F69214A9DCCCDD8B33857056F29967C6E0E`
 The Arch full-profile repository uses a separate Ed25519 signing key. Its public key,
 `.github/arch-repo-signing-key.asc`, must match `keys/plasma-fusion-full-arch.asc` in
 `archledger/plasma-fusion-full-arch` byte for byte. Check both fingerprints before a trial.
-For rotation or revocation, follow that repository's README and update both pins together.
+For rotation or revocation, follow that repository's README and update both pins together, with
+the installer's copy (`ARCH_KEY_ASC` and `ARCH_KEY_FP` in `scripts/install.sh`).
 
 ## 1. Prepare (pull request)
 

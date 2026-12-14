@@ -37,7 +37,7 @@ per-user step is `plasma-fusion setup` (`tools/device/fusion-config.sh`; not own
 | `packaging/tested-plasma.txt` | the Plasma series this version was tested with (`6.7` and `6.8`); the login check records no other series as tested (gate.md) |
 | `packaging/fedora/plasma-fusion.spec` | the Fedora spec Copr builds (`.packit.yaml`) |
 | `packaging/arch/PKGBUILD` | the AUR package (split: `plasma-fusion` any, the compiled parts x86_64), from the signed tag. A pacman hook checks build records after `kwin`, `kdecoration`, `qt6-base` or `kconfig` updates. When it recommends a rebuild, use the split package it names (`yay -S --rebuild plasma-fusion-navigation`, for example). The widget style needs plain Qt and KConfig release numbers and a compatible KDE Frameworks series. Rebuilding the style cannot change the installed libraries' version strings or port it to another major series ([widget style](style-cpp.md), "Version rule"; tests: `tools/tests/packages/arch-hook-unit.sh`, `arch.sh`). The AUR `pkgrel` stays at or below 99, below the full repository's builds of the same packages (101 and above). The AUR recipe never names the fork package or uses `replaces` (`arch-full-stamp.sh` checks both). The full repository builds the same file stamped (`stamp.sh plasma-fusion`, below), without the hook |
-| `.github/arch-repo-signing-key.asc` | the full profile's Arch repository public key. `tools/tests/packages/arch-repo-key.sh` requires one armored public export matching the fingerprint in `docs/RELEASING.md`, distinct from the release key. The [repository trial](release-tests.md#arch-repository-trial) checks the candidate database signature with it before trusting it in the guest |
+| `.github/arch-repo-signing-key.asc` | the full profile's Arch repository public key. `tools/tests/packages/arch-repo-key.sh` requires one armored public export matching the fingerprint in `docs/RELEASING.md`, distinct from the release key, and the installer's copy (`ARCH_KEY_ASC` and `ARCH_KEY_FP` in `scripts/install.sh`) to match it byte for byte. The [repository trial](release-tests.md#arch-repository-trial) checks the candidate database signature with it before trusting it in the guest |
 | `packaging/arch/kwin-fusion.PKGBUILD` | the fork's KWin for the full profile's Arch repository: archledger/plasma-fusion-full-arch builds it as a set with Plasma Fusion, separate from the AUR. The fork's dependencies follow Arch's own `kwin` (`arch-full-stamp.sh` compares them with `pacman -Si kwin`); it provides, conflicts with and replaces `kwin`, so one transaction swaps Arch's KWin for the fork; the pf sequence is part of `pkgver` (`6.8.4.pf1`), so a new tag of the same upstream version compares newer. Every build stamps it first (`stamp.sh kwin-fusion`, below) |
 | `packaging/arch/plasma-fusion-full.PKGBUILD` | the full profile's metapackage for that repository, never the AUR (`arch=(any)`, no install scriptlet): stamped for each set (`stamp.sh full`, below), it depends on the seven Plasma Fusion packages at exactly `pkgver-R` and on `kwin-fusion` at its exact version, holds Arch's `plasma` group in the series (versioned dependencies and conflicts) and installs the record `share/plasma-fusion/full-profile` (`kwin=`, `tag=`), as Fedora's metapackage does. Those pins replace `IgnorePkg`: pacman refuses an update that would break the set |
 | `packaging/arch/full-repo/pins.sh --kwin-pkgbuild FILE --pf-pkgbuild FILE --gate FILE` | a set's pins, printed as the manifest's `{"pins": …, "built_against": …}`, from the recipes' `.SRCINFO` and the build root's sync databases (`pacman -Si`, `pacman -Sgq plasma`; nothing installed): Qt's version and the `qt6-*` modules kwin-fusion and the compiled packages depend on; plasma-workspace's version and its series bounds; Arch's `plasma` group, each member with its version and epoch; the members kwin-fusion bounds (`plasma_deps`), those the metapackage bounds (`plasma_held_depends`: what the set depends on, plus `plasma_watched`, the login check's `DB_PACKAGES[pacman]` names read as text from `--gate`) and those it holds by a conflict (`plasma_held_conflicts`: the rest but `kwin`); each compiled package's sonames (`so`); the versions built against. Exits 2 without a `plasma` group, with a member outside plasma-workspace's series (judged without its epoch), with a Qt module at another version than `qt6-base` (each is pinned at exactly `qt`), or when the login check watches a package outside the group |
@@ -51,7 +51,10 @@ Each compiled part installs `share/plasma-fusion/built-against/<part>`. `plasma-
 compares the navigation build with the installed KWin (`kwin_wayland --version`) and the
 decoration build with the installed KDecoration. These upstream versions can move independently
 on the full profile (#194). Rebuild notes here and in the AUR pacman hook describe the packages
-on disk. The [login check](gate.md) reports what it switched off separately in `status`.
+on disk; on an Arch full-profile machine (a `full-profile` record whose `kwin=` pin has a full-set
+`pkgrel` of 101 or higher), decoration and navigation mismatch notes point to the full profile's
+repository (`sudo pacman -Syu` once a matching set is published) instead of advising a local package
+rebuild. The [login check](gate.md) reports what it switched off separately in `status`.
 
 * **Decoration:** a KDecoration mismatch is a reason to rebuild, but the login check does
   not require an exact patch match. `plasma-fusion update` can restore the compiled title
@@ -97,7 +100,13 @@ its system (`tools/tests/packages/`); ci.md.
   `6.8.4`. The Arch suffix is removed only for a full set's release (101 or higher) and a
   matching tag (`v6.8.4-pf1` here). A fourth upstream component counts. If the versions differ,
   a note names both. On Arch, check that KWin and Plasma Fusion come from the same full
-  profile set. Only Fedora's Copr profile supports `install.sh --full-restore`.
+  profile set. Only Fedora's Copr profile supports `install.sh --full-restore`. A pin in
+  Arch's form with a full set's `pkgrel` (101 or higher), which only Arch's metapackage writes,
+  adds `note: If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a
+  matching set.`: the installer's `FULL_ARCH_WARNING` in the same words (installer.md, "On Arch";
+  `status-unit.sh` case 6c compares the two texts, and case 6d checks that `status`'s only pacman
+  query is `pacman -Q kdecoration`, unaffected by `kwin-fusion` providing `kwin`, and that
+  decoration and navigation mismatch notes point to the full repository).
 * **The capabilities** are asked of the running compositor, because a version string does
   not tell the fork from stock KWin (both say 6.8.2). After an update, the session can still
   run the previous KWin until the next login:

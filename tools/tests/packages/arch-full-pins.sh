@@ -69,25 +69,7 @@ else
   trap 'rm -rf "$W"' EXIT
 fi
 PKGDIR=$(cd "$PKGDIR" && pwd)
-ROOT=$W/root # the temporary root every pacman call below uses
-
-# mkpkg DIR NAME VERSION ARCH [LINE...]: DIR/NAME-VERSION-ARCH.pkg.tar.zst, a package of one
-# .PKGINFO and no files: NAME at VERSION ([EPOCH:]PKGVER-PKGREL), with each LINE ("depend = …",
-# "provides = …", "conflict = …", "replaces = …") as makepkg writes them.
-mkpkg() {
-  local dir=$1 name=$2 version=$3 arch=$4 t
-  shift 4
-  t=$(mktemp -d -p "$W")
-  {
-    printf '%s\n' "pkgname = $name" "pkgbase = $name" "pkgver = $version" \
-      "pkgdesc = $name, metadata only (arch-full-pins.sh)" "builddate = 0" \
-      "packager = arch-full-pins.sh" "size = 0" "arch = $arch"
-    if [ $# -gt 0 ]; then printf '%s\n' "$@"; fi
-  } >"$t/.PKGINFO"
-  bsdtar --zstd -cf "$dir/$name-$version-$arch.pkg.tar.zst" -C "$t" .PKGINFO ||
-    { rm -rf -- "$t"; return 1; }
-  rm -rf -- "$t"
-}
+ROOT=$W/root # the temporary root every pacman call below uses (and publish's, arch-full-lib.sh)
 
 # Each name's Provides in the sync databases, loaded once (load_provides) and read from the map, so
 # a reader in a subshell needs no pacman call. A name the databases lack provides nothing.
@@ -331,22 +313,7 @@ EOF
 pm() { # pacman in the temporary root; a question gets its default answer
   pacman --root "$ROOT" --dbpath "$ROOT/var/lib/pacman" --config "$W/pacman.conf" "$@" </dev/null
 }
-# publish REPO [FILE...]: repository REPO (fullset or arch-next) holds the packages FILE... alone.
-# The root's copy of its database goes, so the next -Sy reads it anew: pacman fetches a file://
-# database only when it is newer than its copy, to the second, and a check republishes within one.
-publish() {
-  local r=$W/repo/$1 db=$1 f
-  shift
-  rm -rf -- "$r" && mkdir -p -- "$r" || { fail "[$db] could not be made"; return 1; }
-  for f in "$@"; do ln -s -- "$f" "$r/" || { fail "[$db] could not be made"; return 1; }; done
-  if [ $# -gt 0 ]; then
-    repo-add -q "$r/$db.db.tar.gz" "$r"/*.pkg.tar.* || { fail "repo-add [$db] failed"; return 1; }
-  elif ! repo-add -q "$r/$db.db.tar.gz" >/dev/null 2>&1; then # it warns: an empty database
-    fail "repo-add [$db] failed"
-    return 1
-  fi
-  rm -f -- "$ROOT/var/lib/pacman/sync/$db.db"
-}
+# publish (arch-full-lib.sh) makes [fullset] and [arch-next], the repositories here.
 # offer NAME=VERSION...: [arch-next] offers those packages alone, metadata only, without depends.
 offer() {
   local s d

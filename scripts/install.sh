@@ -10,7 +10,9 @@
 #   ... | sh -s -- --dry-run          check everything, print the plan, change nothing
 #   ... | sh -s -- --full             Fedora: the full profile - the seven packages with the pinned
 #                                    KWin fork from its own Copr repository (ADR 0001); without
-#                                    it, a fresh install there asks which profile (Enter: stock)
+#                                    it, a fresh install there asks which profile (Enter: stock).
+#                                    Arch, where a release offers it: the same from its signed
+#                                    pacman repository, in one pacman -Syu
 #   ... | sh -s -- --full-restore     back to stock KWin; the seven packages stay (they run on stock)
 #
 # Channels:
@@ -26,14 +28,15 @@
 # Options: --yes (no question; needed without a terminal), --dry-run, --package-only (packages only,
 # no setup step: SSH, or for other users), --light, --dark, --auto, --keep-layout, --keep-shortcuts
 # (passed to plasma-fusion setup), --insecure-no-sig (release files: HTTPS and SHA256 only), --full
-# (Fedora: the full profile, the pinned KWin fork's own repository), --full-restore (back to stock
-# KWin; the seven packages stay). Exit codes: 0 done or nothing to do, 1 error, 2 usage, 3 refused
-# (nothing changed), 4 declined.
+# (Fedora, and Arch where offered: the full profile, the KWin fork's own repository),
+# --full-restore (back to stock KWin; the seven packages stay). Exit codes: 0 done or nothing to
+# do, 1 error, 2 usage, 3 refused (nothing changed), 4 declined.
 #
 # Integrity: dnf and apt check the Copr and PPA signatures; the AUR package builds the signed git tag;
 # release files are checked against SHA256SUMS, whose signature must verify against the pinned key
 # below (a missing signature stops the installer). Safety: it runs as your user and asks for sudo
-# for the package step only; it checks everything before it asks; it never downgrades the seven
+# for the package step only; it checks everything before it asks (Arch's --full checks its
+# repository with sudo once you agree, before it changes anything); it never downgrades the seven
 # packages (the full profile does replace Fedora's KWin with the pinned fork build, a downgrade
 # while Fedora's is newer, and its plan says so); it installs neither Plasma nor a login screen or
 # boot splash; the whole script is one function, so a truncated download does nothing. Read it first:
@@ -54,6 +57,11 @@ PF_FULL_REPO='@PF_FULL_REPO@'
 # plan names it against the stock KWin where the two upstream versions differ (a downgrade
 # included, #198). Empty when this release names no pin: the plan then says nothing of versions.
 PF_FULL_PIN='@PF_FULL_PIN@'
+# The full profile on Arch: 1 where this release offers --full there; empty, and --full refuses.
+PF_FULL_ARCH='@PF_FULL_ARCH@'
+# Its repository, SECTION=URL: the pacman.conf section and Server line --full adds. A release
+# stamps the live [plasma-fusion-full]; the release tests stamp their candidates section.
+PF_FULL_ARCH_REPO='@PF_FULL_ARCH_REPO@'
 
 REPO=archledger/plasma-fusion
 PKGS="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
@@ -72,6 +80,20 @@ IgIGFQoJCAsCBBYCAwECHgcCF4AACgkQwQuEkr1/MMbFLwD/dg3YhbBk4SFKVTeh
 OVaN4hHNC2WQGSEIxmgWcw+bvokBAKprgT0zy7fyVzO3Za4V8BGaSWypCWCLA4Uv
 PLCYfTcC
 =PsGk
+-----END PGP PUBLIC KEY BLOCK-----'
+# The full profile's Arch repository has its own signing key, pinned (docs/RELEASING.md), for
+# pacman's keyring. tools/tests/packages/arch-repo-key.sh keeps this copy identical to
+# .github/arch-repo-signing-key.asc.
+ARCH_KEY_FP=1F324F69214A9DCCCDD8B33857056F29967C6E0E
+ARCH_KEY_ASC='-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEax3toxYJKwYBBAHaRw8BAQdANzt9vtyA+TIJ6OlGS3fs31WxgzDKT8zMPLzV
+vTUvoIy0K1BsYXNtYSBGdXNpb24gZnVsbCBwcm9maWxlLCBBcmNoIHJlcG9zaXRv
+cnmIkAQTFgoAOBYhBB8yT2khSp3MzdizOFcFbymWfG4OBQJrHe2jAhsDBQsJCAcC
+BhUKCQgLAgQWAgMBAh4BAheAAAoJEFcFbymWfG4O1RwA/06N875BOUBg63E9/AEc
+YykzK0/Fvb8X+gQSL+w/E+LdAP9T6rBcJLeAENFzWHHkasqSq833TrKT1vXIQOj3
+3I2kCQ==
+=YYvO
 -----END PGP PUBLIC KEY BLOCK-----'
 
 say() { printf '[plasma-fusion] %s\n' "$*" >&2; }
@@ -142,12 +164,32 @@ in_plasma_session() {
   [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && has plasma-fusion
 }
 # The fork's KWin alone carries the pf distag (6.8.2-3.fc44.pf3); stock and fork report the same
-# version string, so the distag - not a version comparison - is what tells them apart.
+# version string, so the distag - not a version comparison - is what tells them apart. On Arch the
+# fork is a package of its own, kwin-fusion, which provides kwin: pacman's query of kwin names it.
 kwin_is_fork() {
+  if [ "$LANE" = aur ]; then
+    [ "$(LC_ALL=C pacman -Qq kwin 2>/dev/null)" = kwin-fusion ]
+    return
+  fi
   case $(pkg_evr kwin) in *.pf[0-9]*) return 0 ;; esac
   return 1
 }
 full_meta_installed() { [ -n "$(pf_installed plasma-fusion-full)" ]; }
+# The upstream version of the fork's KWin on Arch, what the running KWin reports: kwin-fusion
+# carries pfN in its pkgver (6.8.4.pf1-157 is 6.8.4). Read as tools/plasma-fusion's profile_lines
+# reads the pin, only for a full set's pkgrel (101 or more), never on a guess; empty otherwise.
+arch_fork_upstream() {
+  afu=$(LC_ALL=C pacman -Q kwin 2>/dev/null | awk '$1 == "kwin-fusion" {print $2}' | sed 's/^[0-9]*://' |
+    sed -n 's/^\([0-9][0-9]*\(\.[0-9][0-9]*\)\{2,3\}\)\.pf[1-9][0-9]*-\([1-9][0-9]*\)$/\1 \3/p')
+  [ -n "$afu" ] && [ "${afu#* }" -ge 101 ] && printf '%s\n' "${afu% *}"
+}
+# This installer has no way back from the full profile on Arch yet: a safe one needs a clean build
+# of the seven packages on stock KWin, which comes before the public Arch release. Until then
+# uninstall and --full-restore change nothing on a full Arch machine and print no manual steps
+# (Fedora's restore never runs there).
+arch_full_no_way_back() {
+  refuse "this system runs the full profile on Arch, and this installer cannot take it back to stock KWin yet: a safe way back needs a clean build of the seven packages, and it arrives before the public Arch release of the full profile."
+}
 full_restore_file() { printf '%s/var/lib/plasma-fusion/full-restore.txt' "$TEST_ROOT"; }
 # Whether the record may be there without this user being able to read it. Its directory can
 # be root's alone: greeter-apply.sh keeps the login screen's backups in it and makes it 0700,
@@ -291,6 +333,359 @@ full_restore_kwin() {
   [ "${1:-}" = uninstall ] || say "The seven Plasma Fusion packages stay installed; they run on stock KWin."
 }
 
+# ---------- the full profile on Arch ----------
+
+# What a full Arch machine is told wherever pacman may ask it (docs/full-profile.md): a set holds
+# Plasma at its series, so Arch's next series conflicts with the metapackage, and pacman's question
+# would take the full profile's bounds away while the fork stays built for the old Plasma.
+FULL_ARCH_WARNING='If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a matching set.'
+arch_conf() { printf '%s/etc/pacman.conf' "$TEST_ROOT"; }
+# The KWin the full profile's steps compare and show: Fedora's EVR (its upstream part counts);
+# on Arch the fork's upstream version, or the stock kwin's.
+full_kwin_version() {
+  if [ "$LANE" = aur ]; then
+    fkv=$(arch_fork_upstream)
+    [ -n "$fkv" ] || fkv=$(pkg_version kwin)
+    printf '%s\n' "$fkv"
+  else
+    pkg_evr kwin
+  fi
+}
+full_kwin_label() {
+  if [ "$LANE" = aur ]; then LC_ALL=C pacman -Q kwin 2>/dev/null; else pkg_evr kwin; fi
+}
+# pacman in arch_full_check's scratch root, as the user: it reads the scratch sync databases and,
+# through the link, the installed packages; the lock it takes is the scratch directory's own.
+arch_pm() {
+  LC_ALL=C pacman --config "$TMP/arch/scratch.conf" --dbpath "$TMP/arch/db" --noconfirm "$@" \
+    </dev/null
+}
+# FIELD NAME: the words of FIELD in the scratch root's pacman -Si NAME, one per line, from its first
+# entry (the repository pacman -S takes NAME from); "None" is no word. A field goes on over the
+# lines that start with spaces, where pacman wraps it.
+arch_si_field() {
+  arch_pm -Si "$2" 2>/dev/null | awk -v re="^$1 +: " '
+    /^$/ { exit }
+    /^[^ ]/ { on = sub(re, "") }
+    on { for (i = 1; i <= NF; i++) if ($i != "None") print $i }'
+}
+# VERSION OP BOUND: VERSION satisfies OP BOUND as pacman compares a versioned dependency.
+arch_ver_holds() {
+  avh=$(vercmp "$1" "$3")
+  case $2 in
+    '>=') [ "$avh" -ge 0 ] ;; '>') [ "$avh" -gt 0 ] ;; '<=') [ "$avh" -le 0 ] ;;
+    '<') [ "$avh" -lt 0 ] ;; '=') [ "$avh" -eq 0 ] ;; *) return 1 ;;
+  esac
+}
+# DEPEND: sets AV_NAME, AV_OP and AV_BOUND from a pacman dependency (bluedevil>=1:6.8.80); the
+# last two are empty for a name alone.
+arch_dep_split() {
+  for avo in '>=' '<=' '>' '<' '='; do
+    case $1 in *"$avo"*) AV_NAME=${1%%"$avo"*} AV_OP=$avo AV_BOUND=${1#*"$avo"}; return 0 ;; esac
+  done
+  AV_NAME=$1 AV_OP='' AV_BOUND=''
+}
+
+# The check before --full changes anything on Arch (docs/parts/installer.md). pacman resolves the
+# transaction the install will run in a scratch root under $TMP/arch: its own configuration, with
+# the full profile's section first and then the system's repositories in their order (the user's
+# testing repositories too: their next pacman -Syu uses them), and its own database directory,
+# whose sync databases are fresh and whose local database is a link to the system's, which
+# nothing there writes (-Sy refreshes sync databases only; -Sup and -Si read). So it judges the
+# system as pacman -Syu plasma-fusion-full would leave it, not as it is now: a system merely
+# behind passes, one whose Plasma would move outside the set's series is refused. Print mode skips
+# conflicts (pacman 7.1), so the metapackage's versioned conflicts are compared with vercmp here.
+# It also checks the embedded key, and where the section would go. It refuses (exit 3, nothing
+# changed) or sets ARCH_KEY_STATE and ARCH_SECTION_STATE (added or present: what this run does),
+# ARCH_KEY_REC, ARCH_SECTION_REC and ARCH_FIRST_BACKUP (what the record says, below), and leaves
+# arch_full_swap the checked key and the new pacman.conf.
+arch_full_check() {
+  say "checking the full profile against this system in a scratch pacman root (nothing changes)"
+  for c in pacman-conf pacman-key vercmp gpg; do
+    has "$c" || refuse "$c is missing; it comes with pacman, which the full profile needs."
+  done
+  has sha256sum || refuse "sha256sum is missing; coreutils is required."
+  ac=$TMP/arch conf=$(arch_conf) s=$FULL_ARCH_SECTION
+  { mkdir -p "$ac/gnupg" "$ac/db/sync" "$ac/cache" && chmod 700 "$ac/gnupg"; } ||
+    refuse "cannot make the scratch root in $TMP."
+
+  # The key: one primary key, the pinned one (pacman-key --add would add every key in the block).
+  printf '%s\n' "$ARCH_KEY_ASC" >"$ac/key.asc"
+  key_fps=$(GNUPGHOME=$ac/gnupg gpg --batch --with-colons --show-keys "$ac/key.asc" 2>/dev/null |
+    awk -F: '$1 == "pub" { p = 1; next } $1 == "fpr" && p { print $10; p = 0 }' | paste -sd' ' -)
+  [ "$key_fps" = "$ARCH_KEY_FP" ] ||
+    refuse "the full profile's repository key is not the pinned key $ARCH_KEY_FP (it holds: ${key_fps:-no key}); no key was added."
+
+  # pacman.conf, read once: the check and the insertion work on this copy.
+  cp -- "$conf" "$ac/pacman.conf.old" 2>/dev/null || refuse "cannot read $conf."
+  repos=$(pacman-conf --config "$ac/pacman.conf.old" --repo-list 2>/dev/null)
+  [ -n "$repos" ] || refuse "pacman-conf finds no repository in $conf."
+  first=$(printf '%s\n' "$repos" | head -n 1)
+  if printf '%s\n' "$repos" | grep -qxF -- "$s"; then
+    # Kept only as the installer would write it: once, first (a stock kwin upgrade in an earlier
+    # repository wins over the fork's replacement), this server, and no SigLevel of its own.
+    [ "$(printf '%s\n' "$repos" | grep -cxF -- "$s")" = 1 ] ||
+      refuse "$conf defines [$s] more than once; keep one section before every other repository, then run this again."
+    [ "$first" = "$s" ] ||
+      refuse "$conf has a [$s] section after [$first]: the full profile's section goes before every other repository, or a stock kwin upgrade wins over the fork. Move it first, then run this again."
+    srv=$(pacman-conf --config "$ac/pacman.conf.old" -r "$s" Server 2>/dev/null)
+    [ "$srv" = "$FULL_ARCH_SERVER" ] ||
+      refuse "$conf has a [$s] section with another Server ($(printf '%s' "$srv" | paste -sd' ' -)) than the full profile's $FULL_ARCH_SERVER. Correct it or take it out, then run this again."
+    [ -z "$(pacman-conf --config "$ac/pacman.conf.old" -r "$s" SigLevel 2>/dev/null)" ] ||
+      refuse "$conf's [$s] section sets a SigLevel of its own; the full profile's has none, so that pacman checks its signatures as the system's default says. Take that line out, then run this again."
+    ARCH_SECTION_STATE=present want=$repos
+    cp -- "$ac/pacman.conf.old" "$ac/pacman.conf.new" || refuse "cannot write in $TMP."
+  else
+    # Directly before the first repository's header line, matched as pacman reads a header (the
+    # whole line, its surrounding spaces aside): never before [options], a commented-out section
+    # or an Include of the [options] part. A first repository that only an Include brings in has
+    # no header here, and the check below refuses.
+    ARCH_SECTION_STATE=added want=$(printf '%s\n%s' "$s" "$repos")
+    awk -v first="[$first]" -v s="$s" -v srv="$FULL_ARCH_SERVER" '
+      { line = $0; gsub(/^[[:space:]]+|[[:space:]]+$/, "", line) }
+      !done && line == first { print "[" s "]"; print "Server = " srv; print ""; done = 1 }
+      { print }' "$ac/pacman.conf.old" >"$ac/pacman.conf.new" || refuse "cannot write in $TMP."
+  fi
+  # The new pacman.conf, as pacman reads it: the section first, alone with its server, and the
+  # system's repositories after it in their order.
+  new_srv=$(pacman-conf --config "$ac/pacman.conf.new" -r "$s" Server 2>/dev/null)
+  [ "$(pacman-conf --config "$ac/pacman.conf.new" --repo-list 2>/dev/null)" = "$want" ] &&
+    [ "$new_srv" = "$FULL_ARCH_SERVER" ] &&
+    [ -z "$(pacman-conf --config "$ac/pacman.conf.new" -r "$s" SigLevel 2>/dev/null)" ] ||
+    refuse "cannot place the full profile's section before [$first] in $conf (an Include may bring that repository in). Add these two lines before it yourself, then run this again: [$s] and Server = $FULL_ARCH_SERVER"
+
+  # Whether pacman has the key already (a run stopped after adding it), and can sign it: a
+  # keyring pacman-key --init made holds its own secret key. gpg only reads here.
+  gpgdir=$(pacman-conf --config "$ac/pacman.conf.old" GPGDir 2>/dev/null)
+  gpgdir=${gpgdir:-/etc/pacman.d/gnupg/}
+  # shellcheck disable=SC2016 # the sh -c script takes the directory as $1
+  $SUDO sh -c 'ls -A "$1/private-keys-v1.d" 2>/dev/null | grep -q .' sh "${gpgdir%/}" ||
+    refuse "sudo found no key of pacman's keyring's own in ${gpgdir%/}/private-keys-v1.d to sign the repository's key with: where the keyring has none, run sudo pacman-key --init, then this again."
+  if $SUDO gpg --homedir "$gpgdir" --no-permission-warning --no-auto-check-trustdb --batch \
+    --list-keys "$ARCH_KEY_FP" >/dev/null 2>&1; then
+    ARCH_KEY_STATE=present
+  else
+    ARCH_KEY_STATE=added
+  fi
+  # What the record says (ARCH_KEY_REC, ARCH_SECTION_REC) is what the installer added, which an
+  # interrupted --full (its record without complete=1) may have done already: the key and section
+  # are then present, yet still the installer's to take off (the way back, stage 2), and its
+  # backup stays the pacman.conf from before the first change (ARCH_FIRST_BACKUP). A complete
+  # record on a system without the full profile is no interrupted run: this run records afresh.
+  ARCH_KEY_REC=$ARCH_KEY_STATE ARCH_SECTION_REC=$ARCH_SECTION_STATE ARCH_FIRST_BACKUP=
+  earlier=$(full_record_lines) ||
+    refuse "sudo cannot read the restore record $(full_restore_file) of an earlier --full, which says what that run added."
+  if printf '%s\n' "$earlier" | grep -qx 'system=arch' &&
+    ! printf '%s\n' "$earlier" | grep -qx 'complete=1'; then
+    ! printf '%s\n' "$earlier" | grep -qx 'key=added' || ARCH_KEY_REC=added
+    if [ "$ARCH_SECTION_STATE" = present ] &&
+      printf '%s\n' "$earlier" | grep -qx 'section=added'; then
+      ARCH_SECTION_REC=added
+      b=$(printf '%s\n' "$earlier" | sed -n 's/^pacman_conf_backup=//p' | head -n 1)
+      if [ -n "$b" ] && $SUDO test -f "$b" 2>/dev/null; then
+        ARCH_FIRST_BACKUP=$b
+      fi
+    fi
+    say "an earlier --full stopped before it installed; its record stays: key $ARCH_KEY_REC, section $ARCH_SECTION_REC${ARCH_FIRST_BACKUP:+, the backup $ARCH_FIRST_BACKUP}"
+  fi
+
+  # The scratch root. SigLevel Never: it only resolves; the real transaction checks signatures.
+  # The options that change what pacman resolves or how it downloads come from the system's.
+  dbpath=$(pacman-conf --config "$ac/pacman.conf.old" DBPath 2>/dev/null)
+  dbpath=${dbpath:-/var/lib/pacman/}
+  [ -d "${dbpath%/}/local" ] || refuse "cannot find pacman's local database in ${dbpath%/}/local."
+  ln -s "${dbpath%/}/local" "$ac/db/local" || refuse "cannot write in $TMP."
+  {
+    printf '[options]\nSigLevel = Never\nLogFile = %s/pacman.log\nCacheDir = %s/cache/\n' \
+      "$ac" "$ac"
+    for o in Architecture IgnorePkg IgnoreGroup XferCommand; do
+      pacman-conf --config "$ac/pacman.conf.old" "$o" 2>/dev/null | sed "s|^|$o = |"
+    done
+    # Boolean directives whose values are the directives themselves (DisableSandbox covers both
+    # DisableSandboxFilesystem and DisableSandboxSyscalls in pacman 7.1; none before pacman 7).
+    # DownloadUser is omitted so pacman does not drop to a user that cannot enter $TMP (0700).
+    for o in DisableDownloadTimeout DisableSandbox; do
+      pacman-conf --config "$ac/pacman.conf.old" "$o" 2>/dev/null
+    done
+    printf '%s\n' "$want" | while read -r r; do
+      printf '[%s]\n' "$r"
+      u=$(pacman-conf --config "$ac/pacman.conf.new" -r "$r" Usage 2>/dev/null | paste -sd' ' -)
+      [ -z "$u" ] || printf 'Usage = %s\n' "$u"
+      pacman-conf --config "$ac/pacman.conf.new" -r "$r" Server 2>/dev/null | sed 's|^|Server = |'
+    done
+  } >"$ac/scratch.conf" || refuse "cannot write in $TMP."
+  # pacman refreshes databases as root only. The fresh ones are then the user's, so that the
+  # temporary directory goes as a whole.
+  $SUDO pacman --config "$ac/scratch.conf" --dbpath "$ac/db" -Sy </dev/null >"$ac/sync.log" 2>&1
+  sy=$?
+  $SUDO chown -R "$(id -u):$(id -g)" "$ac/db/sync" 2>/dev/null || :
+  [ "$sy" = 0 ] ||
+    refuse "pacman could not read the repositories (in the scratch root): $(tail -n 3 "$ac/sync.log" | paste -sd' ' -)"
+
+  # The transaction the install runs: the full upgrade and the metapackage.
+  why='' ahead=0
+  if ! arch_pm -Sup --print-format 'pf-plan %n %v' plasma-fusion-full >"$ac/plan" 2>&1; then
+    for d in $(sed -n -e "s/.*unable to satisfy dependency '\([^']*\)'.*/\1/p" \
+      -e "s/.*breaks dependency '\([^']*\)'.*/\1/p" "$ac/plan" | sort -u); do
+      arch_dep_split "$d"
+      have=$(arch_si_field Version "$AV_NAME" | head -n 1)
+      case $AV_OP in
+        '<' | '<=')
+          if [ -n "$have" ] && ! arch_ver_holds "$have" "$AV_OP" "$AV_BOUND"; then
+            why="$why${why:+; }$AV_NAME $have, a Plasma series ahead of the set (it needs $d)" ahead=1
+            continue
+          fi ;;
+      esac
+      why="$why${why:+; }the set needs $d, which the repositories do not offer${have:+ (they have $AV_NAME $have)}"
+    done
+    [ -n "$why" ] ||
+      why="pacman: $(grep -E '^(error|::)' "$ac/plan" | tail -n 3 | paste -sd' ' -)"
+    arch_misfit "$why" "$ahead"
+  fi
+  # The members the metapackage holds by a versioned conflict, at the version the transaction
+  # leaves them: the printed upgrade, else the installed one. One not installed stays out.
+  for c in $(arch_si_field 'Conflicts With' plasma-fusion-full); do
+    arch_dep_split "$c"
+    have=$(awk -v n="$AV_NAME" '$1 == "pf-plan" && $2 == n { print $3; exit }' "$ac/plan")
+    [ -n "$have" ] ||
+      have=$(arch_pm -Q "$AV_NAME" 2>/dev/null | awk -v n="$AV_NAME" '$1 == n { print $2 }')
+    [ -n "$have" ] || continue
+    [ -z "$AV_OP" ] || arch_ver_holds "$have" "$AV_OP" "$AV_BOUND" || continue
+    case $AV_OP in
+      '>=' | '>') why="$why${why:+; }$AV_NAME $have, a Plasma series ahead of the set (it holds $AV_NAME below $AV_BOUND)" ahead=1 ;;
+      *) why="$why${why:+; }$AV_NAME $have, which the set conflicts with ($c)" ;;
+    esac
+  done
+  [ -z "$why" ] || arch_misfit "$why" "$ahead"
+  say "the check passed: pacman can install the full profile with this system's next upgrade"
+}
+# WHY AHEAD: refuse --full for what would not fit after pacman -Syu; AHEAD is 1 where Arch's
+# Plasma is a series ahead of the set, and the only way is the set for that series.
+arch_misfit() {
+  if [ "$2" = 1 ]; then
+    refuse "the full profile does not fit this system's Plasma after pacman -Syu: $1. Arch's Plasma is a series ahead of the full profile's set: wait for its release for that series, then run this again."
+  fi
+  refuse "the full profile does not fit this system after pacman -Syu: $1."
+}
+
+# --full's changes on Arch, after arch_full_check, in the design's order: the restore record, the
+# key, a backup of pacman.conf and the section, then one pacman -Syu --noconfirm transaction, which
+# takes pacman's defaults: yes to replacing stock packages, no to removing a conflicting one, so an
+# unexpected conflict stops it with no package changed. A failure says what the installer added
+# (an interrupted earlier run's share too) and how to take it off; the record (for the way back,
+# C2) stays, complete=1 only once installed.
+arch_full_swap() {
+  ac=$TMP/arch conf=$(arch_conf) rdir=$TEST_ROOT/var/lib/plasma-fusion rf=$(full_restore_file)
+  undo='' arch_backup_missing=0
+  s_now=$(sha256sum <"$conf" 2>/dev/null)
+  s_old=$(sha256sum <"$ac/pacman.conf.old" 2>/dev/null)
+  [ -n "$s_now" ] && [ "$s_now" = "$s_old" ] ||
+    refuse "$conf changed while it was checked; run this again."
+  stock=$(LC_ALL=C pacman -Q kwin 2>/dev/null | awk '$1 == "kwin" { print $2 }')
+  say "recording the stock KWin (${stock:-none}) and what --full adds, for the way back"
+  { $SUDO mkdir -p "$rdir" &&
+    {
+      printf '%s\n' \
+        "# Plasma Fusion full profile on Arch: the system before install.sh --full (complete=1: it installed)" \
+        system=arch "kwin=$stock" "key=$ARCH_KEY_REC" "section=$ARCH_SECTION_REC"
+      if [ "$ARCH_SECTION_STATE" = present ]; then
+        printf 'pacman_conf_backup=%s\n' "$ARCH_FIRST_BACKUP"
+      fi
+    } | $SUDO tee "$rf" >/dev/null; } ||
+    die "could not write the restore record $rf; nothing else was changed."
+  # The undo commands take off what the installer added, an interrupted run's share included.
+  if [ "$ARCH_SECTION_STATE" = present ] && [ "$ARCH_SECTION_REC" = added ]; then
+    if [ -n "$ARCH_FIRST_BACKUP" ]; then
+      undo="  sudo cp $ARCH_FIRST_BACKUP $conf"
+    else
+      arch_backup_missing=1
+    fi
+  fi
+  if [ "$ARCH_KEY_STATE" = present ] && [ "$ARCH_KEY_REC" = added ]; then
+    undo="${undo:+$undo
+}  sudo pacman-key --delete $ARCH_KEY_FP"
+  fi
+  if [ "$ARCH_KEY_STATE" = added ]; then
+    $SUDO pacman-key --add - <"$ac/key.asc" >&2 ||
+      arch_full_undo "pacman-key could not add the full profile's repository key; pacman.conf and the packages are unchanged."
+    undo="${undo:+$undo
+}  sudo pacman-key --delete $ARCH_KEY_FP"
+  fi
+  # Again where pacman had it: a run that stopped after --add left it unsigned.
+  $SUDO pacman-key --lsign-key "$ARCH_KEY_FP" >&2 ||
+    arch_full_undo "pacman-key could not sign the repository key $ARCH_KEY_FP; pacman.conf and the packages are unchanged."
+  if [ "$ARCH_SECTION_STATE" = added ]; then
+    s_now=$(sha256sum <"$conf" 2>/dev/null)
+    [ -n "$s_now" ] && [ "$s_now" = "$s_old" ] ||
+      arch_full_undo "$conf changed while the repository key was added; $conf and the packages are unchanged. Run this again."
+    backup=$($SUDO mktemp "$rdir/pacman.conf.XXXXXX") && $SUDO cp -- "$conf" "$backup" ||
+      arch_full_undo "could not back up $conf in $rdir; it is unchanged."
+    printf 'pacman_conf_backup=%s\n' "$backup" | $SUDO tee -a "$rf" >/dev/null ||
+      arch_full_undo "could not add the backup's path to the record $rf; $conf is unchanged."
+    undo="  sudo cp $backup $conf${undo:+
+$undo}"
+    $SUDO cp -- "$ac/pacman.conf.new" "$conf" ||
+      arch_full_undo "could not write the full profile's section into $conf."
+    say "added [$FULL_ARCH_SECTION] to $conf, as its first repository (the old file: $backup)"
+  fi
+  before=$(LC_ALL=C pacman -Q 2>/dev/null)
+  say "pacman -Syu --noconfirm plasma-fusion-full: one transaction replaces the stock KWin and the seven packages, and upgrades the rest of the system"
+  if ! $SUDO pacman -Syu --noconfirm plasma-fusion-full </dev/null; then
+    [ "$(LC_ALL=C pacman -Q 2>/dev/null)" != "$before" ] ||
+      arch_full_undo "pacman did not install the full profile, and no package changed (pacman says why above)."
+    die "pacman stopped partway and packages changed (/var/log/pacman.log says which). Fix what pacman says, then run: sudo pacman -Syu plasma-fusion-full. The record $rf stays."
+  fi
+  bad=
+  if [ "$(LC_ALL=C pacman -Qq kwin 2>/dev/null)" != kwin-fusion ]; then
+    bad="kwin is $(LC_ALL=C pacman -Q kwin 2>/dev/null), not kwin-fusion"
+  elif [ -z "$(arch_fork_upstream)" ]; then
+    bad="kwin-fusion is $(LC_ALL=C pacman -Q kwin 2>/dev/null), not a full-set build"
+  fi
+  for p in $PKGS; do
+    rel=$(LC_ALL=C pacman -Q "$p" 2>/dev/null |
+      awk -v n="$p" '$1 == n { v = $2; sub(/.*-/, "", v); sub(/\..*/, "", v); print v }')
+    case $rel in
+      '' | *[!0-9]*) bad="$bad${bad:+; }$p is not installed" ;;
+      *) [ "$rel" -ge 101 ] || bad="$bad${bad:+; }$p is not a full build (pkgrel $rel)" ;;
+    esac
+  done
+  [ -e "$TEST_ROOT/usr/share/plasma-fusion/full-profile" ] ||
+    bad="$bad${bad:+; }the package's record /usr/share/plasma-fusion/full-profile is missing"
+  [ -z "$bad" ] ||
+    die "pacman installed plasma-fusion-full, but this is not the full profile: $bad. The record $rf stays incomplete."
+  echo complete=1 | $SUDO tee -a "$rf" >/dev/null ||
+    die "the full profile is installed, but the record $rf could not be marked complete=1."
+  say "$FULL_ARCH_WARNING"
+  say "This installer has no way back to stock KWin on Arch yet: it arrives before the public Arch release of the full profile."
+}
+# WHY: stop, with the commands that take off what --full added (arch_full_swap's undo).
+arch_full_undo() {
+  say "$1"
+  if [ -n "$undo" ]; then
+    say "To take off what --full added (or fix the cause and run --full again):"
+    printf '%s\n' "$undo" >&2
+  fi
+  if [ "${arch_backup_missing:-0}" = 1 ]; then
+    say "Note: the earlier run's backup of $(arch_conf) is missing; remove [$FULL_ARCH_SECTION] from $(arch_conf) by hand to undo it."
+  fi
+  die "The record $(full_restore_file) stays, without complete=1."
+}
+# update on a full Arch machine: the system's own pacman -Syu, through the full profile's
+# repository, which moves the set with the system. It keeps pacman's questions (no --noconfirm):
+# the one that offers to remove plasma-fusion-full is the user's to answer, and the warning says
+# how. They are asked on the terminal wherever there is one, with --yes too; without one pacman
+# reads no answer, which it takes for no, and stops before it changes anything.
+arch_full_update() {
+  upd_in=/dev/null
+  # In a subshell: on dash a failed redirection of a special builtin would end the script.
+  if (: </dev/tty) 2>/dev/null; then upd_in=/dev/tty; fi
+  upd_rc=0
+  $SUDO pacman -Syu <"$upd_in" || upd_rc=$?
+  say "$FULL_ARCH_WARNING"
+  [ "$upd_rc" = 0 ] ||
+    die "pacman -Syu stopped (exit $upd_rc), so the per-user update did not run: once pacman -Syu completes, run plasma-fusion update in your Plasma session."
+}
+
 # ---------- detection ----------
 
 detect_lane() {
@@ -383,8 +778,13 @@ check_session() {
     refuse "no session bus: run this in a terminal inside your Plasma session (or use --package-only)."
   [ "${XDG_SESSION_TYPE:-}" = wayland ] || warn "this is not a Wayland session; Plasma Fusion is tested on Wayland."
   running=$(running_kwin)
-  if [ -n "$running" ] && [ -n "$KWIN" ] && [ "$running" != "$KWIN" ]; then
-    refuse "Plasma was updated since you logged in (KWin $running runs, $KWIN is installed): log out and in, then run this again."
+  installed_kwin=$KWIN
+  if [ "$LANE" = aur ] && kwin_is_fork; then
+    up=$(arch_fork_upstream)
+    [ -z "$up" ] || installed_kwin=$up
+  fi
+  if [ -n "$running" ] && [ -n "$installed_kwin" ] && [ "$running" != "$installed_kwin" ]; then
+    refuse "Plasma was updated since you logged in (KWin $running runs, $installed_kwin is installed): log out and in, then run this again."
   fi
 }
 
@@ -498,7 +898,18 @@ plan() {
         echo "  sudo dnf -y install $PKGS"
       fi ;;
     aur)
-      if [ -n "$DEV_AUR_SRC" ]; then echo "  (cd $DEV_AUR_SRC && makepkg -si)   (test PKGBUILD)"
+      if [ "$FULL" = 1 ]; then
+        echo "  sudo pacman -Sy, then pacman -Sup plasma-fusion-full, in a scratch root in a temporary directory   (the check, once you agree: it stops with nothing changed where the full profile does not fit this system)"
+        echo "  sudo tee /var/lib/plasma-fusion/full-restore.txt   (records the stock KWin and what --full adds, for the way back)"
+        echo "  sudo pacman-key --add -; sudo pacman-key --lsign-key $ARCH_KEY_FP   (the repository's key, checked against that fingerprint; added only if pacman lacks it)"
+        echo "  sudo cp /etc/pacman.conf /var/lib/plasma-fusion/pacman.conf.XXXXXX   (a backup), then [$FULL_ARCH_SECTION] with Server = $FULL_ARCH_SERVER before the first repository in /etc/pacman.conf   (if it is not there)"
+        echo "  sudo pacman -Syu --noconfirm plasma-fusion-full   (one transaction: kwin-fusion replaces kwin, the seven become the full builds, and the rest of the system is upgraded)"
+        echo "  note: $FULL_ARCH_WARNING"
+        echo "  note: this installer has no way back to stock KWin on Arch yet; it arrives before the public Arch release of the full profile."
+      elif [ "$ARCH_FULL_UPDATE" = 1 ]; then
+        echo "  sudo pacman -Syu   (the full profile's repository moves the set with the whole system; pacman asks its own questions)"
+        echo "  note: $FULL_ARCH_WARNING"
+      elif [ -n "$DEV_AUR_SRC" ]; then echo "  (cd $DEV_AUR_SRC && makepkg -si)   (test PKGBUILD)"
       elif has yay; then echo "  yay -S --needed $PKGS"
       elif has paru; then echo "  paru -S --needed $PKGS"
       fi ;;
@@ -763,6 +1174,8 @@ status() {
   echo "system: $OS_PRETTY_NAME (channel: $LANE)"
   if [ "$LANE" = copr ] && { full_meta_installed || kwin_is_fork; }; then
     echo "profile: full (the pinned KWin fork, $(pkg_evr kwin))"
+  elif [ "$LANE" = aur ] && { full_meta_installed || kwin_is_fork; }; then
+    echo "profile: full (the KWin fork, $(LC_ALL=C pacman -Q kwin 2>/dev/null))"
   else
     echo "profile: stock"
   fi
@@ -775,7 +1188,7 @@ status() {
 }
 
 main() {
-  MODE=install YES=${PLASMA_FUSION_YES:-0} DRY=${PLASMA_FUSION_DRY_RUN:-0} FULL=0
+  MODE=install YES=${PLASMA_FUSION_YES:-0} DRY=${PLASMA_FUSION_DRY_RUN:-0} FULL=0 ARCH_FULL_UPDATE=0
   PACKAGE_ONLY=${PLASMA_FUSION_PACKAGE_ONLY:-0} INSECURE=${PLASMA_FUSION_INSECURE_NO_SIG:-0} SETUP_FLAGS=
   while [ $# -gt 0 ]; do
     case $1 in
@@ -787,7 +1200,7 @@ main() {
       --package-only) PACKAGE_ONLY=1 ;;
       --insecure-no-sig) INSECURE=1 ;;
       --light | --dark | --auto | --no-auto | --keep-layout | --keep-shortcuts) SETUP_FLAGS="$SETUP_FLAGS $1" ;;
-      -h | --help) sed -n '5,38p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' >&2 || say "see docs/parts/installer.md"; exit 0 ;;
+      -h | --help) sed -n '5,43p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' >&2 || say "see docs/parts/installer.md"; exit 0 ;;
       *) say "unknown option: $1 (see --help)"; exit 2 ;;
     esac
     shift
@@ -807,12 +1220,17 @@ main() {
       PF_COPR_FEDORA=${PLASMA_FUSION_DEV_COPR_FEDORA:-44} PF_PPA_SERIES=${PLASMA_FUSION_DEV_PPA_SERIES:-stonking}
       PF_DEB_TARGETS=${PLASMA_FUSION_DEV_DEB_TARGETS:-neon testing} PF_FULL_FEDORA=${PLASMA_FUSION_DEV_FULL_FEDORA:-}
       PF_FULL_REPO=${PLASMA_FUSION_DEV_FULL_REPO:-archledger/plasma-fusion-full}
-      PF_FULL_PIN=${PLASMA_FUSION_DEV_FULL_PIN:-}
+      PF_FULL_PIN=${PLASMA_FUSION_DEV_FULL_PIN:-} PF_FULL_ARCH=${PLASMA_FUSION_DEV_FULL_ARCH:-}
+      PF_FULL_ARCH_REPO=${PLASMA_FUSION_DEV_FULL_ARCH_REPO:-plasma-fusion-full=https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download}
       DEV_DNF_REPO=${PLASMA_FUSION_DEV_DNF_REPO:-} DEV_APT_REPO=${PLASMA_FUSION_DEV_APT_REPO:-}
       DEV_AUR_SRC=${PLASMA_FUSION_DEV_AUR_SRC:-} RELEASE_BASE=${PLASMA_FUSION_DEV_RELEASE_BASE:-}
       TEST_ROOT=${PLASMA_FUSION_DEV_ROOT:-} ASK_TTY=${PLASMA_FUSION_DEV_TTY:-/dev/tty}
       if [ -n "${PLASMA_FUSION_DEV_KEY:-}" ]; then
         KEY_ASC=$(cat "$PLASMA_FUSION_DEV_KEY") KEY_FP=${PLASMA_FUSION_DEV_KEY_FP:?}
+      fi
+      if [ -n "${PLASMA_FUSION_DEV_ARCH_KEY:-}" ]; then
+        ARCH_KEY_ASC=$(cat "$PLASMA_FUSION_DEV_ARCH_KEY")
+        ARCH_KEY_FP=${PLASMA_FUSION_DEV_ARCH_KEY_FP:?}
       fi
       warn "test mode (unstamped installer, PLASMA_FUSION_DEV=1)" ;;
   esac
@@ -824,6 +1242,15 @@ main() {
     */*) : ;;
     *) refuse "the full profile's Copr project '$FULL_REPO' is not OWNER/NAME." ;;
   esac
+  # The full profile's Arch repository, SECTION=URL: --full writes the two into pacman.conf, so
+  # only a plain section name and an https:// (file:// for the tests) URL of plain characters pass.
+  FULL_ARCH_SECTION=${PF_FULL_ARCH_REPO%%=*} FULL_ARCH_SERVER=${PF_FULL_ARCH_REPO#*=} arch_repo_ok=1
+  case $PF_FULL_ARCH_REPO in *=*) : ;; *) arch_repo_ok=0 ;; esac
+  case $FULL_ARCH_SECTION in '' | [!a-z0-9]* | *[!a-z0-9-]*) arch_repo_ok=0 ;; esac
+  case $FULL_ARCH_SERVER in https://?* | file://?*) : ;; *) arch_repo_ok=0 ;; esac
+  case $FULL_ARCH_SERVER in *[!A-Za-z0-9._~:/%+-]*) arch_repo_ok=0 ;; esac
+  [ "$arch_repo_ok" = 1 ] ||
+    refuse "the full profile's Arch repository '$PF_FULL_ARCH_REPO' is not SECTION=URL (a section of a-z, 0-9 and -; an https:// or file:// server)."
 
   [ "$(id -u)" != 0 ] || refuse "run it as your own user, not as root (or with sudo): it asks for sudo when it needs it."
   has curl || die "this installer needs curl."
@@ -831,12 +1258,19 @@ main() {
   detect_lane
   say "Plasma Fusion $PF_VERSION installer on $OS_PRETTY_NAME"
 
-  # The full profile (ADR 0001): Fedora's Copr channel only, and - for --full - only a release
-  # that stamps the full build. --full-restore needs no stamp: a system on the full profile must
-  # always be able to get back.
+  # The full profile (ADR 0001): Fedora's Copr channel and Arch's repository, and - for --full -
+  # only a release that stamps the full build there. --full-restore needs no stamp: a system on the
+  # full profile must always be able to get back.
   if [ "$FULL" = 1 ] || [ "$MODE" = full-restore ]; then
-    [ "$LANE" = copr ] || refuse "the full profile is Fedora-only for now (ADR 0001): this channel keeps the stock profile."
-    if [ "$FULL" = 1 ]; then
+    [ "$LANE" = copr ] || [ "$LANE" = aur ] ||
+      refuse "the full profile is for Fedora and Arch only for now (ADR 0001): this channel keeps the stock profile."
+    if [ "$FULL" = 1 ] && [ "$LANE" = aur ]; then
+      [ "$PF_FULL_ARCH" = 1 ] ||
+        refuse "this Plasma Fusion $PF_VERSION release does not offer the full profile on Arch yet; this system keeps the stock profile."
+      # The lanes test Arch itself; a derivative's own builds can differ from Arch's.
+      [ "$OS_ID" = arch ] ||
+        warn "$OS_PRETTY_NAME is not Arch itself: no lane has tested the full profile with its own builds. The check before the install still refuses wherever its versions do not match."
+    elif [ "$FULL" = 1 ]; then
       [ -n "$PF_FULL_FEDORA" ] || refuse "this Plasma Fusion $PF_VERSION release has no full profile yet; the full Copr project $FULL_REPO follows the pinned fork tag."
       in_list "$FEDORA" "$PF_FULL_FEDORA" || refuse "the full profile builds Fedora $PF_FULL_FEDORA only (this is Fedora $FEDORA)."
     fi
@@ -860,13 +1294,17 @@ main() {
   case $MODE in
     install)
       [ "$FULL" = 1 ] || [ -n "$installed" ] || ask_profile
-      if [ "$FULL" = 1 ]; then
+      if [ "$FULL" = 1 ] && [ "$LANE" = aur ]; then
+        full_meta_installed && { say "the full profile is already installed ($(full_kwin_label)); pacman -Syu keeps it current."; exit 0; }
+        kwin_is_fork &&
+          refuse "kwin-fusion, the full profile's KWin, is installed without its metapackage plasma-fusion-full, an unsupported state: install it with sudo pacman -Syu plasma-fusion-full once its repository has a set for this Plasma."
+      elif [ "$FULL" = 1 ]; then
         full_meta_installed && { say "the full profile is already installed (KWin $(pkg_evr kwin)); --full-restore returns to stock KWin."; exit 0; }
         kwin_is_fork &&
           refuse "the fork's KWin ($(pkg_evr kwin)) is installed without the full profile's metapackage, an unsupported state (ADR 0001). Return to stock first: sudo dnf -y distro-sync kwin kwin-common kwin-libs, then run --full again."
-        if [ -n "$installed" ]; then
-          [ -z "$SETUP_FLAGS" ] || refuse "switching to the full profile keeps your choices and takes no setup options."
-        fi
+      fi
+      if [ "$FULL" = 1 ] && [ -n "$installed" ]; then
+        [ -z "$SETUP_FLAGS" ] || refuse "switching to the full profile keeps your choices and takes no setup options."
       fi
       if [ -n "$installed" ] && [ "$FULL" != 1 ]; then
         say "Plasma Fusion $installed is already installed: use 'update' to update it, or 'plasma-fusion setup' for your account."
@@ -876,12 +1314,19 @@ main() {
     update)
       [ -n "$installed" ] || refuse "Plasma Fusion is not installed (use install)."
       [ -z "$SETUP_FLAGS" ] || refuse "update keeps your choices and takes no setup options."
-      SETUP_CMD=update ;;
+      SETUP_CMD=update
+      # A full Arch machine (as for uninstall and status) updates with the whole system: an AUR
+      # helper would install part of the repository's set without the system upgrade it needs.
+      if [ "$LANE" = aur ] && { full_meta_installed || kwin_is_fork; }; then
+        ARCH_FULL_UPDATE=1
+      fi ;;
     uninstall)
+      if [ "$LANE" = aur ] && { full_meta_installed || kwin_is_fork; }; then arch_full_no_way_back; fi
       [ -n "$installed" ] || { say "Plasma Fusion is not installed; nothing to do."; exit 0; } ;;
     full-restore)
       [ -z "$SETUP_FLAGS" ] || refuse "--full-restore runs no setup and takes no setup options."
-      full_meta_installed || kwin_is_fork || { say "the full profile is not installed (this system runs the stock profile); nothing to do."; exit 0; } ;;
+      full_meta_installed || kwin_is_fork || { say "the full profile is not installed (this system runs the stock profile); nothing to do."; exit 0; }
+      [ "$LANE" != aur ] || arch_full_no_way_back ;;
   esac
   [ "$MODE" = full-restore ] || check_session
 
@@ -1005,7 +1450,10 @@ main() {
     exit 0
   fi
 
-  if [ "$LANE" = aur ] && [ -z "$DEV_AUR_SRC" ] && ! has yay && ! has paru; then
+  # The full profile on Arch comes from its pacman repository, and so does its update: no AUR
+  # helper takes part.
+  if [ "$LANE" = aur ] && [ "$FULL" != 1 ] && [ "$ARCH_FULL_UPDATE" != 1 ] &&
+     [ -z "$DEV_AUR_SRC" ] && ! has yay && ! has paru; then
     print_aur_steps
     exit 3
   fi
@@ -1044,7 +1492,8 @@ main() {
           { $SUDO dnf -y upgrade --refresh $HAVE_PKGS && { [ -z "$NEW_PKGS" ] || $SUDO dnf -y install $NEW_PKGS; }; } ||
             die "dnf could not update Plasma Fusion."
         fi ;;
-      aur) install_packages ;;
+      aur)
+        if [ "$ARCH_FULL_UPDATE" = 1 ]; then arch_full_update; else install_packages; fi ;;
       ppa)
         apt_update || die "apt-get update failed."
         # shellcheck disable=SC2086
@@ -1057,7 +1506,12 @@ main() {
       deb) install_packages ;;
     esac
   else
-    if [ "$FULL" = 1 ]; then
+    if [ "$FULL" = 1 ] && [ "$LANE" = aur ]; then
+      kwin_was=$(full_kwin_version)
+      arch_full_check
+      say "installing the full profile"
+      arch_full_swap
+    elif [ "$FULL" = 1 ]; then
       say "installing the full profile"
       kwin_was=$(pkg_evr kwin)
       full_swap_packages
@@ -1068,7 +1522,7 @@ main() {
   fi
   has plasma-fusion || die "the packages were installed but the plasma-fusion command is missing."
   if [ "$FULL" = 1 ]; then
-    say "installed: Plasma Fusion $(plasma-fusion version) with the pinned KWin fork ($(pkg_evr kwin))"
+    say "installed: Plasma Fusion $(plasma-fusion version) with the pinned KWin fork ($(full_kwin_label))"
   else
     say "installed: Plasma Fusion $(plasma-fusion version)"
   fi
@@ -1077,7 +1531,7 @@ main() {
     exit 0
   fi
   if [ "$FULL" = 1 ] && [ -n "$installed" ]; then
-    kwin_now=$(pkg_evr kwin)
+    kwin_now=$(full_kwin_version)
     if [ "$(pf_installed plasma-fusion)" != "$installed" ]; then
       plasma-fusion update </dev/null ||
         die "the package update stopped; your previous desktop is in the backup: plasma-fusion restore --latest"

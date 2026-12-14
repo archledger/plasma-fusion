@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # shellcheck shell=bash
 #
-# The helpers that the full repository's container tests, arch-full-stamp.sh and
-# arch-full-pins.sh, share (sourced by both). The caller sets W, its work directory, which the
-# builder user can read, before in_copy or srcinfo runs, and has that user: makepkg refuses root.
+# The helpers that the full repository's container tests, arch-full-stamp.sh, arch-full-pins.sh
+# and arch-full-install.sh, share (sourced by each). The caller sets W, its work directory, which
+# the builder user can read, before in_copy, srcinfo, mkpkg or publish runs, and has that user for
+# in_copy and srcinfo: makepkg refuses root. publish also reads ROOT, the root whose sync copy of a
+# database it drops (empty for the system's own).
 
 # A check is a function; fail records what is wrong and the check goes on to its other assertions.
 # shellcheck disable=SC2034 # FAILED is read by the scripts that source this file
@@ -90,6 +92,53 @@ p = d["pins"]
 exec(sys.argv[3])
 json.dump(d, open(sys.argv[2], "w"))' "$@"
 }
+# mkpkg DIR NAME VERSION ARCH [LINE...]: DIR/NAME-VERSION-ARCH.pkg.tar.zst, a package of one
+# .PKGINFO and no files: NAME at VERSION ([EPOCH:]PKGVER-PKGREL), with each LINE ("depend = …",
+# "provides = …", "conflict = …", "replaces = …") as makepkg writes them. With MKPKG_TREE set to a
+# directory, the package also carries that directory's files (usr/... for /usr/...).
+mkpkg() {
+  local dir=$1 name=$2 version=$3 arch=$4 t
+  local -a tree=() top=()
+  shift 4
+  t=$(mktemp -d -p "$W")
+  {
+    printf '%s\n' "pkgname = $name" "pkgbase = $name" "pkgver = $version" \
+      "pkgdesc = $name, metadata only (${0##*/})" "builddate = 0" \
+      "packager = ${0##*/}" "size = 0" "arch = $arch"
+    if [ $# -gt 0 ]; then printf '%s\n' "$@"; fi
+  } >"$t/.PKGINFO"
+  # The tree's own names (usr/...), as makepkg stores them: pacman installs no ./usr/... entry.
+  if [ -n "${MKPKG_TREE-}" ]; then
+    mapfile -t top < <(ls -A -- "$MKPKG_TREE")
+    tree=(-C "$MKPKG_TREE" "${top[@]}")
+  fi
+  bsdtar --zstd -cf "$dir/$name-$version-$arch.pkg.tar.zst" -C "$t" .PKGINFO "${tree[@]}" ||
+    { rm -rf -- "$t"; return 1; }
+  rm -rf -- "$t"
+}
+
+# publish REPO [FILE...]: repository REPO ($W/repo/REPO) holds the packages FILE... alone; a
+# FILE.sig given too goes beside FILE, and repo-add puts it in the database. The copy of the
+# database in ROOT's sync directory goes, so the next -Sy reads it anew: pacman fetches a file://
+# database only when it is newer than its copy, to the second, and a check republishes within one.
+publish() {
+  local r=$W/repo/$1 db=$1 f
+  local -a pkgs=()
+  shift
+  rm -rf -- "$r" && mkdir -p -- "$r" || { fail "[$db] could not be made"; return 1; }
+  for f in "$@"; do
+    ln -s -- "$f" "$r/" || { fail "[$db] could not be made"; return 1; }
+    case $f in *.sig) ;; *) pkgs+=("$r/${f##*/}") ;; esac
+  done
+  if [ "${#pkgs[@]}" -gt 0 ]; then
+    repo-add -q "$r/$db.db.tar.gz" "${pkgs[@]}" || { fail "repo-add [$db] failed"; return 1; }
+  elif ! repo-add -q "$r/$db.db.tar.gz" >/dev/null 2>&1; then # it warns: an empty database
+    fail "repo-add [$db] failed"
+    return 1
+  fi
+  rm -f -- "$ROOT/var/lib/pacman/sync/$db.db"
+}
+
 # si_field FIELD NAME: the words of FIELD (Version, Provides, Depends On, ...) in pacman -Si NAME,
 # its first repository's entry, one per line (None for an empty field). The field goes on over the
 # lines that start with spaces: pacman wraps it when COLUMNS is exported, even into a pipe.
