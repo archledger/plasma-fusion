@@ -43,8 +43,10 @@
 # PF_PUBLIC=1: after a release, the published installer for --full too. PF_FULL_REPO: the full
 # profile's Copr project the installer is stamped with (default archledger/plasma-fusion-full; a
 # candidate's own project, issue #178, for a candidate: docs/RELEASING.md); update needs another
-# project than the live one and refuses PF_PUBLIC=1. Results: ~/pf-vm/results/NAME-full/ (switch:
-# NAME-full-switch/, update: NAME-full-update/).
+# project than the live one and refuses PF_PUBLIC=1. PF_POST_STATUS=1: opt-in commit status
+# posting (full-profile/fedora) using PF_STATUS_KWIN_COMMIT and PF_STATUS_PF_COMMIT (plus optional
+# PF_STATUS_KWIN_REPO, PF_STATUS_PF_REPO, PF_STATUS_URL) once RPMs and commits cross-check.
+# Results: ~/pf-vm/results/NAME-full/ (switch: NAME-full-switch/, update: NAME-full-update/).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
@@ -78,143 +80,116 @@ if [ "$mode" = update ] && [ "$FULL_REPO" = "$LIVE" ]; then
   echo "update needs PF_FULL_REPO to name the candidate's project: $LIVE holds the release it starts from" >&2
   exit 2
 fi
+validate_status_repo() {
+  local label=$1 repo=$2 owner name_part
+  [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || {
+    echo "$label is not a GitHub repository (OWNER/NAME): '$repo'" >&2
+    exit 2
+  }
+  owner=${repo%%/*}
+  name_part=${repo#*/}
+  if [ "$owner" = . ] || [ "$owner" = .. ] || [ "$name_part" = . ] || [ "$name_part" = .. ]; then
+    echo "$label has invalid path segment: '$repo'" >&2
+    exit 2
+  fi
+}
+
+STATUS_KWIN_REPO=${PF_STATUS_KWIN_REPO:-archledger/kwin}
+STATUS_PF_REPO=${PF_STATUS_PF_REPO:-archledger/plasma-fusion}
+STATUS_KWIN_COMMIT=${PF_STATUS_KWIN_COMMIT:-}
+STATUS_PF_COMMIT=${PF_STATUS_PF_COMMIT:-}
+case ${PF_POST_STATUS:-0} in
+  0 | 1) ;;
+  *) echo "PF_POST_STATUS must be 0 or 1: '$PF_POST_STATUS'" >&2; exit 2 ;;
+esac
+if [ "${PF_POST_STATUS:-0}" = 1 ]; then
+  validate_status_repo PF_STATUS_KWIN_REPO "$STATUS_KWIN_REPO"
+  validate_status_repo PF_STATUS_PF_REPO "$STATUS_PF_REPO"
+  [[ $STATUS_KWIN_COMMIT =~ ^[0-9a-f]{40}$ ]] || {
+    echo "PF_STATUS_KWIN_COMMIT must be a 40-hex lowercase SHA: '$STATUS_KWIN_COMMIT'" >&2
+    exit 2
+  }
+  [[ $STATUS_PF_COMMIT =~ ^[0-9a-f]{40}$ ]] || {
+    echo "PF_STATUS_PF_COMMIT must be a 40-hex lowercase SHA: '$STATUS_PF_COMMIT'" >&2
+    exit 2
+  }
+  if [ -n "${PF_STATUS_URL:-}" ]; then
+    url_re='^https://[^[:space:][:cntrl:]/@?#:]+(:[0-9]+)?([/?#][^[:space:][:cntrl:]]*)?$'
+    [[ $PF_STATUS_URL =~ $url_re ]] || {
+      echo "PF_STATUS_URL must be an https:// URL: '$PF_STATUS_URL'" >&2
+      exit 2
+    }
+  fi
+  command -v gh >/dev/null 2>&1 || { echo "PF_POST_STATUS=1 requires gh on PATH" >&2; exit 2; }
+fi
+
 rm -rf "$OUT" && mkdir -p "$OUT"
 SIX="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
 SIX="$SIX plasma-fusion-quicklook plasma-fusion-copytext"
 SEVEN="$SIX plasma-fusion-style"
 KWIN="kwin kwin-common kwin-libs"
-vm() { bash "$HERE/vm.sh" "$@"; }
-log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$OUT/steps.log"; }
-cleanup_vm() {
-  local status=$1 disk=$H/vms/$name/run.qcow2
-  trap - EXIT
-  vm stop "$name" >/dev/null || { log "FAIL: could not stop the VM during cleanup"; exit 1; }
-  if [ -f "$disk" ]; then
-    if [ "$status" = 0 ]; then
-      rm -f "$disk"
-    else
-      local saved
-      saved=$H/vms/$name/failed-full-run-$(date -u +%Y%m%dT%H%M%S)-$$.qcow2
-      mv "$disk" "$saved" || { log "FAIL: could not preserve failed overlay"; exit 1; }
-      log "failed overlay preserved: $saved"
-    fi
-  fi
-  [ "$status" != 0 ] || log "done $name (full profile, $mode)"
-  exit "$status"
-}
-# insession CMD: run CMD as pf with the environment of pf's plasmashell (the tty1 session).
-insession() {
-  vm ssh "$name" "pid=\$(pgrep -u pf -x plasmashell | head -n 1); [ -n \"\$pid\" ] || { echo 'no plasmashell'; exit 97; }
-    while IFS= read -r -d '' kv; do case \${kv%%=*} in
-      DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|WAYLAND_DISPLAY|DISPLAY|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE|XDG_SESSION_DESKTOP|KDE_SESSION_VERSION|KDE_FULL_SESSION|XDG_DATA_DIRS|XDG_CONFIG_DIRS|QT_QPA_PLATFORM|XAUTHORITY|PATH|LANG) export \"\$kv\" ;;
-    esac; done < /proc/\$pid/environ
-    $1"
-}
-guest() { insession "bash ~/full-guest.sh $*"; }
-# A Plasma session runs for the test user: its shell and its KWin.
-session_runs() { vm ssh "$name" 'pgrep -u pf -x plasmashell >/dev/null && pgrep -u pf -x kwin_wayland >/dev/null'; }
-wait_plasma() { # wait for a settled desktop; none within five minutes fails the run
-  local _ up=no
-  for _ in $(seq 1 60); do
-    if session_runs; then
-      up=yes
-      break
-    fi
-    sleep 5
-  done
-  [ "$up" = yes ] || { log "FAIL: no Plasma session came up"; exit 1; }
-  # Plasma's start-up ends with the splash (plasma-ksplash.service, activating while it is up).
-  # A start-up stage that misses KSplash keeps it up until its own timeout, about 30 s: KSplash's
-  # D-Bus activation from the session before can still be pending at a quick new login, and fail
-  # just after the new splash starts (2026-11-17, the update round: the splash for 31.9 s, the
-  # gesture lock's first change unseen at second 32). Checks wait for the start-up's end.
-  # Only an explicit end counts: inactive (the splash's oneshot unit has finished; a session
-  # without KSplash reads the same) or failed (it ended with an error). Any other state, or none
-  # read (ssh, the user's service manager), is read again.
-  local splash=''
-  for _ in $(seq 1 30); do
-    splash=$(vm ssh "$name" 'systemctl --user is-active plasma-ksplash.service' 2>/dev/null)
-    case $splash in inactive | failed) break ;; *) sleep 3 ;; esac
-  done
-  case $splash in
-    inactive | failed) ;;
-    '') log "FAIL: the session's start-up state could not be read (systemctl --user over ssh, 90 s)"; exit 1 ;;
-    *) log "FAIL: the session's start-up did not end (the splash still $splash after 90 s)"; exit 1 ;;
-  esac
-  sleep 25
-  # Plasma's welcome app opens on a first login; it would cover the desktop in the screenshots.
-  vm ssh "$name" 'for p in $(pgrep -u pf -x plasma-welcome); do kill "$p"; done' 2>/dev/null || true
-  sleep 3
-}
-# The VM's session on tty1 (loginctl list-sessions has no TTY column in every systemd version).
-TTY1='tty1_session() { for s in $(loginctl list-sessions --no-legend | awk "{print \$1}"); do [ "$(loginctl show-session "$s" -p TTY --value)" = tty1 ] && [ "$(loginctl show-session "$s" -p State --value)" != closing ] && echo "$s"; done; }; '
-# Log out the way the logout dialog does, as the installer asks ("Log out and back in once"):
-# getty logs pf in on tty1 again, and the new Plasma session starts the KWin now installed.
-relogin() {
-  local before now='' _
-  before=$(vm ssh "$name" "$TTY1 tty1_session")
-  insession "busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown logout" >/dev/null 2>&1 || true
-  for _ in $(seq 1 40); do
-    sleep 3
-    now=$(vm ssh "$name" "$TTY1 tty1_session" 2>/dev/null)
-    [ -n "$now" ] && [ "$now" != "$before" ] && break
-  done
-  if [ -z "$now" ] || [ "$now" = "$before" ]; then
-    log "FAIL: no new session on tty1 after the logout (was ${before:-none}, is ${now:-none})"
+# shellcheck source=tools/tests/release-vm/full-common.sh
+. "$HERE/full-common.sh"
+
+status_armed=0
+STATUS_PIN=''
+STATUS_META=''
+arm_fedora_status() {
+  [ "${PF_POST_STATUS:-0}" = 1 ] || return 0
+  local pin meta out rc=0
+  pin=$(fact 12-facts.txt pin)
+  meta=$(fact 12-facts.txt pkg plasma-fusion-full)
+  out=$(python3 "$HERE/full-lane-tool.py" check-fedora-commits \
+    --kwin-target "$STATUS_KWIN_REPO@$STATUS_KWIN_COMMIT" \
+    --pf-target "$STATUS_PF_REPO@$STATUS_PF_COMMIT" \
+    --pin "$pin" --meta "$meta" 2>&1) || rc=$?
+  [ -z "$out" ] || log "$out"
+  if [ "$rc" != 0 ]; then
+    log "FAIL: Fedora commit version cross-check failed (rc=$rc)"
     exit 1
   fi
-  log "relogin: session $before -> $now"
-  wait_plasma
+  STATUS_PIN=$pin
+  STATUS_META=$meta
+  status_armed=1
 }
-shot() { vm shot "$name" "$OUT/$1.png" >/dev/null && log "screenshot $1"; }
-
-# ---------- checks: every one is logged, a phase fails at its end with all of them known ----------
-bad=0
-want() { # WHAT GOT EXPECTED
-  if [ "$2" = "$3" ]; then
-    log "  ok   $1: ${2:-(none)}"
+on_cleanup_status() {
+  local exit_status=$1 state desc out rc=0
+  [ "${PF_POST_STATUS:-0}" = 1 ] || return 0
+  [ "${status_armed:-0}" = 1 ] || return 0
+  if [ "$exit_status" = 0 ]; then
+    state=success
+    desc="$name $mode: kwin $STATUS_PIN, plasma-fusion $STATUS_META"
   else
-    log "  FAIL $1: '$2', expected '$3'"
-    bad=1
+    state=failure
+    desc="$name $mode: failed"
   fi
+  if [ "${#desc}" -gt 140 ]; then
+    desc="${desc:0:137}..."
+  fi
+  local args=(
+    post-status
+    --context full-profile/fedora
+    --state "$state"
+    --description "$desc"
+    --target "$STATUS_KWIN_REPO@$STATUS_KWIN_COMMIT"
+    --target "$STATUS_PF_REPO@$STATUS_PF_COMMIT"
+  )
+  if [ -n "${PF_STATUS_URL:-}" ]; then
+    args+=(--target-url "$PF_STATUS_URL")
+  fi
+  out=$(python3 "$HERE/full-lane-tool.py" "${args[@]}" 2>&1) || rc=$?
+  [ -z "$out" ] || log "$out"
+  return "$rc"
 }
-same() { # WHAT FILE FILE: the two files say the same
-  if cmp -s "$OUT/$2" "$OUT/$3"; then log "  ok   $1"; else log "  FAIL $1 ($2 and $3 differ)"; bad=1; fi
-}
-has() { # WHAT FILE PATTERN: the file has a line that matches (grep -E)
-  if grep -a -q -E -- "$3" "$OUT/$2"; then log "  ok   $1"; else log "  FAIL $1 (no such line in $2)"; bad=1; fi
-}
-hasf() { # WHAT FILE TEXT: the file has the text, letter for letter
-  if grep -a -q -F -- "$3" "$OUT/$2"; then log "  ok   $1"; else log "  FAIL $1 (no '$3' in $2)"; bad=1; fi
-}
-hasnot() { # WHAT FILE PATTERN: no line of the file matches
-  local match rc=0
-  match=$(grep -a -m 1 -E -- "$3" "$OUT/$2") || rc=$?
-  case $rc in
-    0) log "  FAIL $1 (in $2: ${match:0:120})"; bad=1 ;;
-    1) log "  ok   $1" ;;
-    *) log "  FAIL $1 (grep failed on $2, rc=$rc)"; bad=1 ;;
-  esac
-}
-phase() { [ "$bad" = 0 ] || { log "FAIL: $1"; exit 1; }; }
+
 facts() { # FILE [OWNER/NAME]: the package facts, the repository line for that project (default the stamped one)
   vm ssh "$name" "bash ~/full-guest.sh facts ${2:-$FULL_REPO}" >"$OUT/$1" 2>&1 || { log "FAIL: could not read the package facts ($1)"; exit 1; }
 }
 fact() { # FILE KEY [NAME]: "pin EVR" -> EVR; "pkg kwin EVR" -> EVR
   awk -v k="$2" -v n="${3:-}" '$1 == k && (n == "" || $2 == n) { print (n == "" ? $2 : $3); exit }' "$OUT/$1"
 }
-crashes() { # WHEN: this boot's crashes; a collector that cannot say is not zero crashes
-  local n
-  n=$(vm ssh "$name" 'python3 -' <"$HERE/crash-count.py") || { log "FAIL: crash collector unavailable or failed"; exit 1; }
-  want "crashes $1" "$n" 0
-}
 is_fork() { case $1 in *.pf[0-9]*) return 0 ;; esac; return 1; }
 upstream() { local e=${1#*:}; echo "${e%%-*}"; }  # EVR -> the upstream version (6.8.2-3.fc44.pf5: 6.8.2)
-# The journal of the session's KWin, with the gesture lock written on and off first.
-kwinlog() { # FILE
-  guest gesturelock || { log "FAIL: the gesture lock could not be written"; exit 1; }
-  guest kwinlog >"$OUT/$1" 2>&1 || { log "FAIL: the journal of the session's KWin could not be read ($1)"; exit 1; }
-}
 
 # The package side of the full profile. FILE: facts; ID: the Copr repository the packages came
 # from (default the stamped project's); PKGS: expected package list (default $SEVEN); the stock
@@ -290,41 +265,6 @@ check_stock_packages() {
   want "the full profile's repository is gone" "$(fact "$f" repo)" no
   want "the restore record is gone" "$(fact "$f" recordfile)" no
   for p in $SEVEN; do want "$p" "$(fact "$f" pkg "$p")" "$seven"; done
-}
-# The switcher, held open by a real Alt (a shortcut called over the bus shows none): three
-# windows, a screenshot while it is held (for the eye; nothing reads it), and another of the
-# three in front once Alt is released.
-switcher() { # PREFIX
-  local before after
-  guest windows >"$OUT/$1-windows.log" 2>&1 || { log "FAIL: the test windows did not open"; exit 1; }
-  before=$(guest active) || { log "FAIL: KWin did not name the active window"; exit 1; }
-  python3 "$HERE/vm-keys.py" "$H/vms/$name/qmp.sock" down:alt tap:tab sleep:2 "shot:$OUT/$1-switcher.png" up:alt sleep:2 \
-    >"$OUT/$1-keys.log" 2>&1 || { log "FAIL: the keys for the switcher ($(tail -n 1 "$OUT/$1-keys.log"))"; exit 1; }
-  log "screenshot $1-switcher"
-  after=$(guest active) || { log "FAIL: KWin did not name the active window"; exit 1; }
-  case $after in
-    "$before") log "  FAIL the switcher did not switch (before: $before, after: $after)"; bad=1 ;;
-    org.kde.konsole | org.kde.dolphin | org.kde.kwrite) log "  ok   the switcher went from $before to $after" ;;
-    *) log "  FAIL the switcher did not switch to a test window (before: $before, after: $after)"; bad=1 ;;
-  esac
-}
-# The tiler's shortcut twice, with one of the test windows active, and what KWin's journal has
-# of it since: on the fork a session and its end, on stock the script's own refusal.
-tiler() { # PREFIX
-  local since
-  since=$(vm ssh "$name" 'date +%s') || { log "FAIL: the VM's clock"; exit 1; }
-  guest tile || { log "FAIL: the tiler's shortcut could not be called"; exit 1; }
-  sleep 4
-  shot "$1-tiler"
-  guest tile
-  sleep 4
-  vm ssh "$name" "journalctl --user --no-pager -o cat --since @$since _COMM=kwin_wayland | grep -a 'plasmafusion-placement: tiling'" \
-    >"$OUT/$1-tiler.log" 2>&1
-}
-status() { # FILE
-  local rc=0
-  insession "plasma-fusion status" >"$OUT/$1" 2>&1 || rc=$?
-  [ "$rc" = 0 ] || { log "FAIL: plasma-fusion status (rc=$rc, $1)"; exit 1; }
 }
 # The published installer, fetched in the VM as a user fetches it (lane-env.sh, the public way).
 published() { # TARGET in the VM's home
@@ -509,6 +449,7 @@ else
   phase "the full profile's packages after the update"
 fi
 
+arm_fedora_status
 relogin
 shot 20-full-desktop
 status 21-status.log
