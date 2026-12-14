@@ -37,7 +37,7 @@ The key is in the repository as `.github/release-signing-key.asc`; it also signs
 | Fedora (a release Copr builds) | Copr `archledger/plasma-fusion` | `sudo dnf copr enable archledger/plasma-fusion fedora-N-x86_64`, `sudo dnf install` the seven packages |
 | Fedora Atomic (`/run/ostree-booted`) | prints the steps | the Copr repository file, `rpm-ostree install`, reboot |
 | RHEL family, other Fedora-likes | refused | no Copr chroot |
-| Arch and derivatives (`arch` in `ID`/`ID_LIKE`) | AUR | `yay -S --needed` (or `paru`) the seven packages, as the user; without a helper it prints the makepkg steps and stops; `--full` only where the release stamps it (the full profile, below) |
+| Arch and derivatives (`arch` in `ID`/`ID_LIKE`) | AUR | `yay -S --needed` (or `paru`) the seven packages, as the user; without a helper it prints the makepkg steps and stops; `--full` only where the release stamps it (the full profile, below), and `update` on a full machine is `sudo pacman -Syu` |
 | SteamOS | refused | read-only image |
 | Ubuntu (`ID=ubuntu`) on a series the PPA builds (`stonking`, 26.10) | PPA `ppa:archledger/plasma-fusion` | `add-apt-repository`, `apt-get install` the seven packages |
 | KDE neon (`ID=neon`) | release `.deb`s for neon | the seven `~neon1` packages from the release, checked against the signed `SHA256SUMS`, in one `apt-get install` |
@@ -50,7 +50,8 @@ The key is in the repository as `.github/release-signing-key.asc`; it also signs
 Look and copy text's selection came after 0.5.0, and the widget style came in Stage 2): dnf refuses to upgrade a package that is not
 installed, and apt's `--only-upgrade` skips it, so on stock Copr and the PPA the new ones are installed
 apart (on the full profile `plasma-fusion-full` pulls any new split packages inside its single
-upgrade transaction); the AUR and the release `.deb`s install the whole set either way.
+upgrade transaction); the AUR and the release `.deb`s install the whole set either way. A full Arch
+machine updates with `sudo pacman -Syu` instead of the AUR helper ("On Arch", below).
 
 The release stamps the lists: `PF_COPR_FEDORA` (Fedora releases), `PF_PPA_SERIES`, `PF_DEB_TARGETS`
 (`neon testing`), `PF_PLASMA_SERIES` (`packaging/tested-plasma.txt`) and `PF_FULL_FEDORA` (the
@@ -222,6 +223,17 @@ refuse there with exit 3 and change nothing: a safe way back needs a clean build
 packages on stock KWin, which arrives before the public Arch release of the full profile. Until
 then they print no manual steps, and Fedora's restore never runs on Arch. On a stock Arch machine
 `--full-restore` has nothing to do.
+
+`update` on a full Arch machine is the system's own `sudo pacman -Syu`: the full profile's
+repository moves the set with the whole system, and an AUR helper would install part of that set
+without the system upgrade it needs, so none takes part (none need be installed). It keeps pacman's
+questions: no `--noconfirm`, so the question that offers to remove `plasma-fusion-full` once Arch
+moves past the set stays the user's to answer. pacman asks on the terminal wherever there is one,
+with `--yes` too; without one it reads no answer, which it takes for no, and stops before it changes
+anything (pacman 7.1, checked in `archlinux:base`). The plan and the end of the update both print
+`FULL_ARCH_WARNING`, also when pacman stops; a pacman that stops ends the update with exit 1 before
+the per-user `plasma-fusion update`. `plasma-fusion status` says the same on a full Arch machine
+(system.md, "The profile and the compositor's capabilities").
 
 ## Checks before anything changes
 
@@ -397,7 +409,10 @@ profile on Arch, whose fake pacman answers `-Qq` and resolves a provider (kwin-f
 the stamp's gate and repository, the derivative's warning, and a full machine's status, session
 check, `uninstall` and `--full-restore`; and `-h` printing the whole header, 2026-12-14; the
 Arch full profile's plan, with no AUR helper, and `--full` on a full Arch machine or with
-`kwin-fusion` alone, 2026-12-14).
+`kwin-fusion` alone, 2026-12-14; `update` on a full Arch machine or with `kwin-fusion` alone, its
+plan and its run: `sudo pacman -Syu` with no `--noconfirm`, no AUR helper (also with none
+installed), the warning in the plan and after pacman, also after a pacman that stops (exit 1, no
+per-user update); and a stock Arch machine's update still through yay, 2026-12-14).
 The `packages` workflow runs it with ShellCheck, `dash -n` and `busybox sh -n`.
 
 `tools/tests/packages/arch-full-install.sh` runs `--full` on Arch for real, as root in an

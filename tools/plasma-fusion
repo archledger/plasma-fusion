@@ -119,6 +119,12 @@ full_profile() {
   return 1
 }
 
+# Once Arch moves past the full profile's set, pacman -Syu can offer to remove the metapackage,
+# whose conflicts hold Plasma in the set's series (docs/full-profile.md): the answer must be no.
+# The installer's FULL_ARCH_WARNING says it in the same words (tools/tests/status-unit.sh
+# compares the two).
+FULL_ARCH_WARNING='If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a matching set.'
+
 profile_lines() { # KWIN (the installed program's version, or empty)
   local f pin tag upstream mismatch
   local -a pins tags
@@ -146,6 +152,10 @@ profile_lines() { # KWIN (the installed program's version, or empty)
         echo "$mismatch"
         echo "        check that KWin and Plasma Fusion come from the same full profile set"
       fi
+    fi
+    # Only Arch's metapackage writes a pin in Arch's form.
+    if [[ $pin =~ $arch_pin ]]; then
+      echo "  note: $FULL_ARCH_WARNING"
     fi
   else
     echo "  profile: stock (the distribution's KWin)"

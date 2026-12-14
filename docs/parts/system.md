@@ -97,7 +97,11 @@ its system (`tools/tests/packages/`); ci.md.
   `6.8.4`. The Arch suffix is removed only for a full set's release (101 or higher) and a
   matching tag (`v6.8.4-pf1` here). A fourth upstream component counts. If the versions differ,
   a note names both. On Arch, check that KWin and Plasma Fusion come from the same full
-  profile set. Only Fedora's Copr profile supports `install.sh --full-restore`.
+  profile set. Only Fedora's Copr profile supports `install.sh --full-restore`. A pin in
+  Arch's form, which only Arch's metapackage writes, adds `note: If pacman -Syu asks "Remove
+  plasma-fusion-full? [y/N]", answer no and wait for a matching set.`: the installer's
+  `FULL_ARCH_WARNING` in the same words (installer.md, "On Arch"; `status-unit.sh` case 6c
+  compares the two texts).
 * **The capabilities** are asked of the running compositor, because a version string does
   not tell the fork from stock KWin (both say 6.8.2). After an update, the session can still
   run the previous KWin until the next login:

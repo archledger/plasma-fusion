@@ -11,7 +11,9 @@
 #   4. the full profile: the pin and the fork tag from the metapackage's record;
 #   5. the full profile with the session still on the KWin from before: the note to log in again;
 #   6. the full profile under another Plasma: the note that names both versions; an Arch pin
-#      only loses its fork suffix for the comparison when it agrees with the tag;
+#      only loses its fork suffix for the comparison when it agrees with the tag; an Arch pin
+#      brings the installer's warning about pacman's offer to remove the metapackage, and only
+#      an Arch pin does;
 #   7. an answer that never reaches the journal: said, and the support information still read;
 #   8. no KWin on the session bus: as outside a session;
 #   9. the probe KWin is given reads the properties and the function ADR 0001 names;
@@ -327,6 +329,27 @@ record 6.8.4.pf1-157 v6.8.4-pf1
 echo kwin=6.8.5.pf1-157 >>"$SHARE/plasma-fusion/full-profile"
 run fork 6.8.4
 has "6b conflicting pins are not a match" "the full profile pins KWin"
+record
+
+# 6c. On Arch, pacman -Syu can offer to remove the metapackage once Arch moves past the set: status
+# says to answer no, in the installer's own words (both files define FULL_ARCH_WARNING).
+warning_of() { sed -n "s/^FULL_ARCH_WARNING='\(.*\)'\$/\1/p" "$1"; }
+WARNING=$(warning_of "$TOP/scripts/install.sh")
+if [ -n "$WARNING" ] && [ "$(warning_of "$CLI")" = "$WARNING" ]; then
+  ok "6c status and the installer have one warning text"
+else
+  bad "6c status and the installer have one warning text ('$(warning_of "$CLI")' and '$WARNING')"
+fi
+WARNING=${WARNING:-no FULL_ARCH_WARNING in scripts/install.sh}
+record 6.8.4.pf1-157 v6.8.4-pf1
+run fork 6.8.4
+has "6c an Arch full profile says what not to answer" "  note: $WARNING"
+record
+run fork
+hasnot "6c a Fedora full profile does not" "Remove plasma-fusion-full"
+record none
+run fork
+hasnot "6c nor the stock profile" "Remove plasma-fusion-full"
 record
 
 # 7. the probe's answer never reaches the journal

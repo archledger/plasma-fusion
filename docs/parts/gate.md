@@ -230,21 +230,23 @@ an older KDE Frameworks than the build, a KDE Frameworks update does. On Fedora 
 the notification gives the style a sentence of its own: why, and what brings it back.
 
 What brings it back depends on the channel, which the check knows from the package database it
-read the versions from. With an untested Plasma series (above) the style stays held after any build
-for the installed Qt, so it waits for "a Plasma Fusion update that supports Plasma 6.8" like the
-other parts (case `s14`). An older KDE Frameworks of the style's major version names "KDE
-Frameworks 6.32.0 or later is installed", on every channel (case `s10`); with two versions installed
-at once, "every installed KDE Frameworks version is 6.32.0 or later" (case `s15`). If any reported
-major version differs, the notice specifies the series too: "6.32.0 or a later 6.x release".
-Rebuilding the KF6 style cannot port it to a different major. Fedora's `kf6-kconfig` probe
-specifically asks for KF6; Arch's probe still asks for `kconfig`. Detection across a future
-Arch package rename remains open (#303).
+read the versions from, and on pacman from whether `kwin-fusion` answered for `kwin` (the full
+profile, whose repository builds the parts; the cache keeps that answer). With an untested Plasma
+series (above) the style stays held after any build for the installed Qt, so it waits for "a
+Plasma Fusion update that supports Plasma 6.8" like the other parts (case `s14`). An older KDE
+Frameworks of the style's major version names "KDE Frameworks 6.32.0 or later is installed", on
+every channel (case `s10`); with two versions installed at once, "every installed KDE Frameworks
+version is 6.32.0 or later" (case `s15`). If any reported major version differs, the notice
+specifies the series too: "6.32.0 or a later 6.x release". Rebuilding the KF6 style cannot port it
+to a different major. Fedora's `kf6-kconfig` probe specifically asks for KF6; Arch's probe still
+asks for `kconfig`. Detection across a future Arch package rename remains open (#303).
 
 For a single different Qt release:
 
 | Database | The notice says the style stays Breeze until | Because |
 |---|---|---|
 | pacman (Arch) | "a compatible KDE Frameworks 6.x release with a plain version number is installed and plasma-fusion-style is rebuilt for Qt 6.11.3 (for example yay -S --rebuild plasma-fusion-style)" | A Qt mismatch stops the check before the KConfig query, even after `deploy`. The notice names the AUR split package and the required series from the build record, omitting the series if its major number is out of range |
+| pacman, full profile (`kwin-fusion` answers for `kwin`) | "a compatible KDE Frameworks 6.x release with a plain version number is installed and the full profile's repository has plasma-fusion-style built for Qt 6.11.3 (update with sudo pacman -Syu)" | The full repository builds the parts and its builds carry no AUR rebuild hook (docs/full-profile.md), so a rebuild on the machine is not the way; the series rule is the same |
 | rpm | "a Plasma Fusion update built for Qt 6.11.3" | Copr rebuilds the packages after a Fedora Qt update (`ci.md`, "A `plasma-update` issue") |
 | dpkg; Nix | "Plasma Fusion is built for Qt 6.11.3" | `RELEASING.md` promises PPA and `.deb` builds only after a KWin update. On NixOS the module builds the packages from the system's own `pkgs` at every `nixos-rebuild` (`nixos.md`), so a mismatch should not arise there |
 
@@ -265,7 +267,8 @@ For a single different Qt release:
 - Two versions installed at once (Debian binaries of one source mid-upgrade, or two Qt 6 versions
   in a Nix closure, `query_versions`): "... and Qt 6.11.2 and 6.11.3 are installed at once", and
   the style stays "until one Qt version is installed and Plasma Fusion is built for it" (on Arch,
-  "plasma-fusion-style is rebuilt for it"): finishing the upgrade alone leaves a Qt the style was
+  "plasma-fusion-style is rebuilt for it"; on Arch's full profile, "the full profile's repository
+  has plasma-fusion-style built for it"): finishing the upgrade alone leaves a Qt the style was
   not built for.
 - A non-plain installed version of Qt or KDE Frameworks, such as `6.34.0.r12.gabc` or Debian's
   `6.11.2+really6.11.1`: the notice explains that the login check accepts only plain release
@@ -278,11 +281,13 @@ those are recorded as tested. Unit tests: cases `s10` (the #284 flow on rpm: Qt 
 login, then a newer KDE Frameworks that keeps the style and an older one that does not, an
 unreadable record and a matching rebuild), `s11` (a Plasma-only update asks no package database for
 KDE Frameworks), `s12` (only the style held while the versions still have to be recorded), `s13`
-(pacman), `s14` (an untested series) and the last checks of `s9` (dpkg: two Qt versions, `+really`),
-`s15` (different or mixed KDE Frameworks majors, decimal padding and integer limits), `s16`
-(mixed KConfig versions through rpm, dpkg and Nix, including cached lists), `s17` (older KConfig
-on pacman and dpkg, other major and snapshot on pacman). `tools/tests/packages/arch-hook-unit.sh`
-tests the pacman hook, and `arch.sh` runs the installed hook against Arch's own database.
+(pacman), `s13b` (pacman on the full profile: the repository's build, also at a login that reads
+the cache, and a cache from before the provider was kept read again), `s14` (an untested series)
+and the last checks of `s9` (dpkg: two Qt versions, `+really`), `s15` (different or mixed KDE
+Frameworks majors, decimal padding and integer limits), `s16` (mixed KConfig versions through rpm,
+dpkg and Nix, including cached lists), `s17` (older KConfig on pacman and dpkg, other major and
+snapshot on pacman). `tools/tests/packages/arch-hook-unit.sh` tests the pacman hook, and `arch.sh`
+runs the installed hook against Arch's own database.
 
 The dpkg and Nix KConfig caches from the earlier single-digit major filter can omit versions.
 The check refreshes those lists once, then reuses them until the database stamp changes.
@@ -737,6 +742,10 @@ On Arch, `pacman -Q kwin` can return `kwin-fusion 6.8.4.pf1-157`. For that provi
 a positive `pf` sequence and a full repository set number (101 or higher), the check records
 `kwin=6.8.4` for upstream comparisons. The full set's package pin stays intact.
 The cache key changed so the first login refreshes old pacman results that missed the provider.
+The cache also keeps the provider itself (a `provider=kwin-fusion` line), which the widget style's
+advice follows (above, "A widget style built for another Qt"). The key changed again (the pacman
+list now ends in `kwin-fusion provider`), so a pacman cache from before that line is read again
+once (case `s13b`).
 
 The other six names (`plasma-workspace plasma-desktop kwin kscreenlocker libplasma kdecoration`)
 are the same everywhere. A package listed more than once (Debian binaries of one source package,

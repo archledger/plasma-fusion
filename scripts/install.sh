@@ -633,6 +633,21 @@ arch_full_undo() {
   fi
   die "The record $(full_restore_file) stays, without complete=1."
 }
+# update on a full Arch machine: the system's own pacman -Syu, through the full profile's
+# repository, which moves the set with the system. It keeps pacman's questions (no --noconfirm):
+# the one that offers to remove plasma-fusion-full is the user's to answer, and the warning says
+# how. They are asked on the terminal wherever there is one, with --yes too; without one pacman
+# reads no answer, which it takes for no, and stops before it changes anything.
+arch_full_update() {
+  upd_in=/dev/null
+  # In a subshell: on dash a failed redirection of a special builtin would end the script.
+  if (: </dev/tty) 2>/dev/null; then upd_in=/dev/tty; fi
+  upd_rc=0
+  $SUDO pacman -Syu <"$upd_in" || upd_rc=$?
+  say "$FULL_ARCH_WARNING"
+  [ "$upd_rc" = 0 ] ||
+    die "pacman -Syu stopped (exit $upd_rc), so the per-user update did not run: once pacman -Syu completes, run plasma-fusion update in your Plasma session."
+}
 
 # ---------- detection ----------
 
@@ -854,6 +869,9 @@ plan() {
         echo "  sudo pacman -Syu --noconfirm plasma-fusion-full   (one transaction: kwin-fusion replaces kwin, the seven become the full builds, and the rest of the system is upgraded)"
         echo "  note: $FULL_ARCH_WARNING"
         echo "  note: this installer has no way back to stock KWin on Arch yet; it arrives before the public Arch release of the full profile."
+      elif [ "$ARCH_FULL_UPDATE" = 1 ]; then
+        echo "  sudo pacman -Syu   (the full profile's repository moves the set with the whole system; pacman asks its own questions)"
+        echo "  note: $FULL_ARCH_WARNING"
       elif [ -n "$DEV_AUR_SRC" ]; then echo "  (cd $DEV_AUR_SRC && makepkg -si)   (test PKGBUILD)"
       elif has yay; then echo "  yay -S --needed $PKGS"
       elif has paru; then echo "  paru -S --needed $PKGS"
@@ -1133,7 +1151,7 @@ status() {
 }
 
 main() {
-  MODE=install YES=${PLASMA_FUSION_YES:-0} DRY=${PLASMA_FUSION_DRY_RUN:-0} FULL=0
+  MODE=install YES=${PLASMA_FUSION_YES:-0} DRY=${PLASMA_FUSION_DRY_RUN:-0} FULL=0 ARCH_FULL_UPDATE=0
   PACKAGE_ONLY=${PLASMA_FUSION_PACKAGE_ONLY:-0} INSECURE=${PLASMA_FUSION_INSECURE_NO_SIG:-0} SETUP_FLAGS=
   while [ $# -gt 0 ]; do
     case $1 in
@@ -1259,7 +1277,12 @@ main() {
     update)
       [ -n "$installed" ] || refuse "Plasma Fusion is not installed (use install)."
       [ -z "$SETUP_FLAGS" ] || refuse "update keeps your choices and takes no setup options."
-      SETUP_CMD=update ;;
+      SETUP_CMD=update
+      # A full Arch machine (as for uninstall and status) updates with the whole system: an AUR
+      # helper would install part of the repository's set without the system upgrade it needs.
+      if [ "$LANE" = aur ] && { full_meta_installed || kwin_is_fork; }; then
+        ARCH_FULL_UPDATE=1
+      fi ;;
     uninstall)
       [ -n "$installed" ] || { say "Plasma Fusion is not installed; nothing to do."; exit 0; }
       if [ "$LANE" = aur ] && { full_meta_installed || kwin_is_fork; }; then arch_full_no_way_back; fi ;;
@@ -1390,8 +1413,10 @@ main() {
     exit 0
   fi
 
-  # The full profile on Arch comes from its pacman repository: no AUR helper takes part.
-  if [ "$LANE" = aur ] && [ "$FULL" != 1 ] && [ -z "$DEV_AUR_SRC" ] && ! has yay && ! has paru; then
+  # The full profile on Arch comes from its pacman repository, and so does its update: no AUR
+  # helper takes part.
+  if [ "$LANE" = aur ] && [ "$FULL" != 1 ] && [ "$ARCH_FULL_UPDATE" != 1 ] &&
+     [ -z "$DEV_AUR_SRC" ] && ! has yay && ! has paru; then
     print_aur_steps
     exit 3
   fi
@@ -1430,7 +1455,8 @@ main() {
           { $SUDO dnf -y upgrade --refresh $HAVE_PKGS && { [ -z "$NEW_PKGS" ] || $SUDO dnf -y install $NEW_PKGS; }; } ||
             die "dnf could not update Plasma Fusion."
         fi ;;
-      aur) install_packages ;;
+      aur)
+        if [ "$ARCH_FULL_UPDATE" = 1 ]; then arch_full_update; else install_packages; fi ;;
       ppa)
         apt_update || die "apt-get update failed."
         # shellcheck disable=SC2086

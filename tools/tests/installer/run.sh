@@ -59,9 +59,10 @@ esac"
 # pacman -Q NAME and -Qq NAME: as pacman's local query, a NAME that no installed package carries
 # resolves to the one that provides it (FAKE_PROVIDES "name=provider ...": kwin-fusion provides
 # kwin). A leading + marks a whole version (kwin-fusion=+6.8.4.pf1-157), as for rpm above;
-# otherwise the fake adds an epoch and a pkgrel.
+# otherwise the fake adds an epoch and a pkgrel. Anything else only logs, and exits with
+# FAKE_PACMAN_RC (a transaction that stops).
 fake pacman "$LOGLINE
-case \$1 in -Q | -Qq) q=\$1 ;; *) exit 0 ;; esac
+case \$1 in -Q | -Qq) q=\$1 ;; *) exit \${FAKE_PACMAN_RC:-0} ;; esac
 set -- \"\$2\"; $LOOKUP
 if [ -z \"\$v\" ]; then
   for p in \${FAKE_PROVIDES:-}; do [ \"\${p%%=*}\" = \"\$1\" ] && { set -- \"\${p#*=}\"; break; }; done
@@ -1054,6 +1055,38 @@ for SHNAME in "${shells[@]}"; do
   expect "  naming pacman's way" has_out "sudo pacman -Syu plasma-fusion-full"
   expect "  not dnf's" hasnt_out "dnf"
   expect "  changing nothing" no_change
+  # full_arch_update: update on a full Arch machine is the system's own pacman -Syu, which moves
+  # the set through its repository and keeps pacman's questions (no --noconfirm, no AUR helper).
+  ARCH_WARNING='If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a matching set.'
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- update --dry-run
+  expect "update on a full Arch machine plans pacman -Syu" has_out "  sudo pacman -Syu   ("
+  expect "  saying what not to answer" has_out "  note: $ARCH_WARNING"
+  expect "  and no AUR build" hasnt_out "yay -S"
+  expect "  changing nothing in a dry run" no_change
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- update --yes
+  expect "update on a full Arch machine runs pacman -Syu" bash -c 'grep -qx "sudo pacman -Syu" <<<"$0"' "$LOG"
+  expect "  keeping pacman's questions (no --noconfirm)" bash -c '! grep -q -- "--noconfirm" <<<"$0"' "$LOG"
+  expect "  without yay" bash -c '! grep -q "^yay" <<<"$0"' "$LOG"
+  expect "  then says what not to answer" has_out "$ARCH_WARNING"
+  expect "  and runs the per-user update" has_log "plasma-fusion update"
+  expect "  exit 0" [ "$RC" = 0 ]
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" pacman sudo busctl id -- update --yes
+  expect "update on a full Arch machine needs no AUR helper" has_log "sudo pacman -Syu"
+  expect "  (no makepkg steps)" hasnt_out "makepkg -si"
+  # kwin-fusion without the metapackage is a full machine too (as for uninstall and status): an
+  # AUR helper there would install parts of the repository's set without the system update.
+  PROVIDES=kwin=kwin-fusion VERSIONS="plasma-workspace=6.8.4 plasma-fusion=0.9.1 kwin-fusion=+6.8.4.pf1-157" \
+    KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- update --yes
+  expect "update with kwin-fusion but no metapackage runs pacman -Syu" bash -c 'grep -qx "sudo pacman -Syu" <<<"$0"' "$LOG"
+  expect "  without yay" bash -c '! grep -q "^yay" <<<"$0"' "$LOG"
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 EXTRA_ENV="$S68 FAKE_PACMAN_RC=1" run "$sh" $AUR -- update --yes
+  expect "a pacman -Syu that stops is an error" [ "$RC" = 1 ]
+  expect "  still saying what not to answer" has_out "$ARCH_WARNING"
+  expect "  and running no per-user update" bash -c '! grep -q "^plasma-fusion update" <<<"$0"' "$LOG"
+  VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4 plasma-fusion=0.9.1" KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- update --yes
+  expect "update on a stock Arch machine still builds with yay" has_log "yay -S --needed --noconfirm plasma-fusion"
+  expect "  and runs no pacman -Syu" bash -c '! grep -q "pacman -Syu" <<<"$0"' "$LOG"
+  expect "  nor says the full profile's warning" hasnt_out "$ARCH_WARNING"
   # Ubuntu
   osr ubuntu debian 26.10 stonking "Ubuntu 26.10"
   run "$sh" $DEB -- --yes

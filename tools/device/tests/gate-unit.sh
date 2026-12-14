@@ -2661,6 +2661,57 @@ done
 RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
 XDGDATA=
 
+# s13b: the full profile on Arch, where pacman's query of kwin names kwin-fusion. Its repository
+# builds plasma-fusion-style (the full set has no rebuild hook), so the notice names the system
+# update instead of an AUR rebuild, also at a login that reads the cache. A cache from before the
+# provider was kept is read again.
+make_home "$BASE/s13b"
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+S=$H/.local/state/plasma-fusion/gate
+N=$S/notify
+REC=$BASE/s13b-data/plasma-fusion/built-against/style
+mkdir -p "${REC%/*}"
+printf 'kf=6.31.0\nqt=6.11.2\n' >"$REC"
+XDGDATA=$BASE/s13b-data:$BASE/xdg-data
+RPM='' FAKEBIN=$FB/pacman ROOT=$BASE/root-pacman-full
+mkdir -p "$ROOT/var/lib/pacman/local/qt6-base-6.11.2-3"
+pacman_versions 6.7.5
+sed -i 's/^kwin .*/kwin-fusion 6.7.5.pf1-157/' "$FB/pacman/versions"
+echo 'kconfig 6.31.0-1' >>"$FB/pacman/versions"
+gate deploy >/dev/null 2>&1
+check "s13b: full profile: deploy on the style's own Qt keeps PlasmaFusion" \
+  [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
+sed -i 's/^qt6-base .*/qt6-base 6.11.3-1/' "$FB/pacman/versions"
+touch -d "@$((EPOCHSECONDS + 60))" "$ROOT/var/lib/pacman/local"
+gate login
+why_qt='The Plasma Fusion widget style was built for Qt 6.11.2, and Qt 6.11.3 is installed.'
+full_way='until a compatible KDE Frameworks 6.x release with a plain version number is installed'
+full_way+=" and the full profile's repository has plasma-fusion-style built for Qt 6.11.3"
+full_way+=' (update with sudo pacman -Syu).'
+check "s13b: full profile: Qt update: the notice names the repository's build" grep -qF \
+  "The Breeze widget style stays $full_way" "$N"
+check "s13b: full profile: no AUR rebuild" not grep -qF 'yay -S --rebuild' "$N"
+gate deploy >/dev/null 2>&1
+: >"$FB/pacman/calls"
+gate login
+check "s13b: full profile: next login, from the cache: the same advice" grep -qxF \
+  "$why_qt This session uses the Breeze widget style $full_way" "$N"
+check "s13b: full profile: that login asks pacman nothing" [ ! -s "$FB/pacman/calls" ]
+# The cache as the check wrote it before it kept the provider: no provider line, the older key.
+gate deploy >/dev/null 2>&1
+old_list='plasma-workspace plasma-desktop kwin kscreenlocker libplasma kdecoration'
+old_list+=' qt6-base qt6-declarative pacman kwin-fusion'
+sed -i "/^provider=/d;s/^list=.*/list=$old_list/" "$S/cache"
+rm -f "$N"
+: >"$FB/pacman/calls"
+gate login
+check "s13b: full profile: an older cache is read again" grep -q . "$FB/pacman/calls"
+check "s13b: full profile: and the advice stays the repository's" grep -qxF \
+  "$why_qt This session uses the Breeze widget style $full_way" "$N"
+pacman_versions 6.7.5
+RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
+XDGDATA=
+
 # s14: an untested Plasma series and a style built for another Qt: the style stays held for the
 # series even after a build for the installed Qt, so it names the same update as the other parts.
 make_home "$BASE/s14"
