@@ -29,6 +29,7 @@ plumbing (the copies into the VM, a collector that cannot count), the plan's wor
 check that its transaction is a new one are covered by the passing runs only. Of the stamp, the
 tests check the Copr project it is given (the live one by default, a candidate's own when named:
 issue #178) and that the lock check leaves out that project's repository by its exact id."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -393,6 +394,45 @@ for step in sys.argv[2:]:
     if step.startswith("shot:"):
         open(step[5:], "w").write("png")
 '''
+STANDIN_GH = r'''#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+log_path = Path(os.environ["PF_VM_HOME"]) / "gh-calls.jsonl"
+args = sys.argv[1:]
+with log_path.open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps(args) + "\n")
+
+if os.environ.get("GH_FAIL_ALL") == "1":
+    sys.stderr.write("gh: simulated failure\n")
+    sys.exit(1)
+
+if len(args) >= 2 and args[0] == "api":
+    endpoint = next((a for a in args[1:] if a.startswith("repos/")), None)
+    if endpoint and "/contents/VERSION" in endpoint:
+        sys.stdout.write(os.environ.get("GH_VERSION_TEXT", "0.8.0\n"))
+        sys.exit(0)
+    if endpoint and "/contents/CMakeLists.txt" in endpoint:
+        sys.stdout.write(os.environ.get(
+            "GH_CMAKE_TEXT",
+            'set(PROJECT_VERSION "6.8.2") # Handled by release scripts\n',
+        ))
+        sys.exit(0)
+    if endpoint and "/statuses" in endpoint:
+        fail_sha = os.environ.get("GH_FAIL_STATUS_SHA", "")
+        if os.environ.get("GH_FAIL_STATUS") == "1" or (fail_sha and fail_sha in endpoint):
+            sys.stderr.write(f"gh: HTTP 422 failed for {endpoint}\n")
+            sys.exit(1)
+        sys.stdout.write('{"state": "ok"}\n')
+        sys.exit(0)
+
+sys.stderr.write(f"unexpected gh args: {args}\n")
+sys.exit(1)
+'''
+KWIN_SHA = "a" * 40
+PF_SHA = "b" * 40
 
 
 class FullLaneTest(unittest.TestCase):
@@ -401,7 +441,10 @@ class FullLaneTest(unittest.TestCase):
             home = Path(directory)
             root = home / "repo/tools/tests/release-vm"
             root.mkdir(parents=True)
-            for filename in ["fulltest.sh", "full-guest.sh", "lane-env.sh", "crash-count.py"]:
+            for filename in [
+                "fulltest.sh", "full-common.sh", "full-guest.sh",
+                "full-lane-tool.py", "lane-env.sh", "crash-count.py",
+            ]:
                 shutil.copy2(HERE / filename, root / filename)
             (root / "vm.sh").write_text(BOUNDARY)
             (root / "vm-keys.py").write_text(KEYS)
@@ -413,15 +456,40 @@ class FullLaneTest(unittest.TestCase):
             sleep = root / "bin/sleep"
             sleep.write_text("#!/bin/sh\nexit 0\n")
             sleep.chmod(0o755)
-            result = subprocess.run(["bash", str(root / "fulltest.sh"), "test", mode], capture_output=True, text=True,
-                env={**os.environ, "PF_VM_HOME": directory, "PF_PUBLIC": "", "FAULT": fault,
-                     "PATH": str(root / "bin") + ":" + os.environ["PATH"], **(env_extra or {})})
-            calls = (home / "calls").read_text().splitlines()
+            gh = root / "bin/gh"
+            gh.write_text(STANDIN_GH)
+            gh.chmod(0o755)
+            result = subprocess.run(
+                ["bash", str(root / "fulltest.sh"), "test", mode],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "PF_VM_HOME": directory,
+                    "PF_PUBLIC": "",
+                    "FAULT": fault,
+                    "PATH": str(root / "bin") + ":" + os.environ["PATH"],
+                    **(env_extra or {}),
+                },
+            )
+            calls_file = home / "calls"
+            calls = calls_file.read_text().splitlines() if calls_file.is_file() else []
+            gh_log = home / "gh-calls.jsonl"
+            self.gh_calls = (
+                [json.loads(line) for line in gh_log.read_text().splitlines()]
+                if gh_log.is_file() else []
+            )
             before_login = home / "results/test-full/33-status-before-login.log"
             self.restored_status = before_login.read_text() if before_login.is_file() else ""
             self.locked = (home / "vms/test/run.qcow2").exists()
             self.preserved = list((home / "vms/test").glob("failed-full-run-*.qcow2"))
             return result, calls
+
+    def status_posts(self):
+        return [
+            call for call in self.gh_calls
+            if any(isinstance(arg, str) and "/statuses" in arg for arg in call)
+        ]
 
     def rejected(self, fault, message, mode="fresh", env_extra=None):
         result, calls = self.run_lane(fault, mode, env_extra)
@@ -898,6 +966,417 @@ class FullLaneTest(unittest.TestCase):
 
     def test_vm_that_does_not_come_up(self):
         self.rejected("wait", "FAIL: the VM did not come up")
+
+    def test_default_run_never_calls_gh(self):
+        result, _ = self.run_lane("none", "fresh")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.gh_calls, [])
+
+    def test_post_status_requires_valid_commits_before_vm_starts(self):
+        valid = {
+            "PF_POST_STATUS": "1",
+            "PF_STATUS_KWIN_COMMIT": KWIN_SHA,
+            "PF_STATUS_PF_COMMIT": PF_SHA,
+        }
+        bad_envs = [
+            ("missing_kwin", {"PF_POST_STATUS": "1", "PF_STATUS_PF_COMMIT": PF_SHA}),
+            ("missing_pf", {"PF_POST_STATUS": "1", "PF_STATUS_KWIN_COMMIT": KWIN_SHA}),
+            ("short_kwin", {**valid, "PF_STATUS_KWIN_COMMIT": "a" * 39}),
+            ("upper_pf", {**valid, "PF_STATUS_PF_COMMIT": "B" * 40}),
+            ("non_hex_kwin", {**valid, "PF_STATUS_KWIN_COMMIT": "g" * 40}),
+            ("bad_kwin_repo", {**valid, "PF_STATUS_KWIN_REPO": "archledger"}),
+            ("bad_kwin_repo_dots", {**valid, "PF_STATUS_KWIN_REPO": "../kwin"}),
+            ("bad_pf_repo", {**valid, "PF_STATUS_PF_REPO": "a/b/c"}),
+            ("http_url", {**valid, "PF_STATUS_URL": "http://example.org/runs/1"}),
+            ("file_url", {**valid, "PF_STATUS_URL": "file:///tmp/run"}),
+            ("empty_host_url", {**valid, "PF_STATUS_URL": "https://"}),
+        ]
+        for label, extra in bad_envs:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as directory:
+                bin_dir = Path(directory) / "bin"
+                bin_dir.mkdir()
+                gh = bin_dir / "gh"
+                gh.write_text("#!/bin/sh\nexit 0\n")
+                gh.chmod(0o755)
+                result = subprocess.run(
+                    ["bash", str(HERE / "fulltest.sh"), "test", "fresh"],
+                    capture_output=True,
+                    text=True,
+                    env={
+                        **os.environ,
+                        "PF_VM_HOME": directory,
+                        "PF_PUBLIC": "",
+                        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                        **extra,
+                    },
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertFalse((Path(directory) / "results").exists())
+
+        with self.subTest(case="missing_gh"), tempfile.TemporaryDirectory() as directory:
+            no_gh_bin = Path(directory) / "nogh"
+            no_gh_bin.mkdir()
+            dirname_bin = shutil.which("dirname")
+            if dirname_bin:
+                (no_gh_bin / "dirname").symlink_to(dirname_bin)
+            result = subprocess.run(
+                ["/bin/bash", str(HERE / "fulltest.sh"), "test", "fresh"],
+                capture_output=True,
+                text=True,
+                env={
+                    "HOME": directory,
+                    "PF_VM_HOME": directory,
+                    "PF_PUBLIC": "",
+                    "PATH": str(no_gh_bin),
+                    **valid,
+                },
+            )
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertFalse((Path(directory) / "results").exists())
+
+    def test_post_status_posts_success_after_version_cross_check(self):
+        env = {
+            "PF_POST_STATUS": "1",
+            "PF_STATUS_KWIN_COMMIT": KWIN_SHA,
+            "PF_STATUS_PF_COMMIT": PF_SHA,
+            "PF_STATUS_URL": "https://github.com/archledger/plasma-fusion/actions/runs/42?a=1#s",
+        }
+        result, _ = self.run_lane("none", "fresh", env_extra=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.locked)
+        self.assertFalse(self.preserved)
+        posts = self.status_posts()
+        self.assertEqual(len(posts), 2, self.gh_calls)
+        self.assertEqual(
+            posts[0][0:4],
+            ["api", "--method", "POST", f"repos/archledger/kwin/commits/{KWIN_SHA}/statuses"],
+        )
+        self.assertEqual(
+            posts[1][0:4],
+            ["api", "--method", "POST",
+             f"repos/archledger/plasma-fusion/commits/{PF_SHA}/statuses"],
+        )
+        for post in posts:
+            self.assertIn("state=success", post)
+            self.assertIn("context=full-profile/fedora", post)
+            self.assertIn(f"target_url={env['PF_STATUS_URL']}", post)
+            desc_args = [a for a in post if a.startswith("description=")]
+            self.assertEqual(len(desc_args), 1)
+            desc = desc_args[0].split("=", 1)[1]
+            self.assertLessEqual(len(desc), 140)
+            self.assertIn("6.8.2-3.fc44.pf3", desc)
+            self.assertIn("0.8.0-1.fc44", desc)
+
+        env_update = {
+            **self.CAND,
+            "PF_POST_STATUS": "1",
+            "PF_STATUS_KWIN_REPO": "custom/kwin",
+            "PF_STATUS_PF_REPO": "custom/plasma-fusion",
+            "PF_STATUS_KWIN_COMMIT": KWIN_SHA,
+            "PF_STATUS_PF_COMMIT": PF_SHA,
+        }
+        res_up, _ = self.run_lane("none", "update", env_extra=env_update)
+        self.assertEqual(res_up.returncode, 0, res_up.stdout + res_up.stderr)
+        posts_up = self.status_posts()
+        self.assertEqual(len(posts_up), 2, self.gh_calls)
+        self.assertEqual(posts_up[0][3], f"repos/custom/kwin/commits/{KWIN_SHA}/statuses")
+        self.assertEqual(
+            posts_up[1][3],
+            f"repos/custom/plasma-fusion/commits/{PF_SHA}/statuses",
+        )
+        for post in posts_up:
+            self.assertFalse(any(a.startswith("target_url=") for a in post))
+
+    def test_post_status_version_mismatch_fails_without_posting(self):
+        base_env = {
+            "PF_POST_STATUS": "1",
+            "PF_STATUS_KWIN_COMMIT": KWIN_SHA,
+            "PF_STATUS_PF_COMMIT": PF_SHA,
+        }
+        for label, extra in (
+            ("wrong_version", {"GH_VERSION_TEXT": "0.7.0\n"}),
+            ("wrong_project_version", {"GH_CMAKE_TEXT": 'set(PROJECT_VERSION "6.8.1")\n'}),
+        ):
+            with self.subTest(case=label):
+                result, calls = self.run_lane("none", "fresh", env_extra={**base_env, **extra})
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("stop", calls)
+                self.assertFalse(self.locked)
+                self.assertEqual(len(self.preserved), 1)
+                self.assertTrue(self.gh_calls)
+                self.assertEqual(self.status_posts(), [])
+
+    def test_post_status_pre_arming_failure_posts_nothing(self):
+        env = {
+            "PF_POST_STATUS": "1",
+            "PF_STATUS_KWIN_COMMIT": KWIN_SHA,
+            "PF_STATUS_PF_COMMIT": PF_SHA,
+        }
+        for fault in ("wait", "half-fork"):
+            with self.subTest(fault=fault):
+                result, calls = self.run_lane(fault, "fresh", env_extra=env)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("stop", calls)
+                self.assertFalse(self.locked)
+                self.assertEqual(len(self.preserved), 1)
+                self.assertEqual(self.status_posts(), [])
+
+    def test_post_status_post_arming_failure_posts_failure(self):
+        env = {
+            "PF_POST_STATUS": "1",
+            "PF_STATUS_KWIN_COMMIT": KWIN_SHA,
+            "PF_STATUS_PF_COMMIT": PF_SHA,
+        }
+        for fault in ("switcher", "crash"):
+            with self.subTest(fault=fault):
+                result, calls = self.run_lane(fault, "fresh", env_extra=env)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("stop", calls)
+                self.assertFalse(self.locked)
+                self.assertEqual(len(self.preserved), 1)
+                posts = self.status_posts()
+                self.assertEqual(len(posts), 2, self.gh_calls)
+                for post in posts:
+                    self.assertIn("state=failure", post)
+                    self.assertIn("context=full-profile/fedora", post)
+
+    def test_post_status_api_error_fails_passing_run(self):
+        base_env = {
+            "PF_POST_STATUS": "1",
+            "PF_STATUS_KWIN_COMMIT": KWIN_SHA,
+            "PF_STATUS_PF_COMMIT": PF_SHA,
+        }
+        for label, extra in (
+            ("all_fail", {"GH_FAIL_STATUS": "1"}),
+            ("partial_fail", {"GH_FAIL_STATUS_SHA": PF_SHA}),
+        ):
+            with self.subTest(case=label):
+                result, calls = self.run_lane("none", "fresh", env_extra={**base_env, **extra})
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("stop", calls)
+                self.assertFalse(self.locked)
+                self.assertNotIn("done test (full profile, fresh)", result.stdout)
+                self.assertIn("FAIL: could not post commit status", result.stdout)
+
+    def test_full_guest_gesturelock_accepts_usr_lib_and_windows_falls_back_to_systemsettings(self):
+        guest = HERE / "full-guest.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            libexec = tmp / "libexec"
+            lib = tmp / "lib"
+            fake_bin = tmp / "bin"
+            libexec.mkdir()
+            lib.mkdir()
+            fake_bin.mkdir()
+            log_file = tmp / "guest.log"
+
+            def make_exe(path, body):
+                path.write_text(body)
+                path.chmod(0o755)
+
+            make_exe(fake_bin / "sleep", "#!/bin/sh\nexit 0\n")
+            make_exe(
+                fake_bin / "kwriteconfig6",
+                '#!/bin/sh\necho "kwriteconfig6 $*" >>"$GUEST_TEST_LOG"\n',
+            )
+            make_exe(
+                fake_bin / "id",
+                '#!/bin/sh\necho 1000\n',
+            )
+            for cmd in ("setsid", "pgrep", "pkill"):
+                make_exe(
+                    fake_bin / cmd,
+                    f'#!/bin/sh\necho "{cmd} $*" >>"$GUEST_TEST_LOG"\n',
+                )
+            for app in ("konsole", "dolphin", "systemsettings"):
+                make_exe(fake_bin / app, "#!/bin/sh\nexit 0\n")
+
+            lib_writer = lib / "plasma-fusion-config-write"
+            make_exe(
+                lib_writer,
+                '#!/bin/sh\necho "lib-writer $*" >>"$GUEST_TEST_LOG"\n',
+            )
+            base_env = {
+                "PATH": str(fake_bin),
+                "PF_CONFIG_WRITE_DIRS": f"{libexec}:{lib}",
+                "GUEST_TEST_LOG": str(log_file),
+            }
+
+            res_lib = subprocess.run(
+                ["/bin/bash", str(guest), "gesturelock"],
+                capture_output=True, text=True, env=base_env,
+            )
+            self.assertEqual(res_lib.returncode, 0, res_lib.stderr)
+            self.assertEqual(
+                log_file.read_text().splitlines(),
+                [
+                    "lib-writer --file plasmafusionrc --group Tablet --key GestureLock true",
+                    "lib-writer --file plasmafusionrc --group Tablet --key GestureLock false",
+                    "kwriteconfig6 --file plasmafusionrc --group Tablet --key GestureLock --delete",
+                ],
+            )
+
+            log_file.unlink()
+            libexec_writer = libexec / "plasma-fusion-config-write"
+            make_exe(
+                libexec_writer,
+                '#!/bin/sh\necho "libexec-writer $*" >>"$GUEST_TEST_LOG"\n',
+            )
+            res_libexec = subprocess.run(
+                ["/bin/bash", str(guest), "gesturelock"],
+                capture_output=True, text=True, env=base_env,
+            )
+            self.assertEqual(res_libexec.returncode, 0, res_libexec.stderr)
+            self.assertEqual(
+                log_file.read_text().splitlines()[0],
+                "libexec-writer --file plasmafusionrc --group Tablet --key GestureLock true",
+            )
+
+            log_file.unlink()
+            empty_dir = tmp / "empty"
+            empty_dir.mkdir()
+            res_missing = subprocess.run(
+                ["/bin/bash", str(guest), "gesturelock"],
+                capture_output=True, text=True,
+                env={**base_env, "PF_CONFIG_WRITE_DIRS": str(empty_dir)},
+            )
+            self.assertNotEqual(res_missing.returncode, 0)
+            self.assertFalse(log_file.exists())
+
+            res_win = subprocess.run(
+                ["/bin/bash", str(guest), "windows"],
+                capture_output=True, text=True, env=base_env,
+            )
+            self.assertEqual(res_win.returncode, 0, res_win.stderr)
+            res_close = subprocess.run(
+                ["/bin/bash", str(guest), "close"],
+                capture_output=True, text=True, env=base_env,
+            )
+            self.assertEqual(res_close.returncode, 0, res_close.stderr)
+            self.assertEqual(
+                log_file.read_text().splitlines(),
+                [
+                    "setsid -f konsole",
+                    "setsid -f dolphin",
+                    "setsid -f systemsettings",
+                    "pgrep -u 1000 -x konsole",
+                    "pgrep -u 1000 -x dolphin",
+                    "pgrep -u 1000 -x systemsettings",
+                    "pkill -u 1000 -x konsole",
+                    "pkill -u 1000 -x dolphin",
+                    "pkill -u 1000 -x systemsettings",
+                ],
+            )
+
+            log_file.unlink()
+            make_exe(fake_bin / "kwrite", "#!/bin/sh\nexit 0\n")
+            res_kw_win = subprocess.run(
+                ["/bin/bash", str(guest), "windows"],
+                capture_output=True, text=True, env=base_env,
+            )
+            self.assertEqual(res_kw_win.returncode, 0, res_kw_win.stderr)
+            res_kw_close = subprocess.run(
+                ["/bin/bash", str(guest), "close"],
+                capture_output=True, text=True, env=base_env,
+            )
+            self.assertEqual(res_kw_close.returncode, 0, res_kw_close.stderr)
+            self.assertEqual(
+                log_file.read_text().splitlines(),
+                [
+                    "setsid -f konsole",
+                    "setsid -f dolphin",
+                    "setsid -f kwrite",
+                    "pgrep -u 1000 -x konsole",
+                    "pgrep -u 1000 -x dolphin",
+                    "pgrep -u 1000 -x kwrite",
+                    "pkill -u 1000 -x konsole",
+                    "pkill -u 1000 -x dolphin",
+                    "pkill -u 1000 -x kwrite",
+                ],
+            )
+
+    def test_full_common_supports_strict_mode_and_systemsettings_switcher(self):
+        common = HERE / "full-common.sh"
+        self.assertTrue(common.is_file(), f"missing {common}")
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            vm_dir = home / "vm"
+            out_dir = home / "out"
+            vm_dir.mkdir()
+            out_dir.mkdir()
+            (home / "vms/archvm").mkdir(parents=True)
+            (home / "vms/archvm/run.qcow2").write_text("overlay")
+            (vm_dir / "vm-keys.py").write_text(KEYS)
+            (vm_dir / "crash-count.py").write_text("print(0)\n")
+            (vm_dir / "vm.sh").write_text(
+                r'''#!/bin/bash
+set -eu
+cmd=$1; name=$2; shift 2
+case $cmd in
+  stop | shot) exit 0 ;;
+  ssh)
+    case "$*" in
+      *'pgrep -u pf -x plasmashell >/dev/null && pgrep -u pf -x kwin_wayland >/dev/null'*) exit 0 ;;
+      *'is-active plasma-ksplash.service'*)
+        n=$(cat "$PF_VM_HOME/sp" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$PF_VM_HOME/sp"
+        if [ "$n" = 1 ]; then exit 1; fi
+        echo inactive
+        exit 3 ;;
+      *tty1_session*)
+        n=$(cat "$PF_VM_HOME/ses" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$PF_VM_HOME/ses"
+        echo "$n"
+        exit 1 ;;
+      *'full-guest.sh active'*)
+        n=$(cat "$PF_VM_HOME/act" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$PF_VM_HOME/act"
+        if [ "$n" = 1 ]; then echo org.kde.konsole; else echo systemsettings; fi ;;
+      *'plasmafusion-placement: tiling'*) exit 1 ;;
+      *'sudo -n python3 -'*) echo 0 ;;
+      *) exit 0 ;;
+    esac ;;
+esac
+'''
+            )
+            script = f'''
+set -euo pipefail
+HERE={vm_dir!s}
+H={home!s}
+name=archvm
+OUT={out_dir!s}
+mode=fresh
+FAIL_OVERLAY_PREFIX=failed-arch-full-run
+LANE_LABEL="Arch full profile"
+CRASH_SUDO=1
+on_cleanup_status() {{ echo "hook:$1" >>"$OUT/steps.log"; }}
+. {common!s}
+wait_plasma
+relogin
+switcher 01-arch
+tiler 02-arch
+crashes "on Arch"
+phase "strict check"
+cleanup_vm 1
+'''
+            bin_dir = home / "bin"
+            bin_dir.mkdir()
+            sleep = bin_dir / "sleep"
+            sleep.write_text("#!/bin/sh\nexit 0\n")
+            sleep.chmod(0o755)
+            res = subprocess.run(
+                ["bash", "-c", script],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "PF_VM_HOME": directory,
+                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                },
+            )
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            log_text = (out_dir / "steps.log").read_text()
+            self.assertIn("ok   the switcher went from org.kde.konsole to systemsettings", log_text)
+            self.assertIn("ok   crashes on Arch: 0", log_text)
+            self.assertIn("hook:1", log_text)
+            self.assertTrue(list((home / "vms/archvm").glob("failed-arch-full-run-*.qcow2")))
 
 
 if __name__ == "__main__":

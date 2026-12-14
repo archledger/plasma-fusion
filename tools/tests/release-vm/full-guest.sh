@@ -18,7 +18,7 @@
 #   full-guest.sh kwinlog          the journal of the KWin this session runs
 #   full-guest.sh navigation       the effective enable key and whether KWin loaded the effect
 #   full-guest.sh active           the resource class of the active window (none without one)
-#   full-guest.sh windows          opens Konsole, Dolphin and KWrite, one after the other
+#   full-guest.sh windows          opens Konsole, Dolphin and KWrite (or System Settings)
 #   full-guest.sh close            closes them
 #   full-guest.sh gesturelock      the gesture lock on and off again, as quick settings writes
 #                                  it (the package's plasma-fusion-config-write); the navigation
@@ -29,7 +29,11 @@ SEVEN="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusi
 SEVEN="$SEVEN plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
 RECORD=/var/lib/plasma-fusion/full-restore.txt
 PROFILE=/usr/share/plasma-fusion/full-profile
-APPS="konsole dolphin kwrite"
+if command -v kwrite >/dev/null 2>&1; then
+  APPS="konsole dolphin kwrite"
+else
+  APPS="konsole dolphin systemsettings"
+fi
 
 case ${1:-} in
   facts)
@@ -141,8 +145,17 @@ case ${1:-} in
     # (docs/parts/config-write.md): kwriteconfig6 --notify can exit before its change notification
     # is sent: the fork's check that the effect follows the lock then fails, and the stock check
     # that nothing follows it passes untested (#295).
-    writer=/usr/libexec/plasma-fusion/plasma-fusion-config-write
-    [ -x "$writer" ] || { echo "$writer is not installed" >&2; exit 1; }
+    writer=''
+    IFS=: read -r -a write_dirs \
+      <<<"${PF_CONFIG_WRITE_DIRS:-/usr/libexec/plasma-fusion:/usr/lib/plasma-fusion}"
+    for d in "${write_dirs[@]}"; do
+      [ -n "$d" ] || continue
+      if [ -x "$d/plasma-fusion-config-write" ]; then
+        writer=$d/plasma-fusion-config-write
+        break
+      fi
+    done
+    [ -n "$writer" ] || { echo "plasma-fusion-config-write is not installed" >&2; exit 1; }
     "$writer" --file plasmafusionrc --group Tablet --key GestureLock true || exit
     sleep 2
     "$writer" --file plasmafusionrc --group Tablet --key GestureLock false || exit
