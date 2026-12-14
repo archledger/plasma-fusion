@@ -1,0 +1,503 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# scripts/install.sh --full on Arch (docs/parts/installer.md), with the real pacman, pacman-key,
+# vercmp and sudo, in an archlinux container as root. The installer runs unstamped in test mode as
+# the user tester, whose sudo needs no password, from a Plasma session that busctl and
+# plasma-fusion fake (they only answer and log). The system's [core] and [extra] are file://
+# repositories of metadata-only packages (a .PKGINFO, and no files but the full profile's record),
+# SigLevel Never; the full profile's repository is signed with a disposable key that the test
+# mode's PLASMA_FUSION_DEV_ARCH_KEY and _FP name in place of the embedded one. A wrapper in
+# /usr/local/bin logs each pacman-key call and runs the real one. Each check starts from the same
+# system: pacman.conf, the keyring and the local database come back from a snapshot.
+#
+#   podman run --rm -v "$PWD:/src:ro,z" docker.io/library/archlinux:base \
+#     bash /src/tools/tests/packages/arch-full-install.sh
+#
+# It installs sudo, dash and diffutils from the archlinux mirrors first, and runs every check under
+# dash and under sh (bash, Arch's /bin/sh). It exits 1 when a check fails.
+# shellcheck source-path=SCRIPTDIR
+set -euo pipefail
+TOP=$(cd "$(dirname "$0")/../../.." && pwd)
+# shellcheck source=arch-full-lib.sh
+. "$TOP/tools/tests/packages/arch-full-lib.sh"
+INSTALLER=$TOP/scripts/install.sh
+[ "$(id -u)" = 0 ] ||
+  { echo "arch-full-install: run as root in an archlinux container" >&2; exit 1; }
+
+W=/srv/pf-install   # fixtures and repositories: pacman's download user, alpm, reads them
+ROOT=''             # publish drops the system's own sync copies
+SECTION=plasma-fusion-full
+SERVER=file://$W/repo/$SECTION
+SEVEN="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation
+  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
+# FULL_ARCH_WARNING, verbatim.
+WARNING='If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a'
+WARNING="$WARNING matching set."
+SPY=$W/pacman-key.log
+GPGDIR=/etc/pacman.d/gnupg
+RECORD=/var/lib/plasma-fusion/full-restore.txt
+
+rm -rf -- "$W" && mkdir -p "$W" && chmod 755 "$W"
+# tester runs a copy: the checkout's own directories need not be open to other users.
+cp -- "$INSTALLER" "$W/install.sh" && chmod 644 "$W/install.sh"
+INSTALLER=$W/install.sh
+pacman -Syu --noconfirm --needed sudo dash diffutils >/dev/null
+# A real Arch system has the keyring's own secret key, which --lsign-key signs with; the image
+# does not.
+grep -q '^sec' < <(gpg --homedir "$GPGDIR" --batch --list-secret-keys --with-colons 2>/dev/null) ||
+  /usr/bin/pacman-key --init >/dev/null 2>&1
+id -u tester >/dev/null 2>&1 || useradd -m tester
+echo 'tester ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/tester
+chmod 440 /etc/sudoers.d/tester
+
+# The disposable repository key, and another one for the fingerprint checks.
+export GNUPGHOME=$W/gnupg
+mkdir -p "$GNUPGHOME" && chmod 700 "$GNUPGHOME"
+gpg --batch --passphrase '' --quick-gen-key 'Full repo test <full@example.invalid>' ed25519 sign \
+  never 2>/dev/null
+gpg --batch --passphrase '' --quick-gen-key 'Other key <other@example.invalid>' ed25519 sign \
+  never 2>/dev/null
+fpr() { gpg --list-keys --with-colons "$1" | awk -F: '/^fpr/ { print $10; exit }'; }
+FP=$(fpr full@example.invalid)
+OTHER_FP=$(fpr other@example.invalid)
+gpg --armor --export "$FP" >"$W/key.asc"
+gpg --armor --export "$FP" "$OTHER_FP" >"$W/two-keys.asc"
+chmod 644 "$W/key.asc" "$W/two-keys.asc"
+
+# The fake session: busctl answers the running KWin, plasma-fusion logs and answers its version.
+mkdir -p "$W/bin"
+printf '%s\n' '#!/bin/sh' 'echo "s \"KWin version: 6.8.4\nQt Version: 6.12.1\""' >"$W/bin/busctl"
+# shellcheck disable=SC2016 # the fake's own expansions
+printf '%s\n' '#!/bin/sh' "printf '%s\n' \"plasma-fusion \$*\" >>$W/fake.log" \
+  '[ "$1" = version ] && echo 0.9.1' 'exit 0' >"$W/bin/plasma-fusion"
+chmod 755 "$W/bin/busctl" "$W/bin/plasma-fusion"
+# pacman-key as the installer meets it through sudo (secure_path puts /usr/local/bin first).
+# shellcheck disable=SC2016 # the wrapper's own expansions
+printf '%s\n' '#!/bin/sh' "printf '%s\n' \"\$*\" >>$SPY" 'exec /usr/bin/pacman-key "$@"' \
+  >/usr/local/bin/pacman-key
+chmod 755 /usr/local/bin/pacman-key
+
+# The packages. POOL holds every package a check offers or installs, made once by pkg.
+POOL=$W/pool
+mkdir -p "$POOL" "$W/set" "$W/tree/usr/share/plasma-fusion"
+pkg() { # NAME VERSION [LINE...]: the path of the metadata-only package NAME-VERSION
+  local f=$POOL/$1-$2-any.pkg.tar.zst
+  [ -e "$f" ] || mkpkg "$POOL" "$1" "$2" any "${@:3}" || return 1
+  echo "$f"
+}
+# The set, as tools/tests/packages/fixtures/pins-6.8.4.json stamps it (set 157): the metapackage
+# bounds the Plasma it depends on to the series and holds bluedevil, plasma-nm and plasma-pa by
+# conflicts; it alone carries a file, the full profile's record.
+mkpkg "$W/set" kwin-fusion 6.8.4.pf1-157 x86_64 "provides = kwin=6.8.4" "conflict = kwin" \
+  "replaces = kwin"
+for n in $SEVEN; do mkpkg "$W/set" "$n" 0.9.1-157 any; done
+printf '%s\n' kwin=6.8.4.pf1-157 tag=v6.8.4-pf1 >"$W/tree/usr/share/plasma-fusion/full-profile"
+deps=("depend = kwin-fusion=6.8.4.pf1-157")
+for n in $SEVEN; do deps+=("depend = $n=0.9.1-157"); done
+for n in plasma-desktop plasma-workspace; do deps+=("depend = $n>=6.8.0" "depend = $n<6.8.80"); done
+MKPKG_TREE=$W/tree mkpkg "$W/set" plasma-fusion-full 0.9.1-157 any "${deps[@]}" \
+  "conflict = bluedevil>=1:6.8.80" "conflict = plasma-nm>=6.8.80" "conflict = plasma-pa>=6.8.80"
+for f in "$W/set"/*.pkg.tar.zst; do gpg --batch --detach-sign -u "$FP" "$f"; done
+SET_FILES=("$W/set"/*)
+# Not held by the set, and conflicting with the fork in its next version.
+pkg kwin-addon 1.1-1 "conflict = kwin-fusion" >/dev/null
+# [extra] offers these, unless a check says otherwise: among them a stock kwin upgrade.
+EXTRA=(kwin=6.8.4-2 plasma-workspace=6.8.4-1 plasma-desktop=6.8.4-1 bluedevil=1:6.8.4-1
+  plasma-nm=6.8.4-1 plasma-pa=6.8.4-1)
+offer() { # REPO NAME=VERSION...: REPO holds exactly those packages
+  local r=$1 s
+  local -a files=()
+  shift
+  for s in "$@"; do files+=("$(pkg "${s%%=*}" "${s#*=}")") || return 1; done
+  publish "$r" "${files[@]}"
+}
+offer_extra() { # NAME=VERSION...: [extra] offers EXTRA, with these in place of the same names
+  local s o
+  local -a words=()
+  for s in "${EXTRA[@]}"; do
+    for o in "$@"; do [ "${o%%=*}" != "${s%%=*}" ] || continue 2; done
+    words+=("$s")
+  done
+  offer extra "${words[@]}" "$@"
+}
+installed() { # NAME=VERSION...: pacman -U installs those packages
+  local s
+  local -a files=()
+  for s in "$@"; do files+=("$(pkg "${s%%=*}" "${s#*=}")") || return 1; done
+  pacman -U --noconfirm "${files[@]}" >"$W/u.log" 2>&1 || { cat "$W/u.log" >&2; return 1; }
+}
+
+# pacman.conf: the image's own [options], then the repositories a check names (conf), by default
+# [core] and [extra].
+awk '/^[[:space:]]*\[/ && $0 !~ /^\[options\]/ { exit } { print }' /etc/pacman.conf >"$W/options"
+repo() { printf '[%s]\nSigLevel = Never\nServer = file://%s/repo/%s\n\n' "$1" "$W" "$1"; }
+conf() { # [TEXT]: /etc/pacman.conf is [options], TEXT, [core] and [extra]
+  { cat "$W/options"; printf '%s' "${1-}"; repo core; repo extra; } >/etc/pacman.conf
+}
+section() { printf '[%s]\nServer = %s\n\n' "$SECTION" "${1:-$SERVER}"; }
+
+mkdir -p "$W/repo"
+conf
+offer core
+offer_extra
+stock=(kwin=6.8.4-1 plasma-workspace=6.8.4-1)
+for n in $SEVEN; do stock+=("$n=0.9.1-1"); done
+installed "${stock[@]}"
+mkdir -p "$W/snap"
+cp -a /etc/pacman.conf "$W/snap/pacman.conf"
+cp -a "$GPGDIR" "$W/snap/gnupg"
+cp -a /var/lib/pacman/local "$W/snap/local"
+
+# Back to the starting system: stock kwin, the stock seven and plasma-workspace installed, the full
+# repository published and nowhere configured, its key not in the keyring, and no file the set
+# installs (the metapackage's record).
+reset() {
+  gpgconf --homedir "$GPGDIR" --kill all >/dev/null 2>&1 || true
+  rm -rf -- "$GPGDIR" /var/lib/pacman/local /var/lib/plasma-fusion /var/cache/pacman/pkg/* \
+    /var/lib/pacman/sync/* /var/lib/pacman/db.lck /usr/share/plasma-fusion
+  cp -a "$W/snap/gnupg" "$GPGDIR"
+  cp -a "$W/snap/local" /var/lib/pacman/local
+  cp -a "$W/snap/pacman.conf" /etc/pacman.conf
+  : >/var/log/pacman.log
+  : >"$SPY" && : >"$W/fake.log" && chmod 666 "$SPY" "$W/fake.log"
+  offer core && offer_extra && publish "$SECTION" "${SET_FILES[@]}"
+}
+# The log starts empty for the installer's run: the checks' own pacman -U wrote into it.
+fresh_log() { : >/var/log/pacman.log; }
+
+# inst OUT ARGS...: install.sh as tester in the fake session; RC is its exit code, its output OUT.
+# KEY and KEY_FP replace the disposable key and its fingerprint.
+inst() {
+  local out=$1
+  shift
+  RC=0
+  runuser -u tester -- env -i HOME=/home/tester PATH="$W/bin:/usr/local/bin:/usr/bin" \
+    XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null \
+    XDG_RUNTIME_DIR=/home/tester PLASMA_FUSION_DEV=1 PLASMA_FUSION_DEV_VERSION=0.9.1 \
+    PLASMA_FUSION_DEV_SERIES=6.8 PLASMA_FUSION_DEV_FULL_ARCH=1 \
+    PLASMA_FUSION_DEV_FULL_ARCH_REPO="$SECTION=$SERVER" \
+    PLASMA_FUSION_DEV_ARCH_KEY="${KEY:-$W/key.asc}" PLASMA_FUSION_DEV_ARCH_KEY_FP="${KEY_FP:-$FP}" \
+    "$SH" "$INSTALLER" "$@" >"$out" 2>&1 </dev/null || RC=$?
+}
+rc() { # CODE OUT: inst exited CODE
+  [ "$RC" = "$1" ] && return 0
+  fail "install.sh exited $RC, not $1"
+  tail -n 25 "$2" | sed 's/^/    | /' >&2
+  return 1
+}
+said() { # OUT TEXT...: the installer's output has each TEXT
+  local o=$1 t
+  shift
+  for t in "$@"; do grep -qF -- "$t" "$o" || fail "the output lacks: $t"; done
+}
+
+# What a refusal must leave as it was: pacman.conf, the keyring, the local database (each entry's
+# size and time: the scratch root links to it and must never write it), the system's sync
+# databases, pacman's log and the restore record's directory.
+state() {
+  {
+    echo "## pacman.conf"
+    sha256sum /etc/pacman.conf
+    echo "## keyring"
+    (cd "$GPGDIR" && find . -type f ! -name 'S.*' ! -name random_seed ! -name '.#*' \
+      -exec sha256sum {} + | LC_ALL=C sort -k 2)
+    echo "## local database"
+    find /var/lib/pacman/local -printf '%P %s %T@\n' | LC_ALL=C sort
+    echo "## sync"
+    ls -A /var/lib/pacman/sync
+    echo "## pacman.log"
+    cat /var/log/pacman.log
+    echo "## /var/lib/plasma-fusion"
+    ls -A /var/lib/plasma-fusion 2>/dev/null || true
+  } >"$1"
+}
+unchanged() { # FILE: the system is as state wrote it in FILE
+  state "$W/state.now"
+  diff -u "$1" "$W/state.now" >&2 || fail "the system changed"
+}
+packages() { pacman -Q; find /var/lib/pacman/local -printf '%P %s %T@\n' | LC_ALL=C sort; }
+no_record() { [ ! -e "$RECORD" ] || fail "a restore record exists: $(paste -sd' ' "$RECORD")"; }
+no_key_added() { lacks "$SPY" '^--add'; }
+field() { sed -n "s/^$1=//p" "$RECORD"; } # NAME: the record's NAME
+first_repo() { pacman-conf --repo-list | head -n 1; }
+key_signed() { # the repository key is in pacman's keyring with a local signature (class 10l...)
+  gpg --homedir "$GPGDIR" --no-permission-warning --batch --with-colons --list-sigs "$FP" \
+    2>/dev/null | awk -F: -v k="${FP: -16}" '$1 == "sig" && $5 != k && $11 ~ /l$/ { ok = 1 }
+      END { exit !ok }' || fail "the key $FP has no local signature in pacman's keyring"
+}
+key_absent() {
+  if gpg --homedir "$GPGDIR" --no-permission-warning --batch --list-keys "$FP" >/dev/null 2>&1; then
+    fail "the key $FP is in pacman's keyring"
+  fi
+}
+full_installed() { # kwin-fusion stands for kwin and the seven are the set's builds
+  local n
+  [ "$(pacman -Qq kwin 2>&1)" = kwin-fusion ] || fail "pacman -Qq kwin: $(pacman -Qq kwin 2>&1)"
+  for n in $SEVEN plasma-fusion-full; do
+    [ "$(pacman -Q "$n" 2>&1)" = "$n 0.9.1-157" ] || fail "pacman -Q $n: $(pacman -Q "$n" 2>&1)"
+  done
+}
+complete_record() { # KEY SECTION: the record, whole, in its order, for a run that installed
+  local keys
+  [ -r "$RECORD" ] || { fail "no restore record"; return 1; }
+  [[ $(head -n 1 "$RECORD") == '#'* ]] || fail "the record does not start with a # line"
+  keys=$(sed -n '2,$s/=.*//p' "$RECORD" | paste -sd' ')
+  [ "$keys" = "system kwin key section pacman_conf_backup complete" ] ||
+    fail "the record's fields: $keys"
+  has "$RECORD" system=arch kwin=6.8.4-1 "key=$1" "section=$2" complete=1
+  [ "$(tail -n 1 "$RECORD")" = complete=1 ] || fail "the record does not end with complete=1"
+}
+# undo OUT: the record is incomplete, and the output's two commands take the key and the section
+# off again: run as printed, they leave pacman.conf and the keyring as they were.
+undo() {
+  local b
+  [ -r "$RECORD" ] || { fail "no restore record"; return 1; }
+  if grep -qx complete=1 "$RECORD"; then fail "the record says complete=1"; fi
+  b=$(field pacman_conf_backup)
+  [ -n "$b" ] && cmp -s "$b" "$W/snap/pacman.conf" ||
+    fail "the backup '$b' is not the old pacman.conf"
+  said "$1" "  sudo cp $b /etc/pacman.conf" "  sudo pacman-key --delete $FP"
+  [ "$(first_repo)" = "$SECTION" ] || fail "the section did not stay: $(first_repo)"
+  key_signed
+  grep -E "^  sudo (cp $b /etc/pacman.conf|pacman-key --delete $FP)\$" "$1" |
+    runuser -u tester -- sh -e >/dev/null 2>&1 || fail "the undo commands failed"
+  cmp -s /etc/pacman.conf "$W/snap/pacman.conf" || fail "the undo left another pacman.conf"
+  key_absent
+}
+
+# One transaction replaces stock kwin and the stock seven, while [extra] has a kwin upgrade.
+check_installs_in_one_transaction() {
+  reset || return 1
+  inst "$W/o1" --full --yes
+  rc 0 "$W/o1" || return 1
+  [ "$(grep -c 'transaction started' /var/log/pacman.log)" = 1 ] ||
+    fail "pacman.log: $(grep -c 'transaction started' /var/log/pacman.log) transactions, not 1"
+  full_installed
+  [ "$(first_repo)" = "$SECTION" ] || fail "the first repository is $(first_repo)"
+  [ "$(pacman-conf -r "$SECTION" Server)" = "$SERVER" ] || fail "the section's Server is wrong"
+  [ -z "$(pacman-conf -r "$SECTION" SigLevel)" ] || fail "the section has a SigLevel"
+  awk -v s="[$SECTION]" '$0 == s { on = 1; next } /^\[/ { on = 0 } on && /SigLevel/ { bad = 1 }
+    END { exit bad }' /etc/pacman.conf || fail "pacman.conf has a SigLevel line in the section"
+  key_signed
+  has "$SPY" "--add -" "--lsign-key $FP"
+  complete_record added added
+  cmp -s "$(field pacman_conf_backup)" "$W/snap/pacman.conf" ||
+    fail "the backup is not the old pacman.conf"
+  said "$W/o1" "$WARNING"
+  has "$W/fake.log" "plasma-fusion update"
+}
+
+# Arch's Plasma a series ahead of the set, in a member the set holds by a conflict.
+check_series_ahead_refuses() {
+  reset && installed bluedevil=1:6.8.4-1 && offer_extra bluedevil=1:6.9.0-1 || return 1
+  fresh_log
+  state "$W/s2"
+  inst "$W/o2" --full --yes
+  rc 3 "$W/o2"
+  said "$W/o2" "bluedevil 1:6.9.0-1" "Nothing was changed."
+  unchanged "$W/s2"
+  no_record
+  no_key_added
+}
+
+# A system merely behind is upgraded by the same transaction.
+check_behind_passes() {
+  reset && installed plasma-workspace=6.8.3-1 || return 1
+  fresh_log
+  inst "$W/o3" --full --yes
+  rc 0 "$W/o3" || return 1
+  [ "$(pacman -Q plasma-workspace)" = "plasma-workspace 6.8.4-1" ] ||
+    fail "pacman -Q plasma-workspace: $(pacman -Q plasma-workspace)"
+  full_installed
+  complete_record added added
+}
+
+# A dependency of the set that Arch only offers outside the series.
+check_unsatisfied_refuses() {
+  reset && offer_extra plasma-desktop=6.9.0-1 || return 1
+  fresh_log
+  state "$W/s4"
+  inst "$W/o4" --full --yes
+  rc 3 "$W/o4"
+  said "$W/o4" "plasma-desktop" "Nothing was changed."
+  unchanged "$W/s4"
+  no_record
+  no_key_added
+}
+
+# A conflict print mode does not see: the pre-check passes, the transaction stops, no package
+# changes, and the two commands that take the section and key off again are printed.
+check_conflict_aborts_without_change() {
+  reset && installed kwin-addon=1.0-1 && offer_extra kwin-addon=1.1-1 || return 1
+  fresh_log
+  packages >"$W/p5"
+  inst "$W/o5" --full --yes
+  rc 1 "$W/o5" || return 1
+  packages | diff -u "$W/p5" - >&2 || fail "the packages changed"
+  has "$SPY" "--add -"
+  undo "$W/o5"
+}
+
+# A key whose fingerprint is not the pinned one, or a block with a second key, is never added; nor
+# is any key to a keyring that has no key of its own to sign it with.
+check_wrong_key_refuses() {
+  reset || return 1
+  state "$W/s6"
+  KEY_FP=$OTHER_FP inst "$W/o6" --full --yes
+  rc 3 "$W/o6"
+  said "$W/o6" "$OTHER_FP"
+  unchanged "$W/s6"
+  no_record
+  [ ! -s "$SPY" ] || fail "pacman-key ran: $(paste -sd';' "$SPY")"
+  KEY=$W/two-keys.asc inst "$W/o6b" --full --yes
+  rc 3 "$W/o6b"
+  unchanged "$W/s6"
+  [ ! -s "$SPY" ] || fail "pacman-key ran for the two keys: $(paste -sd';' "$SPY")"
+  # A keyring without a key of its own (no pacman-key --init) could not sign the repository's.
+  reset && rm -f "$GPGDIR"/private-keys-v1.d/* || return 1
+  state "$W/s6c"
+  inst "$W/o6c" --full --yes
+  rc 3 "$W/o6c"
+  said "$W/o6c" "pacman-key --init"
+  unchanged "$W/s6c"
+  no_record
+  [ ! -s "$SPY" ] || fail "pacman-key ran without a key of the keyring's own: $(paste -sd';' "$SPY")"
+}
+
+# Review Focus 1: the section goes directly before the first repository, past [options], a
+# commented-out section and an Include; where no header of it is there to go before, nothing
+# changes.
+check_section_goes_before_core() {
+  local head
+  reset || return 1
+  printf 'Server = file://%s/repo/mine\n' "$W" >"$W/mine.list"
+  publish mine || return 1
+  head=$'#[testing]\n#Include = /etc/pacman.d/mirrorlist\n\n'
+  conf "${head}[mine]"$'\n'"Include = $W/mine.list"$'\n\n'
+  cp /etc/pacman.conf "$W/before7"
+  conf "$head$(section)"$'\n\n'"[mine]"$'\n'"Include = $W/mine.list"$'\n\n'
+  cp /etc/pacman.conf "$W/want7"
+  cp "$W/before7" /etc/pacman.conf
+  inst "$W/o7" --full --yes
+  rc 0 "$W/o7" || return 1
+  diff -u "$W/want7" /etc/pacman.conf >&2 || fail "the section is not directly before [mine]"
+  [ "$(pacman-conf --repo-list | paste -sd' ')" = "$SECTION mine core extra" ] ||
+    fail "the repositories: $(pacman-conf --repo-list | paste -sd' ')"
+  full_installed
+  # A first repository that only an Include of [options] brings in has no header to go before.
+  reset && publish mine || return 1
+  printf '[mine]\nServer = file://%s/repo/mine\n' "$W" >"$W/mine.conf"
+  { cat "$W/options"; printf 'Include = %s/mine.conf\n\n' "$W"; repo core; repo extra; } \
+    >/etc/pacman.conf
+  [ "$(first_repo)" = mine ] || { fail "the Include does not make [mine] first"; return 1; }
+  state "$W/s7b"
+  inst "$W/o7b" --full --yes
+  rc 3 "$W/o7b"
+  said "$W/o7b" "before [mine]" "Nothing was changed."
+  unchanged "$W/s7b"
+  no_record
+}
+
+# Review Focus 2: an identical section is kept; another Server, or the section after the
+# repositories it must come before, is refused with nothing changed.
+check_existing_section() {
+  reset || return 1
+  conf "$(section)"$'\n\n'
+  cp /etc/pacman.conf "$W/before8"
+  inst "$W/o8" --full --yes
+  rc 0 "$W/o8" || return 1
+  cmp -s "$W/before8" /etc/pacman.conf || fail "an identical section was changed"
+  complete_record added present
+  full_installed
+  reset || return 1
+  conf "$(section "file://$W/repo/elsewhere")"$'\n\n'
+  state "$W/s8"
+  inst "$W/o8b" --full --yes
+  rc 3 "$W/o8b"
+  said "$W/o8b" "file://$W/repo/elsewhere"
+  unchanged "$W/s8"
+  no_record
+  reset || return 1
+  { cat "$W/options"; repo core; repo extra; section; } >/etc/pacman.conf
+  state "$W/s8c"
+  inst "$W/o8c" --full --yes
+  rc 3 "$W/o8c"
+  said "$W/o8c" "[$SECTION]"
+  unchanged "$W/s8c"
+  no_record
+}
+
+# Review Focus 3: a first run added the key and stopped before trusting it; the second run adds
+# neither the key nor the section again and installs. Then a run the transaction stopped: the
+# next one goes on from the key and section it left.
+check_rerun_after_interruption() {
+  reset && /usr/bin/pacman-key --add "$W/key.asc" >/dev/null 2>&1 || return 1
+  inst "$W/o9" --full --yes
+  rc 0 "$W/o9" || return 1
+  [ "$(field key)" = present ] || fail "the record says key=$(field key)"
+  no_key_added
+  has "$SPY" "--lsign-key $FP"
+  key_signed
+  full_installed
+  reset && touch /var/lib/pacman/db.lck || return 1
+  inst "$W/o9b" --full --yes
+  rc 1 "$W/o9b" || return 1
+  rm -f /var/lib/pacman/db.lck
+  : >"$SPY"
+  inst "$W/o9c" --full --yes
+  rc 0 "$W/o9c" || return 1
+  complete_record present present
+  no_key_added
+  [ "$(grep -c "^\[$SECTION\]" /etc/pacman.conf)" = 1 ] || fail "the section is there twice"
+  full_installed
+}
+
+# Review Focus 4: the user's testing repository is judged, as their next -Syu uses it.
+check_testing_repos_are_judged() {
+  reset && installed plasma-nm=6.8.4-1 && offer extra-testing plasma-nm=6.9.0-1 || return 1
+  { cat "$W/options"; repo core; repo extra-testing; repo extra; } >/etc/pacman.conf
+  fresh_log
+  state "$W/s10"
+  inst "$W/o10" --full --yes
+  rc 3 "$W/o10"
+  said "$W/o10" "plasma-nm 6.9.0-1" "Nothing was changed."
+  unchanged "$W/s10"
+  no_record
+}
+
+# Review Focus 5: another pacman holds the lock. The pre-check uses its own database directory
+# and passes; the transaction cannot start and no package changes.
+check_locked_database_reports() {
+  reset && touch /var/lib/pacman/db.lck || return 1
+  packages >"$W/p11"
+  inst "$W/o11" --full --yes
+  rc 1 "$W/o11" || return 1
+  [ -e /var/lib/pacman/db.lck ] || fail "the installer removed pacman's lock"
+  packages | diff -u "$W/p11" - >&2 || fail "the packages changed"
+  rm -f /var/lib/pacman/db.lck
+  undo "$W/o11"
+}
+
+CHECKS=(check_installs_in_one_transaction check_series_ahead_refuses check_behind_passes
+  check_unsatisfied_refuses check_conflict_aborts_without_change check_wrong_key_refuses
+  check_section_goes_before_core check_existing_section check_rerun_after_interruption
+  check_testing_repos_are_judged check_locked_database_reports)
+for SH in dash sh; do
+  for c in "${CHECKS[@]}"; do
+    BAD=0
+    "$c" || BAD=1
+    if [ "$BAD" = 0 ]; then
+      echo "PASS $c ($SH)"
+    else
+      FAILED+=("$c ($SH)")
+      echo "FAIL $c ($SH)"
+    fi
+  done
+done
+if [ "${#FAILED[@]}" != 0 ]; then
+  echo "arch-full-install: ${#FAILED[@]} failed: ${FAILED[*]}" >&2
+  exit 1
+fi
+echo "arch-full-install: ok (${#CHECKS[@]} checks under dash and sh)"

@@ -58,9 +58,14 @@ lanes exist, and the first live set needs the owner's `promote_set`
 
 - **Where.** The live repository is `[plasma-fusion-full]` with
   `Server = https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download`,
-  listed in `/etc/pacman.conf` above `[core]` and `[extra]`: pacman takes a package from the first
-  repository that has its name. Arch's default `SigLevel` requires signed packages; the
-  repository's key is in [RELEASING.md](RELEASING.md). The test lanes use
+  listed in `/etc/pacman.conf` as its first repository, above `[core]` and `[extra]`: pacman takes
+  a package from the first repository that has its name. Arch's default `SigLevel` requires signed
+  packages; the repository's key is in [RELEASING.md](RELEASING.md). `install.sh --full` does all
+  of this for the user, where a release offers the full profile on Arch: it first checks the
+  system in a scratch pacman root and changes nothing if the set does not fit, then records the
+  state for the way back, adds the key (its fingerprint checked) and the section first, and
+  installs `plasma-fusion-full` in one `pacman -Syu --noconfirm` that also replaces stock `kwin`
+  and the seven ([parts/installer.md](parts/installer.md)). The test lanes use
   `[plasma-fusion-full-candidates]` (sets built against `[extra]` or Arch's testing repositories)
   and `[plasma-fusion-full-beta]` (against `kde-unstable` during a Plasma beta), both at
   `https://github.com/archledger/plasma-fusion-full-arch/releases/download/candidates`.

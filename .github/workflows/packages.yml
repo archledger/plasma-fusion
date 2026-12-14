@@ -5,8 +5,9 @@
 # parts, the Arch PKGBUILD, the Debian packages for Debian testing, Ubuntu 26.10 (the PPA's series)
 # and KDE neon, each built, linted, installed and checked in a container of that system; the
 # installer's tests (fake systems and a fake signed release, under dash and bash); and the full
-# profile's Arch repository key, recipe pins and stamps, and pacman's behaviour on a stub set (the
-# stamp reads the login check's package list, so a change to tools/device/gate/ runs them too).
+# profile's Arch repository key, recipe pins and stamps, pacman's behaviour on a stub set (the
+# stamp reads the login check's package list, so a change to tools/device/gate/ runs them too) and
+# install.sh --full there with the real pacman.
 # Weekly too, so that a Plasma or Qt update in one of the systems shows up here.
 
 name: packages
@@ -115,8 +116,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Install git and the repository key check's tools
-        run: pacman -Sy --noconfirm --needed git gnupg diffutils >/dev/null
+      - name: Install git, the repository key check's tools and the installer test's sudo and dash
+        run: pacman -Sy --noconfirm --needed git gnupg diffutils sudo dash >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -126,6 +127,8 @@ jobs:
         run: tools/tests/packages/arch-full-stamp.sh
       - name: pacman with the pins (a stub set in temporary roots)
         run: tools/tests/packages/arch-full-pins.sh --stubs /tmp/arch-full-work /tmp/arch-full-set
+      - name: install.sh --full with the real pacman, pacman-key and sudo (fixture repositories)
+        run: tools/tests/packages/arch-full-install.sh
 
   deb:
     name: "${{ matrix.name }} .debs"

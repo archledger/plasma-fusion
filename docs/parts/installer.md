@@ -166,9 +166,47 @@ behind a stamp of its own: `--full` runs on the `aur` channel only where the rel
 `PF_FULL_ARCH=1` (`stamp-installer.sh --full-arch`; test mode: `PLASMA_FUSION_DEV_FULL_ARCH=1`).
 Without it, `--full` there is refused with exit 3: the release does not offer the full profile on
 Arch yet. On an Arch-like system whose `ID` is not `arch` (EndeavourOS, Manjaro), `--full` warns
-that no lane has tested the full profile with that system's own builds: the lanes test Arch itself.
-The install itself is not in the installer yet, so a stamped `--full` on Arch stops there with
-exit 3, before anything changes; it never reaches the stock AUR plan or Fedora's swap.
+that no lane has tested the full profile with that system's own builds: the lanes test Arch itself;
+the check before the install still refuses wherever its versions do not match.
+
+A stamped `--full` on Arch takes the full profile's own path: no AUR helper takes part (none need
+be installed), and Fedora's swap never runs. Once the user agrees, the check runs (below, "Checks
+before anything changes"); then come the changes, in this order, each saying what it changed if it
+fails:
+
+1. The installer's restore record, `/var/lib/plasma-fusion/full-restore.txt`, for the way back:
+   a `#` line, `system=arch`, `kwin=` the stock `kwin`'s version (empty without one), `key=` and
+   `section=` (`added`, or `present` where pacman.conf or the keyring had them before this run),
+   then `pacman_conf_backup=` and, last, `complete=1` once the profile is installed.
+2. The repository's key, checked against its pinned fingerprint before anything (`ARCH_KEY_FP`,
+   docs/RELEASING.md): `pacman-key --add -` unless pacman has it, then `--lsign-key` (again where
+   pacman had it: a run that stopped after `--add` left it unsigned).
+3. A backup of `/etc/pacman.conf` in `/var/lib/plasma-fusion/pacman.conf.XXXXXX`, then the section
+   `[plasma-fusion-full]` with its `Server` and no `SigLevel` line (Arch's default then requires the
+   packages' signatures), directly before the first repository's header: never before `[options]`
+   or a commented-out section. An identical section that is already the first repository stays as
+   it is.
+4. One `sudo pacman -Syu --noconfirm plasma-fusion-full`. `--noconfirm` takes pacman's defaults:
+   yes to replacing stock packages, no to removing a conflicting one. With the section first,
+   `kwin-fusion` replaces `kwin` in the same transaction as the seven's full builds, also while
+   `[extra]` has a `kwin` upgrade pending (a `kwin` upgrade in an earlier repository would win over
+   the replacement); an unexpected conflict stops the transaction with no package changed. No
+   `IgnorePkg`, no `--ask`, no separate step for part of the swap. The rest of the system is
+   upgraded with it, as with any `-Syu`.
+5. If pacman fails and no package changed (the installer compares `pacman -Q` before and after),
+   the record stays without `complete=1`, and the installer prints the commands that take off what
+   this run added: `sudo cp <backup> /etc/pacman.conf` and `sudo pacman-key --delete
+   <fingerprint>`. Where packages did change (a failure while committing), it says so and names
+   `sudo pacman -Syu plasma-fusion-full`.
+6. On success it verifies the result (`pacman -Qq kwin` answers `kwin-fusion`, the seven are full
+   builds with a `pkgrel` of 101 or more, the package's record
+   `/usr/share/plasma-fusion/full-profile` is there), appends `complete=1` and prints the warning
+   `If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a matching set.`
+   (`FULL_ARCH_WARNING`; the plan says it too), and that the way back to stock KWin arrives before
+   the public Arch release. The per-user step follows as on Fedora.
+
+`--full` on a machine that has the metapackage says so and changes nothing; `kwin-fusion` without
+the metapackage is refused, naming `sudo pacman -Syu plasma-fusion-full`.
 
 A full Arch machine has `plasma-fusion-full` installed, or `kwin-fusion` answering pacman's query
 of `kwin` (`pacman -Qq kwin`; the fork provides `kwin`). There the installer's `status` reports
@@ -196,8 +234,10 @@ All of them read only, and all come before the question:
 - install: Plasma Fusion not installed yet (else "use update"); update: installed; no setup options
   with update (it keeps the user's choices);
 - `--full`: Fedora's Copr channel, a release that stamps the full build (`PF_FULL_FEDORA`), not
-  already on the full profile, and no fork KWin without the metapackage; `--full-restore` needs no
-  session (it runs no per-user step) and is nothing to do without the full profile;
+  already on the full profile, and no fork KWin without the metapackage; on Arch, the stamp
+  (`PF_FULL_ARCH`), the same two states, and the check of the repositories below;
+  `--full-restore` needs no session (it runs no per-user step) and is nothing to do without the
+  full profile;
 - the `.deb` channel: the release's `SHA256SUMS` and its signature, then its `.deb` files
   (downloaded into a temporary directory, each against its sum), no downgrade, and apt's dry run of
   their install (below), all before the plan is shown, so `--dry-run` runs them too.
@@ -205,6 +245,41 @@ All of them read only, and all come before the question:
 Then it shows the plan with its commands and asks to go ahead on the terminal (`--yes` answers;
 without a terminal and without `--yes` it stops). Where there is a choice of profile, the profile
 question comes before the plan (the full profile, above). `sudo -v` comes before the first change.
+
+**`--full` on Arch** is checked once more after the question, before its first change: pacman
+refreshes databases as root only, so this check needs `sudo`, which the installer asks for after
+the question and not before (`--dry-run` shows the plan without it). Each refusal is exit 3 with
+nothing changed: no record, no key, `pacman.conf` and the packages as they were.
+
+- The embedded key holds exactly one primary key, the pinned one (`gpg --show-keys` in a temporary
+  keyring): `pacman-key --add` would add every key of the block. pacman's keyring has a key of its
+  own to sign with (`pacman-key --init` made one).
+- `pacman.conf`, read once with `pacman-conf` and changed only in a copy: a `[plasma-fusion-full]`
+  section that is there already must be the first repository, with this `Server` and no `SigLevel`
+  of its own. The copy with the new section, read back with `pacman-conf`, must list it first and
+  the system's repositories after it in their order; a first repository that only an `Include`
+  brings in fails that, and the user adds the two lines by hand.
+- **The scratch root.** pacman resolves the transaction the install will run in a scratch root
+  under the installer's temporary directory, never in `/etc` or `/var/lib/pacman`: a configuration
+  with `SigLevel = Never` (it only resolves), the full profile's section first and then the
+  system's repositories in their order with their servers (`pacman-conf --repo-list`, `-r NAME
+  Server`, `Usage`; `[*-testing]` and `[kde-unstable]` too, as the user's next `pacman -Syu` uses
+  them), the system's `Architecture`, `IgnorePkg`, `IgnoreGroup`, `XferCommand` and sandbox
+  options, and a database directory of its own: fresh sync databases (`sudo pacman -Sy` there,
+  which then gives them to the user, so the temporary directory goes as a whole) and `local`, a
+  symbolic link to the system's local database. Nothing there writes it: `-Sy` refreshes sync
+  databases only, and `-Sup` and `-Si` run as the user and only read. The lock and the log are the
+  scratch root's own, so another pacman holding the system's lock does not stop the check (the
+  transaction then fails, with no package changed). The container test compares every entry of the
+  local database, its size and time, before and after a refusal.
+- **The post-upgrade state.** `pacman -Sup plasma-fusion-full` resolves the full upgrade and the
+  metapackage together, so the system is judged as the transaction would leave it, not as it is: a
+  system merely behind passes (the same transaction upgrades it), and an unsatisfied dependency
+  refuses, naming the package and, where Arch has it a series ahead, saying to wait for the full
+  profile's release for that series. Print mode skips conflicts (pacman 7.1, `pacman.c:1292-1298`),
+  so each of the metapackage's versioned conflicts (`bluedevil>=1:6.8.80`, the members it holds
+  without depending on them) is compared with `vercmp` against the version the transaction leaves:
+  the printed upgrade, else the installed one; a member not installed stays out.
 
 On the apt channels apt is first asked for a dry run of the install (`apt-get -s install`): for the
 release `.deb`s before the plan (above), on the PPA in the package step, after the PPA is added and
@@ -235,8 +310,8 @@ so it is tried three times, 15 s apart. The boot splash tools wait for dpkg's lo
 | Option | Effect |
 |---|---|
 | `install` (default), `update`, `uninstall`, `status` | mode |
-| `--full` | with install: the full profile (Fedora only, stamped per release; above) |
-| `--full-restore` | back to stock KWin; the seven packages stay (Fedora; above) |
+| `--full` | with install: the full profile (Fedora, and Arch, each where the release stamps it; above) |
+| `--full-restore` | back to stock KWin; the seven packages stay (Fedora; on Arch it refuses until stage 2; above) |
 | `--yes` | no question |
 | `--dry-run` | checks and plan only |
 | `--package-only` | packages only, no session needed; prints `plasma-fusion setup` for each user |
@@ -256,6 +331,9 @@ Exit codes: 0 done or nothing to do, 1 error, 2 usage, 3 refused (nothing change
   imported into a temporary keyring; the user's keyring is never read). A missing signature, a
   signature by another key, an edited `SHA256SUMS` or a file whose checksum differs stops the
   installer before anything is installed.
+- The full profile's Arch repository: its key is embedded and pinned by fingerprint (above), and
+  its section has no `SigLevel` line, so pacman requires its packages' signatures as Arch's
+  default says.
 - No downgrade: a release `.deb` older than the installed package is refused.
 - The whole script is one function called on its last line, so a truncated download does nothing.
 - It installs no Plasma, writes no package holds and touches no other user's home. Optional next
@@ -313,8 +391,29 @@ Fedora, or on Arch, 2026-11-15; the pin in the plan's words, with a stock KWin n
 it, of its own version, with no pin from the stamp and with no KWin to compare, 2026-11-16; the full
 profile on Arch, whose fake pacman answers `-Qq` and resolves a provider (kwin-fusion for kwin):
 the stamp's gate and repository, the derivative's warning, and a full machine's status, session
-check, `uninstall` and `--full-restore`; and `-h` printing the whole header, 2026-12-14).
+check, `uninstall` and `--full-restore`; and `-h` printing the whole header, 2026-12-14; the
+Arch full profile's plan, with no AUR helper, and `--full` on a full Arch machine or with
+`kwin-fusion` alone, 2026-12-14).
 The `packages` workflow runs it with ShellCheck, `dash -n` and `busybox sh -n`.
+
+`tools/tests/packages/arch-full-install.sh` runs `--full` on Arch for real, as root in an
+`archlinux:base` container: the installer runs as a user whose `sudo` needs no password, with the
+real pacman, pacman-key, vercmp and gpg (only `busctl` and `plasma-fusion` are fakes, and a wrapper
+logs each `pacman-key` call). `[core]` and `[extra]` are `file://` repositories of metadata-only
+packages (`mkpkg` and `publish` in `arch-full-lib.sh`); the full set mirrors
+`fixtures/pins-6.8.4.json` (set 157) and is signed with a disposable key that `_ARCH_KEY` and
+`_ARCH_KEY_FP` name. Each check starts from the same system (stock `kwin`, the stock seven and
+`plasma-workspace`; `pacman.conf`, the keyring and the local database from a snapshot): one
+transaction with a `kwin` upgrade pending, with the record, the key's local signature and the
+section first; a held member a series ahead and an unsatisfied dependency refused with nothing
+changed; a system behind upgraded; a conflict print mode cannot see stopping the transaction with
+no package changed and the printed undo commands restoring `pacman.conf` and the keyring; a wrong
+fingerprint, a second key or a keyring without a key of its own refused before `pacman-key`; the
+section's place past `[options]`, a commented-out section and an `Include`, and a first repository
+only an `Include` brings in refused; an existing section kept, or refused with another server or in
+another place; a rerun after a stopped run; a testing repository judged; and pacman's lock held by
+another pacman (11 checks, each under dash and sh, 2026-12-14). The `packages` workflow's
+`arch-full` job runs it.
 
 The release-test VMs (docs/RELEASING.md) run it for real on Fedora 44, Arch, Ubuntu 26.10, KDE neon
 and Debian testing, with the channels served from the test host.

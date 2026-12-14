@@ -982,11 +982,19 @@ for SHNAME in "${shells[@]}"; do
   EXTRA_ENV="PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" $AUR -- --full --dry-run
   expect "--full on Arch itself passes the gate" hasnt_out "does not offer the full profile on Arch yet"
   expect "  without the derivative's warning" hasnt_out "no lane has tested"
-  # Until the install lands in this installer, a stamped --full stops before any change instead of
-  # reaching the stock AUR plan or Fedora's swap.
-  EXTRA_ENV="PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" $AUR -- --full --yes
-  expect "--full on Arch changes nothing yet" no_change
-  expect "  and is refused" [ "$RC" = 3 ]
+  # full_arch_plan: a stamped --full plans the check, the record, the key, the section and one
+  # pacman transaction, never the stock AUR build or Fedora's swap; it needs no AUR helper. The
+  # install itself runs with the real pacman: tools/tests/packages/arch-full-install.sh.
+  EXTRA_ENV="PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" $AUR -- --full --dry-run
+  expect "--full on Arch plans one pacman transaction" has_out "sudo pacman -Syu --noconfirm plasma-fusion-full"
+  expect "  checked first in a scratch root" has_out "pacman -Sup plasma-fusion-full, in a scratch root"
+  expect "  after the repository's key and section" has_out "[plasma-fusion-full] with Server = https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download"
+  expect "  saying what not to answer" has_out 'If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a matching set.'
+  expect "  and not the AUR build or dnf" bash -c '! grep -qE "yay -S|dnf " <<<"$0"' "$OUT"
+  expect "  changing nothing in a dry run" no_change
+  EXTRA_ENV="PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" pacman sudo busctl id -- --full --dry-run
+  expect "--full on Arch needs no AUR helper" [ "$RC" = 0 ]
+  expect "  (no makepkg steps)" hasnt_out "makepkg -si"
   # The repository's SECTION=URL, as --full will write it into pacman.conf.
   for badrepo in 'Plasma=https://example.org/r' 'plasma-fusion-full=http://example.org/r' \
     'plasma-fusion-full=https://example.org/r;reboot' 'plasma-fusion-full'; do
@@ -1031,6 +1039,21 @@ for SHNAME in "${shells[@]}"; do
   PROVIDES=kwin=kwin-fusion VERSIONS="plasma-workspace=6.8.4 plasma-fusion=0.9.1 plasma-fusion-full=0.9.1 kwin-fusion=+6.8.4.pf1-3" \
     KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- update --dry-run
   expect "a fork pkgrel below a full set's is not stripped" [ "$RC" = 3 ]
+  # full_arch_already_full: --full on a full Arch machine says so and runs nothing
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 \
+    EXTRA_ENV="$S68 PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" $AUR -- --full --yes
+  expect "--full on a full Arch machine is nothing to do" [ "$RC" = 0 ]
+  expect "  naming the fork's KWin package" has_out "the full profile is already installed (kwin-fusion 6.8.4.pf1-157)"
+  expect "  offering no Fedora restore" hasnt_out "--full-restore"
+  expect "  changing nothing" no_change
+  # full_arch_fork_without_meta: kwin-fusion without plasma-fusion-full is refused, naming
+  # pacman's way back to the metapackage
+  PROVIDES=kwin=kwin-fusion VERSIONS="plasma-workspace=6.8.4 plasma-fusion=0.9.1 kwin-fusion=+6.8.4.pf1-157" \
+    KWIN_RUNNING=6.8.4 EXTRA_ENV="$S68 PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" $AUR -- --full --yes
+  expect "--full with kwin-fusion but no metapackage is refused" [ "$RC" = 3 ]
+  expect "  naming pacman's way" has_out "sudo pacman -Syu plasma-fusion-full"
+  expect "  not dnf's" hasnt_out "dnf"
+  expect "  changing nothing" no_change
   # Ubuntu
   osr ubuntu debian 26.10 stonking "Ubuntu 26.10"
   run "$sh" $DEB -- --yes
