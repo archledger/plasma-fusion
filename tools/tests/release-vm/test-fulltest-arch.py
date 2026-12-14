@@ -797,7 +797,8 @@ def write_full_set(manifest, is_update=False):
     rec = root / "var/lib/plasma-fusion/full-restore.txt"
     rec.parent.mkdir(parents=True, exist_ok=True)
     if not is_update:
-        rec_text = "system=arch\nkwin=6.8.4-1\nkey=added\nsection=added\ncomplete=1\n"
+        kwin_rec = "6.8.4-10" if fault == "restore-kwin-prefix" else "6.8.4-1"
+        rec_text = f"system=arch\nkwin={kwin_rec}\nkey=added\nsection=added\ncomplete=1\n"
         if state.get("record_hidden") and fault != "record-readable":
             (root / ".hidden-restore.txt").write_text(rec_text, encoding="utf-8")
             rec.write_text(rec_text, encoding="utf-8")
@@ -1879,13 +1880,13 @@ class FulltestArchTest(unittest.TestCase):
         self.assertEqual(self.gh_calls, [])
         self.assertFalse((self.home / "results").exists())
 
-        # --post-status on kind=rebuild passes and posts ONLY to kwin commit.
+        # --post-status on kind=rebuild passes and posts ONLY to kwin commit (empty approval).
         m_reb = make_manifest(
             set_num=102,
             kind="rebuild",
             target="extra",
             built_from="tag",
-            approval=approval,
+            approval=[],
         )
         reb_url = self._serve_live("live-rebuild", m_reb)
         res_reb = self._run_lane([
@@ -1939,6 +1940,31 @@ class FulltestArchTest(unittest.TestCase):
         self.assertEqual(res_api_fail.returncode, 1, res_api_fail.stdout + res_api_fail.stderr)
         self.assertIn("FAIL: could not post commit status", res_api_fail.stdout)
         self.assertNotIn("done arch (Arch full profile, fresh)", res_api_fail.stdout)
+
+        # Empty STATUS_TARGETS must not abort read -r -a under set -e when --post-status is off.
+        tool_copy = self.home / "repo/tools/tests/release-vm/full-lane-tool.py"
+        orig_tool = tool_copy.read_text(encoding="utf-8")
+        self.addCleanup(tool_copy.write_text, orig_tool, encoding="utf-8")
+        tool_copy.write_text(
+            f"""#!/usr/bin/env python3
+import subprocess, sys
+res = subprocess.run([sys.executable, {str(HERE / 'full-lane-tool.py')!r}, *sys.argv[1:]],
+                     capture_output=True, text=True)
+for line in res.stdout.splitlines():
+    if line.startswith("STATUS_TARGETS="):
+        print("STATUS_TARGETS=''")
+    else:
+        print(line)
+sys.stderr.write(res.stderr)
+sys.exit(res.returncode)
+""",
+            encoding="utf-8",
+        )
+        res_empty_targets = self._run_lane(["arch", "fresh", "--server", url_d])
+        self.assertEqual(
+            res_empty_targets.returncode, 0, res_empty_targets.stdout + res_empty_targets.stderr
+        )
+        tool_copy.write_text(orig_tool, encoding="utf-8")
 
     def test_pre_flight_and_pre_arming_faults_post_nothing(self):
         m103 = make_manifest(set_num=103, target="extra")
@@ -2083,6 +2109,18 @@ class FulltestArchTest(unittest.TestCase):
                     self.assertIn("state=failure", p)
                     self.assertIn("context=full-profile/arch", p)
                     self.assertIn("description=set=103", p)
+
+        # kwin=6.8.4-10 must NOT satisfy STOCK_KWIN=6.8.4-1 (whole-line match required).
+        res_prefix = self._run_lane(
+            ["arch", "fresh", "--server", good_url, "--post-status"],
+            fault="restore-kwin-prefix",
+        )
+        self._assert_overlay_preserved(res_prefix)
+        self.assertIn("FAIL restore record keeps stock kwin", res_prefix.stdout)
+        prefix_posts = self._status_posts()
+        self.assertEqual(len(prefix_posts), 3, prefix_posts)
+        for p in prefix_posts:
+            self.assertIn("state=failure", p)
 
         # switch mode: readable restore-record fails after arming and posts failure.
         res_rec = self._run_lane(

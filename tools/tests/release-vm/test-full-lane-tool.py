@@ -101,6 +101,7 @@ STANDIN_GH = r"""#!/usr/bin/env python3
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 state_dir = Path(os.environ["GH_TEST_DIR"])
@@ -119,6 +120,9 @@ if len(args) >= 2 and args[0] == "api":
         if a.startswith("repos/"):
             endpoint = a
             break
+    sleep_sha = os.environ.get("GH_SLEEP_SHA", "")
+    if endpoint and sleep_sha and sleep_sha in endpoint:
+        time.sleep(float(os.environ.get("GH_SLEEP_SEC", "1.0")))
     if endpoint and "/contents/VERSION" in endpoint:
         if os.environ.get("GH_FAIL_VERSION") == "1":
             sys.stderr.write("gh: HTTP 404\n")
@@ -268,9 +272,14 @@ def make_manifest(
     }
 
 
-def build_repo_db(manifest: dict, depends_map: dict[str, list[str]] | None = None) -> bytes:
+def build_repo_db(
+    manifest: dict,
+    depends_map: dict[str, list[str]] | None = None,
+    compress: str = "gz",
+) -> bytes:
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+    tar_mode = "w:" if compress == "zstd-stub" else f"w:{compress}"
+    with tarfile.open(fileobj=buf, mode=tar_mode) as tar:
         for pkg in manifest["packages"]:
             entry_dir = f"{pkg['name']}-{pkg['version']}"
             dinfo = tarfile.TarInfo(entry_dir)
@@ -299,7 +308,10 @@ def build_repo_db(manifest: dict, depends_map: dict[str, list[str]] | None = Non
             files_info.size = len(files_bytes)
             files_info.mode = 0o644
             tar.addfile(files_info, io.BytesIO(files_bytes))
-    return buf.getvalue()
+    raw = buf.getvalue()
+    if compress == "zstd-stub":
+        return b"\x28\xb5\x2f\xfd" + raw
+    return raw
 
 
 def make_artifact_record(
@@ -490,6 +502,7 @@ class FullLaneToolTest(unittest.TestCase):
         self,
         *args: str,
         extra_env: dict[str, str] | None = None,
+        cwd: Path | None = None,
     ) -> subprocess.CompletedProcess:
         env = {
             "HOME": str(self.root),
@@ -502,6 +515,46 @@ class FullLaneToolTest(unittest.TestCase):
             env.update(extra_env)
         return subprocess.run(
             [sys.executable, str(TOOL), *args],
+            env=env,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+
+    def _run_with_gh_timeout(
+        self,
+        gh_timeout: float,
+        *args: str,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess:
+        env = {
+            "HOME": str(self.root),
+            "TMPDIR": str(self.root),
+            "PATH": f"{self.bin_dir}:/usr/bin:/bin",
+            "LC_ALL": "C",
+            "GH_TEST_DIR": str(self.gh_dir),
+        }
+        if extra_env:
+            env.update(extra_env)
+        bootstrap = "\n".join([
+            "import importlib.util, subprocess, sys",
+            "gh_to = float(sys.argv[2])",
+            "real_run = subprocess.run",
+            "def patched_run(*a, **kw):",
+            "    if a and a[0] and a[0][0] == 'gh':",
+            "        assert kw.get('timeout') == 30, kw",
+            "        kw['timeout'] = gh_to",
+            "    return real_run(*a, **kw)",
+            "subprocess.run = patched_run",
+            "spec = importlib.util.spec_from_file_location('full_lane_tool', sys.argv[1])",
+            "mod = importlib.util.module_from_spec(spec)",
+            "sys.modules['full_lane_tool'] = mod",
+            "spec.loader.exec_module(mod)",
+            "sys.exit(mod.main(sys.argv[3:]))",
+        ])
+        return subprocess.run(
+            [sys.executable, "-c", bootstrap, str(TOOL), str(gh_timeout), *args],
             env=env,
             capture_output=True,
             text=True,
@@ -957,6 +1010,31 @@ class FullLaneToolTest(unittest.TestCase):
             "--db", db_name, "--repo-root", str(self.checkout), "--allow-local-url",
             "--out", str(self.root / "out-remote-http"),
         ), code=2, hint="https")
+        with self.subTest(case="bad-ipv6"):
+            self._assert_rejected(self._run(
+                "verify-candidate", "--server", "https://[bad",
+                "--db", db_name, "--repo-root", str(self.checkout), "--allow-local-url",
+                "--out", str(self.root / "out-bad-ipv6"),
+            ), code=2, hint="invalid url")
+        for bad_repo in ("./repo", "../repo", "owner/.", "owner/.."):
+            with self.subTest(bad_repo=bad_repo):
+                self._assert_rejected(self._run(
+                    "verify-candidate", "--server", f"{self.base_url}/url-test",
+                    "--db", db_name, "--repo", bad_repo, "--repo-root", str(self.checkout),
+                    "--allow-local-url", "--out", str(self.root / "out-bad-repo"),
+                ), code=2, hint="repository")
+
+        # Relative --out starting with '-' proves gpgv receives '--' before signature path.
+        with self.subTest(case="dash-out"):
+            res_dash_out = self._run(
+                "verify-candidate", "--server", f"{self.base_url}/url-test",
+                "--db", db_name, "--repo-root", str(self.checkout), "--allow-local-url",
+                "--out=-dash-out",
+                cwd=self.root,
+            )
+            self.assertEqual(
+                res_dash_out.returncode, 0, res_dash_out.stderr + res_dash_out.stdout
+            )
 
         non_canonical = (json.dumps(base_rec, indent=4, sort_keys=True) + "\n").encode("utf-8")
         self._populate_candidate(
@@ -1056,14 +1134,16 @@ class FullLaneToolTest(unittest.TestCase):
             "target_url": None,
             "created_at": "2026-12-14T10:00:00Z",
         }]
-        for label, target, kind, built_from, db_name, req_reb in (
-            ("extra-candidate", "extra", "candidate", "commit", "plasma-fusion-full", False),
-            ("testing-promoted", "testing", "candidate", "commit", "custom-live-repo", False),
-            ("rebuild-extra", "extra", "rebuild", "tag", "plasma-fusion-full", True),
+        for label, target, kind, built_from, db_name, req_reb, app in (
+            ("extra-candidate", "extra", "candidate", "commit", "plasma-fusion-full", False,
+             approval),
+            ("testing-promoted", "testing", "candidate", "commit", "custom-live-repo", False,
+             approval),
+            ("rebuild-extra", "extra", "rebuild", "tag", "plasma-fusion-full", True, []),
         ):
             with self.subTest(label=label):
                 manifest = make_manifest(set_num=101, kind=kind, target=target,
-                                         built_from=built_from, approval=approval)
+                                         built_from=built_from, approval=app)
                 self._populate_live(f"live-{label}", manifest, db_name=db_name)
                 out_dir = self.root / f"out-live-{label}"
                 args = [
@@ -1160,6 +1240,34 @@ class FullLaneToolTest(unittest.TestCase):
             "--repo-root", str(self.checkout), "--allow-local-url",
             "--out", str(self.root / "out-live-server-query"),
         ), code=2, hint="query")
+        with self.subTest(case="live-bad-ipv6"):
+            self._assert_rejected(self._run(
+                "verify-live", "--server", "https://[bad",
+                "--repo-root", str(self.checkout), "--allow-local-url",
+                "--out", str(self.root / "out-live-bad-ipv6"),
+            ), code=2, hint="invalid url")
+
+        with self.subTest(case="live-no-pf-tag"):
+            self._populate_live(
+                "live-no-pf-tag",
+                make_manifest(set_num=101, pf_tag=None, approval=approval),
+            )
+            self._assert_rejected(self._run(
+                "verify-live", "--server", f"{self.base_url}/live-no-pf-tag",
+                "--repo-root", str(self.checkout), "--allow-local-url",
+                "--out", str(self.root / "out-live-no-pf-tag"),
+            ), code=1, hint="tag")
+
+        with self.subTest(case="live-unapproved-candidate"):
+            self._populate_live(
+                "live-unapproved-candidate",
+                make_manifest(set_num=101, kind="candidate", target="extra", approval=[]),
+            )
+            self._assert_rejected(self._run(
+                "verify-live", "--server", f"{self.base_url}/live-unapproved-candidate",
+                "--repo-root", str(self.checkout), "--allow-local-url",
+                "--out", str(self.root / "out-live-unapproved"),
+            ), code=1, hint="approval")
 
     def test_verify_installed_passes_with_whole_set_qt_and_debug_exemption(self):
         manifest = make_manifest(set_num=103, target="extra")
@@ -1475,6 +1583,94 @@ class FullLaneToolTest(unittest.TestCase):
             "--pin", "6.8.4-1.fc44.pf1", "--meta", "0.9.1-1.fc44.full",
         ), code=2)
 
+        res_to = self._run_with_gh_timeout(
+            0.1,
+            "check-fedora-commits",
+            "--kwin-target", kwin_t,
+            "--pf-target", pf_t,
+            "--pin", "6.8.4-1.fc44.pf1",
+            "--meta", "0.9.1-1.fc44.full",
+            extra_env={"GH_SLEEP_SHA": SHA_PF, "GH_SLEEP_SEC": "1.0"},
+        )
+        self._assert_rejected(res_to, code=1, hint="failed")
+        self.assertIn("timed out", res_to.stderr.lower())
+
+    def test_database_entries_zstd_branch(self):
+        approval = [{
+            "repo": KWIN_REPO,
+            "commit": SHA_KWIN,
+            "context": "full-profile/arch",
+            "state": "success",
+            "description": "set=101",
+            "target_url": None,
+            "created_at": "2026-12-14T10:00:00Z",
+        }]
+        manifest = make_manifest(set_num=101, kind="candidate", target="extra", approval=approval)
+        db_bytes = build_repo_db(
+            manifest,
+            pkg_depends_map(manifest["packages"][0]["version"], manifest["packages"][1]["version"]),
+            compress="zstd-stub",
+        )
+        self._populate_live("live-zstd", manifest, db_bytes_override=db_bytes)
+
+        zstd_bin = self.root / "zstd-bin"
+        zstd_bin.mkdir()
+        zstd_log = self.root / "zstd-calls.jsonl"
+        zstd_exe = zstd_bin / "zstd"
+        zstd_exe.write_text(
+            f"""#!{sys.executable}
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with Path({str(zstd_log)!r}).open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps(args) + "\\n")
+if os.environ.get("ZSTD_FAIL") == "1":
+    sys.stderr.write("zstd: simulated corrupt archive\\n")
+    sys.exit(1)
+if len(args) != 2 or args[0] != "-dc":
+    sys.stderr.write(f"unexpected zstd args: {{args}}\\n")
+    sys.exit(2)
+raw = Path(args[1]).read_bytes()
+if not raw.startswith(b"\\x28\\xb5\\x2f\\xfd"):
+    sys.stderr.write("missing zstd magic\\n")
+    sys.exit(3)
+sys.stdout.buffer.write(raw[4:])
+""",
+            encoding="utf-8",
+        )
+        zstd_exe.chmod(0o755)
+        env = {"PATH": f"{zstd_bin}:{self.bin_dir}:/usr/bin:/bin"}
+
+        out_dir = self.root / "out-zstd"
+        res = self._run(
+            "verify-live",
+            "--server", f"{self.base_url}/live-zstd",
+            "--set", "101",
+            "--repo-root", str(self.checkout),
+            "--allow-local-url",
+            "--out", str(out_dir),
+            extra_env=env,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        z_calls = [json.loads(ln) for ln in zstd_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(z_calls, [["-dc", str(out_dir / "plasma-fusion-full.db")]])
+        verified = json.loads((out_dir / "verified.json").read_text(encoding="utf-8"))
+        self.assertEqual(verified["set"], 101)
+
+        res_fail = self._run(
+            "verify-live",
+            "--server", f"{self.base_url}/live-zstd",
+            "--set", "101",
+            "--repo-root", str(self.checkout),
+            "--allow-local-url",
+            "--out", str(self.root / "out-zstd-fail"),
+            extra_env={**env, "ZSTD_FAIL": "1"},
+        )
+        self._assert_rejected(res_fail, code=1, hint="decompress zstd")
+
     def test_post_status_payload_dedup_limits_and_partial_failure(self):
         t1 = f"{KWIN_REPO}@{SHA_KWIN}"
         t2 = f"{PF_REPO}@{SHA_PF}"
@@ -1538,6 +1734,8 @@ class FullLaneToolTest(unittest.TestCase):
             ["--context", "full-profile/fedora", "--state", "success",
              "--target-url", "http://example.org/run", "--target", t1],
             ["--context", "full-profile/fedora", "--state", "success",
+             "--target-url", "https://[bad", "--target", t1],
+            ["--context", "full-profile/fedora", "--state", "success",
              "--target", f"{KWIN_REPO}@{'a' * 39}"],
             ["--context", "full-profile/fedora", "--state", "success",
              "--target", f"badrepo@{'a' * 40}"],
@@ -1565,6 +1763,29 @@ class FullLaneToolTest(unittest.TestCase):
         self.assertIn(t3, combined)
         self.assertIn("succeeded", combined.lower())
         self.assertIn("failed", combined.lower())
+
+        # Timeout on 2nd target records failure, still posts 3rd target, and prints summary.
+        call_log.unlink()
+        res_to = self._run_with_gh_timeout(
+            0.1,
+            "post-status",
+            "--context", "full-profile/arch",
+            "--state", "failure",
+            "--description", "set=103",
+            "--target", t1,
+            "--target", t2,
+            "--target", t3,
+            extra_env={"GH_SLEEP_SHA": SHA_PF, "GH_SLEEP_SEC": "1.0"},
+        )
+        self._assert_rejected(res_to, code=1)
+        to_calls = [json.loads(line) for line in call_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(to_calls), 3)
+        self.assertIn(SHA_RECIPES, to_calls[2][3])
+        self.assertIn("post-status: succeeded=", res_to.stderr)
+        self.assertIn(t1, res_to.stderr)
+        self.assertIn(t3, res_to.stderr)
+        self.assertIn("failed=[", res_to.stderr)
+        self.assertIn(t2, res_to.stderr)
 
 
 if __name__ == "__main__":

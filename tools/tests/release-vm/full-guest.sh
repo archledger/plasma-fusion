@@ -150,7 +150,7 @@ case ${1:-} in
       <<<"${PF_CONFIG_WRITE_DIRS:-/usr/libexec/plasma-fusion:/usr/lib/plasma-fusion}"
     for d in "${write_dirs[@]}"; do
       [ -n "$d" ] || continue
-      if [ -x "$d/plasma-fusion-config-write" ]; then
+      if [ -f "$d/plasma-fusion-config-write" ] && [ -x "$d/plasma-fusion-config-write" ]; then
         writer=$d/plasma-fusion-config-write
         break
       fi

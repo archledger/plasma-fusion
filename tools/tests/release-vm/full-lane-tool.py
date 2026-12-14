@@ -404,12 +404,19 @@ def _match(value: object, pattern: re.Pattern, where: str, what: str) -> str:
     return value  # type: ignore[return-value]
 
 
-def _valid_repo(value: object, where: str) -> str:
-    repo = _match(value, _REPO, where, "OWNER/NAME")
-    owner, name = repo.split("/", 1)
+def _validate_repo_slug(
+    value: object, label: str, exc_cls: type[ValueError] = UsageError
+) -> str:
+    if not isinstance(value, str) or not _REPO.fullmatch(value):
+        raise exc_cls(f"{label}: expected OWNER/NAME, got {value!r}")
+    owner, name = value.split("/", 1)
     if owner in (".", "..") or name in (".", ".."):
-        _fail(where, f"{repo!r} has invalid path segment")
-    return repo
+        raise exc_cls(f"{label}: invalid repository {value!r}")
+    return value
+
+
+def _valid_repo(value: object, where: str) -> str:
+    return _validate_repo_slug(value, where, VerificationError)
 
 
 def _time(value: object, where: str) -> str:
@@ -787,6 +794,7 @@ class KeyVerifier:
                     str(self.keyring),
                     "--status-fd",
                     "1",
+                    "--",
                     str(signature),
                     str(data),
                 ],
@@ -845,16 +853,20 @@ def _is_allowed_url(
         allow_file = allow_local
     if any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in url):
         raise UsageError(f"invalid URL {url!r}: control characters or whitespace")
-    parsed = urllib.parse.urlsplit(url)
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        hostname = parsed.hostname
+    except ValueError as exc:
+        raise UsageError(f"invalid URL {url!r}: {exc}") from None
     if not allow_query_fragment and (parsed.query or parsed.fragment):
         raise UsageError(f"URL must not carry query or fragment: {url!r}")
     if parsed.scheme == "https":
-        if not parsed.netloc or not parsed.hostname or parsed.username or parsed.password:
+        if not parsed.netloc or not hostname or parsed.username or parsed.password:
             raise UsageError(f"invalid https URL: {url!r}")
         return url if allow_query_fragment else url.rstrip("/")
     if not require_https_only and allow_local:
         if parsed.scheme == "http":
-            host = (parsed.hostname or "").lower()
+            host = (hostname or "").lower()
             if host in ("127.0.0.1", "localhost", "::1") and not (
                 parsed.username or parsed.password
             ):
@@ -986,16 +998,19 @@ def _check_manifest_tags(manifest: Manifest) -> None:
             f"tag {kwin_tag} ({want_kwin})"
         )
     pf_tag = manifest.sources.plasma_fusion.tag
-    if pf_tag is not None:
-        if not pf_tag.startswith("v"):
-            raise VerificationError(f"sources.plasma_fusion.tag {pf_tag!r} must start with v")
-        want_pf = f"{pf_tag[1:]}-{manifest.set}"
-        for name in SEVEN:
-            if packages[name].version != want_pf:
-                raise VerificationError(
-                    f"{name} version {packages[name].version} does not match tag {pf_tag} "
-                    f"({want_pf})"
-                )
+    if not pf_tag:
+        raise VerificationError(
+            f"set {manifest.set} names no sources.plasma_fusion.tag"
+        )
+    if not pf_tag.startswith("v"):
+        raise VerificationError(f"sources.plasma_fusion.tag {pf_tag!r} must start with v")
+    want_pf = f"{pf_tag[1:]}-{manifest.set}"
+    for name in SEVEN:
+        if packages[name].version != want_pf:
+            raise VerificationError(
+                f"{name} version {packages[name].version} does not match tag {pf_tag} "
+                f"({want_pf})"
+            )
 
 
 def _check_artifact_record(
@@ -1157,8 +1172,7 @@ def _parse_set_arg(raw_set: str | None) -> int | None:
 def cmd_verify_candidate(args: argparse.Namespace) -> int:
     if args.db not in CANDIDATE_DBS:
         raise UsageError(f"--db must be one of {CANDIDATE_DBS}, got {args.db!r}")
-    if not _REPO.fullmatch(args.repo):
-        raise UsageError(f"--repo must be OWNER/NAME, got {args.repo!r}")
+    _validate_repo_slug(args.repo, "--repo", UsageError)
     server = _is_allowed_url(args.server, args.allow_local_url)
     pinned_set = _parse_set_arg(args.set)
     out_dir = Path(args.out)
@@ -1298,6 +1312,10 @@ def cmd_verify_live(args: argparse.Namespace) -> int:
                 raise VerificationError(
                     f"live set {manifest.set} target {manifest.target!r} is refused "
                     "(not extra/testing)"
+                )
+            if manifest.kind == "candidate" and not manifest.approval:
+                raise VerificationError(
+                    f"live set {manifest.set} is a candidate without approval"
                 )
             if pinned_set is not None and manifest.set != pinned_set:
                 raise VerificationError(
@@ -1874,9 +1892,7 @@ def _parse_target_ref(value: str, label: str) -> tuple[str, str]:
     if not m:
         raise UsageError(f"{label}: expected OWNER/NAME@40-hex-sha, got {value!r}")
     repo, sha = m.groups()
-    owner, name = repo.split("/", 1)
-    if owner in (".", "..") or name in (".", ".."):
-        raise UsageError(f"{label}: invalid repository {repo!r}")
+    _validate_repo_slug(repo, label, UsageError)
     return repo, sha
 
 
@@ -1894,8 +1910,8 @@ def _gh_raw_file(repo: str, path: str, sha: str) -> str:
             text=True,
             timeout=30,
         )
-    except OSError as exc:
-        raise VerificationError(f"gh failed to start ({exc})") from None
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise VerificationError(f"gh api {repo}/{path}@{sha} failed ({exc})") from None
     if res.returncode != 0:
         err = res.stderr.strip() or f"exit {res.returncode}"
         raise VerificationError(f"gh api {repo}/{path}@{sha} failed: {err}")
@@ -2030,7 +2046,7 @@ def cmd_post_status(args: argparse.Namespace) -> int:
             cmd.extend(["-f", f"target_url={target_url}"])
         try:
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-        except OSError as exc:
+        except (OSError, subprocess.SubprocessError) as exc:
             failed.append(f"{label} ({exc})")
             continue
         if res.returncode == 0:

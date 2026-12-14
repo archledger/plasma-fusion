@@ -5,6 +5,7 @@
 
 import io
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -347,6 +348,13 @@ if len(cmd) >= 2 and cmd[0] == "cat":
         sys.exit(0)
     sys.stderr.write(f"cat: {{target}}: No such file or directory\\n")
     sys.exit(1)
+if cmd and cmd[0] == "awk" and len(cmd) >= 2:
+    target = cmd[-1]
+    if target in secrets:
+        res = subprocess.run(["awk", *cmd[1:-1]], input=secrets[target], text=True)
+        sys.exit(res.returncode)
+    sys.stderr.write(f"awk: fatal: cannot open file `{{target}}' for reading\\n")
+    sys.exit(2)
 if cmd and Path(cmd[0]).name == "python3":
     res = subprocess.run([sys.executable, *cmd[1:]])
     sys.exit(res.returncode)
@@ -541,6 +549,11 @@ class FullArchGuestTest(unittest.TestCase):
                 "server-bad-scheme",
                 start_conf,
                 ("plasma-fusion-full", "new-repo", "ftp://x/y", "extra"),
+            ),
+            (
+                "server-malformed-ipv6",
+                start_conf,
+                ("plasma-fusion-full", "new-repo", "https://[bad", "extra"),
             ),
             (
                 "new-section-brackets",
@@ -1103,6 +1116,229 @@ exit 0
             timeout=5,
         )
         self.assertNotEqual(r_timeout.returncode, 0)
+
+    def _build_python_wrapper(self, name: str, prelude: str) -> Path:
+        py_bin = self.root / name
+        py_bin.mkdir(parents=True, exist_ok=True)
+        wrapper = py_bin / "python3"
+        wrapper.write_text(
+            f"""#!{sys.executable}
+import os
+import sys
+
+args = sys.argv[1:]
+if args[:2] != ["-I", "-"]:
+    os.execv(sys.executable, [sys.executable, *args])
+
+code = sys.stdin.read()
+sys.argv = args[1:]
+ns = {{"__name__": "__main__"}}
+exec({prelude!r}, ns)
+exec(compile(code, "<wrapped>", "exec"), ns)
+""",
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        return py_bin
+
+    def test_pty_update_stop_child_handles_killpg_eperm_and_esrch(self):
+        killpg_log = self.root / "killpg-calls.jsonl"
+        prelude = f"""
+import errno, json, os, signal
+_real_killpg = os.killpg
+_mode = os.environ.get("FAKE_KILLPG_MODE", "eperm")
+_log = {str(killpg_log)!r}
+
+def _fake_killpg(pgid, sig):
+    with open(_log, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps([pgid, int(sig)]) + "\\n")
+    if _mode == "eperm":
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+    if _mode == "esrch":
+        _real_killpg(pgid, signal.SIGKILL)
+        raise ProcessLookupError(errno.ESRCH, "No such process")
+    return _real_killpg(pgid, sig)
+
+os.killpg = _fake_killpg
+"""
+        py_bin = self._build_python_wrapper("py-killpg", prelude)
+
+        # Case 1: timeout with os.killpg EPERM -> falls back to proc.send_signal(SIGTERM).
+        hang_script = self.root / "hang-eperm.sh"
+        hang_script.write_text("#!/bin/sh\nsleep 10\n", encoding="utf-8")
+        res_term = self._run(
+            "pty-update",
+            str(hang_script),
+            extra_env={
+                "PF_PTY_TIMEOUT": "0.2",
+                "FAKE_KILLPG_MODE": "eperm",
+                "PATH": f"{py_bin}:{self.bin_dir}:/usr/bin:/bin",
+            },
+            timeout=5,
+        )
+        self.assertEqual(res_term.returncode, 1, res_term.stderr)
+        self.assertNotIn("PermissionError", res_term.stderr)
+        self.assertNotIn("Traceback", res_term.stderr)
+        self.assertIn("timed out", res_term.stderr)
+        calls_term = [json.loads(ln) for ln in killpg_log.read_text(encoding="utf-8").splitlines()]
+        self.assertTrue(calls_term)
+        self.assertEqual(calls_term[0][1], 15)
+
+        # Case 2: abort prompt with SIGTERM ignored -> falls back through SIGTERM then SIGKILL.
+        killpg_log.unlink()
+        stubborn = self.root / "stubborn-eperm.sh"
+        stubborn.write_text(
+            "#!/bin/sh\n"
+            "trap '' TERM\n"
+            "printf ':: Remove foo? [y/N] '\n"
+            "IFS= read -r ans </dev/tty || true\n"
+            "sleep 10\n",
+            encoding="utf-8",
+        )
+        res_kill = self._run(
+            "pty-update",
+            str(stubborn),
+            extra_env={
+                "PF_PTY_TIMEOUT": "0.25",
+                "FAKE_KILLPG_MODE": "eperm",
+                "PATH": f"{py_bin}:{self.bin_dir}:/usr/bin:/bin",
+            },
+            timeout=5,
+        )
+        self.assertEqual(res_kill.returncode, 1, res_kill.stderr)
+        self.assertNotIn("PermissionError", res_kill.stderr)
+        self.assertNotIn("Traceback", res_kill.stderr)
+        calls_kill = [json.loads(ln) for ln in killpg_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([c[1] for c in calls_kill], [15, 9])
+
+        # Case 3: ProcessLookupError on os.killpg still returns cleanly without traceback.
+        killpg_log.unlink()
+        res_esrch = self._run(
+            "pty-update",
+            str(hang_script),
+            extra_env={
+                "PF_PTY_TIMEOUT": "0.2",
+                "FAKE_KILLPG_MODE": "esrch",
+                "PATH": f"{py_bin}:{self.bin_dir}:/usr/bin:/bin",
+            },
+            timeout=5,
+        )
+        self.assertEqual(res_esrch.returncode, 1, res_esrch.stderr)
+        self.assertNotIn("ProcessLookupError", res_esrch.stderr)
+        self.assertNotIn("Traceback", res_esrch.stderr)
+
+    def test_snapshot_handles_pacman_conf_timeout(self):
+        guest_root = self.root / "to-guest"
+        db_root = self.root / "to-db"
+        self._populate_guest_root(guest_root, db_root, restore_mode="readable")
+        pconf_bin = self.root / "pconf-to-bin"
+        pconf_bin.mkdir()
+        _build_standin_pacman(pconf_bin)
+        pconf = pconf_bin / "pacman-conf"
+        pconf.write_text(
+            f"""#!{sys.executable}
+import sys, time
+
+args = sys.argv[1:]
+if args == ["--repo-list"]:
+    print("plasma-fusion-full-candidates")
+    print("core")
+    print("extra")
+    sys.exit(0)
+if len(args) == 2 and args[1] == "Server":
+    time.sleep(2.0)
+    sys.exit(0)
+if len(args) == 2 and args[1] == "SigLevel":
+    sys.exit(0)
+if args == ["SigLevel"]:
+    for line in {GLOBAL_SIGLEVEL!r}:
+        print(line)
+    sys.exit(0)
+sys.exit(99)
+""",
+            encoding="utf-8",
+        )
+        pconf.chmod(0o755)
+        prelude = """
+import subprocess
+_real_run = subprocess.run
+
+def _short_pconf_run(*args, **kwargs):
+    if args and args[0] and args[0][0] == "pacman-conf":
+        kwargs["timeout"] = 0.1
+    return _real_run(*args, **kwargs)
+
+subprocess.run = _short_pconf_run
+"""
+        py_bin = self._build_python_wrapper("py-pconf-to", prelude)
+        res = self._run(
+            "snapshot",
+            "plasma-fusion-full-candidates",
+            str(db_root),
+            extra_env={
+                "PF_GUEST_ROOT": str(guest_root),
+                "PATH": f"{py_bin}:{pconf_bin}:/usr/bin:/bin",
+            },
+            text=False,
+            timeout=10,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", errors="replace"))
+        unpack = self.root / "unpacked-to"
+        unpack.mkdir()
+        with tarfile.open(fileobj=io.BytesIO(res.stdout), mode="r:") as tar:
+            tar.extractall(unpack, filter="data")
+        pol = json.loads((unpack / "policy.json").read_text(encoding="utf-8"))
+        self.assertEqual(pol["server"], [])
+        self.assertIn("error", pol)
+        self.assertIn("timed out", pol["error"].lower())
+
+    def test_pacman_log_unreadable_falls_back_to_sudo(self):
+        content = "line1\nline2\nline3\n"
+        locked_log = self.root / "locked-pacman.log"
+        locked_log.write_text(content, encoding="utf-8")
+        locked_log.chmod(0o000)
+        self.addCleanup(locked_log.chmod, 0o644)
+
+        locked_dir = self.root / "locked-dir"
+        locked_dir.mkdir()
+        nested_log = locked_dir / "pacman.log"
+        nested_log.write_text(content, encoding="utf-8")
+        nested_log.chmod(0o000)
+        locked_dir.chmod(0o000)
+        self.addCleanup(nested_log.chmod, 0o644)
+        self.addCleanup(locked_dir.chmod, 0o755)
+
+        sudo_bin = self.root / "sudo-log-bin"
+        sudo_bin.mkdir()
+        sudo_calls = self.root / "sudo-awk.jsonl"
+        _build_standin_sudo(
+            sudo_bin,
+            sudo_calls,
+            {str(locked_log): content, str(nested_log): content},
+        )
+        env = {"PATH": f"{sudo_bin}:/usr/bin:/bin"}
+
+        for target in (locked_log, nested_log):
+            with self.subTest(target=target.name):
+                r_lines = self._run("pacman-log-lines", str(target), extra_env=env)
+                self.assertEqual(r_lines.returncode, 0, r_lines.stderr)
+                self.assertEqual(r_lines.stdout, "3\n")
+
+                r_since = self._run("pacman-log-since", "1", str(target), extra_env=env)
+                self.assertEqual(r_since.returncode, 0, r_since.stderr)
+                self.assertEqual(r_since.stdout, "line2\nline3\n")
+
+        if os.geteuid() != 0:
+            self.assertTrue(sudo_calls.is_file())
+            logged = [json.loads(ln) for ln in sudo_calls.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(logged), 4)
+            self.assertTrue(all(call[0] == "-n" and call[1] == "awk" for call in logged))
+
+            missing_nested = locked_dir / "missing.log"
+            r_miss = self._run("pacman-log-lines", str(missing_nested), extra_env=env)
+            self.assertNotEqual(r_miss.returncode, 0)
+            r_miss_since = self._run("pacman-log-since", "0", str(missing_nested), extra_env=env)
+            self.assertNotEqual(r_miss_since.returncode, 0)
 
 
 if __name__ == "__main__":

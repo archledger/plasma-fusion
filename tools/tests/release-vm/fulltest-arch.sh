@@ -338,7 +338,9 @@ else
 fi
 
 declare -a STATUS_TARGET_LIST=()
-read -r -a STATUS_TARGET_LIST <<<"$TARGET_STATUS_TARGETS"
+if [ -n "$TARGET_STATUS_TARGETS" ]; then
+  read -r -a STATUS_TARGET_LIST <<<"$TARGET_STATUS_TARGETS"
+fi
 
 START_SET='' START_DB='' START_KIND='' START_TARGET='' START_GUEST_TARGET=''
 START_KWIN_VERSION='' START_KWIN_TAG='' START_PF_VERSION=''
@@ -812,9 +814,9 @@ verify_installed_set verified/verified.json 12-snap 12-pacman.log 11-before-pkgs
 status_armed=1
 log "verified installed set=$TARGET_SET (status posting armed=$POST_STATUS)"
 
-hasf "restore record marks system=arch" 12-snap/restore-record.txt 'system=arch'
-hasf "restore record keeps stock kwin" 12-snap/restore-record.txt "kwin=$STOCK_KWIN"
-hasf "restore record marks complete=1" 12-snap/restore-record.txt 'complete=1'
+hasline "restore record marks system=arch" 12-snap/restore-record.txt 'system=arch'
+hasline "restore record keeps stock kwin" 12-snap/restore-record.txt "kwin=$STOCK_KWIN"
+hasline "restore record marks complete=1" 12-snap/restore-record.txt 'complete=1'
 if [ "$mode" = switch ]; then
   rec_access=$(vm ssh "$name" \
     'cat /var/lib/plasma-fusion/full-restore.txt >/dev/null 2>&1 && echo readable || echo hidden')

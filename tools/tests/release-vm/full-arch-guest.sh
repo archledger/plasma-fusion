@@ -101,9 +101,13 @@ def validate_server(server: str) -> None:
         fail(f"invalid server URL (whitespace or control characters): {server!r}")
     if "#" in server:
         fail(f"invalid server URL (comment character): {server!r}")
-    parsed = urllib.parse.urlsplit(server)
+    try:
+        parsed = urllib.parse.urlsplit(server)
+        hostname = parsed.hostname
+    except ValueError as exc:
+        fail(f"invalid server URL: {server!r} ({exc})")
     if parsed.scheme in ("https", "http"):
-        if not parsed.netloc or not parsed.hostname:
+        if not parsed.netloc or not hostname:
             fail(f"invalid server URL: {server!r}")
     elif parsed.scheme == "file":
         if parsed.netloc not in ("", "localhost") or not parsed.path:
@@ -391,7 +395,7 @@ for key, qargs in queries:
             errors="replace",
             timeout=15,
         )
-    except OSError as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         policy[key] = []
         errors.append(f"pacman-conf {' '.join(qargs)}: {exc}")
         continue
@@ -534,6 +538,11 @@ def stop_child(proc: subprocess.Popen) -> None:
             os.killpg(proc.pid, sig)
         except ProcessLookupError:
             return
+        except PermissionError:
+            try:
+                proc.send_signal(sig)
+            except (ProcessLookupError, PermissionError):
+                return
         try:
             proc.wait(timeout=wait_sec)
             return

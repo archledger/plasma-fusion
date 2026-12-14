@@ -377,16 +377,18 @@ pre-flight error, `4` installed `%XDATA%` `set=` mismatch) provides five subcomm
   `F35053398E3C80FE20891B82C10B8492BD7F30C6`, key bundles, secret keys, or revoked/expired keys),
   verifies `artifact-<R>.json.sig` with `gpgv` in a private temporary keyring, enforces canonical
   JSON and exact `RECORD_FIELDS`, validates `set-<R>.json` (`schema == 1`, `signing == "repo"`,
-  `kind == "candidate"`, `target` matching `DB`), checks `manifest_sha256`, `database_sha256`,
-  `run_url`, `inputs`, and `signed_files_sha256`, verifies `<db>.db` and `<db>.db.sig` match
-  `artifact-<R>.json` and pass `gpgv` against the database entries, and emits `verified.json` plus
-  `shlex`-quoted metadata (`SET`, `DB`, `KIND`, `TARGET`, `GUEST_TARGET`, `KWIN_VERSION`,
-  `KWIN_TAG`, `PF_VERSION`, `STATUS_TARGETS`).
+  `kind == "candidate"`, `target` matching `DB`, non-empty `sources.plasma_fusion.tag`), checks
+  `manifest_sha256`, `database_sha256`, `run_url`, `inputs`, and `signed_files_sha256`, verifies
+  `<db>.db` matches `database_sha256` and `<db>.db.sig` matches `signed_files_sha256`, verifies
+  `<db>.db.sig` over `<db>.db` via `gpgv`, confirms the database entries match `set-<R>.json` via
+  `verify_db_matches_manifest`, and emits `verified.json` plus `shlex`-quoted metadata (`SET`, `DB`,
+  `KIND`, `TARGET`, `GUEST_TARGET`, `KWIN_VERSION`, `KWIN_TAG`, `PF_VERSION`, `STATUS_TARGETS`).
 - `verify-live`: verifies `<db>.db.sig` over `<db>.db` via `gpgv`, validates `set.json` (`target`
-  in `{"extra", "testing"}`, rejecting `"kde-unstable"`, `set >= 101`, and `kind == "rebuild"`
-  when `--require-rebuild` is passed — required by `live-check --post-status` for
-  `record-refreshed-by-qt-rebuild`), matches database entries one-for-one, sets `guest_target` to
-  `"extra"`, and targets live's `kwin` commit.
+  in `{"extra", "testing"}`, rejecting `"kde-unstable"`, `set >= 101`, non-empty
+  `sources.plasma_fusion.tag`, non-empty `approval` when `kind == "candidate"`, and `kind ==
+  "rebuild"` when `--require-rebuild` is passed — required by `live-check --post-status` for
+  `record-refreshed-by-qt-rebuild`), matches database entries one-for-one via
+  `verify_db_matches_manifest`, sets `guest_target` to `"extra"`, and targets live's `kwin` commit.
 - `verify-installed --verified FILE --guest-dir DIR [--pacman-log FILE] [--before-pkgs FILE]`:
   checks all 12 guest invariants from `full-arch-guest.sh snapshot`: `kwin` provider ==
   `kwin-fusion`, no `/var/lib/pacman/local/kwin-[0-9]*`, all 9 set packages at exact manifest
@@ -434,12 +436,15 @@ crashes), sets `/var/lib/plasma-fusion` to `0700` root-only, then configures `<R
 `verify-installed`, `relogin`, status, crashes), then atomically moves to `[TARGET_DB]` +
 `<R>`'s `target` with `switch-repo` (`07-snap/`).
 
-Through `--full --dry-run` (`10-dry-run.log`), `--full --yes` or `pty-update` (`11-install.log`),
-and `verify-installed` (`12-verify-installed.log` over `12-snap/` and `12-pacman.log`),
-`status_armed` stays `0`. Only after `verify-installed` exits `0` does `fulltest-arch.sh` set
-`status_armed=1`. Any pre-flight, VM boot, mirror, mid-run alias-replacement (`exit 4` -> `1`), or
-`verify-installed` failure preserves `$PF_VM_HOME/vms/NAME/failed-arch-full-run-<UTC>-<PID>.qcow2`
-and posts nothing to GitHub. Once armed, the lane checks the restore record (`system=arch`,
+Pre-flight refusals (`exit 2`, before `OUT` is created or QEMU starts) clean up temporary files,
+create no overlay, and post nothing to GitHub. Through `--full --dry-run` (`10-dry-run.log`),
+`--full --yes` or `pty-update` (`11-install.log`), and `verify-installed` (`12-verify-installed.log`
+over `12-snap/` and `12-pacman.log`), `status_armed` stays `0`. Only after `verify-installed` exits
+`0` does `fulltest-arch.sh` set `status_armed=1`. Any post-boot pre-arming failure (VM start/boot,
+stock-base checks, mode setup, dry run, mirror/`pty-update`, mid-run alias replacement `exit 4` ->
+`1`, or `verify-installed`) stops the VM, preserves
+`$PF_VM_HOME/vms/NAME/failed-arch-full-run-<UTC>-<PID>.qcow2`, exits `1`, and posts nothing to
+GitHub. Once armed, the lane checks the restore record (`system=arch`,
 `kwin=<STOCK_KWIN>`, `complete=1`, hidden from user in `switch`), pre-relogin status
 (`13-status-before-login.log`), `relogin`, post-relogin `plasma-fusion status` (`21-status.log`:
 full profile, pin, tag, three fork capabilities, `FULL_ARCH_WARNING`, no AUR rebuild hint, zero

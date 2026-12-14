@@ -987,9 +987,12 @@ class FullLaneTest(unittest.TestCase):
             ("bad_kwin_repo", {**valid, "PF_STATUS_KWIN_REPO": "archledger"}),
             ("bad_kwin_repo_dots", {**valid, "PF_STATUS_KWIN_REPO": "../kwin"}),
             ("bad_pf_repo", {**valid, "PF_STATUS_PF_REPO": "a/b/c"}),
+            ("bad_post_status", {**valid, "PF_POST_STATUS": "2"}),
             ("http_url", {**valid, "PF_STATUS_URL": "http://example.org/runs/1"}),
             ("file_url", {**valid, "PF_STATUS_URL": "file:///tmp/run"}),
             ("empty_host_url", {**valid, "PF_STATUS_URL": "https://"}),
+            ("userinfo_url", {**valid, "PF_STATUS_URL": "https://user:pass@example.org/runs/1"}),
+            ("whitespace_url", {**valid, "PF_STATUS_URL": "https://example.org/runs/1 bad"}),
         ]
         for label, extra in bad_envs:
             with self.subTest(case=label), tempfile.TemporaryDirectory() as directory:
@@ -1215,6 +1218,21 @@ class FullLaneTest(unittest.TestCase):
                     "kwriteconfig6 --file plasmafusionrc --group Tablet --key GestureLock --delete",
                 ],
             )
+
+            # A directory named plasma-fusion-config-write must be skipped rather than executed.
+            log_file.unlink()
+            dir_writer = libexec / "plasma-fusion-config-write"
+            dir_writer.mkdir()
+            res_skip_dir = subprocess.run(
+                ["/bin/bash", str(guest), "gesturelock"],
+                capture_output=True, text=True, env=base_env,
+            )
+            self.assertEqual(res_skip_dir.returncode, 0, res_skip_dir.stderr)
+            self.assertEqual(
+                log_file.read_text().splitlines()[0],
+                "lib-writer --file plasmafusionrc --group Tablet --key GestureLock true",
+            )
+            dir_writer.rmdir()
 
             log_file.unlink()
             libexec_writer = libexec / "plasma-fusion-config-write"

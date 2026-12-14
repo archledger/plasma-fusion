@@ -170,6 +170,14 @@ hasf() { # WHAT FILE TEXT: the file has the text, letter for letter
     bad=1
   fi
 }
+hasline() { # WHAT FILE LINE: the file has the exact line, letter for letter
+  if grep -a -q -F -x -- "$3" "$OUT/$2"; then
+    log "  ok   $1"
+  else
+    log "  FAIL $1 (no line '$3' in $2)"
+    bad=1
+  fi
+}
 hasnot() { # WHAT FILE PATTERN: no line of the file matches
   local match rc=0
   match=$(grep -a -m 1 -E -- "$3" "$OUT/$2") || rc=$?
