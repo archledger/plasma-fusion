@@ -26,6 +26,11 @@ die_usage() {
   exit 2
 }
 
+fail() {
+  echo "full-arch-guest.sh: $*" >&2
+  exit 1
+}
+
 is_valid_section() {
   local name=$1
   [[ $name != options && $name =~ ^[A-Za-z0-9@_+][A-Za-z0-9@._+-]*$ ]]
@@ -227,6 +232,7 @@ cmd_snapshot() {
   local guest_root=${PF_GUEST_ROOT:-}
   guest_root=${guest_root%/}
   local db_root=${2:-${guest_root}/var/lib/pacman}
+  [ -d "$db_root/local" ] || fail "local pacman database not found: $db_root/local"
 
   SNAPSHOT_TMP=$(mktemp -d)
   local work=$SNAPSHOT_TMP
@@ -243,8 +249,8 @@ cmd_snapshot() {
   )
 
   pacman -Qq kwin 2>/dev/null >"$work/provider.txt" || true
-  find "$db_root/local" -maxdepth 1 -type d -name 'kwin-[0-9]*' 2>/dev/null \
-    >"$work/local-kwin.txt" || true
+  find "$db_root/local" -maxdepth 1 -type d -name 'kwin-[0-9]*' >"$work/local-kwin.txt" ||
+    fail "failed to scan local pacman database: $db_root/local"
   pacman -Q 2>/dev/null >"$work/packages.txt" || true
   pacman -Qq 2>/dev/null >"$work/pkg-names.txt" || true
   grep -E '^qt6-' "$work/packages.txt" >"$work/qt-versions.txt" || true
@@ -252,15 +258,20 @@ cmd_snapshot() {
   local libalpm=$guest_root/usr/share/libalpm
   local hook=$libalpm/hooks/plasma-fusion-rebuild.hook
   local script=$libalpm/scripts/plasma-fusion-rebuild
+  local found_libalpm=''
   if [ -d "$libalpm" ]; then
-    { find "$libalpm" \( -path "$hook" -o -path "$script" \) 2>/dev/null || true; } |
+    found_libalpm=$(find "$libalpm" \( -path "$hook" -o -path "$script" \)) ||
+      fail "failed to scan libalpm directory: $libalpm"
+    if [ -n "$found_libalpm" ]; then
       while IFS= read -r p; do
+        [ -n "$p" ] || continue
         if [ -n "$guest_root" ]; then
           printf '%s\n' "${p#"$guest_root"}"
         else
           printf '%s\n' "$p"
         fi
-      done
+      done <<<"$found_libalpm"
+    fi
   fi >"$work/rebuild-files.txt"
 
   local fp=$guest_root/usr/share/plasma-fusion/full-profile
@@ -471,6 +482,7 @@ cmd_pty_update() {
   python3 -I - "$script" <<'PY'
 import errno
 import fcntl
+import math
 import os
 import pty
 import re
@@ -488,8 +500,10 @@ try:
 except ValueError:
     sys.stderr.write(f"full-arch-guest.sh: invalid PF_PTY_TIMEOUT: {raw_timeout!r}\n")
     raise SystemExit(2)
-if timeout <= 0:
-    sys.stderr.write(f"full-arch-guest.sh: PF_PTY_TIMEOUT must be > 0: {raw_timeout!r}\n")
+if not (math.isfinite(timeout) and timeout > 0):
+    sys.stderr.write(
+        f"full-arch-guest.sh: PF_PTY_TIMEOUT must be finite and > 0: {raw_timeout!r}\n"
+    )
     raise SystemExit(2)
 
 ANSI_RE = re.compile(
@@ -658,7 +672,12 @@ if timed_out or aborted:
         sys.stderr.write(f"full-arch-guest.sh: pty-update timed out after {timeout}s\n")
     raise SystemExit(1)
 
-raise SystemExit(proc.wait())
+try:
+    raise SystemExit(proc.wait(timeout=max(0.1, deadline - time.monotonic())))
+except subprocess.TimeoutExpired:
+    stop_child(proc)
+    sys.stderr.write(f"full-arch-guest.sh: pty-update timed out after {timeout}s\n")
+    raise SystemExit(1)
 PY
 }
 

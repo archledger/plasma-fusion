@@ -8,6 +8,7 @@ import http.server
 import io
 import json
 import os
+import shlex
 import shutil
 import socketserver
 import subprocess
@@ -346,6 +347,7 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 STANDIN_GH = r"""#!/usr/bin/env python3
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -361,6 +363,16 @@ if os.environ.get("GH_FAIL_ALL") == "1":
 if len(args) >= 2 and args[0] == "api":
     endpoint = next((a for a in args[1:] if a.startswith("repos/")), None)
     if endpoint and "/statuses" in endpoint:
+        method = ""
+        if "--method" in args:
+            m_idx = args.index("--method")
+            method = args[m_idx + 1] if m_idx + 1 < len(args) else ""
+        if method != "POST" or not re.fullmatch(
+            r"repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/statuses/[0-9a-f]{40}",
+            endpoint,
+        ):
+            sys.stderr.write(f"gh: invalid status endpoint {method} {endpoint}\n")
+            sys.exit(1)
         fail_sha = os.environ.get("GH_FAIL_STATUS_SHA", "")
         if os.environ.get("GH_FAIL_STATUS") == "1" or (
             fail_sha and fail_sha in endpoint
@@ -1103,6 +1115,9 @@ if "full-arch-guest.sh" in ssh_str:
     idx = ssh_str.find("full-arch-guest.sh")
     tail = shlex.split(ssh_str[idx:])
     sub = tail[1]
+    if sub == "switch-repo":
+        with (home / "calls").open("a", encoding="utf-8") as fh:
+            fh.write(f"ssh-switch-repo {ssh_str}\n")
     script = str(guest_home / "full-arch-guest.sh")
     if sub == "configure-repos":
         args = ["bash", script, "configure-repos", tail[2], str(root / "etc/pacman.conf")]
@@ -1150,6 +1165,10 @@ if "install.sh" in ssh_str or "install-start.sh" in ssh_str:
                 sys.exit(res.returncode)
 
 if "curl -fsSL -o ~/install.sh" in ssh_str or "curl -fsS -o ~/install.sh" in ssh_str:
+    m_url = re.search(r"-o\s+~/install\.sh\s+(\S+)", ssh_str)
+    if m_url:
+        with (home / "calls").open("a", encoding="utf-8") as fh:
+            fh.write(f"fetch-installer {m_url.group(1)}\n")
     (guest_home / "install.sh").write_text("#!/bin/sh\nPF_VERSION='0.9.1'\n", encoding="utf-8")
     sys.exit(0)
 
@@ -1174,6 +1193,12 @@ if "test -s ~/install.sh && mv ~/install.sh" in ssh_str:
     sys.exit(0)
 
 if "install-stock.sh --yes" in ssh_str:
+    for line in ssh_str.splitlines():
+        s = line.strip()
+        if "install-stock.sh --yes" in s:
+            with (home / "calls").open("a", encoding="utf-8") as fh:
+                fh.write(f"stock-install {s}\n")
+            break
     state["installed"] = "stock-aur"
     state["kwin_provider"] = "kwin"
     state["packages"] = [
@@ -1636,14 +1661,26 @@ class FulltestArchTest(unittest.TestCase):
                 gh_bin.chmod(0o755)
             path_val = f"{self.home / 'bin'}:{os.environ['PATH']}"
 
+        isolated_keys = {
+            "PF_ALLOW_LOCAL_URL",
+            "PF_FULL_ARCH_REPO",
+            "PF_POST_STATUS",
+            "PF_PUBLIC",
+            "PF_FULL_REPO",
+            "FAULT",
+        }
         env = {
-            **os.environ,
+            k: v
+            for k, v in os.environ.items()
+            if k not in isolated_keys and not k.startswith(("PF_STATUS_", "FAKE_", "GH_"))
+        }
+        env.update({
             "PF_VM_HOME": str(self.home),
             "PF_GUEST_ROOT": str(groot),
             "PF_ARCH_WARN": FULL_ARCH_WARNING,
             "FAULT": fault,
             "PATH": path_val,
-        }
+        })
         if allow_local_url:
             env["PF_ALLOW_LOCAL_URL"] = "1"
         else:
@@ -1750,7 +1787,20 @@ class FulltestArchTest(unittest.TestCase):
         reb = (self.home / "results/arch-arch-full-switch/12-snap/rebuild-files.txt").read_text()
         self.assertEqual(reb.strip(), "")
 
-        # --aur-channel local also passes.
+        # Verify public switch fetched from GitHub without PLASMA_FUSION_DEV_AUR_SRC.
+        pub_fetches = [c for c in self.calls if c.startswith("fetch-installer ")]
+        self.assertEqual(
+            pub_fetches,
+            [
+                "fetch-installer "
+                "https://github.com/archledger/plasma-fusion/releases/latest/download/install.sh"
+            ],
+        )
+        pub_installs = [c for c in self.calls if c.startswith("stock-install ")]
+        self.assertEqual(len(pub_installs), 1, self.calls)
+        self.assertNotIn("PLASMA_FUSION_DEV_AUR_SRC", pub_installs[0])
+
+        # --aur-channel local fetches from 10.0.2.2:8088 with PLASMA_FUSION_DEV_AUR_SRC.
         res_local = self._run_lane([
             "arch", "switch",
             "--db", "plasma-fusion-full-candidates",
@@ -1759,6 +1809,11 @@ class FulltestArchTest(unittest.TestCase):
             "--aur-channel", "local",
         ])
         self.assertEqual(res_local.returncode, 0, res_local.stdout + res_local.stderr)
+        loc_fetches = [c for c in self.calls if c.startswith("fetch-installer ")]
+        self.assertEqual(loc_fetches, ["fetch-installer http://10.0.2.2:8088/install.sh"])
+        loc_installs = [c for c in self.calls if c.startswith("stock-install ")]
+        self.assertEqual(len(loc_installs), 1, self.calls)
+        self.assertIn("PLASMA_FUSION_DEV_AUR_SRC", loc_installs[0])
 
     def test_update_from_promoted_testing_live_and_from_candidate_override(self):
         live_approval = [{
@@ -1847,6 +1902,72 @@ class FulltestArchTest(unittest.TestCase):
                 self.assertEqual(self.calls, [])
                 self.assertFalse((self.home / "results").exists())
 
+        # switch-repo quotes $server safely against shell metacharacters, while bad URLs fail.
+        meta_url = self._serve_candidate(
+            "cand;echo_pwn&$(echo_pwn)",
+            make_manifest(set_num=104, target="testing", kwin_tag="v6.8.4-pf2"),
+            "plasma-fusion-full-candidates",
+        )
+        res_meta = self._run_lane([
+            "arch", "update",
+            "--from-repo", f"plasma-fusion-full={live_url}",
+            "--db", "plasma-fusion-full-candidates",
+            "--set", "104",
+            "--server", meta_url,
+        ])
+        self.assertEqual(res_meta.returncode, 0, res_meta.stdout + res_meta.stderr)
+        sw_cmds = [
+            c.split(" ", 1)[1] for c in self.calls if c.startswith("ssh-switch-repo ")
+        ]
+        self.assertEqual(len(sw_cmds), 1, self.calls)
+        # Prove bash -c on the exact ssh command parses 5 literal args without running ;/$(...).
+        with tempfile.TemporaryDirectory() as sh_tmp:
+            sh_home = Path(sh_tmp)
+            pwn = sh_home / "pwn"
+            inj = sh_home / "echo_pwn"
+            inj.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(pwn))}\n", encoding="utf-8")
+            inj.chmod(0o755)
+            probe = sh_home / "full-arch-guest.sh"
+            args_out = sh_home / "args.json"
+            probe.write_text(
+                "import json, sys\n"
+                f"open({str(args_out)!r}, 'w').write(json.dumps(sys.argv[1:]))\n",
+                encoding="utf-8",
+            )
+            cmd_for_bash = sw_cmds[0].replace(
+                "bash ~/full-arch-guest.sh",
+                f"python3 {shlex.quote(str(probe))}",
+            )
+            sh_res = subprocess.run(
+                ["bash", "-c", cmd_for_bash],
+                env={**os.environ, "PATH": f"{sh_home}:{os.environ['PATH']}"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(sh_res.returncode, 0, sh_res.stderr)
+            self.assertFalse(pwn.exists(), "unquoted shell metacharacter executed!")
+            got_args = json.loads(args_out.read_text(encoding="utf-8"))
+            self.assertEqual(
+                got_args,
+                [
+                    "switch-repo",
+                    "plasma-fusion-full",
+                    "plasma-fusion-full-candidates",
+                    meta_url,
+                    "testing",
+                ],
+            )
+        # Server URL with whitespace is refused pre-flight (exit 2) before VM boots.
+        res_ws = self._run_lane([
+            "arch", "update",
+            "--from-repo", f"plasma-fusion-full={live_url}",
+            "--db", "plasma-fusion-full-candidates",
+            "--set", "104",
+            "--server", f"{cand_url} ;id",
+        ])
+        self.assertEqual(res_ws.returncode, 2, res_ws.stdout + res_ws.stderr)
+        self.assertEqual(self.calls, [])
+
     def test_live_check_smoke_and_rebuild_post_status(self):
         approval = [{
             "repo": KWIN_REPO,
@@ -1899,7 +2020,7 @@ class FulltestArchTest(unittest.TestCase):
             posts[0],
             [
                 "api", "--method", "POST",
-                f"repos/{KWIN_REPO}/commits/{SHA_KWIN}/statuses",
+                f"repos/{KWIN_REPO}/statuses/{SHA_KWIN}",
                 "-f", "state=success",
                 "-f", "context=full-profile/arch",
                 "-f", "description=set=102",
@@ -1917,8 +2038,8 @@ class FulltestArchTest(unittest.TestCase):
         self.assertEqual(res_d.returncode, 0, res_d.stdout + res_d.stderr)
         posts_d = self._status_posts()
         self.assertEqual(len(posts_d), 2, posts_d)
-        self.assertIn(SHA_KWIN, posts_d[0][3])
-        self.assertIn(SHA_PF, posts_d[1][3])
+        self.assertEqual(posts_d[0][3], f"repos/{KWIN_REPO}/statuses/{SHA_KWIN}")
+        self.assertEqual(posts_d[1][3], f"repos/{PF_REPO}/statuses/{SHA_PF}")
         for p in posts_d:
             self.assertIn("state=success", p)
             self.assertIn("context=full-profile/arch", p)

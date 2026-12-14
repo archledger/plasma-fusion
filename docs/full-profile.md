@@ -99,7 +99,10 @@ live set has been published yet: `watch.yml` remains paused, and the first live 
   says which), each successful and younger than 90 days. Both `fulltest-arch.sh --post-status` and
   `fulltest.sh` (`PF_POST_STATUS=1` with `PF_STATUS_KWIN_COMMIT` and `PF_STATUS_PF_COMMIT`) keep
   GitHub status posting opt-in and arm it only after `full-lane-tool.py` positively verifies the
-  installed packages and commits (`verify-installed` on Arch; `check-fedora-commits` on Fedora). The
+  installed packages and commits (`verify-installed` on Arch; `check-fedora-commits` on Fedora,
+  which checks `VERSION`, `PROJECT_VERSION`, and any snapshot `.git<short>` suffix against GitHub
+  while relying on the operator supplying the exact commits submitted to Copr, since Copr RPM
+  headers do not embed full git commit SHAs as Arch's signed `%XDATA%` does). The
   live `set.json` carries the statuses that approved it, `approval`. A candidate that has left its
   database still qualifies while its signed record (`artifact-<R>.json`) binds the original artifact
   ID and run attempt, the build's artifact (kept 90 days) is still there and its approvals still
@@ -153,8 +156,10 @@ live set has been published yet: `watch.yml` remains paused, and the first live 
    returns the machine to stock KWin with Plasma Fusion still working
    (`tools/tests/release-vm/fulltest.sh`: `fresh`, and `switch` from the stock profile with the
    record's directory root's alone; opt-in `PF_POST_STATUS=1` runs
-   `full-lane-tool.py check-fedora-commits` against GitHub `VERSION` and `CMakeLists.txt` before
-   arming `full-profile/fedora`). Run on the 0.8.0 candidates. On Arch,
+   `full-lane-tool.py check-fedora-commits` against GitHub `VERSION`, `CMakeLists.txt`, and any
+   snapshot `.git<short>` suffix before arming `full-profile/fedora`, relying on the operator's
+   Copr commit inputs because Fedora RPM headers lack full `%XDATA%` SHAs). Run on the 0.8.0
+   candidates. On Arch,
    `tools/tests/release-vm/fulltest-arch.sh` (`fresh`, `switch`, `update`, and `live-check`) runs
    `full-lane-tool.py verify-candidate` or `verify-live` before VM boot (pinning
    `.github/arch-repo-signing-key.asc` against `docs/RELEASING.md` and verifying signed

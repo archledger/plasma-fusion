@@ -420,10 +420,20 @@ on_cleanup_status() {
   return "$rc"
 }
 
+ssh_arch_guest() {
+  local subcmd=$1 arg qcmd
+  shift
+  printf -v qcmd 'bash ~/full-arch-guest.sh %q' "$subcmd"
+  for arg in "$@"; do
+    printf -v qcmd '%s %q' "$qcmd" "$arg"
+  done
+  vm ssh "$name" "$qcmd"
+}
+
 capture_snapshot() {
   local dir=$1 section=$2
   mkdir -p "$OUT/$dir"
-  vm ssh "$name" "bash ~/full-arch-guest.sh snapshot $section" >"$OUT/$dir.tar" || {
+  ssh_arch_guest snapshot "$section" >"$OUT/$dir.tar" || {
     log "FAIL: could not capture guest snapshot ($dir)"
     exit 1
   }
@@ -607,14 +617,14 @@ phase "the VM's base is not a stock system without Plasma Fusion"
 
 case $mode in
   fresh | live-check)
-    vm ssh "$name" "bash ~/full-arch-guest.sh configure-repos $TARGET_GUEST_TARGET" || {
+    ssh_arch_guest configure-repos "$TARGET_GUEST_TARGET" || {
       log "FAIL: could not configure Arch repositories for $TARGET_GUEST_TARGET"
       exit 1
     }
     ;;
   switch)
     log "stock profile: AUR ($aur_channel)"
-    vm ssh "$name" 'bash ~/full-arch-guest.sh configure-repos extra' || {
+    ssh_arch_guest configure-repos extra || {
       log "FAIL: could not configure [extra] for stock AUR install"
       exit 1
     }
@@ -644,7 +654,7 @@ case $mode in
       exit 1
     }
     log "restore record directory set to root-only 0700"
-    vm ssh "$name" "bash ~/full-arch-guest.sh configure-repos $TARGET_GUEST_TARGET" || {
+    ssh_arch_guest configure-repos "$TARGET_GUEST_TARGET" || {
       log "FAIL: could not configure Arch repositories for $TARGET_GUEST_TARGET"
       exit 1
     }
@@ -652,7 +662,7 @@ case $mode in
   update)
     log "starting full profile: set=$START_SET ($START_KIND/$START_TARGET," \
       "pf=$START_PF_VERSION) from [$START_DB]"
-    vm ssh "$name" "bash ~/full-arch-guest.sh configure-repos $START_GUEST_TARGET" || {
+    ssh_arch_guest configure-repos "$START_GUEST_TARGET" || {
       log "FAIL: could not configure Arch repositories for starting set ($START_GUEST_TARGET)"
       exit 1
     }
@@ -660,7 +670,7 @@ case $mode in
       log "FAIL: could not copy starting installer into the VM"
       exit 1
     }
-    start_log_off=$(vm ssh "$name" 'bash ~/full-arch-guest.sh pacman-log-lines') || {
+    start_log_off=$(ssh_arch_guest pacman-log-lines) || {
       log "FAIL: could not read starting pacman.log line offset"
       exit 1
     }
@@ -677,8 +687,7 @@ case $mode in
       tail -n 30 "$OUT/05-start-install.log"
       exit 1
     }
-    vm ssh "$name" "bash ~/full-arch-guest.sh pacman-log-since $start_log_off" \
-      >"$OUT/06-pacman.log" || {
+    ssh_arch_guest pacman-log-since "$start_log_off" >"$OUT/06-pacman.log" || {
       log "FAIL: could not read starting install pacman.log slice"
       exit 1
     }
@@ -696,8 +705,7 @@ case $mode in
     phase "the starting full profile"
 
     log "switching repo [$START_DB] -> [$TARGET_DB] ($TARGET_GUEST_TARGET)"
-    vm ssh "$name" \
-      "bash ~/full-arch-guest.sh switch-repo $START_DB $TARGET_DB $server $TARGET_GUEST_TARGET" || {
+    ssh_arch_guest switch-repo "$START_DB" "$TARGET_DB" "$server" "$TARGET_GUEST_TARGET" || {
       log "FAIL: switch-repo to [$TARGET_DB] failed"
       exit 1
     }
@@ -770,7 +778,7 @@ same "dry run changed no pacman.conf" 10-after-dry-pacman.conf 10-before-pacman.
 phase "the dry run"
 
 # Step 2: Target install / pty-update (status_armed=0)
-target_log_off=$(vm ssh "$name" 'bash ~/full-arch-guest.sh pacman-log-lines') || {
+target_log_off=$(ssh_arch_guest pacman-log-lines) || {
   log "FAIL: could not read pacman.log line offset"
   exit 1
 }
@@ -798,8 +806,7 @@ hasf "install output prints FULL_ARCH_WARNING" 11-install.log "$FULL_ARCH_WARNIN
 phase "the target package transaction"
 
 # Step 3: Cryptographic installed-set verification (ONLY gate setting status_armed=1)
-vm ssh "$name" "bash ~/full-arch-guest.sh pacman-log-since $target_log_off" \
-  >"$OUT/12-pacman.log" || {
+ssh_arch_guest pacman-log-since "$target_log_off" >"$OUT/12-pacman.log" || {
   log "FAIL: could not read target pacman.log slice"
   exit 1
 }

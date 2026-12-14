@@ -7,6 +7,7 @@ import hashlib
 import http.server
 import io
 import json
+import os
 import shlex
 import shutil
 import socketserver
@@ -100,6 +101,7 @@ GLOBAL_SIGLEVEL = [
 STANDIN_GH = r"""#!/usr/bin/env python3
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -139,6 +141,16 @@ if len(args) >= 2 and args[0] == "api":
         ))
         sys.exit(0)
     if endpoint and "/statuses" in endpoint:
+        method = ""
+        if "--method" in args:
+            m_idx = args.index("--method")
+            method = args[m_idx + 1] if m_idx + 1 < len(args) else ""
+        if method != "POST" or not re.fullmatch(
+            r"repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/statuses/[0-9a-f]{40}",
+            endpoint,
+        ):
+            sys.stderr.write(f"gh: invalid status endpoint {method} {endpoint}\n")
+            sys.exit(1)
         fail_sha = os.environ.get("GH_FAIL_STATUS_SHA", "")
         if fail_sha and fail_sha in endpoint:
             sys.stderr.write(f"gh: HTTP 422 failed for {endpoint}\n")
@@ -579,18 +591,26 @@ class FullLaneToolTest(unittest.TestCase):
         write_sig: bool = True,
         textmode_sig: bool = False,
         faked_time: str | None = None,
+        db_bytes_override: bytes | None = None,
+        db_sig_override: bytes | None = None,
     ) -> Path:
         fpr = signer_fpr or self.repo_fpr
         sdir = self.serve_dir / subpath
         sdir.mkdir(parents=True, exist_ok=True)
         set_num = manifest["set"]
         set_bytes = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
-        db_bytes = build_repo_db(manifest, pkg_depends_map(
-            manifest["packages"][0]["version"],
-            manifest["packages"][1]["version"],
-        ))
-        db_sig_bytes = self._detach_sign(
-            db_bytes, fpr, textmode=textmode_sig, faked_time=faked_time
+        db_bytes = (
+            db_bytes_override
+            if db_bytes_override is not None
+            else build_repo_db(manifest, pkg_depends_map(
+                manifest["packages"][0]["version"],
+                manifest["packages"][1]["version"],
+            ))
+        )
+        db_sig_bytes = (
+            db_sig_override
+            if db_sig_override is not None
+            else self._detach_sign(db_bytes, fpr, textmode=textmode_sig, faked_time=faked_time)
         )
         record = record_override or make_artifact_record(
             manifest, set_bytes, db_bytes, db_name, db_sig_bytes=db_sig_bytes
@@ -1073,26 +1093,50 @@ class FullLaneToolTest(unittest.TestCase):
             "--out", str(self.root / "out-extra-field"),
         ), code=1, hint="fields")
 
-        for label, mut in (
-            ("manifest_sha", {"manifest_sha256": "0" * 64}),
-            ("database_sha", {"database_sha256": "0" * 64}),
-            ("run_id", {"run_id": 999999}),
-            ("signed_files", {"signed_files_sha256": {
-                k: v for k, v in base_rec["signed_files_sha256"].items() if k != f"{db_name}.files"
-            }}),
-            ("inputs_pf_tag", {"inputs": {**base_rec["inputs"], "pf_tag": ""}}),
-            ("inputs_commit", {"inputs": {**base_rec["inputs"], "kwin_commit": "f" * 40}}),
-            ("inputs_live_set", {"inputs": {**base_rec["inputs"], "live_set": "101"}}),
+        for label, mut, hint in (
+            ("manifest_sha", {"manifest_sha256": "0" * 64}, "set-103.json sha256"),
+            ("database_sha", {"database_sha256": "0" * 64}, "set-103.db sha256"),
+            ("run_id", {"run_id": 999999}, "run_url"),
+            (
+                "signed_files",
+                {"signed_files_sha256": {
+                    k: v for k, v in base_rec["signed_files_sha256"].items()
+                    if k != f"{db_name}.files"
+                }},
+                "signed_files_sha256 keys",
+            ),
+            (
+                "inputs_pf_tag",
+                {"inputs": {**base_rec["inputs"], "pf_tag": ""}},
+                "lacks pf_tag",
+            ),
+            (
+                "inputs_commit",
+                {"inputs": {**base_rec["inputs"], "kwin_commit": "f" * 40}},
+                "inputs sources differ",
+            ),
+            (
+                "inputs_live_set",
+                {"inputs": {**base_rec["inputs"], "live_set": "101"}},
+                "unexpectedly carries live_set",
+            ),
         ):
             with self.subTest(label=label):
                 rec = {**base_rec, **mut}
                 sub = f"mut-{label}"
-                self._populate_candidate(sub, manifest, db_name, record_override=rec)
+                self._populate_candidate(
+                    sub,
+                    manifest,
+                    db_name,
+                    record_override=rec,
+                    db_bytes_override=db_bytes,
+                    db_sig_override=db_sig,
+                )
                 self._assert_rejected(self._run(
                     "verify-candidate", "--server", f"{self.base_url}/{sub}", "--db", db_name,
                     "--repo-root", str(self.checkout), "--allow-local-url",
                     "--out", str(self.root / f"out-{sub}"),
-                ), code=1)
+                ), code=1, hint=hint)
 
         sdir_alias = self._populate_candidate("alias-moved", manifest, db_name)
         m104 = make_manifest(set_num=104, target="extra")
@@ -1434,14 +1478,48 @@ class FullLaneToolTest(unittest.TestCase):
             (g / "qi-packages.txt").write_text(txt)
 
         def m_missing_kwin_plasma_dep(g, _p, _b):
-            txt = (g / "qi-packages.txt").read_text().replace("libplasma<6.8.80", "kfoo<6.8.80")
-            (g / "qi-packages.txt").write_text(txt)
+            lines = (g / "qi-packages.txt").read_text().splitlines()
+            out, in_kwin, replaced = [], False, False
+            for line in lines:
+                if line.startswith("Name            : "):
+                    in_kwin = line.endswith(" : kwin-fusion")
+                if in_kwin and line.strip() == "libplasma<6.8.80":
+                    out.append(line.replace("libplasma<6.8.80", "kfoo<6.8.80"))
+                    replaced = True
+                else:
+                    out.append(line)
+            self.assertTrue(replaced)
+            (g / "qi-packages.txt").write_text("\n".join(out) + "\n")
 
         def m_unheld_group_member(g, _p, _b):
             txt = (g / "qi-packages.txt").read_text().replace(
                 "plasma-nm>=6.8.80", "plasma-other>=6.8.80"
             )
             (g / "qi-packages.txt").write_text(txt)
+
+        def m_fallback_group_depends_only(g, _p, _b):
+            grp = (g / "plasma-group.txt").read_text().splitlines()
+            grp.append("plasma-new")
+            (g / "plasma-group.txt").write_text("\n".join(grp) + "\n")
+            si_txt = (g / "si-group.txt").read_text()
+            si_txt += (
+                "\nRepository      : extra\n"
+                "Name            : plasma-new\n"
+                "Version         : 6.8.4-1\n"
+            )
+            (g / "si-group.txt").write_text(si_txt)
+            lines = (g / "qi-packages.txt").read_text().splitlines()
+            out, in_full, added = [], False, False
+            for line in lines:
+                if line.startswith("Name            : "):
+                    in_full = line.endswith(" : plasma-fusion-full")
+                out.append(line)
+                if in_full and line.startswith("Depends On      : "):
+                    out.append("                  plasma-new>=6.8.0")
+                    out.append("                  plasma-new<6.8.80")
+                    added = True
+            self.assertTrue(added)
+            (g / "qi-packages.txt").write_text("\n".join(out) + "\n")
 
         def m_wrong_epoch_conflict(g, _p, _b):
             txt = (g / "qi-packages.txt").read_text().replace(
@@ -1517,6 +1595,7 @@ class FullLaneToolTest(unittest.TestCase):
             ("wrong_qt_version", m_wrong_qt_version, False),
             ("missing_kwin_plasma_dep", m_missing_kwin_plasma_dep, False),
             ("unheld_group_member", m_unheld_group_member, False),
+            ("fallback_group_depends_only", m_fallback_group_depends_only, False),
             ("wrong_epoch_conflict", m_wrong_epoch_conflict, False),
             ("newly_installed_absent", m_newly_installed_absent, True),
             ("broken_full_profile", m_broken_profile, False),
@@ -1533,6 +1612,12 @@ class FullLaneToolTest(unittest.TestCase):
                 res = run_fault(fn, use_before=use_b)
                 self._assert_rejected(res, code=1)
                 self.assertIn("FAIL ", res.stdout)
+                if label == "missing_kwin_plasma_dep":
+                    self.assertIn("FAIL kwin-fusion plasma_deps: missing libplasma<6.8.80",
+                                  res.stdout)
+                    self.assertIn("ok   plasma group holds:", res.stdout)
+                elif label == "fallback_group_depends_only":
+                    self.assertIn("plasma-new lacks Conflict >=6.8.80", res.stdout)
 
     def test_check_fedora_commits_matches_and_rejects_mismatches(self):
         kwin_t = f"{KWIN_REPO}@{SHA_KWIN}"
@@ -1541,8 +1626,10 @@ class FullLaneToolTest(unittest.TestCase):
         for pin, meta, ver_txt, cmake_txt in (
             ("6.8.4-1.fc44.pf1", "0.9.1-1.fc44.full", "0.9.1\n",
              'set(PROJECT_VERSION "6.8.4") # Handled by release scripts\n'),
-            ("6.8.4.1-1.fc44.pf1", "0.9.1~1.gitabc-1.fc44.full", "0.9.1",
+            ("6.8.4.1-1.fc44.pf1", "0.9.1~1.git2222222-1.fc44.full", "0.9.1",
              '# set(PROJECT_VERSION "0.0.0")\nset(PROJECT_VERSION 6.8.4)\n'),
+            ("6.8.4.1-1.fc44.pf1", "0.9.1^1.git2222222-1.fc44.full", "0.9.1",
+             'set(PROJECT_VERSION 6.8.4)\n'),
         ):
             with self.subTest(pin=pin, meta=meta):
                 res = self._run(
@@ -1558,6 +1645,10 @@ class FullLaneToolTest(unittest.TestCase):
         bad_cases = (
             ("version_mismatch", "6.8.4-1.fc44.pf1", "0.9.1-1.fc44.full",
              {"GH_VERSION_TEXT": "0.9.0\n"}),
+            ("snapshot_sha_mismatch", "6.8.4-1.fc44.pf1", "0.9.1~1.gitabace0c-1.fc44.full",
+             {"GH_VERSION_TEXT": "0.9.1\n"}),
+            ("snapshot_short_mismatch", "6.8.4-1.fc44.pf1", "0.9.1^2.git2222223-1.fc44.full",
+             {"GH_VERSION_TEXT": "0.9.1\n"}),
             ("project_version_mismatch", "6.8.4-1.fc44.pf1", "0.9.1-1.fc44.full",
              {"GH_CMAKE_TEXT": 'set(PROJECT_VERSION "6.8.3")\n'}),
             ("prefix_40_not_4", "6.8.40-1.fc44.pf1", "0.9.1-1.fc44.full",
@@ -1630,10 +1721,10 @@ with Path({str(zstd_log)!r}).open("a", encoding="utf-8") as fh:
 if os.environ.get("ZSTD_FAIL") == "1":
     sys.stderr.write("zstd: simulated corrupt archive\\n")
     sys.exit(1)
-if len(args) != 2 or args[0] != "-dc":
+if len(args) != 3 or args[:2] != ["-dc", "--"]:
     sys.stderr.write(f"unexpected zstd args: {{args}}\\n")
     sys.exit(2)
-raw = Path(args[1]).read_bytes()
+raw = Path(args[2]).read_bytes()
 if not raw.startswith(b"\\x28\\xb5\\x2f\\xfd"):
     sys.stderr.write("missing zstd magic\\n")
     sys.exit(3)
@@ -1656,9 +1747,24 @@ sys.stdout.buffer.write(raw[4:])
         )
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
         z_calls = [json.loads(ln) for ln in zstd_log.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(z_calls, [["-dc", str(out_dir / "plasma-fusion-full.db")]])
+        self.assertEqual(z_calls, [["-dc", "--", str(out_dir / "plasma-fusion-full.db")]])
         verified = json.loads((out_dir / "verified.json").read_text(encoding="utf-8"))
         self.assertEqual(verified["set"], 101)
+
+        zstd_log.unlink()
+        res_dash = self._run(
+            "verify-live",
+            "--server", f"{self.base_url}/live-zstd",
+            "--set", "101",
+            "--repo-root", str(self.checkout),
+            "--allow-local-url",
+            "--out=-dash-zstd",
+            extra_env=env,
+            cwd=self.root,
+        )
+        self.assertEqual(res_dash.returncode, 0, res_dash.stderr + res_dash.stdout)
+        z_dash_calls = [json.loads(ln) for ln in zstd_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(z_dash_calls, [["-dc", "--", "-dash-zstd/plasma-fusion-full.db"]])
 
         res_fail = self._run(
             "verify-live",
@@ -1677,6 +1783,17 @@ sys.stdout.buffer.write(raw[4:])
         t3 = f"{RECIPE_REPO}@{SHA_RECIPES}"
         call_log = self.gh_dir / "gh-calls.jsonl"
 
+        # Stand-in gh must reject the incorrect GET listing endpoint for POST.
+        bad_ep = subprocess.run(
+            [str(self.bin_dir / "gh"), "api", "--method", "POST",
+             f"repos/{KWIN_REPO}/commits/{SHA_KWIN}/statuses"],
+            env={**os.environ, "GH_TEST_DIR": str(self.gh_dir)},
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(bad_ep.returncode, 0)
+        call_log.unlink()
+
         res = self._run(
             "post-status",
             "--context", "full-profile/arch",
@@ -1692,12 +1809,12 @@ sys.stdout.buffer.write(raw[4:])
         calls = [json.loads(line) for line in call_log.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[0], [
-            "api", "--method", "POST", f"repos/{KWIN_REPO}/commits/{SHA_KWIN}/statuses",
+            "api", "--method", "POST", f"repos/{KWIN_REPO}/statuses/{SHA_KWIN}",
             "-f", "state=success", "-f", "context=full-profile/arch",
             "-f", "description=set=103", "-f", "target_url=https://example.org/runs/1",
         ])
-        self.assertIn(SHA_PF, calls[1][3])
-        self.assertIn(SHA_RECIPES, calls[2][3])
+        self.assertEqual(calls[1][3], f"repos/{PF_REPO}/statuses/{SHA_PF}")
+        self.assertEqual(calls[2][3], f"repos/{RECIPE_REPO}/statuses/{SHA_RECIPES}")
 
         call_log.unlink()
         desc_140 = "x" * 140

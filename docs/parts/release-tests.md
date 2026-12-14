@@ -294,15 +294,18 @@ and the features on the new fork as in `fresh`, and `uninstall` on the full syst
 
 What the lane shows of the two gated features is that the fork advertises them, that the features
 run on it, and that they work by their fallbacks on stock KWin with the same packages. What each
-does with its property is the subject of the parts' own tests (kwin.md, navigation-cpp.md). When
-`PF_POST_STATUS=1`, `fulltest.sh` does not arm status posting until `check_full_packages` succeeds
-on `12-facts.txt` and `full-lane-tool.py check-fedora-commits` confirms via GitHub (`VERSION` at
-`PF_STATUS_PF_COMMIT`, `CMakeLists.txt` `PROJECT_VERSION` at `PF_STATUS_KWIN_COMMIT`) that those
-commits match the installed RPM upstream versions. Only then does cleanup post `full-profile/fedora`
-(`success` with `"<name> <mode>: kwin <pin>, plasma-fusion <meta>"`, capped at 140 characters, or
-`failure` with `"<name> <mode>: failed"` on a later fault); any failure before arming exits
-non-zero, preserves the overlay, and posts nothing, and a posting failure on a passing run fails
-the lane with exit 1.
+does with its property is the subject of the parts' own tests (kwin.md, navigation-cpp.md).
+When `PF_POST_STATUS=1`, `fulltest.sh` does not arm status posting until `check_full_packages`
+succeeds on `12-facts.txt` and `full-lane-tool.py check-fedora-commits` confirms via GitHub
+(`VERSION` at `PF_STATUS_PF_COMMIT`, `CMakeLists.txt` `PROJECT_VERSION` at `PF_STATUS_KWIN_COMMIT`,
+and any snapshot `.git<short>` suffix on the installed metapackage) that those commits match the
+installed RPM upstream versions; unlike Arch's signed `%XDATA%`, Fedora Copr RPM headers do not
+embed full git commit SHAs, so this check guards against version/snapshot mismatches while relying
+on the operator supplying the exact commits submitted to Copr. Only then does cleanup post
+`full-profile/fedora` (`success` with `"<name> <mode>: kwin <pin>, plasma-fusion <meta>"`, capped
+at 140 characters, or `failure` with `"<name> <mode>: failed"` on a later fault); any failure
+before arming exits non-zero, preserves the overlay, and posts nothing, and a posting failure on a
+passing run fails the lane with exit 1.
 
 `test-fulltest.py` (CI `build`) runs the lane against a stand-in VM: the three modes pass
 (`update` also with an unchanged pin, `fresh` with older, matching and newer stock KWin), plus the
@@ -402,10 +405,12 @@ pre-flight error, `4` installed `%XDATA%` `set=` mismatch) provides five subcomm
   `plasma-fusion-full` `Depends On` / `Conflicts With` across Arch's `plasma` group with sync
   epochs (and no newly installed absent group member when `--before-pkgs` is given), and one
   complete `[ALPM]` transaction in `--pacman-log` installing or upgrading all 9 packages.
-- `check-fedora-commits`: used by `fulltest.sh` to verify `VERSION` and `CMakeLists.txt`
-  `PROJECT_VERSION` on GitHub against installed RPM upstream versions.
+- `check-fedora-commits`: used by `fulltest.sh` to verify `VERSION` (plus any snapshot `.git<short>`
+  suffix) and `CMakeLists.txt` `PROJECT_VERSION` on GitHub against installed RPM upstream versions;
+  unlike Arch's signed package `%XDATA%`, Copr RPM headers do not embed full git commit SHAs, so
+  this guards against mismatched versions while relying on the operator supplying the Copr commits.
 - `post-status`: posts deduplicated `full-profile/arch` (`description` matching `^set=[1-9][0-9]*$`)
-  or `full-profile/fedora` statuses via `gh api`.
+  or `full-profile/fedora` statuses via `gh api --method POST repos/{repo}/statuses/{sha}`.
 
 `full-arch-guest.sh` is copied into the Arch VM alongside `full-guest.sh` and provides:
 `configure-repos TARGET [CONF]` (preserving `[options]` and header comments while writing Arch

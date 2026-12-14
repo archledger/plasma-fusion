@@ -397,6 +397,7 @@ for step in sys.argv[2:]:
 STANDIN_GH = r'''#!/usr/bin/env python3
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -421,6 +422,16 @@ if len(args) >= 2 and args[0] == "api":
         ))
         sys.exit(0)
     if endpoint and "/statuses" in endpoint:
+        method = ""
+        if "--method" in args:
+            m_idx = args.index("--method")
+            method = args[m_idx + 1] if m_idx + 1 < len(args) else ""
+        if method != "POST" or not re.fullmatch(
+            r"repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/statuses/[0-9a-f]{40}",
+            endpoint,
+        ):
+            sys.stderr.write(f"gh: invalid status endpoint {method} {endpoint}\n")
+            sys.exit(1)
         fail_sha = os.environ.get("GH_FAIL_STATUS_SHA", "")
         if os.environ.get("GH_FAIL_STATUS") == "1" or (fail_sha and fail_sha in endpoint):
             sys.stderr.write(f"gh: HTTP 422 failed for {endpoint}\n")
@@ -433,6 +444,32 @@ sys.exit(1)
 '''
 KWIN_SHA = "a" * 40
 PF_SHA = "b" * 40
+_ISOLATED_ENV_KEYS = frozenset({
+    "PF_POST_STATUS",
+    "PF_PUBLIC",
+    "PF_FULL_REPO",
+    "PF_VM_HOME",
+    "PF_REL",
+    "PF_FULL_FEDORA",
+    "PF_FULL_PIN",
+    "PLAN_REPO",
+    "FAULT",
+})
+_ISOLATED_ENV_PREFIXES = ("PF_STATUS_", "FAKE_", "GH_")
+
+
+def _clean_lane_env(
+    overrides: dict[str, str] | None = None, **kw: str
+) -> dict[str, str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in _ISOLATED_ENV_KEYS and not k.startswith(_ISOLATED_ENV_PREFIXES)
+    }
+    env.update(kw)
+    if overrides:
+        env.update(overrides)
+    return env
 
 
 class FullLaneTest(unittest.TestCase):
@@ -463,14 +500,13 @@ class FullLaneTest(unittest.TestCase):
                 ["bash", str(root / "fulltest.sh"), "test", mode],
                 capture_output=True,
                 text=True,
-                env={
-                    **os.environ,
-                    "PF_VM_HOME": directory,
-                    "PF_PUBLIC": "",
-                    "FAULT": fault,
-                    "PATH": str(root / "bin") + ":" + os.environ["PATH"],
-                    **(env_extra or {}),
-                },
+                env=_clean_lane_env(
+                    env_extra,
+                    PF_VM_HOME=directory,
+                    PF_PUBLIC="",
+                    FAULT=fault,
+                    PATH=str(root / "bin") + ":" + os.environ["PATH"],
+                ),
             )
             calls_file = home / "calls"
             calls = calls_file.read_text().splitlines() if calls_file.is_file() else []
@@ -567,25 +603,37 @@ class FullLaneTest(unittest.TestCase):
     def test_malformed_project_is_refused_before_a_vm_starts(self):
         for value in ("archledger", "archledger/x y", "archledger/x;reboot", "a/b/c"):
             with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
-                result = subprocess.run(["bash", str(HERE / "fulltest.sh"), "test", "fresh"], capture_output=True,
-                                        text=True, env={**os.environ, "PF_VM_HOME": directory, "PF_PUBLIC": "",
-                                                        "PF_FULL_REPO": value})
+                result = subprocess.run(
+                    ["bash", str(HERE / "fulltest.sh"), "test", "fresh"],
+                    capture_output=True,
+                    text=True,
+                    env=_clean_lane_env(
+                        PF_VM_HOME=directory, PF_PUBLIC="", PF_FULL_REPO=value
+                    ),
+                )
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertFalse((Path(directory) / "results").exists())
 
     def test_public_run_with_another_project_is_refused_before_a_vm_starts(self):
         # The published installer names the live project: a public run cannot test another one.
         with tempfile.TemporaryDirectory() as directory:
-            result = subprocess.run(["bash", str(HERE / "fulltest.sh"), "test", "fresh"], capture_output=True,
-                                    text=True, env={**os.environ, "PF_VM_HOME": directory, "PF_PUBLIC": "1",
-                                                    "PF_FULL_REPO": "archledger/plasma-fusion-full-candidates"})
+            result = subprocess.run(
+                ["bash", str(HERE / "fulltest.sh"), "test", "fresh"],
+                capture_output=True,
+                text=True,
+                env=_clean_lane_env(
+                    PF_VM_HOME=directory,
+                    PF_PUBLIC="1",
+                    PF_FULL_REPO="archledger/plasma-fusion-full-candidates",
+                ),
+            )
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
             self.assertFalse((Path(directory) / "results").exists())
 
     def test_unknown_mode_is_refused_before_a_vm_starts(self):
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(["bash", str(HERE / "fulltest.sh"), "test", "sideways"], capture_output=True,
-                                    text=True, env={**os.environ, "PF_VM_HOME": directory})
+                                    text=True, env=_clean_lane_env(PF_VM_HOME=directory))
             self.assertEqual(result.returncode, 2)
             self.assertFalse((Path(directory) / "results").exists())
 
@@ -643,8 +691,12 @@ class FullLaneTest(unittest.TestCase):
         for env in ({}, {"PF_FULL_REPO": "archledger/plasma-fusion-full"},
                     {**self.CAND, "PF_PUBLIC": "1"}):
             with self.subTest(env=env), tempfile.TemporaryDirectory() as directory:
-                result = subprocess.run(["bash", str(HERE / "fulltest.sh"), "test", "update"], capture_output=True,
-                                        text=True, env={**os.environ, "PF_VM_HOME": directory, "PF_PUBLIC": "", **env})
+                result = subprocess.run(
+                    ["bash", str(HERE / "fulltest.sh"), "test", "update"],
+                    capture_output=True,
+                    text=True,
+                    env=_clean_lane_env(env, PF_VM_HOME=directory, PF_PUBLIC=""),
+                )
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertFalse((Path(directory) / "results").exists())
 
@@ -1005,13 +1057,12 @@ class FullLaneTest(unittest.TestCase):
                     ["bash", str(HERE / "fulltest.sh"), "test", "fresh"],
                     capture_output=True,
                     text=True,
-                    env={
-                        **os.environ,
-                        "PF_VM_HOME": directory,
-                        "PF_PUBLIC": "",
-                        "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                        **extra,
-                    },
+                    env=_clean_lane_env(
+                        extra,
+                        PF_VM_HOME=directory,
+                        PF_PUBLIC="",
+                        PATH=f"{bin_dir}:{os.environ['PATH']}",
+                    ),
                 )
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertFalse((Path(directory) / "results").exists())
@@ -1052,12 +1103,12 @@ class FullLaneTest(unittest.TestCase):
         self.assertEqual(len(posts), 2, self.gh_calls)
         self.assertEqual(
             posts[0][0:4],
-            ["api", "--method", "POST", f"repos/archledger/kwin/commits/{KWIN_SHA}/statuses"],
+            ["api", "--method", "POST", f"repos/archledger/kwin/statuses/{KWIN_SHA}"],
         )
         self.assertEqual(
             posts[1][0:4],
             ["api", "--method", "POST",
-             f"repos/archledger/plasma-fusion/commits/{PF_SHA}/statuses"],
+             f"repos/archledger/plasma-fusion/statuses/{PF_SHA}"],
         )
         for post in posts:
             self.assertIn("state=success", post)
@@ -1082,10 +1133,10 @@ class FullLaneTest(unittest.TestCase):
         self.assertEqual(res_up.returncode, 0, res_up.stdout + res_up.stderr)
         posts_up = self.status_posts()
         self.assertEqual(len(posts_up), 2, self.gh_calls)
-        self.assertEqual(posts_up[0][3], f"repos/custom/kwin/commits/{KWIN_SHA}/statuses")
+        self.assertEqual(posts_up[0][3], f"repos/custom/kwin/statuses/{KWIN_SHA}")
         self.assertEqual(
             posts_up[1][3],
-            f"repos/custom/plasma-fusion/commits/{PF_SHA}/statuses",
+            f"repos/custom/plasma-fusion/statuses/{PF_SHA}",
         )
         for post in posts_up:
             self.assertFalse(any(a.startswith("target_url=") for a in post))
@@ -1383,11 +1434,10 @@ cleanup_vm 1
                 ["bash", "-c", script],
                 capture_output=True,
                 text=True,
-                env={
-                    **os.environ,
-                    "PF_VM_HOME": directory,
-                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                },
+                env=_clean_lane_env(
+                    PF_VM_HOME=directory,
+                    PATH=f"{bin_dir}:{os.environ['PATH']}",
+                ),
             )
             self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
             log_text = (out_dir / "steps.log").read_text()
@@ -1395,6 +1445,130 @@ cleanup_vm 1
             self.assertIn("ok   crashes on Arch: 0", log_text)
             self.assertIn("hook:1", log_text)
             self.assertTrue(list((home / "vms/archvm").glob("failed-arch-full-run-*.qcow2")))
+
+    def test_full_common_cleanup_and_relogin_hardening(self):
+        common = HERE / "full-common.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            vm_dir = home / "vm"
+            out_dir = home / "out"
+            vm_dir.mkdir()
+            out_dir.mkdir()
+            (home / "vms/archvm").mkdir(parents=True)
+            (home / "vms/archvm/run.qcow2").write_text("overlay")
+            (vm_dir / "vm.sh").write_text(
+                r'''#!/bin/bash
+set -eu
+cmd=$1; name=$2; shift 2
+case $cmd in
+  stop)
+    [ "${FAKE_STOP_FAIL:-0}" != 1 ]
+    ;;
+  ssh)
+    case "$*" in
+      *tty1_session*)
+        n=$(cat "$PF_VM_HOME/ses" 2>/dev/null || echo 0)
+        n=$((n + 1))
+        echo "$n" >"$PF_VM_HOME/ses"
+        if [ "${FAKE_EMPTY_BEFORE:-0}" = 1 ]; then
+          exit 0
+        fi
+        if [ "${FAKE_RETRY_BEFORE:-0}" = 1 ] && [ "$n" -le 2 ]; then
+          exit 0
+        fi
+        if [ "${FAKE_RETRY_BEFORE:-0}" = 1 ]; then
+          echo $((n - 2))
+        else
+          echo "$n"
+        fi
+        ;;
+      *'org.kde.Shutdown logout'*)
+        echo logout >>"$PF_VM_HOME/ssh-log"
+        ;;
+      *'pgrep -u pf -x plasmashell >/dev/null && pgrep -u pf -x kwin_wayland >/dev/null'*)
+        exit 0
+        ;;
+      *'is-active plasma-ksplash.service'*)
+        echo inactive
+        ;;
+    esac ;;
+esac
+'''
+            )
+            bin_dir = home / "bin"
+            bin_dir.mkdir()
+            sleep = bin_dir / "sleep"
+            sleep.write_text("#!/bin/sh\nexit 0\n")
+            sleep.chmod(0o755)
+            # Fail mv only when FAKE_MV_FAIL=1 (works even as root UID 0).
+            mv_wrap = bin_dir / "mv"
+            real_mv = shutil.which("mv") or "/bin/mv"
+            mv_wrap.write_text(
+                f"#!/bin/sh\n"
+                f"if [ \"${{FAKE_MV_FAIL:-0}}\" = 1 ]; then exit 1; fi\n"
+                f"exec {real_mv} \"$@\"\n"
+            )
+            mv_wrap.chmod(0o755)
+
+            def run_common(snippet: str, extra: dict[str, str] | None = None):
+                script = f'''
+set -euo pipefail
+HERE={vm_dir!s}
+H={home!s}
+name=archvm
+OUT={out_dir!s}
+mode=fresh
+on_cleanup_status() {{ echo "hook:$1" >>"$OUT/steps.log"; }}
+. {common!s}
+{snippet}
+'''
+                return subprocess.run(
+                    ["bash", "-c", script],
+                    capture_output=True,
+                    text=True,
+                    env=_clean_lane_env(
+                        PF_VM_HOME=directory,
+                        PATH=f"{bin_dir}:{os.environ['PATH']}",
+                        **(extra or {}),
+                    ),
+                )
+
+            # 1) vm stop failing during cleanup_vm 0 sets status=1 and still invokes hook:1.
+            (out_dir / "steps.log").write_text("")
+            res_stop = run_common("cleanup_vm 0", {"FAKE_STOP_FAIL": "1"})
+            self.assertEqual(res_stop.returncode, 1, res_stop.stdout + res_stop.stderr)
+            log_stop = (out_dir / "steps.log").read_text()
+            self.assertIn("FAIL: could not stop the VM during cleanup", log_stop)
+            self.assertIn("hook:1", log_stop)
+            self.assertNotIn("hook:0", log_stop)
+
+            # 2) mv failing during cleanup_vm 1 still invokes hook:1 and exits 1.
+            (out_dir / "steps.log").write_text("")
+            (home / "vms/archvm/run.qcow2").write_text("overlay")
+            res_mv = run_common("cleanup_vm 1", {"FAKE_MV_FAIL": "1"})
+            self.assertEqual(res_mv.returncode, 1, res_mv.stdout + res_mv.stderr)
+            log_mv = (out_dir / "steps.log").read_text()
+            self.assertIn("FAIL: could not preserve failed overlay", log_mv)
+            self.assertIn("hook:1", log_mv)
+
+            # 3) relogin retries empty tty1_session baseline and succeeds once readable.
+            (out_dir / "steps.log").write_text("")
+            (home / "ses").unlink(missing_ok=True)
+            res_retry = run_common("relogin", {"FAKE_RETRY_BEFORE": "1"})
+            self.assertEqual(res_retry.returncode, 0, res_retry.stdout + res_retry.stderr)
+            self.assertIn("relogin: session 1 -> 2", (out_dir / "steps.log").read_text())
+
+            # 4) relogin fails before logout if tty1_session stays empty.
+            (out_dir / "steps.log").write_text("")
+            (home / "ses").unlink(missing_ok=True)
+            (home / "ssh-log").unlink(missing_ok=True)
+            res_empty = run_common("relogin", {"FAKE_EMPTY_BEFORE": "1"})
+            self.assertEqual(res_empty.returncode, 1, res_empty.stdout + res_empty.stderr)
+            self.assertIn(
+                "FAIL: could not read current tty1 session before logout",
+                (out_dir / "steps.log").read_text(),
+            )
+            self.assertFalse((home / "ssh-log").exists())
 
 
 if __name__ == "__main__":

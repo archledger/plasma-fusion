@@ -225,9 +225,9 @@ updates.
   `SIGEXPIRED`, bundles, secret keys, expired/revoked keys, or the owner's release key
   `F35053398E3C80FE20891B82C10B8492BD7F30C6`), mirroring `arch_repo/live.py:Verifier` and
   `tools/tests/packages/arch-repo-key.sh`.
-- **GitHub status API limits:** `POST repos/{repo}/commits/{commit}/statuses` caps `description`
+- **GitHub status API limits:** `POST repos/{repo}/statuses/{commit}` caps `description`
   at 140 characters and requires `state` in `{success, failure}`. `promote.py` reads
-  `repos/{repo}/commits/{commit}/statuses?per_page=100` newest first and requires exact
+  `GET repos/{repo}/commits/{commit}/statuses?per_page=100` newest first and requires exact
   `description == "set=<R>"` for `full-profile/arch`.
 - **Real Arch host validation carry-over:** Running `fulltest-arch.sh` on a real Arch VM overlay
   exercises Plan C stage 1's `arch_full_check` under real `pacman 7.1` Landlock/seccomp sandbox
@@ -323,7 +323,7 @@ posting failure, and 2 on invalid arguments or pre-flight refusal:
      nine installed packages' `%XDATA%` (R41), before any status posting is armed.
 
 3. `verify-installed --verified DIR/verified.json --guest-dir DIR`
-   `[--before-log FILE --after-log FILE] [--before-pkgs FILE]`:
+   `[--pacman-log FILE] [--before-pkgs FILE]`:
    - Reads the guest facts bundle collected by `full-arch-guest.sh`:
      - `provider.txt` (`pacman -Qq kwin` must be `kwin-fusion`), `local-kwin.txt` (no
        `/var/lib/pacman/local/kwin-[0-9]*` dir);
@@ -354,7 +354,8 @@ posting failure, and 2 on invalid arguments or pre-flight refusal:
          for watched/held-depends members, and `>= <epoch><bounds[1]>` in `Conflicts With` for the
          rest; when `--before-pkgs` is given, no previously absent `plasma` group member was newly
          installed;
-     - `pacman.log` diff (`--before-log` / `--after-log`): parses `[ALPM] transaction started` ..
+     - `pacman.log` slice (`--pacman-log FILE`, collected incrementally by
+       `full-arch-guest.sh pacman-log-since`): parses `[ALPM] transaction started` ..
        `[ALPM] transaction completed` blocks added since before the install/update and requires
        that exactly one transaction installed or upgraded all nine packages.
    - Emits a structured pass/fail report (`ok` / `FAIL`) and distinguishes a **set mismatch**
@@ -376,7 +377,7 @@ posting failure, and 2 on invalid arguments or pre-flight refusal:
      description length `<= 140` (and exact `^set=[1-9][0-9]*$` when context is
      `full-profile/arch`), and optional `https://` `target_url`.
    - Deduplicates `(repo, sha)` preserving order.
-   - Posts each status with `gh api --method POST repos/{repo}/commits/{sha}/statuses` passing
+   - Posts each status with `gh api --method POST repos/{repo}/statuses/{sha}` passing
      `state`, `context`, optional `description`, and optional `target_url`. Any `gh` error fails
      nonzero and reports which targets succeeded and which failed.
 

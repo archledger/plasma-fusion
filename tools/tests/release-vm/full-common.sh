@@ -18,15 +18,21 @@ cleanup_vm() {
   local prefix=${FAIL_OVERLAY_PREFIX:-failed-full-run}
   local label=${LANE_LABEL:-full profile}
   trap - EXIT
-  vm stop "$name" >/dev/null || { log "FAIL: could not stop the VM during cleanup"; exit 1; }
-  if [ -f "$disk" ]; then
+  if ! vm stop "$name" >/dev/null; then
+    log "FAIL: could not stop the VM during cleanup"
+    status=1
+  elif [ -f "$disk" ]; then
     if [ "$status" = 0 ]; then
       rm -f "$disk"
     else
       local saved
       saved=$H/vms/$name/${prefix}-$(date -u +%Y%m%dT%H%M%S)-$$.qcow2
-      mv "$disk" "$saved" || { log "FAIL: could not preserve failed overlay"; exit 1; }
-      log "failed overlay preserved: $saved"
+      if mv "$disk" "$saved"; then
+        log "failed overlay preserved: $saved"
+      else
+        log "FAIL: could not preserve failed overlay"
+        status=1
+      fi
     fi
   fi
   if declare -F on_cleanup_status >/dev/null; then
@@ -112,8 +118,16 @@ TTY1='tty1_session() {
 # Log out the way the logout dialog does, as the installer asks ("Log out and back in once"):
 # getty logs pf in on tty1 again, and the new Plasma session starts the KWin now installed.
 relogin() {
-  local before now='' _
-  before=$(vm ssh "$name" "$TTY1 tty1_session") || true
+  local before='' now='' _
+  for _ in $(seq 1 5); do
+    before=$(vm ssh "$name" "$TTY1 tty1_session" 2>/dev/null) || true
+    [ -z "$before" ] || break
+    sleep 1
+  done
+  if [ -z "$before" ]; then
+    log "FAIL: could not read current tty1 session before logout"
+    exit 1
+  fi
   insession "busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown logout" \
     >/dev/null 2>&1 || true
   for _ in $(seq 1 40); do

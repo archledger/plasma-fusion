@@ -6,6 +6,8 @@
 import io
 import json
 import os
+import pwd
+import shutil
 import stat
 import subprocess
 import sys
@@ -323,7 +325,9 @@ sys.exit(99)
     pconf.chmod(0o755)
 
 
-def _build_standin_sudo(bin_dir: Path, log_path: Path, secret_records: dict[str, str]) -> None:
+def _build_standin_sudo(
+    bin_dir: Path, log_path: Path, privileged_files: dict[str, str]
+) -> None:
     sudo_py = bin_dir / "sudo"
     sudo_py.write_text(
         f"""#!{sys.executable}
@@ -340,18 +344,18 @@ if not args or args[0] != "-n":
     sys.stderr.write("standin sudo requires -n\\n")
     sys.exit(1)
 cmd = args[1:]
-secrets = {secret_records!r}
+root_files = {privileged_files!r}
 if len(cmd) >= 2 and cmd[0] == "cat":
     target = cmd[-1]
-    if target in secrets:
-        sys.stdout.write(secrets[target])
+    if target in root_files:
+        sys.stdout.write(root_files[target])
         sys.exit(0)
     sys.stderr.write(f"cat: {{target}}: No such file or directory\\n")
     sys.exit(1)
 if cmd and cmd[0] == "awk" and len(cmd) >= 2:
     target = cmd[-1]
-    if target in secrets:
-        res = subprocess.run(["awk", *cmd[1:-1]], input=secrets[target], text=True)
+    if target in root_files:
+        res = subprocess.run(["awk", *cmd[1:-1]], input=root_files[target], text=True)
         sys.exit(res.returncode)
     sys.stderr.write(f"awk: fatal: cannot open file `{{target}}' for reading\\n")
     sys.exit(2)
@@ -371,8 +375,25 @@ class FullArchGuestTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        self.root.chmod(0o755)
         self.bin_dir = self.root / "bin"
         self.bin_dir.mkdir()
+        self.bin_dir.chmod(0o755)
+        self.unpriv_tmp = self.root / "unpriv-tmp"
+        self.unpriv_tmp.mkdir()
+        self.unpriv_tmp.chmod(0o777)
+
+    @staticmethod
+    def _ensure_traversable(path: Path) -> None:
+        if path.is_dir():
+            path.chmod(0o755)
+            for child in path.iterdir():
+                FullArchGuestTest._ensure_traversable(child)
+        elif path.is_file():
+            mode = stat.S_IMODE(path.stat().st_mode)
+            if mode == 0o000:
+                return
+            path.chmod(0o755 if mode & 0o111 else 0o644)
 
     def _run(
         self,
@@ -380,21 +401,38 @@ class FullArchGuestTest(unittest.TestCase):
         extra_env: dict[str, str] | None = None,
         text: bool = True,
         timeout: int = 20,
+        as_unprivileged: bool = False,
     ) -> subprocess.CompletedProcess:
+        run_home = self.root
+        script_path = SCRIPT
+        run_kwargs: dict = {}
+        if as_unprivileged and os.geteuid() == 0:
+            pw = pwd.getpwnam("nobody")
+            run_kwargs["user"] = pw.pw_uid
+            run_kwargs["group"] = pw.pw_gid
+            run_kwargs["extra_groups"] = []
+            run_home = self.unpriv_tmp
+            self.unpriv_tmp.chmod(0o777)
+            self._ensure_traversable(self.bin_dir)
+            local_script = self.root / "full-arch-guest-copy.sh"
+            shutil.copy2(SCRIPT, local_script)
+            local_script.chmod(0o644)
+            script_path = local_script
         env = {
-            "HOME": str(self.root),
-            "TMPDIR": str(self.root),
+            "HOME": str(run_home),
+            "TMPDIR": str(run_home),
             "PATH": f"{self.bin_dir}:/usr/bin:/bin",
             "LC_ALL": "C",
         }
         if extra_env:
             env.update(extra_env)
         return subprocess.run(
-            ["bash", str(SCRIPT), *args],
+            ["bash", str(script_path), *args],
             env=env,
             capture_output=True,
             text=text,
             timeout=timeout,
+            **run_kwargs,
         )
 
     def test_configure_repos_order_and_preserves_options_and_mode(self):
@@ -443,16 +481,24 @@ class FullArchGuestTest(unittest.TestCase):
                     )
 
         # Read-only config triggers sudo -n python3 -I fallback.
-        sudo_log = self.root / "sudo-conf.jsonl"
+        sudo_dir = self.root / "sudo-conf-logs"
+        sudo_dir.mkdir()
+        sudo_dir.chmod(0o777)
+        sudo_log = sudo_dir / "sudo-conf.jsonl"
         _build_standin_sudo(self.bin_dir, sudo_log, {})
-        ro_conf = self.root / "ro-pacman.conf"
+        ro_dir = self.root / "ro-conf-dir"
+        ro_dir.mkdir()
+        ro_dir.chmod(0o777)
+        ro_conf = ro_dir / "ro-pacman.conf"
         ro_conf.write_text(SAMPLE_CONF, encoding="utf-8")
         ro_conf.chmod(0o444)
-        res_ro = self._run("configure-repos", "extra", str(ro_conf))
+        res_ro = self._run("configure-repos", "extra", str(ro_conf), as_unprivileged=True)
         self.assertEqual(res_ro.returncode, 0, res_ro.stderr)
         self.assertEqual(stat.S_IMODE(ro_conf.stat().st_mode), 0o444)
         ro_conf.chmod(0o644)
         self.assertTrue(sudo_log.is_file())
+        sudo_calls = [json.loads(ln) for ln in sudo_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(sudo_calls[0][:2], ["-n", "python3"])
         self.assertEqual(
             [name for name, _ in _extract_sections(ro_conf.read_text(encoding="utf-8"))],
             ["options", "options", "core", "extra"],
@@ -586,9 +632,15 @@ class FullArchGuestTest(unittest.TestCase):
                 self.assertEqual(bad_conf.read_text(encoding="utf-8"), content)
 
         # Read-only config triggers sudo -n python3 -I fallback for switch-repo too.
-        sudo_log = self.root / "sudo-switch.jsonl"
+        sudo_dir = self.root / "sudo-switch-logs"
+        sudo_dir.mkdir()
+        sudo_dir.chmod(0o777)
+        sudo_log = sudo_dir / "sudo-switch.jsonl"
         _build_standin_sudo(self.bin_dir, sudo_log, {})
-        ro_sw = self.root / "ro-switch.conf"
+        ro_dir = self.root / "ro-switch-dir"
+        ro_dir.mkdir()
+        ro_dir.chmod(0o777)
+        ro_sw = ro_dir / "ro-switch.conf"
         ro_sw.write_text(start_conf, encoding="utf-8")
         ro_sw.chmod(0o444)
         res_ro = self._run(
@@ -598,11 +650,14 @@ class FullArchGuestTest(unittest.TestCase):
             "https://cand.example/repo",
             "extra",
             str(ro_sw),
+            as_unprivileged=True,
         )
         self.assertEqual(res_ro.returncode, 0, res_ro.stderr)
         self.assertEqual(stat.S_IMODE(ro_sw.stat().st_mode), 0o444)
         ro_sw.chmod(0o644)
         self.assertTrue(sudo_log.is_file())
+        sudo_calls = [json.loads(ln) for ln in sudo_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(sudo_calls[0][:2], ["-n", "python3"])
         self.assertEqual(
             [name for name, _ in _extract_sections(ro_sw.read_text(encoding="utf-8"))],
             ["options", "options", "plasma-fusion-full-candidates", "core", "extra"],
@@ -688,10 +743,15 @@ class FullArchGuestTest(unittest.TestCase):
         guest_root = self.root / "guest-root"
         db_root = self.root / "db-root"
         expected_xdata = self._populate_guest_root(guest_root, db_root, restore_mode="sudo")
+        self._ensure_traversable(guest_root)
+        self._ensure_traversable(db_root)
 
         _build_standin_pacman(self.bin_dir)
         _build_standin_pacman_conf(self.bin_dir)
-        sudo_log = self.root / "sudo-snap.jsonl"
+        sudo_dir = self.root / "sudo-snap-logs"
+        sudo_dir.mkdir()
+        sudo_dir.chmod(0o777)
+        sudo_log = sudo_dir / "sudo-snap.jsonl"
         rec_path = str(guest_root / "var/lib/plasma-fusion/full-restore.txt")
         _build_standin_sudo(
             self.bin_dir,
@@ -705,8 +765,12 @@ class FullArchGuestTest(unittest.TestCase):
             str(db_root),
             extra_env={"PF_GUEST_ROOT": str(guest_root)},
             text=False,
+            as_unprivileged=True,
         )
         self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", errors="replace"))
+        self.assertTrue(sudo_log.is_file())
+        snap_sudo = [json.loads(ln) for ln in sudo_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(snap_sudo, [["-n", "cat", rec_path]])
 
         unpack_dir = self.root / "unpacked"
         unpack_dir.mkdir()
@@ -808,6 +872,45 @@ class FullArchGuestTest(unittest.TestCase):
         # Invalid section fails with exit 2.
         bad = self._run("snapshot", "options", str(db_root))
         self.assertEqual(bad.returncode, 2)
+
+        # Missing DB_ROOT/local or unreadable find target fails snapshot rather than masking error.
+        missing_db = self.root / "missing-db"
+        res_missing_db = self._run(
+            "snapshot",
+            "plasma-fusion-full-candidates",
+            str(missing_db),
+            extra_env={"PF_GUEST_ROOT": str(guest_root2)},
+        )
+        self.assertEqual(res_missing_db.returncode, 1, res_missing_db.stderr)
+        self.assertIn("local pacman database not found", res_missing_db.stderr)
+
+        self._ensure_traversable(guest_root2)
+        self._ensure_traversable(db_root2)
+        locked_hooks = guest_root2 / "usr/share/libalpm/hooks"
+        locked_hooks.chmod(0o000)
+        self.addCleanup(locked_hooks.chmod, 0o755)
+        res_locked_libalpm = self._run(
+            "snapshot",
+            "plasma-fusion-full-candidates",
+            str(db_root2),
+            extra_env={"PF_GUEST_ROOT": str(guest_root2)},
+            as_unprivileged=True,
+        )
+        self.assertEqual(res_locked_libalpm.returncode, 1, res_locked_libalpm.stderr)
+        self.assertIn("failed to scan libalpm directory", res_locked_libalpm.stderr)
+        locked_hooks.chmod(0o755)
+
+        (db_root2 / "local").chmod(0o000)
+        self.addCleanup((db_root2 / "local").chmod, 0o755)
+        res_locked_db = self._run(
+            "snapshot",
+            "plasma-fusion-full-candidates",
+            str(db_root2),
+            extra_env={"PF_GUEST_ROOT": str(guest_root2)},
+            as_unprivileged=True,
+        )
+        self.assertEqual(res_locked_db.returncode, 1, res_locked_db.stderr)
+        self.assertIn("failed to scan local pacman database", res_locked_db.stderr)
 
     def test_snapshot_and_log_integrate_with_verify_installed(self):
         guest_root = self.root / "int-guest"
@@ -1117,6 +1220,31 @@ exit 0
         )
         self.assertNotEqual(r_timeout.returncode, 0)
 
+        for bad_to in ("nan", "inf", "-inf", "0", "-1", "bogus"):
+            with self.subTest(timeout_val=bad_to):
+                r_bad_to = self._run(
+                    "pty-update",
+                    str(nothing_script),
+                    extra_env={"PF_PTY_TIMEOUT": bad_to},
+                    timeout=5,
+                )
+                self.assertEqual(r_bad_to.returncode, 2, r_bad_to.stderr)
+
+        # Child closes stdio immediately, ignores HUP, and sleeps past PF_PTY_TIMEOUT.
+        detach_stdio = self.root / "detach-stdio.sh"
+        detach_stdio.write_text(
+            "#!/bin/sh\ntrap '' HUP\nexec >/dev/null 2>&1 </dev/null\nsleep 10\n",
+            encoding="utf-8",
+        )
+        r_detach = self._run(
+            "pty-update",
+            str(detach_stdio),
+            extra_env={"PF_PTY_TIMEOUT": "0.3"},
+            timeout=5,
+        )
+        self.assertEqual(r_detach.returncode, 1, r_detach.stderr)
+        self.assertIn("timed out", r_detach.stderr)
+
     def _build_python_wrapper(self, name: str, prelude: str) -> Path:
         py_bin = self.root / name
         py_bin.mkdir(parents=True, exist_ok=True)
@@ -1189,7 +1317,7 @@ os.killpg = _fake_killpg
         stubborn = self.root / "stubborn-eperm.sh"
         stubborn.write_text(
             "#!/bin/sh\n"
-            "trap '' TERM\n"
+            "trap '' TERM HUP\n"
             "printf ':: Remove foo? [y/N] '\n"
             "IFS= read -r ans </dev/tty || true\n"
             "sleep 10\n",
@@ -1310,7 +1438,11 @@ subprocess.run = _short_pconf_run
 
         sudo_bin = self.root / "sudo-log-bin"
         sudo_bin.mkdir()
-        sudo_calls = self.root / "sudo-awk.jsonl"
+        sudo_bin.chmod(0o755)
+        sudo_dir = self.root / "sudo-awk-logs"
+        sudo_dir.mkdir()
+        sudo_dir.chmod(0o777)
+        sudo_calls = sudo_dir / "sudo-awk.jsonl"
         _build_standin_sudo(
             sudo_bin,
             sudo_calls,
@@ -1320,25 +1452,32 @@ subprocess.run = _short_pconf_run
 
         for target in (locked_log, nested_log):
             with self.subTest(target=target.name):
-                r_lines = self._run("pacman-log-lines", str(target), extra_env=env)
+                r_lines = self._run(
+                    "pacman-log-lines", str(target), extra_env=env, as_unprivileged=True
+                )
                 self.assertEqual(r_lines.returncode, 0, r_lines.stderr)
                 self.assertEqual(r_lines.stdout, "3\n")
 
-                r_since = self._run("pacman-log-since", "1", str(target), extra_env=env)
+                r_since = self._run(
+                    "pacman-log-since", "1", str(target), extra_env=env, as_unprivileged=True
+                )
                 self.assertEqual(r_since.returncode, 0, r_since.stderr)
                 self.assertEqual(r_since.stdout, "line2\nline3\n")
 
-        if os.geteuid() != 0:
-            self.assertTrue(sudo_calls.is_file())
-            logged = [json.loads(ln) for ln in sudo_calls.read_text(encoding="utf-8").splitlines()]
-            self.assertEqual(len(logged), 4)
-            self.assertTrue(all(call[0] == "-n" and call[1] == "awk" for call in logged))
+        self.assertTrue(sudo_calls.is_file())
+        logged = [json.loads(ln) for ln in sudo_calls.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(logged), 4)
+        self.assertTrue(all(call[0] == "-n" and call[1] == "awk" for call in logged))
 
-            missing_nested = locked_dir / "missing.log"
-            r_miss = self._run("pacman-log-lines", str(missing_nested), extra_env=env)
-            self.assertNotEqual(r_miss.returncode, 0)
-            r_miss_since = self._run("pacman-log-since", "0", str(missing_nested), extra_env=env)
-            self.assertNotEqual(r_miss_since.returncode, 0)
+        missing_nested = locked_dir / "missing.log"
+        r_miss = self._run(
+            "pacman-log-lines", str(missing_nested), extra_env=env, as_unprivileged=True
+        )
+        self.assertNotEqual(r_miss.returncode, 0)
+        r_miss_since = self._run(
+            "pacman-log-since", "0", str(missing_nested), extra_env=env, as_unprivileged=True
+        )
+        self.assertNotEqual(r_miss_since.returncode, 0)
 
 
 if __name__ == "__main__":

@@ -147,7 +147,8 @@ _ALPM_EVENT = re.compile(
     rf"\[ALPM\] (installed|upgraded|reinstalled|downgraded|removed) ({NAME_PATTERN}) \(([^)]+)\)"
 )
 _FEDORA_PIN_UP = re.compile(r"(?:[0-9]+:)?([0-9]+(?:\.[0-9]+)+)(?:-.+)?")
-_FEDORA_META_UP = re.compile(r"(?:[0-9]+:)?([A-Za-z0-9._+]+?)(?:~.*|-.*)?$")
+_FEDORA_META_UP = re.compile(r"(?:[0-9]+:)?([A-Za-z0-9._+]+?)(?:[~^-].*)?$")
+_FEDORA_META_GIT = re.compile(r"\.git([0-9a-f]{7,40})(?![0-9a-f])")
 
 
 class UsageError(ValueError):
@@ -921,7 +922,7 @@ def database_entries(path: Path) -> dict[str, dict[str, list[str]]]:
     if raw_bytes.startswith(b"\x28\xb5\x2f\xfd"):
         try:
             proc = subprocess.run(
-                ["zstd", "-dc", str(path)],
+                ["zstd", "-dc", "--", str(path)],
                 capture_output=True,
                 check=True,
             )
@@ -1670,7 +1671,6 @@ def _check_plasma_group_holds(
     low, high = pins["bounds"]
     watched_set = set(watched)
     held_dep_set = set(pins["plasma_held_depends"])
-    held_conf_set = set(pins["plasma_held_conflicts"])
 
     before_pkgs_set: set[str] | None = None
     if before_pkgs_path is not None:
@@ -1705,11 +1705,8 @@ def _check_plasma_group_holds(
                 bad_group.append(
                     f"{member} lacks Depends On bounds ({prefix}{low}..{high})"
                 )
-        elif member in held_conf_set:
-            if not has_conf:
-                bad_group.append(f"{member} lacks Conflict >={prefix}{high}")
-        elif not (has_dep_bounds or has_conf):
-            bad_group.append(f"{member} is unheld by plasma-fusion-full")
+        elif not has_conf:
+            bad_group.append(f"{member} lacks Conflict >={prefix}{high}")
 
     detail = f"{len(group) - 1} group members held" if not bad_group else "; ".join(bad_group)
     return not bad_group, detail
@@ -1959,6 +1956,12 @@ def cmd_check_fedora_commits(args: argparse.Namespace) -> int:
     if not meta_match or not meta_match.group(1):
         raise UsageError(f"--meta is malformed: {args.meta!r}")
     meta_up = meta_match.group(1)
+    git_match = _FEDORA_META_GIT.search(args.meta)
+    if git_match and not pf_sha.startswith(git_match.group(1)):
+        raise VerificationError(
+            f"installed meta snapshot .git{git_match.group(1)} "
+            f"does not match {pf_repo}@{pf_sha}"
+        )
 
     version_txt = _gh_raw_file(pf_repo, "VERSION", pf_sha).strip()
     if not version_txt or len(version_txt.splitlines()) != 1:
@@ -2034,7 +2037,7 @@ def cmd_post_status(args: argparse.Namespace) -> int:
             "api",
             "--method",
             "POST",
-            f"repos/{repo}/commits/{sha}/statuses",
+            f"repos/{repo}/statuses/{sha}",
             "-f",
             f"state={args.state}",
             "-f",

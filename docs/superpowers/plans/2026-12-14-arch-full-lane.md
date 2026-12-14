@@ -129,19 +129,19 @@ Repository interface: [Arch repository plan](2026-12-10-arch-repository.md).
     `"kde-unstable"`). Writes `DIR/verified.json` with `mode` (`"live"`), `guest_target`
     (`"extra"`), and `status_targets` (`["<kwin.repo>@<kwin.commit>"]`). Prints the same
     `KEY=VALUE` lines.
-  - `verify-installed --verified FILE --guest-dir DIR [--before-log FILE --after-log FILE]`
-    `[--before-pkgs FILE]`
+  - `verify-installed --verified FILE --guest-dir DIR [--pacman-log FILE] [--before-pkgs FILE]`
     Reads `provider.txt`, `local-kwin.txt`, `packages.txt`, `xdata.json`, `rebuild-files.txt`,
     `full-profile.txt`, `policy.json`, `qi-packages.txt`, `qt-versions.txt`, `plasma-group.txt`,
-    `si-group.txt`, `gate.sh` from `DIR`. Prints `ok   ...` / `FAIL ...` lines; returns `0`, `4`
-    (installed `%XDATA%` `set` disagrees with `verified.json`), or `1`.
+    `si-group.txt`, `gate.sh` from `DIR` and the incremental slice collected by
+    `full-arch-guest.sh pacman-log-since` via `--pacman-log`. Prints `ok   ...` / `FAIL ...` lines;
+    returns `0`, `4` (installed `%XDATA%` `set` disagrees with `verified.json`), or `1`.
   - `check-fedora-commits --kwin-target REPO@SHA --pf-target REPO@SHA --pin PIN --meta META`
     Uses `gh api` to check `VERSION` at `pf` commit and `CMakeLists.txt` `PROJECT_VERSION` at
     `kwin` commit. Exits `0` on match, `1` on mismatch/API failure, `2` on invalid args.
   - `post-status --context CONTEXT --state success|failure [--description TEXT]`
     `[--target-url URL] --target REPO@SHA [--target REPO@SHA ...]`
     Validates inputs, deduplicates targets preserving order, posts via
-    `gh api --method POST repos/{repo}/commits/{sha}/statuses`. Exits `0` when all succeed, `1`
+    `gh api --method POST repos/{repo}/statuses/{sha}`. Exits `0` when all succeed, `1`
     with per-target report if any fails, `2` on invalid args.
 
 - [ ] **Step 1: Write failing unit tests in `tools/tests/release-vm/test-full-lane-tool.py`**
