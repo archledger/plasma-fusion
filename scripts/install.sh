@@ -1048,6 +1048,7 @@ arch_build_ns_helper() {
   [ -x "$_ns_bin" ] && return 0
   cat >"$_ns_c" <<'EOF'
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
 #include <stdio.h>
@@ -1122,7 +1123,11 @@ int main(int argc, char **argv)
     }
     close(p1[1]);
     int st = 0;
-    while (waitpid(pid, &st, 0) < 0) { }
+    while (waitpid(pid, &st, 0) < 0) {
+        if (errno != EINTR) {
+            return 1;
+        }
+    }
     return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
 }
 EOF
@@ -1280,8 +1285,11 @@ arch_build_stock_chroot() {
     curl -fsSL "https://aur.archlinux.org/cgit/aur.git/snapshot/plasma-fusion.tar.gz" \
       -o "$_rd/aur-dl/plasma-fusion.tar.gz" ||
       die "could not download the AUR snapshot for plasma-fusion."
-    tar -xzf "$_rd/aur-dl/plasma-fusion.tar.gz" -C "$_rd/aur-extract" ||
-      die "could not extract the AUR snapshot for plasma-fusion."
+    if has bsdtar; then
+      bsdtar -xf "$_rd/aur-dl/plasma-fusion.tar.gz" -C "$_rd/aur-extract"
+    else
+      tar -xzf "$_rd/aur-dl/plasma-fusion.tar.gz" -C "$_rd/aur-extract"
+    fi || die "could not extract the AUR snapshot for plasma-fusion."
     if [ -f "$_rd/aur-extract/plasma-fusion/PKGBUILD" ]; then
       cp -a "$_rd/aur-extract/plasma-fusion/." "$_aur_dir/"
     else
@@ -1629,9 +1637,16 @@ arch_handle_pending_record() { # MODE: restore | uninstall
   if [ "$RESTORE_HAS_ARCH_RECORD" != 1 ]; then
     if [ "$_hp_mode" = restore ]; then
       say "the full profile is not installed (this system runs the stock profile); nothing to do."
-    else
-      say "Plasma Fusion is not installed; nothing to do."
+      exit 0
     fi
+    _hp_kq=$(LC_ALL=C pacman -Qq kwin 2>/dev/null || true)
+    if [ -n "$(pf_installed plasma-fusion)" ] || [ "$_hp_kq" != kwin ]; then
+      if [ "$_hp_kq" != kwin ]; then
+        die "no Arch full-profile restore record ($(full_restore_file)) was found and stock kwin is missing (found: $(LC_ALL=C pacman -Q kwin 2>/dev/null || echo absent)). Restore stock kwin first (e.g. sudo pacman -Syu kwin), then re-run install.sh uninstall."
+      fi
+      die "no Arch full-profile restore record ($(full_restore_file)) was found while Plasma Fusion is still installed; re-run install.sh uninstall."
+    fi
+    say "Plasma Fusion is not installed; nothing to do."
     exit 0
   fi
 
@@ -1689,8 +1704,14 @@ arch_handle_pending_record() { # MODE: restore | uninstall
     printf '  kwin: %s\n  kwin-fusion: %s\n  plasma-fusion-full: %s\n%s' \
       "${_hp_kwin_full:-absent}" "${_hp_kf:-absent}" "${_hp_meta:-absent}" "$_hp_state" >&2
     say "Do NOT start Plasma while kwin is missing or the swap is incomplete. [$(printf '%s' "$RESTORE_SECTION")], the repository key, and $(full_restore_file) stay intact."
-    say "Recover stock kwin and complete the transaction from TTY/SSH (e.g. inspect /var/log/pacman.log, fix the repository/package error, and run sudo pacman -Syu kwin or reinstall stock packages), then re-run install.sh --full-restore."
+    _hp_rerun='--full-restore'
+    [ "$_hp_mode" != uninstall ] || _hp_rerun='uninstall --package-only'
+    say "Recover stock kwin and complete the transaction from TTY/SSH (e.g. inspect /var/log/pacman.log, fix the repository/package error, and run sudo pacman -Syu kwin or reinstall stock packages), then re-run install.sh $_hp_rerun."
     exit 1
+  fi
+
+  if [ "$_hp_mode" = uninstall ] && [ "$_hp_cnt" -eq 7 ]; then
+    refuse "pending Arch full-profile cleanup from an earlier restore was found (stock kwin and the seven Plasma Fusion packages are installed). Run 'install.sh --full-restore' to finish cleanup first, then re-run 'install.sh uninstall'."
   fi
 
   arch_cleanup_restore_state
@@ -1725,8 +1746,9 @@ undo_system_looks() {
 
 arch_uninstall_uses_full_flow() {
   [ "$LANE" = aur ] && {
-    full_meta_installed || kwin_is_fork ||
-      { [ -z "$(pf_installed plasma-fusion)" ] && { arch_has_readable_record || full_record_hidden; }; }
+    full_meta_installed || kwin_is_fork || arch_has_readable_record ||
+      { full_record_hidden && { [ -z "$(pf_installed plasma-fusion)" ] ||
+        [ "$(LC_ALL=C pacman -Qq kwin 2>/dev/null || true)" != kwin ]; }; }
   }
 }
 
@@ -1771,6 +1793,10 @@ arch_full_restore_run() {
     elif [ "$_fr_rc" = 3 ]; then
       refuse "Arch --full-restore was refused before changing any package (nothing was changed)."
     elif [ "$_fr_rc" != 0 ]; then
+      if ! full_meta_installed && ! kwin_is_fork &&
+         [ "$(LC_ALL=C pacman -Qq kwin 2>/dev/null || true)" != kwin ]; then
+        die "Arch --full-restore stopped (exit $_fr_rc) with stock kwin absent. Keep [$RESTORE_SECTION], the repository key, and $(full_restore_file) intact; inspect /var/log/pacman.log and recover stock kwin (e.g. sudo pacman -Syu kwin or reinstall stock packages) before starting Plasma, then re-run install.sh --full-restore."
+      fi
       die "Arch --full-restore stopped (exit $_fr_rc). Keep [$RESTORE_SECTION], the repository key, and $(full_restore_file) intact, resolve the error above before starting Plasma, and re-run install.sh --full-restore."
     fi
     [ "$(LC_ALL=C pacman -Qq kwin 2>/dev/null || true)" = kwin ] ||
@@ -1848,6 +1874,10 @@ arch_full_uninstall_run() {
     elif [ "$_fu_rc" = 3 ]; then
       refuse "Arch uninstall was refused before changing any package (nothing was changed)."
     elif [ "$_fu_rc" != 0 ]; then
+      if ! full_meta_installed && ! kwin_is_fork &&
+         [ "$(LC_ALL=C pacman -Qq kwin 2>/dev/null || true)" != kwin ]; then
+        die "Arch uninstall stopped (exit $_fu_rc) with stock kwin absent. Keep [$RESTORE_SECTION], the repository key, and $(full_restore_file) intact; inspect /var/log/pacman.log and recover stock kwin (e.g. sudo pacman -Syu kwin or reinstall stock packages) before starting Plasma, then re-run install.sh uninstall --package-only."
+      fi
       die "Arch uninstall stopped (exit $_fu_rc). Keep [$RESTORE_SECTION], the repository key, and $(full_restore_file) intact, resolve the error above before starting Plasma, and re-run install.sh uninstall --package-only."
     fi
     [ "$(LC_ALL=C pacman -Qq kwin 2>/dev/null || true)" = kwin ] ||

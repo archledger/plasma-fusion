@@ -21,6 +21,7 @@
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -743,9 +744,12 @@ static int pf_strlist_push(struct pf_strlist *list, const char *val)
         return -1;
     }
     if (list->count == list->cap) {
-        size_t next_cap = list->cap == 0 ? 8 : list->cap * 2;
-        if (next_cap > SIZE_MAX / sizeof(char *)) {
-            return -1;
+        size_t next_cap = 8;
+        if (list->cap > 0) {
+            if (list->cap > SIZE_MAX / 2 / sizeof(char *)) {
+                return -1;
+            }
+            next_cap = list->cap * 2;
         }
         char **grown = realloc(list->items, next_cap * sizeof(char *));
         if (grown == NULL) {
@@ -817,12 +821,13 @@ static int pf_collect_kwin_fusion_held_deps(alpm_list_t *depends, struct pf_strl
 #ifndef PF_ARCH_RESTORE_TESTING
 
 static volatile sig_atomic_t g_signal_received = 0;
-static alpm_handle_t *volatile g_active_handle = NULL;
+static _Atomic(alpm_handle_t *) g_active_handle = NULL;
 
 static void pf_handle_signal(int sig)
 {
     g_signal_received = sig;
-    alpm_handle_t *h = g_active_handle;
+    alpm_handle_t *h = atomic_load_explicit(&g_active_handle, memory_order_relaxed);
+    atomic_signal_fence(memory_order_acquire);
     if (h != NULL) {
         alpm_trans_interrupt(h);
     }
@@ -908,7 +913,7 @@ static void pf_cb_event(void *ctx, alpm_event_t *event)
         const char *fault = getenv("PF_TEST_COMMIT_FAULT");
         if (fault != NULL && strcmp(fault, "fail_after_remove") == 0 && e->operation == ALPM_PACKAGE_REMOVE && e->oldpkg != NULL
             && strcmp(alpm_pkg_get_name(e->oldpkg), "kwin-fusion") == 0) {
-            alpm_handle_t *h = g_active_handle;
+            alpm_handle_t *h = atomic_load_explicit(&g_active_handle, memory_order_acquire);
             if (h != NULL) {
                 alpm_trans_interrupt(h);
             }
@@ -1093,9 +1098,12 @@ static int pf_replace_strdup(char **slot, const char *val)
 static struct pf_repo_cfg *pf_add_repo_cfg(struct pf_pacman_config *cfg, const char *name)
 {
     if (cfg->repo_count == cfg->repo_cap) {
-        size_t next_cap = cfg->repo_cap == 0 ? 8 : cfg->repo_cap * 2;
-        if (next_cap > SIZE_MAX / sizeof(struct pf_repo_cfg)) {
-            return NULL;
+        size_t next_cap = 8;
+        if (cfg->repo_cap > 0) {
+            if (cfg->repo_cap > SIZE_MAX / 2 / sizeof(struct pf_repo_cfg)) {
+                return NULL;
+            }
+            next_cap = cfg->repo_cap * 2;
         }
         struct pf_repo_cfg *grown = realloc(cfg->repos, next_cap * sizeof(struct pf_repo_cfg));
         if (grown == NULL) {
@@ -1135,7 +1143,9 @@ static int pf_run_pacman_conf(const char *conf_path, const char *root_path, cons
         if (dup2(pipefd[1], STDOUT_FILENO) < 0) {
             _exit(127);
         }
-        close(pipefd[1]);
+        if (pipefd[1] != STDOUT_FILENO) {
+            close(pipefd[1]);
+        }
 
         char *argv[8];
         int argc = 0;
@@ -1476,6 +1486,17 @@ static bool pf_pkg_provides_name(alpm_pkg_t *pkg, const char *target)
     return false;
 }
 
+static int pf_add_alpm_str_list(alpm_handle_t *handle, int (*setter)(alpm_handle_t *, const char *), const struct pf_strlist *list, const char *opt_name)
+{
+    for (size_t i = 0; i < list->count; ++i) {
+        if (setter(handle, list->items[i]) != 0) {
+            fprintf(stderr, "arch-full-restore: failed to add %s '%s': %s\n", opt_name, list->items[i], alpm_strerror(alpm_errno(handle)));
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static alpm_handle_t *
 pf_open_alpm_handle(const struct pf_pacman_config *cfg, const char *opt_root, const char *exclude_repo, bool register_syncdbs, struct pf_cb_state *cb_state)
 {
@@ -1497,18 +1518,23 @@ pf_open_alpm_handle(const struct pf_pacman_config *cfg, const char *opt_root, co
         return NULL;
     }
 
-    alpm_option_set_logcb(handle, pf_cb_log, cb_state);
+    if (alpm_option_set_logcb(handle, pf_cb_log, cb_state) != 0) {
+        fprintf(stderr, "arch-full-restore: failed to set log callback: %s\n", alpm_strerror(alpm_errno(handle)));
+        goto fail;
+    }
     if (cb_state != NULL) {
-        alpm_option_set_eventcb(handle, pf_cb_event, cb_state);
-        alpm_option_set_questioncb(handle, pf_cb_question, cb_state);
+        if (alpm_option_set_eventcb(handle, pf_cb_event, cb_state) != 0) {
+            fprintf(stderr, "arch-full-restore: failed to set event callback: %s\n", alpm_strerror(alpm_errno(handle)));
+            goto fail;
+        }
+        if (alpm_option_set_questioncb(handle, pf_cb_question, cb_state) != 0) {
+            fprintf(stderr, "arch-full-restore: failed to set question callback: %s\n", alpm_strerror(alpm_errno(handle)));
+            goto fail;
+        }
     }
 
-    for (size_t i = 0; i < cfg->cachedirs.count; ++i) {
-        if (alpm_option_add_cachedir(handle, cfg->cachedirs.items[i]) != 0) {
-            fprintf(stderr, "arch-full-restore: failed to add CacheDir '%s': %s\n", cfg->cachedirs.items[i], alpm_strerror(alpm_errno(handle)));
-            alpm_release(handle);
-            return NULL;
-        }
+    if (pf_add_alpm_str_list(handle, alpm_option_add_cachedir, &cfg->cachedirs, "CacheDir") != 0) {
+        goto fail;
     }
 
     /*
@@ -1520,61 +1546,66 @@ pf_open_alpm_handle(const struct pf_pacman_config *cfg, const char *opt_root, co
         if (alpm_list_find_str(cur, cfg->hookdirs.items[i]) == NULL) {
             if (alpm_option_add_hookdir(handle, cfg->hookdirs.items[i]) != 0) {
                 fprintf(stderr, "arch-full-restore: failed to add HookDir '%s': %s\n", cfg->hookdirs.items[i], alpm_strerror(alpm_errno(handle)));
-                alpm_release(handle);
-                return NULL;
+                goto fail;
             }
         }
     }
 
     if (cfg->gpgdir != NULL && alpm_option_set_gpgdir(handle, cfg->gpgdir) != 0) {
         fprintf(stderr, "arch-full-restore: failed to set GPGDir '%s': %s\n", cfg->gpgdir, alpm_strerror(alpm_errno(handle)));
-        alpm_release(handle);
-        return NULL;
+        goto fail;
     }
     if (cfg->logfile != NULL && alpm_option_set_logfile(handle, cfg->logfile) != 0) {
         fprintf(stderr, "arch-full-restore: failed to set LogFile '%s': %s\n", cfg->logfile, alpm_strerror(alpm_errno(handle)));
-        alpm_release(handle);
-        return NULL;
+        goto fail;
     }
-    for (size_t i = 0; i < cfg->arches.count; ++i) {
-        alpm_option_add_architecture(handle, cfg->arches.items[i]);
-    }
-    for (size_t i = 0; i < cfg->ignorepkgs.count; ++i) {
-        alpm_option_add_ignorepkg(handle, cfg->ignorepkgs.items[i]);
-    }
-    for (size_t i = 0; i < cfg->ignoregroups.count; ++i) {
-        alpm_option_add_ignoregroup(handle, cfg->ignoregroups.items[i]);
-    }
-    for (size_t i = 0; i < cfg->noupgrades.count; ++i) {
-        alpm_option_add_noupgrade(handle, cfg->noupgrades.items[i]);
-    }
-    for (size_t i = 0; i < cfg->noextracts.count; ++i) {
-        alpm_option_add_noextract(handle, cfg->noextracts.items[i]);
+    if (pf_add_alpm_str_list(handle, alpm_option_add_architecture, &cfg->arches, "Architecture") != 0
+        || pf_add_alpm_str_list(handle, alpm_option_add_ignorepkg, &cfg->ignorepkgs, "IgnorePkg") != 0
+        || pf_add_alpm_str_list(handle, alpm_option_add_ignoregroup, &cfg->ignoregroups, "IgnoreGroup") != 0
+        || pf_add_alpm_str_list(handle, alpm_option_add_noupgrade, &cfg->noupgrades, "NoUpgrade") != 0
+        || pf_add_alpm_str_list(handle, alpm_option_add_noextract, &cfg->noextracts, "NoExtract") != 0) {
+        goto fail;
     }
 
-    alpm_option_set_checkspace(handle, cfg->checkspace ? 1 : 0);
-    alpm_option_set_usesyslog(handle, cfg->usesyslog ? 1 : 0);
-    alpm_option_set_disable_dl_timeout(handle, cfg->disable_dl_timeout ? 1 : 0);
-    if (cfg->has_parallel_downloads) {
-        alpm_option_set_parallel_downloads(handle, cfg->parallel_downloads);
+    if (alpm_option_set_checkspace(handle, cfg->checkspace ? 1 : 0) != 0) {
+        fprintf(stderr, "arch-full-restore: failed to set CheckSpace: %s\n", alpm_strerror(alpm_errno(handle)));
+        goto fail;
+    }
+    if (alpm_option_set_usesyslog(handle, cfg->usesyslog ? 1 : 0) != 0) {
+        fprintf(stderr, "arch-full-restore: failed to set UseSyslog: %s\n", alpm_strerror(alpm_errno(handle)));
+        goto fail;
+    }
+    if (alpm_option_set_disable_dl_timeout(handle, cfg->disable_dl_timeout ? 1 : 0) != 0) {
+        fprintf(stderr, "arch-full-restore: failed to set DisableDownloadTimeout: %s\n", alpm_strerror(alpm_errno(handle)));
+        goto fail;
+    }
+    if (cfg->has_parallel_downloads && alpm_option_set_parallel_downloads(handle, cfg->parallel_downloads) != 0) {
+        fprintf(stderr, "arch-full-restore: failed to set ParallelDownloads: %s\n", alpm_strerror(alpm_errno(handle)));
+        goto fail;
     }
     if (cfg->download_user != NULL && alpm_option_set_sandboxuser(handle, cfg->download_user) != 0) {
         fprintf(stderr, "arch-full-restore: failed to set DownloadUser '%s': %s\n", cfg->download_user, alpm_strerror(alpm_errno(handle)));
-        alpm_release(handle);
-        return NULL;
+        goto fail;
     }
-    if (cfg->disable_sandbox_fs) {
-        alpm_option_set_disable_sandbox_filesystem(handle, 1);
+    if (cfg->disable_sandbox_fs && alpm_option_set_disable_sandbox_filesystem(handle, 1) != 0) {
+        fprintf(stderr, "arch-full-restore: failed to set DisableSandboxFilesystem: %s\n", alpm_strerror(alpm_errno(handle)));
+        goto fail;
     }
-    if (cfg->disable_sandbox_syscalls) {
-        alpm_option_set_disable_sandbox_syscalls(handle, 1);
+    if (cfg->disable_sandbox_syscalls && alpm_option_set_disable_sandbox_syscalls(handle, 1) != 0) {
+        fprintf(stderr, "arch-full-restore: failed to set DisableSandboxSyscalls: %s\n", alpm_strerror(alpm_errno(handle)));
+        goto fail;
     }
-    if (cfg->has_siglevel) {
-        alpm_option_set_default_siglevel(handle, cfg->siglevel);
+    if (cfg->has_siglevel && alpm_option_set_default_siglevel(handle, cfg->siglevel) != 0) {
+        fprintf(stderr, "arch-full-restore: failed to set SigLevel: %s\n", alpm_strerror(alpm_errno(handle)));
+        goto fail;
     }
-    alpm_option_set_local_file_siglevel(handle, cfg->has_local_siglevel ? cfg->local_siglevel : ALPM_SIG_USE_DEFAULT);
-    if (cfg->has_remote_siglevel) {
-        alpm_option_set_remote_file_siglevel(handle, cfg->remote_siglevel);
+    if (alpm_option_set_local_file_siglevel(handle, cfg->has_local_siglevel ? cfg->local_siglevel : ALPM_SIG_USE_DEFAULT) != 0) {
+        fprintf(stderr, "arch-full-restore: failed to set LocalFileSigLevel: %s\n", alpm_strerror(alpm_errno(handle)));
+        goto fail;
+    }
+    if (cfg->has_remote_siglevel && alpm_option_set_remote_file_siglevel(handle, cfg->remote_siglevel) != 0) {
+        fprintf(stderr, "arch-full-restore: failed to set RemoteFileSigLevel: %s\n", alpm_strerror(alpm_errno(handle)));
+        goto fail;
     }
 
     if (register_syncdbs) {
@@ -1586,10 +1617,12 @@ pf_open_alpm_handle(const struct pf_pacman_config *cfg, const char *opt_root, co
             alpm_db_t *db = alpm_register_syncdb(handle, rc->name, rc->has_siglevel ? rc->siglevel : ALPM_SIG_USE_DEFAULT);
             if (db == NULL) {
                 fprintf(stderr, "arch-full-restore: failed to register repo '%s': %s\n", rc->name, alpm_strerror(alpm_errno(handle)));
-                alpm_release(handle);
-                return NULL;
+                goto fail;
             }
-            alpm_db_set_usage(db, rc->has_usage ? rc->usage : ALPM_DB_USAGE_ALL);
+            if (alpm_db_set_usage(db, rc->has_usage ? rc->usage : ALPM_DB_USAGE_ALL) != 0) {
+                fprintf(stderr, "arch-full-restore: failed to set Usage on '%s': %s\n", rc->name, alpm_strerror(alpm_errno(handle)));
+                goto fail;
+            }
             for (size_t s = 0; s < rc->servers.count; ++s) {
                 if (alpm_db_add_server(db, rc->servers.items[s]) != 0) {
                     fprintf(stderr,
@@ -1597,22 +1630,31 @@ pf_open_alpm_handle(const struct pf_pacman_config *cfg, const char *opt_root, co
                             rc->servers.items[s],
                             rc->name,
                             alpm_strerror(alpm_errno(handle)));
-                    alpm_release(handle);
-                    return NULL;
+                    goto fail;
                 }
             }
             for (size_t s = 0; s < rc->cache_servers.count; ++s) {
-                alpm_db_add_cache_server(db, rc->cache_servers.items[s]);
+                if (alpm_db_add_cache_server(db, rc->cache_servers.items[s]) != 0) {
+                    fprintf(stderr,
+                            "arch-full-restore: failed to add cache server '%s' to '%s': %s\n",
+                            rc->cache_servers.items[s],
+                            rc->name,
+                            alpm_strerror(alpm_errno(handle)));
+                    goto fail;
+                }
             }
         }
         if (alpm_get_syncdbs(handle) == NULL) {
             fprintf(stderr, "arch-full-restore: no non-full repositories configured\n");
-            alpm_release(handle);
-            return NULL;
+            goto fail;
         }
     }
 
     return handle;
+
+fail:
+    alpm_release(handle);
+    return NULL;
 }
 
 static int pf_check_sync_snapshots(alpm_handle_t *handle, const struct pf_manifest *manifest)
@@ -1709,15 +1751,48 @@ static void pf_dump_local_state(alpm_handle_t *handle)
     }
 }
 
-static void pf_print_recovery_guidance(enum pf_mode mode)
+static void pf_print_recovery_guidance_state(enum pf_mode mode, bool state_known, bool has_full, bool has_kwin_fusion, bool has_stock_kwin)
 {
+    const char *rerun = mode == PF_MODE_RESTORE ? "--full-restore" : "uninstall --package-only";
     fprintf(stderr,
             "Recovery notes:\n"
             "  - Do NOT start Plasma while kwin is absent or the transaction is incomplete.\n"
             "  - The full repository section, signing key, and /var/lib/plasma-fusion/full-restore.txt\n"
-            "    have been kept intact.\n"
-            "  - Resolve the reported error and re-run install.sh %s from a TTY/SSH session.\n",
-            mode == PF_MODE_RESTORE ? "--full-restore" : "uninstall --package-only");
+            "    have been kept intact.\n");
+    if (!state_known) {
+        fprintf(stderr,
+                "  - Could not inspect local package state; inspect /var/log/pacman.log, recover\n"
+                "    stock kwin (e.g. sudo pacman -Syu kwin or reinstall stock packages) if kwin was\n"
+                "    removed, and re-run install.sh %s from a TTY/SSH session.\n",
+                rerun);
+    } else if (!has_full && !has_kwin_fusion && !has_stock_kwin) {
+        fprintf(stderr,
+                "  - Neither plasma-fusion-full nor kwin-fusion remains and stock kwin is absent.\n"
+                "  - Inspect /var/log/pacman.log, recover stock kwin (e.g. sudo pacman -Syu kwin or\n"
+                "    reinstall stock packages) before starting Plasma, and then re-run\n"
+                "    install.sh %s from a TTY/SSH session.\n",
+                rerun);
+    } else if (!has_full && !has_kwin_fusion && has_stock_kwin) {
+        fprintf(stderr,
+                "  - Inspect /var/log/pacman.log, resolve the reported error (e.g. fix configuration\n"
+                "    or reinstall stock packages), and re-run install.sh %s from a TTY/SSH session.\n",
+                rerun);
+    } else {
+        fprintf(stderr, "  - Resolve the reported error and re-run install.sh %s from a TTY/SSH session.\n", rerun);
+    }
+}
+
+static void pf_print_recovery_guidance(enum pf_mode mode, alpm_handle_t *inspect)
+{
+    alpm_db_t *localdb = inspect != NULL ? alpm_get_localdb(inspect) : NULL;
+    if (localdb == NULL) {
+        pf_print_recovery_guidance_state(mode, false, false, false, false);
+        return;
+    }
+    bool has_full = alpm_db_get_pkg(localdb, "plasma-fusion-full") != NULL;
+    bool has_kwin_fusion = alpm_db_get_pkg(localdb, "kwin-fusion") != NULL;
+    bool has_stock_kwin = alpm_db_get_pkg(localdb, "kwin") != NULL;
+    pf_print_recovery_guidance_state(mode, true, has_full, has_kwin_fusion, has_stock_kwin);
 }
 
 static int pf_collect_held_names(alpm_pkg_t *meta, alpm_pkg_t *kwin_fusion, struct pf_strlist *held_names)
@@ -1786,14 +1861,18 @@ static void pf_report_prepare_error(alpm_handle_t *handle, alpm_list_t *data)
     switch (err) {
     case ALPM_ERR_PKG_INVALID_ARCH:
         for (alpm_list_t *it = data; it != NULL; it = it->next) {
-            fprintf(stderr, "  invalid architecture: %s\n", (const char *)it->data);
+            const char *arch = (const char *)it->data;
+            fprintf(stderr, "  invalid architecture: %s\n", arch ? arch : "?");
             free(it->data);
         }
         break;
     case ALPM_ERR_UNSATISFIED_DEPS:
         for (alpm_list_t *it = data; it != NULL; it = it->next) {
             alpm_depmissing_t *miss = (alpm_depmissing_t *)it->data;
-            char *depstr = alpm_dep_compute_string(miss->depend);
+            if (miss == NULL) {
+                continue;
+            }
+            char *depstr = miss->depend ? alpm_dep_compute_string(miss->depend) : NULL;
             fprintf(stderr,
                     "  unsatisfied dependency: %s requires %s%s%s%s\n",
                     miss->target ? miss->target : "?",
@@ -1808,6 +1887,9 @@ static void pf_report_prepare_error(alpm_handle_t *handle, alpm_list_t *data)
     case ALPM_ERR_CONFLICTING_DEPS:
         for (alpm_list_t *it = data; it != NULL; it = it->next) {
             alpm_conflict_t *c = (alpm_conflict_t *)it->data;
+            if (c == NULL) {
+                continue;
+            }
             fprintf(stderr,
                     "  conflicting packages: %s and %s\n",
                     c->package1 ? alpm_pkg_get_name(c->package1) : "?",
@@ -1832,6 +1914,9 @@ static void pf_report_commit_error(alpm_handle_t *handle, alpm_list_t *data, int
     if (err == ALPM_ERR_FILE_CONFLICTS) {
         for (alpm_list_t *it = data; it != NULL; it = it->next) {
             alpm_fileconflict_t *fc = (alpm_fileconflict_t *)it->data;
+            if (fc == NULL) {
+                continue;
+            }
             fprintf(stderr,
                     "  file conflict: %s: %s exists in %s\n",
                     fc->target ? fc->target : "?",
@@ -1841,11 +1926,24 @@ static void pf_report_commit_error(alpm_handle_t *handle, alpm_list_t *data, int
         }
     } else if (err == ALPM_ERR_PKG_INVALID || err == ALPM_ERR_PKG_INVALID_CHECKSUM || err == ALPM_ERR_PKG_INVALID_SIG) {
         for (alpm_list_t *it = data; it != NULL; it = it->next) {
-            fprintf(stderr, "  invalid package file: %s\n", (const char *)it->data);
+            const char *file = (const char *)it->data;
+            fprintf(stderr, "  invalid package file: %s\n", file ? file : "?");
             free(it->data);
         }
     }
     alpm_list_free(data);
+}
+
+static void pf_dump_post_commit_failure(const struct pf_pacman_config *cfg, const char *opt_root, enum pf_mode mode)
+{
+    alpm_handle_t *inspect = pf_open_alpm_handle(cfg, opt_root, NULL, false, NULL);
+    if (inspect != NULL) {
+        pf_dump_local_state(inspect);
+    }
+    pf_print_recovery_guidance(mode, inspect);
+    if (inspect != NULL) {
+        alpm_release(inspect);
+    }
 }
 
 static int pf_verify_post_commit(const struct pf_pacman_config *cfg,
@@ -1858,6 +1956,7 @@ static int pf_verify_post_commit(const struct pf_pacman_config *cfg,
 {
     alpm_handle_t *fresh = pf_open_alpm_handle(cfg, opt_root, NULL, false, NULL);
     if (fresh == NULL) {
+        pf_print_recovery_guidance(mode, NULL);
         return 1;
     }
 
@@ -1978,7 +2077,7 @@ static int pf_verify_post_commit(const struct pf_pacman_config *cfg,
 
 fail_dump:
     pf_dump_local_state(fresh);
-    pf_print_recovery_guidance(mode);
+    pf_print_recovery_guidance(mode, fresh);
 out:
     alpm_release(fresh);
     return rc;
@@ -2027,8 +2126,8 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
         goto cleanup;
     }
     trans_active = true;
+    atomic_store_explicit(&g_active_handle, handle, memory_order_release);
     atomic_signal_fence(memory_order_seq_cst);
-    g_active_handle = handle;
     if (g_signal_received != 0) {
         fprintf(stderr, "arch-full-restore: interrupted by signal %d initializing transaction\n", (int)g_signal_received);
         goto cleanup;
@@ -2355,7 +2454,7 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
         if (g_signal_received != 0) {
             fprintf(stderr, "arch-full-restore: interrupted by signal %d during commit\n", (int)g_signal_received);
         }
-        g_active_handle = NULL;
+        atomic_store_explicit(&g_active_handle, NULL, memory_order_release);
         atomic_signal_fence(memory_order_seq_cst);
         alpm_trans_release(handle);
         trans_active = false;
@@ -2363,17 +2462,12 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
         handle = NULL;
 
         fprintf(stderr, "WARNING: releasing a failed transaction does not roll back completed removals.\n");
-        alpm_handle_t *inspect = pf_open_alpm_handle(&cfg, opt_root, NULL, false, NULL);
-        if (inspect != NULL) {
-            pf_dump_local_state(inspect);
-            alpm_release(inspect);
-        }
-        pf_print_recovery_guidance(mode);
+        pf_dump_post_commit_failure(&cfg, opt_root, mode);
         goto cleanup_done;
     }
     alpm_list_free(commit_data);
 
-    g_active_handle = NULL;
+    atomic_store_explicit(&g_active_handle, NULL, memory_order_release);
     atomic_signal_fence(memory_order_seq_cst);
     alpm_trans_release(handle);
     trans_active = false;
@@ -2382,12 +2476,7 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
         fprintf(stderr, "arch-full-restore: post-commit sync snapshot check failed\n");
         alpm_release(handle);
         handle = NULL;
-        alpm_handle_t *inspect = pf_open_alpm_handle(&cfg, opt_root, NULL, false, NULL);
-        if (inspect != NULL) {
-            pf_dump_local_state(inspect);
-            alpm_release(inspect);
-        }
-        pf_print_recovery_guidance(mode);
+        pf_dump_post_commit_failure(&cfg, opt_root, mode);
         goto cleanup_done;
     }
 
@@ -2397,7 +2486,7 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
     exit_code = pf_verify_post_commit(&cfg, opt_root, mode, manifest, expected_kwin_ver, held, held_count);
 
 cleanup:
-    g_active_handle = NULL;
+    atomic_store_explicit(&g_active_handle, NULL, memory_order_release);
     atomic_signal_fence(memory_order_seq_cst);
     if (trans_active && handle != NULL) {
         alpm_trans_release(handle);
@@ -2476,7 +2565,8 @@ int main(int argc, char **argv)
         }
     }
 
-    if (mode_str == NULL || conf_path == NULL || conf_path[0] == '\0' || exclude_repo == NULL || exclude_repo[0] == '\0') {
+    if (mode_str == NULL || conf_path == NULL || conf_path[0] == '\0' || exclude_repo == NULL || exclude_repo[0] == '\0'
+        || (root_path != NULL && root_path[0] == '\0')) {
         pf_usage(stderr);
         return 2;
     }

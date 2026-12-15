@@ -813,7 +813,7 @@ static void test_verify_prepared_lists_large_held(void)
                                    sizeof(err))
           == 0);
 
-    /* Reject skipped upgrade at held index >= 64 (last upgraded member, index 49) */
+    /* Reject skipped upgrade at held index >= 64 (last upgraded member, index 65) */
     --add_count;
     CHECK(pf_verify_prepared_lists(PF_MODE_RESTORE,
                                    "plasma-fusion-full",

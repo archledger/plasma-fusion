@@ -1444,6 +1444,59 @@ EOF
   expect "pending Arch record cleanup on uninstall --yes finishes and exits 0" [ "$RC" = 0 ]
   expect "  cleaning [plasma-fusion-full] and full-restore.txt" bash -c '! grep -q "^\[plasma-fusion-full\]" "$0" && [ ! -e "$1" ]' "$ARCHCONF" "$ARCHREC"
 
+  # Stage 2: interrupted full-Arch uninstall (missing kwin, plasma-fusion present) never routes to stock pacman -Rns.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 plasma-fusion=+0.9.1-157" \
+    run "$sh" $AUR -- uninstall --package-only --yes
+  expect "interrupted full-Arch uninstall with readable record exits 1" [ "$RC" = 1 ]
+  expect "  reporting non-stock state with install.sh uninstall hint" \
+    bash -c 'grep -qF "NOT in a clean stock state" <<<"$0" && grep -qF "install.sh uninstall --package-only" <<<"$0"' "$OUT"
+  expect "  never running pacman -Rns" bash -c '! grep -q -- "-Rns" <<<"$0"' "$LOG"
+  expect "  keeping full-restore.txt and [plasma-fusion-full] intact" \
+    bash -c '[ -s "$0" ] && grep -q "^\[plasma-fusion-full\]" "$1"' "$ARCHREC" "$ARCHCONF"
+
+  if [ "$(id -u)" = 0 ]; then
+    echo "SKIP $SHNAME: Arch 0700 interrupted uninstall checks (the tests run as root)"
+  else
+    RECDIR=$CASE/root/var/lib/plasma-fusion
+    chmod 000 "$RECDIR"
+    SESSION='' EXTRA_ENV="FAKE_ROOT_DIR=$RECDIR" VERSIONS="plasma-workspace=6.8.4 plasma-fusion=+0.9.1-157" \
+      run "$sh" $AUR -- uninstall --package-only --yes
+    expect "interrupted full-Arch uninstall under 0700 hidden record exits 1" [ "$RC" = 1 ]
+    expect "  reporting non-stock state without running pacman -Rns" \
+      bash -c 'grep -qF "NOT in a clean stock state" <<<"$0" && ! grep -q -- "-Rns" <<<"$1"' "$OUT" "$LOG"
+    chmod 755 "$RECDIR"
+    expect "  keeping hidden full-restore.txt intact" [ -s "$ARCHREC" ]
+
+    rm -f "$ARCHREC"
+    chmod 000 "$RECDIR"
+    SESSION='' EXTRA_ENV="FAKE_ROOT_DIR=$RECDIR" VERSIONS="plasma-workspace=6.8.4 plasma-fusion=+0.9.1-157" \
+      run "$sh" $AUR -- uninstall --package-only --yes
+    expect "0700 dir without record and missing kwin exits 1 (not nothing-to-do)" [ "$RC" = 1 ]
+    expect "  naming missing kwin without running pacman -Rns" \
+      bash -c '! grep -qF "nothing to do" <<<"$0" && grep -qF "stock kwin is missing" <<<"$0" && ! grep -q -- "-Rns" <<<"$1"' "$OUT" "$LOG"
+    VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4 plasma-fusion=0.9.1" KWIN_RUNNING=6.8.4 \
+      EXTRA_ENV=$S68 run "$sh" $AUR -- uninstall --dry-run
+    expect "healthy stock Arch with 0700 dir and no record keeps stock uninstall --dry-run sudo-free" \
+      bash -c '[ "$1" = 0 ] && ! grep -q "^sudo " <<<"$0"' "$LOG" "$RC"
+    chmod 755 "$RECDIR"
+  fi
+
+  # Stage 2: pending --full-restore cleanup record under uninstall (_hp_cnt=7) refuses exit 3.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  mkdir -p "$CASE/root/usr/share/plasma-fusion/built-against"
+  printf 'kwin=6.9.0\n' >"$CASE/root/usr/share/plasma-fusion/built-against/navigation"
+  ARCHSTOCK7="plasma-workspace=6.8.4 kwin=6.9.0 plasma-fusion=+0.9.1-1 plasma-fusion-decoration=+0.9.1-1 plasma-fusion-settings=+0.9.1-1 plasma-fusion-navigation=+0.9.1-1 plasma-fusion-quicklook=+0.9.1-1 plasma-fusion-copytext=+0.9.1-1 plasma-fusion-style=+0.9.1-1"
+  SESSION='' VERSIONS=$ARCHSTOCK7 run "$sh" $AUR -- uninstall --yes
+  expect "pending --full-restore record under uninstall refuses exit 3" [ "$RC" = 3 ]
+  expect "  instructing user to finish --full-restore first" has_out "install.sh --full-restore"
+  expect "  without running pacman -Rns" bash -c '! grep -q -- "-Rns" <<<"$0"' "$LOG"
+  expect "  keeping full-restore.txt and [plasma-fusion-full] intact" \
+    bash -c '[ -s "$0" ] && grep -q "^\[plasma-fusion-full\]" "$1"' "$ARCHREC" "$ARCHCONF"
+  rm -rf "$CASE/root/usr/share/plasma-fusion"
+
   # Stage 2: interrupted Step 5 retry keeps recorded section_name when already removed even if another full section exists.
   plant_arch_conf plasma-fusion-full
   plant_arch_rec plasma-fusion-full-candidates "$TEST_FP"

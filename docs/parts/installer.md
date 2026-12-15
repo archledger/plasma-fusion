@@ -278,9 +278,16 @@ pre-consent and Plasma-stopped boundary:
   cleanup stops partway, `full-restore.txt` stays and a retry rechecks stock state and finishes the
   remaining cleanup; if `kwin` is missing or partial full packages remain (post-removal commit
   failure), `--full-restore` and `uninstall` keep `full-restore.txt`, print exact package state and
-  recovery steps, and exit 1. On a clean stock Arch system with no Arch restore record,
-  `--full-restore` exits 0 (`nothing to do`). Note that if KWin's upstream version changes on
-  `--full-restore`, the user runs `plasma-fusion update` in their next Plasma session.
+  recovery steps, and exit 1 (including instructing the user to inspect `/var/log/pacman.log` and
+  recover stock `kwin` before starting Plasma when neither `plasma-fusion-full` nor `kwin-fusion`
+  remains). Interrupted full-Arch `uninstall` (missing `kwin` while `plasma-fusion` remains,
+  including under a `0700` directory) and readable leftover `full-restore.txt` records route into
+  pending-record handling rather than stock `pacman -Rns`; when a pending record comes from an
+  earlier `--full-restore` (clean stock `kwin` and all seven stock packages installed), `uninstall`
+  refuses with exit 3 so `--full-restore` finishes cleanup first. On a clean stock Arch system with
+  no Arch restore record, `--full-restore` exits 0 (`nothing to do`). Note that if KWin's upstream
+  version changes on `--full-restore`, the user runs `plasma-fusion update` in their next Plasma
+  session.
 
 `update` on a full Arch machine is the system's own `sudo pacman -Syu`: the full profile's
 repository moves the set with the whole system, and an AUR helper would install part of that set
@@ -490,8 +497,9 @@ plans without `sudo` including `0700` hidden-record notice, graphical-session an
 `--package-only` pre-consent refusals, `kwin-fusion`-alone `uninstall`, `0700` missing-`kwin` and
 unreadable-record recovery, `pkgver` pre-stop refusal, Step 5 in-place section removal preserving
 later user edits, key deletion, record-last deletion, interrupted cleanup retry keeping
-`section_name`, helper exit 4 mapped to exit 3, and stamped copies ignoring all
-`PLASMA_FUSION_DEV_ARCH_*` hooks, 2026-12-15).
+  `section_name`, helper exit 4 mapped to exit 3, interrupted full-Arch `uninstall` recovery
+  (readable and `0700` hidden records, plus exit-3 refusal on pending `--full-restore` cleanup),
+  and stamped copies ignoring all `PLASMA_FUSION_DEV_ARCH_*` hooks, 2026-12-15).
 The `packages` workflow runs it with ShellCheck, `dash -n` and `busybox sh -n`.
 
 `tools/tests/packages/arch-full-install.sh` runs `--full` on Arch for real, as root in an
@@ -531,12 +539,13 @@ keeping absent members absent), `[extra-testing]` and `[kde-unstable]` repositor
 failure leaving host untouched, reordered repositories with identical `.db` digests and snapshot
 drift (helper exit 4 mapped to installer exit 3), missing held targets, prepare conflicts, strict
 prepare verification guards, post-removal commit failures (`-DPF_TEST_HOOKS` with
-`PF_TEST_COMMIT_FAULT=fail_after_remove` / `drop_done_event`), failed post-commit checks,
+`PF_TEST_COMMIT_FAULT=fail_after_remove` / `drop_done_event` on both `--full-restore` and
+`uninstall` with retry verification under `0700`), failed post-commit checks,
 interrupted Step 5 key deletion and retry, pre-existing `section=present`/`key=present`
 preservation, single-transaction `uninstall --package-only --yes`, `XferCommand` exit-3 refusal,
 and end-to-end Step 1 `pacman -r` + `chroot` `makepkg` (without `devtools`) plus `--sysroot=/host`
-compilation without host `cc`/`gcc` (2026-12-15). The `packages` workflow's `arch-full` job runs
-it after `arch-full-install.sh`.
+compilation without host `cc`/`gcc` on both `--full-restore` and `uninstall` (2026-12-15). The
+`packages` workflow's `arch-full` job runs it after `arch-full-install.sh`.
 
 The release-test VMs (docs/RELEASING.md) run it for real on Fedora 44, Arch, Ubuntu 26.10, KDE neon
 and Debian testing, with the channels served from the test host.

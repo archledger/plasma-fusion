@@ -857,15 +857,12 @@ check_prepare_verification_guards() {
   # (c) Run C unit harness under ASan/UBSan (only once across shells unless not built yet).
   local unit_bin=$W/pf-arch-restore-unit
   if [ ! -x "$unit_bin" ]; then
-    local -a san_flags=()
-    if gcc -std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    if ! gcc -std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
       "$RESTORE_UNIT_SRC" -lalpm -o "$unit_bin" 2>"$W/unit-build.err"; then
-      san_flags=(asan)
-    else
-      gcc -std=c11 -g -O1 -Wall -Wextra -Werror "$RESTORE_UNIT_SRC" -lalpm -o "$unit_bin"
+      fail "ASan/UBSan unit build failed: $(cat "$W/unit-build.err")"
+      return 1
     fi
     chmod 755 "$unit_bin"
-    [ "${#san_flags[@]}" -gt 0 ] || fail "ASan/UBSan unit build failed: $(cat "$W/unit-build.err")"
   fi
   "$unit_bin" >"$W/unit.out" 2>"$W/unit.err" ||
     { fail "arch-full-restore-unit failed: $(cat "$W/unit.err")"; return 1; }
@@ -889,7 +886,9 @@ check_commit_failure_after_removal_and_missing_done() {
   HELPER_BIN=$W/helper-fail-after-remove inst "$W/o14a" --full-restore --yes
   rc 1 "$W/o14a" || return 1
   said "$W/o14a" "Actual local package database state:" "  kwin " "(absent)" \
-    "  kwin-fusion " "Do NOT start Plasma"
+    "  kwin-fusion " "Do NOT start Plasma" \
+    "Neither plasma-fusion-full nor kwin-fusion remains and stock kwin is absent." \
+    "sudo pacman -Syu kwin" "install.sh --full-restore"
   assert_recovery_intact
   if pacman -Qq kwin >/dev/null 2>&1; then fail "expected missing kwin after fail_after_remove"; fi
 
@@ -901,6 +900,32 @@ check_commit_failure_after_removal_and_missing_done() {
   lacks "$W/o14a-retry" "nothing to do"
   chmod 755 /var/lib/plasma-fusion
   assert_recovery_intact
+
+  # Broken missing-kwin state with plasma-fusion still installed must also route uninstall (readable
+  # and 0700) into recovery exit 1 without deleting plasma-fusion via stock pacman -Rns.
+  local tx_14a
+  tx_14a=$(grep -c 'transaction started' /var/log/pacman.log || true)
+  inst "$W/o14a-uninstall-readable" uninstall --package-only --yes
+  rc 1 "$W/o14a-uninstall-readable" || return 1
+  said "$W/o14a-uninstall-readable" "NOT in a clean stock state" "Do NOT start Plasma" \
+    "install.sh uninstall --package-only"
+  lacks "$W/o14a-uninstall-readable" "nothing to do"
+  pacman -Q plasma-fusion >/dev/null 2>&1 ||
+    fail "uninstall on missing-kwin state deleted plasma-fusion via stock pacman -Rns"
+  assert_recovery_intact
+
+  chmod 700 /var/lib/plasma-fusion
+  inst "$W/o14a-uninstall-hidden" uninstall --package-only --yes
+  chmod 755 /var/lib/plasma-fusion
+  rc 1 "$W/o14a-uninstall-hidden" || return 1
+  said "$W/o14a-uninstall-hidden" "NOT in a clean stock state" "Do NOT start Plasma" \
+    "install.sh uninstall --package-only"
+  lacks "$W/o14a-uninstall-hidden" "nothing to do"
+  pacman -Q plasma-fusion >/dev/null 2>&1 ||
+    fail "0700 uninstall on missing-kwin state deleted plasma-fusion via stock pacman -Rns"
+  assert_recovery_intact
+  [ "$(grep -c 'transaction started' /var/log/pacman.log || true)" = "$tx_14a" ] ||
+    fail "uninstall retry after o14a started an unexpected pacman transaction"
 
   # (b) Commit returns 0 without ALPM_EVENT_TRANSACTION_DONE.
   reset_full || return 1
@@ -1012,6 +1037,46 @@ check_full_arch_uninstall_single_transaction() {
   done
   if pacman -Q plasma-pa >/dev/null 2>&1; then fail "absent plasma-pa was pulled in"; fi
   assert_cleaned_up
+
+  # Interrupted uninstall via -DPF_TEST_HOOKS (fail_after_remove) + retry under readable and 0700
+  # /var/lib/plasma-fusion: must exit 1 (NOT 0), never delete plasma-fusion via stock pacman -Rns,
+  # and keep recovery state intact.
+  printf '#!/bin/sh\nexec env PF_TEST_COMMIT_FAULT=fail_after_remove "%s" "$@"\n' \
+    "$HELPER_HOOKS" >"$W/helper-fail-after-remove"
+  chmod 755 "$W/helper-fail-after-remove"
+  reset_full || return 1
+  : >/var/log/pacman.log
+  HELPER_BIN=$W/helper-fail-after-remove inst "$W/o18b" uninstall --package-only --yes
+  rc 1 "$W/o18b" || return 1
+  said "$W/o18b" "Actual local package database state:" "  kwin " "(absent)" \
+    "Neither plasma-fusion-full nor kwin-fusion remains and stock kwin is absent." \
+    "sudo pacman -Syu kwin" "install.sh uninstall --package-only"
+  assert_recovery_intact
+  if pacman -Qq kwin >/dev/null 2>&1; then fail "expected missing kwin after uninstall fail_after_remove"; fi
+
+  local tx_before
+  tx_before=$(grep -c 'transaction started' /var/log/pacman.log || true)
+  [ "$tx_before" = 1 ] || fail "expected 1 started transaction in pacman.log, got $tx_before"
+
+  inst "$W/o18b-retry-readable" uninstall --package-only --yes
+  rc 1 "$W/o18b-retry-readable" || return 1
+  said "$W/o18b-retry-readable" "NOT in a clean stock state" "Do NOT start Plasma" \
+    "install.sh uninstall --package-only"
+  lacks "$W/o18b-retry-readable" "nothing to do"
+  assert_recovery_intact
+
+  chmod 700 /var/lib/plasma-fusion
+  inst "$W/o18b-retry-hidden" uninstall --package-only --yes
+  chmod 755 /var/lib/plasma-fusion
+  rc 1 "$W/o18b-retry-hidden" || return 1
+  said "$W/o18b-retry-hidden" "NOT in a clean stock state" "Do NOT start Plasma" \
+    "install.sh uninstall --package-only"
+  lacks "$W/o18b-retry-hidden" "nothing to do"
+  assert_recovery_intact
+  local tx_after
+  tx_after=$(grep -c 'transaction started' /var/log/pacman.log || true)
+  [ "$tx_after" = "$tx_before" ] ||
+    fail "retry uninstall ran unexpected pacman transaction ($tx_before -> $tx_after)"
 }
 
 # 19. Real Step 1 (pacman -r + chroot makepkg of minimal 7-split fixture PKGBUILD against file://
@@ -1091,6 +1156,29 @@ check_real_chroot_makepkg_sysroot_and_xfercommand() {
   assert_cleaned_up
   if compgen -G '/var/tmp/pf-arch-chroot.*' >/dev/null; then
     fail "leftover clean chroot directory in /var/tmp after 19(b)"
+  fi
+
+  # (d) Real --sysroot=/host minimal compiler chroot (base gcc binutils, CHROOT unset) on
+  #     uninstall --package-only --yes with cc/gcc absent from tester's PATH.
+  reset_full || return 1
+  publish_real_extra
+  mkdir -p /usr/share/plasma-fusion/tools/system
+  cp -- "$RESTORE_C" /usr/share/plasma-fusion/tools/system/arch-full-restore.c
+  chmod 644 /usr/share/plasma-fusion/tools/system/arch-full-restore.c
+  INST_PATH="$W/bin:$NOGCC_BIN" USE_BUILD_HOOK=0 USE_HELPER=0 USE_RESTORE_SRC='' \
+    inst "$W/o19d" uninstall --package-only --yes
+  rc 0 "$W/o19d" || return 1
+  assert_single_tx
+  [ "$(pacman -Qq kwin 2>/dev/null || true)" = kwin ] ||
+    fail "pacman -Qq kwin after 19(d) uninstall: $(pacman -Qq kwin 2>&1)"
+  [ "$(pacman -Q kwin 2>/dev/null || true)" = "kwin 6.9.0-1" ] ||
+    fail "pacman -Q kwin after 19(d) uninstall: $(pacman -Q kwin 2>&1)"
+  for gone in kwin-fusion plasma-fusion-full $SEVEN plasma-fusion-debug; do
+    if pacman -Q "$gone" >/dev/null 2>&1; then fail "$gone was not removed by 19(d) uninstall"; fi
+  done
+  assert_cleaned_up
+  if compgen -G '/var/tmp/pf-arch-chroot.*' >/dev/null; then
+    fail "leftover clean chroot directory in /var/tmp after 19(d)"
   fi
 }
 
