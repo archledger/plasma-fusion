@@ -10,6 +10,8 @@
 #   full-arch-guest.sh pacman-log-lines [LOG]
 #   full-arch-guest.sh pacman-log-since N [LOG]
 #   full-arch-guest.sh pty-update SCRIPT
+#   full-arch-guest.sh stop-plasma
+#   full-arch-guest.sh start-plasma
 set -euo pipefail
 export LC_ALL=C
 
@@ -681,10 +683,60 @@ except subprocess.TimeoutExpired:
 PY
 }
 
+run_root() {
+  if [ "$(id -u)" -eq 0 ]; then
+    "$@"
+  else
+    sudo -n "$@"
+  fi
+}
+
+plasma_processes_running() {
+  local proc
+  for proc in kwin_wayland kwin_x11 plasmashell; do
+    if pgrep -x "$proc" >/dev/null 2>&1; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+cmd_stop_plasma() {
+  [ $# -eq 0 ] || die_usage "usage: full-arch-guest.sh stop-plasma"
+  command -v pgrep >/dev/null 2>&1 || fail "pgrep is required to wait for Plasma exit"
+
+  # Stop getty@tty1 before terminating the session so autologin cannot respawn Plasma mid-stop.
+  run_root systemctl stop getty@tty1.service >/dev/null
+
+  local sids sid tty st tries=0
+  sids=$(loginctl list-sessions --no-legend 2>/dev/null | awk 'NF { print $1 }') || sids=''
+  while IFS= read -r sid; do
+    [ -n "$sid" ] || continue
+    tty=$(loginctl show-session "$sid" -p TTY --value 2>/dev/null || true)
+    [ "$tty" = tty1 ] || continue
+    st=$(loginctl show-session "$sid" -p State --value 2>/dev/null || true)
+    [ "$st" != closing ] || continue
+    run_root loginctl terminate-session "$sid" >/dev/null 2>&1 || true
+  done <<<"$sids"
+
+  while plasma_processes_running; do
+    if [ "$tries" -ge 60 ]; then
+      fail "Plasma did not exit within 30 s"
+    fi
+    sleep 0.5
+    tries=$((tries + 1))
+  done
+}
+
+cmd_start_plasma() {
+  [ $# -eq 0 ] || die_usage "usage: full-arch-guest.sh start-plasma"
+  run_root systemctl start getty@tty1.service >/dev/null
+}
+
 cmd=${1:-}
 if [ -z "$cmd" ]; then
   die_usage "usage: full-arch-guest.sh <configure-repos|switch-repo|snapshot|" \
-    "pacman-log-lines|pacman-log-since|pty-update> ..."
+    "pacman-log-lines|pacman-log-since|pty-update|stop-plasma|start-plasma> ..."
 fi
 shift
 case $cmd in
@@ -694,5 +746,7 @@ case $cmd in
   pacman-log-lines) cmd_pacman_log_lines "$@" ;;
   pacman-log-since) cmd_pacman_log_since "$@" ;;
   pty-update) cmd_pty_update "$@" ;;
+  stop-plasma) cmd_stop_plasma "$@" ;;
+  start-plasma) cmd_start_plasma "$@" ;;
   *) die_usage "unknown subcommand: $cmd" ;;
 esac
