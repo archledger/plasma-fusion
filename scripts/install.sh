@@ -964,7 +964,7 @@ arch_pkgbuild_verify() {
 }
 
 arch_write_chroot_conf() {
-  _wc_src=$1 _wc_out=$2 _wc_cache=$3 _wc_log=$4
+  _wc_src=$1 _wc_out=$2 _wc_cache=$3 _wc_log=$4 _wc_gpg=${5:-}
   _wc_all=$(arch_pc "$_wc_src" --repo-list 2>/dev/null) ||
     die "pacman-conf could not read repositories from $_wc_src."
   CHROOT_REPOS=$(printf '%s\n' "$_wc_all" | grep -vxF -- "$RESTORE_SECTION" || true)
@@ -974,10 +974,15 @@ arch_write_chroot_conf() {
     refuse "$_wc_src does not configure [core] outside [$RESTORE_SECTION]."
   printf '%s\n' "$CHROOT_REPOS" | grep -qx extra ||
     refuse "$_wc_src does not configure [extra] outside [$RESTORE_SECTION]."
-  CHROOT_GPGDIR=$(arch_pc "$_wc_src" GPGDir 2>/dev/null | head -n 1 || true)
-  CHROOT_GPGDIR=${CHROOT_GPGDIR:-$TEST_ROOT/etc/pacman.d/gnupg/}
+  if [ -n "$_wc_gpg" ]; then
+    _wc_gpg_val=$_wc_gpg
+  else
+    CHROOT_GPGDIR=$(arch_pc "$_wc_src" GPGDir 2>/dev/null | head -n 1 || true)
+    CHROOT_GPGDIR=${CHROOT_GPGDIR:-$TEST_ROOT/etc/pacman.d/gnupg/}
+    _wc_gpg_val=$CHROOT_GPGDIR
+  fi
   arch_pc "$_wc_src" 2>/dev/null |
-    awk -v excl="$RESTORE_SECTION" -v gpgdir="$CHROOT_GPGDIR" -v cachedir="$_wc_cache" -v logfile="$_wc_log" '
+    awk -v excl="$RESTORE_SECTION" -v gpgdir="$_wc_gpg_val" -v cachedir="$_wc_cache" -v logfile="$_wc_log" '
       BEGIN { sec = ""; skip = 0 }
       /^\[/ {
         s = $0; sub(/^\[/, "", s); sub(/\]$/, "", s)
@@ -1304,13 +1309,16 @@ arch_build_stock_chroot() {
       die "could not create clean chroot in /var/tmp."
     $SUDO chmod 755 "$CHROOT"
     $SUDO mkdir -p "$CHROOT/var/lib/pacman" "$CHROOT/var/cache/pacman/pkg" "$CHROOT/etc" \
-      "$CHROOT/tmp" "$CHROOT/var/log" "$CHROOT/dev" "$CHROOT/proc" "$CHROOT/sys" "$CHROOT/build"
+      "$CHROOT/etc/pacman.d/gnupg" "$CHROOT/tmp" "$CHROOT/var/log" "$CHROOT/dev" "$CHROOT/proc" \
+      "$CHROOT/sys" "$CHROOT/build"
     $SUDO chmod 1777 "$CHROOT/tmp"
     if [ -e /etc/resolv.conf ]; then
       $SUDO cp -L /etc/resolv.conf "$CHROOT/etc/resolv.conf" 2>/dev/null ||
         $SUDO cp /etc/resolv.conf "$CHROOT/etc/resolv.conf" 2>/dev/null || true
     fi
-    $SUDO cp -- "$CHROOT_CONF" "$CHROOT/etc/pacman.conf"
+    arch_write_chroot_conf "$(arch_conf)" "$_rd/chroot-inner-pacman.conf" \
+      "/var/cache/pacman/pkg/" "/var/log/pacman.log" "/etc/pacman.d/gnupg/"
+    $SUDO cp -- "$_rd/chroot-inner-pacman.conf" "$CHROOT/etc/pacman.conf"
 
     say "Step 1: bootstrapping clean chroot (excluding [$RESTORE_SECTION]) and building stock AUR packages"
     $SUDO pacman --config "$CHROOT_CONF" --root "$CHROOT" --dbpath "$CHROOT/var/lib/pacman" \
@@ -1415,7 +1423,7 @@ arch_compile_restore_helper() {
       die "could not create compiler chroot in /var/tmp."
     $SUDO chmod 755 "$CHROOT"
     $SUDO mkdir -p "$CHROOT/var/lib/pacman" "$CHROOT/var/cache/pacman/pkg" "$CHROOT/etc" \
-      "$CHROOT/tmp" "$CHROOT/var/log"
+      "$CHROOT/etc/pacman.d/gnupg" "$CHROOT/tmp" "$CHROOT/var/log"
     $SUDO chmod 1777 "$CHROOT/tmp"
     $SUDO pacman --config "$CHROOT_CONF" --root "$CHROOT" --dbpath "$CHROOT/var/lib/pacman" \
       -Sy </dev/null || die "could not sync minimal compiler chroot databases."
