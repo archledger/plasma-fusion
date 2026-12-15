@@ -271,7 +271,8 @@ pre-consent and Plasma-stopped boundary:
   `plasma-fusion*` packages (plus `plasma-fusion-debug`) while installing stock `kwin`, held
   `plasma` upgrades, and sysupgrade, without building the seven stock AUR packages. Snapshot or
   repository-order drift detected under the transaction lock makes `pf-arch-restore` exit 4, which
-  `install.sh` maps to exit 3 (`refused (nothing changed)`).
+  `install.sh` maps to exit 3 (refused: no packages changed; earlier steps may have refreshed host
+  sync databases and stopped Plasma).
 - **Step 5 cleanup and recovery:** only after `ALPM_EVENT_TRANSACTION_DONE` and fresh-handle
   post-commit verification confirm stock `kwin` (and `built-against/navigation` on `--full-restore`)
   does `install.sh` clean up in order: resolve `section_name=` / `key_fp=` from `full-restore.txt`
@@ -506,8 +507,8 @@ unreadable-record recovery, `pkgver` pre-stop refusal, Step 5 in-place section r
 later user edits, key deletion, record-last deletion, interrupted cleanup retry keeping
   `section_name`, helper exit 4 mapped to exit 3, interrupted full-Arch `uninstall` recovery
   (readable and `0700` hidden records, plus exit-3 refusal on pending `--full-restore` cleanup),
-  and `uninstall` with `0700` retry checks), pre-stop/post-stop `pgrep` errors and missing `pgrep`
-  refusals, stuck display-manager or `getty@tty1.service` stop refusals naming stopped units,
+  pre-stop `pgrep` errors and missing `pgrep` refusals, stuck or uninspectable display-manager and
+  `getty@tty1.service` stop refusals naming stopped units, unreadable local `desc` metadata errors,
   `gpg.conf` invalid-option keyring inspection errors, duplicate/empty `kwin=` entries in
   `built-against/navigation`, `pacman-conf` `DBPath`/`GPGDir` cleanup refusals, helper exit 3/4
   uninstall wording, and stamped copies ignoring all `PLASMA_FUSION_DEV_ARCH_*` hooks, 2026-12-15).

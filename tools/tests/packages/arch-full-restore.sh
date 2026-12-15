@@ -8,7 +8,8 @@
 # unit test suite (arch-full-restore-unit.c) under ASan/UBSan and real Step 1 chroot makepkg +
 # --sysroot=/host host-ABI compilation.
 #
-#   podman run --rm -v "$PWD:/src:ro,z" docker.io/library/archlinux:base \
+#   podman run --rm --cap-add=SYS_ADMIN --security-opt apparmor=unconfined \
+#     -v "$PWD:/src:ro,z" docker.io/library/archlinux:base \
 #     bash /src/tools/tests/packages/arch-full-restore.sh
 #
 # shellcheck source-path=SCRIPTDIR

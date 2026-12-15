@@ -172,8 +172,12 @@ fake pgrep "$LOGLINE
 [ -z \"\${FAKE_PGREP_RC:-}\" ] || exit \"\$FAKE_PGREP_RC\"
 [ -n \"\${FAKE_PLASMA_PROCS:-}\" ]"
 fake systemctl 'if [ "$1" = is-active ]; then
-  if grep -qxF -- "$3" "${FAKE_LOG}.stopped" 2>/dev/null; then exit 1; fi
-  case ",${FAKE_ACTIVE_DMS:-}," in *",$3,"*) exit 0 ;; *) exit 1 ;; esac
+  if [ -n "${FAKE_SYSTEMCTL_ISACTIVE_RC:-}" ]; then exit "$FAKE_SYSTEMCTL_ISACTIVE_RC"; fi
+  if grep -qxF -- "$3" "${FAKE_LOG}.stopped" 2>/dev/null; then
+    [ -z "${FAKE_SYSTEMCTL_POST_ISACTIVE_RC:-}" ] || exit "$FAKE_SYSTEMCTL_POST_ISACTIVE_RC"
+    exit 3
+  fi
+  case ",${FAKE_ACTIVE_DMS:-}," in *",$3,"*) exit 0 ;; *) exit 3 ;; esac
 fi
 '"$LOGLINE"'
 if [ "$1" = stop ] && [ -n "${2:-}" ]; then
@@ -1604,7 +1608,7 @@ EOF
   expect "  before build hook or pf-arch-restore" bash -c '! grep -qE "^(build-hook|pf-arch-restore) " <<<"$0"' "$LOG"
   rm -rf "$CASE/no-pgrep-bin"
 
-  # Stage 2: stuck display manager or getty@tty1.service after systemctl stop refuses exit 3 naming already-stopped units.
+  # Stage 2: stuck display manager or getty@tty1.service after systemctl stop refuses exit 3 naming already-stopped units (without claiming "Nothing was changed.").
   plant_arch_conf plasma-fusion-full
   plant_arch_rec plasma-fusion-full "$TEST_FP"
   SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
@@ -1612,8 +1616,21 @@ EOF
     run "$sh" $AUR -- --full-restore --yes
   expect "stuck plasmalogin.service after systemctl stop refuses exit 3" \
     bash -c '[ "$1" = 3 ] && grep -qF "could not stop plasmalogin.service" <<<"$0"' "$OUT" "$RC"
-  expect "  naming already-stopped sddm.service" has_out "already stopped by this run: sddm.service"
+  expect "  naming already-stopped sddm.service without claiming nothing changed" \
+    bash -c 'grep -qF "units stopped by this run: sddm.service" <<<"$0" && ! grep -qF "Nothing was changed." <<<"$0"' "$OUT"
   expect "  without invoking pf-arch-restore" bash -c '! grep -q "^pf-arch-restore " <<<"$0"' "$LOG"
+
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_ACTIVE_DMS=sddm.service FAKE_SYSTEMCTL_POST_ISACTIVE_RC=1 PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "denied/failing post-stop systemctl is-active (exit 1) refuses exit 3" \
+    bash -c '[ "$1" = 3 ] && grep -qF "could not stop sddm.service" <<<"$0" && ! grep -q "^pf-arch-restore " <<<"$2"' "$OUT" "$RC" "$LOG"
+
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_SYSTEMCTL_ISACTIVE_RC=1 PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "failing initial systemctl is-active (exit 1) refuses exit 3 before swap" \
+    bash -c '[ "$1" = 3 ] && grep -qF "could not inspect sddm.service state" <<<"$0" && ! grep -q "^pf-arch-restore " <<<"$2"' "$OUT" "$RC" "$LOG"
 
   printf '1 1000 tester tty1\n' >"$CASE/lc-sessions"
   printf 'Type=wayland\nDesktop=KDE\nTTY=tty1\nClass=user\n' >"$CASE/lc-info"
@@ -1622,9 +1639,27 @@ EOF
     run "$sh" $AUR -- --full-restore --yes
   expect "stuck getty@tty1.service after systemctl stop refuses exit 3" \
     bash -c '[ "$1" = 3 ] && grep -qF "could not stop getty@tty1.service" <<<"$0"' "$OUT" "$RC"
-  expect "  naming already-stopped sddm.service" has_out "already stopped by this run: sddm.service"
+  expect "  naming already-stopped sddm.service without claiming nothing changed" \
+    bash -c 'grep -qF "units stopped by this run: sddm.service" <<<"$0" && ! grep -qF "Nothing was changed." <<<"$0"' "$OUT"
   expect "  without invoking pf-arch-restore" bash -c '! grep -q "^pf-arch-restore " <<<"$0"' "$LOG"
   rm -f "$CASE/lc-sessions" "$CASE/lc-info"
+
+  plant_arch_local_descs() {
+    local ver=$1 xdata=${2:-}
+    shift
+    [ $# -eq 0 ] || shift
+    local p
+    for p in "$@"; do
+      mkdir -p "$CASE/root/var/lib/pacman/local/$p-$ver"
+      if [ -n "$xdata" ]; then
+        printf '%%NAME%%\n%s\n\n%%VERSION%%\n%s\n\n%%XDATA%%\n%s\n' "$p" "$ver" "$xdata" \
+          >"$CASE/root/var/lib/pacman/local/$p-$ver/desc"
+      else
+        printf '%%NAME%%\n%s\n\n%%VERSION%%\n%s\n' "$p" "$ver" \
+          >"$CASE/root/var/lib/pacman/local/$p-$ver/desc"
+      fi
+    done
+  }
 
   # Stage 2: duplicate/empty kwin= line in built-against/navigation rejected in both staged check and pending-record check.
   plant_arch_conf plasma-fusion-full
@@ -1639,10 +1674,16 @@ EOF
   mkdir -p "$CASE/root/usr/share/plasma-fusion/built-against"
   printf 'kwin=6.9.0\nkwin=\n' >"$CASE/root/usr/share/plasma-fusion/built-against/navigation"
   ARCHSTOCK7_NAV="plasma-workspace=6.8.4 kwin=6.9.0 plasma-fusion=+0.9.1-1 plasma-fusion-decoration=+0.9.1-1 plasma-fusion-settings=+0.9.1-1 plasma-fusion-navigation=+0.9.1-1 plasma-fusion-quicklook=+0.9.1-1 plasma-fusion-copytext=+0.9.1-1 plasma-fusion-style=+0.9.1-1"
+  plant_arch_local_descs 0.9.1-1 "" plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
   SESSION='' VERSIONS=$ARCHSTOCK7_NAV run "$sh" $AUR -- --full-restore --yes
   expect "pending record with duplicate/empty kwin= in built-against/navigation stops exit 1" \
     bash -c '[ "$1" = 1 ] && grep -qF "NOT in a clean stock state" <<<"$0" && grep -qF "missing, empty, or duplicate kwin=" <<<"$0" && [ -s "$2" ]' "$OUT" "$RC" "$ARCHREC"
-  rm -rf "$CASE/root/usr/share/plasma-fusion"
+  rm -f "$CASE/root/var/lib/pacman/local/plasma-fusion-0.9.1-1/desc"
+  printf 'kwin=6.9.0\n' >"$CASE/root/usr/share/plasma-fusion/built-against/navigation"
+  SESSION='' VERSIONS=$ARCHSTOCK7_NAV run "$sh" $AUR -- --full-restore --yes
+  expect "pending record with unreadable/missing local desc stops exit 1 keeping full-restore.txt" \
+    bash -c '[ "$1" = 1 ] && grep -qF "could not read installed package metadata" <<<"$0" && [ -s "$2" ]' "$OUT" "$RC" "$ARCHREC"
+  rm -rf "$CASE/root/usr/share/plasma-fusion" "$CASE/root/var/lib/pacman/local"
 
   # Stage 2: full-Arch uninstall helper exit 3 and exit 4 messages distinguish libalpm swap from plymouth cleanup.
   plant_arch_conf plasma-fusion-full
@@ -1699,6 +1740,7 @@ EOF
   # Stage 2: interrupted full-Arch uninstall (missing kwin, plasma-fusion present) never routes to stock pacman -Rns.
   plant_arch_conf plasma-fusion-full
   plant_arch_rec plasma-fusion-full "$TEST_FP"
+  plant_arch_local_descs 0.9.1-157 "set=157" plasma-fusion
   SESSION='' VERSIONS="plasma-workspace=6.8.4 plasma-fusion=+0.9.1-157" \
     run "$sh" $AUR -- uninstall --package-only --yes
   expect "interrupted full-Arch uninstall with readable record exits 1" [ "$RC" = 1 ]
@@ -1745,6 +1787,7 @@ EOF
   plant_arch_rec plasma-fusion-full "$TEST_FP"
   mkdir -p "$CASE/root/usr/share/plasma-fusion/built-against"
   printf 'kwin=6.9.0\n' >"$CASE/root/usr/share/plasma-fusion/built-against/navigation"
+  plant_arch_local_descs 0.9.1-1 "" plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
   ARCHSTOCK7="plasma-workspace=6.8.4 kwin=6.9.0 plasma-fusion=+0.9.1-1 plasma-fusion-decoration=+0.9.1-1 plasma-fusion-settings=+0.9.1-1 plasma-fusion-navigation=+0.9.1-1 plasma-fusion-quicklook=+0.9.1-1 plasma-fusion-copytext=+0.9.1-1 plasma-fusion-style=+0.9.1-1"
   SESSION='' VERSIONS=$ARCHSTOCK7 run "$sh" $AUR -- uninstall --yes
   expect "pending --full-restore record under uninstall refuses exit 3" [ "$RC" = 3 ]
@@ -1766,7 +1809,7 @@ EOF
     expect "  keeping hidden full-restore.txt and [plasma-fusion-full] intact" \
       bash -c '[ -s "$0" ] && grep -q "^\[plasma-fusion-full\]" "$1"' "$ARCHREC" "$ARCHCONF"
   fi
-  rm -rf "$CASE/root/usr/share/plasma-fusion"
+  rm -rf "$CASE/root/usr/share/plasma-fusion" "$CASE/root/var/lib/pacman/local"
 
   # Stage 2: interrupted Step 5 retry keeps recorded section_name when already removed even if another full section exists.
   plant_arch_conf plasma-fusion-full

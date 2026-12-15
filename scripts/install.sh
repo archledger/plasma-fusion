@@ -862,6 +862,28 @@ arch_in_graphical_session() {
   esac
 }
 
+arch_stop_refuse() {
+  if [ -n "${_stopped_units:-}" ]; then
+    say "$1 (the package swap did not run; units stopped by this run: $_stopped_units)."
+    exit 3
+  fi
+  refuse "$1"
+}
+
+arch_unit_is_active() { # [sudo] UNIT -> 0 active, 1 inactive/absent, 2 error/unknown
+  _ua_rc=0
+  if [ "$1" = sudo ]; then
+    $SUDO systemctl is-active --quiet "$2" 2>/dev/null || _ua_rc=$?
+  else
+    systemctl is-active --quiet "$1" 2>/dev/null || _ua_rc=$?
+  fi
+  case $_ua_rc in
+    0) return 0 ;;
+    3 | 4) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
 arch_stop_plasma() {
   _stopped_units=''
   _sp_rc=0
@@ -881,17 +903,24 @@ arch_stop_plasma() {
     if has systemctl; then
       for _dm in sddm plasmalogin plasma-login-manager display-manager; do
         _unit=$_dm.service
-        if systemctl is-active --quiet "$_unit" 2>/dev/null; then
-          if [ "$_sp_running" = 0 ]; then
-            _sp_running=1
-            say "stopping active display manager before changing KWin (stays stopped through verification and cleanup)"
-          fi
-          $SUDO systemctl stop "$_unit" >/dev/null 2>&1 || true
-          if $SUDO systemctl is-active --quiet "$_unit" 2>/dev/null; then
-            refuse "could not stop $_unit${_stopped_units:+ (already stopped by this run: $_stopped_units)}; stop it manually from a TTY or SSH and run this again."
-          fi
-          _stopped_units="${_stopped_units:+$_stopped_units }$_unit"
-        fi
+        _ua_st=0
+        arch_unit_is_active "$_unit" || _ua_st=$?
+        case $_ua_st in
+          0)
+            if [ "$_sp_running" = 0 ]; then
+              _sp_running=1
+              say "stopping active display manager before changing KWin (stays stopped through verification and cleanup)"
+            fi
+            $SUDO systemctl stop "$_unit" >/dev/null 2>&1 || true
+            _ua_post=0
+            arch_unit_is_active sudo "$_unit" || _ua_post=$?
+            if [ "$_ua_post" != 1 ]; then
+              arch_stop_refuse "could not stop $_unit; stop it manually from a TTY or SSH and run this again"
+            fi
+            _stopped_units="${_stopped_units:+$_stopped_units }$_unit" ;;
+          1) : ;;
+          *) arch_stop_refuse "could not inspect $_unit state; verify display managers are stopped from a TTY or SSH and run this again" ;;
+        esac
       done
     fi
     if has loginctl; then
@@ -906,13 +935,20 @@ arch_stop_plasma() {
             if [ "$_stty" = tty1 ] && has systemctl; then
               case "$_sdesk:$_sclass" in
                 *KDE* | *plasma* | *Plasma* | *:user)
-                  if systemctl is-active --quiet getty@tty1.service 2>/dev/null; then
-                    $SUDO systemctl stop getty@tty1.service >/dev/null 2>&1 || true
-                    if $SUDO systemctl is-active --quiet getty@tty1.service 2>/dev/null; then
-                      refuse "could not stop getty@tty1.service${_stopped_units:+ (already stopped by this run: $_stopped_units)}; stop it manually from a TTY or SSH and run this again."
-                    fi
-                    _stopped_units="${_stopped_units:+$_stopped_units }getty@tty1.service"
-                  fi ;;
+                  _ua_st=0
+                  arch_unit_is_active getty@tty1.service || _ua_st=$?
+                  case $_ua_st in
+                    0)
+                      $SUDO systemctl stop getty@tty1.service >/dev/null 2>&1 || true
+                      _ua_post=0
+                      arch_unit_is_active sudo getty@tty1.service || _ua_post=$?
+                      if [ "$_ua_post" != 1 ]; then
+                        arch_stop_refuse "could not stop getty@tty1.service; stop it manually from a TTY or SSH and run this again"
+                      fi
+                      _stopped_units="${_stopped_units:+$_stopped_units }getty@tty1.service" ;;
+                    1) : ;;
+                    *) arch_stop_refuse "could not inspect getty@tty1.service state; stop it manually from a TTY or SSH and run this again" ;;
+                  esac ;;
               esac
             fi
             case $_sdesk in
@@ -933,7 +969,7 @@ arch_stop_plasma() {
     arch_plasma_running || _sp_rc=$?
     case $_sp_rc in
       1) return 0 ;;
-      2) refuse "could not verify that Plasma stopped (pgrep failed or is missing)${_stopped_units:+ (already stopped by this run: $_stopped_units)}; stop your graphical session from a TTY or SSH and run this again." ;;
+      2) arch_stop_refuse "could not verify that Plasma stopped (pgrep failed or is missing); stop your graphical session from a TTY or SSH and run this again" ;;
     esac
     sleep 1
     _wi=$((_wi + 1))
@@ -942,9 +978,9 @@ arch_stop_plasma() {
   arch_plasma_running || _sp_rc=$?
   case $_sp_rc in
     1) return 0 ;;
-    2) refuse "could not verify that Plasma stopped (pgrep failed or is missing)${_stopped_units:+ (already stopped by this run: $_stopped_units)}; stop your graphical session from a TTY or SSH and run this again." ;;
+    2) arch_stop_refuse "could not verify that Plasma stopped (pgrep failed or is missing); stop your graphical session from a TTY or SSH and run this again" ;;
   esac
-  refuse "Plasma is still running after 20 s (kwin_wayland, kwin_x11, or plasmashell)${_stopped_units:+ (already stopped by this run: $_stopped_units)}; stop your graphical session from a TTY or SSH and run this again."
+  arch_stop_refuse "Plasma is still running after 20 s (kwin_wayland, kwin_x11, or plasmashell); stop your graphical session from a TTY or SSH and run this again"
 }
 
 arch_check_restore_prereqs() { # MODE: restore | uninstall
@@ -1841,13 +1877,15 @@ arch_pkg_has_xdata_set() {
   _xd_db=$(printf '%s\n' "$_xd_db_raw" | head -n 1)
   _xd_db=${_xd_db:-$TEST_ROOT/var/lib/pacman/}
   _xd_desc=${_xd_db%/}/local/$_xd_pkg-$_xd_ver/desc
-  $SUDO test -f "$_xd_desc" 2>/dev/null || return 1
-  $SUDO awk '
+  # sudo exits 1 when it denies the read, the same status as "no match". Print a marker
+  # so a failed read or missing desc stops cleanup rather than looking like absent set=.
+  _xd_seen=$($SUDO awk '
     /^%XDATA%$/ { on = 1; next }
     /^%/ { on = 0 }
-    on && /^set=/ { found = 1; exit }
-    END { exit !found }
-  ' "$_xd_desc" 2>/dev/null
+    on && /^set=/ { print "set"; exit }
+  ' "$_xd_desc" 2>/dev/null) ||
+    die "could not read installed package metadata $_xd_desc; $(full_restore_file) is kept."
+  [ "$_xd_seen" = set ]
 }
 
 arch_handle_pending_record() { # MODE: restore | uninstall
