@@ -1459,6 +1459,140 @@ arch_check_staged_pkgver() {
   fi
 }
 
+arch_record_chroot_deps() { # STAGE MANIFEST INSTALL_REPOS KWIN_VER
+  _dc_stage=$1 _dc_manifest=$2 _dc_irepos=$3 _dc_kwin_ver=$4
+  _dc_toks=$TMP/restore/dep-tokens.txt
+  _dc_local=$TMP/restore/chroot-local.tsv
+  _dc_sync=$TMP/restore/chroot-sync.tsv
+  _dc_raw=$TMP/restore/dep-lines.raw
+  _dc_out=$TMP/restore/dep-lines.tsv
+
+  printf 'kwin\n' >"$_dc_toks"
+  _dc_kwin_desc=$CHROOT/var/lib/pacman/local/kwin-$_dc_kwin_ver/desc
+  [ -r "$_dc_kwin_desc" ] || die "clean chroot kwin metadata is missing: $_dc_kwin_desc"
+  awk '
+    /^%DEPENDS%$/ { on = 1; next }
+    /^%/ { on = 0 }
+    on && NF {
+      tok = $0
+      sub(/[<>=].*$/, "", tok)
+      if (tok != "") print tok
+    }
+  ' "$_dc_kwin_desc" >>"$_dc_toks"
+
+  for _dc_f in "$_dc_stage"/*; do
+    [ -e "$_dc_f" ] || continue
+    case $_dc_f in *.pkg.tar | *.pkg.tar.*) : ;; *) continue ;; esac
+    _dc_pinfo=$(arch_pkg_cat "$_dc_f" .PKGINFO) ||
+      die "cannot read .PKGINFO from staged archive $_dc_f."
+    printf '%s\n' "$_dc_pinfo" | awk '
+      /^depend = / {
+        tok = substr($0, 10)
+        sub(/[<>=].*$/, "", tok)
+        if (tok != "") print tok
+      }
+    ' >>"$_dc_toks"
+  done
+
+  find "$CHROOT/var/lib/pacman/local" -mindepth 2 -maxdepth 2 -name desc -exec awk '
+    function flush_pkg() {
+      if (name != "" && ver != "") printf "%s\t%s\t%s\n", name, ver, provs
+      name = ""; ver = ""; provs = ""; sec = ""
+    }
+    FNR == 1 { flush_pkg() }
+    /^%NAME%$/ { sec = "n"; next }
+    /^%VERSION%$/ { sec = "v"; next }
+    /^%PROVIDES%$/ { sec = "p"; next }
+    /^%/ { sec = ""; next }
+    NF {
+      if (sec == "n") name = $0
+      else if (sec == "v") ver = $0
+      else if (sec == "p") {
+        p = $0; sub(/=.*$/, "", p)
+        if (p != "") provs = provs (provs == "" ? "" : " ") p
+      }
+    }
+    END { flush_pkg() }
+  ' {} + >"$_dc_local" || die "could not inspect clean chroot package metadata."
+
+  # shellcheck disable=SC2086 # repo list splits on purpose in priority order
+  LC_ALL=C pacman --config "$CHROOT_CONF" --dbpath "$CHROOT/var/lib/pacman" \
+    -Sl $_dc_irepos >"$_dc_sync" ||
+    die "could not list non-full sync repositories for build dependency snapshot."
+
+  [ -s "$_dc_local" ] && [ -s "$_dc_sync" ] && [ -s "$_dc_toks" ] ||
+    die "clean chroot build dependency metadata is incomplete."
+
+  awk -v pkgs_skip="$PKGS" '
+    BEGIN {
+      n = split(pkgs_skip, sp, " ")
+      for (i = 1; i <= n; i++) if (sp[i] != "") skip[sp[i]] = 1
+      fidx = 0
+      bad = 0
+    }
+    FNR == 1 { fidx++ }
+    fidx == 1 {
+      split($0, a, "\t")
+      if (a[1] != "" && a[2] != "") {
+        lver[a[1]] = a[2]
+        np = split(a[3], ps, " ")
+        for (i = 1; i <= np; i++) {
+          if (ps[i] != "") prov[ps[i]] = prov[ps[i]] (prov[ps[i]] == "" ? "" : " ") a[1]
+        }
+      }
+      next
+    }
+    fidx == 2 {
+      split($0, a, " ")
+      if (a[1] != "" && a[2] != "" && a[3] != "" && !(a[2] in srepo)) {
+        srepo[a[2]] = a[1]
+        sver[a[2]] = a[3]
+      }
+      next
+    }
+    fidx == 3 {
+      tok = $0
+      if (tok == "" || (tok in skip)) next
+      if (tok in lver) {
+        want[tok] = 1
+      } else if (tok in prov) {
+        no = split(prov[tok], owners, " ")
+        for (i = 1; i <= no; i++) {
+          if (owners[i] != "" && !(owners[i] in skip)) want[owners[i]] = 1
+        }
+      } else if (tok in srepo) {
+        want_sync[tok] = 1
+      } else {
+        printf "unresolved build dependency token: %s\n", tok > "/dev/stderr"
+        bad = 1
+      }
+    }
+    END {
+      if (bad) exit 1
+      for (p in want) {
+        if (!(p in srepo)) {
+          printf "build dependency not found in non-full sync repos: %s\n", p > "/dev/stderr"
+          exit 1
+        }
+        if (sver[p] != lver[p]) {
+          printf "build dependency %s version mismatch: chroot %s != sync %s\n", p, lver[p], sver[p] > "/dev/stderr"
+          exit 1
+        }
+        printf "dep\t%s\t%s\t%s\n", srepo[p], p, sver[p]
+      }
+      for (p in want_sync) {
+        if (!(p in want)) printf "dep\t%s\t%s\t%s\n", srepo[p], p, sver[p]
+      }
+    }
+  ' "$_dc_local" "$_dc_sync" "$_dc_toks" >"$_dc_raw" ||
+    die "could not resolve build dependency snapshot from clean chroot."
+  LC_ALL=C sort -u "$_dc_raw" >"$_dc_out" ||
+    die "could not sort build dependency snapshot."
+
+  [ -s "$_dc_out" ] || die "build dependency snapshot produced no entries."
+  cat "$_dc_out" >>"$_dc_manifest"
+}
+
 arch_build_stock_chroot() {
   _rd=$TMP/restore
   _stage=$_rd/stage
@@ -1543,7 +1677,7 @@ arch_build_stock_chroot() {
       _sha=$(sha256sum "$_db" | awk '{print $1}')
       printf 'repo\t%s\t%s\n' "$_r" "$_sha" >>"$ARCH_BUILD_MANIFEST"
     done
-    _kwin_repo='' _kwin_ver=''
+    _kwin_repo='' _kwin_ver='' _install_repos=''
     for _r in $CHROOT_REPOS; do
       _r_usage=$(pacman-conf --config "$CHROOT_CONF" -r "$_r" Usage 2>/dev/null) ||
         die "could not inspect Usage for repository [$_r] in $CHROOT_CONF."
@@ -1552,12 +1686,14 @@ arch_build_stock_chroot() {
           awk '{ for (i = 1; i <= NF; i++) if ($i == "Install" || $i == "All") { ok = 1; exit } } END { exit !ok }' ||
           continue
       fi
-      _si=$(LC_ALL=C pacman --config "$CHROOT_CONF" --dbpath "$CHROOT/var/lib/pacman" -Si "$_r/kwin" 2>/dev/null || true)
-      if [ -n "$_si" ]; then
-        _kwin_ver=$(printf '%s\n' "$_si" | awk '/^Version[[:space:]]*:/ { print $3; exit }')
-        if [ -n "$_kwin_ver" ]; then
-          _kwin_repo=$_r
-          break
+      _install_repos="${_install_repos:+$_install_repos }$_r"
+      if [ -z "$_kwin_repo" ]; then
+        _si=$(LC_ALL=C pacman --config "$CHROOT_CONF" --dbpath "$CHROOT/var/lib/pacman" -Si "$_r/kwin" 2>/dev/null || true)
+        if [ -n "$_si" ]; then
+          _kwin_ver=$(printf '%s\n' "$_si" | awk '/^Version[[:space:]]*:/ { print $3; exit }')
+          if [ -n "$_kwin_ver" ]; then
+            _kwin_repo=$_r
+          fi
         fi
       fi
     done
@@ -1593,6 +1729,7 @@ arch_build_stock_chroot() {
       esac
     done
     [ "$_staged_any" = 1 ] || die "makepkg produced no staged packages in clean chroot."
+    arch_record_chroot_deps "$_stage" "$ARCH_BUILD_MANIFEST" "$_install_repos" "$_kwin_ver"
   fi
 
   arch_verify_staged_packages "$_stage" "$ARCH_BUILD_MANIFEST"
