@@ -304,14 +304,22 @@ All of them read only, and all come before the question:
   until a release tested with it;
 - for install, update and uninstall: a Plasma session (`XDG_CURRENT_DESKTOP` with KDE, a session
   bus), unless `--package-only`; the running KWin (D-Bus `supportInformation`) the same as the
-  installed one, otherwise "log out and in first";
+  installed one, otherwise "log out and in first". Exception for full-Arch `uninstall` (and
+  pending-record cleanup without `plasma-fusion` installed): `--dry-run` works anywhere without
+  `sudo`, while real runs skip the graphical-session requirement, refuse (exit 3) inside a running
+  graphical Plasma session, and require `--package-only` when `plasma-fusion` is installed;
 - install: Plasma Fusion not installed yet (else "use update"); update: installed; no setup options
   with update (it keeps the user's choices);
 - `--full`: Fedora's Copr channel, a release that stamps the full build (`PF_FULL_FEDORA`), not
   already on the full profile, and no fork KWin without the metapackage; on Arch, the stamp
   (`PF_FULL_ARCH`), the same two states, and the check of the repositories below;
-  `--full-restore` needs no session (it runs no per-user step) and is nothing to do without the
-  full profile;
+  `--full-restore` needs no session on Fedora (it runs no per-user step) and is nothing to do
+  without the full profile; on Arch, `--full-restore` refuses (exit 3) inside a running graphical
+  Plasma session and must run from a TTY or SSH session outside Plasma, and when
+  `plasma-fusion-full` and `kwin-fusion` are absent it is "nothing to do" only when no
+  `system=arch` restore record exists — if `full-restore.txt` (or a `0700` `/var/lib/plasma-fusion`
+  directory) is present, it inspects the record and either finishes pending cleanup or reports a
+  broken missing-`kwin` state with exit 1;
 - the `.deb` channel: the release's `SHA256SUMS` and its signature, then its `.deb` files
   (downloaded into a temporary directory, each against its sum), no downgrade, and apt's dry run of
   their install (below), all before the plan is shown, so `--dry-run` runs them too.
@@ -522,12 +530,13 @@ keeping absent members absent), `[extra-testing]` and `[kde-unstable]` repositor
 `[extra]` fallback, pre-stop and under-lock `pkgver` refusals, matching and newer retries, build
 failure leaving host untouched, reordered repositories with identical `.db` digests and snapshot
 drift (helper exit 4 mapped to installer exit 3), missing held targets, prepare conflicts, strict
-prepare verification guards, post-removal commit failures (`alpm_trans_interrupt` / missing
-`ALPM_EVENT_TRANSACTION_DONE`), failed post-commit checks, interrupted Step 5 key deletion and
-retry, pre-existing `section=present`/`key=present` preservation, single-transaction `uninstall
---package-only --yes`, `XferCommand` exit-3 refusal, and end-to-end Step 1 `pacman -r` + `chroot`
-`makepkg` (without `devtools`) plus `--sysroot=/host` compilation without host `cc`/`gcc`
-(2026-12-15). The `packages` workflow's `arch-full` job runs it after `arch-full-install.sh`.
+prepare verification guards, post-removal commit failures (`-DPF_TEST_HOOKS` with
+`PF_TEST_COMMIT_FAULT=fail_after_remove` / `drop_done_event`), failed post-commit checks,
+interrupted Step 5 key deletion and retry, pre-existing `section=present`/`key=present`
+preservation, single-transaction `uninstall --package-only --yes`, `XferCommand` exit-3 refusal,
+and end-to-end Step 1 `pacman -r` + `chroot` `makepkg` (without `devtools`) plus `--sysroot=/host`
+compilation without host `cc`/`gcc` (2026-12-15). The `packages` workflow's `arch-full` job runs
+it after `arch-full-install.sh`.
 
 The release-test VMs (docs/RELEASING.md) run it for real on Fedora 44, Arch, Ubuntu 26.10, KDE neon
 and Debian testing, with the channels served from the test host.
