@@ -59,18 +59,113 @@ esac"
 # pacman -Q NAME and -Qq NAME: as pacman's local query, a NAME that no installed package carries
 # resolves to the one that provides it (FAKE_PROVIDES "name=provider ...": kwin-fusion provides
 # kwin). A leading + marks a whole version (kwin-fusion=+6.8.4.pf1-157), as for rpm above;
-# otherwise the fake adds an epoch and a pkgrel. Anything else only logs, and exits with
-# FAKE_PACMAN_RC (a transaction that stops).
+# otherwise the fake adds an epoch and a pkgrel. When FAKE_BIN/restored-versions exists, its
+# contents override FAKE_VERSIONS (simulating post-commit stock state for Step 5 checks). Anything
+# else only logs, and exits with FAKE_PACMAN_RC (a transaction that stops).
 fake pacman "$LOGLINE
 case \$1 in -Q | -Qq) q=\$1 ;; *) exit \${FAKE_PACMAN_RC:-0} ;; esac
-set -- \"\$2\"; $LOOKUP
+vers=\${FAKE_VERSIONS:-}
+[ ! -f \"\$FAKE_BIN/restored-versions\" ] || vers=\$(cat \"\$FAKE_BIN/restored-versions\")
+prov=\${FAKE_PROVIDES:-}
+[ ! -f \"\$FAKE_BIN/restored-provides\" ] || prov=\$(cat \"\$FAKE_BIN/restored-provides\")
+set -- \"\$2\"; v=; for kv in \$vers; do [ \"\${kv%%=*}\" = \"\$1\" ] && v=\${kv#*=}; done
 if [ -z \"\$v\" ]; then
-  for p in \${FAKE_PROVIDES:-}; do [ \"\${p%%=*}\" = \"\$1\" ] && { set -- \"\${p#*=}\"; break; }; done
-  $LOOKUP
+  for p in \$prov; do [ \"\${p%%=*}\" = \"\$1\" ] && { set -- \"\${p#*=}\"; break; }; done
+  v=; for kv in \$vers; do [ \"\${kv%%=*}\" = \"\$1\" ] && v=\${kv#*=}; done
 fi
 [ -n \"\$v\" ] || { echo \"error: package '\$1' was not found\" >&2; exit 1; }
 [ \"\$q\" = -Qq ] && { echo \"\$1\"; exit 0; }
 case \$v in +*) echo \"\$1 \${v#+}\" ;; *) echo \"\$1 1:\$v-1\" ;; esac"
+fake pacman-conf 'conf=${FAKE_ROOT:-}/etc/pacman.conf rootdir=${FAKE_ROOT:-} mode="" sec="" dir=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --config) conf=$2; shift ;;
+    --rootdir) rootdir=$2; shift ;;
+    --repo-list) mode=repo_list ;;
+    -r) sec=$2; shift ;;
+    *) dir=$1 ;;
+  esac
+  shift
+done
+[ -r "$conf" ] || exit 1
+if [ "$mode" = repo_list ]; then
+  if [ -n "${FAKE_REPO_LIST_BAD:-}" ] && [ "$conf" != "${FAKE_ROOT:-}/etc/pacman.conf" ]; then
+    printf "unexpected-repo\ncore\nextra\n"
+    exit 0
+  fi
+  awk "/^[[:space:]]*\\[[^][]+\\][[:space:]]*\$/ {
+    s=\$0; gsub(/^[[:space:]]*\\[|\\][[:space:]]*\$/, \"\", s)
+    if (s != \"options\") print s
+  }" "$conf"
+  exit 0
+fi
+if [ -n "$sec" ]; then
+  awk -v target="$sec" -v key="$dir" "
+    /^[[:space:]]*\\[[^][]+\\][[:space:]]*\$/ {
+      s=\$0; gsub(/^[[:space:]]*\\[|\\][[:space:]]*\$/, \"\", s)
+      on=(s == target); next
+    }
+    on && /^[[:space:]]*[A-Za-z0-9_]+[[:space:]]*=/ {
+      line=\$0; sub(/#.*\$/, \"\", line)
+      k=line; sub(/[[:space:]]*=.*\$/, \"\", k); gsub(/^[[:space:]]+|[[:space:]]+\$/, \"\", k)
+      v=line; sub(/^[^=]*=[[:space:]]*/, \"\", v); gsub(/[[:space:]]+\$/, \"\", v)
+      if (k == key) print v
+    }
+  " "$conf"
+  exit 0
+fi
+if [ -n "$dir" ]; then
+  val=$(awk -v key="$dir" "
+    /^[[:space:]]*\\[[^][]+\\][[:space:]]*\$/ {
+      s=\$0; gsub(/^[[:space:]]*\\[|\\][[:space:]]*\$/, \"\", s)
+      on=(s == \"options\"); next
+    }
+    on {
+      line=\$0; sub(/#.*\$/, \"\", line)
+      gsub(/^[[:space:]]+|[[:space:]]+\$/, \"\", line)
+      if (line == key) { print key; next }
+      k=line; sub(/[[:space:]]*=.*\$/, \"\", k); gsub(/[[:space:]]+\$/, \"\", k)
+      if (k == key && index(line, \"=\") > 0) {
+        v=line; sub(/^[^=]*=[[:space:]]*/, \"\", v); gsub(/[[:space:]]+\$/, \"\", v); print v
+      }
+    }
+  " "$conf")
+  if [ -n "$val" ]; then printf "%s\n" "$val"
+  elif [ "$dir" = DBPath ]; then printf "%s/var/lib/pacman/\n" "${rootdir%/}"
+  elif [ "$dir" = GPGDir ]; then printf "%s/etc/pacman.d/gnupg/\n" "${rootdir%/}"
+  fi
+  exit 0
+fi
+awk "
+  /^[[:space:]]*#/ || /^[[:space:]]*\$/ { next }
+  /^[[:space:]]*\\[[^][]+\\][[:space:]]*\$/ {
+    s=\$0; gsub(/^[[:space:]]*\\[|\\][[:space:]]*\$/, \"\", s); print \"[\" s \"]\"; next
+  }
+  {
+    line=\$0; sub(/#.*\$/, \"\", line); gsub(/^[[:space:]]+|[[:space:]]+\$/, \"\", line)
+    if (line != \"\") print line
+  }
+" "$conf"'
+fake pacman-key "$LOGLINE
+if [ -n \"\${FAKE_GPGDIR:-}\" ] && [ \"\${FAKE_PACMAN_KEY_RC:-0}\" = 0 ]; then
+  prev=
+  for a in \"\$@\"; do
+    if [ \"\$prev\" = --delete ]; then
+      gpg --homedir \"\$FAKE_GPGDIR\" --batch --yes --delete-keys \"\$a\" >/dev/null 2>&1 || true
+    fi
+    prev=\$a
+  done
+fi
+exit \${FAKE_PACMAN_KEY_RC:-0}"
+fake vercmp 'e1=0 e2=0 v1=$1 v2=$2
+case $v1 in *:*) e1=${v1%%:*} v1=${v1#*:} ;; esac
+case $v2 in *:*) e2=${v2%%:*} v2=${v2#*:} ;; esac
+if [ "$e1" -lt "$e2" ]; then echo -1; exit 0; fi
+if [ "$e1" -gt "$e2" ]; then echo 1; exit 0; fi
+if [ "$v1" = "$v2" ]; then echo 0; exit 0; fi
+lo=$(printf "%s\n%s\n" "$v1" "$v2" | sort -V | head -n 1)
+if [ "$lo" = "$v1" ]; then echo -1; else echo 1; fi'
+fake pgrep '[ -n "${FAKE_PLASMA_PROCS:-}" ]'
 fake dpkg-query "$LOGLINE
 for a; do n=\$a; done; set -- \"\$n\"; $LOOKUP
 [ -n \"\$v\" ] || exit 1
@@ -211,7 +306,7 @@ run() {
   case " ${VERSIONS:-} " in *" plasma-fusion="*) FAKE_BIN=$FB FAKE_LOG=$CASE/log sh -c "$INSTALLS" ;; esac
   : >"$CASE/log"
   rm -f "$CASE/log.updates"
-  OUT=$(env -i HOME="$CASE/home" PATH="$FB:/usr/bin:/bin" FAKE_BIN="$FB" FAKE_LOG="$CASE/log" \
+  OUT=$(env -i HOME="$CASE/home" PATH="$FB:/usr/bin:/bin" FAKE_BIN="$FB" FAKE_LOG="$CASE/log" FAKE_ROOT="$CASE/root" \
     FAKE_VERSIONS="${VERSIONS:-}" FAKE_FEDORA="${FEDORA:-}" FAKE_KWIN_RUNNING="${KWIN_RUNNING:-}" FAKE_APT_SIM="${APT_SIM:-}" FAKE_APT_SIM_RC="${APT_SIM_RC:-0}" FAKE_APT_SIM_ERR="${APT_SIM_ERR:-}" \
     FAKE_LOCKS="${LOCKS:-}" FAKE_KWIN_FULL="${KWIN_FULL:-}" FAKE_KWIN_STOCK="${KWIN_STOCK:-}" FAKE_PROVIDES="${PROVIDES:-}" \
     FAKE_APT_UPDATE_FAILS="${APT_UPDATE_FAILS:-0}" \
@@ -232,11 +327,12 @@ expect() { # DESCRIPTION CONDITION...
 has_out() { grep -qF -- "$1" <<<"$OUT"; }
 hasnt_out() { ! grep -qF -- "$1" <<<"$OUT"; }
 has_log() { grep -qF -- "$1" <<<"$LOG"; }
+same_file() { [ "$(sha256sum <"$1")" = "$(sha256sum <"$2")" ]; }
 # No package step and no setup: only queries (rpm, pacman, dpkg-query, busctl) in the log.
-no_change() { ! grep -qE '^(sudo|dnf|apt-get|add-apt-repository|yay|paru|makepkg|plasma-fusion) ' <<<"$LOG"; }
+no_change() { ! grep -qE '^(sudo|dnf|apt-get|add-apt-repository|yay|paru|makepkg|plasma-fusion|pacman-key) ' <<<"$LOG"; }
 
 FED="rpm sudo dnf busctl id"
-AUR="pacman sudo yay busctl id"
+AUR="pacman pacman-conf pacman-key vercmp pgrep sudo yay busctl id"
 DEB="dpkg-query dpkg-deb dpkg sudo apt-get add-apt-repository busctl id"
 P675="plasma-workspace=6.7.5 kwin=6.7.5"
 
@@ -991,6 +1087,8 @@ for SHNAME in "${shells[@]}"; do
   expect "  checked first in a scratch root" has_out "pacman -Sup plasma-fusion-full, in a scratch root"
   expect "  after the repository's key and section" has_out "[plasma-fusion-full] with Server = https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download"
   expect "  saying what not to answer" has_out 'If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a matching set.'
+  expect "  noting --full-restore returns to stock KWin" has_out "--full-restore"
+  expect "  without claiming no way back yet" hasnt_out "no way back to stock KWin on Arch yet"
   expect "  and not the AUR build or dnf" bash -c '! grep -qE "yay -S|dnf " <<<"$0"' "$OUT"
   expect "  changing nothing in a dry run" no_change
   EXTRA_ENV="PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" pacman sudo busctl id -- --full --dry-run
@@ -1009,27 +1107,367 @@ for SHNAME in "${shells[@]}"; do
   # carries the fork's pfN (6.8.4.pf1-157: a full set's pkgrel, 101 or more).
   ARCHFULL="plasma-workspace=6.8.4 plasma-fusion=0.9.1 plasma-fusion-full=0.9.1 kwin-fusion=+6.8.4.pf1-157"
   S68="PLASMA_FUSION_DEV_SERIES=6.8"
-  # full_arch_uninstall_refuses: the way back needs a clean build of the seven (stage 2)
-  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- uninstall --yes --package-only
-  expect "uninstall on a full Arch machine is refused" [ "$RC" = 3 ]
-  expect "  saying when the way back arrives" has_out "arrives before the public Arch release"
-  expect "  running no dnf and no pacman -R" bash -c '! grep -qE "dnf|pacman -R" <<<"$0$1"' "$LOG" "$OUT"
+  ARCHCONF=$CASE/root/etc/pacman.conf
+  ARCHREC=$CASE/root/var/lib/plasma-fusion/full-restore.txt
+  plant_arch_conf() { # [SECTION]
+    local sec=${1:-plasma-fusion-full}
+    mkdir -p "$CASE/root/etc"
+    cat >"$ARCHCONF" <<EOF
+[options]
+# [plasma-fusion-full] comment in options to preserve
+HoldPkg = pacman glibc
+
+# [$sec] comment above section to preserve
+[$sec]
+Server = https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download
+
+[core]
+Server = https://mirror.example/core
+
+[extra]
+Server = https://mirror.example/extra
+
+[multilib]
+# user added later
+Server = https://mirror.example/multilib
+EOF
+  }
+  plant_arch_rec() { # [SECTION] [KEY_FP] [SECTION_STATE] [KEY_STATE]
+    mkdir -p "$CASE/root/var/lib/plasma-fusion"
+    cat >"$ARCHREC" <<EOF
+# Plasma Fusion full profile on Arch: the system before install.sh --full (complete=1: it installed)
+system=arch
+kwin=6.8.4-1
+key=${4:-added}
+section=${3:-added}
+section_name=${1:-plasma-fusion-full}
+key_fp=${2:-$TEST_FP}
+pacman_conf_backup=$CASE/root/var/lib/plasma-fusion/pacman.conf.bak
+complete=1
+EOF
+    cp "$ARCHCONF" "$CASE/root/var/lib/plasma-fusion/pacman.conf.bak"
+  }
+
+  # Stage 2: --full-restore --dry-run on full Arch works anywhere without sudo and prints the 5-step plan
+  # naming section_name from full-restore.txt.
+  plant_arch_conf plasma-fusion-full-candidates
+  plant_arch_rec plasma-fusion-full-candidates "$TEST_FP"
+  cp "$ARCHCONF" "$CASE/archconf.snap"
+  cp "$ARCHREC" "$CASE/archrec.snap"
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 \
+    EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" run "$sh" $AUR -- --full-restore --dry-run
+  expect "--full-restore --dry-run on full Arch exits 0" [ "$RC" = 0 ]
+  expect "  names section_name from full-restore.txt" has_out "plasma-fusion-full-candidates"
+  expect "  plans Step 1 clean chroot build and pkgver check" has_out "clean chroot"
+  expect "  mentions pkgver refusal check" has_out "pkgver"
+  expect "  mentions Plasma stopped" has_out "Plasma"
+  expect "  plans single libalpm transaction" has_out "libalpm"
+  expect "  plans ordered cleanup" has_out "full-restore.txt"
+  expect "  runs no dnf, yay, or sudo" no_change
+  expect "  does not mention dnf or yay" bash -c '! grep -qE "dnf|yay" <<<"$0"' "$OUT"
+  expect "  leaves pacman.conf and full-restore.txt untouched" bash -c '[ "$(sha256sum <"$0")" = "$(sha256sum <"$1")" ] && [ "$(sha256sum <"$2")" = "$(sha256sum <"$3")" ]' "$ARCHCONF" "$CASE/archconf.snap" "$ARCHREC" "$CASE/archrec.snap"
+
+  # Stage 2: --full-restore inside a graphical session refuses exit 3 BEFORE consent()/sudo and changes nothing.
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 \
+    EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" run "$sh" $AUR -- --full-restore
+  expect "--full-restore in graphical Wayland session without --yes refuses exit 3" [ "$RC" = 3 ]
+  expect "  saying to run from a TTY or SSH" has_out "TTY"
+  expect "  without calling consent or sudo" no_change
+  expect "  and leaves pacman.conf untouched" same_file "$ARCHCONF" "$CASE/archconf.snap"
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 \
+    EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" run "$sh" $AUR -- --full-restore --yes
+  expect "--full-restore in graphical Wayland session with --yes refuses exit 3" [ "$RC" = 3 ]
+  expect "  saying to run from a TTY or SSH" has_out "TTY"
   expect "  with nothing changed" no_change
-  PROVIDES=kwin=kwin-fusion VERSIONS="plasma-workspace=6.8.4 kwin-fusion=+6.8.4.pf1-157" KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 \
-    run "$sh" $AUR -- uninstall --yes --package-only
-  expect "uninstall with kwin-fusion alone (no plasma-fusion) is also refused" [ "$RC" = 3 ]
-  expect "  saying when the way back arrives" has_out "arrives before the public Arch release"
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 \
+    EXTRA_ENV="DISPLAY=:0" run "$sh" $AUR -- --full-restore --yes
+  expect "--full-restore in graphical X11 session refuses exit 3" [ "$RC" = 3 ]
+  expect "  saying to run from a TTY or SSH" has_out "TTY"
   expect "  with nothing changed" no_change
+  cat >"$CASE/plasma-running-check" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+  chmod +x "$CASE/plasma-running-check"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL \
+    EXTRA_ENV="WAYLAND_DISPLAY=wayland-0 PLASMA_FUSION_DEV_ARCH_PLASMA_CHECK=$CASE/plasma-running-check" \
+    run "$sh" $AUR -- --full-restore
+  expect "--full-restore with WAYLAND_DISPLAY and running Plasma refuses exit 3 even without XDG_CURRENT_DESKTOP" [ "$RC" = 3 ]
+  expect "  saying to run from a TTY or SSH" has_out "TTY"
+  expect "  with nothing changed" no_change
+
+  # Stage 2: full-Arch uninstall --dry-run works from TTY/SSH and from inside Plasma, without 7-pkg AUR build or sudo.
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL \
+    run "$sh" $AUR -- uninstall --dry-run
+  expect "full-Arch uninstall --dry-run from TTY/SSH exits 0" [ "$RC" = 0 ]
+  expect "  plans single libalpm transaction" has_out "libalpm"
+  expect "  does not plan AUR build of seven packages" hasnt_out "clean chroot"
+  expect "  asks for no sudo" no_change
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 \
+    EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" run "$sh" $AUR -- uninstall --dry-run
+  expect "full-Arch uninstall --dry-run inside Plasma exits 0" [ "$RC" = 0 ]
+  expect "  asks for no sudo" no_change
+
+  # Stage 2: full-Arch uninstall pre-consent refusals (graphical session, and missing --package-only with plasma-fusion).
+  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 \
+    EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" run "$sh" $AUR -- uninstall --package-only
+  expect "full-Arch uninstall inside graphical session refuses exit 3 before consent/sudo" [ "$RC" = 3 ]
+  expect "  saying to run from a TTY or SSH" has_out "TTY"
+  expect "  changing nothing (no plasma-fusion restore, no sudo)" no_change
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL \
+    run "$sh" $AUR -- uninstall --yes
+  expect "full-Arch uninstall without --package-only when plasma-fusion installed refuses exit 3" [ "$RC" = 3 ]
+  expect "  advising plasma-fusion restore first" has_out "plasma-fusion restore"
+  expect "  with no plasma-fusion restore or sudo called" no_change
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL \
+    run "$sh" $AUR -- uninstall
+  expect "full-Arch uninstall without --package-only or --yes refuses exit 3 before consent" [ "$RC" = 3 ]
+  expect "  advising --package-only" has_out "--package-only"
+  expect "  with nothing changed" no_change
+
+  # Stage 2: full-Arch uninstall with kwin-fusion alone (no plasma-fusion) does NOT refuse for missing --package-only on TTY/SSH.
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS="plasma-workspace=6.8.4 kwin-fusion=+6.8.4.pf1-157" \
+    run "$sh" $AUR -- uninstall
+  expect "full-Arch uninstall with kwin-fusion alone does not refuse for missing --package-only" [ "$RC" = 1 ]
+  expect "  reaching consent instead (no TTY)" has_out "no terminal to ask in"
+  expect "  before sudo" no_change
+
+  # Build a fake restore helper + build hook for non-root Stage 2 tests.
+  cat >"$CASE/fake-build-hook" <<'EOF'
+#!/bin/sh
+set -eu
+conf='' stage='' manifest='' aur_src=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    --conf) conf=$2; shift ;;
+    --stage) stage=$2; shift ;;
+    --manifest) manifest=$2; shift ;;
+    --aur-src) aur_src=$2; shift ;;
+  esac
+  shift
+done
+printf 'build-hook conf=%s stage=%s\n' "$conf" "$stage" >>"$FAKE_LOG"
+mkdir -p "$stage"
+seven="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
+sha=$(printf '%064d' 1 | tr '0' 'a')
+{
+  printf 'repo\tcore\t%s\n' "$sha"
+  printf 'repo\textra\t%s\n' "$sha"
+  printf 'repo\tmultilib\t%s\n' "$sha"
+  printf 'kwin_repo\textra\n'
+  printf 'kwin_ver\t6.9.0-1\n'
+} >"$manifest"
+work=$(mktemp -d)
+for p in $seven; do
+  rm -rf "$work/pkg" && mkdir -p "$work/pkg"
+  printf 'pkgname = %s\npkgbase = plasma-fusion\npkgver = %s\narch = any\n' "$p" "${FAKE_BUILD_PKGVER:-0.9.1-1}" >"$work/pkg/.PKGINFO"
+  if [ "$p" = plasma-fusion-navigation ]; then
+    mkdir -p "$work/pkg/usr/share/plasma-fusion/built-against"
+    printf 'kwin=6.9.0\n' >"$work/pkg/usr/share/plasma-fusion/built-against/navigation"
+    tar -czf "$stage/$p-0.9.1-1-any.pkg.tar.gz" -C "$work/pkg" .PKGINFO usr
+  else
+    tar -czf "$stage/$p-0.9.1-1-any.pkg.tar.gz" -C "$work/pkg" .PKGINFO
+  fi
+done
+rm -rf "$work"
+EOF
+  cat >"$CASE/fake-restore-helper" <<'EOF'
+#!/bin/sh
+set -eu
+printf 'pf-arch-restore %s\n' "$*" >>"$FAKE_LOG"
+if [ -n "${FAKE_HELPER_RC:-}" ] && [ "$FAKE_HELPER_RC" != 0 ]; then
+  exit "$FAKE_HELPER_RC"
+fi
+if [ -n "${FAKE_BIN:-}" ]; then
+  if [ "${1:-}" = "--mode" ] && [ "${2:-}" = uninstall ]; then
+    printf '%s\n' "plasma-workspace=6.8.4 kwin=6.9.0" >"$FAKE_BIN/restored-versions"
+  else
+    printf '%s\n' "plasma-workspace=6.8.4 kwin=6.9.0 plasma-fusion=0.9.1 plasma-fusion-decoration=0.9.1 plasma-fusion-settings=0.9.1 plasma-fusion-navigation=0.9.1 plasma-fusion-quicklook=0.9.1 plasma-fusion-copytext=0.9.1 plasma-fusion-style=0.9.1" >"$FAKE_BIN/restored-versions"
+    if [ -n "${FAKE_ROOT:-}" ]; then
+      mkdir -p "$FAKE_ROOT/usr/share/plasma-fusion/built-against"
+      printf 'kwin=6.9.0\n' >"$FAKE_ROOT/usr/share/plasma-fusion/built-against/navigation"
+    fi
+  fi
+  : >"$FAKE_BIN/restored-provides"
+fi
+exit 0
+EOF
+  cat >"$CASE/fake-stop-hook" <<'EOF'
+#!/bin/sh
+printf 'stop-hook\n' >>"$FAKE_LOG"
+rm -f "$CASE_STOP_FLAG"
+exit 0
+EOF
+  chmod +x "$CASE/fake-build-hook" "$CASE/fake-restore-helper" "$CASE/fake-stop-hook"
+
+  # kwin-fusion alone uninstall succeeds on TTY/SSH without --package-only.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS="plasma-workspace=6.8.4 kwin-fusion=+6.8.4.pf1-157" \
+    EXTRA_ENV="PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+    run "$sh" $AUR -- uninstall --yes
+  expect "full-Arch uninstall with kwin-fusion alone succeeds without --package-only" [ "$RC" = 0 ]
+  expect "  invoking pf-arch-restore --mode uninstall" has_log "pf-arch-restore --mode uninstall"
+  expect "  removing [plasma-fusion-full] from pacman.conf" bash -c '! grep -q "^\[plasma-fusion-full\]" "$0"' "$ARCHCONF"
+  expect "  removing full-restore.txt last" [ ! -e "$ARCHREC" ]
+
+  # Stage 2: --full-restore on stock Arch with readable absent record and non-Arch record exits 0 ("nothing to do").
+  rm -rf "$CASE/root/var/lib/plasma-fusion"
+  VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4 plasma-fusion=0.9.1" KWIN_RUNNING=6.8.4 run "$sh" $AUR -- --full-restore --yes
+  expect "--full-restore on stock Arch with absent record is nothing to do" [ "$RC" = 0 ]
+  expect "  saying nothing to do" has_out "nothing to do"
+  expect "  changing nothing" no_change
+  mkdir -p "$CASE/root/var/lib/plasma-fusion"
+  printf 'fedora=44\nkwin=6.8.4-1.fc44\n' >"$ARCHREC"
+  VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4 plasma-fusion=0.9.1" KWIN_RUNNING=6.8.4 run "$sh" $AUR -- --full-restore --yes
+  expect "--full-restore on stock Arch with non-Arch record is nothing to do" [ "$RC" = 0 ]
+  expect "  changing nothing" no_change
+  rm -rf "$CASE/root/var/lib/plasma-fusion"
+
+  # Stage 2: 0700 hidden /var/lib/plasma-fusion on stock Arch (--dry-run no sudo, and pending/broken state on real run).
+  if [ "$(id -u)" = 0 ]; then
+    echo "SKIP $SHNAME: Arch 0700 hidden record checks (the tests run as root)"
+  else
+    RECDIR=$CASE/root/var/lib/plasma-fusion
+    plant_arch_conf plasma-fusion-full
+    plant_arch_rec plasma-fusion-full "$TEST_FP"
+    chmod 000 "$RECDIR"
+    VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4" KWIN_RUNNING=6.8.4 \
+      run "$sh" $AUR -- --full-restore --dry-run
+    expect "hidden 0700 /var/lib/plasma-fusion on stock Arch --full-restore --dry-run exits 0" [ "$RC" = 0 ]
+    expect "  printing root-only note" has_out "root-only"
+    expect "  without calling sudo" no_change
+    VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4" KWIN_RUNNING=6.8.4 \
+      run "$sh" $AUR -- uninstall --dry-run
+    expect "hidden 0700 /var/lib/plasma-fusion on stock Arch uninstall --dry-run exits 0 without sudo" bash -c '[ "$1" = 0 ] && ! grep -q "^sudo " <<<"$0"' "$LOG" "$RC"
+    # Post-removal missing-kwin state under 0700 directory must report recovery state (exit 1) and keep record.
+    SESSION='' EXTRA_ENV="FAKE_ROOT_DIR=$RECDIR" VERSIONS="plasma-workspace=6.8.4" \
+      run "$sh" $AUR -- --full-restore --yes
+    expect "hidden 0700 record with missing kwin refuses nothing-to-do and exits 1" [ "$RC" = 1 ]
+    expect "  without claiming nothing to do" hasnt_out "nothing to do"
+    expect "  naming missing kwin / recovery" has_out "kwin"
+    chmod 755 "$RECDIR"
+    expect "  and keeps full-restore.txt" [ -s "$ARCHREC" ]
+    chmod 000 "$RECDIR"
+    SESSION='' EXTRA_ENV="FAKE_ROOT_DIR=$RECDIR FAKE_SUDO_NO_CAT=1" VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4" \
+      run "$sh" $AUR -- --full-restore --yes
+    expect "hidden 0700 record that sudo cannot read stops exit 1" [ "$RC" = 1 ]
+    expect "  saying could not read the restore record" has_out "could not read the restore record"
+    expect "  without deleting or editing config/key" bash -c '! grep -qE "^sudo (rm|tee|mv|cp|pacman-key) " <<<"$0"' "$LOG"
+    chmod 755 "$RECDIR"
+    expect "  keeping full-restore.txt intact" [ -s "$ARCHREC" ]
+    rm -f "$ARCHREC"
+    chmod 000 "$RECDIR"
+    SESSION='' EXTRA_ENV="FAKE_ROOT_DIR=$RECDIR" VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4" \
+      run "$sh" $AUR -- --full-restore --yes
+    expect "hidden 0700 directory without record exits 0 nothing to do" [ "$RC" = 0 ]
+    expect "  saying nothing to do" has_out "nothing to do"
+    chmod 755 "$RECDIR"
+  fi
+
+  # Stage 2: Step 5 in-place section removal + keyring cleanup + record deletion last (end-to-end).
+  ARCHFULL2="plasma-workspace=6.8.4 plasma-fusion=+0.9.1-157 plasma-fusion-decoration=+0.9.1-157 plasma-fusion-settings=+0.9.1-157 plasma-fusion-navigation=+0.9.1-157 plasma-fusion-quicklook=+0.9.1-157 plasma-fusion-copytext=+0.9.1-157 plasma-fusion-style=+0.9.1-157 plasma-fusion-full=+0.9.1-157 kwin-fusion=+6.8.4.pf1-157"
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  cp "$ARCHCONF" "$CASE/archconf.before_oldpv"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_BUILD_PKGVER=0.9.0-1 PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper PLASMA_FUSION_DEV_ARCH_STOP_HOOK=$CASE/fake-stop-hook" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "older staged AUR pkgver (0.9.0-1 < 0.9.1-157) refuses exit 3 before Plasma stop" [ "$RC" = 3 ]
+  expect "  naming the older package" has_out "staged AUR stock packages are older"
+  expect "  without stopping Plasma or invoking pf-arch-restore" bash -c '! grep -qE "^(stop-hook|pf-arch-restore) " <<<"$0"' "$LOG"
+  expect "  keeping pacman.conf and full-restore.txt untouched" bash -c '[ "$(sha256sum <"$0")" = "$(sha256sum <"$1")" ] && [ -s "$2" ]' "$ARCHCONF" "$CASE/archconf.before_oldpv" "$ARCHREC"
+
+  ARCH_GPG=$CASE/root/etc/pacman.d/gnupg
+  rm -rf "$ARCH_GPG" && mkdir -p "$ARCH_GPG" && chmod 700 "$ARCH_GPG"
+  gpg --homedir "$ARCH_GPG" --batch --import "$BASE/test-key.asc" >/dev/null 2>&1
+  printf '0\n' >"$CASE/plasma-state"
+  cat >"$CASE/plasma-toggle-check" <<'EOF'
+#!/bin/sh
+[ -e "$CASE_STOP_FLAG" ] && exit 0
+exit 1
+EOF
+  chmod +x "$CASE/plasma-toggle-check"
+  : >"$CASE/plasma-running-flag"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="CASE_STOP_FLAG=$CASE/plasma-running-flag FAKE_GPGDIR=$ARCH_GPG PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper PLASMA_FUSION_DEV_ARCH_PLASMA_CHECK=$CASE/plasma-toggle-check PLASMA_FUSION_DEV_ARCH_STOP_HOOK=$CASE/fake-stop-hook" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "end-to-end --full-restore with Step 5 cleanup exits 0" [ "$RC" = 0 ]
+  expect "  stopped Plasma via hook" has_log "stop-hook"
+  expect "  removed [plasma-fusion-full] section" bash -c '! grep -q "^\[plasma-fusion-full\]" "$0"' "$ARCHCONF"
+  expect "  preserved # [plasma-fusion-full] comments" bash -c 'grep -qF "# [plasma-fusion-full] comment in options to preserve" "$0" && grep -qF "# [plasma-fusion-full] comment above section to preserve" "$0"' "$ARCHCONF"
+  expect "  preserved later [multilib] user edits" bash -c 'grep -q "^\[multilib\]" "$0" && grep -qF "# user added later" "$0"' "$ARCHCONF"
+  expect "  deleted repository key from keyring" bash -c '! gpg --homedir "$0" --batch --list-keys "$1" >/dev/null 2>&1' "$ARCH_GPG" "$TEST_FP"
+  expect "  deleted backup and full-restore.txt last" bash -c '[ ! -e "$0" ] && [ ! -e "$1" ]' "$ARCHREC" "$CASE/root/var/lib/plasma-fusion/pacman.conf.bak"
+  rm -rf "$CASE/root/usr/share/plasma-fusion"
+
+  # Stage 2: Step 5 aborts untouched when pacman-conf --repo-list differs from expected.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  cp "$ARCHCONF" "$CASE/archconf.before_bad"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_REPO_LIST_BAD=1 PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "Step 5 aborts exit 1 when pacman-conf --repo-list differs from expected" [ "$RC" = 1 ]
+  expect "  leaving /etc/pacman.conf completely untouched" same_file "$ARCHCONF" "$CASE/archconf.before_bad"
+  expect "  keeping full-restore.txt intact" [ -s "$ARCHREC" ]
+
+  # Stage 2: pf-arch-restore exit 4 (snapshot drift) maps to install.sh exit 3 (refused).
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_HELPER_RC=4 PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "pf-arch-restore exit 4 maps to install.sh exit 3" [ "$RC" = 3 ]
+  expect "  saying Nothing was changed" has_out "Nothing was changed."
+  expect "  keeping pacman.conf and full-restore.txt intact" bash -c '[ "$(sha256sum <"$0")" = "$(sha256sum <"$1")" ] && [ -s "$2" ]' "$ARCHCONF" "$CASE/archconf.before_bad" "$ARCHREC"
+
+  # Stage 2: full-Arch uninstall --package-only --yes + pending-record cleanup on uninstall --yes.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  rm -rf "$ARCH_GPG" && mkdir -p "$ARCH_GPG" && chmod 700 "$ARCH_GPG"
+  gpg --homedir "$ARCH_GPG" --batch --import "$BASE/test-key.asc" >/dev/null 2>&1
+  : >"$CASE/plasma-running-flag"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="CASE_STOP_FLAG=$CASE/plasma-running-flag FAKE_GPGDIR=$ARCH_GPG PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper PLASMA_FUSION_DEV_ARCH_PLASMA_CHECK=$CASE/plasma-toggle-check PLASMA_FUSION_DEV_ARCH_STOP_HOOK=$CASE/fake-stop-hook" \
+    run "$sh" $AUR -- uninstall --package-only --yes
+  expect "full-Arch uninstall --package-only --yes exits 0" [ "$RC" = 0 ]
+  expect "  stopped Plasma before changes" has_log "stop-hook"
+  expect "  invoked pf-arch-restore --mode uninstall" has_log "pf-arch-restore --mode uninstall"
+  expect "  without calling plasma-fusion restore" bash -c '! grep -q "^plasma-fusion restore" <<<"$0"' "$LOG"
+  expect "  cleaned section, key, and full-restore.txt" bash -c '! grep -q "^\[plasma-fusion-full\]" "$0" && ! gpg --homedir "$1" --batch --list-keys "$2" >/dev/null 2>&1 && [ ! -e "$3" ]' "$ARCHCONF" "$ARCH_GPG" "$ARCHREC"
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" \
+    run "$sh" $AUR -- uninstall --yes
+  expect "pending Arch record cleanup on uninstall --yes finishes and exits 0" [ "$RC" = 0 ]
+  expect "  cleaning [plasma-fusion-full] and full-restore.txt" bash -c '! grep -q "^\[plasma-fusion-full\]" "$0" && [ ! -e "$1" ]' "$ARCHCONF" "$ARCHREC"
+
+  # Stage 2: stamped installer ignores all five PLASMA_FUSION_DEV_ARCH_* overrides.
+  cat >"$CASE/evil-arch-hook" <<'EOF'
+#!/bin/sh
+printf 'evil-arch-hook\n'
+touch "$EVIL_MARK"
+exit 0
+EOF
+  chmod +x "$CASE/evil-arch-hook"
+  rm -f "$CASE/evil-arch-ran"
+  ALL_TOOLS="rpm sudo dnf pacman pacman-conf pacman-key vercmp pgrep dpkg-query dpkg-deb dpkg apt-get add-apt-repository yay busctl id"
+  ARCH_HOOK_ENV="EVIL_MARK=$CASE/evil-arch-ran PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/evil-arch-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/evil-arch-hook PLASMA_FUSION_DEV_ARCH_RESTORE_SRC=$CASE/evil-arch-hook PLASMA_FUSION_DEV_ARCH_PLASMA_CHECK=$CASE/evil-arch-hook PLASMA_FUSION_DEV_ARCH_STOP_HOOK=$CASE/evil-arch-hook DEV_ARCH_BUILD_HOOK=$CASE/evil-arch-hook DEV_ARCH_PLASMA_CHECK=$CASE/evil-arch-hook"
+  DEV='' SCRIPT=$STAMPED_ARCH EXTRA_ENV="$ARCH_HOOK_ENV" run "$sh" $ALL_TOOLS -- --full-restore --dry-run
+  expect "stamped installer ignores PLASMA_FUSION_DEV_ARCH_* on --full-restore --dry-run" bash -c '[ ! -e "$0" ] && ! grep -qE "evil-arch-hook|test mode" <<<"$1$2"' "$CASE/evil-arch-ran" "$OUT" "$LOG"
+  DEV='' SCRIPT=$STAMPED_ARCH EXTRA_ENV="$ARCH_HOOK_ENV" run "$sh" $ALL_TOOLS -- uninstall --dry-run
+  expect "stamped installer ignores PLASMA_FUSION_DEV_ARCH_* on uninstall --dry-run" bash -c '[ ! -e "$0" ] && ! grep -qE "evil-arch-hook|test mode" <<<"$1$2"' "$CASE/evil-arch-ran" "$OUT" "$LOG"
+  if [ -r /etc/os-release ] && grep -qE '^ID="?arch"?' /etc/os-release; then
+    DEV='' SCRIPT=$STAMPED_ARCH PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL \
+      EXTRA_ENV="$ARCH_HOOK_ENV WAYLAND_DISPLAY=wayland-0" run "$sh" $AUR -- --full-restore --yes
+    expect "stamped Arch installer ignores PLASMA_FUSION_DEV_ARCH_PLASMA_CHECK in full-Arch path" bash -c '[ "$1" = 3 ] && [ ! -e "$0" ]' "$CASE/evil-arch-ran" "$RC"
+  fi
+  rm -rf "$CASE/root/var/lib/plasma-fusion" "$CASE/root/etc/pacman.conf" "$ARCH_GPG"
+  rm -f "$CASE/evil-arch-ran" "$CASE/archconf.snap" "$CASE/archrec.snap" "$CASE/archconf.before_bad" "$CASE/archconf.before_oldpv" "$CASE/plasma-running-flag"
+
   VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4" KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- uninstall --yes --package-only
   expect "uninstall on stock Arch with no plasma-fusion is still nothing to do" [ "$RC" = 0 ]
-  expect "  changing nothing" no_change
-  # full_arch_restore_refuses
-  PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 run "$sh" $AUR -- --full-restore --yes
-  expect "--full-restore on a full Arch machine is refused" [ "$RC" = 3 ]
-  expect "  saying when the way back arrives" has_out "arrives before the public Arch release"
-  expect "  with nothing changed" no_change
-  VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4 plasma-fusion=0.9.1" KWIN_RUNNING=6.8.4 run "$sh" $AUR -- --full-restore --yes
-  expect "--full-restore on a stock Arch machine is nothing to do" [ "$RC" = 0 ]
   expect "  changing nothing" no_change
   # full_arch_status_full
   PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- status

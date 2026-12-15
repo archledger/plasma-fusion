@@ -263,9 +263,10 @@ complete_record() { # KEY SECTION: the record, whole, in its order, for a run th
   [ -r "$RECORD" ] || { fail "no restore record"; return 1; }
   [[ $(head -n 1 "$RECORD") == '#'* ]] || fail "the record does not start with a # line"
   keys=$(sed -n '2,$s/=.*//p' "$RECORD" | paste -sd' ')
-  [ "$keys" = "system kwin key section pacman_conf_backup complete" ] ||
+  [ "$keys" = "system kwin key section section_name key_fp pacman_conf_backup complete" ] ||
     fail "the record's fields: $keys"
-  has "$RECORD" system=arch kwin=6.8.4-1 "key=$1" "section=$2" complete=1
+  has "$RECORD" system=arch kwin=6.8.4-1 "key=$1" "section=$2" \
+    "section_name=$SECTION" "key_fp=$FP" complete=1
   [ "$(tail -n 1 "$RECORD")" = complete=1 ] || fail "the record does not end with complete=1"
 }
 # undo OUT: the record is incomplete, and the output's two commands take the key and the section

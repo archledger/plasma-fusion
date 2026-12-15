@@ -315,7 +315,7 @@ run fork 6.8.4
 has "6a a different fourth component still warns" \
   "note: the full profile pins KWin 6.8.4.1 and the installed KWin is 6.8.4:"
 has "6a an Arch mismatch points to the matching package set" "same full profile set"
-hasnot "6a the Fedora restore command cannot restore Arch" "install.sh --full-restore"
+has "6a an Arch mismatch also names install.sh --full-restore" "install.sh --full-restore"
 
 # 6b. A suffix alone cannot establish that this is the fork build the record names.
 for tag in v6.8.4-pf2 v6.8.3-pf1 ''; do
