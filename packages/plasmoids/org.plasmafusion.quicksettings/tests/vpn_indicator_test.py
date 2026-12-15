@@ -27,6 +27,8 @@ CASES = (
     "wireguard-over-wired",
     "wireguard-startup-wifi",
     "wireguard-startup-wired",
+    "dummy-killswitch-over-wifi",
+    "dummy-killswitch-disconnected",
     "multiple-vpns",
     "solo-vpn",
 )
@@ -39,6 +41,7 @@ SETTINGS_IFACE = "org.freedesktop.NetworkManager.Settings"
 DEVICE_IFACE = "org.freedesktop.NetworkManager.Device"
 WIRELESS_IFACE = "org.freedesktop.NetworkManager.Device.Wireless"
 WIRED_IFACE = "org.freedesktop.NetworkManager.Device.Wired"
+DUMMY_IFACE = "org.freedesktop.NetworkManager.Device.Dummy"
 WG_IFACE = "org.freedesktop.NetworkManager.Device.WireGuard"
 ACTIVE_IFACE = "org.freedesktop.NetworkManager.Connection.Active"
 VPN_IFACE = "org.freedesktop.NetworkManager.VPN.Connection"
@@ -205,6 +208,36 @@ def run_case(case, stage):
                 ac = mock.AddActiveConnection([dev], conn, "/", ac_name, 2)
                 return dev, conn, ac
 
+            def add_dummy(name="pvpn-killswitch", dev_name="dummy0", ac_name="ac_dummy"):
+                dev = f"/org/freedesktop/NetworkManager/Devices/{dev_name}"
+                mock.AddObject(dev, DUMMY_IFACE, {}, [])
+                conn = settings.AddConnection({
+                    "connection": {"id": name, "type": "dummy", "autoconnect": False},
+                    "dummy": {},
+                })
+                dev_mock = dbus.Interface(bus.get_object(NM_SERVICE, dev), dbusmock.MOCK_IFACE)
+                dev_mock.AddProperties(
+                    DEVICE_IFACE,
+                    {
+                        "DeviceType": dbus.UInt32(22),
+                        "State": dbus.UInt32(100),
+                        "StateReason": (dbus.UInt32(100), dbus.UInt32(0)),
+                        "Interface": name,
+                        "ActiveConnection": dbus.ObjectPath("/"),
+                        "AvailableConnections": dbus.Array([dbus.ObjectPath(conn)], signature="o"),
+                        "AutoConnect": False,
+                        "Managed": True,
+                        "Driver": "dummy",
+                        "IpInterface": name,
+                    },
+                )
+                devs = list(nm_obj.Get(NM_IFACE, "Devices", dbus_interface=PROPS_IFACE))
+                devs.append(dbus.ObjectPath(dev))
+                set_prop(NM_PATH, NM_IFACE, "Devices", dbus.Array(devs, signature="o"))
+                nm_mock.EmitSignal(NM_IFACE, "DeviceAdded", "o", [dbus.ObjectPath(dev)])
+                ac = mock.AddActiveConnection([dev], conn, "/", ac_name, 2)
+                return dev, conn, ac
+
             def add_plugin_vpn(name, specific_ac, state=1, vpn_state=3, ac_name="ac_vpn"):
                 conn = settings.AddConnection({
                     "connection": {"id": name, "type": "vpn", "autoconnect": False},
@@ -236,6 +269,18 @@ def run_case(case, stage):
                 _, _, wired_ac = add_wired("Wired 1")
                 _, _, wg_ac = add_wireguard("Boot Wired WG")
                 set_primary(wg_ac, "wireguard")
+            elif case == "dummy-killswitch-over-wifi":
+                # Keep an unplugged Ethernet device present too so availableDevices.wiredDeviceAvailable
+                # is true, proving recovery checks the candidate's own DeviceType (not just global availability).
+                mock.AddEthernetDevice("eth0", "eth0", 20)
+                _, _, _, wifi_ac = add_wifi("HomeWiFi", 65)
+                add_dummy("pvpn-killswitch")
+                _, _, wg_ac = add_wireguard("Proton WG")
+                set_primary(wg_ac, "wireguard")
+            elif case == "dummy-killswitch-disconnected":
+                mock.AddEthernetDevice("eth0", "eth0", 20)
+                mock.AddWiFiDevice("wifi0", "wlan0", 30)
+                add_dummy("pvpn-killswitch")
             elif case == "solo-vpn":
                 _, _, wg_ac = add_wireguard("Solo WG")
                 set_primary(wg_ac, "wireguard")
@@ -400,6 +445,25 @@ Item {{
                 assert find_visible(bar, "vpn-indicator") is not None
                 net_glyph = visible_net_glyph()
                 assert net_glyph is not None and net_glyph.property("kind") == "wired"
+
+            elif case == "dummy-killswitch-over-wifi":
+                assert wait_until(lambda: net.property("vpnActive") is True and net.property("vpnName") == "Proton WG"), \
+                    f"WireGuard with dummy kill-switch not detected: active={net.property('vpnActive')} name={net.property('vpnName')!r}"
+                assert wait_until(lambda: net.property("kind") == "wifi" and net.property("level") == 3), \
+                    f"dummy kill-switch overrode Wi-Fi recovery: kind={net.property('kind')} level={net.property('level')}"
+                QTest.qWait(300)
+                assert net.property("kind") == "wifi" and net.property("level") == 3, \
+                    f"dummy kill-switch later overrode Wi-Fi: kind={net.property('kind')} level={net.property('level')}"
+                assert find_visible(bar, "vpn-indicator") is not None
+                assert "Wired connection" not in pill_desc()
+
+            elif case == "dummy-killswitch-disconnected":
+                QTest.qWait(400)
+                assert net.property("vpnActive") is False, f"unexpected vpnActive={net.property('vpnActive')}"
+                assert net.property("kind") == "wifi-idle", \
+                    f"dummy kill-switch falsely reported connected transport: kind={net.property('kind')!r}"
+                assert find_visible(bar, "vpn-indicator") is None
+                assert "Wired connection" not in pill_desc()
 
             elif case == "multiple-vpns":
                 assert wait_until(

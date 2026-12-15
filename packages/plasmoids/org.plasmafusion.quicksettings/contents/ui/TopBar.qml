@@ -494,6 +494,7 @@ Item {
                 anchors.fill: parent
                 active: !bar.popupOpen && !bar.tablet
                 mainText: i18nc("@info:tooltip", "Quick settings")
+                textFormat: Text.PlainText
                 subText: {
                     const lines = [];
                     if (bar.backend.keepAwake.active) {

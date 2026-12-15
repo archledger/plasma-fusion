@@ -37,14 +37,15 @@ tunnel is activated (`services/Network.qml` `vpnActive`, `contents/code/network.
 a 16 px (18 px in tablet posture, portrait included) accent shield (`Icons.shield`, tinted with
 `pal.focus` at rest and `pal.text` while the pop-up is open) right after `NetworkGlyph`, suppresses
 the fallback gear even when no underlying interface is active, exposes `VPN connected[: <names>]` as
-its accessible status, and adds `VPN: <names>` (or `VPN: Connected`) to the pill's tooltip and
-accessible description. Upstream `plasma-nm` `ConnectionIcon::setIcons()` compares
-`device->type() == 29` while KF6 `NetworkManagerQt` places `Device::WireGuard` at `30` (after
-`Gre`), so full-tunnel WireGuard as `PrimaryConnection` either falls into `setDisconnectedIcon()`
-(clearing `ConnectionIcon`'s own VPN flag and emitting a disconnected/unavailable icon) or leaves
-the base icon empty (`"-locked"` at startup); `network.js` recovers the underlying active non-VPN
-transport (wired, Wi-Fi excluding an active hotspot, or mobile) and Wi-Fi signal level from
-`AppletProxyModel` while `vpnActive` tracks both activated VPN rows and `-locked`.
+its accessible status, and adds `VPN: <names>` (or `VPN: Connected`) to the pill's plain-text
+tooltip (`Text.PlainText`) and accessible description. Upstream `plasma-nm`
+`ConnectionIcon::setIcons()` compares `device->type() == 29` while KF6 `NetworkManagerQt` places
+`Device::WireGuard` at `30` (after `Gre`), so full-tunnel WireGuard as `PrimaryConnection` either
+falls into `setDisconnectedIcon()` (clearing `ConnectionIcon`'s own VPN flag and emitting a
+disconnected/unavailable icon) or leaves the base icon empty (`"-locked"` at startup); `network.js`
+recovers the underlying active non-VPN transport (Ethernet verified via `DeviceType == 1` so dummy
+kill-switch profiles are excluded, Wi-Fi excluding an active hotspot, or mobile) and Wi-Fi signal
+level from `AppletProxyModel` while `vpnActive` tracks both activated VPN rows and `-locked`.
 
 **The pop-up** (356 px wide, 10 px under the bar, 16 px from the screen edge, frame = the Plasma
 style's `dialogs/background`, so radius, 88 % fill, edge, shadow and blur come from the Plasma style):
@@ -505,11 +506,13 @@ Night Light settings instead.
   Covers plugin VPN activation lifecycle (`Activating` stays hidden, `Activated` shows the accent
   shield and tooltip, deactivation clears both), live WireGuard over Wi-Fi and wired (including
   `refreshNetworkModel()` model swaps), full-tunnel WireGuard already active as `PrimaryConnection`
-  at startup over Wi-Fi and wired (recovering transport kind and Wi-Fi signal level), multiple
-  active VPNs joined with `, `, and solo VPN with no underlying interface (suppressing the fallback
-  gear). `tests/topbar_test.py` additionally checks dark/light resting `pal.focus` vs open-popup
-  `pal.text` colours, unnamed VPN fallback strings, tablet portrait 18 px sizing, and defensive
-  `net.available` and fallback-gear guards.
+  at startup over Wi-Fi and wired (recovering transport kind and Wi-Fi signal level), exclusion of
+  active dummy kill-switch interfaces from wired recovery (with and without an active Wi-Fi uplink),
+  multiple active VPNs joined with `", "`, and solo VPN with no underlying interface (suppressing
+  the fallback gear). `tests/topbar_test.py` additionally checks dark/light resting `pal.focus` vs
+  open-popup `pal.text` colours, unnamed VPN fallback strings, plain-text tooltip rendering for
+  markup-like VPN names, tablet portrait 18 px sizing, and defensive `net.available` and
+  fallback-gear guards.
 * The on-screen keyboard's replies (offscreen, Plasma's D-Bus module, a stand-in KWin on a private
   bus whose `/VirtualKeyboard` and `/Effects` answer after 400 ms; in CI):
 

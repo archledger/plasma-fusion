@@ -219,6 +219,16 @@ Item {
     readonly property color palFocus: pal.focus
     readonly property color palText: pal.text
     readonly property string pillDescription: pillBar.pill.Accessible.description
+    readonly property int plainTextFormat: Text.PlainText
+    function pillToolTipFormat(): int {
+        for (let i = 0; i < pillBar.pill.children.length; ++i) {
+            const c = pillBar.pill.children[i];
+            if (c && c.mainText === "Quick settings" && c.textFormat !== undefined) {
+                return c.textFormat;
+            }
+        }
+        return -1;
+    }
 
     FusionPalette {
         id: pal
@@ -397,6 +407,16 @@ check(evaluated(vpn_icon, "Accessible.name") == "VPN connected",
       "unnamed VPN shield uses generic accessible status")
 desc_unnamed = str(pill_root.property("pillDescription") or "")
 check("VPN: Connected" in desc_unnamed, "unnamed VPN tooltip/description says VPN: Connected")
+
+# Markup-like VPN names stay literal plain text in both tooltip rendering and Accessible.description.
+tip_fmt = QMetaObject.invokeMethod(pill_root, "pillToolTipFormat", Qt.DirectConnection, Q_RETURN_ARG(int))
+check(tip_fmt == int(pill_root.property("plainTextFormat")),
+      "pillToolTip renders subText as Text.PlainText (%d vs %d)" % (tip_fmt, int(pill_root.property("plainTextFormat"))))
+pill_root.setProperty("vpnName", "<b>Work</b>")
+QTest.qWait(60)
+check("VPN: <b>Work</b>" in str(pill_root.property("pillDescription") or ""),
+      "markup-like VPN name stays unescaped in Accessible.description")
+pill_root.setProperty("vpnName", "")
 
 # Tablet posture (including portrait) uses 18 px and keeps the shield visible.
 pill_root.setProperty("tablet", True)
