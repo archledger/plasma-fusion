@@ -672,16 +672,21 @@ PY
   fi
 }
 
-check_repo_key_absent() {
-  local when=$1 key_state
-  key_state=$(vm ssh "$name" "sudo -n true >/dev/null 2>&1 || exit 1; \
-    gpgdir=\$(pacman-conf GPGDir 2>/dev/null | head -n 1); \
+repo_key_state() {
+  vm ssh "$name" "sudo -n true >/dev/null 2>&1 || exit 1; \
+    gpgdir=\$(pacman-conf GPGDir 2>/dev/null) || exit 1; \
+    gpgdir=\$(printf '%s\n' \"\$gpgdir\" | head -n 1); \
     gpgdir=\${gpgdir:-/etc/pacman.d/gnupg}; \
     sudo -n sh -c 'test -d \"\$1\" || exit 1; \
       rc=0; gpg --homedir \"\$1\" --no-permission-warning --no-auto-check-trustdb \
         --batch --list-keys \"\$2\" >/dev/null 2>&1 || rc=\$?; \
       case \$rc in 0) echo present ;; 2) echo absent ;; *) exit \$rc ;; esac' \
-      sh \"\$gpgdir\" '$ARCH_KEY_FPR'") || {
+      sh \"\$gpgdir\" '$ARCH_KEY_FPR'"
+}
+
+check_repo_key_absent() {
+  local when=$1 key_state
+  key_state=$(repo_key_state) || {
     log "FAIL: could not inspect pacman keyring ($when)"
     exit 1
   }
@@ -790,6 +795,11 @@ vm ssh "$name" 'grep -E "^(PRETTY_NAME|ID)=" /etc/os-release; '\
 'grep -h LookAndFeelPackage ~/.config/kdeglobals 2>/dev/null || true' \
   >"$OUT/01-system.txt" 2>&1 || true
 log "system: $(tr '\n' ' ' <"$OUT/01-system.txt")"
+start_theme=$(vm ssh "$name" \
+  'kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage') || {
+  log "FAIL: could not read starting LookAndFeelPackage"
+  exit 1
+}
 
 want "kwin provider at start" "$(cat "$OUT/01-snap/provider.txt")" kwin
 STOCK_KWIN=$(awk '$1 == "kwin" { print $2; exit }' "$OUT/01-snap/packages.txt")
@@ -1103,6 +1113,11 @@ fi
 
 # Step 7: Full restore (fresh) and package-only uninstall (all modes), keeping status_armed=1.
 if [ "$mode" = fresh ]; then
+  key_before_dry=$(repo_key_state) || {
+    log "FAIL: could not inspect pacman keyring before --full-restore dry run"
+    exit 1
+  }
+  want "repository signing key present before --full-restore dry run" "$key_before_dry" present
   log "installer: --full-restore --dry-run"
   fr_dr_rc=0
   insession 'sh ~/install.sh --full-restore --dry-run' >"$OUT/30-restore-dry-run.log" 2>&1 ||
@@ -1123,6 +1138,10 @@ if [ "$mode" = fresh ]; then
     log "FAIL: could not read /etc/pacman.conf after --full-restore dry run"
     exit 1
   }
+  key_after_dry=$(repo_key_state) || {
+    log "FAIL: could not inspect pacman keyring after --full-restore dry run"
+    exit 1
+  }
   same "packages unchanged after --full-restore dry run" \
     30-dry-snap/packages.txt 12-snap/packages.txt
   same "kwin provider unchanged after --full-restore dry run" \
@@ -1130,6 +1149,8 @@ if [ "$mode" = fresh ]; then
   same "pacman.conf unchanged after --full-restore dry run" 30-dry-pacman.conf 12-pacman.conf
   same "restore record unchanged after --full-restore dry run" \
     30-dry-snap/restore-record.txt 12-snap/restore-record.txt
+  want "repository signing key unchanged after --full-restore dry run" \
+    "$key_after_dry" "$key_before_dry"
   phase "the --full-restore dry run"
 
   log "guest: stop Plasma before --full-restore"
@@ -1188,28 +1209,45 @@ if [ "$mode" = fresh ]; then
     exit 1
   }
   status 41-status.log
-  if [ "$fork_up" = "$restored_up" ]; then
-    check_restored_status_common 41-status.log 0
-  else
-    check_restored_status_common 41-status.log 1
+  restored_pf=$(awk '$1 == "plasma-fusion" { print $2; exit }' "$OUT/32-snap/packages.txt")
+  restored_pf_up=$(arch_upstream_of "$restored_pf")
+  setup_ver=$(vm ssh "$name" \
+    'f=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion/setup-version
+     [ -r "$f" ] && cat "$f"') || {
+    log "FAIL: could not read guest setup-version after --full-restore"
+    exit 1
+  }
+  setup_ver=${setup_ver%%$'\n'*}
+  allow_update_note=0
+  if [ -n "$restored_pf_up" ] && [ "$setup_ver" != "$restored_pf_up" ]; then
+    allow_update_note=1
   fi
+  check_restored_status_common 41-status.log "$allow_update_note"
   switched=$(extract_switched_block "$OUT/41-status.log") || {
     log "FAIL: could not read the login check's status (41-status.log)"
     exit 1
   }
-  if [ "$fork_up" = "$restored_up" ]; then
-    want "the login check switched nothing off" "$switched" "  switched off: nothing"
-  else
+  if [ "$fork_up" != "$restored_up" ]; then
     if grep -a -q '^  switched off:$' <<<"$switched" &&
-      grep -a -q $'^    navigation\t' <<<"$switched"; then
+      grep -a -q $'^    navigation\t.*\tkey\tkwinrc\tPlugins\tplasmafusion_navigationEnabled\t=true\t=false\t' \
+        <<<"$switched"; then
       log "  ok   safe mode active before plasma-fusion update"
     else
       log "  FAIL safe mode active before plasma-fusion update ('$switched')"
       bad=1
     fi
+    navigation=$(guest navigation) || {
+      log "FAIL: could not check navigation after the restore"
+      exit 1
+    }
+    want "navigation after the restore" "$navigation" "enabled=false loaded=false"
     phase "safe mode on stock KWin before plasma-fusion update"
-
-    log "installer: plasma-fusion update after KWin upstream change ($fork_up -> $restored_up)"
+  else
+    want "the login check switched nothing off" "$switched" "  switched off: nothing"
+  fi
+  if [ "$fork_up" != "$restored_up" ] || [ "$allow_update_note" = 1 ]; then
+    log "installer: plasma-fusion update after restore (kwin $fork_up -> $restored_up," \
+      "setup $setup_ver -> $restored_pf_up)"
     insession 'plasma-fusion update' >"$OUT/41-user-update.log" 2>&1 || {
       log "FAIL: plasma-fusion update failed after --full-restore"
       tail -n 30 "$OUT/41-user-update.log"
@@ -1297,11 +1335,13 @@ shot 53-after-uninstall || {
   log "FAIL: could not capture post-uninstall screenshot"
   exit 1
 }
-vm ssh "$name" 'grep -h LookAndFeelPackage ~/.config/kdeglobals 2>/dev/null || true' \
-  >"$OUT/53-theme.txt" || {
-  log "FAIL: could not read theme config after uninstall"
+final_theme=$(vm ssh "$name" \
+  'kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage') || {
+  log "FAIL: could not read LookAndFeelPackage after uninstall"
   exit 1
 }
-hasnot "the previous desktop is back" 53-theme.txt 'org\.plasmafusion\.'
+printf 'LookAndFeelPackage=%s\n' "$final_theme" >"$OUT/53-theme.txt"
+hasnot "no Plasma Fusion theme left after uninstall" 53-theme.txt 'org\.plasmafusion\.'
+want "the previous desktop is back" "$final_theme" "$start_theme"
 crashes "after the uninstall"
 phase "the uninstall"

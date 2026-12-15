@@ -366,8 +366,10 @@ status-posting failure, `2` usage or pre-flight refusal (before touching `OUT` o
 - `--status-url URL`: optional `https://` `target_url` attached to posted commit statuses.
 - `--aur-channel public|local`: `fresh` and `switch` modes (default `public`, taking the published
   AUR installer via `lane-env.sh` `PF_PUBLIC=1`, or `local` for served `channels.sh` AUR output;
-  in `fresh` mode, `--aur-channel local` stages only `PKGBUILD` and source tarball into `~/aur`
-  from `http://10.0.2.2:8088/arch/` without touching host `pacman` and runs an unstamped copy of
+  use `--aur-channel local` when a pre-release candidate's `pkgver` is newer than the public AUR
+  package, and keep `public` when AUR already offers the same or newer `pkgver`. In `fresh`
+  mode, `--aur-channel local` stages only `PKGBUILD` and source tarball into `~/aur` from
+  `http://10.0.2.2:8088/arch/` without touching host `pacman` and runs an unstamped copy of
   `scripts/install.sh` with `PLASMA_FUSION_DEV=1` and `PLASMA_FUSION_DEV_AUR_SRC=$HOME/aur` for
   `--full-restore`).
 - Environment: `PF_VM_HOME` (default `~/pf-vm`), `PF_REL` (default `~/pf-rel`),
@@ -482,20 +484,26 @@ cleanup, `--post-status` posts `full-profile/arch` (`success` or `failure` with 
   `32-snap` (`plasma-fusion-full` and `kwin-fusion` removed, `pacman -Qq kwin` == `kwin`, all 7
   stock `pkgrel <= 99` without `set=` `%XDATA%`, AUR rebuild hook and script restored,
   `built-against/navigation` `kwin=` matching restored stock `kwin`, section/key/`full-restore.txt`
-  removed), starts Plasma (`start-plasma` + `wait_plasma`), captures `40-restored-desktop`, checks
-  capabilities, no `FULL_ARCH_WARNING`; when restored stock `kwin` matches the fork's upstream
-  version, `switched off: nothing`, and when upstream differs, safe-mode `navigation` off followed
-  by `insession "plasma-fusion update"` + `relogin` -> `41-restored-updated` /
-  `41-status-updated.log` asserting `switched off: nothing`, with Plasma Fusion's theme intact),
-  and probes stock fallbacks (`42-kwin.log` / `45-kwin.log` idle `navigation` without gesture lock,
+  removed, and signing key unchanged across the dry run), starts Plasma (`start-plasma` +
+  `wait_plasma`), captures `40-restored-desktop`, checks capabilities, no `FULL_ARCH_WARNING`, and
+  allows the `plasma-fusion update` note only when guest `setup-version` differs from installed
+  `plasma-fusion`; when restored stock `kwin` matches fork upstream (`switched off: nothing`,
+  running `plasma-fusion update` if `setup-version` differed) or differs (safe-mode
+  `navigation` off verified via `41-status.log` and `full-guest.sh navigation` before
+  `insession "plasma-fusion update"` + `relogin` -> `41-restored-updated` /
+  `41-status-updated.log` asserting zero notes and `switched off: nothing`), and probes stock
+  fallbacks (`42-kwin.log` / `45-kwin.log` idle `navigation` without gesture lock,
   `43-stock` switcher, `44-stock` tiler refused with `the tiler needs the fork`, zero script errors,
   zero crashes).
 - **In all modes (`fresh`, `switch`, `update`, `live-check`):** runs `plasma-fusion restore`
   in-session (`50-user-restore.log`), stops Plasma (`stop-plasma`), runs stamped `install.sh
-  uninstall --package-only --yes` over SSH (`51-uninstall.log`), verifies `52-snap` (no
-  `plasma-fusion*` packages, stock `kwin`, section/key/`full-restore.txt` removed), starts Plasma
-  (`start-plasma` + `wait_plasma`), and checks `53-after-uninstall` / `53-theme.txt` (previous
-  desktop restored, zero crashes).
+  uninstall --package-only --yes` over SSH (`51-uninstall.log`; `fresh` restores stock `kwin`
+  and clears `full-restore.txt` first so its trailing uninstall tests the stock path, while
+  `switch`, `update`, and `live-check` enter with the full profile installed and exercise
+  `pf-arch-restore --mode uninstall`), verifies `52-snap` (no `plasma-fusion*` packages, stock
+  `kwin`, section/key/`full-restore.txt` removed), starts Plasma (`start-plasma` +
+  `wait_plasma`), and checks `53-after-uninstall` / `53-theme.txt` (starting desktop
+  `LookAndFeelPackage` restored, zero crashes).
 
 ### Offline CI suites and live Arch VM check
 

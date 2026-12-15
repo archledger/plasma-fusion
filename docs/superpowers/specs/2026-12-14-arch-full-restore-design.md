@@ -811,7 +811,10 @@ Replace Step 7 (`fulltest-arch.sh:913-954`) for post-stage-2 sets (which ship
 - In all modes (`fresh`, `switch`, `update`, `live-check`):
   1. Run `plasma-fusion restore` in session.
   2. Stop Plasma over SSH (`stop-plasma`).
-  3. Run stamped `install.sh uninstall --package-only --yes` over SSH.
+  3. Run stamped `install.sh uninstall --package-only --yes` over SSH (`fresh` Step 7 restores
+     stock KWin and cleans up `full-restore.txt` first so its trailing uninstall exercises the
+     stock uninstall path; `switch`, `update`, and `live-check` enter uninstall with the full
+     profile installed and exercise `pf-arch-restore --mode uninstall`).
   4. Verify stock `kwin`, zero `plasma-fusion*` / `kwin-fusion` / `plasma-fusion-full`, section,
      key, and `full-restore.txt` all absent.
   5. Start Plasma (`start-plasma` + `wait_plasma`), verify previous desktop is back and zero

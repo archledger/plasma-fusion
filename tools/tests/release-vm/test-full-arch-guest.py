@@ -1493,6 +1493,7 @@ subprocess.run = _short_pconf_run
         exit_after: dict[str, int],
         always_running: list[str] | None = None,
         systemctl_fail_on: str = "",
+        pgrep_fail_on: dict[str, int] | None = None,
     ) -> tuple[Path, Path, Path]:
         bin_dir.mkdir(parents=True, exist_ok=True)
         bin_dir.chmod(0o755)
@@ -1507,6 +1508,7 @@ subprocess.run = _short_pconf_run
                 "polls": {},
                 "exit_after": exit_after,
                 "always_running": always_running or [],
+                "fail_on": pgrep_fail_on or {},
             }),
             encoding="utf-8",
         )
@@ -1595,6 +1597,8 @@ data = json.loads(state_path.read_text(encoding="utf-8"))
 count = int(data["polls"].get(proc, 0)) + 1
 data["polls"][proc] = count
 state_path.write_text(json.dumps(data), encoding="utf-8")
+if proc in data.get("fail_on", {{}}):
+    sys.exit(int(data["fail_on"][proc]))
 if proc in data["always_running"] or count <= int(data["exit_after"].get(proc, 0)):
     sys.exit(0)
 sys.exit(1)
@@ -1605,7 +1609,7 @@ sys.exit(1)
 
         sleep_sh = bin_dir / "sleep"
         sleep_sh.write_text(
-            f"#!/bin/sh\necho x >> {str(sleep_log)!r}\nexit 0\n",
+            f'#!/bin/sh\nprintf "%s\\n" "$1" >> {str(sleep_log)!r}\nexit 0\n',
             encoding="utf-8",
         )
         sleep_sh.chmod(0o755)
@@ -1698,9 +1702,29 @@ sys.exit(1)
                 )
                 self.assertEqual(res_to.returncode, 1, res_to.stderr + res_to.stdout)
                 self.assertIn("30", res_to.stderr)
-                self.assertGreaterEqual(
-                    len(sleep_log.read_text(encoding="utf-8").splitlines()), 30
+                ticks = sleep_log.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(ticks), 60, ticks)
+                self.assertTrue(all(t == "0.5" for t in ticks), ticks)
+
+        # Runtime errors from pgrep (exit >= 2) propagate instead of reading as "not running".
+        for proc_name in ("kwin_wayland", "kwin_x11", "plasmashell"):
+            with self.subTest(pgrep_error_proc=proc_name):
+                bin_err = self.root / f"plasma-bin-pgrep-err-{proc_name}"
+                state_err = self.root / f"plasma-state-pgrep-err-{proc_name}"
+                _, _, sleep_log_err = self._build_standin_plasma_tools(
+                    bin_err,
+                    state_err,
+                    exit_after={},
+                    pgrep_fail_on={proc_name: 2},
                 )
+                res_pe = self._run(
+                    "stop-plasma",
+                    extra_env={"PATH": f"{bin_err}:/usr/bin:/bin"},
+                    as_unprivileged=True,
+                )
+                self.assertEqual(res_pe.returncode, 1, res_pe.stderr + res_pe.stdout)
+                self.assertIn(f"pgrep -x {proc_name} failed (exit 2)", res_pe.stderr)
+                self.assertFalse(sleep_log_err.exists())
 
         # Argument validation: extra args rejected with exit 2.
         for subcmd in ("stop-plasma", "start-plasma"):

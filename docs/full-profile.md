@@ -100,9 +100,11 @@ archledger/plasma-fusion-full-arch -f promote_set=<N>`).
   `full-profile/fedora` statuses on the set's source commits (the README's "Promoting a candidate"
   says which), each successful and younger than 90 days. Both `fulltest-arch.sh --post-status` and
   `fulltest.sh` (`PF_POST_STATUS=1` with `PF_STATUS_KWIN_COMMIT` and `PF_STATUS_PF_COMMIT`) keep
-  GitHub status posting opt-in. On Arch, `full-lane-tool.py verify-installed` cryptographically
-  verifies the installed packages' signed `%XDATA%` against the candidate's commits before arming
-  `full-profile/arch`; on Fedora, `full-lane-tool.py check-fedora-commits` cross-checks installed
+  GitHub status posting opt-in. On Arch, `full-lane-tool.py` verifies GPG signatures on the
+  repository metadata pre-flight, `pacman` enforces package signature policy (`PackageRequired`)
+  at install time, and `full-lane-tool.py verify-installed` compares the installed packages'
+  recorded `%XDATA%` against the verified manifest before arming `full-profile/arch`; on Fedora,
+  `full-lane-tool.py check-fedora-commits` cross-checks installed
   RPM versions (`VERSION`, `PROJECT_VERSION`, and any snapshot `.git<short>` suffix) against GitHub
   before arming `full-profile/fedora`, with full commit provenance relying on operator Copr
   confirmation because Copr RPM headers do not embed full git commit SHAs. The live `set.json`

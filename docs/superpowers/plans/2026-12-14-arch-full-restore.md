@@ -565,8 +565,11 @@ tested with `dash`, `bash`, and `busybox sh`), Bash (`arch-full-restore.sh`, `fu
       from fork upstream) -> stock fallback probes (navigation idle, switcher, tiler refused,
       zero script errors, zero crashes).
     - All modes (`fresh`, `switch`, `update`, `live-check`): `insession "plasma-fusion restore"`
-      -> `stop-plasma` -> stamped `install.sh uninstall --package-only --yes` -> verify stock
-      `kwin`, zero `plasma-fusion*`/`kwin-fusion`/`plasma-fusion-full`, section/key/record gone ->
+      -> `stop-plasma` -> stamped `install.sh uninstall --package-only --yes` (`fresh` Step 7
+      restores stock `kwin` and clears `full-restore.txt` first, so its trailing uninstall tests
+      the stock uninstall path; `switch`, `update`, and `live-check` enter with the full profile
+      installed and exercise `pf-arch-restore --mode uninstall`) -> verify stock `kwin`, zero
+      `plasma-fusion*`/`kwin-fusion`/`plasma-fusion-full`, section/key/record gone ->
       `start-plasma` + `wait_plasma` -> verify previous desktop restored and zero crashes.
 
 - [ ] **Step 1: Write failing tests for `full-arch-guest`, `fulltest-arch`, and `fulltest`**

@@ -692,11 +692,15 @@ run_root() {
 }
 
 plasma_processes_running() {
-  local proc
+  local proc rc
   for proc in kwin_wayland kwin_x11 plasmashell; do
-    if pgrep -x "$proc" >/dev/null 2>&1; then
-      return 0
-    fi
+    rc=0
+    pgrep -x "$proc" >/dev/null 2>&1 || rc=$?
+    case $rc in
+      0) return 0 ;;
+      1) ;;
+      *) fail "pgrep -x $proc failed (exit $rc)" ;;
+    esac
   done
   return 1
 }

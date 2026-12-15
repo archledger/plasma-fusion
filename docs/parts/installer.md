@@ -539,8 +539,8 @@ keeping absent members absent), `[extra-testing]` and `[kde-unstable]` repositor
 failure leaving host untouched, reordered repositories with identical `.db` digests and snapshot
 drift (helper exit 4 mapped to installer exit 3), missing held targets, prepare conflicts, strict
 prepare verification guards, post-removal commit failures (`-DPF_TEST_HOOKS` with
-`PF_TEST_COMMIT_FAULT=fail_after_remove` / `drop_done_event` on both `--full-restore` and
-`uninstall` with retry verification under `0700`), failed post-commit checks,
+`PF_TEST_COMMIT_FAULT=signal_before_tx`, `fail_after_remove`, or `drop_done_event` on
+`--full-restore` and `uninstall` with `0700` retry checks), failed post-commit checks,
 interrupted Step 5 key deletion and retry, pre-existing `section=present`/`key=present`
 preservation, single-transaction `uninstall --package-only --yes`, `XferCommand` exit-3 refusal,
 and end-to-end Step 1 `pacman -r` + `chroot` `makepkg` (without `devtools`) plus `--sysroot=/host`

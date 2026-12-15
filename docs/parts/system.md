@@ -101,8 +101,9 @@ its system (`tools/tests/packages/`); ci.md.
   with the installed KWin, Fedora's `6.8.4-1.fc44.pf1` and Arch's `6.8.4.pf1-157` both pin
   `6.8.4`. The Arch suffix is removed only for a full set's release (101 or higher) and a
   matching tag (`v6.8.4-pf1` here). A fourth upstream component counts. If the versions differ,
-  a note names both. On Arch, check that KWin and Plasma Fusion come from the same full
-  profile set, or run `install.sh --full-restore` (confirmed Arch sets advise both; case 6a). A pin
+  a note names both. On Arch, check that KWin and Plasma Fusion come from the same full profile
+  set, or log out of Plasma and run `install.sh --full-restore` from a TTY or SSH (confirmed Arch
+  sets advise checking the set or `--full-restore`; case 6a). A pin
   in Arch's form with a full set's `pkgrel` (101 or higher), which only Arch's metapackage writes,
   adds `note: If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a
   matching set.`: the installer's `FULL_ARCH_WARNING` in the same words (installer.md, "On Arch";

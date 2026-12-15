@@ -881,6 +881,7 @@ def write_full_set(manifest, is_update=False):
     state["fork_upstream"] = kwin_ver.split("-", 1)[0].split(".pf", 1)[0]
     state["repo_key_present"] = True
     state["user_theme"] = "fusion"
+    state["setup_version"] = pf_ver.split("-", 1)[0]
     state["qi_blocks"] = qi_blocks
     save_state()
 
@@ -978,6 +979,9 @@ if "--full-restore" in args:
         if fault == "restore-dry-mutates":
             state["packages"].append("plasma-fusion-extra 1.0-1")
             save_state()
+        if fault == "restore-dry-drops-key":
+            state["repo_key_present"] = False
+            save_state()
         sys.stderr.write("[plasma-fusion] Dry run: nothing was changed.\n")
         sys.exit(0)
     if not state.get("plasma_stopped"):
@@ -1025,7 +1029,7 @@ if "--full-restore" in args:
     elif fault == "restore-bad-pkgrel":
         stock_pkg_ver = "0.9.1-103"
     else:
-        stock_pkg_ver = "0.9.1-1"
+        stock_pkg_ver = os.environ.get("FAKE_RESTORED_PF_VER") or "0.9.1-1"
     for name in SEVEN:
         pdir = local_dir / f"{name}-{stock_pkg_ver}"
         pdir.mkdir(parents=True, exist_ok=True)
@@ -1055,6 +1059,7 @@ if "--full-restore" in args:
     state["installed"] = "restored"
     state["restored_kwin"] = restored_kwin
     state["restored_stock_upstream"] = restored_up
+    state["restored_pf_upstream"] = stock_pkg_ver.split(":", 1)[-1].split("-", 1)[0]
 
     libalpm = root / "usr/share/libalpm"
     if fault != "restore-missing-hook":
@@ -1515,6 +1520,12 @@ if "cat /usr/share/plasma-fusion/built-against/navigation" in ssh_str:
         sys.stdout.write(nav_f.read_text(encoding="utf-8"))
     sys.exit(0)
 
+if "setup-version" in ssh_str:
+    if fault == "missing-setup-version":
+        sys.exit(1)
+    print(state.get("setup_version", "0.9.1"))
+    sys.exit(0)
+
 if "--list-keys" in ssh_str:
     if fault == "sudo-key-check-fails":
         sys.stderr.write("sudo: a password is required\n")
@@ -1549,6 +1560,7 @@ if "plasma-fusion update" in ssh_str:
     with (home / "calls").open("a", encoding="utf-8") as fh:
         fh.write("plasma-fusion-update\n")
     state["post_restore_updated"] = True
+    state["setup_version"] = state.get("restored_pf_upstream", state.get("setup_version", "0.9.1"))
     save_state()
     sys.exit(0)
 
@@ -1597,8 +1609,9 @@ if "plasma-fusion status" in ssh_str:
                 "  note: the navigation part was built against 6.8.4, "
                 "KWin is 6.8.5: update or rebuild that package"
             )
-        elif inst == "restored" and fault == "restored-preupdate-note" and not state.get(
-            "post_restore_updated"
+        elif inst == "restored" and not state.get("post_restore_updated") and (
+            state.get("setup_version") != state.get("restored_pf_upstream")
+            or fault == "restored-preupdate-note"
         ):
             print("  note: run 'plasma-fusion update' to apply this version's settings")
         elif inst == "restored" and fault == "restored-updated-note":
@@ -1617,6 +1630,9 @@ if "plasma-fusion status" in ssh_str:
     ):
         if fault == "restored-no-safe-mode":
             print("  switched off: nothing")
+        elif fault == "restored-wrong-nav-row":
+            print("  switched off:")
+            print("    navigation\tupdate\tkey\tkwinrc\tPlugins\totherKey\t=true\t=false\t-")
         else:
             print("  switched off:")
             print(
@@ -1648,13 +1664,38 @@ if "is-active plasma-ksplash.service" in ssh_str:
     print("inactive")
     sys.exit(0)
 
+if "kreadconfig6" in ssh_str and "LookAndFeelPackage" in ssh_str:
+    if fault == "kreadconfig-start-fails" and state.get("installed") == "stock":
+        sys.stderr.write("kreadconfig6: simulated failure\n")
+        sys.exit(1)
+    if state.get("user_theme") == "fusion" or (
+        fault == "theme-kept" and state.get("installed") == "gone"
+    ):
+        print("org.plasmafusion.dark.desktop")
+    elif fault == "wrong-theme" and state.get("installed") == "gone":
+        print("org.kde.breezedark.desktop")
+    else:
+        print("org.kde.breeze.desktop")
+    sys.exit(0)
+
 if "LookAndFeelPackage" in ssh_str:
     if state.get("user_theme") == "fusion" or (
         fault == "theme-kept" and state.get("installed") == "gone"
     ):
         print("LookAndFeelPackage=org.plasmafusion.dark.desktop")
+    elif fault == "wrong-theme" and state.get("installed") == "gone":
+        print("LookAndFeelPackage=org.kde.breezedark.desktop")
     else:
         print("LookAndFeelPackage=org.kde.breeze.desktop")
+    sys.exit(0)
+
+if "full-guest.sh navigation" in ssh_str:
+    if fault == "restored-nav-enabled":
+        print("enabled=true loaded=false")
+    elif fault == "restored-nav-loaded":
+        print("enabled=false loaded=true")
+    else:
+        print("enabled=false loaded=false")
     sys.exit(0)
 
 if "full-guest.sh kwinlog" in ssh_str:
@@ -1858,11 +1899,10 @@ class FulltestArchTest(unittest.TestCase):
 
         (self.home / "guest_installer.py").write_text(GUEST_INSTALLER, encoding="utf-8")
 
-    def _reset_guest_root(self):
+    def _reset_guest_root(self, stock_kwin: str = STOCK_KWIN):
         groot = self.home / "guest-root"
         if groot.exists():
             shutil.rmtree(groot)
-        stock_kwin = os.environ.get("FAKE_STOCK_KWIN") or STOCK_KWIN
         (groot / "etc").mkdir(parents=True)
         (groot / "etc/pacman.conf").write_text(BASE_PACMAN_CONF, encoding="utf-8")
         local_dir = groot / "var/lib/pacman/local"
@@ -2031,7 +2071,8 @@ class FulltestArchTest(unittest.TestCase):
         include_gh: bool = True,
         fallback_dirs: tuple[str, ...] = ("/usr/bin", "/bin"),
     ):
-        groot = self._reset_guest_root()
+        stock_kwin = (env_extra or {}).get("FAKE_STOCK_KWIN", STOCK_KWIN)
+        groot = self._reset_guest_root(stock_kwin=stock_kwin)
         for artifact in ("calls", "gh-calls.jsonl"):
             p = self.home / artifact
             if p.exists():
@@ -2215,6 +2256,7 @@ class FulltestArchTest(unittest.TestCase):
         self.assertNotIn("FAIL", res.stdout)
         self.assertIn("done arch (Arch full profile, fresh)", res.stdout)
         self.assertIn("ok   safe mode active before plasma-fusion update", res.stdout)
+        self.assertIn("ok   navigation after the restore", res.stdout)
         self.assertIn("ok   the login check switched nothing off", res.stdout)
         self.assertIn("ok   navigation: the effect stays idle and says why", res.stdout)
         self.assertIn("plasma-fusion-update", self.calls)
@@ -2227,35 +2269,61 @@ class FulltestArchTest(unittest.TestCase):
         updated_status = (self.home / "results/arch-arch-full/41-status-updated.log").read_text()
         self.assertIn("  switched off: nothing", updated_status)
 
-        # Pre-update 'run plasma-fusion update' note is allowed on 41-status.log when
-        # fork_up != restored_up, while still forbidden on post-update 41-status-updated.log.
-        res_note_ok = self._run_lane(
-            ["arch", "fresh", "--server", url],
+        # Even when fork_up != restored_up, an update note is rejected when setup_version matches
+        # the installed plasma-fusion version.
+        res_unexp_note = self._run_lane(
+            ["arch", "fresh", "--server", url, "--post-status"],
             fault="restored-preupdate-note",
             env_extra={"FAKE_RESTORED_KWIN": "6.8.5-1"},
         )
-        self.assertEqual(res_note_ok.returncode, 0, res_note_ok.stdout + res_note_ok.stderr)
-        self.assertNotIn("FAIL", res_note_ok.stdout)
+        self._assert_overlay_preserved(res_unexp_note)
+        self.assertIn("FAIL status after restore: no note lines", res_unexp_note.stdout)
 
+        # Navigation check faults during differing-upstream safe mode fail and post failure.
+        for nav_fault, want_fail in (
+            ("restored-wrong-nav-row", "FAIL safe mode active before plasma-fusion update"),
+            ("restored-nav-enabled", "FAIL navigation after the restore"),
+            ("restored-nav-loaded", "FAIL navigation after the restore"),
+            ("restored-no-safe-mode", "FAIL safe mode active before plasma-fusion update"),
+        ):
+            with self.subTest(nav_fault=nav_fault):
+                res_nf = self._run_lane(
+                    ["arch", "fresh", "--server", url, "--post-status"],
+                    fault=nav_fault,
+                    env_extra={"FAKE_RESTORED_KWIN": "6.8.5-1"},
+                )
+                self._assert_overlay_preserved(res_nf)
+                self.assertIn(want_fail, res_nf.stdout)
+                posts = self._status_posts()
+                self.assertEqual(len(posts), 3, posts)
+                self.assertTrue(all("state=failure" in p for p in posts), posts)
+
+        # When setup-version != restored plasma-fusion upstream (even with fork_up == restored_up),
+        # the pre-update note is allowed, plasma-fusion update runs, and the note disappears.
+        res_skew_ok = self._run_lane(
+            ["arch", "fresh", "--server", url],
+            env_extra={"FAKE_RESTORED_PF_VER": "0.9.0-1"},
+        )
+        self.assertEqual(res_skew_ok.returncode, 0, res_skew_ok.stdout + res_skew_ok.stderr)
+        self.assertNotIn("FAIL", res_skew_ok.stdout)
+        self.assertIn("plasma-fusion-update", self.calls)
+        self.assertIn(
+            "note: run 'plasma-fusion update' to apply this version's settings",
+            (self.home / "results/arch-arch-full/41-status.log").read_text(),
+        )
+        self.assertNotIn(
+            "run 'plasma-fusion update'",
+            (self.home / "results/arch-arch-full/41-status-updated.log").read_text(),
+        )
+
+        # Same version skew, but note persists after plasma-fusion update -> fails & posts failure.
         res_note_bad = self._run_lane(
             ["arch", "fresh", "--server", url, "--post-status"],
             fault="restored-updated-note",
-            env_extra={"FAKE_RESTORED_KWIN": "6.8.5-1"},
+            env_extra={"FAKE_RESTORED_PF_VER": "0.9.0-1"},
         )
         self._assert_overlay_preserved(res_note_bad)
         self.assertIn("FAIL status after restore: no note lines", res_note_bad.stdout)
-
-        # Missing safe mode on first differing-version login fails and posts failure.
-        res_fail = self._run_lane(
-            ["arch", "fresh", "--server", url, "--post-status"],
-            fault="restored-no-safe-mode",
-            env_extra={"FAKE_RESTORED_KWIN": "6.8.5-1"},
-        )
-        self._assert_overlay_preserved(res_fail)
-        self.assertIn("FAIL safe mode active before plasma-fusion update", res_fail.stdout)
-        posts = self._status_posts()
-        self.assertEqual(len(posts), 3, posts)
-        self.assertTrue(all("state=failure" in p for p in posts), posts)
 
     def test_switch_stays_on_extra_for_aur_handles_debug_and_hides_record(self):
         m = make_manifest(set_num=104, target="testing")
@@ -2716,6 +2784,7 @@ sys.exit(res.returncode)
         # Pre-arming runtime faults stop VM, preserve overlay, and post ZERO statuses.
         pre_arm_faults = (
             "wait",
+            "kreadconfig-start-fails",
             "install-mirror-fail",
             "snapshot-fails",
             "midrun-replace",
@@ -2748,6 +2817,7 @@ sys.exit(res.returncode)
             "switcher-stuck",
             "tiler-missing",
             "restore-dry-mutates",
+            "restore-dry-drops-key",
             "stop-plasma-fails",
             "restore-fails",
             "restore-keeps-kwin-fusion",
@@ -2778,12 +2848,16 @@ sys.exit(res.returncode)
             "uninstall-keeps-debug",
             "uninstall-keeps-kwin-fusion",
             "theme-kept",
+            "wrong-theme",
             "no-desktop-after-uninstall",
             "crash",
             "crash-collector-fail",
         )
         step7_expected = {
             "restore-dry-mutates": "FAIL packages unchanged after --full-restore dry run",
+            "restore-dry-drops-key": (
+                "FAIL repository signing key unchanged after --full-restore dry run"
+            ),
             "stop-plasma-fails": "FAIL: could not stop Plasma before --full-restore",
             "restore-fails": "FAIL: --full-restore failed",
             "restore-keeps-kwin-fusion": "FAIL kwin provider after --full-restore",
@@ -2818,6 +2892,7 @@ sys.exit(res.returncode)
             "uninstall-leaves-key": "FAIL repository signing key removed after uninstall",
             "uninstall-leaves-record": "FAIL no restore record in snapshot after uninstall",
             "theme-kept": "FAIL the previous desktop is back",
+            "wrong-theme": "FAIL the previous desktop is back",
             "no-desktop-after-uninstall": "FAIL: no Plasma session came up",
         }
         cases = [
@@ -2910,6 +2985,28 @@ sys.exit(res.returncode)
         )
         self._assert_overlay_preserved(res_pty)
         self.assertEqual(self._status_posts(), [])
+
+    def test_repo_key_state_propagates_pacman_conf_gpgdir_error(self):
+        script = (HERE / LANE_SCRIPT).read_text(encoding="utf-8")
+        self.assertNotIn("pacman-conf GPGDir 2>/dev/null | head", script)
+        self.assertIn(r"gpgdir=\$(pacman-conf GPGDir 2>/dev/null) || exit 1", script)
+        with tempfile.TemporaryDirectory() as tmp:
+            tbin = Path(tmp)
+            pc = tbin / "pacman-conf"
+            pc.write_text("#!/bin/sh\necho /etc/pacman.d/gnupg\nexit 1\n", encoding="utf-8")
+            pc.chmod(0o755)
+            probe = (
+                "gpgdir=$(pacman-conf GPGDir 2>/dev/null) || exit 1\n"
+                "gpgdir=$(printf '%s\\n' \"$gpgdir\" | head -n 1)\n"
+                "printf '%s\\n' \"$gpgdir\"\n"
+            )
+            res = subprocess.run(
+                ["bash", "-c", probe],
+                env={"PATH": f"{tbin}:/usr/bin:/bin"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 1)
 
 
 if __name__ == "__main__":
