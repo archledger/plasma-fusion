@@ -167,6 +167,26 @@ lo=$(printf "%s\n%s\n" "$v1" "$v2" | sort -V | head -n 1)
 if [ "$lo" = "$v1" ]; then echo -1; else echo 1; fi'
 fake pgrep "$LOGLINE
 [ -n \"\${FAKE_PLASMA_PROCS:-}\" ]"
+fake systemctl 'if [ "$1" = is-active ]; then
+  case ",${FAKE_ACTIVE_DMS:-}," in *",$3,"*) exit 0 ;; *) exit 1 ;; esac
+fi
+'"$LOGLINE"'
+exit ${FAKE_SYSTEMCTL_RC:-0}'
+fake loginctl 'case $1 in
+  list-sessions) [ -r "${FAKE_LOGINCTL_SESSIONS_FILE:-}" ] && cat "$FAKE_LOGINCTL_SESSIONS_FILE"; exit 0 ;;
+  show-session) [ -r "${FAKE_LOGINCTL_INFO_FILE:-}" ] && cat "$FAKE_LOGINCTL_INFO_FILE"; exit 0 ;;
+esac
+'"$LOGLINE"'
+exit 0'
+fake gpg 'if [ -n "${FAKE_GPG_MODE:-}" ] && case " $* " in *" --list-keys "*) true ;; *) false ;; esac; then
+  if [ "$FAKE_GPG_MODE" = err ]; then exit 1; fi
+  if [ "$FAKE_GPG_MODE" = err_after_first ]; then
+    n=$(( $(cat "$FAKE_LOG.gpg" 2>/dev/null || echo 0) + 1 ))
+    echo "$n" >"$FAKE_LOG.gpg"
+    [ "$n" = 1 ] && exit 0 || exit 1
+  fi
+fi
+exec /usr/bin/gpg "$@"'
 fake dpkg-query "$LOGLINE
 for a; do n=\$a; done; set -- \"\$n\"; $LOOKUP
 [ -n \"\$v\" ] || exit 1
@@ -188,6 +208,12 @@ INSTALLS='mkdir -p "$FAKE_BIN" && printf "#!/bin/sh\nprintf \"%%s\\\\n\" \"plasm
 fake sudo "[ \"\$1\" = -v ] && exit 0
 $LOGLINE
 [ -z \"\${FAKE_SUDO_NO_CAT:-}\" ] || [ \"\$1\" != cat ] || { echo 'Sorry, user is not allowed to execute cat' >&2; exit 1; }
+if [ -n \"\${FAKE_SUDO_FAIL_SYNC_RM:-}\" ] && [ \"\$1\" = rm ]; then
+  case \" \$* \" in */sync/*) echo 'rm: permission denied' >&2; exit 1 ;; esac
+fi
+if [ -n \"\${FAKE_EDIT_CONF_ON_TEE:-}\" ] && [ \"\$1\" = tee ]; then
+  printf '# concurrent edit\n' >>\"\$FAKE_EDIT_CONF_ON_TEE\"
+fi
 [ -n \"\${FAKE_ROOT_DIR:-}\" ] || exec \"\$@\"
 chmod 700 \"\$FAKE_ROOT_DIR\"
 \"\$@\"
@@ -306,7 +332,7 @@ run() {
   # An installed Plasma Fusion has its command.
   case " ${VERSIONS:-} " in *" plasma-fusion="*) FAKE_BIN=$FB FAKE_LOG=$CASE/log sh -c "$INSTALLS" ;; esac
   : >"$CASE/log"
-  rm -f "$CASE/log.updates"
+  rm -f "$CASE/log.updates" "$CASE/log.gpg"
   OUT=$(env -i HOME="$CASE/home" PATH="$FB:/usr/bin:/bin" FAKE_BIN="$FB" FAKE_LOG="$CASE/log" FAKE_ROOT="$CASE/root" \
     FAKE_VERSIONS="${VERSIONS:-}" FAKE_FEDORA="${FEDORA:-}" FAKE_KWIN_RUNNING="${KWIN_RUNNING:-}" FAKE_APT_SIM="${APT_SIM:-}" FAKE_APT_SIM_RC="${APT_SIM_RC:-0}" FAKE_APT_SIM_ERR="${APT_SIM_ERR:-}" \
     FAKE_LOCKS="${LOCKS:-}" FAKE_KWIN_FULL="${KWIN_FULL:-}" FAKE_KWIN_STOCK="${KWIN_STOCK:-}" FAKE_PROVIDES="${PROVIDES:-}" \
@@ -333,7 +359,7 @@ same_file() { [ "$(sha256sum <"$1")" = "$(sha256sum <"$2")" ]; }
 no_change() { ! grep -qE '^(sudo|dnf|apt-get|add-apt-repository|yay|paru|makepkg|plasma-fusion|pacman-key) ' <<<"$LOG"; }
 
 FED="rpm sudo dnf busctl id"
-AUR="pacman pacman-conf pacman-key vercmp pgrep sudo yay busctl id"
+AUR="pacman pacman-conf pacman-key vercmp pgrep systemctl loginctl gpg sudo yay busctl id"
 DEB="dpkg-query dpkg-deb dpkg sudo apt-get add-apt-repository busctl id"
 P675="plasma-workspace=6.7.5 kwin=6.7.5"
 
@@ -1110,9 +1136,11 @@ for SHNAME in "${shells[@]}"; do
   S68="PLASMA_FUSION_DEV_SERIES=6.8"
   ARCHCONF=$CASE/root/etc/pacman.conf
   ARCHREC=$CASE/root/var/lib/plasma-fusion/full-restore.txt
-  plant_arch_conf() { # [SECTION]
+  plant_arch_conf() { # [SECTION] [SERVER]
     local sec=${1:-plasma-fusion-full}
-    mkdir -p "$CASE/root/etc"
+    local srv=${2:-https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download}
+    mkdir -p "$CASE/root/etc" "$CASE/root/etc/pacman.d/gnupg"
+    chmod 700 "$CASE/root/etc/pacman.d/gnupg"
     cat >"$ARCHCONF" <<EOF
 [options]
 # [plasma-fusion-full] comment in options to preserve
@@ -1120,7 +1148,7 @@ HoldPkg = pacman glibc
 
 # [$sec] comment above section to preserve
 [$sec]
-Server = https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download
+Server = $srv
 
 [core]
 Server = https://mirror.example/core
@@ -1367,28 +1395,30 @@ EOF
   fi
 
   # Stage 2: Step 5 in-place section removal + keyring cleanup + record deletion last (end-to-end).
-  ARCHFULL2="plasma-workspace=6.8.4 plasma-fusion=+0.9.1-157 plasma-fusion-decoration=+0.9.1-157 plasma-fusion-settings=+0.9.1-157 plasma-fusion-navigation=+0.9.1-157 plasma-fusion-quicklook=+0.9.1-157 plasma-fusion-copytext=+0.9.1-157 plasma-fusion-style=+0.9.1-157 plasma-fusion-full=+0.9.1-157 kwin-fusion=+6.8.4.pf1-157"
-  plant_arch_conf plasma-fusion-full
-  plant_arch_rec plasma-fusion-full "$TEST_FP"
-  cp "$ARCHCONF" "$CASE/archconf.before_oldpv"
-  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
-    EXTRA_ENV="FAKE_BUILD_PKGVER=0.9.0-1 PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper PLASMA_FUSION_DEV_ARCH_STOP_HOOK=$CASE/fake-stop-hook" \
-    run "$sh" $AUR -- --full-restore --yes
-  expect "older staged AUR pkgver (0.9.0-1 < 0.9.1-157) refuses exit 3 before Plasma stop" [ "$RC" = 3 ]
-  expect "  naming the older package" has_out "staged AUR stock packages are older"
-  expect "  without stopping Plasma or invoking pf-arch-restore" bash -c '! grep -qE "^(stop-hook|pf-arch-restore) " <<<"$0"' "$LOG"
-  expect "  keeping pacman.conf and full-restore.txt untouched" bash -c '[ "$(sha256sum <"$0")" = "$(sha256sum <"$1")" ] && [ -s "$2" ]' "$ARCHCONF" "$CASE/archconf.before_oldpv" "$ARCHREC"
-
-  ARCH_GPG=$CASE/root/etc/pacman.d/gnupg
-  rm -rf "$ARCH_GPG" && mkdir -p "$ARCH_GPG" && chmod 700 "$ARCH_GPG"
-  gpg --homedir "$ARCH_GPG" --batch --import "$BASE/test-key.asc" >/dev/null 2>&1
-  printf '0\n' >"$CASE/plasma-state"
   cat >"$CASE/plasma-toggle-check" <<'EOF'
 #!/bin/sh
 [ -e "$CASE_STOP_FLAG" ] && exit 0
 exit 1
 EOF
   chmod +x "$CASE/plasma-toggle-check"
+  ARCHFULL2="plasma-workspace=6.8.4 plasma-fusion=+0.9.1-157 plasma-fusion-decoration=+0.9.1-157 plasma-fusion-settings=+0.9.1-157 plasma-fusion-navigation=+0.9.1-157 plasma-fusion-quicklook=+0.9.1-157 plasma-fusion-copytext=+0.9.1-157 plasma-fusion-style=+0.9.1-157 plasma-fusion-full=+0.9.1-157 kwin-fusion=+6.8.4.pf1-157"
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  cp "$ARCHCONF" "$CASE/archconf.before_oldpv"
+  : >"$CASE/plasma-running-flag"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="CASE_STOP_FLAG=$CASE/plasma-running-flag FAKE_BUILD_PKGVER=0.9.0-1 PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper PLASMA_FUSION_DEV_ARCH_PLASMA_CHECK=$CASE/plasma-toggle-check PLASMA_FUSION_DEV_ARCH_STOP_HOOK=$CASE/fake-stop-hook" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "older staged AUR pkgver (0.9.0-1 < 0.9.1-157) refuses exit 3 before Plasma stop" [ "$RC" = 3 ]
+  expect "  naming the older package" has_out "staged AUR stock packages are older"
+  expect "  leaving Plasma running flag untouched" [ -e "$CASE/plasma-running-flag" ]
+  expect "  without stopping Plasma or invoking pf-arch-restore" bash -c '! grep -qE "^(stop-hook$|pf-arch-restore )" <<<"$0"' "$LOG"
+  expect "  keeping pacman.conf and full-restore.txt untouched" bash -c '[ "$(sha256sum <"$0")" = "$(sha256sum <"$1")" ] && [ -s "$2" ]' "$ARCHCONF" "$CASE/archconf.before_oldpv" "$ARCHREC"
+
+  ARCH_GPG=$CASE/root/etc/pacman.d/gnupg
+  rm -rf "$ARCH_GPG" && mkdir -p "$ARCH_GPG" && chmod 700 "$ARCH_GPG"
+  gpg --homedir "$ARCH_GPG" --batch --import "$BASE/test-key.asc" >/dev/null 2>&1
+  printf '0\n' >"$CASE/plasma-state"
   : >"$CASE/plasma-running-flag"
   SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
     EXTRA_ENV="CASE_STOP_FLAG=$CASE/plasma-running-flag FAKE_GPGDIR=$ARCH_GPG PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper PLASMA_FUSION_DEV_ARCH_PLASMA_CHECK=$CASE/plasma-toggle-check PLASMA_FUSION_DEV_ARCH_STOP_HOOK=$CASE/fake-stop-hook" \
@@ -1420,8 +1450,91 @@ EOF
     EXTRA_ENV="FAKE_HELPER_RC=4 PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
     run "$sh" $AUR -- --full-restore --yes
   expect "pf-arch-restore exit 4 maps to install.sh exit 3" [ "$RC" = 3 ]
-  expect "  saying Nothing was changed" has_out "Nothing was changed."
+  expect "  distinguishing unchanged packages from host state" has_out "no packages were changed"
   expect "  keeping pacman.conf and full-restore.txt intact" bash -c '[ "$(sha256sum <"$0")" = "$(sha256sum <"$1")" ] && [ -s "$2" ]' "$ARCHCONF" "$CASE/archconf.before_bad" "$ARCHREC"
+
+  # Stage 2: arch_stop_plasma stops active display managers even with no Plasma process running,
+  # while leaving getty@tty1.service untouched on a plain text TTY1 session.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  printf '1 1000 tester tty1\n' >"$CASE/lc-sessions"
+  printf 'Type=tty\nDesktop=\nTTY=tty1\nClass=user\n' >"$CASE/lc-info"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_ACTIVE_DMS=sddm.service,getty@tty1.service FAKE_LOGINCTL_SESSIONS_FILE=$CASE/lc-sessions FAKE_LOGINCTL_INFO_FILE=$CASE/lc-info PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "idle active sddm.service is stopped even without Plasma processes" \
+    bash -c '[ "$1" = 0 ] && grep -qx "systemctl stop sddm.service" <<<"$0"' "$LOG" "$RC"
+  expect "  leaving getty@tty1.service untouched for plain text TTY1" \
+    bash -c '! grep -q "getty@tty1.service" <<<"$0"' "$LOG"
+  rm -f "$CASE/lc-sessions" "$CASE/lc-info"
+
+  # Stage 2: Step 5 concurrent pacman.conf edit, Server mismatch, sync DB rm failure, and gpg inspection errors preserve full-restore.txt.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" \
+    EXTRA_ENV="FAKE_EDIT_CONF_ON_TEE=$ARCHCONF" run "$sh" $AUR -- --full-restore --yes
+  expect "Step 5 concurrent pacman.conf edit keeps section and full-restore.txt" \
+    bash -c '[ "$1" = 1 ] && grep -qF "changed concurrently" <<<"$0" && grep -q "^\[plasma-fusion-full\]" "$2" && grep -qF "# concurrent edit" "$2" && [ -s "$3" ]' "$OUT" "$RC" "$ARCHCONF" "$ARCHREC"
+
+  plant_arch_conf plasma-fusion-full https://mirror.example/unrelated
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  cp "$ARCHCONF" "$CASE/archconf.before_mismatch"
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" run "$sh" $AUR -- --full-restore --yes
+  expect "Step 5 refuses deleting recorded section when live Server is non-full" \
+    bash -c '[ "$1" = 1 ] && grep -qF "does not point to a Plasma Fusion full repository" <<<"$0" && [ -s "$2" ]' "$OUT" "$RC" "$ARCHREC"
+  expect "  leaving pacman.conf untouched" same_file "$ARCHCONF" "$CASE/archconf.before_mismatch"
+  rm -f "$CASE/archconf.before_mismatch"
+
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full-candidates "$TEST_FP"
+  mkdir -p "$CASE/root/var/lib/pacman/sync"
+  : >"$CASE/root/var/lib/pacman/sync/plasma-fusion-full-candidates.db"
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" \
+    EXTRA_ENV="FAKE_SUDO_FAIL_SYNC_RM=1" run "$sh" $AUR -- --full-restore --yes
+  expect "Step 5 sync DB removal failure preserves full-restore.txt" \
+    bash -c '[ "$1" = 1 ] && [ -s "$2" ]' "$OUT" "$RC" "$ARCHREC"
+  rm -f "$CASE/root/var/lib/pacman/sync/plasma-fusion-full-candidates.db"
+
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  rm -rf "$ARCH_GPG"
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" run "$sh" $AUR -- --full-restore --yes
+  expect "Step 5 missing keyring directory stops exit 1 keeping full-restore.txt" \
+    bash -c '[ "$1" = 1 ] && grep -qF "could not inspect repository keyring" <<<"$0" && [ -s "$2" ]' "$OUT" "$RC" "$ARCHREC"
+
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" EXTRA_ENV="FAKE_GPG_MODE=err" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "Step 5 pre-delete gpg inspection error stops exit 1 keeping full-restore.txt" \
+    bash -c '[ "$1" = 1 ] && grep -qF "could not inspect repository keyring" <<<"$0" && [ -s "$2" ]' "$OUT" "$RC" "$ARCHREC"
+
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" EXTRA_ENV="FAKE_GPG_MODE=err_after_first" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "Step 5 post-delete gpg inspection error stops exit 1 keeping full-restore.txt" \
+    bash -c '[ "$1" = 1 ] && grep -qF "failed to delete or re-verify repository key" <<<"$0" && [ -s "$2" ]' "$OUT" "$RC" "$ARCHREC"
+
+  # Stage 2: pending cleanup retry branches enforce arch_in_graphical_session after --dry-run and before consent.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" \
+    run "$sh" $AUR -- --full-restore --dry-run
+  expect "pending restore cleanup --dry-run inside Plasma still exits 0" [ "$RC" = 0 ]
+  VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "pending restore cleanup inside Plasma refuses exit 3 before consent/sudo" \
+    bash -c '[ "$1" = 3 ] && grep -qF "TTY" <<<"$0"' "$OUT" "$RC"
+  expect "  without calling sudo" no_change
+  VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" \
+    run "$sh" $AUR -- uninstall --dry-run
+  expect "pending uninstall cleanup --dry-run inside Plasma still exits 0" [ "$RC" = 0 ]
+  VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" \
+    run "$sh" $AUR -- uninstall --yes
+  expect "pending uninstall cleanup inside Plasma refuses exit 3 before consent/sudo" \
+    bash -c '[ "$1" = 3 ] && grep -qF "TTY" <<<"$0"' "$OUT" "$RC"
+  expect "  without calling sudo" no_change
 
   # Stage 2: full-Arch uninstall --package-only --yes + pending-record cleanup on uninstall --yes.
   plant_arch_conf plasma-fusion-full
@@ -1480,6 +1593,11 @@ EOF
       EXTRA_ENV=$S68 run "$sh" $AUR -- uninstall --dry-run
     expect "healthy stock Arch with 0700 dir and no record keeps stock uninstall --dry-run sudo-free" \
       bash -c '[ "$1" = 0 ] && ! grep -q "^sudo " <<<"$0"' "$LOG" "$RC"
+    SESSION='' EXTRA_ENV="FAKE_ROOT_DIR=$RECDIR" \
+      VERSIONS="plasma-workspace=6.9.0 kwin=6.9.0 plasma-fusion=0.9.1" \
+      run "$sh" $AUR -- uninstall --package-only --yes
+    expect "healthy stock Arch with 0700 dir and no record still enforces Plasma gate on real uninstall" \
+      bash -c '[ "$1" = 3 ] && grep -qF "newer than Plasma Fusion" <<<"$0" && ! grep -q -- "-Rns" <<<"$2"' "$OUT" "$RC" "$LOG"
     chmod 755 "$RECDIR"
   fi
 
@@ -1495,6 +1613,20 @@ EOF
   expect "  without running pacman -Rns" bash -c '! grep -q -- "-Rns" <<<"$0"' "$LOG"
   expect "  keeping full-restore.txt and [plasma-fusion-full] intact" \
     bash -c '[ -s "$0" ] && grep -q "^\[plasma-fusion-full\]" "$1"' "$ARCHREC" "$ARCHCONF"
+  if [ "$(id -u)" = 0 ]; then
+    echo "SKIP $SHNAME: Arch 0700 hidden pending --full-restore uninstall check (the tests run as root)"
+  else
+    RECDIR=$CASE/root/var/lib/plasma-fusion
+    chmod 000 "$RECDIR"
+    SESSION='' EXTRA_ENV="FAKE_ROOT_DIR=$RECDIR" VERSIONS=$ARCHSTOCK7 \
+      run "$sh" $AUR -- uninstall --package-only --yes
+    expect "hidden 0700 pending --full-restore record under stock uninstall refuses exit 3" [ "$RC" = 3 ]
+    expect "  instructing user to finish --full-restore first" has_out "install.sh --full-restore"
+    expect "  without running pacman -Rns" bash -c '! grep -q -- "-Rns" <<<"$0"' "$LOG"
+    chmod 755 "$RECDIR"
+    expect "  keeping hidden full-restore.txt and [plasma-fusion-full] intact" \
+      bash -c '[ -s "$0" ] && grep -q "^\[plasma-fusion-full\]" "$1"' "$ARCHREC" "$ARCHCONF"
+  fi
   rm -rf "$CASE/root/usr/share/plasma-fusion"
 
   # Stage 2: interrupted Step 5 retry keeps recorded section_name when already removed even if another full section exists.
@@ -1522,7 +1654,7 @@ exit 0
 EOF
   chmod +x "$CASE/evil-arch-hook"
   rm -f "$CASE/evil-arch-ran"
-  ALL_TOOLS="rpm sudo dnf pacman pacman-conf pacman-key vercmp pgrep dpkg-query dpkg-deb dpkg apt-get add-apt-repository yay busctl id"
+  ALL_TOOLS="rpm sudo dnf pacman pacman-conf pacman-key vercmp pgrep systemctl loginctl gpg dpkg-query dpkg-deb dpkg apt-get add-apt-repository yay busctl id"
   ARCH_HOOK_ENV="EVIL_MARK=$CASE/evil-arch-ran PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/evil-arch-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/evil-arch-hook PLASMA_FUSION_DEV_ARCH_RESTORE_SRC=$CASE/evil-arch-hook PLASMA_FUSION_DEV_ARCH_PLASMA_CHECK=$CASE/evil-arch-hook PLASMA_FUSION_DEV_ARCH_STOP_HOOK=$CASE/evil-arch-hook DEV_ARCH_BUILD_HOOK=$CASE/evil-arch-hook DEV_ARCH_PLASMA_CHECK=$CASE/evil-arch-hook"
   DEV='' SCRIPT=$STAMPED_ARCH EXTRA_ENV="$ARCH_HOOK_ENV" run "$sh" $ALL_TOOLS -- --full-restore --dry-run
   expect "stamped installer ignores PLASMA_FUSION_DEV_ARCH_* on --full-restore --dry-run" bash -c '[ ! -e "$0" ] && ! grep -qE "evil-arch-hook|test mode" <<<"$1$2"' "$CASE/evil-arch-ran" "$OUT" "$LOG"

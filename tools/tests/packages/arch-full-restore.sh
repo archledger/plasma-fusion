@@ -655,7 +655,7 @@ check_version_drift_under_lock_refused() {
   build_hook_manifest s6 core extra multilib
   inst "$W/o6" --full-restore --yes
   rc 3 "$W/o6" || return 1
-  said "$W/o6" "Nothing was changed."
+  said "$W/o6" "no packages were changed"
   [ "$(pacman -Q plasma-fusion 2>/dev/null || true)" = "plasma-fusion 0.9.2-158" ] ||
     fail "plasma-fusion changed after lock refusal: $(pacman -Q plasma-fusion 2>&1)"
   [ "$(pacman -Qq kwin 2>/dev/null || true)" = kwin-fusion ] ||
@@ -731,7 +731,7 @@ EOF
   packages >"$W/p9"
   inst "$W/o9" --full-restore --yes
   rc 3 "$W/o9" || return 1
-  said "$W/o9" "repository snapshots or repository order changed" "Nothing was changed."
+  said "$W/o9" "repository snapshots or repository order changed" "no packages were changed"
   packages | diff -u "$W/p9" - >&2 || fail "packages changed on repo reorder"
   assert_recovery_intact
 
@@ -769,7 +769,7 @@ EOF
   packages >"$W/p10"
   inst "$W/o10" --full-restore --yes
   rc 3 "$W/o10" || return 1
-  said "$W/o10" "repository snapshots or repository order changed" "Nothing was changed."
+  said "$W/o10" "repository snapshots or repository order changed" "no packages were changed"
   packages | diff -u "$W/p10" - >&2 || fail "packages changed on snapshot drift"
   assert_recovery_intact
 
@@ -826,7 +826,7 @@ check_prepare_verification_guards() {
   packages >"$W/p13a"
   inst "$W/o13a" --full-restore --yes
   rc 3 "$W/o13a" || return 1
-  said "$W/o13a" "blocked by IgnorePkg" "Nothing was changed."
+  said "$W/o13a" "blocked by IgnorePkg" "no packages were changed"
   packages | diff -u "$W/p13a" - >&2 || fail "packages changed under IgnorePkg"
   assert_recovery_intact
 
@@ -933,6 +933,26 @@ check_commit_failure_after_removal_and_missing_done() {
   rc 1 "$W/o14b" || return 1
   said "$W/o14b" "ALPM_EVENT_TRANSACTION_DONE" "Do NOT start Plasma"
   assert_recovery_intact
+
+  # (c) Signal caught during STATE_PREPARED (integrity check and fileconflicts check) aborts
+  #     before any package is modified, keeping kwin-fusion and plasma-fusion-full installed.
+  printf '#!/bin/sh\nexec env PF_TEST_COMMIT_FAULT=signal_before_tx "%s" "$@"\n' \
+    "$HELPER_HOOKS" >"$W/helper-signal-before-tx"
+  printf '#!/bin/sh\nexec env PF_TEST_COMMIT_FAULT=signal_before_tx_fileconflicts "%s" "$@"\n' \
+    "$HELPER_HOOKS" >"$W/helper-signal-before-tx-fc"
+  chmod 755 "$W/helper-signal-before-tx" "$W/helper-signal-before-tx-fc"
+  for tag_helper in "s14c:$W/helper-signal-before-tx" "s14d:$W/helper-signal-before-tx-fc"; do
+    local tag=${tag_helper%%:*} hbin=${tag_helper#*:}
+    reset_full || return 1
+    packages >"$W/p-$tag"
+    HELPER_BIN=$hbin inst "$W/o-$tag" --full-restore --yes
+    rc 1 "$W/o-$tag" || return 1
+    said "$W/o-$tag" "interrupted by signal" "Do NOT start Plasma"
+    packages | diff -u "$W/p-$tag" - >&2 || fail "$tag modified packages on pre-tx signal"
+    pacman -Q kwin-fusion >/dev/null 2>&1 || fail "$tag removed kwin-fusion"
+    pacman -Q plasma-fusion-full >/dev/null 2>&1 || fail "$tag removed plasma-fusion-full"
+    assert_recovery_intact
+  done
 }
 
 # 15. Failed Step 5 post-commit check keeps section, key, and full-restore.txt intact (both via
@@ -976,6 +996,17 @@ check_interrupted_cleanup_and_retry() {
   rc 0 "$W/o16-dry" || return 1
   said "$W/o16-dry" "root-only"
   [ ! -s "$SPY" ] || fail "--dry-run invoked pacman-key"
+
+  # Hidden 0700 pending --full-restore record must refuse stock uninstall exit 3 without removing
+  # the seven restored stock packages or deleting full-restore.txt.
+  inst "$W/o16-uninstall-hidden" uninstall --package-only --yes
+  rc 3 "$W/o16-uninstall-hidden" || return 1
+  said "$W/o16-uninstall-hidden" "install.sh --full-restore"
+  assert_stock_restored 6.9.0-1 0.9.1-1
+  key_present
+  chmod 755 /var/lib/plasma-fusion
+  [ -s "$RECORD" ] || fail "hidden pending uninstall deleted full-restore.txt"
+  chmod 700 /var/lib/plasma-fusion
 
   inst "$W/o16b" --full-restore --yes
   chmod 755 /var/lib/plasma-fusion
@@ -1077,6 +1108,17 @@ check_full_arch_uninstall_single_transaction() {
   tx_after=$(grep -c 'transaction started' /var/log/pacman.log || true)
   [ "$tx_after" = "$tx_before" ] ||
     fail "retry uninstall ran unexpected pacman transaction ($tx_before -> $tx_after)"
+
+  # (c) Commit returns 0 without ALPM_EVENT_TRANSACTION_DONE on uninstall -> exits 1 and keeps
+  #     recovery state intact.
+  printf '#!/bin/sh\nexec env PF_TEST_COMMIT_FAULT=drop_done_event "%s" "$@"\n' \
+    "$HELPER_HOOKS" >"$W/helper-drop-done"
+  chmod 755 "$W/helper-drop-done"
+  reset_full || return 1
+  HELPER_BIN=$W/helper-drop-done inst "$W/o18c" uninstall --package-only --yes
+  rc 1 "$W/o18c" || return 1
+  said "$W/o18c" "ALPM_EVENT_TRANSACTION_DONE" "Do NOT start Plasma"
+  assert_recovery_intact
 }
 
 # 19. Real Step 1 (pacman -r + chroot makepkg of minimal 7-split fixture PKGBUILD against file://

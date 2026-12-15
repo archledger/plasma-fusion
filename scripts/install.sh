@@ -807,7 +807,12 @@ arch_resolve_restore_target() { # MODE: dry | run
   if [ "$RESTORE_HAS_ARCH_RECORD" = 1 ]; then
     if [ "$_ar_rec_sec_state" = added ]; then
       if [ -n "$_ar_rec_sec" ] && [ "$RESTORE_SECTION" = "$_ar_rec_sec" ]; then
-        RESTORE_SECTION_MANAGED=added
+        if ! printf '%s\n' "$_ar_repos" | grep -qxF -- "$_ar_rec_sec" ||
+           arch_server_is_full "$_ar_rsrv"; then
+          RESTORE_SECTION_MANAGED=added
+        else
+          RESTORE_SECTION_MANAGED=mismatch
+        fi
       elif arch_is_known_full_section "$RESTORE_SECTION" && arch_server_is_full "$_ar_rsrv"; then
         RESTORE_SECTION_MANAGED=added
       fi
@@ -841,14 +846,23 @@ arch_in_graphical_session() {
 }
 
 arch_stop_plasma() {
-  arch_plasma_running || return 0
-  say "stopping Plasma before changing KWin (Plasma stays stopped through verification and cleanup)"
   if [ -n "$DEV_ARCH_STOP_HOOK" ]; then
+    arch_plasma_running || return 0
+    say "stopping Plasma before changing KWin (Plasma stays stopped through verification and cleanup)"
     "$DEV_ARCH_STOP_HOOK" || die "Plasma stop hook failed; nothing on the host was changed."
   else
+    _sp_running=0
+    if arch_plasma_running; then
+      _sp_running=1
+      say "stopping Plasma before changing KWin (Plasma stays stopped through verification and cleanup)"
+    fi
     if has systemctl; then
       for _dm in sddm plasmalogin plasma-login-manager display-manager; do
-        if $SUDO systemctl is-active --quiet "$_dm.service" 2>/dev/null; then
+        if systemctl is-active --quiet "$_dm.service" 2>/dev/null; then
+          if [ "$_sp_running" = 0 ]; then
+            _sp_running=1
+            say "stopping active display manager before changing KWin (stays stopped through verification and cleanup)"
+          fi
           $SUDO systemctl stop "$_dm.service" >/dev/null 2>&1 || true
         fi
       done
@@ -865,13 +879,17 @@ arch_stop_plasma() {
             if [ "$_stty" = tty1 ] && has systemctl; then
               case "$_sdesk:$_sclass" in
                 *KDE* | *plasma* | *Plasma* | *:user)
-                  if $SUDO systemctl is-active --quiet getty@tty1.service 2>/dev/null; then
+                  if systemctl is-active --quiet getty@tty1.service 2>/dev/null; then
                     $SUDO systemctl stop getty@tty1.service >/dev/null 2>&1 || true
                   fi ;;
               esac
             fi
             case $_sdesk in
               *KDE* | *plasma* | *Plasma*)
+                if [ "$_sp_running" = 0 ]; then
+                  _sp_running=1
+                  say "stopping Plasma before changing KWin (Plasma stays stopped through verification and cleanup)"
+                fi
                 $SUDO loginctl terminate-session "$_sid" >/dev/null 2>&1 || true ;;
             esac ;;
         esac
@@ -1148,33 +1166,51 @@ EOF
 
 arch_chroot_run_as_builder() { # SCRIPT
   _cb_script=$1
+  _cb_prep='(id -u builder >/dev/null 2>&1 || useradd -M -d /home/builder builder) && mkdir -p /home/builder && chown -R builder:builder /home/builder /build'
   if has systemd-nspawn &&
      $SUDO systemd-nspawn --quiet --register=no --keep-unit -D "$CHROOT" /bin/true >/dev/null 2>&1; then
     $SUDO systemd-nspawn --quiet --register=no --keep-unit -D "$CHROOT" \
-      /bin/sh -c 'id -u builder >/dev/null 2>&1 || useradd -m builder; chown -R builder:builder /build' ||
+      /bin/sh -c "$_cb_prep" ||
       die "failed to prepare builder user in clean chroot."
     $SUDO systemd-nspawn --quiet --register=no --keep-unit -D "$CHROOT" --as-pid2 --user=builder \
       /bin/sh -c "$_cb_script" || die "stock AUR package build failed inside clean chroot."
   elif arch_chroot_mount_vfs; then
     _cb_rc=0
-    $SUDO chroot "$CHROOT" /bin/sh -c \
-      'id -u builder >/dev/null 2>&1 || useradd -m builder; chown -R builder:builder /build' &&
-      $SUDO chroot "$CHROOT" runuser -u builder -- /bin/sh -c "$_cb_script" || _cb_rc=$?
+    if $SUDO chroot "$CHROOT" /bin/sh -c "$_cb_prep"; then
+      _b_uid=$($SUDO chroot "$CHROOT" id -u builder)
+      _b_gid=$($SUDO chroot "$CHROOT" id -g builder)
+      if $SUDO chroot "$CHROOT" /bin/sh -c 'command -v setpriv >/dev/null 2>&1'; then
+        $SUDO chroot "$CHROOT" setpriv --reuid="$_b_uid" --regid="$_b_gid" --init-groups \
+          -- /bin/sh -c "$_cb_script" || _cb_rc=$?
+      else
+        $SUDO chroot "$CHROOT" runuser -u builder -- /bin/sh -c "$_cb_script" || _cb_rc=$?
+      fi
+    else
+      _cb_rc=1
+    fi
     arch_chroot_unmount_vfs
     [ "$_cb_rc" = 0 ] || die "stock AUR package build failed inside clean chroot."
   else
     has unshare || die "cannot mount /proc or unshare inside clean chroot."
-    $SUDO chroot "$CHROOT" /bin/sh -c 'id -u builder >/dev/null 2>&1 || useradd -m builder' ||
+    $SUDO chroot "$CHROOT" /bin/sh -c \
+      '(id -u builder >/dev/null 2>&1 || useradd -M -d /home/builder builder) && mkdir -p /home/builder' ||
       die "failed to prepare builder user in clean chroot."
     _b_uid=$($SUDO chroot "$CHROOT" id -u builder)
     _b_gid=$($SUDO chroot "$CHROOT" id -g builder)
-    $SUDO chroot "$CHROOT" chown -R "$_b_uid:$_b_gid" /build ||
+    $SUDO chroot "$CHROOT" chown -R "$_b_uid:$_b_gid" /home/builder /build ||
       die "failed to assign /build ownership in clean chroot."
     arch_build_ns_helper
-    # shellcheck disable=SC2016 # inner /bin/sh expands positional parameters
-    $SUDO "$TMP/restore/ns-chroot" "$_b_uid" "$_b_gid" /bin/sh -c \
-      'mount --rbind /proc "$1/proc" && mount --rbind /dev "$1/dev" && mount --rbind /sys "$1/sys" && exec chroot "$1" runuser -u builder -- /bin/sh -c "$2"' \
-      sh "$CHROOT" "$_cb_script" || die "stock AUR package build failed inside clean chroot."
+    if $SUDO chroot "$CHROOT" /bin/sh -c 'command -v setpriv >/dev/null 2>&1'; then
+      # shellcheck disable=SC2016 # inner /bin/sh expands positional parameters
+      $SUDO "$TMP/restore/ns-chroot" "$_b_uid" "$_b_gid" /bin/sh -c \
+        'mount --rbind /proc "$1/proc" && mount --rbind /dev "$1/dev" && mount --rbind /sys "$1/sys" && exec chroot "$1" setpriv --reuid="$3" --regid="$4" --init-groups -- /bin/sh -c "$2"' \
+        sh "$CHROOT" "$_cb_script" "$_b_uid" "$_b_gid" || die "stock AUR package build failed inside clean chroot."
+    else
+      # shellcheck disable=SC2016 # inner /bin/sh expands positional parameters
+      $SUDO "$TMP/restore/ns-chroot" "$_b_uid" "$_b_gid" /bin/sh -c \
+        'mount --rbind /proc "$1/proc" && mount --rbind /dev "$1/dev" && mount --rbind /sys "$1/sys" && exec chroot "$1" runuser -u builder -- /bin/sh -c "$2"' \
+        sh "$CHROOT" "$_cb_script" || die "stock AUR package build failed inside clean chroot."
+    fi
   fi
 }
 
@@ -1453,14 +1489,15 @@ arch_compile_restore_helper() {
   if $SUDO mount --bind "$_host_inc" "$CHROOT/host/usr/include" 2>/dev/null; then
     CHROOT_MOUNTS="$CHROOT/host/usr/include${CHROOT_MOUNTS:+ $CHROOT_MOUNTS}"
     $SUDO mount --make-private "$CHROOT/host/usr/include" 2>/dev/null || true
-    $SUDO mount -o remount,ro,bind "$CHROOT/host/usr/include" 2>/dev/null || true
-    if $SUDO mount --bind "$_host_lib" "$CHROOT/host/usr/lib" 2>/dev/null; then
+    if $SUDO mount -o remount,ro,bind "$CHROOT/host/usr/include" 2>/dev/null &&
+       $SUDO mount --bind "$_host_lib" "$CHROOT/host/usr/lib" 2>/dev/null; then
       CHROOT_MOUNTS="$CHROOT/host/usr/lib $CHROOT_MOUNTS"
       $SUDO mount --make-private "$CHROOT/host/usr/lib" 2>/dev/null || true
-      $SUDO mount -o remount,ro,bind "$CHROOT/host/usr/lib" 2>/dev/null || true
-      $SUDO chroot "$CHROOT" /usr/bin/gcc --sysroot=/host -Wl,-rpath-link,/host/usr/lib \
-        -std=c11 -O2 -Wall -Wextra -o /out/pf-arch-restore /in/arch-full-restore.c -lalpm &&
-        _compiled=1
+      if $SUDO mount -o remount,ro,bind "$CHROOT/host/usr/lib" 2>/dev/null; then
+        $SUDO chroot "$CHROOT" /usr/bin/gcc --sysroot=/host -Wl,-rpath-link,/host/usr/lib \
+          -std=c11 -O2 -Wall -Wextra -o /out/pf-arch-restore /in/arch-full-restore.c -lalpm &&
+          _compiled=1
+      fi
     fi
     arch_chroot_unmount_vfs
   fi
@@ -1469,9 +1506,9 @@ arch_compile_restore_helper() {
     # shellcheck disable=SC2016 # inner /bin/sh expands positional parameters
     $SUDO unshare -U -m -r /bin/sh -c '
       mount --bind "$2" "$1/host/usr/include" &&
-      (mount -o remount,ro,bind "$1/host/usr/include" 2>/dev/null || true) &&
+      mount -o remount,ro,bind "$1/host/usr/include" &&
       mount --bind "$3" "$1/host/usr/lib" &&
-      (mount -o remount,ro,bind "$1/host/usr/lib" 2>/dev/null || true) &&
+      mount -o remount,ro,bind "$1/host/usr/lib" &&
       exec chroot "$1" /usr/bin/gcc --sysroot=/host -Wl,-rpath-link,/host/usr/lib \
         -std=c11 -O2 -Wall -Wextra -o /out/pf-arch-restore /in/arch-full-restore.c -lalpm
     ' sh "$CHROOT" "$_host_inc" "$_host_lib" ||
@@ -1480,6 +1517,19 @@ arch_compile_restore_helper() {
   cp -- "$CHROOT/out/pf-arch-restore" "$ARCH_RESTORE_HELPER" ||
     die "could not retrieve compiled helper from $CHROOT/out."
   chmod 755 "$ARCH_RESTORE_HELPER"
+}
+
+arch_gpg_key_state() { # GPGDIR FP: returns 0 present, 1 absent, 2 inspection error
+  _gk_dir=$1 _gk_fp=$2
+  $SUDO test -d "$_gk_dir" >/dev/null 2>&1 || return 2
+  _gk_rc=0
+  $SUDO gpg --homedir "$_gk_dir" --no-permission-warning --no-auto-check-trustdb --batch \
+    --list-keys "$_gk_fp" >/dev/null 2>&1 || _gk_rc=$?
+  case $_gk_rc in
+    0) return 0 ;;
+    2) return 1 ;;
+    *) return 2 ;;
+  esac
 }
 
 arch_remove_pacman_section() {
@@ -1494,8 +1544,11 @@ arch_remove_pacman_section() {
   _rs_dbpath=${_rs_dbpath%/}
 
   if ! printf '%s\n' "$_rs_old" | grep -qxF -- "$_rs_sec"; then
-    $SUDO rm -f -- "$_rs_dbpath/sync/$_rs_sec.db" "$_rs_dbpath/sync/$_rs_sec.db.sig" \
-      "$_rs_dbpath/sync/$_rs_sec.files" "$_rs_dbpath/sync/$_rs_sec.files.sig" 2>/dev/null || true
+    if ! $SUDO rm -f -- "$_rs_dbpath/sync/$_rs_sec.db" "$_rs_dbpath/sync/$_rs_sec.db.sig" \
+      "$_rs_dbpath/sync/$_rs_sec.files" "$_rs_dbpath/sync/$_rs_sec.files.sig"; then
+      warn "could not remove stale sync database files for [$_rs_sec] in $_rs_dbpath/sync."
+      return 1
+    fi
     return 0
   fi
 
@@ -1503,6 +1556,24 @@ arch_remove_pacman_section() {
     warn "$_rs_conf defines [$_rs_sec] more than once; leaving $_rs_conf untouched."
     return 1
   }
+  _rs_srvs=$(arch_pc "$_rs_conf" -r "$_rs_sec" Server 2>/dev/null || true)
+  _rs_srv_ok=0
+  if [ -n "$_rs_srvs" ]; then
+    _rs_srv_ok=1
+    while IFS= read -r _rs_sline; do
+      [ -n "$_rs_sline" ] || continue
+      if ! arch_server_is_full "$_rs_sline"; then
+        _rs_srv_ok=0
+        break
+      fi
+    done <<EOF
+$_rs_srvs
+EOF
+  fi
+  if [ "$_rs_srv_ok" != 1 ]; then
+    warn "[$_rs_sec] in $_rs_conf does not point to a Plasma Fusion full repository; leaving $_rs_conf untouched."
+    return 1
+  fi
   _rs_want=$(printf '%s\n' "$_rs_old" | grep -vxF -- "$_rs_sec" || true)
   [ -n "$_rs_want" ] || {
     warn "removing [$_rs_sec] would leave no repositories in $_rs_conf; leaving $_rs_conf untouched."
@@ -1515,10 +1586,12 @@ arch_remove_pacman_section() {
   }
   _rs_orig=$TMP/restore/pacman.conf.before
   _rs_new=$TMP/restore/pacman.conf.after
+  _rs_now=$TMP/restore/pacman.conf.now
   $SUDO cat "$_rs_conf" >"$_rs_orig" || {
     warn "could not read $_rs_conf for section removal."
     return 1
   }
+  _rs_sha_orig=$(sha256sum <"$_rs_orig" 2>/dev/null || true)
   if ! awk -v target="[$_rs_sec]" '
     BEGIN { skip = 0; seen = 0 }
     {
@@ -1556,8 +1629,21 @@ arch_remove_pacman_section() {
   }
   if ! $SUDO tee "$_rs_tmp" >/dev/null <"$_rs_new" ||
      ! $SUDO chmod "$_rs_mode" "$_rs_tmp" ||
-     { [ -n "$_rs_owner" ] && ! $SUDO chown "$_rs_owner" "$_rs_tmp" 2>/dev/null; } ||
-     ! $SUDO mv -f "$_rs_tmp" "$_rs_conf"; then
+     { [ -n "$_rs_owner" ] && ! $SUDO chown "$_rs_owner" "$_rs_tmp" 2>/dev/null; }; then
+    $SUDO rm -f -- "$_rs_tmp" 2>/dev/null || true
+    warn "could not prepare updated $_rs_conf."
+    return 1
+  fi
+  _rs_sha_live=''
+  if $SUDO cat "$_rs_conf" >"$_rs_now" 2>/dev/null; then
+    _rs_sha_live=$(sha256sum <"$_rs_now" 2>/dev/null || true)
+  fi
+  if [ -z "$_rs_sha_orig" ] || [ "$_rs_sha_live" != "$_rs_sha_orig" ]; then
+    $SUDO rm -f -- "$_rs_tmp" 2>/dev/null || true
+    warn "$_rs_conf changed concurrently while removing [$_rs_sec]; leaving $_rs_conf untouched so a retry uses the newer file."
+    return 1
+  fi
+  if ! $SUDO mv -f "$_rs_tmp" "$_rs_conf"; then
     $SUDO rm -f -- "$_rs_tmp" 2>/dev/null || true
     warn "could not atomically update $_rs_conf."
     return 1
@@ -1568,14 +1654,23 @@ arch_remove_pacman_section() {
     warn "live pacman-conf verification failed after updating $_rs_conf."
     return 1
   fi
-  $SUDO rm -f -- "$_rs_dbpath/sync/$_rs_sec.db" "$_rs_dbpath/sync/$_rs_sec.db.sig" \
-    "$_rs_dbpath/sync/$_rs_sec.files" "$_rs_dbpath/sync/$_rs_sec.files.sig" 2>/dev/null || true
+  if ! $SUDO rm -f -- "$_rs_dbpath/sync/$_rs_sec.db" "$_rs_dbpath/sync/$_rs_sec.db.sig" \
+    "$_rs_dbpath/sync/$_rs_sec.files" "$_rs_dbpath/sync/$_rs_sec.files.sig"; then
+    warn "could not remove sync database files for [$_rs_sec] in $_rs_dbpath/sync."
+    return 1
+  fi
   return 0
 }
 
 arch_cleanup_restore_state() {
   _cl_rem=''
-  if [ "$RESTORE_SECTION_MANAGED" = added ]; then
+  if [ "$RESTORE_SECTION_MANAGED" = mismatch ]; then
+    warn "[$RESTORE_SECTION] in $(arch_conf) does not point to a Plasma Fusion full repository; leaving $(arch_conf) untouched."
+    _cl_rem="resolve or remove [$RESTORE_SECTION] in $(arch_conf)"
+    [ "$RESTORE_KEY_MANAGED" != added ] || _cl_rem="$_cl_rem, remove repository key $RESTORE_KEY_FP"
+    _cl_rem="$_cl_rem, then re-run install.sh --full-restore"
+    die "Step 5 cleanup stopped before removing $(full_restore_file). Remaining steps: $_cl_rem."
+  elif [ "$RESTORE_SECTION_MANAGED" = added ]; then
     if ! arch_remove_pacman_section; then
       _cl_rem="remove [$RESTORE_SECTION] from $(arch_conf)"
       [ "$RESTORE_KEY_MANAGED" != added ] || _cl_rem="$_cl_rem, remove repository key $RESTORE_KEY_FP"
@@ -1587,17 +1682,21 @@ arch_cleanup_restore_state() {
   if [ "$RESTORE_KEY_MANAGED" = added ]; then
     _cl_gpg=$(arch_pc "$(arch_conf)" GPGDir 2>/dev/null | head -n 1 || true)
     _cl_gpg=${_cl_gpg:-$TEST_ROOT/etc/pacman.d/gnupg/}
-    if $SUDO gpg --homedir "$_cl_gpg" --no-permission-warning --no-auto-check-trustdb --batch \
-      --list-keys "$RESTORE_KEY_FP" >/dev/null 2>&1; then
+    _ks_rc=0
+    arch_gpg_key_state "$_cl_gpg" "$RESTORE_KEY_FP" || _ks_rc=$?
+    if [ "$_ks_rc" = 2 ]; then
+      die "Step 5 cleanup could not inspect repository keyring $_cl_gpg for key $RESTORE_KEY_FP; $(full_restore_file) is kept. Remaining steps: remove key $RESTORE_KEY_FP (sudo pacman-key --delete $RESTORE_KEY_FP) and re-run install.sh --full-restore."
+    elif [ "$_ks_rc" = 0 ]; then
       _pk_ok=1
       if [ -n "$TEST_ROOT" ] || [ "${_cl_gpg%/}" != /etc/pacman.d/gnupg ]; then
         $SUDO pacman-key --config "$(arch_conf)" --gpgdir "$_cl_gpg" --delete "$RESTORE_KEY_FP" >/dev/null 2>&1 || _pk_ok=0
       else
         $SUDO pacman-key --delete "$RESTORE_KEY_FP" >/dev/null 2>&1 || _pk_ok=0
       fi
-      if [ "$_pk_ok" != 1 ] || $SUDO gpg --homedir "$_cl_gpg" --no-permission-warning --no-auto-check-trustdb \
-        --batch --list-keys "$RESTORE_KEY_FP" >/dev/null 2>&1; then
-        die "Step 5 cleanup failed to delete repository key $RESTORE_KEY_FP; $(full_restore_file) is kept. Remaining steps: remove key $RESTORE_KEY_FP (sudo pacman-key --delete $RESTORE_KEY_FP) and re-run install.sh --full-restore."
+      _ks_after=0
+      arch_gpg_key_state "$_cl_gpg" "$RESTORE_KEY_FP" || _ks_after=$?
+      if [ "$_pk_ok" != 1 ] || [ "$_ks_after" != 1 ]; then
+        die "Step 5 cleanup failed to delete or re-verify repository key $RESTORE_KEY_FP in $_cl_gpg; $(full_restore_file) is kept. Remaining steps: remove key $RESTORE_KEY_FP (sudo pacman-key --delete $RESTORE_KEY_FP) and re-run install.sh --full-restore."
       fi
     fi
   fi
@@ -1789,9 +1888,11 @@ arch_full_restore_run() {
         --exclude-repo "$RESTORE_SECTION" --manifest "$ARCH_BUILD_MANIFEST" || _fr_rc=$?
     fi
     if [ "$_fr_rc" = 4 ]; then
-      refuse "repository snapshots or repository order changed between Step 1 build and transaction lock; nothing was changed. Re-run install.sh --full-restore from a fresh clean build."
+      say "repository snapshots or repository order changed between Step 1 build and transaction lock; no packages were changed (host sync databases may have been refreshed). Re-run install.sh --full-restore from a fresh clean build, and start your display manager or log back into Plasma if this run stopped it."
+      exit 3
     elif [ "$_fr_rc" = 3 ]; then
-      refuse "Arch --full-restore was refused before changing any package (nothing was changed)."
+      say "Arch --full-restore was refused before changing any package (no packages were changed; host sync databases may have been refreshed). Start your display manager or log back into Plasma if this run stopped it."
+      exit 3
     elif [ "$_fr_rc" != 0 ]; then
       if ! full_meta_installed && ! kwin_is_fork &&
          [ "$(LC_ALL=C pacman -Qq kwin 2>/dev/null || true)" != kwin ]; then
@@ -1818,6 +1919,9 @@ arch_full_restore_run() {
     echo "  note: /var/lib/plasma-fusion is root-only, so --dry-run cannot inspect full-restore.txt without sudo (re-run without --dry-run to check and finish pending cleanup if needed)" >&2
   fi
   [ "$DRY" = 1 ] && { say "Dry run: nothing was changed."; exit 0; }
+  if arch_in_graphical_session; then
+    refuse "Plasma must be stopped or verified outside the desktop during Arch --full-restore cleanup. Log out, switch to a TTY (Ctrl+Alt+F3) or SSH, and run this command there."
+  fi
   consent
   $SUDO -v || die "sudo failed."
   arch_handle_pending_record restore
@@ -1870,9 +1974,11 @@ arch_full_uninstall_run() {
         --exclude-repo "$RESTORE_SECTION" || _fu_rc=$?
     fi
     if [ "$_fu_rc" = 4 ]; then
-      refuse "Arch repository state changed before the uninstall transaction could commit; nothing was changed. Run this again."
+      say "Arch repository state changed before the uninstall transaction could commit; no packages were changed (Plasma was stopped, login-screen/boot-splash restore may have already run, and host sync databases may have been refreshed). Re-run install.sh uninstall --package-only, and start your display manager or log back into Plasma if this run stopped it."
+      exit 3
     elif [ "$_fu_rc" = 3 ]; then
-      refuse "Arch uninstall was refused before changing any package (nothing was changed)."
+      say "Arch uninstall was refused before changing any package (no packages were changed; Plasma was stopped, login-screen/boot-splash restore may have already run, and host sync databases may have been refreshed). Start your display manager or log back into Plasma if this run stopped it."
+      exit 3
     elif [ "$_fu_rc" != 0 ]; then
       if ! full_meta_installed && ! kwin_is_fork &&
          [ "$(LC_ALL=C pacman -Qq kwin 2>/dev/null || true)" != kwin ]; then
@@ -1894,6 +2000,9 @@ arch_full_uninstall_run() {
     echo "  note: /var/lib/plasma-fusion is root-only, so --dry-run cannot inspect full-restore.txt without sudo (re-run without --dry-run to check and finish pending cleanup if needed)" >&2
   fi
   [ "$DRY" = 1 ] && { say "Dry run: nothing was changed."; exit 0; }
+  if arch_in_graphical_session; then
+    refuse "Plasma must be stopped or verified outside the desktop during Arch pending-record cleanup. Log out, switch to a TTY (Ctrl+Alt+F3) or SSH, and run this command there."
+  fi
   consent
   $SUDO -v || die "sudo failed."
   arch_handle_pending_record uninstall
@@ -2503,9 +2612,19 @@ main() {
   # The recovery paths run on systems the gates refuse: --full-restore always (an upgraded
   # Fedora, a stamp that moved on), and a full-profile uninstall the same way - its job is to
   # return KWin to stock, not to install anything. A stock uninstall keeps the Plasma check.
+  CHECK_PLASMA_DEFERRED=0
   case $MODE in
     full-restore) : ;;
-    uninstall) full_meta_installed || kwin_is_fork || arch_uninstall_uses_full_flow || check_plasma ;;
+    uninstall)
+      if full_meta_installed || kwin_is_fork || arch_uninstall_uses_full_flow; then
+        :
+      elif [ "$LANE" = aur ] && [ "$DRY" != 1 ] && full_record_hidden; then
+        CHECK_PLASMA_DEFERRED=1
+        KWIN=$(pkg_version kwin)
+        [ -n "$KWIN" ] || KWIN=$(pkg_version kwin-wayland)
+      else
+        check_plasma
+      fi ;;
     *) check_plasma ;;
   esac
   if [ "$MODE" = status ]; then status; exit 0; fi
@@ -2597,10 +2716,20 @@ main() {
     esac
     [ "$DRY" = 1 ] && { say "Dry run: nothing was changed."; exit 0; }
     consent
+    _un_sudo_ok=0
+    if [ "$LANE" = aur ] && full_record_hidden; then
+      $SUDO -v || die "sudo failed."
+      _un_sudo_ok=1
+      arch_resolve_restore_target run
+      if [ "$RESTORE_HAS_ARCH_RECORD" = 1 ]; then
+        arch_handle_pending_record uninstall
+      fi
+    fi
+    [ "$CHECK_PLASMA_DEFERRED" != 1 ] || check_plasma
     if [ "$PACKAGE_ONLY" = 0 ] && has plasma-fusion; then
       plasma-fusion restore </dev/null || die "restoring your desktop stopped; the packages stay installed."
     fi
-    $SUDO -v || die "sudo failed."
+    [ "$_un_sudo_ok" = 1 ] || $SUDO -v || die "sudo failed."
     if full_meta_installed || kwin_is_fork; then
       full_restore_kwin uninstall
     fi
