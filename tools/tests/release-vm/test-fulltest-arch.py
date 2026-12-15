@@ -1020,7 +1020,12 @@ if "--full-restore" in args:
         f"%NAME%\nkwin\n\n%VERSION%\n{restored_kwin}\n", encoding="utf-8"
     )
 
-    stock_pkg_ver = "0.9.1-103" if fault == "restore-bad-pkgrel" else "0.9.1-1"
+    if fault == "restore-zero-pkgrel":
+        stock_pkg_ver = "0.9.1-0"
+    elif fault == "restore-bad-pkgrel":
+        stock_pkg_ver = "0.9.1-103"
+    else:
+        stock_pkg_ver = "0.9.1-1"
     for name in SEVEN:
         pdir = local_dir / f"{name}-{stock_pkg_ver}"
         pdir.mkdir(parents=True, exist_ok=True)
@@ -1440,6 +1445,8 @@ if "command -v yay" in ssh_str:
 
 if "mkdir -p ~/aur" in ssh_str:
     aur_dir = guest_home / "aur"
+    if "rm -rf ~/aur" in ssh_str:
+        shutil.rmtree(aur_dir, ignore_errors=True)
     aur_dir.mkdir(parents=True, exist_ok=True)
     (aur_dir / "PKGBUILD").write_text(
         "pkgbase=plasma-fusion\npkgname=(plasma-fusion)\npkgver=0.9.1\npkgrel=1\n"
@@ -1509,10 +1516,16 @@ if "cat /usr/share/plasma-fusion/built-against/navigation" in ssh_str:
     sys.exit(0)
 
 if "--list-keys" in ssh_str:
+    if fault == "sudo-key-check-fails":
+        sys.stderr.write("sudo: a password is required\n")
+        sys.exit(1)
     print("present" if state.get("repo_key_present") else "absent")
     sys.exit(0)
 
 if "test -e /var/lib/plasma-fusion/full-restore.txt" in ssh_str:
+    if fault == "sudo-record-check-fails":
+        sys.stderr.write("sudo: a password is required\n")
+        sys.exit(1)
     rec = root / "var/lib/plasma-fusion/full-restore.txt"
     print("present" if rec.exists() else "absent")
     sys.exit(0)
@@ -1584,6 +1597,12 @@ if "plasma-fusion status" in ssh_str:
                 "  note: the navigation part was built against 6.8.4, "
                 "KWin is 6.8.5: update or rebuild that package"
             )
+        elif inst == "restored" and fault == "restored-preupdate-note" and not state.get(
+            "post_restore_updated"
+        ):
+            print("  note: run 'plasma-fusion update' to apply this version's settings")
+        elif inst == "restored" and fault == "restored-updated-note":
+            print("  note: run 'plasma-fusion update' to apply this version's settings")
     print("Plasma Fusion login check")
     fork_up = state.get("fork_upstream", "")
     stock_up = state.get("restored_stock_upstream", "")
@@ -2168,7 +2187,11 @@ class FulltestArchTest(unittest.TestCase):
 
         aur_stages = [c for c in self.calls if c.startswith("aur-stage ")]
         self.assertEqual(len(aur_stages), 1, self.calls)
+        self.assertIn("rm -rf ~/aur && mkdir -p ~/aur", aur_stages[0])
         self.assertIn("http://10.0.2.2:8088/arch/PKGBUILD", aur_stages[0])
+        self.assertIn("plasma-fusion-[0-9]", aur_stages[0])
+        self.assertIn("http://10.0.2.2:8088/arch/$t", aur_stages[0])
+        self.assertIn('sed -i -e "s|^source=.*|source=(\\"$t\\")|" -e "/^validpgpkeys=/d" PKGBUILD', aur_stages[0])
         self.assertEqual([c for c in self.calls if c.startswith("aur-host-pacman ")], [], self.calls)
         dev_restores = [c for c in self.calls if c.startswith("dev-restore ")]
         self.assertEqual(len(dev_restores), 1, self.calls)
@@ -2203,6 +2226,24 @@ class FulltestArchTest(unittest.TestCase):
         self.assertIn("  switched off:\n", first_status)
         updated_status = (self.home / "results/arch-arch-full/41-status-updated.log").read_text()
         self.assertIn("  switched off: nothing", updated_status)
+
+        # Pre-update 'run plasma-fusion update' note is allowed on 41-status.log when
+        # fork_up != restored_up, while still forbidden on post-update 41-status-updated.log.
+        res_note_ok = self._run_lane(
+            ["arch", "fresh", "--server", url],
+            fault="restored-preupdate-note",
+            env_extra={"FAKE_RESTORED_KWIN": "6.8.5-1"},
+        )
+        self.assertEqual(res_note_ok.returncode, 0, res_note_ok.stdout + res_note_ok.stderr)
+        self.assertNotIn("FAIL", res_note_ok.stdout)
+
+        res_note_bad = self._run_lane(
+            ["arch", "fresh", "--server", url, "--post-status"],
+            fault="restored-updated-note",
+            env_extra={"FAKE_RESTORED_KWIN": "6.8.5-1"},
+        )
+        self._assert_overlay_preserved(res_note_bad)
+        self.assertIn("FAIL status after restore: no note lines", res_note_bad.stdout)
 
         # Missing safe mode on first differing-version login fails and posts failure.
         res_fail = self._run_lane(
@@ -2712,6 +2753,7 @@ sys.exit(res.returncode)
             "restore-keeps-kwin-fusion",
             "restore-keeps-full-meta",
             "restore-keeps-full-profile",
+            "restore-zero-pkgrel",
             "restore-bad-pkgrel",
             "restore-keeps-xdata",
             "restore-missing-hook",
@@ -2719,10 +2761,14 @@ sys.exit(res.returncode)
             "restore-leaves-section",
             "restore-leaves-key",
             "restore-leaves-record",
+            "sudo-key-check-fails",
+            "sudo-record-check-fails",
             "start-plasma-fails",
             "no-desktop-after-restore",
             "restored-full-arch-warning",
             "restored-fork-cap",
+            "restored-nav-rebuild-note",
+            "restored-updated-note",
             "restored-safe-mode",
             "stock-nav-runs",
             "stock-tiler-not-refused",
@@ -2743,6 +2789,7 @@ sys.exit(res.returncode)
             "restore-keeps-kwin-fusion": "FAIL kwin provider after --full-restore",
             "restore-keeps-full-meta": "FAIL plasma-fusion-full removed after --full-restore",
             "restore-keeps-full-profile": "FAIL full-profile file removed after --full-restore",
+            "restore-zero-pkgrel": "FAIL stock seven packages",
             "restore-bad-pkgrel": "FAIL stock seven packages",
             "restore-keeps-xdata": "FAIL stock seven packages",
             "restore-missing-hook": "FAIL AUR rebuild hook restored",
@@ -2750,10 +2797,14 @@ sys.exit(res.returncode)
             "restore-leaves-section": "FAIL guest pacman.conf section removal",
             "restore-leaves-key": "FAIL repository signing key removed after --full-restore",
             "restore-leaves-record": "FAIL no restore record in snapshot after --full-restore",
+            "sudo-key-check-fails": "FAIL: could not inspect pacman keyring",
+            "sudo-record-check-fails": "FAIL: could not inspect /var/lib/plasma-fusion/full-restore.txt",
             "start-plasma-fails": "FAIL: could not start Plasma after --full-restore",
             "no-desktop-after-restore": "FAIL: no Plasma session came up",
             "restored-full-arch-warning": "FAIL status after restore: no FULL_ARCH_WARNING",
             "restored-fork-cap": "FAIL status after restore: none of the fork's capabilities",
+            "restored-nav-rebuild-note": "FAIL status after restore: no rebuild hint",
+            "restored-updated-note": "FAIL status after restore: no note lines",
             "restored-safe-mode": "FAIL the login check switched nothing off",
             "stock-nav-runs": "FAIL navigation: the effect stays idle and says why",
             "stock-tiler-not-refused": "FAIL the tiler: refused, it needs the fork",
@@ -2762,6 +2813,7 @@ sys.exit(res.returncode)
             "uninstall-keeps-package": "FAIL no plasma-fusion packages after uninstall",
             "uninstall-keeps-debug": "FAIL no plasma-fusion packages after uninstall",
             "uninstall-keeps-kwin-fusion": "FAIL kwin provider after uninstall",
+            "uninstall-keeps-full-profile": "FAIL full-profile file removed after uninstall",
             "uninstall-leaves-section": "FAIL guest pacman.conf section removal",
             "uninstall-leaves-key": "FAIL repository signing key removed after uninstall",
             "uninstall-leaves-record": "FAIL no restore record in snapshot after uninstall",
@@ -2771,9 +2823,10 @@ sys.exit(res.returncode)
         cases = [
             ("fresh", f) for f in post_arm_faults
         ] + [
-            # switch mode leaves live section/key/record until uninstall cleans them.
+            # switch mode leaves live full-profile/section/key/record until uninstall cleans them.
             ("switch", f)
             for f in (
+                "uninstall-keeps-full-profile",
                 "uninstall-leaves-section",
                 "uninstall-leaves-key",
                 "uninstall-leaves-record",

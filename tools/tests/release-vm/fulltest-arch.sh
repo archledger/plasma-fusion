@@ -566,7 +566,7 @@ arch_upstream_of() {
 
 stage_local_aur_restore() {
   local aur_cmd
-  aur_cmd='mkdir -p ~/aur && cd ~/aur && '
+  aur_cmd='rm -rf ~/aur && mkdir -p ~/aur && cd ~/aur && '
   aur_cmd+='curl -fsS -O http://10.0.2.2:8088/arch/PKGBUILD && '
   aur_cmd+='t=$(curl -fsS http://10.0.2.2:8088/arch/ | '
   aur_cmd+='grep -o "plasma-fusion-[0-9][0-9.A-Za-z_~+-]*\.tar\.gz" | head -n 1) && '
@@ -652,8 +652,13 @@ for name in SEVEN:
     ver = versions[name]
     pkgrel = ver.rsplit("-", 1)[-1] if "-" in ver else ""
     rel_parts = pkgrel.split(".")
-    if not pkgrel or not all(p.isdigit() for p in rel_parts) or int(rel_parts[0]) > 99:
-        raise SystemExit(f"{name} version {ver!r} has non-stock pkgrel > 99")
+    if (
+        not pkgrel
+        or not all(p.isdigit() for p in rel_parts)
+        or int(rel_parts[0]) < 1
+        or int(rel_parts[0]) > 99
+    ):
+        raise SystemExit(f"{name} version {ver!r} has non-stock pkgrel (expected 1..99)")
     entries = xdata.get(name) or []
     if any(isinstance(item, str) and item.startswith("set=") for item in entries):
         raise SystemExit(f"{name} still has set= in %XDATA%: {entries!r}")
@@ -669,10 +674,14 @@ PY
 
 check_repo_key_absent() {
   local when=$1 key_state
-  key_state=$(vm ssh "$name" "gpgdir=\$(pacman-conf GPGDir 2>/dev/null | head -n 1); \
+  key_state=$(vm ssh "$name" "sudo -n true >/dev/null 2>&1 || exit 1; \
+    gpgdir=\$(pacman-conf GPGDir 2>/dev/null | head -n 1); \
     gpgdir=\${gpgdir:-/etc/pacman.d/gnupg}; \
-    sudo -n gpg --homedir \"\$gpgdir\" --no-permission-warning --no-auto-check-trustdb \
-      --batch --list-keys '$ARCH_KEY_FPR' >/dev/null 2>&1 && echo present || echo absent") || {
+    sudo -n sh -c 'test -d \"\$1\" || exit 1; \
+      rc=0; gpg --homedir \"\$1\" --no-permission-warning --no-auto-check-trustdb \
+        --batch --list-keys \"\$2\" >/dev/null 2>&1 || rc=\$?; \
+      case \$rc in 0) echo present ;; 2) echo absent ;; *) exit \$rc ;; esac' \
+      sh \"\$gpgdir\" '$ARCH_KEY_FPR'") || {
     log "FAIL: could not inspect pacman keyring ($when)"
     exit 1
   }
@@ -688,7 +697,7 @@ extract_switched_block() {
 }
 
 check_restored_status_common() {
-  local status_log=$1 others
+  local status_log=$1 allow_update_note=${2:-0} others
   has "status after restore: stock profile" "$status_log" \
     'profile: stock \(the distribution.s KWin\)'
   has "status after restore: none of the fork's capabilities" "$status_log" \
@@ -697,7 +706,13 @@ check_restored_status_common() {
     'Remove plasma-fusion-full\?'
   hasnot "status after restore: no rebuild hint" "$status_log" \
     'update or rebuild that package'
-  others=$(grep -a '^  note:' "$OUT/$status_log" || true)
+  if [ "$allow_update_note" = 1 ]; then
+    others=$(grep -a '^  note:' "$OUT/$status_log" |
+      grep -a -v -F -x \
+        "  note: run 'plasma-fusion update' to apply this version's settings" || true)
+  else
+    others=$(grep -a '^  note:' "$OUT/$status_log" || true)
+  fi
   want "status after restore: no note lines" "$others" ""
 }
 
@@ -709,7 +724,8 @@ verify_stock_cleanup() {
   want "full-profile file removed $when" "$(cat "$OUT/$snap/full-profile.txt")" ""
   want "no restore record in snapshot $when" "$(cat "$OUT/$snap/restore-record.txt")" ""
   rec_present=$(vm ssh "$name" \
-    'sudo -n test -e /var/lib/plasma-fusion/full-restore.txt && echo present || echo absent') || {
+    'sudo -n true >/dev/null 2>&1 || exit 1; \
+    sudo -n sh -c "if test -e /var/lib/plasma-fusion/full-restore.txt; then echo present; else echo absent; fi"') || {
     log "FAIL: could not inspect /var/lib/plasma-fusion/full-restore.txt"
     exit 1
   }
@@ -1172,7 +1188,11 @@ if [ "$mode" = fresh ]; then
     exit 1
   }
   status 41-status.log
-  check_restored_status_common 41-status.log
+  if [ "$fork_up" = "$restored_up" ]; then
+    check_restored_status_common 41-status.log 0
+  else
+    check_restored_status_common 41-status.log 1
+  fi
   switched=$(extract_switched_block "$OUT/41-status.log") || {
     log "FAIL: could not read the login check's status (41-status.log)"
     exit 1
@@ -1201,7 +1221,7 @@ if [ "$mode" = fresh ]; then
       exit 1
     }
     status 41-status-updated.log
-    check_restored_status_common 41-status-updated.log
+    check_restored_status_common 41-status-updated.log 0
     switched=$(extract_switched_block "$OUT/41-status-updated.log") || {
       log "FAIL: could not read the login check's status (41-status-updated.log)"
       exit 1
