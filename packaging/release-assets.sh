@@ -7,10 +7,11 @@
 #   packaging/release-assets.sh vX.Y.Z OUTDIR
 #
 #   OUTDIR/release/  the GitHub release assets: plasma-fusion-X.Y.Z.tar.gz (git archive of the tag),
-#                    install.sh (stamped), the .deb sets for KDE neon and Debian testing and the
-#                    shared part alone (X.Y.Z-1_all), and SHA256SUMS over all of them. The release
-#                    key's owner signs it: gpg -u F35053398E3C80FE20891B82C10B8492BD7F30C6!
-#                    --armor --detach-sign -o SHA256SUMS.asc SHA256SUMS
+#                    install.sh (stamped), arch-full-restore.c, the .deb sets for KDE neon and
+#                    Debian testing and the shared part alone (X.Y.Z-1_all), and SHA256SUMS over
+#                    all of them. The release key's owner signs it: gpg -u
+#                    F35053398E3C80FE20891B82C10B8492BD7F30C6! --armor --detach-sign -o
+#                    SHA256SUMS.asc SHA256SUMS
 #   OUTDIR/ppa/      the unsigned source package for each PPA series (debsign, then dput)
 #   OUTDIR/logs/
 #
@@ -43,6 +44,7 @@ mkdir -p "$OUT/release" "$OUT/ppa" "$OUT/logs" "$OUT/work"
 tarball=$("$ROOT/packaging/make-source.sh" --ref "$TAG" --output "$OUT/release")
 "$ROOT/packaging/stamp-installer.sh" --copr "$COPR" --ppa "$PPA" --deb "$DEBT" --full-fedora "$FULLF" \
   --full-pin "$pin" "$OUT/release/install.sh"
+install -m 0644 "$ROOT/tools/system/arch-full-restore.c" "$OUT/release/arch-full-restore.c"
 
 # Containers build from a copy of the tree at the tag (the tarball), with the test scripts.
 tar -xzf "$tarball" -C "$OUT/work"
