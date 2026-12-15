@@ -116,7 +116,10 @@ jobs:
     name: Arch full-profile recipes
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    container: docker.io/library/archlinux:base
+    # Scenario 19 runs real clean-chroot VFS mounts and --sysroot bind mounts without devtools.
+    container:
+      image: docker.io/library/archlinux:base
+      options: --cap-add=SYS_ADMIN --security-opt apparmor=unconfined
     permissions:
       contents: read
     steps:

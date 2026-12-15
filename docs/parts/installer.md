@@ -245,47 +245,54 @@ pre-consent and Plasma-stopped boundary:
 - **Step 1 (`--full-restore` only, before stopping Plasma or touching the host):** downloads the
   stock AUR `PKGBUILD` (checking `pkgbase`, all seven `pkgname` entries, and `validpgpkeys` against
   the pinned release key), bootstraps a disposable clean chroot using only Arch `base` tools
-  (`pacman -r` with the host's non-full repositories in priority order, plus `systemd-nspawn` or a
-  plain `chroot` fallback; never `devtools` or `arch-install-scripts`), captures sync DB digests
-  and stock `kwin` version into `build-manifest.tsv`, builds the seven packages, checks that staged
-  `pkgrel <= 99` without `xdata` `set=`, verifies `built-against/navigation` `kwin=` against the
-  chroot's stock `kwin`, and compares each staged `pkgver` against the installed full `pkgver` via
-  `vercmp`. If any staged `pkgver` is older, Step 1 refuses with exit 3 before stopping Plasma or
-  refreshing host sync databases.
+  (`pacman -r` with the host's non-full repositories in priority order, plus `systemd-nspawn`,
+  a plain `chroot` VFS bind-mount fallback, or user-namespace `chroot` helper; never `devtools`
+  or `arch-install-scripts`), captures sync DB digests and stock `kwin` version (skipping
+  repositories whose `Usage` omits `Install`/`All`) into `build-manifest.tsv`, builds the seven
+  packages, checks that staged `pkgrel <= 99` without `xdata` `set=`, verifies a single non-empty
+  `built-against/navigation` `kwin=` entry against the chroot's stock `kwin`, and compares each
+  staged `pkgver` against the installed full `pkgver` via `vercmp`. If any staged `pkgver` is
+  older, Step 1 refuses with exit 3 before stopping Plasma or refreshing host sync databases.
 - **Single `libalpm` transaction (`tools/system/arch-full-restore.c`):** compiled on demand against
   the host's `/usr/include` and `/usr/lib` (`cc`/`gcc` on the host, or `gcc --sysroot=/host` inside
   the chroot with host headers and libraries bind-mounted read-only; source read from
-  `/usr/share/plasma-fusion/tools/system/arch-full-restore.c` or the signed release asset). If
-  Plasma is running on another VT, `arch_stop_plasma` stops display managers and KDE logind
-  sessions and keeps Plasma stopped through swap, verification, and cleanup (refusing exit 3 if
-  still running after 20 s). On `--full-restore`, `pf-arch-restore --mode restore` runs one
-  `libalpm` transaction excluding the full repository: removes `plasma-fusion-full` and
-  `kwin-fusion`, installs stock `kwin` and upgrades installed held `plasma` group members (read from
-  installed `plasma-fusion-full` bounds and conflicts, never pulling in absent members) plus full
-  sysupgrade, and installs the seven staged stock packages. On full-Arch `uninstall`,
-  `pf-arch-restore --mode uninstall` runs one `libalpm` transaction removing `plasma-fusion-full`,
-  `kwin-fusion`, and installed `plasma-fusion*` packages (plus `plasma-fusion-debug`) while
-  installing stock `kwin`, held `plasma` upgrades, and sysupgrade, without building the seven stock
-  AUR packages. Snapshot or repository-order drift detected under the transaction lock makes
-  `pf-arch-restore` exit 4, which `install.sh` maps to exit 3 (`refused (nothing changed)`).
+  `/usr/share/plasma-fusion/tools/system/arch-full-restore.c` or the signed release asset).
+  `pgrep` is required (failing closed with exit 3 if missing or if process inspection fails); if
+  Plasma is running on another VT, `arch_stop_plasma` stops display managers (`getty@tty1.service`
+  on graphical `tty1` sessions too, refusing exit 3 and naming already-stopped units if a unit
+  remains active after `systemctl stop`) and KDE logind sessions and keeps Plasma stopped through
+  swap, verification, and cleanup (refusing exit 3 if still running after 20 s). On
+  `--full-restore`, `pf-arch-restore --mode restore` runs one `libalpm` transaction excluding the
+  full repository: removes `plasma-fusion-full` and `kwin-fusion`, installs stock `kwin` and
+  upgrades installed held `plasma` group members (read from installed `plasma-fusion-full` bounds
+  and conflicts, never pulling in absent members) plus full sysupgrade, and installs the seven
+  staged stock packages. On full-Arch `uninstall`, `pf-arch-restore --mode uninstall` runs one
+  `libalpm` transaction removing `plasma-fusion-full`, `kwin-fusion`, and installed
+  `plasma-fusion*` packages (plus `plasma-fusion-debug`) while installing stock `kwin`, held
+  `plasma` upgrades, and sysupgrade, without building the seven stock AUR packages. Snapshot or
+  repository-order drift detected under the transaction lock makes `pf-arch-restore` exit 4, which
+  `install.sh` maps to exit 3 (`refused (nothing changed)`).
 - **Step 5 cleanup and recovery:** only after `ALPM_EVENT_TRANSACTION_DONE` and fresh-handle
   post-commit verification confirm stock `kwin` (and `built-against/navigation` on `--full-restore`)
   does `install.sh` clean up in order: resolve `section_name=` / `key_fp=` from `full-restore.txt`
-  against live `pacman-conf --repo-list` (with unique-section fallback), remove only the managed
-  `[section]` stanza in-place from `/etc/pacman.conf` (atomic replace after verifying remaining
-  repository order, preserving later user edits such as `[multilib]`), delete the managed repository
-  key (`pacman-key --delete`), and delete `pacman_conf_backup` and `full-restore.txt` last. If
-  cleanup stops partway, `full-restore.txt` stays and a retry rechecks stock state and finishes the
-  remaining cleanup; if `kwin` is missing or partial full packages remain (post-removal commit
-  failure), `--full-restore` and `uninstall` keep `full-restore.txt`, print exact package state and
-  recovery steps, and exit 1 (including instructing the user to inspect `/var/log/pacman.log` and
-  recover stock `kwin` before starting Plasma when neither `plasma-fusion-full` nor `kwin-fusion`
-  remains). Interrupted full-Arch `uninstall` (missing `kwin` while `plasma-fusion` remains,
-  including under a `0700` directory) and readable leftover `full-restore.txt` records route into
-  pending-record handling rather than stock `pacman -Rns`; when a pending record comes from an
-  earlier `--full-restore` (clean stock `kwin` and all seven stock packages installed), `uninstall`
-  refuses with exit 3 so `--full-restore` finishes cleanup first. On a clean stock Arch system with
-  no Arch restore record, `--full-restore` exits 0 (`nothing to do`). Note that if KWin's upstream
+  against live `pacman-conf --repo-list` (with unique-section fallback), capture a `pacman.conf`
+  snapshot and verify repository order, `DBPath`, and `Server` from that same snapshot before
+  removing only the managed `[section]` stanza in-place (atomic replace after verifying remaining
+  repository order, preserving later user edits such as `[multilib]`), inspect `GPGDir` and
+  keyring state with `gpg --with-colons --list-keys` (stopping cleanup on inspection errors instead
+  of treating them as absent) before deleting the managed repository key (`pacman-key --delete`),
+  and delete `pacman_conf_backup` and `full-restore.txt` last. If cleanup stops partway,
+  `full-restore.txt` stays and a retry rechecks stock state (including a single non-empty
+  `built-against/navigation` `kwin=` line) and finishes the remaining cleanup; if `kwin` is missing
+  or partial full packages remain (post-removal commit failure), `--full-restore` and `uninstall`
+  keep `full-restore.txt`, print exact package state and recovery steps, and exit 1 (including
+  instructing the user to inspect `/var/log/pacman.log` and recover stock `kwin` before starting
+  Plasma when neither `plasma-fusion-full` nor `kwin-fusion` remains). Interrupted full-Arch
+  `uninstall` (missing `kwin` while `plasma-fusion` remains, including under a `0700` directory)
+  and readable leftover `full-restore.txt` records route into pending-record handling rather than
+  stock `pacman -Rns`; when a pending record comes from an earlier `--full-restore` (clean stock
+  `kwin` and all seven stock packages installed), `uninstall` refuses with exit 3 so
+  `--full-restore` finishes cleanup first. On a clean stock Arch system with no Arch restore
   version changes on `--full-restore`, the user runs `plasma-fusion update` in their next Plasma
   session.
 
@@ -499,7 +506,11 @@ unreadable-record recovery, `pkgver` pre-stop refusal, Step 5 in-place section r
 later user edits, key deletion, record-last deletion, interrupted cleanup retry keeping
   `section_name`, helper exit 4 mapped to exit 3, interrupted full-Arch `uninstall` recovery
   (readable and `0700` hidden records, plus exit-3 refusal on pending `--full-restore` cleanup),
-  and stamped copies ignoring all `PLASMA_FUSION_DEV_ARCH_*` hooks, 2026-12-15).
+  and `uninstall` with `0700` retry checks), pre-stop/post-stop `pgrep` errors and missing `pgrep`
+  refusals, stuck display-manager or `getty@tty1.service` stop refusals naming stopped units,
+  `gpg.conf` invalid-option keyring inspection errors, duplicate/empty `kwin=` entries in
+  `built-against/navigation`, `pacman-conf` `DBPath`/`GPGDir` cleanup refusals, helper exit 3/4
+  uninstall wording, and stamped copies ignoring all `PLASMA_FUSION_DEV_ARCH_*` hooks, 2026-12-15).
 The `packages` workflow runs it with ShellCheck, `dash -n` and `busybox sh -n`.
 
 `tools/tests/packages/arch-full-install.sh` runs `--full` on Arch for real, as root in an
@@ -538,12 +549,13 @@ keeping absent members absent), `[extra-testing]` and `[kde-unstable]` repositor
 `[extra]` fallback, pre-stop and under-lock `pkgver` refusals, matching and newer retries, build
 failure leaving host untouched, reordered repositories with identical `.db` digests and snapshot
 drift (helper exit 4 mapped to installer exit 3), missing held targets, prepare conflicts, strict
-prepare verification guards, post-removal commit failures (`-DPF_TEST_HOOKS` with
-`PF_TEST_COMMIT_FAULT=signal_before_tx`, `fail_after_remove`, or `drop_done_event` on
-`--full-restore` and `uninstall` with `0700` retry checks), failed post-commit checks,
-interrupted Step 5 key deletion and retry, pre-existing `section=present`/`key=present`
-preservation, single-transaction `uninstall --package-only --yes`, `XferCommand` exit-3 refusal,
-and end-to-end Step 1 `pacman -r` + `chroot` `makepkg` (without `devtools`) plus `--sysroot=/host`
+prepare verification guards, `-DPF_TEST_HOOKS` commit faults (`PF_TEST_COMMIT_FAULT` set to
+`signal_before_tx` or `signal_before_tx_fileconflicts` in `--full-restore`, and `fail_after_remove`
+plus `drop_done_event` in both `--full-restore` and `uninstall`, with `0700` broken-state retry
+checks on `fail_after_remove` in both modes), failed post-commit checks, interrupted Step 5 key
+deletion and retry, pre-existing `section=present`/`key=present` preservation, single-transaction
+`uninstall --package-only --yes`, `XferCommand` exit-3 refusal, and end-to-end Step 1 `pacman -r`
+(honoring repository `Usage`) + `chroot` `makepkg` (without `devtools`) plus `--sysroot=/host`
 compilation without host `cc`/`gcc` on both `--full-restore` and `uninstall` (2026-12-15). The
 `packages` workflow's `arch-full` job runs it after `arch-full-install.sh`.
 

@@ -830,40 +830,67 @@ arch_resolve_restore_target() { # MODE: dry | run
 
 arch_plasma_running() {
   if [ -n "$DEV_ARCH_PLASMA_CHECK" ]; then
-    "$DEV_ARCH_PLASMA_CHECK" >/dev/null 2>&1
-    return $?
+    _pr_rc=0
+    "$DEV_ARCH_PLASMA_CHECK" >/dev/null 2>&1 || _pr_rc=$?
+    case $_pr_rc in
+      0 | 1) return "$_pr_rc" ;;
+      *) return 2 ;;
+    esac
   fi
-  has pgrep || return 1
-  pgrep -x kwin_wayland >/dev/null 2>&1 ||
-    pgrep -x kwin_x11 >/dev/null 2>&1 ||
-    pgrep -x plasmashell >/dev/null 2>&1
+  has pgrep || return 2
+  for _p in kwin_wayland kwin_x11 plasmashell; do
+    _pr_rc=0
+    pgrep -x "$_p" >/dev/null 2>&1 || _pr_rc=$?
+    case $_pr_rc in
+      0) return 0 ;;
+      1) : ;;
+      *) return 2 ;;
+    esac
+  done
+  return 1
 }
 
 arch_in_graphical_session() {
   [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ] || return 1
   case ${XDG_CURRENT_DESKTOP:-} in *KDE*) return 0 ;; esac
-  arch_plasma_running
+  _ig_rc=0
+  arch_plasma_running || _ig_rc=$?
+  case $_ig_rc in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) refuse "could not inspect running Plasma processes (pgrep failed or is missing); run this outside a graphical session from a TTY or SSH." ;;
+  esac
 }
 
 arch_stop_plasma() {
+  _stopped_units=''
+  _sp_rc=0
+  arch_plasma_running || _sp_rc=$?
+  [ "$_sp_rc" != 2 ] ||
+    refuse "could not inspect running Plasma processes (pgrep failed or is missing); verify Plasma is stopped from a TTY or SSH and run this again."
   if [ -n "$DEV_ARCH_STOP_HOOK" ]; then
-    arch_plasma_running || return 0
+    [ "$_sp_rc" = 0 ] || return 0
     say "stopping Plasma before changing KWin (Plasma stays stopped through verification and cleanup)"
     "$DEV_ARCH_STOP_HOOK" || die "Plasma stop hook failed; nothing on the host was changed."
   else
     _sp_running=0
-    if arch_plasma_running; then
+    if [ "$_sp_rc" = 0 ]; then
       _sp_running=1
       say "stopping Plasma before changing KWin (Plasma stays stopped through verification and cleanup)"
     fi
     if has systemctl; then
       for _dm in sddm plasmalogin plasma-login-manager display-manager; do
-        if systemctl is-active --quiet "$_dm.service" 2>/dev/null; then
+        _unit=$_dm.service
+        if systemctl is-active --quiet "$_unit" 2>/dev/null; then
           if [ "$_sp_running" = 0 ]; then
             _sp_running=1
             say "stopping active display manager before changing KWin (stays stopped through verification and cleanup)"
           fi
-          $SUDO systemctl stop "$_dm.service" >/dev/null 2>&1 || true
+          $SUDO systemctl stop "$_unit" >/dev/null 2>&1 || true
+          if $SUDO systemctl is-active --quiet "$_unit" 2>/dev/null; then
+            refuse "could not stop $_unit${_stopped_units:+ (already stopped by this run: $_stopped_units)}; stop it manually from a TTY or SSH and run this again."
+          fi
+          _stopped_units="${_stopped_units:+$_stopped_units }$_unit"
         fi
       done
     fi
@@ -881,6 +908,10 @@ arch_stop_plasma() {
                 *KDE* | *plasma* | *Plasma* | *:user)
                   if systemctl is-active --quiet getty@tty1.service 2>/dev/null; then
                     $SUDO systemctl stop getty@tty1.service >/dev/null 2>&1 || true
+                    if $SUDO systemctl is-active --quiet getty@tty1.service 2>/dev/null; then
+                      refuse "could not stop getty@tty1.service${_stopped_units:+ (already stopped by this run: $_stopped_units)}; stop it manually from a TTY or SSH and run this again."
+                    fi
+                    _stopped_units="${_stopped_units:+$_stopped_units }getty@tty1.service"
                   fi ;;
               esac
             fi
@@ -898,18 +929,31 @@ arch_stop_plasma() {
   fi
   _wi=0
   while [ "$_wi" -lt 20 ]; do
-    arch_plasma_running || return 0
+    _sp_rc=0
+    arch_plasma_running || _sp_rc=$?
+    case $_sp_rc in
+      1) return 0 ;;
+      2) refuse "could not verify that Plasma stopped (pgrep failed or is missing)${_stopped_units:+ (already stopped by this run: $_stopped_units)}; stop your graphical session from a TTY or SSH and run this again." ;;
+    esac
     sleep 1
     _wi=$((_wi + 1))
   done
-  arch_plasma_running || return 0
-  refuse "Plasma is still running after 20 s (kwin_wayland, kwin_x11, or plasmashell); stop your graphical session from a TTY or SSH and run this again."
+  _sp_rc=0
+  arch_plasma_running || _sp_rc=$?
+  case $_sp_rc in
+    1) return 0 ;;
+    2) refuse "could not verify that Plasma stopped (pgrep failed or is missing)${_stopped_units:+ (already stopped by this run: $_stopped_units)}; stop your graphical session from a TTY or SSH and run this again." ;;
+  esac
+  refuse "Plasma is still running after 20 s (kwin_wayland, kwin_x11, or plasmashell)${_stopped_units:+ (already stopped by this run: $_stopped_units)}; stop your graphical session from a TTY or SSH and run this again."
 }
 
 arch_check_restore_prereqs() { # MODE: restore | uninstall
   for _c in pacman pacman-conf pacman-key vercmp gpg sha256sum; do
     has "$_c" || refuse "$_c is missing; Arch base tools are required."
   done
+  if [ -z "$DEV_ARCH_PLASMA_CHECK" ]; then
+    has pgrep || refuse "pgrep is missing; procps-ng is required to check whether Plasma is running."
+  fi
   if [ "${1:-}" = restore ]; then
     has bsdtar || has tar || refuse "bsdtar or tar is required."
     if [ -z "$DEV_ARCH_BUILD_HOOK" ]; then
@@ -995,7 +1039,9 @@ arch_write_chroot_conf() {
   if [ -n "$_wc_gpg" ]; then
     _wc_gpg_val=$_wc_gpg
   else
-    CHROOT_GPGDIR=$(arch_pc "$_wc_src" GPGDir 2>/dev/null | head -n 1 || true)
+    _wc_gpg_raw=$(arch_pc "$_wc_src" GPGDir 2>/dev/null) ||
+      die "pacman-conf could not read GPGDir from $_wc_src."
+    CHROOT_GPGDIR=$(printf '%s\n' "$_wc_gpg_raw" | head -n 1)
     CHROOT_GPGDIR=${CHROOT_GPGDIR:-$TEST_ROOT/etc/pacman.d/gnupg/}
     _wc_gpg_val=$CHROOT_GPGDIR
   fi
@@ -1038,10 +1084,14 @@ arch_chroot_unmount_vfs() {
 
 arch_chroot_mount_vfs() {
   CHROOT_MOUNTS=''
-  $SUDO mount -t proc proc "$CHROOT/proc" 2>/dev/null || return 1
+  $SUDO mount -t proc proc "$CHROOT/proc" 2>/dev/null ||
+    $SUDO mount --bind /proc "$CHROOT/proc" 2>/dev/null || return 1
   CHROOT_MOUNTS="$CHROOT/proc"
-  $SUDO mount -t sysfs sysfs "$CHROOT/sys" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
+  $SUDO mount --make-private "$CHROOT/proc" 2>/dev/null || true
+  $SUDO mount -t sysfs sysfs "$CHROOT/sys" 2>/dev/null ||
+    $SUDO mount --bind /sys "$CHROOT/sys" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
   CHROOT_MOUNTS="$CHROOT/sys $CHROOT_MOUNTS"
+  $SUDO mount --make-private "$CHROOT/sys" 2>/dev/null || true
   $SUDO mount --bind /dev "$CHROOT/dev" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
   CHROOT_MOUNTS="$CHROOT/dev $CHROOT_MOUNTS"
   $SUDO mount --make-private "$CHROOT/dev" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
@@ -1057,6 +1107,14 @@ arch_chroot_mount_vfs() {
     CHROOT_MOUNTS="$CHROOT/dev/shm $CHROOT_MOUNTS"
     $SUDO mount --make-private "$CHROOT/dev/shm" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
   fi
+  # User-namespace containers can bind-mount /dev/{null,zero,...} individually over non-device stubs.
+  for _dn in null zero full random urandom tty; do
+    if [ -c "/dev/$_dn" ] && ! $SUDO test -c "$CHROOT/dev/$_dn" 2>/dev/null; then
+      $SUDO mount --bind "/dev/$_dn" "$CHROOT/dev/$_dn" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
+      CHROOT_MOUNTS="$CHROOT/dev/$_dn $CHROOT_MOUNTS"
+      $SUDO mount --make-private "$CHROOT/dev/$_dn" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
+    fi
+  done
   return 0
 }
 
@@ -1079,49 +1137,79 @@ static int write_map(const char *path, const char *text)
 {
     int fd = open(path, O_WRONLY);
     if (fd < 0) {
+        perror(path);
         return -1;
     }
     size_t len = strlen(text);
     ssize_t wr = write(fd, text, len);
-    int err = close(fd);
-    return (wr == (ssize_t)len && err == 0) ? 0 : -1;
+    if (wr != (ssize_t)len) {
+        if (wr >= 0) {
+            errno = EIO;
+        }
+        perror(path);
+        close(fd);
+        return -1;
+    }
+    if (close(fd) != 0) {
+        perror(path);
+        return -1;
+    }
+    return 0;
 }
 
 int main(int argc, char **argv)
 {
     if (argc < 4) {
+        fprintf(stderr, "usage: ns-chroot UID GID CMD [ARGS...]\n");
         return 2;
     }
     int p1[2], p2[2];
     if (pipe(p1) != 0 || pipe(p2) != 0) {
+        perror("pipe");
         return 1;
     }
     pid_t pid = fork();
     if (pid < 0) {
+        perror("fork");
         return 1;
     }
     if (pid == 0) {
         close(p1[1]);
         close(p2[0]);
         if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) {
+            perror("unshare");
             return 1;
         }
         if (write(p2[1], "1", 1) != 1) {
+            perror("write");
             return 1;
         }
         close(p2[1]);
         char c;
-        if (read(p1[0], &c, 1) != 1) {
+        ssize_t r = read(p1[0], &c, 1);
+        if (r < 0) {
+            perror("read");
+            return 1;
+        }
+        if (r != 1) {
+            fprintf(stderr, "ns-chroot: sync pipe closed before exec\n");
             return 1;
         }
         close(p1[0]);
         execvp(argv[3], argv + 3);
+        perror("execvp");
         return 127;
     }
     close(p1[0]);
     close(p2[1]);
     char c;
-    if (read(p2[0], &c, 1) != 1) {
+    ssize_t r = read(p2[0], &c, 1);
+    if (r < 0) {
+        perror("read");
+        return 1;
+    }
+    if (r != 1) {
+        fprintf(stderr, "ns-chroot: child exited before userns setup\n");
         return 1;
     }
     close(p2[0]);
@@ -1137,12 +1225,14 @@ int main(int argc, char **argv)
         return 1;
     }
     if (write(p1[1], "1", 1) != 1) {
+        perror("write");
         return 1;
     }
     close(p1[1]);
     int st = 0;
     while (waitpid(pid, &st, 0) < 0) {
         if (errno != EINTR) {
+            perror("waitpid");
             return 1;
         }
     }
@@ -1214,6 +1304,19 @@ arch_chroot_run_as_builder() { # SCRIPT
   fi
 }
 
+arch_nav_kwin_ver() {
+  awk '
+    /^kwin=/ {
+      cnt++
+      val = substr($0, 6)
+    }
+    END {
+      if (cnt != 1 || val == "") exit 1
+      print val
+    }
+  '
+}
+
 arch_verify_staged_packages() {
   _vs_stage=$1 _vs_manifest=$2
   [ -s "$_vs_manifest" ] || die "build manifest is missing or empty ($_vs_manifest)."
@@ -1260,9 +1363,8 @@ pkg	$_pname	$_pver	$_f"
 
   _nav_rec=$(arch_pkg_cat "$_vs_nav_pkg" usr/share/plasma-fusion/built-against/navigation) ||
     die "staged plasma-fusion-navigation lacks usr/share/plasma-fusion/built-against/navigation."
-  _nav_kwin=$(printf '%s\n' "$_nav_rec" | sed -n 's/^kwin=//p')
-  [ "$(printf '%s\n' "$_nav_kwin" | grep -c .)" = 1 ] ||
-    die "staged built-against/navigation has missing or duplicate kwin= line."
+  _nav_kwin=$(printf '%s\n' "$_nav_rec" | arch_nav_kwin_ver) ||
+    die "staged built-against/navigation has missing, empty, or duplicate kwin= line."
   case $_nav_kwin in *.pf*) die "staged built-against/navigation records fork KWin '$_nav_kwin'." ;; esac
   [ "$_nav_kwin" = "$_vs_kwin_up" ] ||
     die "staged plasma-fusion-navigation was built against kwin=$_nav_kwin, expected kwin=$_vs_kwin_up."
@@ -1381,6 +1483,13 @@ arch_build_stock_chroot() {
     done
     _kwin_repo='' _kwin_ver=''
     for _r in $CHROOT_REPOS; do
+      _r_usage=$(pacman-conf --config "$CHROOT_CONF" -r "$_r" Usage 2>/dev/null) ||
+        die "could not inspect Usage for repository [$_r] in $CHROOT_CONF."
+      if [ -n "$_r_usage" ]; then
+        printf '%s\n' "$_r_usage" |
+          awk '{ for (i = 1; i <= NF; i++) if ($i == "Install" || $i == "All") { ok = 1; exit } } END { exit !ok }' ||
+          continue
+      fi
       _si=$(LC_ALL=C pacman --config "$CHROOT_CONF" --dbpath "$CHROOT/var/lib/pacman" -Si "$_r/kwin" 2>/dev/null || true)
       if [ -n "$_si" ]; then
         _kwin_ver=$(printf '%s\n' "$_si" | awk '/^Version[[:space:]]*:/ { print $3; exit }')
@@ -1522,24 +1631,40 @@ arch_compile_restore_helper() {
 arch_gpg_key_state() { # GPGDIR FP: returns 0 present, 1 absent, 2 inspection error
   _gk_dir=$1 _gk_fp=$2
   $SUDO test -d "$_gk_dir" >/dev/null 2>&1 || return 2
-  _gk_rc=0
-  $SUDO gpg --homedir "$_gk_dir" --no-permission-warning --no-auto-check-trustdb --batch \
-    --list-keys "$_gk_fp" >/dev/null 2>&1 || _gk_rc=$?
-  case $_gk_rc in
-    0) return 0 ;;
-    2) return 1 ;;
-    *) return 2 ;;
-  esac
+  _gk_out=$($SUDO gpg --homedir "$_gk_dir" --no-permission-warning --no-auto-check-trustdb --batch \
+    --with-colons --list-keys 2>/dev/null) || return 2
+  printf '%s\n' "$_gk_out" |
+    awk -F: -v fp="$_gk_fp" '$1 == "fpr" && $10 == fp { found = 1; exit } END { exit !found }'
 }
 
 arch_remove_pacman_section() {
   _rs_conf=$(arch_conf)
   _rs_sec=$RESTORE_SECTION
-  _rs_old=$(pacman-conf --config "$_rs_conf" --repo-list 2>/dev/null) || {
+  mkdir -p "$TMP/restore" || {
+    warn "cannot create temporary directory in $TMP."
+    return 1
+  }
+  _rs_orig=$TMP/restore/pacman.conf.before
+  _rs_new=$TMP/restore/pacman.conf.after
+  _rs_now=$TMP/restore/pacman.conf.now
+  $SUDO cat "$_rs_conf" >"$_rs_orig" || {
+    warn "could not read $_rs_conf for section removal."
+    return 1
+  }
+  _rs_sha_orig=$(sha256sum <"$_rs_orig" 2>/dev/null || true)
+  [ -n "$_rs_sha_orig" ] || {
+    warn "could not checksum $_rs_conf snapshot."
+    return 1
+  }
+  _rs_old=$(arch_pc "$_rs_orig" --repo-list 2>/dev/null) || {
     warn "could not read repository list from $_rs_conf."
     return 1
   }
-  _rs_dbpath=$(arch_pc "$_rs_conf" DBPath 2>/dev/null | head -n 1 || true)
+  _rs_db_raw=$(arch_pc "$_rs_orig" DBPath 2>/dev/null) || {
+    warn "could not read DBPath from $_rs_conf."
+    return 1
+  }
+  _rs_dbpath=$(printf '%s\n' "$_rs_db_raw" | head -n 1)
   _rs_dbpath=${_rs_dbpath:-$TEST_ROOT/var/lib/pacman/}
   _rs_dbpath=${_rs_dbpath%/}
 
@@ -1556,7 +1681,10 @@ arch_remove_pacman_section() {
     warn "$_rs_conf defines [$_rs_sec] more than once; leaving $_rs_conf untouched."
     return 1
   }
-  _rs_srvs=$(arch_pc "$_rs_conf" -r "$_rs_sec" Server 2>/dev/null || true)
+  _rs_srvs=$(arch_pc "$_rs_orig" -r "$_rs_sec" Server 2>/dev/null) || {
+    warn "could not read Server entries for [$_rs_sec] from $_rs_conf."
+    return 1
+  }
   _rs_srv_ok=0
   if [ -n "$_rs_srvs" ]; then
     _rs_srv_ok=1
@@ -1580,18 +1708,6 @@ EOF
     return 1
   }
 
-  mkdir -p "$TMP/restore" || {
-    warn "cannot create temporary directory in $TMP."
-    return 1
-  }
-  _rs_orig=$TMP/restore/pacman.conf.before
-  _rs_new=$TMP/restore/pacman.conf.after
-  _rs_now=$TMP/restore/pacman.conf.now
-  $SUDO cat "$_rs_conf" >"$_rs_orig" || {
-    warn "could not read $_rs_conf for section removal."
-    return 1
-  }
-  _rs_sha_orig=$(sha256sum <"$_rs_orig" 2>/dev/null || true)
   if ! awk -v target="[$_rs_sec]" '
     BEGIN { skip = 0; seen = 0 }
     {
@@ -1614,7 +1730,7 @@ EOF
     return 1
   fi
 
-  _rs_check=$(pacman-conf --config "$_rs_new" --repo-list 2>/dev/null || true)
+  _rs_check=$(arch_pc "$_rs_new" --repo-list 2>/dev/null || true)
   if [ "$_rs_check" != "$_rs_want" ]; then
     warn "removing [$_rs_sec] produced unexpected repository order; leaving $_rs_conf untouched."
     return 1
@@ -1649,7 +1765,7 @@ EOF
     return 1
   fi
 
-  _rs_live=$(pacman-conf --config "$_rs_conf" --repo-list 2>/dev/null || true)
+  _rs_live=$(arch_pc "$_rs_conf" --repo-list 2>/dev/null || true)
   if [ "$_rs_live" != "$_rs_want" ]; then
     warn "live pacman-conf verification failed after updating $_rs_conf."
     return 1
@@ -1680,7 +1796,9 @@ arch_cleanup_restore_state() {
   fi
 
   if [ "$RESTORE_KEY_MANAGED" = added ]; then
-    _cl_gpg=$(arch_pc "$(arch_conf)" GPGDir 2>/dev/null | head -n 1 || true)
+    _cl_gpg_raw=$(arch_pc "$(arch_conf)" GPGDir 2>/dev/null) ||
+      die "Step 5 cleanup could not read GPGDir from $(arch_conf); $(full_restore_file) is kept. Remaining steps: remove key $RESTORE_KEY_FP (sudo pacman-key --delete $RESTORE_KEY_FP) and re-run install.sh --full-restore."
+    _cl_gpg=$(printf '%s\n' "$_cl_gpg_raw" | head -n 1)
     _cl_gpg=${_cl_gpg:-$TEST_ROOT/etc/pacman.d/gnupg/}
     _ks_rc=0
     arch_gpg_key_state "$_cl_gpg" "$RESTORE_KEY_FP" || _ks_rc=$?
@@ -1718,7 +1836,9 @@ arch_cleanup_restore_state() {
 
 arch_pkg_has_xdata_set() {
   _xd_pkg=$1 _xd_ver=$2
-  _xd_db=$(arch_pc "$(arch_conf)" DBPath 2>/dev/null | head -n 1 || true)
+  _xd_db_raw=$(arch_pc "$(arch_conf)" DBPath 2>/dev/null) ||
+    die "could not read DBPath from $(arch_conf) while checking package metadata."
+  _xd_db=$(printf '%s\n' "$_xd_db_raw" | head -n 1)
   _xd_db=${_xd_db:-$TEST_ROOT/var/lib/pacman/}
   _xd_desc=${_xd_db%/}/local/$_xd_pkg-$_xd_ver/desc
   $SUDO test -f "$_xd_desc" 2>/dev/null || return 1
@@ -1787,10 +1907,12 @@ arch_handle_pending_record() { # MODE: restore | uninstall
       _nav_path=$TEST_ROOT/usr/share/plasma-fusion/built-against/navigation
       if [ ! -r "$_nav_path" ]; then
         _hp_bad="${_hp_bad:+$_hp_bad; }$_nav_path is missing"
+      elif ! _nav_k=$(arch_nav_kwin_ver <"$_nav_path"); then
+        _hp_bad="${_hp_bad:+$_hp_bad; }built-against/navigation has missing, empty, or duplicate kwin= line"
       else
-        _nav_k=$(sed -n 's/^kwin=//p' "$_nav_path" | head -n 1)
+        case $_nav_k in *.pf*) _hp_bad="${_hp_bad:+$_hp_bad; }built-against/navigation records fork KWin '$_nav_k'" ;; esac
         [ "$_nav_k" = "$_hp_kwin_up" ] ||
-          _hp_bad="${_hp_bad:+$_hp_bad; }built-against/navigation has kwin=${_nav_k:-?}, expected $_hp_kwin_up"
+          _hp_bad="${_hp_bad:+$_hp_bad; }built-against/navigation has kwin=$_nav_k, expected $_hp_kwin_up"
       fi
     fi
   else
@@ -1974,10 +2096,10 @@ arch_full_uninstall_run() {
         --exclude-repo "$RESTORE_SECTION" || _fu_rc=$?
     fi
     if [ "$_fu_rc" = 4 ]; then
-      say "Arch repository state changed before the uninstall transaction could commit; no packages were changed (Plasma was stopped, login-screen/boot-splash restore may have already run, and host sync databases may have been refreshed). Re-run install.sh uninstall --package-only, and start your display manager or log back into Plasma if this run stopped it."
+      say "Arch repository state changed before the uninstall transaction could commit; the libalpm swap changed no packages (Plasma was stopped, login-screen/boot-splash restore may have already run, earlier boot-splash cleanup may have removed installer-added packages, and host sync databases may have been refreshed). Re-run install.sh uninstall --package-only, and start your display manager or log back into Plasma if this run stopped it."
       exit 3
     elif [ "$_fu_rc" = 3 ]; then
-      say "Arch uninstall was refused before changing any package (no packages were changed; Plasma was stopped, login-screen/boot-splash restore may have already run, and host sync databases may have been refreshed). Start your display manager or log back into Plasma if this run stopped it."
+      say "Arch uninstall was refused before the libalpm swap; the libalpm swap changed no packages (Plasma was stopped, login-screen/boot-splash restore may have already run, earlier boot-splash cleanup may have removed installer-added packages, and host sync databases may have been refreshed). Start your display manager or log back into Plasma if this run stopped it."
       exit 3
     elif [ "$_fu_rc" != 0 ]; then
       if ! full_meta_installed && ! kwin_is_fork &&

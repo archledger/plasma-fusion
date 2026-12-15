@@ -89,7 +89,7 @@ while [ $# -gt 0 ]; do
 done
 [ -r "$conf" ] || exit 1
 if [ "$mode" = repo_list ]; then
-  if [ -n "${FAKE_REPO_LIST_BAD:-}" ] && [ "$conf" != "${FAKE_ROOT:-}/etc/pacman.conf" ]; then
+  if [ -n "${FAKE_REPO_LIST_BAD:-}" ] && [ "${conf##*/}" = pacman.conf.after ]; then
     printf "unexpected-repo\ncore\nextra\n"
     exit 0
   fi
@@ -115,6 +115,9 @@ if [ -n "$sec" ]; then
   exit 0
 fi
 if [ -n "$dir" ]; then
+  if [ "${FAKE_PACMAN_CONF_FAIL_KEY:-}" = "$dir" ]; then
+    exit 1
+  fi
   val=$(awk -v key="$dir" "
     /^[[:space:]]*\\[[^][]+\\][[:space:]]*\$/ {
       s=\$0; gsub(/^[[:space:]]*\\[|\\][[:space:]]*\$/, \"\", s)
@@ -166,11 +169,19 @@ if [ "$v1" = "$v2" ]; then echo 0; exit 0; fi
 lo=$(printf "%s\n%s\n" "$v1" "$v2" | sort -V | head -n 1)
 if [ "$lo" = "$v1" ]; then echo -1; else echo 1; fi'
 fake pgrep "$LOGLINE
+[ -z \"\${FAKE_PGREP_RC:-}\" ] || exit \"\$FAKE_PGREP_RC\"
 [ -n \"\${FAKE_PLASMA_PROCS:-}\" ]"
 fake systemctl 'if [ "$1" = is-active ]; then
+  if grep -qxF -- "$3" "${FAKE_LOG}.stopped" 2>/dev/null; then exit 1; fi
   case ",${FAKE_ACTIVE_DMS:-}," in *",$3,"*) exit 0 ;; *) exit 1 ;; esac
 fi
 '"$LOGLINE"'
+if [ "$1" = stop ] && [ -n "${2:-}" ]; then
+  case ",${FAKE_STUCK_UNITS:-}," in
+    *",$2,"*) : ;;
+    *) printf "%s\n" "$2" >>"${FAKE_LOG}.stopped" ;;
+  esac
+fi
 exit ${FAKE_SYSTEMCTL_RC:-0}'
 fake loginctl 'case $1 in
   list-sessions) [ -r "${FAKE_LOGINCTL_SESSIONS_FILE:-}" ] && cat "$FAKE_LOGINCTL_SESSIONS_FILE"; exit 0 ;;
@@ -180,10 +191,18 @@ esac
 exit 0'
 fake gpg 'if [ -n "${FAKE_GPG_MODE:-}" ] && case " $* " in *" --list-keys "*) true ;; *) false ;; esac; then
   if [ "$FAKE_GPG_MODE" = err ]; then exit 1; fi
+  if [ "$FAKE_GPG_MODE" = err2 ]; then exit 2; fi
   if [ "$FAKE_GPG_MODE" = err_after_first ]; then
     n=$(( $(cat "$FAKE_LOG.gpg" 2>/dev/null || echo 0) + 1 ))
     echo "$n" >"$FAKE_LOG.gpg"
-    [ "$n" = 1 ] && exit 0 || exit 1
+    if [ "$n" = 1 ]; then
+      if [ -n "${FAKE_GPG_PRESENT_FP:-}" ]; then
+        printf "fpr:::::::::%s:\n" "$FAKE_GPG_PRESENT_FP"
+        exit 0
+      fi
+      exec /usr/bin/gpg "$@"
+    fi
+    exit 1
   fi
 fi
 exec /usr/bin/gpg "$@"'
@@ -332,8 +351,8 @@ run() {
   # An installed Plasma Fusion has its command.
   case " ${VERSIONS:-} " in *" plasma-fusion="*) FAKE_BIN=$FB FAKE_LOG=$CASE/log sh -c "$INSTALLS" ;; esac
   : >"$CASE/log"
-  rm -f "$CASE/log.updates" "$CASE/log.gpg"
-  OUT=$(env -i HOME="$CASE/home" PATH="$FB:/usr/bin:/bin" FAKE_BIN="$FB" FAKE_LOG="$CASE/log" FAKE_ROOT="$CASE/root" \
+  rm -f "$CASE/log.updates" "$CASE/log.gpg" "$CASE/log.stopped"
+  OUT=$(env -i HOME="$CASE/home" PATH="$FB:${FAKE_PATH_TAIL:-/usr/bin:/bin}" FAKE_BIN="$FB" FAKE_LOG="$CASE/log" FAKE_ROOT="$CASE/root" \
     FAKE_VERSIONS="${VERSIONS:-}" FAKE_FEDORA="${FEDORA:-}" FAKE_KWIN_RUNNING="${KWIN_RUNNING:-}" FAKE_APT_SIM="${APT_SIM:-}" FAKE_APT_SIM_RC="${APT_SIM_RC:-0}" FAKE_APT_SIM_ERR="${APT_SIM_ERR:-}" \
     FAKE_LOCKS="${LOCKS:-}" FAKE_KWIN_FULL="${KWIN_FULL:-}" FAKE_KWIN_STOCK="${KWIN_STOCK:-}" FAKE_PROVIDES="${PROVIDES:-}" \
     FAKE_APT_UPDATE_FAILS="${APT_UPDATE_FAILS:-0}" \
@@ -1292,7 +1311,7 @@ for p in $seven; do
   printf 'pkgname = %s\npkgbase = plasma-fusion\npkgver = %s\narch = any\n' "$p" "${FAKE_BUILD_PKGVER:-0.9.1-1}" >"$work/pkg/.PKGINFO"
   if [ "$p" = plasma-fusion-navigation ]; then
     mkdir -p "$work/pkg/usr/share/plasma-fusion/built-against"
-    printf 'kwin=6.9.0\n' >"$work/pkg/usr/share/plasma-fusion/built-against/navigation"
+    printf '%b' "${FAKE_NAV_CONTENT:-kwin=6.9.0\n}" >"$work/pkg/usr/share/plasma-fusion/built-against/navigation"
     tar -czf "$stage/$p-0.9.1-1-any.pkg.tar.gz" -C "$work/pkg" .PKGINFO usr
   else
     tar -czf "$stage/$p-0.9.1-1-any.pkg.tar.gz" -C "$work/pkg" .PKGINFO
@@ -1511,10 +1530,130 @@ EOF
 
   plant_arch_conf plasma-fusion-full
   plant_arch_rec plasma-fusion-full "$TEST_FP"
-  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" EXTRA_ENV="FAKE_GPG_MODE=err_after_first" \
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" EXTRA_ENV="FAKE_GPG_MODE=err_after_first FAKE_GPG_PRESENT_FP=$TEST_FP" \
     run "$sh" $AUR -- --full-restore --yes
   expect "Step 5 post-delete gpg inspection error stops exit 1 keeping full-restore.txt" \
     bash -c '[ "$1" = 1 ] && grep -qF "failed to delete or re-verify repository key" <<<"$0" && [ -s "$2" ]' "$OUT" "$RC" "$ARCHREC"
+
+  # Stage 2: real gpg.conf invalid-option error returns exit 2 -> treated as inspection error (not absent), keeping full-restore.txt.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  printf 'invalid-option-xyz\n' >"$ARCH_GPG/gpg.conf"
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" run "$sh" $AUR -- --full-restore --yes
+  expect "Step 5 real gpg.conf error stops exit 1 keeping full-restore.txt" \
+    bash -c '[ "$1" = 1 ] && grep -qF "could not inspect repository keyring" <<<"$0" && [ -s "$2" ]' "$OUT" "$RC" "$ARCHREC"
+  rm -f "$ARCH_GPG/gpg.conf"
+
+  # Stage 2: pacman-conf failing DBPath or GPGDir stops Step 5 cleanup keeping full-restore.txt.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  cp "$ARCHCONF" "$CASE/archconf.before_pcfail"
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" EXTRA_ENV="FAKE_PACMAN_CONF_FAIL_KEY=DBPath" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "Step 5 stops exit 1 when pacman-conf fails DBPath" \
+    bash -c '[ "$1" = 1 ] && [ -s "$2" ]' "$OUT" "$RC" "$ARCHREC"
+  expect "  leaving pacman.conf untouched on DBPath failure" same_file "$ARCHCONF" "$CASE/archconf.before_pcfail"
+
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  rm -rf "$ARCH_GPG" && mkdir -p "$ARCH_GPG" && chmod 700 "$ARCH_GPG"
+  gpg --homedir "$ARCH_GPG" --batch --import "$BASE/test-key.asc" >/dev/null 2>&1
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" EXTRA_ENV="FAKE_PACMAN_CONF_FAIL_KEY=GPGDir" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "Step 5 stops exit 1 when pacman-conf fails GPGDir" \
+    bash -c '[ "$1" = 1 ] && grep -qF "could not read GPGDir" <<<"$0" && [ -s "$2" ]' "$OUT" "$RC" "$ARCHREC"
+  rm -f "$CASE/archconf.before_pcfail"
+
+  # Stage 2: pgrep runtime failure and missing pgrep fail closed (exit 3, never treat as stopped).
+  mkdir -p "$CASE/no-pgrep-bin"
+  rm -f "$CASE/no-pgrep-bin"/*
+  for _ub in /usr/bin/* /bin/*; do
+    [ -e "$_ub" ] || continue
+    _bn=${_ub##*/}
+    [ "$_bn" != pgrep ] || continue
+    [ -e "$CASE/no-pgrep-bin/$_bn" ] || ln -s "$_ub" "$CASE/no-pgrep-bin/$_bn"
+  done
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="WAYLAND_DISPLAY=wayland-0 FAKE_PGREP_RC=2" run "$sh" $AUR -- --full-restore --yes
+  expect "pgrep runtime error with WAYLAND_DISPLAY refuses exit 3 before consent" \
+    bash -c '[ "$1" = 3 ] && grep -qF "could not inspect running Plasma processes" <<<"$0"' "$OUT" "$RC"
+  expect "  without calling sudo" no_change
+
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_PGREP_RC=2 PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "pgrep runtime error during arch_stop_plasma refuses exit 3" \
+    bash -c '[ "$1" = 3 ] && grep -qF "could not inspect running Plasma processes" <<<"$0"' "$OUT" "$RC"
+  expect "  without invoking pf-arch-restore" bash -c '! grep -q "^pf-arch-restore " <<<"$0"' "$LOG"
+
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    FAKE_PATH_TAIL="$CASE/no-pgrep-bin" \
+    EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" run "$sh" pacman pacman-conf pacman-key vercmp systemctl loginctl gpg sudo yay busctl id -- --full-restore --yes
+  expect "missing pgrep with WAYLAND_DISPLAY refuses exit 3 before consent" \
+    bash -c '[ "$1" = 3 ] && grep -qF "pgrep" <<<"$0"' "$OUT" "$RC"
+  expect "  without calling sudo" no_change
+
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    FAKE_PATH_TAIL="$CASE/no-pgrep-bin" \
+    EXTRA_ENV="PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+    run "$sh" pacman pacman-conf pacman-key vercmp systemctl loginctl gpg sudo yay busctl id -- --full-restore --yes
+  expect "missing pgrep in TTY mode refuses exit 3 in arch_check_restore_prereqs" \
+    bash -c '[ "$1" = 3 ] && grep -qF "pgrep is missing" <<<"$0"' "$OUT" "$RC"
+  expect "  before build hook or pf-arch-restore" bash -c '! grep -qE "^(build-hook|pf-arch-restore) " <<<"$0"' "$LOG"
+  rm -rf "$CASE/no-pgrep-bin"
+
+  # Stage 2: stuck display manager or getty@tty1.service after systemctl stop refuses exit 3 naming already-stopped units.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_ACTIVE_DMS=sddm.service,plasmalogin.service FAKE_STUCK_UNITS=plasmalogin.service PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "stuck plasmalogin.service after systemctl stop refuses exit 3" \
+    bash -c '[ "$1" = 3 ] && grep -qF "could not stop plasmalogin.service" <<<"$0"' "$OUT" "$RC"
+  expect "  naming already-stopped sddm.service" has_out "already stopped by this run: sddm.service"
+  expect "  without invoking pf-arch-restore" bash -c '! grep -q "^pf-arch-restore " <<<"$0"' "$LOG"
+
+  printf '1 1000 tester tty1\n' >"$CASE/lc-sessions"
+  printf 'Type=wayland\nDesktop=KDE\nTTY=tty1\nClass=user\n' >"$CASE/lc-info"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_ACTIVE_DMS=sddm.service,getty@tty1.service FAKE_STUCK_UNITS=getty@tty1.service FAKE_LOGINCTL_SESSIONS_FILE=$CASE/lc-sessions FAKE_LOGINCTL_INFO_FILE=$CASE/lc-info PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "stuck getty@tty1.service after systemctl stop refuses exit 3" \
+    bash -c '[ "$1" = 3 ] && grep -qF "could not stop getty@tty1.service" <<<"$0"' "$OUT" "$RC"
+  expect "  naming already-stopped sddm.service" has_out "already stopped by this run: sddm.service"
+  expect "  without invoking pf-arch-restore" bash -c '! grep -q "^pf-arch-restore " <<<"$0"' "$LOG"
+  rm -f "$CASE/lc-sessions" "$CASE/lc-info"
+
+  # Stage 2: duplicate/empty kwin= line in built-against/navigation rejected in both staged check and pending-record check.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_NAV_CONTENT=kwin=6.9.0\nkwin=\n PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "staged built-against/navigation with duplicate/empty kwin= exits 1 before pf-arch-restore" \
+    bash -c '[ "$1" = 1 ] && grep -qF "missing, empty, or duplicate kwin=" <<<"$0"' "$OUT" "$RC"
+  expect "  without invoking pf-arch-restore" bash -c '! grep -q "^pf-arch-restore " <<<"$0"' "$LOG"
+
+  mkdir -p "$CASE/root/usr/share/plasma-fusion/built-against"
+  printf 'kwin=6.9.0\nkwin=\n' >"$CASE/root/usr/share/plasma-fusion/built-against/navigation"
+  ARCHSTOCK7_NAV="plasma-workspace=6.8.4 kwin=6.9.0 plasma-fusion=+0.9.1-1 plasma-fusion-decoration=+0.9.1-1 plasma-fusion-settings=+0.9.1-1 plasma-fusion-navigation=+0.9.1-1 plasma-fusion-quicklook=+0.9.1-1 plasma-fusion-copytext=+0.9.1-1 plasma-fusion-style=+0.9.1-1"
+  SESSION='' VERSIONS=$ARCHSTOCK7_NAV run "$sh" $AUR -- --full-restore --yes
+  expect "pending record with duplicate/empty kwin= in built-against/navigation stops exit 1" \
+    bash -c '[ "$1" = 1 ] && grep -qF "NOT in a clean stock state" <<<"$0" && grep -qF "missing, empty, or duplicate kwin=" <<<"$0" && [ -s "$2" ]' "$OUT" "$RC" "$ARCHREC"
+  rm -rf "$CASE/root/usr/share/plasma-fusion"
+
+  # Stage 2: full-Arch uninstall helper exit 3 and exit 4 messages distinguish libalpm swap from plymouth cleanup.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  for _urc in 3 4; do
+    SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+      EXTRA_ENV="FAKE_HELPER_RC=$_urc PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+      run "$sh" $AUR -- uninstall --package-only --yes
+    expect "full-Arch uninstall helper exit $_urc maps to exit 3 with libalpm/boot-splash wording" \
+      bash -c '[ "$1" = 3 ] && grep -qF "the libalpm swap changed no packages" <<<"$0" && grep -qF "earlier boot-splash cleanup may have removed installer-added packages" <<<"$0"' "$OUT" "$RC"
+  done
 
   # Stage 2: pending cleanup retry branches enforce arch_in_graphical_session after --dry-run and before consent.
   plant_arch_conf plasma-fusion-full

@@ -854,6 +854,18 @@ check_prepare_verification_guards() {
   packages | diff -u "$W/p13b2" - >&2 || fail "packages changed on unexpected replacement"
   assert_recovery_intact
 
+  # (b3) Installed stock kwin newer than sync kwin refuses exit 3 without package changes.
+  reset_full || return 1
+  /usr/bin/pacman -Rdd --noconfirm kwin-fusion >/dev/null
+  /usr/bin/pacman -Udd --noconfirm "$(pkg kwin 6.9.1-1 x86_64)" >/dev/null
+  packages >"$W/p13b3"
+  local hrc_b3=0
+  "$HELPER" --mode uninstall --config /etc/pacman.conf --exclude-repo "$SECTION" \
+    >"$W/o13b3" 2>"$W/o13b3.err" || hrc_b3=$?
+  [ "$hrc_b3" = 3 ] || fail "direct helper local kwin downgrade exited $hrc_b3, not 3: $(cat "$W/o13b3.err")"
+  said "$W/o13b3.err" "unexpected downgrade of 'kwin'"
+  packages | diff -u "$W/p13b3" - >&2 || fail "packages changed on local kwin downgrade refusal"
+
   # (c) Run C unit harness under ASan/UBSan (only once across shells unless not built yet).
   local unit_bin=$W/pf-arch-restore-unit
   if [ ! -x "$unit_bin" ]; then
@@ -1221,6 +1233,29 @@ check_real_chroot_makepkg_sysroot_and_xfercommand() {
   assert_cleaned_up
   if compgen -G '/var/tmp/pf-arch-chroot.*' >/dev/null; then
     fail "leftover clean chroot directory in /var/tmp after 19(d)"
+  fi
+
+  # (e) Real Step 1 + libalpm swap skip earlier repo with Usage = Sync Search and pick [extra] (Usage = All).
+  reset_full || return 1
+  publish_real_extra
+  offer search-only kwin=6.9.99-1@x86_64
+  {
+    cat "$W/options"
+    printf '\n'
+    full_section
+    repo core
+    printf '[search-only]\nSigLevel = Never\nUsage = Sync Search\nServer = file://%s/repo/search-only\n\n' "$W"
+    printf '[extra]\nSigLevel = Never\nUsage = All\nServer = file://%s/repo/extra\n\n' "$W"
+    repo multilib
+  } >/etc/pacman.conf
+  USE_BUILD_HOOK=0 USE_HELPER=0 USE_RESTORE_SRC=$RESTORE_C USE_AUR_SRC=$W/fixture-aur \
+    inst "$W/o19e" --full-restore --yes
+  rc 0 "$W/o19e" || return 1
+  assert_single_tx
+  assert_stock_restored 6.9.0-1 0.9.1-1
+  assert_cleaned_up
+  if compgen -G '/var/tmp/pf-arch-chroot.*' >/dev/null; then
+    fail "leftover clean chroot directory in /var/tmp after 19(e)"
   fi
 }
 
