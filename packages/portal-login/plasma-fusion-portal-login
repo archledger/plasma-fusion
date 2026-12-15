@@ -1,0 +1,620 @@
+#!/usr/bin/python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Resolve a captive-portal sign-in URL without browser HSTS preload failures.
+
+    plasma-fusion-portal-login resolve [options]
+
+NetworkManager detects captive portals over plain HTTP (no HSTS preload list), while browsers
+force-upgrade HSTS-preloaded probe domains (fedoraproject.org, archlinux.org, gnome.org) to HTTPS
+before any port-80 packet leaves the host. When explicitly invoked by the user, this helper:
+
+1. Checks NetworkManager's primary connection DHCPv4/DHCPv6 options for an RFC 8910 / RFC 8908
+   Captive Portal API HTTPS URI (strict TLS, no cookies, no redirects, bounded size and time).
+2. Falls back to probing a plain-HTTP connectivity check URI directly with http.client (no HSTS
+   preload, no proxy, no cookies, no redirect chasing) to extract the portal's real sign-in URL
+   (HTTP 3xx Location, HTML <meta http-equiv="refresh">, or static <script> location assignment),
+   or falls back to a verified non-HSTS plain-HTTP trigger (http://networkcheck.kde.org/) for
+   inline HTML portals.
+
+Outputs one JSON object on stdout:
+    {"status": "open", "url": "...", "source": "..."}
+    {"status": "online", "source": "..."}
+    {"status": "error", "code": "...", "message": "..."}
+"""
+
+import argparse
+from html.parser import HTMLParser
+import http.client
+import ipaddress
+import json
+import re
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import unicodedata
+from urllib.parse import urljoin, urlsplit
+import zlib
+
+
+DEFAULT_FALLBACK_PROBE_URI = "http://networkcheck.kde.org/"
+DEFAULT_TIMEOUT_S = 4.0
+MIN_TIMEOUT_S = 0.2
+MAX_TIMEOUT_S = 15.0
+MAX_BODY_BYTES = 65536
+MAX_URL_LENGTH = 2048
+USER_AGENT = "PlasmaFusion-PortalCheck/1.0"
+
+# Domains verified HSTS-preloaded with includeSubDomains in Chromium's static preload list.
+# Plain HTTP URLs on these hosts cannot be opened in modern browsers to reach a captive portal.
+HSTS_PRELOADED_PROBE_DOMAINS = (
+    "fedoraproject.org",
+    "archlinux.org",
+    "gnome.org",
+)
+
+# Connectivity check endpoints never host a real provider's HTTPS login page.
+KNOWN_PROBE_HOSTS = (
+    "fedoraproject.org",
+    "ping.archlinux.org",
+    "nmcheck.gnome.org",
+    "networkcheck.kde.org",
+    "connectivity-check.ubuntu.com",
+    "captive.apple.com",
+    "connectivitycheck.gstatic.com",
+    "clients3.google.com",
+    "detectportal.firefox.com",
+)
+
+ONLINE_EXACT_BODIES = frozenset((
+    "OK",
+    "NetworkManager is online",
+    "success",
+    "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>",
+))
+
+CAPPORT_UNRESTRICTED_URN = "urn:ietf:params:capport:unrestricted"
+CAPPORT_DHCP4_KEYS = ("default_url", "captive_portal", "captive_portal_uri", "v4_captive_portal")
+CAPPORT_DHCP6_KEYS = ("captive_portal", "captive_portal_uri", "v6_captive_portal", "default_url")
+
+_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_NUMERIC_OR_HEX_RE = re.compile(r"^(?:[0-9]+|0[xX][0-9A-Fa-f]+)$")
+_BAD_URL_CHARS = frozenset('<>"\\`')
+
+# Linear-time patterns for common static JS redirects on 200 OK captive-portal pages.
+_JS_REDIRECT_PATTERNS = (
+    re.compile(
+        r"(?:window|top|self|document)\s*\.\s*location(?:\s*\.\s*href)?\s*=\s*"
+        r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)"
+    ),
+    re.compile(
+        r"(?<![A-Za-z0-9_$.])location(?:\s*\.\s*href)?\s*=\s*"
+        r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)"
+    ),
+    re.compile(
+        r"(?:(?:window|top|self)\s*\.\s*)?location\s*\.\s*(?:replace|assign)\s*\(\s*"
+        r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)\s*\)"
+    ),
+)
+
+_META_URL_RE = re.compile(r"^\s*\d+(?:\.\d+)?\s*[;,]\s*(?:url\s*=\s*)?(?P<rest>.+?)\s*$", re.IGNORECASE)
+
+
+def _normalize_host(host):
+    return host.rstrip(".").lower()
+
+
+def is_hsts_probe_host(host):
+    clean = _normalize_host(host)
+    return any(clean == d or clean.endswith("." + d) for d in HSTS_PRELOADED_PROBE_DOMAINS)
+
+
+def is_known_probe_host(host):
+    clean = _normalize_host(host)
+    return clean in KNOWN_PROBE_HOSTS or is_hsts_probe_host(clean)
+
+
+def _has_forbidden_chars(text):
+    for ch in text:
+        code = ord(ch)
+        if code <= 0x20 or code == 0x7F or ch in _BAD_URL_CHARS:
+            return True
+        if code >= 0x80 and (unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") or 0x80 <= code <= 0x9F):
+            return True
+    return False
+
+
+def _is_valid_host(host, *, allow_loopback=False):
+    if not host or len(host) > 253 or not host.isascii():
+        return False
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        clean = host[:-1] if host.endswith(".") else host
+        if not clean:
+            return False
+        labels = clean.split(".")
+        if not all(_LABEL_RE.match(label) for label in labels):
+            return False
+        lower = clean.lower()
+        if not allow_loopback and (lower == "localhost" or lower.endswith(".localhost")):
+            return False
+        # Reject numeric/hex IPv4-shorthand bypasses (2130706433, 0x7f000001, 127.1, 0177.0.0.1).
+        if _NUMERIC_OR_HEX_RE.match(labels[-1]):
+            return False
+        return True
+
+    # IPv4 or IPv6 literal: also inspect IPv4-mapped IPv6 addresses (::ffff:127.0.0.1).
+    targets = [addr]
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        targets.append(addr.ipv4_mapped)
+    for item in targets:
+        if item.is_unspecified or item.is_multicast:
+            return False
+        if not allow_loopback and item.is_loopback:
+            return False
+    return True
+
+
+def validate_url(
+    url,
+    *,
+    require_https=False,
+    reject_hsts_http=True,
+    reject_https_probe=True,
+    allow_loopback=False,
+):
+    """Return url if it passes strict captive-portal allowlist checks, else None."""
+    if not isinstance(url, str) or not url or len(url) > MAX_URL_LENGTH:
+        return None
+    if _has_forbidden_chars(url):
+        return None
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    if require_https:
+        if scheme != "https":
+            return None
+    elif scheme not in ("https", "http"):
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is not None and not (1 <= port <= 65535):
+        return None
+    host = parsed.hostname
+    if not _is_valid_host(host, allow_loopback=allow_loopback):
+        return None
+    if scheme == "http" and reject_hsts_http and is_hsts_probe_host(host):
+        return None
+    if scheme == "https" and reject_https_probe and is_known_probe_host(host):
+        return None
+    return url
+
+
+def _extract_meta_refresh_url(content):
+    match = _META_URL_RE.match(content or "")
+    if not match:
+        return None
+    rest = match.group("rest").strip()
+    if len(rest) >= 2 and rest[0] in ("'", '"') and rest[-1] == rest[0]:
+        rest = rest[1:-1].strip()
+    return rest or None
+
+
+class _RedirectParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.meta_urls = []
+        self.script_chunks = []
+        self._in_script = False
+
+    def handle_starttag(self, tag, attrs):
+        tag_l = tag.lower()
+        if tag_l == "meta":
+            attr_map = {k.lower(): (v or "") for k, v in attrs if k}
+            if attr_map.get("http-equiv", "").strip().lower() == "refresh":
+                target = _extract_meta_refresh_url(attr_map.get("content", ""))
+                if target:
+                    self.meta_urls.append(target)
+        elif tag_l == "script":
+            self._in_script = True
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "script":
+            self._in_script = False
+
+    def handle_data(self, data):
+        if self._in_script and data:
+            self.script_chunks.append(data)
+
+
+def extract_html_redirects(html_text, base_url):
+    """Extract raw candidate redirect URLs from HTML <meta refresh> and static <script> blocks."""
+    parser = _RedirectParser()
+    try:
+        parser.feed(html_text)
+        parser.close()
+    except Exception:
+        pass
+    candidates = []
+    seen = set()
+    for raw in parser.meta_urls:
+        resolved = _join_candidate(base_url, raw)
+        if resolved and resolved not in seen:
+            seen.add(resolved)
+            candidates.append(resolved)
+    script_text = "\n".join(parser.script_chunks)[:MAX_BODY_BYTES]
+    for pattern in _JS_REDIRECT_PATTERNS:
+        for match in pattern.finditer(script_text):
+            raw = match.group("url").replace("\\/", "/").strip()
+            resolved = _join_candidate(base_url, raw)
+            if resolved and resolved not in seen:
+                seen.add(resolved)
+                candidates.append(resolved)
+    return candidates
+
+
+def _join_candidate(base_url, raw):
+    raw = (raw or "").strip()
+    if not raw or len(raw) > MAX_URL_LENGTH:
+        return None
+    # Preserve explicit non-HTTP schemes so validation rejects them rather than joining as relative.
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", raw):
+        return raw
+    return urljoin(base_url, raw)
+
+
+def is_online_response(status, headers, body_bytes):
+    """Match NetworkManager's online response rules so live connections open nothing."""
+    if status == 204:
+        return True
+    if status != 200:
+        return False
+    if headers.get("x-networkmanager-status", "").strip().lower() == "online":
+        return True
+    try:
+        text = body_bytes.decode("utf-8", errors="strict").strip()
+    except UnicodeDecodeError:
+        return False
+    return text in ONLINE_EXACT_BODIES
+
+
+def _http_get(url, *, timeout, accept=None, ssl_context=None):
+    """Perform a single non-redirecting, stateless, bounded HTTP(S) GET."""
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname
+    port = parsed.port
+    target = parsed.path or "/"
+    if parsed.query:
+        target = f"{target}?{parsed.query}"
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": accept or "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+        "Accept-Encoding": "identity",
+        "Cache-Control": "no-cache",
+        "Connection": "close",
+    }
+    if scheme == "https":
+        ctx = ssl_context if ssl_context is not None else ssl.create_default_context()
+        conn = http.client.HTTPSConnection(host, port=port, timeout=timeout, context=ctx)
+    elif scheme == "http":
+        conn = http.client.HTTPConnection(host, port=port, timeout=timeout)
+    else:
+        raise ValueError("Unsupported scheme")
+    try:
+        conn.request("GET", target, headers=headers)
+        resp = conn.getresponse()
+        resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+        raw = resp.read(MAX_BODY_BYTES + 1)
+        body = raw[:MAX_BODY_BYTES]
+        if resp_headers.get("content-encoding", "").strip().lower() == "gzip" and body:
+            try:
+                decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                body = decompressor.decompress(body, MAX_BODY_BYTES)
+            except zlib.error:
+                body = b""
+        return resp.status, resp_headers, body
+    finally:
+        conn.close()
+
+
+def _busctl_property(path, iface, prop, timeout=1.5):
+    try:
+        proc = subprocess.run(
+            [
+                "busctl", "--system", "--json=short", "--",
+                "get-property", "org.freedesktop.NetworkManager", path, iface, prop,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+
+
+def _read_nm_metadata():
+    """Best-effort read of NetworkManager's ConnectivityCheckUri and CAPPORT DHCP options."""
+    probe_uri = None
+    capport_uri = None
+
+    uri_prop = _busctl_property(
+        "/org/freedesktop/NetworkManager",
+        "org.freedesktop.NetworkManager",
+        "ConnectivityCheckUri",
+    )
+    if isinstance(uri_prop, dict) and uri_prop.get("type") == "s" and isinstance(uri_prop.get("data"), str):
+        probe_uri = uri_prop["data"].strip() or None
+
+    primary = _busctl_property(
+        "/org/freedesktop/NetworkManager",
+        "org.freedesktop.NetworkManager",
+        "PrimaryConnection",
+    )
+    active_path = primary.get("data") if isinstance(primary, dict) and primary.get("type") == "o" else None
+    if isinstance(active_path, str) and active_path.startswith("/") and active_path != "/":
+        for cfg_prop, cfg_iface, keys in (
+            ("Dhcp4Config", "org.freedesktop.NetworkManager.DHCP4Config", CAPPORT_DHCP4_KEYS),
+            ("Dhcp6Config", "org.freedesktop.NetworkManager.DHCP6Config", CAPPORT_DHCP6_KEYS),
+        ):
+            cfg = _busctl_property(active_path, "org.freedesktop.NetworkManager.Connection.Active", cfg_prop)
+            cfg_path = cfg.get("data") if isinstance(cfg, dict) and cfg.get("type") == "o" else None
+            if not (isinstance(cfg_path, str) and cfg_path.startswith("/") and cfg_path != "/"):
+                continue
+            opts = _busctl_property(cfg_path, cfg_iface, "Options")
+            data = opts.get("data") if isinstance(opts, dict) and isinstance(opts.get("data"), dict) else {}
+            for key in keys:
+                entry = data.get(key)
+                value = entry.get("data") if isinstance(entry, dict) and entry.get("type") == "s" else None
+                if isinstance(value, str) and value.strip():
+                    capport_uri = value.strip()
+                    break
+            if capport_uri:
+                break
+
+    return probe_uri, capport_uri
+
+
+def _resolve_capport(capport_uri, *, timeout, allow_loopback=False, ssl_context=None):
+    """Query an RFC 8908 Captive Portal API endpoint. Returns result dict or None to fall back."""
+    if not capport_uri or capport_uri.strip().lower() == CAPPORT_UNRESTRICTED_URN:
+        return None
+    valid_api = validate_url(
+        capport_uri.strip(),
+        require_https=True,
+        reject_hsts_http=False,
+        reject_https_probe=False,
+        allow_loopback=allow_loopback,
+    )
+    if valid_api is None:
+        return None
+    try:
+        status, _headers, body = _http_get(
+            valid_api,
+            timeout=timeout,
+            accept="application/captive+json",
+            ssl_context=ssl_context,
+        )
+    except (OSError, http.client.HTTPException, ssl.SSLError, ValueError):
+        return None
+    if status != 200 or not body:
+        return None
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    captive = payload.get("captive")
+    if not isinstance(captive, bool):
+        return None
+    if captive is False:
+        return {"status": "online", "source": "capport"}
+    portal_url = payload.get("user-portal-url")
+    valid_portal = validate_url(
+        portal_url,
+        require_https=True,
+        reject_hsts_http=True,
+        reject_https_probe=True,
+        allow_loopback=allow_loopback,
+    )
+    if valid_portal is None:
+        return None
+    return {"status": "open", "url": valid_portal, "source": "capport"}
+
+
+def _is_hsts_or_probe_target(url, *, allow_loopback=False):
+    """True when url is structurally valid HTTP(S) but refused solely due to HSTS/probe host."""
+    return (
+        validate_url(url, reject_hsts_http=False, reject_https_probe=False, allow_loopback=allow_loopback)
+        is not None
+        and validate_url(url, reject_hsts_http=True, reject_https_probe=True, allow_loopback=allow_loopback)
+        is None
+    )
+
+
+def resolve(
+    *,
+    probe_uri=None,
+    fallback_uri=DEFAULT_FALLBACK_PROBE_URI,
+    capport_uri=None,
+    use_dbus=True,
+    timeout=DEFAULT_TIMEOUT_S,
+    allow_loopback=False,
+    ssl_context=None,
+):
+    """Resolve the best validated captive-portal sign-in URL, or report online/error."""
+    timeout = max(MIN_TIMEOUT_S, min(MAX_TIMEOUT_S, float(timeout)))
+    deadline = time.monotonic() + timeout
+
+    nm_probe, nm_capport = _read_nm_metadata() if use_dbus else (None, None)
+    effective_capport = capport_uri if capport_uri is not None else nm_capport
+
+    if effective_capport:
+        remaining = max(MIN_TIMEOUT_S, deadline - time.monotonic())
+        capport_result = _resolve_capport(
+            effective_capport,
+            timeout=remaining,
+            allow_loopback=allow_loopback,
+            ssl_context=ssl_context,
+        )
+        if capport_result is not None:
+            return capport_result
+
+    candidates = []
+    primary = probe_uri if probe_uri is not None else nm_probe
+    if primary:
+        # Probing allows HSTS probe hosts (http.client does not enforce browser HSTS preloads).
+        valid_primary = validate_url(
+            primary,
+            require_https=False,
+            reject_hsts_http=False,
+            reject_https_probe=False,
+            allow_loopback=allow_loopback,
+        )
+        if valid_primary and urlsplit(valid_primary).scheme.lower() == "http":
+            candidates.append(valid_primary)
+    if fallback_uri:
+        valid_fallback = validate_url(
+            fallback_uri,
+            require_https=False,
+            reject_hsts_http=True,
+            reject_https_probe=False,
+            allow_loopback=allow_loopback,
+        )
+        if valid_fallback and urlsplit(valid_fallback).scheme.lower() == "http" and valid_fallback not in candidates:
+            candidates.append(valid_fallback)
+
+    if not candidates:
+        return {"status": "error", "code": "no_portal", "message": "No HTTP connectivity probe URI available"}
+
+    last_error = {"status": "error", "code": "no_portal", "message": "No captive portal sign-in URL found"}
+
+    for index, uri in enumerate(candidates):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.05:
+            return {"status": "error", "code": "timeout", "message": "Timed out looking for sign-in page"}
+        has_next = index + 1 < len(candidates)
+        try:
+            status, headers, body = _http_get(uri, timeout=remaining)
+        except (TimeoutError, socket.timeout):
+            return {"status": "error", "code": "timeout", "message": "Timed out looking for sign-in page"}
+        except (OSError, http.client.HTTPException, ValueError):
+            last_error = {"status": "error", "code": "network", "message": "Could not reach connectivity probe"}
+            continue
+
+        if is_online_response(status, headers, body):
+            return {"status": "online", "source": "http-probe"}
+
+        if status in (301, 302, 303, 307, 308):
+            location = headers.get("location", "").strip()
+            if not location:
+                last_error = {"status": "error", "code": "no_portal", "message": "Redirect missing Location header"}
+                continue
+            target = _join_candidate(uri, location)
+            valid_target = validate_url(
+                target,
+                require_https=False,
+                reject_hsts_http=True,
+                reject_https_probe=True,
+                allow_loopback=allow_loopback,
+            )
+            if valid_target is not None:
+                return {"status": "open", "url": valid_target, "source": "http-redirect"}
+            if has_next and target and _is_hsts_or_probe_target(target, allow_loopback=allow_loopback):
+                # Relative or self-redirect on an HSTS probe host: retry with the non-HSTS probe.
+                last_error = {"status": "error", "code": "unsafe_url", "message": "Redirect targeted an HSTS probe host"}
+                continue
+            return {"status": "error", "code": "unsafe_url", "message": "Portal returned an unusable redirect URL"}
+
+        if status in (200, 511):
+            text = body.decode("utf-8", errors="replace")
+            extracted = extract_html_redirects(text, uri)
+            if extracted:
+                saw_hsts_probe = False
+                for candidate in extracted:
+                    valid_target = validate_url(
+                        candidate,
+                        require_https=False,
+                        reject_hsts_http=True,
+                        reject_https_probe=True,
+                        allow_loopback=allow_loopback,
+                    )
+                    if valid_target is not None:
+                        return {"status": "open", "url": valid_target, "source": "html-redirect"}
+                    if _is_hsts_or_probe_target(candidate, allow_loopback=allow_loopback):
+                        saw_hsts_probe = True
+                if has_next and saw_hsts_probe:
+                    last_error = {"status": "error", "code": "unsafe_url", "message": "HTML redirect targeted an HSTS probe host"}
+                    continue
+                return {"status": "error", "code": "unsafe_url", "message": "Portal HTML redirect was rejected"}
+
+            # Inline HTML login page with no redirect URL: only return a non-HSTS plain-HTTP URI.
+            safe_inline = validate_url(
+                uri,
+                require_https=False,
+                reject_hsts_http=True,
+                reject_https_probe=True,
+                allow_loopback=allow_loopback,
+            )
+            if safe_inline is not None:
+                return {"status": "open", "url": safe_inline, "source": "inline-fallback"}
+            if has_next:
+                continue
+            return {"status": "error", "code": "unsafe_url", "message": "Inline portal on an HSTS-preloaded host"}
+
+        last_error = {"status": "error", "code": "no_portal", "message": f"Unexpected HTTP status {status}"}
+
+    return last_error
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="plasma-fusion-portal-login",
+        description="Resolve a captive-portal sign-in URL and print a JSON result.",
+    )
+    sub = parser.add_subparsers(dest="command")
+    resolve_cmd = sub.add_parser("resolve", help="Resolve the captive-portal sign-in URL")
+    resolve_cmd.add_argument("--probe-uri", default=None, help="Override NetworkManager ConnectivityCheckUri")
+    resolve_cmd.add_argument("--fallback-uri", default=DEFAULT_FALLBACK_PROBE_URI,
+                             help="Non-HSTS fallback HTTP probe URI (empty to disable)")
+    resolve_cmd.add_argument("--capport-uri", default=None, help="Override RFC 8910 CAPPORT API URI")
+    resolve_cmd.add_argument("--no-dbus", action="store_true", help="Do not query NetworkManager over D-Bus")
+    resolve_cmd.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="Total timeout in seconds")
+    resolve_cmd.add_argument("--allow-loopback", action="store_true", help="Allow loopback hosts (testing only)")
+
+    args = parser.parse_args(argv)
+    if args.command != "resolve":
+        parser.print_help(sys.stderr)
+        return 2
+
+    result = resolve(
+        probe_uri=args.probe_uri,
+        fallback_uri=args.fallback_uri,
+        capport_uri=args.capport_uri,
+        use_dbus=not args.no_dbus,
+        timeout=args.timeout,
+        allow_loopback=args.allow_loopback,
+    )
+    sys.stdout.write(json.dumps(result, separators=(",", ":")) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

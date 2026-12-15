@@ -17,6 +17,7 @@ Item {
 
     property bool listVisible: false
     readonly property bool captivePortal: portalState.present
+    readonly property string primaryConnection: portalState.primaryConnection
     readonly property string portalNotice: captivePortal ? i18nc("@info:status",
         "The last connectivity check reported a possible network sign-in. "
         + "If your browser offers a network sign-in page, use that prompt or choose another network.") : ""
@@ -46,6 +47,7 @@ Item {
         property string owner: ""
         property QtObject watcher: null
         property bool present: false
+        property string primaryConnection: ""
         property var connectivity: null
         property bool checkAvailable: false
         property bool checkEnabled: false
@@ -55,6 +57,7 @@ Item {
         readonly property bool complete: connectivityKnown && availableKnown && enabledKnown
         function clear() {
             present = false;
+            primaryConnection = "";
             connectivity = null;
             checkAvailable = false;
             checkEnabled = false;
@@ -68,10 +71,14 @@ Item {
             const hasConnectivity = Object.prototype.hasOwnProperty.call(properties, "Connectivity");
             const hasAvailable = Object.prototype.hasOwnProperty.call(properties, "ConnectivityCheckAvailable");
             const hasEnabled = Object.prototype.hasOwnProperty.call(properties, "ConnectivityCheckEnabled");
+            const hasPrimary = Object.prototype.hasOwnProperty.call(properties, "PrimaryConnection");
             connectivityKnown = connectivityKnown || hasConnectivity;
             availableKnown = availableKnown || hasAvailable;
             enabledKnown = enabledKnown || hasEnabled;
             connectivity = hasConnectivity ? properties.Connectivity : connectivity;
+            if (hasPrimary) {
+                primaryConnection = status.objectPathValue(properties.PrimaryConnection);
+            }
             // Check the wire values before QML coerces them into these bool properties.
             if (hasAvailable) {
                 checkAvailable = properties.ConnectivityCheckAvailable === true;
@@ -137,6 +144,17 @@ Item {
         // Workspace wraps D-Bus strings to preserve their wire type.
         return typeof value === "string" ? value
             : value !== null && value !== undefined && typeof value.value === "string" ? value.value : "";
+    }
+
+    function objectPathValue(value: var): string {
+        if (typeof value === "string") {
+            return value.startsWith("/") ? value : "";
+        }
+        if (value !== null && value !== undefined && value.value !== undefined) {
+            const text = String(value.value);
+            return text.startsWith("/") ? text : "";
+        }
+        return "";
     }
 
     function uniqueName(name: var): string {
@@ -228,13 +246,23 @@ Item {
         // than requiring Array.isArray, which would silently skip every invalidated property.
         const count = invalidatedProperties ? invalidatedProperties.length : 0;
         let invalidated = false;
+        let primaryInvalidated = false;
         for (let i = 0; i < count; ++i) {
-            if (relevantProperty(stringValue(invalidatedProperties[i]))) {
+            const key = stringValue(invalidatedProperties[i]);
+            if (relevantProperty(key)) {
                 invalidated = true;
+            } else if (key === "PrimaryConnection") {
+                primaryInvalidated = true;
             }
+        }
+        if (primaryInvalidated) {
+            portalState.primaryConnection = "";
         }
         let updates = false;
         if (changed) {
+            if (Object.prototype.hasOwnProperty.call(changed, "PrimaryConnection")) {
+                portalState.primaryConnection = objectPathValue(changed.PrimaryConnection);
+            }
             for (const key of ["Connectivity", "ConnectivityCheckAvailable", "ConnectivityCheckEnabled"]) {
                 if (Object.prototype.hasOwnProperty.call(changed, key)) {
                     updates = true;
@@ -266,6 +294,44 @@ Item {
         if (!portalState.complete) {
             readProperties(generation);
         }
+    }
+
+    // Explicit user-triggered connectivity recheck only. Never called on page open, owner
+    // discovery or timers, preserving the zero-probe passive lifecycle.
+    function requestConnectivityCheck(done): bool {
+        if (!life.alive || !listVisible || portalState.owner === "" || generation >= generationLimit) {
+            return false;
+        }
+        const current = life;
+        const owner = portalState.owner;
+        const number = generation;
+        DBus.SystemBus.asyncCall({
+            service: owner,
+            path: "/org/freedesktop/NetworkManager",
+            iface: "org.freedesktop.NetworkManager",
+            member: "CheckConnectivity",
+            arguments: []
+        }, reply => {
+            if (!current.alive || !accept(number, owner)) {
+                if (typeof done === "function") {
+                    done(false);
+                }
+                return;
+            }
+            if (reply.value instanceof DBus.uint32) {
+                portalState.connectivity = reply.value;
+                portalState.connectivityKnown = true;
+                portalState.evaluatePresent();
+            }
+            if (typeof done === "function") {
+                done(true);
+            }
+        }, _error => {
+            if (typeof done === "function") {
+                done(false);
+            }
+        });
+        return true;
     }
 
     DBus.SignalWatcher {

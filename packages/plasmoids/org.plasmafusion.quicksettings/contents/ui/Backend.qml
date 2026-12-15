@@ -129,6 +129,37 @@ Item {
     Loader { id: btLoader; asynchronous: true; source: "services/Bluetooth.qml" }
     Loader { id: sessionLoader; asynchronous: true; source: "services/Session.qml" }
     Loader { id: execLoader; asynchronous: true; source: "services/Exec.qml" }
+    Loader { id: portalLoginLoader; asynchronous: true; source: "services/PortalLogin.qml" }
+    Binding {
+        target: portalLoginLoader.item
+        property: "captivePortal"
+        value: backend.net.captivePortal
+        when: portalLoginLoader.item !== null
+    }
+    Binding {
+        target: portalLoginLoader.item
+        property: "listVisible"
+        value: backend.popupOpen && backend.page === "wifi"
+        when: portalLoginLoader.item !== null
+    }
+    Binding {
+        target: portalLoginLoader.item
+        property: "connectionContext"
+        value: backend.net.kind + "|" + backend.net.ssid + "|" + backend.net.wifiEnabled + "|" + backend.net.primaryConnection
+        when: portalLoginLoader.item !== null
+    }
+    Binding {
+        target: portalLoginLoader.item
+        property: "execService"
+        value: backend.execService
+        when: portalLoginLoader.item !== null
+    }
+    Binding {
+        target: portalLoginLoader.item
+        property: "networkService"
+        value: backend.net
+        when: portalLoginLoader.item !== null
+    }
     Loader { id: tabletLoader; asynchronous: true; source: "services/TabletPolicy.qml" }
     Loader { id: chargeLoader; asynchronous: true; source: "services/ChargeLimit.qml" }
     // The panel this widget is in (main.qml): its system tray's hidden stock items are shown
@@ -338,7 +369,22 @@ Item {
         readonly property bool vpnActive: s ? s.vpnActive : false
         readonly property string vpnName: s ? s.vpnName : ""
         readonly property bool scanning: s ? s.scanning : false
+        readonly property bool captivePortal: s ? s.captivePortal : false
+        readonly property string primaryConnection: s ? s.primaryConnection : ""
         readonly property string portalNotice: s ? s.portalNotice : ""
+        readonly property bool portalBusy: portalLoginLoader.item ? portalLoginLoader.item.busy : false
+        readonly property bool portalRechecking: portalLoginLoader.item ? portalLoginLoader.item.rechecking : false
+        readonly property bool portalLaunched: portalLoginLoader.item ? portalLoginLoader.item.launched : false
+        readonly property string portalError: portalLoginLoader.item ? portalLoginLoader.item.errorMessage : ""
+        function recheckPortal(done): bool {
+            return s ? s.recheckPortal(done) : false;
+        }
+        function openCaptivePortal(): bool {
+            return portalLoginLoader.item ? portalLoginLoader.item.openPortal() : false;
+        }
+        function recheckCaptivePortal(): bool {
+            return portalLoginLoader.item ? portalLoginLoader.item.recheck() : false;
+        }
         readonly property string connectionError: s ? s.connectionError : ""
         readonly property bool checked: wifiDevice && wifiEnabled && !airplane
         readonly property bool hotspotSupported: s ? s.hotspotSupported : false

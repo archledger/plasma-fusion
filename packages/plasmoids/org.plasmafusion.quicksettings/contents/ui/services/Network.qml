@@ -68,7 +68,12 @@ Item {
 
     // One network-wide explanation, not a claim about an activation. The reader never requests a
     // connectivity check and invalidates its snapshot whenever this page closes.
+    readonly property bool captivePortal: portalStatus.captivePortal
+    readonly property string primaryConnection: portalStatus.primaryConnection
     readonly property string portalNotice: portalStatus.portalNotice
+    function recheckPortal(done): bool {
+        return portalStatus.requestConnectivityCheck(done);
+    }
     PortalStatus {
         id: portalStatus
         listVisible: net.listVisible

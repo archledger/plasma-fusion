@@ -92,6 +92,10 @@ rec {
       wrapProgram $out/libexec/plasma-fusion/plasma-fusion-config-write \
         --prefix PATH : ${lib.makeBinPath [ kdePackages.kconfig pkgs.systemd pkgs.coreutils ]} \
         --suffix PATH : ${sw}/bin
+      # Captive-portal sign-in resolver (docs/parts/portal-login.md): busctl for NetworkManager D-Bus.
+      wrapProgram $out/libexec/plasma-fusion/plasma-fusion-portal-login \
+        --prefix PATH : ${lib.makeBinPath [ pkgs.systemd ]} \
+        --suffix PATH : ${sw}/bin
     '';
     meta = {
       description = "Plasma Fusion: a KDE Plasma 6 desktop (themes, widgets, icons, fonts and setup tools)";

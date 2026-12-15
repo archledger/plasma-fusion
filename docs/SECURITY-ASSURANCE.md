@@ -34,9 +34,11 @@ the session or run before the desktop starts; those are what this case is about.
 - **The boot splash never sees your disk passphrase.** Plymouth gives the theme script only the
   prompt and the number of typed characters (`pf_display_password(prompt, bullets)` in
   `packages/plymouth/plasma-fusion.script.in`).
-- **No network traffic of its own, no telemetry.** Plasma Fusion's code opens no network
-  connections. The weather card asks Plasma's own weather engine, and only after you pick a
-  location (`packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml`).
+- **No background network traffic, no telemetry.** Plasma Fusion opens no background network
+  connections. The weather card asks Plasma's own weather engine only after you pick a location
+  (`packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml`), and captive-portal
+  sign-in (`packages/portal-login/plasma-fusion-portal-login`) probes only when you explicitly
+  click **Sign in** on a portal-flagged connection (`docs/parts/portal-login.md`).
 - **After a Plasma update, the version-bound parts step aside.** After an update of Plasma,
   KWin, kscreenlocker, libplasma, KDecoration or Qt, the login check switches the version-bound
   parts off until the new versions are tested: KDE's own lock screen and Folder View desktop come
@@ -307,6 +309,7 @@ Widget files named here without a path are under
 | Login check | KDE configuration files and package versions | values compared with fixed Plasma Fusion ids; an unreadable record or a package database that takes over 3 s counts as untested ([`parts/gate.md`](parts/gate.md)) |
 | Settings module | the user's choices | stored as enumerated names (for example the glass and button styles in `kcm.cpp`) |
 | Copy text's overlay | KWin's picture: a pipe and its description | only type `raw`, a width and a height above 0, a known image format and a stride not under the row; every row read in full; else no picture and Spectacle's selection (`readRawImage` in `packages/copytext-cpp/src/capture.cpp`; `copytext-core`) |
+| Captive-portal sign-in (`plasma-fusion-portal-login`, `PortalLogin.qml`) | DHCP option 114/103 URI, HTTP redirect / HTML meta-refresh / script target from untrusted network | constant zero-arg shell lookup command; strict `https://`/`http://` allowlist (`https://` only for CAPPORT with default strict TLS), rejects control chars, whitespace, credentials, length > 2048, loopback/unspecified/numeric-shorthand IPs and HSTS probe hosts in both Python and `portal.js`; 4 s timeout, 64 KiB read cap, `allow_redirects=False`, zero cookies; browser opened via `Qt.openUrlExternally` |
 
 ## 7. Hardening
 
