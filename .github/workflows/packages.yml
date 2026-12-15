@@ -19,6 +19,8 @@ on:
       - "scripts/install.sh"
       - "tools/device/gate/**"
       - "tools/plasma-fusion"
+      - "tools/system/arch-full-restore.c"
+      - "tools/system/tests/arch-full-restore-unit.c"
       - "tools/tests/installer/**"
       - "tools/tests/packages/**"
       - "docs/RELEASING.md"
@@ -34,6 +36,8 @@ on:
       - "scripts/install.sh"
       - "tools/device/gate/**"
       - "tools/plasma-fusion"
+      - "tools/system/arch-full-restore.c"
+      - "tools/system/tests/arch-full-restore-unit.c"
       - "tools/tests/installer/**"
       - "tools/tests/packages/**"
       - "docs/RELEASING.md"
@@ -117,7 +121,7 @@ jobs:
       contents: read
     steps:
       - name: Install git, the repository key check's tools and the installer test's sudo and dash
-        run: pacman -Sy --noconfirm --needed git gnupg diffutils sudo dash >/dev/null
+        run: pacman -Sy --noconfirm --needed git gnupg diffutils sudo dash gcc >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -129,6 +133,8 @@ jobs:
         run: tools/tests/packages/arch-full-pins.sh --stubs /tmp/arch-full-work /tmp/arch-full-set
       - name: install.sh --full with the real pacman, pacman-key and sudo (fixture repositories)
         run: tools/tests/packages/arch-full-install.sh
+      - name: install.sh --full-restore and full uninstall with real libalpm (fixture repositories)
+        run: tools/tests/packages/arch-full-restore.sh
 
   deb:
     name: "${{ matrix.name }} .debs"
