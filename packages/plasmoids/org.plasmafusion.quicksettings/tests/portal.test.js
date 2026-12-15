@@ -51,6 +51,10 @@ for (const url of [
     "https://portal.example/" + "a".repeat(2048),
     "https://portal.example:0/",
     "https://portal.example:70000/",
+    "https://portal.example:000443/login",
+    "https://portal.example:/login",
+    "http://[fd00::1]:/login",
+    "http://[fd00::1]:000080/login",
     "https://",
 ]) {
     assert.strictEqual(isSafePortalUrl(url), false, "expected rejected: " + String(url).slice(0, 60));

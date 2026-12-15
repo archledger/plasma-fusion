@@ -156,6 +156,10 @@ class UrlValidationTest(unittest.TestCase):
             "https://trusted.example@evil.example/login",
             "https://portal.example/" + "a" * 2048,
             "https://portal.example:99999/",
+            "https://portal.example:000443/login",
+            "https://portal.example:/login",
+            "http://[fd00::1]:/login",
+            "http://[fd00::1]:000080/login",
             "https://",
         ]
         for url in bad:
@@ -391,6 +395,20 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
             ["https://static-c.example/go"],
         )
 
+    def test_non_executable_script_types_are_ignored(self):
+        html = (
+            '<html><body>'
+            '<script type="text/plain">window.location = "https://example-only.example/ignore";</script>'
+            '<script type="application/json">{"doc":"window.location = \'https://json-only.example/ignore\';"}</script>'
+            '<script type="text/javascript; charset=utf-8">window.location = "https://real-portal.example/login";</script>'
+            '<script type="module">window.location = "https://module-portal.example/login";</script>'
+            '</body></html>'
+        )
+        self.assertEqual(
+            self.mod.extract_html_redirects(html, "http://networkcheck.kde.org/"),
+            ["https://real-portal.example/login", "https://module-portal.example/login"],
+        )
+
     def test_malformed_meta_refresh_is_linear_time(self):
         # Adversarial malformed content that caused exponential regex backtracking before.
         malformed_cases = (
@@ -575,6 +593,87 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
             )
             self.assertEqual(result["status"], "open")
             self.assertEqual(result["url"], srv.url("/bomb"))
+
+    def test_truncated_or_corrupt_gzip_is_rejected_and_falls_back(self):
+        trunc_gzip = gzip.compress(b"OK")[:-8]
+        corrupt_gzip = b"\x1f\x8bnot-valid-gzip"
+        valid_gzip_ok = gzip.compress(b"OK")
+        with SyntheticPortalServer({
+            "/trunc-gz": {
+                "status": 200,
+                "headers": {"Content-Type": "text/plain", "Content-Encoding": "gzip"},
+                "body": trunc_gzip,
+            },
+            "/corrupt-gz": {
+                "status": 200,
+                "headers": {"Content-Type": "text/plain", "Content-Encoding": "gzip"},
+                "body": corrupt_gzip,
+            },
+            "/valid-gz": {
+                "status": 200,
+                "headers": {"Content-Type": "text/plain", "Content-Encoding": "gzip"},
+                "body": valid_gzip_ok,
+            },
+            "/fallback": {"status": 302, "headers": {"Location": "https://after-gz.example/login"}},
+        }) as srv:
+            with self.assertRaises(http.client.IncompleteRead):
+                self.mod._http_get(srv.url("/trunc-gz"), timeout=2.0)
+            with self.assertRaises(http.client.HTTPException):
+                self.mod._http_get(srv.url("/corrupt-gz"), timeout=2.0)
+
+            for path in ("/trunc-gz", "/corrupt-gz"):
+                result = self.mod.resolve(
+                    probe_uri=srv.url(path),
+                    fallback_uri=srv.url("/fallback"),
+                    use_dbus=False,
+                    allow_loopback=True,
+                )
+                self.assertEqual(result["status"], "open")
+                self.assertEqual(result["url"], "https://after-gz.example/login")
+
+            online = self.mod.resolve(
+                probe_uri=srv.url("/valid-gz"),
+                fallback_uri="",
+                use_dbus=False,
+                allow_loopback=True,
+            )
+            self.assertEqual(online["status"], "online")
+
+    def test_primary_511_does_not_report_online_on_fallback_204(self):
+        primary_url = "http://fedoraproject.org/static/hotspot.txt"
+        fallback_url = "http://networkcheck.kde.org/"
+
+        def fake_get_511_then_204(url, *, timeout=None, deadline=None, accept=None, ssl_context=None):
+            if url == primary_url:
+                return 511, {"content-type": "text/html"}, b"<html><body>Sign in required</body></html>"
+            return 204, {}, b""
+
+        def fake_get_511_then_302(url, *, timeout=None, deadline=None, accept=None, ssl_context=None):
+            if url == primary_url:
+                return 511, {"content-type": "text/html"}, b"<html><body>Sign in required</body></html>"
+            return 302, {"location": "https://portal.example/from-fallback"}, b""
+
+        orig = self.mod._http_get
+        try:
+            self.mod._http_get = fake_get_511_then_204
+            result = self.mod.resolve(
+                probe_uri=primary_url,
+                fallback_uri=fallback_url,
+                use_dbus=False,
+            )
+            self.assertEqual(result["status"], "error")
+            self.assertEqual(result["code"], "no_portal")
+
+            self.mod._http_get = fake_get_511_then_302
+            opened = self.mod.resolve(
+                probe_uri=primary_url,
+                fallback_uri=fallback_url,
+                use_dbus=False,
+            )
+            self.assertEqual(opened["status"], "open")
+            self.assertEqual(opened["url"], "https://portal.example/from-fallback")
+        finally:
+            self.mod._http_get = orig
 
     def test_malformed_redirect_references_do_not_crash(self):
         html = (
@@ -932,28 +1031,39 @@ class CapportApiTest(unittest.TestCase):
 
     def test_capport_huge_integer_json_falls_back(self):
         # Exceeds CPython's int_max_str_digits (4300) while fitting easily under 64 KiB.
-        huge_int_json = '{"captive":true,"seconds-remaining":' + ("9" * 4500) + "}"
-        with SyntheticPortalServer({
-            "/huge-int": {
-                "status": 200,
-                "headers": {"Content-Type": "application/captive+json"},
-                "body": huge_int_json,
-            },
-        }, ssl_context=self._server_ssl_context()) as https_srv:
+        # Include a valid user-portal-url so decoding without ValueError would return that URL.
+        huge_int_json = (
+            '{"captive":true,"user-portal-url":"https://should-not-decode.example/login",'
+            '"seconds-remaining":' + ("9" * 4500) + "}"
+        )
+        orig_limit = sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else None
+        if orig_limit is not None:
+            sys.set_int_max_str_digits(4300)
+        try:
             with SyntheticPortalServer({
-                "/probe": {"status": 302, "headers": {"Location": "https://after-huge-int.example/login"}},
-            }) as http_srv:
-                result = self.mod.resolve(
-                    capport_uri=https_srv.url("/huge-int"),
-                    probe_uri=http_srv.url("/probe"),
-                    fallback_uri="",
-                    use_dbus=False,
-                    allow_loopback=True,
-                    ssl_context=self._client_ssl_context(),
-                )
-                self.assertEqual(result["status"], "open")
-                self.assertEqual(result["url"], "https://after-huge-int.example/login")
-                self.assertEqual(result["source"], "http-redirect")
+                "/huge-int": {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/captive+json"},
+                    "body": huge_int_json,
+                },
+            }, ssl_context=self._server_ssl_context()) as https_srv:
+                with SyntheticPortalServer({
+                    "/probe": {"status": 302, "headers": {"Location": "https://after-huge-int.example/login"}},
+                }) as http_srv:
+                    result = self.mod.resolve(
+                        capport_uri=https_srv.url("/huge-int"),
+                        probe_uri=http_srv.url("/probe"),
+                        fallback_uri="",
+                        use_dbus=False,
+                        allow_loopback=True,
+                        ssl_context=self._client_ssl_context(),
+                    )
+                    self.assertEqual(result["status"], "open")
+                    self.assertEqual(result["url"], "https://after-huge-int.example/login")
+                    self.assertEqual(result["source"], "http-redirect")
+        finally:
+            if orig_limit is not None:
+                sys.set_int_max_str_digits(orig_limit)
 
     def test_capport_unrestricted_sentinel_is_ignored_and_falls_back_to_probe(self):
         with SyntheticPortalServer({
@@ -1126,26 +1236,33 @@ class CliAndDbusTest(unittest.TestCase):
                 self.assertEqual(payload["url"], "https://cli.example/splash")
 
     def test_busctl_property_handles_huge_integer_json_value_error(self):
-        with tempfile.TemporaryDirectory(prefix="pf-portal-busctl-int-") as tmp:
-            busctl = Path(tmp) / "busctl"
-            busctl.write_text(
-                "#!/usr/bin/python3\n"
-                "print('{\"type\":\"t\",\"data\":' + ('9' * 4500) + '}')\n",
-                encoding="utf-8",
-            )
-            busctl.chmod(0o755)
-            orig_path = os.environ.get("PATH", "")
-            os.environ["PATH"] = f"{tmp}:{orig_path}"
-            try:
-                self.assertIsNone(
-                    self.mod._busctl_property(
-                        "/org/freedesktop/NetworkManager",
-                        "org.freedesktop.NetworkManager",
-                        "ConnectivityCheckUri",
-                    )
+        orig_limit = sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else None
+        if orig_limit is not None:
+            sys.set_int_max_str_digits(4300)
+        try:
+            with tempfile.TemporaryDirectory(prefix="pf-portal-busctl-int-") as tmp:
+                busctl = Path(tmp) / "busctl"
+                busctl.write_text(
+                    "#!/usr/bin/python3\n"
+                    "print('{\"type\":\"t\",\"data\":' + ('9' * 4500) + '}')\n",
+                    encoding="utf-8",
                 )
-            finally:
-                os.environ["PATH"] = orig_path
+                busctl.chmod(0o755)
+                orig_path = os.environ.get("PATH", "")
+                os.environ["PATH"] = f"{tmp}:{orig_path}"
+                try:
+                    self.assertIsNone(
+                        self.mod._busctl_property(
+                            "/org/freedesktop/NetworkManager",
+                            "org.freedesktop.NetworkManager",
+                            "ConnectivityCheckUri",
+                        )
+                    )
+                finally:
+                    os.environ["PATH"] = orig_path
+        finally:
+            if orig_limit is not None:
+                sys.set_int_max_str_digits(orig_limit)
 
 
 if __name__ == "__main__":

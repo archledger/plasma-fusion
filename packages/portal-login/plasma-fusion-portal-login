@@ -84,7 +84,28 @@ CAPPORT_DHCP6_KEYS = ("captive_portal", "captive_portal_uri", "v6_captive_portal
 
 _LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 _NUMERIC_OR_HEX_RE = re.compile(r"^(?:[0-9]+|0[xX][0-9A-Fa-f]+)$")
+_PORT_RE = re.compile(r"^[0-9]{1,5}$")
 _BAD_URL_CHARS = frozenset('<>"\\`')
+_JS_SCRIPT_TYPES = frozenset((
+    "",
+    "module",
+    "text/javascript",
+    "application/javascript",
+    "application/ecmascript",
+    "application/x-ecmascript",
+    "application/x-javascript",
+    "text/ecmascript",
+    "text/javascript1.0",
+    "text/javascript1.1",
+    "text/javascript1.2",
+    "text/javascript1.3",
+    "text/javascript1.4",
+    "text/javascript1.5",
+    "text/jscript",
+    "text/livescript",
+    "text/x-ecmascript",
+    "text/x-javascript",
+))
 
 # Linear-time patterns for common static JS redirects on 200 OK captive-portal pages.
 # Assignment patterns also run _is_static_js_literal_end() to reject computed expressions.
@@ -204,14 +225,29 @@ def validate_url(
             return None
     elif scheme not in ("https", "http"):
         return None
-    if parsed.username is not None or parsed.password is not None:
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
         return None
-    try:
-        port = parsed.port
-    except ValueError:
-        return None
-    if port is not None and not (1 <= port <= 65535):
-        return None
+    netloc = parsed.netloc
+    port_text = None
+    if netloc.startswith("["):
+        close = netloc.find("]")
+        if close < 2:
+            return None
+        tail = netloc[close + 1:]
+        if tail:
+            if not tail.startswith(":"):
+                return None
+            port_text = tail[1:]
+    elif ":" in netloc:
+        if netloc.count(":") > 1:
+            return None
+        port_text = netloc.split(":", 1)[1]
+    if port_text is not None:
+        if not _PORT_RE.match(port_text):
+            return None
+        port = int(port_text)
+        if not (1 <= port <= 65535):
+            return None
     host = parsed.hostname
     if not _is_valid_host(host, allow_loopback=allow_loopback):
         return None
@@ -319,7 +355,9 @@ class _RedirectParser(HTMLParser):
                 if target:
                     self.meta_urls.append(target)
         elif tag_l == "script":
-            self._in_script = True
+            attr_map = {k.lower(): (v or "") for k, v in attrs if k}
+            script_type = attr_map.get("type", "").split(";", 1)[0].strip().lower()
+            self._in_script = script_type in _JS_SCRIPT_TYPES
 
     def handle_endtag(self, tag):
         if tag.lower() == "script":
@@ -448,6 +486,7 @@ def _http_get(url, *, timeout=None, deadline=None, accept=None, ssl_context=None
         body_parts = []
         total_read = 0
         target_limit = MAX_BODY_BYTES + 1
+        truncated_by_cap = False
         if resp.status not in (204, 301, 302, 303, 307, 308) and resp.length != 0:
             while total_read < target_limit and not resp.isclosed():
                 _set_socket_timeout(sock, _remaining_timeout(deadline))
@@ -458,13 +497,20 @@ def _http_get(url, *, timeout=None, deadline=None, accept=None, ssl_context=None
                     break
                 body_parts.append(chunk)
                 total_read += len(chunk)
+            if total_read >= target_limit:
+                truncated_by_cap = True
         body = b"".join(body_parts)[:MAX_BODY_BYTES]
         if resp_headers.get("content-encoding", "").strip().lower() == "gzip" and body:
             try:
                 decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
-                body = decompressor.decompress(body, MAX_BODY_BYTES)
-            except zlib.error:
-                body = b""
+                decompressed = decompressor.decompress(body, MAX_BODY_BYTES + 1)
+                if not truncated_by_cap and len(decompressed) <= MAX_BODY_BYTES and not decompressor.unconsumed_tail:
+                    decompressed += decompressor.flush()
+                    if len(decompressed) <= MAX_BODY_BYTES and not decompressor.eof:
+                        raise http.client.IncompleteRead(decompressed)
+                body = decompressed[:MAX_BODY_BYTES]
+            except zlib.error as exc:
+                raise http.client.HTTPException("Invalid gzip response") from exc
         return resp.status, resp_headers, body
     finally:
         if resp is not None:
@@ -706,6 +752,7 @@ def resolve(
         return {"status": "error", "code": "no_portal", "message": "No HTTP connectivity probe URI available"}
 
     last_error = {"status": "error", "code": "no_portal", "message": "No captive portal sign-in URL found"}
+    saw_auth_required = False
 
     for index, uri in enumerate(candidates):
         remaining = deadline - time.monotonic()
@@ -728,6 +775,8 @@ def resolve(
             continue
 
         if is_online_response(status, headers, body):
+            if saw_auth_required:
+                return {"status": "error", "code": "no_portal", "message": "Network requires sign-in but no portal URL was found"}
             return {"status": "online", "source": "http-probe"}
 
         if status in (301, 302, 303, 307, 308):
@@ -752,6 +801,8 @@ def resolve(
             return {"status": "error", "code": "unsafe_url", "message": "Portal returned an unusable redirect URL"}
 
         if status in (200, 511):
+            if status == 511:
+                saw_auth_required = True
             text = body.decode("utf-8", errors="replace")
             extracted = extract_html_redirects(text, uri)
             if extracted:
