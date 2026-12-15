@@ -320,6 +320,45 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
             self.assertEqual(result["url"], "https://auth.example/login?x=1")
             self.assertEqual(result["source"], "html-redirect")
 
+    def test_200_computed_js_redirect_falls_back_instead_of_truncating(self):
+        cases = (
+            '<html><script>window.location = "https://portal.example/login?session=" + sessionId;</script></html>',
+            '<html><script>location.href = "https://portal.example/login?s="\n  + encodeURIComponent(id);</script></html>',
+            '<html><script>window.location.href = "https://portal.example/login".concat("?s=1");</script></html>',
+            '<html><script>window.location.replace("https://portal.example/login?s=" + id);</script></html>',
+            '<html><script>window.location = "https://portal.example/login?s=" /* c */ + id;</script></html>',
+        )
+        routes = {f"/dyn-{i}": {"status": 200, "headers": {"Content-Type": "text/html"}, "body": body}
+                  for i, body in enumerate(cases)}
+        with SyntheticPortalServer(routes) as srv:
+            for i in range(len(cases)):
+                result = self.mod.resolve(
+                    probe_uri=srv.url(f"/dyn-{i}"),
+                    fallback_uri="",
+                    use_dbus=False,
+                    allow_loopback=True,
+                )
+                self.assertEqual(result["status"], "open")
+                # Must not return a truncated partial literal; falls back safely to the probe page.
+                self.assertEqual(result["url"], srv.url(f"/dyn-{i}"))
+                self.assertEqual(result["source"], "inline-fallback")
+
+        # Complete static assignments (with semicolon, newline, or block end) still extract normally.
+        self.assertEqual(
+            self.mod.extract_html_redirects(
+                '<script>window.location.href = "https://static-a.example/go";</script>',
+                "http://networkcheck.kde.org/",
+            ),
+            ["https://static-a.example/go"],
+        )
+        self.assertEqual(
+            self.mod.extract_html_redirects(
+                '<script>function f(){ location = "https://static-b.example/go" }</script>',
+                "http://networkcheck.kde.org/",
+            ),
+            ["https://static-b.example/go"],
+        )
+
     def test_200_inline_html_without_redirect_returns_non_hsts_probe(self):
         html = "<html><body><h1>Guest Wi-Fi</h1><form method='post'><button>Accept</button></form></body></html>"
         with SyntheticPortalServer({

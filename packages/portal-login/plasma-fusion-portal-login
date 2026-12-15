@@ -86,14 +86,18 @@ _NUMERIC_OR_HEX_RE = re.compile(r"^(?:[0-9]+|0[xX][0-9A-Fa-f]+)$")
 _BAD_URL_CHARS = frozenset('<>"\\`')
 
 # Linear-time patterns for common static JS redirects on 200 OK captive-portal pages.
+# Require the closing quote to terminate a complete literal (no + concatenation or method calls).
+_JS_LITERAL_END = r"(?=[ \t]*(?:[;},)]|//|$|\r?\n(?![ \t]*[+.])))"
 _JS_REDIRECT_PATTERNS = (
     re.compile(
         r"(?:window|top|self|document)\s*\.\s*location(?:\s*\.\s*href)?\s*=\s*"
         r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)"
+        + _JS_LITERAL_END
     ),
     re.compile(
         r"(?<![A-Za-z0-9_$.])location(?:\s*\.\s*href)?\s*=\s*"
         r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)"
+        + _JS_LITERAL_END
     ),
     re.compile(
         r"(?:(?:window|top|self)\s*\.\s*)?location\s*\.\s*(?:replace|assign)\s*\(\s*"
