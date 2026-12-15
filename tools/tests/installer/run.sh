@@ -172,6 +172,7 @@ if [ "$e1" -gt "$e2" ]; then echo 1; exit 0; fi
 if [ "$v1" = "$v2" ]; then echo 0; exit 0; fi
 lo=$(printf "%s\n%s\n" "$v1" "$v2" | sort -V | head -n 1)
 if [ "$lo" = "$v1" ]; then echo -1; else echo 1; fi'
+fake chroot 'exit 0'
 fake pgrep "$LOGLINE
 [ -z \"\${FAKE_PGREP_RC:-}\" ] || exit \"\$FAKE_PGREP_RC\"
 if [ -n \"\${FAKE_PGREP_CLEAR_ON_UNIT:-}\" ] && grep -qxF -- \"\$FAKE_PGREP_CLEAR_ON_UNIT\" \"\${FAKE_LOG}.stopped\" 2>/dev/null; then
@@ -1542,7 +1543,7 @@ EOF
   plant_arch_rec plasma-fusion-full "$TEST_FP"
   SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
     EXTRA_ENV="FAKE_PACMAN_SY_LOG_CONF=1 PLASMA_FUSION_DEV_AUR_SRC=$CASE/aur-cache-test" \
-    run "$sh" $AUR -- --full-restore --yes
+    run "$sh" $AUR chroot -- --full-restore --yes
   expect "clean chroot pacman CacheDir uses /var/tmp/pf-arch-chroot.*/var/cache/pacman/pkg/" \
     bash -c 'grep -qE "^chroot-cachedir /var/tmp/pf-arch-chroot\.[^/]+/var/cache/pacman/pkg/$" <<<"$0"' "$LOG"
   mkdir -p "$CASE/no-cc-bin"
