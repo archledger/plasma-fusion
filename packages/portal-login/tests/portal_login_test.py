@@ -10,6 +10,7 @@ RFC 8908 CAPPORT verification) with zero external network access.
 """
 
 import gzip
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.machinery import SourceFileLoader
 import importlib.util
@@ -17,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -206,6 +208,25 @@ class UrlValidationTest(unittest.TestCase):
             "https://portal.example/login",
         )
 
+    def test_url_length_enforces_exact_utf8_byte_limit(self):
+        prefix = "https://portal.example/"
+        exact_ascii = prefix + ("a" * (self.mod.MAX_URL_LENGTH - len(prefix)))
+        over_ascii = exact_ascii + "a"
+        self.assertEqual(len(exact_ascii.encode("utf-8")), self.mod.MAX_URL_LENGTH)
+        self.assertEqual(self.mod.validate_url(exact_ascii), exact_ascii)
+        self.assertIsNone(self.mod.validate_url(over_ascii))
+
+        # Supplementary-plane code points (4 UTF-8 bytes, 2 UTF-16 code units, 1 Python char).
+        exact_emoji = prefix + "a" + ("\U0001f600" * 506)
+        over_emoji = prefix + "aa" + ("\U0001f600" * 506)
+        self.assertEqual(len(exact_emoji.encode("utf-8")), self.mod.MAX_URL_LENGTH)
+        self.assertEqual(len(over_emoji.encode("utf-8")), self.mod.MAX_URL_LENGTH + 1)
+        self.assertEqual(self.mod.validate_url(exact_emoji), exact_emoji)
+        self.assertIsNone(self.mod.validate_url(over_emoji))
+
+        # Unpaired surrogates are rejected without raising UnicodeEncodeError.
+        self.assertIsNone(self.mod.validate_url(prefix + "\ud800"))
+
 
 class SyntheticPortalResolutionTest(unittest.TestCase):
     @classmethod
@@ -324,6 +345,10 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
         cases = (
             '<html><script>window.location = "https://portal.example/login?session=" + sessionId;</script></html>',
             '<html><script>location.href = "https://portal.example/login?s="\n  + encodeURIComponent(id);</script></html>',
+            '<html><script>location.href = "https://portal.example/login?s="\n\n  + id;</script></html>',
+            '<html><script>location.href = "https://portal.example/login?s=" // keep\n  + id;</script></html>',
+            '<html><script>window.location = "https://portal.example/login"\n  ? altUrl : fallbackUrl;</script></html>',
+            '<html><script>window.location = "https://portal.example/login"\n  || fallbackUrl;</script></html>',
             '<html><script>window.location.href = "https://portal.example/login".concat("?s=1");</script></html>',
             '<html><script>window.location.replace("https://portal.example/login?s=" + id);</script></html>',
             '<html><script>window.location = "https://portal.example/login?s=" /* c */ + id;</script></html>',
@@ -343,7 +368,7 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
                 self.assertEqual(result["url"], srv.url(f"/dyn-{i}"))
                 self.assertEqual(result["source"], "inline-fallback")
 
-        # Complete static assignments (with semicolon, newline, or block end) still extract normally.
+        # Complete static assignments (with semicolon, newline, comment, or block end) still extract normally.
         self.assertEqual(
             self.mod.extract_html_redirects(
                 '<script>window.location.href = "https://static-a.example/go";</script>',
@@ -357,6 +382,40 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
                 "http://networkcheck.kde.org/",
             ),
             ["https://static-b.example/go"],
+        )
+        self.assertEqual(
+            self.mod.extract_html_redirects(
+                '<script>window.location = "https://static-c.example/go" // redirect\ninit();</script>',
+                "http://networkcheck.kde.org/",
+            ),
+            ["https://static-c.example/go"],
+        )
+
+    def test_malformed_meta_refresh_is_linear_time(self):
+        # Adversarial malformed content that caused exponential regex backtracking before.
+        malformed_cases = (
+            "0" * 4000 + " url=https://portal.example/login",
+            "0; " + (" " * 4000),
+            "0.; url=https://portal.example/login",
+            "abc; url=https://portal.example/login",
+        )
+        start = time.monotonic()
+        for content in malformed_cases:
+            self.assertIsNone(self.mod._extract_meta_refresh_url(content))
+        self.assertLess(time.monotonic() - start, 0.1)
+
+        # Valid edge forms continue to parse cleanly.
+        self.assertEqual(
+            self.mod._extract_meta_refresh_url('0.5, url = "https://portal.example/dec"'),
+            "https://portal.example/dec",
+        )
+        self.assertEqual(
+            self.mod._extract_meta_refresh_url("0; https://portal.example/bare"),
+            "https://portal.example/bare",
+        )
+        self.assertEqual(
+            self.mod._extract_meta_refresh_url("0; url=/signin"),
+            "/signin",
         )
 
     def test_200_inline_html_without_redirect_returns_non_hsts_probe(self):
@@ -598,6 +657,77 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
             self.assertEqual(result["url"], "https://secondary.example/login")
             self.assertLess(elapsed, 0.75)
 
+    def test_truncated_content_length_is_rejected_and_falls_back(self):
+        # Raw server sending a premature EOF with Content-Length: 3 and body "OK" (2 bytes).
+        def run_raw_server(raw_response, ready_port, ready_event, stop_event):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv_sock:
+                srv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                srv_sock.bind(("127.0.0.1", 0))
+                srv_sock.listen(4)
+                srv_sock.settimeout(0.1)
+                ready_port.append(srv_sock.getsockname()[1])
+                ready_event.set()
+                while not stop_event.is_set():
+                    try:
+                        conn, _ = srv_sock.accept()
+                    except socket.timeout:
+                        continue
+                    with conn:
+                        conn.settimeout(1.0)
+                        try:
+                            conn.recv(4096)
+                        except OSError:
+                            pass
+                        conn.sendall(raw_response)
+
+        port_holder = []
+        ready = threading.Event()
+        stop = threading.Event()
+        raw = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nConnection: close\r\n\r\nOK"
+        t = threading.Thread(target=run_raw_server, args=(raw, port_holder, ready, stop), daemon=True)
+        t.start()
+        try:
+            self.assertTrue(ready.wait(2.0))
+            trunc_url = f"http://127.0.0.1:{port_holder[0]}/trunc"
+            with self.assertRaises(http.client.IncompleteRead):
+                self.mod._http_get(trunc_url, timeout=2.0)
+
+            with SyntheticPortalServer({
+                "/fallback": {"status": 302, "headers": {"Location": "https://after-trunc.example/login"}},
+            }) as fallback_srv:
+                result = self.mod.resolve(
+                    probe_uri=trunc_url,
+                    fallback_uri=fallback_srv.url("/fallback"),
+                    use_dbus=False,
+                    allow_loopback=True,
+                )
+                self.assertEqual(result["status"], "open")
+                self.assertEqual(result["url"], "https://after-trunc.example/login")
+        finally:
+            stop.set()
+            t.join(timeout=2.0)
+
+        # Close-delimited responses (no Content-Length) still complete cleanly.
+        port_holder = []
+        ready = threading.Event()
+        stop = threading.Event()
+        raw_close = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nOK"
+        t = threading.Thread(target=run_raw_server, args=(raw_close, port_holder, ready, stop), daemon=True)
+        t.start()
+        try:
+            self.assertTrue(ready.wait(2.0))
+            close_url = f"http://127.0.0.1:{port_holder[0]}/close"
+            result = self.mod.resolve(
+                probe_uri=close_url,
+                fallback_uri="",
+                use_dbus=False,
+                allow_loopback=True,
+            )
+            self.assertEqual(result["status"], "online")
+        finally:
+            stop.set()
+            t.join(timeout=2.0)
+
 
 class CapportApiTest(unittest.TestCase):
     @classmethod
@@ -616,6 +746,7 @@ class CapportApiTest(unittest.TestCase):
                     "-addext", "subjectAltName=IP:127.0.0.1",
                 ],
                 check=True,
+                timeout=30,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -799,6 +930,31 @@ class CapportApiTest(unittest.TestCase):
                 self.assertEqual(result["url"], "https://after-nested.example/login")
                 self.assertEqual(result["source"], "http-redirect")
 
+    def test_capport_huge_integer_json_falls_back(self):
+        # Exceeds CPython's int_max_str_digits (4300) while fitting easily under 64 KiB.
+        huge_int_json = '{"captive":true,"seconds-remaining":' + ("9" * 4500) + "}"
+        with SyntheticPortalServer({
+            "/huge-int": {
+                "status": 200,
+                "headers": {"Content-Type": "application/captive+json"},
+                "body": huge_int_json,
+            },
+        }, ssl_context=self._server_ssl_context()) as https_srv:
+            with SyntheticPortalServer({
+                "/probe": {"status": 302, "headers": {"Location": "https://after-huge-int.example/login"}},
+            }) as http_srv:
+                result = self.mod.resolve(
+                    capport_uri=https_srv.url("/huge-int"),
+                    probe_uri=http_srv.url("/probe"),
+                    fallback_uri="",
+                    use_dbus=False,
+                    allow_loopback=True,
+                    ssl_context=self._client_ssl_context(),
+                )
+                self.assertEqual(result["status"], "open")
+                self.assertEqual(result["url"], "https://after-huge-int.example/login")
+                self.assertEqual(result["source"], "http-redirect")
+
     def test_capport_unrestricted_sentinel_is_ignored_and_falls_back_to_probe(self):
         with SyntheticPortalServer({
             "/probe": {"status": 302, "headers": {"Location": "https://portal.example/login"}},
@@ -968,6 +1124,28 @@ class CliAndDbusTest(unittest.TestCase):
                 payload = json.loads(proc.stdout)
                 self.assertEqual(payload["status"], "open")
                 self.assertEqual(payload["url"], "https://cli.example/splash")
+
+    def test_busctl_property_handles_huge_integer_json_value_error(self):
+        with tempfile.TemporaryDirectory(prefix="pf-portal-busctl-int-") as tmp:
+            busctl = Path(tmp) / "busctl"
+            busctl.write_text(
+                "#!/usr/bin/python3\n"
+                "print('{\"type\":\"t\",\"data\":' + ('9' * 4500) + '}')\n",
+                encoding="utf-8",
+            )
+            busctl.chmod(0o755)
+            orig_path = os.environ.get("PATH", "")
+            os.environ["PATH"] = f"{tmp}:{orig_path}"
+            try:
+                self.assertIsNone(
+                    self.mod._busctl_property(
+                        "/org/freedesktop/NetworkManager",
+                        "org.freedesktop.NetworkManager",
+                        "ConnectivityCheckUri",
+                    )
+                )
+            finally:
+                os.environ["PATH"] = orig_path
 
 
 if __name__ == "__main__":

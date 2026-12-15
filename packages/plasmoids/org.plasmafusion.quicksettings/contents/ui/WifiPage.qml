@@ -357,7 +357,7 @@ ColumnLayout {
                     Accessible.name: page.backend.net.portalBusy
                         ? i18nc("@action:button", "Checking sign-in page")
                         : i18nc("@action:button", "Sign in to network")
-                    enabled: !page.backend.net.portalBusy
+                    enabled: !page.backend.net.portalBusy && !page.backend.net.portalRechecking
                     onClicked: page.backend.net.openCaptivePortal()
                 }
 

@@ -527,6 +527,14 @@ click(view, signin)
 check(root.property("portalOpenCalls") == 1,
       "clicking Sign in while busy is ignored")
 root.setProperty("portalBusy", False)
+root.setProperty("portalRechecking", True)
+QTest.qWait(50)
+check(not signin.isEnabled() and not recheck.isEnabled() and recheck.property("text") == "Rechecking…",
+      "rechecking state disables both Sign in and Recheck buttons")
+click(view, signin)
+check(root.property("portalOpenCalls") == 1,
+      "clicking Sign in while rechecking is ignored")
+root.setProperty("portalRechecking", False)
 root.setProperty("portalLaunched", True)
 QTest.qWait(50)
 check("opened in your browser" in note.property("text"),

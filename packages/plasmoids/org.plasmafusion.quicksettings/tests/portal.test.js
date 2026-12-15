@@ -56,6 +56,29 @@ for (const url of [
     assert.strictEqual(isSafePortalUrl(url), false, "expected rejected: " + String(url).slice(0, 60));
 }
 
+// Exact UTF-8 byte boundary (2048 bytes accepted, 2049 rejected) matching Python validate_url().
+const prefix = "https://portal.example/";
+assert.strictEqual(isSafePortalUrl(prefix + "a".repeat(2048 - prefix.length)), true, "exact 2048 ASCII bytes");
+assert.strictEqual(isSafePortalUrl(prefix + "a".repeat(2049 - prefix.length)), false, "2049 ASCII bytes rejected");
+// Supplementary-plane U+1F600 is 4 UTF-8 bytes (2 UTF-16 code units, 1 Python code point).
+const exactEmoji = prefix + "a" + "\u{1F600}".repeat(506);
+const overEmoji = prefix + "aa" + "\u{1F600}".repeat(506);
+assert.strictEqual(Buffer.byteLength(exactEmoji, "utf8"), 2048);
+assert.strictEqual(Buffer.byteLength(overEmoji, "utf8"), 2049);
+assert.strictEqual(isSafePortalUrl(exactEmoji), true, "exact 2048 UTF-8 bytes with supplementary chars");
+assert.strictEqual(isSafePortalUrl(overEmoji), false, "2049 UTF-8 bytes with supplementary chars rejected");
+// 2-byte and 3-byte UTF-8 characters plus lone surrogates.
+const exactTwoByte = prefix + "a" + "\u00E9".repeat(1012);
+assert.strictEqual(Buffer.byteLength(exactTwoByte, "utf8"), 2048);
+assert.strictEqual(isSafePortalUrl(exactTwoByte), true, "exact 2048 UTF-8 bytes with 2-byte chars");
+assert.strictEqual(isSafePortalUrl(exactTwoByte + "x"), false, "2049 UTF-8 bytes with 2-byte chars rejected");
+const exactThreeByte = prefix + "aa" + "\u20AC".repeat(674) + "x";
+assert.strictEqual(Buffer.byteLength(exactThreeByte, "utf8"), 2048);
+assert.strictEqual(isSafePortalUrl(exactThreeByte), true, "exact 2048 UTF-8 bytes with 3-byte chars");
+assert.strictEqual(isSafePortalUrl(exactThreeByte + "x"), false, "2049 UTF-8 bytes with 3-byte chars rejected");
+assert.strictEqual(isSafePortalUrl(prefix + "\uD800"), false, "lone high surrogate rejected");
+assert.strictEqual(isSafePortalUrl(prefix + "\uDC00"), false, "lone low surrogate rejected");
+
 // Rejected loopback, unspecified, multicast, IPv4-mapped loopback, numeric/hex IP bypasses.
 for (const url of [
     "http://127.0.0.1/admin",

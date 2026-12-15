@@ -95,12 +95,13 @@ Item {
     }
 
     function openPortal(): bool {
-        if (!life.alive || !listVisible || !captivePortal || busy || !execService) {
+        if (!life.alive || !listVisible || !captivePortal || busy || rechecking || !execService) {
             return false;
         }
         const gen = ++attemptGeneration;
         const token = life;
         busy = true;
+        launched = false;
         errorMessage = "";
         attemptWatchdog.restart();
         const cmd = helperCommandOverride.length > 0 ? helperCommandOverride : Portal.helperCommand();

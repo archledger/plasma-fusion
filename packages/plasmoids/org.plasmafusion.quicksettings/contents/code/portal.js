@@ -8,6 +8,7 @@
 */
 
 const HELPER = "plasma-fusion-portal-login";
+// Maximum URL size in UTF-8 bytes (mirrored in packages/portal-login/plasma-fusion-portal-login).
 const MAX_URL_LENGTH = 2048;
 
 const HSTS_PRELOADED_PROBE_DOMAINS = [
@@ -203,9 +204,41 @@ function isValidHostname(host, allowLoopback) {
     return true;
 }
 
+// UTF-8 byte length matching Python's len(url.encode("utf-8")); returns -1 on lone surrogates.
+function utf8ByteLength(text) {
+    let bytes = 0;
+    for (let i = 0; i < text.length; ++i) {
+        const code = text.charCodeAt(i);
+        if (code < 0x80) {
+            bytes += 1;
+        } else if (code < 0x800) {
+            bytes += 2;
+        } else if (code >= 0xd800 && code <= 0xdbff) {
+            if (i + 1 >= text.length) {
+                return -1;
+            }
+            const low = text.charCodeAt(i + 1);
+            if (low < 0xdc00 || low > 0xdfff) {
+                return -1;
+            }
+            bytes += 4;
+            ++i;
+        } else if (code >= 0xdc00 && code <= 0xdfff) {
+            return -1;
+        } else {
+            bytes += 3;
+        }
+    }
+    return bytes;
+}
+
 // Strict allowlist check mirroring packages/portal-login/plasma-fusion-portal-login.
 function isSafePortalUrl(rawUrl, allowLoopback) {
-    if (typeof rawUrl !== "string" || rawUrl.length === 0 || rawUrl.length > MAX_URL_LENGTH) {
+    if (typeof rawUrl !== "string" || rawUrl.length === 0) {
+        return false;
+    }
+    const byteLength = utf8ByteLength(rawUrl);
+    if (byteLength <= 0 || byteLength > MAX_URL_LENGTH) {
         return false;
     }
     if (BAD_CHARS_RE.test(rawUrl)) {

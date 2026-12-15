@@ -46,6 +46,7 @@ MAX_TIMEOUT_S = 15.0
 CAPPORT_MAX_BUDGET_S = 2.0
 MAX_BODY_BYTES = 65536
 READ_CHUNK_BYTES = 4096
+# Maximum URL size in UTF-8 bytes (mirrored in contents/code/portal.js).
 MAX_URL_LENGTH = 2048
 USER_AGENT = "PlasmaFusion-PortalCheck/1.0"
 
@@ -86,26 +87,32 @@ _NUMERIC_OR_HEX_RE = re.compile(r"^(?:[0-9]+|0[xX][0-9A-Fa-f]+)$")
 _BAD_URL_CHARS = frozenset('<>"\\`')
 
 # Linear-time patterns for common static JS redirects on 200 OK captive-portal pages.
-# Require the closing quote to terminate a complete literal (no + concatenation or method calls).
-_JS_LITERAL_END = r"(?=[ \t]*(?:[;},)]|//|$|\r?\n(?![ \t]*[+.])))"
+# Assignment patterns also run _is_static_js_literal_end() to reject computed expressions.
+_JS_CONTINUATION_CHARS = frozenset("+?.:[(=*/%&|^<>`-")
+_JS_CONTINUATION_KEYWORDS = ("in", "instanceof")
 _JS_REDIRECT_PATTERNS = (
-    re.compile(
-        r"(?:window|top|self|document)\s*\.\s*location(?:\s*\.\s*href)?\s*=\s*"
-        r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)"
-        + _JS_LITERAL_END
+    (
+        re.compile(
+            r"(?:window|top|self|document)\s*\.\s*location(?:\s*\.\s*href)?\s*=\s*"
+            r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)"
+        ),
+        True,
     ),
-    re.compile(
-        r"(?<![A-Za-z0-9_$.])location(?:\s*\.\s*href)?\s*=\s*"
-        r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)"
-        + _JS_LITERAL_END
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9_$.])location(?:\s*\.\s*href)?\s*=\s*"
+            r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)"
+        ),
+        True,
     ),
-    re.compile(
-        r"(?:(?:window|top|self)\s*\.\s*)?location\s*\.\s*(?:replace|assign)\s*\(\s*"
-        r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)\s*\)"
+    (
+        re.compile(
+            r"(?:(?:window|top|self)\s*\.\s*)?location\s*\.\s*(?:replace|assign)\s*\(\s*"
+            r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)\s*\)"
+        ),
+        False,
     ),
 )
-
-_META_URL_RE = re.compile(r"^\s*\d+(?:\.\d+)?\s*[;,]\s*(?:url\s*=\s*)?(?P<rest>.+?)\s*$", re.IGNORECASE)
 
 
 def _normalize_host(host):
@@ -164,6 +171,13 @@ def _is_valid_host(host, *, allow_loopback=False):
     return True
 
 
+def _utf8_byte_length(text):
+    try:
+        return len(text.encode("utf-8"))
+    except UnicodeEncodeError:
+        return None
+
+
 def validate_url(
     url,
     *,
@@ -173,7 +187,10 @@ def validate_url(
     allow_loopback=False,
 ):
     """Return url if it passes strict captive-portal allowlist checks, else None."""
-    if not isinstance(url, str) or not url or len(url) > MAX_URL_LENGTH:
+    if not isinstance(url, str) or not url:
+        return None
+    byte_len = _utf8_byte_length(url)
+    if byte_len is None or byte_len > MAX_URL_LENGTH:
         return None
     if _has_forbidden_chars(url):
         return None
@@ -206,13 +223,84 @@ def validate_url(
 
 
 def _extract_meta_refresh_url(content):
-    match = _META_URL_RE.match(content or "")
-    if not match:
+    """Parse HTML <meta http-equiv="refresh" content="..."> in linear time."""
+    if not content:
         return None
-    rest = match.group("rest").strip()
+    text = content.strip()
+    n = len(text)
+    i = 0
+    while i < n and "0" <= text[i] <= "9":
+        i += 1
+    if i == 0:
+        return None
+    if i < n and text[i] == ".":
+        i += 1
+        frac_start = i
+        while i < n and "0" <= text[i] <= "9":
+            i += 1
+        if i == frac_start:
+            return None
+    while i < n and text[i].isspace():
+        i += 1
+    if i >= n or text[i] not in (";", ","):
+        return None
+    i += 1
+    while i < n and text[i].isspace():
+        i += 1
+    rest = text[i:]
+    if not rest:
+        return None
+    if len(rest) >= 3 and rest[:3].lower() == "url":
+        j = 3
+        while j < len(rest) and rest[j].isspace():
+            j += 1
+        if j < len(rest) and rest[j] == "=":
+            rest = rest[j + 1:].strip()
     if len(rest) >= 2 and rest[0] in ("'", '"') and rest[-1] == rest[0]:
         rest = rest[1:-1].strip()
     return rest or None
+
+
+def _is_static_js_literal_end(text, pos):
+    """Return True only when pos is at a clean boundary after a JS string literal."""
+    n = len(text)
+    i = pos
+    while i < n and text[i] in (" ", "\t"):
+        i += 1
+    if i >= n or text[i] in (";", "}", ",", ")"):
+        return True
+    if text.startswith("//", i):
+        nl = text.find("\n", i)
+        if nl == -1:
+            return True
+        i = nl + 1
+    elif text[i] == "\r":
+        i += 2 if i + 1 < n and text[i + 1] == "\n" else 1
+    elif text[i] == "\n":
+        i += 1
+    else:
+        return False
+    while i < n:
+        while i < n and text[i] in (" ", "\t", "\r", "\n"):
+            i += 1
+        if i >= n:
+            return True
+        if text.startswith("//", i):
+            nl = text.find("\n", i)
+            if nl == -1:
+                return True
+            i = nl + 1
+            continue
+        break
+    if i >= n:
+        return True
+    if text[i] in _JS_CONTINUATION_CHARS or text.startswith("!=", i):
+        return False
+    for kw in _JS_CONTINUATION_KEYWORDS:
+        end = i + len(kw)
+        if text.startswith(kw, i) and (end >= n or not (text[end].isalnum() or text[end] in ("_", "$"))):
+            return False
+    return True
 
 
 class _RedirectParser(HTMLParser):
@@ -258,8 +346,10 @@ def extract_html_redirects(html_text, base_url):
             seen.add(resolved)
             candidates.append(resolved)
     script_text = "\n".join(parser.script_chunks)[:MAX_BODY_BYTES]
-    for pattern in _JS_REDIRECT_PATTERNS:
+    for pattern, require_literal_end in _JS_REDIRECT_PATTERNS:
         for match in pattern.finditer(script_text):
+            if require_literal_end and not _is_static_js_literal_end(script_text, match.end()):
+                continue
             raw = match.group("url").replace("\\/", "/").strip()
             resolved = _join_candidate(base_url, raw)
             if resolved and resolved not in seen:
@@ -270,7 +360,10 @@ def extract_html_redirects(html_text, base_url):
 
 def _join_candidate(base_url, raw):
     raw = (raw or "").strip()
-    if not raw or len(raw) > MAX_URL_LENGTH:
+    if not raw:
+        return None
+    byte_len = _utf8_byte_length(raw)
+    if byte_len is None or byte_len > MAX_URL_LENGTH:
         return None
     # Preserve explicit non-HTTP schemes so validation rejects them rather than joining as relative.
     if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", raw):
@@ -360,6 +453,8 @@ def _http_get(url, *, timeout=None, deadline=None, accept=None, ssl_context=None
                 _set_socket_timeout(sock, _remaining_timeout(deadline))
                 chunk = resp.read1(min(READ_CHUNK_BYTES, target_limit - total_read))
                 if not chunk:
+                    if not resp.chunked and resp.length is not None and resp.length > 0:
+                        raise http.client.IncompleteRead(b"".join(body_parts), resp.length)
                     break
                 body_parts.append(chunk)
                 total_read += len(chunk)
@@ -395,7 +490,7 @@ def _busctl_property(path, iface, prop, timeout=1.5):
         return None
     try:
         return json.loads(proc.stdout)
-    except (json.JSONDecodeError, RecursionError):
+    except (ValueError, RecursionError):
         return None
 
 
@@ -495,7 +590,7 @@ def _resolve_capport(capport_uri, *, deadline, allow_loopback=False, ssl_context
         return None
     try:
         payload = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None
     if not isinstance(payload, dict):
         return None

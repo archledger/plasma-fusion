@@ -80,12 +80,14 @@ Item {
     property bool recheckStartResult: true
     property string customCommand: ""
     property int watchdogMs: 12000
-    property int execFinishedCount: 0
+    property var execOutputs: []
     property var ephemeralLogin: null
 
     Exec {
         id: execBackend
-        onFinished: root.execFinishedCount += 1
+        onFinished: (command, exitCode, stdout) => {
+            root.execOutputs = root.execOutputs.concat([stdout]);
+        }
     }
 
     QtObject {
@@ -205,6 +207,9 @@ def main():
                 return []
             return [line for line in log_file.read_text(encoding="utf-8").splitlines() if line]
 
+        def wait_for_exec_output(needle, message, seconds=5.0):
+            wait_for(lambda: any(needle in out for out in js_list(root, "execOutputs")), message, seconds=seconds)
+
         app = QGuiApplication(sys.argv[:1])
         engine = QQmlEngine()
         context = Context()
@@ -243,7 +248,8 @@ def main():
         QTest.qWait(50)
         root.setProperty("captivePortal", False)
         check(root.property("busy") is False, "clearing captivePortal immediately cancels busy state")
-        QTest.qWait(350)
+        wait_for_exec_output("https://late.example/splash",
+                             "late helper reply after PORTAL -> FULL arrived")
         check(js_list(root, "openedUrls") == [],
               "late helper result after PORTAL -> FULL does NOT open a browser")
 
@@ -254,7 +260,8 @@ def main():
         QTest.qWait(50)
         root.setProperty("connectionContext", "wifi|OtherWifi|/ac/2")
         check(root.property("busy") is False, "network switch immediately cancels busy state")
-        QTest.qWait(350)
+        wait_for_exec_output("https://stale-net.example/splash",
+                             "late helper reply after network switch arrived")
         check(js_list(root, "openedUrls") == [],
               "late helper result after network switch does NOT open a browser")
 
@@ -264,7 +271,8 @@ def main():
         QTest.qWait(50)
         root.setProperty("listVisible", False)
         check(root.property("busy") is False, "closing page immediately cancels busy state")
-        QTest.qWait(350)
+        wait_for_exec_output("https://closed-page.example/splash",
+                             "late helper reply after page close arrived")
         check(js_list(root, "openedUrls") == [],
               "late helper result after page close does NOT open a browser")
 
@@ -307,17 +315,30 @@ def main():
         check(root.triggerOpen() is True, "retry after error is allowed")
         wait_for(lambda: root.property("busy") is False, "retry finished")
         check(js_list(root, "openedUrls") == ["https://recovered.example/login"]
+              and root.property("launched") is True
               and root.property("errorMessage") == "",
               "retry after error succeeds and clears error message")
+
+        # A failing retry after a previous launch clears stale launched state.
+        set_response({"status": "error", "code": "network"})
+        check(root.triggerOpen() is True and root.property("launched") is False,
+              "starting a new Sign in clears previous launched state immediately")
+        wait_for(lambda: root.property("busy") is False, "failing retry finished")
+        check(root.property("launched") is False
+              and "Could not reach" in root.property("errorMessage"),
+              "failed retry keeps launched false alongside the inline error")
 
         # 9. Explicit Recheck button single-flight guard and failure feedback.
         root.setProperty("recheckAutoFinish", False)
         root.setProperty("recheckStartResult", True)
         root.setProperty("recheckCalls", 0)
+        invocations_before = len(invocations())
         check(root.triggerRecheck() is True and root.property("rechecking") is True,
               "explicit recheck starts and sets rechecking=true")
         check(root.triggerRecheck() is False and root.property("recheckCalls") == 1,
               "second recheck while in-flight is ignored")
+        check(root.triggerOpen() is False and len(invocations()) == invocations_before,
+              "Sign in is refused while a Recheck is already in flight")
         root.finishRecheck(True)
         check(root.property("rechecking") is False and root.property("errorMessage") == "",
               "successful recheck clears rechecking with no error")
@@ -354,7 +375,8 @@ def main():
         wait_for(lambda: root.property("busy") is False, "watchdog cleared busy state")
         check("Timed out" in root.property("errorMessage") and js_list(root, "openedUrls") == [],
               "watchdog reports timeout error without launching a browser")
-        QTest.qWait(320)
+        wait_for_exec_output("https://too-late.example/login",
+                             "late helper reply after watchdog timeout arrived")
         check(js_list(root, "openedUrls") == [],
               "late helper reply arriving after watchdog timeout is discarded")
         root.setProperty("watchdogMs", 12000)
@@ -368,14 +390,13 @@ def main():
         prev_handler = qInstallMessageHandler(on_qt_message)
         try:
             root.setProperty("openedUrls", [])
-            before_finished = root.property("execFinishedCount")
             set_response({"status": "open", "url": "https://after-destroy.example/login"}, delay=0.2)
             check(root.startEphemeralOpen() is True, "ephemeral PortalLogin started helper resolution")
             QTest.qWait(30)
             root.destroyEphemeral()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-            wait_for(lambda: root.property("execFinishedCount") > before_finished,
-                     "Exec delivered late helper reply after PortalLogin destruction")
+            wait_for_exec_output("https://after-destroy.example/login",
+                                 "Exec delivered late helper reply after PortalLogin destruction")
             QTest.qWait(30)
             js_errors = [m for m in diagnostics if "TypeError" in m or "ReferenceError" in m]
             check(js_errors == [] and js_list(root, "openedUrls") == [],

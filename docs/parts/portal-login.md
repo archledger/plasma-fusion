@@ -89,10 +89,11 @@ the Wi-Fi page makes zero network probes (`services/PortalStatus.qml`,
 - **No command injection (CWE-78):** No network-supplied string ever enters a shell command.
 - **Strict URL allowlist (CWE-20 / SSRF):** Allows only `https://` and `http://` (HTTPS only for
   CAPPORT). Rejects control characters, whitespace, backslashes, credentials (`user@host`),
-  length > 2048, non-HTTP schemes (`javascript:`, `file:`, `data:`, `blob:`, `ftp:`, `chrome:`,
-  `about:`), loopback/unspecified/multicast/IPv4-mapped loopback/numeric-shorthand IP bypasses
-  (`127.0.0.1`, `::1`, `localhost`, `::ffff:127.0.0.1`, `0x7f000001`, `2130706433`, `127.1`),
-  HSTS-preloaded probe domains over `http://` and connectivity-check domains over `https://`.
+  length > 2048 UTF-8 bytes, non-HTTP schemes (`javascript:`, `file:`, `data:`, `blob:`, `ftp:`,
+  `chrome:`, `about:`), loopback/unspecified/multicast/IPv4-mapped loopback/numeric-shorthand IP
+  bypasses (`127.0.0.1`, `::1`, `localhost`, `::ffff:127.0.0.1`, `0x7f000001`, `2130706433`,
+  `127.1`), HSTS-preloaded probe domains over `http://` and connectivity-check domains over
+  `https://`.
 - **Strict TLS and zero persistence:** Never weakens TLS verification, never stores or sends
   cookies or credentials, and never modifies `/etc/NetworkManager/`, VPN, DNS or browser security
   settings.
