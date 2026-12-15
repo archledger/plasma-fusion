@@ -20,7 +20,14 @@ import time
 
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QUrl, Slot  # noqa: E402
+from PySide6.QtCore import (  # noqa: E402
+    QCoreApplication,
+    QEvent,
+    QObject,
+    QUrl,
+    Slot,
+    qInstallMessageHandler,
+)
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlComponent, QQmlEngine  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -70,22 +77,45 @@ Item {
     property int recheckCalls: 0
     property var pendingRecheckDone: null
     property bool recheckAutoFinish: true
+    property bool recheckStartResult: true
     property string customCommand: ""
+    property int watchdogMs: 12000
+    property int execFinishedCount: 0
+    property var ephemeralLogin: null
 
     Exec {
-        id: execService
+        id: execBackend
+        onFinished: root.execFinishedCount += 1
     }
 
     QtObject {
         id: fakeNetwork
         function recheckPortal(done): bool {
             root.recheckCalls += 1;
+            if (!root.recheckStartResult) {
+                return false;
+            }
             if (root.recheckAutoFinish) {
-                done();
+                done(true);
             } else {
                 root.pendingRecheckDone = done;
             }
             return true;
+        }
+    }
+
+    Component {
+        id: ephemeralLoginFactory
+        PortalLogin {
+            captivePortal: true
+            listVisible: true
+            connectionContext: root.connectionContext
+            execService: execBackend
+            networkService: fakeNetwork
+            urlOpener: url => {
+                root.openedUrls = root.openedUrls.concat([url]);
+                return true;
+            }
         }
     }
 
@@ -94,9 +124,10 @@ Item {
         captivePortal: root.captivePortal
         listVisible: root.listVisible
         connectionContext: root.connectionContext
-        execService: execService
+        execService: execBackend
         networkService: fakeNetwork
         helperCommandOverride: root.customCommand
+        watchdogTimeoutMs: root.watchdogMs
         urlOpener: url => {
             root.openedUrls = root.openedUrls.concat([url]);
             return root.openerResult;
@@ -110,11 +141,21 @@ Item {
 
     function triggerOpen(): bool { return login.openPortal(); }
     function triggerRecheck(): bool { return login.recheck(); }
-    function finishRecheck(): void {
+    function finishRecheck(ok): void {
         if (root.pendingRecheckDone) {
             const cb = root.pendingRecheckDone;
             root.pendingRecheckDone = null;
-            cb();
+            cb(ok);
+        }
+    }
+    function startEphemeralOpen(): bool {
+        root.ephemeralLogin = ephemeralLoginFactory.createObject(root);
+        return root.ephemeralLogin ? root.ephemeralLogin.openPortal() : false;
+    }
+    function destroyEphemeral(): void {
+        if (root.ephemeralLogin) {
+            root.ephemeralLogin.destroy();
+            root.ephemeralLogin = null;
         }
     }
 }
@@ -269,25 +310,81 @@ def main():
               and root.property("errorMessage") == "",
               "retry after error succeeds and clears error message")
 
-        # 9. Explicit Recheck button single-flight guard.
+        # 9. Explicit Recheck button single-flight guard and failure feedback.
         root.setProperty("recheckAutoFinish", False)
+        root.setProperty("recheckStartResult", True)
         root.setProperty("recheckCalls", 0)
         check(root.triggerRecheck() is True and root.property("rechecking") is True,
               "explicit recheck starts and sets rechecking=true")
         check(root.triggerRecheck() is False and root.property("recheckCalls") == 1,
               "second recheck while in-flight is ignored")
-        root.finishRecheck()
-        check(root.property("rechecking") is False, "recheck completion clears rechecking")
+        root.finishRecheck(True)
+        check(root.property("rechecking") is False and root.property("errorMessage") == "",
+              "successful recheck clears rechecking with no error")
 
-        # 10. Destruction while resolving causes no TypeError/crash.
-        set_response({"status": "open", "url": "https://after-destroy.example/login"}, delay=0.2)
-        root.triggerOpen()
-        QTest.qWait(30)
+        check(root.triggerRecheck() is True and root.property("rechecking") is True,
+              "start recheck before D-Bus failure")
+        root.finishRecheck(False)
+        check(root.property("rechecking") is False
+              and "Could not recheck" in root.property("errorMessage"),
+              "failed recheck surfaces an inline error message")
+
+        root.setProperty("recheckStartResult", False)
+        check(root.triggerRecheck() is False
+              and root.property("rechecking") is False
+              and "Could not recheck" in root.property("errorMessage"),
+              "refused recheck dispatch reports inline error")
+        root.setProperty("recheckStartResult", True)
+
+        # Deliberate cancellation during an in-flight recheck stays silent.
+        check(root.triggerRecheck() is True and root.property("rechecking") is True,
+              "start recheck before deliberate cancellation")
+        root.setProperty("listVisible", False)
+        root.finishRecheck(False)
+        check(root.property("rechecking") is False and root.property("errorMessage") == "",
+              "deliberate cancellation of an in-flight recheck stays silent")
+        root.setProperty("listVisible", True)
+
+        # 10. Watchdog clears stuck helper and discards late reply.
+        root.setProperty("openedUrls", [])
+        root.setProperty("watchdogMs", 120)
+        set_response({"status": "open", "url": "https://too-late.example/login"}, delay=0.35)
+        check(root.triggerOpen() is True and root.property("busy") is True,
+              "watchdog test starts slow helper resolution")
+        wait_for(lambda: root.property("busy") is False, "watchdog cleared busy state")
+        check("Timed out" in root.property("errorMessage") and js_list(root, "openedUrls") == [],
+              "watchdog reports timeout error without launching a browser")
+        QTest.qWait(320)
+        check(js_list(root, "openedUrls") == [],
+              "late helper reply arriving after watchdog timeout is discarded")
+        root.setProperty("watchdogMs", 12000)
+
+        # 11. Destroying only PortalLogin while Exec stays alive delivers the late reply with zero QML errors.
+        diagnostics = []
+
+        def on_qt_message(_mode, _ctx, message):
+            diagnostics.append(message)
+
+        prev_handler = qInstallMessageHandler(on_qt_message)
+        try:
+            root.setProperty("openedUrls", [])
+            before_finished = root.property("execFinishedCount")
+            set_response({"status": "open", "url": "https://after-destroy.example/login"}, delay=0.2)
+            check(root.startEphemeralOpen() is True, "ephemeral PortalLogin started helper resolution")
+            QTest.qWait(30)
+            root.destroyEphemeral()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            wait_for(lambda: root.property("execFinishedCount") > before_finished,
+                     "Exec delivered late helper reply after PortalLogin destruction")
+            QTest.qWait(30)
+            js_errors = [m for m in diagnostics if "TypeError" in m or "ReferenceError" in m]
+            check(js_errors == [] and js_list(root, "openedUrls") == [],
+                  f"late callback after destroying only PortalLogin raises no JS error ({js_errors})")
+        finally:
+            qInstallMessageHandler(prev_handler)
+
         root.deleteLater()
         QCoreApplication.sendPostedEvents(root, QEvent.DeferredDelete)
-        QTest.qWait(300)
-        check(True, "destroying PortalLogin with an in-flight helper reply does not crash")
-
         del engine, app
     print(f"Portal login QML service: {checks} checks, 0 failures", flush=True)
 

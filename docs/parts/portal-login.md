@@ -47,17 +47,21 @@ the Wi-Fi page makes zero network probes (`services/PortalStatus.qml`,
 1. **RFC 8910 / RFC 8908 CAPPORT (when exposed):** Reads NetworkManager's `PrimaryConnection` and
    its `Dhcp4Config.Options` / `Dhcp6Config.Options` over D-Bus via
    `busctl --system --json=short -- get-property` (checking `default_url`, `captive_portal`,
-   `captive_portal_uri`, `v4_captive_portal`, `v6_captive_portal`). Ignores
-   `urn:ietf:params:capport:unrestricted`. Requires an `https://` API URI with strict TLS
-   verification (`ssl.create_default_context()`), no redirects, no cookies, 4 s timeout, 64 KiB
-   body cap and `Accept: application/captive+json`. Returns `{"status":"online"}` when
-   `captive` is `false`, or `{"status":"open","url":"..."}` when `captive` is `true` and
-   `user-portal-url` is a valid HTTPS URL. Any failure falls through to step 2 per RFC 8908
-   section 4.1.
+   `captive_portal_uri`, `v4_captive_portal`, `v6_captive_portal` in DHCPv4-then-DHCPv6 order).
+   Skips `urn:ietf:params:capport:unrestricted` and non-HTTPS or invalid values so an unusable
+   option on one address family does not mask a valid HTTPS CAPPORT endpoint on the other.
+   Requires an `https://` API URI with strict TLS verification (`ssl.create_default_context()`,
+   TLS 1.2 minimum), no redirects, no cookies, bounded budget (at most half the remaining timeout,
+   capped at 2 s when HTTP fallback probes are configured), 64 KiB body cap and
+   `Accept: application/captive+json`. Returns `{"status":"online"}` when `captive` is `false`, or
+   `{"status":"open","url":"..."}` when `captive` is `true` and `user-portal-url` is a valid HTTPS
+   URL. Any failure, malformed or deeply nested JSON, or timeout falls through to step 2 per RFC
+   8908 section 4.1 with the reserved HTTP budget intact.
 2. **Plain-HTTP interception probe:** Probes NetworkManager's `ConnectivityCheckUri` (when
    `http://`) directly with Python's `http.client.HTTPConnection` (no HSTS preload, no proxy, no
-   cookies, no automatic redirect following, 4 s total deadline, 64 KiB read cap and bounded gzip
-   decompression).
+   cookies, no automatic redirect following, absolute 4 s wall-clock deadline enforced across
+   connect, request, response headers and chunked `read1` body reads, 64 KiB read cap and bounded
+   gzip decompression).
    - `204 No Content`, `X-NetworkManager-Status: online`, or expected online bodies (`OK`,
      `NetworkManager is online`, Apple `Success`, Firefox `success`) -> returns
      `{"status":"online"}`. Quick Settings opens no browser and calls NetworkManager's
@@ -68,14 +72,15 @@ the Wi-Fi page makes zero network probes (`services/PortalStatus.qml`,
      retries once against `http://networkcheck.kde.org/`.
    - `200 OK` or `511 Network Authentication Required` HTML -> parses `<meta http-equiv="refresh">`
      via `html.parser.HTMLParser` and static literal `location` assignments inside `<script>`
-     blocks without executing scripts. If inline HTML has no redirect URL, returns a validated
-     non-HSTS plain-HTTP trigger (`http://networkcheck.kde.org/`).
+     blocks without executing scripts. If inline HTML has no redirect URL, returns the probed URI
+     itself when it already passes non-HSTS plain-HTTP validation, and falls back to
+     `http://networkcheck.kde.org/` when the primary probe is on an HSTS-preloaded host.
 3. **Structured JSON handoff:** Prints one JSON object on stdout. Quick Settings
    (`services/PortalLogin.qml` and `contents/code/portal.js`) invokes the helper through a fixed
    constant lookup command with zero interpolated arguments, fences every attempt with a monotonic
-   generation counter and live connection context (`kind`, `ssid`, `wifiEnabled`,
-   `PrimaryConnection`), re-validates any returned URL in JavaScript (defense in depth), and opens
-   it with `Qt.openUrlExternally(url)` (no shell).
+   generation counter, a 12 s non-repeating safety watchdog timer and live connection context
+   (`kind`, `ssid`, `wifiEnabled`, `PrimaryConnection`), re-validates any returned URL in
+   JavaScript (defense in depth), and opens it with `Qt.openUrlExternally(url)` (no shell).
 
 ## Security boundaries
 
@@ -105,8 +110,8 @@ uri=http://networkcheck.kde.org/
 response=OK
 ```
 
-Then reload NetworkManager (`sudo systemctl reload NetworkManager`). Removing the file restores
-the distribution default.
+Then reload NetworkManager (`sudo systemctl reload NetworkManager`). To restore the distribution
+default, remove the file and run `sudo systemctl reload NetworkManager` again.
 
 ## Packaging
 

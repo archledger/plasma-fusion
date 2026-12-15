@@ -404,6 +404,9 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
         with SyntheticPortalServer({
             "/big": {"status": 200, "headers": {"Content-Type": "text/html"}, "body": big_body},
         }) as srv:
+            status, _headers, body = self.mod._http_get(srv.url("/big"), timeout=2.0)
+            self.assertEqual(status, 200)
+            self.assertEqual(len(body), self.mod.MAX_BODY_BYTES)
             result = self.mod.resolve(
                 probe_uri=srv.url("/big"),
                 fallback_uri="",
@@ -435,7 +438,7 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
     def test_hsts_inline_html_switches_to_non_hsts_fallback(self):
         calls = []
 
-        def fake_get(url, *, timeout, accept=None, ssl_context=None):
+        def fake_get(url, *, timeout=None, deadline=None, accept=None, ssl_context=None):
             calls.append(url)
             return 200, {"content-type": "text/html"}, b"<html><body>Sign in here</body></html>"
 
@@ -463,6 +466,9 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
                 "body": bomb,
             },
         }) as srv:
+            status, _headers, body = self.mod._http_get(srv.url("/bomb"), timeout=2.0)
+            self.assertEqual(status, 200)
+            self.assertEqual(len(body), self.mod.MAX_BODY_BYTES)
             result = self.mod.resolve(
                 probe_uri=srv.url("/bomb"),
                 fallback_uri="",
@@ -471,6 +477,87 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
             )
             self.assertEqual(result["status"], "open")
             self.assertEqual(result["url"], srv.url("/bomb"))
+
+    def test_malformed_redirect_references_do_not_crash(self):
+        html = (
+            '<html><head>'
+            '<meta http-equiv="refresh" content="0;url=//[::1">'
+            '<meta http-equiv="refresh" content="0;url=https://recovered-meta.example/login">'
+            '</head></html>'
+        )
+        with SyntheticPortalServer({
+            "/bad-loc": {"status": 302, "headers": {"Location": "//[::1"}},
+            "/mixed-html": {"status": 200, "headers": {"Content-Type": "text/html"}, "body": html},
+        }) as srv:
+            bad = self.mod.resolve(
+                probe_uri=srv.url("/bad-loc"),
+                fallback_uri="",
+                use_dbus=False,
+                allow_loopback=True,
+            )
+            self.assertEqual(bad["status"], "error")
+            self.assertEqual(bad["code"], "unsafe_url")
+
+            mixed = self.mod.resolve(
+                probe_uri=srv.url("/mixed-html"),
+                fallback_uri="",
+                use_dbus=False,
+                allow_loopback=True,
+            )
+            self.assertEqual(mixed["status"], "open")
+            self.assertEqual(mixed["url"], "https://recovered-meta.example/login")
+            self.assertEqual(mixed["source"], "html-redirect")
+
+    def test_trickle_response_enforces_absolute_deadline(self):
+        # Individual header and body chunks are each well under timeout=0.25s, but combined exceed it.
+        def slow_trickle(handler):
+            time.sleep(0.08)
+            chunks = [b"<html>", b"<body>", b"Sign ", b"in ", b"here</body></html>"]
+            total = sum(len(chunk) for chunk in chunks)
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/html")
+            handler.send_header("Content-Length", str(total))
+            handler.send_header("Connection", "close")
+            handler.end_headers()
+            try:
+                for chunk in chunks:
+                    handler.wfile.write(chunk)
+                    handler.wfile.flush()
+                    time.sleep(0.07)
+            except BrokenPipeError:
+                pass
+
+        with SyntheticPortalServer({"/trickle": slow_trickle}) as srv:
+            start = time.monotonic()
+            result = self.mod.resolve(
+                probe_uri=srv.url("/trickle"),
+                fallback_uri="",
+                use_dbus=False,
+                timeout=0.25,
+                allow_loopback=True,
+            )
+            elapsed = time.monotonic() - start
+            self.assertEqual(result["status"], "error")
+            self.assertEqual(result["code"], "timeout")
+            self.assertLess(elapsed, 0.45)
+
+    def test_primary_probe_timeout_falls_back_to_secondary_probe(self):
+        with SyntheticPortalServer({
+            "/slow": {"status": 200, "delay": 0.9, "body": "OK"},
+            "/fallback": {"status": 302, "headers": {"Location": "https://secondary.example/login"}},
+        }) as srv:
+            start = time.monotonic()
+            result = self.mod.resolve(
+                probe_uri=srv.url("/slow"),
+                fallback_uri=srv.url("/fallback"),
+                use_dbus=False,
+                timeout=0.6,
+                allow_loopback=True,
+            )
+            elapsed = time.monotonic() - start
+            self.assertEqual(result["status"], "open")
+            self.assertEqual(result["url"], "https://secondary.example/login")
+            self.assertLess(elapsed, 0.75)
 
 
 class CapportApiTest(unittest.TestCase):
@@ -501,12 +588,15 @@ class CapportApiTest(unittest.TestCase):
     def _server_ssl_context(self):
         if not self.cert_file.exists():
             self.skipTest("openssl not installed")
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(certfile=str(self.cert_file), keyfile=str(self.key_file))
         return ctx
 
     def _client_ssl_context(self):
-        return ssl.create_default_context(cafile=str(self.cert_file))
+        ctx = ssl.create_default_context(cafile=str(self.cert_file))
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        return ctx
 
     def test_capport_captive_true_returns_https_user_portal_url(self):
         routes = {
@@ -580,6 +670,30 @@ class CapportApiTest(unittest.TestCase):
                 self.assertEqual(result["url"], "https://fallback.example/login")
                 self.assertEqual(result["source"], "http-redirect")
 
+    def test_capport_timeout_reserves_budget_for_http_fallback(self):
+        # Black-holed CAPPORT endpoint must not starve the HTTP interception probe.
+        with SyntheticPortalServer({
+            "/slow-api": {"status": 200, "delay": 0.9, "body": "{}"},
+        }, ssl_context=self._server_ssl_context()) as https_srv:
+            with SyntheticPortalServer({
+                "/probe": {"status": 302, "headers": {"Location": "https://http-fallback.example/login"}},
+            }) as http_srv:
+                start = time.monotonic()
+                result = self.mod.resolve(
+                    capport_uri=https_srv.url("/slow-api"),
+                    probe_uri=http_srv.url("/probe"),
+                    fallback_uri="",
+                    use_dbus=False,
+                    timeout=0.6,
+                    allow_loopback=True,
+                    ssl_context=self._client_ssl_context(),
+                )
+                elapsed = time.monotonic() - start
+                self.assertEqual(result["status"], "open")
+                self.assertEqual(result["url"], "https://http-fallback.example/login")
+                self.assertEqual(result["source"], "http-redirect")
+                self.assertLess(elapsed, 0.75)
+
     def test_capport_rejects_http_user_portal_url_and_http_api_uri(self):
         routes = {
             "/api": {
@@ -621,6 +735,31 @@ class CapportApiTest(unittest.TestCase):
             self.assertEqual([r["path"] for r in srv.requests], ["/probe"])
             self.assertEqual(result["url"], "https://real.example/login")
 
+    def test_capport_deeply_nested_json_falls_back(self):
+        # Fits under 64 KiB but exceeds Python's JSON decoder recursion depth.
+        nested = ("[" * 2500) + ("]" * 2500)
+        with SyntheticPortalServer({
+            "/nested": {
+                "status": 200,
+                "headers": {"Content-Type": "application/captive+json"},
+                "body": nested,
+            },
+        }, ssl_context=self._server_ssl_context()) as https_srv:
+            with SyntheticPortalServer({
+                "/probe": {"status": 302, "headers": {"Location": "https://after-nested.example/login"}},
+            }) as http_srv:
+                result = self.mod.resolve(
+                    capport_uri=https_srv.url("/nested"),
+                    probe_uri=http_srv.url("/probe"),
+                    fallback_uri="",
+                    use_dbus=False,
+                    allow_loopback=True,
+                    ssl_context=self._client_ssl_context(),
+                )
+                self.assertEqual(result["status"], "open")
+                self.assertEqual(result["url"], "https://after-nested.example/login")
+                self.assertEqual(result["source"], "http-redirect")
+
     def test_capport_unrestricted_sentinel_is_ignored_and_falls_back_to_probe(self):
         with SyntheticPortalServer({
             "/probe": {"status": 302, "headers": {"Location": "https://portal.example/login"}},
@@ -637,6 +776,118 @@ class CapportApiTest(unittest.TestCase):
 
 
 class CliAndDbusTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load_helper()
+
+    def test_dhcp_capport_extraction_skips_invalid_dhcpv4_for_valid_dhcpv6(self):
+        props = {
+            ("ConnectivityCheckUri", "/org/freedesktop/NetworkManager"): {
+                "type": "s", "data": "http://fedoraproject.org/static/hotspot.txt",
+            },
+            ("PrimaryConnection", "/org/freedesktop/NetworkManager"): {
+                "type": "o", "data": "/org/freedesktop/NetworkManager/ActiveConnection/7",
+            },
+            ("Dhcp4Config", "/org/freedesktop/NetworkManager/ActiveConnection/7"): {
+                "type": "o", "data": "/org/freedesktop/NetworkManager/DHCP4Config/7",
+            },
+            ("Dhcp6Config", "/org/freedesktop/NetworkManager/ActiveConnection/7"): {
+                "type": "o", "data": "/org/freedesktop/NetworkManager/DHCP6Config/7",
+            },
+            ("Options", "/org/freedesktop/NetworkManager/DHCP4Config/7"): {
+                "type": "a{sv}",
+                "data": {
+                    "default_url": {"type": "s", "data": "http://insecure-v4.example/capport"},
+                    "v4_captive_portal": {"type": "s", "data": "urn:ietf:params:capport:unrestricted"},
+                },
+            },
+            ("Options", "/org/freedesktop/NetworkManager/DHCP6Config/7"): {
+                "type": "a{sv}",
+                "data": {
+                    "captive_portal": {"type": "s", "data": "https://api-v6.example/capport"},
+                },
+            },
+        }
+
+        def fake_busctl(path, _iface, prop, timeout=1.5):
+            return props.get((prop, path))
+
+        seen_capport = []
+
+        def fake_resolve_capport(uri, *, deadline, allow_loopback=False, ssl_context=None):
+            seen_capport.append(uri)
+            return {"status": "open", "url": "https://venue-v6.example/sign-in", "source": "capport"}
+
+        orig_busctl = self.mod._busctl_property
+        orig_capport = self.mod._resolve_capport
+        self.mod._busctl_property = fake_busctl
+        self.mod._resolve_capport = fake_resolve_capport
+        try:
+            probe_uri, capport_uris = self.mod._read_nm_metadata()
+            self.assertEqual(probe_uri, "http://fedoraproject.org/static/hotspot.txt")
+            self.assertEqual(
+                capport_uris,
+                [
+                    "http://insecure-v4.example/capport",
+                    "urn:ietf:params:capport:unrestricted",
+                    "https://api-v6.example/capport",
+                ],
+            )
+            result = self.mod.resolve(use_dbus=True, fallback_uri="")
+            self.assertEqual(seen_capport, ["https://api-v6.example/capport"])
+            self.assertEqual(result["status"], "open")
+            self.assertEqual(result["url"], "https://venue-v6.example/sign-in")
+            self.assertEqual(result["source"], "capport")
+        finally:
+            self.mod._busctl_property = orig_busctl
+            self.mod._resolve_capport = orig_capport
+
+    def test_slow_dbus_metadata_respects_total_deadline(self):
+        capport_calls = []
+        http_calls = []
+        busctl_timeouts = []
+
+        def slow_busctl(_path, _iface, _prop, timeout=1.5):
+            busctl_timeouts.append(timeout)
+            # Simulate a stalled D-Bus call outlasting the total resolution deadline.
+            time.sleep(0.26)
+            return None
+
+        def fake_capport(uri, **_kwargs):
+            capport_calls.append(uri)
+            return None
+
+        def fake_http(uri, **_kwargs):
+            http_calls.append(uri)
+            return 200, {}, b"OK"
+
+        orig_busctl = self.mod._busctl_property
+        orig_capport = self.mod._resolve_capport
+        orig_http = self.mod._http_get
+        self.mod._busctl_property = slow_busctl
+        self.mod._resolve_capport = fake_capport
+        self.mod._http_get = fake_http
+        try:
+            start = time.monotonic()
+            result = self.mod.resolve(
+                capport_uri="https://api.example/capport",
+                fallback_uri="http://networkcheck.kde.org/",
+                use_dbus=True,
+                timeout=0.25,
+            )
+            elapsed = time.monotonic() - start
+            self.assertEqual(len(busctl_timeouts), 1)
+            self.assertLessEqual(busctl_timeouts[0], 0.25)
+            self.assertEqual(result["status"], "error")
+            self.assertEqual(result["code"], "timeout")
+            self.assertEqual(capport_calls, [])
+            self.assertEqual(http_calls, [])
+            self.assertLess(elapsed, 0.5)
+        finally:
+            self.mod._busctl_property = orig_busctl
+            self.mod._resolve_capport = orig_capport
+            self.mod._http_get = orig_http
+
     def test_cli_outputs_valid_json_and_reads_mock_busctl(self):
         with SyntheticPortalServer({
             "/nm-probe": {"status": 302, "headers": {"Location": "https://cli.example/splash"}},

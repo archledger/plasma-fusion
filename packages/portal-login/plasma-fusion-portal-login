@@ -43,7 +43,9 @@ DEFAULT_FALLBACK_PROBE_URI = "http://networkcheck.kde.org/"
 DEFAULT_TIMEOUT_S = 4.0
 MIN_TIMEOUT_S = 0.2
 MAX_TIMEOUT_S = 15.0
+CAPPORT_MAX_BUDGET_S = 2.0
 MAX_BODY_BYTES = 65536
+READ_CHUNK_BYTES = 4096
 MAX_URL_LENGTH = 2048
 USER_AGENT = "PlasmaFusion-PortalCheck/1.0"
 
@@ -269,7 +271,10 @@ def _join_candidate(base_url, raw):
     # Preserve explicit non-HTTP schemes so validation rejects them rather than joining as relative.
     if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", raw):
         return raw
-    return urljoin(base_url, raw)
+    try:
+        return urljoin(base_url, raw)
+    except ValueError:
+        return None
 
 
 def is_online_response(status, headers, body_bytes):
@@ -287,8 +292,24 @@ def is_online_response(status, headers, body_bytes):
     return text in ONLINE_EXACT_BODIES
 
 
-def _http_get(url, *, timeout, accept=None, ssl_context=None):
+def _remaining_timeout(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Timed out")
+    return remaining
+
+
+def _set_socket_timeout(sock, timeout_s):
+    if sock is not None and sock.fileno() != -1:
+        sock.settimeout(timeout_s)
+
+
+def _http_get(url, *, timeout=None, deadline=None, accept=None, ssl_context=None):
     """Perform a single non-redirecting, stateless, bounded HTTP(S) GET."""
+    if deadline is None:
+        if timeout is None:
+            raise ValueError("timeout or deadline is required")
+        deadline = time.monotonic() + float(timeout)
     parsed = urlsplit(url)
     scheme = parsed.scheme.lower()
     host = parsed.hostname
@@ -303,19 +324,42 @@ def _http_get(url, *, timeout, accept=None, ssl_context=None):
         "Cache-Control": "no-cache",
         "Connection": "close",
     }
+    initial_timeout = _remaining_timeout(deadline)
     if scheme == "https":
-        ctx = ssl_context if ssl_context is not None else ssl.create_default_context()
-        conn = http.client.HTTPSConnection(host, port=port, timeout=timeout, context=ctx)
+        if ssl_context is not None:
+            ctx = ssl_context
+        else:
+            ctx = ssl.create_default_context()
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        conn = http.client.HTTPSConnection(host, port=port, timeout=initial_timeout, context=ctx)
     elif scheme == "http":
-        conn = http.client.HTTPConnection(host, port=port, timeout=timeout)
+        conn = http.client.HTTPConnection(host, port=port, timeout=initial_timeout)
     else:
         raise ValueError("Unsupported scheme")
+    resp = None
     try:
+        conn.connect()
+        # Capture the socket before getresponse(): Connection: close detaches conn.sock.
+        sock = conn.sock
+        _set_socket_timeout(sock, _remaining_timeout(deadline))
         conn.request("GET", target, headers=headers)
+        _set_socket_timeout(sock, _remaining_timeout(deadline))
         resp = conn.getresponse()
+        if time.monotonic() > deadline:
+            raise TimeoutError("Timed out reading response headers")
         resp_headers = {k.lower(): v for k, v in resp.getheaders()}
-        raw = resp.read(MAX_BODY_BYTES + 1)
-        body = raw[:MAX_BODY_BYTES]
+        body_parts = []
+        total_read = 0
+        target_limit = MAX_BODY_BYTES + 1
+        if resp.status not in (204, 301, 302, 303, 307, 308) and resp.length != 0:
+            while total_read < target_limit and not resp.isclosed():
+                _set_socket_timeout(sock, _remaining_timeout(deadline))
+                chunk = resp.read1(min(READ_CHUNK_BYTES, target_limit - total_read))
+                if not chunk:
+                    break
+                body_parts.append(chunk)
+                total_read += len(chunk)
+        body = b"".join(body_parts)[:MAX_BODY_BYTES]
         if resp_headers.get("content-encoding", "").strip().lower() == "gzip" and body:
             try:
                 decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
@@ -324,6 +368,8 @@ def _http_get(url, *, timeout, accept=None, ssl_context=None):
                 body = b""
         return resp.status, resp_headers, body
     finally:
+        if resp is not None:
+            resp.close()
         conn.close()
 
 
@@ -345,53 +391,81 @@ def _busctl_property(path, iface, prop, timeout=1.5):
         return None
     try:
         return json.loads(proc.stdout)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return None
 
 
-def _read_nm_metadata():
+def _read_nm_metadata(deadline=None):
     """Best-effort read of NetworkManager's ConnectivityCheckUri and CAPPORT DHCP options."""
     probe_uri = None
-    capport_uri = None
+    capport_uris = []
 
+    def next_timeout():
+        if deadline is None:
+            return 1.0
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.15:
+            return None
+        return min(1.0, max(0.05, remaining * 0.25))
+
+    step_timeout = next_timeout()
+    if step_timeout is None:
+        return probe_uri, capport_uris
     uri_prop = _busctl_property(
         "/org/freedesktop/NetworkManager",
         "org.freedesktop.NetworkManager",
         "ConnectivityCheckUri",
+        timeout=step_timeout,
     )
     if isinstance(uri_prop, dict) and uri_prop.get("type") == "s" and isinstance(uri_prop.get("data"), str):
         probe_uri = uri_prop["data"].strip() or None
 
+    step_timeout = next_timeout()
+    if step_timeout is None:
+        return probe_uri, capport_uris
     primary = _busctl_property(
         "/org/freedesktop/NetworkManager",
         "org.freedesktop.NetworkManager",
         "PrimaryConnection",
+        timeout=step_timeout,
     )
     active_path = primary.get("data") if isinstance(primary, dict) and primary.get("type") == "o" else None
     if isinstance(active_path, str) and active_path.startswith("/") and active_path != "/":
+        seen = set()
         for cfg_prop, cfg_iface, keys in (
             ("Dhcp4Config", "org.freedesktop.NetworkManager.DHCP4Config", CAPPORT_DHCP4_KEYS),
             ("Dhcp6Config", "org.freedesktop.NetworkManager.DHCP6Config", CAPPORT_DHCP6_KEYS),
         ):
-            cfg = _busctl_property(active_path, "org.freedesktop.NetworkManager.Connection.Active", cfg_prop)
+            step_timeout = next_timeout()
+            if step_timeout is None:
+                break
+            cfg = _busctl_property(
+                active_path,
+                "org.freedesktop.NetworkManager.Connection.Active",
+                cfg_prop,
+                timeout=step_timeout,
+            )
             cfg_path = cfg.get("data") if isinstance(cfg, dict) and cfg.get("type") == "o" else None
             if not (isinstance(cfg_path, str) and cfg_path.startswith("/") and cfg_path != "/"):
                 continue
-            opts = _busctl_property(cfg_path, cfg_iface, "Options")
+            step_timeout = next_timeout()
+            if step_timeout is None:
+                break
+            opts = _busctl_property(cfg_path, cfg_iface, "Options", timeout=step_timeout)
             data = opts.get("data") if isinstance(opts, dict) and isinstance(opts.get("data"), dict) else {}
             for key in keys:
                 entry = data.get(key)
                 value = entry.get("data") if isinstance(entry, dict) and entry.get("type") == "s" else None
-                if isinstance(value, str) and value.strip():
-                    capport_uri = value.strip()
-                    break
-            if capport_uri:
-                break
+                if isinstance(value, str):
+                    cleaned = value.strip()
+                    if cleaned and cleaned not in seen:
+                        seen.add(cleaned)
+                        capport_uris.append(cleaned)
 
-    return probe_uri, capport_uri
+    return probe_uri, capport_uris
 
 
-def _resolve_capport(capport_uri, *, timeout, allow_loopback=False, ssl_context=None):
+def _resolve_capport(capport_uri, *, deadline, allow_loopback=False, ssl_context=None):
     """Query an RFC 8908 Captive Portal API endpoint. Returns result dict or None to fall back."""
     if not capport_uri or capport_uri.strip().lower() == CAPPORT_UNRESTRICTED_URN:
         return None
@@ -407,7 +481,7 @@ def _resolve_capport(capport_uri, *, timeout, allow_loopback=False, ssl_context=
     try:
         status, _headers, body = _http_get(
             valid_api,
-            timeout=timeout,
+            deadline=deadline,
             accept="application/captive+json",
             ssl_context=ssl_context,
         )
@@ -417,7 +491,7 @@ def _resolve_capport(capport_uri, *, timeout, allow_loopback=False, ssl_context=
         return None
     try:
         payload = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return None
     if not isinstance(payload, dict):
         return None
@@ -463,19 +537,27 @@ def resolve(
     timeout = max(MIN_TIMEOUT_S, min(MAX_TIMEOUT_S, float(timeout)))
     deadline = time.monotonic() + timeout
 
-    nm_probe, nm_capport = _read_nm_metadata() if use_dbus else (None, None)
-    effective_capport = capport_uri if capport_uri is not None else nm_capport
+    nm_probe, nm_capport_uris = _read_nm_metadata(deadline=deadline) if use_dbus else (None, [])
+    if deadline - time.monotonic() <= 0.05:
+        return {"status": "error", "code": "timeout", "message": "Timed out looking for sign-in page"}
 
-    if effective_capport:
-        remaining = max(MIN_TIMEOUT_S, deadline - time.monotonic())
-        capport_result = _resolve_capport(
-            effective_capport,
-            timeout=remaining,
+    raw_capport_uris = [capport_uri] if capport_uri is not None else nm_capport_uris
+    valid_capport_uris = []
+    for raw_uri in raw_capport_uris:
+        if not isinstance(raw_uri, str):
+            continue
+        cleaned = raw_uri.strip()
+        if not cleaned or cleaned.lower() == CAPPORT_UNRESTRICTED_URN:
+            continue
+        valid_api = validate_url(
+            cleaned,
+            require_https=True,
+            reject_hsts_http=False,
+            reject_https_probe=False,
             allow_loopback=allow_loopback,
-            ssl_context=ssl_context,
         )
-        if capport_result is not None:
-            return capport_result
+        if valid_api is not None and valid_api not in valid_capport_uris:
+            valid_capport_uris.append(valid_api)
 
     candidates = []
     primary = probe_uri if probe_uri is not None else nm_probe
@@ -501,6 +583,26 @@ def resolve(
         if valid_fallback and urlsplit(valid_fallback).scheme.lower() == "http" and valid_fallback not in candidates:
             candidates.append(valid_fallback)
 
+    if valid_capport_uris:
+        remaining = deadline - time.monotonic()
+        if remaining > 0.05:
+            # Reserve at least half the remaining budget for HTTP probe fallback when configured.
+            capport_budget = min(remaining * 0.5, CAPPORT_MAX_BUDGET_S) if candidates else remaining
+            capport_deadline = time.monotonic() + capport_budget
+            for idx, api_uri in enumerate(valid_capport_uris):
+                stage_rem = capport_deadline - time.monotonic()
+                if stage_rem <= 0.05:
+                    break
+                step_deadline = time.monotonic() + (stage_rem / (len(valid_capport_uris) - idx))
+                capport_result = _resolve_capport(
+                    api_uri,
+                    deadline=step_deadline,
+                    allow_loopback=allow_loopback,
+                    ssl_context=ssl_context,
+                )
+                if capport_result is not None:
+                    return capport_result
+
     if not candidates:
         return {"status": "error", "code": "no_portal", "message": "No HTTP connectivity probe URI available"}
 
@@ -511,10 +613,17 @@ def resolve(
         if remaining <= 0.05:
             return {"status": "error", "code": "timeout", "message": "Timed out looking for sign-in page"}
         has_next = index + 1 < len(candidates)
+        if has_next and remaining > 0.4:
+            attempt_deadline = time.monotonic() + (remaining / (len(candidates) - index))
+        else:
+            attempt_deadline = deadline
         try:
-            status, headers, body = _http_get(uri, timeout=remaining)
+            status, headers, body = _http_get(uri, deadline=attempt_deadline)
         except (TimeoutError, socket.timeout):
-            return {"status": "error", "code": "timeout", "message": "Timed out looking for sign-in page"}
+            last_error = {"status": "error", "code": "timeout", "message": "Timed out looking for sign-in page"}
+            if has_next:
+                continue
+            return last_error
         except (OSError, http.client.HTTPException, ValueError):
             last_error = {"status": "error", "code": "network", "message": "Could not reach connectivity probe"}
             continue

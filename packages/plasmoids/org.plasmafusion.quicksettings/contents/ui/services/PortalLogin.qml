@@ -19,6 +19,7 @@ Item {
     property var execService: null
     property var networkService: null
     property string helperCommandOverride: ""
+    property int watchdogTimeoutMs: 12000
     property var urlOpener: url => Qt.openUrlExternally(url)
     property var recheckHandler: null
 
@@ -32,7 +33,24 @@ Item {
     // Independent token checked by async callbacks after QML destruction.
     readonly property var life: QtObject { property bool alive: true }
 
+    // Non-repeating safety watchdog started only by an explicit Sign in click so Quick Settings
+    // cannot remain stuck in Checking if the helper process stalls or exits without a signal.
+    Timer {
+        id: attemptWatchdog
+        interval: Math.max(50, login.watchdogTimeoutMs)
+        repeat: false
+        onTriggered: {
+            if (!login.life.alive || !login.busy) {
+                return;
+            }
+            ++login.attemptGeneration;
+            login.busy = false;
+            login.errorMessage = login.messageForError("timeout");
+        }
+    }
+
     function cancelPending(resetState: bool): void {
+        attemptWatchdog.stop();
         ++attemptGeneration;
         ++recheckGeneration;
         busy = false;
@@ -55,6 +73,7 @@ Item {
     }
     onConnectionContextChanged: cancelPending(true)
     Component.onDestruction: {
+        attemptWatchdog.stop();
         life.alive = false;
         ++attemptGeneration;
         ++recheckGeneration;
@@ -83,11 +102,13 @@ Item {
         const token = life;
         busy = true;
         errorMessage = "";
+        attemptWatchdog.restart();
         const cmd = helperCommandOverride.length > 0 ? helperCommandOverride : Portal.helperCommand();
         execService.run(cmd, (exitCode, stdout) => {
             if (!token.alive || gen !== attemptGeneration || !captivePortal || !listVisible) {
                 return;
             }
+            attemptWatchdog.stop();
             busy = false;
             const parsed = Portal.parseHelperResult(exitCode, stdout, false);
             if (parsed.action === "open") {
@@ -127,14 +148,20 @@ Item {
         const token = life;
         rechecking = true;
         errorMessage = "";
-        const finish = () => {
+        const finish = ok => {
             if (token.alive && rgen === recheckGeneration) {
                 rechecking = false;
+                if (ok === false && captivePortal && listVisible) {
+                    errorMessage = i18nc("@info:status",
+                        "Could not recheck network connectivity. Try again.");
+                }
             }
         };
         const started = hasHandler ? recheckHandler(finish) : networkService.recheckPortal(finish);
         if (!started) {
             rechecking = false;
+            errorMessage = i18nc("@info:status",
+                "Could not recheck network connectivity. Try again.");
             return false;
         }
         return true;
