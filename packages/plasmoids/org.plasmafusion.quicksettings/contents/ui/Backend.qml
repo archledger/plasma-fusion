@@ -335,6 +335,8 @@ Item {
         readonly property var otherModel: s ? s.otherModel : null
         readonly property var vpnModel: s ? s.vpnModel : null
         readonly property int vpnCount: s ? s.vpnCount : 0
+        readonly property bool vpnActive: s ? s.vpnActive : false
+        readonly property string vpnName: s ? s.vpnName : ""
         readonly property bool scanning: s ? s.scanning : false
         readonly property string portalNotice: s ? s.portalNotice : ""
         readonly property string connectionError: s ? s.connectionError : ""

@@ -29,7 +29,8 @@ for key in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOM
 os.environ["HOME"] = HOME
 
 from PySide6.QtCore import QMetaObject, QObject, QPoint, QPointF, Q_ARG, Q_RETURN_ARG, Qt, QUrl, Slot  # noqa: E402
-from PySide6.QtGui import QGuiApplication  # noqa: E402
+from PySide6.QtGui import QColor, QGuiApplication  # noqa: E402
+from PySide6.QtQml import QQmlExpression, qmlContext  # noqa: E402
 from PySide6.QtQuick import QQuickItem, QQuickView  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
@@ -189,4 +190,249 @@ QTest.qWait(100)
 check(find("copyTextBarButton") is not None, "and comes back with it")
 
 view.close()
+
+# ---- VPN indicator in the status pill (stand-in backend for deterministic UI states)
+PILL_HARNESS = """
+import QtQuick
+import "%(ui)s"
+import "%(ui)s/components"
+
+Item {
+    id: root
+    width: 600
+    height: 44
+    property bool dark: true
+    property bool popupOpen: false
+    property bool tablet: false
+    property bool portrait: false
+    property bool netAvailable: true
+    property string netKind: "wifi"
+    property int netLevel: 4
+    property bool wifiDevice: true
+    property string netSubtitle: "HomeWiFi"
+    property bool vpnActive: false
+    property string vpnName: ""
+    property bool audioAvailable: true
+    property bool batteryPresent: true
+    readonly property real px16: metrics.px(16)
+    readonly property real px18: metrics.px(18)
+    readonly property color palFocus: pal.focus
+    readonly property color palText: pal.text
+    readonly property string pillDescription: pillBar.pill.Accessible.description
+
+    FusionPalette {
+        id: pal
+        dark: root.dark
+        tablet: root.tablet
+        touch: root.tablet
+    }
+    FusionMetrics {
+        id: metrics
+        tablet: root.tablet
+        area: root.portrait ? Qt.rect(0, 0, 800, 1280) : Qt.rect(0, 0, 1440, 900)
+    }
+    QtObject {
+        id: backend
+        readonly property FusionPalette pal: pal
+        readonly property bool barCompact: root.tablet
+        readonly property bool showClipboard: false
+        readonly property bool showCopyText: false
+        readonly property bool showBatteryPercent: true
+        readonly property var tabletPolicy: null
+        readonly property QtObject phone: QtObject {
+            readonly property bool shown: false
+            readonly property string deviceName: ""
+            function open() {}
+        }
+        readonly property QtObject kbd: QtObject {
+            readonly property bool shown: false
+            readonly property string label: "EN"
+            readonly property string longName: "English"
+            readonly property int count: 1
+            readonly property int index: 0
+            readonly property var layouts: []
+            function next() {}
+            function previous() {}
+            function select() {}
+        }
+        readonly property QtObject net: QtObject {
+            readonly property bool available: root.netAvailable
+            readonly property string kind: root.netKind
+            readonly property int level: root.netLevel
+            readonly property bool wifiDevice: root.wifiDevice
+            readonly property string subtitle: root.netSubtitle
+            readonly property bool vpnActive: root.vpnActive
+            readonly property string vpnName: root.vpnName
+        }
+        readonly property QtObject audio: QtObject {
+            readonly property bool available: root.audioAvailable
+            readonly property real volume: 0.65
+            readonly property bool muted: false
+            function setVolume() {}
+            function toggleMute() {}
+        }
+        readonly property QtObject battery: QtObject {
+            readonly property bool present: root.batteryPresent
+            readonly property int percent: 82
+            readonly property bool charging: false
+            readonly property bool pluggedIn: false
+            readonly property real remainingMsec: 0
+        }
+        readonly property QtObject devices: QtObject {
+            readonly property int count: 0
+            readonly property string subtitle: ""
+        }
+        readonly property QtObject keepAwake: QtObject {
+            readonly property bool active: false
+            readonly property bool timed: false
+            readonly property string subtitle: ""
+            readonly property string toolTipLine: ""
+        }
+        readonly property QtObject notif: QtObject {
+            readonly property bool available: true
+            readonly property int unread: 0
+        }
+        readonly property QtObject dnd: QtObject {
+            readonly property bool active: false
+        }
+    }
+    TopBar {
+        id: pillBar
+        objectName: "pillBar"
+        anchors.right: parent.right
+        width: implicitWidth
+        height: root.tablet ? 44 : 34
+        backend: backend
+        metrics: metrics
+        popupOpen: root.popupOpen
+        tablet: root.tablet
+    }
+}
+"""
+
+
+def evaluated(item, expression):
+    qml_ctx = qmlContext(item)
+    value, undefined = QQmlExpression(qml_ctx, item, expression).evaluate()
+    return None if undefined else value
+
+
+def find_in(parent, name):
+    return next((i for i in items(parent) if i.objectName() == name and i.isVisible()), None)
+
+
+def find_icon_by_path(parent, path_text):
+    return next((i for i in items(parent) if i.isVisible() and i.property("path") == path_text), None)
+
+
+def color_eq(actual, expected):
+    return QColor(actual).rgba() == QColor(expected).rgba()
+
+
+icons_src = (UI / "components/Icons.js").read_text()
+expected_shield = "M12 3l7 3v5.5c0 4.5-3 8-7 9.5-4-1.5-7-5-7-9.5V6z"
+check('var shield = "' + expected_shield + '";' in icons_src,
+      "Icons.js defines the shield path matching art_symbolic.py")
+gear_glyph = icons_src.split('var settingsSmall = "', 1)[1].split('"', 1)[0]
+
+pill_tmp = tempfile.NamedTemporaryFile("w", suffix=".qml", delete=False)
+pill_tmp.write(PILL_HARNESS % {"ui": UI.as_uri()})
+pill_tmp.close()
+pill_view = QQuickView()
+pill_view.rootContext().setContextObject(context)
+pill_view.setSource(QUrl.fromLocalFile(pill_tmp.name))
+os.unlink(pill_tmp.name)
+if pill_view.status() == QQuickView.Error:
+    raise SystemExit("pill harness failed to load: " + "; ".join(e.toString() for e in pill_view.errors()))
+pill_root = pill_view.rootObject()
+pill_view.resize(600, 44)
+pill_view.show()
+QTest.qWaitForWindowExposed(pill_view)
+QTest.qWait(100)
+
+check(find_in(pill_root, "vpn-indicator") is None,
+      "VPN shield is hidden while vpnActive is false")
+desc_off = str(pill_root.property("pillDescription") or "")
+check("VPN:" not in desc_off, "pill tooltip/description omits VPN while inactive")
+
+pill_root.setProperty("vpnActive", True)
+pill_root.setProperty("vpnName", "Office VPN")
+QTest.qWait(80)
+vpn_icon = find_in(pill_root, "vpn-indicator")
+net_glyph = next((i for i in items(pill_root) if i.isVisible() and i.property("kind") == "wifi"), None)
+vol_glyph = next((i for i in items(pill_root) if i.isVisible() and i.property("volume") is not None), None)
+check(vpn_icon is not None and vpn_icon.property("path") == expected_shield,
+      "VPN shield appears with Icons.shield when vpnActive is true")
+check(net_glyph is not None and vol_glyph is not None
+      and left(net_glyph) < left(vpn_icon) < left(vol_glyph),
+      "VPN shield sits right after NetworkGlyph and before VolumeGlyph")
+check(abs(float(vpn_icon.property("size")) - float(pill_root.property("px16"))) < 0.5,
+      "VPN shield uses 16 px desktop size")
+check(color_eq(vpn_icon.property("color"), pill_root.property("palFocus")),
+      "VPN shield uses accent pal.focus while pill rests in dark mode")
+check(evaluated(vpn_icon, "Accessible.role === Accessible.StaticText") is True
+      and evaluated(vpn_icon, "Accessible.name") == "VPN connected: Office VPN",
+      "VPN shield exposes StaticText role and named accessible status")
+desc_named = str(pill_root.property("pillDescription") or "")
+check("VPN: Office VPN" in desc_named, "pill tooltip/description includes named VPN line")
+
+# Open popup switches shield color from pal.focus to pal.text (dark and light).
+pill_root.setProperty("popupOpen", True)
+QTest.qWait(60)
+check(color_eq(vpn_icon.property("color"), pill_root.property("palText")),
+      "VPN shield switches to pal.text while popup is open (dark)")
+pill_root.setProperty("dark", False)
+QTest.qWait(60)
+check(color_eq(vpn_icon.property("color"), pill_root.property("palText")),
+      "VPN shield uses pal.text while popup is open (light)")
+pill_root.setProperty("popupOpen", False)
+QTest.qWait(60)
+check(color_eq(vpn_icon.property("color"), pill_root.property("palFocus")),
+      "VPN shield uses pal.focus while resting in light mode")
+
+# Unnamed VPN falls back to generic status and tooltip text.
+pill_root.setProperty("vpnName", "")
+QTest.qWait(60)
+check(evaluated(vpn_icon, "Accessible.name") == "VPN connected",
+      "unnamed VPN shield uses generic accessible status")
+desc_unnamed = str(pill_root.property("pillDescription") or "")
+check("VPN: Connected" in desc_unnamed, "unnamed VPN tooltip/description says VPN: Connected")
+
+# Tablet posture (including portrait) uses 18 px and keeps the shield visible.
+pill_root.setProperty("tablet", True)
+pill_root.setProperty("portrait", True)
+QTest.qWait(80)
+vpn_tablet = find_in(pill_root, "vpn-indicator")
+check(vpn_tablet is not None
+      and abs(float(vpn_tablet.property("size")) - float(pill_root.property("px18"))) < 0.5,
+      "tablet portrait posture keeps VPN shield visible at 18 px")
+pill_root.setProperty("tablet", False)
+pill_root.setProperty("portrait", False)
+QTest.qWait(60)
+
+# Defensive net.available guard hides shield when network service is unavailable.
+pill_root.setProperty("netAvailable", False)
+QTest.qWait(60)
+check(find_in(pill_root, "vpn-indicator") is None,
+      "VPN shield hides when net.available is false")
+pill_root.setProperty("netAvailable", True)
+
+# Fallback gear stays hidden when only a VPN is active (no base network, audio, battery).
+pill_root.setProperty("netKind", "none")
+pill_root.setProperty("wifiDevice", False)
+pill_root.setProperty("audioAvailable", False)
+pill_root.setProperty("batteryPresent", False)
+pill_root.setProperty("vpnActive", True)
+pill_root.setProperty("vpnName", "Solo WG")
+QTest.qWait(60)
+check(find_in(pill_root, "vpn-indicator") is not None
+      and find_icon_by_path(pill_root, gear_glyph) is None,
+      "fallback gear stays hidden when only VPN is active")
+pill_root.setProperty("vpnActive", False)
+QTest.qWait(60)
+check(find_in(pill_root, "vpn-indicator") is None
+      and find_icon_by_path(pill_root, gear_glyph) is not None,
+      "fallback gear appears once VPN deactivates and no other service is visible")
+
+pill_view.close()
 print(f"Quick settings top bar: {checks} checks, 0 failures")

@@ -382,6 +382,18 @@ Item {
                     kind: bar.backend.net.kind
                     level: bar.backend.net.level
                 }
+                LineIcon {
+                    objectName: "vpn-indicator"
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: bar.backend.net.available && bar.backend.net.vpnActive
+                    size: bar.metrics.px(bar.tablet ? 18 : 16)
+                    path: Icons.shield
+                    color: bar.popupOpen ? bar.pal.text : bar.pal.focus
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: bar.backend.net.vpnName
+                        ? i18nc("@info:status %1 VPN connection name", "VPN connected: %1", bar.backend.net.vpnName)
+                        : i18nc("@info:status", "VPN connected")
+                }
                 VolumeGlyph {
                     anchors.verticalCenter: parent.verticalCenter
                     // Portrait tablet: Wi-Fi and battery only.
@@ -438,7 +450,7 @@ Item {
                 }
                 LineIcon {
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: !(bar.backend.net.available && bar.backend.net.kind !== "none")
+                    visible: !(bar.backend.net.available && (bar.backend.net.kind !== "none" || bar.backend.net.vpnActive))
                              && !bar.backend.audio.available && !bar.backend.battery.present && !bar.backend.keepAwake.active
                              && bar.backend.devices.count === 0
                     size: bar.metrics.px(16)
@@ -496,6 +508,11 @@ Item {
                             lines.push(i18nc("@info:tooltip", "Wired connection"));
                         } else if (net.wifiDevice) {
                             lines.push(i18nc("@info:tooltip %1 Wi-Fi state or network", "Wi‑Fi: %1", net.subtitle));
+                        }
+                        if (net.vpnActive) {
+                            lines.push(net.vpnName
+                                ? i18nc("@info:tooltip %1 VPN connection name", "VPN: %1", net.vpnName)
+                                : i18nc("@info:tooltip", "VPN: Connected"));
                         }
                     }
                     const audio = bar.backend.audio;

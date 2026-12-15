@@ -12,7 +12,7 @@ the top bar of `Main.dc.html` / `MainLight.dc.html` and the Wi-Fi tray panel of
 | Item | Board value | Source | Shown when |
 |---|---|---|---|
 | Notification bell, amber (#F2A65A) 7 px unread dot | 30 × 26, radius 13 | `org.kde.notificationmanager` history, `unreadNotificationsCount` | always (option); slashed bell while Do Not Disturb is on |
-| System status pill: Wi-Fi, volume, battery icon + `NN%` | 26 px, radius 13, padding 12, gap 10, fill 8 % overlay; accent tint `rgba(91,157,255,.35)` + 1 px `rgba(138,184,255,.5)` while the pop-up is open | plasma-nm `ConnectionIcon`, plasma-pa `PreferredDevice.sink`, `BatteryControlModel` | each icon only when its service has data; a gear icon when none has |
+| System status pill: Wi-Fi, VPN shield, volume, battery icon + `NN%` | 26 px, radius 13, padding 12, gap 10, fill 8 % overlay; accent tint `rgba(91,157,255,.35)` + 1 px `rgba(138,184,255,.5)` while the pop-up is open | plasma-nm `ConnectionIcon` and `AppletProxyModel`, plasma-pa `PreferredDevice.sink`, `BatteryControlModel` | each icon only when its service has data (the accent VPN shield sits beside the network glyph while a plugin VPN or WireGuard tunnel is activated, switching to text colour while the pop-up is open); a gear icon when none has |
 | Clipboard | 28 × 26, 16 px icon | the clipboard sheet (Plasma's clipboard model, below); Klipper's pop-up (`showKlipperPopupMenu`) without that module | option |
 | Copy text from the screen | 28 × 26, 16 px icon (quick settings' copy-text glyph) | `Backend.session.copyText()`: the helper `plasma-fusion-copytext`, as Meta+Shift+T (docs/parts/device.md) | option, on by default; not in a compact bar (tablet posture, the width budget's step 2), where quick settings' header and the clipboard sheet have it |
 | Phone | 28 × 26, 16 px icon | `org.kde.kdeconnect` `DevicesModel` (paired + reachable) | a device is connected |
@@ -32,7 +32,19 @@ The pill also takes the mouse wheel (volume ±5 %) and middle click (mute). The 
 badge's wheel ignore a page scroll that is still turning as the pointer passes over them
 (`FusionWheelGuard`, docs/parts/shared-blocks.md). Icons are the boards' line icons (24 px grid, 1.8
 stroke) drawn with QtQuick Shapes, with the FileIcons board's level states (Wi-Fi bars, volume
-waves, battery fill, charging bolt, 30 % / 10 % warning colours).
+waves, battery fill, charging bolt, 30 % / 10 % warning colours). When a plugin VPN or WireGuard
+tunnel is activated (`services/Network.qml` `vpnActive`, `contents/code/network.js`), the pill adds
+a 16 px (18 px in tablet posture, portrait included) accent shield (`Icons.shield`, tinted with
+`pal.focus` at rest and `pal.text` while the pop-up is open) right after `NetworkGlyph`, suppresses
+the fallback gear even when no underlying interface is active, exposes `VPN connected[: <names>]` as
+its accessible status, and adds `VPN: <names>` (or `VPN: Connected`) to the pill's tooltip and
+accessible description. Upstream `plasma-nm` `ConnectionIcon::setIcons()` compares
+`device->type() == 29` while KF6 `NetworkManagerQt` places `Device::WireGuard` at `30` (after
+`Gre`), so full-tunnel WireGuard as `PrimaryConnection` either falls into `setDisconnectedIcon()`
+(clearing `ConnectionIcon`'s own VPN flag and emitting a disconnected/unavailable icon) or leaves
+the base icon empty (`"-locked"` at startup); `network.js` recovers the underlying active non-VPN
+transport (wired, Wi-Fi excluding an active hotspot, or mobile) and Wi-Fi signal level from
+`AppletProxyModel` while `vpnActive` tracks both activated VPN rows and `-locked`.
 
 **The pop-up** (356 px wide, 10 px under the bar, 16 px from the screen edge, frame = the Plasma
 style's `dialogs/background`, so radius, 88 % fill, edge, shadow and blur come from the Plasma style):
@@ -240,6 +252,7 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/ui/ClipboardEntry.qml    one clipboard entry (text, image thumbnail, files) and its actions
   contents/ui/ClipboardQrView.qml   an entry's QR code (Prison; loaded apart, so the sheet loads without it)
   contents/code/clipboard.js        the sheet's search, previews and arrow-key steps (tests/clipboard.test.js)
+  contents/code/network.js          network status classification, -locked/-limited parsing and WireGuard transport recovery (tests/network.test.js)
   contents/code/tiles.js            the tiles' order, hidden tiles and new tiles' places (tests/tiles.test.js)
   contents/ui/NotificationCard.qml  one notification
   contents/ui/NotificationThumbnail.qml, NotificationPreview.qml
@@ -480,6 +493,23 @@ Night Light settings instead.
   of encrypted security and model cleanup across repeated page openings.
   The page tests cover preserving a rejected password entry, clearing it on submission or
   cancellation, and invalidating it when the selected security or saved profile changes.
+* Status pill VPN indicator (native `plasma-nm` on private buses via `python3-dbusmock`, plus
+  `tests/network.test.js` under `node` and stand-in pill checks in `tests/topbar_test.py`; in CI):
+
+  ```sh
+  STAGE=$PWD/build/stage tools/build.sh quicksettings
+  QT_QPA_PLATFORM=offscreen python3 \
+    packages/plasmoids/org.plasmafusion.quicksettings/tests/vpn_indicator_test.py build/stage
+  ```
+
+  Covers plugin VPN activation lifecycle (`Activating` stays hidden, `Activated` shows the accent
+  shield and tooltip, deactivation clears both), live WireGuard over Wi-Fi and wired (including
+  `refreshNetworkModel()` model swaps), full-tunnel WireGuard already active as `PrimaryConnection`
+  at startup over Wi-Fi and wired (recovering transport kind and Wi-Fi signal level), multiple
+  active VPNs joined with `, `, and solo VPN with no underlying interface (suppressing the fallback
+  gear). `tests/topbar_test.py` additionally checks dark/light resting `pal.focus` vs open-popup
+  `pal.text` colours, unnamed VPN fallback strings, tablet portrait 18 px sizing, and defensive
+  `net.available` and fallback-gear guards.
 * The on-screen keyboard's replies (offscreen, Plasma's D-Bus module, a stand-in KWin on a private
   bus whose `/VirtualKeyboard` and `/Effects` answer after 400 ms; in CI):
 
