@@ -58,12 +58,14 @@ On Arch the full profile is a signed pacman repository of its own, built, signed
 archledger/plasma-fusion-full-arch from the recipes in `packaging/arch/`; nothing of it goes to the
 AUR. Its [README](https://github.com/archledger/plasma-fusion-full-arch#readme) is the reference
 for the details; this is the summary. Installer Stage 1 (`install.sh --full`, `install.sh update`,
-`plasma-fusion status`) and the on-demand Arch qualification lane (`fulltest-arch.sh` with
-`full-lane-tool.py`, [`parts/release-tests.md`](parts/release-tests.md)) are implemented; Stage 1
-refuses `--full-restore` and `uninstall` on a full Arch machine with exit 3 until Stage 2 lands. No
-live set has been published yet: `watch.yml` remains paused, and the first live set (rollout step
-8) waits for Stage 2's `--full-restore` qualification plus the owner's explicit `promote_set`
-(`gh workflow run watch.yml -R archledger/plasma-fusion-full-arch -f promote_set=<N>`).
+`plasma-fusion status`), Stage 2 (`install.sh --full-restore` and full-Arch `uninstall` via
+`tools/system/arch-full-restore.c`, qualified against real `libalpm` in
+`tools/tests/packages/arch-full-restore.sh`), and the on-demand Arch qualification lane
+(`fulltest-arch.sh` with `full-lane-tool.py`, [`parts/release-tests.md`](parts/release-tests.md))
+are implemented. No live set has been published yet: `watch.yml` remains paused, and the first live
+set (rollout step 8) still waits for owner-approved live Arch VM qualification of a post-stage-2
+candidate plus the owner's explicit `promote_set` (`gh workflow run watch.yml -R
+archledger/plasma-fusion-full-arch -f promote_set=<N>`).
 
 - **Where.** The live repository is `[plasma-fusion-full]` with
   `Server = https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download`,
@@ -98,12 +100,13 @@ live set has been published yet: `watch.yml` remains paused, and the first live 
   `full-profile/fedora` statuses on the set's source commits (the README's "Promoting a candidate"
   says which), each successful and younger than 90 days. Both `fulltest-arch.sh --post-status` and
   `fulltest.sh` (`PF_POST_STATUS=1` with `PF_STATUS_KWIN_COMMIT` and `PF_STATUS_PF_COMMIT`) keep
-  GitHub status posting opt-in and arm it only after `full-lane-tool.py` positively verifies the
-  installed packages and commits (`verify-installed` on Arch; `check-fedora-commits` on Fedora,
-  which checks `VERSION`, `PROJECT_VERSION`, and any snapshot `.git<short>` suffix against GitHub
-  while relying on the operator supplying the exact commits submitted to Copr, since Copr RPM
-  headers do not embed full git commit SHAs as Arch's signed `%XDATA%` does). The
-  live `set.json` carries the statuses that approved it, `approval`. A candidate that has left its
+  GitHub status posting opt-in. On Arch, `full-lane-tool.py verify-installed` cryptographically
+  verifies the installed packages' signed `%XDATA%` against the candidate's commits before arming
+  `full-profile/arch`; on Fedora, `full-lane-tool.py check-fedora-commits` cross-checks installed
+  RPM versions (`VERSION`, `PROJECT_VERSION`, and any snapshot `.git<short>` suffix) against GitHub
+  before arming `full-profile/fedora`, with full commit provenance relying on operator Copr
+  confirmation because Copr RPM headers do not embed full git commit SHAs. The live `set.json`
+  carries the statuses that approved it, `approval`. A candidate that has left its
   database still qualifies while its signed record (`artifact-<R>.json`) binds the original artifact
   ID and run attempt, the build's artifact (kept 90 days) is still there and its approvals still
   hold. After the artifact expires, or without a valid binding, it needs a new build and
@@ -167,17 +170,20 @@ live set has been published yet: `watch.yml` remains paused, and the first live 
    `full-lane-tool.py verify-installed` (all nine packages' signed `%XDATA%`, single transaction,
    `pacman.conf` policy, whole-set Qt pins, `plasma` group bounds/conflicts) before arming opt-in
    `--post-status` (`full-profile/arch`, `description="set=<R>"`), post-relogin `plasma-fusion
-   status` and login check, gated features, `update`, and zero crashes. Stage 1 checks the exit-3
-   refusals of `--full-restore` and `uninstall`; **before rollout step 8 (the first public Arch
-   full release), Stage 2 must implement and qualify `--full-restore` and stock-KWin fallback
-   checks in `fulltest-arch.sh`**.
+   status` and login check, gated features, `update`, and zero crashes. Stage 2 implements
+   `--full-restore` and full-Arch `uninstall` via `tools/system/arch-full-restore.c` (qualified
+   against real `libalpm` in `tools/tests/packages/arch-full-restore.sh` and wired into
+   `fulltest-arch.sh` Step 7); **before rollout step 8 (the first public Arch full release), live VM
+   qualification of a post-stage-2 candidate and enabling the public release remain gated on owner
+   approval**.
 3. The same on the physical test convertible, including a reboot between the profile switches.
    Done on the ThinkPad X13 Yoga with the pf3 candidates: `--full`, a reboot, the checks (37),
    the tiler's matrix, `--full-restore` to the recorded versions, a reboot, the stock checks
    (28), `--full` again, a reboot, the checks (37).
 4. `plasma-fusion status` is correct on stock, on full, and after restore (including
-   `FULL_ARCH_WARNING` and zero unexpected `note:` lines on Arch). Done on Fedora; partial live
-   Arch VM coverage waits on a post-`3816a638` candidate (`parts/release-tests.md`).
+   `FULL_ARCH_WARNING` and zero unexpected `note:` lines on Arch). Done on Fedora; live Arch VM
+   coverage of `status`, `--full-restore`, and stock fallbacks waits on a post-stage-2 candidate
+   (`parts/release-tests.md`).
 5. A security-cadence round: publisher integration → new tag → package rebuild → single-transaction
    update on a full-profile machine. Done on Fedora with the real `v6.8.2-pf4`: a Fedora 44 VM on
    the pf3 candidate ran `install.sh update`, which was one dnf transaction (the KWin packages to
