@@ -33,6 +33,7 @@
 
 #define PF_SEVEN_COUNT 7
 #define PF_MAX_REPOS 64
+#define PF_MAX_DEPS 4096
 #define PF_MAX_REMOVES 16
 #define PF_MAX_NAME 128
 #define PF_MAX_VER 128
@@ -49,6 +50,12 @@ struct pf_manifest_repo {
     char sha256[PF_MAX_SHA256];
 };
 
+struct pf_manifest_dep {
+    char repo[PF_MAX_NAME];
+    char name[PF_MAX_NAME];
+    char ver[PF_MAX_VER];
+};
+
 struct pf_manifest_pkg {
     char name[PF_MAX_NAME];
     char ver[PF_MAX_VER];
@@ -61,7 +68,21 @@ struct pf_manifest {
     char kwin_repo[PF_MAX_NAME];
     char kwin_ver[PF_MAX_VER];
     struct pf_manifest_pkg pkgs[PF_SEVEN_COUNT];
+    struct pf_manifest_dep *deps;
+    size_t dep_count;
+    size_t dep_cap;
 };
+
+static void pf_manifest_free(struct pf_manifest *m)
+{
+    if (m == NULL) {
+        return;
+    }
+    free(m->deps);
+    m->deps = NULL;
+    m->dep_count = 0;
+    m->dep_cap = 0;
+}
 
 struct pf_prep_pkg {
     const char *name;
@@ -363,6 +384,41 @@ static int pf_parse_manifest(const char *path, struct pf_manifest *m, char *err,
                 goto out;
             }
             seen_pkg[idx] = true;
+        } else if (strcmp(fields[0], "dep") == 0) {
+            if (nf != 4 || fields[1][0] == '\0' || strchr(fields[1], '/') != NULL || fields[2][0] == '\0' || fields[3][0] == '\0') {
+                pf_set_err(err, errcap, "manifest line %zu has invalid dep record", lineno);
+                goto out;
+            }
+            if (m->dep_count >= PF_MAX_DEPS) {
+                pf_set_err(err, errcap, "manifest exceeds %d dep entries", PF_MAX_DEPS);
+                goto out;
+            }
+            for (size_t i = 0; i < m->dep_count; ++i) {
+                if (strcmp(m->deps[i].name, fields[2]) == 0) {
+                    pf_set_err(err, errcap, "manifest duplicates dep '%s'", fields[2]);
+                    goto out;
+                }
+            }
+            if (m->dep_count == m->dep_cap) {
+                size_t new_cap = (m->dep_cap == 0) ? 64 : m->dep_cap * 2;
+                if (new_cap > PF_MAX_DEPS) {
+                    new_cap = PF_MAX_DEPS;
+                }
+                struct pf_manifest_dep *grown = realloc(m->deps, new_cap * sizeof(*grown));
+                if (grown == NULL) {
+                    pf_set_err(err, errcap, "out of memory parsing manifest dep entries");
+                    goto out;
+                }
+                m->deps = grown;
+                m->dep_cap = new_cap;
+            }
+            struct pf_manifest_dep *d = &m->deps[m->dep_count];
+            if (pf_copy_str(d->repo, sizeof(d->repo), fields[1]) != 0 || pf_copy_str(d->name, sizeof(d->name), fields[2]) != 0
+                || pf_copy_str(d->ver, sizeof(d->ver), fields[3]) != 0) {
+                pf_set_err(err, errcap, "manifest line %zu exceeds dep field limits", lineno);
+                goto out;
+            }
+            ++m->dep_count;
         } else {
             pf_set_err(err, errcap, "manifest line %zu has unknown key '%s'", lineno, fields[0]);
             goto out;
@@ -392,6 +448,19 @@ static int pf_parse_manifest(const char *path, struct pf_manifest *m, char *err,
         pf_set_err(err, errcap, "manifest kwin_repo '%s' is not in repo list", m->kwin_repo);
         goto out;
     }
+    for (size_t i = 0; i < m->dep_count; ++i) {
+        bool found_dep_repo = false;
+        for (size_t j = 0; j < m->repo_count; ++j) {
+            if (strcmp(m->repos[j].name, m->deps[i].repo) == 0) {
+                found_dep_repo = true;
+                break;
+            }
+        }
+        if (!found_dep_repo) {
+            pf_set_err(err, errcap, "manifest dep '%s' names repo '%s' not in repo list", m->deps[i].name, m->deps[i].repo);
+            goto out;
+        }
+    }
     for (int i = 0; i < PF_SEVEN_COUNT; ++i) {
         if (!seen_pkg[i]) {
             pf_set_err(err, errcap, "manifest is missing pkg '%s'", PF_SEVEN_PKGS[i]);
@@ -401,6 +470,9 @@ static int pf_parse_manifest(const char *path, struct pf_manifest *m, char *err,
 
     rc = 0;
 out:
+    if (rc != 0) {
+        pf_manifest_free(m);
+    }
     free(line);
     fclose(fp);
     return rc;
@@ -1726,7 +1798,9 @@ fail:
     return NULL;
 }
 
-static int pf_check_sync_snapshots(alpm_handle_t *handle, const struct pf_manifest *manifest)
+static alpm_pkg_t *pf_find_first_sync_pkg(alpm_handle_t *handle, const char *name, int required_usage, const char **out_repo);
+
+static int pf_hash_sync_dbs(alpm_handle_t *handle, const struct pf_manifest *manifest, char out_shas[PF_MAX_REPOS][PF_MAX_SHA256], size_t *out_count)
 {
     alpm_list_t *dbs = alpm_get_syncdbs(handle);
     size_t db_count = alpm_list_count(dbs);
@@ -1768,16 +1842,187 @@ static int pf_check_sync_snapshots(alpm_handle_t *handle, const struct pf_manife
             fprintf(stderr, "arch-full-restore: failed to hash sync database %s\n", sync_path);
             return -1;
         }
-        bool match = strcmp(sha, manifest->repos[idx].sha256) == 0;
-        if (!match) {
-            fprintf(stderr, "arch-full-restore: snapshot drift in [%s]: current %s != build %s\n", name, sha, manifest->repos[idx].sha256);
-        }
+        int copy_rc = pf_copy_str(out_shas[idx], PF_MAX_SHA256, sha);
         free(sha);
-        if (!match) {
+        if (copy_rc != 0) {
+            fprintf(stderr, "arch-full-restore: invalid sync database hash for '%s'\n", name);
             return -1;
         }
     }
 
+    if (out_count != NULL) {
+        *out_count = db_count;
+    }
+    return 0;
+}
+
+static int pf_check_sync_snapshots(alpm_handle_t *handle,
+                                   const struct pf_manifest *manifest,
+                                   bool *out_rotated,
+                                   alpm_list_t **out_verified_deps,
+                                   char out_live_shas[PF_MAX_REPOS][PF_MAX_SHA256])
+{
+    char live_shas[PF_MAX_REPOS][PF_MAX_SHA256];
+    size_t db_count = 0;
+    if (pf_hash_sync_dbs(handle, manifest, live_shas, &db_count) != 0) {
+        return -1;
+    }
+
+    if (out_live_shas != NULL) {
+        for (size_t i = 0; i < db_count; ++i) {
+            memcpy(out_live_shas[i], live_shas[i], PF_MAX_SHA256);
+        }
+    }
+
+    bool any_rotated = false;
+    size_t first_rot_idx = 0;
+    for (size_t i = 0; i < db_count; ++i) {
+        if (strcmp(live_shas[i], manifest->repos[i].sha256) != 0) {
+            if (!any_rotated) {
+                any_rotated = true;
+                first_rot_idx = i;
+            }
+        }
+    }
+
+    if (!any_rotated) {
+        if (out_rotated != NULL) {
+            *out_rotated = false;
+        }
+        if (out_verified_deps != NULL) {
+            *out_verified_deps = NULL;
+        }
+        return 0;
+    }
+
+    /* Fail closed if the manifest carries no build-dependency closure. */
+    if (manifest->dep_count == 0) {
+        fprintf(stderr,
+                "arch-full-restore: snapshot drift in [%s]: current %s != build %s\n",
+                manifest->repos[first_rot_idx].name,
+                live_shas[first_rot_idx],
+                manifest->repos[first_rot_idx].sha256);
+        return -1;
+    }
+
+    const char *live_kwin_repo = NULL;
+    alpm_pkg_t *live_kwin = pf_find_first_sync_pkg(handle, "kwin", ALPM_DB_USAGE_INSTALL, &live_kwin_repo);
+    if (live_kwin == NULL || live_kwin_repo == NULL || strcmp(live_kwin_repo, manifest->kwin_repo) != 0
+        || strcmp(alpm_pkg_get_version(live_kwin), manifest->kwin_ver) != 0) {
+        fprintf(stderr,
+                "arch-full-restore: snapshot drift: live kwin is %s/%s, build manifest recorded %s/%s\n",
+                live_kwin_repo ? live_kwin_repo : "(absent)",
+                live_kwin ? alpm_pkg_get_version(live_kwin) : "(absent)",
+                manifest->kwin_repo,
+                manifest->kwin_ver);
+        return -1;
+    }
+
+    alpm_list_t *verified = NULL;
+    for (size_t i = 0; i < manifest->dep_count; ++i) {
+        const struct pf_manifest_dep *dep = &manifest->deps[i];
+        const char *live_repo = NULL;
+        alpm_pkg_t *live = pf_find_first_sync_pkg(handle, dep->name, ALPM_DB_USAGE_INSTALL, &live_repo);
+        if (live == NULL || live_repo == NULL || strcmp(live_repo, dep->repo) != 0 || strcmp(alpm_pkg_get_version(live), dep->ver) != 0) {
+            fprintf(stderr,
+                    "arch-full-restore: snapshot drift in build dependency '%s': live %s/%s != build %s/%s\n",
+                    dep->name,
+                    live_repo ? live_repo : "(absent)",
+                    live ? alpm_pkg_get_version(live) : "(absent)",
+                    dep->repo,
+                    dep->ver);
+            alpm_list_free(verified);
+            return -1;
+        }
+        if (out_verified_deps != NULL) {
+            alpm_list_t *next = alpm_list_add(verified, live);
+            if (next == NULL) {
+                fprintf(stderr, "arch-full-restore: out of memory recording verified build dependencies\n");
+                alpm_list_free(verified);
+                return -1;
+            }
+            verified = next;
+        }
+    }
+
+    if (out_rotated != NULL) {
+        *out_rotated = true;
+    }
+    if (out_verified_deps != NULL) {
+        *out_verified_deps = verified;
+    }
+    return 0;
+}
+
+/*
+    When any sync DB rotated during Step 1, verify that every direct non-plasma-fusion dependency
+    of stock kwin and all seven staged packages is satisfied by the unchanged build-dependency set
+    recorded in the manifest. This ensures an incomplete manifest cannot bypass ABI drift checks.
+*/
+static int
+pf_check_rotated_dep_coverage(const struct pf_manifest *manifest, alpm_pkg_t *const staged[PF_SEVEN_COUNT], alpm_pkg_t *kwin_pkg, alpm_list_t *verified_deps)
+{
+    alpm_pkg_t *roots[1 + PF_SEVEN_COUNT];
+    roots[0] = kwin_pkg;
+    for (int i = 0; i < PF_SEVEN_COUNT; ++i) {
+        roots[1 + i] = staged[i];
+    }
+
+    for (size_t r = 0; r < 1 + PF_SEVEN_COUNT; ++r) {
+        alpm_pkg_t *pkg = roots[r];
+        if (pkg == NULL) {
+            fprintf(stderr, "arch-full-restore: internal error: null package in rotated dep coverage check\n");
+            return -1;
+        }
+        const char *owner = alpm_pkg_get_name(pkg);
+        for (alpm_list_t *it = alpm_pkg_get_depends(pkg); it != NULL; it = it->next) {
+            const alpm_depend_t *dep = (const alpm_depend_t *)it->data;
+            if (dep == NULL || dep->name == NULL || pf_find_seven_index(dep->name) >= 0) {
+                continue;
+            }
+            char *depstr = alpm_dep_compute_string(dep);
+            if (depstr == NULL) {
+                fprintf(stderr, "arch-full-restore: out of memory formatting dependency for '%s'\n", owner ? owner : "(null)");
+                return -1;
+            }
+            alpm_pkg_t *sat = alpm_find_satisfier(verified_deps, depstr);
+            if (sat == NULL) {
+                fprintf(stderr,
+                        "arch-full-restore: snapshot drift: direct dependency '%s' of '%s' is not covered by build manifest dep snapshot\n",
+                        depstr,
+                        owner ? owner : "(null)");
+                free(depstr);
+                return -1;
+            }
+            free(depstr);
+        }
+    }
+
+    fprintf(stderr,
+            "arch-full-restore: note: sync database rotated during build; repository order, kwin (%s/%s), and all %zu build dependencies are unchanged\n",
+            manifest->kwin_repo,
+            manifest->kwin_ver,
+            manifest->dep_count);
+    return 0;
+}
+
+static int pf_check_post_commit_sync_shas(alpm_handle_t *handle, const struct pf_manifest *manifest, const char expected_shas[PF_MAX_REPOS][PF_MAX_SHA256])
+{
+    char post_shas[PF_MAX_REPOS][PF_MAX_SHA256];
+    size_t db_count = 0;
+    if (pf_hash_sync_dbs(handle, manifest, post_shas, &db_count) != 0) {
+        return -1;
+    }
+    for (size_t i = 0; i < db_count; ++i) {
+        if (strcmp(post_shas[i], expected_shas[i]) != 0) {
+            fprintf(stderr,
+                    "arch-full-restore: post-commit snapshot drift in [%s]: current %s != pre-commit %s\n",
+                    manifest->repos[i].name,
+                    post_shas[i],
+                    expected_shas[i]);
+            return -1;
+        }
+    }
     return 0;
 }
 
@@ -2172,6 +2417,10 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
 
     int exit_code = 1;
     bool trans_active = false;
+    bool sync_db_rotated = false;
+    alpm_list_t *verified_deps = NULL;
+    char pre_commit_shas[PF_MAX_REPOS][PF_MAX_SHA256];
+    memset(pre_commit_shas, 0, sizeof(pre_commit_shas));
     alpm_pkg_t *staged[PF_SEVEN_COUNT] = {NULL};
     struct pf_strlist held_names = {0};
     struct pf_expected_held *held = NULL;
@@ -2202,7 +2451,7 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
         goto cleanup;
     }
 
-    if (mode == PF_MODE_RESTORE && pf_check_sync_snapshots(handle, manifest) != 0) {
+    if (mode == PF_MODE_RESTORE && pf_check_sync_snapshots(handle, manifest, &sync_db_rotated, &verified_deps, pre_commit_shas) != 0) {
         exit_code = 4;
         goto cleanup;
     }
@@ -2365,6 +2614,10 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
                 expected_kwin_ver,
                 manifest->kwin_repo,
                 manifest->kwin_ver);
+        exit_code = 4;
+        goto cleanup;
+    }
+    if (mode == PF_MODE_RESTORE && sync_db_rotated && pf_check_rotated_dep_coverage(manifest, staged, kwin_pkg, verified_deps) != 0) {
         exit_code = 4;
         goto cleanup;
     }
@@ -2550,7 +2803,7 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
     alpm_trans_release(handle);
     trans_active = false;
 
-    if (mode == PF_MODE_RESTORE && pf_check_sync_snapshots(handle, manifest) != 0) {
+    if (mode == PF_MODE_RESTORE && pf_check_post_commit_sync_shas(handle, manifest, pre_commit_shas) != 0) {
         fprintf(stderr, "arch-full-restore: post-commit sync snapshot check failed\n");
         alpm_release(handle);
         handle = NULL;
@@ -2579,6 +2832,7 @@ cleanup:
     }
 
 cleanup_done:
+    alpm_list_free(verified_deps);
     free(held);
     free(held_repo_buf);
     free(held_ver_buf);
@@ -2678,12 +2932,14 @@ int main(int argc, char **argv)
         char err[512];
         if (pf_parse_manifest(manifest_path, manifest, err, sizeof(err)) != 0) {
             fprintf(stderr, "arch-full-restore: invalid manifest: %s\n", err);
+            pf_manifest_free(manifest);
             free(manifest);
             return 2;
         }
     }
 
     int rc = pf_execute(mode, conf_path, exclude_repo, root_path, manifest);
+    pf_manifest_free(manifest);
     free(manifest);
     return rc;
 }

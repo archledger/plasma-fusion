@@ -248,8 +248,10 @@ pre-consent and Plasma-stopped boundary:
   `base` tools (`pacman -r` with the host's non-full repositories in priority order and `CacheDir`
   inside `$CHROOT/var/cache/pacman/pkg/` so build-dependency archives stay on disk rather than
   `/tmp` `tmpfs`, plus `systemd-nspawn`, a plain `chroot` VFS bind-mount fallback, or user-namespace
-  `chroot` helper; never `devtools` or `arch-install-scripts`), captures sync DB digests and stock
-  `kwin` version (skipping repositories whose `Usage` omits `Install`/`All`) into
+  `chroot` helper; never `devtools` or `arch-install-scripts`), captures sync DB digests, stock
+  `kwin` version (skipping repositories whose `Usage` omits `Install`/`All`), and resolved
+  `dep<TAB><repo><TAB><pkg><TAB><ver>` records for `kwin` and every direct runtime dependency of
+  `kwin` and the seven built packages (resolving `%PROVIDES%` inside the chroot) into
   `build-manifest.tsv`, builds the seven packages, checks that staged `pkgrel <= 99` without `xdata`
   `set=`, verifies a single non-empty `built-against/navigation` `kwin=` entry against the chroot's
   stock `kwin`, and compares each staged `pkgver` against the installed full `pkgver` via `vercmp`.
@@ -275,10 +277,15 @@ pre-consent and Plasma-stopped boundary:
   staged stock packages. On full-Arch `uninstall`, `pf-arch-restore --mode uninstall` runs one
   `libalpm` transaction removing `plasma-fusion-full`, `kwin-fusion`, and installed
   `plasma-fusion*` packages (plus `plasma-fusion-debug`) while installing stock `kwin`, held
-  `plasma` upgrades, and sysupgrade, without building the seven stock AUR packages. Snapshot or
-  repository-order drift detected under the transaction lock makes `pf-arch-restore` exit 4, which
-  `install.sh` maps to exit 3 (refused: no packages changed; earlier steps may have refreshed host
-  sync databases and stopped Plasma).
+  `plasma` upgrades, and sysupgrade, without building the seven stock AUR packages. Under the
+  transaction lock, `pf-arch-restore --mode restore` requires exact repository count/order and
+  accepts unchanged `.db` digests directly; if a sync `.db` rotated during the clean-chroot build
+  (common on Arch `[extra]`), it fails closed with exit 4 unless the manifest carries `dep` records
+  covering `kwin` and every direct non-`plasma-fusion*` dependency of `kwin` and the seven staged
+  packages (`alpm_find_satisfier`) and every recorded `(repo, pkg, ver)` still matches the live
+  sync DBs (re-checking pre-commit `.db` digests post-commit). Repository-order or ABI-dependency
+  drift makes `pf-arch-restore` exit 4, which `install.sh` maps to exit 3 (refused: no packages
+  changed; earlier steps may have refreshed host sync databases and stopped Plasma).
 - **Step 5 cleanup and recovery:** only after `ALPM_EVENT_TRANSACTION_DONE` and fresh-handle
   post-commit verification confirm stock `kwin` (and `built-against/navigation` on `--full-restore`)
   does `install.sh` clean up in order: resolve `section_name=` / `key_fp=` from `full-restore.txt`
@@ -552,13 +559,15 @@ runs it.
 
 `tools/tests/packages/arch-full-restore.sh` qualifies Stage 2 Arch `--full-restore` and full-Arch
 `uninstall` against real `libalpm` as root in an `archlinux:base` container (19 scenarios under
-both `dash` and `sh`, plus the 7-suite C unit harness `tools/system/tests/arch-full-restore-unit.c`
+both `dash` and `sh`, plus the 8-suite C unit harness `tools/system/tests/arch-full-restore-unit.c`
 compiled under ASan/UBSan and `-DPF_TEST_HOOKS` commit-fault binaries): series-ahead upgrade (6.8
 full to 6.9 stock `[extra]` with dependency/conflict-held `plasma` members and epoch `1:` while
 keeping absent members absent), `[extra-testing]` and `[kde-unstable]` repository priority and
 `[extra]` fallback, pre-stop and under-lock `pkgver` refusals, matching and newer retries, build
-failure leaving host untouched, reordered repositories with identical `.db` digests and snapshot
-drift (helper exit 4 mapped to installer exit 3), missing held targets, prepare conflicts, strict
+failure leaving host untouched, reordered repositories with identical `.db` digests, ABI-scoped
+snapshot drift (tolerating unrelated `[extra]` updates while rejecting build-dependency drift,
+incomplete `dep` closures, and zero-`dep` manifests with helper exit 4 mapped to installer exit 3,
+both via build hook and real Step 1 clean-chroot `makepkg`), missing held targets, prepare conflicts, strict
 prepare verification guards, `-DPF_TEST_HOOKS` commit faults (`PF_TEST_COMMIT_FAULT` set to
 `signal_before_tx` or `signal_before_tx_fileconflicts` in `--full-restore`, and `fail_after_remove`
 plus `drop_done_event` in both `--full-restore` and `uninstall`, with `0700` broken-state retry

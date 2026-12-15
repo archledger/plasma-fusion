@@ -179,6 +179,22 @@ done <<<"$repos"
 [ -n "$kwin_repo" ] && [ -n "$kwin_ver" ] || { echo "hook: no kwin in sync repos" >&2; exit 1; }
 printf 'kwin_repo\t%s\n' "$kwin_repo" >>"$manifest"
 printf 'kwin_ver\t%s\n' "$kwin_ver" >>"$manifest"
+if [ "${PF_TEST_OMIT_DEPS:-0}" != 1 ]; then
+  printf 'dep\t%s\tkwin\t%s\n' "$kwin_repo" "$kwin_ver" >>"$manifest"
+  for dname in ${PF_TEST_EXTRA_DEPS:-}; do
+    while IFS= read -r r; do
+      [ -n "$r" ] || continue
+      dsi=$(LC_ALL=C pacman --config "$conf" --dbpath "$work/db" -Si "$r/$dname" 2>/dev/null || true)
+      if [ -n "$dsi" ]; then
+        dv=$(printf '%s\n' "$dsi" | awk '/^Version[[:space:]]*:/ { print $3; exit }')
+        if [ -n "$dv" ]; then
+          printf 'dep\t%s\t%s\t%s\n' "$r" "$dname" "$dv" >>"$manifest"
+          break
+        fi
+      fi
+    done <<<"$repos"
+  done
+fi
 
 up=${kwin_ver#*:}
 up=${up%%-*}
@@ -190,6 +206,11 @@ for p in $seven; do
   rm -rf "$work/p" && mkdir -p "$work/p"
   printf 'pkgname = %s\npkgbase = plasma-fusion\npkgver = %s\narch = any\nsize = 0\n' \
     "$p" "$pkgver" >"$work/p/.PKGINFO"
+  if [ "$p" = plasma-fusion ]; then
+    for pd in ${PF_TEST_PKG_DEPS:-}; do
+      printf 'depend = %s\n' "$pd" >>"$work/p/.PKGINFO"
+    done
+  fi
   pkg_file=$stage/$p-$pkgver-any.pkg.tar.zst
   if [ "$p" = plasma-fusion-navigation ]; then
     mkdir -p "$work/p/usr/share/plasma-fusion/built-against"
@@ -220,10 +241,11 @@ pkgrel=1
 pkgdesc="Fixture Plasma Fusion stock build"
 arch=(any)
 license=('GPL-2.0-or-later')
-makedepends=(kwin)
+makedepends=(kwin plasma-workspace)
 options=(!debug)
 
 package_plasma-fusion() {
+  depends=(kwin plasma-workspace)
   install -d "$pkgdir/usr/share/plasma-fusion"
 }
 package_plasma-fusion-decoration() { :; }
@@ -450,6 +472,15 @@ inst() {
   fi
   if [ -n "${PF_TEST_SAVE_MANIFEST-}" ]; then
     env_args+=("PF_TEST_SAVE_MANIFEST=$PF_TEST_SAVE_MANIFEST")
+  fi
+  if [ -n "${PF_TEST_EXTRA_DEPS-}" ]; then
+    env_args+=("PF_TEST_EXTRA_DEPS=$PF_TEST_EXTRA_DEPS")
+  fi
+  if [ -n "${PF_TEST_PKG_DEPS-}" ]; then
+    env_args+=("PF_TEST_PKG_DEPS=$PF_TEST_PKG_DEPS")
+  fi
+  if [ -n "${PF_TEST_OMIT_DEPS-}" ]; then
+    env_args+=("PF_TEST_OMIT_DEPS=$PF_TEST_OMIT_DEPS")
   fi
   RC=0
   runuser -u tester -- env -i "${env_args[@]}" "$SH" "$INSTALLER" "$@" >"$out" 2>&1 </dev/null ||
@@ -748,10 +779,19 @@ EOF
   packages | diff -u "$W/p9" - >&2 || fail "direct helper mutated packages on exit 4"
 }
 
-# 10. Republish [extra] .db between Step 1 and Step 2 -> helper exit 4, install.sh exit 3,
-#     nothing changed.
+# 10. ABI-scoped snapshot drift between Step 1 and Step 2:
+#     (a) Unrelated [extra] package bump (unrelated-app 2.0-1 -> 2.1-1) with complete dep closure ->
+#         proceeds cleanly (exit 0) in one transaction and upgrades unrelated-app.
+#     (b) Build-dependency version bump (plasma-workspace 6.9.0-1 -> 6.9.0-2, kwin unchanged) ->
+#         direct helper exit 4, install.sh exit 3, zero package changes.
+#     (c) Incomplete dep closure (plasma-fusion declares depend = plasma-workspace, manifest omits
+#         dep plasma-workspace) on rotated [extra] -> direct helper exit 4, zero package changes.
+#     (d) Strict manifest without any dep entries on rotated [extra] -> direct helper exit 4,
+#         zero package changes (fail-closed).
 check_snapshot_drift() {
+  # (a) Unrelated [extra] rotation with kwin and plasma-workspace unchanged succeeds.
   reset_full || return 1
+  : >/var/log/pacman.log
   : >"$W/run/plasma-running"
   cat >"$W/stop-action" <<EOF
 rm -rf "$W/repo/extra" && mkdir -p "$W/repo/extra"
@@ -767,23 +807,78 @@ done
 repo-add -q "$W/repo/extra/extra.db.tar.gz" "$W/repo/extra"/*.pkg.tar.zst
 rm -f /var/lib/pacman/sync/extra.db
 EOF
+  PF_TEST_EXTRA_DEPS="plasma-workspace" PF_TEST_PKG_DEPS="kwin plasma-workspace" \
+    inst "$W/o10a" --full-restore --yes
+  rc 0 "$W/o10a" || return 1
+  said "$W/o10a" "sync database rotated during build"
+  assert_single_tx
+  assert_stock_restored 6.9.0-1 0.9.1-1
+  [ "$(pacman -Q unrelated-app 2>/dev/null || true)" = "unrelated-app 2.1-1" ] ||
+    fail "unrelated-app was not upgraded after benign [extra] rotation: $(pacman -Q unrelated-app 2>&1)"
+  assert_cleaned_up
+
+  # (b) Build dependency (plasma-workspace) drifts while kwin stays 6.9.0-1 -> exit 3 (helper exit 4).
+  reset_full || return 1
+  : >"$W/run/plasma-running"
+  cat >"$W/stop-action" <<EOF
+rm -rf "$W/repo/extra" && mkdir -p "$W/repo/extra"
+for f in \
+  "$POOL/kwin-6.9.0-1-x86_64.pkg.tar.zst" \
+  "$(pkg plasma-workspace 6.9.0-2 any)" \
+  "$POOL/plasma-desktop-6.9.0-1-any.pkg.tar.zst" \
+  "$POOL/bluedevil-1:6.9.0-1-any.pkg.tar.zst" \
+  "$POOL/plasma-nm-6.9.0-1-any.pkg.tar.zst" \
+  "$POOL/unrelated-app-2.0-1-any.pkg.tar.zst"; do
+  ln -s -- "\$f" "$W/repo/extra/"
+done
+repo-add -q "$W/repo/extra/extra.db.tar.gz" "$W/repo/extra"/*.pkg.tar.zst
+rm -f /var/lib/pacman/sync/extra.db
+EOF
   packages >"$W/p10"
-  inst "$W/o10" --full-restore --yes
-  rc 3 "$W/o10" || return 1
-  said "$W/o10" "repository snapshots or repository order changed" "no packages were changed"
-  packages | diff -u "$W/p10" - >&2 || fail "packages changed on snapshot drift"
+  PF_TEST_EXTRA_DEPS="plasma-workspace" PF_TEST_PKG_DEPS="kwin plasma-workspace" \
+    inst "$W/o10b" --full-restore --yes
+  rc 3 "$W/o10b" || return 1
+  said "$W/o10b" "snapshot drift in build dependency 'plasma-workspace'" \
+    "repository snapshots or repository order changed" "no packages were changed"
+  packages | diff -u "$W/p10" - >&2 || fail "packages changed on build-dependency drift"
   assert_recovery_intact
 
-  # Direct helper exit 4 after building manifest then drifting [extra].
+  # Direct helper exit 4 on build-dependency drift.
   offer_extra69 unrelated-app=2.0-1
-  build_hook_manifest s10 core extra multilib
-  offer_extra69 unrelated-app=2.2-1
+  PF_TEST_EXTRA_DEPS="plasma-workspace" PF_TEST_PKG_DEPS="kwin plasma-workspace" \
+    build_hook_manifest s10b core extra multilib
+  offer extra kwin=6.9.0-1@x86_64 plasma-workspace=6.9.0-2 plasma-desktop=6.9.0-1 \
+    bluedevil=1:6.9.0-1 plasma-nm=6.9.0-1 unrelated-app=2.0-1
   local hrc=0
   "$HELPER" --mode restore --config /etc/pacman.conf --exclude-repo "$SECTION" \
-    --manifest "$W/s10-manifest.tsv" >"$W/o10h" 2>"$W/o10h.err" || hrc=$?
-  [ "$hrc" = 4 ] || fail "direct helper exited $hrc, not 4: $(cat "$W/o10h.err")"
-  said "$W/o10h.err" "snapshot drift"
-  packages | diff -u "$W/p10" - >&2 || fail "direct helper mutated packages on snapshot drift"
+    --manifest "$W/s10b-manifest.tsv" >"$W/o10bh" 2>"$W/o10bh.err" || hrc=$?
+  [ "$hrc" = 4 ] || fail "direct helper on dep drift exited $hrc, not 4: $(cat "$W/o10bh.err")"
+  said "$W/o10bh.err" "snapshot drift in build dependency 'plasma-workspace'"
+  packages | diff -u "$W/p10" - >&2 || fail "direct helper mutated packages on dep drift"
+
+  # (c) Incomplete dep closure (plasma-workspace declared in .PKGINFO but omitted from manifest) -> exit 4.
+  offer_extra69 unrelated-app=2.0-1
+  PF_TEST_EXTRA_DEPS="" PF_TEST_PKG_DEPS="kwin plasma-workspace" \
+    build_hook_manifest s10c core extra multilib
+  offer_extra69 unrelated-app=2.2-1
+  hrc=0
+  "$HELPER" --mode restore --config /etc/pacman.conf --exclude-repo "$SECTION" \
+    --manifest "$W/s10c-manifest.tsv" >"$W/o10ch" 2>"$W/o10ch.err" || hrc=$?
+  [ "$hrc" = 4 ] || fail "direct helper on incomplete dep manifest exited $hrc, not 4: $(cat "$W/o10ch.err")"
+  said "$W/o10ch.err" "not covered by build manifest dep snapshot"
+  packages | diff -u "$W/p10" - >&2 || fail "direct helper mutated packages on incomplete dep manifest"
+
+  # (d) Legacy manifest with zero dep entries fails closed with exit 4 on any .db rotation.
+  offer_extra69 unrelated-app=2.0-1
+  PF_TEST_OMIT_DEPS=1 PF_TEST_EXTRA_DEPS="" PF_TEST_PKG_DEPS="" \
+    build_hook_manifest s10d core extra multilib
+  offer_extra69 unrelated-app=2.3-1
+  hrc=0
+  "$HELPER" --mode restore --config /etc/pacman.conf --exclude-repo "$SECTION" \
+    --manifest "$W/s10d-manifest.tsv" >"$W/o10dh" 2>"$W/o10dh.err" || hrc=$?
+  [ "$hrc" = 4 ] || fail "direct helper on zero-dep manifest exited $hrc, not 4: $(cat "$W/o10dh.err")"
+  said "$W/o10dh.err" "snapshot drift in [extra]"
+  packages | diff -u "$W/p10" - >&2 || fail "direct helper mutated packages on zero-dep manifest drift"
 }
 
 # 11. Remove installed held bluedevil from sync repos -> exit 1 before prepare, nothing changed.
@@ -879,7 +974,7 @@ check_prepare_verification_guards() {
   fi
   "$unit_bin" >"$W/unit.out" 2>"$W/unit.err" ||
     { fail "arch-full-restore-unit failed: $(cat "$W/unit.err")"; return 1; }
-  has "$W/unit.out" "arch-full-restore-unit: ok (7 suites)"
+  has "$W/unit.out" "arch-full-restore-unit: ok (8 suites)"
 }
 
 # 14. Commit faults via test-only -DPF_TEST_HOOKS binary: (a) fail_after_remove after kwin-fusion
@@ -1257,6 +1352,53 @@ check_real_chroot_makepkg_sysroot_and_xfercommand() {
   assert_cleaned_up
   if compgen -G '/var/tmp/pf-arch-chroot.*' >/dev/null; then
     fail "leftover clean chroot directory in /var/tmp after 19(e)"
+  fi
+
+  # (f) Real Step 1 (arch_record_chroot_deps) tolerates an unrelated [extra] package rotation
+  #     between chroot build and transaction lock (reproducing Arch mirror pushes mid-build).
+  reset_full || return 1
+  publish_real_extra
+  : >/var/log/pacman.log
+  : >"$W/run/plasma-running"
+  cat >"$W/stop-action" <<EOF
+ln -sf "$(pkg unrelated-app 2.4-1 any)" "$W/repo/extra/unrelated-app-2.4-1-any.pkg.tar.zst"
+rm -f "$W/repo/extra/unrelated-app-2.0-1-any.pkg.tar.zst"
+repo-add -q "$W/repo/extra/extra.db.tar.gz" "$W/repo/extra/unrelated-app-2.4-1-any.pkg.tar.zst"
+rm -f /var/lib/pacman/sync/extra.db
+EOF
+  USE_BUILD_HOOK=0 USE_HELPER=0 USE_RESTORE_SRC=$RESTORE_C USE_AUR_SRC=$W/fixture-aur \
+    inst "$W/o19f" --full-restore --yes
+  rc 0 "$W/o19f" || return 1
+  said "$W/o19f" "sync database rotated during build"
+  assert_single_tx
+  assert_stock_restored 6.9.0-1 0.9.1-1
+  [ "$(pacman -Q unrelated-app 2>/dev/null || true)" = "unrelated-app 2.4-1" ] ||
+    fail "unrelated-app was not upgraded in 19(f): $(pacman -Q unrelated-app 2>&1)"
+  assert_cleaned_up
+  if compgen -G '/var/tmp/pf-arch-chroot.*' >/dev/null; then
+    fail "leftover clean chroot directory in /var/tmp after 19(f)"
+  fi
+
+  # (g) Real Step 1 (arch_record_chroot_deps) refuses exit 3 when a real build dependency
+  #     (plasma-workspace) bumps in [extra] between chroot build and transaction lock.
+  reset_full || return 1
+  publish_real_extra
+  : >"$W/run/plasma-running"
+  cat >"$W/stop-action" <<EOF
+ln -sf "$(pkg plasma-workspace 6.9.0-2 any)" "$W/repo/extra/plasma-workspace-6.9.0-2-any.pkg.tar.zst"
+rm -f "$W/repo/extra/plasma-workspace-6.9.0-1-any.pkg.tar.zst"
+repo-add -q "$W/repo/extra/extra.db.tar.gz" "$W/repo/extra/plasma-workspace-6.9.0-2-any.pkg.tar.zst"
+rm -f /var/lib/pacman/sync/extra.db
+EOF
+  packages >"$W/p19g"
+  USE_BUILD_HOOK=0 USE_HELPER=0 USE_RESTORE_SRC=$RESTORE_C USE_AUR_SRC=$W/fixture-aur \
+    inst "$W/o19g" --full-restore --yes
+  rc 3 "$W/o19g" || return 1
+  said "$W/o19g" "snapshot drift in build dependency 'plasma-workspace'" "no packages were changed"
+  packages | diff -u "$W/p19g" - >&2 || fail "packages changed on 19(g) real chroot dep drift"
+  assert_recovery_intact
+  if compgen -G '/var/tmp/pf-arch-chroot.*' >/dev/null; then
+    fail "leftover clean chroot directory in /var/tmp after 19(g)"
   fi
 }
 

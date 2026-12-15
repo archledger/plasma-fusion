@@ -138,6 +138,8 @@ static void test_manifest_parsing(void)
     CHECK(strcmp(m.repos[1].sha256, sha2) == 0);
     CHECK(strcmp(m.kwin_repo, "extra-testing") == 0);
     CHECK(strcmp(m.kwin_ver, "6.9.0-1") == 0);
+    CHECK(m.dep_count == 0);
+    pf_manifest_free(&m);
     unlink(path);
 
     /* Duplicate pkg rejected */
@@ -1050,10 +1052,134 @@ static void test_siglevel_and_usage_parsing(void)
     CHECK(pf_parse_usage_token("Bogus", &usage) != 0);
 }
 
+static void test_manifest_dep_records(void)
+{
+    char dir[] = "/tmp/pf-unit-deps-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL);
+
+    char path[512];
+    char err[256];
+    struct pf_manifest m;
+
+    const char *sha1 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const char *sha2 = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+    /* Valid manifest with >64 dep entries (exercises dynamic realloc growth) */
+    snprintf(path, sizeof(path), "%s/deps-valid.tsv", dir);
+    FILE *fp = fopen(path, "w");
+    CHECK(fp != NULL);
+    if (fp != NULL) {
+        fprintf(fp,
+                "repo\tcore\t%s\n"
+                "repo\textra\t%s\n"
+                "kwin_repo\textra\n"
+                "kwin_ver\t6.9.0-1\n"
+                "pkg\tplasma-fusion\t0.9.1-1\t/stage/a.pkg.tar.zst\n"
+                "pkg\tplasma-fusion-decoration\t0.9.1-1\t/stage/b.pkg.tar.zst\n"
+                "pkg\tplasma-fusion-settings\t0.9.1-1\t/stage/c.pkg.tar.zst\n"
+                "pkg\tplasma-fusion-navigation\t0.9.1-1\t/stage/d.pkg.tar.zst\n"
+                "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
+                "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
+                "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
+                "dep\textra\tkwin\t6.9.0-1\n",
+                sha1,
+                sha2);
+        for (int i = 0; i < 80; ++i) {
+            fprintf(fp, "dep\t%s\tlib-dep-%02d\t1:%d.0-1\n", (i % 2 == 0) ? "core" : "extra", i, i + 1);
+        }
+        CHECK(fclose(fp) == 0);
+    }
+    err[0] = '\0';
+    CHECK(pf_parse_manifest(path, &m, err, sizeof(err)) == 0);
+    CHECK(m.dep_count == 81);
+    if (m.dep_count == 81) {
+        CHECK(strcmp(m.deps[0].repo, "extra") == 0);
+        CHECK(strcmp(m.deps[0].name, "kwin") == 0);
+        CHECK(strcmp(m.deps[0].ver, "6.9.0-1") == 0);
+        CHECK(strcmp(m.deps[80].repo, "extra") == 0);
+        CHECK(strcmp(m.deps[80].name, "lib-dep-79") == 0);
+        CHECK(strcmp(m.deps[80].ver, "1:80.0-1") == 0);
+    }
+    pf_manifest_free(&m);
+    unlink(path);
+
+    /* Duplicate dep pkgname rejected (and frees partial deps without leaking) */
+    snprintf(path, sizeof(path), "%s/deps-dup.tsv", dir);
+    char buf[4096];
+    snprintf(buf,
+             sizeof(buf),
+             "repo\textra\t%s\n"
+             "kwin_repo\textra\n"
+             "kwin_ver\t6.9.0-1\n"
+             "pkg\tplasma-fusion\t0.9.1-1\t/stage/a.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-decoration\t0.9.1-1\t/stage/b.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-settings\t0.9.1-1\t/stage/c.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-navigation\t0.9.1-1\t/stage/d.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
+             "dep\textra\tqt6-base\t6.12.1-2\n"
+             "dep\textra\tqt6-base\t6.12.1-3\n",
+             sha1);
+    CHECK(write_text_file(path, buf) == 0);
+    err[0] = '\0';
+    CHECK(pf_parse_manifest(path, &m, err, sizeof(err)) != 0);
+    CHECK(strstr(err, "duplicates dep") != NULL);
+    CHECK(m.deps == NULL && m.dep_count == 0);
+    unlink(path);
+
+    /* Dep naming repo not in repo list rejected */
+    snprintf(path, sizeof(path), "%s/deps-badrepo.tsv", dir);
+    snprintf(buf,
+             sizeof(buf),
+             "repo\textra\t%s\n"
+             "kwin_repo\textra\n"
+             "kwin_ver\t6.9.0-1\n"
+             "pkg\tplasma-fusion\t0.9.1-1\t/stage/a.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-decoration\t0.9.1-1\t/stage/b.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-settings\t0.9.1-1\t/stage/c.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-navigation\t0.9.1-1\t/stage/d.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
+             "dep\tcore\tglibc\t2.41-1\n",
+             sha1);
+    CHECK(write_text_file(path, buf) == 0);
+    err[0] = '\0';
+    CHECK(pf_parse_manifest(path, &m, err, sizeof(err)) != 0);
+    CHECK(strstr(err, "not in repo list") != NULL);
+    CHECK(m.deps == NULL && m.dep_count == 0);
+    unlink(path);
+
+    /* Malformed dep column count / slash in repo rejected */
+    snprintf(path, sizeof(path), "%s/deps-badfmt.tsv", dir);
+    snprintf(buf,
+             sizeof(buf),
+             "repo\textra\t%s\n"
+             "kwin_repo\textra\n"
+             "kwin_ver\t6.9.0-1\n"
+             "pkg\tplasma-fusion\t0.9.1-1\t/stage/a.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-decoration\t0.9.1-1\t/stage/b.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-settings\t0.9.1-1\t/stage/c.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-navigation\t0.9.1-1\t/stage/d.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
+             "dep\textra/bad\tkwin\t6.9.0-1\n",
+             sha1);
+    CHECK(write_text_file(path, buf) == 0);
+    CHECK(pf_parse_manifest(path, &m, err, sizeof(err)) != 0);
+    CHECK(m.deps == NULL && m.dep_count == 0);
+    unlink(path);
+
+    rmdir(dir);
+}
+
 int main(void)
 {
     test_pkgrel_and_version_helpers();
     test_manifest_parsing();
+    test_manifest_dep_records();
     test_built_against_navigation();
     test_verify_prepared_lists();
     test_verify_prepared_lists_large_held();
@@ -1064,6 +1190,6 @@ int main(void)
         fprintf(stderr, "arch-full-restore-unit: %d failure(s)\n", g_failures);
         return 1;
     }
-    printf("arch-full-restore-unit: ok (7 suites)\n");
+    printf("arch-full-restore-unit: ok (8 suites)\n");
     return 0;
 }
