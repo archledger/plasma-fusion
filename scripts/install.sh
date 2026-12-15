@@ -698,12 +698,7 @@ arch_full_update() {
 
 cleanup_tmp() {
   trap - EXIT INT TERM
-  if [ -n "${CHROOT_MOUNTS:-}" ]; then
-    for _cm in $CHROOT_MOUNTS; do
-      $SUDO umount "$_cm" 2>/dev/null || true
-    done
-    CHROOT_MOUNTS=''
-  fi
+  arch_chroot_unmount_vfs
   if [ -n "${CHROOT:-}" ] && [ -d "$CHROOT" ]; then
     _still_mounted=0
     if [ -r /proc/mounts ]; then
@@ -773,26 +768,31 @@ arch_resolve_restore_target() { # MODE: dry | run
 
   _ar_repos=$(pacman-conf --config "$_ar_conf" --repo-list 2>/dev/null || true)
   RESTORE_SECTION=''
-  if [ -n "$_ar_rec_sec" ] && arch_valid_section_name "$_ar_rec_sec" &&
-     printf '%s\n' "$_ar_repos" | grep -qxF -- "$_ar_rec_sec"; then
-    RESTORE_SECTION=$_ar_rec_sec
-  elif printf '%s\n' "$_ar_repos" | grep -qxF -- "$FULL_ARCH_SECTION"; then
-    RESTORE_SECTION=$FULL_ARCH_SECTION
-  else
-    _ar_cmatch='' _ar_ccnt=0
-    for _ar_cand in plasma-fusion-full plasma-fusion-full-candidates plasma-fusion-full-beta; do
-      if printf '%s\n' "$_ar_repos" | grep -qxF -- "$_ar_cand"; then
-        _ar_csrv=$(pacman-conf --config "$_ar_conf" -r "$_ar_cand" Server 2>/dev/null | head -n 1 || true)
-        if arch_server_is_full "$_ar_csrv"; then
-          _ar_cmatch=$_ar_cand
-          _ar_ccnt=$((_ar_ccnt + 1))
-        fi
-      fi
-    done
-    if [ "$_ar_ccnt" = 1 ]; then
-      RESTORE_SECTION=$_ar_cmatch
-    else
+  if [ -n "$_ar_rec_sec" ] && arch_valid_section_name "$_ar_rec_sec"; then
+    if printf '%s\n' "$_ar_repos" | grep -qxF -- "$_ar_rec_sec" ||
+       ! { full_meta_installed || kwin_is_fork; }; then
+      RESTORE_SECTION=$_ar_rec_sec
+    fi
+  fi
+  if [ -z "$RESTORE_SECTION" ]; then
+    if printf '%s\n' "$_ar_repos" | grep -qxF -- "$FULL_ARCH_SECTION"; then
       RESTORE_SECTION=$FULL_ARCH_SECTION
+    else
+      _ar_cmatch='' _ar_ccnt=0
+      for _ar_cand in plasma-fusion-full plasma-fusion-full-candidates plasma-fusion-full-beta; do
+        if printf '%s\n' "$_ar_repos" | grep -qxF -- "$_ar_cand"; then
+          _ar_csrv=$(pacman-conf --config "$_ar_conf" -r "$_ar_cand" Server 2>/dev/null | head -n 1 || true)
+          if arch_server_is_full "$_ar_csrv"; then
+            _ar_cmatch=$_ar_cand
+            _ar_ccnt=$((_ar_ccnt + 1))
+          fi
+        fi
+      done
+      if [ "$_ar_ccnt" = 1 ]; then
+        RESTORE_SECTION=$_ar_cmatch
+      else
+        RESTORE_SECTION=$FULL_ARCH_SECTION
+      fi
     fi
   fi
 
@@ -1015,20 +1015,25 @@ arch_chroot_unmount_vfs() {
 
 arch_chroot_mount_vfs() {
   CHROOT_MOUNTS=''
-  if ! $SUDO mount -t proc proc "$CHROOT/proc" 2>/dev/null; then
-    return 1
-  fi
+  $SUDO mount -t proc proc "$CHROOT/proc" 2>/dev/null || return 1
   CHROOT_MOUNTS="$CHROOT/proc"
-  if ! $SUDO mount --rbind /sys "$CHROOT/sys" 2>/dev/null; then
-    arch_chroot_unmount_vfs
-    return 1
-  fi
+  $SUDO mount -t sysfs sysfs "$CHROOT/sys" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
   CHROOT_MOUNTS="$CHROOT/sys $CHROOT_MOUNTS"
-  if ! $SUDO mount --rbind /dev "$CHROOT/dev" 2>/dev/null; then
-    arch_chroot_unmount_vfs
-    return 1
-  fi
+  $SUDO mount --bind /dev "$CHROOT/dev" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
   CHROOT_MOUNTS="$CHROOT/dev $CHROOT_MOUNTS"
+  $SUDO mount --make-private "$CHROOT/dev" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
+  if [ -d /dev/pts ] && [ ! -L /dev/pts ]; then
+    $SUDO mkdir -p "$CHROOT/dev/pts" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
+    $SUDO mount --bind /dev/pts "$CHROOT/dev/pts" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
+    CHROOT_MOUNTS="$CHROOT/dev/pts $CHROOT_MOUNTS"
+    $SUDO mount --make-private "$CHROOT/dev/pts" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
+  fi
+  if [ -d /dev/shm ] && [ ! -L /dev/shm ]; then
+    $SUDO mkdir -p "$CHROOT/dev/shm" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
+    $SUDO mount --bind /dev/shm "$CHROOT/dev/shm" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
+    CHROOT_MOUNTS="$CHROOT/dev/shm $CHROOT_MOUNTS"
+    $SUDO mount --make-private "$CHROOT/dev/shm" 2>/dev/null || { arch_chroot_unmount_vfs; return 1; }
+  fi
   return 0
 }
 
@@ -1431,9 +1436,11 @@ arch_compile_restore_helper() {
   _compiled=0
   if $SUDO mount --bind "$_host_inc" "$CHROOT/host/usr/include" 2>/dev/null; then
     CHROOT_MOUNTS="$CHROOT/host/usr/include${CHROOT_MOUNTS:+ $CHROOT_MOUNTS}"
+    $SUDO mount --make-private "$CHROOT/host/usr/include" 2>/dev/null || true
     $SUDO mount -o remount,ro,bind "$CHROOT/host/usr/include" 2>/dev/null || true
     if $SUDO mount --bind "$_host_lib" "$CHROOT/host/usr/lib" 2>/dev/null; then
       CHROOT_MOUNTS="$CHROOT/host/usr/lib $CHROOT_MOUNTS"
+      $SUDO mount --make-private "$CHROOT/host/usr/lib" 2>/dev/null || true
       $SUDO mount -o remount,ro,bind "$CHROOT/host/usr/lib" 2>/dev/null || true
       $SUDO chroot "$CHROOT" /usr/bin/gcc --sysroot=/host -Wl,-rpath-link,/host/usr/lib \
         -std=c11 -O2 -Wall -Wextra -o /out/pf-arch-restore /in/arch-full-restore.c -lalpm &&

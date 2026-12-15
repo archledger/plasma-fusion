@@ -165,7 +165,8 @@ if [ "$e1" -gt "$e2" ]; then echo 1; exit 0; fi
 if [ "$v1" = "$v2" ]; then echo 0; exit 0; fi
 lo=$(printf "%s\n%s\n" "$v1" "$v2" | sort -V | head -n 1)
 if [ "$lo" = "$v1" ]; then echo -1; else echo 1; fi'
-fake pgrep '[ -n "${FAKE_PLASMA_PROCS:-}" ]'
+fake pgrep "$LOGLINE
+[ -n \"\${FAKE_PLASMA_PROCS:-}\" ]"
 fake dpkg-query "$LOGLINE
 for a; do n=\$a; done; set -- \"\$n\"; $LOOKUP
 [ -n \"\$v\" ] || exit 1
@@ -1443,6 +1444,22 @@ EOF
   expect "pending Arch record cleanup on uninstall --yes finishes and exits 0" [ "$RC" = 0 ]
   expect "  cleaning [plasma-fusion-full] and full-restore.txt" bash -c '! grep -q "^\[plasma-fusion-full\]" "$0" && [ ! -e "$1" ]' "$ARCHCONF" "$ARCHREC"
 
+  # Stage 2: interrupted Step 5 retry keeps recorded section_name when already removed even if another full section exists.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full-candidates "$TEST_FP"
+  cp "$ARCHCONF" "$CASE/archconf.before_retry"
+  mkdir -p "$CASE/root/var/lib/pacman/sync"
+  : >"$CASE/root/var/lib/pacman/sync/plasma-fusion-full-candidates.db"
+  rm -rf "$ARCH_GPG" && mkdir -p "$ARCH_GPG" && chmod 700 "$ARCH_GPG"
+  gpg --homedir "$ARCH_GPG" --batch --import "$BASE/test-key.asc" >/dev/null 2>&1
+  SESSION='' VERSIONS="plasma-workspace=6.8.4 kwin=6.9.0" EXTRA_ENV="FAKE_GPGDIR=$ARCH_GPG" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "interrupted Step 5 retry with already-removed section_name finishes and exits 0" [ "$RC" = 0 ]
+  expect "  without deleting another configured [plasma-fusion-full] section" same_file "$ARCHCONF" "$CASE/archconf.before_retry"
+  expect "  removing stale sync db for recorded section_name" [ ! -e "$CASE/root/var/lib/pacman/sync/plasma-fusion-full-candidates.db" ]
+  expect "  deleting recorded repository key from keyring" bash -c '! gpg --homedir "$0" --batch --list-keys "$1" >/dev/null 2>&1' "$ARCH_GPG" "$TEST_FP"
+  expect "  deleting full-restore.txt and backup last" bash -c '[ ! -e "$0" ] && [ ! -e "$1" ]' "$ARCHREC" "$CASE/root/var/lib/plasma-fusion/pacman.conf.bak"
+
   # Stage 2: stamped installer ignores all five PLASMA_FUSION_DEV_ARCH_* overrides.
   cat >"$CASE/evil-arch-hook" <<'EOF'
 #!/bin/sh
@@ -1459,12 +1476,14 @@ EOF
   DEV='' SCRIPT=$STAMPED_ARCH EXTRA_ENV="$ARCH_HOOK_ENV" run "$sh" $ALL_TOOLS -- uninstall --dry-run
   expect "stamped installer ignores PLASMA_FUSION_DEV_ARCH_* on uninstall --dry-run" bash -c '[ ! -e "$0" ] && ! grep -qE "evil-arch-hook|test mode" <<<"$1$2"' "$CASE/evil-arch-ran" "$OUT" "$LOG"
   if [ -r /etc/os-release ] && grep -qE '^ID="?arch"?' /etc/os-release; then
-    DEV='' SCRIPT=$STAMPED_ARCH PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL \
-      EXTRA_ENV="$ARCH_HOOK_ENV WAYLAND_DISPLAY=wayland-0" run "$sh" $AUR -- --full-restore --yes
+    DEV='' SESSION='' SCRIPT=$STAMPED_ARCH PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL \
+      EXTRA_ENV="$ARCH_HOOK_ENV FAKE_PLASMA_PROCS=1 WAYLAND_DISPLAY=wayland-0" \
+      run "$sh" $AUR -- --full-restore --yes
     expect "stamped Arch installer ignores PLASMA_FUSION_DEV_ARCH_PLASMA_CHECK in full-Arch path" bash -c '[ "$1" = 3 ] && [ ! -e "$0" ]' "$CASE/evil-arch-ran" "$RC"
+    expect "  calling pgrep rather than the dev check hook" has_log "pgrep -x kwin_wayland"
   fi
-  rm -rf "$CASE/root/var/lib/plasma-fusion" "$CASE/root/etc/pacman.conf" "$ARCH_GPG"
-  rm -f "$CASE/evil-arch-ran" "$CASE/archconf.snap" "$CASE/archrec.snap" "$CASE/archconf.before_bad" "$CASE/archconf.before_oldpv" "$CASE/plasma-running-flag"
+  rm -rf "$CASE/root/var/lib/plasma-fusion" "$CASE/root/etc/pacman.conf" "$CASE/root/var/lib/pacman" "$ARCH_GPG"
+  rm -f "$CASE/evil-arch-ran" "$CASE/archconf.snap" "$CASE/archrec.snap" "$CASE/archconf.before_bad" "$CASE/archconf.before_oldpv" "$CASE/archconf.before_retry" "$CASE/plasma-running-flag"
 
   VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4" KWIN_RUNNING=6.8.4 EXTRA_ENV=$S68 run "$sh" $AUR -- uninstall --yes --package-only
   expect "uninstall on stock Arch with no plasma-fusion is still nothing to do" [ "$RC" = 0 ]
