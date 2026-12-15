@@ -244,23 +244,29 @@ pre-consent and Plasma-stopped boundary:
   checks `pacman-conf XferCommand` as well).
 - **Step 1 (`--full-restore` only, before stopping Plasma or touching the host):** downloads the
   stock AUR `PKGBUILD` (checking `pkgbase`, all seven `pkgname` entries, and `validpgpkeys` against
-  the pinned release key), bootstraps a disposable clean chroot using only Arch `base` tools
-  (`pacman -r` with the host's non-full repositories in priority order, plus `systemd-nspawn`,
-  a plain `chroot` VFS bind-mount fallback, or user-namespace `chroot` helper; never `devtools`
-  or `arch-install-scripts`), captures sync DB digests and stock `kwin` version (skipping
-  repositories whose `Usage` omits `Install`/`All`) into `build-manifest.tsv`, builds the seven
-  packages, checks that staged `pkgrel <= 99` without `xdata` `set=`, verifies a single non-empty
-  `built-against/navigation` `kwin=` entry against the chroot's stock `kwin`, and compares each
-  staged `pkgver` against the installed full `pkgver` via `vercmp`. If any staged `pkgver` is
-  older, Step 1 refuses with exit 3 before stopping Plasma or refreshing host sync databases.
+  the pinned release key), bootstraps a disposable clean chroot under `/var/tmp` using only Arch
+  `base` tools (`pacman -r` with the host's non-full repositories in priority order and `CacheDir`
+  inside `$CHROOT/var/cache/pacman/pkg/` so build-dependency archives stay on disk rather than
+  `/tmp` `tmpfs`, plus `systemd-nspawn`, a plain `chroot` VFS bind-mount fallback, or user-namespace
+  `chroot` helper; never `devtools` or `arch-install-scripts`), captures sync DB digests and stock
+  `kwin` version (skipping repositories whose `Usage` omits `Install`/`All`) into
+  `build-manifest.tsv`, builds the seven packages, checks that staged `pkgrel <= 99` without `xdata`
+  `set=`, verifies a single non-empty `built-against/navigation` `kwin=` entry against the chroot's
+  stock `kwin`, and compares each staged `pkgver` against the installed full `pkgver` via `vercmp`.
+  If any staged `pkgver` is older, Step 1 refuses with exit 3 before stopping Plasma or refreshing
+  host sync databases.
 - **Single `libalpm` transaction (`tools/system/arch-full-restore.c`):** compiled on demand against
   the host's `/usr/include` and `/usr/lib` (`cc`/`gcc` on the host, or `gcc --sysroot=/host` inside
-  the chroot with host headers and libraries bind-mounted read-only; source read from
+  the chroot — using `$CHROOT/var/cache/pacman/pkg/` when bootstrapping a minimal compiler chroot —
+  with host headers and libraries bind-mounted read-only; source read from
   `/usr/share/plasma-fusion/tools/system/arch-full-restore.c` or the signed release asset).
   `pgrep` is required (failing closed with exit 3 if missing or if process inspection fails); if
   Plasma is running on another VT, `arch_stop_plasma` stops display managers (`getty@tty1.service`
   on graphical `tty1` sessions too, refusing exit 3 and naming already-stopped units if a unit
-  remains active after `systemctl stop`) and KDE logind sessions and keeps Plasma stopped through
+  remains active after `systemctl stop`), terminates KDE logind sessions, stops Plasma 6
+  `systemd --user` units individually (`systemctl --machine=<user>@.host --user stop <unit>`,
+  preventing `user@<uid>.service` from keeping `kwin_wayland` or `plasmashell` alive across SSH/TTY
+  sessions and avoiding batch-stop failures on unloaded X11 units), and keeps Plasma stopped through
   swap, verification, and cleanup (refusing exit 3 if still running after 20 s). On
   `--full-restore`, `pf-arch-restore --mode restore` runs one `libalpm` transaction excluding the
   full repository: removes `plasma-fusion-full` and `kwin-fusion`, installs stock `kwin` and
@@ -511,7 +517,10 @@ later user edits, key deletion, record-last deletion, interrupted cleanup retry 
   `getty@tty1.service` stop refusals naming stopped units, unreadable local `desc` metadata errors,
   `gpg.conf` invalid-option keyring inspection errors, duplicate/empty `kwin=` entries in
   `built-against/navigation`, `pacman-conf` `DBPath`/`GPGDir` cleanup refusals, helper exit 3/4
-  uninstall wording, and stamped copies ignoring all `PLASMA_FUSION_DEV_ARCH_*` hooks, 2026-12-15).
+  uninstall wording, Plasma 6 per-user `systemd --user` shutdown (preserving >8-char usernames and
+  continuing past unloaded units while skipping idle display managers), disk-backed
+  `/var/tmp/pf-arch-chroot.*/var/cache/pacman/pkg/` `CacheDir` for clean and compiler chroots, and
+  stamped copies ignoring all `PLASMA_FUSION_DEV_ARCH_*` hooks, 2026-12-15).
 The `packages` workflow runs it with ShellCheck, `dash -n` and `busybox sh -n`.
 
 `tools/tests/packages/arch-full-install.sh` runs `--full` on Arch for real, as root in an

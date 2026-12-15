@@ -435,7 +435,10 @@ answering `Y\n` only to `:: Proceed with installation? [Y/n]` and `:: Replace ..
 `FULL_ARCH_WARNING`, and immediately sending `n\n` and failing non-zero on `Remove
 plasma-fusion-full` or any other `[y/N]` / `[Y/n]` prompt), and `stop-plasma` / `start-plasma`
 (stopping/starting `getty@tty1.service` as root or `sudo -n`, terminating active `tty1` login
-sessions, and polling up to `30` s until `kwin_wayland`, `kwin_x11`, and `plasmashell` exit).
+sessions, stopping Plasma 6 `systemd --user` units individually via `systemctl --machine=<user>@.host
+--user stop <unit>` for `tty1` and `ps` owners so `user@<uid>.service` does not keep `kwin_wayland`
+or `plasmashell` alive over SSH, and polling up to `30` s until `kwin_wayland`, `kwin_x11`, and
+`plasmashell` exit).
 
 ### Lifecycle, status-arming boundary, and Step 7 restore
 
@@ -523,8 +526,30 @@ Three offline Python suites run in CI (`build`):
   `0700` record, `--aur-channel local` asserting `PLASMA_FUSION_DEV_AUR_SRC=$HOME/aur`), `update`
   (live -> candidate and candidate -> candidate), `live-check` (smoke vs rebuild), Step 7
   `--full-restore` (both matching and differing KWin upstream post-restore flows, plus `fresh
-  --aur-channel local`), stock fallback probes, `uninstall --package-only --yes`, pre-flight/
-  pre-arming status silence, post-arming `failure` posting, and fault classes.
+  --aur-channel local`), stock fallback probes, `uninstall --package-only --yes`, `lane-env.sh`
+  public AUR `pacman -Syu` retry and failure propagation, pre-flight/pre-arming status silence,
+  post-arming `failure` posting, and fault classes.
+
+**Live Arch VM check (2026-12-15, Set 105):** Read-only runs without `--post-status`
+(`PF_VM_VGA='VGA,xres=1920,yres=1200,vgamem_mb=64' tools/tests/release-vm/fulltest-arch.sh arch
+fresh --set 105` and `... arch switch --set 105`, disposable overlays, `base.qcow2` unchanged)
+passed end to end against candidate set `105` (`kwin v6.8.4-pf1` `abee39ca`, `plasma-fusion`
+`60149911`, `extra`, `signing=repo`):
+
+- **`fresh` (exit 0, Steps 1–7, 0 crashes, 0 KWin script errors):** all 12 `verify-installed`
+  invariants in a single pacman transaction, relogin, `plasma-fusion status` (full profile,
+  all three fork capabilities, `FULL_ARCH_WARNING`, 0 notes), gated `navigation` + gesture lock,
+  `switcher`, `tiler`, current-set `update --dry-run`/`--yes`, `--full-restore --dry-run` (all
+  snapshots and key unchanged), `stop-plasma` (1 s), real `--full-restore --yes` (public AUR
+  `0.9.1-1` clean-chroot `makepkg`, `gcc --sysroot=/host`, single-tx `libalpm` swap back to stock
+  `kwin 6.8.4-1` + 7 stock `pkgrel <= 99` packages + AUR rebuild hook/script, Step 5 section/key/
+  record removal), stock Plasma restart and fallback probes, `plasma-fusion restore`, and trailing
+  `uninstall --package-only --yes`.
+- **`switch` (exit 0, Steps 1–7, 0 crashes, 0 KWin script errors):** public AUR `0.9.1-1` stock
+  install via `yay`, `/var/lib/plasma-fusion` `0700` hidden restore record, `--full --yes` switch
+  to set `105`, relogin, gated features, `update`, `plasma-fusion restore`, `stop-plasma` (1 s),
+  and real full-Arch `uninstall --package-only --yes` (`pf-arch-restore --mode uninstall` in one
+  `libalpm` transaction + Step 5 cleanup + stock Plasma restart).
 
 **Live Arch VM check (2026-12-14):** A read-only run without `--post-status`
 (`PF_VM_VGA='VGA,xres=1920,yres=1200,vgamem_mb=64' tools/tests/release-vm/fulltest-arch.sh arch

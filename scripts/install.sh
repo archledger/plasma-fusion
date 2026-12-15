@@ -896,8 +896,11 @@ arch_stop_plasma() {
     "$DEV_ARCH_STOP_HOOK" || die "Plasma stop hook failed; nothing on the host was changed."
   else
     _sp_running=0
+    _sp_proc_running=0
+    _pusers=''
     if [ "$_sp_rc" = 0 ]; then
       _sp_running=1
+      _sp_proc_running=1
       say "stopping Plasma before changing KWin (Plasma stays stopped through verification and cleanup)"
     fi
     if has systemctl; then
@@ -925,11 +928,12 @@ arch_stop_plasma() {
     fi
     if has loginctl; then
       for _sid in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
-        _sinfo=$(loginctl show-session "$_sid" -p Type -p Desktop -p TTY -p Class 2>/dev/null || true)
+        _sinfo=$(loginctl show-session "$_sid" -p Type -p Desktop -p TTY -p Class -p Name 2>/dev/null || true)
         _stype=$(printf '%s\n' "$_sinfo" | sed -n 's/^Type=//p' | head -n 1)
         _sdesk=$(printf '%s\n' "$_sinfo" | sed -n 's/^Desktop=//p' | head -n 1)
         _stty=$(printf '%s\n' "$_sinfo" | sed -n 's/^TTY=//p' | head -n 1)
         _sclass=$(printf '%s\n' "$_sinfo" | sed -n 's/^Class=//p' | head -n 1)
+        _sname=$(printf '%s\n' "$_sinfo" | sed -n 's/^Name=//p' | head -n 1)
         case $_stype in
           wayland | x11)
             if [ "$_stty" = tty1 ] && has systemctl; then
@@ -957,9 +961,30 @@ arch_stop_plasma() {
                   _sp_running=1
                   say "stopping Plasma before changing KWin (Plasma stays stopped through verification and cleanup)"
                 fi
+                [ -z "$_sname" ] || _pusers="${_pusers:+$_pusers
+}$_sname"
                 $SUDO loginctl terminate-session "$_sid" >/dev/null 2>&1 || true ;;
             esac ;;
         esac
+      done
+    fi
+    # Plasma 6 runs kwin_wayland and plasmashell under user@<uid>.service, which outlives
+    # session-N.scope whenever the user also holds an SSH/TTY session. Stop each unit
+    # individually because systemctl rejects a batch stop if any unit (e.g. plasma-kwin_x11) is unloaded.
+    if [ "$_sp_proc_running" = 1 ] && has ps; then
+      _ps_out=$(ps -eo user:64=,comm= 2>/dev/null || ps -eo user=,comm= 2>/dev/null || true)
+      _ps_users=$(printf '%s\n' "$_ps_out" |
+        awk '$2 == "kwin_wayland" || $2 == "kwin_x11" || $2 == "plasmashell" { print $1 }' || true)
+      [ -z "$_ps_users" ] || _pusers="${_pusers:+$_pusers
+}$_ps_users"
+    fi
+    if [ -n "$_pusers" ] && has systemctl; then
+      for _pu_user in $(printf '%s\n' "$_pusers" | awk 'NF && !seen[$0]++'); do
+        for _pu_unit in graphical-session.target plasma-workspace.target \
+          plasma-workspace-wayland.target plasma-workspace-x11.target plasma-core.target \
+          plasma-kwin_wayland.service plasma-kwin_x11.service plasma-plasmashell.service; do
+          $SUDO systemctl --machine="${_pu_user}@.host" --user stop "$_pu_unit" >/dev/null 2>&1 || true
+        done
       done
     fi
   fi
@@ -1498,6 +1523,7 @@ arch_build_stock_chroot() {
       $SUDO cp -L /etc/resolv.conf "$CHROOT/etc/resolv.conf" 2>/dev/null ||
         $SUDO cp /etc/resolv.conf "$CHROOT/etc/resolv.conf" 2>/dev/null || true
     fi
+    arch_write_chroot_conf "$(arch_conf)" "$CHROOT_CONF" "$CHROOT/var/cache/pacman/pkg/" "$_rd/chroot-pacman.log"
     arch_write_chroot_conf "$(arch_conf)" "$_rd/chroot-inner-pacman.conf" \
       "/var/cache/pacman/pkg/" "/var/log/pacman.log" "/etc/pacman.d/gnupg/"
     $SUDO cp -- "$_rd/chroot-inner-pacman.conf" "$CHROOT/etc/pacman.conf"
@@ -1605,15 +1631,15 @@ arch_compile_restore_helper() {
 
   if [ -z "${CHROOT:-}" ]; then
     _rd=$TMP/restore
-    mkdir -p "$_rd/cache"
+    mkdir -p "$_rd"
     CHROOT_CONF=$_rd/chroot-pacman.conf
-    arch_write_chroot_conf "$(arch_conf)" "$CHROOT_CONF" "$_rd/cache/" "$_rd/chroot-pacman.log"
     CHROOT=$($SUDO mktemp -d /var/tmp/pf-arch-chroot.XXXXXX) ||
       die "could not create compiler chroot in /var/tmp."
     $SUDO chmod 755 "$CHROOT"
     $SUDO mkdir -p "$CHROOT/var/lib/pacman" "$CHROOT/var/cache/pacman/pkg" "$CHROOT/etc" \
       "$CHROOT/etc/pacman.d/gnupg" "$CHROOT/tmp" "$CHROOT/var/log"
     $SUDO chmod 1777 "$CHROOT/tmp"
+    arch_write_chroot_conf "$(arch_conf)" "$CHROOT_CONF" "$CHROOT/var/cache/pacman/pkg/" "$_rd/chroot-pacman.log"
     $SUDO pacman --config "$CHROOT_CONF" --root "$CHROOT" --dbpath "$CHROOT/var/lib/pacman" \
       -Sy </dev/null || die "could not sync minimal compiler chroot databases."
     $SUDO pacman --config "$CHROOT_CONF" --root "$CHROOT" --dbpath "$CHROOT/var/lib/pacman" \

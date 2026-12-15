@@ -1493,7 +1493,9 @@ subprocess.run = _short_pconf_run
         exit_after: dict[str, int],
         always_running: list[str] | None = None,
         systemctl_fail_on: str = "",
+        systemctl_fail_units: list[str] | None = None,
         pgrep_fail_on: dict[str, int] | None = None,
+        ps_rows: list[tuple[str, str]] | None = None,
     ) -> tuple[Path, Path, Path]:
         bin_dir.mkdir(parents=True, exist_ok=True)
         bin_dir.chmod(0o755)
@@ -1530,6 +1532,16 @@ fail_on = {systemctl_fail_on!r}
 if fail_on and args and args[0] == fail_on:
     sys.stderr.write(f"simulated systemctl {{fail_on}} failure\\n")
     sys.exit(1)
+fail_units = {list(systemctl_fail_units or [])!r}
+if (
+    len(args) == 4
+    and args[0].startswith("--machine=")
+    and args[1] == "--user"
+    and args[2] == "stop"
+    and args[3] in fail_units
+):
+    sys.stderr.write(f"Unit {{args[3]}} not loaded.\\n")
+    sys.exit(5)
 sys.exit(0)
 """,
             encoding="utf-8",
@@ -1548,9 +1560,9 @@ with Path({str(events_log)!r}).open("a", encoding="utf-8") as fh:
     fh.write(json.dumps(["loginctl", *args]) + "\\n")
 
 sessions = {{
-    "41": ("tty1", "closing"),
-    "42": ("tty1", "active"),
-    "99": ("pts/0", "active"),
+    "41": ("tty1", "closing", "pf"),
+    "42": ("tty1", "active", "pf"),
+    "99": ("pts/0", "active", "pf"),
 }}
 if args == ["list-sessions", "--no-legend"]:
     print("41 1000 pf seat0 tty1")
@@ -1571,6 +1583,9 @@ if len(args) == 5 and args[0] == "show-session" and args[2] == "-p" and args[4] 
     if prop == "State":
         print(sessions[sid][1])
         sys.exit(0)
+    if prop == "Name":
+        print(sessions[sid][2])
+        sys.exit(0)
 if len(args) == 2 and args[0] == "terminate-session":
     sys.exit(0)
 sys.stderr.write(f"unexpected loginctl args: {{args}}\\n")
@@ -1579,6 +1594,29 @@ sys.exit(99)
             encoding="utf-8",
         )
         loginctl_py.chmod(0o755)
+
+        ps_py = bin_dir / "ps"
+        ps_py.write_text(
+            f"""#!{sys.executable}
+import sys
+
+args = sys.argv[1:]
+rows = {list(ps_rows or [])!r}
+if args == ["-eo", "user:64=,comm="]:
+    for user, comm in rows:
+        print(f"{{user}} {{comm}}")
+    sys.exit(0)
+if args == ["-eo", "user=,comm="]:
+    for user, comm in rows:
+        short = user if len(user) <= 8 else user[:7] + "+"
+        print(f"{{short}} {{comm}}")
+    sys.exit(0)
+sys.stderr.write(f"unexpected ps args: {{args}}\\n")
+sys.exit(2)
+""",
+            encoding="utf-8",
+        )
+        ps_py.chmod(0o755)
 
         pgrep_py = bin_dir / "pgrep"
         pgrep_py.write_text(
@@ -1617,13 +1655,32 @@ sys.exit(1)
         return events_log, sudo_log, sleep_log
 
     def test_stop_and_start_plasma_lifecycle_and_uid_handling(self):
-        # 1) Non-root (including nobody inside UID-0 container): uses sudo -n for privileged ops.
+        expected_user_units = [
+            "graphical-session.target",
+            "plasma-workspace.target",
+            "plasma-workspace-wayland.target",
+            "plasma-workspace-x11.target",
+            "plasma-core.target",
+            "plasma-kwin_wayland.service",
+            "plasma-kwin_x11.service",
+            "plasma-plasmashell.service",
+        ]
+
+        # 1) Non-root (including nobody inside UID-0 container): uses sudo -n for privileged ops,
+        # stops Plasma 6 systemd --user units individually for tty1 and ps owners (including >8-char
+        # usernames without truncation), and continues past unloaded units like plasma-kwin_x11.
         bin_unpriv = self.root / "plasma-bin-unpriv"
         state_unpriv = self.root / "plasma-state-unpriv"
         events_log, sudo_log, sleep_log = self._build_standin_plasma_tools(
             bin_unpriv,
             state_unpriv,
             exit_after={"kwin_wayland": 1, "kwin_x11": 0, "plasmashell": 2},
+            systemctl_fail_units=["plasma-kwin_x11.service"],
+            ps_rows=[
+                ("pf", "kwin_wayland"),
+                ("archlinuxuser", "plasmashell"),
+                ("otheruser", "bash"),
+            ],
         )
         env_unpriv = {"PATH": f"{bin_unpriv}:/usr/bin:/bin"}
         res_stop = self._run("stop-plasma", extra_env=env_unpriv, as_unprivileged=True)
@@ -1638,16 +1695,29 @@ sys.exit(1)
         )
         self.assertNotIn(["loginctl", "terminate-session", "41"], events)
         self.assertNotIn(["loginctl", "terminate-session", "99"], events)
+        for user in ("pf", "archlinuxuser"):
+            for unit in expected_user_units:
+                self.assertIn(
+                    ["systemctl", f"--machine={user}@.host", "--user", "stop", unit],
+                    events,
+                )
+        self.assertFalse(
+            any(ev[:2] == ["systemctl", "--machine=otheruser@.host"] for ev in events),
+            events,
+        )
         self.assertTrue(sleep_log.is_file())
 
-        sudo_calls = [json.loads(ln) for ln in sudo_log.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(
-            sudo_calls,
-            [
-                ["-n", "systemctl", "stop", "getty@tty1.service"],
-                ["-n", "loginctl", "terminate-session", "42"],
+        expected_sudo = [
+            ["-n", "systemctl", "stop", "getty@tty1.service"],
+            ["-n", "loginctl", "terminate-session", "42"],
+            *[
+                ["-n", "systemctl", f"--machine={user}@.host", "--user", "stop", unit]
+                for user in ("pf", "archlinuxuser")
+                for unit in expected_user_units
             ],
-        )
+        ]
+        sudo_calls = [json.loads(ln) for ln in sudo_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(sudo_calls, expected_sudo)
 
         # start-plasma starts getty@tty1.service via sudo -n when non-root.
         res_start = self._run("start-plasma", extra_env=env_unpriv, as_unprivileged=True)
@@ -1667,6 +1737,7 @@ sys.exit(1)
             bin_cur,
             state_cur,
             exit_after={"kwin_wayland": 0, "kwin_x11": 0, "plasmashell": 0},
+            ps_rows=[("pf", "kwin_wayland")],
         )
         env_cur = {"PATH": f"{bin_cur}:/usr/bin:/bin"}
         self.assertEqual(
@@ -1678,6 +1749,10 @@ sys.exit(1)
         cur_events = [json.loads(ln) for ln in ev_cur.read_text(encoding="utf-8").splitlines()]
         self.assertIn(["systemctl", "stop", "getty@tty1.service"], cur_events)
         self.assertIn(["loginctl", "terminate-session", "42"], cur_events)
+        self.assertIn(
+            ["systemctl", "--machine=pf@.host", "--user", "stop", "plasma-plasmashell.service"],
+            cur_events,
+        )
         self.assertIn(["systemctl", "start", "getty@tty1.service"], cur_events)
         if os.geteuid() == 0:
             self.assertFalse(sudo_cur.exists(), "UID 0 should not invoke sudo")
