@@ -2354,6 +2354,7 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
         const char *local_kwin_ver = alpm_pkg_get_version(local_kwin);
         if (alpm_pkg_vercmp(expected_kwin_ver, local_kwin_ver) < 0) {
             fprintf(stderr, "arch-full-restore: unexpected downgrade of 'kwin' (%s -> %s)\n", local_kwin_ver, expected_kwin_ver);
+            exit_code = 3;
             goto cleanup;
         }
     }
