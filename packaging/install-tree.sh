@@ -168,8 +168,8 @@ mkdir -p "$dest/plasma-fusion/config"
 cp -a "$STAGE/.config/." "$dest/plasma-fusion/config/"
 
 # Scripts: per-user setup (tools/device, with the login check in gate/ and the "My previous
-# desktop" generator), the pen defaults (tools/pen) and root setup of the login greeter and the
-# boot splash (tools/system).
+# desktop" generator), the pen defaults (tools/pen) and root setup of the login greeter, the
+# boot splash and the Arch full-restore helper source (tools/system).
 for d in device device/gate pen system; do
   mkdir -p "$dest/plasma-fusion/tools/$d"
   for f in tools/"$d"/*.sh; do
@@ -177,6 +177,7 @@ for d in device device/gate pen system; do
   done
 done
 install -m 0755 tools/device/previous-theme.py "$dest/plasma-fusion/tools/device/"
+install -m 0644 tools/system/arch-full-restore.c "$dest/plasma-fusion/tools/system/"
 # The Plasma series this version was tested with (the login check records no other as tested).
 install -m 0644 packaging/tested-plasma.txt "$dest/plasma-fusion/tested-plasma.txt"
 tr -d '[:space:]' <VERSION >"$dest/plasma-fusion/version"

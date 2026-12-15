@@ -153,16 +153,21 @@ profile_lines() { # KWIN (the installed program's version, or empty)
     # Fedora puts pfN in the release. Arch puts it in pkgver: only strip it for a matching
     # tag and a full set's pkgrel (packaging/arch/full-repo/stamp.sh), never on a guess.
     upstream=${pin%%-*}
+    local confirmed_arch=0
     if (( ${#pins[@]} == 1 && ${#tags[@]} == 1 )) && is_arch_full_pin "$pin" &&
       [ "$tag" = "v${BASH_REMATCH[1]}-pf${BASH_REMATCH[3]}" ]; then
       upstream=${BASH_REMATCH[1]}
+      confirmed_arch=1
     fi
     if [ -n "$1" ] && [ -n "$upstream" ] && [ "$upstream" != "$1" ]; then
       mismatch="  note: the full profile pins KWin $upstream and the installed KWin is $1:"
-      # The installer can restore only Fedora's Copr profile (pin format: check-version.sh).
       if [[ $pin =~ $fedora_pin ]]; then
         echo "$mismatch restore the stock KWin"
         echo "        (install.sh --full-restore) or wait for this Plasma's pinned release"
+      elif [ "$confirmed_arch" = 1 ]; then
+        echo "$mismatch"
+        echo "        check that KWin and Plasma Fusion come from the same full profile set,"
+        echo "        or restore stock KWin (install.sh --full-restore)"
       else
         echo "$mismatch"
         echo "        check that KWin and Plasma Fusion come from the same full profile set"

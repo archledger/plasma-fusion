@@ -27,9 +27,12 @@ fi
 fp=$(gpg --list-keys --with-colons vmtest@example.invalid | awk -F: '/^fpr/ {print $10; exit}')
 gpg --armor --export "$fp" >"$C/test-key.asc"
 echo "$fp" >"$C/test-key.fp"
-debs=("$C"/release/*.deb)
-if [ ${#debs[@]} -gt 0 ]; then
-  (cd "$C/release" && sha256sum -- ./*.deb | sed 's| \./| |' | LC_ALL=C sort -k2 >SHA256SUMS)
+if [ -f "$R/src/tools/system/arch-full-restore.c" ]; then
+  cp "$R/src/tools/system/arch-full-restore.c" "$C/release/"
+fi
+release_files=("$C"/release/*)
+if [ ${#release_files[@]} -gt 0 ]; then
+  (cd "$C/release" && sha256sum -- "${release_files[@]##*/}" | LC_ALL=C sort -k2 >SHA256SUMS)
   gpg --batch --yes --armor --local-user "$fp" --detach-sign -o "$C/release/SHA256SUMS.asc" "$C/release/SHA256SUMS"
 fi
 for f in "$R"/rc/src-arch/plasma-fusion-*.tar.gz; do cp "$f" "$C/arch/"; done

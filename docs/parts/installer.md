@@ -178,14 +178,16 @@ fails:
 1. The installer's restore record, `/var/lib/plasma-fusion/full-restore.txt`, for the way back:
    a `#` line, `system=arch`, `kwin=` the stock `kwin`'s version (empty without one), `key=` and
    `section=` (`added`, or `present` where pacman.conf or the keyring had them before the
-   installer), then `pacman_conf_backup=` (empty when the section was already present or an earlier
-   backup file is gone) and, last, `complete=1` once the profile is installed. A rerun after an
-   interrupted `--full` (a record without `complete=1`) keeps that record's `added` values and,
-   while the section is still present and the backup file exists, writes its backup path right away
-   and seeds the undo command before `pacman-key` runs, so a later key-signing failure never loses
-   the original backup. If the user already ran the printed undo commands, the section is absent
-   again and a rerun creates a fresh backup of the current `/etc/pacman.conf`; a complete record on
-   a system without the full profile is no interrupted run, and the new run records afresh.
+   installer), `section_name=` (`FULL_ARCH_SECTION`) and `key_fp=` (`ARCH_KEY_FP`), then
+   `pacman_conf_backup=` (empty when the section was already present or an earlier backup file is
+   gone) and, last, `complete=1` once the profile is installed. A rerun after an interrupted
+   `--full` (a record without `complete=1`) keeps that record's `added` values (and its recorded
+   `section_name=` / `key_fp=` where the section or key is already present) and, while the section
+   is still present and the backup file exists, writes its backup path right away and seeds the
+   undo command before `pacman-key` runs, so a later key-signing failure never loses the original
+   backup. If the user already ran the printed undo commands, the section is absent again and a
+   rerun creates a fresh backup of the current `/etc/pacman.conf`; a complete record on a system
+   without the full profile is no interrupted run, and the new run records afresh.
 2. The repository's key, checked against its pinned fingerprint before anything (`ARCH_KEY_FP`,
    docs/RELEASING.md): `pacman-key --add -` unless pacman has it, then `--lsign-key` (again where
    pacman had it: a run that stopped after `--add` left it unsigned).
@@ -211,8 +213,8 @@ fails:
    the package's record `/usr/share/plasma-fusion/full-profile` is there), appends `complete=1` and
    prints the warning
    `If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a matching set.`
-   (`FULL_ARCH_WARNING`; the plan says it too), and that the way back to stock KWin arrives before
-   the public Arch release. The per-user step follows as on Fedora.
+   (`FULL_ARCH_WARNING`; the plan says it too), and `--full-restore` to return to stock KWin. The
+   per-user step follows as on Fedora.
 
 `--full` on a machine that has the metapackage says so and changes nothing; `kwin-fusion` without
 the metapackage is refused, naming `sudo pacman -Syu plasma-fusion-full`.
@@ -222,11 +224,78 @@ of `kwin` (`pacman -Qq kwin`; the fork provides `kwin`). There the installer's `
 `profile: full` with the fork's package (`kwin-fusion 6.8.4.pf1-157`), and the session check reads
 the fork's KWin as the one that runs: kwin-fusion carries `pfN` in its pkgver, so `6.8.4.pf1-157`
 counts as the running `6.8.4`. That is the rule `plasma-fusion status` reads the pin with: only a
-full set's pkgrel (101 or more) is read that way, never a guess. `uninstall` and `--full-restore`
-refuse there with exit 3 and change nothing: a safe way back needs a clean build of the seven
-packages on stock KWin, which arrives before the public Arch release of the full profile. Until
-then they print no manual steps, and Fedora's restore never runs on Arch. On a stock Arch machine
-`--full-restore` has nothing to do.
+full set's pkgrel (101 or more) is read that way, never a guess.
+
+`--full-restore` and `uninstall` on a full Arch machine require no `--full-arch` stamp and bypass
+the Plasma-series gate (matching Fedora's recovery guarantee; Fedora's restore never runs on Arch).
+`--dry-run` works anywhere without `sudo`, prints the plan, and exits 0 (when
+`/var/lib/plasma-fusion` is root-only `0700` on a stock system, `--dry-run` notes that `sudo` is
+needed to inspect `full-restore.txt` instead of calling `sudo`). Real runs enforce a strict
+pre-consent and Plasma-stopped boundary:
+
+- **Pre-consent refusals (before `consent()`, `plasma-fusion restore`, and `sudo -v`, exit 3, zero
+  mutations):** refused if invoked from inside a running graphical Plasma session (stopping Plasma
+  from inside the desktop would kill the terminal; run from a TTY or SSH), or on `uninstall`
+  without `--package-only` when `plasma-fusion` is installed (run `plasma-fusion restore`
+  in-session first if desktop settings should be restored, then log out and run `install.sh
+  uninstall --package-only`; `kwin-fusion` alone proceeds directly without `--package-only`).
+- **`XferCommand` refusal:** `libalpm` does not run `XferCommand` wrappers, so configured
+  `XferCommand` is refused with exit 3 before any database or package change (`arch-full-restore.c`
+  checks `pacman-conf XferCommand` as well).
+- **Step 1 (`--full-restore` only, before stopping Plasma or touching the host):** downloads the
+  stock AUR `PKGBUILD` (checking `pkgbase`, all seven `pkgname` entries, and `validpgpkeys` against
+  the pinned release key), bootstraps a disposable clean chroot using only Arch `base` tools
+  (`pacman -r` with the host's non-full repositories in priority order, plus `systemd-nspawn`,
+  a plain `chroot` VFS bind-mount fallback, or user-namespace `chroot` helper; never `devtools`
+  or `arch-install-scripts`), captures sync DB digests and stock `kwin` version (skipping
+  repositories whose `Usage` omits `Install`/`All`) into `build-manifest.tsv`, builds the seven
+  packages, checks that staged `pkgrel <= 99` without `xdata` `set=`, verifies a single non-empty
+  `built-against/navigation` `kwin=` entry against the chroot's stock `kwin`, and compares each
+  staged `pkgver` against the installed full `pkgver` via `vercmp`. If any staged `pkgver` is
+  older, Step 1 refuses with exit 3 before stopping Plasma or refreshing host sync databases.
+- **Single `libalpm` transaction (`tools/system/arch-full-restore.c`):** compiled on demand against
+  the host's `/usr/include` and `/usr/lib` (`cc`/`gcc` on the host, or `gcc --sysroot=/host` inside
+  the chroot with host headers and libraries bind-mounted read-only; source read from
+  `/usr/share/plasma-fusion/tools/system/arch-full-restore.c` or the signed release asset).
+  `pgrep` is required (failing closed with exit 3 if missing or if process inspection fails); if
+  Plasma is running on another VT, `arch_stop_plasma` stops display managers (`getty@tty1.service`
+  on graphical `tty1` sessions too, refusing exit 3 and naming already-stopped units if a unit
+  remains active after `systemctl stop`) and KDE logind sessions and keeps Plasma stopped through
+  swap, verification, and cleanup (refusing exit 3 if still running after 20 s). On
+  `--full-restore`, `pf-arch-restore --mode restore` runs one `libalpm` transaction excluding the
+  full repository: removes `plasma-fusion-full` and `kwin-fusion`, installs stock `kwin` and
+  upgrades installed held `plasma` group members (read from installed `plasma-fusion-full` bounds
+  and conflicts, never pulling in absent members) plus full sysupgrade, and installs the seven
+  staged stock packages. On full-Arch `uninstall`, `pf-arch-restore --mode uninstall` runs one
+  `libalpm` transaction removing `plasma-fusion-full`, `kwin-fusion`, and installed
+  `plasma-fusion*` packages (plus `plasma-fusion-debug`) while installing stock `kwin`, held
+  `plasma` upgrades, and sysupgrade, without building the seven stock AUR packages. Snapshot or
+  repository-order drift detected under the transaction lock makes `pf-arch-restore` exit 4, which
+  `install.sh` maps to exit 3 (refused: no packages changed; earlier steps may have refreshed host
+  sync databases and stopped Plasma).
+- **Step 5 cleanup and recovery:** only after `ALPM_EVENT_TRANSACTION_DONE` and fresh-handle
+  post-commit verification confirm stock `kwin` (and `built-against/navigation` on `--full-restore`)
+  does `install.sh` clean up in order: resolve `section_name=` / `key_fp=` from `full-restore.txt`
+  against live `pacman-conf --repo-list` (with unique-section fallback), capture a `pacman.conf`
+  snapshot and verify repository order, `DBPath`, and `Server` from that same snapshot before
+  removing only the managed `[section]` stanza in-place (atomic replace after verifying remaining
+  repository order, preserving later user edits such as `[multilib]`), inspect `GPGDir` and
+  keyring state with `gpg --with-colons --list-keys` (stopping cleanup on inspection errors instead
+  of treating them as absent) before deleting the managed repository key (`pacman-key --delete`),
+  and delete `pacman_conf_backup` and `full-restore.txt` last. If cleanup stops partway,
+  `full-restore.txt` stays and a retry rechecks stock state (including a single non-empty
+  `built-against/navigation` `kwin=` line) and finishes the remaining cleanup; if `kwin` is missing
+  or partial full packages remain (post-removal commit failure), `--full-restore` and `uninstall`
+  keep `full-restore.txt`, print exact package state and recovery steps, and exit 1 (including
+  instructing the user to inspect `/var/log/pacman.log` and recover stock `kwin` before starting
+  Plasma when neither `plasma-fusion-full` nor `kwin-fusion` remains). Interrupted full-Arch
+  `uninstall` (missing `kwin` while `plasma-fusion` remains, including under a `0700` directory)
+  and readable leftover `full-restore.txt` records route into pending-record handling rather than
+  stock `pacman -Rns`; when a pending record comes from an earlier `--full-restore` (clean stock
+  `kwin` and all seven stock packages installed), `uninstall` refuses with exit 3 so
+  `--full-restore` finishes cleanup first. On a clean stock Arch system with no Arch restore
+  version changes on `--full-restore`, the user runs `plasma-fusion update` in their next Plasma
+  session.
 
 `update` on a full Arch machine is the system's own `sudo pacman -Syu`: the full profile's
 repository moves the set with the whole system, and an AUR helper would install part of that set
@@ -250,14 +319,22 @@ All of them read only, and all come before the question:
   until a release tested with it;
 - for install, update and uninstall: a Plasma session (`XDG_CURRENT_DESKTOP` with KDE, a session
   bus), unless `--package-only`; the running KWin (D-Bus `supportInformation`) the same as the
-  installed one, otherwise "log out and in first";
+  installed one, otherwise "log out and in first". Exception for full-Arch `uninstall` (and
+  pending-record cleanup without `plasma-fusion` installed): `--dry-run` works anywhere without
+  `sudo`, while real runs skip the graphical-session requirement, refuse (exit 3) inside a running
+  graphical Plasma session, and require `--package-only` when `plasma-fusion` is installed;
 - install: Plasma Fusion not installed yet (else "use update"); update: installed; no setup options
   with update (it keeps the user's choices);
 - `--full`: Fedora's Copr channel, a release that stamps the full build (`PF_FULL_FEDORA`), not
   already on the full profile, and no fork KWin without the metapackage; on Arch, the stamp
   (`PF_FULL_ARCH`), the same two states, and the check of the repositories below;
-  `--full-restore` needs no session (it runs no per-user step) and is nothing to do without the
-  full profile;
+  `--full-restore` needs no session on Fedora (it runs no per-user step) and is nothing to do
+  without the full profile; on Arch, `--full-restore` refuses (exit 3) inside a running graphical
+  Plasma session and must run from a TTY or SSH session outside Plasma, and when
+  `plasma-fusion-full` and `kwin-fusion` are absent it is "nothing to do" only when no
+  `system=arch` restore record exists — if `full-restore.txt` (or a `0700` `/var/lib/plasma-fusion`
+  directory) is present, it inspects the record and either finishes pending cleanup or reports a
+  broken missing-`kwin` state with exit 1;
 - the `.deb` channel: the release's `SHA256SUMS` and its signature, then its `.deb` files
   (downloaded into a temporary directory, each against its sum), no downgrade, and apt's dry run of
   their install (below), all before the plan is shown, so `--dry-run` runs them too.
@@ -336,7 +413,7 @@ so it is tried three times, 15 s apart. The boot splash tools wait for dpkg's lo
 |---|---|
 | `install` (default), `update`, `uninstall`, `status` | mode |
 | `--full` | with install: the full profile (Fedora, and Arch, each where the release stamps it; above) |
-| `--full-restore` | back to stock KWin; the seven packages stay (Fedora; on Arch it refuses until stage 2; above) |
+| `--full-restore` | back to stock KWin; the seven packages stay (Fedora, and Arch; above) |
 | `--yes` | no question |
 | `--dry-run` | checks and plan only |
 | `--package-only` | packages only, no session needed; prints `plasma-fusion setup` for each user |
@@ -394,8 +471,10 @@ With `PLASMA_FUSION_DEV=1` an unstamped copy runs with test values: `PLASMA_FUSI
 (`PLASMA_FUSION_DEV_DNF_REPO` a dnf base URL, `_APT_REPO` an apt line, `_AUR_SRC` a directory with a
 PKGBUILD, `_RELEASE_BASE` a release URL), `_ROOT` (a directory with `etc/os-release`), `_TTY` (a
 file the profile question reads its answer from, instead of the terminal), `_KEY`,
-`_KEY_FP` (a test signing key) and `_ARCH_KEY`, `_ARCH_KEY_FP` (a test Arch repository key in
-place of the pinned one). A stamped copy reads none of these.
+`_KEY_FP` (a test signing key), `_ARCH_KEY` and `_ARCH_KEY_FP` (a test Arch repository key in
+place of the pinned one), and the Stage 2 Arch restore test hooks (`_ARCH_BUILD_HOOK`,
+`_ARCH_RESTORE_HELPER`, `_ARCH_RESTORE_SRC`, `_ARCH_PLASMA_CHECK`, `_ARCH_STOP_HOOK`). A stamped
+copy reads none of these.
 
 `tools/tests/installer/run.sh` runs the installer under dash and bash against fake systems (one
 os-release file per system), fake package managers that only log their calls, and a fake release
@@ -415,13 +494,24 @@ with `--full` or `--yes`, on an installed system or `update`, without the full p
 Fedora, or on Arch, 2026-11-15; the pin in the plan's words, with a stock KWin newer or older than
 it, of its own version, with no pin from the stamp and with no KWin to compare, 2026-11-16; the full
 profile on Arch, whose fake pacman answers `-Qq` and resolves a provider (kwin-fusion for kwin):
-the stamp's gate and repository, the derivative's warning, and a full machine's status, session
-check, `uninstall` and `--full-restore`; and `-h` printing the whole header, 2026-12-14; the
-Arch full profile's plan, with no AUR helper, and `--full` on a full Arch machine or with
-`kwin-fusion` alone, 2026-12-14; `update` on a full Arch machine or with `kwin-fusion` alone, its
-plan and its run: `sudo pacman -Syu` with no `--noconfirm`, no AUR helper (also with none
-installed), the warning in the plan and after pacman, also after a pacman that stops (exit 1, no
-per-user update); and a stock Arch machine's update still through yay, 2026-12-14).
+the stamp's gate and repository, the derivative's warning, and a full machine's status and session
+check; and `-h` printing the whole header, 2026-12-14; the Arch full profile's plan, with no AUR
+helper, and `--full` on a full Arch machine or with `kwin-fusion` alone, 2026-12-14; `update` on a
+full Arch machine or with `kwin-fusion` alone, its plan and its run: `sudo pacman -Syu` with no
+`--noconfirm`, no AUR helper (also with none installed), the warning in the plan and after pacman,
+also after a pacman that stops (exit 1, no per-user update), and a stock Arch machine's update
+still through yay, 2026-12-14; and Stage 2 Arch `--full-restore` and `uninstall`: `--dry-run`
+plans without `sudo` including `0700` hidden-record notice, graphical-session and missing
+`--package-only` pre-consent refusals, `kwin-fusion`-alone `uninstall`, `0700` missing-`kwin` and
+unreadable-record recovery, `pkgver` pre-stop refusal, Step 5 in-place section removal preserving
+later user edits, key deletion, record-last deletion, interrupted cleanup retry keeping
+  `section_name`, helper exit 4 mapped to exit 3, interrupted full-Arch `uninstall` recovery
+  (readable and `0700` hidden records, plus exit-3 refusal on pending `--full-restore` cleanup),
+  pre-stop `pgrep` errors and missing `pgrep` refusals, stuck or uninspectable display-manager and
+  `getty@tty1.service` stop refusals naming stopped units, unreadable local `desc` metadata errors,
+  `gpg.conf` invalid-option keyring inspection errors, duplicate/empty `kwin=` entries in
+  `built-against/navigation`, `pacman-conf` `DBPath`/`GPGDir` cleanup refusals, helper exit 3/4
+  uninstall wording, and stamped copies ignoring all `PLASMA_FUSION_DEV_ARCH_*` hooks, 2026-12-15).
 The `packages` workflow runs it with ShellCheck, `dash -n` and `busybox sh -n`.
 
 `tools/tests/packages/arch-full-install.sh` runs `--full` on Arch for real, as root in an
@@ -432,24 +522,43 @@ packages (`mkpkg` and `publish` in `arch-full-lib.sh`); the full set mirrors
 `fixtures/pins-6.8.4.json` (set 157) and is signed with a disposable key that `_ARCH_KEY` and
 `_ARCH_KEY_FP` name. Each check starts from the same system (stock `kwin`, the stock seven and
 `plasma-workspace`; `pacman.conf`, the keyring and the local database from a snapshot): one
-transaction with a `kwin` upgrade pending, with the record, the key's local signature and the
-section first; a held member a series ahead and an unsatisfied dependency refused with nothing
-changed; a system behind upgraded; a conflict print mode cannot see stopping the transaction with
-no package changed and the printed undo commands restoring `pacman.conf` and the keyring; a wrong
-fingerprint, a second key or a keyring without a key of its own refused before `pacman-key`; the
-section's place past `[options]`, a commented-out section and an `Include`, and a first repository
-only an `Include` brings in refused; an existing section kept (without creating a backup), or
-refused with another server, in another place, duplicated or carrying a `SigLevel` line; a rerun
-after a run stopped once the key and section were added, including a `--lsign-key` failure on
-rerun, a fresh `--add` failure (no `--delete` undo), a missing backup file and a rerun after the
-user executed the printed undo commands and edited `pacman.conf`, whose record keeps the right
-backup; a key present before any run recorded as `present` (also past a complete old record); a
-testing repository judged; pacman's lock held by another pacman; a concurrent edit to `pacman.conf`
-during `pacman-key` leaving the user's edit untouched and printing only the key undo;
+transaction with a `kwin` upgrade pending, with the record (`section_name`, `key_fp`), the key's
+local signature and the section first; a held member a series ahead and an unsatisfied dependency
+refused with nothing changed; a system behind upgraded; a conflict print mode cannot see stopping
+the transaction with no package changed and the printed undo commands restoring `pacman.conf` and
+the keyring; a wrong fingerprint, a second key or a keyring without a key of its own refused before
+`pacman-key`; the section's place past `[options]`, a commented-out section and an `Include`, and
+a first repository only an `Include` brings in refused; an existing section kept (without creating
+a backup), or refused with another server, in another place, duplicated or carrying a `SigLevel`
+line; a rerun after a run stopped once the key and section were added, including a `--lsign-key`
+failure on rerun, a fresh `--add` failure (no `--delete` undo), a missing backup file and a rerun
+after the user executed the printed undo commands and edited `pacman.conf`, whose record keeps the
+right backup; a key present before any run recorded as `present` (also past a complete old record);
+a testing repository judged; pacman's lock held by another pacman; a concurrent edit to
+`pacman.conf` during `pacman-key` leaving the user's edit untouched and printing only the key undo;
 `DisableDownloadTimeout` preserved in `scratch.conf` only when configured; and a malformed set
 whose `kwin-fusion` `pkgrel` is below 101 rejected without `complete=1` (16 checks, each under
 dash and sh, with `cmp` shadowed on PATH, 2026-12-14). The `packages` workflow's `arch-full` job
 runs it.
+
+`tools/tests/packages/arch-full-restore.sh` qualifies Stage 2 Arch `--full-restore` and full-Arch
+`uninstall` against real `libalpm` as root in an `archlinux:base` container (19 scenarios under
+both `dash` and `sh`, plus the 7-suite C unit harness `tools/system/tests/arch-full-restore-unit.c`
+compiled under ASan/UBSan and `-DPF_TEST_HOOKS` commit-fault binaries): series-ahead upgrade (6.8
+full to 6.9 stock `[extra]` with dependency/conflict-held `plasma` members and epoch `1:` while
+keeping absent members absent), `[extra-testing]` and `[kde-unstable]` repository priority and
+`[extra]` fallback, pre-stop and under-lock `pkgver` refusals, matching and newer retries, build
+failure leaving host untouched, reordered repositories with identical `.db` digests and snapshot
+drift (helper exit 4 mapped to installer exit 3), missing held targets, prepare conflicts, strict
+prepare verification guards, `-DPF_TEST_HOOKS` commit faults (`PF_TEST_COMMIT_FAULT` set to
+`signal_before_tx` or `signal_before_tx_fileconflicts` in `--full-restore`, and `fail_after_remove`
+plus `drop_done_event` in both `--full-restore` and `uninstall`, with `0700` broken-state retry
+checks on `fail_after_remove` in both modes), failed post-commit checks, interrupted Step 5 key
+deletion and retry, pre-existing `section=present`/`key=present` preservation, single-transaction
+`uninstall --package-only --yes`, `XferCommand` exit-3 refusal, and end-to-end Step 1 `pacman -r`
+(honoring repository `Usage`) + `chroot` `makepkg` (without `devtools`) plus `--sysroot=/host`
+compilation without host `cc`/`gcc` on both `--full-restore` and `uninstall` (2026-12-15). The
+`packages` workflow's `arch-full` job runs it after `arch-full-install.sh`.
 
 The release-test VMs (docs/RELEASING.md) run it for real on Fedora 44, Arch, Ubuntu 26.10, KDE neon
 and Debian testing, with the channels served from the test host.

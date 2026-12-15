@@ -11,7 +11,7 @@
 #   --from-set P              Pin expected starting set P (< R) in update mode
 #   --post-status             Opt-in GitHub commit-status posting (full-profile/arch set=<R>)
 #   --status-url URL          Optional https:// target_url attached to posted commit statuses
-#   --aur-channel public|local  Stock AUR source in switch mode (default: public)
+#   --aur-channel public|local  Stock AUR source in fresh/switch mode (default: public)
 #
 # Results: $PF_VM_HOME/results/NAME-arch-full[-MODE]/
 # Exit codes: 0 pass, 1 lane/post fail, 2 usage/pre-flight.
@@ -191,13 +191,18 @@ if [ "$mode" = update ]; then
   fi
 fi
 
-if [ "$aur_channel_given" = 1 ] && [ "$mode" != switch ]; then
-  die_usage "--aur-channel is valid in switch mode only"
+if [ "$aur_channel_given" = 1 ] && [ "$mode" != fresh ] && [ "$mode" != switch ]; then
+  die_usage "--aur-channel is valid in fresh and switch modes only"
 fi
 case $aur_channel in
   public | local) ;;
   *) die_usage "--aur-channel must be public or local: '$aur_channel'" ;;
 esac
+
+ARCH_KEY_FPR=$(sed -n 's/^[[:space:]]*Arch repository key: `\([A-F0-9]\{40\}\)`.*/\1/p' \
+  "$ROOT/docs/RELEASING.md" | head -n 1)
+[[ $ARCH_KEY_FPR =~ ^[A-F0-9]{40}$ ]] ||
+  die_usage "could not read Arch repository key fingerprint from $ROOT/docs/RELEASING.md"
 
 if [ "$status_url_given" = 1 ]; then
   validate_https_url --status-url "$status_url"
@@ -550,6 +555,196 @@ install_aur_stock() {
   [ "$rc" = 0 ] || { tail -n 30 "$OUT/05-stock-install.log"; return 1; }
 }
 
+arch_upstream_of() {
+  local v=${1#*:}
+  v=${v%-*}
+  if [[ $v =~ ^([0-9]+(\.[0-9]+)*)\.pf[0-9]+$ ]]; then
+    v=${BASH_REMATCH[1]}
+  fi
+  printf '%s\n' "$v"
+}
+
+stage_local_aur_restore() {
+  local aur_cmd
+  aur_cmd='rm -rf ~/aur && mkdir -p ~/aur && cd ~/aur && '
+  aur_cmd+='curl -fsS -O http://10.0.2.2:8088/arch/PKGBUILD && '
+  aur_cmd+='t=$(curl -fsS http://10.0.2.2:8088/arch/ | '
+  aur_cmd+='grep -o "plasma-fusion-[0-9][0-9.A-Za-z_~+-]*\.tar\.gz" | head -n 1) && '
+  aur_cmd+='[ -n "$t" ] && curl -fsS -O "http://10.0.2.2:8088/arch/$t" && '
+  aur_cmd+='sed -i -e "s|^source=.*|source=(\"$t\")|" -e "/^validpgpkeys=/d" PKGBUILD'
+  vm ssh "$name" "$aur_cmd" &&
+    vm ssh "$name" 'cat >~/install-dev.sh' <"$ROOT/scripts/install.sh"
+}
+
+check_policy_section_removed() {
+  local rel=$1 section=$2 target=$3 err='' rc=0
+  err=$(python3 -I - "$OUT/$rel" "$section" "$target" <<'PY' 2>&1
+import json
+import sys
+
+TARGET_REPOS = {
+    "extra": ["core", "extra"],
+    "testing": ["core-testing", "core", "extra-testing", "extra"],
+    "kde-unstable": ["kde-unstable", "core-testing", "core", "extra-testing", "extra"],
+}
+GLOBAL_SIGLEVEL = [
+    "PackageRequired",
+    "PackageTrustedOnly",
+    "DatabaseOptional",
+    "DatabaseTrustedOnly",
+]
+path, section, target = sys.argv[1:4]
+pol = json.loads(open(path, encoding="utf-8").read())
+want_list = TARGET_REPOS[target]
+if pol.get("repo_list") != want_list:
+    raise SystemExit(f"repo_list {pol.get('repo_list')!r} != {want_list!r}")
+if section in pol.get("repo_list", []):
+    raise SystemExit(f"section [{section}] still in repo_list")
+if pol.get("server") != []:
+    raise SystemExit(f"server {pol.get('server')!r} != []")
+if pol.get("global_siglevel") != GLOBAL_SIGLEVEL:
+    raise SystemExit(f"global_siglevel {pol.get('global_siglevel')!r}")
+err_text = pol.get("error") or ""
+if (
+    "pacman-conf --repo-list" in err_text
+    or "pacman-conf SigLevel:" in err_text
+    or "timed out" in err_text
+):
+    raise SystemExit(f"unexpected pacman-conf error: {err_text}")
+PY
+  ) || rc=$?
+  if [ "$rc" = 0 ]; then
+    log "  ok   guest pacman.conf removed [$section] ($target)"
+  else
+    log "  FAIL guest pacman.conf section removal ($rel): $err"
+    bad=1
+  fi
+}
+
+check_stock_seven_packages() {
+  local snap_dir=$1 err='' rc=0
+  err=$(python3 -I - "$OUT/$snap_dir/packages.txt" "$OUT/$snap_dir/xdata.json" <<'PY' 2>&1
+import json
+import sys
+
+SEVEN = (
+    "plasma-fusion",
+    "plasma-fusion-decoration",
+    "plasma-fusion-settings",
+    "plasma-fusion-navigation",
+    "plasma-fusion-quicklook",
+    "plasma-fusion-copytext",
+    "plasma-fusion-style",
+)
+pkgs_path, xdata_path = sys.argv[1:3]
+versions = {}
+for raw in open(pkgs_path, encoding="utf-8"):
+    parts = raw.strip().split()
+    if len(parts) == 2:
+        versions[parts[0]] = parts[1]
+xdata = json.loads(open(xdata_path, encoding="utf-8").read())
+
+missing = [name for name in SEVEN if name not in versions]
+if missing:
+    raise SystemExit(f"missing stock seven package(s): {', '.join(missing)}")
+
+for name in SEVEN:
+    ver = versions[name]
+    pkgrel = ver.rsplit("-", 1)[-1] if "-" in ver else ""
+    rel_parts = pkgrel.split(".")
+    if (
+        not pkgrel
+        or not all(p.isdigit() for p in rel_parts)
+        or int(rel_parts[0]) < 1
+        or int(rel_parts[0]) > 99
+    ):
+        raise SystemExit(f"{name} version {ver!r} has non-stock pkgrel (expected 1..99)")
+    entries = xdata.get(name) or []
+    if any(isinstance(item, str) and item.startswith("set=") for item in entries):
+        raise SystemExit(f"{name} still has set= in %XDATA%: {entries!r}")
+PY
+  ) || rc=$?
+  if [ "$rc" = 0 ]; then
+    log "  ok   all 7 plasma-fusion packages are stock (pkgrel <= 99, no set= %XDATA%)"
+  else
+    log "  FAIL stock seven packages ($snap_dir): $err"
+    bad=1
+  fi
+}
+
+repo_key_state() {
+  vm ssh "$name" "sudo -n true >/dev/null 2>&1 || exit 1; \
+    gpgdir=\$(pacman-conf GPGDir 2>/dev/null) || exit 1; \
+    gpgdir=\$(printf '%s\n' \"\$gpgdir\" | head -n 1); \
+    gpgdir=\${gpgdir:-/etc/pacman.d/gnupg}; \
+    sudo -n sh -c 'test -d \"\$1\" || exit 1; \
+      rc=0; gpg --homedir \"\$1\" --no-permission-warning --no-auto-check-trustdb \
+        --batch --list-keys \"\$2\" >/dev/null 2>&1 || rc=\$?; \
+      case \$rc in 0) echo present ;; 2) echo absent ;; *) exit \$rc ;; esac' \
+      sh \"\$gpgdir\" '$ARCH_KEY_FPR'"
+}
+
+check_repo_key_absent() {
+  local when=$1 key_state
+  key_state=$(repo_key_state) || {
+    log "FAIL: could not inspect pacman keyring ($when)"
+    exit 1
+  }
+  want "repository signing key removed $when" "$key_state" absent
+}
+
+extract_switched_block() {
+  awk '
+    /^  switched off:/ { show = 1 }
+    /^  (queued notification|last runs):/ { show = 0 }
+    show
+  ' "$1"
+}
+
+check_restored_status_common() {
+  local status_log=$1 allow_update_note=${2:-0} others
+  has "status after restore: stock profile" "$status_log" \
+    'profile: stock \(the distribution.s KWin\)'
+  has "status after restore: none of the fork's capabilities" "$status_log" \
+    "capabilities: none of the fork's \(every feature uses its stock fallback\)"
+  hasnot "status after restore: no FULL_ARCH_WARNING" "$status_log" \
+    'Remove plasma-fusion-full\?'
+  hasnot "status after restore: no rebuild hint" "$status_log" \
+    'update or rebuild that package'
+  if [ "$allow_update_note" = 1 ]; then
+    others=$(grep -a '^  note:' "$OUT/$status_log" |
+      grep -a -v -F -x \
+        "  note: run 'plasma-fusion update' to apply this version's settings" || true)
+  else
+    others=$(grep -a '^  note:' "$OUT/$status_log" || true)
+  fi
+  want "status after restore: no note lines" "$others" ""
+}
+
+verify_stock_cleanup() {
+  local snap=$1 conf_rel=$2 when=$3 rec_present
+  want "kwin provider $when" "$(cat "$OUT/$snap/provider.txt")" kwin
+  has "stock kwin installed $when" "$snap/pkg-names.txt" '^kwin$'
+  hasnot "kwin-fusion removed $when" "$snap/pkg-names.txt" '^kwin-fusion$'
+  want "full-profile file removed $when" "$(cat "$OUT/$snap/full-profile.txt")" ""
+  want "no restore record in snapshot $when" "$(cat "$OUT/$snap/restore-record.txt")" ""
+  rec_present=$(vm ssh "$name" \
+    'sudo -n true >/dev/null 2>&1 || exit 1; \
+    sudo -n sh -c "if test -e /var/lib/plasma-fusion/full-restore.txt; then echo present; else echo absent; fi"') || {
+    log "FAIL: could not inspect /var/lib/plasma-fusion/full-restore.txt"
+    exit 1
+  }
+  want "restore record absent $when" "$rec_present" absent
+  vm ssh "$name" 'cat /etc/pacman.conf' >"$OUT/$conf_rel" || {
+    log "FAIL: could not read /etc/pacman.conf $when"
+    exit 1
+  }
+  check_policy_section_removed "$snap/policy.json" "$TARGET_DB" "$TARGET_GUEST_TARGET"
+  hasnot "[$TARGET_DB] section removed from /etc/pacman.conf $when" \
+    "$conf_rel" "^[[:space:]]*\\[$TARGET_DB\\][[:space:]]*$"
+  check_repo_key_absent "$when"
+}
+
 # ---------- VM boot and clean stock base preparation ----------
 
 log "start $name ($LANE_LABEL, $mode, set=$TARGET_SET, $TARGET_KIND/$TARGET_TARGET," \
@@ -600,6 +795,11 @@ vm ssh "$name" 'grep -E "^(PRETTY_NAME|ID)=" /etc/os-release; '\
 'grep -h LookAndFeelPackage ~/.config/kdeglobals 2>/dev/null || true' \
   >"$OUT/01-system.txt" 2>&1 || true
 log "system: $(tr '\n' ' ' <"$OUT/01-system.txt")"
+start_theme=$(vm ssh "$name" \
+  'kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage') || {
+  log "FAIL: could not read starting LookAndFeelPackage"
+  exit 1
+}
 
 want "kwin provider at start" "$(cat "$OUT/01-snap/provider.txt")" kwin
 STOCK_KWIN=$(awk '$1 == "kwin" { print $2; exit }' "$OUT/01-snap/packages.txt")
@@ -877,6 +1077,7 @@ guest kwinlog >"$OUT/25-kwin.log" 2>&1 || {
 }
 hasnot "no script error in KWin's journal" 25-kwin.log 'TypeError|ReferenceError|SyntaxError'
 vm ssh "$name" 'tail -n 5 ~/.local/state/plasma-fusion/gate.log' >"$OUT/26-gate.log" 2>&1 || true
+crashes "on the full profile"
 phase "the full profile's session"
 
 # Step 6: Update check on current set (fresh, switch, live-check; status_armed=1)
@@ -910,49 +1111,237 @@ if [ "$mode" != update ]; then
   phase "the update check"
 fi
 
-# Step 7: C2 SEAM — Stage 1 restore/uninstall exit-3 refusal checks.
-# Plan C stage 2 replaces this block with --full-restore, relogin, stock-KWin fallback checks,
-# and uninstall verification once the clean stock Arch seven-package build ships.
-log "Stage 1 C2 seam: checking --full-restore and uninstall exit-3 refusals"
-fr_rc=0
-insession 'sh ~/install.sh --full-restore --yes' >"$OUT/30-full-restore-refusal.log" 2>&1 ||
-  fr_rc=$?
-want "--full-restore --yes exits 3 (Stage 1 refusal)" "$fr_rc" 3
-hasf "--full-restore refusal prints Nothing was changed" 30-full-restore-refusal.log \
-  'Nothing was changed.'
-capture_snapshot 30-snap "$TARGET_DB"
-vm ssh "$name" 'cat /etc/pacman.conf' >"$OUT/30-pacman.conf" || {
-  log "FAIL: could not read /etc/pacman.conf after --full-restore refusal"
+# Step 7: Full restore (fresh) and package-only uninstall (all modes), keeping status_armed=1.
+if [ "$mode" = fresh ]; then
+  key_before_dry=$(repo_key_state) || {
+    log "FAIL: could not inspect pacman keyring before --full-restore dry run"
+    exit 1
+  }
+  want "repository signing key present before --full-restore dry run" "$key_before_dry" present
+  log "installer: --full-restore --dry-run"
+  fr_dr_rc=0
+  insession 'sh ~/install.sh --full-restore --dry-run' >"$OUT/30-restore-dry-run.log" 2>&1 ||
+    fr_dr_rc=$?
+  log "  rc=$fr_dr_rc $(grep -c . "$OUT/30-restore-dry-run.log") lines"
+  [ "$fr_dr_rc" = 0 ] || {
+    log "FAIL: --full-restore dry run (rc=$fr_dr_rc)"
+    tail -n 30 "$OUT/30-restore-dry-run.log"
+    exit 1
+  }
+  hasf "the --full-restore plan names pf-arch-restore --mode restore" 30-restore-dry-run.log \
+    "pf-arch-restore --mode restore"
+  hasf "the --full-restore plan excludes [$TARGET_DB]" 30-restore-dry-run.log "[$TARGET_DB]"
+  hasf "the --full-restore dry run prints nothing was changed" 30-restore-dry-run.log \
+    "nothing was changed"
+  capture_snapshot 30-dry-snap "$TARGET_DB"
+  vm ssh "$name" 'cat /etc/pacman.conf' >"$OUT/30-dry-pacman.conf" || {
+    log "FAIL: could not read /etc/pacman.conf after --full-restore dry run"
+    exit 1
+  }
+  key_after_dry=$(repo_key_state) || {
+    log "FAIL: could not inspect pacman keyring after --full-restore dry run"
+    exit 1
+  }
+  same "packages unchanged after --full-restore dry run" \
+    30-dry-snap/packages.txt 12-snap/packages.txt
+  same "kwin provider unchanged after --full-restore dry run" \
+    30-dry-snap/provider.txt 12-snap/provider.txt
+  same "pacman.conf unchanged after --full-restore dry run" 30-dry-pacman.conf 12-pacman.conf
+  same "restore record unchanged after --full-restore dry run" \
+    30-dry-snap/restore-record.txt 12-snap/restore-record.txt
+  want "repository signing key unchanged after --full-restore dry run" \
+    "$key_after_dry" "$key_before_dry"
+  phase "the --full-restore dry run"
+
+  log "guest: stop Plasma before --full-restore"
+  ssh_arch_guest stop-plasma || { log "FAIL: could not stop Plasma before --full-restore"; exit 1; }
+
+  fr_rc=0
+  if [ "$aur_channel" = local ]; then
+    log "installer: staging local AUR source for --full-restore --yes"
+    stage_local_aur_restore || { log "FAIL: could not stage local AUR restore source"; exit 1; }
+    pf_ver=$(tr -d '[:space:]' <"$ROOT/VERSION")
+    dev_cmd="env PLASMA_FUSION_DEV=1 PLASMA_FUSION_DEV_VERSION=$pf_ver "
+    dev_cmd+='PLASMA_FUSION_DEV_AUR_SRC=$HOME/aur sh ~/install-dev.sh --full-restore --yes'
+    log "installer: unstamped install-dev.sh --full-restore --yes (pf=$pf_ver)"
+    vm ssh "$name" "$dev_cmd" >"$OUT/31-restore.log" 2>&1 || fr_rc=$?
+  else
+    log "installer: --full-restore --yes"
+    vm ssh "$name" 'sh ~/install.sh --full-restore --yes' >"$OUT/31-restore.log" 2>&1 ||
+      fr_rc=$?
+  fi
+  log "  --full-restore rc=$fr_rc"
+  [ "$fr_rc" = 0 ] || {
+    log "FAIL: --full-restore failed (rc=$fr_rc)"
+    tail -n 30 "$OUT/31-restore.log"
+    exit 1
+  }
+
+  capture_snapshot 32-snap "$TARGET_DB"
+  hasnot "plasma-fusion-full removed after --full-restore" \
+    32-snap/pkg-names.txt '^plasma-fusion-full$'
+  check_stock_seven_packages 32-snap
+  hasf "AUR rebuild hook restored" 32-snap/rebuild-files.txt \
+    '/usr/share/libalpm/hooks/plasma-fusion-rebuild.hook'
+  hasf "AUR rebuild script restored" 32-snap/rebuild-files.txt \
+    '/usr/share/libalpm/scripts/plasma-fusion-rebuild'
+  restored_kwin=$(awk '$1 == "kwin" { print $2; exit }' "$OUT/32-snap/packages.txt")
+  restored_up=$(arch_upstream_of "$restored_kwin")
+  fork_up=$(arch_upstream_of "$TARGET_KWIN_VERSION")
+  vm ssh "$name" 'cat /usr/share/plasma-fusion/built-against/navigation 2>/dev/null || true' \
+    >"$OUT/32-nav-built.txt" || {
+    log "FAIL: could not read built-against/navigation after --full-restore"
+    exit 1
+  }
+  hasline "built-against/navigation matches restored stock kwin ($restored_up)" \
+    32-nav-built.txt "kwin=$restored_up"
+  verify_stock_cleanup 32-snap 32-pacman.conf "after --full-restore"
+  phase "the stock KWin packages after --full-restore"
+
+  log "guest: start Plasma after --full-restore"
+  ssh_arch_guest start-plasma || {
+    log "FAIL: could not start Plasma after --full-restore"
+    exit 1
+  }
+  wait_plasma
+  shot 40-restored-desktop || {
+    log "FAIL: could not capture restored desktop screenshot"
+    exit 1
+  }
+  status 41-status.log
+  restored_pf=$(awk '$1 == "plasma-fusion" { print $2; exit }' "$OUT/32-snap/packages.txt")
+  restored_pf_up=$(arch_upstream_of "$restored_pf")
+  setup_ver=$(vm ssh "$name" \
+    'f=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion/setup-version
+     [ -r "$f" ] && cat "$f"') || {
+    log "FAIL: could not read guest setup-version after --full-restore"
+    exit 1
+  }
+  setup_ver=${setup_ver%%$'\n'*}
+  allow_update_note=0
+  if [ -n "$restored_pf_up" ] && [ "$setup_ver" != "$restored_pf_up" ]; then
+    allow_update_note=1
+  fi
+  check_restored_status_common 41-status.log "$allow_update_note"
+  switched=$(extract_switched_block "$OUT/41-status.log") || {
+    log "FAIL: could not read the login check's status (41-status.log)"
+    exit 1
+  }
+  if [ "$fork_up" != "$restored_up" ]; then
+    if grep -a -q '^  switched off:$' <<<"$switched" &&
+      grep -a -q $'^    navigation\t.*\tkey\tkwinrc\tPlugins\tplasmafusion_navigationEnabled\t=true\t=false\t' \
+        <<<"$switched"; then
+      log "  ok   safe mode active before plasma-fusion update"
+    else
+      log "  FAIL safe mode active before plasma-fusion update ('$switched')"
+      bad=1
+    fi
+    navigation=$(guest navigation) || {
+      log "FAIL: could not check navigation after the restore"
+      exit 1
+    }
+    want "navigation after the restore" "$navigation" "enabled=false loaded=false"
+    phase "safe mode on stock KWin before plasma-fusion update"
+  else
+    want "the login check switched nothing off" "$switched" "  switched off: nothing"
+  fi
+  if [ "$fork_up" != "$restored_up" ] || [ "$allow_update_note" = 1 ]; then
+    log "installer: plasma-fusion update after restore (kwin $fork_up -> $restored_up," \
+      "setup $setup_ver -> $restored_pf_up)"
+    insession 'plasma-fusion update' >"$OUT/41-user-update.log" 2>&1 || {
+      log "FAIL: plasma-fusion update failed after --full-restore"
+      tail -n 30 "$OUT/41-user-update.log"
+      exit 1
+    }
+    relogin
+    shot 41-restored-updated || {
+      log "FAIL: could not capture updated restored desktop screenshot"
+      exit 1
+    }
+    status 41-status-updated.log
+    check_restored_status_common 41-status-updated.log 0
+    switched=$(extract_switched_block "$OUT/41-status-updated.log") || {
+      log "FAIL: could not read the login check's status (41-status-updated.log)"
+      exit 1
+    }
+    want "the login check switched nothing off" "$switched" "  switched off: nothing"
+  fi
+  vm ssh "$name" 'grep -h LookAndFeelPackage ~/.config/kdeglobals 2>/dev/null || true' \
+    >"$OUT/41-theme.txt" || {
+    log "FAIL: could not read theme config after --full-restore"
+    exit 1
+  }
+  has "the session is still Plasma Fusion's" 41-theme.txt 'org\.plasmafusion\.'
+  phase "status after the restore"
+
+  log "the features' fallbacks on stock KWin"
+  kwinlog 42-kwin.log
+  idle_msg='plasmafusion-navigation: compositor lacks offscreen opacity capability version 1;'
+  idle_msg="$idle_msg the effect stays idle"
+  has "navigation: the effect stays idle and says why" 42-kwin.log "$idle_msg"
+  hasnot "navigation: nothing follows the gesture lock" 42-kwin.log \
+    'plasmafusion-navigation: gesture lock'
+  switcher 43-stock
+  tiler 44-stock
+  refusal='tiling: the native facade is not available; the tiler needs the fork'
+  has "the tiler: refused, it needs the fork" 44-stock-tiler.log "$refusal"
+  hasnot "the tiler: no session on stock KWin" 44-stock-tiler.log 'tiling: on \('
+  guest close
+  guest kwinlog >"$OUT/45-kwin.log" 2>&1 || {
+    log "FAIL: the journal of the session's KWin could not be read (45-kwin.log)"
+    exit 1
+  }
+  has "the session's KWin journal records idle navigation" 45-kwin.log "$idle_msg"
+  hasnot "no script error in KWin's journal" 45-kwin.log 'TypeError|ReferenceError|SyntaxError'
+  crashes "after the restore"
+  phase "Plasma Fusion on stock KWin after the restore"
+fi
+
+log "user settings: plasma-fusion restore"
+insession 'plasma-fusion restore' >"$OUT/50-user-restore.log" 2>&1 || {
+  log "FAIL: plasma-fusion restore failed"
+  tail -n 30 "$OUT/50-user-restore.log"
   exit 1
 }
-same "packages unchanged after --full-restore refusal" 30-snap/packages.txt 12-snap/packages.txt
-same "kwin provider unchanged after --full-restore refusal" \
-  30-snap/provider.txt 12-snap/provider.txt
-same "full-profile unchanged after --full-restore refusal" \
-  30-snap/full-profile.txt 12-snap/full-profile.txt
-same "pacman.conf unchanged after --full-restore refusal" 30-pacman.conf 12-pacman.conf
-same "restore record unchanged after --full-restore refusal" \
-  30-snap/restore-record.txt 12-snap/restore-record.txt
 
+log "guest: stop Plasma before uninstall --package-only --yes"
+ssh_arch_guest stop-plasma || {
+  log "FAIL: could not stop Plasma before uninstall"
+  exit 1
+}
+
+log "installer: uninstall --package-only --yes"
 un_rc=0
-insession 'sh ~/install.sh uninstall --yes' >"$OUT/31-uninstall-refusal.log" 2>&1 || un_rc=$?
-want "uninstall --yes exits 3 (Stage 1 refusal)" "$un_rc" 3
-hasf "uninstall refusal prints Nothing was changed" 31-uninstall-refusal.log \
-  'Nothing was changed.'
-capture_snapshot 31-snap "$TARGET_DB"
-vm ssh "$name" 'cat /etc/pacman.conf' >"$OUT/31-pacman.conf" || {
-  log "FAIL: could not read /etc/pacman.conf after uninstall refusal"
+vm ssh "$name" 'sh ~/install.sh uninstall --package-only --yes' >"$OUT/51-uninstall.log" 2>&1 ||
+  un_rc=$?
+log "  uninstall rc=$un_rc"
+[ "$un_rc" = 0 ] || {
+  log "FAIL: uninstall --package-only --yes failed (rc=$un_rc)"
+  tail -n 30 "$OUT/51-uninstall.log"
   exit 1
 }
-same "packages unchanged after uninstall refusal" 31-snap/packages.txt 12-snap/packages.txt
-same "kwin provider unchanged after uninstall refusal" 31-snap/provider.txt 12-snap/provider.txt
-same "full-profile unchanged after uninstall refusal" \
-  31-snap/full-profile.txt 12-snap/full-profile.txt
-same "pacman.conf unchanged after uninstall refusal" 31-pacman.conf 12-pacman.conf
-same "restore record unchanged after uninstall refusal" \
-  31-snap/restore-record.txt 12-snap/restore-record.txt
-phase "the Stage 1 restore and uninstall refusals"
 
-# Step 8: Crash gate (status_armed=1)
-crashes "on the full profile"
-phase "the final crash gate"
+capture_snapshot 52-snap "$TARGET_DB"
+hasnot "no plasma-fusion packages after uninstall" 52-snap/pkg-names.txt '^plasma-fusion'
+verify_stock_cleanup 52-snap 52-pacman.conf "after uninstall"
+
+log "guest: start Plasma after uninstall"
+ssh_arch_guest start-plasma || {
+  log "FAIL: could not start Plasma after uninstall"
+  exit 1
+}
+wait_plasma
+shot 53-after-uninstall || {
+  log "FAIL: could not capture post-uninstall screenshot"
+  exit 1
+}
+final_theme=$(vm ssh "$name" \
+  'kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage') || {
+  log "FAIL: could not read LookAndFeelPackage after uninstall"
+  exit 1
+}
+printf 'LookAndFeelPackage=%s\n' "$final_theme" >"$OUT/53-theme.txt"
+hasnot "no Plasma Fusion theme left after uninstall" 53-theme.txt 'org\.plasmafusion\.'
+want "the previous desktop is back" "$final_theme" "$start_theme"
+crashes "after the uninstall"
+phase "the uninstall"

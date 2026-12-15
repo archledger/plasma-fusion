@@ -31,11 +31,12 @@ tests check the Copr project it is given (the live one by default, a candidate's
 issue #178) and that the lock check leaves out that project's repository by its exact id."""
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 # The VM: what is installed (stock, six, full, restored, gone) and which KWin the session runs
@@ -1569,6 +1570,41 @@ on_cleanup_status() {{ echo "hook:$1" >>"$OUT/steps.log"; }}
                 (out_dir / "steps.log").read_text(),
             )
             self.assertFalse((home / "ssh-log").exists())
+
+    def test_clean_lane_env_strips_inherited_post_status_and_preserves_overrides(self):
+        inherited = {
+            "PF_POST_STATUS": "1",
+            "PF_STATUS_KWIN_COMMIT": KWIN_SHA,
+            "PF_STATUS_PF_COMMIT": PF_SHA,
+            "PF_STATUS_URL": "https://example.invalid/run/1",
+            "PF_PUBLIC": "1",
+            "FAKE_STOCK": "9.9.9-1.fc44",
+            "GH_FAIL_STATUS": "1",
+            "UNRELATED_ENV": "keep-me",
+        }
+        with mock.patch.dict(os.environ, inherited, clear=False):
+            stripped = _clean_lane_env()
+            self.assertNotIn("PF_POST_STATUS", stripped)
+            self.assertNotIn("PF_STATUS_KWIN_COMMIT", stripped)
+            self.assertNotIn("PF_STATUS_PF_COMMIT", stripped)
+            self.assertNotIn("PF_STATUS_URL", stripped)
+            self.assertNotIn("PF_PUBLIC", stripped)
+            self.assertNotIn("FAKE_STOCK", stripped)
+            self.assertNotIn("GH_FAIL_STATUS", stripped)
+            self.assertEqual(stripped["UNRELATED_ENV"], "keep-me")
+
+            preserved = _clean_lane_env(
+                {
+                    "PF_POST_STATUS": "1",
+                    "PF_STATUS_KWIN_COMMIT": PF_SHA,
+                    "FAKE_STOCK": "6.8.3-1.fc44",
+                },
+                PF_PUBLIC="",
+            )
+            self.assertEqual(preserved["PF_POST_STATUS"], "1")
+            self.assertEqual(preserved["PF_STATUS_KWIN_COMMIT"], PF_SHA)
+            self.assertEqual(preserved["FAKE_STOCK"], "6.8.3-1.fc44")
+            self.assertEqual(preserved["PF_PUBLIC"], "")
 
 
 if __name__ == "__main__":

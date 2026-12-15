@@ -326,7 +326,10 @@ sys.exit(99)
 
 
 def _build_standin_sudo(
-    bin_dir: Path, log_path: Path, privileged_files: dict[str, str]
+    bin_dir: Path,
+    log_path: Path,
+    privileged_files: dict[str, str],
+    allow_exec: tuple[str, ...] = (),
 ) -> None:
     sudo_py = bin_dir / "sudo"
     sudo_py.write_text(
@@ -344,6 +347,10 @@ if not args or args[0] != "-n":
     sys.stderr.write("standin sudo requires -n\\n")
     sys.exit(1)
 cmd = args[1:]
+allowed_exec = {allow_exec!r}
+if cmd and cmd[0] in allowed_exec:
+    res = subprocess.run([str(Path(__file__).resolve().parent / cmd[0]), *cmd[1:]])
+    sys.exit(res.returncode)
 root_files = {privileged_files!r}
 if len(cmd) >= 2 and cmd[0] == "cat":
     target = cmd[-1]
@@ -1478,6 +1485,269 @@ subprocess.run = _short_pconf_run
             "pacman-log-since", "0", str(missing_nested), extra_env=env, as_unprivileged=True
         )
         self.assertNotEqual(r_miss_since.returncode, 0)
+
+    def _build_standin_plasma_tools(
+        self,
+        bin_dir: Path,
+        state_dir: Path,
+        exit_after: dict[str, int],
+        always_running: list[str] | None = None,
+        systemctl_fail_on: str = "",
+        pgrep_fail_on: dict[str, int] | None = None,
+    ) -> tuple[Path, Path, Path]:
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        bin_dir.chmod(0o755)
+        state_dir.mkdir(parents=True, exist_ok=True)
+        state_dir.chmod(0o777)
+        events_log = state_dir / "events.jsonl"
+        sudo_log = state_dir / "sudo.jsonl"
+        sleep_log = state_dir / "sleep.log"
+        pgrep_state = state_dir / "pgrep-state.json"
+        pgrep_state.write_text(
+            json.dumps({
+                "polls": {},
+                "exit_after": exit_after,
+                "always_running": always_running or [],
+                "fail_on": pgrep_fail_on or {},
+            }),
+            encoding="utf-8",
+        )
+        pgrep_state.chmod(0o666)
+
+        _build_standin_sudo(bin_dir, sudo_log, {}, allow_exec=("systemctl", "loginctl"))
+
+        systemctl_py = bin_dir / "systemctl"
+        systemctl_py.write_text(
+            f"""#!{sys.executable}
+import json
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with Path({str(events_log)!r}).open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps(["systemctl", *args]) + "\\n")
+fail_on = {systemctl_fail_on!r}
+if fail_on and args and args[0] == fail_on:
+    sys.stderr.write(f"simulated systemctl {{fail_on}} failure\\n")
+    sys.exit(1)
+sys.exit(0)
+""",
+            encoding="utf-8",
+        )
+        systemctl_py.chmod(0o755)
+
+        loginctl_py = bin_dir / "loginctl"
+        loginctl_py.write_text(
+            f"""#!{sys.executable}
+import json
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with Path({str(events_log)!r}).open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps(["loginctl", *args]) + "\\n")
+
+sessions = {{
+    "41": ("tty1", "closing"),
+    "42": ("tty1", "active"),
+    "99": ("pts/0", "active"),
+}}
+if args == ["list-sessions", "--no-legend"]:
+    print("41 1000 pf seat0 tty1")
+    print("42 1000 pf seat0 tty1")
+    print("99 1000 pf seat0 pts/0")
+    sys.exit(0)
+if len(args) == 4 and args[0] == "show-session" and args[2] == "-p" and args[3] == "--value":
+    sid = args[1]
+    sys.exit(1) if sid not in sessions else None
+    sys.exit(2)
+if len(args) == 5 and args[0] == "show-session" and args[2] == "-p" and args[4] == "--value":
+    sid, prop = args[1], args[3]
+    if sid not in sessions:
+        sys.exit(1)
+    if prop == "TTY":
+        print(sessions[sid][0])
+        sys.exit(0)
+    if prop == "State":
+        print(sessions[sid][1])
+        sys.exit(0)
+if len(args) == 2 and args[0] == "terminate-session":
+    sys.exit(0)
+sys.stderr.write(f"unexpected loginctl args: {{args}}\\n")
+sys.exit(99)
+""",
+            encoding="utf-8",
+        )
+        loginctl_py.chmod(0o755)
+
+        pgrep_py = bin_dir / "pgrep"
+        pgrep_py.write_text(
+            f"""#!{sys.executable}
+import json
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+if len(args) != 2 or args[0] != "-x":
+    sys.stderr.write(f"unexpected pgrep args: {{args}}\\n")
+    sys.exit(2)
+proc = args[1]
+state_path = Path({str(pgrep_state)!r})
+data = json.loads(state_path.read_text(encoding="utf-8"))
+count = int(data["polls"].get(proc, 0)) + 1
+data["polls"][proc] = count
+state_path.write_text(json.dumps(data), encoding="utf-8")
+if proc in data.get("fail_on", {{}}):
+    sys.exit(int(data["fail_on"][proc]))
+if proc in data["always_running"] or count <= int(data["exit_after"].get(proc, 0)):
+    sys.exit(0)
+sys.exit(1)
+""",
+            encoding="utf-8",
+        )
+        pgrep_py.chmod(0o755)
+
+        sleep_sh = bin_dir / "sleep"
+        sleep_sh.write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "$1" >> {str(sleep_log)!r}\nexit 0\n',
+            encoding="utf-8",
+        )
+        sleep_sh.chmod(0o755)
+        self._ensure_traversable(bin_dir)
+        return events_log, sudo_log, sleep_log
+
+    def test_stop_and_start_plasma_lifecycle_and_uid_handling(self):
+        # 1) Non-root (including nobody inside UID-0 container): uses sudo -n for privileged ops.
+        bin_unpriv = self.root / "plasma-bin-unpriv"
+        state_unpriv = self.root / "plasma-state-unpriv"
+        events_log, sudo_log, sleep_log = self._build_standin_plasma_tools(
+            bin_unpriv,
+            state_unpriv,
+            exit_after={"kwin_wayland": 1, "kwin_x11": 0, "plasmashell": 2},
+        )
+        env_unpriv = {"PATH": f"{bin_unpriv}:/usr/bin:/bin"}
+        res_stop = self._run("stop-plasma", extra_env=env_unpriv, as_unprivileged=True)
+        self.assertEqual(res_stop.returncode, 0, res_stop.stderr + res_stop.stdout)
+
+        events = [json.loads(ln) for ln in events_log.read_text(encoding="utf-8").splitlines()]
+        self.assertIn(["systemctl", "stop", "getty@tty1.service"], events)
+        self.assertIn(["loginctl", "terminate-session", "42"], events)
+        self.assertLess(
+            events.index(["systemctl", "stop", "getty@tty1.service"]),
+            events.index(["loginctl", "terminate-session", "42"]),
+        )
+        self.assertNotIn(["loginctl", "terminate-session", "41"], events)
+        self.assertNotIn(["loginctl", "terminate-session", "99"], events)
+        self.assertTrue(sleep_log.is_file())
+
+        sudo_calls = [json.loads(ln) for ln in sudo_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(
+            sudo_calls,
+            [
+                ["-n", "systemctl", "stop", "getty@tty1.service"],
+                ["-n", "loginctl", "terminate-session", "42"],
+            ],
+        )
+
+        # start-plasma starts getty@tty1.service via sudo -n when non-root.
+        res_start = self._run("start-plasma", extra_env=env_unpriv, as_unprivileged=True)
+        self.assertEqual(res_start.returncode, 0, res_start.stderr + res_start.stdout)
+        sudo_calls_after = [
+            json.loads(ln) for ln in sudo_log.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertEqual(
+            sudo_calls_after[-1],
+            ["-n", "systemctl", "start", "getty@tty1.service"],
+        )
+
+        # 2) Direct invocation (UID 0 in container omits sudo; non-root host uses sudo -n).
+        bin_cur = self.root / "plasma-bin-cur"
+        state_cur = self.root / "plasma-state-cur"
+        ev_cur, sudo_cur, _ = self._build_standin_plasma_tools(
+            bin_cur,
+            state_cur,
+            exit_after={"kwin_wayland": 0, "kwin_x11": 0, "plasmashell": 0},
+        )
+        env_cur = {"PATH": f"{bin_cur}:/usr/bin:/bin"}
+        self.assertEqual(
+            self._run("stop-plasma", extra_env=env_cur).returncode, 0
+        )
+        self.assertEqual(
+            self._run("start-plasma", extra_env=env_cur).returncode, 0
+        )
+        cur_events = [json.loads(ln) for ln in ev_cur.read_text(encoding="utf-8").splitlines()]
+        self.assertIn(["systemctl", "stop", "getty@tty1.service"], cur_events)
+        self.assertIn(["loginctl", "terminate-session", "42"], cur_events)
+        self.assertIn(["systemctl", "start", "getty@tty1.service"], cur_events)
+        if os.geteuid() == 0:
+            self.assertFalse(sudo_cur.exists(), "UID 0 should not invoke sudo")
+        else:
+            self.assertTrue(sudo_cur.is_file())
+
+    def test_stop_plasma_timeout_and_arg_validation(self):
+        for proc_name in ("kwin_wayland", "kwin_x11", "plasmashell"):
+            with self.subTest(stuck_proc=proc_name):
+                bin_to = self.root / f"plasma-bin-to-{proc_name}"
+                state_to = self.root / f"plasma-state-to-{proc_name}"
+                _, _, sleep_log = self._build_standin_plasma_tools(
+                    bin_to,
+                    state_to,
+                    exit_after={},
+                    always_running=[proc_name],
+                )
+                res_to = self._run(
+                    "stop-plasma",
+                    extra_env={"PATH": f"{bin_to}:/usr/bin:/bin"},
+                    as_unprivileged=True,
+                )
+                self.assertEqual(res_to.returncode, 1, res_to.stderr + res_to.stdout)
+                self.assertIn("30", res_to.stderr)
+                ticks = sleep_log.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(ticks), 60, ticks)
+                self.assertTrue(all(t == "0.5" for t in ticks), ticks)
+
+        # Runtime errors from pgrep (exit >= 2) propagate instead of reading as "not running".
+        for proc_name in ("kwin_wayland", "kwin_x11", "plasmashell"):
+            with self.subTest(pgrep_error_proc=proc_name):
+                bin_err = self.root / f"plasma-bin-pgrep-err-{proc_name}"
+                state_err = self.root / f"plasma-state-pgrep-err-{proc_name}"
+                _, _, sleep_log_err = self._build_standin_plasma_tools(
+                    bin_err,
+                    state_err,
+                    exit_after={},
+                    pgrep_fail_on={proc_name: 2},
+                )
+                res_pe = self._run(
+                    "stop-plasma",
+                    extra_env={"PATH": f"{bin_err}:/usr/bin:/bin"},
+                    as_unprivileged=True,
+                )
+                self.assertEqual(res_pe.returncode, 1, res_pe.stderr + res_pe.stdout)
+                self.assertIn(f"pgrep -x {proc_name} failed (exit 2)", res_pe.stderr)
+                self.assertFalse(sleep_log_err.exists())
+
+        # Argument validation: extra args rejected with exit 2.
+        for subcmd in ("stop-plasma", "start-plasma"):
+            with self.subTest(extra_arg=subcmd):
+                res_bad = self._run(subcmd, "extra")
+                self.assertEqual(res_bad.returncode, 2, res_bad.stderr)
+
+        # Failure from systemctl stop/start propagates non-zero.
+        bin_fail = self.root / "plasma-bin-fail"
+        state_fail = self.root / "plasma-state-fail"
+        self._build_standin_plasma_tools(
+            bin_fail,
+            state_fail,
+            exit_after={},
+            systemctl_fail_on="start",
+        )
+        res_sf = self._run(
+            "start-plasma",
+            extra_env={"PATH": f"{bin_fail}:/usr/bin:/bin"},
+            as_unprivileged=True,
+        )
+        self.assertEqual(res_sf.returncode, 1, res_sf.stderr + res_sf.stdout)
+        self.assertIn("simulated systemctl start failure", res_sf.stderr)
 
 
 if __name__ == "__main__":
