@@ -60,6 +60,7 @@ var keyboard = "M3 7h18v10H3zM7 11h.01M11 11h.01M15 11h.01M8 14h8";
 var more = "M5 12h.01M12 12h.01M19 12h.01";
 var wired = "M9 3h6v5H9zM12 8v5M6 13h12M6 13v4M18 13v4M4 17h4v4H4zM16 17h4v4h-4z";
 var airplane = "M12 3c1 0 1.5 1 1.5 2v4.5L21 14v2l-7.5-2.5V18l2 1.5V21L12 20l-3.5 1v-1.5l2-1.5v-4.5L3 16v-2l7.5-4.5V5c0-1 .5-2 1.5-2z";
+var shield = "M12 3l7 3v5.5c0 4.5-3 8-7 9.5-4-1.5-7-5-7-9.5V6z";
 var plus = "M12 5v14M5 12h14";
 var headphones = "M4 15v-3a8 8 0 0 1 16 0v3M4 15a2 2 0 0 1 2-2h1v7H6a2 2 0 0 1-2-2zM20 15a2 2 0 0 0-2-2h-1v7h1a2 2 0 0 0 2-2z";
 var microphone = "M9 4a3 3 0 0 1 6 0v8a3 3 0 0 1-6 0zM6 10v2a6 6 0 0 0 12 0v-2M12 18v4M8 22h8";

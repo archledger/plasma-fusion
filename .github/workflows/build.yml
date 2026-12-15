@@ -319,6 +319,12 @@ jobs:
           dnf install -y -q python3-dbusmock
           QT_QPA_PLATFORM=offscreen python3 packages/plasmoids/org.plasmafusion.quicksettings/tests/network_ap_test.py "$RUNNER_TEMP/qs-stage"
 
+      - name: Quick settings VPN status indicator (native plasma-nm, private buses)
+        # Uses python3-dbusmock installed above and the staged quick settings tree.
+        run: |
+          set -euo pipefail
+          QT_QPA_PLATFORM=offscreen python3 packages/plasmoids/org.plasmafusion.quicksettings/tests/vpn_indicator_test.py "$RUNNER_TEMP/qs-stage"
+
       - name: Quick settings tile editing (staged QML on the real backend, offscreen Qt)
         run: |
           set -euo pipefail

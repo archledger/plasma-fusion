@@ -4,8 +4,10 @@
 import QtQuick
 import org.kde.kitemmodels as KItemModels
 import org.kde.plasma.networkmanagement as PlasmaNM
+import org.kde.plasma.workspace.dbus as DBus
 
 import "../global"
+import "../../code/network.js" as NetLogic
 
 // NetworkManager state through plasma-nm's QML module (same objects the
 // stock Networks applet uses).
@@ -32,6 +34,8 @@ Item {
             if (previous) {
                 previous.destroy();
             }
+            clearDeviceTypeCache();
+            syncActiveConnections();
         }
     }
 
@@ -47,48 +51,20 @@ Item {
     readonly property bool connecting: connectionIcon.connecting
     readonly property string iconName: connectionIcon.connectionIcon
 
+    property bool activeVpnRow: false
+    property string vpnName: ""
+    property var activeNonVpnRows: []
+    readonly property bool vpnActive: activeVpnRow || NetLogic.isLocked(iconName)
+
+    readonly property var status: NetLogic.classify(
+        iconName, airplane, wifiDevice, wifiEnabled,
+        activeNonVpnRows, hotspotActive, hotspotName
+    )
     // "wifi", "wired", "mobile", "airplane", "wifi-off", "wifi-idle" or "none"
-    readonly property string kind: {
-        const name = iconName;
-        if (airplane || name.startsWith("network-flightmode")) {
-            return "airplane";
-        }
-        if (name.startsWith("network-wired-activated") || name.startsWith("network-vpn")) {
-            return "wired";
-        }
-        if (name.startsWith("network-mobile") && name !== "network-mobile-available") {
-            return "mobile";
-        }
-        if (/^network-wireless-\d+/.test(name)) {
-            return "wifi";
-        }
-        if (wifiDevice && !wifiEnabled) {
-            return "wifi-off";
-        }
-        if (wifiDevice) {
-            return "wifi-idle";
-        }
-        return "none";
-    }
+    readonly property string kind: status.kind
     // Signal bars 1..4 for the connected Wi-Fi network.
-    readonly property int level: {
-        const m = /^network-wireless-(\d+)/.exec(iconName);
-        if (!m) {
-            return 0;
-        }
-        const s = Number(m[1]);
-        if (s >= 80) {
-            return 4;
-        }
-        if (s >= 60) {
-            return 3;
-        }
-        if (s >= 40) {
-            return 2;
-        }
-        return 1;
-    }
-    readonly property bool limited: iconName.indexOf("limited") !== -1
+    readonly property int level: status.level
+    readonly property bool limited: status.limited
 
     // One network-wide explanation, not a claim about an activation. The reader never requests a
     // connectivity check and invalidates its snapshot whenever this page closes.
@@ -159,7 +135,12 @@ Item {
         refreshHotspotSettings();
         return true;
     }
-    Component.onCompleted: refreshHotspotSettings()
+    readonly property var life: QtObject { property bool alive: true }
+    Component.onCompleted: {
+        refreshHotspotSettings();
+        syncActiveConnections();
+    }
+    Component.onDestruction: life.alive = false
 
     // As the stock Networks widget: plasma-nm's setting, and its handler switches Wi-Fi and mobile
     // data off. Bluetooth is Backend.qml's, over BlueZ itself (the handler's own airplane step
@@ -271,6 +252,10 @@ Item {
     }
     PlasmaNM.AvailableDevices {
         id: availableDevices
+        onWiredDeviceAvailableChanged: {
+            net.clearDeviceTypeCache();
+            net.syncActiveConnections();
+        }
     }
     PlasmaNM.WirelessStatus {
         id: wirelessStatus
@@ -310,12 +295,130 @@ Item {
     readonly property int nameRole: appletModel.KItemModels.KRoleNames.role("Name")
     readonly property int ssidRole: appletModel.KItemModels.KRoleNames.role("Ssid")
     readonly property int iconRole: appletModel.KItemModels.KRoleNames.role("ConnectionIcon")
+    readonly property int signalRole: appletModel.KItemModels.KRoleNames.role("Signal")
+    readonly property int devicePathRole: appletModel.KItemModels.KRoleNames.role("DevicePath")
+
+    // Verified NetworkManager DeviceType per active Wired-typed DevicePath (1 = Ethernet).
+    property var deviceTypeCache: ({})
+    property var deviceTypePending: ({})
+    property int deviceTypeGeneration: 0
+
+    function clearDeviceTypeCache(): void {
+        deviceTypeGeneration += 1;
+        deviceTypeCache = ({});
+        deviceTypePending = ({});
+    }
+    function unwrapDeviceType(value): int {
+        let v = value;
+        for (let depth = 0; depth < 3 && v !== null && v !== undefined && typeof v === "object" && v.value !== undefined; ++depth) {
+            v = v.value;
+        }
+        return typeof v === "number" ? v : -1;
+    }
+    function probeWiredDeviceType(devicePath: string): void {
+        if (!devicePath.startsWith("/") || devicePath === "/" || deviceTypePending[devicePath] || !life.alive) {
+            return;
+        }
+        const gen = deviceTypeGeneration;
+        const current = life;
+        deviceTypePending[devicePath] = gen;
+        DBus.SystemBus.asyncCall({
+            service: "org.freedesktop.NetworkManager",
+            path: devicePath,
+            iface: "org.freedesktop.DBus.Properties",
+            member: "Get",
+            arguments: [
+                new DBus.string("org.freedesktop.NetworkManager.Device"),
+                new DBus.string("DeviceType")
+            ],
+            signature: "(ss)"
+        }, reply => {
+            if (!current.alive || deviceTypeGeneration !== gen || deviceTypePending[devicePath] !== gen) {
+                return;
+            }
+            delete deviceTypePending[devicePath];
+            deviceTypeCache[devicePath] = unwrapDeviceType(reply ? reply.value : null);
+            syncActiveConnections();
+        }, _error => {
+            if (!current.alive || deviceTypeGeneration !== gen || deviceTypePending[devicePath] !== gen) {
+                return;
+            }
+            delete deviceTypePending[devicePath];
+        });
+    }
 
     // VPN connections (plugin VPNs and WireGuard, which plasma-nm draws with the network-vpn icon
     // but whose type its Enums leave out), as the stock Networks widget lists them.
-    function vpnRow(model, row, parent) {
-        const index = model.index(row, 0, parent);
-        return model.data(index, typeRole) === PlasmaNM.Enums.Vpn || String(model.data(index, iconRole) || "").startsWith("network-vpn");
+    function isVpnIndex(model, index): bool {
+        return model.data(index, typeRole) === PlasmaNM.Enums.Vpn
+            || String(model.data(index, iconRole) || "").startsWith("network-vpn");
+    }
+    function vpnRow(model, row, parent): bool {
+        return isVpnIndex(model, model.index(row, 0, parent));
+    }
+    function syncActiveConnections(): void {
+        const names = [];
+        let hasActiveVpn = false;
+        const nonVpn = [];
+        const seenWiredPaths = ({});
+        const count = appletModel.rowCount();
+        for (let row = 0; row < count; ++row) {
+            const index = appletModel.index(row, 0);
+            if (appletModel.data(index, stateRole) !== PlasmaNM.Enums.Activated) {
+                continue;
+            }
+            if (isVpnIndex(appletModel, index)) {
+                hasActiveVpn = true;
+                names.push(appletModel.data(index, nameRole));
+                continue;
+            }
+            const type = appletModel.data(index, typeRole);
+            if (type === PlasmaNM.Enums.Wired) {
+                // NetworkManagerQt falls back to ConnectionSettings::Wired for unrecognized
+                // connection types such as "dummy" kill-switch profiles; require
+                // NM_DEVICE_TYPE_ETHERNET (1) on the device before treating it as a wired uplink.
+                const devicePath = String(appletModel.data(index, devicePathRole) || "");
+                if (availableDevices.wiredDeviceAvailable && devicePath.startsWith("/") && devicePath !== "/") {
+                    seenWiredPaths[devicePath] = true;
+                    const deviceType = deviceTypeCache[devicePath];
+                    if (deviceType === 1) {
+                        nonVpn.push({ kind: "wired", signal: 0 });
+                    } else if (deviceType === undefined) {
+                        probeWiredDeviceType(devicePath);
+                    }
+                }
+            } else if (type === PlasmaNM.Enums.Wireless) {
+                nonVpn.push({
+                    kind: "wifi",
+                    signal: Number(appletModel.data(index, signalRole) || 0),
+                    name: String(appletModel.data(index, nameRole) || ""),
+                    ssid: String(appletModel.data(index, ssidRole) || "")
+                });
+            } else if (type === PlasmaNM.Enums.Gsm || type === PlasmaNM.Enums.Cdma) {
+                nonVpn.push({ kind: "mobile", signal: 0 });
+            }
+        }
+        for (const cachedPath in deviceTypeCache) {
+            if (!seenWiredPaths[cachedPath]) {
+                delete deviceTypeCache[cachedPath];
+            }
+        }
+        for (const pendingPath in deviceTypePending) {
+            if (!seenWiredPaths[pendingPath]) {
+                delete deviceTypePending[pendingPath];
+            }
+        }
+        activeVpnRow = hasActiveVpn;
+        vpnName = NetLogic.vpnNames(names);
+        activeNonVpnRows = nonVpn;
+    }
+    Connections {
+        target: appletModel
+        function onRowsInserted() { net.syncActiveConnections(); }
+        function onRowsRemoved() { net.syncActiveConnections(); }
+        function onDataChanged() { net.syncActiveConnections(); }
+        function onModelReset() { net.syncActiveConnections(); }
+        function onLayoutChanged() { net.syncActiveConnections(); }
     }
     readonly property var vpnModel: vpnConnections
     readonly property int vpnCount: vpnConnections.count
