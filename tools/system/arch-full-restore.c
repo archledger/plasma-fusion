@@ -19,6 +19,7 @@
 #include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +31,6 @@
 
 #define PF_SEVEN_COUNT 7
 #define PF_MAX_REPOS 64
-#define PF_MAX_HELD 64
 #define PF_MAX_REMOVES 16
 #define PF_MAX_NAME 128
 #define PF_MAX_VER 128
@@ -565,10 +565,6 @@ static int pf_verify_prepared_lists(enum pf_mode mode,
         pf_set_err(err, errcap, "missing manifest for restore prepare verification");
         return -1;
     }
-    if (held_count > PF_MAX_HELD) {
-        pf_set_err(err, errcap, "too many held packages (%zu)", held_count);
-        return -1;
-    }
 
     for (size_t i = 0; i < remove_count; ++i) {
         if (removes[i] == NULL) {
@@ -597,62 +593,68 @@ static int pf_verify_prepared_lists(enum pf_mode mode,
         }
     }
 
+    bool *seen_held = held_count > 0 ? calloc(held_count, sizeof(*seen_held)) : NULL;
+    if (held_count > 0 && seen_held == NULL) {
+        pf_set_err(err, errcap, "out of memory allocating held verification state");
+        return -1;
+    }
+
     bool saw_kwin = false;
     bool seen_seven[PF_SEVEN_COUNT] = {false};
-    bool seen_held[PF_MAX_HELD] = {false};
+    int rc = -1;
 
     for (size_t i = 0; i < add_count; ++i) {
         const struct pf_prep_pkg *p = &adds[i];
         if (p->name == NULL || p->version == NULL) {
             pf_set_err(err, errcap, "invalid entry in prepared add list");
-            return -1;
+            goto out;
         }
         for (size_t j = 0; j < i; ++j) {
             if (strcmp(p->name, adds[j].name) == 0) {
                 pf_set_err(err, errcap, "duplicate package in prepared add list: %s", p->name);
-                return -1;
+                goto out;
             }
         }
         if (strcmp(p->name, "kwin-fusion") == 0 || strcmp(p->name, "plasma-fusion-full") == 0) {
             pf_set_err(err, errcap, "forbidden full package in prepared add list: %s", p->name);
-            return -1;
+            goto out;
         }
         if (p->origin == ALPM_PKG_FROM_SYNCDB && exclude_repo != NULL && p->repo_name != NULL && strcmp(p->repo_name, exclude_repo) == 0) {
             pf_set_err(err, errcap, "package '%s' originates from excluded repo '%s'", p->name, exclude_repo);
-            return -1;
+            goto out;
         }
 
         int seven_idx = pf_find_seven_index(p->name);
         if (seven_idx >= 0 || strncmp(p->name, "plasma-fusion", 13) == 0) {
             if (mode == PF_MODE_UNINSTALL) {
                 pf_set_err(err, errcap, "uninstall mode must not add plasma-fusion package '%s'", p->name);
-                return -1;
+                goto out;
             }
             if (seven_idx < 0) {
                 pf_set_err(err, errcap, "unexpected plasma-fusion package in add list: %s", p->name);
-                return -1;
+                goto out;
             }
             if (p->origin != ALPM_PKG_FROM_FILE) {
                 pf_set_err(err, errcap, "staged package '%s' was not loaded from file", p->name);
-                return -1;
+                goto out;
             }
             const struct pf_manifest_pkg *mp = &manifest->pkgs[seven_idx];
             if (p->filename == NULL || strcmp(p->filename, mp->path) != 0) {
                 pf_set_err(err, errcap, "staged package '%s' filename mismatch", p->name);
-                return -1;
+                goto out;
             }
             if (p->has_xdata_set) {
                 pf_set_err(err, errcap, "staged package '%s' carries full-profile xdata set=", p->name);
-                return -1;
+                goto out;
             }
             long rel = 0;
             if (pf_parse_pkgrel_stock(p->version, &rel) != 0) {
                 pf_set_err(err, errcap, "staged package '%s' version '%s' is not stock pkgrel (1..99)", p->name, p->version);
-                return -1;
+                goto out;
             }
             if (strcmp(p->version, mp->ver) != 0) {
                 pf_set_err(err, errcap, "staged package '%s' version '%s' != manifest '%s'", p->name, p->version, mp->ver);
-                return -1;
+                goto out;
             }
             seen_seven[seven_idx] = true;
             continue;
@@ -661,15 +663,15 @@ static int pf_verify_prepared_lists(enum pf_mode mode,
         if (strcmp(p->name, "kwin") == 0) {
             if (p->origin != ALPM_PKG_FROM_SYNCDB || p->repo_name == NULL) {
                 pf_set_err(err, errcap, "stock kwin did not originate from sync database");
-                return -1;
+                goto out;
             }
             if (strcmp(p->repo_name, kwin_repo) != 0) {
                 pf_set_err(err, errcap, "prepared kwin comes from repo '%s', expected '%s'", p->repo_name, kwin_repo);
-                return -1;
+                goto out;
             }
             if (strcmp(p->version, kwin_ver) != 0) {
                 pf_set_err(err, errcap, "prepared kwin version '%s' != expected '%s'", p->version, kwin_ver);
-                return -1;
+                goto out;
             }
             saw_kwin = true;
             continue;
@@ -680,19 +682,19 @@ static int pf_verify_prepared_lists(enum pf_mode mode,
             const struct pf_expected_held *eh = &held[held_idx];
             if (!eh->was_installed) {
                 pf_set_err(err, errcap, "absent held member '%s' was pulled into transaction", p->name);
-                return -1;
+                goto out;
             }
             if (p->origin != ALPM_PKG_FROM_SYNCDB || p->repo_name == NULL) {
                 pf_set_err(err, errcap, "held member '%s' did not originate from sync database", p->name);
-                return -1;
+                goto out;
             }
             if (eh->expected_repo == NULL || strcmp(p->repo_name, eh->expected_repo) != 0) {
                 pf_set_err(err, errcap, "held member '%s' repo '%s' != expected '%s'", p->name, p->repo_name, eh->expected_repo ? eh->expected_repo : "(null)");
-                return -1;
+                goto out;
             }
             if (eh->expected_ver == NULL || strcmp(p->version, eh->expected_ver) != 0) {
                 pf_set_err(err, errcap, "held member '%s' version '%s' != expected '%s'", p->name, p->version, eh->expected_ver ? eh->expected_ver : "(null)");
-                return -1;
+                goto out;
             }
             seen_held[held_idx] = true;
             continue;
@@ -700,29 +702,115 @@ static int pf_verify_prepared_lists(enum pf_mode mode,
 
         if (p->installed_version != NULL && alpm_pkg_vercmp(p->version, p->installed_version) < 0) {
             pf_set_err(err, errcap, "unexpected downgrade of '%s' (%s -> %s)", p->name, p->installed_version, p->version);
-            return -1;
+            goto out;
         }
     }
 
     if (!saw_kwin) {
         pf_set_err(err, errcap, "stock kwin is missing from prepared add list");
-        return -1;
+        goto out;
     }
     if (mode == PF_MODE_RESTORE) {
         for (int i = 0; i < PF_SEVEN_COUNT; ++i) {
             if (!seen_seven[i]) {
                 pf_set_err(err, errcap, "staged package '%s' is missing from prepared add list", PF_SEVEN_PKGS[i]);
-                return -1;
+                goto out;
             }
         }
     }
     for (size_t i = 0; i < held_count; ++i) {
         if (held[i].was_installed && held[i].needs_upgrade && !seen_held[i]) {
             pf_set_err(err, errcap, "held member '%s' upgrade was skipped", held[i].name);
-            return -1;
+            goto out;
         }
     }
 
+    rc = 0;
+out:
+    free(seen_held);
+    return rc;
+}
+
+struct pf_strlist {
+    char **items;
+    size_t count;
+    size_t cap;
+};
+
+static int pf_strlist_push(struct pf_strlist *list, const char *val)
+{
+    if (val == NULL) {
+        return -1;
+    }
+    if (list->count == list->cap) {
+        size_t next_cap = list->cap == 0 ? 8 : list->cap * 2;
+        if (next_cap > SIZE_MAX / sizeof(char *)) {
+            return -1;
+        }
+        char **grown = realloc(list->items, next_cap * sizeof(char *));
+        if (grown == NULL) {
+            return -1;
+        }
+        list->items = grown;
+        list->cap = next_cap;
+    }
+    char *dup = strdup(val);
+    if (dup == NULL) {
+        return -1;
+    }
+    list->items[list->count++] = dup;
+    return 0;
+}
+
+static int pf_strlist_push_unique(struct pf_strlist *list, const char *val)
+{
+    for (size_t i = 0; i < list->count; ++i) {
+        if (strcmp(list->items[i], val) == 0) {
+            return 0;
+        }
+    }
+    return pf_strlist_push(list, val);
+}
+
+static void pf_strlist_free(struct pf_strlist *list)
+{
+    for (size_t i = 0; i < list->count; ++i) {
+        free(list->items[i]);
+    }
+    free(list->items);
+    list->items = NULL;
+    list->count = 0;
+    list->cap = 0;
+}
+
+static bool pf_is_kwin_fusion_held_dep(const alpm_depend_t *dep)
+{
+    if (dep == NULL || dep->name == NULL || dep->name[0] == '\0') {
+        return false;
+    }
+    if (dep->mod != ALPM_DEP_MOD_LT && dep->mod != ALPM_DEP_MOD_GE) {
+        return false;
+    }
+    if (strncmp(dep->name, "qt6-", 4) == 0) {
+        return false;
+    }
+    if (strcmp(dep->name, "kwin-fusion") == 0 || strcmp(dep->name, "kwin") == 0 || strncmp(dep->name, "plasma-fusion", 13) == 0) {
+        return false;
+    }
+    return true;
+}
+
+static int pf_collect_kwin_fusion_held_deps(alpm_list_t *depends, struct pf_strlist *held_names)
+{
+    for (alpm_list_t *it = depends; it != NULL; it = it->next) {
+        const alpm_depend_t *dep = (const alpm_depend_t *)it->data;
+        if (!pf_is_kwin_fusion_held_dep(dep)) {
+            continue;
+        }
+        if (pf_strlist_push_unique(held_names, dep->name) != 0) {
+            return -1;
+        }
+    }
     return 0;
 }
 
@@ -925,12 +1013,6 @@ static void pf_cb_question(void *ctx, alpm_question_t *question)
     }
 }
 
-struct pf_strlist {
-    char **items;
-    size_t count;
-    size_t cap;
-};
-
 struct pf_repo_cfg {
     char *name;
     struct pf_strlist servers;
@@ -972,52 +1054,6 @@ struct pf_pacman_config {
     size_t repo_count;
     size_t repo_cap;
 };
-
-static int pf_strlist_push(struct pf_strlist *list, const char *val)
-{
-    if (val == NULL) {
-        return -1;
-    }
-    if (list->count == list->cap) {
-        size_t next_cap = list->cap == 0 ? 8 : list->cap * 2;
-        if (next_cap > SIZE_MAX / sizeof(char *)) {
-            return -1;
-        }
-        char **grown = realloc(list->items, next_cap * sizeof(char *));
-        if (grown == NULL) {
-            return -1;
-        }
-        list->items = grown;
-        list->cap = next_cap;
-    }
-    char *dup = strdup(val);
-    if (dup == NULL) {
-        return -1;
-    }
-    list->items[list->count++] = dup;
-    return 0;
-}
-
-static int pf_strlist_push_unique(struct pf_strlist *list, const char *val)
-{
-    for (size_t i = 0; i < list->count; ++i) {
-        if (strcmp(list->items[i], val) == 0) {
-            return 0;
-        }
-    }
-    return pf_strlist_push(list, val);
-}
-
-static void pf_strlist_free(struct pf_strlist *list)
-{
-    for (size_t i = 0; i < list->count; ++i) {
-        free(list->items[i]);
-    }
-    free(list->items);
-    list->items = NULL;
-    list->count = 0;
-    list->cap = 0;
-}
 
 static void pf_pacman_config_free(struct pf_pacman_config *cfg)
 {
@@ -1716,21 +1752,9 @@ static int pf_collect_held_names(alpm_pkg_t *meta, alpm_pkg_t *kwin_fusion, stru
 
     if (kwin_fusion != NULL) {
         fprintf(stderr,
-                "warning: plasma-fusion-full is absent; reading held Plasma dependencies from "
+                "warning: plasma-fusion-full is absent; reading bounded held Plasma dependencies from "
                 "kwin-fusion instead.\n");
-        for (alpm_list_t *it = alpm_pkg_get_depends(kwin_fusion); it != NULL; it = it->next) {
-            const alpm_depend_t *dep = (const alpm_depend_t *)it->data;
-            if (dep == NULL || dep->name == NULL) {
-                continue;
-            }
-            if (strcmp(dep->name, "kwin-fusion") == 0 || pf_find_seven_index(dep->name) >= 0) {
-                continue;
-            }
-            if (pf_strlist_push_unique(held_names, dep->name) != 0) {
-                return -1;
-            }
-        }
-        return 0;
+        return pf_collect_kwin_fusion_held_deps(alpm_pkg_get_depends(kwin_fusion), held_names);
     }
 
     return -1;
@@ -1977,15 +2001,14 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
         pf_pacman_config_free(&cfg);
         return 1;
     }
-    g_active_handle = handle;
 
     int exit_code = 1;
     bool trans_active = false;
     alpm_pkg_t *staged[PF_SEVEN_COUNT] = {NULL};
     struct pf_strlist held_names = {0};
-    struct pf_expected_held held[PF_MAX_HELD];
-    char held_repo_buf[PF_MAX_HELD][PF_MAX_NAME];
-    char held_ver_buf[PF_MAX_HELD][PF_MAX_VER];
+    struct pf_expected_held *held = NULL;
+    char (*held_repo_buf)[PF_MAX_NAME] = NULL;
+    char (*held_ver_buf)[PF_MAX_VER] = NULL;
     char expected_kwin_repo[PF_MAX_NAME];
     char expected_kwin_ver[PF_MAX_VER];
     size_t held_count = 0;
@@ -2004,6 +2027,12 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
         goto cleanup;
     }
     trans_active = true;
+    atomic_signal_fence(memory_order_seq_cst);
+    g_active_handle = handle;
+    if (g_signal_received != 0) {
+        fprintf(stderr, "arch-full-restore: interrupted by signal %d initializing transaction\n", (int)g_signal_received);
+        goto cleanup;
+    }
 
     if (mode == PF_MODE_RESTORE && pf_check_sync_snapshots(handle, manifest) != 0) {
         exit_code = 4;
@@ -2092,9 +2121,14 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
         fprintf(stderr, "arch-full-restore: failed to collect held Plasma member names\n");
         goto cleanup;
     }
-    if (held_names.count > PF_MAX_HELD) {
-        fprintf(stderr, "arch-full-restore: held member count %zu exceeds limit %d\n", held_names.count, PF_MAX_HELD);
-        goto cleanup;
+    if (held_names.count > 0) {
+        held = calloc(held_names.count, sizeof(*held));
+        held_repo_buf = calloc(held_names.count, sizeof(*held_repo_buf));
+        held_ver_buf = calloc(held_names.count, sizeof(*held_ver_buf));
+        if (held == NULL || held_repo_buf == NULL || held_ver_buf == NULL) {
+            fprintf(stderr, "arch-full-restore: out of memory allocating held table (%zu members)\n", held_names.count);
+            goto cleanup;
+        }
     }
 
     const char *expected_removes[PF_MAX_REMOVES];
@@ -2321,9 +2355,10 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
         if (g_signal_received != 0) {
             fprintf(stderr, "arch-full-restore: interrupted by signal %d during commit\n", (int)g_signal_received);
         }
+        g_active_handle = NULL;
+        atomic_signal_fence(memory_order_seq_cst);
         alpm_trans_release(handle);
         trans_active = false;
-        g_active_handle = NULL;
         alpm_release(handle);
         handle = NULL;
 
@@ -2338,12 +2373,13 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
     }
     alpm_list_free(commit_data);
 
+    g_active_handle = NULL;
+    atomic_signal_fence(memory_order_seq_cst);
     alpm_trans_release(handle);
     trans_active = false;
 
     if (mode == PF_MODE_RESTORE && pf_check_sync_snapshots(handle, manifest) != 0) {
         fprintf(stderr, "arch-full-restore: post-commit sync snapshot check failed\n");
-        g_active_handle = NULL;
         alpm_release(handle);
         handle = NULL;
         alpm_handle_t *inspect = pf_open_alpm_handle(&cfg, opt_root, NULL, false, NULL);
@@ -2355,13 +2391,14 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
         goto cleanup_done;
     }
 
-    g_active_handle = NULL;
     alpm_release(handle);
     handle = NULL;
 
     exit_code = pf_verify_post_commit(&cfg, opt_root, mode, manifest, expected_kwin_ver, held, held_count);
 
 cleanup:
+    g_active_handle = NULL;
+    atomic_signal_fence(memory_order_seq_cst);
     if (trans_active && handle != NULL) {
         alpm_trans_release(handle);
     }
@@ -2370,12 +2407,14 @@ cleanup:
             alpm_pkg_free(staged[i]);
         }
     }
-    g_active_handle = NULL;
     if (handle != NULL) {
         alpm_release(handle);
     }
 
 cleanup_done:
+    free(held);
+    free(held_repo_buf);
+    free(held_ver_buf);
     pf_strlist_free(&held_names);
     pf_pacman_config_free(&cfg);
     return exit_code;

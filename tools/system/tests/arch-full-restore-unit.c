@@ -726,6 +726,152 @@ static void test_verify_prepared_lists(void)
           != 0);
 }
 
+static void test_verify_prepared_lists_large_held(void)
+{
+    enum {
+        N_HELD = 72
+    };
+    struct pf_manifest m;
+    struct pf_expected_held held[N_HELD];
+    char held_names[N_HELD][32];
+    const char *expected_removes[2];
+    const char *removes[2];
+    struct pf_prep_pkg adds[1 + PF_SEVEN_COUNT + N_HELD];
+    size_t add_count = 0;
+    char err[256];
+
+    memset(&m, 0, sizeof(m));
+    snprintf(m.repos[0].name, sizeof(m.repos[0].name), "extra");
+    m.repo_count = 1;
+    snprintf(m.kwin_repo, sizeof(m.kwin_repo), "extra");
+    snprintf(m.kwin_ver, sizeof(m.kwin_ver), "6.9.0-1");
+    for (size_t i = 0; i < PF_SEVEN_COUNT; ++i) {
+        snprintf(m.pkgs[i].name, sizeof(m.pkgs[i].name), "%s", k_seven_pkgs[i]);
+        snprintf(m.pkgs[i].ver, sizeof(m.pkgs[i].ver), "0.9.1-1");
+        snprintf(m.pkgs[i].path, sizeof(m.pkgs[i].path), "/stage/%s-0.9.1-1.pkg.tar.zst", k_seven_pkgs[i]);
+    }
+
+    expected_removes[0] = "plasma-fusion-full";
+    expected_removes[1] = "kwin-fusion";
+    removes[0] = "plasma-fusion-full";
+    removes[1] = "kwin-fusion";
+
+    adds[add_count++] = (struct pf_prep_pkg){
+        .name = "kwin",
+        .version = "6.9.0-1",
+        .origin = ALPM_PKG_FROM_SYNCDB,
+        .repo_name = "extra",
+    };
+    for (size_t i = 0; i < PF_SEVEN_COUNT; ++i) {
+        adds[add_count++] = (struct pf_prep_pkg){
+            .name = m.pkgs[i].name,
+            .version = m.pkgs[i].ver,
+            .origin = ALPM_PKG_FROM_FILE,
+            .filename = m.pkgs[i].path,
+            .installed_version = "0.9.1-157",
+        };
+    }
+
+    for (size_t i = 0; i < N_HELD; ++i) {
+        snprintf(held_names[i], sizeof(held_names[i]), "plasma-held-%02zu", i);
+        bool installed = i < 70;
+        bool upgrade = i < 66;
+        held[i] = (struct pf_expected_held){
+            .name = held_names[i],
+            .was_installed = installed,
+            .needs_upgrade = upgrade,
+            .expected_repo = "extra",
+            .expected_ver = upgrade ? "6.9.0-1" : "6.8.4-1",
+        };
+        if (upgrade) {
+            adds[add_count++] = (struct pf_prep_pkg){
+                .name = held_names[i],
+                .version = "6.9.0-1",
+                .origin = ALPM_PKG_FROM_SYNCDB,
+                .repo_name = "extra",
+                .installed_version = "6.8.4-1",
+            };
+        }
+    }
+
+    CHECK(pf_verify_prepared_lists(PF_MODE_RESTORE,
+                                   "plasma-fusion-full",
+                                   "extra",
+                                   "6.9.0-1",
+                                   &m,
+                                   held,
+                                   N_HELD,
+                                   expected_removes,
+                                   2,
+                                   NULL,
+                                   0,
+                                   adds,
+                                   add_count,
+                                   removes,
+                                   2,
+                                   err,
+                                   sizeof(err))
+          == 0);
+
+    /* Reject skipped upgrade at held index >= 64 (last upgraded member, index 49) */
+    --add_count;
+    CHECK(pf_verify_prepared_lists(PF_MODE_RESTORE,
+                                   "plasma-fusion-full",
+                                   "extra",
+                                   "6.9.0-1",
+                                   &m,
+                                   held,
+                                   N_HELD,
+                                   expected_removes,
+                                   2,
+                                   NULL,
+                                   0,
+                                   adds,
+                                   add_count,
+                                   removes,
+                                   2,
+                                   err,
+                                   sizeof(err))
+          != 0);
+}
+
+static void test_kwin_fusion_fallback_filter(void)
+{
+    const char *raw_deps[] = {
+        "glibc",
+        "mesa",
+        "pipewire-session-manager",
+        "qt6-base=6.12.1",
+        "qt6-declarative>=6.8.0",
+        "libinput.so=10-64",
+        "kwin-fusion>=6.8.0",
+        "kwin>=6.8.0",
+        "plasma-fusion>=0.9.1",
+        "libplasma>=6.8.0",
+        "libplasma<6.8.80",
+        "kdecoration>=6.8.0",
+        "kdecoration<6.8.80",
+    };
+    alpm_list_t *deps = NULL;
+    for (size_t i = 0; i < sizeof(raw_deps) / sizeof(raw_deps[0]); ++i) {
+        alpm_depend_t *dep = alpm_dep_from_string(raw_deps[i]);
+        CHECK(dep != NULL);
+        deps = alpm_list_add(deps, dep);
+    }
+
+    struct pf_strlist out = {0};
+    CHECK(pf_collect_kwin_fusion_held_deps(deps, &out) == 0);
+    CHECK(out.count == 2);
+    if (out.count == 2) {
+        CHECK(strcmp(out.items[0], "libplasma") == 0);
+        CHECK(strcmp(out.items[1], "kdecoration") == 0);
+    }
+
+    pf_strlist_free(&out);
+    alpm_list_free_inner(deps, (alpm_list_fn_free)alpm_dep_free);
+    alpm_list_free(deps);
+}
+
 static void test_siglevel_and_usage_parsing(void)
 {
     int lvl = 0;
@@ -786,12 +932,14 @@ int main(void)
     test_manifest_parsing();
     test_built_against_navigation();
     test_verify_prepared_lists();
+    test_verify_prepared_lists_large_held();
+    test_kwin_fusion_fallback_filter();
     test_siglevel_and_usage_parsing();
 
     if (g_failures > 0) {
         fprintf(stderr, "arch-full-restore-unit: %d failure(s)\n", g_failures);
         return 1;
     }
-    printf("arch-full-restore-unit: ok (5 suites)\n");
+    printf("arch-full-restore-unit: ok (7 suites)\n");
     return 0;
 }
