@@ -712,7 +712,7 @@ cmd_stop_plasma() {
   # Stop getty@tty1 before terminating the session so autologin cannot respawn Plasma mid-stop.
   run_root systemctl stop getty@tty1.service >/dev/null
 
-  local sids sid tty st tries=0
+  local sids sid tty st name users='' u unit tries=0
   sids=$(loginctl list-sessions --no-legend 2>/dev/null | awk 'NF { print $1 }') || sids=''
   while IFS= read -r sid; do
     [ -n "$sid" ] || continue
@@ -720,8 +720,27 @@ cmd_stop_plasma() {
     [ "$tty" = tty1 ] || continue
     st=$(loginctl show-session "$sid" -p State --value 2>/dev/null || true)
     [ "$st" != closing ] || continue
+    name=$(loginctl show-session "$sid" -p Name --value 2>/dev/null || true)
+    [ -z "$name" ] || users="$users$name"$'\n'
     run_root loginctl terminate-session "$sid" >/dev/null 2>&1 || true
   done <<<"$sids"
+
+  if command -v ps >/dev/null 2>&1; then
+    users="$users$({ ps -eo user:64=,comm= 2>/dev/null || ps -eo user=,comm= 2>/dev/null || true; } |
+      awk '$2 == "kwin_wayland" || $2 == "kwin_x11" || $2 == "plasmashell" { print $1 }' || true)"$'\n'
+  fi
+
+  # Plasma 6 runs kwin_wayland and plasmashell under user@<uid>.service, which outlives
+  # session-N.scope whenever the same user holds an SSH/TTY session. Stop each unit individually
+  # because systemctl rejects a batch stop if any listed unit (e.g. plasma-kwin_x11) is not loaded.
+  while IFS= read -r u; do
+    [ -n "$u" ] || continue
+    for unit in graphical-session.target plasma-workspace.target plasma-workspace-wayland.target \
+      plasma-workspace-x11.target plasma-core.target plasma-kwin_wayland.service \
+      plasma-kwin_x11.service plasma-plasmashell.service; do
+      run_root systemctl --machine="${u}@.host" --user stop "$unit" >/dev/null 2>&1 || true
+    done
+  done < <(printf '%s' "$users" | awk 'NF && !seen[$0]++')
 
   while plasma_processes_running; do
     if [ "$tries" -ge 60 ]; then

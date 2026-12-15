@@ -17,7 +17,10 @@ lane_installer() {
     vm ssh "$name" "curl -fsSL -o ~/install.sh https://github.com/archledger/plasma-fusion/releases/latest/download/install.sh"
     log "installer: $(vm ssh "$name" 'grep -m 1 "^PF_VERSION=" ~/install.sh')"
     env=""
-    [ "$lane" = aur ] && vm ssh "$name" 'command -v yay >/dev/null || { sudo pacman -S --needed --noconfirm base-devel git >/dev/null && rm -rf ~/yay-bin && git clone -q https://aur.archlinux.org/yay-bin.git ~/yay-bin && cd ~/yay-bin && makepkg -si --noconfirm >/dev/null 2>&1; }; command -v yay'
+    if [ "$lane" = aur ]; then
+      vm ssh "$name" 'command -v yay >/dev/null || { for try in 1 2 3; do sudo pacman -Syu --needed --noconfirm base-devel git >/dev/null && break; [ "$try" != 3 ] || exit 1; sleep 15; done && rm -rf ~/yay-bin && git clone -q https://aur.archlinux.org/yay-bin.git ~/yay-bin && cd ~/yay-bin && makepkg -si --noconfirm >/dev/null 2>&1; }; command -v yay' \
+        || return 1
+    fi
     lane_env=public
   else
     lane_env=$lane

@@ -63,6 +63,10 @@ esac"
 # contents override FAKE_VERSIONS (simulating post-commit stock state for Step 5 checks). Anything
 # else only logs, and exits with FAKE_PACMAN_RC (a transaction that stops).
 fake pacman "$LOGLINE
+if [ -n \"\${FAKE_PACMAN_SY_LOG_CONF:-}\" ] && [ \"\$1\" = --config ] && [ -r \"\$2\" ]; then
+  awk '/^CacheDir[[:space:]]*=/ { sub(/^CacheDir[[:space:]]*=[[:space:]]*/, \"\"); print \"chroot-cachedir \" \$0 }' \"\$2\" >>\"\$FAKE_LOG\"
+  exit 1
+fi
 case \$1 in -Q | -Qq) q=\$1 ;; *) exit \${FAKE_PACMAN_RC:-0} ;; esac
 vers=\${FAKE_VERSIONS:-}
 [ ! -f \"\$FAKE_BIN/restored-versions\" ] || vers=\$(cat \"\$FAKE_BIN/restored-versions\")
@@ -168,9 +172,23 @@ if [ "$e1" -gt "$e2" ]; then echo 1; exit 0; fi
 if [ "$v1" = "$v2" ]; then echo 0; exit 0; fi
 lo=$(printf "%s\n%s\n" "$v1" "$v2" | sort -V | head -n 1)
 if [ "$lo" = "$v1" ]; then echo -1; else echo 1; fi'
+fake chroot 'exit 0'
 fake pgrep "$LOGLINE
 [ -z \"\${FAKE_PGREP_RC:-}\" ] || exit \"\$FAKE_PGREP_RC\"
+if [ -n \"\${FAKE_PGREP_CLEAR_ON_UNIT:-}\" ] && grep -qxF -- \"\$FAKE_PGREP_CLEAR_ON_UNIT\" \"\${FAKE_LOG}.stopped\" 2>/dev/null; then
+  exit 1
+fi
 [ -n \"\${FAKE_PLASMA_PROCS:-}\" ]"
+fake ps 'if [ "$1" = -eo ]; then
+  if [ "$2" = "user:64=,comm=" ]; then
+    [ -r "${FAKE_PS_FILE:-}" ] && cat "$FAKE_PS_FILE"
+    exit 0
+  elif [ "$2" = "user=,comm=" ]; then
+    [ -r "${FAKE_PS_FILE:-}" ] && awk "{ if (length(\$1) > 8) \$1 = substr(\$1, 1, 7) \"+\"; print \$1 \" \" \$2 }" "$FAKE_PS_FILE"
+    exit 0
+  fi
+fi
+exit 2'
 fake systemctl 'if [ "$1" = is-active ]; then
   if [ -n "${FAKE_SYSTEMCTL_ISACTIVE_RC:-}" ]; then exit "$FAKE_SYSTEMCTL_ISACTIVE_RC"; fi
   if grep -qxF -- "$3" "${FAKE_LOG}.stopped" 2>/dev/null; then
@@ -184,6 +202,13 @@ if [ "$1" = stop ] && [ -n "${2:-}" ]; then
   case ",${FAKE_STUCK_UNITS:-}," in
     *",$2,"*) : ;;
     *) printf "%s\n" "$2" >>"${FAKE_LOG}.stopped" ;;
+  esac
+elif case "$1" in --machine=*@.host) true ;; *) false ;; esac && [ "${2:-}" = --user ] && [ "${3:-}" = stop ] && [ -n "${4:-}" ]; then
+  _u=${1#--machine=}
+  _u=${_u%@.host}
+  case ",${FAKE_UNLOADED_UNITS:-}," in
+    *",$4,"*) exit 5 ;;
+    *) printf "%s:%s\n" "$_u" "$4" >>"${FAKE_LOG}.stopped" ;;
   esac
 fi
 exit ${FAKE_SYSTEMCTL_RC:-0}'
@@ -382,7 +407,7 @@ same_file() { [ "$(sha256sum <"$1")" = "$(sha256sum <"$2")" ]; }
 no_change() { ! grep -qE '^(sudo|dnf|apt-get|add-apt-repository|yay|paru|makepkg|plasma-fusion|pacman-key) ' <<<"$LOG"; }
 
 FED="rpm sudo dnf busctl id"
-AUR="pacman pacman-conf pacman-key vercmp pgrep systemctl loginctl gpg sudo yay busctl id"
+AUR="pacman pacman-conf pacman-key vercmp pgrep ps systemctl loginctl gpg sudo yay busctl id"
 DEB="dpkg-query dpkg-deb dpkg sudo apt-get add-apt-repository busctl id"
 P675="plasma-workspace=6.7.5 kwin=6.7.5"
 
@@ -1489,7 +1514,56 @@ EOF
     bash -c '[ "$1" = 0 ] && grep -qx "systemctl stop sddm.service" <<<"$0"' "$LOG" "$RC"
   expect "  leaving getty@tty1.service untouched for plain text TTY1" \
     bash -c '! grep -q "getty@tty1.service" <<<"$0"' "$LOG"
+  expect "  without touching per-user Plasma systemd units when no Plasma runs" \
+    bash -c '! grep -q -- "--machine=" <<<"$0"' "$LOG"
   rm -f "$CASE/lc-sessions" "$CASE/lc-info"
+
+  # Stage 2: arch_stop_plasma stops Plasma 6 systemd --user units individually for KDE session and
+  # ps owners (preserving >8-char usernames) and continues past unloaded units like plasma-kwin_x11.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  printf '2 1000 tester tty2\n' >"$CASE/lc-sessions"
+  printf 'Type=wayland\nDesktop=KDE\nTTY=tty2\nClass=user\nName=tester\n' >"$CASE/lc-info"
+  printf 'tester kwin_wayland\narchlinuxuser plasmashell\notheruser bash\n' >"$CASE/ps-out"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_PLASMA_PROCS=1 FAKE_PS_FILE=$CASE/ps-out FAKE_UNLOADED_UNITS=plasma-kwin_x11.service FAKE_PGREP_CLEAR_ON_UNIT=archlinuxuser:plasma-plasmashell.service FAKE_LOGINCTL_SESSIONS_FILE=$CASE/lc-sessions FAKE_LOGINCTL_INFO_FILE=$CASE/lc-info PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "arch_stop_plasma stops Plasma 6 systemd --user units individually and completes restore" \
+    bash -c '[ "$1" = 0 ] && grep -qx "systemctl --machine=tester@.host --user stop graphical-session.target" <<<"$0" && grep -qx "systemctl --machine=archlinuxuser@.host --user stop plasma-plasmashell.service" <<<"$0" && ! grep -q "otheruser@.host" <<<"$0"' "$LOG" "$RC"
+  rm -f "$CASE/lc-sessions" "$CASE/lc-info" "$CASE/ps-out"
+
+  # Stage 2: clean chroot and minimal compiler chroot keep pacman CacheDir on /var/tmp disk (not /tmp).
+  mkdir -p "$CASE/aur-cache-test"
+  cat >"$CASE/aur-cache-test/PKGBUILD" <<'EOF'
+pkgbase=plasma-fusion
+pkgname=(plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style)
+makedepends=()
+EOF
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_PACMAN_SY_LOG_CONF=1 PLASMA_FUSION_DEV_AUR_SRC=$CASE/aur-cache-test" \
+    run "$sh" $AUR chroot -- --full-restore --yes
+  expect "clean chroot pacman CacheDir uses /var/tmp/pf-arch-chroot.*/var/cache/pacman/pkg/" \
+    bash -c 'grep -qE "^chroot-cachedir /var/tmp/pf-arch-chroot\.[^/]+/var/cache/pacman/pkg/$" <<<"$0"' "$LOG"
+  mkdir -p "$CASE/no-cc-bin"
+  rm -f "$CASE/no-cc-bin"/*
+  for _ub in /usr/bin/* /bin/*; do
+    [ -e "$_ub" ] || continue
+    _bn=${_ub##*/}
+    [ "$_bn" != cc ] && [ "$_bn" != gcc ] || continue
+    [ -e "$CASE/no-cc-bin/$_bn" ] || ln -s "$_ub" "$CASE/no-cc-bin/$_bn"
+  done
+  printf 'int main(void){return 0;}\n' >"$CASE/dummy-restore.c"
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    FAKE_PATH_TAIL="$CASE/no-cc-bin" \
+    EXTRA_ENV="FAKE_PACMAN_SY_LOG_CONF=1 PLASMA_FUSION_DEV_ARCH_RESTORE_SRC=$CASE/dummy-restore.c" \
+    run "$sh" $AUR -- uninstall --package-only --yes
+  expect "minimal compiler chroot pacman CacheDir uses /var/tmp/pf-arch-chroot.*/var/cache/pacman/pkg/" \
+    bash -c 'grep -qE "^chroot-cachedir /var/tmp/pf-arch-chroot\.[^/]+/var/cache/pacman/pkg/$" <<<"$0"' "$LOG"
+  rm -rf "$CASE/aur-cache-test" "$CASE/no-cc-bin" "$CASE/dummy-restore.c"
 
   # Stage 2: Step 5 concurrent pacman.conf edit, Server mismatch, sync DB rm failure, and gpg inspection errors preserve full-restore.txt.
   plant_arch_conf plasma-fusion-full

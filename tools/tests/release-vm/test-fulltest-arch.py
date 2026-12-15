@@ -2400,6 +2400,60 @@ class FulltestArchTest(unittest.TestCase):
         self.assertNotIn("plasma-fusion", un_pkgs)
         self.assertNotIn("kwin-fusion", un_pkgs)
 
+    def test_lane_env_public_aur_uses_pacman_syu_and_propagates_failure(self):
+        lane_env = HERE / "lane-env.sh"
+        script = f"""
+set -u
+name=arch
+lane=aur
+C=/nonexistent
+HERE={str(HERE)!r}
+PF_PUBLIC=1
+log() {{ :; }}
+vm() {{
+  printf '%s\\n' "$*" >> "$VM_LOG"
+  if [ "$1" = ssh ] && [ "$2" = arch ]; then
+    case $3 in
+      *'grep -m 1'*) printf 'PF_VERSION=0.9.1\\n'; return 0 ;;
+      *'command -v yay'*) [ "${{FAIL_YAY:-0}}" = 0 ] && return 0 || return 1 ;;
+    esac
+  fi
+  return 0
+}}
+. {str(lane_env)!r}
+lane_installer
+"""
+        vm_log = self.home / "lane-env-vm.log"
+        res_ok = subprocess.run(
+            ["bash", "-c", script],
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "VM_LOG": str(vm_log)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+        logged = vm_log.read_text(encoding="utf-8")
+        self.assertIn("sudo pacman -Syu --needed --noconfirm base-devel git", logged)
+        self.assertNotIn("sudo pacman -S --needed", logged)
+
+        vm_log_fail = self.home / "lane-env-vm-fail.log"
+        res_fail = subprocess.run(
+            ["bash", "-c", script],
+            env={
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "VM_LOG": str(vm_log_fail),
+                "FAIL_YAY": "1",
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(
+            res_fail.returncode,
+            0,
+            "lane_installer must propagate yay setup failure",
+        )
+
     def test_update_from_promoted_testing_live_and_from_candidate_override(self):
         live_approval = [{
             "repo": KWIN_REPO,
