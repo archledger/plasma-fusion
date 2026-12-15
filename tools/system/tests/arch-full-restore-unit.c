@@ -153,10 +153,12 @@ static void test_manifest_parsing(void)
              "pkg\tplasma-fusion-settings\t0.9.1-1\t/stage/d.pkg.tar.zst\n"
              "pkg\tplasma-fusion-navigation\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
              "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
-             "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/g.pkg.tar.zst\n",
+             "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/h.pkg.tar.zst\n",
              sha1);
     CHECK(write_text_file(path, valid_buf) == 0);
     CHECK(pf_parse_manifest(path, &m, err, sizeof(err)) != 0);
+    CHECK(strstr(err, "duplicate") != NULL);
     unlink(path);
 
     /* Missing one of the 7 rejected */
@@ -643,7 +645,8 @@ static void test_verify_prepared_lists(void)
           != 0);
 
     build_base_restore_fixture(&m, held, &held_count, expected_removes, &expected_remove_count, adds, &add_count, removes, &remove_count);
-    adds[3].version = "0.9.1-157";
+    snprintf(m.pkgs[3].ver, sizeof(m.pkgs[3].ver), "0.9.1-157");
+    adds[3].version = m.pkgs[3].ver;
     CHECK(pf_verify_prepared_lists(PF_MODE_RESTORE,
                                    "plasma-fusion-full",
                                    "extra-testing",
@@ -662,6 +665,111 @@ static void test_verify_prepared_lists(void)
                                    err,
                                    sizeof(err))
           != 0);
+    CHECK(strstr(err, "pkgrel") != NULL || strstr(err, "stock") != NULL);
+
+    /* (i2) HoldPkg glob and literal matching block removal */
+    const char *hold_glob[] = {"kwin-*"};
+    const char *hold_exact[] = {"kwin-fusion"};
+    const char *hold_other[] = {"plasma-other-*"};
+    build_base_restore_fixture(&m, held, &held_count, expected_removes, &expected_remove_count, adds, &add_count, removes, &remove_count);
+    CHECK(pf_verify_prepared_lists(PF_MODE_RESTORE,
+                                   "plasma-fusion-full",
+                                   "extra-testing",
+                                   "6.9.0-1",
+                                   &m,
+                                   held,
+                                   held_count,
+                                   expected_removes,
+                                   expected_remove_count,
+                                   hold_glob,
+                                   1,
+                                   adds,
+                                   add_count,
+                                   removes,
+                                   remove_count,
+                                   err,
+                                   sizeof(err))
+          != 0);
+    CHECK(strstr(err, "HoldPkg") != NULL);
+    CHECK(pf_verify_prepared_lists(PF_MODE_RESTORE,
+                                   "plasma-fusion-full",
+                                   "extra-testing",
+                                   "6.9.0-1",
+                                   &m,
+                                   held,
+                                   held_count,
+                                   expected_removes,
+                                   expected_remove_count,
+                                   hold_exact,
+                                   1,
+                                   adds,
+                                   add_count,
+                                   removes,
+                                   remove_count,
+                                   err,
+                                   sizeof(err))
+          != 0);
+    CHECK(strstr(err, "HoldPkg") != NULL);
+    CHECK(pf_verify_prepared_lists(PF_MODE_RESTORE,
+                                   "plasma-fusion-full",
+                                   "extra-testing",
+                                   "6.9.0-1",
+                                   &m,
+                                   held,
+                                   held_count,
+                                   expected_removes,
+                                   expected_remove_count,
+                                   hold_other,
+                                   1,
+                                   adds,
+                                   add_count,
+                                   removes,
+                                   remove_count,
+                                   err,
+                                   sizeof(err))
+          == 0);
+
+    /* (i3) Installed stock kwin newer than sync kwin rejected */
+    build_base_restore_fixture(&m, held, &held_count, expected_removes, &expected_remove_count, adds, &add_count, removes, &remove_count);
+    adds[0].installed_version = "6.9.1-1";
+    CHECK(pf_verify_prepared_lists(PF_MODE_RESTORE,
+                                   "plasma-fusion-full",
+                                   "extra-testing",
+                                   "6.9.0-1",
+                                   &m,
+                                   held,
+                                   held_count,
+                                   expected_removes,
+                                   expected_remove_count,
+                                   NULL,
+                                   0,
+                                   adds,
+                                   add_count,
+                                   removes,
+                                   remove_count,
+                                   err,
+                                   sizeof(err))
+          != 0);
+    CHECK(strstr(err, "downgrade") != NULL && strstr(err, "kwin") != NULL);
+    adds[0].installed_version = "6.8.4-1";
+    CHECK(pf_verify_prepared_lists(PF_MODE_RESTORE,
+                                   "plasma-fusion-full",
+                                   "extra-testing",
+                                   "6.9.0-1",
+                                   &m,
+                                   held,
+                                   held_count,
+                                   expected_removes,
+                                   expected_remove_count,
+                                   NULL,
+                                   0,
+                                   adds,
+                                   add_count,
+                                   removes,
+                                   remove_count,
+                                   err,
+                                   sizeof(err))
+          == 0);
 
     /* (j) Uninstall mode: valid uninstall succeeds; any plasma-fusion* in add list rejected */
     struct pf_prep_pkg u_adds[5] = {

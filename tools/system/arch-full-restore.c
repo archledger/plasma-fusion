@@ -16,6 +16,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <fnmatch.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -530,6 +531,19 @@ static bool pf_name_in_list(const char *name, const char *const *list, size_t co
     return false;
 }
 
+static bool pf_name_matches_pattern_list(const char *name, const char *const *patterns, size_t count)
+{
+    if (name == NULL) {
+        return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (patterns[i] != NULL && fnmatch(patterns[i], name, 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int pf_find_held_index(const char *name, const struct pf_expected_held *held, size_t held_count)
 {
     for (size_t i = 0; i < held_count; ++i) {
@@ -582,7 +596,7 @@ static int pf_verify_prepared_lists(enum pf_mode mode,
             pf_set_err(err, errcap, "unexpected package queued for removal: %s", removes[i]);
             return -1;
         }
-        if (pf_name_in_list(removes[i], holdpkgs, holdpkg_count)) {
+        if (pf_name_matches_pattern_list(removes[i], holdpkgs, holdpkg_count)) {
             pf_set_err(err, errcap, "HoldPkg package queued for removal: %s", removes[i]);
             return -1;
         }
@@ -672,6 +686,10 @@ static int pf_verify_prepared_lists(enum pf_mode mode,
             }
             if (strcmp(p->version, kwin_ver) != 0) {
                 pf_set_err(err, errcap, "prepared kwin version '%s' != expected '%s'", p->version, kwin_ver);
+                goto out;
+            }
+            if (p->installed_version != NULL && alpm_pkg_vercmp(p->version, p->installed_version) < 0) {
+                pf_set_err(err, errcap, "unexpected downgrade of 'kwin' (%s -> %s)", p->installed_version, p->version);
                 goto out;
             }
             saw_kwin = true;
@@ -866,12 +884,55 @@ static void pf_cb_log(void *ctx, alpm_loglevel_t level, const char *fmt, va_list
     }
 }
 
+static void pf_interrupt_if_signaled(void)
+{
+    if (g_signal_received != 0) {
+        alpm_handle_t *h = atomic_load_explicit(&g_active_handle, memory_order_acquire);
+        if (h != NULL) {
+            alpm_trans_interrupt(h);
+        }
+    }
+}
+
+static void pf_cb_progress(void *ctx, alpm_progress_t progress, const char *pkg, int percent, size_t howmany, size_t current)
+{
+    (void)ctx;
+    (void)progress;
+    (void)pkg;
+    (void)percent;
+    (void)howmany;
+    (void)current;
+    pf_interrupt_if_signaled();
+}
+
+static void pf_cb_dl(void *ctx, const char *filename, alpm_download_event_type_t event, void *data)
+{
+    (void)ctx;
+    (void)filename;
+    (void)event;
+    (void)data;
+    pf_interrupt_if_signaled();
+}
+
 static void pf_cb_event(void *ctx, alpm_event_t *event)
 {
     struct pf_cb_state *st = (struct pf_cb_state *)ctx;
+    pf_interrupt_if_signaled();
     if (event == NULL) {
         return;
     }
+#ifdef PF_TEST_HOOKS
+    {
+        const char *fault = getenv("PF_TEST_COMMIT_FAULT");
+        if (fault != NULL && g_signal_received == 0
+            && ((strcmp(fault, "signal_before_tx") == 0 && event->type == ALPM_EVENT_INTEGRITY_START)
+                || (strcmp(fault, "signal_before_tx_load") == 0 && event->type == ALPM_EVENT_LOAD_START)
+                || (strcmp(fault, "signal_before_tx_fileconflicts") == 0 && event->type == ALPM_EVENT_FILECONFLICTS_START))) {
+            raise(SIGINT);
+            pf_interrupt_if_signaled();
+        }
+    }
+#endif
     switch (event->type) {
     case ALPM_EVENT_TRANSACTION_DONE: {
         bool suppress_done = false;
@@ -1529,6 +1590,14 @@ pf_open_alpm_handle(const struct pf_pacman_config *cfg, const char *opt_root, co
         }
         if (alpm_option_set_questioncb(handle, pf_cb_question, cb_state) != 0) {
             fprintf(stderr, "arch-full-restore: failed to set question callback: %s\n", alpm_strerror(alpm_errno(handle)));
+            goto fail;
+        }
+        if (alpm_option_set_progresscb(handle, pf_cb_progress, cb_state) != 0) {
+            fprintf(stderr, "arch-full-restore: failed to set progress callback: %s\n", alpm_strerror(alpm_errno(handle)));
+            goto fail;
+        }
+        if (alpm_option_set_dlcb(handle, pf_cb_dl, cb_state) != 0) {
+            fprintf(stderr, "arch-full-restore: failed to set download callback: %s\n", alpm_strerror(alpm_errno(handle)));
             goto fail;
         }
     }
@@ -2258,7 +2327,7 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
     }
 
     for (size_t i = 0; i < expected_remove_count; ++i) {
-        if (pf_name_in_list(expected_removes[i], (const char *const *)cfg.holdpkgs.items, cfg.holdpkgs.count)) {
+        if (pf_name_matches_pattern_list(expected_removes[i], (const char *const *)cfg.holdpkgs.items, cfg.holdpkgs.count)) {
             fprintf(stderr, "arch-full-restore: refused: %s is listed in HoldPkg\n", expected_removes[i]);
             exit_code = 3;
             goto cleanup;
@@ -2279,6 +2348,14 @@ static int pf_execute(enum pf_mode mode, const char *conf_path, const char *excl
         || pf_copy_str(expected_kwin_ver, sizeof(expected_kwin_ver), alpm_pkg_get_version(kwin_pkg)) != 0) {
         fprintf(stderr, "arch-full-restore: kwin repo/version exceeds buffer\n");
         goto cleanup;
+    }
+    alpm_pkg_t *local_kwin = alpm_db_get_pkg(localdb, "kwin");
+    if (local_kwin != NULL) {
+        const char *local_kwin_ver = alpm_pkg_get_version(local_kwin);
+        if (alpm_pkg_vercmp(expected_kwin_ver, local_kwin_ver) < 0) {
+            fprintf(stderr, "arch-full-restore: unexpected downgrade of 'kwin' (%s -> %s)\n", local_kwin_ver, expected_kwin_ver);
+            goto cleanup;
+        }
     }
     if (mode == PF_MODE_RESTORE && (strcmp(expected_kwin_repo, manifest->kwin_repo) != 0 || strcmp(expected_kwin_ver, manifest->kwin_ver) != 0)) {
         fprintf(stderr,
