@@ -114,9 +114,10 @@ packaging/release-assets.sh vX.Y.Z build/release-X.Y.Z
 ```
 
 It checks the tag's signature, VERSION and a clean tree, then builds `plasma-fusion-X.Y.Z.tar.gz`,
-the stamped `install.sh`, the neon and Debian testing `.deb` sets and the shared `.deb`
-(`X.Y.Z-1_all`), each installed and checked in its container, and `SHA256SUMS`; and the unsigned PPA
-source packages. With a pin in the spec, `install.sh` is stamped with the pin's Fedora release
+the stamped `install.sh`, `arch-full-restore.c`, the neon and Debian testing `.deb` sets and the
+shared `.deb` (`X.Y.Z-1_all`), each installed and checked in its container, and `SHA256SUMS` (20
+signed release files in `release/` once `SHA256SUMS.asc` is added); and the unsigned PPA source
+packages. With a pin in the spec, `install.sh` is stamped with the pin's Fedora release
 (`--full-fedora`; `PF_FULL_FEDORA` overrides it), which turns on `--full` on Fedora, and with the
 pin itself (`--full-pin`, the spec's `%global kwin_full_pin`), so `--full`'s plan names the KWin
 version change against Fedora's. It also passes `--full-arch` by default (`PF_FULL_ARCH`, default
@@ -135,13 +136,14 @@ the installer from the draft's URL with `--dry-run` on one system.
 
 ## 5. Publish (owner), then the channels
 
-1. Publish the release. `releases/latest/download/install.sh` now serves the new installer. For the
-   first live Arch full-profile launch (or whenever `archledger/plasma-fusion-full-arch` has no
-   `releases/latest` yet), promote the approved Arch candidate set **first** — push the signed tag
-   `vX.Y.Z` (step 3), enable `watch.yml` if paused, and run `promote_set=<N>` (item 6 below) —
-   before publishing a `--full-arch`-stamped GitHub release here, so
-   `archledger/plasma-fusion-full-arch`'s `releases/latest/download` never returns 404 once the new
-   `install.sh` is public (`promote_set` verifies the signed tag, not the GitHub release).
+1. **First live Arch full-profile prerequisite, then publish the GitHub release:** for the first
+   live Arch full-profile launch (or whenever `archledger/plasma-fusion-full-arch` has no
+   `releases/latest` yet), promote the approved Arch candidate set **before** publishing a
+   `--full-arch`-stamped GitHub release — push the signed tag `vX.Y.Z` (step 3), enable `watch.yml`
+   if paused, and run `promote_set=<N>` (item 6 below) so `releases/latest/download` on
+   `archledger/plasma-fusion-full-arch` is already live and never returns 404 (`promote_set`
+   verifies the signed tag, not the GitHub release). Once ready, publish the GitHub release;
+   `releases/latest/download/install.sh` now serves the new installer.
 2. **Copr** (Packit, on the release): read each chroot's result back (`copr-cli list-builds
    archledger/plasma-fusion`; Fedora 44 and 45 must succeed; rawhide is informational). Packit
    can miss a release (it missed 0.8.0, while its service was down): when no build of the tag

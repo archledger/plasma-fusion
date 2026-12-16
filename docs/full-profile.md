@@ -31,10 +31,9 @@ still ships with a Plasma Fusion release (`packaging/tested-plasma.txt`). 0.8.0 
 the fork's candidate pipeline: KDE's tag plus the fork's commits, archledger/kwin#34); 0.9.0
 through 0.10.0 pin `6.8.4-1.fc44.pf1` (fork tag `v6.8.4-pf1`: KDE's `v6.8.4` and the fork's commits,
 the window layout API of archledger/kwin#40-#52 included). The metapackage builds only when three
-conditions
-meet: the full profile's own project builds the spec `--with full`, the target is the Fedora release
-the pin carries, and the pin is set — so the stock repository's builds never emit it, even with
-the pin present in the spec.
+conditions meet: the full profile's own project builds the spec `--with full`, the target is the
+Fedora release the pin carries, and the pin is set — so the stock repository's builds never emit it,
+even with the pin present in the spec.
 
 ## What is built and what is not
 

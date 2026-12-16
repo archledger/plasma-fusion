@@ -23,9 +23,10 @@ indicator report.
   archledger/kwin `v6.8.4-pf1`) from its own signed pacman repository, `[plasma-fusion-full]`
   (`archledger/plasma-fusion-full-arch`), rather than the AUR.
   - The `plasma-fusion-full` metapackage pins `kwin-fusion` and the seven full-profile packages
-    (`pkgrel` 101 and above, without the AUR rebuild hook) at one exact set, pins every Qt 6 module
-    `kwin-fusion` links to its exact build version, and holds every installed member of Arch's
-    `plasma` group within the tested Plasma series without `IgnorePkg`.
+    (`pkgrel` 101 and above, without the AUR rebuild hook) at one exact set and holds every
+    installed member of Arch's `plasma` group within the tested Plasma series without `IgnorePkg`,
+    while `kwin-fusion` and the six compiled `plasma-fusion-*` packages pin the exact Qt 6 module
+    versions they link against.
   - Before changing `/etc/pacman.conf` or the keyring, `--full` checks the whole transaction in a
     scratch pacman root and stops if the set does not fit; otherwise it records the restore state,
     adds the pinned repository key (`1F324F69214A9DCCCDD8B33857056F29967C6E0E`), places
@@ -34,12 +35,16 @@ indicator report.
     Arch itself is qualified by the test lanes.
   - `install.sh update` updates full Arch systems with `pacman -Syu` and warns users to decline
     removing `plasma-fusion-full` if Arch moves ahead of the repository.
-  - `install.sh --full-restore` and full-Arch `uninstall` (run from a TTY or SSH session outside a
-    running Plasma session) build stock Plasma Fusion against stock KWin in a clean chroot on disk,
-    stop Plasma 6 user units cleanly, and switch back to stock KWin and stock packages in one
+  - `install.sh --full-restore` and full-Arch `uninstall` run from a TTY or SSH session outside a
+    running Plasma session, stop Plasma 6 user units cleanly, and perform the swap in one
     `libalpm` transaction (`tools/system/arch-full-restore.c`, also published as a signed release
-    asset). Snapshot drift verification is scoped to the actual ABI build dependencies so unrelated
-    `[extra]` updates during the chroot build do not abort a restore.
+    asset). `--full-restore` builds stock Plasma Fusion against stock KWin in a clean chroot on
+    disk, scopes snapshot drift verification to the ABI build-dependency closure so unrelated
+    `[extra]` updates during the build do not abort a restore, and swaps back to stock KWin and
+    stock Plasma Fusion packages. Full-Arch `uninstall` requires `--package-only` while
+    `plasma-fusion` is installed (after `plasma-fusion restore` in-session) and removes
+    `plasma-fusion-full`, `kwin-fusion`, and `plasma-fusion*` while restoring stock KWin without
+    building stock packages.
 - **Captive-portal sign-in in Quick Settings (#326):** when NetworkManager reports a captive portal
   on Wi-Fi, the Wi-Fi page now offers explicit `Sign in` and `Recheck` actions backed by
   `plasma-fusion-portal-login` (Python 3 standard library and `busctl`, with no new runtime
@@ -63,9 +68,9 @@ indicator report.
   rebuilt to match rather than turning back on when `plasma-fusion update` records the new version.
   User preferences are preserved across failed writes and retries, and pending fallbacks are
   reported separately from settings that changed.
-- **`plasma-fusion status` separates installed KWin from the running compositor (#315, #320):**
-  the full-profile pin and navigation build record are compared against KWin on disk, while the
-  running compositor's capabilities are reported separately. Arch full-profile builds
+- **`plasma-fusion status` separates installed KWin from the running compositor (#315, #320,
+  #323):** the full-profile pin and navigation build record are compared against KWin on disk,
+  while the running compositor's capabilities are reported separately. Arch full-profile builds
   (`kwin-fusion`, `pkgrel >= 101`) match their fork tags, and restore and rebuild notes name the
   command for the current system.
 - **KDE Frameworks compatibility ranges and widget style rebuild advice (#304, #316):** setup, the

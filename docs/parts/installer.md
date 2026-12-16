@@ -59,9 +59,10 @@ Fedora releases the full profile builds; empty until the full Copr project goes 
 `--full` refuses), the full profile's Copr project, `PF_FULL_REPO` (OWNER/NAME: the live
 `archledger/plasma-fusion-full` in a release; the release tests stamp a candidate's own project,
 docs/RELEASING.md), and its pinned KWin, `PF_FULL_PIN` (the spec's `%global kwin_full_pin`; empty
-when the spec has none, and then the plan says nothing of KWin's version), `PF_FULL_ARCH` (`1` where the release offers `--full` on Arch, else empty;
-`packaging/release-assets.sh` passes `--full-arch` by default via `PF_FULL_ARCH`, default `1`,
-omitted when set to empty or `0`) and the Arch repository, `PF_FULL_ARCH_REPO`
+when the spec has none, and then the plan says nothing of KWin's version), `PF_FULL_ARCH` (`1`
+where the release offers `--full` on Arch, else empty; `packaging/release-assets.sh` passes
+`--full-arch` by default via `PF_FULL_ARCH`, default `1`, omitted when set to empty or `0`) and the
+Arch repository, `PF_FULL_ARCH_REPO`
 (`SECTION=URL`: the live `plasma-fusion-full` section at
 `https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download` in a release; the
 release tests stamp their candidates section and server), with `packaging/stamp-installer.sh`
@@ -82,7 +83,7 @@ on a release that stamps `PF_FULL_FEDORA` for that Fedora release; Arch has a ga
 Arch", below). Anything else is refused with exit 3 before anything changes (the other channels and
 Fedora Atomic keep the stock profile). The plan
 states the fork's honest limit: KWin security fixes arrive on the fork's weekly integration
-cadence, which can lag Fedora by days.
+cadence, which can lag distribution updates by days.
 
 Without `--full`, a fresh install on such a Fedora release asks which profile, before the plan
 (#179). Stock is the default (Enter or `1`), `2` is the full profile, and any other answer stays
@@ -536,10 +537,12 @@ later user edits, key deletion, record-last deletion, interrupted cleanup retry 
   stamped copies ignoring all `PLASMA_FUSION_DEV_ARCH_*` hooks, 2026-12-15; and `PATH` isolation
   regression checks proving unlisted host tools (`yay`, `paru`, `plasma-fusion`, `rpm`, `pgrep`,
   and other package/system mutators in `FAKE_PATH_TAIL` or default host `PATH`) cannot be resolved
-  or invoked while `FAKE_PATH_TAIL` still narrows allowlisted utilities, and `packaging/release-assets.sh`
-  stamping checks (with stand-in `git` and `podman`) proving `PF_FULL_ARCH='1'` is stamped by
-  default, `PF_FULL_ARCH=''` and `PF_FULL_ARCH=0` omit `--full-arch`, and invalid values fail with
-  exit 2, 2026-12-16).
+  or invoked while `FAKE_PATH_TAIL` still narrows allowlisted utilities, and
+  `packaging/release-assets.sh` stamping checks (with stand-in `git` and `podman` under the same
+  strict utility allowlist) proving `PF_FULL_ARCH='1'` is stamped by default, `sh -n` and
+  `sha256sum -c SHA256SUMS` pass, `PF_FULL_ARCH=''` and `PF_FULL_ARCH=0` omit `--full-arch`,
+  invalid values fail with exit 2, and on Arch hosts default vs opt-out stamped copies accept or
+  refuse `--full --dry-run`, 2026-12-16).
 The `packages` workflow runs it with ShellCheck, `dash -n` and `busybox sh -n`.
 
 `tools/tests/packages/arch-full-install.sh` runs `--full` on Arch for real, as root in an

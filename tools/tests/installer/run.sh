@@ -2280,12 +2280,17 @@ EOF
 done
 
 # ---------- packaging/release-assets.sh (--full-arch stamping) ----------
-# Exercise packaging/release-assets.sh end to end with stand-in git and podman so the test proves
-# how releases actually stamp install.sh without invoking containers or mutating the checkout.
+# Exercise packaging/release-assets.sh end to end with stand-in git and podman under the strict
+# utility allowlist ($SAFE_BIN + resolved bash and install) so the test proves how releases
+# actually stamp install.sh without invoking containers, host mutators, or mutating the checkout.
 REL_BIN=$BASE/rel-assets-bin
 REL_VER=$(tr -d '[:space:]' <"$ROOT/VERSION")
 REL_ARCH_LIVE='plasma-fusion-full=https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download'
+REAL_BASH=$(resolve_host_bin bash) || exit 1
+REAL_INSTALL=$(resolve_host_bin install) || exit 1
 rm -rf "$REL_BIN" && mkdir -p "$REL_BIN"
+ln -s -- "$REAL_BASH" "$REL_BIN/bash"
+ln -s -- "$REAL_INSTALL" "$REL_BIN/install"
 cat >"$REL_BIN/git" <<'EOF'
 #!/bin/sh
 set -eu
@@ -2337,8 +2342,9 @@ run_release_assets() { # OUTDIR ENV_ARGS...
   local outdir=$1
   shift
   rm -rf "$outdir"
-  REL_OUT_TEXT=$(env "$@" PATH="$REL_BIN:$DEFAULT_HOST_PATH" FAKE_REL_VER="$REL_VER" \
-    bash "$ROOT/packaging/release-assets.sh" "v$REL_VER" "$outdir" 2>&1)
+  REL_OUT_TEXT=$(env -u PF_COPR_FEDORA -u PF_PPA_SERIES -u PF_DEB_TARGETS -u PF_FULL_FEDORA "$@" \
+    PATH="$REL_BIN:$SAFE_BIN" FAKE_REL_VER="$REL_VER" \
+    "$REAL_BASH" "$ROOT/packaging/release-assets.sh" "v$REL_VER" "$outdir" 2>&1)
   REL_RC=$?
 }
 rel_check() { # DESC CONDITION...
@@ -2353,34 +2359,58 @@ rel_check() { # DESC CONDITION...
 }
 rel_has() { [ -f "$2" ] && grep -qx -- "$1" "$2"; }
 rel_no_placeholder() { [ -f "$1" ] && ! grep -q '@PF_' "$1"; }
+rel_sums_ok() { (cd "$1" && sha256sum -c SHA256SUMS >/dev/null 2>&1); }
 
 REL_DEF=$BASE/rel-assets-default
-run_release_assets "$REL_DEF" -u PF_FULL_ARCH -u PF_FULL_FEDORA
+run_release_assets "$REL_DEF" -u PF_FULL_ARCH
 rel_check "default run exits 0" [ "$REL_RC" = 0 ]
 rel_check "  stamps PF_FULL_ARCH='1' by default" rel_has "PF_FULL_ARCH='1'" "$REL_DEF/release/install.sh"
 rel_check "  stamps the live Arch repository by default" rel_has "PF_FULL_ARCH_REPO='$REL_ARCH_LIVE'" "$REL_DEF/release/install.sh"
 rel_check "  leaves no @PF_ placeholder" rel_no_placeholder "$REL_DEF/release/install.sh"
+rel_check "  passes sh -n syntax check" sh -n "$REL_DEF/release/install.sh"
 rel_check "  stages arch-full-restore.c alongside install.sh" [ -s "$REL_DEF/release/arch-full-restore.c" ]
+rel_check "  passes sha256sum -c SHA256SUMS" rel_sums_ok "$REL_DEF/release"
 
 REL_ON=$BASE/rel-assets-arch-1
-run_release_assets "$REL_ON" -u PF_FULL_FEDORA PF_FULL_ARCH=1
+run_release_assets "$REL_ON" PF_FULL_ARCH=1
 rel_check "PF_FULL_ARCH=1 exits 0" [ "$REL_RC" = 0 ]
 rel_check "  stamps PF_FULL_ARCH='1'" rel_has "PF_FULL_ARCH='1'" "$REL_ON/release/install.sh"
 
 REL_EMPTY=$BASE/rel-assets-arch-empty
-run_release_assets "$REL_EMPTY" -u PF_FULL_FEDORA PF_FULL_ARCH=
+run_release_assets "$REL_EMPTY" PF_FULL_ARCH=
 rel_check "PF_FULL_ARCH='' opt-out exits 0" [ "$REL_RC" = 0 ]
 rel_check "  omits --full-arch (PF_FULL_ARCH='')" rel_has "PF_FULL_ARCH=''" "$REL_EMPTY/release/install.sh"
 
 REL_ZERO=$BASE/rel-assets-arch-0
-run_release_assets "$REL_ZERO" -u PF_FULL_FEDORA PF_FULL_ARCH=0
+run_release_assets "$REL_ZERO" PF_FULL_ARCH=0
 rel_check "PF_FULL_ARCH=0 opt-out exits 0" [ "$REL_RC" = 0 ]
 rel_check "  omits --full-arch (PF_FULL_ARCH='')" rel_has "PF_FULL_ARCH=''" "$REL_ZERO/release/install.sh"
 
 REL_BAD=$BASE/rel-assets-arch-bad
-run_release_assets "$REL_BAD" -u PF_FULL_FEDORA PF_FULL_ARCH=bogus
+run_release_assets "$REL_BAD" PF_FULL_ARCH=bogus
 rel_check "invalid PF_FULL_ARCH refuses with exit 2" [ "$REL_RC" = 2 ]
 rel_check "  before staging install.sh" [ ! -e "$REL_BAD/release/install.sh" ]
+
+if [ -r /etc/os-release ] && grep -qE '^ID="?arch"?' /etc/os-release; then
+  SHNAME=release-assets
+  CASE=$BASE/rel-assets-arch
+  mkdir -p "$CASE/home" "$CASE/root"
+  DEV='' SESSION=1 VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4" KWIN_RUNNING=6.8.4 \
+    PROVIDES='' EXTRA_ENV='' RELEASE='' UID_FAKE=1000
+  SCRIPT=$REL_DEF/release/install.sh run "$REAL_BASH" $AUR -- --full --dry-run
+  expect "stamped default installer plans --full on Arch" [ "$RC" = 0 ]
+  expect "  naming [plasma-fusion-full] and the live Arch repository" \
+    bash -c 'grep -qF "[plasma-fusion-full]" <<<"$0" && grep -qF "https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download" <<<"$0"' "$OUT"
+  expect "  changing nothing in a dry run" no_change
+  SCRIPT=$REL_EMPTY/release/install.sh run "$REAL_BASH" $AUR -- --full --dry-run
+  expect "PF_FULL_ARCH='' stamped installer refuses --full on Arch" [ "$RC" = 3 ]
+  expect "  saying the release does not offer it there yet" has_out "does not offer the full profile on Arch yet"
+  expect "  changing nothing" no_change
+  SCRIPT=$REL_ZERO/release/install.sh run "$REAL_BASH" $AUR -- --full --dry-run
+  expect "PF_FULL_ARCH=0 stamped installer refuses --full on Arch" [ "$RC" = 3 ]
+  expect "  saying the release does not offer it there yet" has_out "does not offer the full profile on Arch yet"
+  expect "  changing nothing" no_change
+fi
 
 echo "== $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

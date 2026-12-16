@@ -19,8 +19,8 @@
 # flake.nix). Environment: PF_COPR_FEDORA (default "44 45"), PF_PPA_SERIES (default "stonking"),
 # PF_DEB_TARGETS (default "neon testing"), PF_FULL_FEDORA (default: the Fedora release of the
 # spec's full-profile pin, %global kwin_full_pin, e.g. 44 for 6.8.2-3.fc44.pf5; empty without a
-# pin: the release has no full profile): stamped into install.sh, with that pin (--full-pin), so
-# --full's plan names the KWin version change (#198); PF_FULL_ARCH (default "1": pass --full-arch
+# pin: the release has no Fedora full profile): stamped into install.sh, with that pin (--full-pin),
+# so --full's plan names the KWin version change (#198); PF_FULL_ARCH (default "1": pass --full-arch
 # to stamp-installer.sh so install.sh offers --full on Arch against the live repository; set to
 # empty or "0" to omit --full-arch).
 set -euo pipefail
