@@ -1,9 +1,9 @@
 # Roadmap, October 2026 to October 2027
 
-This is the maintainer's plan for the next year, written on 2026-10-02. It is a plan, not a
-promise: priorities can change, and when they do this file changes with them. Ideas and requests
-are welcome in GitHub Discussions; the way decisions are made is in
-[`GOVERNANCE.md`](../GOVERNANCE.md).
+This is the maintainer's plan for the year from October 2026, written on 2026-10-02 and updated on
+2026-12-16 after 0.10.0. It is a plan, not a promise: priorities can change, and when they do this
+file changes with them. Ideas and requests are welcome in GitHub Discussions; the way decisions are
+made is in [`GOVERNANCE.md`](../GOVERNANCE.md).
 
 ## Where the project stands
 
@@ -21,13 +21,97 @@ are welcome in GitHub Discussions; the way decisions are made is in
 
 ## Planned
 
-### Completed since 2026-10-02
+### Next (0.11.0 — stock Plasma daily ergonomics)
+
+Stock Plasma across all six distributions, with zero new packages: these additions extend the
+existing QML applets, KCM, CLI, and compiled helpers.
+
+1. **Clipboard & Snippets 2.0.** A local Snippets tab in the clipboard sheet
+   ([`parts/shell-quicksettings.md`](parts/shell-quicksettings.md)) with safe offline date/time
+   tokens, a one-action *"Save as snippet"* flow from clipboard history, a *"Plain text"*
+   formatting strip as both a row action and a `Ctrl+Meta+Alt+V` shortcut (keeping the
+   zero-privilege Wayland OSD boundary rather than injecting synthetic input), and `Alt+1`–`Alt+9`
+   quick-pick with `Alt`-hold row badges.
+2. **Launcher 2.0.** Keyboard-addressable category tabs, user-toggleable local KRunner providers
+   (including open browser tabs via `plasma-browser-integration`), user-defined Quick Keys and
+   aliases, direct OS setting toggles, and contextual result actions including launch on dedicated
+   GPU ([`parts/shell-launcher.md`](parts/shell-launcher.md)).
+3. **Quick Settings daily ergonomics.** Bluetooth A2DP profile lock with an inline codec badge; an
+   interactive VPN, WireGuard, and Tailscale exit-node tile; UPower live wattage, battery health,
+   and cycle-count readouts paired with reboot-persistent battery charge limit enforcement
+   ([`parts/charge-limit.md`](parts/charge-limit.md)); an Airplane Mode tile; a Force Tablet Mode
+   override and manual on-demand on-screen keyboard toggle; an Accessibility and Bedside Grayscale
+   quick drawer; and a KCM mirror for Quick Settings desktop popup width
+   ([`parts/shell-quicksettings.md`](parts/shell-quicksettings.md),
+   [`parts/kcm-cpp.md`](parts/kcm-cpp.md)).
+4. **Capture and preview extensions on existing compiled helpers.** On `copytext-cpp`
+   ([`parts/copytext-cpp.md`](parts/copytext-cpp.md)): Pin-to-Screen floating screenshots, an OKLCH
+   freeze-zoom color picker, QR/barcode decoding, and an OCR language selector. On `quicklook-cpp`
+   ([`parts/quicklook-cpp.md`](parts/quicklook-cpp.md)): archive listing and rendered Markdown and
+   CSV tables.
+5. **Profile portability and onboarding.** `plasma-fusion export` and `import` CLI commands over
+   an expanded JSON profile schema covering shortcuts, App Pairs, tile layout, and snippets
+   ([`parts/kcm-cpp.md`](parts/kcm-cpp.md)), login safe-mode coverage for
+   `plasma-fusion-decoration` ([`parts/decoration-cpp.md`](parts/decoration-cpp.md)), and guided
+   shortcut presets for the unbound dynamic-tiling shortcuts.
+
+### Following (0.12.0 — Wayland shell exclusives on stock Plasma)
+
+Stock Plasma features built on Plasma Fusion's own shell surfaces and KWin scripts across all six
+distributions.
+
+1. **Wayland-native drag-and-drop staging shelf.** A shell-owned `DropArea` pocket integrated with
+   Dolphin Service Menus and one-click KDE Connect or `localsend-cli` send.
+2. **Presentation Privacy Curtain and Live Chips 2.0.** A one-click presentation profile combining
+   strict Do Not Disturb, desktop icon hiding, persistent app-class screencast exclusion, a virtual
+   sharing screen, and presentation cursor spotlight and click ripples; an opt-in always-on Live
+   Activity pill ([`parts/shell-livechips.md`](parts/shell-livechips.md)); a single-shortcut global
+   Mic and Camera kill switch; a pre-call check popover; V4L2 camera detection and monitor-sink
+   filtering so audio visualizers do not trigger microphone indicators; and a paired-phone battery
+   chip via Solid's KDE Connect backend.
+3. **Stock KWin ergonomics.** A drop-down scratchpad, a colored Always-On-Top highlight border
+   paired with a sticky-across-desktops floating toggle, and named Workspace Sets generalizing
+   two-app App Pairs ([`parts/apppairs.md`](parts/apppairs.md)) to three or more apps
+   ([`parts/kwin.md`](parts/kwin.md)).
+
+### Full-profile `archledger/kwin` flagships (opt-in on Fedora 44 and Arch)
+
+Compositor-owned capabilities on the pinned `archledger/kwin` fork for the opt-in full profile on
+Fedora 44 and Arch Linux ([`full-profile.md`](full-profile.md)). Every capability gates on an
+integer `plasmaFusion<Capability>Version` property and keeps a tested stock Plasma fallback per
+[ADR 0001](adr/0001-two-profile-distribution.md).
+
+1. **Dynamic tiling polish (first).** Finish the documented `0.10.0` dynamic tiling limits
+   ([`DEFERRED.md`](DEFERRED.md)) before adding new layouts: persisted and incremental master
+   column width, custom dwindle split ratios, tile swap and rejoin actions, and multi-monitor
+   disconnect stability.
+2. **Compositor-native `Scrolling` tiling layout.** Add a horizontal scrollable strip layout
+   (`Scrolling`) alongside `Floating`, `Master/Stack`, and `Dwindle`
+   ([`parts/kwin.md`](parts/kwin.md)). Heterogeneous window tabbing stays deferred until
+   `Scrolling` is mature.
+
+### Ongoing
+
+- **Each Plasma release** after 6.8: build the compiled parts against KDE's beta packages, test,
+  fix, then move the tested versions
+  ([`packaging/tested-versions.txt`](../packaging/tested-versions.txt),
+  [`packaging/tested-plasma.txt`](../packaging/tested-plasma.txt)).
+- **Tablet typing.** Ctrl and Alt keys and cursor movement by dragging on the space bar for the
+  on-screen keyboard, to be proposed to KDE's `plasma-keyboard` first. Esc, Tab and the arrow keys
+  are already there ([`parts/keyboard.md`](parts/keyboard.md)).
+- **Battery.** An overnight idle-power measurement on battery, glass on against solid, to decide
+  the glass default on data (`tools/device/power-ab.sh` is ready).
+- **Upstream.** Send fixes found here to KDE where they belong, such as GTK font sizes that
+  follow fractional Qt font sizes (`kde-gtk-config`).
+
+## Completed since 2026-10-02
 
 1. **Plasma 6.8 (shipped, tested through 6.8.4).** Plasma 6.8 support was prepared against KDE's
    beta packages (`compiled` workflow and 6.7.91 container runs,
    [`docs/parts/containers.md`](parts/containers.md)), shipped for 6.8.0 in 0.6.0 (2026-10-18),
    qualified across 6.8.2 and 6.8.3, and is tested on Plasma **6.8.4** (KDE Frameworks 6.33,
-   Qt 6.11.3) in 0.9.0 and 0.10.0 ([`packaging/tested-versions.txt`](../packaging/tested-versions.txt),
+   Qt 6.11.3) in 0.9.0 and 0.10.0
+   ([`packaging/tested-versions.txt`](../packaging/tested-versions.txt),
    [`packaging/tested-plasma.txt`](../packaging/tested-plasma.txt)).
 2. **Split screen in tablet posture.** A split pair shown as one card in the app switcher (in
    navigation 0.1-7 since 2026-10-02; a touch check on the tablet is next) and an app picker in the
@@ -48,25 +132,13 @@ are welcome in GitHub Discussions; the way decisions are made is in
    [`PLAN.md`](PLAN.md) and 27 of the part pages in [`docs/parts/`](parts/) cited paths on the
    maintainer's private share, which other readers could not open. Those references were replaced
    with public text on 2026-10-19 (each names its record in words instead of a path).
-
-### In the year
-
-5. **Each Plasma release** after 6.8: build the compiled parts against KDE's beta packages, test,
-   fix, then move the tested versions.
-6. **Tablet typing.** Ctrl and Alt keys and cursor movement by dragging on the space bar for the
-   on-screen keyboard, to be proposed to KDE's plasma-keyboard first. Esc, Tab and the arrow keys
-   are already there ([`docs/parts/keyboard.md`](parts/keyboard.md)).
-7. **Battery.** An overnight idle-power measurement on battery, glass on against solid, to decide
-   the glass default on data (`tools/device/power-ab.sh` is ready).
-8. **Login screen and boot splash elsewhere.** Login screen styling for SDDM next to
+5. **Login screen and boot splash elsewhere.** Login screen styling for SDDM next to
    plasma-login-manager, and the boot splash installer for mkinitcpio and initramfs-tools next to
    dracut. Since then: the SDDM theme and its apply and restore (2026-10-21, checked on real boots
    of Debian testing, Ubuntu 26.10, Arch and Fedora 44 in the release VMs), and the boot splash
    installer for dracut beyond Fedora (Debian testing and Ubuntu 26.10 build with it now),
    mkinitcpio and initramfs-tools (2026-10-21, as root in containers of each system), and the
    splash on real boots of all five release VMs (2026-10-21, `splashtest.sh`).
-9. **Upstream.** Send fixes found here to KDE where they belong, such as GTK font sizes that
-   follow fractional Qt font sizes (kde-gtk-config).
 
 ## Not decided yet
 
@@ -84,6 +156,19 @@ Wanted, but put off for the reason given. They may come back later.
   KWin overlay effect, which costs GPU time.
 - **Home screen:** folders and widget stacks. Of the home screen items, they have the least
   evidence that users need them; worth another look if pinned apps outgrow one page.
+- **Offline voice dictation and live captions:** better handled as separate optional tools rather
+  than bundling speech models in the core desktop packages; any optional shell integration waits on
+  clean Wayland `input-method-v2` or `libei` text commitment rather than privileged input
+  workarounds.
+- **External monitor DDC/CI contrast and input-source switching:** deferred pending safe PowerDevil
+  I2C or D-Bus hooks, because PowerDevil holds `/dev/i2c` handles open and external `ddcutil` calls
+  collide with it.
+- **Three-finger trackpad drag:** upstream-first in KWin and libinput rather than a local evdev
+  proxy daemon or compositor-only patch.
+- **Per-virtual-desktop wallpapers:** deferred behind the daily ergonomics work planned for 0.11.0
+  and 0.12.0.
+- **Heterogeneous window tabbing:** deferred on the full-profile `archledger/kwin` fork until the
+  0.10.0 dynamic tiling polish and compositor-native `Scrolling` layout are mature.
 
 ## Not planned
 
@@ -92,7 +177,17 @@ maintainer's notes, not in this repository) advised against them, they would bre
 works, or the platform does not allow them:
 
 - web or advertising results in the launcher;
+- cloud sync, hosted sharing, or user-account backends for clipboard, snippets, captures, or
+  profiles (all shell workflows stay local-first; see
+  [`SECURITY-ASSURANCE.md`](SECURITY-ASSURANCE.md));
+- AI or LLM assistant features in the launcher;
 - depending on third-party Global Themes or widgets;
+- third-party JavaScript extension stores or embedded plugin runtimes (extensibility stays on
+  KRunner, D-Bus, and Dolphin `.desktop` Service Menus);
+- privileged fake-input or `uinput` / `input`-group workarounds (such as `ydotool` or global
+  keystroke interceptors) to bypass Wayland input isolation;
+- intrusive FPS or gaming overlays (any future gaming profile stays limited to power, idle,
+  notification, and display toggles);
 - GTK-NoCSD, touchegg, or TLP together with tuned-ppd;
 - automatic reboots;
 - removing options Plasma users already have;
