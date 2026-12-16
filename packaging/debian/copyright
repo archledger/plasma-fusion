@@ -135,7 +135,8 @@ Files: design/render/*
 Copyright: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 License: GPL-2.0-or-later
 
-Files: .gitignore .packit.yaml REUSE.toml VERSION flake.lock ruff.toml
+Files: packages/sddm-theme/metadata.desktop packages/sddm-theme/theme.conf.in
+       .gitignore .packit.yaml REUSE.toml VERSION flake.lock ruff.toml
        .github/CODEOWNERS .github/FUNDING.yml
        .github/arch-repo-signing-key.asc .github/release-signing-key.asc
        */metadata.json
@@ -151,7 +152,6 @@ Files: .gitignore .packit.yaml REUSE.toml VERSION flake.lock ruff.toml
        packages/plasmoids/org.plasmafusion.desktop/UPSTREAM-FILES
        packages/quicklook-cpp/data/*
        packages/quicklook-cpp/tests/fixtures/*.jpg
-       packages/sddm-theme/metadata.desktop packages/sddm-theme/theme.conf.in
        packaging/arch/full-repo/records.tsv
        packaging/debian/changelog packaging/debian/control
        packaging/debian/copyright packaging/debian/source/format

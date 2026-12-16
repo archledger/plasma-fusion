@@ -250,12 +250,13 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
 | `/usr/bin/plasma-fusion` | `tools/plasma-fusion` | `setup`, `update`, `status`, `restore`, `drop-user-copy`, `version` (device.md) |
 | `/usr/share/plasma-fusion/{version,tested-plasma.txt,items.txt}` | `VERSION`, `packaging/tested-plasma.txt`, install-tree.sh | the version, the tested Plasma series (login check), the package's top-level entries (`drop-user-copy`) |
 | `/usr/share/plasma-fusion/built-against/{decoration,style,settings,navigation,quicklook,copytext}` | the compiled parts' CMake | one per installed compiled part |
-| `/usr/share/licenses/plasma-fusion/{GPL-2.0-or-later,CC-BY-SA-4.0}.txt` | `packaging/LICENSES/` | `%license` |
+| `/usr/share/licenses/plasma-fusion/{GPL-2.0-or-later,LGPL-2.0-or-later,CC-BY-SA-4.0,CC0-1.0,OFL-1.1}.txt` | `LICENSES/` | `%license` |
 
 Not in the RPM: per-user files (`~/.config/gtk-*`, the lock-screen systemd drop-in, kdeglobals and
 every other setting). `fusion-config.sh` stays the per-user step.
 
-License tag: `GPL-2.0-or-later AND CC-BY-SA-4.0 AND OFL-1.1` (code; artwork; fonts).
+License tag: `GPL-2.0-or-later AND LGPL-2.0-or-later AND CC-BY-SA-4.0 AND CC0-1.0 AND OFL-1.1`
+(code and KDE-derived QML; artwork and documentation; metadata and plain data; fonts).
 
 **KWin paths (checked in 6.7.5).** KWin looks up window switchers in `kwin-wayland/tabbox/` then
 `kwin/tabbox/` (`tabboxhandler.cpp`), scripts in `kwin-wayland/scripts/` and `kwin/scripts/`
