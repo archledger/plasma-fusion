@@ -8,8 +8,10 @@
 # The build dependencies are Debian's binary package names (qt6-*-dev, libkf6*-dev,
 # libkdecorations3-dev, libplasmaactivities-dev, libqaccessibilityclient-qt6-dev), verified
 # against Debian testing's archive. The Plasma Fusion version in the metapackage's exact pins
-# is this repository's VERSION (check-version.sh validates the spec, the PKGBUILD, the Debian
-# changelog and this file against it): a full-profile release is the named pair of one Plasma
+# carries this repository's VERSION with its Debian revision (e.g. 0.10.0-1 for plain, or a
+# target-specific revision from packaging/build-deb.sh such as 0.10.0-1~testing1, 0.10.0-1~neon1,
+# or 0.10.0-0ppa1~<series>1; check-version.sh validates the spec, the PKGBUILD, the Debian
+# changelog and this file against VERSION): a full-profile release is the named pair of one Plasma
 # Fusion release and one fork tag (ADR 0001), so the release pair updates it together with the pin.
 
 Source: kwin-fusion
@@ -128,13 +130,13 @@ Description: KWin libraries — the Plasma Fusion fork
 
 Package: plasma-fusion-full
 Architecture: all
-Depends: plasma-fusion (= 0.10.0),
-         plasma-fusion-decoration (= 0.10.0),
-         plasma-fusion-settings (= 0.10.0),
-         plasma-fusion-navigation (= 0.10.0),
-         plasma-fusion-quicklook (= 0.10.0),
-         plasma-fusion-copytext (= 0.10.0),
-         plasma-fusion-style (= 0.10.0),
+Depends: plasma-fusion (= 0.10.0-1),
+         plasma-fusion-decoration (= 0.10.0-1),
+         plasma-fusion-settings (= 0.10.0-1),
+         plasma-fusion-navigation (= 0.10.0-1),
+         plasma-fusion-quicklook (= 0.10.0-1),
+         plasma-fusion-copytext (= 0.10.0-1),
+         plasma-fusion-style (= 0.10.0-1),
          kwin-fusion (= ${binary:Version}),
          ${misc:Depends},
 Description: The Plasma Fusion full profile: the desktop with the pinned KWin fork
@@ -143,5 +145,6 @@ Description: The Plasma Fusion full profile: the desktop with the pinned KWin fo
  updates on its weekly integration cadence, which can lag the distribution by days.
  Users who cannot accept that use the stock profile.
  .
- The Plasma Fusion versions above are the release this pair ships with (this
- repository's VERSION); a full-profile release updates them together with the pin.
+ The Plasma Fusion versions above are the Debian package version this pair ships
+ with (this repository's VERSION and Debian revision); a full-profile release
+ updates them together with the pin.
