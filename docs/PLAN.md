@@ -75,7 +75,7 @@ that record; each decision-dependent behaviour sits behind a config key.
 | Login check, env stub | `plasma-fusion-gate.sh` (runs the check before KWin starts, 4 s time limit) | `~/.config/plasma-workspace/env/` |
 | Login check, notification | `plasma-fusion-gate-notify.service` (wanted by `xdg-desktop-autostart.target`) | `~/.config/systemd/user/` |
 | Login check, state | `gate.log`, `gate/{tested,cache,off,saved,notify,notified,status}` | `~/.local/state/plasma-fusion/` |
-| RPM packages | `plasma-fusion` (shared data, helpers, tools and templates under `/usr/share/` and `/usr/libexec/plasma-fusion/`) plus the compiled subpackages (`plasma-fusion-decoration`, `plasma-fusion-settings`, `plasma-fusion-navigation`, `plasma-fusion-quicklook`, `plasma-fusion-copytext`, `plasma-fusion-style`, optional Fedora 44+ `plasma-fusion-notifications`, and opt-in `plasma-fusion-full`); all built from `packaging/fedora/plasma-fusion.spec` via `packaging/build-rpm.sh --compiled` ([`PACKAGING.md`](PACKAGING.md)) | `/usr` (root) |
+| RPM packages | `plasma-fusion` (shared data, helpers, tools and templates under `/usr/share/` and `/usr/libexec/plasma-fusion/`) plus the compiled subpackages (`plasma-fusion-decoration`, `plasma-fusion-settings`, `plasma-fusion-navigation`, `plasma-fusion-quicklook`, `plasma-fusion-copytext`, `plasma-fusion-style`, and optional Fedora 44+ `plasma-fusion-notifications`), built locally from `packaging/fedora/plasma-fusion.spec` via `packaging/build-rpm.sh --compiled` ([`PACKAGING.md`](PACKAGING.md)); the opt-in `plasma-fusion-full` metapackage is built separately `--with full` against the pinned KWin fork ([`full-profile.md`](full-profile.md)) | `/usr` (root) |
 
 ## New names and keys (one-pass build registry, 2026-09-30)
 

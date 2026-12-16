@@ -98,7 +98,17 @@ confirmed, and validate with `tools/build.sh translations`.
    LANGUAGE=<lang> XDG_DATA_DIRS="$PWD/stage/home/.local/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
      kcmshell6 kcm_plasmafusion
    ```
-   For plasmoids or lock-screen changes across the full desktop, deploy the stage with
-   `tools/device/fusion-config.sh --install stage/home` and restart the shell
-   (`systemctl --user restart plasma-plasmashell`), or preview in an isolated session
-   (`tools/vsession/vsession.sh`; see [`AGENTS.md`](../AGENTS.md)).
+   For plasmoids or lock-screen changes across the full desktop, first build the full stage
+   (`tools/build.sh` — `fusion-config.sh --install` requires the staged look-and-feel metadata),
+   then deploy it with `tools/device/fusion-config.sh --install stage/home` and restart the shell
+   (`systemctl --user restart plasma-plasmashell`).
+
+   To preview translations in an isolated headless session without touching your desktop, pre-seed
+   the session home from the full stage and set `PFV_LANGUAGE=<lang>`:
+   ```bash
+   tools/build.sh
+   mkdir -p /var/tmp/pfv-i18n/home
+   cp -a stage/home/. /var/tmp/pfv-i18n/home/
+   PFV_LANGUAGE=<lang> tools/vsession/vsession.sh i18n <SCENARIO>
+   ```
+   (See [`AGENTS.md`](../AGENTS.md) for `vsession.sh` scenario options.)

@@ -11,7 +11,7 @@ are welcome in GitHub Discussions; the way decisions are made is in
   Qt 6.11.3, on a convertible (ThinkPad X13 Yoga Gen 4) and a laptop (ASUS Zenbook), and each
   release is verified in virtual machines of Fedora 44, Arch Linux, Ubuntu 26.10, Debian testing,
   KDE neon, and NixOS ([`parts/release-tests.md`](parts/release-tests.md)).
-- Released from 0.2.0 (2026-10-03) through **0.10.0** (2026-12-15), shipping the stock profile on
+- Released from 0.2.0 (2026-10-03) through **0.10.0** (2026-12-16), shipping the stock profile on
   all six channels and the opt-in full profile (pinned `archledger/kwin` fork and dynamic tiling)
   on **Fedora 44** (since 0.8.0) and **Arch Linux** (since 0.10.0)
   ([`CHANGELOG.md`](../CHANGELOG.md), [`full-profile.md`](full-profile.md),

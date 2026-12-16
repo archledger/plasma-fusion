@@ -307,12 +307,14 @@ Each boundary, what crosses it, and how it is guarded.
 - `scripts/install.sh` (3,306 lines, POSIX `sh`) runs as the unprivileged user, performs read-only
   system checks first, prints the exact commands it will run, and asks for confirmation before
   calling `sudo` for package installation or repository setup (`--dry-run` stops before any change).
-- All downloaded release files (`.deb` packages, release tarball for Arch `--full-restore`,
-  `arch-full-restore.c`) are verified against `SHA256SUMS` signed by the pinned release key
-  (`F35053398E3C80FE20891B82C10B8492BD7F30C6`, verified via `gpg --status-fd 1` in a temporary
-  `GNUPGHOME`). For Arch `--full`, `install.sh` embeds and verifies the Arch repository key
-  (`1F324F69214A9DCCCDD8B33857056F29967C6E0E`) and validates any pre-existing `[plasma-fusion-full]`
-  section before modifying `/etc/pacman.conf`.
+- By default, all downloaded release files (`.deb` packages, release tarball for Arch
+  `--full-restore`, `arch-full-restore.c`) are verified against `SHA256SUMS` signed by the pinned
+  release key (`F35053398E3C80FE20891B82C10B8492BD7F30C6`, verified via `gpg --status-fd 1` in a
+  temporary `GNUPGHOME`). Signature verification is skipped only when the user explicitly opts out
+  via `--insecure-no-sig` or `PLASMA_FUSION_INSECURE_NO_SIG=1`, in which case downloads are checked
+  only against unsigned `SHA256SUMS`. For Arch `--full`, `install.sh` embeds and verifies the Arch
+  repository key (`1F324F69214A9DCCCDD8B33857056F29967C6E0E`) and validates any pre-existing
+  `[plasma-fusion-full]` section before modifying `/etc/pacman.conf`.
 - For Arch `--full-restore` and full-Arch `uninstall`, `scripts/install.sh` refuses to run inside a
   live graphical Plasma session (exit 3, requiring a TTY or SSH session), builds the seven stock
   packages inside a clean chroot using an inline 115-line C namespace helper (`ns-chroot.c`,
@@ -359,9 +361,9 @@ Plasma Fusion ships two explicitly separate distribution profiles
 | **Compositor binary** | Distribution's stock `kwin` | Maintained `archledger/kwin` fork (`kwin` `.pfN` on Fedora Copr; `kwin-fusion` on Arch) |
 | **KWin security update cadence** | Distribution's own zero-day cadence | Fork's tag-day / weekly integration cadence; can lag distro security fixes by days |
 | **Repository trust & precedence** | Standard distro repos + Copr (`archledger/plasma-fusion`) / AUR / PPA / signed release `.deb` / NixOS | **Fedora:** separate unlisted Copr `archledger/plasma-fusion-full` with DNF versionlock on KWin.<br>**Arch:** separate signed repo `[plasma-fusion-full]` placed **above `[core]` and `[extra]`** in `/etc/pacman.conf` and locally signed via `pacman-key --lsign-key` |
-| **Root package-shadowing authority** | None (Plasma Fusion packages do not provide or replace distro base packages) | **High on Arch:** because `[plasma-fusion-full]` precedes `[core]`/`[extra]`, the holder of the Arch repo signing key (`1F324F69214A9DCCCDD8B33857056F29967C6E0E`) could technically serve any package name to `pacman -Syu` if compromised (mitigated by pinned CI provenance attestations and single-purpose release workflows in `archledger/plasma-fusion-full-arch`) |
+| **Root package-shadowing authority** | None (Plasma Fusion packages do not provide or replace distro base packages) | **High on Arch:** because `[plasma-fusion-full]` precedes `[core]`/`[extra]`, anyone who compromises the Arch repo signing key (`1F324F69214A9DCCCDD8B33857056F29967C6E0E`) and can publish repository files can sign and serve arbitrary package names out of band to `pacman -Syu`; pinned CI provenance attestations and single-purpose release workflows in `archledger/plasma-fusion-full-arch` guard the legitimate build/signing workflow, not theft of the signing key itself |
 | **Maintainer / signing bus factor** | 1 maintainer (`GOVERNANCE.md`) | 1 maintainer across `plasma-fusion`, `archledger/kwin`, and `plasma-fusion-full-arch` |
-| **Reversibility** | `plasma-fusion restore` + standard package uninstall | `install.sh --full-restore` atomically restores stock KWin while keeping the seven Plasma Fusion packages |
+| **Reversibility** | `plasma-fusion restore` + standard package uninstall | **Arch:** `install.sh --full-restore` replaces the full-profile set and restores stock `kwin` in a single atomic `libalpm` transaction.<br>**Fedora:** `install.sh --full-restore` removes the DNF version lock, `plasma-fusion-full`, and the full-profile Copr repo before running `dnf distro-sync`, so a mid-step `dnf` failure can leave the fork installed with those earlier steps already applied until re-run |
 
 Users who require immediate upstream distribution KWin security updates or who do not wish to place
 a third-party pacman repository above `[core]`/`[extra]` should stay on the **stock profile**.
@@ -415,7 +417,7 @@ Widget files named here without a path are under
 | Quick settings to the helper | the limit | an `int` parameter (`ChargeLimit.qml`) |
 | Quick settings, notifications | an app's desktop entry name, put into a `kwriteconfig6` command | must match `^[A-Za-z0-9._-]+$`, else nothing is written (`NotificationCentreContent.qml`, `setAppKey`) |
 | Quick settings, light and dark | a Global Theme id from the configuration | reduced to `[A-Za-z0-9._-]` and checked against `plasma-apply-lookandfeel --list` before it is applied (`Backend.qml`) |
-| Weather card | the configured weather source | at most 512 characters, three or four `|` fields, a provider name of `[a-z0-9_.-]`, the word `weather` (`isSafeSource` in `packages/plasmoids/org.plasmafusion.weathercard/contents/code/weather.js`); update interval clamped to `>= 10` minutes |
+| Weather card | the configured weather source | at most 512 characters, three or four `\|` fields, a provider name of `[a-z0-9_.-]`, the word `weather` (`isSafeSource` in `packages/plasmoids/org.plasmafusion.weathercard/contents/code/weather.js`); update interval clamped to `>= 10` minutes |
 | Pen settings | the pen's device name from KWin (set by the device) | single-quoted; vendor and product ids are integers (`PenSettings.qml`, `PenDevice.qml`) |
 | App icons service | `.desktop` files and icons of any package | only `[Desktop Entry]` keys are read; hidden and non-application entries skipped; icon names with `/` skipped; rendering in a child process with time limits |
 | Boot splash installer (root) | options; the theme directory; the greeting name; the keyboard layout | unknown options refused; only three file types copied; the name has control and separator characters replaced and is drawn only if the font covers it (`generators/plymouth/greeting.py`, `clean`); the label is reduced to `[A-Z0-9+_()-]`, at most 6 characters |

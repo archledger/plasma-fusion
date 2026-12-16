@@ -169,7 +169,7 @@ four measured languages together, and no test measures it yet.
 | quicklook-cpp (`src/`) | 316 | 289 | 91.5 % | `quicklook-model` and `quicklook-viewers` (2026-10-15, Fedora 44 container; `main.cpp` 79.0 %: the second start's hand-over runs only in a session) |
 | copytext-cpp (`src/`) | 230 | 189 | 82.2 % | `copytext-core`, `copytext-overlay`, `copytext-capture` and `copytext-flow` (2026-10-18, Fedora 44 container; `overlay.cpp` 88.3 %, `capture.cpp` 90.9 %; `main.cpp` 0 %: the program's start runs only in a session) |
 | notifications-cpp (`src/`) | 525 | 0 | 0.0 % | `notifications-plugin`, `notifications-plugin-check-cli`, `notifications-plugin-dir-guard`, `notifications-triage-rules`, `notifications-triage-version`, `notifications-triage-shortcut`; stock applet C++ runs inside plasmashell in private sessions |
-| style-cpp (`src/`) | — *(added after 2026-10-02 snapshot)* | — | — | `style-plugin`, `controls-render`, and `popup-blur-shadow` CTests (run under ASan/UBSan in `sanitizers.yml` and `compiled.yml`) |
+| style-cpp (`src/`) | — *(added after 2026-10-02 snapshot)* | — | — | `style-plugin`, `controls-render`, and `popup-blur-shadow` CTests (run under ASan/UBSan in `sanitizers.yml` and without sanitizers in `compiled.yml`) |
 
 ### QML
 

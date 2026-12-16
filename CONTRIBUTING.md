@@ -36,6 +36,7 @@ exact commands, and where the facts live.
      ```bash
      cmake -S packages/<part>-cpp -B build/<part> -G Ninja
      cmake --build build/<part>
+     tools/tests/ctest-required.sh packages/<part>-cpp build/<part>
      ctest --test-dir build/<part> --output-on-failure
      ```
      To reproduce CI's AddressSanitizer + UndefinedBehaviorSanitizer checks in a Fedora 44

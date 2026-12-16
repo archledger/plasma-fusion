@@ -7,8 +7,11 @@ Single-stop reference for downstream distribution packagers and channel maintain
 split, bundled helpers, build and runtime dependencies, ABI and login-gate contracts, SPDX
 licensing, and local build/verification commands.
 
-All channels build from one version (`VERSION`, currently `0.10.0`), one signed release tag
-(`vX.Y.Z`), and one reproducible source tarball (`packaging/make-source.sh`). Every channel runs
+All channels share one version (`VERSION`, currently `0.10.0`) and one signed release tag
+(`vX.Y.Z`). Debian testing, Ubuntu PPA, and KDE neon builds (plus the GitHub release source asset)
+build from `packaging/make-source.sh`'s reproducible tarball; Fedora Copr/RPM builds fetch the
+GitHub tag archive (`plasma-fusion.spec`), Arch AUR clones `#tag=v${pkgver}?signed` (`PKGBUILD`),
+and NixOS builds directly from the pinned flake or git source (`flake.nix`). Every channel runs
 `tools/build.sh` and installs the shared tree through `packaging/install-tree.sh`, so installed
 paths stay aligned across distributions.
 
@@ -80,8 +83,10 @@ Minimum platform requirement across all channels: **KDE Plasma >= 6.7**, **Qt 6*
 
 ### Compiled subpackage runtime dependencies
 
-Every compiled subpackage requires the matching version of `plasma-fusion` (`= %{version}-%{release}`
-on Fedora, `=$pkgver` on Arch, `>= ${source:Upstream-Version}` on Debian).
+Every compiled subpackage depends on `plasma-fusion`: exact version match on Fedora
+(`= %{version}-%{release}`) and Arch (`=$pkgver`), and a minimum upstream version bound on Debian
+(`>= ${source:Upstream-Version}`, which allows a newer shared package alongside older compiled
+parts unless upgraded together).
 
 | Subpackage | Core Runtime Dependencies |
 |---|---|

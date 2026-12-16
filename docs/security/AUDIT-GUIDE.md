@@ -149,9 +149,13 @@ workstations where changing battery thresholds should require administrator auth
 
 ```javascript
 polkit.addRule(function(action, subject) {
-    if (action.id === "org.plasmafusion.charge-limit") return polkit.Result.AUTH_ADMIN;
+    if (action.id === "org.plasmafusion.charge-limit" && subject.local && subject.active) {
+        return polkit.Result.AUTH_ADMIN;
+    }
 });
 ```
 
-Use `polkit.Result.AUTH_ADMIN_KEEP` if you prefer caching admin authorization for a few minutes.
-Polkit reloads `.rules` files automatically without restarting the desktop.
+Restricting the rule to `subject.local && subject.active` preserves the policy's default denial
+(`allow_inactive=no`, `allow_any=no`) for inactive and remote sessions rather than offering them an
+authentication prompt. Use `polkit.Result.AUTH_ADMIN_KEEP` if you prefer caching admin authorization
+for a few minutes. Polkit reloads `.rules` files automatically without restarting the desktop.

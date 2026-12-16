@@ -2191,7 +2191,7 @@ window (`docs/DEFERRED.md`).
 | Plasma Fusion: Use Master/Stack Layout | the session on this view lays out its stack as master/stack (the default) |
 | Plasma Fusion: Use Dwindle Layout | the session on this view lays out its stack as dwindle |
 | Plasma Fusion: Toggle Master Column Width | toggle the admitted master between its starting width and the alternate on this view |
-| Plasma Fusion: Promote Window to Master | swap the focused window with the Master/Stack master (registered when KWin provides `applyWorkspaceLayout`) |
+| Plasma Fusion: Promote Window to Master | swap the focused window with the master in an independent Master/Stack workspace layout (registered when KWin provides `applyWorkspaceLayout`; no-op in a transient Master/Stack session without an independent workspace view) |
 | Plasma Fusion: Tile Focus Master | focus the master |
 | Plasma Fusion: Tile Focus Next | next in the cycle (master → stack → master) |
 | Plasma Fusion: Tile Focus Previous | previous in the cycle |

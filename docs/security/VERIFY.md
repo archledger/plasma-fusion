@@ -29,20 +29,21 @@ BASE="https://github.com/archledger/plasma-fusion/releases/download/$VERSION"
 RAW="https://raw.githubusercontent.com/archledger/plasma-fusion/$VERSION"
 
 WORK=$(mktemp -d)
-export GNUPGHOME="$WORK/gnupg"
-mkdir -p -m 700 "$GNUPGHOME"
+GPG_TMP="$WORK/gnupg"
+mkdir -p -m 700 "$GPG_TMP"
 
 curl -fsSL "$RAW/.github/release-signing-key.asc" -o "$WORK/release-signing-key.asc"
 for f in install.sh SHA256SUMS SHA256SUMS.asc; do
   curl -fsSL "$BASE/$f" -o "$WORK/$f"
 done
 
-# Import into the isolated keyring and verify the exact primary fingerprint.
-gpg --batch --import "$WORK/release-signing-key.asc"
-gpg --batch --with-colons --fingerprint | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx "$EXPECTED_FP"
+# Import into the isolated keyring without altering your shell's GNUPGHOME, then verify fingerprint.
+GNUPGHOME="$GPG_TMP" gpg --batch --import "$WORK/release-signing-key.asc"
+GNUPGHOME="$GPG_TMP" gpg --batch --with-colons --fingerprint \
+  | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx "$EXPECTED_FP"
 
 # Verify SHA256SUMS.asc was signed by the pinned primary key.
-gpg --batch --status-fd 1 --verify "$WORK/SHA256SUMS.asc" "$WORK/SHA256SUMS" \
+GNUPGHOME="$GPG_TMP" gpg --batch --status-fd 1 --verify "$WORK/SHA256SUMS.asc" "$WORK/SHA256SUMS" \
   | grep -Eq "^\[GNUPG:\] VALIDSIG $EXPECTED_FP "
 
 # Require an exact single entry for install.sh, then verify its SHA-256 digest.
@@ -57,6 +58,8 @@ gpg --batch --status-fd 1 --verify "$WORK/SHA256SUMS.asc" "$WORK/SHA256SUMS" \
 less "$WORK/install.sh"
 sh "$WORK/install.sh" --dry-run
 # sh "$WORK/install.sh"
+# When finished with steps 1–2, remove the temporary directory:
+# rm -rf "$WORK"
 ```
 
 > **Why not `sha256sum -c --ignore-missing SHA256SUMS`?** If a filename were absent from
@@ -65,7 +68,7 @@ sh "$WORK/install.sh" --dry-run
 
 ## 2. Verify release tarballs and `.deb` packages
 
-Using the same verified `WORK` directory and `GNUPGHOME` from step 1, verify the source tarball
+Using the same verified `WORK` directory from step 1, verify the source tarball
 (`plasma-fusion-0.10.0.tar.gz`) or the `.deb` set for Debian testing (`~testing1`), KDE neon
 (`~neon1`), or the shared package (`_all.deb`):
 
@@ -90,26 +93,29 @@ set into `$WORK`):
 
 ## 3. Verify signed git tags and commits
 
-From a local clone of `https://github.com/archledger/plasma-fusion.git`:
+From a local clone of `https://github.com/archledger/plasma-fusion.git` (run in a subshell so
+`set -euo pipefail`, `GNUPGHOME`, and the cleanup trap stay isolated from your shell):
 
 ```bash
-set -euo pipefail
-TAG=v0.10.0
-EXPECTED_FP=F35053398E3C80FE20891B82C10B8492BD7F30C6
+(
+  set -euo pipefail
+  TAG=v0.10.0
+  EXPECTED_FP=F35053398E3C80FE20891B82C10B8492BD7F30C6
 
-GNUPGHOME=$(mktemp -d)
-chmod 700 "$GNUPGHOME"
-trap 'rm -rf "$GNUPGHOME"' EXIT
+  gpg_tmp=$(mktemp -d)
+  chmod 700 "$gpg_tmp"
+  trap 'rm -rf "$gpg_tmp"' EXIT
 
-GNUPGHOME="$GNUPGHOME" gpg --batch --import .github/release-signing-key.asc
-GNUPGHOME="$GNUPGHOME" gpg --batch --with-colons --fingerprint \
-  | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx "$EXPECTED_FP"
+  GNUPGHOME="$gpg_tmp" gpg --batch --import .github/release-signing-key.asc
+  GNUPGHOME="$gpg_tmp" gpg --batch --with-colons --fingerprint \
+    | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx "$EXPECTED_FP"
 
-# Verify the annotated release tag signature.
-GNUPGHOME="$GNUPGHOME" git tag -v "$TAG"
+  # Verify the annotated release tag signature.
+  GNUPGHOME="$gpg_tmp" git tag -v "$TAG"
 
-# Verify a commit signature (e.g., HEAD).
-GNUPGHOME="$GNUPGHOME" git verify-commit --raw HEAD
+  # Verify a commit signature (e.g., HEAD).
+  GNUPGHOME="$gpg_tmp" git verify-commit --raw HEAD
+)
 ```
 
 ## 4. Verify the Arch `[plasma-fusion-full]` repository key
@@ -117,32 +123,36 @@ GNUPGHOME="$GNUPGHOME" git verify-commit --raw HEAD
 The opt-in Arch Linux full profile (`install.sh --full`) installs packages from
 `https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download`. Its repository
 signing key is separate from the release key and must match between both repositories byte for
-byte:
+byte (run in a subshell so temporary state and cleanup remain isolated):
 
 ```bash
-set -euo pipefail
-ARCH_FP=1F324F69214A9DCCCDD8B33857056F29967C6E0E
+(
+  set -euo pipefail
+  ARCH_FP=1F324F69214A9DCCCDD8B33857056F29967C6E0E
 
-WORK=$(mktemp -d)
-export GNUPGHOME="$WORK/gnupg"
-mkdir -p -m 700 "$GNUPGHOME"
-trap 'rm -rf "$WORK"' EXIT
+  work=$(mktemp -d)
+  gpg_tmp="$work/gnupg"
+  mkdir -p -m 700 "$gpg_tmp"
+  trap 'rm -rf "$work"' EXIT
 
-curl -fsSL "https://raw.githubusercontent.com/archledger/plasma-fusion/v0.10.0/.github/arch-repo-signing-key.asc" \
-  -o "$WORK/pf-key.asc"
-curl -fsSL "https://raw.githubusercontent.com/archledger/plasma-fusion-full-arch/main/keys/plasma-fusion-full-arch.asc" \
-  -o "$WORK/repo-key.asc"
-cmp -s "$WORK/pf-key.asc" "$WORK/repo-key.asc"
+  curl -fsSL "https://raw.githubusercontent.com/archledger/plasma-fusion/v0.10.0/.github/arch-repo-signing-key.asc" \
+    -o "$work/pf-key.asc"
+  curl -fsSL "https://raw.githubusercontent.com/archledger/plasma-fusion-full-arch/main/keys/plasma-fusion-full-arch.asc" \
+    -o "$work/repo-key.asc"
+  cmp -s "$work/pf-key.asc" "$work/repo-key.asc"
 
-gpg --batch --import "$WORK/pf-key.asc"
-gpg --batch --with-colons --fingerprint | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx "$ARCH_FP"
+  GNUPGHOME="$gpg_tmp" gpg --batch --import "$work/pf-key.asc"
+  GNUPGHOME="$gpg_tmp" gpg --batch --with-colons --fingerprint \
+    | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx "$ARCH_FP"
 
-# Verify the live pacman repository database signature.
-LIVE="https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download"
-curl -fsSL "$LIVE/plasma-fusion-full.db" -o "$WORK/plasma-fusion-full.db"
-curl -fsSL "$LIVE/plasma-fusion-full.db.sig" -o "$WORK/plasma-fusion-full.db.sig"
-gpg --batch --status-fd 1 --verify "$WORK/plasma-fusion-full.db.sig" "$WORK/plasma-fusion-full.db" \
-  | grep -Eq "^\[GNUPG:\] VALIDSIG $ARCH_FP "
+  # Verify the live pacman repository database signature.
+  LIVE="https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download"
+  curl -fsSL "$LIVE/plasma-fusion-full.db" -o "$work/plasma-fusion-full.db"
+  curl -fsSL "$LIVE/plasma-fusion-full.db.sig" -o "$work/plasma-fusion-full.db.sig"
+  GNUPGHOME="$gpg_tmp" gpg --batch --status-fd 1 --verify \
+    "$work/plasma-fusion-full.db.sig" "$work/plasma-fusion-full.db" \
+    | grep -Eq "^\[GNUPG:\] VALIDSIG $ARCH_FP "
+)
 ```
 
 Before enabling `[plasma-fusion-full]`, review the trust trade-offs of placing a third-party
@@ -158,7 +168,7 @@ repository above `[core]`/`[extra]` with `pacman-key --lsign-key` in
 | **Arch Full Repo** (`[plasma-fusion-full]`) | GitHub build-provenance attestations are verified before the set is signed with `1F324F69214A9DCCCDD8B33857056F29967C6E0E`; `pacman` enforces `PackageRequired` signatures. | Step 4 above + inspect `releases/latest/download/set.json` |
 | **Ubuntu PPA** (`ppa:archledger/plasma-fusion`) | Source packages are signed with `debsign -k F35053398E3C80FE20891B82C10B8492BD7F30C6` before upload; Launchpad builds and signs the APT repository. | `apt-cache policy plasma-fusion` |
 | **Debian testing / KDE neon `.deb`s** | Built per target and published as GitHub release assets covered by `SHA256SUMS.asc`; `install.sh` verifies `SHA256SUMS.asc` and every `.deb` digest before calling `apt-get`. | Step 2 above |
-| **NixOS** (`flake.nix` / `packaging/nix/`) | Built from source via a pinned flake tag (`github:archledger/plasma-fusion/v0.10.0`) or `fetchGit` commit hash; `flake.lock` pins the content hash (`narHash`). | Step 3 on a local clone, or verify `flake.lock` revision against the signed tag |
+| **NixOS** (`flake.nix` / `packaging/nix/`) | Built from source via a pinned flake tag (`github:archledger/plasma-fusion/v0.10.0`, whose revision and `narHash` are locked in your consumer flake's `flake.lock`) or a non-flake `builtins.fetchGit` commit `rev`. | Step 3 on a local clone, then compare your consumer `flake.lock` `rev` (flakes) or configured `fetchGit` `rev` (non-flake) against the signed tag's commit |
 
 ## What is NOT signed
 
