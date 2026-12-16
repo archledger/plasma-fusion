@@ -31,7 +31,9 @@ indicator report.
     scratch pacman root and stops if the set does not fit; otherwise it records the restore state,
     adds the pinned repository key (`1F324F69214A9DCCCDD8B33857056F29967C6E0E`), places
     `[plasma-fusion-full]` first in `/etc/pacman.conf`, and swaps KWin and any AUR Plasma Fusion
-    packages in one `pacman -Syu`. On Arch derivatives (`ID != arch`), `--full` warns that only
+    packages in one `pacman -Syu`. If a completed Arch restore record from an interrupted cleanup
+    still remains on disk, `--full` refuses without changing anything until cleanup finishes via
+    `--full-restore` or `uninstall`. On Arch derivatives (`ID != arch`), `--full` warns that only
     Arch itself is qualified by the test lanes.
   - `install.sh update` updates full Arch systems with `pacman -Syu` and warns users to decline
     removing `plasma-fusion-full` if Arch moves ahead of the repository.
@@ -39,12 +41,13 @@ indicator report.
     running Plasma session, stop Plasma 6 user units cleanly, and perform the swap in one
     `libalpm` transaction (`tools/system/arch-full-restore.c`, also published as a signed release
     asset). `--full-restore` builds stock Plasma Fusion against stock KWin in a clean chroot on
-    disk, scopes snapshot drift verification to the ABI build-dependency closure so unrelated
-    `[extra]` updates during the build do not abort a restore, and swaps back to stock KWin and
-    stock Plasma Fusion packages. Full-Arch `uninstall` requires `--package-only` while
-    `plasma-fusion` is installed (after `plasma-fusion restore` in-session) and removes
-    `plasma-fusion-full`, `kwin-fusion`, and `plasma-fusion*` while restoring stock KWin without
-    building stock packages.
+    disk using `packaging/arch/PKGBUILD` extracted from the GPG-signed release tarball verified
+    against `SHA256SUMS.asc` (never fetching an unauthenticated AUR snapshot), scopes snapshot
+    drift verification to the ABI build-dependency closure so unrelated `[extra]` updates during
+    the build do not abort a restore, and swaps back to stock KWin and stock Plasma Fusion
+    packages. Full-Arch `uninstall` requires `--package-only` while `plasma-fusion` is installed
+    (after `plasma-fusion restore` in-session) and removes `plasma-fusion-full`, `kwin-fusion`, and
+    `plasma-fusion*` while restoring stock KWin without building stock packages.
 - **Captive-portal sign-in in Quick Settings (#326):** when NetworkManager reports a captive portal
   on Wi-Fi, the Wi-Fi page now offers explicit `Sign in` and `Recheck` actions backed by
   `plasma-fusion-portal-login` (Python 3 standard library and `busctl`, with no new runtime

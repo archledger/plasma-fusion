@@ -86,8 +86,9 @@ repository ([full-profile.md](full-profile.md), "Arch: the full profile's reposi
 builds one for each new `candidate/<X.Y.Z>-pf<N>` branch of the fork whose fork CI passed; a
 candidate of the release commit is requested by hand (that repository's README, "Requesting a
 build"). It is built from the commits, so the tags need not exist yet. Run `fulltest-arch.sh`
-(`fresh --set <N> --post-status`, `switch --set <N>`, and `update`) alongside `fulltest.sh`
-(`PF_POST_STATUS=1` with `PF_STATUS_KWIN_COMMIT` and `PF_STATUS_PF_COMMIT`) so the lanes post
+(`fresh --set <N> --post-status`, `switch --set <N>`, and `update --set <N>`) alongside
+`fulltest.sh` (`PF_POST_STATUS=1` with `PF_STATUS_KWIN_COMMIT` and `PF_STATUS_PF_COMMIT`) so the
+lanes post
 `full-profile/arch` (`set=<N>`) on the set's source commits and `full-profile/fedora` on the
 fork's and Plasma Fusion's (the README's "Promoting a candidate" says which a promotion needs);
 each must be successful and younger than 90 days when the set is promoted (step 5).

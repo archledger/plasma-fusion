@@ -180,7 +180,8 @@ before publishing the GitHub release.
    against real `libalpm` in `tools/tests/packages/arch-full-restore.sh` and wired into
    `fulltest-arch.sh` Step 7; live Arch VM `fresh` and `switch` runs passed end to end on Set 105,
    [`parts/release-tests.md`](parts/release-tests.md)). Each release candidate qualifies in
-   `fulltest-arch.sh` (`fresh --post-status`, `switch`, `update`) before promotion.
+   `fulltest-arch.sh` (`fresh --set <N> --post-status`, `switch --set <N>`, `update --set <N>`)
+   before promotion.
 3. The same on the physical test convertible, including a reboot between the profile switches.
    Done on the ThinkPad X13 Yoga with the pf3 candidates: `--full`, a reboot, the checks (37),
    the tiler's matrix, `--full-restore` to the recorded versions, a reboot, the stock checks

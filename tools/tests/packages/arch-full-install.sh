@@ -558,29 +558,35 @@ check_rerun_after_undo() {
 }
 
 # The control: where pacman had the key before any installer run, the record says key=present.
-# The rerun's rule takes no complete record for an interrupted run's: one left on a system without
-# the full profile (here saying key=added) changes nothing in what this run records.
+# A leftover complete=1 Arch record on a system without full packages (e.g. interrupted Stage 2
+# Step 5 cleanup) must refuse --full with exit 3 so pending cleanup finishes first without
+# overwriting installer ownership of the repository section or signing key.
 check_present_key_recorded_present() {
-  local how
-  for how in fresh after-complete-record; do
-    reset && /usr/bin/pacman-key --add "$W/key.asc" >/dev/null 2>&1 || return 1
-    if [ "$how" = after-complete-record ]; then
-      mkdir -p /var/lib/plasma-fusion
-      printf '%s\n' '# an old run' system=arch kwin=6.8.4-1 key=added section=added \
-        pacman_conf_backup=/var/lib/plasma-fusion/pacman.conf.old complete=1 >"$RECORD"
-    fi
-    inst "$W/o12-$how" --full --yes
-    rc 0 "$W/o12-$how" || return 1
-    complete_record present added
-    [ "$(field pacman_conf_backup)" != /var/lib/plasma-fusion/pacman.conf.old ] ||
-      fail "$how: the record names the old record's backup"
-    cmp -s "$(field pacman_conf_backup)" "$W/snap/pacman.conf" ||
-      fail "$how: the backup is not the old pacman.conf"
-    no_key_added
-    has "$SPY" "--lsign-key $FP"
-    key_signed
-    full_installed
-  done
+  reset && /usr/bin/pacman-key --add "$W/key.asc" >/dev/null 2>&1 || return 1
+  inst "$W/o12-fresh" --full --yes
+  rc 0 "$W/o12-fresh" || return 1
+  complete_record present added
+  cmp -s "$(field pacman_conf_backup)" "$W/snap/pacman.conf" ||
+    fail "fresh: the backup is not the old pacman.conf"
+  no_key_added
+  has "$SPY" "--lsign-key $FP"
+  key_signed
+  full_installed
+
+  reset && /usr/bin/pacman-key --add "$W/key.asc" >/dev/null 2>&1 || return 1
+  mkdir -p /var/lib/plasma-fusion
+  printf '%s\n' '# an old run' system=arch kwin=6.8.4-1 key=added section=added \
+    "section_name=$SECTION" "key_fp=$FP" \
+    pacman_conf_backup=/var/lib/plasma-fusion/pacman.conf.old complete=1 >"$RECORD"
+  cp "$RECORD" "$W/rec12"
+  fresh_log
+  state "$W/s12-rec"
+  inst "$W/o12-after-complete-record" --full --yes
+  rc 3 "$W/o12-after-complete-record" || return 1
+  said "$W/o12-after-complete-record" "--full-restore" "uninstall" "Nothing was changed."
+  unchanged "$W/s12-rec"
+  cmp -s "$RECORD" "$W/rec12" || fail "after-complete-record: full-restore.txt was modified"
+  [ ! -s "$SPY" ] || fail "after-complete-record: pacman-key was called: $(cat "$SPY")"
 }
 
 # Review Focus 4: the user's testing repository is judged, as their next -Syu uses it.

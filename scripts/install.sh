@@ -407,6 +407,12 @@ arch_full_check() {
     has "$c" || refuse "$c is missing; it comes with pacman, which the full profile needs."
   done
   has sha256sum || refuse "sha256sum is missing; coreutils is required."
+  earlier=$(full_record_lines) ||
+    refuse "sudo cannot read the restore record $(full_restore_file) of an earlier --full, which says what that run added."
+  if printf '%s\n' "$earlier" | grep -qx 'system=arch' &&
+    printf '%s\n' "$earlier" | grep -qx 'complete=1'; then
+    refuse "a completed Arch restore record ($(full_restore_file)) is still present from a previous full-profile install whose cleanup did not finish. Finish pending cleanup first with 'install.sh --full-restore' (or 'install.sh uninstall') from a TTY or SSH session, then run '--full' again."
+  fi
   ac=$TMP/arch conf=$(arch_conf) s=$FULL_ARCH_SECTION
   { mkdir -p "$ac/gnupg" "$ac/db/sync" "$ac/cache" && chmod 700 "$ac/gnupg"; } ||
     refuse "cannot make the scratch root in $TMP."
@@ -472,12 +478,11 @@ arch_full_check() {
   # What the record says (ARCH_KEY_REC, ARCH_SECTION_REC) is what the installer added, which an
   # interrupted --full (its record without complete=1) may have done already: the key and section
   # are then present, yet still the installer's to take off (the way back, stage 2), and its
-  # backup stays the pacman.conf from before the first change (ARCH_FIRST_BACKUP). A complete
-  # record on a system without the full profile is no interrupted run: this run records afresh.
+  # backup stays the pacman.conf from before the first change (ARCH_FIRST_BACKUP). A remaining
+  # completed Arch record (complete=1) was already refused above so pending Step 5 cleanup cannot
+  # lose ownership of the repository section or signing key.
   ARCH_KEY_REC=$ARCH_KEY_STATE ARCH_SECTION_REC=$ARCH_SECTION_STATE ARCH_FIRST_BACKUP=
   ARCH_SECTION_NAME_REC=$FULL_ARCH_SECTION ARCH_KEY_FP_REC=$ARCH_KEY_FP
-  earlier=$(full_record_lines) ||
-    refuse "sudo cannot read the restore record $(full_restore_file) of an earlier --full, which says what that run added."
   if printf '%s\n' "$earlier" | grep -qx 'system=arch' &&
     ! printf '%s\n' "$earlier" | grep -qx 'complete=1'; then
     ! printf '%s\n' "$earlier" | grep -qx 'key=added' || ARCH_KEY_REC=added
@@ -1071,18 +1076,36 @@ arch_pkgbuild_array_words() {
 
 arch_pkgbuild_verify() {
   _pb=$1/PKGBUILD
-  [ -r "$_pb" ] || die "AUR snapshot lacks PKGBUILD ($_pb)."
+  [ -f "$_pb" ] && [ ! -L "$_pb" ] && [ -s "$_pb" ] && [ -r "$_pb" ] ||
+    die "stock build source lacks a regular PKGBUILD ($_pb)."
+  if awk '
+    /^[[:space:]]*#/ { next }
+    {
+      line = $0
+      sub(/[[:space:]]#.*$/, "", line)
+      if (line ~ /(^|[[:space:];&|{(])install(\+)?=/) { found = 1; exit }
+    }
+    END { exit !found }
+  ' "$_pb"; then
+    die "PKGBUILD defines an install= scriptlet, which is refused."
+  fi
   _pb_base=$(arch_pkgbuild_array_words "$_pb" pkgbase | paste -sd' ' -)
-  [ "$_pb_base" = plasma-fusion ] || die "AUR PKGBUILD has pkgbase='$_pb_base', expected 'plasma-fusion'."
+  [ "$_pb_base" = plasma-fusion ] || die "PKGBUILD has pkgbase='$_pb_base', expected 'plasma-fusion'."
   _pb_names=$(arch_pkgbuild_array_words "$_pb" pkgname)
   for _pn in $PKGS; do
     printf '%s\n' "$_pb_names" | grep -qxF -- "$_pn" ||
-      die "AUR PKGBUILD does not define expected split package '$_pn'."
+      die "PKGBUILD does not define expected split package '$_pn'."
   done
   if [ -z "$DEV_AUR_SRC" ]; then
+    _pb_entries=$(LC_ALL=C ls -A "$1" | paste -sd' ' -)
+    [ "$_pb_entries" = PKGBUILD ] ||
+      die "unexpected files alongside release PKGBUILD: ${_pb_entries:-none}."
+    _pb_ver=$(arch_pkgbuild_array_words "$_pb" pkgver | paste -sd' ' -)
+    [ "$_pb_ver" = "$PF_VERSION" ] ||
+      die "release PKGBUILD pkgver ('${_pb_ver:-none}') does not match release version $PF_VERSION."
     _pb_keys=$(arch_pkgbuild_array_words "$_pb" validpgpkeys | paste -sd' ' -)
     [ "$_pb_keys" = "$KEY_FP" ] ||
-      die "AUR PKGBUILD validpgpkeys ('${_pb_keys:-none}') does not match release key $KEY_FP."
+      die "release PKGBUILD validpgpkeys ('${_pb_keys:-none}') does not match release key $KEY_FP."
   fi
 }
 
@@ -1614,20 +1637,19 @@ arch_build_stock_chroot() {
     fi
     arch_pkgbuild_verify "$_aur_dir"
   elif [ -z "$DEV_ARCH_BUILD_HOOK" ]; then
-    mkdir -p "$_rd/aur-dl" "$_rd/aur-extract"
-    curl -fsSL "https://aur.archlinux.org/cgit/aur.git/snapshot/plasma-fusion.tar.gz" \
-      -o "$_rd/aur-dl/plasma-fusion.tar.gz" ||
-      die "could not download the AUR snapshot for plasma-fusion."
+    # Authenticate packaging/arch/PKGBUILD from the GPG-signed release tarball verified against
+    # SHA256SUMS.asc rather than fetching an unauthenticated AUR snapshot; extract only PKGBUILD
+    # as a single regular file so no sibling scriptlets can enter the build directory.
+    fetch_sums
+    _tarball=$(fetch_asset "plasma-fusion-$PF_VERSION.tar.gz") || exit 1
+    _pb_member="plasma-fusion-$PF_VERSION/packaging/arch/PKGBUILD"
     if has bsdtar; then
-      bsdtar -xf "$_rd/aur-dl/plasma-fusion.tar.gz" -C "$_rd/aur-extract"
+      bsdtar -xOf "$_tarball" "$_pb_member" >"$_aur_dir/PKGBUILD" 2>/dev/null
     else
-      tar -xzf "$_rd/aur-dl/plasma-fusion.tar.gz" -C "$_rd/aur-extract"
-    fi || die "could not extract the AUR snapshot for plasma-fusion."
-    if [ -f "$_rd/aur-extract/plasma-fusion/PKGBUILD" ]; then
-      cp -a "$_rd/aur-extract/plasma-fusion/." "$_aur_dir/"
-    else
-      cp -a "$_rd/aur-extract/." "$_aur_dir/"
-    fi
+      tar -xOzf "$_tarball" "$_pb_member" >"$_aur_dir/PKGBUILD" 2>/dev/null
+    fi || die "could not extract $_pb_member from plasma-fusion-$PF_VERSION.tar.gz."
+    [ -f "$_aur_dir/PKGBUILD" ] && [ ! -L "$_aur_dir/PKGBUILD" ] && [ -s "$_aur_dir/PKGBUILD" ] ||
+      die "extracted $_pb_member from plasma-fusion-$PF_VERSION.tar.gz is empty or missing."
     arch_pkgbuild_verify "$_aur_dir"
   fi
 
@@ -1662,7 +1684,7 @@ arch_build_stock_chroot() {
       "/var/cache/pacman/pkg/" "/var/log/pacman.log" "/etc/pacman.d/gnupg/"
     $SUDO cp -- "$_rd/chroot-inner-pacman.conf" "$CHROOT/etc/pacman.conf"
 
-    say "Step 1: bootstrapping clean chroot (excluding [$RESTORE_SECTION]) and building stock AUR packages"
+    say "Step 1: bootstrapping clean chroot (excluding [$RESTORE_SECTION]) and building stock packages"
     $SUDO pacman --config "$CHROOT_CONF" --root "$CHROOT" --dbpath "$CHROOT/var/lib/pacman" \
       -Sy </dev/null || die "could not sync clean chroot databases."
     # shellcheck disable=SC2086 # package list splits on purpose
@@ -1706,9 +1728,11 @@ arch_build_stock_chroot() {
     printf 'kwin_repo\t%s\n' "$_kwin_repo" >>"$ARCH_BUILD_MANIFEST"
     printf 'kwin_ver\t%s\n' "$_kwin_ver" >>"$ARCH_BUILD_MANIFEST"
 
-    $SUDO cp -a "$_aur_dir/." "$CHROOT/build/"
     if [ -z "$DEV_AUR_SRC" ]; then
+      $SUDO cp -- "$_aur_dir/PKGBUILD" "$CHROOT/build/PKGBUILD"
       $SUDO cp -- "$_rd/release-key.asc" "$CHROOT/build/.release-key.asc"
+    else
+      $SUDO cp -a "$_aur_dir/." "$CHROOT/build/"
     fi
     _jobs=$(nproc 2>/dev/null || echo 1)
     _bcmd='export HOME=/home/builder PKGDEST=/build MAKEFLAGS="-j'"$_jobs"'"'
@@ -2180,7 +2204,7 @@ arch_full_restore_run() {
   if [ "$_fr_full" = 1 ]; then
     arch_resolve_restore_target dry
     say "Plan:"
-    echo "  Step 1: build stock AUR packages ($PKGS) in a clean chroot excluding [$RESTORE_SECTION], verify built-against/navigation and check pkgver >= installed (before stopping Plasma)" >&2
+    echo "  Step 1: build stock packages ($PKGS) from the signed release PKGBUILD in a clean chroot excluding [$RESTORE_SECTION], verify built-against/navigation and check pkgver >= installed (before stopping Plasma)" >&2
     echo "  keep Plasma stopped during the swap and verification (refuses if run inside a graphical session)" >&2
     echo "  Steps 2-4: run pf-arch-restore --mode restore (one libalpm transaction excluding [$RESTORE_SECTION]: remove plasma-fusion-full and kwin-fusion, install stock kwin, upgrade held plasma members + sysupgrade, install the seven staged stock packages)" >&2
     echo "  Step 5: verify stock state, then remove [$RESTORE_SECTION] (if added), repository key (if added), and /var/lib/plasma-fusion/full-restore.txt last" >&2

@@ -190,8 +190,12 @@ fails:
    is still present and the backup file exists, writes its backup path right away and seeds the
    undo command before `pacman-key` runs, so a later key-signing failure never loses the original
    backup. If the user already ran the printed undo commands, the section is absent again and a
-   rerun creates a fresh backup of the current `/etc/pacman.conf`; a complete record on a system
-   without the full profile is no interrupted run, and the new run records afresh.
+   rerun creates a fresh backup of the current `/etc/pacman.conf`. By contrast, if a completed Arch
+   record (`system=arch` with `complete=1`) still remains on a system without full packages (for
+   example after an interrupted Step 5 cleanup of `--full-restore` or full-Arch `uninstall`),
+   `--full` refuses with exit 3 and changes nothing so pending cleanup finishes first via
+   `install.sh --full-restore` (or `install.sh uninstall`) without overwriting installer ownership
+   of the repository section or signing key.
 2. The repository's key, checked against its pinned fingerprint before anything (`ARCH_KEY_FP`,
    docs/RELEASING.md): `pacman-key --add -` unless pacman has it, then `--lsign-key` (again where
    pacman had it: a run that stopped after `--add` left it unsigned).
@@ -246,9 +250,13 @@ pre-consent and Plasma-stopped boundary:
 - **`XferCommand` refusal:** `libalpm` does not run `XferCommand` wrappers, so configured
   `XferCommand` is refused with exit 3 before any database or package change (`arch-full-restore.c`
   checks `pacman-conf XferCommand` as well).
-- **Step 1 (`--full-restore` only, before stopping Plasma or touching the host):** downloads the
-  stock AUR `PKGBUILD` (checking `pkgbase`, all seven `pkgname` entries, and `validpgpkeys` against
-  the pinned release key), bootstraps a disposable clean chroot under `/var/tmp` using only Arch
+- **Step 1 (`--full-restore` only, before stopping Plasma or touching the host):** authenticates
+  `packaging/arch/PKGBUILD` from the GPG-signed release tarball (`plasma-fusion-$PF_VERSION.tar.gz`
+  fetched through `SHA256SUMS` / `SHA256SUMS.asc`, never an unauthenticated AUR snapshot), extracts
+  only `packaging/arch/PKGBUILD` as a single regular file, verifies `pkgbase`, all seven `pkgname`
+  entries, `pkgver == $PF_VERSION`, `validpgpkeys` against the pinned release key, absence of any
+  `install=` / `install+=` scriptlet assignment, and single-file `PKGBUILD` staging into the build
+  directory; bootstraps a disposable clean chroot under `/var/tmp` using only Arch
   `base` tools (`pacman -r` with the host's non-full repositories in priority order and `CacheDir`
   inside `$CHROOT/var/cache/pacman/pkg/` so build-dependency archives stay on disk rather than
   `/tmp` `tmpfs`, plus `systemd-nspawn`, a plain `chroot` VFS bind-mount fallback, or user-namespace
@@ -542,7 +550,11 @@ later user edits, key deletion, record-last deletion, interrupted cleanup retry 
   strict utility allowlist) proving `PF_FULL_ARCH='1'` is stamped by default, `sh -n` and
   `sha256sum -c SHA256SUMS` pass, `PF_FULL_ARCH=''` and `PF_FULL_ARCH=0` omit `--full-arch`,
   invalid values fail with exit 2, and on Arch hosts default vs opt-out stamped copies accept or
-  refuse `--full --dry-run`, 2026-12-16).
+  refuse `--full --dry-run`; plus Arch `--full-restore` signed-release `PKGBUILD` authentication
+  (signed `file://` tarball extraction ignoring sibling decoy files, rejecting tampered tarballs,
+  unsigned `SHA256SUMS`, `install=` / `install+=` scriptlets, and mismatched `pkgver`, never
+  contacting `aur.archlinux.org`) and Arch `--full` exit-3 refusal on a pending `complete=1`
+  restore record, 2026-12-16).
 The `packages` workflow runs it with ShellCheck, `dash -n` and `busybox sh -n`.
 
 `tools/tests/packages/arch-full-install.sh` runs `--full` on Arch for real, as root in an
@@ -564,7 +576,8 @@ a backup), or refused with another server, in another place, duplicated or carry
 line; a rerun after a run stopped once the key and section were added, including a `--lsign-key`
 failure on rerun, a fresh `--add` failure (no `--delete` undo), a missing backup file and a rerun
 after the user executed the printed undo commands and edited `pacman.conf`, whose record keeps the
-right backup; a key present before any run recorded as `present` (also past a complete old record);
+right backup; a key present before any run recorded as `present`, and a leftover `complete=1` Arch
+record refused with exit 3 leaving `pacman.conf`, the keyring and the record untouched;
 a testing repository judged; pacman's lock held by another pacman; a concurrent edit to
 `pacman.conf` during `pacman-key` leaving the user's edit untouched and printing only the key undo;
 `DisableDownloadTimeout` preserved in `scratch.conf` only when configured; and a malformed set
