@@ -400,13 +400,67 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
             '<html><body>'
             '<script type="text/plain">window.location = "https://example-only.example/ignore";</script>'
             '<script type="application/json">{"doc":"window.location = \'https://json-only.example/ignore\';"}</script>'
-            '<script type="text/javascript; charset=utf-8">window.location = "https://real-portal.example/login";</script>'
+            '<script type="text/javascript; charset=utf-8">window.location = "https://param-type.example/ignore";</script>'
+            '<script src="/app.js">window.location = "https://external-fallback.example/ignore";</script>'
+            '<script type="text/javascript">window.location = "https://real-portal.example/login";</script>'
             '<script type="module">window.location = "https://module-portal.example/login";</script>'
             '</body></html>'
         )
         self.assertEqual(
             self.mod.extract_html_redirects(html, "http://networkcheck.kde.org/"),
             ["https://real-portal.example/login", "https://module-portal.example/login"],
+        )
+
+    def test_js_comments_strings_and_templates_are_excluded_from_redirect_extraction(self):
+        html = (
+            '<html><body><script>\n'
+            '// window.location.href = "https://old-line-comment.example/login";\n'
+            '/* window.location = "https://old-block-comment.example/login"; */\n'
+            'const doc = \'window.location = "https://inside-string.example/login";\';\n'
+            'const tmpl = `window.location = "https://inside-template.example/login";`;\n'
+            'const re = /"quoted-in-regex/;\n'
+            'var location = "https://local-var.example/ignore";\n'
+            'if (window.location === "https://compare-only.example/ignore") {}\n'
+            'window.location.href = "https://active-portal.example/login";\n'
+            '</script></body></html>'
+        )
+        self.assertEqual(
+            self.mod.extract_html_redirects(html, "http://networkcheck.kde.org/"),
+            ["https://active-portal.example/login"],
+        )
+
+    def test_html_base_href_resolves_relative_meta_and_script_redirects(self):
+        meta_html = (
+            '<html><head>'
+            '<base target="_blank">'
+            '<base href="https://portal.example/auth/">'
+            '<base href="https://ignored-second.example/wrong/">'
+            '<meta http-equiv="refresh" content="0;url=login?step=1">'
+            '</head></html>'
+        )
+        self.assertEqual(
+            self.mod.extract_html_redirects(meta_html, "http://networkcheck.kde.org/check"),
+            ["https://portal.example/auth/login?step=1"],
+        )
+
+        rel_base_html = (
+            '<html><head><base href="/guest/"></head>'
+            '<body><script>window.location = "signin";</script></body></html>'
+        )
+        self.assertEqual(
+            self.mod.extract_html_redirects(rel_base_html, "http://192.168.180.1/check"),
+            ["http://192.168.180.1/guest/signin"],
+        )
+
+        # Non-HTTP(S) <base href> is ignored and falls back to the probe URL.
+        bad_base_html = (
+            '<html><head><base href="javascript:alert(1)">'
+            '<meta http-equiv="refresh" content="0;url=/safe-login">'
+            '</head></html>'
+        )
+        self.assertEqual(
+            self.mod.extract_html_redirects(bad_base_html, "http://192.168.180.1/check"),
+            ["http://192.168.180.1/safe-login"],
         )
 
     def test_malformed_meta_refresh_is_linear_time(self):
@@ -638,6 +692,81 @@ class SyntheticPortalResolutionTest(unittest.TestCase):
                 allow_loopback=True,
             )
             self.assertEqual(online["status"], "online")
+
+    def test_multi_member_gzip_is_decoded_and_incomplete_trailing_member_rejected(self):
+        multi_ok = gzip.compress(b"O") + gzip.compress(b"K")
+        multi_json = (
+            gzip.compress(b'{"captive":true,')
+            + gzip.compress(b'"user-portal-url":"https://multi-gz.example/login"}')
+        )
+        multi_trunc = gzip.compress(b"O") + gzip.compress(b"K")[:-8]
+        with SyntheticPortalServer({
+            "/multi-ok": {
+                "status": 200,
+                "headers": {"Content-Type": "text/plain", "Content-Encoding": "gzip"},
+                "body": multi_ok,
+            },
+            "/multi-json": {
+                "status": 200,
+                "headers": {"Content-Type": "application/captive+json", "Content-Encoding": "gzip"},
+                "body": multi_json,
+            },
+            "/multi-trunc": {
+                "status": 200,
+                "headers": {"Content-Type": "text/plain", "Content-Encoding": "gzip"},
+                "body": multi_trunc,
+            },
+        }) as srv:
+            status, _headers, body = self.mod._http_get(srv.url("/multi-json"), timeout=2.0)
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                json.loads(body.decode("utf-8"))["user-portal-url"],
+                "https://multi-gz.example/login",
+            )
+            online = self.mod.resolve(
+                probe_uri=srv.url("/multi-ok"),
+                fallback_uri="",
+                use_dbus=False,
+                allow_loopback=True,
+            )
+            self.assertEqual(online["status"], "online")
+            with self.assertRaises(http.client.IncompleteRead):
+                self.mod._http_get(srv.url("/multi-trunc"), timeout=2.0)
+
+    def test_non_html_200_response_is_not_opened_as_inline_portal(self):
+        with SyntheticPortalServer({
+            "/json-status": {
+                "status": 200,
+                "headers": {"Content-Type": "application/json"},
+                "body": '{"status":"maintenance"}',
+            },
+            "/plain-status": {
+                "status": 200,
+                "headers": {"Content-Type": "text/plain"},
+                "body": "temporarily unavailable",
+            },
+            "/fallback-portal": {
+                "status": 302,
+                "headers": {"Location": "https://real-portal.example/sign-in"},
+            },
+        }) as srv:
+            no_portal = self.mod.resolve(
+                probe_uri=srv.url("/json-status"),
+                fallback_uri="",
+                use_dbus=False,
+                allow_loopback=True,
+            )
+            self.assertEqual(no_portal["status"], "error")
+            self.assertEqual(no_portal["code"], "no_portal")
+
+            recovered = self.mod.resolve(
+                probe_uri=srv.url("/plain-status"),
+                fallback_uri=srv.url("/fallback-portal"),
+                use_dbus=False,
+                allow_loopback=True,
+            )
+            self.assertEqual(recovered["status"], "open")
+            self.assertEqual(recovered["url"], "https://real-portal.example/sign-in")
 
     def test_primary_511_does_not_report_online_on_fallback_204(self):
         primary_url = "http://fedoraproject.org/static/hotspot.txt"

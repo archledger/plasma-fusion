@@ -107,33 +107,18 @@ _JS_SCRIPT_TYPES = frozenset((
     "text/x-javascript",
 ))
 
-# Linear-time patterns for common static JS redirects on 200 OK captive-portal pages.
-# Assignment patterns also run _is_static_js_literal_end() to reject computed expressions.
-_JS_CONTINUATION_CHARS = frozenset("+?.:[(=*/%&|^<>`-")
-_JS_CONTINUATION_KEYWORDS = ("in", "instanceof")
-_JS_REDIRECT_PATTERNS = (
-    (
-        re.compile(
-            r"(?:window|top|self|document)\s*\.\s*location(?:\s*\.\s*href)?\s*=\s*"
-            r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)"
-        ),
-        True,
-    ),
-    (
-        re.compile(
-            r"(?<![A-Za-z0-9_$.])location(?:\s*\.\s*href)?\s*=\s*"
-            r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)"
-        ),
-        True,
-    ),
-    (
-        re.compile(
-            r"(?:(?:window|top|self)\s*\.\s*)?location\s*\.\s*(?:replace|assign)\s*\(\s*"
-            r"(?P<q>['\"])(?P<url>(?:\\/|[^'\"\\\r\n]){1,2048})(?P=q)\s*\)"
-        ),
-        False,
-    ),
-)
+# Token tables for linear-time static JS redirect extraction on 200 OK captive-portal pages.
+_JS_REGEX_PREFIX_TOKENS = frozenset((
+    "(", "[", "{", ",", ";", ":", "=", "!", "&", "|", "?",
+    "+", "-", "*", "%", "^", "~", "<", ">", "/", "==", "!=", "=>",
+    "return", "case", "throw", "in", "instanceof", "typeof",
+    "void", "delete", "new", "yield", "await", "of",
+))
+_JS_NON_LOCATION_PREFIX = frozenset((".", "var", "let", "const", "function", "class"))
+_JS_CONTINUATION_TOKENS = frozenset((
+    "+", "?", ".", ":", "[", "(", "=", "==", "!=", "*", "/",
+    "%", "&", "|", "^", "<", ">", "-", "in", "instanceof",
+))
 
 
 def _normalize_host(host):
@@ -297,58 +282,231 @@ def _extract_meta_refresh_url(content):
     return rest or None
 
 
-def _is_static_js_literal_end(text, pos):
-    """Return True only when pos is at a clean boundary after a JS string literal."""
+def _tokenize_js(text):
+    """Tokenize JS in linear time, skipping comments, opaque strings, templates and regexes."""
+    tokens = []
     n = len(text)
-    i = pos
-    while i < n and text[i] in (" ", "\t"):
-        i += 1
-    if i >= n or text[i] in (";", "}", ",", ")"):
-        return True
-    if text.startswith("//", i):
-        nl = text.find("\n", i)
-        if nl == -1:
-            return True
-        i = nl + 1
-    elif text[i] == "\r":
-        i += 2 if i + 1 < n and text[i + 1] == "\n" else 1
-    elif text[i] == "\n":
-        i += 1
-    else:
-        return False
+    i = 0
+    newline_pending = False
     while i < n:
-        while i < n and text[i] in (" ", "\t", "\r", "\n"):
+        ch = text[i]
+        if ch in (" ", "\t", "\v", "\f"):
             i += 1
-        if i >= n:
-            return True
-        if text.startswith("//", i):
-            nl = text.find("\n", i)
-            if nl == -1:
-                return True
-            i = nl + 1
             continue
-        break
-    if i >= n:
+        if ch in ("\r", "\n", "\u2028", "\u2029"):
+            newline_pending = True
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] not in ("\r", "\n", "\u2028", "\u2029"):
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            end = text.find("*/", i + 2)
+            comment = text[i + 2:] if end == -1 else text[i + 2:end]
+            if "\n" in comment or "\r" in comment or "\u2028" in comment or "\u2029" in comment:
+                newline_pending = True
+            i = n if end == -1 else end + 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            start = i
+            simple = True
+            closed = False
+            while i < n:
+                sc = text[i]
+                if sc == quote:
+                    closed = True
+                    break
+                if sc in ("\r", "\n", "\u2028", "\u2029"):
+                    simple = False
+                    break
+                if sc == "\\":
+                    if i + 1 >= n or text[i + 1] != "/":
+                        simple = False
+                    i += 2
+                    continue
+                i += 1
+            raw = text[start:i]
+            if closed:
+                i += 1
+            if closed and simple and 1 <= len(raw) <= MAX_URL_LENGTH:
+                tokens.append(("STR", raw.replace("\\/", "/"), newline_pending))
+            else:
+                tokens.append(("RAW_STR", "", newline_pending))
+            newline_pending = False
+            continue
+        if ch == "`":
+            i += 1
+            expr_depth = 0
+            while i < n:
+                tc = text[i]
+                if tc == "\\":
+                    i += 2
+                    continue
+                if expr_depth == 0:
+                    if tc == "`":
+                        i += 1
+                        break
+                    if tc == "$" and i + 1 < n and text[i + 1] == "{":
+                        expr_depth = 1
+                        i += 2
+                        continue
+                else:
+                    if tc in ("'", '"'):
+                        q = tc
+                        i += 1
+                        while i < n and text[i] not in (q, "\r", "\n"):
+                            i += 2 if text[i] == "\\" else 1
+                        if i < n and text[i] == q:
+                            i += 1
+                        continue
+                    if tc == "{":
+                        expr_depth += 1
+                    elif tc == "}":
+                        expr_depth -= 1
+                i += 1
+            tokens.append(("TEMPLATE", "", newline_pending))
+            newline_pending = False
+            continue
+        if ch == "/" and (
+            not tokens or (tokens[-1][0] not in ("STR", "RAW_STR", "NUM", "TEMPLATE", "REGEX")
+                           and tokens[-1][1] in _JS_REGEX_PREFIX_TOKENS)
+        ):
+            i += 1
+            in_class = False
+            while i < n and text[i] not in ("\r", "\n"):
+                rc = text[i]
+                if rc == "\\":
+                    i += 2
+                    continue
+                if rc == "[":
+                    in_class = True
+                elif rc == "]":
+                    in_class = False
+                elif rc == "/" and not in_class:
+                    i += 1
+                    while i < n and text[i].isalpha():
+                        i += 1
+                    break
+                i += 1
+            tokens.append(("REGEX", "", newline_pending))
+            newline_pending = False
+            continue
+        if ch.isalpha() or ch in ("_", "$"):
+            start = i
+            i += 1
+            while i < n and (text[i].isalnum() or text[i] in ("_", "$")):
+                i += 1
+            tokens.append(("IDENT", text[start:i], newline_pending))
+            newline_pending = False
+            continue
+        if "0" <= ch <= "9":
+            i += 1
+            while i < n and (text[i].isalnum() or text[i] in (".", "_")):
+                i += 1
+            tokens.append(("NUM", "", newline_pending))
+            newline_pending = False
+            continue
+        if text.startswith("===", i) or text.startswith("!==", i):
+            tokens.append(("PUNCT", text[i:i + 2], newline_pending))
+            newline_pending = False
+            i += 3
+            continue
+        if text.startswith(("==", "!=", "=>"), i):
+            tokens.append(("PUNCT", text[i:i + 2], newline_pending))
+            newline_pending = False
+            i += 2
+            continue
+        tokens.append(("PUNCT", ch, newline_pending))
+        newline_pending = False
+        i += 1
+    return tokens
+
+
+def _is_complete_js_literal_token(tokens, str_idx):
+    if str_idx + 1 >= len(tokens):
         return True
-    if text[i] in _JS_CONTINUATION_CHARS or text.startswith("!=", i):
+    nxt_kind, nxt_val, had_nl = tokens[str_idx + 1]
+    if not had_nl:
+        return nxt_kind == "PUNCT" and nxt_val in (";", "}", ",", ")")
+    if nxt_kind in ("TEMPLATE", "REGEX"):
         return False
-    for kw in _JS_CONTINUATION_KEYWORDS:
-        end = i + len(kw)
-        if text.startswith(kw, i) and (end >= n or not (text[end].isalnum() or text[end] in ("_", "$"))):
-            return False
-    return True
+    return nxt_val not in _JS_CONTINUATION_TOKENS
+
+
+def _extract_js_redirects(script_text):
+    """Extract static literal location redirects from a single JS block."""
+    tokens = _tokenize_js(script_text)
+    n = len(tokens)
+    urls = []
+    for idx in range(n):
+        kind, val, _nl = tokens[idx]
+        if kind != "IDENT":
+            continue
+        if val in ("window", "top", "self", "document"):
+            if idx > 0 and tokens[idx - 1][1] == ".":
+                continue
+            if idx + 2 >= n or tokens[idx + 1][1] != "." or tokens[idx + 2][:2] != ("IDENT", "location"):
+                continue
+            after_loc = idx + 3
+            is_doc = val == "document"
+        elif val == "location":
+            if idx > 0 and tokens[idx - 1][1] in _JS_NON_LOCATION_PREFIX:
+                continue
+            after_loc = idx + 1
+            is_doc = False
+        else:
+            continue
+
+        # location = "url"
+        if after_loc + 1 < n and tokens[after_loc][1] == "=" and tokens[after_loc + 1][0] == "STR":
+            if _is_complete_js_literal_token(tokens, after_loc + 1):
+                urls.append(tokens[after_loc + 1][1].strip())
+            continue
+        # location.href = "url"
+        if (
+            after_loc + 3 < n
+            and tokens[after_loc][1] == "."
+            and tokens[after_loc + 1][:2] == ("IDENT", "href")
+            and tokens[after_loc + 2][1] == "="
+            and tokens[after_loc + 3][0] == "STR"
+        ):
+            if _is_complete_js_literal_token(tokens, after_loc + 3):
+                urls.append(tokens[after_loc + 3][1].strip())
+            continue
+        # location.replace("url") / location.assign("url")
+        if (
+            not is_doc
+            and after_loc + 4 < n
+            and tokens[after_loc][1] == "."
+            and tokens[after_loc + 1][0] == "IDENT"
+            and tokens[after_loc + 1][1] in ("replace", "assign")
+            and tokens[after_loc + 2][1] == "("
+            and tokens[after_loc + 3][0] == "STR"
+            and tokens[after_loc + 4][1] == ")"
+        ):
+            urls.append(tokens[after_loc + 3][1].strip())
+    return urls
 
 
 class _RedirectParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
+        self.base_href = None
         self.meta_urls = []
-        self.script_chunks = []
-        self._in_script = False
+        self.scripts = []
+        self._current_script = None
 
     def handle_starttag(self, tag, attrs):
         tag_l = tag.lower()
-        if tag_l == "meta":
+        if tag_l == "base" and self.base_href is None:
+            attr_map = {k.lower(): (v or "") for k, v in attrs if k}
+            if "href" in attr_map:
+                self.base_href = attr_map["href"].strip()
+        elif tag_l == "meta":
             attr_map = {k.lower(): (v or "") for k, v in attrs if k}
             if attr_map.get("http-equiv", "").strip().lower() == "refresh":
                 target = _extract_meta_refresh_url(attr_map.get("content", ""))
@@ -356,16 +514,20 @@ class _RedirectParser(HTMLParser):
                     self.meta_urls.append(target)
         elif tag_l == "script":
             attr_map = {k.lower(): (v or "") for k, v in attrs if k}
-            script_type = attr_map.get("type", "").split(";", 1)[0].strip().lower()
-            self._in_script = script_type in _JS_SCRIPT_TYPES
+            script_type = attr_map.get("type", "").strip().lower()
+            if "src" not in attr_map and script_type in _JS_SCRIPT_TYPES:
+                self._current_script = []
+            else:
+                self._current_script = None
 
     def handle_endtag(self, tag):
-        if tag.lower() == "script":
-            self._in_script = False
+        if tag.lower() == "script" and self._current_script is not None:
+            self.scripts.append("".join(self._current_script))
+            self._current_script = None
 
     def handle_data(self, data):
-        if self._in_script and data:
-            self.script_chunks.append(data)
+        if self._current_script is not None and data:
+            self._current_script.append(data)
 
 
 def extract_html_redirects(html_text, base_url):
@@ -376,24 +538,49 @@ def extract_html_redirects(html_text, base_url):
         parser.close()
     except Exception:
         pass
+    if parser._current_script is not None:
+        parser.scripts.append("".join(parser._current_script))
+        parser._current_script = None
+
+    effective_base = base_url
+    if parser.base_href:
+        resolved_base = _join_candidate(base_url, parser.base_href)
+        if resolved_base:
+            try:
+                if urlsplit(resolved_base).scheme.lower() in ("http", "https"):
+                    effective_base = resolved_base
+            except ValueError:
+                pass
+
     candidates = []
     seen = set()
     for raw in parser.meta_urls:
-        resolved = _join_candidate(base_url, raw)
+        resolved = _join_candidate(effective_base, raw)
         if resolved and resolved not in seen:
             seen.add(resolved)
             candidates.append(resolved)
-    script_text = "\n".join(parser.script_chunks)[:MAX_BODY_BYTES]
-    for pattern, require_literal_end in _JS_REDIRECT_PATTERNS:
-        for match in pattern.finditer(script_text):
-            if require_literal_end and not _is_static_js_literal_end(script_text, match.end()):
-                continue
-            raw = match.group("url").replace("\\/", "/").strip()
-            resolved = _join_candidate(base_url, raw)
+    budget = MAX_BODY_BYTES
+    for script_block in parser.scripts:
+        if budget <= 0:
+            break
+        chunk = script_block[:budget]
+        budget -= len(chunk)
+        for raw in _extract_js_redirects(chunk):
+            resolved = _join_candidate(effective_base, raw)
             if resolved and resolved not in seen:
                 seen.add(resolved)
                 candidates.append(resolved)
     return candidates
+
+
+def _is_html_response(headers, body_text):
+    ctype = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if ctype in ("text/html", "application/xhtml+xml"):
+        return True
+    if ctype:
+        return False
+    head = body_text[:1024].lstrip().lower()
+    return any(tok in head for tok in ("<!doctype html", "<html", "<head", "<body", "<form", "<meta", "<script"))
 
 
 def _join_candidate(base_url, raw):
@@ -502,13 +689,32 @@ def _http_get(url, *, timeout=None, deadline=None, accept=None, ssl_context=None
         body = b"".join(body_parts)[:MAX_BODY_BYTES]
         if resp_headers.get("content-encoding", "").strip().lower() == "gzip" and body:
             try:
-                decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
-                decompressed = decompressor.decompress(body, MAX_BODY_BYTES + 1)
-                if not truncated_by_cap and len(decompressed) <= MAX_BODY_BYTES and not decompressor.unconsumed_tail:
-                    decompressed += decompressor.flush()
-                    if len(decompressed) <= MAX_BODY_BYTES and not decompressor.eof:
-                        raise http.client.IncompleteRead(decompressed)
-                body = decompressed[:MAX_BODY_BYTES]
+                remaining_raw = body
+                out_parts = []
+                out_len = 0
+                while remaining_raw:
+                    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                    budget = (MAX_BODY_BYTES + 1) - out_len
+                    piece = decompressor.decompress(remaining_raw, budget)
+                    out_parts.append(piece)
+                    out_len += len(piece)
+                    if out_len > MAX_BODY_BYTES or decompressor.unconsumed_tail:
+                        break
+                    if truncated_by_cap:
+                        break
+                    flushed = decompressor.flush()
+                    if flushed:
+                        out_parts.append(flushed)
+                        out_len += len(flushed)
+                        if out_len > MAX_BODY_BYTES:
+                            break
+                    if not decompressor.eof:
+                        raise http.client.IncompleteRead(b"".join(out_parts))
+                    next_raw = decompressor.unused_data
+                    if len(next_raw) >= len(remaining_raw):
+                        raise http.client.HTTPException("Invalid gzip response")
+                    remaining_raw = next_raw
+                body = b"".join(out_parts)[:MAX_BODY_BYTES]
             except zlib.error as exc:
                 raise http.client.HTTPException("Invalid gzip response") from exc
         return resp.status, resp_headers, body
@@ -804,39 +1010,46 @@ def resolve(
             if status == 511:
                 saw_auth_required = True
             text = body.decode("utf-8", errors="replace")
-            extracted = extract_html_redirects(text, uri)
-            if extracted:
-                saw_hsts_probe = False
-                for candidate in extracted:
-                    valid_target = validate_url(
-                        candidate,
-                        require_https=False,
-                        reject_hsts_http=True,
-                        reject_https_probe=True,
-                        allow_loopback=allow_loopback,
-                    )
-                    if valid_target is not None:
-                        return {"status": "open", "url": valid_target, "source": "html-redirect"}
-                    if _is_hsts_or_probe_target(candidate, allow_loopback=allow_loopback):
-                        saw_hsts_probe = True
-                if has_next and saw_hsts_probe:
-                    last_error = {"status": "error", "code": "unsafe_url", "message": "HTML redirect targeted an HSTS probe host"}
-                    continue
-                return {"status": "error", "code": "unsafe_url", "message": "Portal HTML redirect was rejected"}
+            is_html = _is_html_response(headers, text)
+            if is_html:
+                extracted = extract_html_redirects(text, uri)
+                if extracted:
+                    saw_hsts_probe = False
+                    for candidate in extracted:
+                        valid_target = validate_url(
+                            candidate,
+                            require_https=False,
+                            reject_hsts_http=True,
+                            reject_https_probe=True,
+                            allow_loopback=allow_loopback,
+                        )
+                        if valid_target is not None:
+                            return {"status": "open", "url": valid_target, "source": "html-redirect"}
+                        if _is_hsts_or_probe_target(candidate, allow_loopback=allow_loopback):
+                            saw_hsts_probe = True
+                    if has_next and saw_hsts_probe:
+                        last_error = {"status": "error", "code": "unsafe_url", "message": "HTML redirect targeted an HSTS probe host"}
+                        continue
+                    return {"status": "error", "code": "unsafe_url", "message": "Portal HTML redirect was rejected"}
 
-            # Inline HTML login page with no redirect URL: only return a non-HSTS plain-HTTP URI.
-            safe_inline = validate_url(
-                uri,
-                require_https=False,
-                reject_hsts_http=True,
-                reject_https_probe=True,
-                allow_loopback=allow_loopback,
-            )
-            if safe_inline is not None:
-                return {"status": "open", "url": safe_inline, "source": "inline-fallback"}
-            if has_next:
-                continue
-            return {"status": "error", "code": "unsafe_url", "message": "Inline portal on an HSTS-preloaded host"}
+            # Inline login page with no redirect URL: require non-empty HTML for 200 (always
+            # allowed for explicit 511) and only return a non-HSTS plain-HTTP URI.
+            if status == 511 or (is_html and text.strip()):
+                safe_inline = validate_url(
+                    uri,
+                    require_https=False,
+                    reject_hsts_http=True,
+                    reject_https_probe=True,
+                    allow_loopback=allow_loopback,
+                )
+                if safe_inline is not None:
+                    return {"status": "open", "url": safe_inline, "source": "inline-fallback"}
+                if has_next:
+                    continue
+                return {"status": "error", "code": "unsafe_url", "message": "Inline portal on an HSTS-preloaded host"}
+
+            last_error = {"status": "error", "code": "no_portal", "message": "Probe response is not an inline portal page"}
+            continue
 
         last_error = {"status": "error", "code": "no_portal", "message": f"Unexpected HTTP status {status}"}
 
