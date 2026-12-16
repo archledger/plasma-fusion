@@ -9,6 +9,20 @@ Files: *
 Copyright: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 License: GPL-2.0-or-later
 
+Files: COPYING
+Copyright: 1989, 1991 Free Software Foundation, Inc.
+License: GPL-2.0-or-later
+Comment: Verbatim copy of LICENSES/GPL-2.0-or-later.txt.
+
+Files: CODE_OF_CONDUCT.md
+Copyright: Contributor Covenant authors <https://www.contributor-covenant.org>
+License: CC-BY-4.0
+
+Files: .clang-format
+Copyright: 2019 Christoph Cullmann <cullmann@kde.org>
+           2019 Gernot Gebhard <gebhard@absint.com>
+License: MIT
+
 Files: packages/navigation-cpp/*
        packages/plasmoids/org.plasmafusion.desktop/*
        packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/*
@@ -18,7 +32,22 @@ Copyright: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
            KDE contributors (Plasma Mobile, plasma-desktop's Folder View, kscreenlocker's greeter,
            the logout screens of Plasma 6.7 and 6.8), named in each file's SPDX header
 License: GPL-2.0-or-later
-Comment: A few of these files are LGPL-2.0-or-later (their SPDX headers say so).
+
+Files: packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/MainBlock.qml
+       packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/PasswordField.qml
+       packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/PowerButton.qml
+       packages/navigation-cpp/src/package/contents/ui/FlickContainer.qml
+       packages/plasmoids/org.plasmafusion.desktop/contents/ui/ActionButton.qml
+       packages/plasmoids/org.plasmafusion.desktop/contents/ui/ConfigOverlay.qml
+Copyright: 2011, 2019 Marco Martin <mart@kde.org>
+           2013 Sebastian Kügler <sebas@kde.org>
+           2016 David Edmundson <davidedmundson@kde.org>
+           2019 Carl-Lucien Schwan <carl@carlschwan.eu>
+           2021-2023 Devin Lin <devin@kde.org>
+           2024 Noah Davis <noahadvs@gmail.com>
+           2025 Luis Büchi <luis.buechi@kdemail.net>
+           2026 Wisbendji Fimerlus <archledger236@gmail.com>
+License: LGPL-2.0-or-later
 
 Files: packages/notifications-cpp/src/CMakeLists.txt
        packages/notifications-cpp/src/CompactRepresentation.qml
@@ -52,7 +81,7 @@ Files: packages/notifications-cpp/src/CMakeLists.txt
        packages/notifications-cpp/src/notificationapplet.h
        packages/notifications-cpp/src/notificationwindow.cpp
        packages/notifications-cpp/src/notificationwindow.h
-Copyright: KDE contributors (Plasma's notification applet of plasma-workspace 6.8.3), named in each file's SPDX header
+Copyright: KDE contributors (Plasma's notification applet of plasma-workspace 6.8.4), named in each file's SPDX header
            2026 Wisbendji Fimerlus <archledger236@gmail.com>
 License: GPL-2.0-only or GPL-3.0-only or LicenseRef-KDE-Accepted-GPL
 Comment: `src/CMakeLists.txt` is KDE's build file with a licence header of this
@@ -60,7 +89,8 @@ Comment: `src/CMakeLists.txt` is KDE's build file with a licence header of this
 
 Files: packages/notifications-cpp/src/globalshortcuts.cpp
        packages/notifications-cpp/src/globalshortcuts.h
-Copyright: KDE contributors (Plasma's notification applet of plasma-workspace 6.8.3), named in each file's SPDX header
+Copyright: KDE contributors (Plasma's notification applet of plasma-workspace 6.8.4), named in each file's SPDX header
+           2026 Wisbendji Fimerlus <archledger236@gmail.com>
 License: GPL-3.0-only or LicenseRef-KDE-Accepted-GPL
 
 Files: packages/notifications-cpp/src/fileinfo.cpp
@@ -71,32 +101,76 @@ Files: packages/notifications-cpp/src/fileinfo.cpp
        packages/notifications-cpp/src/jobaggregator.h
        packages/notifications-cpp/src/thumbnailer.cpp
        packages/notifications-cpp/src/thumbnailer.h
-Copyright: KDE contributors (Plasma's notification applet of plasma-workspace 6.8.3), named in each file's SPDX header
+Copyright: KDE contributors (Plasma's notification applet of plasma-workspace 6.8.4), named in each file's SPDX header
 License: LGPL-2.1-or-later
 
 Files: packages/notifications-cpp/src/components/DraggableFileArea.qml
        packages/notifications-cpp/src/components/ThumbnailStrip.qml
-Copyright: KDE contributors (Plasma's notification applet of plasma-workspace 6.8.3), named in each file's SPDX header
+Copyright: KDE contributors (Plasma's notification applet of plasma-workspace 6.8.4), named in each file's SPDX header
 License: LGPL-2.0-or-later
 
-Files: packages/notifications-cpp/src/metadata.json
-Copyright: The plasma-workspace authors <https://invent.kde.org/plasma/plasma-workspace>
-License: GPL-2.0-or-later
-Comment: The applet's plugin metadata, which states its own licence and has no copyright header.
-
-Files: docs/* README.md SECURITY.md CONTRIBUTING.md GOVERNANCE.md design/*
-       generators/wallpapers/svg/* packages/look-and-feel/*/contents/previews/*
-       packages/sddm-theme/README.md po/README.md
+Files: AGENTS.md CAPABILITY-MAP.md CHANGELOG.md CONTRIBUTING.md GOVERNANCE.md
+       README.md SECURITY.md SPEC-*.md
+       docs/* tasks/*.md design/*
+       generators/wallpapers/svg/*
+       generators/icons/glyphs.json generators/icons/outlines.json
+       packages/look-and-feel/*/contents/previews/*
+       packages/kcm-cpp/icons/plasmafusion-logo.svg
+       packages/plasmoids/org.plasmafusion.launcher/contents/icons/fusion-logo.svg
+       packages/navigation-cpp/README.md
+       packages/navigation-cpp/tests/native-input/README.md
+       packages/notifications-cpp/README.md
+       packages/notifications-cpp/tests/vsession/README.md
+       packages/sddm-theme/README.md
+       packaging/patches/kwin/README.md
+       packaging/patches/plasma-workspace/README.md
+       po/README.md po/de/GLOSSARY.md
 Copyright: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 License: CC-BY-SA-4.0
 Comment: The rendered artwork (icons, cursors, wallpapers, window decorations, backgrounds) is
  CC-BY-SA-4.0 too; the generators that draw it are GPL-2.0-or-later.
 
-Files: packages/sddm-theme/metadata.desktop packages/sddm-theme/theme.conf.in
+Files: design/render/*
+       docs/parts/consistency.md
+Copyright: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+License: GPL-2.0-or-later
+
+Files: .gitignore .packit.yaml REUSE.toml VERSION flake.lock ruff.toml
+       .github/CODEOWNERS .github/FUNDING.yml
+       .github/arch-repo-signing-key.asc .github/release-signing-key.asc
+       */metadata.json
+       fuzz/*.dict fuzz/corpus/*
+       generators/icons/apptiles/apps.json
+       generators/icons/capture.json generators/icons/mimetable.json
+       packages/compat/soffice.desktop
+       packages/copytext-cpp/data/*
+       packages/kcm-cpp/src/kcm_plasmafusion.json
+       packages/lockscreen/test/imports/*/qmldir
+       packages/look-and-feel/*/defaults
+       packages/notifications-cpp/UPSTREAM-FILES
+       packages/plasmoids/org.plasmafusion.desktop/UPSTREAM-FILES
+       packages/quicklook-cpp/data/*
+       packages/quicklook-cpp/tests/fixtures/*.jpg
+       packages/sddm-theme/metadata.desktop packages/sddm-theme/theme.conf.in
+       packaging/arch/full-repo/records.tsv
+       packaging/debian/changelog packaging/debian/control
+       packaging/debian/copyright packaging/debian/source/format
+       packaging/tested-plasma.txt packaging/tested-versions.txt
+       tools/checks/config-notify-allow.txt
+       tools/checks/tests/config-notify-tests/allow.txt
+       tools/device/fieldlog/tests/fixtures/coredumps-2026-10-02.jsonl
+       tools/sanitizers/lsan.supp
+       tools/tests/packages/fixtures/*.json
+       tools/tests/perf/baseline.json tools/tests/perf/budget.json
 Copyright: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 License: CC0-1.0
-Comment: Project metadata, configuration input and plain data are CC0-1.0; the theme code they
- select or describe is GPL-2.0-or-later.
+Comment: Project metadata, configuration defaults, fixtures and plain data are CC0-1.0; the theme
+ and tool code they select or describe is GPL-2.0-or-later.
+
+Files: packages/notifications-cpp/src/metadata.json
+Copyright: The plasma-workspace authors <https://invent.kde.org/plasma/plasma-workspace>
+License: GPL-2.0-or-later
+Comment: The applet's plugin metadata, which states its own licence and has no copyright header.
 
 Files: fonts/manrope/*
 Copyright: 2018 The Manrope Project Authors <https://github.com/googlefonts/manrope>
@@ -106,7 +180,7 @@ Files: fonts/spacegrotesk/*
 Copyright: 2020 The Space Grotesk Project Authors <https://github.com/floriankarsten/space-grotesk>
 License: OFL-1.1
 
-Files: packaging/patches/plasma-workspace/*
+Files: packaging/patches/plasma-workspace/*.patch
 Copyright: 2016 Kai Uwe Broulik <kde@privat.broulik.de>
            2016 Chinmoy Ranjan Pradhan <chinmoyrp65@gmail.com>
            2026 Wisbendji Fimerlus <archledger236@gmail.com>
@@ -140,6 +214,10 @@ License: GPL-2.0-only or GPL-3.0-only or LicenseRef-KDE-Accepted-GPL
  found in /usr/share/common-licenses/GPL-2 and GPL-3; KDE e.V.'s acceptance text is in
  LICENSES/LicenseRef-KDE-Accepted-GPL.txt of the source.
 
+License: CC-BY-4.0
+ Creative Commons Attribution 4.0 International. The complete text is in LICENSES/CC-BY-4.0.txt
+ of the source and https://creativecommons.org/licenses/by/4.0/legalcode.
+
 License: CC-BY-SA-4.0
  Creative Commons Attribution-ShareAlike 4.0 International. The complete text is in LICENSES/CC-BY-SA-4.0.txt of the source and
  https://creativecommons.org/licenses/by-sa/4.0/legalcode.
@@ -147,6 +225,25 @@ License: CC-BY-SA-4.0
 License: CC0-1.0
  On Debian systems, the complete text of the CC0 1.0 Universal license can be found in
  /usr/share/common-licenses/CC0-1.0.
+
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is furnished
+ to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice (including the next
+ paragraph) shall be included in all copies or substantial portions of the
+ Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+ OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+ OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 License: OFL-1.1
  SIL Open Font License, Version 1.1. The complete text is installed with the fonts as

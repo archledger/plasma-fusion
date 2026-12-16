@@ -97,8 +97,7 @@ stdenv.mkDerivation {
   meta = with lib; {
     description = "KDE Window Manager — the Plasma Fusion fork (the full profile's compositor)";
     homepage = "https://github.com/archledger/kwin";
-    license = with licenses; [ bsd2 bsd3 cc0 gpl2Plus gpl2Only gpl3Plus gpl3Only lgpl2Plus lgpl2Only lgpl21Plus lgpl21Only lgpl3Plus mit ];
-    maintainers = [ maintainers.archledger ];
+    license = with licenses; [ bsd2 bsd3 cc0 gpl2Plus gpl2Only gpl3Plus gpl3Only lgpl2Plus lgpl2Only lgpl21Plus lgpl21Only lgpl3Only mit ];
     platforms = platforms.linux;
   };
 }

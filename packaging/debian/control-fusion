@@ -8,9 +8,9 @@
 # The build dependencies are Debian's binary package names (qt6-*-dev, libkf6*-dev,
 # libkdecorations3-dev, libplasmaactivities-dev, libqaccessibilityclient-qt6-dev), verified
 # against Debian testing's archive. The Plasma Fusion version in the metapackage's exact pins
-# is this repository's VERSION (check-version.sh validates the spec, the PKGBUILD and the
-# Debian changelog against it): a full-profile release is the named pair of one Plasma Fusion
-# release and one fork tag (ADR 0001), so the release pair updates it together with the pin.
+# is this repository's VERSION (check-version.sh validates the spec, the PKGBUILD, the Debian
+# changelog and this file against it): a full-profile release is the named pair of one Plasma
+# Fusion release and one fork tag (ADR 0001), so the release pair updates it together with the pin.
 
 Source: kwin-fusion
 Section: kde
@@ -128,13 +128,13 @@ Description: KWin libraries — the Plasma Fusion fork
 
 Package: plasma-fusion-full
 Architecture: all
-Depends: plasma-fusion (= 0.7.0),
-         plasma-fusion-decoration (= 0.7.0),
-         plasma-fusion-settings (= 0.7.0),
-         plasma-fusion-navigation (= 0.7.0),
-         plasma-fusion-quicklook (= 0.7.0),
-         plasma-fusion-copytext (= 0.7.0),
-         plasma-fusion-style (= 0.7.0),
+Depends: plasma-fusion (= 0.10.0),
+         plasma-fusion-decoration (= 0.10.0),
+         plasma-fusion-settings (= 0.10.0),
+         plasma-fusion-navigation (= 0.10.0),
+         plasma-fusion-quicklook (= 0.10.0),
+         plasma-fusion-copytext (= 0.10.0),
+         plasma-fusion-style (= 0.10.0),
          kwin-fusion (= ${binary:Version}),
          ${misc:Depends},
 Description: The Plasma Fusion full profile: the desktop with the pinned KWin fork

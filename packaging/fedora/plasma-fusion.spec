@@ -60,10 +60,11 @@ Version:        0.10.0
 Release:        1%{?dist}
 Summary:        Plasma Fusion desktop for KDE Plasma 6 (themes, widgets, icons, fonts)
 
-# Code (QML, JavaScript, shell scripts, KWin scripts, C++): GPL-2.0-or-later.
-# Artwork (Plasma style, icons, cursors, window decorations, wallpapers, backgrounds,
-# previews): CC-BY-SA-4.0. Fonts (Manrope, Space Grotesk): OFL-1.1.
-License:        GPL-2.0-or-later AND CC-BY-SA-4.0 AND OFL-1.1
+# Code (QML, JavaScript, shell scripts, KWin scripts, C++): GPL-2.0-or-later, with five
+# KDE-derived QML files in the lock shell and desktop widget under LGPL-2.0-or-later.
+# Artwork and documentation: CC-BY-SA-4.0. Metadata and plain data: CC0-1.0.
+# Fonts (Manrope, Space Grotesk): OFL-1.1.
+License:        GPL-2.0-or-later AND LGPL-2.0-or-later AND CC-BY-SA-4.0 AND CC0-1.0 AND OFL-1.1
 URL:            https://github.com/archledger/plasma-fusion
 Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
 
@@ -279,7 +280,7 @@ previous desktop look, a fresh Plasma Fusion layout).
 
 %package navigation
 Summary:        Plasma Fusion tablet navigation gestures (KWin effect)
-License:        GPL-2.0-or-later
+License:        GPL-2.0-or-later AND LGPL-2.0-or-later
 Requires:       %{name}%{?_isa} = %{version}-%{release}
 # Built against KWin's own (not stable) library API. The Plasma Fusion login check turns the
 # effect off when the installed KWin differs from the tested version; Copr rebuilds it after every
@@ -465,8 +466,8 @@ done
 DESTDIR=%{buildroot} %__cmake --install _build/notifications
 %endif
 %endif
-# Catalogue .mo files per language for %%files (RPM rejects an empty -f list, so version seeds it
-# while po/<lang>/ ships no catalogues yet).
+# Catalogue .mo files per language for %%files (version seeds the list so -f is never empty even
+# if no catalogues are built; po/de/ ships 18 catalogues).
 printf '%%s\n' '%{_datadir}/plasma-fusion/version' > locale.files
 if [ -d "%{buildroot}%{_datadir}/locale" ]; then
   find "%{buildroot}%{_datadir}/locale" -type f -name '*.mo' | LC_ALL=C sort |
@@ -591,8 +592,8 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %endif
 
 %files -f locale.files
-%license packaging/LICENSES/GPL-2.0-or-later.txt
-%license packaging/LICENSES/CC-BY-SA-4.0.txt
+%license LICENSES/GPL-2.0-or-later.txt LICENSES/LGPL-2.0-or-later.txt LICENSES/CC-BY-SA-4.0.txt
+%license LICENSES/CC0-1.0.txt LICENSES/OFL-1.1.txt
 %{_bindir}/plasma-fusion
 # Colour schemes (the directory has no owner in Fedora 44)
 %dir %{_datadir}/color-schemes
@@ -701,7 +702,7 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %{_datadir}/plasma-fusion/built-against/settings
 
 %files navigation
-%license LICENSES/GPL-2.0-or-later.txt
+%license LICENSES/GPL-2.0-or-later.txt LICENSES/LGPL-2.0-or-later.txt
 %doc packages/navigation-cpp/README.md
 %{_datadir}/kwin/effects/plasmafusion_navigation/
 # The module's parent, so that removing the package does not leave it behind

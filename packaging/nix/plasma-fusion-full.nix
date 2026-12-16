@@ -8,7 +8,8 @@
 #   pkgs:         a nixpkgs package set
 #   plasmaFusion: the plasma-fusion flake's packages (plasma-fusion, -decoration, etc.)
 #   kwinFusion:   the fork's KWin derivation (from ./kwin-fusion.nix)
-{ pkgs, plasmaFusion, kwinFusion }:
+#   kwinTag:      optional fork tag (defaults to "v${kwinFusion.version}")
+{ pkgs, plasmaFusion, kwinFusion, kwinTag ? "v${pkgs.lib.removePrefix "v" kwinFusion.version}" }:
 
 let
   inherit (pkgs) lib kdePackages;
@@ -32,16 +33,17 @@ let
     name = "plasma-fusion-full-${plasmaFusion.plasma-fusion.version}";
     paths = packages;
     postBuild = ''
-      mkdir -p "$out/share/doc/plasma-fusion-full"
-      cat > "$out/share/doc/plasma-fusion-full/PROFILE" <<EOF
-      profile=full
+      mkdir -p "$out/share/plasma-fusion"
+      cat > "$out/share/plasma-fusion/full-profile" <<EOF
       kwin=${kwinFusion.version}
-      plasma-fusion=${plasmaFusion.plasma-fusion.version}
+      tag=${kwinTag}
       EOF
     '';
     meta = {
       description = "The Plasma Fusion full profile: the desktop with the pinned KWin fork";
       homepage = "https://github.com/archledger/plasma-fusion";
+      license = lib.licenses.gpl2Plus;
+      platforms = lib.platforms.linux;
     };
   };
 in
