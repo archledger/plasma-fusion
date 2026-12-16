@@ -110,7 +110,7 @@ jobs:
         run: tools/checks/tests/run.sh
 
       - name: Documentation drift, link, packaging-label, and leak guard
-        run: python3 tools/checks/docs-lint.py
+        run: python3 tools/checks/docs-lint.py --check-readme-width
 
       - name: Performance timing oracle unit tests
         run: |
