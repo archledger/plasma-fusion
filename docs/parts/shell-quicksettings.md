@@ -201,9 +201,12 @@ Wi-Fi (Popups board tray panel: connected network card with band, security and l
 networks, a `Wi‑Fi hotspot` section with Start/Stop and the reason when the radio can't run one,
 the network name and the masked password with Show/Hide while it is on, and `Change name and
 password…` (an empty password keeps the saved one, which plasma-nm generates on first use; it is
-not read before that), `Hidden network…` and `Network settings`). A separate network-wide note reports when the last cached
-connectivity check says a portal is possible; it has no URL or sign-in action and does not identify a
-particular Wi-Fi connection (`SPEC-captive-portal-status.md`). Bluetooth (paired devices, connect /
+not read before that), `Hidden network…` and `Network settings`). A separate network-wide captive-portal card appears when
+NetworkManager's last cached connectivity check reports `NM_CONNECTIVITY_PORTAL` (2): opening the
+page makes zero connectivity probes (`PortalStatus.qml`, `SPEC-captive-portal-status.md`), while an
+explicit **Sign in** click resolves the portal's login URL through `plasma-fusion-portal-login`
+(bypassing browser HSTS preload failures on distro probe hosts) and opens the validated URL in the
+default browser, alongside an explicit **Recheck** button (`docs/parts/portal-login.md`). Bluetooth (paired devices, connect /
 disconnect, `Pair a new device…`, `Bluetooth settings`), Sound output (choose the default sink).
 A device row's "⋯" button (or right-click, press and hold, the Menu key) opens plasma-pa's own
 device menu (`ListItemMenu` with the cards' `CardModel`, as the stock Audio Volume widget): its
@@ -255,6 +258,7 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/code/clipboard.js        the sheet's search, previews and arrow-key steps (tests/clipboard.test.js)
   contents/code/network.js          network status classification, -locked/-limited parsing and WireGuard transport recovery (tests/network.test.js)
   contents/code/tiles.js            the tiles' order, hidden tiles and new tiles' places (tests/tiles.test.js)
+  contents/code/portal.js           captive-portal URL validation and helper JSON parsing (tests/portal.test.js)
   contents/ui/NotificationCard.qml  one notification
   contents/ui/NotificationThumbnail.qml, NotificationPreview.qml
                                     a linked file's preview (KIO's, through the stock applet's
@@ -266,7 +270,10 @@ packages/plasmoids/org.plasmafusion.quicksettings/
                                     PageHeader, FocusRing, FText
   contents/ui/services/             one file per data source, each loaded by a Loader:
                                     Network (plasma-nm), PortalStatus (cached NetworkManager
-                                    connectivity through Workspace D-Bus; no connectivity probe), Audio (plasma-pa), Battery, PowerProfiles,
+                                    connectivity through Workspace D-Bus; zero passive probes,
+                                    explicit user-triggered recheck only), PortalLogin (explicit
+                                    user-triggered sign-in launcher via plasma-fusion-portal-login),
+                                    Audio (plasma-pa), Battery, PowerProfiles,
                                     KeepAwake (PowerDevil manual sleep/ScreenSaver inhibition),
                                     Display (brightness, Night Light, light/dark pairing), Media (MPRIS),
                                     Notifications, Keyboard, KdeConnect, Bluetooth (BluezQt), Session, Exec,
@@ -450,10 +457,26 @@ Night Light settings instead.
   signals are scoped to the resolved unique owner; a delayed reply or signal from a retired owner
   cannot restore the note.
   `PortalStatus.qml` never polls and never creates another `PlasmaNM.NetworkStatus`. A partial live
-  update that leaves required fields unknown triggers one fresh cached read. Its note is
-  separate from every Wi-Fi row, has no action and says nothing about a particular activation.
-  The page suite checks its accessible non-interactive presentation and clearance while keyboard,
-  password and touch behavior continue to work. An isolated Plasma 6.8.3 session also verified cached
+  update that leaves required fields unknown triggers one fresh cached read, and `PrimaryConnection`
+  is tracked optionally without adding extra reads. Explicit user-triggered `requestConnectivityCheck()`
+  is verified separately from the zero-probe passive lifecycle.
+* Captive-portal sign-in launcher (`services/PortalLogin.qml`, `contents/code/portal.js`,
+  `packages/portal-login/plasma-fusion-portal-login`; `docs/parts/portal-login.md`):
+
+  ```sh
+  python3 packages/portal-login/tests/portal_login_test.py
+  node packages/plasmoids/org.plasmafusion.quicksettings/tests/portal.test.js
+  QT_QPA_PLATFORM=offscreen dbus-run-session \
+    --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
+    python3 packages/plasmoids/org.plasmafusion.quicksettings/tests/portal_login_qml_test.py
+  ```
+
+  Verifies zero probes before click, single-flight busy state, validated browser launch handoff,
+  stale-result cancellation on `PORTAL -> FULL`, disconnect/network switch and page close,
+  already-online recheck without browser launch, defense-in-depth URL rejection and error recovery.
+  The page suite (`pages_test.py`) verifies the separate portal card, **Sign in** and **Recheck**
+  buttons, accessible names/roles, focus restoration to Back on clearance and >= 44 x 44 px touch
+  targets while keyboard, password and hotspot flows continue to work. An isolated Plasma 6.8.3 session also verified cached
   display and live Full clearance; candidate and unmodified baseline both made the existing network
   stack's three startup `CheckConnectivity` calls, with only cached reads added for this note.
   A separate fresh Fedora 44 VM with real NetworkManager 1.56.1 verified `PORTAL` and `FULL` against a

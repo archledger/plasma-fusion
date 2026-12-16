@@ -13,6 +13,7 @@ line-length = 160
 extend-include = [
     "packages/appicons/plasma-fusion-app-icons",
     "packages/keyboard/plasma-fusion-keyboard-keys",
+    "packages/portal-login/plasma-fusion-portal-login",
     "tools/device/fieldlog/plasma-fusion-fieldlog",
 ]
 

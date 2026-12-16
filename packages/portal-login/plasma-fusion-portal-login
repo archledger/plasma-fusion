@@ -1,0 +1,1092 @@
+#!/usr/bin/python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Resolve a captive-portal sign-in URL without browser HSTS preload failures.
+
+    plasma-fusion-portal-login resolve [options]
+
+NetworkManager detects captive portals over plain HTTP (no HSTS preload list), while browsers
+force-upgrade HSTS-preloaded probe domains (fedoraproject.org, archlinux.org, gnome.org) to HTTPS
+before any port-80 packet leaves the host. When explicitly invoked by the user, this helper:
+
+1. Checks NetworkManager's primary connection DHCPv4/DHCPv6 options for an RFC 8910 / RFC 8908
+   Captive Portal API HTTPS URI (strict TLS, no cookies, no redirects, bounded size and time).
+2. Falls back to probing a plain-HTTP connectivity check URI directly with http.client (no HSTS
+   preload, no proxy, no cookies, no redirect chasing) to extract the portal's real sign-in URL
+   (HTTP 3xx Location, HTML <meta http-equiv="refresh">, or static <script> location assignment),
+   or falls back to a verified non-HSTS plain-HTTP trigger (http://networkcheck.kde.org/) for
+   inline HTML portals.
+
+Outputs one JSON object on stdout:
+    {"status": "open", "url": "...", "source": "..."}
+    {"status": "online", "source": "..."}
+    {"status": "error", "code": "...", "message": "..."}
+"""
+
+import argparse
+from html.parser import HTMLParser
+import http.client
+import ipaddress
+import json
+import re
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import unicodedata
+from urllib.parse import urljoin, urlsplit
+import zlib
+
+
+DEFAULT_FALLBACK_PROBE_URI = "http://networkcheck.kde.org/"
+DEFAULT_TIMEOUT_S = 4.0
+MIN_TIMEOUT_S = 0.2
+MAX_TIMEOUT_S = 15.0
+CAPPORT_MAX_BUDGET_S = 2.0
+MAX_BODY_BYTES = 65536
+READ_CHUNK_BYTES = 4096
+# Maximum URL size in UTF-8 bytes (mirrored in contents/code/portal.js).
+MAX_URL_LENGTH = 2048
+USER_AGENT = "PlasmaFusion-PortalCheck/1.0"
+
+# Domains verified HSTS-preloaded with includeSubDomains in Chromium's static preload list.
+# Plain HTTP URLs on these hosts cannot be opened in modern browsers to reach a captive portal.
+HSTS_PRELOADED_PROBE_DOMAINS = (
+    "fedoraproject.org",
+    "archlinux.org",
+    "gnome.org",
+)
+
+# Connectivity check endpoints never host a real provider's HTTPS login page.
+KNOWN_PROBE_HOSTS = (
+    "fedoraproject.org",
+    "ping.archlinux.org",
+    "nmcheck.gnome.org",
+    "networkcheck.kde.org",
+    "connectivity-check.ubuntu.com",
+    "captive.apple.com",
+    "connectivitycheck.gstatic.com",
+    "clients3.google.com",
+    "detectportal.firefox.com",
+)
+
+ONLINE_EXACT_BODIES = frozenset((
+    "OK",
+    "NetworkManager is online",
+    "success",
+    "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>",
+))
+
+CAPPORT_UNRESTRICTED_URN = "urn:ietf:params:capport:unrestricted"
+CAPPORT_DHCP4_KEYS = ("default_url", "captive_portal", "captive_portal_uri", "v4_captive_portal")
+CAPPORT_DHCP6_KEYS = ("captive_portal", "captive_portal_uri", "v6_captive_portal", "default_url")
+
+_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_NUMERIC_OR_HEX_RE = re.compile(r"^(?:[0-9]+|0[xX][0-9A-Fa-f]+)$")
+_PORT_RE = re.compile(r"^[0-9]{1,5}$")
+_BAD_URL_CHARS = frozenset('<>"\\`')
+_JS_SCRIPT_TYPES = frozenset((
+    "",
+    "module",
+    "text/javascript",
+    "application/javascript",
+    "application/ecmascript",
+    "application/x-ecmascript",
+    "application/x-javascript",
+    "text/ecmascript",
+    "text/javascript1.0",
+    "text/javascript1.1",
+    "text/javascript1.2",
+    "text/javascript1.3",
+    "text/javascript1.4",
+    "text/javascript1.5",
+    "text/jscript",
+    "text/livescript",
+    "text/x-ecmascript",
+    "text/x-javascript",
+))
+
+# Token tables for linear-time static JS redirect extraction on 200 OK captive-portal pages.
+_JS_REGEX_PREFIX_TOKENS = frozenset((
+    "(", "[", "{", ",", ";", ":", "=", "!", "&", "|", "?",
+    "+", "-", "*", "%", "^", "~", "<", ">", "/", "==", "!=", "=>",
+    "return", "case", "throw", "in", "instanceof", "typeof",
+    "void", "delete", "new", "yield", "await", "of",
+))
+_JS_NON_LOCATION_PREFIX = frozenset((".", "var", "let", "const", "function", "class"))
+_JS_CONTINUATION_TOKENS = frozenset((
+    "+", "?", ".", ":", "[", "(", "=", "==", "!=", "*", "/",
+    "%", "&", "|", "^", "<", ">", "-", "in", "instanceof",
+))
+
+
+def _normalize_host(host):
+    return host.rstrip(".").lower()
+
+
+def is_hsts_probe_host(host):
+    clean = _normalize_host(host)
+    return any(clean == d or clean.endswith("." + d) for d in HSTS_PRELOADED_PROBE_DOMAINS)
+
+
+def is_known_probe_host(host):
+    clean = _normalize_host(host)
+    return clean in KNOWN_PROBE_HOSTS or is_hsts_probe_host(clean)
+
+
+def _has_forbidden_chars(text):
+    for ch in text:
+        code = ord(ch)
+        if code <= 0x20 or code == 0x7F or ch in _BAD_URL_CHARS:
+            return True
+        if code >= 0x80 and (unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") or 0x80 <= code <= 0x9F):
+            return True
+    return False
+
+
+def _is_valid_host(host, *, allow_loopback=False):
+    if not host or len(host) > 253 or not host.isascii():
+        return False
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        clean = host[:-1] if host.endswith(".") else host
+        if not clean:
+            return False
+        labels = clean.split(".")
+        if not all(_LABEL_RE.match(label) for label in labels):
+            return False
+        lower = clean.lower()
+        if not allow_loopback and (lower == "localhost" or lower.endswith(".localhost")):
+            return False
+        # Reject numeric/hex IPv4-shorthand bypasses (2130706433, 0x7f000001, 127.1, 0177.0.0.1).
+        if _NUMERIC_OR_HEX_RE.match(labels[-1]):
+            return False
+        return True
+
+    # IPv4 or IPv6 literal: also inspect IPv4-mapped IPv6 addresses (::ffff:127.0.0.1).
+    targets = [addr]
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        targets.append(addr.ipv4_mapped)
+    for item in targets:
+        if item.is_unspecified or item.is_multicast:
+            return False
+        if not allow_loopback and item.is_loopback:
+            return False
+    return True
+
+
+def _utf8_byte_length(text):
+    try:
+        return len(text.encode("utf-8"))
+    except UnicodeEncodeError:
+        return None
+
+
+def validate_url(
+    url,
+    *,
+    require_https=False,
+    reject_hsts_http=True,
+    reject_https_probe=True,
+    allow_loopback=False,
+):
+    """Return url if it passes strict captive-portal allowlist checks, else None."""
+    if not isinstance(url, str) or not url:
+        return None
+    byte_len = _utf8_byte_length(url)
+    if byte_len is None or byte_len > MAX_URL_LENGTH:
+        return None
+    if _has_forbidden_chars(url):
+        return None
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    if require_https:
+        if scheme != "https":
+            return None
+    elif scheme not in ("https", "http"):
+        return None
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return None
+    netloc = parsed.netloc
+    port_text = None
+    if netloc.startswith("["):
+        close = netloc.find("]")
+        if close < 2:
+            return None
+        tail = netloc[close + 1:]
+        if tail:
+            if not tail.startswith(":"):
+                return None
+            port_text = tail[1:]
+    elif ":" in netloc:
+        if netloc.count(":") > 1:
+            return None
+        port_text = netloc.split(":", 1)[1]
+    if port_text is not None:
+        if not _PORT_RE.match(port_text):
+            return None
+        port = int(port_text)
+        if not (1 <= port <= 65535):
+            return None
+    host = parsed.hostname
+    if not _is_valid_host(host, allow_loopback=allow_loopback):
+        return None
+    if scheme == "http" and reject_hsts_http and is_hsts_probe_host(host):
+        return None
+    if scheme == "https" and reject_https_probe and is_known_probe_host(host):
+        return None
+    return url
+
+
+def _extract_meta_refresh_url(content):
+    """Parse HTML <meta http-equiv="refresh" content="..."> in linear time."""
+    if not content:
+        return None
+    text = content.strip()
+    n = len(text)
+    i = 0
+    while i < n and "0" <= text[i] <= "9":
+        i += 1
+    if i == 0:
+        return None
+    if i < n and text[i] == ".":
+        i += 1
+        frac_start = i
+        while i < n and "0" <= text[i] <= "9":
+            i += 1
+        if i == frac_start:
+            return None
+    while i < n and text[i].isspace():
+        i += 1
+    if i >= n or text[i] not in (";", ","):
+        return None
+    i += 1
+    while i < n and text[i].isspace():
+        i += 1
+    rest = text[i:]
+    if not rest:
+        return None
+    if len(rest) >= 3 and rest[:3].lower() == "url":
+        j = 3
+        while j < len(rest) and rest[j].isspace():
+            j += 1
+        if j < len(rest) and rest[j] == "=":
+            rest = rest[j + 1:].strip()
+    if len(rest) >= 2 and rest[0] in ("'", '"') and rest[-1] == rest[0]:
+        rest = rest[1:-1].strip()
+    return rest or None
+
+
+def _tokenize_js(text):
+    """Tokenize JS in linear time, skipping comments, opaque strings, templates and regexes."""
+    tokens = []
+    n = len(text)
+    i = 0
+    newline_pending = False
+    while i < n:
+        ch = text[i]
+        if ch in (" ", "\t", "\v", "\f"):
+            i += 1
+            continue
+        if ch in ("\r", "\n", "\u2028", "\u2029"):
+            newline_pending = True
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] not in ("\r", "\n", "\u2028", "\u2029"):
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            end = text.find("*/", i + 2)
+            comment = text[i + 2:] if end == -1 else text[i + 2:end]
+            if "\n" in comment or "\r" in comment or "\u2028" in comment or "\u2029" in comment:
+                newline_pending = True
+            i = n if end == -1 else end + 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            start = i
+            simple = True
+            closed = False
+            while i < n:
+                sc = text[i]
+                if sc == quote:
+                    closed = True
+                    break
+                if sc in ("\r", "\n", "\u2028", "\u2029"):
+                    simple = False
+                    break
+                if sc == "\\":
+                    if i + 1 >= n or text[i + 1] != "/":
+                        simple = False
+                    i += 2
+                    continue
+                i += 1
+            raw = text[start:i]
+            if closed:
+                i += 1
+            if closed and simple and 1 <= len(raw) <= MAX_URL_LENGTH:
+                tokens.append(("STR", raw.replace("\\/", "/"), newline_pending))
+            else:
+                tokens.append(("RAW_STR", "", newline_pending))
+            newline_pending = False
+            continue
+        if ch == "`":
+            i += 1
+            expr_depth = 0
+            while i < n:
+                tc = text[i]
+                if tc == "\\":
+                    i += 2
+                    continue
+                if expr_depth == 0:
+                    if tc == "`":
+                        i += 1
+                        break
+                    if tc == "$" and i + 1 < n and text[i + 1] == "{":
+                        expr_depth = 1
+                        i += 2
+                        continue
+                else:
+                    if tc in ("'", '"'):
+                        q = tc
+                        i += 1
+                        while i < n and text[i] not in (q, "\r", "\n"):
+                            i += 2 if text[i] == "\\" else 1
+                        if i < n and text[i] == q:
+                            i += 1
+                        continue
+                    if tc == "{":
+                        expr_depth += 1
+                    elif tc == "}":
+                        expr_depth -= 1
+                i += 1
+            tokens.append(("TEMPLATE", "", newline_pending))
+            newline_pending = False
+            continue
+        if ch == "/" and (
+            not tokens or (tokens[-1][0] not in ("STR", "RAW_STR", "NUM", "TEMPLATE", "REGEX")
+                           and tokens[-1][1] in _JS_REGEX_PREFIX_TOKENS)
+        ):
+            i += 1
+            in_class = False
+            while i < n and text[i] not in ("\r", "\n"):
+                rc = text[i]
+                if rc == "\\":
+                    i += 2
+                    continue
+                if rc == "[":
+                    in_class = True
+                elif rc == "]":
+                    in_class = False
+                elif rc == "/" and not in_class:
+                    i += 1
+                    while i < n and text[i].isalpha():
+                        i += 1
+                    break
+                i += 1
+            tokens.append(("REGEX", "", newline_pending))
+            newline_pending = False
+            continue
+        if ch.isalpha() or ch in ("_", "$"):
+            start = i
+            i += 1
+            while i < n and (text[i].isalnum() or text[i] in ("_", "$")):
+                i += 1
+            tokens.append(("IDENT", text[start:i], newline_pending))
+            newline_pending = False
+            continue
+        if "0" <= ch <= "9":
+            i += 1
+            while i < n and (text[i].isalnum() or text[i] in (".", "_")):
+                i += 1
+            tokens.append(("NUM", "", newline_pending))
+            newline_pending = False
+            continue
+        if text.startswith("===", i) or text.startswith("!==", i):
+            tokens.append(("PUNCT", text[i:i + 2], newline_pending))
+            newline_pending = False
+            i += 3
+            continue
+        if text.startswith(("==", "!=", "=>"), i):
+            tokens.append(("PUNCT", text[i:i + 2], newline_pending))
+            newline_pending = False
+            i += 2
+            continue
+        tokens.append(("PUNCT", ch, newline_pending))
+        newline_pending = False
+        i += 1
+    return tokens
+
+
+def _is_complete_js_literal_token(tokens, str_idx):
+    if str_idx + 1 >= len(tokens):
+        return True
+    nxt_kind, nxt_val, had_nl = tokens[str_idx + 1]
+    if not had_nl:
+        return nxt_kind == "PUNCT" and nxt_val in (";", "}", ",", ")")
+    if nxt_kind in ("TEMPLATE", "REGEX"):
+        return False
+    return nxt_val not in _JS_CONTINUATION_TOKENS
+
+
+def _extract_js_redirects(script_text):
+    """Extract static literal location redirects from a single JS block."""
+    tokens = _tokenize_js(script_text)
+    n = len(tokens)
+    urls = []
+    for idx in range(n):
+        kind, val, _nl = tokens[idx]
+        if kind != "IDENT":
+            continue
+        if val in ("window", "top", "self", "document"):
+            if idx > 0 and tokens[idx - 1][1] == ".":
+                continue
+            if idx + 2 >= n or tokens[idx + 1][1] != "." or tokens[idx + 2][:2] != ("IDENT", "location"):
+                continue
+            after_loc = idx + 3
+            is_doc = val == "document"
+        elif val == "location":
+            if idx > 0 and tokens[idx - 1][1] in _JS_NON_LOCATION_PREFIX:
+                continue
+            after_loc = idx + 1
+            is_doc = False
+        else:
+            continue
+
+        # location = "url"
+        if after_loc + 1 < n and tokens[after_loc][1] == "=" and tokens[after_loc + 1][0] == "STR":
+            if _is_complete_js_literal_token(tokens, after_loc + 1):
+                urls.append(tokens[after_loc + 1][1].strip())
+            continue
+        # location.href = "url"
+        if (
+            after_loc + 3 < n
+            and tokens[after_loc][1] == "."
+            and tokens[after_loc + 1][:2] == ("IDENT", "href")
+            and tokens[after_loc + 2][1] == "="
+            and tokens[after_loc + 3][0] == "STR"
+        ):
+            if _is_complete_js_literal_token(tokens, after_loc + 3):
+                urls.append(tokens[after_loc + 3][1].strip())
+            continue
+        # location.replace("url") / location.assign("url")
+        if (
+            not is_doc
+            and after_loc + 4 < n
+            and tokens[after_loc][1] == "."
+            and tokens[after_loc + 1][0] == "IDENT"
+            and tokens[after_loc + 1][1] in ("replace", "assign")
+            and tokens[after_loc + 2][1] == "("
+            and tokens[after_loc + 3][0] == "STR"
+            and tokens[after_loc + 4][1] == ")"
+        ):
+            urls.append(tokens[after_loc + 3][1].strip())
+    return urls
+
+
+class _RedirectParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.base_href = None
+        self.meta_urls = []
+        self.scripts = []
+        self._current_script = None
+
+    def handle_starttag(self, tag, attrs):
+        tag_l = tag.lower()
+        if tag_l == "base" and self.base_href is None:
+            attr_map = {k.lower(): (v or "") for k, v in attrs if k}
+            if "href" in attr_map:
+                self.base_href = attr_map["href"].strip()
+        elif tag_l == "meta":
+            attr_map = {k.lower(): (v or "") for k, v in attrs if k}
+            if attr_map.get("http-equiv", "").strip().lower() == "refresh":
+                target = _extract_meta_refresh_url(attr_map.get("content", ""))
+                if target:
+                    self.meta_urls.append(target)
+        elif tag_l == "script":
+            attr_map = {k.lower(): (v or "") for k, v in attrs if k}
+            script_type = attr_map.get("type", "").strip().lower()
+            if "src" not in attr_map and script_type in _JS_SCRIPT_TYPES:
+                self._current_script = []
+            else:
+                self._current_script = None
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "script" and self._current_script is not None:
+            self.scripts.append("".join(self._current_script))
+            self._current_script = None
+
+    def handle_data(self, data):
+        if self._current_script is not None and data:
+            self._current_script.append(data)
+
+
+def extract_html_redirects(html_text, base_url):
+    """Extract raw candidate redirect URLs from HTML <meta refresh> and static <script> blocks."""
+    parser = _RedirectParser()
+    try:
+        parser.feed(html_text)
+        parser.close()
+    except Exception:
+        pass
+    if parser._current_script is not None:
+        parser.scripts.append("".join(parser._current_script))
+        parser._current_script = None
+
+    effective_base = base_url
+    if parser.base_href:
+        resolved_base = _join_candidate(base_url, parser.base_href)
+        if resolved_base:
+            try:
+                if urlsplit(resolved_base).scheme.lower() in ("http", "https"):
+                    effective_base = resolved_base
+            except ValueError:
+                pass
+
+    candidates = []
+    seen = set()
+    for raw in parser.meta_urls:
+        resolved = _join_candidate(effective_base, raw)
+        if resolved and resolved not in seen:
+            seen.add(resolved)
+            candidates.append(resolved)
+    budget = MAX_BODY_BYTES
+    for script_block in parser.scripts:
+        if budget <= 0:
+            break
+        chunk = script_block[:budget]
+        budget -= len(chunk)
+        for raw in _extract_js_redirects(chunk):
+            resolved = _join_candidate(effective_base, raw)
+            if resolved and resolved not in seen:
+                seen.add(resolved)
+                candidates.append(resolved)
+    return candidates
+
+
+def _is_html_response(headers, body_text):
+    ctype = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if ctype in ("text/html", "application/xhtml+xml"):
+        return True
+    if ctype:
+        return False
+    head = body_text[:1024].lstrip().lower()
+    return any(tok in head for tok in ("<!doctype html", "<html", "<head", "<body", "<form", "<meta", "<script"))
+
+
+def _join_candidate(base_url, raw):
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    byte_len = _utf8_byte_length(raw)
+    if byte_len is None or byte_len > MAX_URL_LENGTH:
+        return None
+    # Preserve explicit non-HTTP schemes so validation rejects them rather than joining as relative.
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", raw):
+        return raw
+    try:
+        return urljoin(base_url, raw)
+    except ValueError:
+        return None
+
+
+def is_online_response(status, headers, body_bytes):
+    """Match NetworkManager's online response rules so live connections open nothing."""
+    if status == 204:
+        return True
+    if status != 200:
+        return False
+    if headers.get("x-networkmanager-status", "").strip().lower() == "online":
+        return True
+    try:
+        text = body_bytes.decode("utf-8", errors="strict").strip()
+    except UnicodeDecodeError:
+        return False
+    return text in ONLINE_EXACT_BODIES
+
+
+def _remaining_timeout(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Timed out")
+    return remaining
+
+
+def _set_socket_timeout(sock, timeout_s):
+    if sock is not None and sock.fileno() != -1:
+        sock.settimeout(timeout_s)
+
+
+def _http_get(url, *, timeout=None, deadline=None, accept=None, ssl_context=None):
+    """Perform a single non-redirecting, stateless, bounded HTTP(S) GET."""
+    if deadline is None:
+        if timeout is None:
+            raise ValueError("timeout or deadline is required")
+        deadline = time.monotonic() + float(timeout)
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname
+    port = parsed.port
+    target = parsed.path or "/"
+    if parsed.query:
+        target = f"{target}?{parsed.query}"
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": accept or "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+        "Accept-Encoding": "identity",
+        "Cache-Control": "no-cache",
+        "Connection": "close",
+    }
+    initial_timeout = _remaining_timeout(deadline)
+    if scheme == "https":
+        if ssl_context is not None:
+            ctx = ssl_context
+        else:
+            ctx = ssl.create_default_context()
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        conn = http.client.HTTPSConnection(host, port=port, timeout=initial_timeout, context=ctx)
+    elif scheme == "http":
+        conn = http.client.HTTPConnection(host, port=port, timeout=initial_timeout)
+    else:
+        raise ValueError("Unsupported scheme")
+    resp = None
+    try:
+        conn.connect()
+        # Capture the socket before getresponse(): Connection: close detaches conn.sock.
+        sock = conn.sock
+        _set_socket_timeout(sock, _remaining_timeout(deadline))
+        conn.request("GET", target, headers=headers)
+        _set_socket_timeout(sock, _remaining_timeout(deadline))
+        resp = conn.getresponse()
+        if time.monotonic() > deadline:
+            raise TimeoutError("Timed out reading response headers")
+        resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+        body_parts = []
+        total_read = 0
+        target_limit = MAX_BODY_BYTES + 1
+        truncated_by_cap = False
+        if resp.status not in (204, 301, 302, 303, 307, 308) and resp.length != 0:
+            while total_read < target_limit and not resp.isclosed():
+                _set_socket_timeout(sock, _remaining_timeout(deadline))
+                chunk = resp.read1(min(READ_CHUNK_BYTES, target_limit - total_read))
+                if not chunk:
+                    if not resp.chunked and resp.length is not None and resp.length > 0:
+                        raise http.client.IncompleteRead(b"".join(body_parts), resp.length)
+                    break
+                body_parts.append(chunk)
+                total_read += len(chunk)
+            if total_read >= target_limit:
+                truncated_by_cap = True
+        body = b"".join(body_parts)[:MAX_BODY_BYTES]
+        if resp_headers.get("content-encoding", "").strip().lower() == "gzip" and body:
+            try:
+                remaining_raw = body
+                out_parts = []
+                out_len = 0
+                while remaining_raw:
+                    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                    budget = (MAX_BODY_BYTES + 1) - out_len
+                    piece = decompressor.decompress(remaining_raw, budget)
+                    out_parts.append(piece)
+                    out_len += len(piece)
+                    if out_len > MAX_BODY_BYTES or decompressor.unconsumed_tail:
+                        break
+                    if truncated_by_cap:
+                        break
+                    flushed = decompressor.flush()
+                    if flushed:
+                        out_parts.append(flushed)
+                        out_len += len(flushed)
+                        if out_len > MAX_BODY_BYTES:
+                            break
+                    if not decompressor.eof:
+                        raise http.client.IncompleteRead(b"".join(out_parts))
+                    next_raw = decompressor.unused_data
+                    if len(next_raw) >= len(remaining_raw):
+                        raise http.client.HTTPException("Invalid gzip response")
+                    remaining_raw = next_raw
+                body = b"".join(out_parts)[:MAX_BODY_BYTES]
+            except zlib.error as exc:
+                raise http.client.HTTPException("Invalid gzip response") from exc
+        return resp.status, resp_headers, body
+    finally:
+        if resp is not None:
+            resp.close()
+        conn.close()
+
+
+def _busctl_property(path, iface, prop, timeout=1.5):
+    try:
+        proc = subprocess.run(
+            [
+                "busctl", "--system", "--json=short", "--",
+                "get-property", "org.freedesktop.NetworkManager", path, iface, prop,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _read_nm_metadata(deadline=None):
+    """Best-effort read of NetworkManager's ConnectivityCheckUri and CAPPORT DHCP options."""
+    probe_uri = None
+    capport_uris = []
+
+    def next_timeout():
+        if deadline is None:
+            return 1.0
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.15:
+            return None
+        return min(1.0, max(0.05, remaining * 0.25))
+
+    step_timeout = next_timeout()
+    if step_timeout is None:
+        return probe_uri, capport_uris
+    uri_prop = _busctl_property(
+        "/org/freedesktop/NetworkManager",
+        "org.freedesktop.NetworkManager",
+        "ConnectivityCheckUri",
+        timeout=step_timeout,
+    )
+    if isinstance(uri_prop, dict) and uri_prop.get("type") == "s" and isinstance(uri_prop.get("data"), str):
+        probe_uri = uri_prop["data"].strip() or None
+
+    step_timeout = next_timeout()
+    if step_timeout is None:
+        return probe_uri, capport_uris
+    primary = _busctl_property(
+        "/org/freedesktop/NetworkManager",
+        "org.freedesktop.NetworkManager",
+        "PrimaryConnection",
+        timeout=step_timeout,
+    )
+    active_path = primary.get("data") if isinstance(primary, dict) and primary.get("type") == "o" else None
+    if isinstance(active_path, str) and active_path.startswith("/") and active_path != "/":
+        seen = set()
+        for cfg_prop, cfg_iface, keys in (
+            ("Dhcp4Config", "org.freedesktop.NetworkManager.DHCP4Config", CAPPORT_DHCP4_KEYS),
+            ("Dhcp6Config", "org.freedesktop.NetworkManager.DHCP6Config", CAPPORT_DHCP6_KEYS),
+        ):
+            step_timeout = next_timeout()
+            if step_timeout is None:
+                break
+            cfg = _busctl_property(
+                active_path,
+                "org.freedesktop.NetworkManager.Connection.Active",
+                cfg_prop,
+                timeout=step_timeout,
+            )
+            cfg_path = cfg.get("data") if isinstance(cfg, dict) and cfg.get("type") == "o" else None
+            if not (isinstance(cfg_path, str) and cfg_path.startswith("/") and cfg_path != "/"):
+                continue
+            step_timeout = next_timeout()
+            if step_timeout is None:
+                break
+            opts = _busctl_property(cfg_path, cfg_iface, "Options", timeout=step_timeout)
+            data = opts.get("data") if isinstance(opts, dict) and isinstance(opts.get("data"), dict) else {}
+            for key in keys:
+                entry = data.get(key)
+                value = entry.get("data") if isinstance(entry, dict) and entry.get("type") == "s" else None
+                if isinstance(value, str):
+                    cleaned = value.strip()
+                    if cleaned and cleaned not in seen:
+                        seen.add(cleaned)
+                        capport_uris.append(cleaned)
+
+    return probe_uri, capport_uris
+
+
+def _resolve_capport(capport_uri, *, deadline, allow_loopback=False, ssl_context=None):
+    """Query an RFC 8908 Captive Portal API endpoint. Returns result dict or None to fall back."""
+    if not capport_uri or capport_uri.strip().lower() == CAPPORT_UNRESTRICTED_URN:
+        return None
+    valid_api = validate_url(
+        capport_uri.strip(),
+        require_https=True,
+        reject_hsts_http=False,
+        reject_https_probe=False,
+        allow_loopback=allow_loopback,
+    )
+    if valid_api is None:
+        return None
+    try:
+        status, _headers, body = _http_get(
+            valid_api,
+            deadline=deadline,
+            accept="application/captive+json",
+            ssl_context=ssl_context,
+        )
+    except (OSError, http.client.HTTPException, ssl.SSLError, ValueError):
+        return None
+    if status != 200 or not body:
+        return None
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    captive = payload.get("captive")
+    if not isinstance(captive, bool):
+        return None
+    if captive is False:
+        return {"status": "online", "source": "capport"}
+    portal_url = payload.get("user-portal-url")
+    valid_portal = validate_url(
+        portal_url,
+        require_https=True,
+        reject_hsts_http=True,
+        reject_https_probe=True,
+        allow_loopback=allow_loopback,
+    )
+    if valid_portal is None:
+        return None
+    return {"status": "open", "url": valid_portal, "source": "capport"}
+
+
+def _is_hsts_or_probe_target(url, *, allow_loopback=False):
+    """True when url is structurally valid HTTP(S) but refused solely due to HSTS/probe host."""
+    return (
+        validate_url(url, reject_hsts_http=False, reject_https_probe=False, allow_loopback=allow_loopback)
+        is not None
+        and validate_url(url, reject_hsts_http=True, reject_https_probe=True, allow_loopback=allow_loopback)
+        is None
+    )
+
+
+def resolve(
+    *,
+    probe_uri=None,
+    fallback_uri=DEFAULT_FALLBACK_PROBE_URI,
+    capport_uri=None,
+    use_dbus=True,
+    timeout=DEFAULT_TIMEOUT_S,
+    allow_loopback=False,
+    ssl_context=None,
+):
+    """Resolve the best validated captive-portal sign-in URL, or report online/error."""
+    timeout = max(MIN_TIMEOUT_S, min(MAX_TIMEOUT_S, float(timeout)))
+    deadline = time.monotonic() + timeout
+
+    nm_probe, nm_capport_uris = _read_nm_metadata(deadline=deadline) if use_dbus else (None, [])
+    if deadline - time.monotonic() <= 0.05:
+        return {"status": "error", "code": "timeout", "message": "Timed out looking for sign-in page"}
+
+    raw_capport_uris = [capport_uri] if capport_uri is not None else nm_capport_uris
+    valid_capport_uris = []
+    for raw_uri in raw_capport_uris:
+        if not isinstance(raw_uri, str):
+            continue
+        cleaned = raw_uri.strip()
+        if not cleaned or cleaned.lower() == CAPPORT_UNRESTRICTED_URN:
+            continue
+        valid_api = validate_url(
+            cleaned,
+            require_https=True,
+            reject_hsts_http=False,
+            reject_https_probe=False,
+            allow_loopback=allow_loopback,
+        )
+        if valid_api is not None and valid_api not in valid_capport_uris:
+            valid_capport_uris.append(valid_api)
+
+    candidates = []
+    primary = probe_uri if probe_uri is not None else nm_probe
+    if primary:
+        # Probing allows HSTS probe hosts (http.client does not enforce browser HSTS preloads).
+        valid_primary = validate_url(
+            primary,
+            require_https=False,
+            reject_hsts_http=False,
+            reject_https_probe=False,
+            allow_loopback=allow_loopback,
+        )
+        if valid_primary and urlsplit(valid_primary).scheme.lower() == "http":
+            candidates.append(valid_primary)
+    if fallback_uri:
+        valid_fallback = validate_url(
+            fallback_uri,
+            require_https=False,
+            reject_hsts_http=True,
+            reject_https_probe=False,
+            allow_loopback=allow_loopback,
+        )
+        if valid_fallback and urlsplit(valid_fallback).scheme.lower() == "http" and valid_fallback not in candidates:
+            candidates.append(valid_fallback)
+
+    if valid_capport_uris:
+        remaining = deadline - time.monotonic()
+        if remaining > 0.05:
+            # Reserve at least half the remaining budget for HTTP probe fallback when configured.
+            capport_budget = min(remaining * 0.5, CAPPORT_MAX_BUDGET_S) if candidates else remaining
+            capport_deadline = time.monotonic() + capport_budget
+            for idx, api_uri in enumerate(valid_capport_uris):
+                stage_rem = capport_deadline - time.monotonic()
+                if stage_rem <= 0.05:
+                    break
+                step_deadline = time.monotonic() + (stage_rem / (len(valid_capport_uris) - idx))
+                capport_result = _resolve_capport(
+                    api_uri,
+                    deadline=step_deadline,
+                    allow_loopback=allow_loopback,
+                    ssl_context=ssl_context,
+                )
+                if capport_result is not None:
+                    return capport_result
+
+    if not candidates:
+        return {"status": "error", "code": "no_portal", "message": "No HTTP connectivity probe URI available"}
+
+    last_error = {"status": "error", "code": "no_portal", "message": "No captive portal sign-in URL found"}
+    saw_auth_required = False
+
+    for index, uri in enumerate(candidates):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.05:
+            return {"status": "error", "code": "timeout", "message": "Timed out looking for sign-in page"}
+        has_next = index + 1 < len(candidates)
+        if has_next and remaining > 0.4:
+            attempt_deadline = time.monotonic() + (remaining / (len(candidates) - index))
+        else:
+            attempt_deadline = deadline
+        try:
+            status, headers, body = _http_get(uri, deadline=attempt_deadline)
+        except (TimeoutError, socket.timeout):
+            last_error = {"status": "error", "code": "timeout", "message": "Timed out looking for sign-in page"}
+            if has_next:
+                continue
+            return last_error
+        except (OSError, http.client.HTTPException, ValueError):
+            last_error = {"status": "error", "code": "network", "message": "Could not reach connectivity probe"}
+            continue
+
+        if is_online_response(status, headers, body):
+            if saw_auth_required:
+                return {"status": "error", "code": "no_portal", "message": "Network requires sign-in but no portal URL was found"}
+            return {"status": "online", "source": "http-probe"}
+
+        if status in (301, 302, 303, 307, 308):
+            location = headers.get("location", "").strip()
+            if not location:
+                last_error = {"status": "error", "code": "no_portal", "message": "Redirect missing Location header"}
+                continue
+            target = _join_candidate(uri, location)
+            valid_target = validate_url(
+                target,
+                require_https=False,
+                reject_hsts_http=True,
+                reject_https_probe=True,
+                allow_loopback=allow_loopback,
+            )
+            if valid_target is not None:
+                return {"status": "open", "url": valid_target, "source": "http-redirect"}
+            if has_next and target and _is_hsts_or_probe_target(target, allow_loopback=allow_loopback):
+                # Relative or self-redirect on an HSTS probe host: retry with the non-HSTS probe.
+                last_error = {"status": "error", "code": "unsafe_url", "message": "Redirect targeted an HSTS probe host"}
+                continue
+            return {"status": "error", "code": "unsafe_url", "message": "Portal returned an unusable redirect URL"}
+
+        if status in (200, 511):
+            if status == 511:
+                saw_auth_required = True
+            text = body.decode("utf-8", errors="replace")
+            is_html = _is_html_response(headers, text)
+            if is_html:
+                extracted = extract_html_redirects(text, uri)
+                if extracted:
+                    saw_hsts_probe = False
+                    for candidate in extracted:
+                        valid_target = validate_url(
+                            candidate,
+                            require_https=False,
+                            reject_hsts_http=True,
+                            reject_https_probe=True,
+                            allow_loopback=allow_loopback,
+                        )
+                        if valid_target is not None:
+                            return {"status": "open", "url": valid_target, "source": "html-redirect"}
+                        if _is_hsts_or_probe_target(candidate, allow_loopback=allow_loopback):
+                            saw_hsts_probe = True
+                    if has_next and saw_hsts_probe:
+                        last_error = {"status": "error", "code": "unsafe_url", "message": "HTML redirect targeted an HSTS probe host"}
+                        continue
+                    return {"status": "error", "code": "unsafe_url", "message": "Portal HTML redirect was rejected"}
+
+            # Inline login page with no redirect URL: require non-empty HTML for 200 (always
+            # allowed for explicit 511) and only return a non-HSTS plain-HTTP URI.
+            if status == 511 or (is_html and text.strip()):
+                safe_inline = validate_url(
+                    uri,
+                    require_https=False,
+                    reject_hsts_http=True,
+                    reject_https_probe=True,
+                    allow_loopback=allow_loopback,
+                )
+                if safe_inline is not None:
+                    return {"status": "open", "url": safe_inline, "source": "inline-fallback"}
+                if has_next:
+                    continue
+                return {"status": "error", "code": "unsafe_url", "message": "Inline portal on an HSTS-preloaded host"}
+
+            last_error = {"status": "error", "code": "no_portal", "message": "Probe response is not an inline portal page"}
+            continue
+
+        last_error = {"status": "error", "code": "no_portal", "message": f"Unexpected HTTP status {status}"}
+
+    return last_error
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="plasma-fusion-portal-login",
+        description="Resolve a captive-portal sign-in URL and print a JSON result.",
+    )
+    sub = parser.add_subparsers(dest="command")
+    resolve_cmd = sub.add_parser("resolve", help="Resolve the captive-portal sign-in URL")
+    resolve_cmd.add_argument("--probe-uri", default=None, help="Override NetworkManager ConnectivityCheckUri")
+    resolve_cmd.add_argument("--fallback-uri", default=DEFAULT_FALLBACK_PROBE_URI,
+                             help="Non-HSTS fallback HTTP probe URI (empty to disable)")
+    resolve_cmd.add_argument("--capport-uri", default=None, help="Override RFC 8910 CAPPORT API URI")
+    resolve_cmd.add_argument("--no-dbus", action="store_true", help="Do not query NetworkManager over D-Bus")
+    resolve_cmd.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="Total timeout in seconds")
+    resolve_cmd.add_argument("--allow-loopback", action="store_true", help="Allow loopback hosts (testing only)")
+
+    args = parser.parse_args(argv)
+    if args.command != "resolve":
+        parser.print_help(sys.stderr)
+        return 2
+
+    result = resolve(
+        probe_uri=args.probe_uri,
+        fallback_uri=args.fallback_uri,
+        capport_uri=args.capport_uri,
+        use_dbus=not args.no_dbus,
+        timeout=args.timeout,
+        allow_loopback=args.allow_loopback,
+    )
+    sys.stdout.write(json.dumps(result, separators=(",", ":")) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

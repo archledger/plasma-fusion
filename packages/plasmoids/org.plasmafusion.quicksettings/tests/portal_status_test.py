@@ -82,7 +82,11 @@ class Manager(dbus.service.Object):
         self.errors = 0
         self.hold = False
         self.held_reply = None
+        self.check_hold = False
+        self.check_held_reply = None
+        self.check_result = None
         self.read_destinations = []
+        self.check_destinations = []
         self.reply_connectivity = []
 
     @dbus.service.method(PROPERTIES, in_signature="s", out_signature="a{sv}",
@@ -125,10 +129,29 @@ class Manager(dbus.service.Object):
         self.calls["Set"] += 1
         raise dbus.exceptions.DBusException("read-only fixture", name="org.freedesktop.DBus.Error.PropertyReadOnly")
 
-    @dbus.service.method(MANAGER, out_signature="u")
-    def CheckConnectivity(self):
+    @dbus.service.method(MANAGER, out_signature="u",
+                         async_callbacks=("ok", "err"), message_keyword="message")
+    def CheckConnectivity(self, ok, err, message):
         self.calls["CheckConnectivity"] += 1
-        return self.values["Connectivity"]
+        self.check_destinations.append(message.get_destination())
+        result = self.check_result if self.check_result is not None else self.values["Connectivity"]
+
+        def send_reply():
+            self.values["Connectivity"] = dbus.UInt32(result)
+            ok(dbus.UInt32(result))
+
+        if self.check_hold:
+            assert self.check_held_reply is None
+            self.check_held_reply = send_reply
+        else:
+            send_reply()
+
+    def release_held_check(self):
+        reply = self.check_held_reply
+        assert reply is not None
+        self.check_held_reply = None
+        self.check_hold = False
+        reply()
 
     def changed(self, values=None, invalidated=()):
         changed = dbus.Dictionary(values or {}, signature="sv")
@@ -478,6 +501,60 @@ def main():
             check(root.property("generation") == root.property("generationLimit")
                   and pending.virtual.calls["GetAll"] == before,
                   "an exhausted request generation never wraps or restarts on owner loss")
+
+            # Optional primaryConnection tracking and explicit user-triggered recheck (only when
+            # explicitly called; passive lifecycle above kept CheckConnectivity == 0).
+            active_owner = Owner(app, address, "active", connectivity=2)
+            owners.append(active_owner)
+            active_owner.virtual.values["PrimaryConnection"] = dbus.ObjectPath(
+                "/org/freedesktop/NetworkManager/ActiveConnection/7"
+            )
+            recheck_view = make(False)
+            settle()
+            check(recheck_view.requestConnectivityCheck(None) is False
+                  and active_owner.virtual.calls["CheckConnectivity"] == 0,
+                  "explicit recheck refuses to run while page is hidden")
+            recheck_view.setProperty("listVisible", True)
+            state(recheck_view, True, "recheck view observes initial Portal state")
+            check(recheck_view.property("primaryConnection") == "/org/freedesktop/NetworkManager/ActiveConnection/7",
+                  "optional PrimaryConnection path is tracked from GetAll")
+            check(active_owner.virtual.calls["CheckConnectivity"] == 0,
+                  "opening the page still makes zero CheckConnectivity calls")
+            active_owner.changed({
+                "PrimaryConnection": dbus.ObjectPath("/org/freedesktop/NetworkManager/ActiveConnection/8"),
+            })
+            wait_for(
+                lambda: recheck_view.property("primaryConnection") == "/org/freedesktop/NetworkManager/ActiveConnection/8",
+                "PrimaryConnection updates live on PropertiesChanged",
+            )
+            check(True, "PrimaryConnection tracks same-SSID reassociation or network switch")
+
+            active_owner.virtual.check_result = 4
+            check(recheck_view.requestConnectivityCheck(None) is True,
+                  "explicit user-triggered recheck dispatches to the unique NetworkManager owner")
+            state(recheck_view, False, "explicit CheckConnectivity FULL reply clears captivePortal")
+            check(active_owner.virtual.calls["CheckConnectivity"] == 1
+                  and active_owner.virtual.check_destinations == [active_owner.unique],
+                  "explicit recheck sent exactly one call addressed to the unique owner")
+
+            # A late CheckConnectivity reply from a retired owner cannot overwrite a replacement.
+            active_owner.set(2)
+            state(recheck_view, True, "restore portal before held explicit recheck")
+            active_owner.virtual.check_hold = True
+            active_owner.virtual.check_result = 2
+            check(recheck_view.requestConnectivityCheck(None) is True, "held explicit recheck started")
+            wait_for(lambda: active_owner.virtual.check_held_reply is not None, "explicit recheck reply held")
+            active_owner.release()
+            state(recheck_view, False, "owner loss clears primaryConnection and portal state")
+            check(recheck_view.property("primaryConnection") == "", "owner loss clears primaryConnection")
+            next_owner = Owner(app, address, "next", connectivity=4)
+            owners.append(next_owner)
+            wait_for(lambda: next_owner.virtual.replies > 0, "replacement Full snapshot arrived")
+            active_owner.virtual.release_held_check()
+            settle()
+            check(recheck_view.property("captivePortal") is False,
+                  "a stale CheckConnectivity Portal reply from a retired owner is ignored")
+            next_owner.release()
         finally:
             for root in roots:
                 root.setProperty("listVisible", False)

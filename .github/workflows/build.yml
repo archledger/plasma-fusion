@@ -79,6 +79,9 @@ jobs:
           python3 packages/config-write/tests/notify_identity_test.py
           bash packages/config-write/tests/lookup-unit.sh build/config-write-lookup
 
+      - name: Captive-portal sign-in resolver (unit, TLS CAPPORT, adversarial redirects)
+        run: python3 packages/portal-login/tests/portal_login_test.py
+
   rpm:
     name: "plasma-fusion RPM (Fedora 44)"
     runs-on: ubuntu-24.04
@@ -309,6 +312,16 @@ jobs:
           QT_QPA_PLATFORM=offscreen dbus-run-session \
             --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
             python3 packages/plasmoids/org.plasmafusion.quicksettings/tests/portal_status_test.py
+
+      - name: Captive-portal sign-in resolver and Quick Settings launch service
+        # Runs against local synthetic HTTP/TLS servers and a fake helper; no external network.
+        run: |
+          set -euo pipefail
+          command -v openssl >/dev/null || dnf install -y -q openssl
+          python3 packages/portal-login/tests/portal_login_test.py
+          QT_QPA_PLATFORM=offscreen dbus-run-session \
+            --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
+            python3 packages/plasmoids/org.plasmafusion.quicksettings/tests/portal_login_qml_test.py
 
       - name: Wi-Fi access-point replacement (native plasma-nm, private buses)
         # NetworkManager is mocked on private buses; no runner radio or saved profile is touched.

@@ -258,18 +258,127 @@ ColumnLayout {
         }
     }
 
-    FText {
-        objectName: "wifi-portal-note"
+    Rectangle {
+        id: portalCard
+        objectName: "wifi-portal-card"
         Layout.fillWidth: true
-        pal: page.pal
-        metrics: page.metrics
-        visible: text.length > 0
-        text: page.backend.net.portalNotice || ""
-        Accessible.role: Accessible.StaticText
-        Accessible.name: text
-        activeFocusOnTab: false
-        color: page.pal.secondary
-        wrapMode: Text.WordWrap
+        visible: Boolean(page.backend.net.captivePortal)
+        implicitHeight: portalColumn.implicitHeight + portalColumn.anchors.topMargin + portalColumn.anchors.bottomMargin
+        radius: 14
+        color: page.pal.alpha(page.pal.warning, page.pal.dark ? 0.14 : 0.12)
+        border.width: 1
+        border.color: page.pal.alpha(page.pal.warning, page.pal.dark ? 0.30 : 0.28)
+
+        // Return keyboard focus to Back if the card clears while one of its buttons has focus.
+        onVisibleChanged: {
+            if (!visible && (portalSignInButton.activeFocus || portalRecheckButton.activeFocus)) {
+                header.backButton.forceActiveFocus();
+            }
+        }
+
+        ColumnLayout {
+            id: portalColumn
+            anchors {
+                left: parent.left
+                right: parent.right
+                top: parent.top
+                leftMargin: page.metrics.px(10)
+                rightMargin: page.metrics.px(10)
+                topMargin: page.metrics.px(10)
+                // Compensate for TextButton's invisible touch hitbox margin below the drawn pill.
+                bottomMargin: page.pal.touch ? page.metrics.px(3) : page.metrics.px(10)
+            }
+            spacing: page.pal.touch ? page.metrics.px(4) : page.metrics.px(6)
+
+            FText {
+                objectName: "wifi-portal-title"
+                Layout.fillWidth: true
+                pal: page.pal
+                metrics: page.metrics
+                text: i18nc("@title", "Network sign-in required")
+                color: page.pal.text
+                font.weight: Font.ExtraBold
+                wrapMode: Text.WordWrap
+            }
+
+            FText {
+                objectName: "wifi-portal-note"
+                Layout.fillWidth: true
+                pal: page.pal
+                metrics: page.metrics
+                px: 11.5
+                text: {
+                    if (page.backend.net.portalBusy) {
+                        return i18nc("@info:status", "Checking sign-in page…");
+                    }
+                    if (page.backend.net.portalLaunched) {
+                        return i18nc("@info:status",
+                            "Sign-in page opened in your browser. Recheck once you finish signing in.");
+                    }
+                    return i18nc("@info:status",
+                        "Open the network's sign-in page in your browser to finish connecting.");
+                }
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+                activeFocusOnTab: false
+                color: page.pal.body
+                wrapMode: Text.WordWrap
+            }
+
+            FText {
+                objectName: "wifi-portal-error"
+                Layout.fillWidth: true
+                pal: page.pal
+                metrics: page.metrics
+                px: 11.5
+                visible: text.length > 0
+                text: page.backend.net.portalError || ""
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+                color: page.pal.danger
+                wrapMode: Text.WordWrap
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: page.metrics.px(8)
+
+                TextButton {
+                    id: portalSignInButton
+                    objectName: "wifi-portal-signin"
+                    pal: page.pal
+                    metrics: page.metrics
+                    primary: true
+                    targetHeight: page.metrics.px(28)
+                    radius: 10
+                    text: page.backend.net.portalBusy
+                        ? i18nc("@action:button", "Checking…")
+                        : i18nc("@action:button", "Sign in")
+                    Accessible.name: page.backend.net.portalBusy
+                        ? i18nc("@action:button", "Checking sign-in page")
+                        : i18nc("@action:button", "Sign in to network")
+                    enabled: !page.backend.net.portalBusy && !page.backend.net.portalRechecking
+                    onClicked: page.backend.net.openCaptivePortal()
+                }
+
+                TextButton {
+                    id: portalRecheckButton
+                    objectName: "wifi-portal-recheck"
+                    pal: page.pal
+                    metrics: page.metrics
+                    targetHeight: page.metrics.px(28)
+                    radius: 10
+                    text: page.backend.net.portalRechecking
+                        ? i18nc("@action:button", "Rechecking…")
+                        : i18nc("@action:button", "Recheck")
+                    Accessible.name: page.backend.net.portalRechecking
+                        ? i18nc("@action:button", "Rechecking network connectivity")
+                        : i18nc("@action:button", "Recheck network connectivity")
+                    enabled: !page.backend.net.portalBusy && !page.backend.net.portalRechecking
+                    onClicked: page.backend.net.recheckCaptivePortal()
+                }
+            }
+        }
     }
 
     FText {

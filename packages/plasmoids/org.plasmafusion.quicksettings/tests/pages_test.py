@@ -162,7 +162,14 @@ Item {
     height: 560
     property bool touch: false
     property bool hotspotOn: false
+    property bool captivePortal: false
+    property bool portalBusy: false
+    property bool portalRechecking: false
+    property bool portalLaunched: false
+    property string portalError: ""
     property string portalNotice: ""
+    property int portalOpenCalls: 0
+    property int portalRecheckCalls: 0
     property bool acceptConnection: true
     property var connectionRequest: []
     function changeNetwork(role: string, value) { backend.net.otherModel.setProperty(0, role, value); }
@@ -204,6 +211,11 @@ Item {
             function refresh() {}
         }
         property QtObject net: QtObject {
+            readonly property bool captivePortal: root.captivePortal
+            readonly property bool portalBusy: root.portalBusy
+            readonly property bool portalRechecking: root.portalRechecking
+            readonly property bool portalLaunched: root.portalLaunched
+            readonly property string portalError: root.portalError
             readonly property string portalNotice: root.portalNotice
             readonly property string connectionError: root.acceptConnection ? "" : "Network changed"
             readonly property bool wifiEnabled: true
@@ -238,6 +250,8 @@ Item {
                 root.connectionRequest = [device, path, ssid, security, password.length];
                 return root.acceptConnection;
             }
+            function openCaptivePortal() { root.portalOpenCalls += 1; }
+            function recheckCaptivePortal() { root.portalRecheckCalls += 1; }
             function configureHotspot() {}
             function toggleHotspot() {}
             function openSettings() {}
@@ -471,34 +485,71 @@ view, root = load(SUBPAGES)
 # The text scale pinned above is what makes the sweeps strict: 44 x 0.85 snaps to 37.
 check(root.property("px44") < 40, "the suite runs at the minimum text scale (px(44) = %s)" % root.property("px44"))
 wifi = find(root, "wifiPage")
-check(find(wifi, "wifi-portal-note") is None,
-      "Wi-Fi status has no note without explicit cached portal evidence")
-root.setProperty("portalNotice",
-    "The last connectivity check reported a possible network sign-in. "
-    "If your browser offers a network sign-in page, use that prompt or choose another network.")
+check(find(wifi, "wifi-portal-card") is None,
+      "Wi-Fi page has no portal card without explicit cached portal evidence")
+root.setProperty("captivePortal", True)
 QTest.qWait(100)
+card = find(wifi, "wifi-portal-card")
 note = find(wifi, "wifi-portal-note")
-check(note is not None and "last connectivity check" in note.property("text")
-      and "browser" in note.property("text"), "the Wi-Fi page explains the cached network-wide status")
+signin = find(wifi, "wifi-portal-signin")
+recheck = find(wifi, "wifi-portal-recheck")
+check(card is not None and note is not None and signin is not None and recheck is not None,
+      "the Wi-Fi page shows the captive-portal sign-in card with Sign in and Recheck controls")
 rows_outside = [i for i in items(wifi) if i.objectName() == "wifi-row"]
-check(note not in rows_outside and note.parent() == wifi
-      and "QQuickAbstractButton" not in classes(note) and "QQuickMouseArea" not in classes(note),
-      "the note is a separate plain-text item, not a Wi-Fi row or button")
+check(card not in rows_outside and card.parent() == wifi
+      and all(item.parent() != card for item in rows_outside),
+      "the portal card is separate from every Wi-Fi row")
 check(evaluated(note, "Accessible.name") == note.property("text")
-      and evaluated(note, "Accessible.role === Accessible.StaticText") is True,
-      "the note has its text as its accessible name and static-text role")
-check(note.property("activeFocusOnTab") is False and note.property("width") <= wifi.width()
-      and note.property("height") > 0
-      and note.mapToItem(wifi, 0, note.property("height")).y() <= wifi.height(),
-      "the status is non-focusable, wrapped and inside the page")
-check(not any(item.property("text") == "Sign in" for item in items(wifi)),
-      "the passive note adds no sign-in control")
-check(all(item.parent() != note for item in rows_outside),
-      "the passive note does not contain a network row")
-check(array_value(root.property("connectionRequest")) == [], "showing the note dispatches no connection request")
-click(view, note)
-check(note.property("activeFocus") is False and array_value(root.property("connectionRequest")) == [],
-      "clicking the status note does nothing")
+      and evaluated(note, "Accessible.role === Accessible.StaticText") is True
+      and note.property("activeFocusOnTab") is False,
+      "the portal status note has static-text accessibility and is non-focusable")
+check(card.property("width") <= wifi.width() and card.property("height") > 0
+      and card.mapToItem(wifi, 0, card.property("height")).y() <= wifi.height(),
+      "the portal card fits cleanly inside the Wi-Fi page width and height")
+check(signin.property("primary") is True and signin.property("text") == "Sign in"
+      and evaluated(signin, "Accessible.name") == "Sign in to network",
+      "Sign in is a primary button with a descriptive accessible name")
+check(array_value(root.property("connectionRequest")) == []
+      and root.property("portalOpenCalls") == 0 and root.property("portalRecheckCalls") == 0,
+      "showing the portal card dispatches no probe, browser launch or connection request")
+click(view, signin)
+check(root.property("portalOpenCalls") == 1 and array_value(root.property("connectionRequest")) == [],
+      "clicking Sign in invokes openCaptivePortal once without touching Wi-Fi association")
+click(view, recheck)
+check(root.property("portalRecheckCalls") == 1,
+      "clicking Recheck invokes recheckCaptivePortal once")
+root.setProperty("portalBusy", True)
+QTest.qWait(50)
+check(not signin.isEnabled() and not recheck.isEnabled() and signin.property("text") == "Checking…"
+      and "Checking sign-in page" in note.property("text"),
+      "busy state disables double-clicks and explains resolution in progress")
+click(view, signin)
+check(root.property("portalOpenCalls") == 1,
+      "clicking Sign in while busy is ignored")
+root.setProperty("portalBusy", False)
+root.setProperty("portalRechecking", True)
+QTest.qWait(50)
+check(not signin.isEnabled() and not recheck.isEnabled() and recheck.property("text") == "Rechecking…",
+      "rechecking state disables both Sign in and Recheck buttons")
+click(view, signin)
+check(root.property("portalOpenCalls") == 1,
+      "clicking Sign in while rechecking is ignored")
+root.setProperty("portalRechecking", False)
+root.setProperty("portalLaunched", True)
+QTest.qWait(50)
+check("opened in your browser" in note.property("text"),
+      "launched state explains that the sign-in page opened in the browser")
+root.setProperty("portalError", "Timed out looking for the sign-in page.")
+QTest.qWait(50)
+portal_err = find(wifi, "wifi-portal-error")
+check(portal_err is not None and evaluated(portal_err, "Accessible.role === Accessible.AlertMessage") is True
+      and signin.isEnabled(),
+      "inline portal error uses AlertMessage role and keeps Sign in recoverable")
+root.setProperty("portalError", "")
+root.setProperty("portalLaunched", False)
+QMetaObject.invokeMethod(signin, "forceActiveFocus")
+QTest.qWait(50)
+check(signin.property("activeFocus") is True, "Sign in button can hold keyboard focus")
 rows_before = [i for i in items(wifi) if i.objectName() == "wifi-row"]
 QMetaObject.invokeMethod(root, "changeNetwork", Q_ARG(str, "SecurityType"), Q_ARG("QVariant", -1))
 network_list = evaluated(rows_before[0], "ListView.view")
@@ -510,16 +561,21 @@ QTest.qWait(50)
 request = root.property("connectionRequest")
 request = request.toVariant() if hasattr(request, "toVariant") else request
 check(request == ["/d/1", "/s/2", "Neighbour", -1, 0],
-      "keyboard activation on an open network row is preserved with the status shown")
+      "keyboard activation on an open network row is preserved with the portal card shown")
 QMetaObject.invokeMethod(root, "changeNetwork", Q_ARG(str, "SecurityType"), Q_ARG("QVariant", 1))
 root.setProperty("connectionRequest", [])
 root.setProperty("acceptConnection", False)
-root.setProperty("portalNotice", "")
+QMetaObject.invokeMethod(signin, "forceActiveFocus")
+QTest.qWait(40)
+root.setProperty("captivePortal", False)
 QTest.qWait(100)
-check(find(wifi, "wifi-portal-note") is None,
-      "the note disappears when cached portal evidence is no longer available")
+check(find(wifi, "wifi-portal-card") is None,
+      "the portal card disappears when cached portal evidence is no longer available")
+back_btn = next(i for i in items(wifi) if evaluated(i, "Accessible.name") == "Back to quick settings")
+check(back_btn.property("activeFocus") is True,
+      "focus returns to Back when a focused portal card button disappears")
 check(find(wifi, "wifi-connection-error") is not None,
-      "an ordinary connection error remains visible after the portal status clears")
+      "an ordinary connection error remains visible after the portal card clears")
 error_row = rows_before[0]
 QMetaObject.invokeMethod(error_row, "connect")
 field = next(i for i in items(error_row) if "QQuickTextField" in classes(i))
@@ -529,21 +585,20 @@ connect_button.clicked.emit()
 QTest.qWait(50)
 check(error_row.property("expanded") and field.property("text") == "secret123"
       and array_value(root.property("connectionRequest")) == ["/d/1", "/s/2", "Neighbour", 1, 9],
-      "existing password-entry submission stays independent of the note")
+      "existing password-entry submission stays independent of the portal card")
 root.setProperty("acceptConnection", True)
-root.setProperty("portalNotice",
-    "The last connectivity check reported a possible network sign-in. "
-    "If your browser offers a network sign-in page, use that prompt or choose another network.")
+root.setProperty("captivePortal", True)
 root.setProperty("touch", True)
 QTest.qWait(150)
-touch_assert(root, find(root, "wifiPage"), "the Wi-Fi page with the portal note")
-note = find(wifi, "wifi-portal-note")
+touch_assert(root, find(root, "wifiPage"), "the Wi-Fi page with the portal card")
+card = find(wifi, "wifi-portal-card")
 settings = next(i for i in items(wifi) if i.property("text") == "Network settings")
-check(note is not None and note.isVisible() and note.property("height") > 0
-      and note.mapToItem(wifi, 0, note.property("height")).y() <= wifi.height(),
-      "the portal note fits inside the touch Wi-Fi page")
+check(card is not None and card.isVisible() and card.property("height") > 0
+      and card.mapToItem(wifi, 0, card.property("height")).y() <= wifi.height(),
+      "the portal card fits inside the touch Wi-Fi page")
 check(settings.isVisible() and settings.mapToItem(wifi, 0, settings.property("height")).y() <= wifi.height(),
-      "the Network settings footer remains visible with the portal note shown")
+      "the Network settings footer remains visible with the portal card shown")
+root.setProperty("captivePortal", False)
 root.setProperty("touch", False)
 QTest.qWait(100)
 root.setProperty("touch", True)

@@ -7,14 +7,18 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 ## Scope
 
-Quick Settings shows one network-wide informational note when NetworkManager's last completed
-connectivity check reports a possible captive portal. The note appears in the Wi-Fi drill-down,
-including the Network variant shown when there is no Wi-Fi radio.
+Quick Settings shows one network-wide captive-portal card when NetworkManager's last completed
+connectivity check reports a possible captive portal (`NM_CONNECTIVITY_PORTAL`, value `2`). The
+card appears in the Wi-Fi drill-down, including the Network variant shown when there is no Wi-Fi
+radio.
 
-This is deliberately **status only**. It does not implement the browser-launch part of the
-`captive-portal-sign-in` module. It supplies no URL, link, button, sign-in action, credentials,
-CAPPORT query, new probe endpoint, connection-scoped result or change to NetworkManager, VPN or DNS
-policy. The stock notification and browser behavior remain separate.
+The **status layer** (`services/PortalStatus.qml`) remains strictly passive on open: it makes zero
+network probes, zero `CheckConnectivity` calls and zero policy writes while opening or displaying
+the Wi-Fi page. Explicit user-triggered sign-in resolution and connectivity rechecking are layered
+on top via `services/PortalLogin.qml` and `packages/portal-login/plasma-fusion-portal-login`
+(see [`docs/parts/portal-login.md`](docs/parts/portal-login.md) and
+[`docs/superpowers/specs/2026-12-15-captive-portal-sign-in-design.md`](docs/superpowers/specs/2026-12-15-captive-portal-sign-in-design.md)).
+The stock notification and default browser security remain untouched.
 
 ## Data contract
 
@@ -48,12 +52,11 @@ Reopening the page takes a fresh snapshot. There is no polling or automatic retr
 
 ## Presentation
 
-The separate plain-text item is outside every Wi-Fi row and has no pointer or keyboard action. Its
-accessible name is its text and its role is static text. It wraps within the page and does not enter
-the Tab chain.
-
-> The last connectivity check reported a possible network sign-in. If your browser offers a network
-> sign-in page, use that prompt or choose another network.
+The separate captive-portal card sits outside every Wi-Fi row so network-wide connectivity state is
+never misattributed to an individual access point. Its status copy wraps within the page as static
+text (`Accessible.StaticText`, outside the Tab chain), paired with explicit **Sign in** and
+**Recheck** actions that execute only on deliberate user activation (see
+[`docs/parts/portal-login.md`](docs/parts/portal-login.md)).
 
 Its absence does not assert full connectivity, lack of a captive portal or that a particular Wi-Fi
 connection is usable. Existing connection status, `Disconnect`, network selection, password entry,
