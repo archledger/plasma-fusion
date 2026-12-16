@@ -56,7 +56,7 @@
 %endif
 
 Name:           plasma-fusion
-Version:        0.9.1
+Version:        0.10.0
 Release:        1%{?dist}
 Summary:        Plasma Fusion desktop for KDE Plasma 6 (themes, widgets, icons, fonts)
 
@@ -755,6 +755,14 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %endif
 
 %changelog
+* Tue Dec 15 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.10.0-1
+- Full profile on Arch Linux from its signed pacman repository, with
+  install.sh --full, update, --full-restore and full-Arch uninstall
+- Captive-portal sign-in in Quick Settings Wi-Fi (plasma-fusion-portal-login)
+  and active VPN shield indicator in the top-bar status pill
+- Tablet navigation KWin build-record check, separate installed vs running
+  compositor reporting in status, and KDE Frameworks range checks
+
 * Fri Dec 11 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.9.1-1
 - The widget style survives KDE Frameworks updates, and the login notice
   says how it comes back after a Qt update

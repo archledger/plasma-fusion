@@ -57,8 +57,10 @@ resolve_host_bin() { # NAME
 SETSID=$(resolve_host_bin setsid) || exit 1
 REAL_GPG=$(resolve_host_bin gpg) || exit 1
 REAL_ID=$(resolve_host_bin id) || exit 1
+REAL_CURL=$(resolve_host_bin curl) || exit 1
 REAL_GPG_Q=$(sh_quote "$REAL_GPG")
 REAL_ID_Q=$(sh_quote "$REAL_ID")
+REAL_CURL_Q=$(sh_quote "$REAL_CURL")
 
 SAFE_REQUIRED_UTILS=(
   sh awk basename cat chmod chown cp curl cut dirname env false find gpg grep gzip head ln ls
@@ -395,6 +397,13 @@ $INSTALLS"
 fake busctl "$LOGLINE
 [ -n \"\${FAKE_KWIN_RUNNING:-}\" ] && echo \"s \\\"KWin version: \$FAKE_KWIN_RUNNING\\\\nQt Version: 6.11.2\\\"\""
 fake id "[ \"\$1\" = -u ] && { echo \"\${FAKE_UID:-1000}\"; exit 0; }; exec $REAL_ID_Q \"\$@\""
+fake curl "$LOGLINE
+for _ca in \"\$@\"; do
+  case \$_ca in
+    http://* | https://*) echo \"blocked network curl: \$_ca\" >&2; exit 99 ;;
+  esac
+done
+exec $REAL_CURL_Q \"\$@\""
 
 # ---------- a fake release, signed with a throwaway key ----------
 export GNUPGHOME=$BASE/gnupg
@@ -439,6 +448,35 @@ sed -i '1{s/^0/1/;t;s/^./0/}' "$BASE/rel-sumsedit/SHA256SUMS"
 # As GitHub serves a release: the '~' of the Debian versions became '.' on upload.
 make_release "$BASE/rel-github" "$TEST_FP"
 for f in "$BASE/rel-github"/*~*; do mv "$f" "${f//\~/.}"; done
+
+# Signed release tarballs for Arch --full-restore PKGBUILD authentication tests.
+make_arch_release() { # DIR SIGNING_FP PKGBUILD_TEXT
+  local d=$1 fp=$2 pb=$3 stage=$BASE/.arch-rel-stage
+  rm -rf "$d" "$stage"
+  mkdir -p "$d" "$stage/plasma-fusion-$V/packaging/arch"
+  printf '%s\n' "$pb" >"$stage/plasma-fusion-$V/packaging/arch/PKGBUILD"
+  # Sibling decoy file: only packaging/arch/PKGBUILD may be extracted.
+  printf 'post_install() { echo pwned; }\n' >"$stage/plasma-fusion-$V/packaging/arch/evil.install"
+  tar -C "$stage" -czf "$d/plasma-fusion-$V.tar.gz" "plasma-fusion-$V"
+  rm -rf "$stage"
+  (cd "$d" && sha256sum "plasma-fusion-$V.tar.gz" >SHA256SUMS)
+  [ -z "$fp" ] || gpg --batch --yes --armor --local-user "$fp" --detach-sign -o "$d/SHA256SUMS.asc" "$d/SHA256SUMS"
+}
+ARCH_PB_BASE="pkgbase=plasma-fusion
+pkgname=(plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style)
+pkgver=$V
+pkgrel=1
+makedepends=()
+validpgpkeys=('$TEST_FP')"
+make_arch_release "$BASE/rel-arch-good" "$TEST_FP" "$ARCH_PB_BASE"
+make_arch_release "$BASE/rel-arch-unsigned" "" "$ARCH_PB_BASE"
+make_arch_release "$BASE/rel-arch-tampered" "$TEST_FP" "$ARCH_PB_BASE"
+printf 'tampered' >>"$BASE/rel-arch-tampered/plasma-fusion-$V.tar.gz"
+make_arch_release "$BASE/rel-arch-install-eq" "$TEST_FP" "$ARCH_PB_BASE
+install=evil.install"
+make_arch_release "$BASE/rel-arch-install-plus" "$TEST_FP" "$ARCH_PB_BASE
+install+=(evil.install)"
+make_arch_release "$BASE/rel-arch-badver" "$TEST_FP" "${ARCH_PB_BASE/pkgver=$V/pkgver=9.9.9}"
 
 # ---------- the cases ----------
 osr() { # ID ID_LIKE VERSION_ID CODENAME PRETTY
@@ -1638,6 +1676,80 @@ EOF
     bash -c 'grep -qE "^chroot-cachedir /var/tmp/pf-arch-chroot\.[^/]+/var/cache/pacman/pkg/$" <<<"$0"' "$LOG"
   rm -rf "$CASE/aur-cache-test" "$CASE/dummy-restore.c"
 
+  # Stage 2 security: --full-restore authenticates PKGBUILD from the GPG-signed release tarball
+  # (never fetching unauthenticated aur.archlinux.org snapshots), extracts only PKGBUILD, and
+  # rejects tampered tarballs, missing signatures, install= scriptlets, and pkgver mismatches.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 RELEASE=$BASE/rel-arch-good \
+    EXTRA_ENV="FAKE_PACMAN_SY_LOG_CONF=1" \
+    run "$sh" $AUR chroot curl -- --full-restore --yes
+  expect "Arch --full-restore fetches PKGBUILD from GPG-signed release tarball (never AUR)" \
+    bash -c 'grep -qF "signature verified" <<<"$0" && grep -qF "plasma-fusion-'"$V"'.tar.gz" <<<"$1" && ! grep -qF "aur.archlinux.org" <<<"$0$1"' "$OUT" "$LOG"
+  expect "  passing PKGBUILD verification into clean chroot bootstrap" \
+    bash -c 'grep -qE "^chroot-cachedir /var/tmp/pf-arch-chroot\.[^/]+/var/cache/pacman/pkg/$" <<<"$0"' "$LOG"
+
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 RELEASE=$BASE/rel-arch-tampered \
+    EXTRA_ENV="FAKE_PACMAN_SY_LOG_CONF=1" \
+    run "$sh" $AUR chroot curl -- --full-restore --yes
+  expect "Arch --full-restore rejects tampered release tarball before chroot" \
+    bash -c '[ "$1" = 1 ] && grep -qF "checksum mismatch" <<<"$0" && ! grep -q "^chroot-cachedir " <<<"$2"' "$OUT" "$RC" "$LOG"
+
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 RELEASE=$BASE/rel-arch-unsigned \
+    EXTRA_ENV="FAKE_PACMAN_SY_LOG_CONF=1" \
+    run "$sh" $AUR chroot curl -- --full-restore --yes
+  expect "Arch --full-restore rejects unsigned SHA256SUMS before chroot" \
+    bash -c '[ "$1" = 1 ] && grep -qF "SHA256SUMS.asc is missing" <<<"$0" && ! grep -q "^chroot-cachedir " <<<"$2"' "$OUT" "$RC" "$LOG"
+
+  for _bad_rel in rel-arch-install-eq rel-arch-install-plus; do
+    plant_arch_conf plasma-fusion-full
+    plant_arch_rec plasma-fusion-full "$TEST_FP"
+    SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 RELEASE=$BASE/$_bad_rel \
+      EXTRA_ENV="FAKE_PACMAN_SY_LOG_CONF=1" \
+      run "$sh" $AUR chroot curl -- --full-restore --yes
+    expect "Arch --full-restore rejects PKGBUILD with install= scriptlet ($_bad_rel)" \
+      bash -c '[ "$1" = 1 ] && grep -qF "install= scriptlet" <<<"$0" && ! grep -q "^chroot-cachedir " <<<"$2"' "$OUT" "$RC" "$LOG"
+  done
+
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 RELEASE=$BASE/rel-arch-badver \
+    EXTRA_ENV="FAKE_PACMAN_SY_LOG_CONF=1" \
+    run "$sh" $AUR chroot curl -- --full-restore --yes
+  expect "Arch --full-restore rejects release PKGBUILD with wrong pkgver" \
+    bash -c '[ "$1" = 1 ] && grep -qF "does not match release version" <<<"$0" && ! grep -q "^chroot-cachedir " <<<"$2"' "$OUT" "$RC" "$LOG"
+
+  mkdir -p "$CASE/aur-bad-install"
+  printf '%s\ninstall=evil.install\n' "$ARCH_PB_BASE" >"$CASE/aur-bad-install/PKGBUILD"
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_PACMAN_SY_LOG_CONF=1 PLASMA_FUSION_DEV_AUR_SRC=$CASE/aur-bad-install" \
+    run "$sh" $AUR chroot -- --full-restore --yes
+  expect "Arch --full-restore rejects DEV_AUR_SRC PKGBUILD with install= scriptlet" \
+    bash -c '[ "$1" = 1 ] && grep -qF "install= scriptlet" <<<"$0" && ! grep -q "^chroot-cachedir " <<<"$2"' "$OUT" "$RC" "$LOG"
+  rm -rf "$CASE/aur-bad-install"
+
+  # Arch --full must refuse when a completed Arch restore record (complete=1) is still pending
+  # cleanup on a stock system, so installer ownership of the section and key is never overwritten.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  cp "$ARCHCONF" "$CASE/archconf.pending_full"
+  cp "$ARCHREC" "$CASE/archrec.pending_full"
+  VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4" KWIN_RUNNING=6.8.4 \
+    EXTRA_ENV="$S68 PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" $AUR -- --full --yes
+  expect "Arch --full refuses exit 3 when a completed restore record is pending cleanup" \
+    bash -c '[ "$1" = 3 ] && grep -qF -- "--full-restore" <<<"$0" && grep -qF "uninstall" <<<"$0"' "$OUT" "$RC"
+  expect "  leaving pacman.conf and full-restore.txt untouched" \
+    bash -c '[ "$(sha256sum <"$0")" = "$(sha256sum <"$1")" ] && [ "$(sha256sum <"$2")" = "$(sha256sum <"$3")" ]' "$ARCHCONF" "$CASE/archconf.pending_full" "$ARCHREC" "$CASE/archrec.pending_full"
+  expect "  without touching pacman-key or running pacman -Syu" \
+    bash -c '! grep -qE "^(pacman-key |sudo pacman -Syu|pacman -Syu)" <<<"$0"' "$LOG"
+  rm -f "$CASE/archconf.pending_full" "$CASE/archrec.pending_full"
+
   # Stage 2: Step 5 concurrent pacman.conf edit, Server mismatch, sync DB rm failure, and gpg inspection errors preserve full-restore.txt.
   plant_arch_conf plasma-fusion-full
   plant_arch_rec plasma-fusion-full "$TEST_FP"
@@ -2278,6 +2390,139 @@ EOF
   rm -rf "$POISON_BIN" "$POISON_PARU_BIN" "$NOCURL_BIN" "$CWD_TRAP" "$POISON_LOG" "$CASE/probe-omitted.sh" \
     "$CASE/root/var/lib/plasma-fusion" "$CASE/root/etc/pacman.conf" "$CASE/root/etc/pacman.d"
 done
+
+# ---------- packaging/release-assets.sh (--full-arch stamping) ----------
+# Exercise packaging/release-assets.sh end to end with stand-in git and podman under the strict
+# utility allowlist ($SAFE_BIN + resolved bash and install) so the test proves how releases
+# actually stamp install.sh without invoking containers, host mutators, or mutating the checkout.
+REL_BIN=$BASE/rel-assets-bin
+REL_VER=$(tr -d '[:space:]' <"$ROOT/VERSION")
+REL_ARCH_LIVE='plasma-fusion-full=https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download'
+REAL_BASH=$(resolve_host_bin bash) || exit 1
+REAL_INSTALL=$(resolve_host_bin install) || exit 1
+rm -rf "$REL_BIN" && mkdir -p "$REL_BIN"
+ln -s -- "$REAL_BASH" "$REL_BIN/bash"
+ln -s -- "$REAL_INSTALL" "$REL_BIN/install"
+cat >"$REL_BIN/git" <<'EOF'
+#!/bin/sh
+set -eu
+while [ $# -gt 0 ]; do
+  case $1 in
+    -C) shift 2 ;;
+    --no-optional-locks) shift ;;
+    *) break ;;
+  esac
+done
+case ${1:-} in
+  rev-parse) echo 1111111111111111111111111111111111111111 ;;
+  verify-tag|status) exit 0 ;;
+  describe) printf 'v%s\n' "$FAKE_REL_VER" ;;
+  log) echo 1700000000 ;;
+  show) printf '%s\n' "$FAKE_REL_VER" ;;
+  archive)
+    prefix=''
+    for a in "$@"; do
+      case $a in --prefix=*) prefix=${a#--prefix=} ;; esac
+    done
+    top=${prefix%/}
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    mkdir -p "$tmp/$top"
+    printf '%s\n' "$FAKE_REL_VER" >"$tmp/$top/VERSION"
+    tar -C "$tmp" -cf - "$top"
+    ;;
+  *) echo "unexpected fake git command: $*" >&2; exit 2 ;;
+esac
+EOF
+cat >"$REL_BIN/podman" <<'EOF'
+#!/bin/sh
+set -eu
+while [ $# -gt 0 ]; do
+  if [ "$1" = tools/tests/packages/deb.sh ]; then
+    mkdir -p "$4"
+    name=$(printf '%s' "$2" | tr ':' '_')
+    : >"$4/plasma-fusion_${FAKE_REL_VER}-1~${name}.deb"
+    exit 0
+  fi
+  shift
+done
+exit 0
+EOF
+chmod +x "$REL_BIN/git" "$REL_BIN/podman"
+
+run_release_assets() { # OUTDIR ENV_ARGS...
+  local outdir=$1
+  shift
+  rm -rf "$outdir"
+  REL_OUT_TEXT=$(env -u PF_COPR_FEDORA -u PF_PPA_SERIES -u PF_DEB_TARGETS -u PF_FULL_FEDORA "$@" \
+    PATH="$REL_BIN:$SAFE_BIN" FAKE_REL_VER="$REL_VER" \
+    "$REAL_BASH" "$ROOT/packaging/release-assets.sh" "v$REL_VER" "$outdir" 2>&1)
+  REL_RC=$?
+}
+rel_check() { # DESC CONDITION...
+  local d=$1
+  shift
+  if "$@"; then
+    ok "release-assets: $d"
+  else
+    bad "release-assets: $d"
+    printf '      rc=%s\n%s\n' "$REL_RC" "$(sed 's/^/      /' <<<"$REL_OUT_TEXT" | tail -10)"
+  fi
+}
+rel_has() { [ -f "$2" ] && grep -qx -- "$1" "$2"; }
+rel_no_placeholder() { [ -f "$1" ] && ! grep -q '@PF_' "$1"; }
+rel_sums_ok() { (cd "$1" && sha256sum -c SHA256SUMS >/dev/null 2>&1); }
+
+REL_DEF=$BASE/rel-assets-default
+run_release_assets "$REL_DEF" -u PF_FULL_ARCH
+rel_check "default run exits 0" [ "$REL_RC" = 0 ]
+rel_check "  stamps PF_FULL_ARCH='1' by default" rel_has "PF_FULL_ARCH='1'" "$REL_DEF/release/install.sh"
+rel_check "  stamps the live Arch repository by default" rel_has "PF_FULL_ARCH_REPO='$REL_ARCH_LIVE'" "$REL_DEF/release/install.sh"
+rel_check "  leaves no @PF_ placeholder" rel_no_placeholder "$REL_DEF/release/install.sh"
+rel_check "  passes sh -n syntax check" sh -n "$REL_DEF/release/install.sh"
+rel_check "  stages arch-full-restore.c alongside install.sh" [ -s "$REL_DEF/release/arch-full-restore.c" ]
+rel_check "  passes sha256sum -c SHA256SUMS" rel_sums_ok "$REL_DEF/release"
+
+REL_ON=$BASE/rel-assets-arch-1
+run_release_assets "$REL_ON" PF_FULL_ARCH=1
+rel_check "PF_FULL_ARCH=1 exits 0" [ "$REL_RC" = 0 ]
+rel_check "  stamps PF_FULL_ARCH='1'" rel_has "PF_FULL_ARCH='1'" "$REL_ON/release/install.sh"
+
+REL_EMPTY=$BASE/rel-assets-arch-empty
+run_release_assets "$REL_EMPTY" PF_FULL_ARCH=
+rel_check "PF_FULL_ARCH='' opt-out exits 0" [ "$REL_RC" = 0 ]
+rel_check "  omits --full-arch (PF_FULL_ARCH='')" rel_has "PF_FULL_ARCH=''" "$REL_EMPTY/release/install.sh"
+
+REL_ZERO=$BASE/rel-assets-arch-0
+run_release_assets "$REL_ZERO" PF_FULL_ARCH=0
+rel_check "PF_FULL_ARCH=0 opt-out exits 0" [ "$REL_RC" = 0 ]
+rel_check "  omits --full-arch (PF_FULL_ARCH='')" rel_has "PF_FULL_ARCH=''" "$REL_ZERO/release/install.sh"
+
+REL_BAD=$BASE/rel-assets-arch-bad
+run_release_assets "$REL_BAD" PF_FULL_ARCH=bogus
+rel_check "invalid PF_FULL_ARCH refuses with exit 2" [ "$REL_RC" = 2 ]
+rel_check "  before staging install.sh" [ ! -e "$REL_BAD/release/install.sh" ]
+
+if [ -r /etc/os-release ] && grep -qE '^ID="?arch"?' /etc/os-release; then
+  SHNAME=release-assets
+  CASE=$BASE/rel-assets-arch
+  mkdir -p "$CASE/home" "$CASE/root"
+  DEV='' SESSION=1 VERSIONS="plasma-workspace=6.8.4 kwin=6.8.4" KWIN_RUNNING=6.8.4 \
+    PROVIDES='' EXTRA_ENV='' RELEASE='' UID_FAKE=1000
+  SCRIPT=$REL_DEF/release/install.sh run "$REAL_BASH" $AUR -- --full --dry-run
+  expect "stamped default installer plans --full on Arch" [ "$RC" = 0 ]
+  expect "  naming [plasma-fusion-full] and the live Arch repository" \
+    bash -c 'grep -qF "[plasma-fusion-full]" <<<"$0" && grep -qF "https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download" <<<"$0"' "$OUT"
+  expect "  changing nothing in a dry run" no_change
+  SCRIPT=$REL_EMPTY/release/install.sh run "$REAL_BASH" $AUR -- --full --dry-run
+  expect "PF_FULL_ARCH='' stamped installer refuses --full on Arch" [ "$RC" = 3 ]
+  expect "  saying the release does not offer it there yet" has_out "does not offer the full profile on Arch yet"
+  expect "  changing nothing" no_change
+  SCRIPT=$REL_ZERO/release/install.sh run "$REAL_BASH" $AUR -- --full --dry-run
+  expect "PF_FULL_ARCH=0 stamped installer refuses --full on Arch" [ "$RC" = 3 ]
+  expect "  saying the release does not offer it there yet" has_out "does not offer the full profile on Arch yet"
+  expect "  changing nothing" no_change
+fi
 
 echo "== $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
