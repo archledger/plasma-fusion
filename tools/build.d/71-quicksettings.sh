@@ -35,6 +35,7 @@ if command -v node >/dev/null 2>&1; then
   node "$SRC/tests/tiles.test.js" >/dev/null
   node "$SRC/tests/requests.test.js" >/dev/null
   node "$SRC/tests/shared.test.js" >/dev/null
+  node "$SRC/tests/sheet.test.js" >/dev/null
   node "$SRC/tests/network.test.js" >/dev/null
   node "$SRC/tests/portal.test.js" >/dev/null
 fi

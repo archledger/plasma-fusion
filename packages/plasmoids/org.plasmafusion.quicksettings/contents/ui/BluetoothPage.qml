@@ -123,11 +123,22 @@ ColumnLayout {
         Layout.preferredHeight: 1
         color: page.pal.overlay(0.08)
     }
-    RowLayout {
+    GridLayout {
+        id: footer
         Layout.fillWidth: true
-        spacing: page.metrics.px(8)
+        Layout.minimumWidth: 0
+        readonly property bool stacked: pairButton.implicitWidth + settingsButton.implicitWidth + columnSpacing > page.width
+        columns: stacked ? 2 : 3
+        columnSpacing: page.metrics.px(8)
+        rowSpacing: page.metrics.px(6)
 
         TextButton {
+            id: pairButton
+            Layout.row: 0
+            Layout.column: 0
+            Layout.columnSpan: footer.stacked ? 2 : 1
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: page.width
             pal: page.pal
             metrics: page.metrics
             targetHeight: page.metrics.px(32)
@@ -140,9 +151,17 @@ ColumnLayout {
             onClicked: page.backend.bt.pairNew()
         }
         Item {
+            Layout.row: footer.stacked ? 1 : 0
+            Layout.column: footer.stacked ? 0 : 1
             Layout.fillWidth: true
         }
         TextButton {
+            id: settingsButton
+            Layout.row: footer.stacked ? 1 : 0
+            Layout.column: footer.stacked ? 1 : 2
+            Layout.alignment: Qt.AlignRight
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: page.width
             pal: page.pal
             metrics: page.metrics
             targetHeight: page.metrics.px(32)

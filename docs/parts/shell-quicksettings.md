@@ -47,8 +47,9 @@ recovers the underlying active non-VPN transport (Ethernet verified via `DeviceT
 kill-switch profiles are excluded, Wi-Fi excluding an active hotspot, or mobile) and Wi-Fi signal
 level from `AppletProxyModel` while `vpnActive` tracks both activated VPN rows and `-locked`.
 
-**The pop-up** (356 px wide, 10 px under the bar, 16 px from the screen edge, frame = the Plasma
-style's `dialogs/background`, so radius, 88 % fill, edge, shadow and blur come from the Plasma style):
+**The pop-up** (356 px wide by default — configurable from 356 to 560 px in desktop posture via
+`popupWidth`, 10 px under the bar, 16 px from the screen edge, frame = the Plasma style's
+`dialogs/background`, so radius, 88 % fill, edge, shadow and blur come from the Plasma style):
 
 * battery chip (`82%`, 34 px, radius 17) and five 34 px round buttons: screenshot (Spectacle's
   rectangular-region shortcut), copy text from the screen (after the pop-up closes: the selected
@@ -385,6 +386,7 @@ Widget options (`[General]` of the widget, `contents/config/main.xml`, also in i
 | `popupOnNewDevice` | true | open the sheet on Disks & Devices when a removable device is plugged in |
 | `popupGap` | 10 | px between the bar and the pop-up |
 | `popupScreenMargin` | 16 | px between the pop-up and the screen edge |
+| `popupWidth` | 356 | desktop pop-up width in px (356–560, scaled with text and capped to the screen width; tablet posture keeps 400 px landscape / `min(W - 32, 560)` portrait; shared across all screens' bars; `contents/code/sheet.js`, `tests/sheet.test.js`) |
 | `startPage` | main | page shown on open: `main`, `wifi`, `bluetooth`, `audio` (settings page: "Page shown when opened") |
 | `keyboardPolicy` | tablet | on-screen keyboard (kwinrc `[Wayland] InputMethod`): `tablet` (tablet posture only; the process stops on the laptop), `touch` (always, KWin shows it on a touch), `never` (settings page: "On-screen keyboard") |
 | `tileOrder` | (empty) | StringList: the tiles in the user's order (ids in `contents/code/tiles.js`: `wifi`, `bluetooth`, `nightlight`, `dnd`, `power`, `darkstyle`, `keepawake`, `devices`, `hotspot`, `chargelimit`, `tabletmode`); empty: the default order (section "Editable tiles") |
@@ -440,6 +442,21 @@ Night Light settings instead.
   under the list, a click on a profile chooses it directly.
   Keep awake page: the four durations, `Until…` folds out the quarter-hour chooser and `Start`
   passes its time, the state line for timed and untimed.
+* Default 356 px layout fit (long/German strings) and configurable `popupWidth` (offscreen, in CI):
+
+  ```sh
+  STAGE=$PWD/build/stage tools/build.sh quicksettings
+  node packages/plasmoids/org.plasmafusion.quicksettings/tests/sheet.test.js
+  QT_QPA_PLATFORM=offscreen dbus-run-session \
+    --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
+    python3 packages/plasmoids/org.plasmafusion.quicksettings/tests/popup_width_test.py build/stage
+  ```
+
+  Checks clamping and posture/screen capping in `contents/code/sheet.js`, verifies `WifiPage`,
+  `BluetoothPage`, and `QuickSettingsMain` fit strictly inside the 324 px inner column at default
+  356 px width with shipped German strings and 100 % battery (stacking wide two-button footers
+  cleanly onto two rows and unstacking them back onto one row when widened), and verifies
+  `main.xml`, `main.qml` `sharedKeys`, and `ConfigGeneral.qml`'s `Pop-up width` spin box.
 * Passive portal status through the real Workspace D-Bus module and a private python-dbus mock
   (offscreen, no real radio, profile, browser or host system bus):
 

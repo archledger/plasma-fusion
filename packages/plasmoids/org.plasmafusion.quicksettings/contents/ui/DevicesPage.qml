@@ -99,6 +99,7 @@ ColumnLayout {
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             spacing: 0
                             FText {
                                 Layout.fillWidth: true
@@ -214,6 +215,8 @@ ColumnLayout {
             Layout.fillWidth: true
         }
         TextButton {
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: page.width
             pal: page.pal
             metrics: page.metrics
             targetHeight: page.metrics.px(32)

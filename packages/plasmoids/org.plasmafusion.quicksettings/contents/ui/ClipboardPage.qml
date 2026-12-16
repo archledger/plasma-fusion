@@ -558,6 +558,8 @@ ColumnLayout {
             Layout.fillWidth: true
         }
         TextButton {
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: page.width
             pal: page.pal
             metrics: page.metrics
             implicitHeight: page.pal.touch ? 44 : page.metrics.px(32)
