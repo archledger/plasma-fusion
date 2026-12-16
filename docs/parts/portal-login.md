@@ -41,8 +41,7 @@ plasma-fusion-portal-login resolve [--probe-uri URI] [--fallback-uri URI] [--cap
 ```
 
 The helper runs **only** when the user explicitly clicks **Sign in** in Quick Settings. Opening
-the Wi-Fi page makes zero network probes (`services/PortalStatus.qml`,
-`SPEC-captive-portal-status.md`).
+the Wi-Fi page makes zero network probes (`services/PortalStatus.qml`).
 
 1. **RFC 8910 / RFC 8908 CAPPORT (when exposed):** Reads NetworkManager's `PrimaryConnection` and
    its `Dhcp4Config.Options` / `Dhcp6Config.Options` over D-Bus via

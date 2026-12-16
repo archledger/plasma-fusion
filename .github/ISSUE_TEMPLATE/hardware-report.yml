@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: CC0-1.0
+
+name: Hardware report
+description: Report a convertible, tablet posture, stylus, multi-monitor, or battery charge-limit issue
+title: "[hw] "
+labels: ["bug", "system"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        **Security problem?** Never post vulnerabilities (including polkit
+        charge-limit or lock screen issues) publicly. Report them privately at
+        https://github.com/archledger/plasma-fusion/security/advisories/new
+        (see
+        [SECURITY.md](https://github.com/archledger/plasma-fusion/blob/main/SECURITY.md)).
+
+
+        Use this form for hardware-dependent behavior: convertible / tablet
+        posture switching, touchscreen gestures, stylus or pen buttons,
+        multi-monitor or fractional scaling, battery charge limits, or power
+        tiers.
+  - type: input
+    id: device
+    attributes:
+      label: Machine and relevant peripherals
+      description: Laptop/tablet model, pen/stylus model, and external displays (if applicable).
+      placeholder: "Lenovo ThinkPad X13 Yoga Gen 4, Wacom AES pen, 4K USB-C monitor"
+    validations:
+      required: true
+  - type: dropdown
+    id: hardware_area
+    attributes:
+      label: Hardware area
+      description: Pick all areas affected.
+      multiple: true
+      options:
+        - Convertible / tablet posture switching
+        - Touchscreen or touch gestures
+        - Stylus / pen buttons or pen menu
+        - Multi-monitor or fractional scaling
+        - Battery charge limit
+        - Power tiers, brightness, or suspend/resume
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Distro, kernel, Plasma/Qt versions, and profile
+      description: >-
+        Include distribution, `uname -r`, Plasma/Qt versions, install channel,
+        and Stock vs Full profile.
+      placeholder: "Fedora 44, kernel 6.18, Plasma 6.8.4, Qt 6.11.2, Copr (Full)"
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `plasma-fusion status`
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened vs what you expected
+      description: >-
+        Describe the posture, display scale/arrangement, or charge-limit
+        behavior observed. Attach screenshots if visual.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Hardware diagnostics and logs (optional)
+      description: >-
+        Include relevant output such as `kscreen-doctor -o`,
+        `libwacom-list-local-devices`,
+        `ls /sys/class/power_supply/BAT*/charge_control_*`, or relevant journal
+        lines.
+      render: text
+    validations:
+      required: false

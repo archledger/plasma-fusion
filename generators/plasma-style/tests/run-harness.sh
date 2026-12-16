@@ -16,7 +16,7 @@ SB=$(mktemp -d "${TMPDIR:-/tmp}/pf-ps-harness.XXXXXX")
 mkdir -p "$SB/data/plasma/desktoptheme" "$SB/config" "$SB/cache" "$SB/data/fonts"
 cp -r "$THEMES/plasma-fusion-$VAR" "$SB/data/plasma/desktoptheme/"
 SCHEME="$THEMES/../../color-schemes/PlasmaFusion${VAR^}.colors"
-[ -f "$SCHEME" ] || SCHEME=/mnt/archledger-gp/artifacts/plasma-fusion/2026-09-29-colors-research/PlasmaFusion${VAR^}.colors
+[ -f "$SCHEME" ] || SCHEME="$ROOT/packages/color-schemes/PlasmaFusion${VAR^}.colors"
 cp "$SCHEME" "$SB/config/kdeglobals"
 printf '[General]\nfont=Manrope,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1\n' >> "$SB/config/kdeglobals"
 printf '[Theme]\nname=plasma-fusion-%s\n' "$VAR" > "$SB/config/plasmarc"

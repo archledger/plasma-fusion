@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: CC0-1.0
+
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability (private report)
+    url: https://github.com/archledger/plasma-fusion/security/advisories/new
+    about: >-
+      Never open a public issue for a security problem (lock screen, charge-limit
+      polkit helper, login check, boot splash or greeter tools). Report it
+      privately here per SECURITY.md.
+  - name: Questions and setup help (Q&A)
+    url: https://github.com/archledger/plasma-fusion/discussions/categories/q-a
+    about: >-
+      Ask installation, configuration, profile or distro questions in GitHub
+      Discussions Q&A.
+  - name: Ideas and design feedback
+    url: https://github.com/archledger/plasma-fusion/discussions/categories/ideas
+    about: >-
+      Share early feature ideas, workflow suggestions and design feedback in
+      GitHub Discussions before opening an issue or pull request.

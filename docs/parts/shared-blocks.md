@@ -419,7 +419,7 @@ Self-test: `tools/checks/tests/run.sh` (each fixture marks the lines a check mus
   flips, factor 0 and back, a teal accent and back, a script wallpaper change, a hide and show, a
   `setWallpaper` change and the light scheme.
 
-## Verification (2026-09-30, builder `ldb`)
+## Verification (2026-09-30)
 
 - Offscreen: 16 runs, all checks passed (scales 1, 1.25, 4/3, 1.325, 1.5).
 - Private sessions at 1920x1200, 4/3 (`ldb-final-43`, `ldb-final2-43`) and 1.325 (`ldb-final-1325`),
@@ -431,7 +431,7 @@ Self-test: `tools/checks/tests/run.sh` (each fixture marks the lines a check mus
   copies of `FusionMetrics.qml`; qmllint signatures of every staged QML file identical (94 lines both);
   the new blocks lint clean.
 - Motion lint = EFFECTS 6.3; both checks' self-tests pass; `bash -n` and `shellcheck -S warning` clean.
-- `ldb-final2-43` was run by the lead after taking the lane over (2026-09-30 04:4xZ): tablet true/false
+- `ldb-final2-43` follow-up run (2026-09-30 04:4xZ): tablet true/false
   from KWin, motion unit 1 at factor 0 and 200 after, teal accent and back, wallpaper B then A, light
   scheme; `Screen.devicePixelRatio` 2 against the window's 4/3, hairline 0.75. The whole working tree
   (all lanes) also builds with `tools/build.sh` (1 min; lints in warn mode: 24 motion, 16 a11y

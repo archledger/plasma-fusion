@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: CC0-1.0
 #
-# The maintainer reviews every change (ruleset 'main' requires a code owner's approval on pull
-# requests; docs/parts/ci.md).
+# The maintainer is the code owner for every path. While the project has a single maintainer,
+# ruleset 'main' enforces the required status checks without requiring a code owner's approval
+# (GOVERNANCE.md, docs/parts/ci.md); this file stays in place so adding a second maintainer enables
+# code-owner review directly.
 * @archledger

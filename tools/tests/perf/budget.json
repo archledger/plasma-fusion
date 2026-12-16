@@ -74,7 +74,7 @@
         "budget": {
           "1920x1200@1.333333": 25.9
         },
-        "reason": "EFFECTS E12 (owner: recommended): keep magnification and accept up to the measured magnification-off cost + 3 points; magnification off measured 22.9 % at 1920x1200@4/3 (docs/parts/shell-dock.md, d4afee8, the lead's perf-dk harness). Re-measure in this gate with run.sh --dock-magnify off and update the number."
+        "reason": "EFFECTS E12 (owner: recommended): keep magnification and accept up to the measured magnification-off cost + 3 points; magnification off measured 22.9 % at 1920x1200@4/3 (docs/parts/shell-dock.md, d4afee8, the perf-dk harness). Re-measure in this gate with run.sh --dock-magnify off and update the number."
       }
     },
     "sweep_cpu_kwin": {

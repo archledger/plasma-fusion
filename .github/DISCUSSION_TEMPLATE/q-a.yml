@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: CC0-1.0
+
+body:
+  - type: markdown
+    attributes:
+      value: >
+        **Security problem?** Never post vulnerabilities publicly. Report them
+        privately at
+        https://github.com/archledger/plasma-fusion/security/advisories/new
+        (see
+        [SECURITY.md](https://github.com/archledger/plasma-fusion/blob/main/SECURITY.md)).
+
+
+        Use **Q&A** for installation, profile, distro, or configuration help.
+        For a confirmed defect, open an
+        [Issue](https://github.com/archledger/plasma-fusion/issues/new/choose)
+        instead.
+  - type: input
+    id: distro_channel
+    attributes:
+      label: Distribution and install channel (optional)
+      description: >-
+        Distribution, Plasma version, profile (Stock or Full), and install
+        channel; leave blank if asking before installing.
+      placeholder: "Fedora 44 KDE, Plasma 6.8.4, Stock profile, Copr"
+    validations:
+      required: false
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What are you trying to do, what have you tried, and where did you get stuck?
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `plasma-fusion status` (optional)
+      description: Helpful if Plasma Fusion is already installed.
+      render: text
+    validations:
+      required: false

@@ -5,7 +5,7 @@ Fixes for the review findings and cross-part needs that phase 1 left open (87 it
 against the boards at 1:1 in private virtual sessions on the ThinkPad and, read-only, on
 its real session at scale 4/3.
 
-Status: done and reviewed (see Review), not yet deployed to the real session (the lead deploys).
+Status: done and reviewed (see Review), pending live-session deployment.
 Last edited 2026-09-29.
 Evidence: the polish build run of 2026-09-30 (the maintainer's records).
 
@@ -143,32 +143,32 @@ Numbers are the order of the `[part|severity]` lines in `phase1-open-items.txt`.
 | # | Item | Verdict |
 |---|---|---|
 | 1, 4 | Kontact and KMail pinned as two Mail tiles | Already fixed (0918220: a slot is pinned once; launcher shows one Mail tile) |
-| 2, 5, 6 | KWin icon lookups fall back to Breeze in vsessions; check on the device | Fixed by the lead's vsession change (kdedefaults); verified: KWrite title icon and Alt+Tab show the Fusion tiles (po-2, po-3) |
+| 2, 5, 6 | KWin icon lookups fall back to Breeze in vsessions; check on the device | Fixed in the vsession harness (kdedefaults); verified: KWrite title icon and Alt+Tab show the Fusion tiles (po-2, po-3) |
 | 3 | kscreen, mouse, keyboard, phone battery icons stay Breeze | Accepted (icons part's deliberate choice; changing them would change KCM icons) |
-| 7, 24, 51, 63, 87 | Shared-ledger checkpoints | Lead (process) |
+| 7, 24, 51, 63, 87 | Project checkpoint records | Process (outside repository) |
 | 8, 33 | Tray media controller and expander arrow | Media controller already hidden (TRAY_ITEMS_REPLACED); the arrow is being handled by the desktop-cards part, which owns the tray section now |
-| 9, 14, 19, 20 | Global Theme not applied in vsessions (kdedefaults) | Fixed by the lead (vsession.sh); verified: style, icons, cursor, decoration applied in every po- run |
+| 9, 14, 19, 20 | Global Theme not applied in vsessions (kdedefaults) | Fixed in vsession.sh; verified: style, icons, cursor, decoration applied in every po- run |
 | 10, 13, 85 | Top bar 48 px | Already fixed by the Plasma style (6 px unprefixed tiles); thickness=34 in every run |
 | 11 | Notifications inside the quick-settings card | Accepted deviation (one blurred window per card is not possible in 6.7.5) |
 | 12 | Hide media controller, keyboard layout, KDE Connect, clipboard in the tray | Already fixed (layout script) |
-| 15 | pfinput.py into tools/vsession | Done by the lead; this part's tests use a copy with all letters and press/release (evidence `test-tooling/pfin.py`), see Needs |
+| 15 | pfinput.py into tools/vsession | Done in tools/vsession; this part's tests use a copy with all letters and press/release (evidence `test-tooling/pfin.py`), see Needs |
 | 16, 38 | kxkbrc DisplayNames=en for "EN" | Decided not to set (must-fix 4) |
 | 17 | Fonts through named instances | Superseded by the static files |
 | 18 | One launcher right-click without a menu | Not reproducible: 3 of 3 right-clicks opened the menu with real input (po-6) |
 | 21, 46 | Keep the `launcher` prefix | Kept (unchanged) |
 | 22 | Launcher API for the dock | Nothing to do |
-| 23, 54, 56, 60 | Synthetic bold on the variable fonts | Fixed by the static files (lead) plus must-fix 5 here |
+| 23, 54, 56, 60 | Synthetic bold on the variable fonts | Fixed by the static font files plus must-fix 5 here |
 | 25 | Kirigami "not placed in the graphics scene" on the dock settings | Upstream PageRow behaviour, not the dock |
 | 26 | Subpixel antialiasing makes pill text look heavier | System font setting (fontconfig), same for all Plasma text; left as is |
 | 27 | Dock real-pointer interaction unchecked | Checked with real input (po-6): magnification and name pill, right-click menu (Open, Keep in Dock), drag to reorder (moves while dragging, order kept after release). Drops onto the dock were not exercised (`dock-pointer-hover-menu-drag.png`) |
-| 28 | QT_FORCE_STDERR_LOGGING in vsessions | Fixed by the lead |
+| 28 | QT_FORCE_STDERR_LOGGING in vsessions | Fixed in vsession.sh |
 | 29 | Ark uses the Breeze icon | Accepted: the boards have no Ark/archive app tile (only the Archive file type) |
 | 30, 52, 58, 59, 77 | Confirmations that something is in place | Still true at this revision |
 | 31, 32, 34 | Desktop cards too large; system-monitor race | Desktop-cards part (new widgets under way) |
 | 35 | KWin keys in fusion-config.sh | In place (TabBox, Outline, sheet, scripts) |
 | 36 | Keep the small unprefixed panel tiles | Kept |
 | 37 | lockscreen-enable.sh `--check` format | Kept, fusion-config.sh still parses it |
-| 39 | remote.sh `--delete` overwrites results when a NAME is reused | Lead's tool; this part used a new NAME per run |
+| 39 | remote.sh `--delete` overwrites results when a NAME is reused | Shared test tool; this part used a new NAME per run |
 | 40, 43 | floatingApplets for the top bar | Fixed here (must-fix 3) |
 | 41 | Bottom panels at least 64 px | Accepted (dock contract) |
 | 42 | Unchecked PC3 checkbox is round | Accepted: CheckIndicator draws the button frame at 16 px; a square box would change every button |
@@ -182,12 +182,12 @@ Numbers are the order of the `[part|severity]` lines in `phase1-open-items.txt`.
 | 55 | Authentication contract | Verified by the lock-screen review, unchanged here |
 | 57 | Window-title font 800 synthetic | Not real any more: 800 picks the static ExtraBold file, measured equal to Qt's ExtraBold (must-fix 5); string unchanged |
 | 61 | Install QT_NO_SYNTHESIZED_BOLD | Not needed with the static files, not installed (it would also stop Qt from emboldening fallback fonts that have no bold, such as some CJK fonts) |
-| 62 | Space Grotesk DemiBold picks Bold | Fixed by the static SemiBold file (lead) |
+| 62 | Space Grotesk DemiBold picks Bold | Fixed by the static SemiBold file |
 | 64 | Ready-made splash background | Nothing to do (the splash has its own pre-blurred background) |
 | 65, 66, 67, 68 | Aurorae stale shadow, clipped long titles, rounded tiled corners, dimmer board edge | Upstream Aurorae limits / kept spec value; for the decoration-cpp part |
 | 69 | kdedefaults merge in look-and-feel / plasma-style test helpers | No longer needed with the current vsession.sh; comments updated, merge left as a no-op for older copies |
 | 70 | BorderSizeAuto/BorderSize kept; "Left · circles" write path | In place; the write path belongs to the kcm-cpp part |
-| 73, 76 | Cursor not applied in vsessions | Fixed by the lead's vsession change (cursorTheme PlasmaFusion-cursors read through kdedefaults) |
+| 73, 76 | Cursor not applied in vsessions | Fixed in vsession.sh (cursorTheme PlasmaFusion-cursors read through kdedefaults) |
 | 74, 75 | Move cursor on drag, heavier shadow at 48/64 px | Accepted cursor deviations |
 | 78 | Greeter cursor (phase 2) | System part |
 | 79, 83 | Light global menu contrast | Fixed here (must-fix 1) |
@@ -218,7 +218,7 @@ Numbers are the order of the `[part|severity]` lines in `phase1-open-items.txt`.
 
 ## Deploying and undoing
 
-The lead's usual deploy covers everything: build, then `tools/device/fusion-config.sh --install
+The standard deploy covers everything: build, then `tools/device/fusion-config.sh --install
 <stage>` in the session. On the real session this adds, on top of the files:
 `plasmashellrc [PlasmaViews][Panel <top bar id>] floatingApplets=1` with one plasmashell restart,
 and Meta+N for the quick-settings widget if the key is free. Log out and in afterwards so KWin
@@ -312,7 +312,7 @@ build run of 2026-09-30 (the maintainer's records), its `review-*` files (images
   stage.
 - Core dumps on the ThinkPad during the review (18:07-18:33): none from these sessions. The list
   shows kwin_wayland/spectacle from the `perf-pilot-*` sessions and `kscreen-doctor --help`,
-  `kstart --help`, `spectacle --help` run over SSH by other agents.
+  `kstart --help`, `spectacle --help` run over SSH without a display.
 
 ### Left as they are (not this part, or accepted)
 

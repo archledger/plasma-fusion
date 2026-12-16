@@ -1,7 +1,7 @@
 # Governance
 
 How Plasma Fusion is run: who decides, who does what, and what happens if the maintainer stops.
-Last checked against the repository and its GitHub settings on 2026-10-02.
+Last checked against the repository and its GitHub settings on 2026-12-16.
 
 ## Model
 
@@ -53,7 +53,7 @@ the AUR package names. How to check a signature is in
 ### Today
 
 One person holds every role above. The GitHub repository belongs to the maintainer's personal
-account, which is its only collaborator (checked 2026-10-02). Nobody else can merge a pull request,
+account, which is its only collaborator (checked 2026-12-16). Nobody else can merge a pull request,
 close an issue, publish a release, change a repository setting or read a private vulnerability
 report. The bus factor is 1.
 
@@ -73,7 +73,8 @@ losing one person.
      it);
    - admin rights: on a personal account only the owner has them, so this needs the repository in
      a GitHub organization with both people as owners;
-   - their own signing key for releases and tags, once releases are signed.
+   - their own signing key for releases and tags, published alongside the current release signing
+     key (`.github/release-signing-key.asc`) so signed releases can continue uninterrupted.
 2. **A GitHub successor** for the `archledger` account (account settings, "Successor settings").
    A successor can archive or transfer the account's public repositories after GitHub's deceased
    user process, which takes 7 to 21 days; it is a fallback, not a replacement for item 1.
@@ -84,7 +85,8 @@ losing one person.
    lockbox), with a will that gives that person the rights to carry on. This cannot cover the
    GitHub login itself: GitHub's terms let a login be used by one person only
    ([Terms of Service, B.3 "Account Requirements"](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#3-account-requirements)).
-   It can cover the other keys, such as a release signing key once there is one, and the written
+   It can cover the other keys, such as the release and Arch repository signing keys
+   (`.github/release-signing-key.asc` and `.github/arch-repo-signing-key.asc`), and the written
    permission to continue the project; the repository itself still needs item 1.
 
 Who the second person is, and when these steps happen, is the maintainer's decision. This section

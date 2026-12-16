@@ -614,7 +614,7 @@ PAM, irlume, fprintd.
 * **Lead:** rebuild the RPM after the next commit (the current one says `.dirty…`: other parts were
   editing while it was built). Record this checkpoint in the maintainer's records (not written by
   this part).
-* **Lead, greeter display scale:** the greeter now uses 4/3 (review). If the user's panel
+* **Greeter display scale:** the greeter now uses 4/3 (review). If the user's panel
   configuration changes, run in the user's session
   `sudo /usr/share/plasma-fusion/tools/system/greeter-apply.sh --display-from ~/.config/kwinoutputconfig.json`
   so the greeter follows the session's scale again.
@@ -623,7 +623,8 @@ PAM, irlume, fprintd.
   `plymouth-install.sh` needs a theme directory built by `generators/plymouth/build.sh`, which the
   RPM does not carry: from the package alone the script cannot be used. Either the theme goes into
   the RPM (for example a `plasma-fusion-plymouth` subpackage with `%install`/`%files` lines here,
-  `Requires: plymouth-plugin-script`) or the scripts stay repository-only. Decision for the lead.
+  `Requires: plymouth-plugin-script`) or the scripts stay repository-only (maintainer packaging
+  decision).
 * **Dock (observation, low):** in the virtual sessions the name pill and magnification of the item
   hovered in the dock-hover shot (Mail) stayed after the pointer left and windows opened; likely the
   known virtual-pointer limit, worth a look on the real session.
@@ -697,12 +698,12 @@ Not changed, checked:
   (`review-systemwide-dock-kate.png`). The launcher pins `org.kde.kate.desktop` and
   `org.kde.marknote.desktop` (`review-systemwide-launcher-pins.png`).
 * **Core dumps since 18:08.**
-  * From other agents: kscreen-doctor, kstart and spectacle aborts from sub-second SSH probes
+  * From unrelated concurrent sessions: kscreen-doctor, kstart and spectacle aborts from sub-second SSH probes
     (`--help`, or `-o` without a display), and kwin_wayland and spectacle from `perf-pilot-*`.
   * From this review's sessions and scripts: none. The greeter runs as the greeter user left no
     kdialog aborts.
 * **ThinkPad `/tmp`.** During the review it ran out of inodes (1 048 576 used) because of leftover
-  `/tmp/pfv-*` sessions from other parts. Reported to the lead, then cleaned up (11 % at 18:40).
+  `/tmp/pfv-*` sessions from other parts; cleaned up afterwards (11 % at 18:40).
   The vsession tools now default to `/var/tmp`.
 * **Not touched:** the real session, plasmalogin.service, the display manager's running state,
   PAM, irlume, fprintd.

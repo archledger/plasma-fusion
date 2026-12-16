@@ -665,8 +665,8 @@ contract.
 ## Dynamic-tiling feasibility (2026-10-23)
 
 The following paragraphs retain development checkpoints on their identified source baselines.
-The maintained fork, current milestone boundary and later qualification limits are summarized
-in the [status and source snapshot](https://github.com/archledger/plasma-fusion/blob/3e7a775add95c8f6b52dddd6b2956c6dc849b4c5/tasks/todo.md#status-and-source-snapshot).
+The maintained fork, shipped tiling behaviour and remaining qualification limits are documented
+above and in [docs/DEFERRED.md](../DEFERRED.md).
 
 The isolated native-ownership lane also tests the deprecated `Window.tile` compatibility setter.
 A refused manual destination must leave the previous manual assignment and geometry unchanged.
@@ -1677,7 +1677,7 @@ white-out that is fixed now.
 Re-run: `STAGE=$PWD/build/rkw/home tools/build.sh && packages/kwin/tests/vsession/make-seed.sh
 build/rkw/home build/rkw/seed-dark dark && tools/vsession/remote.sh rkw-3
 packages/kwin/tests/vsession/scenario-review.sh build/rkw/seed-dark 1440x900 230`, then
-`ssh thinkpad-fedora journalctl --user _PID=$(cat vsession-out/rkw-3/kwin.pid) -o cat`.
+`ssh "${PFV_HOST:-<test-host>}" journalctl --user _PID=$(cat vsession-out/rkw-3/kwin.pid) -o cat`.
 
 ## Polish (2026-09-29)
 
@@ -2381,7 +2381,7 @@ and KWin does not is a failure only hardware shows.
 
 ### The layout provider's state
 
-The bars' layout controls (the workspace layout control, `SPEC-workspace-layout-control.md`)
+The bars' layout controls (the workspace layout control)
 are to learn from this script whether supported tiling is available and whether a session is
 on for their view; the script stays the only authority. `contents/ui/LayoutProvider.qml` keeps
 that state for it, the lifetime's identity name on the session bus, the requests the bars send

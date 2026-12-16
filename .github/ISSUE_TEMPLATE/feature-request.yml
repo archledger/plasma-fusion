@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: CC0-1.0
+
+name: Feature request
+description: Propose a new feature or behavior improvement
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        **Security problem?** Never post security reports publicly; use
+        https://github.com/archledger/plasma-fusion/security/advisories/new
+        instead.
+
+
+        Visual changes in Plasma Fusion follow the design boards in `design/`.
+        For open-ended exploration before filing a scoped feature request, feel
+        free to start a thread in
+        [GitHub Discussions (Ideas)](https://github.com/archledger/plasma-fusion/discussions/categories/ideas).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What workflow is missing, awkward, or inconsistent today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the behavior you want and which part of Plasma Fusion it touches.
+    validations:
+      required: true
+  - type: textarea
+    id: postures
+    attributes:
+      label: Desktop vs tablet posture considerations
+      description: >-
+        How should this behave in laptop/desktop posture vs tablet/touch
+        posture, on narrow or multi-monitor layouts, with reduced motion, and on
+        Stock vs Full profiles (if applicable)?
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context or prior art (optional)
+      description: Links, screenshots, or reference behavior from KDE Plasma or other desktops.
+    validations:
+      required: false

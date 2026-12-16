@@ -260,4 +260,4 @@ device's panel). KWin's saved layouts and the `[kwin]` shortcuts were compared b
 after: unchanged, and identical in all 196 entries. The changes since (the fork's `v6.8.2-pf4`
 and `pf5`, #173 and #176) touch the script's start and teardown and the native restore's
 completion; they were checked in the full-profile VM (NT08's session pass and the unload
-experiment, tasks/todo.md). The evidence is in the project ledger's artifacts.
+experiment). The run logs are kept outside the repository.

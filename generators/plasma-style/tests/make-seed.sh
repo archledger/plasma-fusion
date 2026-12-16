@@ -24,8 +24,8 @@ cp -r "$HERE/pstest-plasmoid" "$S/pkg/org.plasmafusion.pstest"
 if [ -f "$STAGE/.local/share/color-schemes/PlasmaFusionDark.colors" ]; then
   cp "$STAGE"/.local/share/color-schemes/PlasmaFusion{Dark,Light}.colors "$S/.local/share/color-schemes/"
 else
-  echo "note: using the colour-scheme research drafts" >&2
-  cp /mnt/archledger-gp/artifacts/plasma-fusion/2026-09-29-colors-research/PlasmaFusion{Dark,Light}.colors "$S/.local/share/color-schemes/"
+  echo "note: using repository colour schemes" >&2
+  cp "$ROOT"/packages/color-schemes/PlasmaFusion{Dark,Light}.colors "$S/.local/share/color-schemes/"
 fi
 cp "$ROOT"/fonts/manrope/*.ttf "$ROOT"/fonts/spacegrotesk/*.ttf "$S/.local/share/fonts/"
 python3 "$HERE/render-test-wallpapers.py" "$S/.local/share/wallpapers-test"

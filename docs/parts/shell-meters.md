@@ -60,7 +60,7 @@ its settings (right-click > Configure System Meters).
 No GPU meter: ksystemstats 6.7's GPU usage is not generic. It reads AMD cards from sysfs, NVIDIA
 cards by running `nvidia-smi`, and Intel graphics through a helper that needs extra privileges
 (`plugins/gpu`, `LinuxBackend.cpp`, `IntelHelper.cpp`); on Intel without it the value stays 0
-(minihost's Alder Lake-N: `gpu/all/usage` 0 under load). System Monitor shows the GPU where it can.
+(an Alder Lake-N test machine: `gpu/all/usage` 0 under load). System Monitor shows the GPU where it can.
 
 ## Behaviour
 

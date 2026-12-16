@@ -5,7 +5,7 @@
 from PIL import Image, ImageDraw, ImageFont
 import os
 import sys
-R=os.environ.get('PF_RENDERS', '/mnt/archledger-gp/artifacts/plasma-fusion/2026-09-29-design-source/renders').rstrip('/')+'/'
+R=os.environ.get('PF_RENDERS', os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../build/renders')).rstrip('/')+'/'
 F=os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../fonts/manrope/Manrope[wght].ttf')
 # usage: sbs.py DARK_OUT_DIR LIGHT_OUT_DIR EVIDENCE_DIR  (vsession-out/<name>/ of the dark and light runs)
 V6=sys.argv[1].rstrip('/')+'/'; V7=sys.argv[2].rstrip('/')+'/'; E=sys.argv[3].rstrip('/')+'/'

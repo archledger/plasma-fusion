@@ -2,7 +2,7 @@
 
 Status: **1.0-3** (work package DECO-1, 2026-09-30), built in the Fedora 44 build container on the
 ThinkPad (KDecoration 6.7.5, Qt 6.11.2, KF 6.30) as `plasma-fusion-decoration-1.0-3.fc44.x86_64.rpm`.
-Not installed: the lead installs it after review (the reviewed 1.0-2 is installed system-wide on the
+Not installed by the build step: installed separately after review (the reviewed 1.0-2 is installed system-wide on the
 ThinkPad, not selected; KWin still uses Aurorae). 1.0-3 adds, over the reviewed 1.0-2:
 
 - snap layouts on **hold** by default (owner decision 4); `SnapLayoutsOnHover=true` adds hover;
@@ -82,7 +82,7 @@ packages/decoration-cpp/tools/build-remote.sh         # CLEAN=1 for a from-scrat
 
 `PF_SSH_OPTS` (default `-o ConnectTimeout=40`) adds ssh options to both tools; `run-preview.sh` takes
 `PF_SCALES` (default `1,1.3333333,1.325`) and runs the tool with `LANG=en_US.UTF-8`. On the ThinkPad
-the work tree is `~test/.local/state/plasma-fusion/decoration-cpp/` (`src/`, `build/`, `rpmbuild/`); the container runs `podman run --rm --network=none -v $PWD:/work:Z` under
+the work tree is `~/.local/state/plasma-fusion/decoration-cpp/` (`src/`, `build/`, `rpmbuild/`); the container runs `podman run --rm --network=none -v $PWD:/work:Z` under
 `nice -n 10` with 6 jobs. A clean build has no compiler warnings (KDE compiler settings: `-Wall
 -Wextra -pedantic ...`). Plain CMake anywhere with the -devel packages:
 `cmake -S packages/decoration-cpp -B build -G Ninja -DKDE_INSTALL_USE_QT_SYS_PATHS=ON && ninja -C build`.
@@ -279,7 +279,7 @@ take effect (cause not investigated); the one-rule file works on both window typ
 
 Offline: `tools/run-preview.sh` (after `tools/build-remote.sh`) runs `pfdeco-preview` on the ThinkPad
 under `dbus-run-session`, offscreen, with scratch config under
-`~test/.local/state/plasma-fusion/decoration-cpp/preview-config-*` (the user's own config is never
+`~/.local/state/plasma-fusion/decoration-cpp/preview-config-*` (the user's own config is never
 read or written). It loads the real plugin, draws 22 scenes per scheme and scale over the Main /
 MainLight board renders at the board's Appearance-window frame (549,263 650x504), and checks:
 title bar 50 / 40 / 32 px, circle positions (close 24 px, maximize 58 px from the right: the snap
@@ -317,7 +317,7 @@ minimize/restore. Final runs: cx-15 dark, cx-14 light, cx-16 1920x1200 at 4/3, c
 final binary, cx-18 the Window Decorations page ("Plasma Fusion" listed, previews and button
 previews drawn). supportInformation: `Plugin: org.plasmafusion.decoration`, title font
 `Manrope,10.5,...,800`. KWin logs: no warnings from the plugin. `coredumpctl` since the start of
-this work: no core dumps from these sessions (the ones listed belong to other agents' sessions:
+this work: no core dumps from these sessions (the ones listed belong to unrelated concurrent test sessions:
 kdialog run as plasmalogin by greeter-apply.sh, perf-pilot KWin sessions, kscreen-doctor/spectacle
 called without a display).
 
@@ -501,15 +501,15 @@ of the three memory runs, and the 200 % session analysis (`shadow-profile.csv`, 
 
 ## ThinkPad changes made by this part
 
-DECO-1 (1.0-3): work tree `~test/.local/state/plasma-fusion/o1dc/decoration-cpp/` (sources, build,
-rpmbuild, preview output, scratch config; `rm -rf ~test/.local/state/plasma-fusion/o1dc` to undo);
+DECO-1 (1.0-3): work tree `~/.local/state/plasma-fusion/o1dc/decoration-cpp/` (sources, build,
+rpmbuild, preview output, scratch config; `rm -rf ~/.local/state/plasma-fusion/o1dc` to undo);
 private sessions `/var/tmp/pfv-o1dc-*` (removed by remote.sh after each run). No RPM installed, no
 system file changed; `sudo -n cat /proc/<session KWin>/smaps_rollup` (read-only) in the memory runs.
 The real session untouched.
 
 Earlier (1.0-1, 1.0-2): none outside the test user's home and the (deleted) test sessions: no sudo, no system files, the
 RPM is not installed, the real session untouched. Work tree
-`~test/.local/state/plasma-fusion/decoration-cpp/` (58 MB: sources, build, rpmbuild, preview output
+`~/.local/state/plasma-fusion/decoration-cpp/` (58 MB: sources, build, rpmbuild, preview output
 and scratch config; delete it to undo). Virtual sessions `/tmp/pfv-cx-1..13` (removed) and
 `/var/tmp/pfv-cx-14..18` (removed by remote.sh).
 
@@ -517,7 +517,7 @@ and scratch config; delete it to undo). Virtual sessions `/tmp/pfv-cx-1..13` (re
 
 Verdict: passes. No functional defect was found in the plugin; the fixes below are small
 correctness, packaging, documentation and tooling items. One contract-level UX issue (the hover
-trigger's swallowed click) is confirmed and stays with the lead and the KWin part.
+trigger's swallowed click) is confirmed and stays with the maintainer and the KWin part.
 
 How it was checked:
 
@@ -560,7 +560,7 @@ Findings:
 
 | # | Severity | Finding | Status |
 |---|---|---|---|
-| 1 | medium | With `SnapLayoutsOnHover=true` (contract default) a user who rests 600 ms on maximize and then clicks it gets no maximize: KWin's `PopupInputFilter` closes the Qt.Popup flyout and eats the press; the second click maximizes. Confirmed at 4/3. There is no reopen loop (Esc or the click close it for good while the pointer rests). The decoration never sees that press. | Not fixable here: plasmafusion-snap could use a non-grabbing flyout, or the lead makes the default hold-only |
+| 1 | medium | With `SnapLayoutsOnHover=true` (contract default) a user who rests 600 ms on maximize and then clicks it gets no maximize: KWin's `PopupInputFilter` closes the Qt.Popup flyout and eats the press; the second click maximizes. Confirmed at 4/3. There is no reopen loop (Esc or the click close it for good while the pointer rests). The decoration never sees that press. | Not fixable here: plasmafusion-snap could use a non-grabbing flyout, or the maintainer makes the default hold-only |
 | 2 | low | `AnimationDurationFactor` was read from `~/.config/kdeglobals` only (`KConfig::SimpleConfig`), unlike KWin, which reads the cascade (kdedefaults, /etc/xdg). | Fixed (`CascadeConfig`) |
 | 3 | low | The doc said shading is X11-only; KWin 6.7.5 has no shading at all (`isShaded()` / `isShadeable()` always false). | Fixed (doc) |
 | 4 | low | Tool-window bars were verified offline only. | Verified in an Xwayland session (32 px) |
@@ -570,16 +570,16 @@ Findings:
 | 8 | low | `build-rpm.sh` / `run-preview.sh` always used the builder's work tree on the ThinkPad, so another build overwrote it. | Fixed (`PF_REMOTE`) |
 | 9 | low | `pfdeco-preview` printed an empty plugin id (the explicit Id was removed from the metadata). | Fixed (prints `KPluginMetaData::pluginId()`: `org.plasmafusion.decoration (Plasma Fusion)`) |
 | 10 | low | `src/plasmafusion.json` had no licence information (REUSE). | Fixed (`plasmafusion.json.license`) |
-| 11 | medium | Review step "install the RPM system-wide, `rpm -V`, load the system copy in a session" could not be run: the session's permission system denied the `sudo dnf install`. | Open: commands below for the lead |
+| 11 | medium | Review step "install the RPM system-wide, `rpm -V`, load the system copy in a session" could not be run without root privileges in the review environment. | Open: commands below for the maintainer |
 
 Release after review: `plasma-fusion-decoration-1.0-2.fc44.x86_64.rpm`, sha256
 `16c6ac060b22a0ff267c2fab0bc068b0950e8fd9cfc6e4335d4d1edb7a42f69d`, kept in the maintainer's
 records next to the builder's 1.0-1 (superseded) and on the ThinkPad in
-`~test/.local/state/plasma-fusion/rcx/decoration-cpp/rpmbuild/RPMS/x86_64/`. To install and check
+`~/.local/state/plasma-fusion/rcx/decoration-cpp/rpmbuild/RPMS/x86_64/`. To install and check
 (ThinkPad, as root; does not switch any session):
 
 ```
-sudo dnf install --disablerepo='*' ~test/.local/state/plasma-fusion/rcx/decoration-cpp/rpmbuild/RPMS/x86_64/plasma-fusion-decoration-1.0-2.fc44.x86_64.rpm
+sudo dnf install --disablerepo='*' ~/.local/state/plasma-fusion/rcx/decoration-cpp/rpmbuild/RPMS/x86_64/plasma-fusion-decoration-1.0-2.fc44.x86_64.rpm
 rpm -V plasma-fusion-decoration && echo clean
 # then a virtual session without QT_PLUGIN_PATH: make-seed.sh, delete the QT_PLUGIN_PATH line from
 # SEED/.config/pfv-env, run scenario.sh; it logs ERROR if KWin did not load org.plasmafusion.decoration
@@ -605,27 +605,27 @@ screenshot was taken earlier in the run, and nothing closed the popup since),
 `review-tile-corners-8x.png`, `review-preview-{dark,light}.log` (offline checks of the final build),
 and the reviewed RPM `plasma-fusion-decoration-1.0-2.fc44.x86_64.rpm` with its `.sha256`.
 
-ThinkPad changes by the review: work tree `~test/.local/state/plasma-fusion/rcx/` (58 MB: sources,
+ThinkPad changes by the review: work tree `~/.local/state/plasma-fusion/rcx/` (58 MB: sources,
 build, rpmbuild, preview output and scratch config; `rm -rf` it to undo); virtual sessions
 `/var/tmp/pfv-rcx-1..3` (removed by remote.sh after each run); rcx-1 ran KWin with `--xwayland`
 (its `/tmp/.X11-unix/X1` socket and lock were removed by KWin at exit, checked). No sudo, no system
 files, no RPM installed, the real session untouched.
 
-## Review of 1.0-3 (DECO-1; reviewer `ro1dc`, finished by the lead)
+## Review of 1.0-3 (DECO-1)
 
-The reviewer's work stopped when the lead took the lane over (2026-09-30 04:31Z); the lead kept its
-fixes, re-ran the checks and fixed one more.
+A follow-up review pass on 2026-09-30 (04:31Z) kept the initial review fixes, re-ran the checks and
+added one more fix:
 
-- Fixed (reviewer): a press that slid off maximize still opened the snap layouts after the hold
+- Fixed: a press that slid off maximize still opened the snap layouts after the hold
   time (the hold timer only stopped for the hover trigger). Leaving the button now ends either
   trigger, and a hold fires only while the pointer is on the button. Preview check added: a slide
   off opens nothing, the release off the button does not maximize, the next hold still works.
-- Fixed (reviewer): in tablet mode the app icon's hit area (widened to 44 px) overlapped its
+- Fixed: in tablet mode the app icon's hit area (widened to 44 px) overlapped its
   neighbour's by 4 px; KDecoration gives a press to the first hovered button, so the wrong button
   could act. A hit area wider than circle + gap now moves its neighbour over; laptop positions are
   unchanged (there every hit area is exactly circle + gap). Preview check added: every KWin
   button next to the app icon, no two hit areas overlap, each at least 44.
-- Fixed (lead): at scale 1.5 the 1 px light edge was rounded to 2 device px (an edge a third
+- Fixed: at scale 1.5 the 1 px light edge was rounded to 2 device px (an edge a third
   heavier than the shell's hairlines; outline outer radius 14.67 instead of 14; found when the
   review added scales 1.25 and 1.5 to the preview). The outline is now the Plasma Fusion hairline
   (1 device px up to 1.5, 2 from 1.75); unchanged at 1, 1.25, 4/3, 1.325 and 2.

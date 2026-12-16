@@ -203,7 +203,7 @@ theme; `screens-real-icons/*.png` and `real-icons-dock-strip.png` with the built
    They could not be screenshotted in the virtual session: Wayland refuses grabbing popups before the panel
    has received real input. The menus are built without errors (log checked).
 6. **Drag-to-reorder with a real pointer** was not exercised live; hover was (window previews and the
-   audio indicator, 2026-10-09, injected pointer input on the ThinkPad and in the archhost VM).
+   audio indicator, 2026-10-09, injected pointer input on the ThinkPad and in a Fedora 44 test VM).
 7. **Names in the pill** are the real app names (e.g. "Firefox", "KWrite"), not the board's generic
    "Browser"/"Code".
 8. The dock is laid out for a horizontal bottom panel only (its only intended use).
@@ -350,8 +350,7 @@ pill cleared on a slow exit and on a jump off the panel, magnification off, and 
 
 ## DOCK-2 (2026-09-30)
 
-Work package DOCK-2 of the one-pass plan (TABLET 4.4 and 5, BACKLOG M3, GAPS G17/G26, ADAPTIVE 27),
-built by the lead directly.
+Work package DOCK-2 of the one-pass plan (TABLET 4.4 and 5, BACKLOG M3, GAPS G17/G26, ADAPTIVE 27).
 
 ### Changes
 
@@ -578,7 +577,7 @@ tablet gap opens the neighbouring app's menu.
 
 The stock task manager's menu entries, window previews and audio indicator that the dock lacked (the
 stock parity audit of 2026-10-09, the maintainer's records). Tests, all with injected pointer input:
-- Menu (archhost parity VM, Fedora 44, Plasma 6.7.5): Firefox's menu lists its three actions and New
+- Menu (Fedora 44 parity VM, Plasma 6.7.5): Firefox's menu lists its three actions and New
   Private Window opens one; KWrite's Recent Files lists the file it opened (Forget Recent Files is offered,
   not exercised); New Desktop adds a desktop and Move to Desktop moves the KWrite window there; More's Keep
   Above Others toggles. The launcher's Keep in Dock pins and unpins.

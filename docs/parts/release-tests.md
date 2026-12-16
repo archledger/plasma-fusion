@@ -124,7 +124,7 @@ Then all four passed on `548c9ee` (the merged `517bd03`), each from a fresh over
 | Arch | 6.8.0 | 0.21.0-7, X11 | SDDM's embedded theme (99.9) | as Debian (1.0) | as Debian | embedded, no crash |
 | Fedora 44 | 6.7.5 | 0.21.0-13, Wayland (`sddm-wayland-plasma`) | `01-breeze-fedora` (100.7) | as Debian (1.0); no keyboard button on Wayland, as designed | as Debian | `01-breeze-fedora`, no crash |
 
-Evidence: the project ledger's artifacts, `plasma-fusion/2026-10-21-sddm-vm-lane/run3-548c9ee/`.
+Evidence archived outside the repository (`2026-10-21-sddm-vm-lane/run3-548c9ee/`).
 
 ## What the splash lane found (2026-10-21)
 
@@ -163,8 +163,8 @@ Fedora 44 varies: 2.1 s with the display after the switch, then 4.5 s with it in
 2.4 s; two of its six captured boots had it there. The lane takes a frame every 0.3 s: two or more
 matched the board on each (after the fade-in).
 
-Evidence: the project ledger's artifacts, `plasma-fusion/2026-10-21-splash-vm-lane/`
-(`candidate-5ac4240/` and `final-f1c0597/`).
+Evidence archived outside the repository (`2026-10-21-splash-vm-lane/`,
+`candidate-5ac4240/` and `final-f1c0597/`).
 
 ## Arch repository trial
 
@@ -590,5 +590,5 @@ lintian or rpmlint error), then the VMs, each from a fresh overlay of its provis
 | KDE neon (noble) | 6.7.5, Qt 6.11.1 | release `.deb` lane, `~neon1` set | 114 changes | as Fedora | 0 | as Fedora |
 | NixOS (unstable, image from `55afc07`) | 6.7.5, Qt 6.11.2 | prints the flake and module lines; the image has the module; `plasma-fusion setup` | 109 changes | as Fedora | 0 | `plasma-fusion restore`: the stock desktop back |
 
-Every system passed (2026-10-03). Evidence: the project ledger's artifacts,
-`plasma-fusion/2026-10-02-release/vm-tests/`.
+Every system passed (2026-10-03). Evidence archived outside the repository
+(`2026-10-02-release/vm-tests/`).

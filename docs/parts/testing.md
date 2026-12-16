@@ -87,10 +87,10 @@ repository's baseline from a snapshot run, pass `--baseline <repo>/tools/tests/p
 ### Workspace layout transport probe (P0)
 
 `tools/tests/layout-control/` contains test-only KWin and applet fixtures, not the production
-layout control. The accepted scope and remaining gates are in
-[`tasks/workspace-layout-control/plan.md`](../../tasks/workspace-layout-control/plan.md), and the
-phase where each open G0 item is met is in
-[`g0-decisions.md`](../../tasks/workspace-layout-control/g0-decisions.md).
+layout control. The shipped provider and bar control are documented in
+[the KWin part page](kwin.md#the-layout-providers-state) and
+[the top bar part page](shell-topbar.md#workspace-layout-control-layoutcontrolqml), and remaining
+deferred P0 items are tracked in [docs/DEFERRED.md](../DEFERRED.md).
 Nothing in these fixtures installs into the logged-in desktop.
 
 The Python entry point remains `tools/tests/layout-control/test_prepare_seed.py`. Guard cases
@@ -1309,8 +1309,7 @@ virtual keyboard.
 
 ## TEST-1 (2026-09-30): slots, teardown, harness options and new suites
 
-Work package TEST-1 of the one-pass plan. Builder `o1ts`; the lead took the lane over at 04:19Z
-and finished it (review notes in `build/o1ts/REVIEW.md`).
+Work package TEST-1 of the one-pass plan (finalized 2026-09-30 04:19Z).
 
 Session slots. Every private session and container build is wrapped in the laptop's slot lock
 `build/lead/vslot.sh` (N slots in `build/locks/slots`, 4 today; `--exclusive` takes every slot for a
@@ -1439,8 +1438,8 @@ Suites:
   stage, 1920 x 1200 at 4/3, 3 s band sweeps. Quiet host, 2 runs (`o1ts-band2`), median
   plasmashell CPU / late frames: 20 icons 13.0 % / 30, 60 icons 25.5 % / 24, 100 icons 38.7 % / 38;
   KWin 8-11 %, render p95 about 4 ms. The 100-icon budget (at most 15 % plasmashell CPU, 0 late
-  frames) fails, so the upstream Folder View fix that S5 asks about is needed (for the lead and the
-  owner). An earlier run that overlapped two other sessions (`o1ts-band-1`) gave 33 % / 34.
+  frames) fails, so the upstream Folder View fix that S5 asks about is needed (for maintainer
+  follow-up). An earlier run that overlapped two other sessions (`o1ts-band-1`) gave 33 % / 34.
 - Icon positions: the suite now takes the desktop's Folder View from the layout when it has one
   (it writes the M1 keys itself otherwise) and runs an upgrade from an earlier build first
   (`--from-stage`, `--from-tools`: the earlier build is installed, then this one over it, and the
@@ -1561,7 +1560,7 @@ a file that does not exist, an entry without a reason at the list's end with no 
 and the command line's usage errors and a file that is not UTF-8. A trap removes the scratch trees
 however `run.sh` ends, and a lint that fails gives a FAIL line.
 
-Checked on archhost (Arch, KConfig 6.32, Qt 6.12.1, 2026-12-10):
+Checked on an Arch Linux test host (KConfig 6.32, Qt 6.12.1, 2026-12-10):
 
 - The settings module's kcmctl ctests pass, the four converted ones included (`kcmctl-fuzz` was
   left out: nothing in it changed, and its limit is 30 minutes). With the whole `kcmctl-gestures`
@@ -1569,7 +1568,7 @@ Checked on archhost (Arch, KConfig 6.32, Qt 6.12.1, 2026-12-10):
   runs and this one in none of 12. That sample shows the failure, not its rate.
 - `scenario-controls.sh` in a private session: the Reduce Motion checks pass, and the page saw the
   factor change to 0.5, 0, 1 and 0. That needed a scratch copy of `vsession.sh` with a `qdbus-qt6`
-  shim on its PATH: archhost's Qt names the tool `qdbus6`, and with the unchanged harness the 46
+  shim on its PATH: Arch's Qt names the tool `qdbus6`, and with the unchanged harness the 46
   checks that go through desktop scripting found nothing. With the shim, four desktop-icon checks
   still fail on that host with and without this change: its Plasma gives the scenario no icon
   positions.
@@ -1650,7 +1649,7 @@ touch), and the device-only events of M2 step 4 (suspend, lid, DPMS, real rotati
 
 Baseline `tools/tests/perf/baseline.json`: six runs at 1920x1200, scale 4/3, 21:39-22:05 EDT. Per
 metric only the runs without another virtual session in that metric's window count (idle rows: 1
-run; the others 2-3). Other agents' sessions overlapped runs 1, 2 and all of the second batch
+run; the others 2-3). Concurrent test sessions overlapped runs 1, 2 and all of the second batch
 (`perf-dk-*`, the dock lane's own A/B measurements, 21:51-22:05; their numbers from that period saw
 these sessions too). Load average 0.2-1.0; no core dumps.
 
@@ -1699,8 +1698,8 @@ sweep plasmashell 41.2 %, KWin 18.7 %, GPU 4.42 % (n=1); PSS 192 / 493 MiB (n=2)
 baseline file is kept in the review evidence (`perf-282b1a5-review/baseline-before-review.json`).
 
 The three review runs on 282b1a5 judged against the build's baseline: no regression; the idle rows
-"worse (noisy)", exit 5 (1.6-4.0 frames/s, every idle window had another agent's session: the
-dock lane's `perf-dk-*` and the lead's `ld-dk-func`). HEAD 31affe9 (text follows the font size)
+"worse (noisy)", exit 5 (1.6-4.0 frames/s, every idle window had a concurrent test session:
+`perf-dk-*` and `ld-dk-func`). HEAD 31affe9 (text follows the font size)
 against the rebuilt baseline, three runs 22:46-22:56 EDT: no regression, exit 0; idle 0.60
 frames/s and plasmashell 0.73 % in the one quiet idle window, sweep 41.7 %, GEM after one round
 240 MiB, launcher first frame 44 ms, quick settings 174 ms, Alt+Tab 260 / 519 ms (noisy), overview
@@ -1747,15 +1746,15 @@ stop-timeout abort.
 
 - `SHELL` is set only with `PFV_SHELL=/bin/bash` (ADAPTIVE fix 21 asks for it by default). Turning it
   on by default changes every session's environment (Konsole would start bash instead of sh), so it
-  is left to the lead to flip the default when no other agent is mid-run.
+  is left to the maintainer to flip the default when no test session is mid-run.
 - The kdeconnect stub in `vsession.sh` is still ineffective: every session's bus log shows
   "Successfully activated service 'org.kde.kdeconnect'" and `/usr/bin/kdeconnectd` running (seen in
   `ts-proof-new` and the icon runs). Not changed here (it would change what a default session runs).
 - No stock arm in the gate: it compares Fusion with its own baseline and the section 7 budget. The
   perf-measure study's interleaved stock/Fusion protocol (`analyze_ab.py`) still works on the raw
   run directories when a stock comparison is needed.
-- The perf gate needs a quiet host. With several agents running sessions, a full 3-run gate took
-  10-15 minutes including waits; other agents' measurements taken at the same time see these
+- The perf gate needs a quiet host. With concurrent test sessions running, a full 3-run gate took
+  10-15 minutes including waits; concurrent measurements taken at the same time see these
   sessions as noise too. The review's two 3-run gates (22:31-22:43, 22:46-22:56) got no run that
   was quiet in every window: `--quiet-wait` only waits before a run starts. Many baseline rows
   rest on one quiet window (idle, sweep); re-record the baseline with `--runs 5` when the host is
@@ -1802,12 +1801,12 @@ Found and fixed (severity; how it was shown):
 
 | # | Severity | Problem | Fix |
 |---|---|---|---|
-| 1 | high | `pfinput.py mark` (and every `sweep`, which marks its motion count) without `PFINPUT_MARKS` wrote `marks.jsonl` into the working directory, which is the host user's HOME unless `PFV_CWD` is set. The build's own smoke run left `/home/test/marks.jsonl` on the ThinkPad at 20:52 (6 lines: t0, t1, alt-done, held-at-exit, sweep-events-97, sweep-done), although its report says nothing was left in `/home/test`. | marks go to `$OUT` or `$PFV/out`, or are not written; the stray file was copied to `review-rts/host-cleanup/` and removed by exact name (rollback: copy it back). |
+| 1 | high | `pfinput.py mark` (and every `sweep`, which marks its motion count) without `PFINPUT_MARKS` wrote `marks.jsonl` into the working directory, which is the host user's HOME unless `PFV_CWD` is set. The build's own smoke run left `$HOME/marks.jsonl` on the ThinkPad at 20:52 (6 lines: t0, t1, alt-done, held-at-exit, sweep-events-97, sweep-done), although its report says nothing was left in `$HOME`. | marks go to `$OUT` or `$PFV/out`, or are not written; the stray file was copied to `review-rts/host-cleanup/` and removed by exact name (rollback: copy it back). |
 | 2 | high | The perf gate passed (exit 0) when a measured feature broke: a metric the baseline has but no run produced was shown as "-" (a synthetic run in which the launcher and quick settings never opened: exit 0), and a run without KWin's frame log read as "idle 0.00 frames/s, PASS, better" (exit 0). | MISSING verdict, exit 1; frame metrics are unknown without a frame log; sweep metrics are unknown when the sweep sent fewer than 800 motions. |
 | 3 | high | The M2 report passed (exit 0) when session 2 or 3 never ran: the table just had fewer rows (shown by deleting session 3's results: exit 0). | the report expects all eleven steps; a step without a result is a setup failure (exit 2); sessions 2 and 3 are skipped when session 1 failed. |
 | 4 | medium | Noise was judged only at the two snapshots that bound a metric's window. In the build's six baseline runs, windows counted as quiet had 64 % (ts-perf-2 sweep), 64 % (ts-perf-2 launcher) and more of a core used outside the session; only ts-perf-3 was quiet throughout. | CPU outside the session per window (machine busy minus the session's ticks), noisy above 25 % + 0.25 × the session's own; stored per run; the baseline was rebuilt (see "Review update" under Performance). |
 | 5 | medium | `--baseline` naming a file that does not exist: the gate silently judged the budget only (exit 0). A traceback in a run's analysis (e.g. an empty `arm.txt`) ended the gate with exit 1, which reads as "regression". | exit 2 for both; a broken run is skipped with its error, the others are judged. |
-| 6 | medium | Two agents using the same `--name` (defaults `icons`, `perf`) would share one host directory, and the driver's final `rm -rf` would delete the other agent's running session. | the drivers refuse to start while a session of that name has live processes. |
+| 6 | medium | Two concurrent runs using the same `--name` (defaults `icons`, `perf`) would share one host directory, and the driver's final `rm -rf` would delete the other run's active session. | the drivers refuse to start while a session of that name has live processes. |
 | 7 | medium | The build's report says both drivers retry the connection once; only `hssh` did, a banner timeout in `remote.sh`'s first ssh failed the whole session. An interrupted driver left its session running until the timeout and ~100 MB in `/var/tmp`. | `run_remote` retries once when ssh failed before the session started and no process of it runs; INT/TERM trap stops the session by runtime dir and removes its directory. |
 | 8 | low | `PFV_FONT_PT` read the family from `~/.config/kdeglobals` by absolute path, so a Global Theme's family in `~/.config/kdedefaults` became "Noto Sans" (seed with only a kdedefaults font: now `Manrope,12`). | read through the session's cascade. |
 | 9 | low | `PFV_LANGUAGE`/`PFV_SHELL` did not reach the private bus's activation environment, so bus-activated services (krunner, portals) ran without them. | added to the activation environment when set (`rts-smoke`: krunner had `LANGUAGE=ar SHELL=/bin/bash`). |
@@ -1826,14 +1825,14 @@ Checked and left as they are (reasons):
   and `/usr/bin/kdeconnectd` in the review's default sessions too); fixing it changes what every
   default session runs, so it stays with the harness owner.
 - The frame-time rows of section 7 are not in the gate (listed under the metrics).
-- Core-dump attribution needs journal access (`test` is in `wheel`); without it the lists would be
+- Core-dump attribution needs journal access (the test user is in `wheel`); without it the lists would be
   silently empty.
 - `SHELL` stays opt-in (`PFV_SHELL`), as the build decided.
 
 Observed on the host during the review, not caused by it: at 22:56:10 EDT someone on the laptop
 (SSH from the laptop) ran `kscreen-doctor -j` and `plasmashell --version` over plain SSH in the
 host user's real runtime dir; both dumped core (SIGABRT), and the real session's plasmashell was
-started again at 22:56:14. Other agents' sessions dumped `xdg-desktop-portal-kde` four times
+started again at 22:56:14. Concurrent test sessions dumped `xdg-desktop-portal-kde` four times
 (`perf-dk-new6`, `perf-dk-nomag`, `perf-dk-new10`, `perf-dk-nomag2`) and `plasmashell` once
 (`rgt-ld0`, 22:16:44). None of the review's sessions (`rts-*`) produced a core dump.
 

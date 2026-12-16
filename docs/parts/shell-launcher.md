@@ -373,7 +373,7 @@ input (the intermittent miss of the review was not reproduced).
 ## LAUNCH-1 (2026-09-30): drag to the desktop, pins, search, size, cost
 
 Work package LAUNCH-1 of the one-pass plan (BACKLOG M3, M8, S2, S10; ADAPTIVE 5.6 and fix 27; GAPS C7;
-EFFECTS 5), built by the lead directly.
+EFFECTS 5).
 
 ### Changes
 
@@ -436,7 +436,7 @@ EFFECTS 5), built by the lead directly.
 
 ## LAUNCH-2 (2026-09-30): the launcher sheet in tablet posture
 
-Work package LAUNCH-2 of the one-pass plan (TABLET 4.5), built by the lead directly.
+Work package LAUNCH-2 of the one-pass plan (TABLET 4.5).
 
 ### Changes
 

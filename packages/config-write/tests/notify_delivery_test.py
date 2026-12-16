@@ -11,7 +11,7 @@ Motion, issue 275), each run on CPU --cpu (default 0) next to a busy loop on tha
 niceness --nice (default 0; the power tiers service runs at 10). Every write changes the file, so
 every one must send its ConfigChanged, and the test fails when fewer reach the bus. --writer
 kwriteconfig6 runs the same rounds with `kwriteconfig6 --notify`, the writer before issue 291: it
-queues its signal for Qt D-Bus's own thread and exits, and on archhost (KConfig 6.32, Qt 6.12.1)
+queues its signal for Qt D-Bus's own thread and exits, and on an Arch Linux test host (KConfig 6.32, Qt 6.12.1)
 it lost 53 and 54 of 120, so with it this test fails. On a private bus of its own with a
 throw-away HOME (dbus_capture.PrivateBus); the logged-in desktop is never used.
 Needs dbus-daemon, dbus-monitor, busctl, kwriteconfig6, taskset and nice.

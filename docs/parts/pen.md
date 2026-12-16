@@ -38,7 +38,7 @@ Undo: `~/.local/state/plasma-fusion/tools-pen/pen-defaults.sh --restore
 ## Pen menu (`org.plasmafusion.pen`, PEN-1, 2026-09-30)
 
 Work package PEN-1 of the one-pass plan (PEN.md 3 and 5 with the review corrections and the
-PLAN.md alignment), built by the lead directly.
+PLAN.md alignment).
 
 ### Files
 
