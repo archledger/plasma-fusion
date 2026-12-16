@@ -45,11 +45,11 @@ tile out.
 
 ## Install
 
-With flakes, add the input and the module (pin a tag once releases exist):
+With flakes, add the input and the module (pin a release tag such as `v0.10.0`):
 
 ```nix
 {
-  inputs.plasma-fusion.url = "github:archledger/plasma-fusion";
+  inputs.plasma-fusion.url = "github:archledger/plasma-fusion/v0.10.0";
   inputs.plasma-fusion.inputs.nixpkgs.follows = "nixpkgs";
 
   outputs = { nixpkgs, plasma-fusion, ... }: {

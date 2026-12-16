@@ -8,7 +8,7 @@ current state. Phases 1 and 2 and round 2 are built and installed on the ThinkPa
 
 | Topic | Decision | Source |
 |---|---|---|
-| Test device | ThinkPad X13 Yoga Gen 4, Fedora 44, Plasma 6.8.2, KF 6.31, Qt 6.11.2 | user |
+| Test device | ThinkPad X13 Yoga Gen 4, Fedora 44, Plasma 6.8.4, KF 6.33, Qt 6.11.3 | user |
 | Root on the ThinkPad | Allowed (passwordless sudo is intended). Back up first, record rollback. Never touch PAM (`/etc/pam.d`) or irlume. | user |
 | Display scale | Exactly 4/3 on the ThinkPad panel (stored 1.3333333, ±1e-6; logical 1440x900), so board pixels map 1:1 to logical pixels. Design values are used as logical px. Set from inside the session (`kscreen-doctor output.eDP-1.scale.1.3333333333`) and checked in `kwinoutputconfig.json` and KWin `supportInformation`. Proven to stick in a private session (stored 1.3333333333333333, survives a KWin restart, the Display page shows 133.333 % and opening it changes nothing). The live session still runs 1.325 (origin unexplained) until DEPLOY-1 sets 4/3. | user ("adjust it so it matches the ThinkPad screen"); owner decision 1, 2026-09-30 |
 | Compiled code | Phase 3, after the no-code desktop works: C++ KDecoration3 decoration and a Fusion KCM, built on the laptop in a Fedora 44 container. | user |
@@ -75,7 +75,7 @@ that record; each decision-dependent behaviour sits behind a config key.
 | Login check, env stub | `plasma-fusion-gate.sh` (runs the check before KWin starts, 4 s time limit) | `~/.config/plasma-workspace/env/` |
 | Login check, notification | `plasma-fusion-gate-notify.service` (wanted by `xdg-desktop-autostart.target`) | `~/.config/systemd/user/` |
 | Login check, state | `gate.log`, `gate/{tested,cache,off,saved,notify,notified,status}` | `~/.local/state/plasma-fusion/` |
-| RPM packages | `plasma-fusion` (the data parts above in system paths: colour schemes, Global Themes, Plasma styles, widgets, layout templates, lock shell, icons, cursors, Aurorae themes, wallpapers, switcher, KWin scripts, Konsole and Kate themes, fonts, pen templates, the power-tiers program and unit; plus greeter and Plymouth sources, the per-user templates and the tools (with the login check) under `/usr/share/plasma-fusion/`; `packaging/build-rpm.sh`), `plasma-fusion-decoration` (`packages/decoration-cpp/tools/build-rpm.sh`), `plasma-fusion-settings` (`packages/kcm-cpp/build-rpm.sh`) | `/usr` (root) |
+| RPM packages | `plasma-fusion` (shared data, helpers, tools and templates under `/usr/share/` and `/usr/libexec/plasma-fusion/`) plus the compiled subpackages (`plasma-fusion-decoration`, `plasma-fusion-settings`, `plasma-fusion-navigation`, `plasma-fusion-quicklook`, `plasma-fusion-copytext`, `plasma-fusion-style`, and optional Fedora 44+ `plasma-fusion-notifications`), built locally from `packaging/fedora/plasma-fusion.spec` via `packaging/build-rpm.sh --compiled` ([`PACKAGING.md`](PACKAGING.md)); the opt-in `plasma-fusion-full` metapackage is built separately `--with full` against the pinned KWin fork ([`full-profile.md`](full-profile.md)) | `/usr` (root) |
 
 ## New names and keys (one-pass build registry, 2026-09-30)
 
@@ -101,7 +101,7 @@ Copied from section 2 of the decisions build plan of 2026-09-30 (the maintainer'
 ## Repository layout
 
 ```
-design/boards/            the 30 design boards (.dc.html) — the reference for every value
+design/boards/            the 36 design boards (.dc.html) — the reference for every value
 fonts/                    Manrope, Space Grotesk (+ OFL.txt)
 generators/<part>/        Python generators (stdlib + Pillow only; PySide6 allowed for QtSvg checks)
 packages/<part>/          hand-written sources (QML, JS, metadata, .colors, profiles)

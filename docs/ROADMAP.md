@@ -7,35 +7,28 @@ are welcome in GitHub Discussions; the way decisions are made is in
 
 ## Where the project stands
 
-- Experimental. Built for and tested on Fedora 44 KDE with Plasma 6.8.2, KDE Frameworks 6.31 and
-  Qt 6.11, on two machines: a convertible (ThinkPad X13 Yoga Gen 4) and a laptop (ASUS Zenbook),
-  both on 6.8.2;
-  each release also in virtual machines of Arch, Ubuntu 26.10, Debian testing, KDE neon and NixOS
-  ([`parts/release-tests.md`](parts/release-tests.md)), Plasma 6.8.0 among them since 0.6.0.
-- Released since 0.2.0 (2026-10-03); 0.4.0 on 2026-10-10, 0.5.0 on 2026-10-13, 0.6.0 on
-  2026-10-18, 0.7.0 on 2026-11-10 and 0.8.0 on 2026-11-14, with the full profile and dynamic
-  tiling on Fedora 44 ([`CHANGELOG.md`](../CHANGELOG.md),
-  [`RELEASING.md`](RELEASING.md)). This plan was written before the first release; the items
-  below keep their wording of 2026-10-02 with what has happened since noted.
+- Experimental. Built for and tested on Fedora 44 KDE with Plasma 6.8.4, KDE Frameworks 6.33, and
+  Qt 6.11.3, on a convertible (ThinkPad X13 Yoga Gen 4) and a laptop (ASUS Zenbook), and each
+  release is verified in virtual machines of Fedora 44, Arch Linux, Ubuntu 26.10, Debian testing,
+  KDE neon, and NixOS ([`parts/release-tests.md`](parts/release-tests.md)).
+- Released from 0.2.0 (2026-10-03) through **0.10.0** (2026-12-16), shipping the stock profile on
+  all six channels and the opt-in full profile (pinned `archledger/kwin` fork and dynamic tiling)
+  on **Fedora 44** (since 0.8.0) and **Arch Linux** (since 0.10.0)
+  ([`CHANGELOG.md`](../CHANGELOG.md), [`full-profile.md`](full-profile.md),
+  [`RELEASING.md`](RELEASING.md)). This roadmap was originally written on 2026-10-02 before the
+  first release; the completed items below retain their history with current status noted.
 - One maintainer.
 
 ## Planned
 
-### In the next weeks
+### Completed since 2026-10-02
 
-1. **Plasma 6.8.** Plasma 6.8.0 is due on 2026-10-14. The test machines hold Plasma at 6.7 until
-   Plasma Fusion is tested on 6.8 ([`docs/parts/ci.md`](parts/ci.md), "A `plasma-update` issue").
-   The compiled parts are already built against KDE's beta packages every week (`compiled`
-   workflow), and a test round on 6.7.91 found and fixed five breakages
-   ([`docs/parts/containers.md`](parts/containers.md)). Then: test 6.8 in private sessions, raise
-   [`packaging/tested-versions.txt`](../packaging/tested-versions.txt) and lift the hold. Since
-   then: 0.5.0 was tested with the 6.8 beta and 0.6.0 (2026-10-18) with Plasma 6.8.0 on Arch and
-   KDE neon. Fedora 44 has since moved to 6.8.2; the compiled parts and depth features pass on it,
-   `tested-versions.txt` is raised, and the ThinkPad runs 6.8.2. Since then: the laptop was updated
-   to 6.8.2 on 2026-11-10 with the rebuilt parts and a clean login check (#142); both machines run
-   6.8.2. Fedora's 6.8.3 (in updates-testing on 2026-11-15) passes the compiled parts, the depth
-   features and the release VM lanes, as a fresh install and as an update, and
-   `tested-versions.txt` lists it (#191); the test machines move to it with an approved update.
+1. **Plasma 6.8 (shipped, tested through 6.8.4).** Plasma 6.8 support was prepared against KDE's
+   beta packages (`compiled` workflow and 6.7.91 container runs,
+   [`docs/parts/containers.md`](parts/containers.md)), shipped for 6.8.0 in 0.6.0 (2026-10-18),
+   qualified across 6.8.2 and 6.8.3, and is tested on Plasma **6.8.4** (KDE Frameworks 6.33,
+   Qt 6.11.3) in 0.9.0 and 0.10.0 ([`packaging/tested-versions.txt`](../packaging/tested-versions.txt),
+   [`packaging/tested-plasma.txt`](../packaging/tested-plasma.txt)).
 2. **Split screen in tablet posture.** A split pair shown as one card in the app switcher (in
    navigation 0.1-7 since 2026-10-02; a touch check on the tablet is next) and an app picker in the
    free half after one app is tiled (2026-10-18, board TabletSplit). Saved app pairs (one icon that

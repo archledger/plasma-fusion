@@ -631,10 +631,11 @@ metrics and the pill's text colour, and sets `level`:
   `px()`, so large text scales them. The label's alignment is set, so that a mirrored layout keeps
   it against its glyph: one left unset follows the text's own direction. The presentation awaits the
   owner's review of the screenshots at the read-only checkpoint.
-- It is read only, as P4 made it, unless its owner sets `interactive`, which the clock is to do
-  only while the layout actions are available (`actionsAvailable`, "The layout action" above), and
-  does not yet: no build ships a control that takes focus and clicks with nothing behind them, and a
-  provider that refuses the intents leaves this same control. Read only, it offers no action. It
+- It is read only unless its owner sets `interactive`, which the clock pill binds directly to
+  `layoutState.actionsAvailable` (`packages/plasmoids/org.plasmafusion.clockpill/contents/ui/main.qml`,
+  "The layout action" above): when the layout provider supports intents (full profile), the control
+  is interactive; when the provider refuses intents or is unavailable, it stays read only and never
+  takes focus or clicks with nothing behind them. Read only, it offers no action. It
   takes no keyboard focus and no click, and a wheel turned over it reaches the pill, which switches
   workspaces. Its accessible role is static text, named "Dynamic tiling: Tiled" or "Dynamic tiling:
   Floating", with no press action for assistive technology; its tooltip and accessible description

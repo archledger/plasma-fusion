@@ -252,10 +252,9 @@ with status 3; the next nightly takes the build.
 - Social preview: the dark desktop board (`design/previews/Main.webp` scaled to 1024x640 and
   centred on 1280x640, each side filled with the board's edge colour row by row).
 - OpenSSF Best Practices badge: passing, project 15168 (https://www.bestpractices.dev/projects/15168,
-  registered 2026-10-02). Open items there: tagged releases (version tags, semantic versions,
-  release notes: N/A until releases exist), broader automated tests. Dynamic analysis is the
-  fuzzing ("Fuzzing", above); its answers on the project page are updated by hand once it is on
-  `main`.
+  registered 2026-10-02). Tagged releases (`v0.2.0` through `v0.10.0`, semantic versions, signed
+  tags, `SHA256SUMS.asc`, and release notes) are active; dynamic analysis runs via ClusterFuzzLite
+  ("Fuzzing", above) and `sanitizers.yml`.
 
 ## Coding style
 
@@ -381,7 +380,7 @@ The tests (also run by the `compiled` workflow, without sanitizers):
 | widget style | `style-plugin` | `tests/style_plugin_test.cpp`: loads `PlasmaFusion` style plugin via `QStyleFactory`, confirms Breeze proxy resolution and fallback when Breeze is missing |
 | widget style | `controls-render` | `tests/controls_render_test.cpp`: renders QWidgets controls and Kirigami `qqc2-desktop-style` controls offscreen and verifies transition/halo geometry and colour tokens |
 | widget style | `popup-blur-shadow` | `tests/popup_blur_shadow_test.cpp`: popup container styling (`14 px` radius), `KWindowShadow` and live Glass config updates |
-| navigation effect | none yet | the job builds it with the sanitizers and runs only ECM's appstream test; it has no tests of its own |
+| navigation effect | `navigation-capability` | `tests/capabilities_test.cpp`: checks the KWin capability/version gating logic under ASan/UBSan; `packages/navigation-cpp/tests/` also holds offline Python suites (`test_first_frame.py`, `test_runtime.py`, `test_scenario_outputs.py`) and private-session scenarios |
 
 The tests run offscreen, on a private D-Bus session without service activation
 (`tests/session-bus.conf` of each part) and without display variables, in a scratch configuration
@@ -407,17 +406,17 @@ run the default seed; the weekly and manual runs of the `sanitizers` workflow ta
 | settings module | `kcmctl-load` and `kcmctl-fuzz` (100 rounds, seed 20261002: the weekly size) | 811 of 1374 (59.0 %) | 401 of 940 (42.7 %) |
 
 What the tests do not reach: in the settings module, `src/kcm.cpp` reaches 588 of 961 lines with
-the default run (755 at the weekly size), but `src/shell.cpp` (the Plasma shell scripts for the
-dock, the top bars, the desktop and the layout reset) only 40 of 405 (52), because no Plasma shell
-answers on the tests' private bus; a stand-in `org.kde.plasmashell` for kcmctl would reach it. The
-navigation effect has no tests (`packages/navigation-cpp/` has open work).
+the default run (755 at the weekly size), and `src/shell.cpp` is exercised by `kcmctl-meters`,
+`kcmctl-panels`, and `kcmctl-fitvideo` against `tests/fakeshell`. The navigation effect's CTest
+covers its capability gating (`navigation-capability`), while its gesture motion and KWin hooks run
+in its Python and private-session tests (`packages/navigation-cpp/tests/`).
 
 Run it locally in a Fedora 44 container (the source tree can stay read-only):
 
 ```
 podman run --rm --security-opt label=disable -v "$PWD:/src:ro" registry.fedoraproject.org/fedora:44 \
   bash -c 'dnf install -y -q dnf-plugins-core rpm-build binutils libasan libubsan dbus-daemon &&
-           dnf builddep -y -q /src/packages/decoration-cpp/*.spec &&
+           dnf builddep -y -q /src/packaging/fedora/plasma-fusion.spec &&
            /src/tools/sanitizers/run.sh /src/packages/decoration-cpp /tmp/build'
 ```
 

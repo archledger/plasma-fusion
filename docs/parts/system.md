@@ -213,7 +213,7 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
 * `%check`: every naming-table package has its `metadata.json` (the pen menu, the desktop cards,
   the two layout templates and the tablet script included), all four icon/cursor themes their
   `index.theme`, the login background exists, and what the per-user step takes from the package
-  is there (power-tiers unit and the five helpers, pen templates, login check, pen defaults, the
+  is there (power-tiers unit and the nine helpers, pen templates, login check, pen defaults, the
   Global Themes' `ensure-topbars.js`, the font fallback, the switcher's shader, the snap script's
   `ensureTopBars.js`, the command and its version files, each compiled part's record); every
   QML/JS file has its content-derived time; no absolute links; no link is dangling (Breeze's two
@@ -242,8 +242,7 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
 | `/usr/share/plasma-fusion/backgrounds/` | foundation | `dusk-ridge-dark-{dimmed,blurred,login,splash}.png` |
 | `/usr/share/plasma-fusion/pen/templates/{Note,Whiteboard}.xopp` | pen | the pen menu finds them with StandardPaths |
 | `/usr/share/plasma-fusion/powerfx/plasma-fusion-powerfx.service` | powerfx | where `fusion-config.sh` looks for the unit to enable it per user |
-| `/usr/libexec/plasma-fusion/plasma-fusion-powerfx` | powerfx (`.local/libexec` of the build) | in the unit's `ExecSearchPath` (as `/usr/lib/plasma-fusion/` on distributions without `/usr/libexec`); nothing is enabled by the package |
-| `/usr/libexec/plasma-fusion/plasma-fusion-portal-login` | portal-login (`.local/libexec` of the build) | captive-portal sign-in resolver invoked on explicit user click from Quick Settings (`portal-login.md`) |
+| `/usr/libexec/plasma-fusion/` (9 helpers: `plasma-fusion-app-icons`, `plasma-fusion-app-pair`, `plasma-fusion-charge-limit`, `plasma-fusion-config-write`, `plasma-fusion-copytext`, `plasma-fusion-keyboard-keys`, `plasma-fusion-libreoffice`, `plasma-fusion-portal-login`, `plasma-fusion-powerfx`) | `.local/libexec/plasma-fusion/` of the build (`appicons`, `apppairs`, `power/charge-limit`, `config-write`, `copytext`, `keyboard`, `compat`, `portal-login`, `powerfx`) | in each user unit's `ExecSearchPath` (installed under `/usr/lib/plasma-fusion/` on Arch and `$out/libexec/plasma-fusion/` on NixOS); nothing is enabled by the package ([`PACKAGING.md`](../PACKAGING.md)) |
 | `/usr/share/plasma-fusion/config/` | the build's `.config`: `gtk-{3,4}.0/{gtk.css,plasma-fusion.css}`, `fontconfig/conf.d/60-plasma-fusion-fallback.conf`, `systemd/user/plasma-fusion-powerfx.service` | templates for the per-user step only (the user unit is installed from `plasma-fusion/powerfx/` instead); the package writes nothing into a home directory |
 | `/usr/share/plasma-fusion/tools/{device,system,pen}/*.sh`, `tools/device/gate/plasma-fusion-gate.sh`, `tools/device/previous-theme.py`, `tools/system/arch-full-restore.c` | `tools/device`, `tools/system`, `tools/pen` | shebangs become `/usr/bin/bash` (Fedora's brp-mangle-shebangs); `arch-full-restore.c` is mode `0644`; the login check and "My previous desktop" generator sit where `fusion-config.sh` expects them |
 | `/usr/share/plasma-fusion/docs/` | `README.md`, `docs/PLAN.md`, `docs/parts/*.md` | `%doc` |
@@ -282,16 +281,19 @@ reads `metadata.json` directly (no sycoca step).
 
 **Requires** (`plasma-fusion`): `plasma-workspace`, `plasma-desktop`, `libplasma`, `kwin`,
 `aurorae`, `plasma5support` (all >= 6.7), `breeze-icon-theme >= 6.30`, `fonts-filesystem`,
-`kde-filesystem`, `python3`, `polkit`, `/usr/bin/{kreadconfig6,kwriteconfig6,busctl,gdbus,setpriv}`
-(the scripts; busctl also sends the change notifications of `plasma-fusion-config-write`,
-docs/parts/config-write.md; gdbus runs the power tiers' event stream, the dock's tent posture and
-the login check's notification, #294; `tools/tests/packages/fedora.sh` checks these Requires),
-Pillow and rsvg-convert or PySide6 (app icons). **Recommends**: the decoration and settings parts of
-the same build. **Suggests**: the navigation part, `xournalpp` (the pen menu's tiles; as a weak
-dependency it would bring TeX Live, about 300 MB, so `setup --pen` installs it without its own weak
-dependencies), `python3-pyside6`, `kate`, `marknote`, `konsole`, `plasma-login-manager`. Each
-compiled part requires `plasma-fusion` of the same version and release, and KDecoration or KWin >=
-6.7.
+`kde-filesystem`, `qt6-qtdeclarative`, `python3`, `polkit`,
+`/usr/bin/{kreadconfig6,kwriteconfig6,busctl,gdbus,setpriv}` (the scripts; `busctl` also sends the
+change notifications of `plasma-fusion-config-write`, docs/parts/config-write.md; `gdbus` runs the
+power tiers' event stream, the dock's tent posture, and the login check's notification, #294;
+`tools/tests/packages/fedora.sh` checks these Requires), `python3-pillow`, and
+`(librsvg2-tools or python3-pyside6)` (app icons). **Recommends**: the five compiled desktop parts
+of the same build (`plasma-fusion-decoration`, `plasma-fusion-settings`, `plasma-fusion-quicklook`,
+`plasma-fusion-copytext`, `plasma-fusion-style`), plus `tesseract`, `qt6-qtmultimedia`,
+`/usr/bin/ffmpeg`, and `/usr/bin/ffprobe`. **Suggests**: `plasma-fusion-navigation`, `xournalpp`
+(the pen menu's tiles; as a weak dependency it would bring TeX Live, about 300 MB, so `setup --pen`
+installs it without its own weak dependencies), `python3-pyside6`, `kate`, `marknote`, `konsole`,
+`plasma-login-manager`. Each compiled part requires `plasma-fusion` of the same version and release,
+and its KDE/Qt runtime libraries (see [`PACKAGING.md`](../PACKAGING.md)).
 
 **rpmlint**: no errors with the justified filters of `packaging/plasma-fusion.rpmlintrc`:
 `dangling-relative-symlink` for the Breeze and hicolor hand-back links (targets in a required
@@ -593,41 +595,6 @@ Scenarios and seeds: `build/sy/scen-*.sh`, `build/sy/seed-common/pf-sy/` (git-ig
 
 Not touched: the real session (no input, settings, panels or processes), plasmalogin.service,
 PAM, irlume, fprintd.
-
-## Needs from other parts
-
-* **Device setup (`tools/device/fusion-config.sh`, lead):** apply
-  `build/sy/fusion-config-systemwide.patch` (copy in the evidence folder; `git apply --check` clean
-  against the current file). Without it, a user with only the RPM gets no snap-zone outline, no
-  Konsole profile, no Kate/KWrite colour theme, no GTK stylesheets and a lock-screen wallpaper URL that
-  points into `~/.local/share` (does not exist). The patch adds `data_path()` (user data directory,
-  or the build with `--install`, then `XDG_DATA_DIRS`) for those four checks and the wallpaper URL,
-  and installs the GTK stylesheets from `/usr/share/plasma-fusion/config/` with the same merge logic
-  as `--install` (backed up the same way). Tested in `sy-systemp` / `sy-final`, and again in the
-  review (`rsy2-sysp`, against the fusion-config.sh of 18:32; the patch was regenerated there with
-  `build/sy/patched/make-patch.py`, same hunks, new offsets).
-* **Lead, real session (after Kate and Marknote):** the launcher and dock there were set up without
-  Kate/Marknote. Code stays KWrite and Notes is missing until the user re-pins (launcher: drag from
-  All apps; dock: pin Kate, unpin KWrite) or the pins are reset (launcher favorites in the
-  KActivities store `org.kde.plasma.favorites.applications`; dock `launchers` in
-  plasma-org.kde.plasma.desktop-appletsrc). Not done here (no changes to the real session).
-* **Lead:** rebuild the RPM after the next commit (the current one says `.dirty…`: other parts were
-  editing while it was built). Record this checkpoint in the maintainer's records (not written by
-  this part).
-* **Greeter display scale:** the greeter now uses 4/3 (review). If the user's panel
-  configuration changes, run in the user's session
-  `sudo /usr/share/plasma-fusion/tools/system/greeter-apply.sh --display-from ~/.config/kwinoutputconfig.json`
-  so the greeter follows the session's scale again.
-* **Plymouth part:** `tools/system/plymouth-install.sh` and `plymouth-uninstall.sh` are packaged
-  automatically (`tools/system/*.sh` go to `/usr/share/plasma-fusion/tools/system/`), but
-  `plymouth-install.sh` needs a theme directory built by `generators/plymouth/build.sh`, which the
-  RPM does not carry: from the package alone the script cannot be used. Either the theme goes into
-  the RPM (for example a `plasma-fusion-plymouth` subpackage with `%install`/`%files` lines here,
-  `Requires: plymouth-plugin-script`) or the scripts stay repository-only (maintainer packaging
-  decision).
-* **Dock (observation, low):** in the virtual sessions the name pill and magnification of the item
-  hovered in the dock-hover shot (Mail) stayed after the pointer left and windows opened; likely the
-  known virtual-pointer limit, worth a look on the real session.
 
 ## Review (2026-09-29, 18:08–18:45 EDT)
 
