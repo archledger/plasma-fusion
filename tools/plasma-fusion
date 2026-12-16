@@ -11,6 +11,9 @@
 #                                    settings (setup without options)
 #   plasma-fusion status             version, profile, installed parts, tested Plasma series,
 #                                    what the running KWin advertises, login check
+#   plasma-fusion gate [status|check]
+#                                    inspect the login check (status) or preview what the next
+#                                    login would do (check; changes nothing)
 #   plasma-fusion restore [OPTIONS]  undo setup from a backup (--list shows them; see --help)
 #   plasma-fusion wallpaper-video fit FILE [--width W --height H]
 #                                    fit a video to this screen's pixels and frame rate, into the cache
@@ -493,7 +496,7 @@ status() {
   warn_user_copies
   login_screen
   if [ -x "$DATA/plasma-fusion/gate/plasma-fusion-gate.sh" ]; then
-    bash "$DATA/plasma-fusion/gate/plasma-fusion-gate.sh" status | sed -n '1,40p'
+    PF_CLI_NAME="plasma-fusion" bash "$DATA/plasma-fusion/gate/plasma-fusion-gate.sh" status
   fi
 }
 
@@ -516,29 +519,195 @@ drop_user_copy() {
   echo "log out and in once so Plasma uses the package's files"
 }
 
+update_usage() {
+  cat <<'EOF'
+  plasma-fusion update
+
+  Apply this version's settings again after a package update, keeping your light, dark or
+  automatic choice and your own settings (equivalent to plasma-fusion setup without options).
+EOF
+}
+
+status_usage() {
+  cat <<'EOF'
+  plasma-fusion status
+
+  Show the installed Plasma Fusion version, compiled parts and build records, tested Plasma
+  series, profile (stock or full), running KWin capabilities, account setup state, per-user
+  copies hiding the package, login screen state and login check status.
+EOF
+}
+
+gate_usage() {
+  cat <<'EOF'
+  plasma-fusion gate [status|check]
+
+  Inspect the login check without typing script paths:
+    status  print the tested record, switched-off parts and recent runs (default)
+    check   preview what the next login would change without modifying anything
+EOF
+}
+
+drop_user_copy_usage() {
+  cat <<'EOF'
+  plasma-fusion drop-user-copy
+
+  Move per-user Plasma Fusion copies in ~/.local/share and ~/.local/libexec/plasma-fusion
+  (from an earlier per-user install) aside into ~/.local/state/plasma-fusion/user-copy-<UTC>/
+  so the system package's files take effect. Prints how to put them back.
+EOF
+}
+
+version_usage() {
+  cat <<'EOF'
+  plasma-fusion version
+
+  Print the installed Plasma Fusion package version.
+EOF
+}
+
+# Validate setup arguments before requiring a Plasma session so --help works anywhere and
+# unknown flags fail loudly with exit 2 instead of reporting a missing session.
+check_setup_args() {
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -h|--help)
+        PF_CLI_NAME="plasma-fusion setup" exec bash "$TOOLS/fusion-config.sh" --help ;;
+      --install)
+        [ $# -ge 2 ] || { echo "plasma-fusion setup: --install needs a directory" >&2; exit 2; }
+        shift ;;
+      --dry-run|--light|--dark|--auto|--no-auto|--reset-layout|--keep-layout|--hot-corner|\
+      --fonts|--pen|--pen-garage|--screens|--shortcuts|--keep-shortcuts) ;;
+      *)
+        echo "plasma-fusion setup: unknown option '$1' (see plasma-fusion setup --help)" >&2
+        exit 2 ;;
+    esac
+    shift
+  done
+}
+
+# Validate restore arguments before requiring a Plasma session. Returns 0 when the invocation
+# only lists backups (no session needed), 1 when a Plasma session is required (including
+# --dry-run, because fusion-restore.sh queries plasmashell/kglobalaccel/systemd on the bus).
+check_restore_args() {
+  local list_only=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -h|--help)
+        bash "$TOOLS/fusion-restore.sh" --help | sed 's/^  fusion-restore\.sh /  plasma-fusion restore /'
+        exit 0 ;;
+      --list) list_only=1 ;;
+      --dry-run|--latest) ;;
+      -*)
+        echo "plasma-fusion restore: unknown option '$1' (see plasma-fusion restore --help)" >&2
+        exit 2 ;;
+      *) ;;
+    esac
+    shift
+  done
+  [ "$list_only" = 1 ]
+}
+
+gate_cmd() {
+  local action=${1:-status} gate_script=
+  if [ $# -gt 0 ]; then shift; fi
+  case $action in
+    -h|--help)
+      [ $# -eq 0 ] || { echo "plasma-fusion gate: unexpected argument '$1'" >&2; gate_usage >&2; exit 2; }
+      gate_usage
+      exit 0 ;;
+    status|check)
+      case ${1:-} in
+        '') ;;
+        -h|--help)
+          [ $# -eq 1 ] || { echo "plasma-fusion gate $action: unexpected argument '$2'" >&2; gate_usage >&2; exit 2; }
+          gate_usage
+          exit 0 ;;
+        *)
+          echo "plasma-fusion gate $action: unknown option '$1' (see plasma-fusion gate --help)" >&2
+          exit 2 ;;
+      esac ;;
+    *)
+      echo "plasma-fusion gate: unknown action '$action' (see plasma-fusion gate --help)" >&2
+      gate_usage >&2
+      exit 2 ;;
+  esac
+  if [ -x "$DATA/plasma-fusion/gate/plasma-fusion-gate.sh" ]; then
+    gate_script=$DATA/plasma-fusion/gate/plasma-fusion-gate.sh
+  elif [ -f "$TOOLS/gate/plasma-fusion-gate.sh" ]; then
+    gate_script=$TOOLS/gate/plasma-fusion-gate.sh
+  else
+    echo "plasma-fusion gate: login check script not found" >&2
+    exit 1
+  fi
+  PF_CLI_NAME="plasma-fusion" exec bash "$gate_script" "$action"
+}
+
 cmd=${1:-}
 [ $# -eq 0 ] || shift
 case $cmd in
   setup)
-    case ${1:-} in -h|--help) exec bash "$TOOLS/fusion-config.sh" --help ;; esac
+    check_setup_args "$@"
     in_session
     warn_user_copies
-    exec bash "$TOOLS/fusion-config.sh" "$@" ;;
+    PF_CLI_NAME="plasma-fusion setup" exec bash "$TOOLS/fusion-config.sh" "$@" ;;
   update)
-    [ $# -eq 0 ] || { echo "plasma-fusion update takes no options (use setup)" >&2; exit 2; }
+    case ${1:-} in
+      '') ;;
+      -h|--help)
+        [ $# -eq 1 ] || { echo "plasma-fusion update takes no options (use setup)" >&2; exit 2; }
+        update_usage
+        exit 0 ;;
+      *)
+        echo "plasma-fusion update takes no options (use setup; see plasma-fusion update --help)" >&2
+        exit 2 ;;
+    esac
     in_session
     warn_user_copies
-    exec bash "$TOOLS/fusion-config.sh" ;;
+    PF_CLI_NAME="plasma-fusion update" exec bash "$TOOLS/fusion-config.sh" ;;
   restore)
-    case ${1:-} in -h|--help|--list) exec bash "$TOOLS/fusion-restore.sh" "$@" ;; esac
+    if check_restore_args "$@"; then
+      exec bash "$TOOLS/fusion-restore.sh" "$@"
+    fi
     in_session
     exec bash "$TOOLS/fusion-restore.sh" "$@" ;;
+  gate)
+    gate_cmd "$@" ;;
   wallpaper-video)
     exec bash "$TOOLS/wallpaper-video.sh" "$@" ;;
-  status) status ;;
-  drop-user-copy) drop_user_copy ;;
-  version|--version) echo "$VERSION" ;;
-  -h|--help|help) usage ;;
+  status)
+    case ${1:-} in
+      '') status ;;
+      -h|--help)
+        [ $# -eq 1 ] || { echo "plasma-fusion status takes no options" >&2; exit 2; }
+        status_usage ;;
+      *)
+        echo "plasma-fusion status: unknown option '$1' (see plasma-fusion status --help)" >&2
+        exit 2 ;;
+    esac ;;
+  drop-user-copy)
+    case ${1:-} in
+      '') drop_user_copy ;;
+      -h|--help)
+        [ $# -eq 1 ] || { echo "plasma-fusion drop-user-copy takes no options" >&2; exit 2; }
+        drop_user_copy_usage ;;
+      *)
+        echo "plasma-fusion drop-user-copy: unknown option '$1' (see plasma-fusion drop-user-copy --help)" >&2
+        exit 2 ;;
+    esac ;;
+  version|--version)
+    case ${1:-} in
+      '') echo "$VERSION" ;;
+      -h|--help)
+        [ $# -eq 1 ] || { echo "plasma-fusion version takes no options" >&2; exit 2; }
+        version_usage ;;
+      *)
+        echo "plasma-fusion version: unknown option '$1' (see plasma-fusion version --help)" >&2
+        exit 2 ;;
+    esac ;;
+  -h|--help|help)
+    [ $# -eq 0 ] || { echo "plasma-fusion: unexpected argument '$1'" >&2; usage >&2; exit 2; }
+    usage ;;
   '') usage >&2; exit 2 ;;
   *) echo "plasma-fusion: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac

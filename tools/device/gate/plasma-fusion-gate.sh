@@ -124,9 +124,26 @@ WANTS_REL=systemd/user/graphical-session.target.wants
 # (tr_TR, et_EE...) [A-Za-z] does not match every ASCII letter, and the login runs in the user's.
 NAME_RE='^[[:alnum:]._+-]+$'
 
+usage() {
+  cat <<'EOF'
+  plasma-fusion-gate.sh [login]             what every login runs (through the env stub)
+  plasma-fusion-gate.sh check               print what a login would change; change nothing
+  plasma-fusion-gate.sh deploy [--dry-run]  record the installed Plasma as tested and turn back on
+                                            what a login switched off (fusion-config.sh runs it)
+  plasma-fusion-gate.sh notify              show the queued notification (notify unit)
+  plasma-fusion-gate.sh status              print the record, the switched-off parts, the log tail
+  plasma-fusion-gate.sh theme               exit 0 for the effective Fusion theme, 1 otherwise
+  plasma-fusion-gate.sh navigation-version  print the admitted installed KWin version for setup
+  plasma-fusion-gate.sh -h | --help         print this help and exit
+EOF
+}
+
 MODE=${1:-login}
 DRY=0
-case $MODE in check | navigation-version) DRY=1 ;; esac
+case $MODE in
+  -h | --help) usage; exit 0 ;;
+  check | navigation-version) DRY=1 ;;
+esac
 [ "${2:-}" = --dry-run ] && DRY=1
 if [ -z "${HOME:-}" ]; then
   [ "$MODE" != navigation-version ] && [ "$MODE" != theme ]
@@ -1370,7 +1387,7 @@ load_tested() {
         [ -z "${TESTED[${p%%=*}]+set}" ] || return
         TESTED[${p%%=*}]=${p#*=} ;;
       lockshell-hash=*) TESTED_LOCK=${line#lockshell-hash=} ;;
-      tool=/*) TESTED_TOOL=${line#tool=} ;;
+      tool="plasma-fusion update" | tool=/*) TESTED_TOOL=${line#tool=} ;;
       untested-series=*)
         [[ ${line#untested-series=} =~ ^[0-9]+\.[0-9]+$ ]] || return
         TESTED_UNTESTED=${line#untested-series=} ;;
@@ -1702,6 +1719,24 @@ navigation_advice() {
     REPLY="Check the installed KWin packages and use a matching plasma-fusion-navigation build"
   fi
 }
+default_tool() {
+  local d
+  if [ "${PF_GATE_TOOL:-}" = "plasma-fusion update" ] ||
+    [[ ${PF_GATE_TOOL:-} == /* && $PF_GATE_TOOL != *$'\n'* ]]; then
+    REPLY=$PF_GATE_TOOL
+    [[ $REPLY == "$HOME"/* ]] && REPLY="~${REPLY#"$HOME"}"
+    return 0
+  fi
+  if [ -n "${PF_CLI_NAME:-}" ] || [ -f "$ROOT/setup-version" ]; then
+    REPLY="plasma-fusion update"
+    return 0
+  fi
+  for d in "${SYSTEM_DATA[@]}"; do
+    [ -f "$d/plasma-fusion/version" ] && { REPLY="plasma-fusion update"; return 0; }
+  done
+  REPLY="tools/device/fusion-config.sh"
+}
+
 queue_notification() {
   local body='' what=() d j how style=0 live=() navigation=0
   for d in "${UPD_OFF[@]}"; do
@@ -1745,9 +1780,15 @@ queue_notification() {
     fi
     body+="The Plasma Fusion widget style was built for $STYLE_ABI_NAME $STYLE_ABI_BUILT, and $j. "
   fi
-  # The fusion-config.sh that recorded the versions (its path is in the record), if it is still there.
-  how=tools/device/fusion-config.sh
-  [ -n "$TESTED_TOOL" ] && [ -f "$TESTED_TOOL" ] && how=$TESTED_TOOL
+  # The command that recorded the versions (in the record), if usable; else the packaged CLI or
+  # the source-tree script.
+  default_tool
+  how=$REPLY
+  if [ "$TESTED_TOOL" = "plasma-fusion update" ]; then
+    how=$TESTED_TOOL
+  elif [ -n "$TESTED_TOOL" ] && [ -f "$TESTED_TOOL" ]; then
+    how=$TESTED_TOOL
+  fi
   [[ $how == "$HOME"/* ]] && how="~${how#"$HOME"}"
   if [ ${#what[@]} -gt 0 ]; then
     join_and "${what[@]}"
@@ -2124,8 +2165,12 @@ run_deploy() {
         for p in "${PACKAGES[@]}"; do printf 'pkg %s=%s\n' "$p" "${CUR[$p]}"; done
         printf 'lockshell-hash=%s\n' "$lock"
         [ -z "$untested" ] || printf 'untested-series=%s\n' "$untested"
-        # Named in the notification as the way back (fusion-config.sh passes its own path).
-        [[ ${PF_GATE_TOOL:-} == /* && $PF_GATE_TOOL != *$'\n'* ]] && printf 'tool=%s\n' "$PF_GATE_TOOL"
+        # Named in the notification as the way back (fusion-config.sh passes its own path, or
+        # "plasma-fusion update" when run from an installed package).
+        if [ "${PF_GATE_TOOL:-}" = "plasma-fusion update" ] ||
+          [[ ${PF_GATE_TOOL:-} == /* && $PF_GATE_TOOL != *$'\n'* ]]; then
+          printf 'tool=%s\n' "$PF_GATE_TOOL"
+        fi
         printf 'end=1\n'; } >"$GATE/tested.tmp" && mv -fT "$GATE/tested.tmp" "$GATE/tested" ||
         { echo "  login check: could not write $GATE/tested" >&2; return 1; }
       if [ -n "$untested" ]; then
@@ -2186,7 +2231,13 @@ run_status() {
   local r active=()
   echo "Plasma Fusion login check"
   echo "  log:      $LOG"
-  if [ -f "$GATE/tested" ]; then echo "  tested:"; sed 's/^/    /' "$GATE/tested"; else echo "  tested:   no record (run tools/device/fusion-config.sh)"; fi
+  if [ -f "$GATE/tested" ]; then
+    echo "  tested:"
+    sed 's/^/    /' "$GATE/tested"
+  else
+    default_tool
+    echo "  tested:   no record (run $REPLY)"
+  fi
   reload_pending && echo "  user manager reload pending"
   if ! load_recs; then
     echo "  switched off: could not read $GATE/off"
@@ -2220,5 +2271,5 @@ case $MODE in
   notify) run_notify; exit 0 ;;
   status) run_status; exit 0 ;;
   theme) load_ini kdeglobals || exit 1; read_theme; [ "$FUSION" = 1 ]; exit $? ;;
-  *) echo "usage: plasma-fusion-gate.sh [login|check|deploy [--dry-run]|notify|status|theme|navigation-version]" >&2; exit 2 ;;
+  *) echo "usage: plasma-fusion-gate.sh [login|check|deploy [--dry-run]|notify|status|theme|navigation-version|-h|--help]" >&2; exit 2 ;;
 esac

@@ -547,10 +547,27 @@ for SHNAME in "${shells[@]}"; do
   UID_FAKE=0 run "$sh" $FED -- --dry-run
   expect "root is refused" [ "$RC" = 3 ]
   expect "  with the reason" has_out "not as root"
-  # -h prints the header comment down to its last line (the one before the blank line that ends it)
+  # -h / --help prints the usage to stdout (both direct and piped via sh -s --) and exits 0.
   run "$sh" $FED -- -h
   hdr_last=$(awk 'NR > 4 && /^$/ { print prev; exit } { prev = $0 }' "$INSTALLER" | sed 's/^# \{0,1\}//')
   expect "-h prints the whole header" bash -c '[ "$(tail -n 1 <<<"$0")" = "$1" ]' "$OUT" "$hdr_last"
+  direct_help_out=$CASE/direct-help.out direct_help_err=$CASE/direct-help.err
+  piped_help_out=$CASE/piped-help.out piped_help_err=$CASE/piped-help.err
+  piped_h_out=$CASE/piped-h.out piped_h_err=$CASE/piped-h.err
+  env -i HOME="$CASE/home" PATH="$SAFE_BIN" "$sh" "$INSTALLER" --help >"$direct_help_out" 2>"$direct_help_err"
+  direct_rc=$?
+  expect "--help exits 0" [ "$direct_rc" = 0 ]
+  expect "--help prints to stdout with empty stderr" bash -c '[ -s "$0" ] && [ ! -s "$1" ]' "$direct_help_out" "$direct_help_err"
+  expect "--help documents -y and --no-auto" bash -c 'grep -qF -- "-y" "$0" && grep -qF -- "--no-auto" "$0"' "$direct_help_out"
+  env -i HOME="$CASE/home" PATH="$SAFE_BIN" "$sh" -s -- --help <"$INSTALLER" >"$piped_help_out" 2>"$piped_help_err"
+  piped_rc=$?
+  expect "piped --help exits 0" [ "$piped_rc" = 0 ]
+  expect "piped --help prints to stdout with empty stderr" bash -c '[ -s "$0" ] && [ ! -s "$1" ]' "$piped_help_out" "$piped_help_err"
+  expect "piped --help matches direct --help" same_file "$direct_help_out" "$piped_help_out"
+  env -i HOME="$CASE/home" PATH="$SAFE_BIN" "$sh" -s -- -h <"$INSTALLER" >"$piped_h_out" 2>"$piped_h_err"
+  piped_h_rc=$?
+  expect "piped -h exits 0 with empty stderr" bash -c '[ "$0" = 0 ] && [ ! -s "$1" ]' "$piped_h_rc" "$piped_h_err"
+  expect "piped -h matches direct --help" same_file "$direct_help_out" "$piped_h_out"
   # Fedora 44, dry run
   run "$sh" $FED -- --dry-run
   expect "Fedora 44 dry run exits 0" [ "$RC" = 0 ]

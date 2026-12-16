@@ -240,7 +240,16 @@ SESSION_ENV_REL=plasma-workspace/env/plasma-fusion-session.sh
 
 DRY=0 VARIANT='' AUTO='' LAYOUT=auto HOT_CORNER=0 FONTS=0 INSTALL=
 PEN=0 PEN_GARAGE=0 SCREENS=0 SHORTCUTS=auto
-usage() { sed -n '/^#   fusion-config.sh/,/^#   -h/p' "$0" | sed 's/^# \{0,1\}//'; }
+HERE=$(cd "$(dirname "$0")" && pwd)
+usage() {
+  local text
+  text=$(sed -n '/^#   fusion-config.sh/,/^#   -h/p' "$0" | sed 's/^# \{0,1\}//')
+  if [ -n "${PF_CLI_NAME:-}" ]; then
+    printf '%s\n' "${text/fusion-config.sh/$PF_CLI_NAME}"
+  else
+    printf '%s\n' "$text"
+  fi
+}
 while [ $# -gt 0 ]; do
   case $1 in
     --install)
@@ -279,7 +288,6 @@ if [ -z "$AUTO" ]; then
   fi
 fi
 [ "$VARIANT" = light ] && LNF=$LIGHT || LNF=$DARK
-HERE=$(cd "$(dirname "$0")" && pwd)
 
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -3121,6 +3129,26 @@ fi
 
 # ---------- 8. login check ----------
 
+is_packaged_cli() {
+  [ -n "${PF_CLI_NAME:-}" ] && return 0
+  case ${HERE:-} in /usr/* | /run/current-system/sw/*) return 0 ;; esac
+  return 1
+}
+gate_tool_command() {
+  if is_packaged_cli; then
+    printf '%s\n' "plasma-fusion update"
+  else
+    printf '%s/fusion-config.sh\n' "$HERE"
+  fi
+}
+restore_command() { # BACKUP
+  if is_packaged_cli; then
+    printf 'plasma-fusion restore %s\n' "$1"
+  else
+    printf '%s/fusion-restore.sh %s\n' "$(dirname "$0")" "$1"
+  fi
+}
+
 # tools/device/gate/plasma-fusion-gate.sh runs at every login from an env stub (startplasma sources
 # ~/.config/plasma-workspace/env/*.sh before KWin starts). It falls back to Plasma's own lock screen
 # and the Aurorae title bars after a Plasma update until this script records the new versions, and
@@ -3308,9 +3336,10 @@ else
   # off (the compiled decoration; the lock screen came back in section 6).
   NAV_WAS_HELD=0
   if [ "$NAV_EFFECT" = 1 ] && navigation_held; then NAV_WAS_HELD=1; fi
+  gate_tool=$(gate_tool_command)
   if [ "$DRY" = 1 ]; then
-    PF_GATE_TOOL=$HERE/fusion-config.sh PF_GATE_TESTED=$GATE_TESTED bash "$GATE_SRC" deploy --dry-run || note "warning: the login check could not read the installed versions"
-  elif PF_GATE_TOOL=$HERE/fusion-config.sh PF_GATE_TESTED=$GATE_TESTED bash "$GATE_ENGINE" deploy; then
+    PF_GATE_TOOL=$gate_tool PF_GATE_TESTED=$GATE_TESTED bash "$GATE_SRC" deploy --dry-run || note "warning: the login check could not read the installed versions"
+  elif PF_GATE_TOOL=$gate_tool PF_GATE_TESTED=$GATE_TESTED bash "$GATE_ENGINE" deploy; then
     bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
     if [ "$NAV_EFFECT" = 1 ]; then apply_navigation; fi
   else
@@ -3517,7 +3546,7 @@ set_key plasmafusionrc Config FusionConfigVersion "$CONFIG_VERSION"
 if [ ${#UPGRADE_LOG[@]} -gt 0 ]; then
   note "upgrade $PREV_VERSION -> $CONFIG_VERSION: $(printf '%s\n' "${UPGRADE_LOG[@]}" | grep -c '^changed') setting(s) changed, $(printf '%s\n' "${UPGRADE_LOG[@]}" | grep -c '^kept') user value(s) kept ($STATE/config-changes)"
   if [ "$DRY" = 0 ]; then
-    # For the settings page ("What changed"): one line per setting, tab separated:
+    # Upgrade change log: one line per setting, tab separated:
     # status (changed|kept) file group key old new; old "__plasma_fusion_unset__" = not set.
     { printf '# Plasma Fusion configuration upgrade %s -> %s, %s, backup %s\n' "$PREV_VERSION" "$CONFIG_VERSION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$BACKUP"
       printf '%s\n' "${UPGRADE_LOG[@]}"; } >"$STATE/config-changes.tmp" && mv -f "$STATE/config-changes.tmp" "$STATE/config-changes"
@@ -3530,6 +3559,6 @@ else
   echo "$CHANGES" >"$BACKUP/changes"
   # The version these settings came from (plasma-fusion status; the login check's update notice).
   [ -z "$PF_VERSION" ] || { mkdir -p "$STATE" && printf '%s\n' "$PF_VERSION" >"$STATE/setup-version"; }
-  say "Done: $CHANGES change(s). Restore with: $(dirname "$0")/fusion-restore.sh $BACKUP"
+  say "Done: $CHANGES change(s). Restore with: $(restore_command "$BACKUP")"
   say "Log out and back in once so the splash screen, fonts and every application pick up the theme."
 fi
