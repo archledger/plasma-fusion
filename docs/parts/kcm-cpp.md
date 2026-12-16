@@ -5,7 +5,7 @@ page of 1.0.0-3 plus the Plasma Fusion switches that have no page of their own (
 glass, high contrast, reduce motion, dock size, top bar, desktop icons, file drag, battery, tablet)
 and two actions (restore the previous desktop, reset the Plasma Fusion layout). Built as the x86_64
 RPM in the Fedora 44 build container on the ThinkPad and checked in private virtual sessions on the
-ThinkPad (see "Verification, 1.0.0-4"). Not installed (the lead installs it at DEPLOY-1). 1.0.0-3
+ThinkPad (see "Verification, 1.0.0-4"). Not installed (installed at DEPLOY-1). 1.0.0-3
 (reviewed) is installed in the real session since 2026-09-30 01:19Z. Last edited 2026-09-30.
 
 ## What it is
@@ -140,7 +140,7 @@ control is `ChoiceRow`, an action row `ActionRow`). The keys are the plan's regi
 | | (after any of the four script keys) | kglobalaccel `invokeShortcut "Plasma Fusion: Tablet Window Mode"` on `/component/kwin` (the tablet script re-reads its keys; nothing happens without the script) |
 | Start over | Export my settings… (file dialog) | at once, no Apply: a JSON settings file (`src/settingsfile.cpp`; "Settings file" below) with the applied settings of this page (a change not applied yet is not in it; the row says so) and the panels as the Global Theme's `export-layout.js` reads them in plasmashell. Disabled without the shell or without the Global Theme's export and import scripts |
 | | Import settings… (file dialog, confirmation) | at once: a file that is not a Plasma Fusion settings file of this version changes nothing; otherwise its settings are set on the page and applied as Apply does, and its panels take the place of the ones there are (`import-layout.js`), then the widgets get their keys and the panels their glass, top bars and docks as after "Reset Fusion layout" ("Settings file" below). Disabled as Export |
-| | Restore my previous desktop… (confirmation) | `plasma-apply-lookandfeel --apply org.plasmafusion.previous.desktop` at once (the gate lane's "My previous desktop"); automatic light/dark switching goes off with it. The login check switches the Fusion lock screen, title bars and KWin scripts off at the next login. Panels and desktop widgets stay (the confirmation says so; `fusion-restore.sh` is the full undo). Disabled when the package does not exist |
+| | Restore my previous desktop… (confirmation) | `plasma-apply-lookandfeel --apply org.plasmafusion.previous.desktop` at once (the gate lane's "My previous desktop"); automatic light/dark switching goes off with it. The login check switches the Fusion lock screen, title bars and KWin scripts off at the next login. Panels and desktop widgets stay, and the confirmation dialog directs users to `plasma-fusion restore` in a terminal to restore panels, desktop widgets, shortcuts and workspaces too (`fusion-restore.sh` is the full undo). Disabled when the package does not exist |
 | | Reset Fusion layout… (confirmation) | `org.kde.PlasmaShell.loadLookAndFeelDefaultLayout` with the Plasma Fusion Global Theme in use (only the layout: no colours, decoration or fonts are applied). The widgets' global shortcuts are read first; the rebuilt layout's widgets get the key their type had (quick settings Meta+A under owner decision 6, Meta+N before it), and quick settings gets Meta+A when its type had none, the way `fusion-config.sh`'s `ensure_widget_shortcut` does (the pen menu gets Meta+Shift+W only when the old one had it: the setup gives it with `--pen` only; before 0.5.0 the reset gave it to every pen menu): a key still held by a widget of the old layout (an `activate widget N` entry whose widget is gone; old ids are always lower than the new ones) is released with `unregister`, a key another live action holds is left alone and reported, the key is set through the widget and read back. Meta+N for the notification list is a kglobalaccel component of its own (DEVICE-1), not tied to a widget id, so it needs nothing. The widgets' own settings go back to their defaults, as the confirmation says (quick settings' tile order and hidden tiles, its other settings and the keyboard policy among them; the page then reads them from the new widgets); what the page keeps in plasmafusionrc stays. Then the glass level and the top-bar choice are applied to the new panels, extra top bars are removed when Every screen is off, and a running power service is restarted when its tier is not full, so it applies itself to the new widgets. Disabled without a Plasma Fusion Global Theme or without the shell |
 
 With the power service at its critical tier (plasmafusionrc `[Power] Tier=critical` and
@@ -165,7 +165,7 @@ off.
 | `src/shell.cpp` | everything through the Plasma shell (desktop scripting over `evaluateScript`: dock, top bar, panels, glass keys, Folder View, widget keys) and the two actions (restore, layout reset with the widgets' shortcuts) |
 | `src/settingsfile.cpp` | the settings file: Export my settings, Import settings ("Settings file" below) |
 | `src/kcm_p.h` | names and helpers shared by the source files |
-| `src/kcm_plasmafusion.json` | plugin metadata: name "Plasma Fusion", icon `plasmafusion-logo`, `X-KDE-System-Settings-Parent-Category: appearance`, weight 1 (first in Appearance & Style), keywords |
+| `src/kcm_plasmafusion.json` | plugin metadata: name "Plasma Fusion", icon `plasmafusion-logo`, `X-KDE-System-Settings-Parent-Category: appearance`, weight 1 (first in Appearance & Style), search keywords (covering appearance, dock, auto-hide, island, meters, touchpad gestures, lock screen, notifications, launcher, export/import, video wallpaper, app icons, restore and file search) |
 | `src/ui/main.qml` | the page (`KCM.SimpleKCM`) |
 | `src/ui/FusionPalette.qml` | board colours dark / light; accent-dependent ones from the colour scheme |
 | `src/ui/SectionTitle.qml`, `StyleCard.qml`, `Swatch.qml`, `WallpaperPill.qml`, `Segmented.qml`, `ToggleRow.qml` | the board's controls |
@@ -213,11 +213,11 @@ on every Plasma session).
 The spec's QML time stamp (`SOURCE_DATE_EPOCH` from a hash of the sources) includes
 `common/*.qml`, so a changed FusionMetrics gives a new stamp too.
 
-## Install, open, roll back (lead / real session)
+## Install, open, roll back (real session)
 
 1.0.0-3 is installed (2026-09-30 01:19Z). The 1.0.0-4 RPM of KCM-1 is in the `rpm/` directory of
 the KCM-1 build run of 2026-09-30 (the maintainer's records, with `SHA256SUMS`); PKG-1
-builds the final one from the INT-1 commit with `build-rpm.sh`. The lead installs it at DEPLOY-1:
+builds the final one from the INT-1 commit with `build-rpm.sh`. Install at DEPLOY-1:
 
 ```
 sudo dnf install ./plasma-fusion-settings-1.0.0-4.fc44.x86_64.rpm   # upgrades 1.0.0-3
@@ -389,7 +389,7 @@ The builder's checks (1.0.0-1); the review's checks of 1.0.0-3 are under "Review
     back `org.plasmafusion.decoration` (km-7) and `PlasmaFusionLight-Left` (km-8) after the
     switch replaced them.
   - No core dumps from these sessions (`coredumpctl list --since 17:10`; the entries of the same
-    period belong to other agents' sessions and SSH calls: plasma-login greeter, perf-pilot
+    period belong to concurrent test sessions and SSH calls: plasma-login greeter, perf-pilot
     sessions, `kscreen-doctor`, `kstart --help`).
 
 Evidence: the kcm-cpp build run of 2026-09-30 (the maintainer's records):
@@ -401,7 +401,7 @@ Evidence: the kcm-cpp build run of 2026-09-30 (the maintainer's records):
 
 ## Verification, 1.0.0-4
 
-KCM-1 builder `o1km`; the lead took the lane over at 04:31Z and made the final build and runs.
+KCM-1 build `o1km`; maintainer review completed the final build and runs at 04:31Z.
 
 - Build: the x86_64 RPM in the Fedora 44 build container on the ThinkPad (`build-rpm.sh`), 0 compiler
   warnings; rpmlint as 1.0.0-3. Local compile check with the laptop's KF6: 0 warnings. qmllint: only
@@ -426,7 +426,7 @@ KCM-1 builder `o1km`; the lead took the lane over at 04:31Z and made the final b
 - `o1km-c` (`tests/scenario-page.sh`, 1440 x 2400 at 1): the whole page in System Settings and in
   `kcmshell6` (`p01-systemsettings-top.png`, `p02-kcmshell-full.png`). The High Contrast switch is
   disabled there ("not installed"): that stage has no High Contrast scheme yet (STYLE-1).
-- Lead change: after `plasma-apply-colorscheme --accent-color` the module announces the palette
+- Maintainer change: after `plasma-apply-colorscheme --accent-color` the module announces the palette
   change again (KGlobalSettings `notifyChange`, PaletteChanged). The tool's accent path in
   plasma-workspace 6.7.5 announces it before kdeglobals is written (it does not sync; the file is
   written when the tool exits), so plasmashell could read the old accent (BASE-1 found it).
@@ -486,7 +486,7 @@ Defaults test.
 
 1.0.0-4 (KCM-1). Keys the page writes for other parts, and what those parts need to do with them:
 
-- Lead (registry, low): two plasmafusionrc keys are new and belong in the registry (plan section 2,
+- Registry (low): two plasmafusionrc keys are new and belong in the registry (plan section 2,
   `docs/PLAN.md`): `[TopBar] EveryScreen` (bool, default true; "Top bar on every screen", decision
   8, which had no key) and `[TopBar] SolidNextToWindows` (bool, default true; the "Solid next to
   windows" choice while Reduced glass makes the bars opaque, and for bars added later). The page
@@ -557,7 +557,7 @@ Earlier (1.0.0-3), kept for the record:
 - Dock (observation, low): in the virtual sessions the name pill and the magnification stay after
   the pointer jumps off the dock (absolute EIS motion) until it comes back; worth one check with a
   real mouse.
-- Lead: install `plasma-fusion-settings-1.0.0-3` (commands above); the module needs no other
+- Deployment: install `plasma-fusion-settings-1.0.0-3` (commands above); the module needs no other
   change on the device. With the decoration installed, the first visit shows the "Use It" note
   until the Plasma Fusion decoration is chosen (Use It, any window-button choice, Light / Dark, or
   Defaults, then Apply).
@@ -572,7 +572,7 @@ only to the scratch directory). All removed at the end.
 
 Review (2026-09-29, prefixes `rkm-` and `rkm2-`): build scratch `/tmp/pfv-rkm2-build` and virtual
 sessions `/var/tmp/pfv-rkm2-1..5` (removed); the final RPM and its `.sha256` copied to
-`/var/tmp/plasma-fusion-rpms/kcm-cpp/` for the lead (kept). One session (rkm2-1) ran inside an
+`/var/tmp/plasma-fusion-rpms/kcm-cpp/` for deployment (kept). One session (rkm2-1) ran inside an
 unprivileged `bwrap` mount namespace that hid the system-wide decoration plugin from that session
 only. No sudo,
 no install, no input to the real session, no processes of the real session touched.

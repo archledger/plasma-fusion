@@ -1110,7 +1110,8 @@ KCM.SimpleKCM {
         title: i18nc("@title:window", "Restore Your Previous Desktop?")
         subtitle: i18nc("@info",
                         "The colors, icons, fonts, cursor, Plasma style and window decoration you had before Plasma Fusion come back. "
-                        + "Panels and desktop widgets stay as they are. Plasma Fusion's lock screen, title bars and window tools switch off "
+                        + "Panels and desktop widgets stay as they are; to restore panels, desktop widgets, shortcuts and workspaces too, "
+                        + "run plasma-fusion restore in a terminal. Plasma Fusion's lock screen, title bars and window tools switch off "
                         + "at your next login. Choosing Light or Dark here brings Plasma Fusion back.")
         standardButtons: Kirigami.Dialog.Cancel
         customFooterActions: [

@@ -22,26 +22,69 @@
 set -euo pipefail
 
 die() { echo "wallpaper-video: $*" >&2; exit 1; }
+usage() {
+  cat <<'EOF'
+  plasma-fusion wallpaper-video fit FILE [--width W --height H]
+
+  Fit a video to the screen's device pixels and frame rate (capped at 60 fps) into the user's
+  wallpaper cache and print the fitted path. The original file is never modified.
+EOF
+}
 
 cmd=${1:-}
-if [ "$cmd" != fit ]; then
-  sed -n '/^#   plasma-fusion wallpaper-video/,/^#$/p' "$0" | sed 's/^# \{0,1\}//'
-  exit 2
-fi
-shift
+case $cmd in
+  -h|--help|help)
+    usage
+    exit 0 ;;
+  fit)
+    shift ;;
+  '')
+    usage >&2
+    exit 2 ;;
+  *)
+    echo "wallpaper-video: unknown command '$cmd'" >&2
+    usage >&2
+    exit 2 ;;
+esac
 
-[ $# -ge 1 ] || die "usage: plasma-fusion wallpaper-video fit FILE [--width W --height H]"
-src=$1
-shift
+src=""
 width=""
 height=""
 while [ $# -gt 0 ]; do
   case $1 in
-    --width) width=${2:-}; [ -n "$width" ] || die "--width needs a value"; shift 2 ;;
-    --height) height=${2:-}; [ -n "$height" ] || die "--height needs a value"; shift 2 ;;
-    *) die "unknown option '$1'" ;;
+    -h|--help)
+      usage
+      exit 0 ;;
+    --width)
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "wallpaper-video: --width needs a value" >&2; exit 2; }
+      width=$2
+      shift 2 ;;
+    --height)
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "wallpaper-video: --height needs a value" >&2; exit 2; }
+      height=$2
+      shift 2 ;;
+    --)
+      shift
+      [ $# -ge 1 ] || break
+      [ -z "$src" ] || { echo "wallpaper-video: unexpected extra argument '$1'" >&2; exit 2; }
+      src=$1
+      shift
+      [ $# -eq 0 ] || { echo "wallpaper-video: unexpected extra argument '$1'" >&2; exit 2; }
+      ;;
+    -*)
+      echo "wallpaper-video: unknown option '$1'" >&2
+      usage >&2
+      exit 2 ;;
+    *)
+      [ -z "$src" ] || { echo "wallpaper-video: unexpected extra argument '$1'" >&2; exit 2; }
+      src=$1
+      shift ;;
   esac
 done
+if [ -z "$src" ]; then
+  usage >&2
+  exit 2
+fi
 
 [ -f "$src" ] && [ -r "$src" ] || die "'$src' is not a readable file"
 # The cache key holds the absolute path: two files called clip.mp4 in two directories, with the

@@ -25,12 +25,12 @@
 #                           get the shared part only (the compiled parts need a matching build)
 #   NixOS                   prints the flake or module lines; never edits /etc/nixos
 #
-# Options: --yes (no question; needed without a terminal), --dry-run, --package-only (packages only,
-# no setup step: SSH, or for other users), --light, --dark, --auto, --keep-layout, --keep-shortcuts
-# (passed to plasma-fusion setup), --insecure-no-sig (release files: HTTPS and SHA256 only), --full
-# (Fedora, and Arch where offered: the full profile, the KWin fork's own repository),
-# --full-restore (back to stock KWin; the seven packages stay). Exit codes: 0 done or nothing to
-# do, 1 error, 2 usage, 3 refused (nothing changed), 4 declined.
+# Options: --yes, -y (no question; needed without a terminal), --dry-run, --package-only (packages
+# only, no setup step: SSH, or for other users), --light, --dark, --auto, --no-auto, --keep-layout,
+# --keep-shortcuts (passed to plasma-fusion setup), --insecure-no-sig (release files: HTTPS and
+# SHA256 only), --full (Fedora, and Arch where offered: the full profile, the KWin fork's own
+# repository), --full-restore (back to stock KWin; the seven packages stay). Exit codes: 0 done or
+# nothing to do, 1 error, 2 usage, 3 refused (nothing changed), 4 declined.
 #
 # Integrity: dnf and apt check the Copr and PPA signatures; the AUR package builds the signed git tag;
 # release files are checked against SHA256SUMS, whose signature must verify against the pinned key
@@ -2856,6 +2856,50 @@ status() {
   if has plasma-fusion; then plasma-fusion status; fi
 }
 
+usage() {
+  cat <<'EOF'
+Plasma Fusion installer: detects the system, installs the Plasma Fusion packages through its
+channel and runs the per-user setup in your Plasma session (docs/parts/installer.md).
+
+  curl -fsSL https://github.com/archledger/plasma-fusion/releases/latest/download/install.sh | sh
+  ... | sh -s -- update | uninstall | status
+  ... | sh -s -- --dry-run          check everything, print the plan, change nothing
+  ... | sh -s -- --full             Fedora: the full profile - the seven packages with the pinned
+                                   KWin fork from its own Copr repository (ADR 0001); without
+                                   it, a fresh install there asks which profile (Enter: stock).
+                                   Arch, where a release offers it: the same from its signed
+                                   pacman repository, in one pacman -Syu
+  ... | sh -s -- --full-restore     back to stock KWin; the seven packages stay (they run on stock)
+
+Channels:
+  Fedora                  the signed Copr repository archledger/plasma-fusion (dnf)
+  Fedora Atomic           prints the rpm-ostree steps
+  Arch and derivatives    the AUR (yay or paru; otherwise prints the makepkg steps)
+  Ubuntu / Kubuntu        the signed PPA ppa:archledger/plasma-fusion, for the series it builds
+  KDE neon, Debian        the release's .deb packages built for that system, checked against the
+  testing/unstable        signed SHA256SUMS; other Debian-family systems with Plasma 6.7 or later
+                          get the shared part only (the compiled parts need a matching build)
+  NixOS                   prints the flake or module lines; never edits /etc/nixos
+
+Options: --yes, -y (no question; needed without a terminal), --dry-run, --package-only (packages
+only, no setup step: SSH, or for other users), --light, --dark, --auto, --no-auto, --keep-layout,
+--keep-shortcuts (passed to plasma-fusion setup), --insecure-no-sig (release files: HTTPS and
+SHA256 only), --full (Fedora, and Arch where offered: the full profile, the KWin fork's own
+repository), --full-restore (back to stock KWin; the seven packages stay). Exit codes: 0 done or
+nothing to do, 1 error, 2 usage, 3 refused (nothing changed), 4 declined.
+
+Integrity: dnf and apt check the Copr and PPA signatures; the AUR package builds the signed git tag;
+release files are checked against SHA256SUMS, whose signature must verify against the pinned key
+below (a missing signature stops the installer). Safety: it runs as your user and asks for sudo
+for the package step only; it checks everything before it asks (Arch's --full checks its
+repository with sudo once you agree, before it changes anything); it never downgrades the seven
+packages (the full profile does replace Fedora's KWin with the pinned fork build, a downgrade
+while Fedora's is newer, and its plan says so); it installs neither Plasma nor a login screen or
+boot splash; the whole script is one function, so a truncated download does nothing. Read it first:
+  curl -fsSLO https://github.com/archledger/plasma-fusion/releases/latest/download/install.sh
+EOF
+}
+
 main() {
   MODE=install YES=${PLASMA_FUSION_YES:-0} DRY=${PLASMA_FUSION_DRY_RUN:-0} FULL=0 ARCH_FULL_UPDATE=0
   PACKAGE_ONLY=${PLASMA_FUSION_PACKAGE_ONLY:-0} INSECURE=${PLASMA_FUSION_INSECURE_NO_SIG:-0} SETUP_FLAGS=
@@ -2869,7 +2913,7 @@ main() {
       --package-only) PACKAGE_ONLY=1 ;;
       --insecure-no-sig) INSECURE=1 ;;
       --light | --dark | --auto | --no-auto | --keep-layout | --keep-shortcuts) SETUP_FLAGS="$SETUP_FLAGS $1" ;;
-      -h | --help) sed -n '5,43p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' >&2 || say "see docs/parts/installer.md"; exit 0 ;;
+      -h | --help) usage; exit 0 ;;
       *) say "unknown option: $1 (see --help)"; exit 2 ;;
     esac
     shift

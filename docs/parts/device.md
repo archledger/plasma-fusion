@@ -2,7 +2,7 @@
 
 Status: built and tested in private sessions on the ThinkPad against stand-ins for the parts other
 lanes are still building (see Verification; one open item, Meta+N); not run in the real session
-(the lead deploys).
+(manual deployment).
 Last edited 2026-09-30.
 
 Covers PLAN.md (2026-09-30-decisions) DEVICE-1: owner decisions 5, 6 and 8 as they reach an
@@ -42,12 +42,19 @@ to itself (`../share/plasma-fusion`), so the same script serves `/usr` and a Nix
 
 | Command | What |
 |---|---|
-| `plasma-fusion setup [OPTIONS]` | `fusion-config.sh OPTIONS` in the session |
-| `plasma-fusion update` | `fusion-config.sh` without options (keeps the user's choices) |
-| `plasma-fusion status` | version, each compiled part and what it was built against (navigation is compared with the installed KWin, the decoration with the installed KDecoration), the tested Plasma series, the profile (stock, or full with the pinned KWin and its fork tag), the installed KWin version and the capabilities of the KWin running in this session, the version this account was set up with, per-user copies that hide the package, the login check's status |
-| `plasma-fusion restore [OPTIONS]` | `fusion-restore.sh` (by default the state before Plasma Fusion; `--latest`, `--list`) |
+| `plasma-fusion setup [OPTIONS]` | `fusion-config.sh OPTIONS` in the session (passes `PF_CLI_NAME="plasma-fusion setup"`, shows `plasma-fusion setup` in `--help`, records `PF_GATE_TOOL="plasma-fusion update"`, and prints `Restore with: plasma-fusion restore <BACKUP>`) |
+| `plasma-fusion update` | `fusion-config.sh` without options (keeps the user's choices; `-h`/`--help` prints usage and exits 0) |
+| `plasma-fusion status` | version, each compiled part and what it was built against (navigation is compared with the installed KWin, the decoration with the installed KDecoration), the tested Plasma series, the profile (stock, or full with the pinned KWin and its fork tag), the installed KWin version and the capabilities of the KWin running in this session, the version this account was set up with, per-user copies that hide the package, the login screen state, and the full login check status (no line truncation; the login check itself bounds `last runs:` to 8 lines) |
+| `plasma-fusion gate [status\|check]` | inspect the login check without typing script paths: `status` (default) prints the tested record, switched-off parts and recent runs; `check` previews what the next login would do without modifying anything (works outside a Plasma session) |
+| `plasma-fusion restore [OPTIONS]` | `fusion-restore.sh` (by default the state before Plasma Fusion; `--latest`, `--list`, `--dry-run`; `-h`/`--help` and `--list` work outside a session, while `--dry-run` still requires a Plasma session because `fusion-restore.sh` queries plasmashell, kglobalaccel and systemd on the session bus) |
+| `plasma-fusion wallpaper-video fit FILE [--width W --height H]` | fit a video to the screen's device pixels and frame rate (capped at 60 fps) into the user's wallpaper cache (`tools/device/wallpaper-video.sh`); `-h`/`--help` and `fit --help` print usage to stdout and exit 0 |
 | `plasma-fusion drop-user-copy` | moves the per-user copies of the package's files (`items.txt`, from an earlier `--install`) and `~/.local/libexec/plasma-fusion` to `~/.local/state/plasma-fusion/user-copy-<UTC>/` and prints how to put them back; Plasma prefers `~/.local/share`, so without this a package update would not show |
 | `plasma-fusion version` | the package version |
+
+Every `plasma-fusion` subcommand supports `-h`/`--help` (prints usage to stdout, exits 0, never
+mutates files) and rejects unrecognized flags with exit 2 (including `drop-user-copy`, `update`,
+`status`, `gate`, `version`, `setup`, `restore`, and `wallpaper-video`). Covered offline by
+`tools/tests/cli-help-test.sh` (run via `tools/device/tests/help-unit.sh`).
 
 The order of a run: backup, "My previous desktop", install, Global Theme, **layout migration**
 (inside the plasmashell restart the run needs anyway), fonts and cursor (first run only), workspaces,
@@ -85,7 +92,7 @@ So a rerun no longer resets a setting the user changed (before, every run wrote 
 The tooltip delay moves from 600 to 300 ms only where it still reads 600.
 
 On an upgrade (version 1 to 2) the changed and the kept settings are written to
-`~/.local/state/plasma-fusion/config-changes`, for the settings module's "What changed" page:
+`~/.local/state/plasma-fusion/config-changes` as an upgrade log:
 
 ```
 # Plasma Fusion configuration upgrade 1 -> 2, 2026-09-30T04:02:11Z, backup /home/USER/.local/state/plasma-fusion/backup-...
@@ -550,8 +557,8 @@ deploy-<rev>/tools/device/fusion-restore.sh <the backup it printed>
 
 ## Verification
 
-Private sessions on the ThinkPad (1920 x 1200 at 4/3 unless noted), `build/o1dv/`; builder `o1dv`
-until 04:19Z, then the lead (review notes `build/o1dv/REVIEW.md`). Seeds: a clean HEAD stage, stand-ins
+Private sessions on the ThinkPad (1920 x 1200 at 4/3 unless noted), `build/o1dv/`; build `o1dv`
+until 04:19Z, then maintainer review (notes `build/o1dv/REVIEW.md`). Seeds: a clean HEAD stage, stand-ins
 for the parts other lanes are still building (tablet script, powerfx, pen widget and garage,
 ensure-topbars.js), the deployed d4afee8 tools (upgrade path) and these tools.
 

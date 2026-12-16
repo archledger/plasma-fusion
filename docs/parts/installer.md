@@ -439,11 +439,12 @@ so it is tried three times, 15 s apart. The boot splash tools wait for dpkg's lo
 | `install` (default), `update`, `uninstall`, `status` | mode |
 | `--full` | with install: the full profile (Fedora, and Arch, each where the release stamps it; above) |
 | `--full-restore` | back to stock KWin; the seven packages stay (Fedora, and Arch; above) |
-| `--yes` | no question |
+| `--yes`, `-y` | no question |
 | `--dry-run` | checks and plan only |
 | `--package-only` | packages only, no session needed; prints `plasma-fusion setup` for each user |
 | `--light`, `--dark`, `--auto`, `--no-auto`, `--keep-layout`, `--keep-shortcuts` | passed to `plasma-fusion setup` |
 | `--insecure-no-sig` | release files: HTTPS and SHA256 without the signature |
+| `-h`, `--help` | print usage to stdout and exit 0 (embedded heredoc, so `curl ... \| sh -s -- --help` matches a local run) |
 
 The same as environment variables: `PLASMA_FUSION_YES=1`, `PLASMA_FUSION_DRY_RUN=1`,
 `PLASMA_FUSION_PACKAGE_ONLY=1`, `PLASMA_FUSION_INSECURE_NO_SIG=1`.
@@ -554,7 +555,9 @@ later user edits, key deletion, record-last deletion, interrupted cleanup retry 
   (signed `file://` tarball extraction ignoring sibling decoy files, rejecting tampered tarballs,
   unsigned `SHA256SUMS`, `install=` / `install+=` scriptlets, and mismatched `pkgver`, never
   contacting `aur.archlinux.org`) and Arch `--full` exit-3 refusal on a pending `complete=1`
-  restore record, 2026-12-16).
+  restore record, plus embedded `--help`/`-h` checks verifying stdout output (empty stderr),
+  `-y`/`--no-auto` documentation, and identical output when piped via `sh -s -- --help`,
+  2026-12-16).
 The `packages` workflow runs it with ShellCheck, `dash -n` and `busybox sh -n`.
 
 `tools/tests/packages/arch-full-install.sh` runs `--full` on Arch for real, as root in an

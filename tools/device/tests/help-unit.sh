@@ -11,7 +11,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 DEV=$HERE/..
 PASS=0 FAIL=0
-for tool in fusion-config.sh fusion-restore.sh; do
+for tool in fusion-config.sh fusion-restore.sh wallpaper-video.sh gate/plasma-fusion-gate.sh; do
   out=$(bash "$DEV/$tool" --help 2>&1) || { FAIL=$((FAIL + 1)); echo "FAIL $tool --help exits non-zero"; continue; }
   # The usage comment ends before the code: no line of shell code may be in the help.
   if printf '%s\n' "$out" | grep -qE '^(set -euo pipefail|[A-Z_]+=|if |for |while )'; then
@@ -22,5 +22,10 @@ for tool in fusion-config.sh fusion-restore.sh; do
     PASS=$((PASS + 1)); echo "PASS $tool --help prints its usage only ($(printf '%s\n' "$out" | wc -l) lines)"
   fi
 done
+if bash "$HERE/../../tests/cli-help-test.sh"; then
+  PASS=$((PASS + 1)); echo "PASS cli-help-test.sh"
+else
+  FAIL=$((FAIL + 1)); echo "FAIL cli-help-test.sh"
+fi
 echo "help-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

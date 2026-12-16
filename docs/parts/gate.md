@@ -1,8 +1,8 @@
 # Login check (update safety) and switching back
 
 Status: built and tested on the ThinkPad in private sessions (gt-a, gt-ld) and against throw-away
-HOME trees, then reviewed and fixed (see Review); not installed in the real session (the lead
-deploys). Last edited 2026-09-30.
+HOME trees, then reviewed and fixed (see Review); not installed in the real session (pending
+deployment). Last edited 2026-09-30.
 
 Covers ADAPTIVE.md fixes 9 and 10, GAPS.md G14 and G15, test matrix M27 (the adaptive record of
 2026-09-30, the maintainer's records).
@@ -20,7 +20,7 @@ Covers ADAPTIVE.md fixes 9 and 10, GAPS.md G14 and G15, test matrix M27 (the ada
 
 | Path (repository) | Installed as | What |
 |---|---|---|
-| `tools/device/gate/plasma-fusion-gate.sh` | `~/.local/share/plasma-fusion/gate/plasma-fusion-gate.sh` | the check: `login`, `check`, `deploy [--dry-run]`, `navigation-version`, `notify`, `status`, `theme` |
+| `tools/device/gate/plasma-fusion-gate.sh` | `~/.local/share/plasma-fusion/gate/plasma-fusion-gate.sh` | the check: `login`, `check`, `deploy [--dry-run]`, `navigation-version`, `notify`, `status`, `theme`, `-h`/`--help` (prints subcommands to stdout and exits 0 without enabling `set -e`) |
 | (written by `fusion-config.sh`, section 8) | `~/.config/plasma-workspace/env/plasma-fusion-gate.sh` | env stub startplasma sources at login |
 | (same) | `~/.config/systemd/user/plasma-fusion-gate-notify.service` + `xdg-desktop-autostart.target.wants/` link | shows the queued notification once the desktop is up |
 | `tools/device/previous-theme.py` | `~/.local/share/plasma/look-and-feel/org.plasmafusion.previous.desktop/` | "My previous desktop" generator |
@@ -180,9 +180,11 @@ of an update are enforced at every login.
 
 Notification: when the check holds the lock screen or the decoration off because of an update,
 it writes `gate/notify` (summary "Safe mode after a Plasma change", body with the changed versions
-and what the session uses, and the `fusion-config.sh` that recorded the versions as the way back,
-or `tools/device/fusion-config.sh` when that file is gone; for an untested Plasma series and for a
-widget style built for another Qt it names a Plasma Fusion update instead, below). At login it only
+and what the session uses, and the command recorded by `deploy` as the way back — `plasma-fusion
+update` for packaged installs, or the calling `fusion-config.sh` path for source-tree checkouts,
+falling back to `plasma-fusion update` when packaged or `tools/device/fusion-config.sh` otherwise;
+for an untested Plasma series and for a widget style built for another Qt it names a Plasma Fusion
+update instead, below). At login it only
 writes the file; `plasma-fusion-gate-notify.service` (`Type=exec`, `After=graphical-session.target
 plasma-workspace.target`, wanted by `xdg-desktop-autostart.target`, `ConditionPathExists` on that
 file: the same ordering systemd gives XDG autostart units) runs `plasma-fusion-gate.sh notify`,
@@ -434,17 +436,22 @@ in the first quarter second after the service appears can still count as early a
 copy aside.
 
 ```
-~/.local/share/plasma-fusion/gate/plasma-fusion-gate.sh status   # record, switched-off parts, last runs
-~/.local/share/plasma-fusion/gate/plasma-fusion-gate.sh check    # what the next login would do
-tools/device/fusion-config.sh                                    # after checking a Plasma update: record and turn back on
+plasma-fusion gate status                                        # record, switched-off parts, last runs
+plasma-fusion gate check                                         # what the next login would do
+plasma-fusion update                                             # after checking a Plasma update: record and turn back on
+~/.local/share/plasma-fusion/gate/plasma-fusion-gate.sh status   # direct script invocation (also supports --help)
+~/.local/share/plasma-fusion/gate/plasma-fusion-gate.sh check    # direct read-only preview
+tools/device/fusion-config.sh                                    # source-tree checkout equivalent of plasma-fusion update
 plasma-apply-lookandfeel -a org.plasmafusion.previous.desktop    # My previous desktop
 ```
 
 Test hooks (never set in a real session): `PF_GATE_FAKE_VERSIONS="kwin=6.8.0 kscreenlocker=6.8.0"`
 replaces installed versions in memory (never cached); `PF_GATE_RPM` names the rpm program;
 `PF_GATE_ROOT` is put in front of the package databases' paths and the Nix system profile.
-`fusion-config.sh` passes `PF_GATE_TOOL` (its own absolute path) to `deploy`, which stores it in the
-record for the notification.
+`fusion-config.sh` passes `PF_GATE_TOOL` (`plasma-fusion update` when run from a package or via
+`plasma-fusion`, else its own absolute path) to `deploy`, which stores it in the record for the
+notification. When no record exists yet, `status` advises `plasma-fusion update` on packaged
+installs (or the active `PF_GATE_TOOL`) and `tools/device/fusion-config.sh` in dev checkouts.
 
 ## Rollback
 
@@ -514,15 +521,15 @@ records).
     `org.plasmafusion.decoration` again with the drop-in back and no records; another login changes
     nothing; `fusion-restore.sh` gives back exactly the seed's values (Breeze Dark, user font) and
     removes the check, keeping its log and "My previous desktop".
-  - gt-ld: the lead's `scen-ld1.sh` unchanged with HEAD's tools as old and these as new: effective
-    fonts, cursor and theme identical to the lead's ld1 at all 8 steps; the check installed at the
+  - gt-ld: the reference `scen-ld1.sh` unchanged with HEAD's tools as old and these as new: effective
+    fonts, cursor and theme identical to the reference ld1 at all 8 steps; the check installed at the
     upgrade, unchanged on reruns, kept by `restore --latest`, next login "no change".
   - `systemd-analyze --user verify` of the generated unit (offline): clean. `coredumpctl`: none.
-- Timing (M27 / fix 9), ThinkPad, 21 runs each. With one other agent's session running (load
+- Timing (M27 / fix 9), ThinkPad, 21 runs each. With one concurrent test session running (load
   0.6): a login with the lock screen and the compiled decoration on, versions cached, median 15 ms
   wall (bash start included) and 13 ms inside the check; first login after an rpm transaction
   (runs `rpm -q`) 40 ms; a login that switches off 32 ms, one that turns back on 30 ms. With
-  another agent's performance session running: 23 / 20 ms, 59 ms, 50 ms, 41 ms. The stub adds
+  a concurrent performance test session running: 23 / 20 ms, 59 ms, 50 ms, 41 ms. The stub adds
   6-13 ms to startplasma's env-script step when nothing is on (11 interleaved runs with and
   without it; Fedora's own env scripts take 55-80 ms). Always exits 0; a hung check is cut at 4-5 s.
 
@@ -564,10 +571,10 @@ Re-verified with the fixed code (ThinkPad unless noted):
   kwin/kscreenlocker 6.8.0, phase 2 (Aurorae from kdedefaults, drop-in aside, notification shown
   with the recorded path, second login no change), matching login, phase 3 (compiled decoration and
   drop-in back, no records, fusion-restore.sh: every seed value back, cfg-0 = cfg-7): 43 PASS,
-  0 FAIL. The lead's `scen-ld1.sh` A/B: HEAD's tools as new (rgt-ld0) and these tools (rgt-ld) give
+  0 FAIL. The reference `scen-ld1.sh` A/B: HEAD's tools as new (rgt-ld0) and these tools (rgt-ld) give
   identical `state.txt` at all 8 steps; "My previous desktop" made at the upgrade has no Plasma
   Fusion value; the check survives `restore --latest` and the next login reports no change.
-- Timing, ThinkPad, real rpm, with another agent's session running (load 0.9-1.3): match path
+- Timing, ThinkPad, real rpm, with a concurrent test session running (load 0.9-1.3): match path
   median 24 ms wall (max 29, n=31); first login after an rpm transaction 52 ms; switching off
   46 ms; turning back on 45 ms (n=11 each). Builder's and reviewed engine interleaved: 24 vs 25 ms.
   The stub costs about 8 ms in startplasma's env-script step (11 interleaved runs, 61 vs 53 ms). A
@@ -618,9 +625,9 @@ Still open (not fixed):
   and `install -m 0644 tools/device/previous-theme.py "$dest/plasma-fusion/tools/device/"`
   (`fusion-config.sh` runs it with `python3`; `tools/device/tests/` stays out). `%files` already
   covers `%{_datadir}/plasma-fusion/tools/`.
-- Lead: after a Plasma or Qt update, check the session (lock screen, decoration) and run
-  `fusion-config.sh` to record the new versions; until then the device stays in safe mode
-  (decision D17).
+- Maintainer: after a Plasma or Qt update, check the session (lock screen, decoration) and run
+  `plasma-fusion update` (or `fusion-config.sh`) to record the new versions; until then the device
+  stays in safe mode (decision D17).
 
 ## Navigation effect
 
@@ -831,7 +838,7 @@ sid run with several binaries per source package (`kwin-common`, `kwin-data`, `k
 source version 6.7.4, and `kwin-common` or `kwin-wayland` left at 6.3.6 both record
 `kwin 6.3.6,6.7.4`. Containers removed.
 
-NixOS, from archhost's real system closure (`nix-store --query --requisites
+NixOS, from a real NixOS system closure (`nix-store --query --requisites
 /run/current-system/sw`, read-only: 1,355 store paths, Plasma 6.6.6, Qt 6.11.2 and Qt 5.15.19 with
 their `-bin` and `-only-plugins-qml` outputs) printed by a fake `nix-store`, 2026-10-02: `deploy`
 records `qtbase=6.11.2` and `qtdeclarative=6.11.2`; the same closure with the Qt 5 paths first and
