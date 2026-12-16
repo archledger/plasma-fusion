@@ -17,6 +17,55 @@ PASS=0 FAIL=0
 ok() { PASS=$((PASS + 1)); echo "PASS $*"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $*"; }
 
+# ---------- isolated host-utility PATH ----------
+# Offline installer tests must never resolve host-installed AUR helpers (yay, paru, ...), package
+# managers, privilege/system mutators, compilers, or plasma-fusion from /usr/bin:/bin. Build a
+# directory containing only explicitly allowlisted POSIX/core utilities; everything else exists in a
+# case only when listed in run()'s fake-tool arguments.
+DEFAULT_HOST_PATH="/usr/bin:/bin${PATH:+:$PATH}"
+resolve_host_bin() { # NAME
+  local p
+  p=$(PATH="$DEFAULT_HOST_PATH" type -P "$1" 2>/dev/null) || {
+    echo "FAIL installer test harness requires '$1' on PATH" >&2
+    exit 1
+  }
+  case $p in /*) ;; *) p=$PWD/$p ;; esac
+  printf '%s\n' "$p"
+}
+SETSID=$(resolve_host_bin setsid)
+REAL_GPG=$(resolve_host_bin gpg)
+REAL_ID=$(resolve_host_bin id)
+
+SAFE_REQUIRED_UTILS=(
+  sh awk basename cat chmod chown cp curl cut dirname env false find gpg grep gzip head ln ls
+  mkdir mktemp mv paste printf rm sed sha256sum sleep sort stat tail tar tee test touch tr true
+  uname wc
+)
+SAFE_OPTIONAL_UTILS=(bsdtar date echo nproc realpath '[')
+build_safe_bin() { # DEST SEARCH_PATH STRICT(1|0)
+  local dest=$1 search=$2 strict=${3:-1} u p
+  rm -rf "$dest" && mkdir -p "$dest"
+  [ -n "$search" ] || return 0
+  for u in "${SAFE_REQUIRED_UTILS[@]}"; do
+    if p=$(PATH="$search" type -P "$u" 2>/dev/null); then
+      case $p in /*) ;; *) p=$PWD/$p ;; esac
+      ln -s "$p" "$dest/$u"
+    elif [ "$strict" = 1 ]; then
+      echo "FAIL installer test harness requires '$u' in $search" >&2
+      exit 1
+    fi
+  done
+  for u in "${SAFE_OPTIONAL_UTILS[@]}"; do
+    if p=$(PATH="$search" type -P "$u" 2>/dev/null); then
+      case $p in /*) ;; *) p=$PWD/$p ;; esac
+      ln -s "$p" "$dest/$u"
+    fi
+  done
+}
+INIT_FAKE_PATH_TAIL=${FAKE_PATH_TAIL:-}
+SAFE_BIN=$BASE/safe-bin
+build_safe_bin "$SAFE_BIN" "${INIT_FAKE_PATH_TAIL:-$DEFAULT_HOST_PATH}" 1
+
 # ---------- fakes ----------
 LIB=$BASE/lib
 mkdir -p "$LIB"
@@ -229,12 +278,12 @@ fake gpg 'if [ -n "${FAKE_GPG_MODE:-}" ] && case " $* " in *" --list-keys "*) tr
         printf "fpr:::::::::%s:\n" "$FAKE_GPG_PRESENT_FP"
         exit 0
       fi
-      exec /usr/bin/gpg "$@"
+      exec "'"$REAL_GPG"'" "$@"
     fi
     exit 1
   fi
 fi
-exec /usr/bin/gpg "$@"'
+exec "'"$REAL_GPG"'" "$@"'
 fake dpkg-query "$LOGLINE
 for a; do n=\$a; done; set -- \"\$n\"; $LOOKUP
 [ -n \"\$v\" ] || exit 1
@@ -316,7 +365,7 @@ fake makepkg "$LOGLINE
 $INSTALLS"
 fake busctl "$LOGLINE
 [ -n \"\${FAKE_KWIN_RUNNING:-}\" ] && echo \"s \\\"KWin version: \$FAKE_KWIN_RUNNING\\\\nQt Version: 6.11.2\\\"\""
-fake id "[ \"\$1\" = -u ] && { echo \"\${FAKE_UID:-1000}\"; exit 0; }; exec /usr/bin/id \"\$@\""
+fake id "[ \"\$1\" = -u ] && { echo \"\${FAKE_UID:-1000}\"; exit 0; }; exec \"$REAL_ID\" \"\$@\""
 
 # ---------- a fake release, signed with a throwaway key ----------
 export GNUPGHOME=$BASE/gnupg
@@ -370,7 +419,7 @@ osr() { # ID ID_LIKE VERSION_ID CODENAME PRETTY
 }
 # run SHELL NAME TOOLS... -- ARGS...: the installer in a fresh fake world; sets RC, OUT, LOG.
 run() {
-  local sh=$1 tools=() t
+  local sh=$1 tools=() t tail_bin=$SAFE_BIN
   shift
   while [ "$1" != -- ]; do tools+=("$1"); shift; done
   shift
@@ -381,7 +430,11 @@ run() {
   case " ${VERSIONS:-} " in *" plasma-fusion="*) FAKE_BIN=$FB FAKE_LOG=$CASE/log sh -c "$INSTALLS" ;; esac
   : >"$CASE/log"
   rm -f "$CASE/log.updates" "$CASE/log.gpg" "$CASE/log.stopped"
-  OUT=$(env -i HOME="$CASE/home" PATH="$FB:${FAKE_PATH_TAIL:-/usr/bin:/bin}" FAKE_BIN="$FB" FAKE_LOG="$CASE/log" FAKE_ROOT="$CASE/root" \
+  if [ -n "${FAKE_PATH_TAIL:-}" ] && [ "$FAKE_PATH_TAIL" != "$INIT_FAKE_PATH_TAIL" ]; then
+    tail_bin=$CASE/tail-bin
+    build_safe_bin "$tail_bin" "$FAKE_PATH_TAIL" 0
+  fi
+  OUT=$(env -i HOME="$CASE/home" PATH="$FB:$tail_bin" FAKE_BIN="$FB" FAKE_LOG="$CASE/log" FAKE_ROOT="$CASE/root" \
     FAKE_VERSIONS="${VERSIONS:-}" FAKE_FEDORA="${FEDORA:-}" FAKE_KWIN_RUNNING="${KWIN_RUNNING:-}" FAKE_APT_SIM="${APT_SIM:-}" FAKE_APT_SIM_RC="${APT_SIM_RC:-0}" FAKE_APT_SIM_ERR="${APT_SIM_ERR:-}" \
     FAKE_LOCKS="${LOCKS:-}" FAKE_KWIN_FULL="${KWIN_FULL:-}" FAKE_KWIN_STOCK="${KWIN_STOCK:-}" FAKE_PROVIDES="${PROVIDES:-}" \
     FAKE_APT_UPDATE_FAILS="${APT_UPDATE_FAILS:-0}" \
@@ -390,7 +443,7 @@ run() {
     ${DEV:+PLASMA_FUSION_DEV=1 PLASMA_FUSION_DEV_VERSION=$V PLASMA_FUSION_DEV_ROOT=$CASE/root} \
     ${DEV:+PLASMA_FUSION_DEV_KEY=${KEYFILE:-$BASE/test-key.asc} PLASMA_FUSION_DEV_KEY_FP=${KEYFP:-$TEST_FP}} \
     ${RELEASE:+PLASMA_FUSION_DEV_RELEASE_BASE=file://$RELEASE} ${EXTRA_ENV:-} \
-    setsid --wait "$sh" "${SCRIPT:-$INSTALLER}" "$@" 2>&1 </dev/null)
+    "$SETSID" --wait "$sh" "${SCRIPT:-$INSTALLER}" "$@" 2>&1 </dev/null)
   RC=$?
   LOG=$(cat "$CASE/log")
 }
@@ -1546,24 +1599,15 @@ EOF
     run "$sh" $AUR chroot -- --full-restore --yes
   expect "clean chroot pacman CacheDir uses /var/tmp/pf-arch-chroot.*/var/cache/pacman/pkg/" \
     bash -c 'grep -qE "^chroot-cachedir /var/tmp/pf-arch-chroot\.[^/]+/var/cache/pacman/pkg/$" <<<"$0"' "$LOG"
-  mkdir -p "$CASE/no-cc-bin"
-  rm -f "$CASE/no-cc-bin"/*
-  for _ub in /usr/bin/* /bin/*; do
-    [ -e "$_ub" ] || continue
-    _bn=${_ub##*/}
-    [ "$_bn" != cc ] && [ "$_bn" != gcc ] || continue
-    [ -e "$CASE/no-cc-bin/$_bn" ] || ln -s "$_ub" "$CASE/no-cc-bin/$_bn"
-  done
   printf 'int main(void){return 0;}\n' >"$CASE/dummy-restore.c"
   plant_arch_conf plasma-fusion-full
   plant_arch_rec plasma-fusion-full "$TEST_FP"
   SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
-    FAKE_PATH_TAIL="$CASE/no-cc-bin" \
     EXTRA_ENV="FAKE_PACMAN_SY_LOG_CONF=1 PLASMA_FUSION_DEV_ARCH_RESTORE_SRC=$CASE/dummy-restore.c" \
     run "$sh" $AUR -- uninstall --package-only --yes
   expect "minimal compiler chroot pacman CacheDir uses /var/tmp/pf-arch-chroot.*/var/cache/pacman/pkg/" \
     bash -c 'grep -qE "^chroot-cachedir /var/tmp/pf-arch-chroot\.[^/]+/var/cache/pacman/pkg/$" <<<"$0"' "$LOG"
-  rm -rf "$CASE/aur-cache-test" "$CASE/no-cc-bin" "$CASE/dummy-restore.c"
+  rm -rf "$CASE/aur-cache-test" "$CASE/dummy-restore.c"
 
   # Stage 2: Step 5 concurrent pacman.conf edit, Server mismatch, sync DB rm failure, and gpg inspection errors preserve full-restore.txt.
   plant_arch_conf plasma-fusion-full
@@ -1643,14 +1687,6 @@ EOF
   rm -f "$CASE/archconf.before_pcfail"
 
   # Stage 2: pgrep runtime failure and missing pgrep fail closed (exit 3, never treat as stopped).
-  mkdir -p "$CASE/no-pgrep-bin"
-  rm -f "$CASE/no-pgrep-bin"/*
-  for _ub in /usr/bin/* /bin/*; do
-    [ -e "$_ub" ] || continue
-    _bn=${_ub##*/}
-    [ "$_bn" != pgrep ] || continue
-    [ -e "$CASE/no-pgrep-bin/$_bn" ] || ln -s "$_ub" "$CASE/no-pgrep-bin/$_bn"
-  done
   plant_arch_conf plasma-fusion-full
   plant_arch_rec plasma-fusion-full "$TEST_FP"
   SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
@@ -1667,20 +1703,17 @@ EOF
   expect "  without invoking pf-arch-restore" bash -c '! grep -q "^pf-arch-restore " <<<"$0"' "$LOG"
 
   SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
-    FAKE_PATH_TAIL="$CASE/no-pgrep-bin" \
     EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" run "$sh" pacman pacman-conf pacman-key vercmp systemctl loginctl gpg sudo yay busctl id -- --full-restore --yes
   expect "missing pgrep with WAYLAND_DISPLAY refuses exit 3 before consent" \
     bash -c '[ "$1" = 3 ] && grep -qF "pgrep" <<<"$0"' "$OUT" "$RC"
   expect "  without calling sudo" no_change
 
   SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
-    FAKE_PATH_TAIL="$CASE/no-pgrep-bin" \
     EXTRA_ENV="PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper" \
     run "$sh" pacman pacman-conf pacman-key vercmp systemctl loginctl gpg sudo yay busctl id -- --full-restore --yes
   expect "missing pgrep in TTY mode refuses exit 3 in arch_check_restore_prereqs" \
     bash -c '[ "$1" = 3 ] && grep -qF "pgrep is missing" <<<"$0"' "$OUT" "$RC"
   expect "  before build hook or pf-arch-restore" bash -c '! grep -qE "^(build-hook|pf-arch-restore) " <<<"$0"' "$LOG"
-  rm -rf "$CASE/no-pgrep-bin"
 
   # Stage 2: stuck display manager or getty@tty1.service after systemctl stop refuses exit 3 naming already-stopped units (without claiming "Nothing was changed.").
   plant_arch_conf plasma-fusion-full
@@ -2115,6 +2148,94 @@ EOF
     if [ "$cut" -ge "$((size / 2))" ] && has_out "Plasma Fusion $V installer"; then ran=1; fi
   done
   expect "a truncated download runs nothing" [ "$ran" = 0 ]
+
+  # PATH isolation (#321): unlisted host AUR helpers, package managers, privilege/system mutators,
+  # compilers, and plasma-fusion must never resolve or execute from the fallback PATH.
+  HOST_MUTATORS=(
+    yay paru makepkg pacman pacman-conf pacman-key vercmp dnf dnf5 rpm rpm-ostree
+    apt-get apt-cache add-apt-repository dpkg dpkg-query dpkg-deb sudo pkexec
+    systemctl loginctl busctl flatpak nix-store nix-env nixos-rebuild
+    plasma-fusion pgrep ps cc gcc chroot systemd-nspawn unshare getent
+  )
+  POISON_BIN=$CASE/poison-host-bin
+  POISON_PARU_BIN=$CASE/poison-paru-bin
+  NOCURL_BIN=$CASE/no-curl-bin
+  POISON_LOG=$CASE/poison.log
+  rm -rf "$POISON_BIN" "$POISON_PARU_BIN" "$NOCURL_BIN" "$POISON_LOG" "$CASE/probe-omitted.sh"
+  mkdir -p "$POISON_BIN" "$POISON_PARU_BIN" "$NOCURL_BIN"
+  for _sb in "$SAFE_BIN"/*; do
+    [ -e "$_sb" ] || continue
+    _bn=${_sb##*/}
+    ln -s "$_sb" "$POISON_BIN/$_bn"
+    ln -s "$_sb" "$POISON_PARU_BIN/$_bn"
+    [ "$_bn" = curl ] || ln -s "$_sb" "$NOCURL_BIN/$_bn"
+  done
+  for _m in "${HOST_MUTATORS[@]}"; do
+    printf '#!/bin/sh\nprintf "%%s %%s\\n" %s "$*" >>"%s"\nexit 99\n' "$_m" "$POISON_LOG" >"$POISON_BIN/$_m"
+    chmod +x "$POISON_BIN/$_m"
+  done
+  cp "$POISON_BIN/paru" "$POISON_PARU_BIN/paru"
+  cp "$POISON_BIN/yay" "$NOCURL_BIN/yay"
+
+  : >"$POISON_LOG"
+  osr endeavouros arch "" "" "EndeavourOS"
+  FAKE_PATH_TAIL="$POISON_BIN" run "$sh" pacman sudo busctl id -- --yes
+  expect "PATH isolation: Arch derivative without helper ignores host yay/paru" has_out "makepkg -si"
+  expect "  exiting 3 without invoking any host sentinel" bash -c '[ "$1" = 3 ] && [ ! -s "$0" ]' "$POISON_LOG" "$RC"
+
+  : >"$POISON_LOG"
+  osr arch "" "" "" "Arch Linux"
+  FAKE_PATH_TAIL="$POISON_PARU_BIN" run "$sh" pacman sudo busctl id -- --yes
+  expect "PATH isolation: Arch without helper ignores host paru" has_out "makepkg -si"
+  expect "  exiting 3 without invoking host paru" bash -c '[ "$1" = 3 ] && [ ! -s "$0" ]' "$POISON_LOG" "$RC"
+
+  : >"$POISON_LOG"
+  osr fedora "" 44 "" "Fedora Linux 44"
+  FAKE_PATH_TAIL="$POISON_BIN" run "$sh" $FED -- status
+  expect "PATH isolation: status without plasma-fusion does not invoke host plasma-fusion" \
+    bash -c '[ "$1" = 0 ] && grep -qF "profile: stock" <<<"$2" && [ ! -s "$0" ]' "$POISON_LOG" "$RC" "$OUT"
+
+  : >"$POISON_LOG"
+  osr ubuntu debian 26.10 stonking "Ubuntu 26.10"
+  VERSIONS="$P675 plasma-fusion=0.2.0" FAKE_PATH_TAIL="$POISON_BIN" run "$sh" $DEB -- uninstall --yes --package-only
+  expect "PATH isolation: Debian-family uninstall does not invoke host rpm or getent" \
+    bash -c '[ "$1" = 0 ] && [ ! -s "$0" ]' "$POISON_LOG" "$RC"
+
+  : >"$POISON_LOG"
+  osr arch "" "" "" "Arch Linux"
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 FAKE_PATH_TAIL="$POISON_BIN" \
+    EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" \
+    run "$sh" pacman pacman-conf pacman-key vercmp systemctl loginctl gpg sudo yay busctl id -- --full-restore --yes
+  expect "PATH isolation: missing pgrep refuses even when fallback PATH carries pgrep" \
+    bash -c '[ "$1" = 3 ] && grep -qF "pgrep" <<<"$2" && [ ! -s "$0" ]' "$POISON_LOG" "$RC" "$OUT"
+
+  cat >"$CASE/probe-omitted.sh" <<EOF
+#!/bin/sh
+leaked=0
+for cmd in ${HOST_MUTATORS[*]}; do
+  if p=\$(command -v "\$cmd" 2>/dev/null); then
+    printf 'LEAKED %s=%s\n' "\$cmd" "\$p"
+    leaked=1
+  fi
+done
+exit "\$leaked"
+EOF
+  chmod +x "$CASE/probe-omitted.sh"
+  SCRIPT="$CASE/probe-omitted.sh" FAKE_PATH_TAIL="$POISON_BIN" run "$sh" id --
+  expect "PATH isolation: no unlisted mutator in FAKE_PATH_TAIL resolves via command -v" [ "$RC" = 0 ]
+  SCRIPT="$CASE/probe-omitted.sh" run "$sh" id --
+  expect "PATH isolation: default host PATH leaks no unlisted mutator via command -v" [ "$RC" = 0 ]
+
+  : >"$POISON_LOG"
+  osr fedora "" 44 "" "Fedora Linux 44"
+  FAKE_PATH_TAIL="$NOCURL_BIN" run "$sh" $FED -- --dry-run
+  expect "PATH isolation: FAKE_PATH_TAIL still narrows allowlisted utilities (e.g. omitting curl)" \
+    bash -c '[ "$1" = 1 ] && grep -qF "needs curl" <<<"$2" && [ ! -s "$0" ]' "$POISON_LOG" "$RC" "$OUT"
+
+  rm -rf "$POISON_BIN" "$POISON_PARU_BIN" "$NOCURL_BIN" "$POISON_LOG" "$CASE/probe-omitted.sh" \
+    "$CASE/root/var/lib/plasma-fusion" "$CASE/root/etc/pacman.conf" "$CASE/root/etc/pacman.d"
 done
 
 echo "== $PASS passed, $FAIL failed"
