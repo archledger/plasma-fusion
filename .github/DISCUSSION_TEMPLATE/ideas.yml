@@ -12,9 +12,9 @@ body:
         [SECURITY.md](https://github.com/archledger/plasma-fusion/blob/main/SECURITY.md)).
 
 
-        Use **Ideas & Feedback** for feature proposals, UX refinements, and
-        design discussion before opening an issue or pull request. Visual
-        changes in Plasma Fusion follow the design boards in `design/`.
+        Use **Ideas** for feature proposals, UX refinements, and design
+        discussion before opening an issue or pull request. Visual changes in
+        Plasma Fusion follow the design boards in `design/`.
   - type: textarea
     id: problem
     attributes:

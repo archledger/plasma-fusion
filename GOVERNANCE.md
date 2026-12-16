@@ -74,7 +74,9 @@ losing one person.
    - admin rights: on a personal account only the owner has them, so this needs the repository in
      a GitHub organization with both people as owners;
    - their own signing key for releases and tags, published alongside the current release signing
-     key (`.github/release-signing-key.asc`) so signed releases can continue uninterrupted.
+     key (`.github/release-signing-key.asc`), with the pinned signing fingerprint in
+     `scripts/install.sh` and `validpgpkeys` in `packaging/arch/PKGBUILD` updated before the
+     successor signs any release.
 2. **A GitHub successor** for the `archledger` account (account settings, "Successor settings").
    A successor can archive or transfer the account's public repositories after GitHub's deceased
    user process, which takes 7 to 21 days; it is a fallback, not a replacement for item 1.

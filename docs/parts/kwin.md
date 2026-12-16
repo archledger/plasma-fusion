@@ -1674,10 +1674,12 @@ dark and light evidence runs after the fixes, the edge cases, board side-by-side
 evidence files `screenshots/light/10-switcher.png` and `11-switcher-all-workspaces.png` show the
 white-out that is fixed now.
 
-Re-run: `STAGE=$PWD/build/rkw/home tools/build.sh && packages/kwin/tests/vsession/make-seed.sh
-build/rkw/home build/rkw/seed-dark dark && tools/vsession/remote.sh rkw-3
-packages/kwin/tests/vsession/scenario-review.sh build/rkw/seed-dark 1440x900 230`, then
-`ssh "${PFV_HOST:-<test-host>}" journalctl --user _PID=$(cat vsession-out/rkw-3/kwin.pid) -o cat`.
+Re-run (set `export PFV_HOST=<your-test-host>` first so the seed, session and journal commands
+target the same host): `STAGE=$PWD/build/rkw/home tools/build.sh &&
+packages/kwin/tests/vsession/make-seed.sh build/rkw/home build/rkw/seed-dark dark &&
+tools/vsession/remote.sh rkw-3 packages/kwin/tests/vsession/scenario-review.sh
+build/rkw/seed-dark 1440x900 230`, then
+`ssh "${PFV_HOST:?set PFV_HOST}" journalctl --user _PID=$(cat vsession-out/rkw-3/kwin.pid) -o cat`.
 
 ## Polish (2026-09-29)
 
