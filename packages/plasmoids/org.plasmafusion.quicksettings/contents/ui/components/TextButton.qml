@@ -197,7 +197,8 @@ T.AbstractButton {
                 color: button.textColor
                 px: button.fontSize
                 font.weight: button.fontWeight
-                width: Math.min(implicitWidth, button.width - 2 * button.sidePadding - (button.iconPath.length > 0 ? button.metrics.px(20) : 0))
+                width: Math.max(0, Math.min(implicitWidth, button.width - 2 * button.sidePadding
+                                            - (button.iconPath.length > 0 ? button.metrics.px(20) : 0)))
             }
         }
     }

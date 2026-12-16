@@ -180,9 +180,11 @@ ColumnLayout {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         spacing: 0
                         FText {
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             pal: page.pal
                             metrics: page.metrics
                             text: activeCard.model.ItemUniqueName || activeCard.model.Ssid || ""
@@ -191,6 +193,7 @@ ColumnLayout {
                         }
                         FText {
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             pal: page.pal
                             metrics: page.metrics
                             color: page.pal.activeCardText
@@ -213,6 +216,7 @@ ColumnLayout {
                         }
                     }
                     TextButton {
+                        Layout.maximumWidth: cardColumn.width
                         pal: page.pal
                         metrics: page.metrics
                         targetHeight: page.metrics.px(28)
@@ -222,9 +226,9 @@ ColumnLayout {
                         onClicked: page.backend.net.deactivate(activeCard.model.ConnectionPath, activeCard.model.DevicePath)
                     }
                 }
-                Row {
+                Flow {
                     Layout.fillWidth: true
-                    leftPadding: activeGlyph.width + page.metrics.px(10)
+                    Layout.leftMargin: activeGlyph.width + page.metrics.px(10)
                     spacing: page.metrics.px(18)
                     visible: activeCard.connected
                     FText {
@@ -693,6 +697,7 @@ ColumnLayout {
         spacing: page.metrics.px(8)
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             spacing: 0
             FText {
                 Layout.fillWidth: true
@@ -758,9 +763,11 @@ ColumnLayout {
             spacing: page.metrics.px(8)
             ColumnLayout {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 spacing: 0
                 FText {
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     pal: page.pal
                     metrics: page.metrics
                     text: i18nc("@title", "Wi‑Fi hotspot")
@@ -768,6 +775,7 @@ ColumnLayout {
                 }
                 FText {
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     pal: page.pal
                     metrics: page.metrics
                     px: 11.5
@@ -778,6 +786,7 @@ ColumnLayout {
                 }
             }
             TextButton {
+                Layout.maximumWidth: page.width
                 pal: page.pal
                 metrics: page.metrics
                 primary: !page.backend.net.hotspotActive
@@ -804,6 +813,7 @@ ColumnLayout {
             spacing: page.metrics.px(8)
             FText {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 pal: page.pal
                 metrics: page.metrics
                 textFormat: Text.PlainText
@@ -811,6 +821,7 @@ ColumnLayout {
                             hotspotBox.revealed ? hotspotBox.shownPassword : "••••••••")
             }
             TextButton {
+                Layout.maximumWidth: page.width
                 pal: page.pal
                 metrics: page.metrics
                 targetHeight: page.metrics.px(30)
@@ -824,6 +835,7 @@ ColumnLayout {
         }
         TextButton {
             visible: !page.backend.net.hotspotActive && !hotspotBox.editing
+            Layout.maximumWidth: page.width
             pal: page.pal
             metrics: page.metrics
             targetHeight: page.metrics.px(30)
@@ -864,12 +876,24 @@ ColumnLayout {
         Layout.preferredHeight: 1
         color: page.pal.overlay(0.08)
     }
-    RowLayout {
+    GridLayout {
+        id: footer
         Layout.fillWidth: true
-        spacing: page.metrics.px(8)
+        Layout.minimumWidth: 0
+        readonly property bool stacked: hiddenButton.visible
+            && hiddenButton.implicitWidth + settingsButton.implicitWidth + 2 * columnSpacing > page.width
+        columns: stacked ? 2 : 3
+        columnSpacing: page.metrics.px(8)
+        rowSpacing: page.metrics.px(6)
 
         TextButton {
+            id: hiddenButton
             visible: page.backend.net.wifiDevice
+            Layout.row: 0
+            Layout.column: 0
+            Layout.columnSpan: footer.stacked ? 2 : 1
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: page.width
             pal: page.pal
             metrics: page.metrics
             targetHeight: page.metrics.px(32)
@@ -881,9 +905,17 @@ ColumnLayout {
             onClicked: page.backend.net.openSettings()
         }
         Item {
+            Layout.row: footer.stacked ? 1 : 0
+            Layout.column: footer.stacked ? 0 : 1
             Layout.fillWidth: true
         }
         TextButton {
+            id: settingsButton
+            Layout.row: footer.stacked ? 1 : 0
+            Layout.column: footer.stacked ? 1 : 2
+            Layout.alignment: Qt.AlignRight
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: page.width
             pal: page.pal
             metrics: page.metrics
             targetHeight: page.metrics.px(32)

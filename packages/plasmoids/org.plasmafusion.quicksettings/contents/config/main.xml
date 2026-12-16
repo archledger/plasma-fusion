@@ -45,6 +45,10 @@
       <label>Distance between the pop-up and the right screen edge, in pixels</label>
       <default>16</default>
     </entry>
+    <entry name="popupWidth" type="Int">
+      <label>Width of the pop-up in desktop posture, in pixels</label>
+      <default>356</default>
+    </entry>
     <entry name="startPage" type="String">
       <label>Page shown when the pop-up opens: main, wifi, bluetooth or audio</label>
       <default>main</default>

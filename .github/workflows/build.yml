@@ -304,6 +304,9 @@ jobs:
           QT_QPA_PLATFORM=offscreen dbus-run-session \
             --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
             python3 packages/plasmoids/org.plasmafusion.quicksettings/tests/pages_test.py "$RUNNER_TEMP/qs-stage"
+          QT_QPA_PLATFORM=offscreen dbus-run-session \
+            --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
+            python3 packages/plasmoids/org.plasmafusion.quicksettings/tests/popup_width_test.py "$RUNNER_TEMP/qs-stage"
 
       - name: Passive portal status (cached NetworkManager, private bus)
         # The mock has no radio or profile; the test counts every connectivity check and write.

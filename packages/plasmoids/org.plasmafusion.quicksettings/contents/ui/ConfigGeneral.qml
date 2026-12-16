@@ -3,11 +3,13 @@
 
 import QtQuick
 import QtQuick.Controls as QQC2
+import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.kcmutils as KCM
 import org.kde.plasma.plasmoid
 
 import "../code/shared.js" as Shared
+import "../code/sheet.js" as Sheet
 
 KCM.SimpleKCM {
     id: page
@@ -22,6 +24,7 @@ KCM.SimpleKCM {
     property alias cfg_popupOnNewDevice: newDeviceBox.checked
     property alias cfg_popupGap: gapSpin.value
     property alias cfg_popupScreenMargin: marginSpin.value
+    property alias cfg_popupWidth: widthSpin.value
     property alias cfg_lightLookAndFeel: lightField.text
     property alias cfg_darkLookAndFeel: darkField.text
     // Every key of main.xml needs a cfg_ property here, and its default a cfg_<key>Default, or the
@@ -49,6 +52,7 @@ KCM.SimpleKCM {
     property bool cfg_showNotificationsDefault
     property int cfg_popupGapDefault
     property int cfg_popupScreenMarginDefault
+    property int cfg_popupWidthDefault
     property string cfg_startPageDefault
     property string cfg_keyboardPolicyDefault
     property string cfg_openRequestDefault
@@ -134,6 +138,21 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: i18nc("@label:spinbox", "Distance from the screen edge:")
             from: 0
             to: 96
+        }
+        RowLayout {
+            Kirigami.FormData.label: i18nc("@label:spinbox", "Pop-up width:")
+            QQC2.SpinBox {
+                id: widthSpin
+                objectName: "popupWidthSpin"
+                Accessible.name: i18nc("@label:spinbox", "Pop-up width")
+                from: Sheet.MIN_WIDTH
+                to: Sheet.MAX_WIDTH
+                stepSize: 4
+                editable: true
+            }
+            QQC2.Label {
+                text: i18nc("@label unit of the spin box", "px (desktop posture)")
+            }
         }
         QQC2.ComboBox {
             id: startPageBox

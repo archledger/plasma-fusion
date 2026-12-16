@@ -75,15 +75,16 @@ ColumnLayout {
 
     // ---------------------------------------------------------------- header row
     RowLayout {
+        id: headerRow
         Layout.fillWidth: true
         Layout.preferredHeight: page.tablet ? Math.max(44, page.metrics.px(34)) : Math.max(34, page.metrics.px(34))
-        spacing: page.tablet ? 12 : 6
+        spacing: 0
 
         Rectangle {
             id: batteryChip
             visible: page.backend.battery.present
             Layout.preferredHeight: page.tablet ? Math.max(44, page.metrics.px(34)) : page.metrics.px(34)
-            Layout.preferredWidth: chipRow.implicitWidth + page.metrics.px(24)
+            Layout.preferredWidth: chipRow.implicitWidth + page.metrics.px(18)
             radius: height / 2
             border.width: 1
             border.color: page.pal.borderSubtle
@@ -169,65 +170,70 @@ ColumnLayout {
 
         Item {
             Layout.fillWidth: true
+            Layout.minimumWidth: batteryChip.visible ? (page.tablet ? 12 : 4) : 0
         }
 
-        IconButton {
-            id: editButton
-            objectName: "editTilesButton"
-            visible: !tabletRow.visible
-            pal: page.pal
-            size: page.tablet ? 44 : 34
-            hitSize: page.headerHitSize
-            iconPath: Icons.editTiles
-            toggleOn: page.editing
-            text: i18nc("@action:button", "Edit the tiles")
-            Accessible.role: Accessible.CheckBox
-            Accessible.checkable: true
-            Accessible.checked: toggleOn
-            onClicked: page.setEditing(!page.editing, false)
-        }
-        IconButton {
-            id: screenshotButton
-            pal: page.pal
-            size: page.tablet ? 44 : 34
-            hitSize: page.headerHitSize
-            iconPath: Icons.screenshot
-            text: i18nc("@action:button", "Take a screenshot")
-            onClicked: page.backend.session.screenshot()
-        }
-        IconButton {
-            objectName: "copyTextButton"
-            pal: page.pal
-            size: page.tablet ? 44 : 34
-            hitSize: page.headerHitSize
-            iconPath: Icons.copyText
-            text: i18nc("@action:button", "Copy text from the screen")
-            onClicked: page.backend.session.copyText()
-        }
-        IconButton {
-            pal: page.pal
-            size: page.tablet ? 44 : 34
-            hitSize: page.headerHitSize
-            iconPath: Icons.settings
-            text: i18nc("@action:button", "System Settings")
-            onClicked: page.backend.session.openSystemSettings()
-        }
-        IconButton {
-            pal: page.pal
-            size: page.tablet ? 44 : 34
-            hitSize: page.headerHitSize
-            iconPath: Icons.lock
-            text: i18nc("@action:button", "Lock the screen")
-            enabled: page.backend.session.canLock
-            onClicked: page.backend.session.lock()
-        }
-        IconButton {
-            pal: page.pal
-            size: page.tablet ? 44 : 34
-            hitSize: page.headerHitSize
-            iconPath: Icons.power
-            text: i18nc("@action:button", "Shut down, restart or log out…")
-            onClicked: page.backend.session.leave()
+        Row {
+            spacing: page.tablet ? 12 : 5
+
+            IconButton {
+                id: editButton
+                objectName: "editTilesButton"
+                visible: !tabletRow.visible
+                pal: page.pal
+                size: page.tablet ? 44 : 34
+                hitSize: page.headerHitSize
+                iconPath: Icons.editTiles
+                toggleOn: page.editing
+                text: i18nc("@action:button", "Edit the tiles")
+                Accessible.role: Accessible.CheckBox
+                Accessible.checkable: true
+                Accessible.checked: toggleOn
+                onClicked: page.setEditing(!page.editing, false)
+            }
+            IconButton {
+                id: screenshotButton
+                pal: page.pal
+                size: page.tablet ? 44 : 34
+                hitSize: page.headerHitSize
+                iconPath: Icons.screenshot
+                text: i18nc("@action:button", "Take a screenshot")
+                onClicked: page.backend.session.screenshot()
+            }
+            IconButton {
+                objectName: "copyTextButton"
+                pal: page.pal
+                size: page.tablet ? 44 : 34
+                hitSize: page.headerHitSize
+                iconPath: Icons.copyText
+                text: i18nc("@action:button", "Copy text from the screen")
+                onClicked: page.backend.session.copyText()
+            }
+            IconButton {
+                pal: page.pal
+                size: page.tablet ? 44 : 34
+                hitSize: page.headerHitSize
+                iconPath: Icons.settings
+                text: i18nc("@action:button", "System Settings")
+                onClicked: page.backend.session.openSystemSettings()
+            }
+            IconButton {
+                pal: page.pal
+                size: page.tablet ? 44 : 34
+                hitSize: page.headerHitSize
+                iconPath: Icons.lock
+                text: i18nc("@action:button", "Lock the screen")
+                enabled: page.backend.session.canLock
+                onClicked: page.backend.session.lock()
+            }
+            IconButton {
+                pal: page.pal
+                size: page.tablet ? 44 : 34
+                hitSize: page.headerHitSize
+                iconPath: Icons.power
+                text: i18nc("@action:button", "Shut down, restart or log out…")
+                onClicked: page.backend.session.leave()
+            }
         }
     }
 
@@ -1122,12 +1128,22 @@ ColumnLayout {
             }
         }
 
-        RowLayout {
+        GridLayout {
+            id: editFooter
             Layout.fillWidth: true
-            spacing: page.metrics.px(8)
+            Layout.minimumWidth: 0
+            readonly property bool stacked: editReset.implicitWidth + editDone.implicitWidth + 2 * columnSpacing > page.width
+            columns: stacked ? 2 : 3
+            columnSpacing: page.metrics.px(8)
+            rowSpacing: page.metrics.px(6)
             TextButton {
                 id: editReset
                 objectName: "editReset"
+                Layout.row: 0
+                Layout.column: 0
+                Layout.columnSpan: editFooter.stacked ? 2 : 1
+                Layout.minimumWidth: 0
+                Layout.maximumWidth: page.width
                 pal: page.pal
                 metrics: page.metrics
                 implicitHeight: page.pal.touch ? 44 : page.metrics.px(30)
@@ -1137,11 +1153,18 @@ ColumnLayout {
                 onClicked: page.resetTiles()
             }
             Item {
+                Layout.row: editFooter.stacked ? 1 : 0
+                Layout.column: editFooter.stacked ? 0 : 1
                 Layout.fillWidth: true
             }
             TextButton {
                 id: editDone
                 objectName: "editDone"
+                Layout.row: editFooter.stacked ? 1 : 0
+                Layout.column: editFooter.stacked ? 1 : 2
+                Layout.alignment: Qt.AlignRight
+                Layout.minimumWidth: 0
+                Layout.maximumWidth: page.width
                 pal: page.pal
                 metrics: page.metrics
                 primary: true
@@ -1410,6 +1433,7 @@ ColumnLayout {
             ColumnLayout {
                 id: mediaText
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 spacing: page.metrics.px(2)
                 FText {
                     Layout.fillWidth: true

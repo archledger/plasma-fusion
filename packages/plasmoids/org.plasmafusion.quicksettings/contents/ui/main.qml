@@ -14,6 +14,7 @@ import "global"
 import "../code/tiles.js" as Tiles
 import "../code/requests.js" as Requests
 import "../code/shared.js" as Shared
+import "../code/sheet.js" as Sheet
 import "../code/clipboard.js" as Clip
 
 // Plasma Fusion quick settings: the right side of the top bar (keyboard layout,
@@ -62,7 +63,7 @@ PlasmoidItem {
     readonly property bool leader: Instances.leader === root
     readonly property var sharedKeys: ["showKeyboardLayout", "keyboardLayoutAlways", "showKdeConnect", "showClipboard",
         "showCopyText", "showBatteryPercent", "popupOnNewDevice", "showNotifications", "popupGap",
-        "popupScreenMargin", "startPage", "keyboardPolicy", "tabletNotifications",
+        "popupScreenMargin", "popupWidth", "startPage", "keyboardPolicy", "tabletNotifications",
         "lightLookAndFeel", "darkLookAndFeel", "tileOrder", "hiddenTiles"]
     readonly property var sharedSettings: sharedKeys.map(key => Plasmoid.configuration[key])
     function sharedValue(key: string): var {
@@ -209,16 +210,20 @@ PlasmoidItem {
     readonly property PopupContent popupContent: contentLoader.item as PopupContent
     readonly property FusionMetrics popupMetrics: popupContent ? popupContent.metrics : m
     readonly property rect screenArea: Plasmoid.containment ? Plasmoid.containment.availableScreenRect : Qt.rect(0, 0, 1440, 900)
-    // Width of the pop-up card: 356 px on the board (400 in tablet posture), scaled with the
-    // text, at most the screen less 32 px; portrait tablet min(W - 32, 560). Whole device pixels.
+    // Width of the pop-up card: configured popupWidth (default 356 px, 356..560) on the desktop
+    // (400 in tablet posture), scaled with the text and capped to the available screen width;
+    // portrait tablet min(W - 32, 560). Whole device pixels.
     readonly property bool portraitSheet: tablet && m.portrait
     readonly property real outerWidth: {
         const pm = popupMetrics;
-        const screenWidth = screenArea.width;
-        if (portraitSheet) {
-            return pm.windowSize(Math.min(screenWidth - 32, 560));
+        return pm.windowSize(Sheet.outerWidth(Plasmoid.configuration.popupWidth, tablet, m.portrait,
+                                              screenArea.width, v => pm.px(v), popupScreenMargin));
+    }
+    onOuterWidthChanged: {
+        if (popup && (popupOpen || popup.visible)) {
+            placeAnchor();
+            Qt.callLater(fitWindow);
         }
-        return pm.windowSize(Math.min(pm.px(tablet ? 400 : 356), screenWidth - 32));
     }
     readonly property int popupGap: tablet ? 8 : Plasmoid.configuration.popupGap
     readonly property int popupScreenMargin: tablet ? 12 : Plasmoid.configuration.popupScreenMargin

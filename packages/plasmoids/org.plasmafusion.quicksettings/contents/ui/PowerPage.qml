@@ -207,6 +207,7 @@ ColumnLayout {
             }
             ColumnLayout {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 spacing: page.metrics.px(2)
                 FText {
                     Layout.fillWidth: true
