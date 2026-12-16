@@ -6,7 +6,7 @@
 */
 
 // Plasma Fusion changes in this file are marked "Plasma Fusion": the banner keyboard triage of
-// SPEC-notification-triage.md.
+// docs/archive/SPEC-notification-triage.md.
 
 #include "globalshortcuts.h"
 

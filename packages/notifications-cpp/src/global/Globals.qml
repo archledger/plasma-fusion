@@ -6,7 +6,7 @@
 */
 
 // Plasma Fusion changes in this file are marked "Plasma Fusion": the banner keyboard triage of
-// SPEC-notification-triage.md.
+// docs/archive/SPEC-notification-triage.md.
 
 pragma ComponentBehavior: Bound
 pragma Singleton
@@ -806,7 +806,7 @@ QtObject {
         }
     }
 
-    // Plasma Fusion: banner keyboard triage (SPEC-notification-triage.md; the rules are in
+    // Plasma Fusion: banner keyboard triage (docs/archive/SPEC-notification-triage.md; the rules are in
     // BannerTriage.js). KWin decides whether the "Focus notification banner" shortcut is
     // dispatched; this takes the newest banner that may be taken and asks it for keyboard focus.
     // The window that had the keyboard focus then is recorded here, by the ids the task model

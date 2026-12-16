@@ -520,7 +520,7 @@ renders), the 6.7.5 lock-screen QML, kscreenlocker/KWin sources and the ThinkPad
 * Killing the test greeter while PAM waits logs `QEventLoop: Cannot be used without
   QCoreApplication` from the PAM worker (teardown, not QML).
 * The synthetic-bold problem affects every Qt text in Plasma Fusion that asks for Manrope or
-  Space Grotesk at weight ≥ 700 below 64 px (reported to the lead for the other parts).
+  Space Grotesk at weight ≥ 700 below 64 px (noted for the other parts).
 
 Evidence (the lockscreen build run of 2026-09-29, the maintainer's records):
 `review-greeter-{idle,prompt}-dark.png`, `review-greeter-{idle,prompt}-light-en_US.png`,
@@ -538,8 +538,7 @@ comment in `PfStyle.qml` now says so.
 ## LOCK-1 (2026-09-30)
 
 Work package LOCK-1 of the one-pass plan (the decisions plan of 2026-09-30, the maintainer's
-records; EFFECTS 6.4, ADAPTIVE 5.10, TABLET 4.13, GAPS G23 and G25, BACKLOG S1), built by the lead
-directly.
+records; EFFECTS 6.4, ADAPTIVE 5.10, TABLET 4.13, GAPS G23 and G25, BACKLOG S1).
 Every PAM prompt and message path is as it was; `/etc/pam.d` was not touched.
 
 ### Changes

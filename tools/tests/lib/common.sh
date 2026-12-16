@@ -99,8 +99,8 @@ run_remote() {
 }
 
 # Session slots. Every private session, performance measurement and container build that runs
-# on the test host from this laptop holds the lead's slot lock, build/lead/vslot.sh: N session
-# slots (N in build/locks/slots, changed by the lead at any time), --exclusive takes all of them
+# on the test host from this laptop holds the shared slot lock, build/lead/vslot.sh: N session
+# slots (N in build/locks/slots, configurable at any time), --exclusive takes all of them
 # (a quiet host for measurements), --build the single container-build lock. The drivers in
 # tools/tests wrap each remote.sh call themselves:
 #

@@ -25,7 +25,7 @@ ln -s "$STAGE/.local/share/plasma" "$T/data/plasma"
 ln -s "$STAGE/.local/share/icons" "$T/data/icons"
 cp "$ROOT"/fonts/manrope/*.ttf "$ROOT"/fonts/spacegrotesk/*.ttf "$T/data/fonts/"
 COLORS=$STAGE/.local/share/color-schemes/PlasmaFusion$VARIANT.colors
-[ -f "$COLORS" ] || COLORS=/mnt/archledger-gp/artifacts/plasma-fusion/2026-09-29-colors-research/PlasmaFusion$VARIANT.colors
+[ -f "$COLORS" ] || COLORS="$ROOT/packages/color-schemes/PlasmaFusion$VARIANT.colors"
 {
   cat "$COLORS"
   printf '\n[General]\nColorScheme=PlasmaFusion%s\nfont=Manrope,9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1\n' "$VARIANT"

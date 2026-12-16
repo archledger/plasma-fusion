@@ -1,0 +1,105 @@
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: CC0-1.0
+
+name: Bug report
+description: Report a defect in Plasma Fusion
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        **Security problem?** Never post vulnerabilities publicly. Report them
+        privately at
+        https://github.com/archledger/plasma-fusion/security/advisories/new
+        (see
+        [SECURITY.md](https://github.com/archledger/plasma-fusion/blob/main/SECURITY.md)).
+
+
+        For convertible posture, touchscreen, stylus/pen, multi-monitor or
+        battery charge-limit problems, use the
+        [Hardware report](https://github.com/archledger/plasma-fusion/issues/new?template=hardware-report.yml)
+        template instead.
+  - type: input
+    id: distro_channel
+    attributes:
+      label: Distribution and install channel
+      description: >-
+        Distribution and version, plus how you installed (Copr, AUR, .deb
+        release asset, PPA, Nix flake, install.sh, or from source).
+      placeholder: "Fedora 44 KDE, Copr (install.sh)"
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Profile
+      description: Which Plasma Fusion profile is active on this machine?
+      options:
+        - Stock
+        - Full
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: posture
+    attributes:
+      label: Posture
+      description: Which posture were you using when the bug occurred?
+      options:
+        - Laptop / desktop
+        - Tablet / convertible (folded)
+        - Both
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Plasma, Qt, and Plasma Fusion versions
+      description: >-
+        Installed versions (for example `plasmashell --version`,
+        `qtdiag6 --version` or your package manager query).
+      placeholder: "Plasma 6.8.4, Qt 6.11.2, plasma-fusion 0.9.1"
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `plasma-fusion status`
+      description: >-
+        Run `plasma-fusion status` in your session and paste the output here
+        (if the command is unavailable or fails, paste the error).
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact actions that trigger the issue.
+      placeholder: |
+        1. Open Quick Settings from the top bar
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs actual behavior
+      description: >-
+        Describe what you expected, what happened instead, and drag-and-drop
+        screenshots here if the issue is visual.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs (optional)
+      description: >-
+        Optional journal lines (`journalctl --user -u plasma-plasmashell
+        --since "10 min ago"`) or `coredumpctl` summary. Redact personal paths
+        or account details if you prefer.
+      render: text
+    validations:
+      required: false

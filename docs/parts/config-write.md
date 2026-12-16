@@ -16,10 +16,10 @@ signal to `QDBusConnection::sessionBus().send()`. Qt D-Bus (6.11.2 and 6.12.1,
 `qdbusintegrator.cpp`) only queues it for its manager thread there, and kwriteconfig6
 (`kwriteconfig.cpp`) returns from `main()` right after `sync()`. At exit `~QDBusConnectionManager`
 stops that thread and closes the connections: a signal it has not sent yet is dropped without a
-word. Under strace a lost run's D-Bus thread sends only `Hello` (issue 275's evidence,
-`/mnt/archledger-gp/artifacts/plasma-fusion/2026-12-10-issue-275/`).
+word. Under strace a lost run's D-Bus thread sends only `Hello` (recorded in issue 275's strace
+evidence, archived outside the repository).
 
-Measured on archhost (Arch, KConfig 6.32.0, Qt 6.12.1, systemd 262.2, glib 2.90.2), private bus,
+Measured on an Arch Linux test host (KConfig 6.32.0, Qt 6.12.1, systemd 262.2, glib 2.90.2), private bus,
 the sender pinned to one CPU, signals counted with dbus-monitor:
 
 | Sender | Idle CPU | CPU shared with a busy loop | Same, sender at nice 10 |
@@ -167,10 +167,10 @@ tools/checks/tests/run.sh
   (2 s), and every case's window ends with a mark, 0.2 s and a second mark (most of the 11 s), which
   narrows the chance that a late signal of a write that should send nothing goes unseen but cannot
   rule it out. The monitor counts as started once one of the marks it is sent until then is
-  recorded. 32/32 on archhost (KConfig 6.32, systemd 262) and in containers of Fedora 44 (systemd
+  recorded. 32/32 on an Arch Linux test host (KConfig 6.32, systemd 262) and in containers of Fedora 44 (systemd
   259), Debian testing (262), Ubuntu 26.10 (KConfig 6.29, systemd 261) and KDE neon (255); with the
   earlier `busctl --user emit -- PATH` the `POSIXLY_CORRECT` case fails on Fedora 44 and neon. With
-  the unwritable absolute file, 33/33 on archhost; a helper that ends that write with `exit 0` fails
+  the unwritable absolute file, 33/33 on that Arch Linux test host; a helper that ends that write with `exit 0` fails
   it.
 - `notify_delivery_test.py` (2 to 5 s): 60 writes of the animation factor, each on a CPU shared with
   a busy loop, must all reach the bus. Fails with `--writer kwriteconfig6` (numbers above).

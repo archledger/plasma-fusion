@@ -422,10 +422,10 @@ restarts plasmashell with it (as a login would) and copies KWin's keys with
   `org.plasmafusion.lockshell` with `tools/device/lockscreen-enable.sh`, Konsole profile
   `Plasma Fusion.profile`, KTextEditor theme `Plasma Fusion Dark`, fonts `Manrope` and
   `Space Grotesk` (splash). Anything missing is skipped with a note.
-- Not set (optional, for the lead): kxkbrc `[Layout] DisplayNames=en` for the board's `EN` badge
+- Not set (optional): kxkbrc `[Layout] DisplayNames=en` for the board's `EN` badge
   (it must match the user's LayoutList); the dock's `launchers` list (the dock's own default is
   used).
-- Test tooling (lead): `tools/vsession/remote.sh` syncs `out/` with `--delete`, so a second run
+- Test tooling: `tools/vsession/remote.sh` syncs `out/` with `--delete`, so a second run
   with the same NAME (seed `-`) replaces the first run's local results; copy them first.
 
 ## Review (2026-09-29, sessions rlf-1..rlf-6)
@@ -504,7 +504,7 @@ as Plasma Fusion). `fusion-restore.sh` removes the check; "My previous desktop" 
 ## LAYOUT-1 (2026-09-30)
 
 Work package LAYOUT-1 of the one-pass plan (the decisions plan of 2026-09-30, the maintainer's
-records), built by the lead directly. The layout script runs only on a fresh layout or
+records). The layout script runs only on a fresh layout or
 `--reset-layout`; the live session gets these changes through DEVICE-1's in-place migration.
 
 ### Changes

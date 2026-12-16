@@ -8,7 +8,8 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 `packages/notifications-cpp` is Plasma's own notification applet, built by Plasma Fusion from the
 upstream source of one Plasma version. Its origin is recorded in
 `packages/notifications-cpp/README.md`. The behaviour it is meant to add, the banner keyboard
-triage, is specified in `SPEC-notification-triage.md`.
+triage, is specified in
+[`docs/archive/SPEC-notification-triage.md`](../archive/SPEC-notification-triage.md).
 
 The Fedora build produces a separate `plasma-fusion-notifications` RPM. Neither profile pulls it
 in. On Fedora, install it at the same version and release as `plasma-fusion`, then run
@@ -45,7 +46,7 @@ checks the parsed spec for Fedora 43, 44 and 45.
   directory is absolute, so `cmake --install --prefix` does not move the plugin; `DESTDIR` works.
 - A `built-against` record naming the Plasma version of the source (`6.8.4`), the Plasma version
   the build found and the Qt version, beside the records of the other compiled parts.
-- The banner keyboard triage of `SPEC-notification-triage.md`, added to the stock applet in
+- The banner keyboard triage of `docs/archive/SPEC-notification-triage.md`, added to the stock applet in
   marked changes (below). Nothing else about the applet changes.
 
 ## Version rule
@@ -78,7 +79,7 @@ is empty), so only the version moved.
 
 ## Banner keyboard triage
 
-The copy carries the banner keyboard triage of `SPEC-notification-triage.md`:
+The copy carries the banner keyboard triage of `docs/archive/SPEC-notification-triage.md`:
 
 - **One shortcut, "Focus notification banner"**, listed with the applet's other shortcuts and
   unassigned until the user binds it (uses Plasma Fusion's `plasmafusion` domain rather than KDE's

@@ -204,7 +204,7 @@ the network name and the masked password with Show/Hide while it is on, and `Cha
 password…` (an empty password keeps the saved one, which plasma-nm generates on first use; it is
 not read before that), `Hidden network…` and `Network settings`). A separate network-wide captive-portal card appears when
 NetworkManager's last cached connectivity check reports `NM_CONNECTIVITY_PORTAL` (2): opening the
-page makes zero connectivity probes (`PortalStatus.qml`, `SPEC-captive-portal-status.md`), while an
+page makes zero connectivity probes (`PortalStatus.qml`), while an
 explicit **Sign in** click resolves the portal's login URL through `plasma-fusion-portal-login`
 (bypassing browser HSTS preload failures on distro probe hosts) and opens the validated URL in the
 default browser, alongside an explicit **Recheck** button (`docs/parts/portal-login.md`). Bluetooth (paired devices, connect /
@@ -846,8 +846,7 @@ See `docs/parts/polish.md`.
 
 ## QS-1 (2026-09-30): tablet sheet, keyboard policy, touch sizes
 
-Work package QS-1 of the one-pass plan (TABLET 4.3 and 4.6, ADAPTIVE 5.3, BACKLOG S2, G18), built by
-the lead directly.
+Work package QS-1 of the one-pass plan (TABLET 4.3 and 4.6, ADAPTIVE 5.3, BACKLOG S2, G18).
 
 ### Changes
 
@@ -1128,7 +1127,7 @@ applets into one QML engine, which the stock notifications applet's Globals reli
   after the engine knew its devices (the second bar's) listed none before.
 - Notifications pop up once: the stock Notifications applet in every tray shares its Globals (one
   pop-up manager).
-- Test (archhost parity VM with a second virtio GPU, two outputs; `two_screens_test.py`,
+- Test (Fedora 44 parity VM with a second virtio GPU, two outputs; `two_screens_test.py`,
   `devices_route.sh`): 20 checks and 4 routing checks: a bar per screen with tray and quick settings, the
   pen only in the main bar, the tray's item lists copied, the shared singleton and the primary
   screen's leader, idempotent re-runs, a removed tray stays removed, a new screen's bar complete,
@@ -1426,7 +1425,7 @@ again.
 
 ### A long history (2026-12-09)
 
-Owner report (archhost, Plasma 6.8.4): with 100+ notifications in the history (Konsole's, from long
+Field report (Arch Linux, Plasma 6.8.4): with 100+ notifications in the history (Konsole's, from long
 builds) the sheet's quick settings answered late or froze. The Column above made a row for every
 notification, and every row follows the palette: in an offscreen measurement (Qt 6.12.1) a list of
 150 notifications took 1.2 s to make and each palette change (the Dark style tile) 108-134 ms, 300

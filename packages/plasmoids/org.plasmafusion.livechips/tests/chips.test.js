@@ -57,14 +57,14 @@ check(() => assert.strictEqual(portalKind("dialog-information"), "", "another po
 // systemd-logind: remote sessions that are not closing, oldest first.
 const sessions = [
     { id: "2", user: "test", remote: false, remoteHost: "", service: "sddm", state: "active", since: 1000 },
-    { id: "41", user: "wisbfime", remote: true, remoteHost: "10.0.10.54", service: "sshd", state: "active", since: 2000000 },
-    { id: "40", user: "test", remote: true, remoteHost: "100.78.204.1", service: "tailscaled", state: "online", since: 1000000 },
-    { id: "42", user: "test", remote: true, remoteHost: "10.0.10.9", service: "sshd", state: "closing", since: 3000000 },
-    { id: "43", user: "guest", remote: true, remoteHost: "10.0.10.7", service: "xrdp-sesman", state: "active", since: 4000000 }
+    { id: "41", user: "alice", remote: true, remoteHost: "192.0.2.54", service: "sshd", state: "active", since: 2000000 },
+    { id: "40", user: "test", remote: true, remoteHost: "100.64.0.1", service: "tailscaled", state: "online", since: 1000000 },
+    { id: "42", user: "test", remote: true, remoteHost: "192.0.2.9", service: "sshd", state: "closing", since: 3000000 },
+    { id: "43", user: "guest", remote: true, remoteHost: "192.0.2.7", service: "xrdp-sesman", state: "active", since: 4000000 }
 ];
 const logins = remoteLogins(sessions);
 check(() => assert.deepStrictEqual(logins.map((l) => l.id), ["40", "41", "43"], "remote, not closing, oldest first"));
-check(() => assert.deepStrictEqual(logins[1], { id: "41", user: "wisbfime", host: "10.0.10.54", ssh: true, since: 2000 },
+check(() => assert.deepStrictEqual(logins[1], { id: "41", user: "alice", host: "192.0.2.54", ssh: true, since: 2000 },
     "user, host, ssh and the start in milliseconds"));
 check(() => assert.strictEqual(logins[0].ssh, true, "Tailscale SSH is SSH"));
 check(() => assert.strictEqual(logins[2].ssh, false, "another remote login is not SSH"));

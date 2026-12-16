@@ -8,10 +8,9 @@ Work follows the bounded tasks and gates; production activation remains prohibit
 Native baseline: `0eb27d9eb6b8ad0feb8554b5c763c488f7a67c7b`.
 Planning baseline: `1262b4478a476da76c71ef9b62c2e64c06d324a4`.
 
-This refines [the ownership contract](NATIVE-TILING-CONTRACT.md) and the NT03/NT04 boundary in
-[the roadmap](../tasks/todo.md). It does not mark either milestone complete or enable tiling.
-Source observations and build recipes below belong to the pinned planning baseline. Use the
-[status and source snapshot](../tasks/todo.md#status-and-source-snapshot) for current progress.
+This refines [the ownership contract](NATIVE-TILING-CONTRACT.md) and the NT03/NT04 milestone
+boundary. Source observations and build recipes below belong to the pinned planning baseline. Use
+[the KWin part page](parts/kwin.md) for current progress.
 
 ## Objective and approved decisions
 
@@ -172,9 +171,8 @@ native ordering and identity; do not rely on nullable tile pointers, raw geometr
 Do not reject valid surface content wholesale to solve a placement problem. Before implementing
 the configure guard, characterize an old-sized buffer committed while a newer resize is pending.
 Specify separately which client content/size updates remain valid and which compositor-controlled
-position/requested-state changes are obsolete. The characterization and selected policy are now
-recorded in [NT03.0](../tasks/nt03-old-buffer-characterization.md); the guard was not implemented
-at that characterization baseline.
+position/requested-state changes are obsolete. The NT03.0 characterization and selected policy
+predated implementation of the guard at that characterization baseline.
 Any dependency on serial selection must also be tested at wrap; the
 existing unsigned comparison is not assumed to provide the required ordering proof.
 

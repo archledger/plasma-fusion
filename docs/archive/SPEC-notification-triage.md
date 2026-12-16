@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Status: **Accepted on 2026-11-26**, with decisions 1 to 10 below approved to proceed; decisions
 11 to 17 are proposed and wait for the owner. Module:
-`notification-triage` in [CAPABILITY-MAP.md](CAPABILITY-MAP.md). Baseline: main
+`notification-triage` (historical capability map). Baseline: main
 `b3f5a7505f3fd8e50f6d94025459cbfbd400fb60`, Plasma Workspace 6.8.3 (`v6.8.3`,
 `4302f699329ebb155097beaab2d5aabbb21e33b3`), fork KWin `6.8.3-1.fc44.pf1`. No implementation is
 included in this specification.
@@ -344,8 +344,9 @@ provided by this applet, a copy that fails to load leaves the session without an
 widget until plasmashell starts again; so the plan must show that such a copy is not selected in
 the first place (it is tried before plasmashell picks its plugins) or that the stock widget is
 back within the same session. Proposing the change to KDE upstream is worth doing in parallel;
-it is the owner's own action and not the delivery path. The second plan is specified in
-[SPEC-notification-gate.md](SPEC-notification-gate.md), proposed on 2026-11-27.
+it is the owner's own action and not the delivery path. The second plan (the startup gate, now implemented) is documented in
+[docs/parts/notifications-cpp.md](../parts/notifications-cpp.md) and
+[docs/parts/gate.md](../parts/gate.md).
 
 ## Proposed on 2026-11-27, to be accepted with the implementation
 
@@ -379,6 +380,5 @@ to be accepted or changed by the owner.
     and 8), as stock does in the private sessions. Whether Return presses a control under the
     desktop's own platform theme was not checked.
 
-Source references: [capability map](CAPABILITY-MAP.md),
-[architecture](docs/ARCHITECTURE.md), [login check](docs/parts/gate.md),
-[compiled parts](docs/parts/navigation-cpp.md), [plan](docs/PLAN.md).
+Source references: [architecture](../ARCHITECTURE.md), [login check](../parts/gate.md),
+[compiled parts](../parts/navigation-cpp.md), [plan](../PLAN.md).

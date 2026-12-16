@@ -10,7 +10,7 @@
 #                 front of it through QT_PLUGIN_PATH. Both run the same checks of stock behaviour,
 #                 so a difference between them is the copy's doing. Neither moves focus for the
 #                 test chord: the action does not exist in stock, and is unassigned in copy.
-#   full          The banner keyboard triage end to end (SPEC-notification-triage.md).
+#   full          The banner keyboard triage end to end (docs/archive/SPEC-notification-triage.md).
 #   lock-idle     With the screen locked while no banner is focused.
 #   lock-focused  With the screen locked while a banner is focused. Both need a lock-capable
 #                 session (PFV_LOCK=1). Never type a password into that lock screen.

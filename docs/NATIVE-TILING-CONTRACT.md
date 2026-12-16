@@ -3,11 +3,9 @@
 
 # One-window native ownership contract
 
-Status: reviewed NT01 design contract, not a public API reference. Some private primitives are
-implemented; the public interface and production admission remain unimplemented.
-See the [status and source snapshot](../tasks/todo.md#status-and-source-snapshot) for progress.
-Baseline: [NT01 source and runtime](../tasks/nt01-baseline.md).
-This document narrows the approved [scope](NATIVE-TILING-SPEC.md); it does not enable tiling.
+Status: historical NT01 design contract, not a public API reference.
+See [the KWin part page](parts/kwin.md) for the current implementation and status.
+This document narrows the approved [scope](NATIVE-TILING-SPEC.md).
 
 ## Selected boundary
 

@@ -227,8 +227,7 @@ account), then installs the plugin if needed, the files (a fresh copy swapped in
 label and the greeting (`python3 -I -B THEME_DIR/greeting/greeting.py`: isolated, nothing from the
 user's environment), and `restorecon`s the directory where SELinux has it.
 
-Where it runs (2026-10-21; research and sources: the ledger's
-`plasma-fusion/2026-10-21-plymouth-elsewhere/research.md`): the initramfs builder, the theme
+Where it runs (2026-10-21; research notes archived outside the repository): the initramfs builder, the theme
 selector and the running kernel's image are looked up separately, because distributions combine
 them differently - Debian testing (forky) and Ubuntu 26.10 build their images with dracut now, KDE
 neon (noble) still with initramfs-tools, and Ubuntu and neon have no `plymouth-set-default-theme`:
@@ -450,8 +449,8 @@ ThinkPad and installed and selected there; the notes below are its record and st
 the ThinkPad has until this version is installed. Evidence: the Plymouth build run of 2026-09-30
 (the maintainer's records).
 
-VM test of the first version (on the ThinkPad, as user `test`, no root; work dir
-`~test/.local/state/plasma-fusion/vmtest`):
+VM test of the first version (on the ThinkPad X13 Yoga Gen 4, unprivileged test user, no root; work dir
+`~/.local/state/plasma-fusion/vmtest`):
 
 * Disk: 40 MB raw image, GPT, one partition named `Internal drive` holding a LUKS2 container
   (pbkdf2, passphrase `fusion-test`), made with `cryptsetup luksFormat` on a file (no root); a
@@ -498,8 +497,8 @@ with `PFKeyboardLayout=EN`), `usr/lib64/plymouth/script.so` and `etc/plymouth/pl
 | `/boot/initramfs-7.2.7-200.fc44.x86_64.img` rebuilt (dracut -f) | `/boot/initramfs-7.2.7-200.fc44.x86_64.img.pre-plasma-fusion` (the 2026-09-24 image) | as above; the uninstaller deletes the copy after a successful rebuild |
 | `/var/lib/plasma-fusion/plymouth/` (state: previous theme, saved conf, `installed-packages`) | new | removed by the uninstaller |
 
-Unprivileged: `~test/.local/state/plasma-fusion/plymouth/` (theme copy, scripts, tests) and
-`~test/.local/state/plasma-fusion/vmtest/out/` (VM screenshots and logs).
+Unprivileged: `~/.local/state/plasma-fusion/plymouth/` (theme copy, scripts, tests) and
+`~/.local/state/plasma-fusion/vmtest/out/` (VM screenshots and logs).
 
 ### Bugs found and fixed during the first version
 
@@ -549,7 +548,7 @@ What was checked:
   fprintd and the display manager untouched: `/etc/pam.d` last changed 2026-09-28, `rpm -V` of
   pam, fprintd and irlume shows no modification, `plasmalogin.service` active since the boot at
   11:16; dnf transaction 16 installed one package.
-* Rollback, end to end, without touching the system: on the ThinkPad as user `test` in a user +
+* Rollback, end to end, without touching the system: on the ThinkPad X13 Yoga Gen 4 as an unprivileged user in a user +
   mount namespace (`unshare -r -m`) with copies of `/boot`, `/etc/plymouth`,
   `/usr/share/plymouth/themes` and an empty `/var/lib` bind-mounted over the real paths (the fake
   root has no rights on host files); real dracut, `plymouth-set-default-theme`, `lsinitrd`;
@@ -569,7 +568,7 @@ What was checked:
 * Core dumps on the ThinkPad since the review started (18:08): none from this review (no qemu,
   dracut, unshare, bash or plymouth entries, none during its virtual session 18:23-18:25; the
   kwin_wayland, spectacle, kscreen-doctor and kstart entries at 18:10-18:16 and 18:30-18:34
-  belong to other agents' virtual sessions; the real session's KWin has run since 11:17).
+  belong to unrelated concurrent virtual sessions; the real session's KWin has run since 11:17).
 
 Findings and fixes:
 
@@ -600,7 +599,7 @@ reboot allowed); the real boot image has now been booted in a VM, which is the c
 short of that.
 
 Rollback of the review's own changes: none on the system. The review replaced the user-owned
-copies `~test/.local/state/plasma-fusion/plymouth/plymouth-{install,uninstall}.sh` with the fixed
+copies `~/.local/state/plasma-fusion/plymouth/plymouth-{install,uninstall}.sh` with the fixed
 versions (the documented rollback command now runs the fixed uninstaller); the builder's
 versions are kept on the laptop in `build/rpl/orig/`.
 
@@ -630,7 +629,7 @@ versions are kept on the laptop in `build/rpl/orig/`.
 ## Needs from other parts
 
 * None required. The background comes from `generators/look-and-feel/splash_background.py`; a
-  change there changes both splashes. The lead may want to add `stage/plymouth/` and the two
+  change there changes both splashes. Deployment notes may add `stage/plymouth/` and the two
   `tools/system/` scripts to the deployment notes; this part is root-only and not in
   `tools/build.sh` (its output is not a HOME tree).
 

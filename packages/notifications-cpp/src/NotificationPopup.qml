@@ -6,7 +6,7 @@
 */
 
 // Plasma Fusion changes in this file are marked "Plasma Fusion": the banner keyboard triage of
-// SPEC-notification-triage.md.
+// docs/archive/SPEC-notification-triage.md.
 
 import QtQuick
 import QtQuick.Layouts
@@ -61,7 +61,7 @@ NotificationsApplet.NotificationWindow {
     takeFocus: !triageFocusReleased
                 && (notificationItem.modelInterface.replying || focusListener.wantsFocus || triageState !== BannerTriage.STATE_IDLE)
 
-    // Plasma Fusion: banner keyboard triage (SPEC-notification-triage.md; the rules are in
+    // Plasma Fusion: banner keyboard triage (docs/archive/SPEC-notification-triage.md; the rules are in
     // BannerTriage.js). The interaction with this banner is idle, requested (the shortcut was
     // pressed) or active (KWin gave the banner keyboard focus).
     property string triageState: BannerTriage.STATE_IDLE

@@ -144,7 +144,7 @@ which only gives advice after an upgrade, applies the same rule:
   `KF6::ColorScheme`, `KF6::WindowSystem`, `src/CMakeLists.txt`) and includes only their public
   headers, so a later release runs a build made against an earlier one; an earlier one may lack a
   symbol the build uses. Only KConfig's version is read: KDE Frameworks are released together under
-  one version number (on archhost, 2026-12-10: `kconfig`, `kcolorscheme` and `kwindowsystem` are all
+  one version number (on Arch Linux, 2026-12-10: `kconfig`, `kcolorscheme` and `kwindowsystem` are all
   6.32.0-1), so it stands for the release of all three. Every applicable KConfig version has to
   qualify: Debian binaries of one source mid-upgrade, two instances in the rpm database, two in a
   Nix closure (pacman reports one). The dpkg and Nix probes ignore KF5 and earlier series installed

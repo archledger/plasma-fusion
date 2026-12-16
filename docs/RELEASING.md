@@ -2,7 +2,8 @@
 
 One version (`VERSION`), one signed tag `vX.Y.Z`, one source tarball; every channel builds the same
 seven packages from it (docs/parts/system.md). Steps marked **owner** need the release key or an
-account; the rest can be done by a maintainer or an agent and are recorded in the project ledger.
+account; the rest can be run by a maintainer or automated, with release verification evidence kept
+outside the repository.
 
 The release key: F350 5339 8E3C 80FE 2089 1B82 C10B 8492 BD7F 30C6 (ed25519, expires 2028-07-02;
 `.github/release-signing-key.asc`). It signs the tag, `SHA256SUMS` and the PPA uploads, and is the
@@ -60,7 +61,7 @@ boots of every system with an installer lane (`run-all.sh fedora44:copr:splash a
 ubuntu2610:ppa:splash debian-testing:deb:splash neon:deb:splash`, with Pillow): the system's own
 splash, `plymouth-install.sh --select`, the boot captured from the reset on and compared with the
 Splash board, `uninstall` and the system's own splash again.
-Every system must pass; the evidence goes to the ledger's artifacts.
+Every system must pass; the verification evidence is archived outside the repository.
 
 With a pin, the full profile too, in the candidates project
 (`archledger/plasma-fusion-full-candidates`, unlisted, test builds only). The live project has

@@ -45,7 +45,7 @@ Plasma Fusion changes (each marked "Plasma Fusion" in the file):
 - `src/CMakeLists.txt`: a licence header above the stock build file, which has none, and the
   banner triage rules among the QML sources.
 - `src/global/BannerTriage.js`: new. The rules of the banner keyboard triage
-  (`SPEC-notification-triage.md`) as functions of plain values, each with its rows in the Qt
+  (`docs/archive/SPEC-notification-triage.md`) as functions of plain values, each with its rows in the Qt
   Test: which banner the shortcut takes, which window is recorded to return to and where it is
   when it is asked for, how one banner's interaction moves between its states, what makes a
   banner the same notification, and what Escape and Enter do on it.
@@ -65,7 +65,7 @@ Plasma Fusion changes (each marked "Plasma Fusion" in the file):
 - `src/components/NotificationReplyField.qml`: in a banner, the keyboard focus reaching the
   reply field starts the reply, as a click on it does. This and the report of the keyboard focus
   are in force whenever the copy is in force, at any Plasma version and also with the shortcut
-  unassigned (`SPEC-notification-triage.md`, rule 13); the version rule covers the shortcut alone.
+  unassigned (`docs/archive/SPEC-notification-triage.md`, rule 13); the version rule covers the shortcut alone.
 - `tests/`: the plugin test, the directory guard's test, the Qt Tests of the rules, the version
   rule and the shortcut (which runs only on the private session bus its driver makes); the
   private-session scenarios, with `ring.py`.

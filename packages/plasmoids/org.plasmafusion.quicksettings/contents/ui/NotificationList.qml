@@ -23,7 +23,7 @@ import "components"
 // A Column makes every row it lists, so it lists the history's first `rowLimit` rows, and "Show N
 // More Notifications" under them makes the rows of up to rowLimit more notifications each time,
 // until the sheet closes (notif.moreRows). With every row made, 150 notifications (owner report
-// 2026-12-09, Konsole's on archhost) took 1.2 s to make and each palette change 120 ms, so the
+// 2026-12-09, Konsole's on Arch Linux) took 1.2 s to make and each palette change 120 ms, so the
 // sheet's tiles answered late. The rows made are the history's first ones, the "shown" group of the
 // DelegateModel; a row's index is still its row in the history (the DelegateModel's), which the
 // rows' calls use. A row that arrives or goes is made or dropped just after the change (the group

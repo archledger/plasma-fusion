@@ -34,7 +34,7 @@ computes the same text scale at layout time from `kdeglobals [General] font`: to
 change after the layout was built resizes the widgets' contents at once; the top-bar thickness and
 card sizes follow at the next layout rebuild.
 
-## Verification (2026-09-30, builder `fm`, finished by the lead)
+## Verification (2026-09-30)
 
 - Default font, new vs old build in private sessions: 1440x900 scale 1 dark/light 99.8 % of pixels
   identical (mismatches only in live values: clock, CPU/memory, weather); 1920x1200 at 4/3 and at

@@ -14,7 +14,7 @@ placement loop) and the system-tray item configuration.
 Status: built, checked offline and in private virtual sessions on the ThinkPad (cd-1..cd-6),
 integrated with every part as built on 2026-09-29, dark and light, en_GB and en_US, with real
 pointer and keyboard input; reviewed and fixed afterwards (rcd-1..rcd-4, see "Review"). Not
-deployed to the real session (the lead deploys). Last edited 2026-09-29.
+yet deployed to the live test session. Last edited 2026-09-29.
 
 ## Files
 
@@ -202,7 +202,7 @@ strictly larger than them (`appletShouldBeExpanded`), which a card of exactly th
 Work package CARD-1 of the 2026-09-30 build plan (EFFECTS.md section 5, E6 and the X3 idle rows;
 BACKLOG M5). It replaces the update interval and the glide rule of "CPU and memory card" above;
 the look, the text scale (FusionMetrics) and keyboard access are unchanged. Built and measured
-2026-09-30 (builder `cd1`, finished by the lead) on HEAD d4afee8 plus this package. Not deployed.
+2026-09-30 on HEAD d4afee8 plus this package. Not deployed.
 
 Why: every change on the card redraws the whole desktop window (wallpaper and the blurred cards)
 and makes KWin composite a frame. The committed card updated every 2 s and glided (200 ms, about
@@ -325,20 +325,19 @@ pauses; after the card resumes, each value reaches the process twice (harmless: 
 From the sources; not tested.
 
 Perf gate (`tools/tests/perf/run.sh`, 3 runs, all quiet, 1920 x 1200 at 4/3; stage = d4afee8 plus
-this package; run by the lead 2026-09-30 00:08-00:21 EDT): no regression against the 282b1a5
+this package; run 2026-09-30 00:08-00:21 EDT): no regression against the 282b1a5
 baseline. Idle rows, median of this build vs the baseline: composited frames 0.30 vs 1.23 per s,
 plasmashell CPU 0.63 vs 1.00 % (better), KWin CPU 0.13 vs 0.40 %, whole session 1.36 vs 1.96 %
 (better), plasmashell GPU 0.04 vs 0.16 %. The idle budget rows (EFFECTS 9.1) still fail: the
 remaining frames come from the clock and other widgets, not from this card. Not caused by this
 package, seen in the same run: Alt+Tab to its first frame took 313 ms (312-314) against the
 baseline's 255 ms (248-279); the gate's noise rule calls it the same, but every run was slower
-than the slowest baseline run (d4afee8 changes against 282b1a5, for the lead to follow up).
+than the slowest baseline run (d4afee8 changes against 282b1a5, noted for follow-up).
 Results: `build/cd1/gate/results/` (table.md, result.json).
 
-### CARD-1 review (lead)
+### CARD-1 review
 
-The workflow's reviewer stage was replaced by a lead review when the lead took the lane over
-(2026-09-30 04:04Z).
+Reviewed on 2026-09-30 (04:04Z):
 - The code matches the spec. The covered model uses the same filters as plasma-desktop 6.7.5
   `Panel.qml` plus the screen filter, so a minimized, a partly covering or another desktop's
   maximized window does not pause the card.
@@ -590,7 +589,7 @@ print(report.join("\n") + "\n");
     page).
   - No core dump from the cd- sessions (`coredumpctl list --since "2026-09-29 17:41:45"`: the
     entries in that window are uid 981 kdialog, perf-pilot-* sessions and `kscreen-doctor -o` run
-    over SSH by other agents).
+    over SSH without a display).
 - Evidence: the desktop-cards build run of 2026-09-30 (the maintainer's records:
   `compare-board-{dark,light}.png` board | session | blend at 2x, `states-strip.png`,
   `pointer-calendar-arrows.png`, `keyboard-*.png`, `location-search-dialog.png`,
@@ -622,7 +621,7 @@ print(report.join("\n") + "\n");
   and card table still describe the stock cards (1008,16 416x208 …) and `hiddenItems` only; please
   point to this document for the cards and the tray keys. Its test tooling
   (`generators/look-and-feel/tests/`) may expect the old rectangles.
-- Lead / device deploy: the real ThinkPad session still has the phase-1 stock cards; switch with
+- Device deploy: the real ThinkPad session still has the phase-1 stock cards; switch with
   `fusion-config.sh --install <stage> --reset-layout` or the two-phase migration script above.
   `fusion-config.sh` could run the migration itself when it keeps the layout (tools/device is not
   this part's).
@@ -631,7 +630,7 @@ print(report.join("\n") + "\n");
   review fixes (location keyboard, calendar focus and dates, system card animation, weekday row).
   Rebuild it from the reviewed tree. Per-user copies in `~/.local/share/plasma/plasmoids` take
   precedence, so the virtual sessions and a `--install` test the current code.
-- Optional (tray, lead decision): hide Vaults, Disks & Devices and Display Configuration too to
+- Optional (tray, maintainer decision): hide Vaults, Disks & Devices and Display Configuration too to
   drop the expander arrow at the cost of their indicators (see above).
 
 ## Review
@@ -657,7 +656,7 @@ Findings and what was done:
 | 6 | low | Calendar: a month browsed to and left there stayed on the desktop indefinitely (the midnight check only followed the month when today's month was shown). | yes: a new day returns to today's month unless browsed in the last minute |
 | 7 | low | Calendar: Qt's line box for the 10.5 px weekday row is 16 px (CSS 14.3), which put the day rows about 3 px lower than the board relative to the card. | yes: 14 px row; now +1/+2 px, the expected half of the 4 px taller card |
 | 8 | low | Location search: "London" in en_GB listed NOAA's London, Kentucky first and the BBC's London below the fold (results only grouped by name match). | yes: the region's own provider first within each group (`regionalIon`, with tests) |
-| 9 | low | Tray expander arrow still shown (passive Vaults, Disks & Devices, Display Configuration). | no: lead decision, as documented above |
+| 9 | low | Tray expander arrow still shown (passive Vaults, Disks & Devices, Display Configuration). | no: maintainer decision, as documented above |
 
 Checked and found correct: ids and paths against the naming table; `bash tools/build.sh` (all 13
 parts) and two identical `desktopcards` builds; qmllint (only the unqualified `i18n*` warnings),
@@ -681,10 +680,10 @@ per-user copies in the real HOME; no `/tmp/pfv-cd-*` left).
 
 Core dumps (`coredumpctl list --since "2026-09-29 18:25"`): none from the rcd- sessions. One
 `kstart --help` (SIGABRT, 18:31:31) is the reviewer's: a read-only probe over plain SSH without a
-display, not a test session; the kscreen-doctor/spectacle aborts in the window are other agents'
+display, not a test session; the kscreen-doctor/spectacle aborts in the window are unrelated
 plain-SSH calls (sessions 3514, 3729 and 3463, "could not connect to display").
 
-Still open: the tray arrow (lead decision); the migration of the real session (lead deploys); the
+Still open: the tray arrow (maintainer decision); the migration of the live test session; the
 system-wide RPM predates these fixes; RTL layouts and a missing ksystemstats service ("–" with
 empty bars) are covered by code reading only. The system card still costs about 1-1.5 % of a core
 more than a static one; a static card needs `Kirigami.Units.longDuration` 0 (global animation
@@ -699,8 +698,7 @@ and helper scripts).
 
 ## CARD-2 (2026-09-30): the system card gives way, tabular figures
 
-Work package CARD-2 of the one-pass plan (ADAPTIVE 5.9, GAPS D5, TABLET 4.14, BACKLOG M2 and M8), built
-by the lead directly.
+Work package CARD-2 of the one-pass plan (ADAPTIVE 5.9, GAPS D5, TABLET 4.14, BACKLOG M2 and M8).
 
 ### Changes
 

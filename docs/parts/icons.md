@@ -360,7 +360,7 @@ NoDisplay/Hidden, shown in KDE) and the dock pins (the dock's default `launchers
 icon, or missing. APPS.json is collected on the device, read-only:
 
 ```
-ssh thinkpad-fedora 'python3 - <<"PY"
+ssh <fedora-test-host> 'python3 - <<"PY"
 import configparser, glob, json, os
 out = []
 for d in ["/usr/share/applications", os.path.expanduser("~/.local/share/applications"),

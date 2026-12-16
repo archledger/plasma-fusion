@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: CC0-1.0
+
+body:
+  - type: markdown
+    attributes:
+      value: >
+        **Security problem?** Never post vulnerabilities publicly. Report them
+        privately at
+        https://github.com/archledger/plasma-fusion/security/advisories/new
+        (see
+        [SECURITY.md](https://github.com/archledger/plasma-fusion/blob/main/SECURITY.md)).
+
+
+        Use **Ideas** for feature proposals, UX refinements, and design
+        discussion before opening an issue or pull request. Visual changes in
+        Plasma Fusion follow the design boards in `design/`.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What feels awkward, inconsistent, or missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Idea or suggestion
+      description: >-
+        How would you like it to work across laptop/desktop and tablet postures
+        (optional if you are starting a discussion around the problem)?
+    validations:
+      required: false

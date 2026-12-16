@@ -63,7 +63,7 @@ No configuration is needed; the defaults are the board values.
 |---|---|---|
 | `showWorkspaces` | true | dots; hidden anyway while there is only one workspace |
 | `wheelSwitchesWorkspaces` | true | scrolling over the pill switches workspaces (wraps when KWin's navigation wraps); a page scroll still turning as the pointer passes over the pill is ignored (`FusionWheelGuard`, shared-blocks.md) |
-| `showLayoutControl` | true | the dynamic tiling control (Floating or Tiled for the current workspace), which appears only once the placement script confirms that tiling is available there; the control itself comes in P4 (`tasks/workspace-layout-control/todo.md`), and the tiling shortcut works either way. Off, the bar's layout state stays idle, with no request and no wake, and its saved request is withdrawn. Settings: "Workspaces: Show the dynamic tiling control" |
+| `showLayoutControl` | true | the dynamic tiling control (Floating or Tiled for the current workspace), which appears only once the placement script confirms that tiling is available there; the tiling shortcut works either way. Off, the bar's layout state stays idle, with no request and no wake, and its saved request is withdrawn. Settings: "Workspaces: Show the dynamic tiling control" |
 | `showDate` | true | date before the time |
 | `dateFormat` | `auto` | `auto`: weekday, day, month in the order of the region's long date, without year and commas (en_GB "Mon 28 Sept", en_US "Mon Sep 28", de_DE "Mo. 28. Sept.", es_ES "lun 28 de sept", ja_JP "9月28日 (月)"); `custom` uses `customDateFormat` |
 | `customDateFormat` | `ddd d MMM` | QLocale format |
@@ -298,8 +298,7 @@ provider (`wake()`). The clock's `main.qml` owns it:
   which starts as the request is made. A request keeps the deadline it was made with, and a change
   applies from the next request. Past it with no answer, the outcome is unconfirmed and the mode
   is unknown, but the request stays out: nothing is cancelled, renumbered or asked again, and a
-  late answer still counts, as in P0's transport (`tasks/workspace-layout-control/g0-receipt.md`,
-  item 9). That covers an answer that does not come - a Kiosk policy that refuses the shell's
+  late answer still counts, as in P0's transport contract. That covers an answer that does not come - a Kiosk policy that refuses the shell's
   scripting, no placement script, stock KWin, a wake that fails - and a check whose lookup fails,
   which leaves the request pending. A new request starts its own deadline, so the one it replaces
   cannot end it, and an answer or going idle ends the wait. The read-only control below shows
@@ -372,7 +371,7 @@ before retrying. Only a newly opened Dwindle window can move to an empty Dwindle
 overflow; background launches announce that desktop with a switch action and leave the current
 view in place.
 
-The legacy layout menu's Floating and Tiled choices (P6 of `tasks/workspace-layout-control/todo.md`)
+The legacy layout menu's Floating and Tiled choices
 reach the provider's prepared target and desired mode
 ([kwin.md](kwin.md#the-layout-providers-state)) through the layout state, which makes every
 decision. The layout menu and the pill's interactive control ("Workspace layout control" and "The
@@ -609,9 +608,8 @@ With desktop layouts available, the pill labels the confirmed choice and measure
 of the three translated labels. In compact mode its accessible name and tooltip still name
 the choice. A pending request keeps the last confirmed label until the provider answers.
 
-The control that shows the bar's workspace layout state (P4 of
-`tasks/workspace-layout-control/todo.md`) and, once its owner makes it interactive, opens the
-layout menu (P6, "The layout menu" below). Its owner passes in the state's `mode`, the window's
+The control that shows the bar's workspace layout state and, once its owner makes it interactive,
+opens the layout menu ("The layout menu" below). Its owner passes in the state's `mode`, the window's
 metrics and the pill's text colour, and sets `level`:
 
 - It shows only a mode an answer confirmed: tiled, a glyph of the window frame and its divider with
@@ -1116,8 +1114,7 @@ See `docs/parts/polish.md`.
 
 ## TOP-1 (2026-09-30): clock pill and calendar
 
-Work package TOP-1 of the one-pass plan (BACKLOG M8 and S2, ADAPTIVE 5.1/5.2, TABLET 4.1 and 4.7), built by
-the lead directly.
+Work package TOP-1 of the one-pass plan (BACKLOG M8 and S2, ADAPTIVE 5.1/5.2, TABLET 4.1 and 4.7).
 
 ### Changes (`org.plasmafusion.clockpill`)
 
@@ -1171,8 +1168,7 @@ the lead directly.
 
 ## TOP-2 (2026-09-30): window pill and card, width budget
 
-Work package TOP-2 of the one-pass plan (TABLET 4.3 and 4.9, ADAPTIVE 5.1 fix 4, LEAD-1 resolution 11),
-built by the lead directly.
+Work package TOP-2 of the one-pass plan (TABLET 4.3 and 4.9, ADAPTIVE 5.1 fix 4, LEAD-1 resolution 11).
 
 ### Changes
 
