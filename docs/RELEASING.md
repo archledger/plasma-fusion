@@ -1,7 +1,9 @@
 # Releasing Plasma Fusion
 
 One version (`VERSION`), one signed tag `vX.Y.Z`, one source tarball; every channel builds the same
-seven packages from it (docs/parts/system.md). Steps marked **owner** need the release key or an
+seven core packages from it, plus optional `plasma-fusion-notifications` on Fedora 44+
+([`PACKAGING.md`](PACKAGING.md), [`parts/system.md`](parts/system.md)). Steps marked **owner** need
+the release key or an
 account; the rest can be run by a maintainer or automated, with release verification evidence kept
 outside the repository.
 
@@ -132,7 +134,11 @@ gpg -u 'F35053398E3C80FE20891B82C10B8492BD7F30C6!' --armor --detach-sign -o SHA2
 ```
 
 Create a **draft** GitHub release for the tag with every file in `release/` and the notes from
-`CHANGELOG.md` (tested Plasma, systems, install line, how to verify, known limits). Check the draft:
+`CHANGELOG.md` (tested Plasma, systems, install line, how to verify via
+[`security/VERIFY.md`](security/VERIFY.md), known limits). Write release-note prose as unwrapped
+paragraphs (one line per paragraph) rather than hard-wrapping at ~90 columns: GitHub Releases
+renders single newlines in release bodies as `<br>` line breaks, which creates jagged lines on
+narrow and wide viewports alike. Check the draft:
 download each asset, `gpg --verify SHA256SUMS.asc SHA256SUMS`, `sha256sum -c SHA256SUMS`, and run
 the installer from the draft's URL with `--dry-run` on one system.
 
@@ -248,5 +254,6 @@ Even with a matching build, the effect stays idle on stock KWin without offscree
 - NixOS: rebuild the system with the [module](parts/nixos.md) so the compiled parts and KWin
   come from the same `kdePackages`.
 
-A new Plasma series (6.8) needs a Plasma Fusion release that lists it in `tested-plasma.txt`; the
-installer refuses an untested series, and the login check keeps the version-bound parts off on it.
+A new Plasma series (for example 6.9) needs a Plasma Fusion release that lists it in
+`tested-plasma.txt`; the installer refuses an untested series, and the login check keeps the
+version-bound parts off on it.

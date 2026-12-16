@@ -298,7 +298,10 @@ the applet. The outputs of the two failing runs were not kept, and the cause was
 - Whether Return presses a control under a desktop's own platform theme; the private sessions
   have the style of the test image. On the installed applet, Return was not pressed on a focused
   control.
-- The name of the shortcut in any language but English: the package has no catalogue step.
+- The name of the shortcut in non-English locales: `"Focus notification banner"` uses
+  `i18ndc("plasmafusion", ...)` and is extracted into `plasmafusion.pot` / `po/de/plasmafusion.po`
+  (where the German entry is currently blank/untranslated, while the upstream applet strings reuse
+  KDE's `plasma_applet_org.kde.plasma.notifications` catalog; [`i18n.md`](i18n.md)).
 - The Plasma Fusion lines of the three upstream QML files that carry them (`Globals.qml`,
   `NotificationPopup.qml`, `NotificationReplyField.qml`) are outside the four QML checks, which
   skip every file listed in `UPSTREAM-FILES`. With the three unlisted, on 2026-11-27, the checks

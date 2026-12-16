@@ -6,8 +6,9 @@ row of tiles. Owner decision 2026-10-01 after the design comparison (ICONS-BLEND
 run of 2026-10-01, the maintainer's records: designed tiles, icons as installed, harmonized
 originals, familiar tiles).
 
-Since 2026-10-02 the 336 apps with a designed tile of their own (docs/parts/icons.md, "Per-app
-tiles") keep it in both modes; familiar icons are drawn for the other apps only.
+Since 2026-10-02 the apps with a designed tile of their own (currently 407 apps across 397 custom
+tiles in `generators/icons/apptiles/`; [`icons.md`](icons.md), "Per-app tiles") keep it in both
+modes; familiar icons are drawn for the other apps only.
 
 ## What a familiar icon is
 

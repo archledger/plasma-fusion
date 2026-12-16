@@ -14,9 +14,9 @@ needs on top: the hard rules, the exact commands, and where the facts live.
 
 A KDE Plasma 6 desktop built from the Plasma Fusion design concept (macOS, GNOME and Windows 11
 ideas on Plasma's Global Theme structure): themes, widgets, KWin scripts and effects, a lock
-shell, a launcher, a dock, installers and per-channel packaging, in one source tree. Plasma 6.7 is
-supported; Plasma 6.8 is tested from the beta through the parts that do not exist in 6.7 (they
-load only where the API is there). Project-authored code is GPL-2.0-or-later; files kept from
+shell, a launcher, a dock, installers and per-channel packaging, in one source tree. Plasma 6.7 and
+6.8 are both supported and tested (6.8-only parts load only where the API is present).
+Project-authored code is GPL-2.0-or-later; files kept from
 KDE's own sources (parts of the desktop, lock screen, task switcher and the notification
 applet) keep their original licence (GPL-2.0-or-later, LGPL-2.0-or-later, LGPL-2.1-or-later or
 the KDE-accepted GPL); artwork and documentation are CC-BY-SA-4.0,
@@ -59,12 +59,12 @@ checker sees them.
 
 | Path | What |
 | --- | --- |
-| `packages/` | the parts: `plasmoids/` (the bar and its widgets, dock, launcher, quick settings, meters, ...), `lockscreen/`, `kwin/` (the snap script and the effects), `decoration-cpp/`, `navigation-cpp/`, `kcm-cpp/` (the settings module), `power/`, `powerfx/`, `appicons/`, `keyboard/`, `gtk/`, `konsole/`, `ktexteditor/`, `color-schemes/`, `look-and-feel/`, `plymouth/`, `compat/`, `common/` — many carry their own `tests/`; the part's page in `docs/parts/` lists the part's tests (several parts have none, e.g. the navigation effect) |
+| `packages/` | the parts: `plasmoids/` (the bar and its widgets, dock, launcher, quick settings, meters, ...), `lockscreen/`, `sddm-theme/`, `kwin/` (the snap script and the effects), `decoration-cpp/`, `navigation-cpp/` (CTest + Python tests), `kcm-cpp/` (the settings module), `style-cpp/`, `quicklook-cpp/`, `copytext-cpp/`, `notifications-cpp/`, `portal-login/`, `power/`, `powerfx/`, `appicons/`, `apppairs/`, `config-write/`, `keyboard/`, `gtk/`, `konsole/`, `ktexteditor/`, `color-schemes/`, `look-and-feel/`, `plymouth/`, `compat/`, `common/` — many carry their own `tests/`; the part's page in `docs/parts/` lists each part's tests |
 | `generators/` | the design sources: `plasma-style/`, `icons/`, `cursors/`, `wallpapers/`, `fonts/`, `decoration/`, `look-and-feel/`, `plymouth/` — the drawing pipeline from the boards |
 | `tools/` | `build.sh` and `build.d/` (one script per part), `checks/` (the lints and their fixtures), `device/` (setup, restore, field log, gate — machine-facing tools), `tests/` (the packaging and release-VM harnesses), `plasma-fusion/` (the command-line tool) |
 | `scripts/` | `install.sh` — the one-line installer (its test mode is also what the release VMs install from) |
-| `docs/` | `PLAN.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `SECURITY-ASSURANCE.md`, `parts/*.md` (one page per part: architecture, tests, how CI runs), `RELEASING.md` |
-| `design/` | the 30 design boards — the reference; the boards decide visuals, not the code |
+| `docs/` | `PLAN.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `PACKAGING.md`, `SECURITY-ASSURANCE.md`, `security/{VERIFY,AUDIT-GUIDE}.md`, `parts/*.md` (one page per part: architecture, tests, how CI runs), `RELEASING.md` |
+| `design/` | the 36 design boards — the reference; the boards decide visuals, not the code |
 | `packaging/` | `fedora/`, `arch/`, `debian/`, `nix/`, `check-version.sh`, `release-assets.sh` |
 | `fuzz/` | the fuzz targets (`app_icons`, `keyboard_keys`, `previous_theme`) |
 

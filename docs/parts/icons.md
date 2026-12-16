@@ -413,10 +413,10 @@ remain only for apps without a design of their own.
 ## Per-app tiles (2026-10-02)
 
 The owner preferred the design board's tiles (`design/previews/Main.webp`) to the familiar icons,
-provided people still recognise their apps, and approved a per-app redesign: every app in Fedora
-44's KDE catalogue (237: the apps.kde.org apps packaged for Fedora plus the installed core apps)
-and 99 of the most common Linux apps (browsers, office, chat, media, games, development, system
-tools), 336 apps in all. Design material: the icons design record of 2026-10-02 (the maintainer's
+provided people still recognise their apps, and approved a per-app redesign: initially 336 apps
+(237 from Fedora 44's KDE catalogue plus 99 common Linux apps), expanded to **407 apps** across
+**397 custom tiles** (`generators/icons/apptiles/apps.json` and `apptiles.TILES`). Design material:
+the icons design record of 2026-10-02 (the maintainer's
 records; style guide, per-batch sheets with each original next to its tile, review notes).
 
 **Style.** The board's tile construction, unchanged: 64 units, radius 15, 4-unit lip, 9 % sheen on

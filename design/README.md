@@ -1,11 +1,12 @@
 # Design boards
 
-The Plasma Fusion design concept, one board per surface. Every colour, size and drawing in the
-theme comes from these boards. `boards/` holds the canvas sources (`.dc.html`, opened in the
-design canvas they were made with); `previews/` holds a picture of each board, shown below. These
-are the design, not screenshots of the running desktop. The previews are rendered from these
-sources by `render/render.py`; [`docs/parts/boards.md`](../docs/parts/boards.md) has the
-commands, the bundled fonts, the tile emitter and the tests.
+The Plasma Fusion design concept, one board per surface (36 boards in total). Every colour, size
+and drawing in the theme comes from these boards. [`boards/`](boards/) holds the canvas sources
+(`.dc.html`, opened in the design canvas they were made with); [`previews/`](previews/) holds a
+picture of each board, shown below. These are the design, not screenshots of the running desktop.
+The previews are rendered from these sources by [`render/render.py`](render/render.py);
+[`docs/parts/boards.md`](../docs/parts/boards.md) has the commands, the bundled fonts, the tile
+emitter and the tests.
 
 ## Contents
 
@@ -70,6 +71,10 @@ commands, the bundled fonts, the tile emitter and the tests.
 </tr>
 <tr>
 <td valign="top"><a href="previews/TabletPairs.webp"><img src="previews/TabletPairs.webp" width="420" alt="Saved app pairs — dark and light"></a><br><b>Saved app pairs — dark and light</b><br><a href="boards/TabletPairs.dc.html">source</a></td>
+<td valign="top"><a href="previews/TabletSnap.webp"><img src="previews/TabletSnap.webp" width="420" alt="A place for every window in tablet posture — dark and light"></a><br><b>Tablet window placement &amp; snapping — dark and light</b><br><a href="boards/TabletSnap.dc.html">source</a></td>
+</tr>
+<tr>
+<td valign="top"><a href="previews/TabletSplit.webp"><img src="previews/TabletSplit.webp" width="420" alt="Split screen in tablet posture — dark and light"></a><br><b>Split screen in tablet posture — dark and light</b><br><a href="boards/TabletSplit.dc.html">source</a></td>
 </tr>
 </table>
 

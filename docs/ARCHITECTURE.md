@@ -6,15 +6,16 @@ page links them. The names and install paths of every part are in the naming tab
 [`PLAN.md`](PLAN.md).
 
 Plasma Fusion is not a program of its own. It is a set of KDE Plasma 6 add-ons (themes, widgets,
-KWin scripts, a lock screen, a few small services, three compiled plugins, a Quick Look program
-and copy text's selection overlay) that Plasma, KWin, System Settings, Dolphin, the screen locker
-and Plymouth load in their usual places. It changes the look
-and the shell; it does not replace Plasma.
+KWin scripts, a lock screen, a few small services, five compiled C++ plugins — decoration, widget
+style, settings module, tablet navigation effect, and optional Fedora notification applet — plus
+two compiled C++ programs: Quick Look and copy text's selection overlay) that Plasma, KWin, System
+Settings, Qt 6 apps, Dolphin, the screen locker, and Plymouth load in their usual places. It
+changes the look and the shell; it does not replace Plasma.
 
 ## Layers
 
 ```
-design/boards/*.dc.html          the design boards: every colour, size and drawing
+design/boards/*.dc.html          the 36 design boards: every colour, size and drawing
         |
         v
 generators/<part>/  (Python)     draw what can be drawn: icons, cursors, wallpapers, Plasma style
@@ -29,16 +30,18 @@ stage/home/                      a HOME tree: .local/share, .local/libexec, .con
         |
         +--> per user:   tools/device/fusion-config.sh --install stage/home
         |                (backup, copy into ~/.local, configure the session, login check)
-        +--> system:     packaging/ -> seven packages per channel (Copr, AUR, PPA, .debs, Nix),
-                         installed by scripts/install.sh; each user runs plasma-fusion setup
+        +--> system:     packaging/ -> 7 core packages per channel (+ optional notifications on
+                         Fedora 44+; docs/PACKAGING.md), installed by scripts/install.sh;
+                         each user runs plasma-fusion setup
 
-packages/{decoration,kcm,navigation,quicklook,copytext,style}-cpp/  (C++, CMake)  -> their own packages, against KDE's libraries
-tools/system/  (run as root)   login greeter styling, boot splash install
+packages/{decoration,style,kcm,navigation,quicklook,copytext,notifications}-cpp/  (C++, CMake)
+        -> compiled plugins & programs against KDE/Qt libraries (7 C++ parts total)
+tools/system/  (run as root)     login greeter styling, boot splash install, Arch full-restore
 ```
 
 ### Design boards
 
-The 25 boards in [`design/`](../design/README.md) are HTML canvases. Generators and hand-written
+The 36 boards in [`design/`](../design/README.md) are HTML canvases. Generators and hand-written
 code take their numbers from them; the board decides when the two disagree.
 
 ### Generators
@@ -73,17 +76,18 @@ files: icon themes ([`parts/icons.md`](parts/icons.md)), cursor themes
 
 ### Compiled parts
 
-Five C++ plugins and two C++ programs, each with a CMake project, built in a Fedora 44 container
-(`tools/container/`) or by the `compiled` workflow ([`parts/ci.md`](parts/ci.md)). The decoration,
-widget style, and settings module have test tools in their `tests/` directories (an offline renderer,
-offscreen widget/QML renders, scripted private sessions):
+Seven compiled C++ parts (five C++ plugins and two C++ programs), each with a CMake project and
+CTest suite, built in a Fedora 44 container (`tools/container/`) or by the `compiled` and
+`sanitizers` workflows ([`parts/ci.md`](parts/ci.md), [`PACKAGING.md`](PACKAGING.md)). Six ship on
+every channel (`decoration-cpp`, `style-cpp`, `kcm-cpp`, `navigation-cpp`, `quicklook-cpp`,
+`copytext-cpp`), and the seventh (`notifications-cpp`) is an optional Fedora 44+ RPM:
 
 | Part | Loaded by | Bound to | Page |
 |---|---|---|---|
-| `packages/decoration-cpp`: KDecoration3 window decoration "Plasma Fusion" | KWin | KDecoration3 6.7 | [`decoration-cpp.md`](parts/decoration-cpp.md) |
-| `packages/style-cpp`: QProxyStyle Qt Widgets / QQC2 style "PlasmaFusion" | Qt Widgets apps, Kirigami (`qqc2-desktop-style`) | Qt 6, KF6 Config (`built-against/style`) | [`style-cpp.md`](parts/style-cpp.md) |
+| `packages/decoration-cpp`: KDecoration3 window decoration "Plasma Fusion" | KWin | KDecoration3 6.7+ | [`decoration-cpp.md`](parts/decoration-cpp.md) |
+| `packages/style-cpp`: QProxyStyle Qt Widgets / QQC2 style "PlasmaFusion" | Qt Widgets apps, Kirigami (`qqc2-desktop-style`) | Qt 6 exact, KF6 Config (`built-against/style`) | [`style-cpp.md`](parts/style-cpp.md) |
 | `packages/kcm-cpp`: settings module `kcm_plasmafusion` | System Settings | KDE Frameworks | [`kcm-cpp.md`](parts/kcm-cpp.md) |
-| `packages/navigation-cpp`: tablet gestures, a KWin effect derived from Plasma Mobile's task switcher | KWin | KWin's internal library, exact version | [`packages/navigation-cpp/README.md`](../packages/navigation-cpp/README.md) |
+| `packages/navigation-cpp`: tablet gestures, a KWin effect derived from Plasma Mobile's task switcher | KWin | KWin's internal library, exact version | [`navigation-cpp.md`](parts/navigation-cpp.md) |
 | `packages/quicklook-cpp`: Quick Look, `plasma-fusion-quicklook` (a program; its service menu) | Dolphin (Space, context menu), the desktop's context menu | KDE Frameworks | [`quicklook-cpp.md`](parts/quicklook-cpp.md) |
 | `packages/copytext-cpp`: copy text's selection overlay, `plasma-fusion-copytext-overlay` (a program on the session bus; KWin's screenshot permission) | the session bus, started on the first copy text (`plasma-fusion-copytext`) | KDE Frameworks, LayerShellQt | [`copytext-cpp.md`](parts/copytext-cpp.md) |
 | `packages/notifications-cpp`: Plasma's notification applet with banner keyboard triage; optional Fedora RPM | an individually admitted `plasma-plasmashell.service` launch; stock otherwise | both recorded Plasma Workspace versions, verified plugin load, and a Fusion theme | [`notifications-cpp.md`](parts/notifications-cpp.md) |

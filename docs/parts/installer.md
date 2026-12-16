@@ -16,16 +16,26 @@ curl -fsSL .../install.sh | sh -s -- --full        # Fedora 44 and Arch: the ful
 curl -fsSL .../install.sh | sh -s -- --full-restore # back to stock KWin; the seven packages stay
 ```
 
-Reading it first, with its signature:
+Reading it first, with its signature (full step-by-step commands, isolated `GNUPGHOME` setup,
+tarball/`.deb` checks, and Arch full-profile key verification live in
+[`docs/security/VERIFY.md`](../security/VERIFY.md)):
 
 ```sh
-v=v0.2.0
+v=v0.10.0
+fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
+work=$(mktemp -d)
+export GNUPGHOME="$work/gnupg"
+mkdir -p -m 700 "$GNUPGHOME"
+curl -fsSL "https://raw.githubusercontent.com/archledger/plasma-fusion/$v/.github/release-signing-key.asc" \
+  -o "$work/release-signing-key.asc"
 for f in install.sh SHA256SUMS SHA256SUMS.asc; do
-  curl -fsSLO "https://github.com/archledger/plasma-fusion/releases/download/$v/$f"
+  curl -fsSL "https://github.com/archledger/plasma-fusion/releases/download/$v/$f" -o "$work/$f"
 done
-gpg --verify SHA256SUMS.asc SHA256SUMS     # key F350 5339 8E3C 80FE 2089 1B82 C10B 8492 BD7F 30C6
-sha256sum -c --ignore-missing SHA256SUMS
-less install.sh && sh install.sh
+gpg --batch --import "$work/release-signing-key.asc"
+gpg --batch --status-fd 1 --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS" \
+  | grep -Eq "^\[GNUPG:\] VALIDSIG $fp "
+(cd "$work" && awk '$2 == "install.sh" || $2 == "*install.sh"' SHA256SUMS | sha256sum -c -)
+less "$work/install.sh" && sh "$work/install.sh" --dry-run
 ```
 
 The key is in the repository as `.github/release-signing-key.asc`; it also signs the release tags.
@@ -340,8 +350,9 @@ All of them read only, and all come before the question:
 - a release copy; not root (it asks for `sudo` for the package step only); `curl`; x86-64;
 - the system and its channel (above);
 - Plasma installed, 6.7 or later and in a tested series (`plasma-workspace` from the package
-  database; no Plasma program is started). A newer series (6.8, or a 6.8 beta 6.7.90) is refused
-  until a release tested with it;
+  database; no Plasma program is started). Plasma 6.7 and 6.8 are tested (`packaging/tested-plasma.txt`);
+  an untested newer series (such as 6.9 or a pre-release beta `6.8.90`) is refused until a release
+  tested with it;
 - for install, update and uninstall: a Plasma session (`XDG_CURRENT_DESKTOP` with KDE, a session
   bus), unless `--package-only`; the running KWin (D-Bus `supportInformation`) the same as the
   installed one, otherwise "log out and in first". Exception for full-Arch `uninstall` (and

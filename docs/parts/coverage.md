@@ -72,10 +72,12 @@ The tests run for `scripts`, all without a desktop session:
   `generators/plasma-style/tests/validate.py`, `generators/icons/validate.py` over the built themes;
 - `node --test` over the JavaScript unit tests.
 
-For `cpp:PACKAGE`: `ctest` (it finds no tests: no `CMakeLists.txt` in the repository calls
-`add_test`), and for the decoration `tests/pfdeco-preview`, which loads the built plugin with a
-mock KWin bridge, renders its scenes and runs 199 checks per colour scheme (dark and light;
-exit status 1 on a failed check).
+For `cpp:PACKAGE`: `ctest` runs the compiled part's registered CTest suite — all seven compiled
+packages under `packages/*-cpp/tests/CMakeLists.txt` register tests with `add_test()` (28 CTest
+entries across 26 `add_test()` call sites in total: `decoration-cpp` 3, `kcm-cpp` 9,
+`navigation-cpp` 1, `quicklook-cpp` 2, `copytext-cpp` 4, `notifications-cpp` 6, `style-cpp` 3). For
+the decoration, `tests/pfdeco-preview` loads the built plugin with a mock KWin bridge, renders its
+scenes, and checks dark/light plus randomized scenes (`pfdeco-fuzz`).
 
 Details that change the numbers:
 
@@ -163,10 +165,11 @@ four measured languages together, and no test measures it yet.
 |---|---|---|---|---|
 | decoration-cpp (`src/`) | 1,359 | 1,273 | 93.7 % | `pfdeco-preview`, dark and light, and its random scenes (`pfdeco-fuzz`) |
 | kcm-cpp (`src/`) | 1,355 | 617 | 45.5 % | `kcmctl-load` and the random configuration test `kcmctl-fuzz` (default size) |
-| navigation-cpp (`src/`) | 996 | 0 | 0.0 % | none runs without KWin |
+| navigation-cpp (`src/`) | 996 | 0 *(2026-10-02 snapshot)* | 0.0 % | `navigation-capability` CTest (`tests/capabilities_test.cpp`) plus offline Python suites (`test_first_frame.py`, `test_runtime.py`, `test_scenario_outputs.py`); gesture execution inside KWin runs in private-session scenarios |
 | quicklook-cpp (`src/`) | 316 | 289 | 91.5 % | `quicklook-model` and `quicklook-viewers` (2026-10-15, Fedora 44 container; `main.cpp` 79.0 %: the second start's hand-over runs only in a session) |
 | copytext-cpp (`src/`) | 230 | 189 | 82.2 % | `copytext-core`, `copytext-overlay`, `copytext-capture` and `copytext-flow` (2026-10-18, Fedora 44 container; `overlay.cpp` 88.3 %, `capture.cpp` 90.9 %; `main.cpp` 0 %: the program's start runs only in a session) |
-| notifications-cpp (`src/`) | 525 | 0 | 0.0 % | `notifications-plugin` only loads the plugin, so none of the stock applet's C++ runs (2026-11-26, Fedora 44 container): it runs inside plasmashell, in the private sessions |
+| notifications-cpp (`src/`) | 525 | 0 | 0.0 % | `notifications-plugin`, `notifications-plugin-check-cli`, `notifications-plugin-dir-guard`, `notifications-triage-rules`, `notifications-triage-version`, `notifications-triage-shortcut`; stock applet C++ runs inside plasmashell in private sessions |
+| style-cpp (`src/`) | — *(added after 2026-10-02 snapshot)* | — | — | `style-plugin`, `controls-render`, and `popup-blur-shadow` CTests (run under ASan/UBSan in `sanitizers.yml` and `compiled.yml`) |
 
 ### QML
 
@@ -389,7 +392,8 @@ sessions; not re-run here).
 
 ## Test policy
 
-Proposed for the maintainer's adoption; `CONTRIBUTING.md` points here.
+Active repository policy; [`CONTRIBUTING.md`](../../CONTRIBUTING.md) and [`AGENTS.md`](../../AGENTS.md)
+enforce these requirements on every pull request.
 
 1. **New functionality.** A change that adds or changes behaviour MUST add a test for it to an
    automated suite in the same pull request, and the pull request names the test. Automated
