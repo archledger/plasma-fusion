@@ -1,6 +1,6 @@
 # Captive-portal sign-in resolver (`plasma-fusion-portal-login`)
 
-Last edited 2026-12-15.
+Last edited 2026-12-16.
 
 Quick Settings' Wi-Fi drill-down (`org.plasmafusion.quicksettings`) shows a captive-portal sign-in
 card whenever NetworkManager's cached connectivity state reports `NM_CONNECTIVITY_PORTAL` (2).
@@ -135,3 +135,12 @@ QT_QPA_PLATFORM=offscreen dbus-run-session \
   --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
   python3 packages/plasmoids/org.plasmafusion.quicksettings/tests/portal_login_qml_test.py
 ```
+
+ClusterFuzzLite fuzzing (`fuzz/portal_login_fuzzer.py`, dictionary `fuzz/portal_login_fuzzer.dict`,
+seed corpus `fuzz/corpus/portal_login_fuzzer/`, triggered on pull requests by
+`.github/workflows/cflite-pr.yml` and built by `.clusterfuzzlite/build.sh`) exercises
+`validate_url`, HTML/JS redirect extraction (`extract_html_redirects`, `_extract_meta_refresh_url`,
+`_tokenize_js`, `_extract_js_redirects`), `parse_capport_response` and `decode_gzip_bounded` on
+arbitrary bytes, asserting all URL allowlist, CAPPORT schema and `MAX_BODY_BYTES` invariants.
+`packages/portal-login/tests/portal_login_test.py` also replays the seed corpus and adversarial
+payloads through `TestOneInput` offline.

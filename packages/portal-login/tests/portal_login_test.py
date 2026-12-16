@@ -25,9 +25,11 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 
 
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 HELPER_PATH = Path(__file__).resolve().parent.parent / "plasma-fusion-portal-login"
 
 
@@ -1392,6 +1394,106 @@ class CliAndDbusTest(unittest.TestCase):
         finally:
             if orig_limit is not None:
                 sys.set_int_max_str_digits(orig_limit)
+
+
+class ParserHelpersAndFuzzerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load_helper()
+
+    def test_decode_gzip_bounded_handles_valid_multi_member_bomb_and_corrupt(self):
+        self.assertEqual(self.mod.decode_gzip_bounded(b""), b"")
+        part1 = gzip.compress(b"<html><head>")
+        part2 = gzip.compress(b"<meta http-equiv='refresh' content='0;url=https://portal.example/'>")
+        self.assertEqual(
+            self.mod.decode_gzip_bounded(part1 + part2),
+            b"<html><head><meta http-equiv='refresh' content='0;url=https://portal.example/'>",
+        )
+        bomb = gzip.compress(b"A" * (self.mod.MAX_BODY_BYTES * 4))
+        decoded = self.mod.decode_gzip_bounded(bomb)
+        self.assertEqual(len(decoded), self.mod.MAX_BODY_BYTES)
+        with self.assertRaises(http.client.IncompleteRead):
+            self.mod.decode_gzip_bounded(part1[:-4])
+        with self.assertRaises(http.client.HTTPException):
+            self.mod.decode_gzip_bounded(b"not-a-gzip-stream")
+
+    def test_parse_capport_response_validates_schema_and_url(self):
+        self.assertEqual(
+            self.mod.parse_capport_response(b'{"captive": false}'),
+            {"status": "online", "source": "capport"},
+        )
+        self.assertEqual(
+            self.mod.parse_capport_response(b'{"captive": true, "user-portal-url": "https://portal.example/login"}'),
+            {"status": "open", "url": "https://portal.example/login", "source": "capport"},
+        )
+        for rejected in (
+            b"",
+            b"not json",
+            b"[]",
+            b'{"captive": "true", "user-portal-url": "https://portal.example/login"}',
+            b'{"captive": true, "user-portal-url": "http://portal.example/login"}',
+            b'{"captive": true, "user-portal-url": "https://127.0.0.1/login"}',
+            b'{"captive": true, "user-portal-url": "https://fedoraproject.org/login"}',
+            b"[" * 2000 + b"]" * 2000,
+            b'{"captive": false, "pad": "' + (b"a" * self.mod.MAX_BODY_BYTES) + b'"}',
+        ):
+            self.assertIsNone(self.mod.parse_capport_response(rejected))
+
+    def test_validate_url_rejects_bracketed_non_ipv6_hosts(self):
+        for bad in ("http://[example.com]/", "https://[192.168.1.1]/login", "http://[localhost]/"):
+            self.assertIsNone(self.mod.validate_url(bad), f"expected rejection: {bad}")
+
+    def test_clusterfuzzlite_fuzzer_loads_and_runs_seed_corpus(self):
+        fuzz_dir = REPO_ROOT / "fuzz"
+        fuzzer_path = fuzz_dir / "portal_login_fuzzer.py"
+        dict_path = fuzz_dir / "portal_login_fuzzer.dict"
+        corpus_dir = fuzz_dir / "corpus" / "portal_login_fuzzer"
+        self.assertTrue(fuzzer_path.is_file(), f"missing {fuzzer_path}")
+        self.assertTrue(dict_path.is_file() and dict_path.stat().st_size > 0, f"missing {dict_path}")
+        seeds = sorted(p for p in corpus_dir.iterdir() if p.is_file()) if corpus_dir.is_dir() else []
+        self.assertGreaterEqual(len(seeds), 4, f"expected seed corpus in {corpus_dir}")
+
+        cflite_pr = (REPO_ROOT / ".github" / "workflows" / "cflite-pr.yml").read_text(encoding="utf-8")
+        self.assertIn("packages/portal-login/plasma-fusion-portal-login", cflite_pr)
+
+        had_atheris = "atheris" in sys.modules
+        orig_atheris = sys.modules.get("atheris")
+        orig_sys_path = list(sys.path)
+        try:
+            if not had_atheris:
+                sys.modules["atheris"] = types.SimpleNamespace(
+                    instrument_func=lambda fn: fn,
+                    Setup=lambda *a, **kw: None,
+                    Fuzz=lambda *a, **kw: None,
+                )
+            sys.path.insert(0, str(fuzz_dir))
+            loader = SourceFileLoader("portal_login_fuzzer", str(fuzzer_path))
+            spec = importlib.util.spec_from_loader(loader.name, loader)
+            fuzzer_mod = importlib.util.module_from_spec(spec)
+            loader.exec_module(fuzzer_mod)
+        finally:
+            sys.path[:] = orig_sys_path
+            if not had_atheris:
+                sys.modules.pop("atheris", None)
+            elif orig_atheris is not None:
+                sys.modules["atheris"] = orig_atheris
+
+        self.assertEqual(fuzzer_mod.TOOL, "packages/portal-login/plasma-fusion-portal-login")
+        for seed in seeds:
+            fuzzer_mod.TestOneInput(seed.read_bytes())
+
+        # Exercise adversarial multi-section fuzz payloads across all four untrusted parsers.
+        bomb = gzip.compress(b"Z" * (self.mod.MAX_BODY_BYTES * 2))
+        adversarial = [
+            b"",
+            b"\x00\x00\x00",
+            b"http://127.0.0.1/\x00<base href='http://0x7f000001/'><meta http-equiv='refresh' content='0;url=/x'>"
+            b"<script>location='javascript:alert(1)';window.location.href='https://portal.example/a';</script>"
+            b"\x00{\"captive\":true,\"user-portal-url\":\"https://portal.example/ok\"}\x00" + bomb,
+            b"https://user:pass@portal.example/\x00/* unclosed\x00{\"captive\":false}\x00\x1f\x8b\x08\x00broken",
+        ]
+        for payload in adversarial:
+            fuzzer_mod.TestOneInput(payload)
 
 
 if __name__ == "__main__":

@@ -147,6 +147,37 @@ if [ -n \"\${FAKE_PACMAN_SY_LOG_CONF:-}\" ] && [ \"\$1\" = --config ] && [ -r \"
   awk '/^CacheDir[[:space:]]*=/ { sub(/^CacheDir[[:space:]]*=[[:space:]]*/, \"\"); print \"chroot-cachedir \" \$0 }' \"\$2\" >>\"\$FAKE_LOG\"
   exit 1
 fi
+if [ -n \"\${FAKE_CHROOT_BOOTSTRAP:-}\" ]; then
+  _dbp= _act= _arg= _prev=
+  for _tok in \"\$@\"; do
+    case \$_prev in
+      --dbpath) _dbp=\$_tok; _prev=; continue ;;
+      --config | --root) _prev=; continue ;;
+    esac
+    case \$_tok in
+      --config | --root | --dbpath) _prev=\$_tok ;;
+      -Sy | -Si | -Q | -Qq) _act=\$_tok ;;
+      *) _arg=\$_tok ;;
+    esac
+  done
+  if [ -n \"\$_dbp\" ]; then
+    case \$_act in
+      -Sy)
+        mkdir -p \"\$_dbp/sync\"
+        : >\"\$_dbp/sync/core.db\"
+        : >\"\$_dbp/sync/extra.db\"
+        : >\"\$_dbp/sync/multilib.db\"
+        exit 0 ;;
+      -Si)
+        case \$_arg in */kwin) echo 'Version : 6.9.0-1' ;; esac
+        exit 0 ;;
+      -Qq)
+        if [ \"\$_arg\" = kwin ]; then echo kwin; exit 0; fi ;;
+      -Q)
+        if [ \"\$_arg\" = kwin ]; then echo 'kwin 6.9.0-1'; exit 0; fi ;;
+    esac
+  fi
+fi
 case \$1 in -Q | -Qq) q=\$1 ;; *) exit \${FAKE_PACMAN_RC:-0} ;; esac
 vers=\${FAKE_VERSIONS:-}
 [ ! -f \"\$FAKE_BIN/restored-versions\" ] || vers=\$(cat \"\$FAKE_BIN/restored-versions\")
@@ -252,7 +283,29 @@ if [ "$e1" -gt "$e2" ]; then echo 1; exit 0; fi
 if [ "$v1" = "$v2" ]; then echo 0; exit 0; fi
 lo=$(printf "%s\n%s\n" "$v1" "$v2" | sort -V | head -n 1)
 if [ "$lo" = "$v1" ]; then echo -1; else echo 1; fi'
-fake chroot 'exit 0'
+fake chroot 'if [ -n "${FAKE_CHROOT_LOG:-}" ]; then
+  printf "%s\n" "$(basename "$0") $*" >>"$FAKE_LOG"
+  case " $* " in
+    *" id -u builder "*) echo 1000; exit 0 ;;
+    *" id -g builder "*) echo 1000; exit 0 ;;
+    *" /usr/bin/gcc "*) exit ${FAKE_CHROOT_GCC_RC:-0} ;;
+  esac
+fi
+exit 0'
+fake gcc "$LOGLINE
+out=
+while [ \$# -gt 0 ]; do
+  if [ \"\$1\" = -o ] && [ \$# -ge 2 ]; then out=\$2; shift 2; continue; fi
+  shift
+done
+[ -n \"\$out\" ] && [ \"\${FAKE_GCC_RC:-0}\" = 0 ] && { printf '#!/bin/sh\nexit 0\n' >\"\$out\"; chmod +x \"\$out\"; }
+exit \${FAKE_GCC_RC:-0}"
+fake unshare "$LOGLINE
+exit \${FAKE_UNSHARE_RC:-0}"
+fake mount "$LOGLINE
+exit \${FAKE_MOUNT_RC:-0}"
+fake umount "$LOGLINE
+exit 0"
 fake pgrep "$LOGLINE
 [ -z \"\${FAKE_PGREP_RC:-}\" ] || exit \"\$FAKE_PGREP_RC\"
 if [ -n \"\${FAKE_PGREP_CLEAR_ON_UNIT:-}\" ] && grep -qxF -- \"\$FAKE_PGREP_CLEAR_ON_UNIT\" \"\${FAKE_LOG}.stopped\" 2>/dev/null; then
@@ -1691,6 +1744,63 @@ EOF
     run "$sh" $AUR -- uninstall --package-only --yes
   expect "minimal compiler chroot pacman CacheDir uses /var/tmp/pf-arch-chroot.*/var/cache/pacman/pkg/" \
     bash -c 'grep -qE "^chroot-cachedir /var/tmp/pf-arch-chroot\.[^/]+/var/cache/pacman/pkg/$" <<<"$0"' "$LOG"
+
+  # Runtime-compiled root C helpers (arch-full-restore.c and ns-chroot.c) pass standard GCC
+  # hardening flags on host and chroot build paths.
+  has_hardening_flags() {
+    local flat
+    flat=$(printf '%s' "$1" | tr '\n' ' ' | tr -s ' ')
+    grep -qF -- '-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3' <<<"$flat" &&
+      grep -qF -- '-fstack-protector-strong' <<<"$flat" &&
+      grep -qF -- '-fstack-clash-protection' <<<"$flat" &&
+      grep -qF -- '-fPIE -pie' <<<"$flat" &&
+      grep -qF -- '-Wl,-z,relro,-z,now' <<<"$flat"
+  }
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_GCC_RC=1 PLASMA_FUSION_DEV_ARCH_RESTORE_SRC=$CASE/dummy-restore.c" \
+    run "$sh" $AUR gcc -- uninstall --package-only --yes
+  expect "host gcc compiles arch-full-restore.c with hardening flags" \
+    bash -c 'grep -qE "^gcc .*dummy-restore\.c" <<<"$0"' "$LOG"
+  expect "  passing all hardening flags to host gcc" has_hardening_flags "$LOG"
+
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_CHROOT_LOG=1 FAKE_CHROOT_GCC_RC=1 PLASMA_FUSION_DEV_ARCH_RESTORE_SRC=$CASE/dummy-restore.c" \
+    run "$sh" $AUR chroot mount umount -- uninstall --package-only --yes
+  expect "chroot bind-mount gcc compiles arch-full-restore.c with hardening flags" \
+    bash -c 'grep -qE "^chroot .* /usr/bin/gcc .* /in/arch-full-restore\.c" <<<"$0"' "$LOG"
+  expect "  passing all hardening flags to chroot bind-mount gcc" has_hardening_flags "$LOG"
+
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_UNSHARE_RC=1 PLASMA_FUSION_DEV_ARCH_RESTORE_SRC=$CASE/dummy-restore.c" \
+    run "$sh" $AUR chroot unshare -- uninstall --package-only --yes
+  expect "chroot unshare gcc compiles arch-full-restore.c with hardening flags" \
+    bash -c 'flat=$(printf "%s" "$0" | tr "\n" " "); grep -qE "unshare .*/usr/bin/gcc .*/in/arch-full-restore\.c" <<<"$flat"' "$LOG"
+  expect "  passing all hardening flags to chroot unshare gcc" has_hardening_flags "$LOG"
+
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_CHROOT_BOOTSTRAP=1 FAKE_CHROOT_LOG=1 FAKE_GCC_RC=1 PLASMA_FUSION_DEV_AUR_SRC=$CASE/aur-cache-test" \
+    run "$sh" $AUR chroot unshare gcc -- --full-restore --yes
+  expect "host gcc compiles ns-chroot.c with hardening flags" \
+    bash -c 'grep -qE "^gcc .*ns-chroot\.c" <<<"$0"' "$LOG"
+  expect "  passing all hardening flags to host gcc for ns-chroot.c" has_hardening_flags "$LOG"
+
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_CHROOT_BOOTSTRAP=1 FAKE_CHROOT_LOG=1 FAKE_UNSHARE_RC=1 PLASMA_FUSION_DEV_AUR_SRC=$CASE/aur-cache-test" \
+    run "$sh" $AUR chroot unshare -- --full-restore --yes
+  expect "chroot unshare gcc compiles ns-chroot.c with hardening flags" \
+    bash -c 'grep -qE "^unshare .* /usr/bin/gcc .*/in/ns-chroot\.c" <<<"$0"' "$LOG"
+  expect "  passing all hardening flags to chroot unshare gcc for ns-chroot.c" has_hardening_flags "$LOG"
+
   rm -rf "$CASE/aur-cache-test" "$CASE/dummy-restore.c"
 
   # Stage 2 security: --full-restore authenticates PKGBUILD from the GPG-signed release tarball

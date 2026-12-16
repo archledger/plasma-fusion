@@ -26,7 +26,17 @@ Nice=10
 IOSchedulingClass=idle
 # The watcher stays small; a refresh draws in a child process (QtSvg) and exits.
 MemoryMax=512M
+# Hardening that works in an unprivileged user unit without a user namespace (MemoryDenyWriteExecute
+# is left out because ctypes and QtSvg/PySide6 may require writable-executable trampolines).
 NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
 SyslogIdentifier=plasma-fusion-app-icons
 
 [Install]

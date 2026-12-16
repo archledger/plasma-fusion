@@ -1325,12 +1325,16 @@ int main(int argc, char **argv)
 EOF
   if has cc || has gcc; then
     _nsc=$(command -v cc 2>/dev/null || command -v gcc)
-    "$_nsc" -std=c11 -O2 -Wall -Wextra -Werror "$_ns_c" -o "$_ns_bin" ||
+    "$_nsc" -std=c11 -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 \
+      -fstack-protector-strong -fstack-clash-protection -fPIE -pie -Wl,-z,relro,-z,now \
+      -Wall -Wextra -Werror "$_ns_c" -o "$_ns_bin" ||
       die "could not compile userns chroot helper."
   else
     $SUDO mkdir -p "$CHROOT/in" "$CHROOT/out"
     $SUDO cp -- "$_ns_c" "$CHROOT/in/ns-chroot.c"
-    $SUDO unshare -U -m -r chroot "$CHROOT" /usr/bin/gcc -std=c11 -O2 -Wall -Wextra -Werror \
+    $SUDO unshare -U -m -r chroot "$CHROOT" /usr/bin/gcc -std=c11 -O2 \
+      -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-strong -fstack-clash-protection \
+      -fPIE -pie -Wl,-z,relro,-z,now -Wall -Wextra -Werror \
       /in/ns-chroot.c -o /out/ns-chroot ||
       die "could not compile userns chroot helper inside clean chroot."
     $SUDO cp -- "$CHROOT/out/ns-chroot" "$_ns_bin"
@@ -1784,7 +1788,9 @@ arch_compile_restore_helper() {
   ARCH_RESTORE_HELPER=$TMP/restore/pf-arch-restore
   if has cc || has gcc; then
     _hc=$(command -v cc 2>/dev/null || command -v gcc)
-    "$_hc" -std=c11 -O2 -Wall -Wextra -o "$ARCH_RESTORE_HELPER" "$_src" -lalpm ||
+    "$_hc" -std=c11 -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 \
+      -fstack-protector-strong -fstack-clash-protection -fPIE -pie -Wl,-z,relro,-z,now \
+      -Wall -Wextra -o "$ARCH_RESTORE_HELPER" "$_src" -lalpm ||
       die "failed to compile arch-full-restore.c against host libalpm."
     chmod 755 "$ARCH_RESTORE_HELPER"
     return 0
@@ -1827,7 +1833,9 @@ arch_compile_restore_helper() {
       $SUDO mount --make-private "$CHROOT/host/usr/lib" 2>/dev/null || true
       if $SUDO mount -o remount,ro,bind "$CHROOT/host/usr/lib" 2>/dev/null; then
         $SUDO chroot "$CHROOT" /usr/bin/gcc --sysroot=/host -Wl,-rpath-link,/host/usr/lib \
-          -std=c11 -O2 -Wall -Wextra -o /out/pf-arch-restore /in/arch-full-restore.c -lalpm &&
+          -std=c11 -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 \
+          -fstack-protector-strong -fstack-clash-protection -fPIE -pie -Wl,-z,relro,-z,now \
+          -Wall -Wextra -o /out/pf-arch-restore /in/arch-full-restore.c -lalpm &&
           _compiled=1
       fi
     fi
@@ -1842,7 +1850,9 @@ arch_compile_restore_helper() {
       mount --bind "$3" "$1/host/usr/lib" &&
       mount -o remount,ro,bind "$1/host/usr/lib" &&
       exec chroot "$1" /usr/bin/gcc --sysroot=/host -Wl,-rpath-link,/host/usr/lib \
-        -std=c11 -O2 -Wall -Wextra -o /out/pf-arch-restore /in/arch-full-restore.c -lalpm
+        -std=c11 -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 \
+        -fstack-protector-strong -fstack-clash-protection -fPIE -pie -Wl,-z,relro,-z,now \
+        -Wall -Wextra -o /out/pf-arch-restore /in/arch-full-restore.c -lalpm
     ' sh "$CHROOT" "$_host_inc" "$_host_lib" ||
       die "failed to compile arch-full-restore.c against host sysroot."
   fi
