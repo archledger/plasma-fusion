@@ -30,11 +30,16 @@ ColumnLayout {
     property bool expanded: false
     // The action button the arrow keys are on while the actions are open.
     property int actionIndex: 0
+    // 1..9 quick-pick position shown as a badge while Alt is held; -1 when outside 1..9.
+    property int quickIndex: -1
+    property bool showQuickIndex: false
 
     signal chosen()
     signal hovered()
     signal starToggled()
     signal expandToggled()
+    signal plainTextRequested()
+    signal saveSnippetRequested()
     signal editRequested()
     signal qrRequested()
     signal actionsRequested()
@@ -106,13 +111,35 @@ ColumnLayout {
             id: rowContent
             spacing: entry.metrics.px(10)
 
+            Rectangle {
+                id: quickBadge
+                objectName: "clipboardQuickBadge"
+                visible: entry.showQuickIndex && entry.quickIndex >= 1 && entry.quickIndex <= 9
+                Layout.leftMargin: entry.metrics.px(8)
+                Layout.preferredWidth: entry.metrics.px(20)
+                Layout.preferredHeight: entry.metrics.px(20)
+                Layout.alignment: Qt.AlignVCenter
+                radius: entry.metrics.px(6)
+                color: entry.pal.primaryBottom
+                FText {
+                    anchors.centerIn: parent
+                    pal: entry.pal
+                    metrics: entry.metrics
+                    px: 11
+                    font.weight: Font.Bold
+                    font.features: ({ "tnum": 1 })
+                    color: entry.pal.accentText
+                    text: String(entry.quickIndex)
+                }
+            }
+
             // Image thumbnail, or the first copied file's preview (Klipper's own preview provider).
             Rectangle {
                 id: thumbnail
                 readonly property bool isImage: entry.type === Clip.IMAGE
                 readonly property bool isFiles: entry.type === Clip.URL
                 visible: isImage || isFiles
-                Layout.leftMargin: entry.metrics.px(8)
+                Layout.leftMargin: quickBadge.visible ? 0 : entry.metrics.px(8)
                 Layout.preferredHeight: entry.metrics.px(isImage ? 56 : 40)
                 Layout.preferredWidth: isImage && entry.imageSize.height > 0
                     ? Math.min(entry.metrics.px(96), Math.max(entry.metrics.px(28), Layout.preferredHeight * entry.imageSize.width / entry.imageSize.height))
@@ -140,7 +167,7 @@ ColumnLayout {
             }
             FText {
                 Layout.fillWidth: true
-                Layout.leftMargin: thumbnail.visible ? 0 : entry.metrics.px(12)
+                Layout.leftMargin: (thumbnail.visible || quickBadge.visible) ? 0 : entry.metrics.px(12)
                 pal: entry.pal
                 metrics: entry.metrics
                 text: entry.label
@@ -188,7 +215,7 @@ ColumnLayout {
     // The entry's actions (the stock widget's row buttons), under the row while open. The list
     // keeps the keyboard focus: Left and Right move `actionIndex` over the shown buttons and Enter
     // presses one (ClipboardPage.qml), so no hidden button keeps a focus the list would give back.
-    readonly property var actionButtons: [starAction, editAction, qrAction, invokeAction, removeAction].filter(b => b.visible)
+    readonly property var actionButtons: [starAction, plainTextAction, saveSnippetAction, editAction, qrAction, invokeAction, removeAction].filter(b => b.visible)
     function pressAction(i: int): void {
         if (i >= 0 && i < actionButtons.length) {
             actionButtons[i].clicked();
@@ -213,6 +240,32 @@ ColumnLayout {
             iconPath: Icons.star
             text: entry.starred ? i18nc("@action:button clipboard entry", "Remove star") : i18nc("@action:button clipboard entry", "Star")
             onClicked: entry.starToggled()
+        }
+        TextButton {
+            id: plainTextAction
+            objectName: "clipboardPlainText"
+            visible: entry.type === Clip.TEXT
+            pal: entry.pal
+            metrics: entry.metrics
+            implicitHeight: actions.buttonHeight
+            focusPolicy: Qt.NoFocus
+            highlighted: entry.keyboardFocus && entry.actionButtons[entry.actionIndex] === plainTextAction
+            iconPath: Icons.clipboard
+            text: i18nc("@action:button clipboard entry", "Plain text")
+            onClicked: entry.plainTextRequested()
+        }
+        TextButton {
+            id: saveSnippetAction
+            objectName: "clipboardSaveSnippet"
+            visible: entry.type === Clip.TEXT
+            pal: entry.pal
+            metrics: entry.metrics
+            implicitHeight: actions.buttonHeight
+            focusPolicy: Qt.NoFocus
+            highlighted: entry.keyboardFocus && entry.actionButtons[entry.actionIndex] === saveSnippetAction
+            iconPath: Icons.plus
+            text: i18nc("@action:button clipboard entry", "Save snippet")
+            onClicked: entry.saveSnippetRequested()
         }
         TextButton {
             id: editAction

@@ -33,6 +33,9 @@ Item {
     property var hiddenTiles: []
     // The sheet's edit mode asks main.qml to store a new order and hidden tiles.
     signal tileLayoutRequested(var order, var hidden)
+    // Local clipboard snippets stored as JSON (contents/code/snippets.js; the widget's settings).
+    property string clipboardSnippets: ""
+    signal clipboardSnippetsRequested(string json)
     property string lightLookAndFeel: "org.plasmafusion.light.desktop"
     property string darkLookAndFeel: "org.plasmafusion.dark.desktop"
     // Page of the pop-up: "main", "wifi", "bluetooth", "audio", "power" (Keep awake), "profiles"
@@ -1386,6 +1389,97 @@ Item {
             service.choose(uuid);
             backend.closeRequested();
             service.showPasteHint();
+        }
+        // Plasma's on-screen display, usable even before services/Clipboard.qml has loaded.
+        function showOsd(text: string): void {
+            if (text === "") {
+                return;
+            }
+            if (service) {
+                service.showOsd(text);
+                return;
+            }
+            DBus.SessionBus.asyncCall({
+                "service": "org.kde.plasmashell",
+                "path": "/org/kde/osdService",
+                "iface": "org.kde.osdService",
+                "member": "showText",
+                "arguments": [new DBus.string("edit-paste"), new DBus.string(text)],
+                "signature": "(ss)"
+            });
+        }
+        // Writes pure text/plain to Klipper via D-Bus (stripping rich MIME payloads) even if
+        // services/Clipboard.qml is still loading.
+        function writePlainText(text: string, hint: string): void {
+            if (text === "") {
+                return;
+            }
+            if (service) {
+                service.copyText(text, hint);
+                return;
+            }
+            DBus.SessionBus.asyncCall({
+                "service": "org.kde.klipper",
+                "path": "/klipper",
+                "iface": "org.kde.klipper.klipper",
+                "member": "setClipboardContents",
+                "arguments": [new DBus.string(text)],
+                "signature": "(s)"
+            }, () => {
+                if (backend && hint !== "") {
+                    backend.clipboard.showOsd(hint);
+                }
+            }, () => {});
+        }
+        // Puts plain text on the clipboard, closes the sheet, and shows the paste hint OSD.
+        function copyPlainText(text: string, hint: string): void {
+            if (text === "") {
+                return;
+            }
+            const message = hint !== ""
+                ? hint
+                : i18nc("@info:osd after copying clipboard entry as plain text",
+                        "Plain text copied, press Ctrl+V to paste");
+            writePlainText(text, message);
+            backend.closeRequested();
+        }
+        // Copies an expanded snippet to the clipboard, closes the sheet, and shows the paste hint.
+        function copySnippet(text: string): void {
+            copyPlainText(text, i18nc("@info:osd after copying a snippet",
+                                      "Snippet copied, press Ctrl+V to paste"));
+        }
+        // Strips formatting from the current clipboard without opening the sheet (openRequest
+        // "plain", Ctrl+Meta+Alt+V).
+        function stripFormatting(): void {
+            if (service) {
+                service.stripFormatting();
+                return;
+            }
+            const readyText = i18nc("@info:osd after stripping clipboard formatting",
+                                    "Plain text ready, press Ctrl+V to paste");
+            const emptyText = i18nc("@info:osd when clipboard has no text to strip",
+                                    "Clipboard has no text");
+            DBus.SessionBus.asyncCall({
+                "service": "org.kde.klipper",
+                "path": "/klipper",
+                "iface": "org.kde.klipper.klipper",
+                "member": "getClipboardContents",
+                "arguments": []
+            }, reply => {
+                if (!backend) {
+                    return;
+                }
+                const text = String(reply.value || "");
+                if (text !== "") {
+                    backend.clipboard.writePlainText(text, readyText);
+                } else {
+                    backend.clipboard.showOsd(emptyText);
+                }
+            }, () => {
+                if (backend) {
+                    backend.clipboard.showOsd(emptyText);
+                }
+            });
         }
         // Plasma's emoji selector (its own Meta+. shortcut action, else the program).
         function openEmoji(): void {

@@ -64,7 +64,7 @@ PlasmoidItem {
     readonly property var sharedKeys: ["showKeyboardLayout", "keyboardLayoutAlways", "showKdeConnect", "showClipboard",
         "showCopyText", "showBatteryPercent", "popupOnNewDevice", "showNotifications", "popupGap",
         "popupScreenMargin", "popupWidth", "startPage", "keyboardPolicy", "tabletNotifications",
-        "lightLookAndFeel", "darkLookAndFeel", "tileOrder", "hiddenTiles"]
+        "lightLookAndFeel", "darkLookAndFeel", "tileOrder", "hiddenTiles", "clipboardSnippets"]
     readonly property var sharedSettings: sharedKeys.map(key => Plasmoid.configuration[key])
     function sharedValue(key: string): var {
         return Plasmoid.configuration[key];
@@ -560,6 +560,9 @@ PlasmoidItem {
         case "clipboard":
             showClipboard(!clipboardShown);
             break;
+        case "plain":
+            backend.clipboard.stripFormatting();
+            break;
         case "keepawake":
             // The Keep awake page (the tile's chevron), opened on its own.
             requestedPage = "power";
@@ -684,9 +687,13 @@ PlasmoidItem {
         showNotifications: Plasmoid.configuration.showNotifications
         tileOrder: Plasmoid.configuration.tileOrder
         hiddenTiles: Plasmoid.configuration.hiddenTiles
+        clipboardSnippets: String(Plasmoid.configuration.clipboardSnippets || "")
         onTileLayoutRequested: (order, hidden) => {
             Plasmoid.configuration.tileOrder = order;
             Plasmoid.configuration.hiddenTiles = hidden;
+        }
+        onClipboardSnippetsRequested: json => {
+            Plasmoid.configuration.clipboardSnippets = json;
         }
         // Stock Disks & Devices opens its pop-up on a new device (popupOnNewDevice, default on).
         // Every bar's widget sees the device: the leader opens the sheet on the screen in use.

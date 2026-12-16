@@ -15,6 +15,13 @@ var TEXT = 2;
 var IMAGE = 4;
 var URL = 8;
 
+// Qt::Key_1 .. Qt::Key_9 and Qt::KeyboardModifier bitmasks (kept here so Node tests need no Qt).
+var KEY_1 = 0x31;
+var KEY_9 = 0x39;
+var MOD_CONTROL = 0x04000000;
+var MOD_ALT = 0x08000000;
+var MOD_META = 0x10000000;
+
 // The characters Klipper's own applet shows for blank text (TextItemDelegate.qml).
 var BLANKS = { " ": "␣", "\t": "⇥", "\n": "↵", "\r": "" };
 
@@ -115,4 +122,21 @@ function opening(available, loading) {
         return "sheet";
     }
     return loading ? "wait" : "legacy";
+}
+
+// Maps Alt+1..Alt+9 to 0..8 when within `count`, else -1. Bare digits return -1 so typing
+// numbers (such as "8080") continues to filter the list, and Ctrl/Meta chords are ignored.
+function quickPickIndex(key, modifiers, count, altBit, blockedMask) {
+    var alt = altBit === undefined ? MOD_ALT : altBit;
+    var blocked = blockedMask === undefined ? (MOD_CONTROL | MOD_META) : blockedMask;
+    var mods = Number(modifiers) || 0;
+    if ((mods & alt) === 0 || (mods & blocked) !== 0) {
+        return -1;
+    }
+    var code = Number(key);
+    if (code < KEY_1 || code > KEY_9) {
+        return -1;
+    }
+    var index = code - KEY_1;
+    return index < (Number(count) || 0) ? index : -1;
 }

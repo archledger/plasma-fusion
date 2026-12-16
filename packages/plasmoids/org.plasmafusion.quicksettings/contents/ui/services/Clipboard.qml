@@ -35,19 +35,82 @@ Item {
     function choose(uuid: string): void {
         history.moveToTop(uuid);
     }
-    // After choosing: Plasma's on-screen display says how to paste. Nothing can paste into the
-    // window under the sheet without a new privilege (docs/parts/shell-quicksettings.md,
-    // "Clipboard sheet").
-    function showPasteHint(): void {
+    // Plasma's on-screen display (used after choosing an entry, copying plain text or a snippet).
+    // Nothing can paste into the window under the sheet without a new privilege
+    // (docs/parts/shell-quicksettings.md, "Clipboard sheet").
+    function showOsd(text: string): void {
+        if (text === "") {
+            return;
+        }
         DBus.SessionBus.asyncCall({
             "service": "org.kde.plasmashell",
             "path": "/org/kde/osdService",
             "iface": "org.kde.osdService",
             "member": "showText",
-            "arguments": [new DBus.string("edit-paste"),
-                          new DBus.string(i18nc("@info:osd after choosing a clipboard entry", "Copied, press Ctrl+V to paste"))],
+            "arguments": [new DBus.string("edit-paste"), new DBus.string(text)],
             "signature": "(ss)"
         });
+    }
+    function showPasteHint(): void {
+        showOsd(i18nc("@info:osd after choosing a clipboard entry", "Copied, press Ctrl+V to paste"));
+    }
+    // Replaces the clipboard with pure text/plain via Klipper's D-Bus interface (stripping any
+    // rich HTML or other MIME payloads) and optionally shows an OSD confirmation.
+    function copyText(text: string, osdHint: string): void {
+        if (text === "") {
+            return;
+        }
+        const message = osdHint || "";
+        DBus.SessionBus.asyncCall({
+            "service": "org.kde.klipper",
+            "path": "/klipper",
+            "iface": "org.kde.klipper.klipper",
+            "member": "setClipboardContents",
+            "arguments": [new DBus.string(text)],
+            "signature": "(s)"
+        }, () => {
+            if (service && message !== "") {
+                service.showOsd(message);
+            }
+        }, () => {});
+    }
+    // Strips formatting from the current clipboard without opening the sheet (openRequest "plain").
+    function stripFormatting(): void {
+        const readyText = i18nc("@info:osd after stripping clipboard formatting", "Plain text ready, press Ctrl+V to paste");
+        const emptyText = i18nc("@info:osd when clipboard has no text to strip", "Clipboard has no text");
+        DBus.SessionBus.asyncCall({
+            "service": "org.kde.klipper",
+            "path": "/klipper",
+            "iface": "org.kde.klipper.klipper",
+            "member": "getClipboardContents",
+            "arguments": []
+        }, reply => {
+            if (!service) {
+                return;
+            }
+            const text = String(reply.value || "");
+            if (text !== "") {
+                service.copyText(text, readyText);
+            } else {
+                service.showOsd(emptyText);
+            }
+        }, () => {
+            if (!service) {
+                return;
+            }
+            const fallback = String(service.currentText || "");
+            if (fallback !== "") {
+                service.copyText(fallback, readyText);
+            } else {
+                service.showOsd(emptyText);
+            }
+        });
+    }
+    function uuidAt(row: int): string {
+        if (row < 0 || row >= filtered.rowCount()) {
+            return "";
+        }
+        return String(filtered.data(filtered.index(row, 0), history.uuidRole) || "");
     }
     // Removes the entry; a starred one asks first (Klipper's own confirmation).
     // Both confirmations are modal dialogs that run an event loop of their own, in which the
