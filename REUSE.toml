@@ -9,6 +9,13 @@ version = 1
 SPDX-PackageName = "Plasma Fusion"
 SPDX-PackageSupplier = "Wisbendji Fimerlus <archledger236@gmail.com>"
 
+# Top-level verbatim licence text for repository licence detection (copy of LICENSES/GPL-2.0-or-later.txt)
+[[annotations]]
+path = "COPYING"
+precedence = "override"
+SPDX-FileCopyrightText = "1989, 1991 Free Software Foundation, Inc."
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
 # Documentation
 [[annotations]]
 path = ["README.md", "SECURITY.md", "CONTRIBUTING.md", "GOVERNANCE.md", "docs/**", "packages/navigation-cpp/README.md"]
@@ -95,7 +102,7 @@ SPDX-FileCopyrightText = [
 ]
 SPDX-License-Identifier = "GPL-2.0-or-later"
 
-# The stock notification applet's metadata of plasma-workspace v6.8.3: it states its own licence
+# The stock notification applet's metadata of plasma-workspace v6.8.4: it states its own licence
 # in its plugin block (GPL-2.0+, which is GPL-2.0-or-later) and has no copyright header. (The glob
 # above would name this project.)
 [[annotations]]

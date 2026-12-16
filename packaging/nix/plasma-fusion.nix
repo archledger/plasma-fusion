@@ -17,7 +17,7 @@ let
   pythonRuntime = pkgs.python3.withPackages (ps: [ ps.pillow ]);
   # NixOS links environment.systemPackages here; /usr/share and /usr/libexec do not exist.
   sw = "/run/current-system/sw";
-  compiled = { pname, version, dir, buildInputs, propagatedBuildInputs ? [ ], cmakeFlags ? [ ], app ? false, postInstall ? "" }:
+  compiled = { pname, version, dir, buildInputs, propagatedBuildInputs ? [ ], cmakeFlags ? [ ], app ? false, postInstall ? "", license ? lib.licenses.gpl2Plus }:
     stdenv.mkDerivation {
       inherit pname version buildInputs propagatedBuildInputs cmakeFlags postInstall;
       src = "${src}/packages/${dir}";
@@ -31,6 +31,11 @@ let
       # Plugins loaded by KWin and System Settings: nothing to wrap. A program (Quick Look) gets the
       # Qt plugins and QML modules of its buildInputs through the wrapper.
       dontWrapQtApps = !app;
+      meta = {
+        homepage = "https://github.com/archledger/plasma-fusion";
+        inherit license;
+        platforms = lib.platforms.linux;
+      };
     };
 in
 rec {
@@ -100,7 +105,7 @@ rec {
     meta = {
       description = "Plasma Fusion: a KDE Plasma 6 desktop (themes, widgets, icons, fonts and setup tools)";
       homepage = "https://github.com/archledger/plasma-fusion";
-      license = with lib.licenses; [ gpl2Plus cc-by-sa-40 cc0 ofl ];
+      license = with lib.licenses; [ gpl2Plus lgpl2Plus cc-by-sa-40 cc0 ofl ];
       platforms = lib.platforms.linux;
     };
   };
@@ -115,6 +120,7 @@ rec {
     pname = "plasma-fusion-settings"; inherit version; dir = "kcm-cpp";
     buildInputs = with kdePackages; [ qtbase qtdeclarative kconfig kcoreaddons ki18n kcmutils ];
     cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
+    license = with lib.licenses; [ gpl2Plus cc-by-sa-40 ];
   };
 
   # Quick Look: a program, wrapped with the QML modules its viewers import (the window, PDF pages,
@@ -144,6 +150,7 @@ rec {
     pname = "plasma-fusion-navigation"; inherit version; dir = "navigation-cpp";
     buildInputs = (with kdePackages; [ qtbase qtdeclarative kwin kconfigwidgets kglobalaccel ki18n kcoreaddons
       kwindowsystem kpackage plasma-activities ]) ++ [ pkgs.libepoxy pkgs.libdrm pkgs.vulkan-headers ];
+    license = with lib.licenses; [ gpl2Plus lgpl2Plus ];
   };
 
   plasma-fusion-style = compiled {

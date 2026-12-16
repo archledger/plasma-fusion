@@ -31,7 +31,7 @@ per-user step is `plasma-fusion setup` (`tools/device/fusion-config.sh`; not own
 
 | File | What |
 |---|---|
-| `VERSION` | the only version; `packaging/check-version.sh` checks that the spec, the PKGBUILD and the Debian changelog agree (build workflow, Packit) |
+| `VERSION` | the only version; `packaging/check-version.sh` checks that the spec, the PKGBUILD, the Debian changelog and `packaging/debian/control-fusion`'s uniform `VERSION-<debian-revision>` pins across all seven packages agree (build workflow, Packit) |
 | `packaging/version.sh [--rpm\|--deb\|--plain]` | the version of a commit: `X.Y.Z` at the tag `vX.Y.Z`; before it `X.Y.Z~N.gitHASH` (N commits in all), after it `X.Y.Z^N.gitHASH` (rpm) or `X.Y.Z+N.gitHASH` (dpkg) with N commits since the tag. A snapshot sorts above the release before it and below the one it leads to |
 | `packaging/make-source.sh [--ref REF\|--worktree]` | `plasma-fusion-X.Y.Z.tar.gz`: `git archive` of a tag (the release asset every channel builds from) or the working tree (test builds); sorted, owners 0, the commit's time, `gzip -n`: the same commit gives the same bytes |
 | `packaging/install-tree.sh` | requires `--stage DIR` (the HOME stage), `--plymouth DIR` (the built Plymouth theme) and `--sddm DIR` (the built `plasmafusion` theme directory, not its parent). Installs the shared part into a package root for every channel: what `tools/build.sh` staged (including compiled `.mo` locale catalogs when present), the Plymouth theme (as the source `plymouth-install.sh` installs, or on NixOS as a theme), the SDDM theme (with compiled `translations/*.qm` when present), the per-user templates, setup tools (including `tools/system/arch-full-restore.c` at mode `0644` in `share/plasma-fusion/tools/system/`), `plasma-fusion` in `bin/`, version records and documentation. Build requirements include `gettext` and Qt Linguist (`lrelease`) for translation compilation (`docs/parts/i18n.md`). `--libexecdir` (Arch: `/usr/lib`) and `--system-share` (NixOS: the system profile) set the helper, polkit, keyboard and icon paths; every replacement must find its text. It fails when the build staged anything it does not install. Installing the theme never selects or restarts a display manager |
@@ -250,12 +250,13 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
 | `/usr/bin/plasma-fusion` | `tools/plasma-fusion` | `setup`, `update`, `status`, `restore`, `drop-user-copy`, `version` (device.md) |
 | `/usr/share/plasma-fusion/{version,tested-plasma.txt,items.txt}` | `VERSION`, `packaging/tested-plasma.txt`, install-tree.sh | the version, the tested Plasma series (login check), the package's top-level entries (`drop-user-copy`) |
 | `/usr/share/plasma-fusion/built-against/{decoration,style,settings,navigation,quicklook,copytext}` | the compiled parts' CMake | one per installed compiled part |
-| `/usr/share/licenses/plasma-fusion/{GPL-2.0-or-later,CC-BY-SA-4.0}.txt` | `packaging/LICENSES/` | `%license` |
+| `/usr/share/licenses/plasma-fusion/{GPL-2.0-or-later,LGPL-2.0-or-later,CC-BY-SA-4.0,CC0-1.0,OFL-1.1}.txt` | `LICENSES/` | `%license` |
 
 Not in the RPM: per-user files (`~/.config/gtk-*`, the lock-screen systemd drop-in, kdeglobals and
 every other setting). `fusion-config.sh` stays the per-user step.
 
-License tag: `GPL-2.0-or-later AND CC-BY-SA-4.0 AND OFL-1.1` (code; artwork; fonts).
+License tag: `GPL-2.0-or-later AND LGPL-2.0-or-later AND CC-BY-SA-4.0 AND CC0-1.0 AND OFL-1.1`
+(code and KDE-derived QML; artwork and documentation; metadata and plain data; fonts).
 
 **KWin paths (checked in 6.7.5).** KWin looks up window switchers in `kwin-wayland/tabbox/` then
 `kwin/tabbox/` (`tabboxhandler.cpp`), scripts in `kwin-wayland/scripts/` and `kwin/scripts/`
