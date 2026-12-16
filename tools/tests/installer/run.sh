@@ -22,19 +22,43 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL $*"; }
 # managers, privilege/system mutators, compilers, or plasma-fusion from /usr/bin:/bin. Build a
 # directory containing only explicitly allowlisted POSIX/core utilities; everything else exists in a
 # case only when listed in run()'s fake-tool arguments.
-DEFAULT_HOST_PATH="/usr/bin:/bin${PATH:+:$PATH}"
+sh_quote() { # STR: single-quoted for POSIX sh
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+# Strip empty PATH segments (':', '::', leading/trailing ':') so POSIX PATH lookup never resolves
+# $PWD ('.'); when ALLOW_RELATIVE=0 (DEFAULT_HOST_PATH), drop relative entries too.
+sanitize_path() { # SEARCH_PATH [ALLOW_RELATIVE(0|1)]
+  local rest=$1 allow_rel=${2:-0} out='' seg
+  while [ -n "$rest" ]; do
+    case $rest in
+      *:*) seg=${rest%%:*}; rest=${rest#*:} ;;
+      *) seg=$rest; rest='' ;;
+    esac
+    [ -n "$seg" ] || continue
+    case $seg in
+      /*) ;;
+      *)
+        [ "$allow_rel" = 1 ] || continue
+        seg=$PWD/$seg ;;
+    esac
+    out=${out:+$out:}$seg
+  done
+  printf '%s\n' "$out"
+}
+DEFAULT_HOST_PATH=$(sanitize_path "/usr/bin:/bin${PATH:+:$PATH}" 0)
 resolve_host_bin() { # NAME
   local p
-  p=$(PATH="$DEFAULT_HOST_PATH" type -P "$1" 2>/dev/null) || {
+  [ -n "$DEFAULT_HOST_PATH" ] && p=$(PATH="$DEFAULT_HOST_PATH" type -P "$1" 2>/dev/null) || {
     echo "FAIL installer test harness requires '$1' on PATH" >&2
-    exit 1
+    return 1
   }
-  case $p in /*) ;; *) p=$PWD/$p ;; esac
   printf '%s\n' "$p"
 }
-SETSID=$(resolve_host_bin setsid)
-REAL_GPG=$(resolve_host_bin gpg)
-REAL_ID=$(resolve_host_bin id)
+SETSID=$(resolve_host_bin setsid) || exit 1
+REAL_GPG=$(resolve_host_bin gpg) || exit 1
+REAL_ID=$(resolve_host_bin id) || exit 1
+REAL_GPG_Q=$(sh_quote "$REAL_GPG")
+REAL_ID_Q=$(sh_quote "$REAL_ID")
 
 SAFE_REQUIRED_UTILS=(
   sh awk basename cat chmod chown cp curl cut dirname env false find gpg grep gzip head ln ls
@@ -43,13 +67,19 @@ SAFE_REQUIRED_UTILS=(
 )
 SAFE_OPTIONAL_UTILS=(bsdtar date echo nproc realpath '[')
 build_safe_bin() { # DEST SEARCH_PATH STRICT(1|0)
-  local dest=$1 search=$2 strict=${3:-1} u p
+  local dest=$1 search strict=${3:-1} u p
+  search=$(sanitize_path "$2" 1)
   rm -rf "$dest" && mkdir -p "$dest"
-  [ -n "$search" ] || return 0
+  if [ -z "$search" ]; then
+    if [ "$strict" = 1 ]; then
+      echo "FAIL installer test harness requires a non-empty host PATH" >&2
+      exit 1
+    fi
+    return 0
+  fi
   for u in "${SAFE_REQUIRED_UTILS[@]}"; do
     if p=$(PATH="$search" type -P "$u" 2>/dev/null); then
-      case $p in /*) ;; *) p=$PWD/$p ;; esac
-      ln -s "$p" "$dest/$u"
+      ln -s -- "$p" "$dest/$u"
     elif [ "$strict" = 1 ]; then
       echo "FAIL installer test harness requires '$u' in $search" >&2
       exit 1
@@ -57,8 +87,7 @@ build_safe_bin() { # DEST SEARCH_PATH STRICT(1|0)
   done
   for u in "${SAFE_OPTIONAL_UTILS[@]}"; do
     if p=$(PATH="$search" type -P "$u" 2>/dev/null); then
-      case $p in /*) ;; *) p=$PWD/$p ;; esac
-      ln -s "$p" "$dest/$u"
+      ln -s -- "$p" "$dest/$u"
     fi
   done
 }
@@ -278,12 +307,12 @@ fake gpg 'if [ -n "${FAKE_GPG_MODE:-}" ] && case " $* " in *" --list-keys "*) tr
         printf "fpr:::::::::%s:\n" "$FAKE_GPG_PRESENT_FP"
         exit 0
       fi
-      exec "'"$REAL_GPG"'" "$@"
+      exec '"$REAL_GPG_Q"' "$@"
     fi
     exit 1
   fi
 fi
-exec "'"$REAL_GPG"'" "$@"'
+exec '"$REAL_GPG_Q"' "$@"'
 fake dpkg-query "$LOGLINE
 for a; do n=\$a; done; set -- \"\$n\"; $LOOKUP
 [ -n \"\$v\" ] || exit 1
@@ -365,7 +394,7 @@ fake makepkg "$LOGLINE
 $INSTALLS"
 fake busctl "$LOGLINE
 [ -n \"\${FAKE_KWIN_RUNNING:-}\" ] && echo \"s \\\"KWin version: \$FAKE_KWIN_RUNNING\\\\nQt Version: 6.11.2\\\"\""
-fake id "[ \"\$1\" = -u ] && { echo \"\${FAKE_UID:-1000}\"; exit 0; }; exec \"$REAL_ID\" \"\$@\""
+fake id "[ \"\$1\" = -u ] && { echo \"\${FAKE_UID:-1000}\"; exit 0; }; exec $REAL_ID_Q \"\$@\""
 
 # ---------- a fake release, signed with a throwaway key ----------
 export GNUPGHOME=$BASE/gnupg
@@ -2155,20 +2184,21 @@ EOF
     yay paru makepkg pacman pacman-conf pacman-key vercmp dnf dnf5 rpm rpm-ostree
     apt-get apt-cache add-apt-repository dpkg dpkg-query dpkg-deb sudo pkexec
     systemctl loginctl busctl flatpak nix-store nix-env nixos-rebuild
-    plasma-fusion pgrep ps cc gcc chroot systemd-nspawn unshare getent
+    plasma-fusion pgrep ps cc gcc chroot systemd-nspawn unshare mount umount getent
   )
   POISON_BIN=$CASE/poison-host-bin
   POISON_PARU_BIN=$CASE/poison-paru-bin
   NOCURL_BIN=$CASE/no-curl-bin
+  CWD_TRAP=$CASE/cwd-trap
   POISON_LOG=$CASE/poison.log
-  rm -rf "$POISON_BIN" "$POISON_PARU_BIN" "$NOCURL_BIN" "$POISON_LOG" "$CASE/probe-omitted.sh"
-  mkdir -p "$POISON_BIN" "$POISON_PARU_BIN" "$NOCURL_BIN"
+  rm -rf "$POISON_BIN" "$POISON_PARU_BIN" "$NOCURL_BIN" "$CWD_TRAP" "$POISON_LOG" "$CASE/probe-omitted.sh"
+  mkdir -p "$POISON_BIN" "$POISON_PARU_BIN" "$NOCURL_BIN" "$CWD_TRAP"
   for _sb in "$SAFE_BIN"/*; do
     [ -e "$_sb" ] || continue
     _bn=${_sb##*/}
-    ln -s "$_sb" "$POISON_BIN/$_bn"
-    ln -s "$_sb" "$POISON_PARU_BIN/$_bn"
-    [ "$_bn" = curl ] || ln -s "$_sb" "$NOCURL_BIN/$_bn"
+    ln -s -- "$_sb" "$POISON_BIN/$_bn"
+    ln -s -- "$_sb" "$POISON_PARU_BIN/$_bn"
+    [ "$_bn" = curl ] || ln -s -- "$_sb" "$NOCURL_BIN/$_bn"
   done
   for _m in "${HOST_MUTATORS[@]}"; do
     printf '#!/bin/sh\nprintf "%%s %%s\\n" %s "$*" >>"%s"\nexit 99\n' "$_m" "$POISON_LOG" >"$POISON_BIN/$_m"
@@ -2234,7 +2264,18 @@ EOF
   expect "PATH isolation: FAKE_PATH_TAIL still narrows allowlisted utilities (e.g. omitting curl)" \
     bash -c '[ "$1" = 1 ] && grep -qF "needs curl" <<<"$2" && [ ! -s "$0" ]' "$POISON_LOG" "$RC" "$OUT"
 
-  rm -rf "$POISON_BIN" "$POISON_PARU_BIN" "$NOCURL_BIN" "$POISON_LOG" "$CASE/probe-omitted.sh" \
+  # Empty PATH segments (trailing/leading/double ':') must never resolve $PWD into tail-bin.
+  printf '#!/bin/sh\nprintf "cwd-curl %%s\\n" "$*" >>"%s"\nexit 0\n' "$POISON_LOG" >"$CWD_TRAP/curl"
+  chmod +x "$CWD_TRAP/curl"
+  : >"$POISON_LOG"
+  _saved_pwd=$PWD
+  cd "$CWD_TRAP" || exit 1
+  FAKE_PATH_TAIL="$NOCURL_BIN:" run "$sh" $FED -- --dry-run
+  cd "$_saved_pwd" || exit 1
+  expect "PATH isolation: trailing colon in FAKE_PATH_TAIL does not resolve \$PWD/curl" \
+    bash -c '[ "$1" = 1 ] && grep -qF "needs curl" <<<"$2" && [ ! -s "$0" ]' "$POISON_LOG" "$RC" "$OUT"
+
+  rm -rf "$POISON_BIN" "$POISON_PARU_BIN" "$NOCURL_BIN" "$CWD_TRAP" "$POISON_LOG" "$CASE/probe-omitted.sh" \
     "$CASE/root/var/lib/plasma-fusion" "$CASE/root/etc/pacman.conf" "$CASE/root/etc/pacman.d"
 done
 
