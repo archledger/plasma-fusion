@@ -177,4 +177,6 @@ else
 fi
 # The alarm for the Arch repository's watch (plasma-watch.yml's arch-repo job), with a fake gh.
 bash "$HERE/arch-repo-alive-test.sh" || fail=1
+# Documentation drift, link, packaging-label, code-width, and private-leak guard.
+bash "$HERE/docs-lint-test.sh" || fail=1
 exit "$fail"

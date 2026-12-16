@@ -1,0 +1,119 @@
+<!--
+SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+SPDX-License-Identifier: CC-BY-SA-4.0
+-->
+
+# First 5 minutes
+
+After logging back in, you are running a standard KDE Plasma 6 desktop arranged
+with Plasma Fusion's panels, widgets, and defaults. Here is what sits on screen
+and where to tweak it.
+
+## Desktop tour
+
+### Top Bar & Clock Pill
+
+The full-width top bar shows the focused application name (and optional Global
+Menu) on the left, a centered **Clock Pill**, and status controls on the right.
+
+- **Workspace dots** inside the Clock Pill show active workspaces; click or
+  scroll to switch, or press `Meta+1`..`Meta+4`.
+- **Calendar pop-up** opens when you click the date and time.
+- **Dynamic tiling switcher** (full profile only) appears beside the workspace
+  dots so you can switch a workspace between Floating, Master/Stack, and
+  Dwindle.
+
+### Live Chips & Dynamic Island
+
+**Live Chips** sit beside the system tray and appear only while something is
+active: microphone, camera, screen sharing, remote desktop / SSH logins, screen
+recording, or Keep Awake. Clicking a chip shows which app holds the device and
+lets you mute or stop sharing.
+
+When you turn on **Hide the top bar automatically** in **System Settings >
+Appearance & Style > Plasma Fusion > Desktop**, Live Chips turn into a centered
+**Dynamic Island** whenever the top bar is hidden. The island shows active
+privacy indicators, recordings, Keep Awake timers, playing media, and
+volume/brightness notices. It stays off when the top bar is visible or in tablet
+posture.
+
+### Floating Dock
+
+The bottom dock floats above the screen edge with pinned and running apps,
+hover magnification, and circular progress rings during Dolphin file transfers.
+You can resize it (Small, Medium, Large), move it to the left or right edge,
+toggle window grouping, or place a dock on every screen from Plasma Fusion
+Settings.
+
+### Centered Launcher (`Meta+Space`)
+
+Press `Meta+Space` (or `Meta`) to open the centered launcher. It combines your
+pinned apps, a **Recent** apps chip, a **Places** chip for folders and drives,
+and **Recent files** beneath the grid. Start typing to search apps and files;
+the last search row hands any query directly to full KRunner (`Alt+F2`).
+
+### Quick Settings (`Meta+A`)
+
+Press `Meta+A` or click the top-right status pill (network, active VPN shield
+indicator, audio, and battery) to open Quick Settings.
+
+- **Editable tiles:** Click the pencil icon in the header to drag tiles into a
+  new order, hide tiles you rarely use, or add hidden ones back. Keyboard
+  editing works too (`Ctrl+Arrows`, `Ctrl+Home`/`End`, `Delete`).
+- **Configurable width:** Right-click the Quick Settings pill in the top bar
+  and choose **Configure Plasma Fusion Quick Settings…** to adjust the desktop
+  pop-up width (`popupWidth`) between `356` and `560 px` (default `356 px`;
+  applied across every screen's bar).
+- **Captive Portal sign-in:** When Wi-Fi is behind a hotel or cafe sign-in
+  page, the Wi-Fi drill-down displays a **Sign in** card (plus **Recheck**).
+  Clicking **Sign in** discovers the network's portal URL safely without
+  hitting browser HSTS errors; opening Quick Settings never probes the network
+  passively.
+- **Battery Charge Limit:** Sets hardware start/stop charge limits on laptops
+  whose kernel driver exposes charge thresholds (prompts via polkit). If TLP
+  manages thresholds on your system, the tile shows TLP's setting read-only.
+
+### Quick Look (`Space` in Dolphin)
+
+Select one or more files in Dolphin and press `Space` to preview them
+instantly—images (including animated formats), PDFs, syntax-highlighted text
+and code, audio, video, folder sizes, or thumbnails for other files. Use arrow
+keys to step through selected files, `Enter` to open in the default app, and
+`Space` or `Esc` to close. **Quick Look** is also in the Dolphin and desktop
+right-click menus.
+
+### Copy Text (`Meta+Shift+T`)
+
+Press `Meta+Shift+T` (or click the Copy Text button in the top bar, Quick
+Settings header, or `Meta+V` Clipboard sheet) and drag a rectangle around any
+on-screen text. Releasing the pointer copies the recognized text straight to
+Klipper and shows a brief **Text copied** notice.
+
+Copy Text uses the native overlay (`plasma-fusion-copytext`) together with
+optional `tesseract` OCR, following the OCR languages you choose in Spectacle's
+settings. If `tesseract` is not installed, `Meta+Shift+T` opens Spectacle's
+region capture so you can click **Extract Text** manually.
+
+### Desktop Cards
+
+Three compact cards sit along the right edge of the desktop: **Local weather**,
+**Calendar**, and **CPU / Memory**. The weather card stays silent until you
+click **Set location** and choose a city. Over custom non-Fusion wallpapers,
+Plasma Fusion automatically adds a subtle backing behind each card so text
+keeps WCAG contrast.
+
+## Where is setting X?
+
+Plasma Fusion uses five clear places for configuration instead of duplicating
+native Plasma screens:
+
+| Configuration surface | How to open | What lives here |
+|---|---|---|
+| **Plasma Fusion KCM (5 tabs)** | System Settings > Appearance & Style > Plasma Fusion (`systemsettings kcm_plasmafusion`) | **Appearance** (Light/Dark/Sunset, accent, glass, high contrast, motion, app icons); **Desktop** (dock, auto-hide bar/island, meters, global menu, launcher, desktop icons/drag); **Windows & Input** (buttons, snap trigger, tablet mode, touchpad gestures); **Power & Session** (lock notifications, 10 % battery saver, indexing); **Backup & Reset** (export/import, restore previous look, reset layout) |
+| **Right-click widget dialogs** | Right-click a widget > Configure… | Quick Settings `popupWidth` (356–560 px) and start page; Clock Pill date format & menu width policy; Pen `showButton`; Weather location & units; System Meters sensors |
+| **KWin Scripts** | System Settings > Window Management > KWin Scripts | Snap Layouts (`Gap`, `FillOtherHalf`, `PairWindows`, `LegacyWidthCycle`), Attached Dialogs, Window Placement Memory (`RememberSize`, `IgnoreApps`), Dynamic Workspaces (opt-in), Tablet `InternalOutputs` |
+| **In-surface controls** | Directly inside pop-ups | Quick Settings pencil-icon tile editor, Wi-Fi/Bluetooth/Audio/Keep Awake/Charge Limit pages, Pen menu gear settings, Top-bar tiling menu, Alt+Tab workspace tabs |
+| **CLI (`plasma-fusion`)** | Terminal in Plasma session | `setup`, `update`, `status`, `gate`, `restore`, `wallpaper-video fit`, `drop-user-copy`; root-only `greeter-apply.sh` & `plymouth-install.sh` |
+
+Next: master keyboard workflows in [`SHORTCUTS.md`](SHORTCUTS.md), or configure
+a 2-in-1 / stylus in [`CONVERTIBLE-AND-PEN.md`](CONVERTIBLE-AND-PEN.md).

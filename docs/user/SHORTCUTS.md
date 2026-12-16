@@ -1,0 +1,109 @@
+<!--
+SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+SPDX-License-Identifier: CC-BY-SA-4.0
+-->
+
+# Keyboard shortcuts
+
+By default, `plasma-fusion setup` applies a consistent shortcut set inspired by
+Windows, macOS, and KDE conventions while keeping every original binding backed
+up for `plasma-fusion restore`.
+
+## Default shortcuts
+
+### Shell & productivity
+
+| Shortcut | Action |
+|---|---|
+| `Meta+Space` (also `Meta+S`, `Alt+Space`) | Open centered Launcher |
+| `Alt+F2` | Open full KRunner (commands, calculator, web shortcuts) |
+| `Meta+A` | Open Quick Settings |
+| `Meta+N` | Open Notification Centre |
+| `Meta+V` | Open Clipboard history sheet (press again to close) |
+| `Meta+Shift+T` | Copy Text from screen (OCR to clipboard) |
+| `Meta+Shift+W` | Open Pen menu (set when running `plasma-fusion setup --pen`) |
+| `Space` (in Dolphin) | Quick Look preview of selected files (`Arrows` browse, `Enter` open, `Space`/`Esc` close) |
+
+### Windows, snapping & workspaces
+
+| Shortcut | Action |
+|---|---|
+| `Meta+Z` | Open Snap Layouts flyout (`Arrows`/`Tab` or `1`–`4` pick, `Enter` place, `Esc` close) |
+| `Meta+Left` / `Right` / `Up` / `Down` | Directional snap to half; press a perpendicular arrow to form a quarter |
+| `Meta+Shift+Left` / `Right` / `Up` / `Down` | Move active window to the spatially adjacent monitor (keeping its tile) |
+| `Meta+Alt+Up` / `Meta+Alt+Down` | Quick Tile Top / Bottom |
+| `Meta+PageUp` / `Meta+Backspace` | Maximize / Restore active window |
+| `Meta+1` .. `Meta+4` | Switch to Workspace 1..4 |
+| `Meta+Tab` (and `Meta+W`) | Open Overview |
+| `Meta+Alt+1` .. `Meta+Alt+9` | Activate Dock entry 1..9 |
+| `Alt+Tab` | Plasma Fusion window switcher (`A` toggles This/All workspaces, `Q` closes window, `` ` `` same app) |
+
+Directional `Meta+Arrow` snapping does not cycle widths when you repeat the
+same arrow. If you prefer cycling through 1/2, 1/3, and 2/3 widths on
+`Meta+Left`/`Right`, turn on **Legacy Left/Right width cycling** under
+**System Settings > Window Management > KWin Scripts > Plasma Fusion Snap
+Layouts > Configure**.
+
+## Quick Settings edit-mode keys
+
+Open Quick Settings (`Meta+A`) and click the **pencil icon** in the header to
+rearrange or hide tiles using the keyboard:
+
+| Shortcut | Action |
+|---|---|
+| `Left` / `Right` / `Up` / `Down` | Move focus across tiles |
+| `Home` / `End` | Jump focus to first or last tile |
+| `Ctrl+Left` / `Ctrl+Right` | Move focused tile one slot left or right |
+| `Ctrl+Up` / `Ctrl+Down` | Move focused tile up or down one row |
+| `Ctrl+Home` / `Ctrl+End` | Move focused tile to the first or last slot |
+| `Delete` or `Backspace` | Hide focused tile |
+
+## Preserving KDE's default shortcuts
+
+To keep KDE's stock shortcuts (Quick Settings stays on `Meta+N`, Klipper keeps
+`Meta+V`, and KWin keeps its stock tiling keys), pass `--keep-shortcuts`:
+
+```sh
+sh install.sh --keep-shortcuts
+# or for an existing install:
+plasma-fusion setup --keep-shortcuts
+```
+
+To adopt the Plasma Fusion shortcut set later, run:
+
+```sh
+plasma-fusion setup --shortcuts
+```
+
+## Unbound dynamic tiling actions (full profile)
+
+On the full profile (KWin fork), Plasma Fusion registers **8 dynamic tiling
+actions** with no default keys so they never collide with your bindings. Assign
+keys to any of them under **System Settings > Keyboard > Shortcuts > KWin**:
+
+| KWin action name | What it does |
+|---|---|
+| `Plasma Fusion: Tile Workspace` | Toggle dynamic tiling on the current workspace |
+| `Plasma Fusion: Use Master/Stack Layout` | Switch the tiling session to Master/Stack |
+| `Plasma Fusion: Use Dwindle Layout` | Switch the tiling session to Dwindle |
+| `Plasma Fusion: Toggle Master Column Width` | Toggle the width of the tiling master column |
+| `Plasma Fusion: Promote Window to Master` | Swap the focused window with the Master/Stack master |
+| `Plasma Fusion: Tile Focus Master` | Focus the tiling master window |
+| `Plasma Fusion: Tile Focus Next` | Focus the next window in the tiling cycle |
+| `Plasma Fusion: Tile Focus Previous` | Focus the previous window in the tiling cycle |
+
+## Unbound split-screen presets
+
+Plasma Fusion also registers **3 split-ratio presets** that resize two
+side-by-side quick-tiled windows (in both tablet and laptop posture). They ship
+unbound under **System Settings > Keyboard > Shortcuts > KWin**:
+
+| KWin action name | What it does |
+|---|---|
+| `Plasma Fusion: Split One Third` | Set the left tile to 1/3 of the work area |
+| `Plasma Fusion: Split Half` | Set the split to 1/2 (50/50) |
+| `Plasma Fusion: Split Two Thirds` | Set the left tile to 2/3 of the work area |
+
+If you install the optional `plasma-fusion-notifications` package on Fedora 44+,
+an additional unbound **Focus notification banner** shortcut becomes available
+in System Settings > Keyboard > Shortcuts.

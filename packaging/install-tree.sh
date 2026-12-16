@@ -191,8 +191,10 @@ done | LC_ALL=C sort >"$dest/plasma-fusion/items.txt"
 install -Dm 0755 tools/plasma-fusion "$DESTDIR$PREFIX/bin/plasma-fusion"
 
 # Documentation.
-mkdir -p "$dest/plasma-fusion/docs/parts"
+mkdir -p "$dest/plasma-fusion/docs/parts" "$dest/plasma-fusion/docs/user"
 install -m 0644 README.md docs/PLAN.md "$dest/plasma-fusion/docs/"
+install -m 0644 docs/README.md "$dest/plasma-fusion/docs/INDEX.md"
+install -m 0644 docs/user/*.md "$dest/plasma-fusion/docs/user/"
 install -m 0644 docs/parts/*.md "$dest/plasma-fusion/docs/parts/"
 
 # Plain permissions everywhere (links keep theirs), executable scripts only in tools/ and libexec.
