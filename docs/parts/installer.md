@@ -490,8 +490,11 @@ place of the pinned one), and the Stage 2 Arch restore test hooks (`_ARCH_BUILD_
 copy reads none of these.
 
 `tools/tests/installer/run.sh` runs the installer under dash and bash against fake systems (one
-os-release file per system), fake package managers that only log their calls, and a fake release
-signed with a throwaway key: every channel and refusal above, the session checks, update and
+os-release file per system), fake package managers that only log their calls, a strict allowlisted
+utility `PATH` (projecting only required POSIX/core utilities from the host or `FAKE_PATH_TAIL`, so
+host AUR helpers such as `yay`/`paru`, package managers, privilege/system mutators, compilers, and
+`plasma-fusion` stay hidden unless listed in a case's fake-tool set), and a fake release signed with
+a throwaway key: every channel and refusal above, the session checks, update and
 uninstall (with the login screen and boot splash undone first), the signature and checksum failures,
 no downgrade, truncated downloads (seven cut points) and a stamped copy that must ignore test
 endpoints in the environment (154 checks, 2026-10-02; 8 more for the uninstall and the optional
@@ -526,8 +529,11 @@ later user edits, key deletion, record-last deletion, interrupted cleanup retry 
   `built-against/navigation`, `pacman-conf` `DBPath`/`GPGDir` cleanup refusals, helper exit 3/4
   uninstall wording, Plasma 6 per-user `systemd --user` shutdown (preserving >8-char usernames and
   continuing past unloaded units while skipping idle display managers), disk-backed
-  `/var/tmp/pf-arch-chroot.*/var/cache/pacman/pkg/` `CacheDir` for clean and compiler chroots, and
-  stamped copies ignoring all `PLASMA_FUSION_DEV_ARCH_*` hooks, 2026-12-15).
+  `/var/tmp/pf-arch-chroot.*/var/cache/pacman/pkg/` `CacheDir` for clean and compiler chroots,
+  stamped copies ignoring all `PLASMA_FUSION_DEV_ARCH_*` hooks, 2026-12-15; and `PATH` isolation
+  regression checks proving unlisted host tools (`yay`, `paru`, `plasma-fusion`, `rpm`, `pgrep`,
+  and other package/system mutators in `FAKE_PATH_TAIL` or default host `PATH`) cannot be resolved
+  or invoked while `FAKE_PATH_TAIL` still narrows allowlisted utilities, 2026-12-16).
 The `packages` workflow runs it with ShellCheck, `dash -n` and `busybox sh -n`.
 
 `tools/tests/packages/arch-full-install.sh` runs `--full` on Arch for real, as root in an
