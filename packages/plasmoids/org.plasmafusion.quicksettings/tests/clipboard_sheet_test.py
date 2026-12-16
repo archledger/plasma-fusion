@@ -684,6 +684,10 @@ snippets_list = root.findChild(QQuickItem, "snippetsList")
 check(page.property("mode") == "list" and snippets_list is not None and snippets_list.isVisible()
       and snippets_list.property("count") == 2,
       "Snippets list shows newly created snippet at top")
+srow0_tags = QMetaObject.invokeMethod(snippets_list, "itemAtIndex", Q_RETURN_ARG(QQuickItem), Q_ARG(int, 0))
+tags_flow = srow0_tags.findChild(QQuickItem, "snippetTagsFlow") if srow0_tags is not None else None
+check(tags_flow is not None and tags_flow.isVisible() and tags_flow.height() > 0,
+      "tagged snippet renders visible tag pills in SnippetRow (QVariantList tags)")
 
 # Search snippets by tag and choose via Enter to verify offline token expansion.
 search = root.findChild(QObject, "clipboardSearch")
@@ -727,13 +731,16 @@ s_edit = srow0.findChild(QObject, "snippetEdit") if srow0 is not None else None
 QMetaObject.invokeMethod(s_edit, "clicked")
 QTest.qWait(100)
 snip_title = root.findChild(QObject, "snippetTitle")
+snip_tags = root.findChild(QObject, "snippetTags")
 snip_save = root.findChild(QObject, "snippetSave")
+check(snip_tags is not None and snip_tags.property("text") == "daily, ops",
+      "editing a tagged snippet pre-fills its existing tags (%r)" % (snip_tags.property("text") if snip_tags else None))
 snip_title.setProperty("text", "Daily log v2")
 QMetaObject.invokeMethod(snip_save, "clicked")
 QTest.qWait(100)
 edited_items = json.loads(root.property("snippetsJson") or "[]")
-check(edited_items[0]["title"] == "Daily log v2" and len(edited_items) == 2,
-      "editing snippet updates it in place")
+check(edited_items[0]["title"] == "Daily log v2" and edited_items[0]["tags"] == ["daily", "ops"] and len(edited_items) == 2,
+      "editing snippet updates it in place without dropping its tags")
 
 # Snippet QR view + Escape return.
 QMetaObject.invokeMethod(snippets_list, "forceActiveFocus")

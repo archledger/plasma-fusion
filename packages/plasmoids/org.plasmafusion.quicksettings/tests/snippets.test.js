@@ -162,4 +162,23 @@ assert.strictEqual(expand("Keep {{1+1}} {{process.exit(1)}} {{DATE}} {{unknown}}
     "arbitrary expressions and unknown tokens are never evaluated");
 assert.strictEqual(expand("", fixed), "", "empty body stays empty");
 
+// QVariantList-like array objects from Qt6 QML delegates (Array.isArray() is false in QV4).
+const qvariantTags = { 0: "work", 1: "notes", 2: "WORK", length: 3 };
+assert.deepStrictEqual(parseTags(qvariantTags), ["work", "notes"],
+    "parseTags accepts Qt QVariantList-like tag sequences");
+assert.strictEqual(tagsText(qvariantTags), "work, notes",
+    "tagsText formats Qt QVariantList-like tag sequences");
+const qvariantItems = {
+    0: { id: "qv-1", title: "Standup", tags: qvariantTags, body: "Status update" },
+    length: 1
+};
+assert.strictEqual(filter(qvariantItems, "notes").length, 1,
+    "filter matches QVariantList-like items and tags");
+assert.strictEqual(JSON.parse(serialize(qvariantItems))[0].tags.length, 2,
+    "serialize preserves QVariantList-like tags");
+assert.deepStrictEqual(upsert(qvariantItems, { id: "qv-1", title: "Standup v2", tags: qvariantTags, body: "Status" }).items[0].tags,
+    ["work", "notes"], "upsert preserves QVariantList-like items and tags");
+assert.strictEqual(remove(qvariantItems, "qv-1").length, 0,
+    "remove accepts QVariantList-like item sequences");
+
 console.log("snippets: all checks passed");

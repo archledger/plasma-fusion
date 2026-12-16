@@ -461,7 +461,7 @@ ColumnLayout {
 
         readonly property string snippetId: String(modelData.id || "")
         readonly property string snippetTitle: String(modelData.title || "")
-        readonly property var snippetTags: Array.isArray(modelData.tags) ? modelData.tags : []
+        readonly property var snippetTags: Snippets.parseTags(modelData.tags)
         readonly property string snippetBody: String(modelData.body || "")
         readonly property string snippetPreview: Clip.preview(snippetBody, 160)
         readonly property bool showButtons: current || snippetButton.hovered || pal.touch || expanded
@@ -556,6 +556,7 @@ ColumnLayout {
                     }
                     Flow {
                         id: snippetTagsFlow
+                        objectName: "snippetTagsFlow"
                         Layout.fillWidth: true
                         visible: snippetRow.snippetTags.length > 0
                         spacing: snippetRow.metrics.px(4)

@@ -55,14 +55,27 @@ function fallbackTitle(body) {
     return flat;
 }
 
+// Converts a JS Array or a Qt QVariantList-like sequence ({ 0: ..., length: N }) into a plain JS
+// Array, returning null for non-sequences. Qt 6 QML passes list properties through QVariantList,
+// for which Array.isArray() is false.
+function toSequence(value) {
+    if (Array.isArray(value)) {
+        return value;
+    }
+    if (value && typeof value === "object" && typeof value.length === "number") {
+        return Array.prototype.slice.call(value);
+    }
+    return null;
+}
+
 function normalizeTags(rawTags) {
-    var source;
-    if (Array.isArray(rawTags)) {
-        source = rawTags;
-    } else if (typeof rawTags === "string") {
-        source = rawTags.split(",");
-    } else {
-        return [];
+    var source = toSequence(rawTags);
+    if (!source) {
+        if (typeof rawTags === "string") {
+            source = rawTags.split(",");
+        } else {
+            return [];
+        }
     }
     var seen = {};
     var out = [];
@@ -91,8 +104,9 @@ function normalizeTags(rawTags) {
 }
 
 function parseTags(text) {
-    if (Array.isArray(text)) {
-        return normalizeTags(text);
+    var seq = toSequence(text);
+    if (seq) {
+        return normalizeTags(seq);
     }
     if (typeof text !== "string") {
         return [];
@@ -163,13 +177,14 @@ function parse(raw) {
 }
 
 function serialize(items) {
-    if (!Array.isArray(items)) {
+    var seq = toSequence(items);
+    if (!seq) {
         return "[]";
     }
     var clean = [];
     var used = {};
-    for (var i = 0; i < items.length && clean.length < MAX_ITEMS; ++i) {
-        var entry = items[i];
+    for (var i = 0; i < seq.length && clean.length < MAX_ITEMS; ++i) {
+        var entry = seq[i];
         if (!entry || typeof entry !== "object" || typeof entry.body !== "string") {
             continue;
         }
@@ -189,7 +204,8 @@ function serialize(items) {
 // Creates a new snippet (prepended to the top) when draft.id is empty, or updates the matching id
 // in place. Rejects blank bodies without changing the list.
 function upsert(items, draft, nowMs) {
-    var list = Array.isArray(items) ? items.slice(0, MAX_ITEMS) : [];
+    var seq = toSequence(items);
+    var list = seq ? seq.slice(0, MAX_ITEMS) : [];
     if (!draft || typeof draft !== "object" || typeof draft.body !== "string") {
         return { items: list, id: "" };
     }
@@ -226,31 +242,33 @@ function upsert(items, draft, nowMs) {
 }
 
 function remove(items, id) {
-    if (!Array.isArray(items)) {
+    var seq = toSequence(items);
+    if (!seq) {
         return [];
     }
     if (typeof id !== "string" || id.length === 0) {
-        return items.slice();
+        return seq.slice();
     }
-    return items.filter(function (entry) {
+    return seq.filter(function (entry) {
         return entry && entry.id !== id;
     });
 }
 
 // Case- and accent-insensitive plain-text word match across title, tags and body.
 function filter(items, query) {
-    if (!Array.isArray(items)) {
+    var seq = toSequence(items);
+    if (!seq) {
         return [];
     }
     var words = fold(query).split(/\s+/).filter(function (w) { return w.length > 0; });
     if (words.length === 0) {
-        return items.slice();
+        return seq.slice();
     }
-    return items.filter(function (entry) {
+    return seq.filter(function (entry) {
         if (!entry || typeof entry !== "object") {
             return false;
         }
-        var joinedTags = Array.isArray(entry.tags) ? entry.tags.join(" ") : "";
+        var joinedTags = normalizeTags(entry.tags).join(" ");
         var haystack = fold((entry.title || "") + " " + joinedTags + " " + (entry.body || ""));
         for (var i = 0; i < words.length; ++i) {
             if (haystack.indexOf(words[i]) === -1) {
