@@ -47,23 +47,36 @@ signature against the pinned release key
 [`.github/release-signing-key.asc`](../../.github/release-signing-key.asc)),
 inspect the script, and preview the plan before installing:
 
-```sh
-v=v0.10.0
-fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
-base="https://github.com/archledger/plasma-fusion/releases/download/$v"
-raw="https://raw.githubusercontent.com/archledger/plasma-fusion/$v"
-for f in install.sh SHA256SUMS SHA256SUMS.asc; do
-  curl -fsSLO "$base/$f"
-done
+```bash
+(
+  set -euo pipefail
+  v=v0.10.0
+  fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
+  base="https://github.com/archledger/plasma-fusion/releases/download/$v"
+  raw="https://raw.githubusercontent.com/archledger/plasma-fusion/$v"
+  work=$(mktemp -d)
+  gpg_tmp="$work/gnupg"
+  mkdir -p -m 700 "$gpg_tmp"
+  trap 'rm -rf "$work"' EXIT
 
-export GNUPGHOME="$(mktemp -d)" && chmod 700 "$GNUPGHOME"
-curl -fsSL "$raw/.github/release-signing-key.asc" | gpg --batch --import
-gpg --batch --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS \
-  | grep -Eq "^\[GNUPG:\] VALIDSIG $fp "
-awk '$2=="install.sh"||$2=="*install.sh"' SHA256SUMS | sha256sum -c -
-less install.sh
-sh install.sh --dry-run
-sh install.sh
+  for f in install.sh SHA256SUMS SHA256SUMS.asc; do
+    curl -fsSL "$base/$f" -o "$work/$f"
+  done
+  curl -fsSL "$raw/.github/release-signing-key.asc" -o "$work/key.asc"
+  GNUPGHOME="$gpg_tmp" gpg --batch --import "$work/key.asc"
+  GNUPGHOME="$gpg_tmp" gpg --batch --status-fd 1 \
+    --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS" \
+    | grep -Eq "^\[GNUPG:\] VALIDSIG $fp "
+  (
+    cd "$work"
+    line=$(awk '$2=="install.sh"||$2=="*install.sh"' SHA256SUMS)
+    [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ]
+    printf '%s\n' "$line" | sha256sum -c -
+  )
+  less "$work/install.sh"
+  sh "$work/install.sh" --dry-run
+  sh "$work/install.sh"
+)
 ```
 
 Full offline verification steps (including `.deb` packages, signed git tags,

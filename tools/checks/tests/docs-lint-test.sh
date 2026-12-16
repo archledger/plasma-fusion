@@ -198,4 +198,92 @@ expect_fail "missing --root value exits 2" 2 'needs|expected|argument' --root
 expect_fail "nonexistent --root exits 2" 2 'not a directory|does not exist' --root "$clean/no-such-dir"
 expect_fail "unexpected positional argument exits 2" 2 'unexpected|unrecognized' "$clean"
 
+# 9. Installed offline handbook links (packaging/install-tree.sh)
+REPO_ROOT=$(cd "$HERE/../../.." && pwd)
+inst_tmp=$(mktemp -d)
+scratch+=("$inst_tmp")
+stub_stage="$inst_tmp/stage"
+stub_ply="$inst_tmp/plymouth"
+stub_sddm="$inst_tmp/sddm"
+stub_dest="$inst_tmp/destdir"
+mkdir -p \
+  "$stub_stage/.local/share/color-schemes" \
+  "$stub_stage/.local/share/plasma/look-and-feel" \
+  "$stub_stage/.local/share/plasma/desktoptheme" \
+  "$stub_stage/.local/share/plasma/plasmoids/org.plasmafusion.quicksettings/contents/ui/services" \
+  "$stub_stage/.local/share/plasma/shells" \
+  "$stub_stage/.local/share/plasma/layout-templates" \
+  "$stub_stage/.local/share/plasma/wallpapers" \
+  "$stub_stage/.local/share/icons" \
+  "$stub_stage/.local/share/aurorae/themes" \
+  "$stub_stage/.local/share/wallpapers" \
+  "$stub_stage/.local/share/kwin/tabbox" \
+  "$stub_stage/.local/share/kwin/scripts" \
+  "$stub_stage/.local/share/konsole" \
+  "$stub_stage/.local/share/org.kde.syntax-highlighting/themes" \
+  "$stub_stage/.local/share/fonts/plasma-fusion" \
+  "$stub_stage/.local/share/plasma-fusion/backgrounds" \
+  "$stub_stage/.local/share/plasma-fusion/pen" \
+  "$stub_stage/.local/share/plasma-fusion/powerfx" \
+  "$stub_stage/.local/share/plasma-fusion/appicons" \
+  "$stub_stage/.local/share/plasma-fusion/compat" \
+  "$stub_stage/.local/share/polkit-1/actions" \
+  "$stub_stage/.local/libexec/plasma-fusion" \
+  "$stub_stage/.config" \
+  "$stub_ply" "$stub_sddm" "$stub_dest"
+printf 'stub\n' >"$stub_ply/plasma-fusion.plymouth"
+printf 'stub\n' >"$stub_sddm/metadata.desktop"
+printf '/usr/libexec/plasma-fusion/plasma-fusion-charge-limit\n' \
+  >"$stub_stage/.local/share/polkit-1/actions/org.plasmafusion.charge-limit.policy"
+printf '/usr/libexec/plasma-fusion/ /usr/share/polkit-1/actions/\n' \
+  >"$stub_stage/.local/share/plasma/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/ChargeLimit.qml"
+printf '"/usr/share/applications/org.kde.plasma.keyboard.desktop"\n' \
+  >"$stub_stage/.local/share/plasma/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/TabletPolicy.qml"
+
+if (cd "$REPO_ROOT" && bash packaging/install-tree.sh \
+    --stage "$stub_stage" --plymouth "$stub_ply" --sddm "$stub_sddm" \
+    --destdir "$stub_dest" --prefix /usr >/dev/null 2>&1); then
+  inst_docs="$stub_dest/usr/share/plasma-fusion/docs"
+  handbook_out=$(python3 -B - "$inst_docs" <<'PY'
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1]).resolve()
+link_re = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+checked = [root / "INDEX.md"] + sorted((root / "user").glob("*.md")) + sorted((root / "security").glob("*.md"))
+broken = []
+for f in checked:
+    if not f.is_file():
+        broken.append(f"missing: {f.relative_to(root)}")
+        continue
+    text = re.sub(r"```.*?```", "", f.read_text(encoding="utf-8"), flags=re.DOTALL)
+    for m in link_re.finditer(text):
+        raw = m.group(1).strip().split()[0].split("#")[0]
+        if not raw or raw.startswith(("http://", "https://", "mailto:", "#")):
+            continue
+        target = (f.parent / raw).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError:
+            broken.append(f"{f.relative_to(root)}: escapes docs root: {raw}")
+            continue
+        if not target.exists():
+            broken.append(f"{f.relative_to(root)}: missing target: {raw}")
+if broken:
+    for line in broken:
+        print(line)
+    sys.exit(1)
+print(f"checked {len(checked)} installed handbook files, 0 broken links")
+PY
+  ) && {
+    echo "ok   docs-lint: installed offline handbook links resolve ($handbook_out)"
+  } || {
+    echo "FAIL docs-lint: installed offline handbook has broken links:"
+    printf '%s\n' "$handbook_out" | head -n 20 | sed 's/^/     /'
+    fail=1
+  }
+else
+  echo "FAIL docs-lint: install-tree.sh failed on stub stage"
+  fail=1
+fi
+
 exit "$fail"
