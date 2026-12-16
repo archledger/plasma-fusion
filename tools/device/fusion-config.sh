@@ -108,9 +108,10 @@
 #                      once on a HOME an earlier release configured, while the launcher still has
 #                      it and KRunner has no key); Meta+A quick settings; Meta+N the
 #                      notification list; Meta+V the clipboard sheet (Klipper's pop-up at the
-#                      pointer loses it); Meta+PageUp / Meta+Backspace maximize / restore (top /
-#                      bottom move to Meta+Alt+Up/Down); Meta+Tab Overview; Meta+Alt+1..9 dock apps;
-#                      every other holder of these keys loses them
+#                      pointer loses it); Ctrl+Meta+Alt+V copy clipboard as plain text;
+#                      Meta+PageUp / Meta+Backspace maximize / restore (top / bottom move to
+#                      Meta+Alt+Up/Down); Meta+Tab Overview; Meta+Alt+1..9 dock apps; every other
+#                      holder of these keys loses them
 #   Window switcher    kwinrc [TabBox] DelayTime 120 (a quick Alt+Tab shows no switcher)
 #   KWin tablet        kwinrc [Plugins] plasmafusion-tabletEnabled; plasmafusion_navigationEnabled
 #                      (the compiled tablet navigation effect, when its package is installed)
@@ -165,7 +166,7 @@ TITLE_FONT=Manrope,10.5,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0
 CURSOR_THEME=PlasmaFusion-cursors
 NOTIFICATION_TIMEOUT=5000
 # Qt key codes (modifiers | key).
-META=$((0x10000000)) ALT=$((0x08000000)) SHIFT=$((0x02000000))
+META=$((0x10000000)) CTRL=$((0x04000000)) ALT=$((0x08000000)) SHIFT=$((0x02000000))
 K_SPACE=$((0x20)) K_TAB=$((0x01000001)) K_UP=$((0x01000013)) K_DOWN=$((0x01000015)) K_F2=$((0x01000031))
 K_LEFT=$((0x01000012)) K_RIGHT=$((0x01000014)) K_PAGEUP=$((0x01000016)) K_BACKSPACE=$((0x01000003))
 # Global shortcut for the quick-settings pop-up (org.plasmafusion.quicksettings): Qt key code and
@@ -198,11 +199,18 @@ COPYTEXT_SHORTCUT=$((META + SHIFT + 0x54))
 # fusion-restore.sh; with --keep-shortcuts Klipper keeps it.
 CLIPBOARD_COMPONENT=org.plasmafusion.clipboard.desktop
 CLIPBOARD_SHORTCUT=$((META + 0x56))
+# Ctrl+Meta+Alt+V: the same kind of component to strip formatting from the current clipboard text
+# through quick settings ("plain:<ms>"). Nothing in stock Plasma holds it; with --keep-shortcuts or
+# on upgrade it is bound only when free so an existing binding is never stolen.
+PLAIN_CLIPBOARD_COMPONENT=org.plasmafusion.plain-clipboard.desktop
+PLAIN_CLIPBOARD_SHORTCUT=$((CTRL + META + ALT + 0x56))
 LAUNCHER_ACTION="activate application launcher"
 # plasmafusionrc [Shortcuts] KRunnerKey: Alt+F2 went back to KRunner (apply_krunner_key_upgrade).
 KRUNNER_KEY_VERSION=1
 # plasmafusionrc [Shortcuts] ClipboardKey: Meta+V went to the clipboard sheet (apply_clipboard_key_upgrade).
 CLIPBOARD_KEY_VERSION=1
+# plasmafusionrc [Shortcuts] PlainClipboardKey: Ctrl+Meta+Alt+V was offered once (apply_plain_clipboard_key_upgrade).
+PLAIN_CLIPBOARD_KEY_VERSION=1
 # The on-screen keyboard (plasma-keyboard) as kwinrc [Wayland] InputMethod names it on Fedora;
 # section 4 takes the copy in the system data directories (XDG_DATA_DIRS) where there is one.
 OSK_DESKTOP=/usr/share/applications/org.kde.plasma.keyboard.desktop
@@ -598,7 +606,7 @@ LO_GUARD_REL=.local/bin/libreoffice
 LO_ENTRY_REL=.local/share/applications/soffice.desktop
 DOLPHIN_UI_REL=.local/share/kxmlgui5/dolphin/dolphinui.rc
 BACKUP_HOME=(".local/share/kglobalaccel/$NOTIFY_COMPONENT" ".local/share/kglobalaccel/$COPYTEXT_COMPONENT"
-  ".local/share/kglobalaccel/$CLIPBOARD_COMPONENT"
+  ".local/share/kglobalaccel/$CLIPBOARD_COMPONENT" ".local/share/kglobalaccel/$PLAIN_CLIPBOARD_COMPONENT"
   .local/libexec/plasma-fusion "$LO_GUARD_REL" "$LO_ENTRY_REL" "$DOLPHIN_UI_REL")
 # Configuration files the build or the system templates would install are saved as well.
 if [ -n "$CONFIG_SRC" ]; then
@@ -2226,6 +2234,51 @@ ensure_clipboard_shortcut() {
   command_key_present "$CLIPBOARD_COMPONENT" "Plasma Fusion: Clipboard"
 }
 
+# Ctrl+Meta+Alt+V: strip formatting from the current clipboard text through quick settings'
+# openRequest mode "plain" (the clipboard sheet also offers it per row).
+PLAIN_CLIPBOARD_JS="var q=panels();for(var i=0;i<q.length;i++){var w=q[i].widgets('org.plasmafusion.quicksettings');for(var j=0;j<w.length;j++){w[j].currentConfigGroup=['General'];w[j].writeConfig('openRequest','plain:'+Date.now());}}"
+plain_clipboard_desktop() {
+  cat <<EOF
+[Desktop Entry]
+Type=Application
+Name=Plasma Fusion: Copy as Plain Text
+Comment=Strips formatting from the current clipboard text (installed by Plasma Fusion's fusion-config.sh, removed by fusion-restore.sh)
+Icon=edit-paste
+Exec=busctl --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s "$PLAIN_CLIPBOARD_JS"
+StartupNotify=false
+EOF
+}
+# $1 claim (the Windows set), free (Ctrl+Meta+Alt+V only when the component has no key and nothing
+# holds it), or keep (register the component without changing its key). Either way the component is
+# there, so "Plasma Fusion: Copy as Plain Text" can be given a key under System Settings > Shortcuts.
+ensure_plain_clipboard_shortcut() {
+  local mode=$1 cur
+  install_text "$DATA/kglobalaccel/$PLAIN_CLIPBOARD_COMPONENT" "$(plain_clipboard_desktop)" 0755 || true
+  register_command_component "$PLAIN_CLIPBOARD_COMPONENT" "Plasma Fusion: Copy as Plain Text"
+  if [ "$mode" = claim ]; then
+    shortcut_claim "$PLAIN_CLIPBOARD_COMPONENT" _launch "$PLAIN_CLIPBOARD_SHORTCUT"
+  elif [ "$mode" = keep ]; then
+    cur=$(shortcut_get "$PLAIN_CLIPBOARD_COMPONENT" _launch)
+    if [ -n "$cur" ]; then
+      # shellcheck disable=SC2086
+      note "shortcut $PLAIN_CLIPBOARD_COMPONENT / _launch = $(keyname $cur) (kept)"
+    else
+      note "shortcut $PLAIN_CLIPBOARD_COMPONENT / _launch = none (kept)"
+    fi
+  else
+    cur=$(shortcut_get "$PLAIN_CLIPBOARD_COMPONENT" _launch)
+    if [ -n "$cur" ]; then
+      # shellcheck disable=SC2086
+      note "shortcut $PLAIN_CLIPBOARD_COMPONENT / _launch = $(keyname $cur) (kept)"
+    elif [ -z "$(key_holders "$PLAIN_CLIPBOARD_SHORTCUT")" ]; then
+      shortcut_set "$PLAIN_CLIPBOARD_COMPONENT" _launch "$PLAIN_CLIPBOARD_SHORTCUT"
+    else
+      note "copy as plain text: Ctrl+Meta+Alt+V is in use (no shortcut set; --shortcuts takes it)"
+    fi
+  fi
+  command_key_present "$PLAIN_CLIPBOARD_COMPONENT" "Plasma Fusion: Copy as Plain Text"
+}
+
 # Search: Meta+Space, Meta+S, Alt+Space and KRunner's other keys (Search) activate the launcher
 # (the shell's "activate application launcher", which opens it on the active screen, as the Meta
 # key does). KRunner keeps Alt+F2, the run-command key of KDE since its first release and of GNOME
@@ -2283,6 +2336,20 @@ apply_clipboard_key_upgrade() {
     ensure_clipboard_shortcut free
   fi
   set_key plasmafusionrc Shortcuts ClipboardKey "$CLIPBOARD_KEY_VERSION"
+}
+
+# Ctrl+Meta+Alt+V for copying clipboard text as plain text on existing setups (upgrades and
+# --keep-shortcuts). Registers the component and binds Ctrl+Meta+Alt+V once while it is free
+# (plasmafusionrc [Shortcuts] PlainClipboardKey); never steals an existing binding and never
+# overwrites a key the user later changed or cleared.
+apply_plain_clipboard_key_upgrade() {
+  read_key plasmafusionrc Shortcuts PlainClipboardKey
+  if [ "$REPLY" = "$PLAIN_CLIPBOARD_KEY_VERSION" ]; then
+    ensure_plain_clipboard_shortcut keep
+    return 0
+  fi
+  ensure_plain_clipboard_shortcut free
+  set_key plasmafusionrc Shortcuts PlainClipboardKey "$PLAIN_CLIPBOARD_KEY_VERSION"
 }
 
 # Windows and the dock: Meta+PageUp maximize, Meta+Backspace restore, quick tile top/bottom on
@@ -2901,22 +2968,26 @@ managed_key krunnerrc General FreeFloating true true
 # badge shows the current layout's [Layout] DisplayNames entry when the user set one, else its
 # short name in capitals ("US" where the board draws its sample "EN"); writing kxkbrc Use or
 # LayoutList would replace the layouts KWin takes from the system (XKB_DEFAULT_LAYOUT).
-# Quick settings: Meta+A (the Windows-style set; Meta+N then opens its notification list and Meta+V
-# its clipboard sheet) or Meta+N.
+# Quick settings: Meta+A (the Windows-style set; Meta+N then opens its notification list, Meta+V
+# its clipboard sheet and Ctrl+Meta+Alt+V strips clipboard formatting) or Meta+N.
 if has_name org.kde.plasmashell; then
   if [ "$WINDOWS_SET" = 1 ]; then
     ensure_widget_shortcut org.plasmafusion.quicksettings "$QS_SHORTCUT" "$QS_SHORTCUT_TEXT" "quick settings" "$QS_OLD_SHORTCUT_TEXT" claim
     ensure_notify_shortcut claim
     ensure_clipboard_shortcut claim
     set_key plasmafusionrc Shortcuts ClipboardKey "$CLIPBOARD_KEY_VERSION"
+    ensure_plain_clipboard_shortcut claim
+    set_key plasmafusionrc Shortcuts PlainClipboardKey "$PLAIN_CLIPBOARD_KEY_VERSION"
   elif [ "$SHORTCUTS" = keep ]; then
     ensure_widget_shortcut org.plasmafusion.quicksettings "$QS_OLD_SHORTCUT" "$QS_OLD_SHORTCUT_TEXT" "quick settings" "" free
+    apply_plain_clipboard_key_upgrade
   else
     # A widget made by a later layout rebuild gets its key again, when nothing else took it.
     ensure_widget_shortcut org.plasmafusion.quicksettings "$QS_SHORTCUT" "$QS_SHORTCUT_TEXT" "quick settings" "" free
     # The clipboard upgrade first: it reads the Meta+N that ensure_notify_shortcut may give.
     apply_clipboard_key_upgrade
     ensure_notify_shortcut free
+    apply_plain_clipboard_key_upgrade
   fi
 else
   note "quick settings: plasmashell is not running (no shortcut set)"

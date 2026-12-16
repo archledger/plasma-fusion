@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Unit tests of fusion-config.sh's command shortcuts (the Meta+N notification and Meta+V clipboard
-# components, kglobalaccel desktop files that ask quick settings to open) and of Meta+Left/Right
+# Unit tests of fusion-config.sh's command shortcuts (the Meta+N notification, Meta+V clipboard
+# and Ctrl+Meta+Alt+V plain-text clipboard components, kglobalaccel desktop files that ask quick
+# settings to open or strip formatting) and of Meta+Left/Right
 # for the snap script's "Snap Left/Right" (snap sizes from the keyboard) against a fake
 # kglobalaccel: the shortcut helpers, the components and the shell section's choice between the
 # Windows-style set, --keep-shortcuts and a later run are taken out of fusion-config.sh as they
@@ -25,6 +26,7 @@ BASE=$(realpath -m -- "$BASE")
 case $BASE in /tmp/* | /tmp) echo "use a directory on disk, not /tmp" >&2; exit 2 ;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOOL=$HERE/../fusion-config.sh
+RESTORE=$HERE/../fusion-restore.sh
 rm -rf "${BASE:?}"
 mkdir -p "$BASE"
 
@@ -51,6 +53,10 @@ LIB=$BASE/lib.sh
   grep -m1 '^CLIPBOARD_SHORTCUT=' "$TOOL" || true
   grep -m1 '^CLIPBOARD_JS=' "$TOOL" || true
   grep -m1 '^CLIPBOARD_KEY_VERSION=' "$TOOL" || true
+  grep -m1 '^PLAIN_CLIPBOARD_COMPONENT=' "$TOOL" || true
+  grep -m1 '^PLAIN_CLIPBOARD_SHORTCUT=' "$TOOL" || true
+  grep -m1 '^PLAIN_CLIPBOARD_JS=' "$TOOL" || true
+  grep -m1 '^PLAIN_CLIPBOARD_KEY_VERSION=' "$TOOL" || true
   grep -m1 '^UNSET=' "$TOOL" || true
   grep -m1 '^LAUNCHER_ACTION=' "$TOOL" || true
   grep -m1 '^K_LEFT=' "$TOOL" || true
@@ -62,16 +68,29 @@ LIB=$BASE/lib.sh
   echo "HELPER_DIRS=() HERE=$(printf %q "$(cd "$HERE/.." && pwd)")"
   extract note helper_path config_write keyname install_text shortcut_get shortcut_set shortcut_add shortcut_remove key_holders \
     shortcut_claim register_command_component command_key_present notify_desktop ensure_notify_shortcut clipboard_desktop \
-    ensure_clipboard_shortcut read_key show set_key apply_clipboard_key_upgrade package_dir snap_script_reload snap_script_start snap_probe_registered \
+    ensure_clipboard_shortcut plain_clipboard_desktop ensure_plain_clipboard_shortcut read_key show set_key \
+    apply_clipboard_key_upgrade apply_plain_clipboard_key_upgrade package_dir snap_script_reload snap_script_start snap_probe_registered \
     apply_snap_cycle_keys snap_cycle_actions_registered directional_key_owned_by apply_directional_key migrate_vertical_key
 } >"$LIB"
 grep -q '^apply_snap_cycle_keys() {' "$LIB" || { echo "FAIL: apply_snap_cycle_keys was not found in fusion-config.sh"; exit 1; }
-for f in ensure_notify_shortcut ensure_clipboard_shortcut; do
+grep -q '^PLAIN_CLIPBOARD_COMPONENT=' "$LIB" || { echo "FAIL: PLAIN_CLIPBOARD_COMPONENT was not found in fusion-config.sh"; exit 1; }
+for f in ensure_notify_shortcut ensure_clipboard_shortcut ensure_plain_clipboard_shortcut apply_plain_clipboard_key_upgrade; do
   grep -q "^$f() {" "$LIB" || { echo "FAIL: $f was not found in fusion-config.sh"; exit 1; }
 done
 STEP=$BASE/step.sh
 shell_step >"$STEP"
 grep -q 'ensure_clipboard_shortcut' "$STEP" || { echo "FAIL: the shell section does not set the clipboard key"; exit 1; }
+grep -q 'ensure_plain_clipboard_shortcut' "$STEP" || { echo "FAIL: the shell section does not set the plain-text clipboard key"; exit 1; }
+UNDO=$BASE/undo.sh
+{
+  grep -m1 '^NOTIFY_COMPONENT=' "$RESTORE" || true
+  grep -m1 '^COPYTEXT_COMPONENT=' "$RESTORE" || true
+  grep -m1 '^CLIPBOARD_COMPONENT=' "$RESTORE" || true
+  grep -m1 '^PLAIN_CLIPBOARD_COMPONENT=' "$RESTORE" || true
+  awk '/^# 1\. Shortcuts, newest change first/ { on = 1 } /^# 1b\. / { exit } on { print }' "$RESTORE"
+  awk '/^while read -r state path; do/ { on = 1 } on { print } on && /^done <"\$BACKUP\/manifest"/ { exit }' "$RESTORE"
+} >"$UNDO"
+grep -q '^PLAIN_CLIPBOARD_COMPONENT=' "$UNDO" || { echo "FAIL: PLAIN_CLIPBOARD_COMPONENT was not found in fusion-restore.sh"; exit 1; }
 
 # The fake kglobalaccel: $KGA holds "component<TAB>action<TAB>keys<TAB>present" lines (keys as Qt
 # key codes, space-separated; present 1 when the key is grabbed and starts the action: a desktop
@@ -180,14 +199,17 @@ pass() { PASS=$((PASS + 1)); echo "PASS $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
 # Qt key codes.
 META_V=$((0x10000000 + 0x56)) META_SHIFT_V=$((0x10000000 + 0x02000000 + 0x56)) CTRL_ALT_V=$((0x04000000 + 0x08000000 + 0x56))
+CTRL_META_ALT_V=$((0x04000000 + 0x10000000 + 0x08000000 + 0x56))
 COMP=org.plasmafusion.clipboard.desktop
+PLAIN_COMP=org.plasmafusion.plain-clipboard.desktop
 
-# CASE NAME; then the run: "notify MODE", "ensure MODE" (Meta+V), "dry MODE", "step WINDOWS_SET
-# SHORTCUTS" (the shell section), or "again-notify MODE" / "again-ensure MODE" (the step, then what
-# fusion-restore.sh does to the component: its key back to none, _launch unregistered, the desktop
-# file removed; then the step again at once, or with WROTE=1 after kglobalacceld's write-out); the
-# table before as
-# "component|action|keys|present" arguments. Leaves $H (the case's HOME).
+# CASE NAME; then the run: "notify MODE", "ensure MODE" (Meta+V), "plain MODE" (Ctrl+Meta+Alt+V),
+# "plain-upgrade", "dry MODE", "dry-plain MODE", "dry-plain-upgrade", "restore-plain MODE MANIFEST",
+# "step WINDOWS_SET SHORTCUTS" (the shell section), or "again-notify MODE" / "again-ensure MODE" /
+# "again-plain MODE" (the step, then what fusion-restore.sh does to the component: its key back to
+# none, _launch unregistered, the desktop file removed; then the step again at once, or with
+# WROTE=1 after kglobalacceld's write-out); the table before as "component|action|keys|present"
+# arguments. Leaves $H (the case's HOME).
 run_case() {
   local name=$1 how=$2 arg1=$3 arg2=$4 row
   shift 4
@@ -196,8 +218,14 @@ run_case() {
   : >"$H/kga"
   : >"$H/backup/shortcuts"
   for row in "$@"; do printf '%s\n' "$row" | tr '|' '\t' >>"$H/kga"; done
-  [ -z "${MARK:-}" ] || printf '[Shortcuts]\nClipboardKey=%s\n' "$MARK" >"$H/plasmafusionrc"
-  [ -z "${SNAPMARK:-}" ] || printf '[Shortcuts]\nSnapCycleKeys=%s\n' "$SNAPMARK" >"$H/plasmafusionrc"
+  if [ -n "${MARK:-}" ] || [ -n "${SNAPMARK:-}" ] || [ -n "${PLAINMARK:-}" ]; then
+    {
+      echo '[Shortcuts]'
+      [ -z "${MARK:-}" ] || printf 'ClipboardKey=%s\n' "$MARK"
+      [ -z "${SNAPMARK:-}" ] || printf 'SnapCycleKeys=%s\n' "$SNAPMARK"
+      [ -z "${PLAINMARK:-}" ] || printf 'PlainClipboardKey=%s\n' "$PLAINMARK"
+    } >"$H/plasmafusionrc"
+  fi
   # NO_RUNTIME=1: a session without XDG_RUNTIME_DIR.
   local runtime=(XDG_RUNTIME_DIR="$H/run")
   [ "${NO_RUNTIME:-0}" = 0 ] || runtime=()
@@ -208,9 +236,15 @@ run_case() {
     DATA=$HOME/.local/share BACKUP=$HOME/backup CHANGES=0 DRY=0 INSTALL=
     case $3 in
       ensure) ensure_clipboard_shortcut "$4" ;;
+      plain) ensure_plain_clipboard_shortcut "$4" ;;
+      plain-upgrade) apply_plain_clipboard_key_upgrade ;;
       notify) ensure_notify_shortcut "$4" ;;
-      again-notify | again-ensure)
-        if [ "$3" = again-notify ]; then comp=$NOTIFY_COMPONENT step=ensure_notify_shortcut; else comp=$CLIPBOARD_COMPONENT step=ensure_clipboard_shortcut; fi
+      again-notify | again-ensure | again-plain)
+        case $3 in
+          again-notify) comp=$NOTIFY_COMPONENT step=ensure_notify_shortcut ;;
+          again-ensure) comp=$CLIPBOARD_COMPONENT step=ensure_clipboard_shortcut ;;
+          again-plain) comp=$PLAIN_CLIPBOARD_COMPONENT step=ensure_plain_clipboard_shortcut ;;
+        esac
         "$step" "$4"
         bus call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcut asai 4 "$comp" _launch "" "" 0 >/dev/null
         bus call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel unregister ss "$comp" _launch >/dev/null
@@ -219,6 +253,18 @@ run_case() {
         echo "== the step again"
         "$step" "$4" ;;
       dry) DRY=1; ensure_clipboard_shortcut "$4" ;;
+      dry-plain) DRY=1; ensure_plain_clipboard_shortcut "$4" ;;
+      dry-plain-upgrade) DRY=1; apply_plain_clipboard_key_upgrade ;;
+      restore-plain)
+        ensure_plain_clipboard_shortcut "$4"
+        if [ "$5" = absent ]; then
+          printf "absent-file .local/share/kglobalaccel/%s\n" "$PLAIN_CLIPBOARD_COMPONENT" >"$BACKUP/manifest"
+        else
+          : >"$BACKUP/manifest"
+        fi
+        run() { "$@"; }
+        CONFIG=$HOME/.config LATER=()
+        . "$7" ;;
       snapcycle)
         # The script registered its actions (KWin runs it).
         snap_cycle_actions_registered() { true; }
@@ -299,7 +345,7 @@ run_case() {
         [ "$3" = step-notify ] || ensure_notify_shortcut() { :; }
         WINDOWS_SET=$4 SHORTCUTS=$5 QS_SHORTCUT=0 QS_SHORTCUT_TEXT= QS_OLD_SHORTCUT=0 QS_OLD_SHORTCUT_TEXT=
         . "$6" ;;
-    esac' _ "$LIB" "$FAKE" "$how" "$arg1" "$arg2" "$STEP" >"$H/log" 2>&1 || { fail "$name: the step failed: $(tail -3 "$H/log")"; return 0; }
+    esac' _ "$LIB" "$FAKE" "$how" "$arg1" "$arg2" "$STEP" "$UNDO" >"$H/log" 2>&1 || { fail "$name: the step failed: $(tail -3 "$H/log")"; return 0; }
 }
 keys_of() { awk -F'\t' -v c="$1" -v a="$2" '$1 == c && $2 == a { print $3 }' "$H/kga"; }
 # The key starts the component's command: its _launch is the desktop file's own, and no other
@@ -562,6 +608,136 @@ for test_case in snap-migrate-old directional-component-fail; do
 done
 if [ ! -e "$BASE/directional-path-fail/unloaded" ]; then pass "failed runtime path preparation does not unload the old script"
 else fail "runtime path preparation failure unloaded the old script"; fi
+
+# ---- Ctrl+Meta+Alt+V, copy clipboard as plain text
+OTHER_PLAIN="custom|Other Plain Paste|$CTRL_META_ALT_V"
+
+if grep -q 'PLAIN_CLIPBOARD_COMPONENT' < <(awk '/^BACKUP_HOME=\(/ { on = 1 } on { print } on && /\)$/ { exit }' "$TOOL"); then
+  pass "fusion-config.sh backs up the plain-text clipboard desktop file"
+else
+  fail "fusion-config.sh does not list PLAIN_CLIPBOARD_COMPONENT in BACKUP_HOME"
+fi
+
+# Fresh Windows-style claim: Ctrl+Meta+Alt+V moves to org.plasmafusion.plain-clipboard.desktop,
+# and any prior holder is recorded in the backup for fusion-restore.sh.
+run_case plain-claim plain claim "" "$OTHER_PLAIN"
+expect_keys "the Windows-style set gives Ctrl+Meta+Alt+V to Copy as Plain Text" "$PLAIN_COMP" _launch "$CTRL_META_ALT_V"
+expect_keys "a prior holder loses Ctrl+Meta+Alt+V under claim" custom "Other Plain Paste" ""
+if grep -qxF "custom"$'\t'"Other Plain Paste"$'\t'"$CTRL_META_ALT_V" "$H/backup/shortcuts"; then
+  pass "the prior holder's Ctrl+Meta+Alt+V is in the backup for fusion-restore.sh"
+else
+  fail "the prior holder's Ctrl+Meta+Alt+V is not in the backup: $(cat "$H/backup/shortcuts")"
+fi
+f=$H/.local/share/kglobalaccel/$PLAIN_COMP
+if [ -f "$f" ] && [ "$(stat -c %a "$f")" = 755 ] && grep -q "openRequest','plain:'" "$f" &&
+  grep -q '^Name=Plasma Fusion: Copy as Plain Text$' "$f" && grep -q '^Icon=edit-paste$' "$f" &&
+  grep -q '^StartupNotify=false$' "$f"; then
+  pass "the plain-text desktop file is executable and triggers openRequest plain"
+else
+  fail "the plain-text desktop file: $(ls -l "$f" 2>&1)"
+fi
+expect_launches "Ctrl+Meta+Alt+V starts Copy as Plain Text at once (no login needed)" "$PLAIN_COMP"
+
+run_case plain-claim-again again-plain claim "" "$OTHER_PLAIN"
+expect_keys "setup right after a restore's unregister gives Ctrl+Meta+Alt+V to Copy as Plain Text" "$PLAIN_COMP" _launch "$CTRL_META_ALT_V"
+expect_launches "  and Ctrl+Meta+Alt+V works at once" "$PLAIN_COMP"
+
+run_case plain-claim-other plain claim "" "custom|Other Plain Paste|$CTRL_META_ALT_V $CTRL_ALT_V"
+expect_keys "a displaced holder keeps its other keys" custom "Other Plain Paste" "$CTRL_ALT_V"
+
+# free mode: binds when free, never steals when taken, keeps user's custom key.
+run_case plain-free-unused plain free ""
+expect_keys "free mode gives an unused Ctrl+Meta+Alt+V to Copy as Plain Text" "$PLAIN_COMP" _launch "$CTRL_META_ALT_V"
+expect_launches "  and it starts at once" "$PLAIN_COMP"
+
+run_case plain-free-taken plain free "" "$OTHER_PLAIN"
+expect_keys "free mode does not steal Ctrl+Meta+Alt+V from another action" custom "Other Plain Paste" "$CTRL_META_ALT_V"
+expect_keys "free mode leaves Copy as Plain Text unbound when the key is taken" "$PLAIN_COMP" _launch ""
+expect_launches "  while still registering Copy as Plain Text for System Settings" "$PLAIN_COMP"
+
+run_case plain-free-user plain free "" "$PLAIN_COMP|_launch|$META_SHIFT_V|1"
+expect_keys "free mode keeps a user's custom key for Copy as Plain Text" "$PLAIN_COMP" _launch "$META_SHIFT_V"
+
+# Dry runs write nothing and mutate no shortcuts or marks.
+run_case plain-dry-claim dry-plain claim "" "$OTHER_PLAIN"
+expect_keys "DRY=1 claim leaves an existing Ctrl+Meta+Alt+V holder intact" custom "Other Plain Paste" "$CTRL_META_ALT_V"
+if [ ! -e "$H/.local/share/kglobalaccel/$PLAIN_COMP" ] && [ ! -s "$H/backup/shortcuts" ] && ! grep -q "$PLAIN_COMP" "$H/kga"; then
+  pass "DRY=1 claim writes no desktop file, backup, or registration"
+else
+  fail "DRY=1 claim wrote files or mutated kglobalaccel"
+fi
+
+run_case plain-dry-upgrade dry-plain-upgrade "" ""
+if [ ! -e "$H/.local/share/kglobalaccel/$PLAIN_COMP" ] && [ ! -e "$H/plasmafusionrc" ] && ! grep -q "$PLAIN_COMP" "$H/kga"; then
+  pass "DRY=1 upgrade writes no desktop file, mark, or registration"
+else
+  fail "DRY=1 upgrade wrote files or mutated kglobalaccel"
+fi
+
+# Shell section & upgrade migration (PlainClipboardKey=1 once-mark).
+run_case plain-step-set step 1 auto "$KLIPPER"
+expect_keys "the shell section with the Windows-style set binds Ctrl+Meta+Alt+V" "$PLAIN_COMP" _launch "$CTRL_META_ALT_V"
+if grep -qx 'PlainClipboardKey=1' "$H/plasmafusionrc" 2>/dev/null; then
+  pass "  and records PlainClipboardKey=1"
+else
+  fail "  PlainClipboardKey=1 was not written"
+fi
+
+run_case plain-step-keep-free step 0 keep "$KLIPPER"
+expect_keys "--keep-shortcuts binds free Ctrl+Meta+Alt+V to Copy as Plain Text" "$PLAIN_COMP" _launch "$CTRL_META_ALT_V"
+expect_launches "  and registers Copy as Plain Text for System Settings" "$PLAIN_COMP"
+if grep -qx 'PlainClipboardKey=1' "$H/plasmafusionrc" 2>/dev/null; then
+  pass "  and records PlainClipboardKey=1 under --keep-shortcuts"
+else
+  fail "  PlainClipboardKey=1 was not written under --keep-shortcuts"
+fi
+
+run_case plain-step-keep-taken step 0 keep "$KLIPPER" "$OTHER_PLAIN"
+expect_keys "--keep-shortcuts does not steal Ctrl+Meta+Alt+V when another action holds it" custom "Other Plain Paste" "$CTRL_META_ALT_V"
+expect_keys "  leaving Copy as Plain Text unbound" "$PLAIN_COMP" _launch ""
+expect_launches "  while still registering Copy as Plain Text" "$PLAIN_COMP"
+
+run_case plain-step-upgrade step 0 auto "$KLIPPER" "$NOTIFY|_launch|$META_N|1" "$LAUNCHER"
+expect_keys "an upgrade binds free Ctrl+Meta+Alt+V once" "$PLAIN_COMP" _launch "$CTRL_META_ALT_V"
+if grep -qx 'PlainClipboardKey=1' "$H/plasmafusionrc" 2>/dev/null; then
+  pass "  and marks PlainClipboardKey=1"
+else
+  fail "  PlainClipboardKey=1 was not marked on upgrade"
+fi
+
+run_case plain-step-upgrade-taken step 0 auto "$KLIPPER" "$NOTIFY|_launch|$META_N|1" "$LAUNCHER" "$OTHER_PLAIN"
+expect_keys "an upgrade never steals Ctrl+Meta+Alt+V when another action holds it" custom "Other Plain Paste" "$CTRL_META_ALT_V"
+expect_keys "  leaving Copy as Plain Text unbound" "$PLAIN_COMP" _launch ""
+
+run_case plain-step-upgrade-user step 0 auto "$KLIPPER" "$NOTIFY|_launch|$META_N|1" "$LAUNCHER" "$PLAIN_COMP|_launch|$META_SHIFT_V|1"
+expect_keys "an upgrade respects a user's custom key for Copy as Plain Text" "$PLAIN_COMP" _launch "$META_SHIFT_V"
+
+PLAINMARK=1 run_case plain-step-upgrade-cleared step 0 auto "$KLIPPER" "$NOTIFY|_launch|$META_N|1" "$LAUNCHER" "$PLAIN_COMP|_launch||1"
+expect_keys "after PlainClipboardKey=1, a user-cleared key is not overwritten" "$PLAIN_COMP" _launch ""
+expect_launches "  and Copy as Plain Text stays registered" "$PLAIN_COMP"
+
+PLAINMARK=1 run_case plain-step-upgrade-changed step 0 auto "$KLIPPER" "$NOTIFY|_launch|$META_N|1" "$LAUNCHER" "$PLAIN_COMP|_launch|$META_SHIFT_V|1"
+expect_keys "after PlainClipboardKey=1, a user-changed key is preserved" "$PLAIN_COMP" _launch "$META_SHIFT_V"
+
+PLAINMARK=1 run_case plain-step-keep-cleared step 0 keep "$KLIPPER" "$PLAIN_COMP|_launch||1"
+expect_keys "after PlainClipboardKey=1, --keep-shortcuts also preserves a user-cleared key" "$PLAIN_COMP" _launch ""
+
+# fusion-restore.sh cleanup: restores displaced shortcut, unregisters component, removes desktop file.
+run_case plain-restore-absent restore-plain claim absent "$OTHER_PLAIN"
+expect_keys "fusion-restore.sh gives a displaced Ctrl+Meta+Alt+V back" custom "Other Plain Paste" "$CTRL_META_ALT_V"
+if [ ! -e "$H/.local/share/kglobalaccel/$PLAIN_COMP" ] && ! grep -q "^$PLAIN_COMP"$'\t'"_launch"$'\t' "$H/kga"; then
+  pass "fusion-restore.sh unregisters Copy as Plain Text and removes its desktop file (absent-file)"
+else
+  fail "fusion-restore.sh left plain-text component behind (absent-file): $(cat "$H/kga")"
+fi
+
+run_case plain-restore-older restore-plain claim older "$OTHER_PLAIN"
+expect_keys "fusion-restore.sh restores Ctrl+Meta+Alt+V from an older backup" custom "Other Plain Paste" "$CTRL_META_ALT_V"
+if [ ! -e "$H/.local/share/kglobalaccel/$PLAIN_COMP" ] && ! grep -q "^$PLAIN_COMP"$'\t'"_launch"$'\t' "$H/kga"; then
+  pass "fusion-restore.sh unregisters and removes Copy as Plain Text for backups older than the component"
+else
+  fail "fusion-restore.sh left plain-text component behind (older backup): $(cat "$H/kga")"
+fi
 
 echo "shortcut-keys-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

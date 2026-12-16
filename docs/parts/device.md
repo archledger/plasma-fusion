@@ -178,6 +178,7 @@ file, so `fusion-restore.sh` gives every key back.
 | Meta+A | the quick-settings widget's own "activate widget <id>" (widget API, as before) |
 | Meta+N | `org.plasmafusion.notifications.desktop` / `_launch`: a desktop file in `~/.local/share/kglobalaccel/` (how System Settings adds a command shortcut) that writes the quick-settings widget's `[General] openRequest = "notifications:<ms>"` through `evaluateScript` (`busctl`) |
 | Meta+V | `org.plasmafusion.clipboard.desktop` / `_launch`, a component of the same kind that writes `openRequest = "clipboard:<ms>"`: quick settings' clipboard sheet on the screen in use (a second Meta+V closes it); Klipper's `plasmashell` / `show-on-mouse-pos` ("Show Clipboard Items at Mouse Position", Plasma's Meta+V) loses the key and keeps its others |
+| Ctrl+Meta+Alt+V | `org.plasmafusion.plain-clipboard.desktop` / `_launch`, a component of the same kind ("Plasma Fusion: Copy as Plain Text") that writes `openRequest = "plain:<ms>"` to strip formatting from the current clipboard text; the Windows-style set claims the key (recording any prior holder in the backup), while `--keep-shortcuts` and upgrades register the component and bind the key once only when free (`plasmafusionrc [Shortcuts] PlainClipboardKey=1`), never stealing an existing binding or overwriting a key the user later changed or cleared |
 | Meta+Alt+Up / Meta+Alt+Down | `kwin` / `Window Quick Tile Top` / `Bottom` (`Switch Window Up/Down` lose them) |
 | Meta+Left / Right / Up / Down | `kwin` / `Plasma Fusion: Snap Left` / `Right` / `Up` / `Down`: directional halves and combined quarters; repeats stay put. The optional `LegacyWidthCycle` setting restores Left/Right width cycling (docs/parts/kwin.md). |
 | Meta+Shift+Arrow | `kwin` / `Plasma Fusion: Move to Screen Left` / `Right` / `Up` / `Down`: spatially adjacent monitor, preserving the native snapped region. |
@@ -361,13 +362,20 @@ file again and the keys worked). Now `register_command_component` registers `_la
 well (it finds the file's own and changes nothing, or makes the missing one, which runs the file's
 command too) and `command_key_present` gives the key as present, as the copy-text step does, so the
 key works at once either way; with no key (Klipper keeps Meta+V) a key chosen later in System
-Settings works at once too.
-Tested by `tests/shortcut-keys-unit.sh` (41 checks against a fake kglobalaccel that models
+Settings works at once too. The plain-text clipboard component (`org.plasmafusion.plain-clipboard.desktop`,
+"Plasma Fusion: Copy as Plain Text", Ctrl+Meta+Alt+V) uses the same registration and immediate
+activation flow (`ensure_plain_clipboard_shortcut` / `apply_plain_clipboard_key_upgrade`): it is
+always installed and registered so it appears in System Settings even under `--keep-shortcuts`,
+claims Ctrl+Meta+Alt+V under the Windows-style set, and under `--keep-shortcuts` or upgrades binds
+Ctrl+Meta+Alt+V once only when free (`plasmafusionrc [Shortcuts] PlainClipboardKey=1`), keeping any
+key the user later changes or clears.
+Tested by `tests/shortcut-keys-unit.sh` (against a fake kglobalaccel that models
 kglobalacceld 6.7's components, their write-out, present actions and `setShortcut`: the claim, Klipper's other keys,
-the backup record that `fusion-restore.sh` replays, the executable desktop file, the Meta+N and
-Meta+V keys starting their command at once, also when the setup runs right after a restore's
-unregister or after the write-out, later runs, a user's own key, a dry run, which kind of run claims, the one-time
-upgrade and the former `--keep-shortcuts` setups).
+the backup record that `fusion-restore.sh` replays, the executable desktop file, the Meta+N,
+Meta+V and Ctrl+Meta+Alt+V keys starting their command at once, also when the setup runs right after
+a restore's unregister or after the write-out, later runs, a user's own or cleared key, dry runs,
+which kind of run claims, the one-time `ClipboardKey` and `PlainClipboardKey` upgrades, the former
+`--keep-shortcuts` setups, and `fusion-restore.sh`'s unregister/removal cleanup).
 
 ### Other settings
 
@@ -476,9 +484,9 @@ pins go into the dock's `launchers` and `~/.config/autostart/org.kde.kalendarac.
 In addition to what `gate.md` describes, for the chosen backup and every later run, newest first:
 
 1. shortcuts through kglobalaccel (the Windows-style set included, so Klipper's pop-up gets Meta+V
-   back); the Meta+N and Meta+V components are unregistered when the restored state has no desktop
-   file for them, and a component file that a backup older than the component does not list is
-   removed;
+   back and any prior Ctrl+Meta+Alt+V holder gets its key back); the Meta+N, Meta+V and
+   Ctrl+Meta+Alt+V components are unregistered when the restored state has no desktop file for them,
+   and a component file that a backup older than the component does not list is removed;
 2. pen defaults: `pen-defaults.sh --restore <pen backup>` (KWin reads them at once);
 3. user services: stopped in this session's own manager (`plasma-fusion-powerfx` gives the
    power-tier values back in `ExecStopPost=... --apply full`); without a manager its program runs
@@ -491,6 +499,7 @@ In addition to what `gate.md` describes, for the chosen backup and every later r
    `$HOME` (`~/.local/share/kglobalaccel/org.plasmafusion.notifications.desktop`,
    `~/.local/share/kglobalaccel/org.plasmafusion.copytext.desktop`,
    `~/.local/share/kglobalaccel/org.plasmafusion.clipboard.desktop`,
+   `~/.local/share/kglobalaccel/org.plasmafusion.plain-clipboard.desktop`,
    `~/.local/libexec/plasma-fusion`, `~/.local/share/kxmlgui5/dolphin/dolphinui.rc`);
 6. widget shortcuts: every plasmashell `activate widget N` action whose widget N is not in the
    restored layout is unregistered (0.5.0). kglobalaccel keeps a widget's key after the widget is
