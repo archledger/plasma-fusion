@@ -881,7 +881,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         readonly property bool stacked: hiddenButton.visible
-            && hiddenButton.implicitWidth + settingsButton.implicitWidth + columnSpacing > page.width
+            && hiddenButton.implicitWidth + settingsButton.implicitWidth + 2 * columnSpacing > page.width
         columns: stacked ? 2 : 3
         columnSpacing: page.metrics.px(8)
         rowSpacing: page.metrics.px(6)

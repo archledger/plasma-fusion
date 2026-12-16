@@ -8,6 +8,7 @@ QT_QPA_PLATFORM=offscreen dbus-run-session -- python3 popup_width_test.py STAGE_
 """
 
 import gc
+import math
 import os
 from pathlib import Path
 import re
@@ -535,6 +536,27 @@ if edit_reset and edit_done:
     no_overflow(fit_main, "QuickSettingsMain edit mode wraps an extra-long Reset button at 324 px")
     check(edit_done.mapToItem(fit_main, 0, 0).y() > edit_reset.mapToItem(fit_main, 0, edit_reset.height()).y() - 1,
           "extra-long edit-mode Reset button stacks above Done at 324 px")
+
+# 4b. Unstacked 3-column footers (left, spacer, right) need 2 * columnSpacing (16 px):
+# a width between +1 gap and +2 gaps must stack instead of compressing or overflowing.
+root.setProperty("wifiDevice", True)
+if wifi_hidden and wifi_settings:
+    root.setProperty("pageWidth", math.ceil(wifi_hidden.implicitWidth() + wifi_settings.implicitWidth() + 8))
+    QTest.qWait(80)
+    check(wifi_settings.mapToItem(fit_wifi, 0, 0).y() > wifi_hidden.mapToItem(fit_wifi, 0, wifi_hidden.height()).y() - 1,
+          "Wi-Fi footer stacks when width is between 1 and 2 column gaps")
+if bt_pair and bt_settings:
+    root.setProperty("pageWidth", math.ceil(bt_pair.implicitWidth() + bt_settings.implicitWidth() + 8))
+    QTest.qWait(80)
+    check(bt_settings.mapToItem(fit_bt, 0, 0).y() > bt_pair.mapToItem(fit_bt, 0, bt_pair.height()).y() - 1,
+          "Bluetooth footer stacks when width is between 1 and 2 column gaps")
+if edit_reset and edit_done:
+    edit_reset.setProperty("text", "Standard wiederherstellen")
+    QTest.qWait(40)
+    root.setProperty("pageWidth", math.ceil(edit_reset.implicitWidth() + edit_done.implicitWidth() + 8))
+    QTest.qWait(80)
+    check(edit_done.mapToItem(fit_main, 0, 0).y() > edit_reset.mapToItem(fit_main, 0, edit_reset.height()).y() - 1,
+          "QuickSettingsMain edit footer stacks when width is between 1 and 2 column gaps")
 
 view.close()
 del view, root, fit_wifi, fit_bt, fit_main, wifi_hidden, wifi_settings, bt_pair, bt_settings, show_pw, power_btn

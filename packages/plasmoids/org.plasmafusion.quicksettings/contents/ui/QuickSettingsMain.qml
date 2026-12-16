@@ -1132,7 +1132,7 @@ ColumnLayout {
             id: editFooter
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            readonly property bool stacked: editReset.implicitWidth + editDone.implicitWidth + columnSpacing > page.width
+            readonly property bool stacked: editReset.implicitWidth + editDone.implicitWidth + 2 * columnSpacing > page.width
             columns: stacked ? 2 : 3
             columnSpacing: page.metrics.px(8)
             rowSpacing: page.metrics.px(6)
