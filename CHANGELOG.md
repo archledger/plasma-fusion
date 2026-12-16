@@ -7,6 +7,97 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Newest first. Each release lists the Plasma series it was tested with and the systems it supports.
 
+## 0.10.0 (2026-12-16)
+
+Tested with Plasma 6.7 and 6.8: Fedora 44's Plasma 6.8.4 (KDE Frameworks 6.33, Qt 6.11.3) in the
+release tests, whose matrix covers Arch (Plasma 6.8.4, KDE Frameworks 6.33, Qt 6.12.1), Ubuntu 26.10
+(6.7.5), Debian testing (6.7.4), KDE neon (6.8.4) and NixOS as well. Packaged as before for Fedora
+44 and 45 (Copr), Arch (AUR), Ubuntu 26.10 (PPA), Debian testing and KDE neon (.deb) and NixOS
+(flake), as seven packages (plus the optional eighth notification applet on Fedora 44 and later);
+the supported and refused systems are unchanged. New: the full profile now ships on Arch Linux as
+well as Fedora 44, both pinning the KWin fork's `v6.8.4-pf1`. Thanks to @jmber for the VPN
+indicator report.
+
+- **The full profile on Arch Linux (#302, #310, #314, #318, #319, #320, #323, #327, #328):**
+  `install.sh --full` installs Plasma Fusion together with the maintained KWin fork (`kwin-fusion`,
+  archledger/kwin `v6.8.4-pf1`) from its own signed pacman repository, `[plasma-fusion-full]`
+  (`archledger/plasma-fusion-full-arch`), rather than the AUR.
+  - The `plasma-fusion-full` metapackage pins `kwin-fusion` and the seven full-profile packages
+    (`pkgrel` 101 and above, without the AUR rebuild hook) at one exact set, pins every Qt 6 module
+    `kwin-fusion` links to its exact build version, and holds every installed member of Arch's
+    `plasma` group within the tested Plasma series without `IgnorePkg`.
+  - Before changing `/etc/pacman.conf` or the keyring, `--full` checks the whole transaction in a
+    scratch pacman root and stops if the set does not fit; otherwise it records the restore state,
+    adds the pinned repository key (`1F324F69214A9DCCCDD8B33857056F29967C6E0E`), places
+    `[plasma-fusion-full]` first in `/etc/pacman.conf`, and swaps KWin and any AUR Plasma Fusion
+    packages in one `pacman -Syu`. On Arch derivatives (`ID != arch`), `--full` warns that only
+    Arch itself is qualified by the test lanes.
+  - `install.sh update` updates full Arch systems with `pacman -Syu` and warns users to decline
+    removing `plasma-fusion-full` if Arch moves ahead of the repository.
+  - `install.sh --full-restore` and full-Arch `uninstall` (run from a TTY or SSH session outside a
+    running Plasma session) build stock Plasma Fusion against stock KWin in a clean chroot on disk,
+    stop Plasma 6 user units cleanly, and switch back to stock KWin and stock packages in one
+    `libalpm` transaction (`tools/system/arch-full-restore.c`, also published as a signed release
+    asset). Snapshot drift verification is scoped to the actual ABI build dependencies so unrelated
+    `[extra]` updates during the chroot build do not abort a restore.
+- **Captive-portal sign-in in Quick Settings (#326):** when NetworkManager reports a captive portal
+  on Wi-Fi, the Wi-Fi page now offers explicit `Sign in` and `Recheck` actions backed by
+  `plasma-fusion-portal-login` (Python 3 standard library and `busctl`, with no new runtime
+  dependencies, packaged on every channel).
+  - The resolver queries RFC 8910 / RFC 8908 CAPPORT endpoints from NetworkManager's DHCP options
+    over TLS 1.2+ first, then falls back to plain-HTTP probing of NetworkManager's connectivity URI
+    and `http://networkcheck.kde.org/`, extracting HTTP 3xx, HTML meta-refresh and static inline
+    script redirects through a strict URL allowlist so users reach the network's real sign-in page
+    instead of landing on HSTS-preloaded distribution URLs.
+  - Opening or viewing Quick Settings still triggers no passive network probes.
+- **Active VPN indicator in the Quick Settings status pill (#324, #325):** the top-bar status pill
+  now shows a separate accent shield icon beside the network icon whenever a NetworkManager VPN or
+  WireGuard tunnel is active (switching to the text colour while the pop-up is open for contrast),
+  and lists the active VPN names in the plain-text tooltip. When full-tunnel WireGuard becomes the
+  primary connection, the underlying wired, Wi-Fi (with signal level) or mobile transport icon is
+  recovered while dummy kill-switch interfaces are ignored.
+- **Tablet navigation checked against the installed KWin (#305, #317):** the login check and
+  `plasma-fusion setup` now check `plasma-fusion-navigation`'s build record against the installed
+  KWin's exact upstream version, and `setup` also checks the running compositor before loading the
+  effect live. After a KWin update, tablet navigation stays off until `plasma-fusion-navigation` is
+  rebuilt to match rather than turning back on when `plasma-fusion update` records the new version.
+  User preferences are preserved across failed writes and retries, and pending fallbacks are
+  reported separately from settings that changed.
+- **`plasma-fusion status` separates installed KWin from the running compositor (#315, #320):**
+  the full-profile pin and navigation build record are compared against KWin on disk, while the
+  running compositor's capabilities are reported separately. Arch full-profile builds
+  (`kwin-fusion`, `pkgrel >= 101`) match their fork tags, and restore and rebuild notes name the
+  command for the current system.
+- **KDE Frameworks compatibility ranges and widget style rebuild advice (#304, #316):** setup, the
+  login check and the SDDM greeter reject out-of-range KDE Frameworks versions consistently, keep
+  complete installed version lists, refresh stale caches and avoid recommending a widget style
+  rebuild on incomplete or incompatible version data. Arch's pacman rebuild hook also handles
+  64-bit version comparisons cleanly under `dash` (#320).
+- **Release verification, repository health checks and installer test isolation (#309, #312, #313,
+  #319, #321, #322, #329):** SDDM and boot splash VM tests wait for shutdown inhibitors and require
+  a verified guest reboot before comparing screenshots, distinguishing capture failures from visual
+  mismatches. The release VM tools gain the Arch full-profile qualification lane (`fulltest-arch.sh`)
+  with opt-in commit status posting for both full-profile lanes, `plasma-watch` checks the Arch
+  repository's hourly watch daily, and offline installer tests isolate `PATH` behind an allowlisted
+  utility directory so host AUR helpers (`yay`, `paru`) and other unlisted host tools cannot be
+  resolved or invoked.
+
+Known limits:
+
+- X11 apps (through XWayland) are not tiled: on a tiled desktop they float above the tiles.
+- The width chosen with "Toggle Master Column Width" is not kept across logins.
+- Master/Stack refuses a window whose minimum width is wider than its column, for example
+  Akregator (790 px) on a 1440 px wide screen at 133 %, where a column is 716 px; Dwindle places it.
+- After a screen is disconnected and connected again, another window of a Master/Stack desktop may
+  be the master: the windows rejoin the layout in the order KWin moves them.
+- After a KDecoration update, the login check keeps the compiled window decoration off only until
+  `plasma-fusion update` or `setup` records the new versions, not until `plasma-fusion-decoration`
+  is rebuilt for it (#305). `plasma-fusion status` names a part that is due for a rebuild. (The
+  tablet navigation effect now checks its KWin build record directly and stays off until rebuilt.)
+- On Arch's full profile, `install.sh --full-restore` and full-Arch `uninstall` must be run from a
+  TTY or SSH session outside a running graphical Plasma session, and the series pin holds out the
+  next Plasma series rather than bugfix lag within the same series.
+
 ## 0.9.1 (2026-12-11)
 
 Tested with Plasma 6.7 and 6.8: Fedora 44's Plasma 6.8.4 (KDE Frameworks 6.32, Qt 6.11.2) in the

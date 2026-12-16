@@ -1,3 +1,15 @@
+plasma-fusion (0.10.0-1) unstable; urgency=medium
+
+  * Full profile on Arch Linux from its signed pacman repository, with
+    install.sh --full, update, --full-restore and full-Arch uninstall.
+  * Captive-portal sign-in in Quick Settings Wi-Fi and active VPN shield
+    indicator in the top-bar status pill.
+  * Tablet navigation KWin build-record check, separate installed vs
+    running compositor reporting in status, and KDE Frameworks range
+    checks.
+
+ -- Wisbendji Fimerlus <archledger236@gmail.com>  Wed, 16 Dec 2026 04:00:00 +0000
+
 plasma-fusion (0.9.1-1) unstable; urgency=medium
 
   * The widget style survives KDE Frameworks updates, and the login

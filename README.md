@@ -37,8 +37,8 @@ pictured in [`design/`](design/README.md), with their canvas sources in `design/
 Experimental; released since 0.2.0 (2026-10-03), the latest is on the [releases
 page](https://github.com/archledger/plasma-fusion/releases). Developed on Fedora 44 KDE on a
 ThinkPad X13 Yoga Gen 4 convertible and an ASUS Zenbook laptop, and tested on Fedora's Plasma 6.8.4
-(KDE Frameworks 6.32, Qt 6.11.2) in virtual machines and test containers, and with Qt 6.11.3 in
-test containers; packaged for Fedora, Arch, Ubuntu 26.10, KDE neon, Debian testing and NixOS, and tested
+(KDE Frameworks 6.33, Qt 6.11.3) in virtual machines and test containers; packaged for Fedora, Arch,
+Ubuntu 26.10, KDE neon, Debian testing and NixOS, and tested
 on each in a virtual machine before a release. It needs Plasma 6.7 or 6.8. Everything it changes
 for your account can be undone (`plasma-fusion restore`).
 
@@ -55,8 +55,8 @@ for your account can be undone (`plasma-fusion restore`).
 - App icons: 407 KDE, GNOME and common Linux apps redrawn as Plasma Fusion tiles that keep each app's
   own mark; every other installed app's own icon placed on a Plasma Fusion tile
 - A settings module, a lock screen, power tiers for battery life
-- On Fedora 44, the full profile (opt-in): Plasma Fusion with the maintained KWin fork, which adds
-  dynamic tiling, a master-and-stack layout per workspace
+- On Fedora 44 and Arch Linux, the full profile (opt-in): Plasma Fusion with the maintained KWin
+  fork, which adds per-desktop Master/Stack and Dwindle tiling layouts
 
 Each part is described in `docs/parts/`; the overall plan and decisions are in `docs/PLAN.md`.
 
@@ -83,12 +83,13 @@ system, is in [`docs/parts/installer.md`](docs/parts/installer.md).
 | KDE neon, Debian testing | the release's `.deb` packages |
 | NixOS (unstable) | the flake or module ([`docs/parts/nixos.md`](docs/parts/nixos.md)) |
 
-On Fedora 44, a fresh install from a terminal asks which profile to install: the stock one (the
-default) or the full profile, Plasma Fusion with the maintained KWin fork, pinned at one version and
-kept there by a version lock, which adds dynamic tiling ("Plasma Fusion: Tile Workspace").
-`... | sh -s -- --full` chooses the full profile without asking, and `--yes` alone stays stock.
-`--full-restore` goes back to Fedora's KWin ([`docs/full-profile.md`](docs/full-profile.md)). The
-fork takes KWin's security fixes on its own cadence, which can lag Fedora by days.
+On Fedora 44 and Arch Linux, an opt-in full profile pairs Plasma Fusion with the maintained KWin
+fork, pinned at one version, adding per-desktop Master/Stack and Dwindle tiling layouts. On Fedora
+44, a fresh install from a terminal asks which profile to install (stock by default); on either
+system, `... | sh -s -- --full` chooses the full profile (`--yes` alone stays stock), and
+`--full-restore` returns to stock KWin (on Arch, run `--full-restore` from a TTY or SSH session
+outside Plasma; [`docs/full-profile.md`](docs/full-profile.md)). The fork takes KWin's security
+fixes on its own cadence, which can lag distribution updates by days.
 
 Afterwards, per account: `plasma-fusion setup` (other users), `plasma-fusion update` (after a
 package update; a notice tells you), `plasma-fusion status`, `plasma-fusion restore` (your desktop

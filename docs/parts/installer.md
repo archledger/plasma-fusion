@@ -11,8 +11,8 @@ curl -fsSL .../install.sh | sh -s -- uninstall     # plasma-fusion restore, the 
                                                    # boot splash looks, then remove the packages
 curl -fsSL .../install.sh | sh -s -- status
 curl -fsSL .../install.sh | sh -s -- --dry-run     # every check and the plan; nothing changes
-curl -fsSL .../install.sh | sh -s -- --full        # Fedora: the full profile (the pinned KWin
-                                                   # fork, ADR 0001) - see "The full profile"
+curl -fsSL .../install.sh | sh -s -- --full        # Fedora 44 and Arch: the full profile (the pinned
+                                                   # KWin fork, ADR 0001) - see "The full profile"
 curl -fsSL .../install.sh | sh -s -- --full-restore # back to stock KWin; the seven packages stay
 ```
 
@@ -59,8 +59,9 @@ Fedora releases the full profile builds; empty until the full Copr project goes 
 `--full` refuses), the full profile's Copr project, `PF_FULL_REPO` (OWNER/NAME: the live
 `archledger/plasma-fusion-full` in a release; the release tests stamp a candidate's own project,
 docs/RELEASING.md), and its pinned KWin, `PF_FULL_PIN` (the spec's `%global kwin_full_pin`; empty
-when the spec has none, and then the plan says nothing of KWin's version), `PF_FULL_ARCH` (`1`
-where the release offers `--full` on Arch, else empty) and the Arch repository, `PF_FULL_ARCH_REPO`
+when the spec has none, and then the plan says nothing of KWin's version), `PF_FULL_ARCH` (`1` where the release offers `--full` on Arch, else empty;
+`packaging/release-assets.sh` passes `--full-arch` by default via `PF_FULL_ARCH`, default `1`,
+omitted when set to empty or `0`) and the Arch repository, `PF_FULL_ARCH_REPO`
 (`SECTION=URL`: the live `plasma-fusion-full` section at
 `https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download` in a release; the
 release tests stamp their candidates section and server), with `packaging/stamp-installer.sh`
@@ -73,8 +74,10 @@ unstamped copy (the repository's) refuses to run outside test mode.
 ## The full profile (`--full`, `--full-restore`)
 
 [ADR 0001](../adr/0001-two-profile-distribution.md): the full profile replaces the stock KWin with
-the maintained fork through a **separate Copr repository** (`archledger/plasma-fusion-full`), so a
-stock user can never be offered a KWin replacement. On Fedora it is the Copr channel only, and only
+the maintained fork through a **separate repository** (`archledger/plasma-fusion-full` on Copr for
+Fedora, and the signed `[plasma-fusion-full]` pacman repository `archledger/plasma-fusion-full-arch`
+on Arch), so a stock user can never be offered a KWin replacement. On Fedora it is the Copr channel
+only, and only
 on a release that stamps `PF_FULL_FEDORA` for that Fedora release; Arch has a gate of its own ("On
 Arch", below). Anything else is refused with exit 3 before anything changes (the other channels and
 Fedora Atomic keep the stock profile). The plan
@@ -533,7 +536,10 @@ later user edits, key deletion, record-last deletion, interrupted cleanup retry 
   stamped copies ignoring all `PLASMA_FUSION_DEV_ARCH_*` hooks, 2026-12-15; and `PATH` isolation
   regression checks proving unlisted host tools (`yay`, `paru`, `plasma-fusion`, `rpm`, `pgrep`,
   and other package/system mutators in `FAKE_PATH_TAIL` or default host `PATH`) cannot be resolved
-  or invoked while `FAKE_PATH_TAIL` still narrows allowlisted utilities, 2026-12-16).
+  or invoked while `FAKE_PATH_TAIL` still narrows allowlisted utilities, and `packaging/release-assets.sh`
+  stamping checks (with stand-in `git` and `podman`) proving `PF_FULL_ARCH='1'` is stamped by
+  default, `PF_FULL_ARCH=''` and `PF_FULL_ARCH=0` omit `--full-arch`, and invalid values fail with
+  exit 2, 2026-12-16).
 The `packages` workflow runs it with ShellCheck, `dash -n` and `busybox sh -n`.
 
 `tools/tests/packages/arch-full-install.sh` runs `--full` on Arch for real, as root in an

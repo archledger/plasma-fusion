@@ -85,11 +85,12 @@ With the full profile on Arch, a candidate set in archledger/plasma-fusion-full-
 repository ([full-profile.md](full-profile.md), "Arch: the full profile's repository"). Its watch
 builds one for each new `candidate/<X.Y.Z>-pf<N>` branch of the fork whose fork CI passed; a
 candidate of the release commit is requested by hand (that repository's README, "Requesting a
-build"). It is built from the commits, so the tags need not exist yet. The lanes then post its
-statuses, `full-profile/arch` with `set=<N>` on the set's source commits and `full-profile/fedora`
-on the fork's and Plasma Fusion's (the README's "Promoting a candidate" says which a promotion
-needs); each must be successful and younger than 90 days when the set is promoted (step 5). Those
-lanes are not in place yet, so no Arch set can be approved today.
+build"). It is built from the commits, so the tags need not exist yet. Run `fulltest-arch.sh`
+(`fresh --set <N> --post-status`, `switch --set <N>`, and `update`) alongside `fulltest.sh`
+(`PF_POST_STATUS=1` with `PF_STATUS_KWIN_COMMIT` and `PF_STATUS_PF_COMMIT`) so the lanes post
+`full-profile/arch` (`set=<N>`) on the set's source commits and `full-profile/fedora` on the
+fork's and Plasma Fusion's (the README's "Promoting a candidate" says which a promotion needs);
+each must be successful and younger than 90 days when the set is promoted (step 5).
 
 Then the depth features' check on the merged commit's HOME tree, on the test host and on the
 Plasma beta container (`tools/tests/depth/run.sh`, docs/parts/testing.md "Depth features"): window
@@ -116,9 +117,11 @@ It checks the tag's signature, VERSION and a clean tree, then builds `plasma-fus
 the stamped `install.sh`, the neon and Debian testing `.deb` sets and the shared `.deb`
 (`X.Y.Z-1_all`), each installed and checked in its container, and `SHA256SUMS`; and the unsigned PPA
 source packages. With a pin in the spec, `install.sh` is stamped with the pin's Fedora release
-(`--full-fedora`; `PF_FULL_FEDORA` overrides it), which turns on `--full`, and with the pin itself
-(`--full-pin`, the spec's `%global kwin_full_pin`), so `--full`'s plan names the KWin version
-change against Fedora's. Then (owner):
+(`--full-fedora`; `PF_FULL_FEDORA` overrides it), which turns on `--full` on Fedora, and with the
+pin itself (`--full-pin`, the spec's `%global kwin_full_pin`), so `--full`'s plan names the KWin
+version change against Fedora's. It also passes `--full-arch` by default (`PF_FULL_ARCH`, default
+`1`; set to empty or `0` to omit it), enabling `--full` on Arch against the live repository
+(`plasma-fusion-full`). Then (owner):
 
 ```sh
 cd build/release-X.Y.Z/release
@@ -132,7 +135,13 @@ the installer from the draft's URL with `--dry-run` on one system.
 
 ## 5. Publish (owner), then the channels
 
-1. Publish the release. `releases/latest/download/install.sh` now serves the new installer.
+1. Publish the release. `releases/latest/download/install.sh` now serves the new installer. For the
+   first live Arch full-profile launch (or whenever `archledger/plasma-fusion-full-arch` has no
+   `releases/latest` yet), promote the approved Arch candidate set **first** — push the signed tag
+   `vX.Y.Z` (step 3), enable `watch.yml` if paused, and run `promote_set=<N>` (item 6 below) —
+   before publishing a `--full-arch`-stamped GitHub release here, so
+   `archledger/plasma-fusion-full-arch`'s `releases/latest/download` never returns 404 once the new
+   `install.sh` is public (`promote_set` verifies the signed tag, not the GitHub release).
 2. **Copr** (Packit, on the release): read each chroot's result back (`copr-cli list-builds
    archledger/plasma-fusion`; Fedora 44 and 45 must succeed; rawhide is informational). Packit
    can miss a release (it missed 0.8.0, while its service was down): when no build of the tag
@@ -165,8 +174,10 @@ the installer from the draft's URL with `--dry-run` on one system.
 6. **Arch, full profile** (with an approved Arch candidate): nothing to upload. Once both release
    tags are on the commits the candidate was built from (the fork's `v<X.Y.Z>-pf<N>` and this
    release's `vX.Y.Z`), the watch promotes it on a later hourly run and publishes it as
-   `live-<N>`. The first live set is promoted only on the owner's
-   `gh workflow run watch.yml -R archledger/plasma-fusion-full-arch -f promote_set=<N>`. Check
+   `live-<N>`. The first live set is promoted only on the owner's explicit dispatch — enable
+   `watch.yml` if paused (`gh workflow enable watch.yml -R archledger/plasma-fusion-full-arch`),
+   then run `gh workflow run watch.yml -R archledger/plasma-fusion-full-arch -f promote_set=<N>`
+   before publishing the `--full-arch`-stamped GitHub release in step 5.1. Check
    `https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download/set.json`:
    `set` is N, `sources` names both tags, and `approval` lists the lane statuses that approved it.
    A refusal opens `promote-refused-<N>` in that repository. `publish-live-<N>` is not a

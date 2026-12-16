@@ -2279,5 +2279,108 @@ EOF
     "$CASE/root/var/lib/plasma-fusion" "$CASE/root/etc/pacman.conf" "$CASE/root/etc/pacman.d"
 done
 
+# ---------- packaging/release-assets.sh (--full-arch stamping) ----------
+# Exercise packaging/release-assets.sh end to end with stand-in git and podman so the test proves
+# how releases actually stamp install.sh without invoking containers or mutating the checkout.
+REL_BIN=$BASE/rel-assets-bin
+REL_VER=$(tr -d '[:space:]' <"$ROOT/VERSION")
+REL_ARCH_LIVE='plasma-fusion-full=https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download'
+rm -rf "$REL_BIN" && mkdir -p "$REL_BIN"
+cat >"$REL_BIN/git" <<'EOF'
+#!/bin/sh
+set -eu
+while [ $# -gt 0 ]; do
+  case $1 in
+    -C) shift 2 ;;
+    --no-optional-locks) shift ;;
+    *) break ;;
+  esac
+done
+case ${1:-} in
+  rev-parse) echo 1111111111111111111111111111111111111111 ;;
+  verify-tag|status) exit 0 ;;
+  describe) printf 'v%s\n' "$FAKE_REL_VER" ;;
+  log) echo 1700000000 ;;
+  show) printf '%s\n' "$FAKE_REL_VER" ;;
+  archive)
+    prefix=''
+    for a in "$@"; do
+      case $a in --prefix=*) prefix=${a#--prefix=} ;; esac
+    done
+    top=${prefix%/}
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    mkdir -p "$tmp/$top"
+    printf '%s\n' "$FAKE_REL_VER" >"$tmp/$top/VERSION"
+    tar -C "$tmp" -cf - "$top"
+    ;;
+  *) echo "unexpected fake git command: $*" >&2; exit 2 ;;
+esac
+EOF
+cat >"$REL_BIN/podman" <<'EOF'
+#!/bin/sh
+set -eu
+while [ $# -gt 0 ]; do
+  if [ "$1" = tools/tests/packages/deb.sh ]; then
+    mkdir -p "$4"
+    name=$(printf '%s' "$2" | tr ':' '_')
+    : >"$4/plasma-fusion_${FAKE_REL_VER}-1~${name}.deb"
+    exit 0
+  fi
+  shift
+done
+exit 0
+EOF
+chmod +x "$REL_BIN/git" "$REL_BIN/podman"
+
+run_release_assets() { # OUTDIR ENV_ARGS...
+  local outdir=$1
+  shift
+  rm -rf "$outdir"
+  REL_OUT_TEXT=$(env "$@" PATH="$REL_BIN:$DEFAULT_HOST_PATH" FAKE_REL_VER="$REL_VER" \
+    bash "$ROOT/packaging/release-assets.sh" "v$REL_VER" "$outdir" 2>&1)
+  REL_RC=$?
+}
+rel_check() { # DESC CONDITION...
+  local d=$1
+  shift
+  if "$@"; then
+    ok "release-assets: $d"
+  else
+    bad "release-assets: $d"
+    printf '      rc=%s\n%s\n' "$REL_RC" "$(sed 's/^/      /' <<<"$REL_OUT_TEXT" | tail -10)"
+  fi
+}
+rel_has() { [ -f "$2" ] && grep -qx -- "$1" "$2"; }
+rel_no_placeholder() { [ -f "$1" ] && ! grep -q '@PF_' "$1"; }
+
+REL_DEF=$BASE/rel-assets-default
+run_release_assets "$REL_DEF" -u PF_FULL_ARCH -u PF_FULL_FEDORA
+rel_check "default run exits 0" [ "$REL_RC" = 0 ]
+rel_check "  stamps PF_FULL_ARCH='1' by default" rel_has "PF_FULL_ARCH='1'" "$REL_DEF/release/install.sh"
+rel_check "  stamps the live Arch repository by default" rel_has "PF_FULL_ARCH_REPO='$REL_ARCH_LIVE'" "$REL_DEF/release/install.sh"
+rel_check "  leaves no @PF_ placeholder" rel_no_placeholder "$REL_DEF/release/install.sh"
+rel_check "  stages arch-full-restore.c alongside install.sh" [ -s "$REL_DEF/release/arch-full-restore.c" ]
+
+REL_ON=$BASE/rel-assets-arch-1
+run_release_assets "$REL_ON" -u PF_FULL_FEDORA PF_FULL_ARCH=1
+rel_check "PF_FULL_ARCH=1 exits 0" [ "$REL_RC" = 0 ]
+rel_check "  stamps PF_FULL_ARCH='1'" rel_has "PF_FULL_ARCH='1'" "$REL_ON/release/install.sh"
+
+REL_EMPTY=$BASE/rel-assets-arch-empty
+run_release_assets "$REL_EMPTY" -u PF_FULL_FEDORA PF_FULL_ARCH=
+rel_check "PF_FULL_ARCH='' opt-out exits 0" [ "$REL_RC" = 0 ]
+rel_check "  omits --full-arch (PF_FULL_ARCH='')" rel_has "PF_FULL_ARCH=''" "$REL_EMPTY/release/install.sh"
+
+REL_ZERO=$BASE/rel-assets-arch-0
+run_release_assets "$REL_ZERO" -u PF_FULL_FEDORA PF_FULL_ARCH=0
+rel_check "PF_FULL_ARCH=0 opt-out exits 0" [ "$REL_RC" = 0 ]
+rel_check "  omits --full-arch (PF_FULL_ARCH='')" rel_has "PF_FULL_ARCH=''" "$REL_ZERO/release/install.sh"
+
+REL_BAD=$BASE/rel-assets-arch-bad
+run_release_assets "$REL_BAD" -u PF_FULL_FEDORA PF_FULL_ARCH=bogus
+rel_check "invalid PF_FULL_ARCH refuses with exit 2" [ "$REL_RC" = 2 ]
+rel_check "  before staging install.sh" [ ! -e "$REL_BAD/release/install.sh" ]
+
 echo "== $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
