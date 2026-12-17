@@ -64,7 +64,8 @@ PlasmoidItem {
     readonly property var sharedKeys: ["showKeyboardLayout", "keyboardLayoutAlways", "showKdeConnect", "showClipboard",
         "showCopyText", "showBatteryPercent", "popupOnNewDevice", "showNotifications", "popupGap",
         "popupScreenMargin", "popupWidth", "startPage", "keyboardPolicy", "tabletNotifications",
-        "lightLookAndFeel", "darkLookAndFeel", "tileOrder", "hiddenTiles", "clipboardSnippets"]
+        "lightLookAndFeel", "darkLookAndFeel", "tileOrder", "hiddenTiles", "addedTiles",
+        "lockedA2dpDevices", "lastVpnConnection", "clipboardSnippets"]
     readonly property var sharedSettings: sharedKeys.map(key => Plasmoid.configuration[key])
     function sharedValue(key: string): var {
         return Plasmoid.configuration[key];
@@ -428,7 +429,7 @@ PlasmoidItem {
             placeAnchor();
             const start = String(Plasmoid.configuration.startPage || "main");
             backend.page = requestedPage !== "" ? requestedPage
-                         : ["main", "wifi", "bluetooth", "audio", "power"].indexOf(start) !== -1 ? start : "main";
+                         : ["main", "wifi", "bluetooth", "audio", "power", "vpn", "accessibility"].indexOf(start) !== -1 ? start : "main";
             backend.pageDirect = requestedPage !== "";
             requestedPage = "";
             // The settings are read again after the sheet's first frame (policyRefresh).
@@ -568,6 +569,14 @@ PlasmoidItem {
             requestedPage = "power";
             setPopupOpen(true);
             break;
+        case "vpn":
+            requestedPage = "vpn";
+            setPopupOpen(true);
+            break;
+        case "accessibility":
+            requestedPage = "accessibility";
+            setPopupOpen(true);
+            break;
         case "toggle-nightlight":
             backend.night.toggle();
             break;
@@ -579,6 +588,12 @@ PlasmoidItem {
             break;
         case "toggle-keepawake":
             backend.keepAwake.toggle();
+            break;
+        case "toggle-grayscale":
+            backend.accessibility.toggle();
+            break;
+        case "toggle-osk":
+            backend.osk.toggle();
             break;
         case "close":
             if (popupOpen) {
@@ -699,10 +714,20 @@ PlasmoidItem {
         showNotifications: Plasmoid.configuration.showNotifications
         tileOrder: Plasmoid.configuration.tileOrder
         hiddenTiles: Plasmoid.configuration.hiddenTiles
+        addedTiles: Plasmoid.configuration.addedTiles
+        lockedA2dpDevices: String(Plasmoid.configuration.lockedA2dpDevices || "")
+        lastVpnConnection: String(Plasmoid.configuration.lastVpnConnection || "")
         clipboardSnippets: String(Plasmoid.configuration.clipboardSnippets || "")
-        onTileLayoutRequested: (order, hidden) => {
+        onTileLayoutRequested: (order, hidden, added) => {
             Plasmoid.configuration.tileOrder = order;
             Plasmoid.configuration.hiddenTiles = hidden;
+            Plasmoid.configuration.addedTiles = added;
+        }
+        onLockedA2dpDevicesRequested: json => {
+            Plasmoid.configuration.lockedA2dpDevices = json;
+        }
+        onLastVpnConnectionRequested: uuid => {
+            Plasmoid.configuration.lastVpnConnection = uuid;
         }
         onClipboardSnippetsRequested: json => {
             Plasmoid.configuration.clipboardSnippets = json;

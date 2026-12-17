@@ -79,11 +79,18 @@ level from `AppletProxyModel` while `vpnActive` tracks both activated VPN rows a
   recording streams with independent volume, mute and device routing, using the native plasma-pa
   models; it updates when streams start/stop. Virtual microphones such as noise-suppression inputs
   are supported. The existing output controls remain independent;
-* 60 px tiles, radius 16, accent fill when on: seven always (the six below and Keep awake) and four
-  when they apply (Disks & Devices, Wi‑Fi hotspot, Charge limit, Tablet mode), in this order unless
+* 60 px tiles, radius 16, accent fill when on: seven always (the six below and Keep awake), six
+  conditional when they apply (**Airplane mode** filling row 4 beside Keep awake whenever a Wi-Fi
+  or mobile radio exists, **VPN** when NetworkManager VPN/WireGuard profiles or Tailscale are
+  available, Disks & Devices, Wi‑Fi hotspot, Charge limit, Tablet mode on convertibles or when
+  overridden), plus opt-in tiles waiting in Edit Mode (**Accessibility**, **On-screen keyboard**,
+  and **Tablet mode** on non-convertibles), in this order unless
   the user changed it (section "Editable tiles"):
   Wi-Fi (SSID; body toggles Wi-Fi, chevron opens the network list),
-  Bluetooth (`N connected` / device name; body toggles, chevron opens the device list),
+  Bluetooth (`N connected` / device name; body toggles, chevron opens the device list with inline
+  PipeWire/PulseAudio codec badges such as `LDAC`, `AAC`, `aptX HD`, `SBC`, `mSBC` and a per-device
+  A2DP profile lock that keeps headphones on high-quality audio and snaps back if a voice app forces
+  HFP, rate-limited to 3 snaps per 5 s),
   Night light (`From sunset`, `Until sunrise`, `From 19:00`, `Paused`, `Off`; toggles KWin's
   Night Light inhibition, turns Night Light on when it is off),
   Do not disturb (`Off`, `On`, `Until 18:00`, `Until Mon 06:00`; same code path as Plasma's own
@@ -106,7 +113,22 @@ level from `AppletProxyModel` while `vpnActive` tracks both activated VPN rows a
   holding a profile; a refused switch reads `Couldn't switch to …` on the tile (and `Couldn't
   switch` on the row) for 5 s. tuned-ppd 2.28 refuses `HoldProfile` ("Invalid bus name"), so holds
   come from power-profiles-daemon systems),
-  Dark style (switches between the two Plasma Fusion Global Themes, see below);
+  Dark style (switches between the two Plasma Fusion Global Themes, see below),
+  **Airplane mode** (toggles all wireless radios through `Backend.net.setAirplaneMode`, preserving
+  per-radio restore state across `plasmashell` restarts),
+  **VPN** (body disconnects an active NetworkManager VPN/WireGuard or reconnects the last-used
+  profile; chevron opens `VpnPage.qml` listing NetworkManager VPN/WireGuard connections plus a
+  Tailscale exit-node selector via local `tailscale status --json` when `tailscaled` is running,
+  never prompting for root and surfacing an inline `--operator=$USER` hint if operator permission is
+  needed),
+  **Accessibility** (opt-in in Edit Mode; body toggles KWin's **Bedside grayscale** monochrome
+  effect when supported, chevron opens `AccessibilityPage.qml` with Bedside grayscale preserving
+  any prior Protanopia/Deuteranopia/Tritanopia filter, High contrast, Reduce motion, and Large text
+  `+3 pt`),
+  **On-screen keyboard** (opt-in in Edit Mode; toggles `plasma-keyboard` on demand even in laptop
+  posture without popping KWin's mode OSD, restoring `InputMethod` once dismissed), and
+  **Tablet mode** (always addable in Edit Mode on desktops/laptops too; body cycles Automatic / On /
+  Off and chevron opens direct `Automatic` / `Force tablet mode` / `Force desktop mode` choices);
 * **Keep awake** (`Off` / `On` / `1 h 5 min left`): manually blocks sleep, display power saving and
   automatic screen locking; a click turns it on until turned off, as before. Its page (the
   chevron, `Keep awake options`; titled **Keep awake**, with a switch) also keeps it awake
@@ -244,7 +266,9 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/ui/PopupContent.qml      page stack + notification list, frame-padding compensation
   contents/ui/QuickSettingsMain.qml header row, sliders, tiles, media card
   contents/ui/WifiPage.qml          Wi-Fi drill-down
-  contents/ui/BluetoothPage.qml     Bluetooth drill-down
+  contents/ui/BluetoothPage.qml     Bluetooth drill-down (with inline codec badge and A2DP profile lock)
+  contents/ui/VpnPage.qml           VPN, WireGuard and Tailscale exit-node drill-down
+  contents/ui/AccessibilityPage.qml Accessibility and Bedside grayscale drill-down
   contents/ui/AudioPage.qml         output and input device chooser, each device's ports and profiles menu
   contents/ui/DisplayPage.qml       brightness of every display and the keyboard backlight
   contents/ui/NotificationEntry.qml one row of the history: an app's group header or a card,
@@ -259,8 +283,11 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/code/clipboard.js        the sheet's search, previews, arrow-key steps and Alt+1..9 quick-pick (tests/clipboard.test.js)
   contents/code/snippets.js         local snippets JSON storage, tags, search and offline date/time token expansion (tests/snippets.test.js)
   contents/code/network.js          network status classification, -locked/-limited parsing and WireGuard transport recovery (tests/network.test.js)
-  contents/code/tiles.js            the tiles' order, hidden tiles and new tiles' places (tests/tiles.test.js)
+  contents/code/tiles.js            the tiles' order, hidden/added opt-in tiles and new tiles' places (tests/tiles.test.js)
   contents/code/portal.js           captive-portal URL validation and helper JSON parsing (tests/portal.test.js)
+  contents/code/bluetooth-audio.js  Bluetooth audio card matching, codec label extraction and A2DP lock state (tests/bluetooth-audio.test.js)
+  contents/code/tailscale.js        Tailscale local status JSON parsing and exit-node validation (tests/tailscale.test.js)
+  contents/code/accessibility.js    KWin Bedside grayscale, High contrast, Reduce motion and Large text planners (tests/accessibility.test.js)
   contents/ui/NotificationCard.qml  one notification
   contents/ui/NotificationThumbnail.qml, NotificationPreview.qml
                                     a linked file's preview (KIO's, through the stock applet's
@@ -278,7 +305,11 @@ packages/plasmoids/org.plasmafusion.quicksettings/
                                     Audio (plasma-pa), Battery, PowerProfiles,
                                     KeepAwake (PowerDevil manual sleep/ScreenSaver inhibition),
                                     Display (brightness, Night Light, light/dark pairing), Media (MPRIS),
-                                    Notifications, Keyboard, KdeConnect, Bluetooth (BluezQt), Session, Exec,
+                                    Notifications, Keyboard, KdeConnect, Bluetooth (BluezQt),
+                                    BluetoothAudio (PipeWire/PulseAudio A2DP lock and codec readout),
+                                    Tailscale (local tailscale status --json exit-node selector),
+                                    Accessibility (Bedside grayscale, High contrast, Reduce motion, Large text),
+                                    Session, Exec,
                                     Clipboard (Plasma's clipboard module: Klipper's history),
                                     TabletPolicy (keyboard policy, on-screen keyboard, rotation lock,
                                     tablet-mode setting, full-screen apps; QS-1; posture
@@ -390,10 +421,13 @@ Widget options (`[General]` of the widget, `contents/config/main.xml`, also in i
 | `popupWidth` | 356 | desktop pop-up width in px (356–560, scaled with text and capped to the screen width; tablet posture keeps 400 px landscape / `min(W - 32, 560)` portrait; shared across all screens' bars; `contents/code/sheet.js`, `tests/sheet.test.js`) |
 | `startPage` | main | page shown on open: `main`, `wifi`, `bluetooth`, `audio` (settings page: "Page shown when opened") |
 | `keyboardPolicy` | tablet | on-screen keyboard (kwinrc `[Wayland] InputMethod`): `tablet` (tablet posture only; the process stops on the laptop), `touch` (always, KWin shows it on a touch), `never` (settings page: "On-screen keyboard") |
-| `tileOrder` | (empty) | StringList: the tiles in the user's order (ids in `contents/code/tiles.js`: `wifi`, `bluetooth`, `nightlight`, `dnd`, `power`, `darkstyle`, `keepawake`, `devices`, `hotspot`, `chargelimit`, `tabletmode`); empty: the default order (section "Editable tiles") |
+| `tileOrder` | (empty) | StringList: the tiles in the user's order (ids in `contents/code/tiles.js`: `wifi`, `bluetooth`, `nightlight`, `dnd`, `power`, `darkstyle`, `keepawake`, `airplane`, `vpn`, `devices`, `hotspot`, `chargelimit`, `tabletmode`, `accessibility`, `osk`); empty: the default order (section "Editable tiles") |
 | `hiddenTiles` | (empty) | StringList: the tiles taken out of the grid; a conditional tile listed here never shows |
+| `addedTiles` | (empty) | StringList: default-hidden opt-in tiles (`accessibility`, `osk`, or `tabletmode` on non-convertibles) explicitly added by the user in Edit Mode (shared across every bar) |
+| `lockedA2dpDevices` | "" | JSON array of up to 32 normalized Bluetooth MAC addresses locked to high-quality A2DP audio output (`contents/code/bluetooth-audio.js`, shared across every bar) |
+| `lastVpnConnection` | "" | NetworkManager connection path of the last VPN or WireGuard profile activated from Quick Settings, used by the VPN tile quick-toggle (shared across every bar) |
 | `clipboardSnippets` | "" | local reusable clipboard snippets as bounded JSON (`contents/code/snippets.js`, max 200 items; shared across every screen's bar via `sharedKeys` and preserved by `ConfigGeneral.qml`) |
-| `openRequest` | "" | written by other shell parts: `MODE:NONCE[:OUTPUT]` with `sheet`, `notifications`, `toggle`, `close`, `clipboard` (the clipboard sheet, or closed when it is open: Meta+V), `plain` (strip formatting from the active Wayland clipboard via `plasma-fusion-clipboard-plain` and Klipper `setClipboardContents` without opening the sheet), `keepawake` (the Keep awake page, opened on its own: the live chips' Keep awake chip, with this widget's output), `toggle-nightlight` (`Backend.night.toggle()`), `toggle-dnd` (`Backend.dnd.toggle()`), `toggle-darkstyle` (`Backend.darkStyle.toggle()`) and `toggle-keepawake` (`Backend.keepAwake.toggle()`) (direct OS toggles that act without opening the sheet, usable before the sheet has been opened because `Backend.qml` creates those facades unconditionally); without OUTPUT only the widget on KWin's active screen acts, and only the leader when KWin does not answer or names no output (0.5.0; before, every widget did: the sheet opened on every screen); a widget that does not know its bar's output from the bar's screen geometry yet (its name is then the window's guess, which can name another screen) keeps a request that names an output until it does, 2 s at most, and then decides on the guess, where it decided at once and the request was lost (`MODE NONCE` accepted too; `contents/code/requests.js`, `tests/requests.test.js`, `tests/pages_test.py`) |
+| `openRequest` | "" | written by other shell parts: `MODE:NONCE[:OUTPUT]` with `sheet`, `notifications`, `toggle`, `close`, `clipboard` (the clipboard sheet, or closed when it is open: Meta+V), `plain` (strip formatting from the active Wayland clipboard via `plasma-fusion-clipboard-plain` and Klipper `setClipboardContents` without opening the sheet), `keepawake` (the Keep awake page, opened on its own: the live chips' Keep awake chip, with this widget's output), `vpn` (the VPN and Tailscale exit-node page), `accessibility` (the Accessibility and Bedside grayscale page), `toggle-nightlight` (`Backend.night.toggle()`), `toggle-dnd` (`Backend.dnd.toggle()`), `toggle-darkstyle` (`Backend.darkStyle.toggle()`), `toggle-keepawake` (`Backend.keepAwake.toggle()`), `toggle-grayscale` (`Backend.accessibility.toggle()`) and `toggle-osk` (`Backend.osk.toggle()`) (direct OS toggles that act without opening the sheet, usable before the sheet has been opened because `Backend.qml` creates those facades unconditionally); without OUTPUT only the widget on KWin's active screen acts, and only the leader when KWin does not answer or names no output (0.5.0; before, every widget did: the sheet opened on every screen); a widget that does not know its bar's output from the bar's screen geometry yet (its name is then the window's guess, which can name another screen) keeps a request that names an output until it does, 2 s at most, and then decides on the guess, where it decided at once and the request was lost (`MODE NONCE` accepted too; `contents/code/requests.js`, `tests/requests.test.js`, `tests/pages_test.py`) |
 | `glass` | `full` | written by the settings module and the power service (`full`, `reduced`, `solid`); `solid` draws only the tint behind the Notification Centre (no wallpaper picture) |
 | `debugAction` | "" | testing only: `dump:TAG` logs the sheet geometry and scrolling, every visible target with its centre and size, the history's count and unread count, the output (with "(guess)" while it is not known from the bar's geometry), the tablet policy state, the sheet's window against its content (`frame`: window, padding, the content's place, size and wanted size) and, on the clipboard sheet, its mode, entries shown, stars, current row and search; `keepawake:SECONDS` starts a timed Keep awake that ends after SECONDS (the sheet offers hours) |
 | `lightLookAndFeel` / `darkLookAndFeel` | `org.plasmafusion.light.desktop` / `org.plasmafusion.dark.desktop` | Dark style fallback targets |

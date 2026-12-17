@@ -373,6 +373,10 @@ Item {
                             return devicesComponent;
                         case "display":
                             return displayComponent;
+                        case "vpn":
+                            return vpnComponent;
+                        case "accessibility":
+                            return accessibilityComponent;
                         default:
                             return null;
                         }
@@ -524,6 +528,28 @@ Item {
             backend: content.backend
             pal: content.pal
             metrics: content.metrics
+            onBack: content.closePage(false)
+        }
+    }
+    Component {
+        id: vpnComponent
+        VpnPage {
+            backend: content.backend
+            pal: content.pal
+            metrics: content.metrics
+            tablet: content.tablet
+            pageWidth: content.width - content.innerLeft - content.innerRight
+            onBack: content.closePage(false)
+        }
+    }
+    Component {
+        id: accessibilityComponent
+        AccessibilityPage {
+            backend: content.backend
+            pal: content.pal
+            metrics: content.metrics
+            tablet: content.tablet
+            pageWidth: content.width - content.innerLeft - content.innerRight
             onBack: content.closePage(false)
         }
     }

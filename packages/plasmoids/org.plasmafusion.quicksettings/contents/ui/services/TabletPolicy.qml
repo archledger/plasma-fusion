@@ -58,6 +58,16 @@ Item {
     // plasma-keyboard's desktop file as KWin names it: the first in the system data directories
     // (XDG_DATA_DIRS; /usr/share on Fedora, the system profile on NixOS), found at start.
     property string oskDesktop: "/usr/share/applications/org.kde.plasma.keyboard.desktop"
+    property bool oskInstalled: false
+    property bool oskManualOverride: false
+    property bool oskPendingActivate: false
+    property bool _oskDesktopProbed: false
+    property bool _oskDbusProbed: false
+    property bool _oskForceActivateSent: false
+    readonly property bool oskReady: _oskDesktopProbed && _oskDbusProbed
+    readonly property bool oskCanToggle: oskAvailable || oskInstalled
+    readonly property var life: QtObject { property bool alive: true }
+    Component.onDestruction: life.alive = false
     readonly property string findOskScript: "IFS=:; for d in ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do "
         + "f=$d/applications/org.kde.plasma.keyboard.desktop; "
         + "case $d in /*) [ -f \"$f\" ] && { echo \"$f\"; exit 0; } ;; esac; done"
@@ -78,6 +88,50 @@ Item {
     // ---- Keyboard policy
     property bool inputMethodKnown: false
     property string inputMethod: ""
+    property bool _inputMethodWriting: false
+    property bool _inputMethodDirty: false
+    property string _desiredInputMethod: ""
+    property bool _inputMethodRefreshAfter: false
+
+    function writeInputMethod(want: string, refreshAfter: bool): void {
+        inputMethod = want;
+        _desiredInputMethod = want;
+        _inputMethodRefreshAfter = _inputMethodRefreshAfter || refreshAfter;
+        if (_inputMethodWriting) {
+            _inputMethodDirty = true;
+            return;
+        }
+        _flushInputMethodWrite();
+    }
+
+    function _flushInputMethodWrite(): void {
+        if (!life.alive || !policy) {
+            _inputMethodWriting = false;
+            _inputMethodDirty = false;
+            _inputMethodRefreshAfter = false;
+            return;
+        }
+        const want = _desiredInputMethod;
+        const shouldRefresh = _inputMethodRefreshAfter;
+        _inputMethodWriting = true;
+        _inputMethodDirty = false;
+        _inputMethodRefreshAfter = false;
+        const token = life;
+        run(ConfigWrite.command(["--file", "kwinrc", "--group", "Wayland", "--key", "InputMethod", want]), () => {
+            if (!token.alive || !policy) {
+                return;
+            }
+            policy._inputMethodWriting = false;
+            if (policy._inputMethodDirty) {
+                policy._flushInputMethodWrite();
+                return;
+            }
+            if (shouldRefresh) {
+                policy.refreshOsk();
+            }
+        });
+    }
+
     function wantedInputMethod(): string {
         switch (keyboardPolicy) {
         case "never":
@@ -89,19 +143,26 @@ Item {
         }
     }
     function applyKeyboard() {
-        if (!leader || !inputMethodKnown || !postureKnown) {
+        if (!leader || !inputMethodKnown || !postureKnown || oskManualOverride) {
             return;
         }
         const want = wantedInputMethod();
         if (want === inputMethod) {
             return;
         }
-        inputMethod = want;
         console.info("quicksettings: keyboard policy " + keyboardPolicy + ", " + (tablet ? "tablet" : "laptop")
                      + ": InputMethod " + (want === "" ? "off" : "plasma-keyboard"));
-        run(ConfigWrite.command(["--file", "kwinrc", "--group", "Wayland", "--key", "InputMethod", want]));
+        writeInputMethod(want, false);
     }
-    onKeyboardPolicyChanged: Qt.callLater(applyKeyboard)
+    onKeyboardPolicyChanged: {
+        if (oskManualOverride || oskPendingActivate) {
+            restoreKeyboardPolicy();
+        } else {
+            oskActivateTimer.stop();
+            oskRestoreTimer.stop();
+        }
+        Qt.callLater(applyKeyboard);
+    }
     onPostureKnownChanged: {
         Qt.callLater(applyKeyboard);
         Qt.callLater(applyPostureSettings);
@@ -208,6 +269,7 @@ Item {
     property bool oskVisible: false
     property bool oskActive: false
     function refreshOsk() {
+        const token = life;
         DBus.SessionBus.asyncCall({
             "service": "org.kde.KWin",
             "path": "/VirtualKeyboard",
@@ -216,16 +278,85 @@ Item {
             "arguments": [new DBus.string("org.kde.kwin.VirtualKeyboard")],
             "signature": "(s)"
         }, reply => {
-            if (!policy) {
+            if (!token.alive || !policy) {
                 return;
             }
+            policy._oskDbusProbed = true;
             const props = reply.value;
             if (props) {
+                const wasVisible = policy.oskVisible;
                 policy.oskAvailable = props.available === true;
                 policy.oskVisible = props.visible === true;
                 policy.oskActive = props.active === true;
+                if (policy.oskPendingActivate && policy.oskVisible) {
+                    policy.oskPendingActivate = false;
+                    policy._oskForceActivateSent = false;
+                    oskActivateTimer.stop();
+                } else if (policy.oskPendingActivate && policy.oskAvailable && !policy._oskForceActivateSent) {
+                    policy._oskForceActivateSent = true;
+                    oskActivateTimer.restart();
+                    policy.forceActivateOsk();
+                } else if (policy.oskManualOverride && !policy.oskPendingActivate && wasVisible && !policy.oskVisible) {
+                    oskRestoreTimer.restart();
+                }
             }
-        }, () => {});
+        }, () => {
+            if (token.alive && policy) {
+                policy._oskDbusProbed = true;
+            }
+        });
+    }
+    Timer {
+        id: oskActivateTimer
+        interval: 4000
+        onTriggered: {
+            if (policy.oskPendingActivate) {
+                policy.restoreKeyboardPolicy();
+            }
+        }
+    }
+    Timer {
+        id: oskRestoreTimer
+        interval: 450
+        onTriggered: {
+            if (policy.oskManualOverride && !policy.oskVisible && !policy.oskPendingActivate) {
+                policy.restoreKeyboardPolicy();
+            }
+        }
+    }
+    function restoreKeyboardPolicy(): void {
+        const hadOverride = oskManualOverride || oskPendingActivate;
+        oskManualOverride = false;
+        oskPendingActivate = false;
+        _oskForceActivateSent = false;
+        oskActivateTimer.stop();
+        oskRestoreTimer.stop();
+        if (leader && inputMethodKnown && postureKnown) {
+            applyKeyboard();
+        } else if (hadOverride && postureKnown) {
+            const want = wantedInputMethod();
+            if (want !== inputMethod) {
+                writeInputMethod(want, false);
+            }
+        }
+    }
+    function forceActivateOsk(): void {
+        const token = life;
+        DBus.SessionBus.asyncCall({
+            "service": "org.kde.KWin",
+            "path": "/VirtualKeyboard",
+            "iface": "org.kde.kwin.VirtualKeyboard",
+            "member": "forceActivate",
+            "arguments": []
+        }, () => {
+            if (token.alive && policy) {
+                policy.refreshOsk();
+            }
+        }, () => {
+            if (token.alive && policy && (policy.oskPendingActivate || policy.oskManualOverride)) {
+                policy.restoreKeyboardPolicy();
+            }
+        });
     }
     DBus.SignalWatcher {
         busType: DBus.BusType.Session
@@ -267,22 +398,38 @@ Item {
         }, error => console.warn("quicksettings: on-screen keyboard " + name + " not set: " + error));
     }
     // Shows the keyboard now (also without a text field), or hides it (TABLET 4.3).
+    // In laptop posture with keyboardPolicy="tablet" or "never", plasma-keyboard is stopped
+    // (oskAvailable === false): temporarily enable kwinrc [Wayland] InputMethod for this manual
+    // session (never touching VirtualKeyboardMode, which pops an OSD) and restore once dismissed.
     function toggleOsk() {
         if (oskVisible) {
+            oskPendingActivate = false;
+            _oskForceActivateSent = false;
+            oskActivateTimer.stop();
             setOskProperty("active", false);
-        } else {
-            DBus.SessionBus.asyncCall({
-                "service": "org.kde.KWin",
-                "path": "/VirtualKeyboard",
-                "iface": "org.kde.kwin.VirtualKeyboard",
-                "member": "forceActivate",
-                "arguments": []
-            }, () => {
-                if (policy) {
-                    policy.refreshOsk();
-                }
-            }, () => {});
+            if (oskManualOverride) {
+                oskRestoreTimer.restart();
+            }
+            return;
         }
+        if (oskPendingActivate) {
+            restoreKeyboardPolicy();
+            return;
+        }
+        if (oskAvailable) {
+            oskRestoreTimer.stop();
+            forceActivateOsk();
+            return;
+        }
+        if (!oskInstalled || oskDesktop === "") {
+            return;
+        }
+        oskRestoreTimer.stop();
+        oskManualOverride = true;
+        oskPendingActivate = true;
+        _oskForceActivateSent = false;
+        oskActivateTimer.restart();
+        writeInputMethod(oskDesktop, true);
     }
 
     // ---- Gesture lock (TABLET2 G1): plasmafusionrc [Tablet] GestureLock, which the navigation
@@ -350,6 +497,9 @@ Item {
     // Leaving tablet mode while locked: back to the normal rotation, lock kept (so the laptop is
     // landscape and the next tablet session starts in landscape).
     onTabletChanged: {
+        if (tablet && (oskManualOverride || oskPendingActivate)) {
+            restoreKeyboardPolicy();
+        }
         Qt.callLater(applyKeyboard);
         Qt.callLater(applyPostureSettings);
         if (leader && !tablet) {
@@ -421,11 +571,22 @@ Item {
             policy.windowMode = out.trim() === "windowed" ? "windowed" : "fullscreen";
         });
         run("sh -c " + quote(findOskScript), (found, path) => {
-            if (path.trim() !== "") {
-                policy.oskDesktop = path.trim();
+            if (!policy) {
+                return;
             }
+            const trimmed = path.trim();
+            policy.oskInstalled = trimmed !== "";
+            if (trimmed !== "") {
+                policy.oskDesktop = trimmed;
+            }
+            policy._oskDesktopProbed = true;
             run("kreadconfig6 --file kwinrc --group Wayland --key InputMethod", (code, out) => {
-                policy.inputMethod = out.trim();
+                if (!policy) {
+                    return;
+                }
+                if (!policy.oskManualOverride && !policy._inputMethodWriting && !policy._inputMethodDirty) {
+                    policy.inputMethod = out.trim();
+                }
                 policy.inputMethodKnown = true;
                 policy.applyKeyboard();
             });

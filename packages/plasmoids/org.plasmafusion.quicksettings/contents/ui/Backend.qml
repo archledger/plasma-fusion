@@ -29,18 +29,25 @@ Item {
     property bool showCopyText: true
     property bool showBatteryPercent: true
     property bool showNotifications: true
-    // The tiles' order and the hidden tiles (contents/code/tiles.js; the widget's settings).
+    // The tiles' order, hidden tiles and added opt-in tiles (contents/code/tiles.js; widget settings).
     property var tileOrder: []
     property var hiddenTiles: []
-    // The sheet's edit mode asks main.qml to store a new order and hidden tiles.
-    signal tileLayoutRequested(var order, var hidden)
+    property var addedTiles: []
+    // The sheet's edit mode asks main.qml to store a new order, hidden tiles and added opt-in tiles.
+    signal tileLayoutRequested(var order, var hidden, var added)
+    // Bluetooth MAC addresses locked to A2DP (JSON array, contents/code/bluetooth-audio.js).
+    property string lockedA2dpDevices: ""
+    signal lockedA2dpDevicesRequested(string json)
+    // Connection UUID of the last VPN/WireGuard activated from Quick Settings.
+    property string lastVpnConnection: ""
+    signal lastVpnConnectionRequested(string uuid)
     // Local clipboard snippets stored as JSON (contents/code/snippets.js; the widget's settings).
     property string clipboardSnippets: ""
     signal clipboardSnippetsRequested(string json)
     property string lightLookAndFeel: "org.plasmafusion.light.desktop"
     property string darkLookAndFeel: "org.plasmafusion.dark.desktop"
     // Page of the pop-up: "main", "wifi", "bluetooth", "audio", "power" (Keep awake), "profiles"
-    // (Power mode), "devices", "display" or "clipboard".
+    // (Power mode), "devices", "display", "vpn", "accessibility" or "clipboard".
     property string page: "main"
     // The page was opened on its own (the clipboard button, Meta+V), not from quick settings:
     // Escape closes the sheet instead of going back.
@@ -96,6 +103,12 @@ Item {
 
     // ------------------------------------------------------------------ loaders
     Loader { id: netLoader; asynchronous: true; source: "services/Network.qml" }
+    Connections {
+        target: netLoader.item
+        function onVpnActivated(connectionUuid: string) {
+            backend.lastVpnConnectionRequested(connectionUuid);
+        }
+    }
     Loader { id: audioLoader; asynchronous: true; source: "services/Audio.qml" }
     Loader { id: batteryLoader; asynchronous: true; source: "services/Battery.qml" }
     Loader { id: profilesLoader; asynchronous: true; source: "services/PowerProfiles.qml" }
@@ -167,6 +180,9 @@ Item {
         asynchronous: true
         source: "services/Exec.qml"
         onStatusChanged: {
+            if (status === Loader.Error) {
+                backend.accessibility.pendingToggles = 0;
+            }
             if (backend.pendingStripFormatting && status !== Loader.Loading) {
                 backend.pendingStripFormatting = false;
                 Qt.callLater(() => backend.clipboard.stripFormatting());
@@ -204,8 +220,96 @@ Item {
         value: backend.net
         when: portalLoginLoader.item !== null
     }
-    Loader { id: tabletLoader; asynchronous: true; source: "services/TabletPolicy.qml" }
+    Loader {
+        id: tabletLoader
+        objectName: "tabletLoader"
+        asynchronous: true
+        source: "services/TabletPolicy.qml"
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                backend.osk.pendingToggles = 0;
+            }
+        }
+    }
     Loader { id: chargeLoader; asynchronous: true; source: "services/ChargeLimit.qml" }
+    Loader {
+        id: btAudioLoader
+        objectName: "btAudioLoader"
+        asynchronous: true
+        active: backend.audio.cardModel !== null
+        source: "services/BluetoothAudio.qml"
+    }
+    Binding {
+        target: btAudioLoader.item
+        property: "cardModel"
+        value: backend.audio.cardModel
+        when: btAudioLoader.item !== null
+    }
+    Binding {
+        target: btAudioLoader.item
+        property: "exec"
+        value: backend.execService
+        when: btAudioLoader.item !== null
+    }
+    Binding {
+        target: btAudioLoader.item
+        property: "leader"
+        value: backend.leader
+        when: btAudioLoader.item !== null
+    }
+    Binding {
+        target: btAudioLoader.item
+        property: "lockedDevicesRaw"
+        value: backend.lockedA2dpDevices
+        when: btAudioLoader.item !== null
+    }
+    Connections {
+        target: btAudioLoader.item
+        function onLockedDevicesRawChangedByUser(nextRaw: string) {
+            backend.lockedA2dpDevicesRequested(nextRaw);
+        }
+    }
+    Loader {
+        id: tailscaleLoader
+        objectName: "tailscaleLoader"
+        asynchronous: true
+        source: "services/Tailscale.qml"
+    }
+    Binding {
+        target: tailscaleLoader.item
+        property: "exec"
+        value: backend.execService
+        when: tailscaleLoader.item !== null
+    }
+    Binding {
+        target: tailscaleLoader.item
+        property: "active"
+        value: backend.popupOpen && backend.page === "vpn"
+        when: tailscaleLoader.item !== null
+    }
+    Loader {
+        id: a11yLoader
+        objectName: "a11yLoader"
+        asynchronous: true
+        source: "services/Accessibility.qml"
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                backend.accessibility.pendingToggles = 0;
+            }
+        }
+    }
+    Binding {
+        target: a11yLoader.item
+        property: "exec"
+        value: backend.execService
+        when: a11yLoader.item !== null
+    }
+    Binding {
+        target: a11yLoader.item
+        property: "active"
+        value: backend.popupOpen && backend.page === "accessibility"
+        when: a11yLoader.item !== null
+    }
     // The panel this widget is in (main.qml): its system tray's hidden stock items are shown
     // while active (services/TrayItems.qml), until the widget is removed.
     property var containment: null
@@ -532,10 +636,25 @@ Item {
                 s.scan();
             }
         }
+        readonly property string airplaneSubtitle: airplaneSwitching
+            ? i18nc("@info:status Airplane mode", "Switching…")
+            : airplane ? i18nc("@info:status Airplane mode", "On")
+                       : i18nc("@info:status Airplane mode", "Off")
         function activate(connectionPath: string, devicePath: string, specificPath: string) {
             if (s) {
                 s.activate(connectionPath, devicePath, specificPath);
             }
+        }
+        function activateVpn(connectionPath: string, devicePath: string, specificPath: string): void {
+            if (s) {
+                s.activateVpn(connectionPath, devicePath, specificPath);
+            }
+        }
+        function disconnectActiveVpn(): bool {
+            return s ? s.disconnectActiveVpn() : false;
+        }
+        function quickToggleVpn(): bool {
+            return s ? s.quickToggleVpn(backend.lastVpnConnection) : false;
         }
         function addAndActivate(devicePath: string, specificPath: string, password: string, ssid: string, security: int): bool {
             return s ? s.addAndActivate(devicePath, specificPath, password, ssid, security) : false;
@@ -1421,6 +1540,181 @@ Item {
         }
         function openSettings() {
             backend.openSettings("kcm_bluetooth", []);
+        }
+    }
+
+    // ------------------------------------------------------------------ bluetooth audio (A2DP lock & codec badge)
+    readonly property var btAudio: QtObject {
+        readonly property var s: btAudioLoader.item
+        readonly property int revision: s ? s.revision : 0
+        function infoForDevice(ubi: string, address: string): var {
+            const rev = revision;
+            if (rev < 0 || !s) {
+                return ({
+                    hasCard: false,
+                    address: "",
+                    activeProfileName: "",
+                    codecLabel: "",
+                    profileKind: "other",
+                    isA2dp: false,
+                    isHfp: false,
+                    bestA2dpIndex: -1,
+                    canLockA2dp: false,
+                    locked: false
+                });
+            }
+            return s.infoForDevice(ubi, address);
+        }
+        function toggleA2dpLock(ubi: string, address: string): void {
+            if (s) {
+                s.toggleA2dpLock(ubi, address);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ tailscale exit nodes
+    readonly property var tailscale: QtObject {
+        readonly property var s: tailscaleLoader.item
+        readonly property bool installed: s ? s.installed : false
+        readonly property bool running: s ? s.running : false
+        readonly property bool available: s ? s.available : false
+        readonly property bool busy: s ? s.busy : false
+        readonly property string activeExitNodeId: s ? s.activeExitNodeId : ""
+        readonly property string activeExitNodeName: s ? s.activeExitNodeName : ""
+        readonly property var exitNodes: s ? s.exitNodes : []
+        readonly property string errorText: s ? s.errorText : ""
+        readonly property bool needsOperator: s ? s.needsOperator : false
+        function refresh(): void {
+            if (s) {
+                s.refresh();
+            }
+        }
+        function selectExitNode(target: string): void {
+            if (s) {
+                s.selectExitNode(target);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ accessibility & bedside grayscale
+    readonly property var accessibility: QtObject {
+        readonly property var s: a11yLoader.item
+        readonly property bool available: !!s
+        readonly property bool ready: s ? (s.ready !== undefined ? Boolean(s.ready) : true) : false
+        readonly property bool initialized: s ? (s.initialized !== undefined ? Boolean(s.initialized) : true) : false
+        readonly property bool grayscaleSupported: s ? s.grayscaleSupported : false
+        readonly property bool grayscaleActive: s ? s.grayscaleActive : false
+        readonly property bool highContrastActive: s ? s.highContrastActive : false
+        readonly property bool reduceMotionActive: s ? s.reduceMotionActive : false
+        readonly property bool largeTextActive: s ? s.largeTextActive : false
+        readonly property bool busy: s ? s.busy : false
+        readonly property bool anyActive: s ? s.anyActive : false
+        readonly property string subtitle: {
+            const labels = [];
+            if (grayscaleActive) {
+                labels.push(i18nc("@info:status Accessibility", "Grayscale"));
+            }
+            if (highContrastActive) {
+                labels.push(i18nc("@info:status Accessibility", "High contrast"));
+            }
+            if (reduceMotionActive) {
+                labels.push(i18nc("@info:status Accessibility", "Reduce motion"));
+            }
+            if (largeTextActive) {
+                labels.push(i18nc("@info:status Accessibility", "Large text"));
+            }
+            if (labels.length === 1) {
+                return labels[0];
+            }
+            if (labels.length > 1) {
+                return i18ncp("@info:status Accessibility", "%1 active", "%1 active", labels.length);
+            }
+            return i18nc("@info:status Accessibility", "Off");
+        }
+        property int pendingToggles: 0
+        function _drainPendingToggles(): void {
+            while (s && initialized && pendingToggles > 0 && !s.busy) {
+                if (s.grayscaleSupported === false && !s.grayscaleActive) {
+                    pendingToggles = 0;
+                    return;
+                }
+                pendingToggles -= 1;
+                s.toggleGrayscale();
+            }
+        }
+        onSChanged: _drainPendingToggles()
+        onInitializedChanged: _drainPendingToggles()
+        onBusyChanged: {
+            if (!busy) {
+                _drainPendingToggles();
+            }
+        }
+        function toggle(): void {
+            toggleGrayscale();
+        }
+        function toggleGrayscale(): void {
+            if (s && initialized) {
+                if (s.busy) {
+                    pendingToggles += 1;
+                } else {
+                    s.toggleGrayscale();
+                }
+            } else if (a11yLoader.active && a11yLoader.status !== Loader.Error
+                       && execLoader.status !== Loader.Error) {
+                pendingToggles += 1;
+            }
+        }
+        function setGrayscale(on: bool): void { if (s) { s.setGrayscale(on); } }
+        function toggleHighContrast(): void { if (s) { s.toggleHighContrast(); } }
+        function setHighContrast(on: bool): void { if (s) { s.setHighContrast(on); } }
+        function toggleReduceMotion(): void { if (s) { s.toggleReduceMotion(); } }
+        function setReduceMotion(on: bool): void { if (s) { s.setReduceMotion(on); } }
+        function toggleLargeText(): void { if (s) { s.toggleLargeText(); } }
+        function setLargeText(on: bool): void { if (s) { s.setLargeText(on); } }
+        function refresh(): void { if (s) { s.refresh(); } }
+    }
+
+    // ------------------------------------------------------------------ on-screen keyboard
+    readonly property var osk: QtObject {
+        readonly property var s: tabletLoader.item
+        readonly property bool ready: s ? (s.oskReady !== undefined ? Boolean(s.oskReady) : true) : false
+        readonly property bool available: s ? s.oskCanToggle : false
+        readonly property bool visible: s ? s.oskVisible : false
+        readonly property bool pending: s ? s.oskPendingActivate : false
+        readonly property string subtitle: {
+            if (!available) {
+                return i18nc("@info:status On-screen keyboard", "Unavailable");
+            }
+            if (visible) {
+                return i18nc("@info:status On-screen keyboard", "Shown");
+            }
+            if (pending) {
+                return i18nc("@info:status On-screen keyboard", "Starting…");
+            }
+            return i18nc("@info:status On-screen keyboard", "Off");
+        }
+        property int pendingToggles: 0
+        function _drainPendingToggles(): void {
+            if (!s || !ready || pendingToggles <= 0) {
+                return;
+            }
+            const count = pendingToggles;
+            pendingToggles = 0;
+            if (s.oskCanToggle === false) {
+                return;
+            }
+            for (let i = 0; i < count; ++i) {
+                s.toggleOsk();
+            }
+        }
+        onSChanged: _drainPendingToggles()
+        onReadyChanged: _drainPendingToggles()
+        function toggle(): void {
+            if (s && ready) {
+                s.toggleOsk();
+            } else if (tabletLoader.active && tabletLoader.status !== Loader.Error) {
+                pendingToggles += 1;
+            }
         }
     }
 

@@ -87,3 +87,6 @@ var bolt = "M13 3L5 13h6l-1 8 8-10h-6z";
 var editTiles = "M5 19.5v-3.1L15.2 6.2a2.1 2.1 0 0 1 3 3L8 19.5zM13.5 7.9l3 3M13 19.5h7";
 var minus = "M7 12h10";
 var grip = "M9 6.5h.01M15 6.5h.01M9 12h.01M15 12h.01M9 17.5h.01M15 17.5h.01";
+
+// Accessibility tile and drawer icon (universal human figure on the 24 x 24 grid).
+var accessibility = "M10.5 5.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M5 10h14M12 10v5l-3.5 5.5M12 15l3.5 5.5";
