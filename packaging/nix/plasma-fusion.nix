@@ -143,7 +143,7 @@ rec {
   # from this output, and it hands the area to the helper beside it: a link to the shared package's.
   plasma-fusion-copytext = compiled {
     pname = "plasma-fusion-copytext"; inherit version; dir = "copytext-cpp";
-    buildInputs = with kdePackages; [ qtbase qtdeclarative ki18n layer-shell-qt ];
+    buildInputs = (with kdePackages; [ qtbase qtdeclarative kconfig ki18n layer-shell-qt ]) ++ [ pkgs.zxing-cpp ];
     cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
     postInstall = ''
       ln -s ${plasma-fusion}/libexec/plasma-fusion/plasma-fusion-copytext $out/libexec/plasma-fusion/plasma-fusion-copytext

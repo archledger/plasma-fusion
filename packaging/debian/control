@@ -50,7 +50,8 @@ Build-Depends: debhelper-compat (= 13),
                libarchive-dev,
                libepoxy-dev,
                libdrm-dev,
-               libvulkan-dev
+               libvulkan-dev,
+               libzxing-dev
 Standards-Version: 4.7.2
 Homepage: https://github.com/archledger/plasma-fusion
 Vcs-Git: https://github.com/archledger/plasma-fusion.git

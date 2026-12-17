@@ -127,6 +127,7 @@ calls() { # METHOD: the matching busctl calls, one argument list per line, field
       [ "${a[$i]}" = "$1" ] || continue
       case $1 in
         setClipboardContents) printf '%s\n' "${a[$((i + 2))]}" ;;
+        StartMode) printf '%s|%s\n' "${a[$((i + 1))]:-}" "${a[$((i + 2))]:-}" ;;
         Notify) printf '%s|%s|%s|%s\n' "${a[$((i + 5))]}" "${a[$((i + 6))]}" "${a[*]:$((i + 8))}" "${a[$((i + 2))]}" ;;
       esac
     done
@@ -202,6 +203,100 @@ env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$C
   /bin/bash "$HELPER" --image "$CASE/none.png" >>"$CASE/out" 2>&1 || rc=$?
 [ "$rc" = 2 ] && [ ! -e "$CASE/spectacle.log" ] && [ ! -e "$CASE/tesseract.log" ] && [ -z "$(calls Notify)" ] &&
   ok "--image without a picture: exit 2, nothing done" || bad "--image without a picture: exit $rc"
+
+# 1h2. --lang validation, rejection, and intersection with installed languages.
+setup_case lang-flag
+cp "$CASE/region.png" "$CASE/area.png"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
+  FAKE_LANGS="deu eng fra osd" FAKE_OCRLANGS="eng" \
+  /bin/bash "$HELPER" --image "$CASE/area.png" --lang deu+fra >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && [ "$(head -1 "$CASE/tesseract.log")" = "$CASE/area.png stdout -l deu+fra --psm 3" ] &&
+  ok "--lang valid spec: overrides spectaclerc" || bad "--lang valid spec: exit $rc, $(cat "$CASE/tesseract.log" 2>/dev/null) $(cat "$CASE/out")"
+
+setup_case lang-intersect
+cp "$CASE/region.png" "$CASE/area.png"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
+  FAKE_LANGS="deu eng fra osd" FAKE_OCRLANGS="eng" \
+  /bin/bash "$HELPER" --image "$CASE/area.png" --lang jpn+osd+fra+deu >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && [ "$(head -1 "$CASE/tesseract.log")" = "$CASE/area.png stdout -l fra+deu --psm 3" ] &&
+  ok "--lang intersection: keeps installed non-osd languages in order" || bad "--lang intersection: exit $rc, $(cat "$CASE/tesseract.log" 2>/dev/null)"
+
+setup_case lang-fallback
+cp "$CASE/region.png" "$CASE/area.png"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
+  FAKE_LANGS="deu eng fra osd" FAKE_OCRLANGS="deu" \
+  /bin/bash "$HELPER" --image "$CASE/area.png" --lang jpn >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && [ "$(head -1 "$CASE/tesseract.log")" = "$CASE/area.png stdout -l deu --psm 3" ] &&
+  ok "--lang none installed: falls back to spectaclerc" || bad "--lang fallback: exit $rc, $(cat "$CASE/tesseract.log" 2>/dev/null)"
+
+setup_case lang-script
+cp "$CASE/region.png" "$CASE/area.png"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
+  FAKE_LANGS="eng script/Latin osd" FAKE_OCRLANGS="eng" \
+  /bin/bash "$HELPER" --image "$CASE/area.png" --lang eng+script/Latin >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && [ "$(head -1 "$CASE/tesseract.log")" = "$CASE/area.png stdout -l eng+script/Latin --psm 3" ] &&
+  ok "--lang script model: accepts script/Latin unchanged" || bad "--lang script model: exit $rc, $(cat "$CASE/tesseract.log" 2>/dev/null)"
+
+setup_case lang-invalid
+cp "$CASE/region.png" "$CASE/area.png"
+bad_lang_ok=1
+for bad_spec in "" "a+b+c+d+e" "eng;id" "eng deu" "../eng" "script/../eng" "/eng" "eng/" "+eng"; do
+  rc=0
+  env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
+    FAKE_LANGS="eng osd" \
+    /bin/bash "$HELPER" --image "$CASE/area.png" --lang "$bad_spec" >>"$CASE/out" 2>&1 || rc=$?
+  [ "$rc" = 2 ] || bad_lang_ok=0
+done
+[ "$bad_lang_ok" = 1 ] && [ ! -e "$CASE/tesseract.log" ] &&
+  ok "--lang rejects empty, >4, and unsafe specs with exit 2" || bad "--lang invalid rejection failed ($(cat "$CASE/out"))"
+
+# 1h3. --mode pin|color|qr forwards to StartMode even without tesseract installed.
+setup_case mode-pin-notess
+rm "$CASE/bin/tesseract"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" FAKE_OVERLAY=1 \
+  /bin/bash "$HELPER" --mode pin >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && [ ! -e "$CASE/spectacle.log" ] &&
+  [ "$(calls StartMode)" = "s|pin" ] &&
+  ok "--mode pin without tesseract: calls exact StartMode(s, pin) on overlay" ||
+  bad "--mode pin without tesseract: exit $rc, calls=$(calls StartMode), $(cat "$CASE/out")"
+
+setup_case mode-image-conflict
+cp "$CASE/region.png" "$CASE/area.png"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" FAKE_OVERLAY=1 \
+  /bin/bash "$HELPER" --image "$CASE/area.png" --mode pin >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 2 ] && [ ! -e "$CASE/tesseract.log" ] && [ -z "$(calls StartMode)" ] &&
+  ok "--image with non-OCR --mode pin: exits 2 without running OCR or StartMode" ||
+  bad "--image with non-OCR --mode pin: exit $rc"
+
+setup_case mode-lang-conflict
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" FAKE_OVERLAY=1 \
+  /bin/bash "$HELPER" --mode pin --lang deu >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 2 ] && [ ! -e "$CASE/tesseract.log" ] && [ -z "$(calls StartMode)" ] &&
+  ok "--lang with non-OCR --mode pin: exits 2 without calling StartMode" ||
+  bad "--lang with non-OCR --mode pin: exit $rc"
+
+setup_case lang-preserves-without-image
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
+  FAKE_OVERLAY=1 FAKE_LANGS="deu eng osd" FAKE_OCRLANGS="eng" \
+  /bin/bash "$HELPER" --mode ocr --lang deu >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && [ -z "$(calls StartMode)" ] &&
+  grep -q 'stdout -l deu --psm 3' "$CASE/tesseract.log" &&
+  ok "--mode ocr --lang deu with overlay present: preserves explicit --lang instead of dropping it" ||
+  bad "--mode ocr --lang deu: exit $rc, $(cat "$CASE/tesseract.log" 2>/dev/null)"
+
+setup_case mode-invalid
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" FAKE_OVERLAY=1 \
+  /bin/bash "$HELPER" --mode bogus >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 2 ] && ok "--mode invalid: exits 2" || bad "--mode invalid: exit $rc"
 
 # 1d. A second press while the area is being chosen does nothing; the first goes on.
 setup_case twice
@@ -363,7 +458,7 @@ fi
 
 # 3. Real text recognition: a line drawn in Manrope at 14 px on a dark surface, as on a screen.
 WORDS="Plasma Fusion copies 4812 words"
-if command -v tesseract >/dev/null 2>&1 && tesseract --list-langs 2>/dev/null | grep -qx eng &&
+if command -v tesseract >/dev/null 2>&1 && grep -qx eng < <(tesseract --list-langs 2>/dev/null || true) &&
   python3 -c 'import PIL' 2>/dev/null && have_bus; then
   OCR_IMAGE=$BASE/screen.png
   python3 - "$ROOT/fonts/manrope/static/Manrope-Regular.ttf" "$WORDS" "$OCR_IMAGE" <<'PY'

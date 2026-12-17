@@ -44,9 +44,29 @@ class OverlayTest : public QObject
     QQmlEngine m_engine;
     std::unique_ptr<QQuickWindow> m_window;
 
+    static QQuickItem *findVisualItem(QQuickItem *root, const QString &name)
+    {
+        if (!root) {
+            return nullptr;
+        }
+        if (root->objectName() == name) {
+            return root;
+        }
+        const auto children = root->childItems();
+        for (QQuickItem *child : children) {
+            if (QQuickItem *found = findVisualItem(child, name)) {
+                return found;
+            }
+        }
+        return nullptr;
+    }
     QQuickItem *item(const char *name) const
     {
-        return m_window->findChild<QQuickItem *>(QString::fromLatin1(name));
+        const QString target = QString::fromLatin1(name);
+        if (QQuickItem *found = m_window->findChild<QQuickItem *>(target)) {
+            return found;
+        }
+        return findVisualItem(m_window->contentItem(), target);
     }
     QColor at(int x, int y) const
     {
@@ -148,6 +168,170 @@ private Q_SLOTS:
         }
         QCOMPARE(cancelled.size(), 1);
         QCOMPARE(chosen.size(), 0);
+    }
+    void modeSwitching()
+    {
+        QSignalSpy modeSpy(m_window.get(), SIGNAL(modeChangedByUser(QString)));
+        QQuickItem *toolbar = item("modeToolbar");
+        QVERIFY(toolbar);
+        QVERIFY(toolbar->isVisible());
+        QCOMPARE(m_window->property("mode").toString(), u"ocr"_s);
+
+        // Digit shortcuts switch modes cleanly: 2=pin, 3=color, 4=qr, 1=ocr.
+        QTest::keyClick(m_window.get(), Qt::Key_2);
+        QCOMPARE(m_window->property("mode").toString(), u"pin"_s);
+        QCOMPARE(modeSpy.size(), 1);
+        QCOMPARE(modeSpy.last().at(0).toString(), u"pin"_s);
+
+        // Color mode removes the dark veil so screen colors stay true.
+        QTest::keyClick(m_window.get(), Qt::Key_3);
+        QCOMPARE(m_window->property("mode").toString(), u"color"_s);
+        QVERIFY2(near(at(700, 600), s_picture), qPrintable(at(700, 600).name()));
+        QVERIFY(item("colorFormatButton")->isVisible());
+
+        QTest::keyClick(m_window.get(), Qt::Key_4);
+        QCOMPARE(m_window->property("mode").toString(), u"qr"_s);
+
+        QTest::keyClick(m_window.get(), Qt::Key_1);
+        QCOMPARE(m_window->property("mode").toString(), u"ocr"_s);
+
+        // Toolbar hides while drawing a box.
+        QTest::mousePress(m_window.get(), Qt::LeftButton, {}, QPoint(100, 140));
+        QTest::mouseMove(m_window.get(), QPoint(240, 220));
+        QVERIFY(!toolbar->isVisible());
+        QTest::mouseRelease(m_window.get(), Qt::LeftButton, {}, QPoint(240, 220));
+    }
+    void colorPickerLoupeAndKeys()
+    {
+        QSignalSpy fmtSpy(m_window.get(), SIGNAL(colorFormatCycleRequested()));
+        QSignalSpy nudgeSpy(m_window.get(), SIGNAL(colorNudgeRequested(QString, int, int)));
+        QSignalSpy pickSpy(m_window.get(), SIGNAL(colorPicked(QString, int, int)));
+
+        QTest::keyClick(m_window.get(), Qt::Key_3);
+        QCOMPARE(m_window->property("mode").toString(), u"color"_s);
+        QQuickItem *loupe = item("colorLoupe");
+        QVERIFY(loupe);
+        QVERIFY(loupe->isVisible());
+
+        // Move mouse updates sampled native coordinates.
+        QTest::mouseMove(m_window.get(), QPoint(200, 150));
+        QCOMPARE(m_window->property("sampleNativeX").toInt(), 200);
+        QCOMPARE(m_window->property("sampleNativeY").toInt(), 150);
+
+        // Tab cycles OKLCH -> HEX -> RGB -> OKLCH.
+        QCOMPARE(m_window->property("colorFormat").toString(), u"oklch"_s);
+        QTest::keyClick(m_window.get(), Qt::Key_Tab);
+        QCOMPARE(m_window->property("colorFormat").toString(), u"hex"_s);
+        QTest::keyClick(m_window.get(), Qt::Key_Tab);
+        QCOMPARE(m_window->property("colorFormat").toString(), u"rgb"_s);
+        QTest::keyClick(m_window.get(), Qt::Key_Tab);
+        QCOMPARE(m_window->property("colorFormat").toString(), u"oklch"_s);
+        QCOMPARE(fmtSpy.size(), 3);
+
+        // Arrow nudges +/-1 px; Shift+Arrow nudges +/-10 px.
+        QTest::keyClick(m_window.get(), Qt::Key_Right);
+        QCOMPARE(m_window->property("sampleNativeX").toInt(), 201);
+        QTest::keyClick(m_window.get(), Qt::Key_Down, Qt::ShiftModifier);
+        QCOMPARE(m_window->property("sampleNativeY").toInt(), 160);
+        QCOMPARE(nudgeSpy.size(), 2);
+
+        // Return emits colorPicked for the current native pixel.
+        QTest::keyClick(m_window.get(), Qt::Key_Return);
+        QCOMPARE(pickSpy.size(), 1);
+        QCOMPARE(pickSpy.at(0).at(0).toString(), u"DP-1"_s);
+        QCOMPARE(pickSpy.at(0).at(1).toInt(), 201);
+        QCOMPARE(pickSpy.at(0).at(2).toInt(), 160);
+    }
+    void ocrLanguageSelector()
+    {
+        QSignalSpy langSpy(m_window.get(), SIGNAL(languageToggled(QString)));
+        m_window->setProperty("availableLanguages", QVariant::fromValue(QStringList{u"eng"_s, u"deu"_s, u"fra"_s}));
+        m_window->setProperty("selectedLanguages", QVariant::fromValue(QStringList{u"eng"_s}));
+
+        QQuickItem *langBtn = item("ocrLangButton");
+        QQuickItem *langMenu = item("ocrLangMenu");
+        QVERIFY(langBtn && langMenu);
+        QVERIFY(langBtn->isVisible());
+        QVERIFY(!langMenu->isVisible());
+        // Wait for Row layout polish after availableLanguages makes ocrLangButton visible.
+        QTRY_VERIFY(langBtn->x() > 0 && langBtn->width() > 0);
+
+        // Click OCR language pill -> dropdown opens.
+        const QPoint btnCenter = langBtn->mapToScene(QPointF(langBtn->width() / 2.0, langBtn->height() / 2.0)).toPoint();
+        QTest::mouseClick(m_window.get(), Qt::LeftButton, {}, btnCenter);
+        QVERIFY(langMenu->isVisible());
+
+        // Click "deu" chip -> emits languageToggled("deu") and adds to selectedLanguages.
+        QQuickItem *deuChip = item("langChip_deu");
+        QVERIFY(deuChip);
+        QTRY_VERIFY(deuChip->width() > 0 && deuChip->height() > 0);
+        const QPoint chipCenter = deuChip->mapToScene(QPointF(deuChip->width() / 2.0, deuChip->height() / 2.0)).toPoint();
+        QTest::mouseClick(m_window.get(), Qt::LeftButton, {}, chipCenter);
+        QCOMPARE(langSpy.size(), 1);
+        QCOMPARE(langSpy.at(0).at(0).toString(), u"deu"_s);
+        QCOMPARE(m_window->property("selectedLanguages").toStringList(), (QStringList{u"eng"_s, u"deu"_s}));
+
+        // Switching to Pin mode hides language button and closes menu.
+        QTest::keyClick(m_window.get(), Qt::Key_2);
+        QVERIFY(!langBtn->isVisible());
+        QVERIFY(!langMenu->isVisible());
+    }
+    void modeSwitchDiscardsInFlightPointerGesture()
+    {
+        QSignalSpy chosen(m_window.get(), SIGNAL(chosen(QString, QRectF)));
+        QSignalSpy picked(m_window.get(), SIGNAL(colorPicked(QString, int, int)));
+        QSignalSpy cancelled(m_window.get(), SIGNAL(cancelled()));
+
+        // Press in Color mode -> switch to Pin with '2' -> move -> release must NOT pin from (0,0).
+        QTest::keyClick(m_window.get(), Qt::Key_3);
+        QCOMPARE(m_window->property("mode").toString(), u"color"_s);
+        QTest::mousePress(m_window.get(), Qt::LeftButton, {}, QPoint(300, 300));
+        QTest::keyClick(m_window.get(), Qt::Key_2);
+        QCOMPARE(m_window->property("mode").toString(), u"pin"_s);
+        QTest::mouseMove(m_window.get(), QPoint(340, 340));
+        QTest::mouseRelease(m_window.get(), Qt::LeftButton, {}, QPoint(340, 340));
+        QCOMPARE(chosen.size(), 0);
+        QCOMPARE(picked.size(), 0);
+        QCOMPARE(cancelled.size(), 0);
+
+        // Press in Pin mode -> switch to Color with '3' -> release must NOT pick a color.
+        QTest::mousePress(m_window.get(), Qt::LeftButton, {}, QPoint(200, 200));
+        QTest::keyClick(m_window.get(), Qt::Key_3);
+        QCOMPARE(m_window->property("mode").toString(), u"color"_s);
+        QTest::mouseRelease(m_window.get(), Qt::LeftButton, {}, QPoint(220, 220));
+        QCOMPARE(chosen.size(), 0);
+        QCOMPARE(picked.size(), 0);
+    }
+    void ocrLanguageKeyboardAndScrollBounds()
+    {
+        QSignalSpy langSpy(m_window.get(), SIGNAL(languageToggled(QString)));
+        QStringList manyLangs;
+        for (int i = 0; i < 100; ++i) {
+            manyLangs.append(u"lang%1"_s.arg(i, 3, 10, QLatin1Char('0')));
+        }
+        m_window->resize(640, 320);
+        m_window->setProperty("availableLanguages", QVariant::fromValue(manyLangs));
+        m_window->setProperty("selectedLanguages", QVariant::fromValue(QStringList{u"lang000"_s}));
+
+        // Keyboard shortcut 'L' opens the OCR language selector and focuses the first chip.
+        QTest::keyClick(m_window.get(), Qt::Key_L);
+        QQuickItem *langMenu = item("ocrLangMenu");
+        QQuickItem *langFlick = item("langChipFlick");
+        QVERIFY(langMenu && langFlick);
+        QTRY_VERIFY(langMenu->isVisible());
+        QVERIFY2(langMenu->y() + langMenu->height() <= 320.0,
+                 qPrintable(u"menu overflows 320px screen: y=%1 h=%2"_s.arg(langMenu->y()).arg(langMenu->height())));
+        QVERIFY2(langFlick->property("contentHeight").toReal() > langFlick->height(),
+                 qPrintable(u"expected scrollable chip list: contentH=%1 h=%2"_s.arg(langFlick->property("contentHeight").toReal()).arg(langFlick->height())));
+
+        // Move focus to the second chip via Tab and toggle with Space (no pointer needed).
+        QTRY_VERIFY(item("langChip_lang000")->hasActiveFocus());
+        QTest::keyClick(m_window.get(), Qt::Key_Tab);
+        QTRY_VERIFY(item("langChip_lang001")->hasActiveFocus());
+        QTest::keyClick(m_window.get(), Qt::Key_Space);
+        QCOMPARE(langSpy.size(), 1);
+        QCOMPARE(langSpy.at(0).at(0).toString(), u"lang001"_s);
+        QCOMPARE(m_window->property("selectedLanguages").toStringList(), (QStringList{u"lang000"_s, u"lang001"_s}));
     }
 };
 

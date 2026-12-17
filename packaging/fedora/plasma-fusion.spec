@@ -136,6 +136,7 @@ BuildRequires:  cmake(KF6Package)
 BuildRequires:  cmake(KF6Service)
 BuildRequires:  cmake(KF6WindowSystem)
 BuildRequires:  cmake(LayerShellQt)
+BuildRequires:  cmake(ZXing)
 %endif
 
 # Plasma 6.7 packages the themes plug into (Global Theme, Plasma style, shells, KWin
@@ -341,8 +342,9 @@ Requires:       tesseract
 %description copytext
 The selection overlay of Plasma Fusion's copy text from the screen: the
 copy-text button in the top bar, Meta+Shift+T, quick settings or the clipboard
-sheet freeze the screen under a veil at once; draw a box around the text and,
-as the drag ends, its text is on the clipboard. The session bus starts the
+sheet freeze the screen at once with modes for OCR text (with an inline
+language selector), Pin-to-Screen floating screenshots, an OKLCH/HEX/RGB
+freeze-zoom color picker, and QR/barcode decoding. The session bus starts the
 overlay the first time it is used; it then waits for the next capture.
 Without this package copy text uses Spectacle's selection.
 

@@ -3,6 +3,9 @@
 #include "overlay.h"
 
 #include "fakekwin.h"
+#include "ocrlang.h"
+#include "pin.h"
+#include "qrfixture.h"
 
 #include <QDBusConnection>
 #include <QDBusPendingCall>
@@ -13,12 +16,39 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <csignal>
 
 using namespace Qt::StringLiterals;
+
+class FakeKlipper : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.kde.klipper.klipper")
+public:
+    QStringList copied;
+public Q_SLOTS:
+    void setClipboardContents(const QString &s)
+    {
+        copied.append(s);
+    }
+};
+
+class FakeOsd : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.kde.osdService")
+public:
+    QList<QPair<QString, QString>> shown;
+public Q_SLOTS:
+    void showText(const QString &icon, const QString &text)
+    {
+        shown.append({icon, text});
+    }
+};
 
 // Two screens of known names and sizes (Qt's offscreen platform reads them from a file): DP-1 at
 // scale 2, HDMI-1 at scale 1 beside it.
@@ -55,6 +85,8 @@ class FlowTest : public QObject
     Q_OBJECT
 
     FakeKWin m_kwin;
+    FakeKlipper m_klipper;
+    FakeOsd m_osd;
     Overlay m_overlay;
     QString m_out = qEnvironmentVariable("FLOW_OUT");
 
@@ -64,7 +96,7 @@ class FlowTest : public QObject
         const auto windows = QGuiApplication::topLevelWindows();
         for (QWindow *window : windows) {
             auto *quick = qobject_cast<QQuickWindow *>(window);
-            if (quick && quick->isVisible()) {
+            if (quick && quick->isVisible() && !quick->property("screenName").toString().isEmpty()) {
                 shown.append(quick);
             }
         }
@@ -140,6 +172,10 @@ private Q_SLOTS:
         // As the program does (main.cpp), for the helper's call.
         QVERIFY(bus.registerService(u"org.plasmafusion.CopyTextOverlay"_s));
         QVERIFY(bus.registerObject(u"/"_s, &m_overlay, QDBusConnection::ExportScriptableSlots));
+        QVERIFY(bus.registerService(u"org.kde.klipper"_s));
+        QVERIFY(bus.registerObject(u"/klipper"_s, &m_klipper, QDBusConnection::ExportAllSlots));
+        QVERIFY(bus.registerService(u"org.kde.plasmashell"_s));
+        QVERIFY(bus.registerObject(u"/org/kde/osdService"_s, &m_osd, QDBusConnection::ExportAllSlots));
     }
     void init()
     {
@@ -147,9 +183,15 @@ private Q_SLOTS:
         QFile::remove(m_out + u"/region.png"_s);
         QFile::remove(m_out + u"/mode"_s);
         QFile::remove(m_out + u"/hold"_s);
+        QFile::remove(qEnvironmentVariable("XDG_CONFIG_HOME") + u"/spectaclerc"_s);
+        m_kwin.pictures.insert(u"DP-1"_s, nativePicture({120, 100}, 2, 0x10));
+        m_kwin.pictures.insert(u"HDMI-1"_s, nativePicture({100, 80}, 1, 0x20));
         m_kwin.asked.clear();
         m_kwin.refuseAll = false;
         m_kwin.refused = QStringList{u"refused"_s};
+        m_klipper.copied.clear();
+        m_osd.shown.clear();
+        m_overlay.ocrLanguageStore()->setTesseractProgram({});
     }
     void cleanup()
     {
@@ -159,6 +201,7 @@ private Q_SLOTS:
         for (QQuickWindow *window : left) {
             QMetaObject::invokeMethod(window, "cancelled");
         }
+        m_overlay.pinManager()->closeAllPins();
         QFile::remove(m_out + u"/hold"_s);
         QTRY_VERIFY_WITH_TIMEOUT(overlays().isEmpty(), 5000);
         QTRY_VERIFY_WITH_TIMEOUT(privateDirs().isEmpty(), 15000);
@@ -322,14 +365,180 @@ private Q_SLOTS:
         QVERIFY2(s_said.contains(u"copytext-overlay: no overlay window, Spectacle's selection instead"_s), qPrintable(s_said.join(u'\n')));
         QVERIFY2(s_said.filter(u"copytext-overlay: shown in"_s).isEmpty(), qPrintable(s_said.join(u'\n')));
     }
+    void pinModeCreatesFloatingWindow()
+    {
+        QDBusMessage start =
+            QDBusMessage::createMethodCall(u"org.plasmafusion.CopyTextOverlay"_s, u"/"_s, u"org.plasmafusion.CopyTextOverlay"_s, u"StartMode"_s);
+        start.setArguments({u"pin"_s});
+        QDBusConnection::sessionBus().asyncCall(start);
+        QTRY_COMPARE_WITH_TIMEOUT(overlays().size(), 2, 5000);
+        QCOMPARE(m_overlay.mode(), u"pin"_s);
+
+        QQuickWindow *window = overlayOn(u"DP-1"_s);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        drag(window, {10, 15}, {60, 55});
+
+        // Overlay closes immediately while pinned window stays open.
+        QTRY_VERIFY_WITH_TIMEOUT(overlays().isEmpty(), 5000);
+        QCOMPARE(m_overlay.pinManager()->pinCount(), 1);
+        const int pinId = m_overlay.pinManager()->pinIds().constFirst();
+        QCOMPARE(m_overlay.pinManager()->pinMargins(pinId), QMargins(10, 15, 0, 0));
+        QCOMPARE(m_overlay.pinManager()->pinSize(pinId), QSize(50, 40));
+
+        // Subsequent Start() works immediately even while the pin remains open!
+        m_overlay.Start();
+        QTRY_COMPARE_WITH_TIMEOUT(overlays().size(), 2, 5000);
+        QCOMPARE(m_overlay.pinManager()->pinCount(), 1);
+        QMetaObject::invokeMethod(overlayOn(u"DP-1"_s), "cancelled");
+        QTRY_VERIFY_WITH_TIMEOUT(overlays().isEmpty(), 5000);
+    }
+    void colorModePicksAndCopiesViaKlipper()
+    {
+        // Fill DP-1 with pure red so the sampled OKLCH and HEX values are exact and deterministic.
+        QImage redPic(240, 200, QImage::Format_ARGB32);
+        redPic.fill(QColor(255, 0, 0));
+        redPic.setDevicePixelRatio(2.0);
+        m_kwin.pictures.insert(u"DP-1"_s, redPic);
+
+        QDBusMessage start =
+            QDBusMessage::createMethodCall(u"org.plasmafusion.CopyTextOverlay"_s, u"/"_s, u"org.plasmafusion.CopyTextOverlay"_s, u"StartMode"_s);
+        start.setArguments({u"color"_s});
+        QDBusConnection::sessionBus().asyncCall(start);
+        QTRY_COMPARE_WITH_TIMEOUT(overlays().size(), 2, 5000);
+        QCOMPARE(m_overlay.mode(), u"color"_s);
+
+        QQuickWindow *window = overlayOn(u"DP-1"_s);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTest::mouseClick(window, Qt::LeftButton, {}, {25, 25});
+        QTRY_VERIFY_WITH_TIMEOUT(overlays().isEmpty(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(m_klipper.copied.size(), 1, 5000);
+        QCOMPARE(m_klipper.copied.constFirst(), u"oklch(62.8% 0.258 29.2)"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(m_osd.shown.size(), 1, 5000);
+        QCOMPARE(m_osd.shown.constFirst().first, u"color-picker"_s);
+        QCOMPARE(m_osd.shown.constFirst().second, u"oklch(62.8% 0.258 29.2)"_s);
+    }
+    void colorModeKeyboardPicksActiveSampleScreen()
+    {
+        // DP-1 is solid blue, HDMI-1 is solid green except pixel (11, 10) which is pure red (#ff0000).
+        QImage blue(240, 200, QImage::Format_ARGB32);
+        blue.fill(QColor(0, 0, 255));
+        blue.setDevicePixelRatio(2.0);
+        m_kwin.pictures.insert(u"DP-1"_s, blue);
+
+        QImage green(100, 80, QImage::Format_ARGB32);
+        green.fill(QColor(0, 255, 0));
+        green.setPixelColor(11, 10, QColor(255, 0, 0));
+        green.setDevicePixelRatio(1.0);
+        m_kwin.pictures.insert(u"HDMI-1"_s, green);
+
+        m_overlay.StartMode(u"color"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(overlays().size(), 2, 5000);
+        QQuickWindow *dp1Win = overlayOn(u"DP-1"_s);
+        QQuickWindow *hdmiWin = overlayOn(u"HDMI-1"_s);
+        QVERIFY(QTest::qWaitForWindowExposed(dp1Win));
+        QVERIFY(QTest::qWaitForWindowExposed(hdmiWin));
+
+        // Sample pixel (10, 10) on HDMI-1 while keyboard focus sits on DP-1.
+        QTest::mouseMove(hdmiWin, QPoint(10, 10));
+        QTRY_VERIFY(hdmiWin->property("hasSample").toBool());
+        QVERIFY(!dp1Win->property("hasSample").toBool());
+
+        // Nudge right (+1 -> native (11, 10) pure red) and press Enter on the OTHER monitor (DP-1).
+        dp1Win->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(dp1Win));
+        QTest::keyClick(dp1Win, Qt::Key_Right);
+        QTRY_COMPARE(hdmiWin->property("sampleNativeX").toInt(), 11);
+        QVERIFY(hdmiWin->property("hasSample").toBool());
+        QVERIFY(!dp1Win->property("hasSample").toBool());
+
+        QTest::keyClick(dp1Win, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(overlays().isEmpty(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(m_klipper.copied.size(), 1, 5000);
+        QCOMPARE(m_klipper.copied.constFirst(), u"oklch(62.8% 0.258 29.2)"_s);
+    }
+    void qrModeDecodesAndCopiesSafely()
+    {
+#ifndef PF_HAVE_ZXING
+        if (QStandardPaths::findExecutable(u"zbarimg"_s).isEmpty()) {
+            QSKIP("Built without ZXing and zbarimg is not in PATH");
+        }
+#endif
+        // Place a deterministic Version-1 QR code encoding "https://kde.org" onto DP-1 (240x200 native).
+        QImage dp1(240, 200, QImage::Format_ARGB32);
+        dp1.fill(Qt::white);
+        const QImage qr = copytexttest::makeVersion1QrImage("https://kde.org", 6, 4); // 174x174
+        for (int y = 0; y < qr.height(); ++y) {
+            for (int x = 0; x < qr.width(); ++x) {
+                dp1.setPixel(10 + x, 10 + y, qr.pixel(x, y));
+            }
+        }
+        dp1.setDevicePixelRatio(2.0);
+        m_kwin.pictures.insert(u"DP-1"_s, dp1);
+
+        QDBusMessage start =
+            QDBusMessage::createMethodCall(u"org.plasmafusion.CopyTextOverlay"_s, u"/"_s, u"org.plasmafusion.CopyTextOverlay"_s, u"StartMode"_s);
+        start.setArguments({u"qr"_s});
+        QDBusConnection::sessionBus().asyncCall(start);
+        QTRY_COMPARE_WITH_TIMEOUT(overlays().size(), 2, 5000);
+        QCOMPARE(m_overlay.mode(), u"qr"_s);
+
+        QQuickWindow *window = overlayOn(u"DP-1"_s);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        drag(window, {2, 2}, {100, 96});
+        QTRY_VERIFY_WITH_TIMEOUT(overlays().isEmpty(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(m_klipper.copied.size(), 1, 5000);
+        QCOMPARE(m_klipper.copied.constFirst(), u"https://kde.org"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(m_osd.shown.size(), 1, 5000);
+        QVERIFY2(m_osd.shown.constFirst().second.contains(u"(URL not opened)"_s), qPrintable(m_osd.shown.constFirst().second));
+    }
+    void forwardsExplicitOcrLanguage()
+    {
+        QTemporaryDir fakeBin;
+        QVERIFY(fakeBin.isValid());
+        const QString fakeTess = fakeBin.filePath(u"fake-tess.sh"_s);
+        QFile f(fakeTess);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("#!/bin/sh\nprintf 'List of available languages (4):\\neng\\ndeu\\nfra\\nosd\\n'\n");
+        f.close();
+        QVERIFY(QFile::setPermissions(fakeTess, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+
+        m_overlay.ocrLanguageStore()->setTesseractProgram(fakeTess);
+        m_overlay.ocrLanguageStore()->loadAvailableLanguages({u"eng"_s, u"deu"_s, u"fra"_s});
+        QVERIFY(m_overlay.ocrLanguageStore()->setSelectedLanguages({u"deu"_s, u"eng"_s}));
+
+        m_overlay.Start();
+        QTRY_COMPARE_WITH_TIMEOUT(overlays().size(), 2, 5000);
+        QQuickWindow *window = overlayOn(u"DP-1"_s);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        drag(window, {10, 20}, {60, 45});
+
+        QTRY_COMPARE_WITH_TIMEOUT(runs().size(), 1, 5000);
+        const QString run = runs().constFirst();
+        const QRegularExpression expected(u"^--image %1/plasma-fusion-copytext-overlay\\.[^/]+/region\\.png --lang deu\\+eng\\|$"_s.arg(
+            QRegularExpression::escape(qEnvironmentVariable("XDG_RUNTIME_DIR"))));
+        QVERIFY2(expected.match(run).hasMatch(), qPrintable(run));
+        QTRY_VERIFY_WITH_TIMEOUT(privateDirs().isEmpty(), 5000);
+    }
+    void destroyOverlayWithOpenPin()
+    {
+        QImage shot(64, 48, QImage::Format_ARGB32);
+        shot.fill(QColor(0x22, 0x88, 0xcc));
+        Overlay scopedOverlay;
+        const int pinId = scopedOverlay.pinManager()->pin(shot, QRectF(10, 10, 64, 48), nullptr);
+        QVERIFY(pinId > 0);
+        QCOMPARE(scopedOverlay.pinManager()->pinCount(), 1);
+        // Leaving scope must tear down PinManager and its windows before m_engine is destroyed.
+    }
 };
 
 int main(int argc, char **argv)
 {
     QTemporaryDir config;
+    QTemporaryDir xdgConfig;
     QTemporaryDir runtime; // the runtime directory (0700, as Qt wants it)
     QTemporaryDir out;
-    if (!config.isValid() || !runtime.isValid() || !out.isValid()) {
+    if (!config.isValid() || !xdgConfig.isValid() || !runtime.isValid() || !out.isValid()) {
         return 1;
     }
     QFile screens(config.filePath(u"screens.json"_s));
@@ -339,6 +548,7 @@ int main(int argc, char **argv)
     screens.close();
     const QByteArray platform = "offscreen:configfile=" + screens.fileName().toLocal8Bit();
     qputenv("QT_QPA_PLATFORM", platform);
+    qputenv("XDG_CONFIG_HOME", xdgConfig.path().toLocal8Bit());
     qputenv("XDG_RUNTIME_DIR", runtime.path().toLocal8Bit());
     qputenv("FLOW_OUT", out.path().toLocal8Bit());
     QGuiApplication app(argc, argv);

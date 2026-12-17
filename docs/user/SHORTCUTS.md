@@ -21,7 +21,7 @@ up for `plasma-fusion restore`.
 | `Meta+N` | Open Notification Centre |
 | `Meta+V` | Open Clipboard & Snippets sheet (press again to close; `Alt+1`–`Alt+9` quick-picks entries 1–9) |
 | `Ctrl+Meta+Alt+V` | Copy as Plain Text (strip rich formatting from the active clipboard without opening the sheet) |
-| `Meta+Shift+T` | Copy Text from screen (OCR to clipboard) |
+| `Meta+Shift+T` | Copy Text & Capture overlay (OCR text, Pin-to-Screen, OKLCH color picker, QR/barcode) |
 | `Meta+Shift+W` | Open Pen menu (set when running `plasma-fusion setup --pen`) |
 | `Space` (in Dolphin) | Quick Look preview of selected files (`Arrows` browse, `Enter` open, `Space`/`Esc` close) |
 
@@ -86,6 +86,28 @@ history or snippets (title, tags, and body):
 | `Right` / `Menu` | Open row actions (`Star`, `Plain text`, `Save snippet`, `Edit`, `QR code`, `Remove`) |
 | `Ctrl+Enter` | Save inside the inline Snippet editor |
 | `Esc` | Close open editor/actions/QR, clear search, then close the sheet |
+
+## Copy Text & Capture overlay keys (`Meta+Shift+T`)
+
+Inside the native capture overlay (`plasma-fusion-copytext`):
+
+| Shortcut | Action |
+|---|---|
+| `1` / `2` / `3` / `4` | Switch mode: **Text** (`1`), **Pin** (`2`), **Color** (`3`), **QR** (`4`) |
+| `Tab` (in Color mode) | Cycle color format: `OKLCH` → `HEX` → `RGB` |
+| `Arrows` / `Shift+Arrows` (in Color mode) | Nudge freeze-zoom loupe by `±1` / `±10` native pixels |
+| `Click` or `Enter` (in Color mode) | Copy formatted color string to clipboard and close overlay |
+| `Esc` | Cancel capture overlay without side effects |
+
+On a floating **Pin-to-Screen** window:
+
+| Shortcut / Gesture | Action |
+|---|---|
+| Drag anywhere | Move pinned screenshot within screen bounds |
+| Mouse wheel or `+` / `-` (`0` resets) | Zoom pinned screenshot (`0.25x`–`4.0x`) |
+| `Shift+wheel` (or Opacity button) | Adjust opacity (`30%`–`100%` in `10%` steps) |
+| `Ctrl+C` / `Ctrl+S` | Copy pinned image to clipboard / save PNG to `Pictures/Screenshots` |
+| `Esc` or double-click | Close pinned screenshot |
 
 ## Preserving KDE's default shortcuts
 

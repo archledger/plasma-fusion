@@ -21,8 +21,13 @@ include(KDECompilerSettings NO_POLICY_SCOPE)
 include(FeatureSummary)
 
 find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Concurrent DBus Gui Qml Quick)
-find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS I18n)
+find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS I18n Config)
 find_package(LayerShellQt REQUIRED)
+find_package(ZXing QUIET)
+set_package_properties(ZXing PROPERTIES
+    TYPE OPTIONAL
+    PURPOSE "In-process QR code and barcode decoding (falls back to zbarimg at runtime)"
+)
 
 # Next to plasma-fusion-copytext, in the helper directory the setup and quick settings look in
 # (Fedora and Debian /usr/libexec/plasma-fusion; Arch passes /usr/lib/plasma-fusion).
