@@ -12,11 +12,19 @@
     Tests: tests/tiles.test.js (not installed).
 */
 
-// Every tile of this release, in the default order: the seven that are always there, then the
-// ones shown when they apply. A new tile goes into this list where it belongs by default; for a
-// user with an own order, merge() places it after the tile it follows here.
-var DEFAULT_ORDER = ["wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "keepawake",
-                     "devices", "hotspot", "chargelimit", "tabletmode"];
+// Every tile of this release, in the default order: the core always-on tiles, Airplane mode
+// (filling slot 8 when a radio exists), conditional tiles (VPN, Disks & Devices, Wi-Fi hotspot,
+// Charge limit, Tablet mode), and default-hidden opt-in tiles (Accessibility, On-screen keyboard).
+// A new tile goes into this list where it belongs by default; for a user with an own order,
+// merge() places it after the tile it follows here.
+var DEFAULT_ORDER = [
+    "wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "keepawake", "airplane",
+    "vpn", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk"
+];
+
+// Tiles hidden by default until the user adds them in Edit Mode (stored in addedTiles so empty
+// hiddenTiles stays unambiguous when all opt-in tiles are shown, and upgrades never bloat grids).
+var DEFAULT_HIDDEN = ["accessibility", "osk"];
 
 // A list from the settings as a plain array of strings (a KConfig StringList comes to QML as a
 // sequence, and an empty one may come as an empty string).
@@ -79,17 +87,27 @@ function applies(id, conditions) {
     return !conditions || conditions[id] !== false;
 }
 
+// Whether `id` is hidden given explicit `hidden` tiles, explicitly `added` opt-in tiles, and
+// optional `defaultHidden` tiles (omitted / undefined means no default-hidden overrides).
+function isHidden(id, hidden, added, defaultHidden) {
+    if (list(hidden).indexOf(id) !== -1) {
+        return true;
+    }
+    if (defaultHidden !== undefined && list(defaultHidden).indexOf(id) !== -1) {
+        return list(added).indexOf(id) === -1;
+    }
+    return false;
+}
+
 // The tiles in the grid, in order: not hidden, and their condition holds.
-function shown(order, hidden, conditions) {
-    const off = list(hidden);
-    return list(order).filter(id => off.indexOf(id) === -1 && applies(id, conditions));
+function shown(order, hidden, conditions, added, defaultHidden) {
+    return list(order).filter(id => !isHidden(id, hidden, added, defaultHidden) && applies(id, conditions));
 }
 
 // The hidden tiles that could be shown now (the edit mode's tray), in order: a hidden tile whose
 // condition does not hold waits until it does.
-function addable(order, hidden, conditions) {
-    const off = list(hidden);
-    return list(order).filter(id => off.indexOf(id) !== -1 && applies(id, conditions));
+function addable(order, hidden, conditions, added, defaultHidden) {
+    return list(order).filter(id => isHidden(id, hidden, added, defaultHidden) && applies(id, conditions));
 }
 
 // The full order after the shown tiles `before` were rearranged to `next`: the places they had in
@@ -162,7 +180,24 @@ function setHidden(hidden, id, hide) {
     return out;
 }
 
+// Returns `{ hidden, added }` after showing (`visible === true`) or hiding (`visible === false`)
+// tile `id`, keeping `hiddenTiles` and `addedTiles` minimal and free of empty-list ambiguity.
+function setTileVisibility(hidden, added, id, visible, defaultHidden) {
+    const defaultsOff = defaultHidden !== undefined ? list(defaultHidden) : DEFAULT_HIDDEN;
+    const isDefaultOff = defaultsOff.indexOf(id) !== -1;
+    let nextHidden = list(hidden).filter(h => h !== id);
+    let nextAdded = list(added).filter(a => a !== id);
+    if (visible) {
+        if (isDefaultOff) {
+            nextAdded.push(id);
+        }
+    } else if (!isDefaultOff) {
+        nextHidden.push(id);
+    }
+    return { hidden: nextHidden, added: nextAdded };
+}
+
 // Whether the tiles are as a new user has them (Reset to defaults has nothing to do).
-function isDefault(order, hidden) {
-    return known(hidden).length === 0 && same(merge(order), DEFAULT_ORDER);
+function isDefault(order, hidden, added) {
+    return known(hidden).length === 0 && known(added).length === 0 && same(merge(order), DEFAULT_ORDER);
 }

@@ -221,6 +221,20 @@ try:
                      [("kwinrc", "Wayland", "InputMethod", osk), ("kwinrc", "ScreenEdges", "TouchTarget", "20")])
     written_and_told("laptop posture", lambda: leader.setProperty("tablet", False),
                      [("kwinrc", "Wayland", "InputMethod", ""), ("kwinrc", "ScreenEdges", "TouchTarget", None)])
+    # On-demand manual OSK in laptop posture: temporarily writes InputMethod without popping OSD,
+    # activates once KWin reports available, and restores InputMethod="" when toggled off.
+    leader.setProperty("oskAvailable", False)
+    leader.setProperty("oskVisible", False)
+    leader.setProperty("oskInstalled", True)
+    written_and_told("on-demand OSK in laptop posture",
+                     lambda: QMetaObject.invokeMethod(leader, "toggleOsk"),
+                     [("kwinrc", "Wayland", "InputMethod", osk)])
+    check(leader.property("oskManualOverride") is True, "on-demand OSK holds oskManualOverride so laptop policy does not fight it")
+    leader.setProperty("oskVisible", True)
+    written_and_told("on-demand OSK dismissed in laptop posture",
+                     lambda: QMetaObject.invokeMethod(leader, "toggleOsk"),
+                     [("kwinrc", "Wayland", "InputMethod", "")])
+    check(leader.property("oskManualOverride") is False, "dismissing on-demand OSK clears oskManualOverride and restores laptop policy")
     leader.deleteLater()
     QTest.qWait(100)
     # No helper installed (a partial build, the widget installed per user over an older package):

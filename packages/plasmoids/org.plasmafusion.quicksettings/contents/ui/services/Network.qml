@@ -168,9 +168,55 @@ Item {
     function scan() {
         handler.requestScan();
     }
+    signal vpnActivated(string connectionPath)
+
     function activate(connectionPath: string, devicePath: string, specificPath: string) {
         connectionError = "";
         handler.activateConnection(connectionPath, devicePath, specificPath);
+    }
+    function activateVpn(connectionPath: string, devicePath: string, specificPath: string): void {
+        if (connectionPath !== "") {
+            vpnActivated(connectionPath);
+        }
+        activate(connectionPath, devicePath, specificPath);
+    }
+    function quickToggleVpn(preferredPath: string): bool {
+        let active = null;
+        let preferred = null;
+        let fallback = null;
+        const count = appletModel.rowCount();
+        for (let row = 0; row < count; ++row) {
+            const index = appletModel.index(row, 0);
+            if (!isVpnIndex(appletModel, index)) {
+                continue;
+            }
+            const state = appletModel.data(index, stateRole);
+            const connPath = String(appletModel.data(index, connectionPathRole) || "");
+            const devPath = String(appletModel.data(index, devicePathRole) || "");
+            const specPath = String(appletModel.data(index, specificPathRole) || "");
+            const entry = { connectionPath: connPath, devicePath: devPath, specificPath: specPath };
+            if ((state === PlasmaNM.Enums.Activated || state === PlasmaNM.Enums.Activating) && !active) {
+                active = entry;
+            }
+            if (state !== PlasmaNM.Enums.Deactivating) {
+                if (preferredPath !== "" && connPath === preferredPath && !preferred) {
+                    preferred = entry;
+                }
+                if (!fallback) {
+                    fallback = entry;
+                }
+            }
+        }
+        if (active) {
+            deactivate(active.connectionPath, active.devicePath);
+            return true;
+        }
+        const target = preferred || fallback;
+        if (target) {
+            activateVpn(target.connectionPath, target.devicePath, target.specificPath);
+            return true;
+        }
+        return false;
     }
     function connectionChanged(): bool {
         connectionError = i18nc("@info:status Wi-Fi", "The network changed or is no longer available. Select it again.");
@@ -301,7 +347,9 @@ Item {
     readonly property int ssidRole: appletModel.KItemModels.KRoleNames.role("Ssid")
     readonly property int iconRole: appletModel.KItemModels.KRoleNames.role("ConnectionIcon")
     readonly property int signalRole: appletModel.KItemModels.KRoleNames.role("Signal")
+    readonly property int connectionPathRole: appletModel.KItemModels.KRoleNames.role("ConnectionPath")
     readonly property int devicePathRole: appletModel.KItemModels.KRoleNames.role("DevicePath")
+    readonly property int specificPathRole: appletModel.KItemModels.KRoleNames.role("SpecificPath")
 
     // Verified NetworkManager DeviceType per active Wired-typed DevicePath (1 = Ethernet).
     property var deviceTypeCache: ({})

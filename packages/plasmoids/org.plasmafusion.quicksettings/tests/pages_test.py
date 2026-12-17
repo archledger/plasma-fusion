@@ -134,6 +134,16 @@ Item {
             function toggleDevice(device: string, ubi: string, connected: bool) { root.log("toggle " + device); }
             function setEnabled(on: bool) { root.log("enable " + on); }
         }
+        property QtObject btAudio: QtObject {
+            readonly property int revision: 0
+            function infoForDevice(ubi: string, addr: string): var {
+                if (ubi === "/org/bluez/hci0/dev_1") {
+                    return ({ hasCard: true, address: "AA:BB:CC:DD:EE:01", codecLabel: "LDAC", isA2dp: true, isHfp: false, canLockA2dp: true, locked: false });
+                }
+                return ({ hasCard: false, address: "", codecLabel: "", isA2dp: false, isHfp: false, canLockA2dp: false, locked: false });
+            }
+            function toggleA2dpLock(ubi: string, addr: string) { root.log("a2dp " + ubi); }
+        }
     }
     BluetoothPage {
         objectName: "bluetoothPage"
@@ -161,7 +171,7 @@ import "%(ui)s/components"
 
 Item {
     id: root
-    width: 356
+    width: 2400
     height: 560
     property bool touch: false
     property bool hotspotOn: false
@@ -175,6 +185,8 @@ Item {
     property int portalRecheckCalls: 0
     property bool acceptConnection: true
     property var connectionRequest: []
+    property string extraCalls: ""
+    function logExtra(t: string) { root.extraCalls += (root.extraCalls ? "; " : "") + t; }
     function changeNetwork(role: string, value) { backend.net.otherModel.setProperty(0, role, value); }
     readonly property real px44: metrics.px(44)
     FusionPalette { id: pal; touch: root.touch }
@@ -248,6 +260,7 @@ Item {
             function setWifiEnabled() {}
             function setAirplaneMode() {}
             function activate() {}
+            function activateVpn(c, d, s) { root.logExtra("activateVpn:" + c); }
             function deactivate() {}
             function addAndActivate(device, path, password, ssid, security): bool {
                 root.connectionRequest = [device, path, ssid, security, password.length];
@@ -270,10 +283,36 @@ Item {
             function setDisplayBrightness(name, value) {}
             function setKeyboardBrightness(value) {}
         }
+        property QtObject tailscale: QtObject {
+            readonly property bool available: true
+            readonly property bool busy: false
+            readonly property string activeExitNodeId: ""
+            readonly property string activeExitNodeName: ""
+            readonly property bool needsOperator: false
+            readonly property string errorText: ""
+            readonly property var exitNodes: [
+                { id: "n1", name: "exit-nyc", target: "100.64.0.10", online: true, active: false, location: "New York, US" }
+            ]
+            function refresh() { root.logExtra("ts.refresh"); }
+            function selectExitNode(t) { root.logExtra("ts.exit:" + t); }
+        }
+        property QtObject accessibility: QtObject {
+            readonly property bool grayscaleSupported: true
+            readonly property bool grayscaleActive: false
+            readonly property bool highContrastActive: false
+            readonly property bool reduceMotionActive: false
+            readonly property bool largeTextActive: false
+            readonly property bool busy: false
+            function setGrayscale(on) { root.logExtra("a11y.gray:" + on); }
+            function setHighContrast(on) { root.logExtra("a11y.hc:" + on); }
+            function setReduceMotion(on) { root.logExtra("a11y.rm:" + on); }
+            function setLargeText(on) { root.logExtra("a11y.lt:" + on); }
+        }
+        function openSettings(kcm, args) { root.logExtra("settings:" + kcm); }
     }
     AudioPage {
         objectName: "audioPage"
-        width: root.width
+        width: 356
         backend: backend
         pal: pal
         metrics: metrics
@@ -281,7 +320,7 @@ Item {
     DevicesPage {
         objectName: "devicesPage"
         x: 400
-        width: root.width
+        width: 356
         backend: backend
         pal: pal
         metrics: metrics
@@ -289,7 +328,7 @@ Item {
     WifiPage {
         objectName: "wifiPage"
         x: 800
-        width: root.width
+        width: 356
         height: root.height
         backend: backend
         pal: pal
@@ -298,7 +337,39 @@ Item {
     DisplayPage {
         objectName: "displayPage"
         x: 1200
-        width: root.width
+        width: 356
+        backend: backend
+        pal: pal
+        metrics: metrics
+    }
+    QtObject {
+        id: vpnBackend
+        property QtObject net: QtObject {
+            readonly property int vpnCount: 1
+            readonly property var vpnModel: ListModel {
+                ListElement { Name: "Work WireGuard"; ConnectionPath: "/c/vpn1"; DevicePath: "/d/wg0"; SpecificPath: "/"; ConnectionState: 4; ConnectionIcon: "network-vpn" }
+            }
+            function activateVpn(c: string, d: string, s: string) { root.logExtra("activateVpn:" + c); }
+            function activate(c: string, d: string, s: string) {}
+            function deactivate(c: string, d: string) {}
+            function openSettings() { root.logExtra("settings:kcm_networkmanagement"); }
+        }
+        property QtObject tailscale: backend.tailscale
+    }
+    VpnPage {
+        objectName: "vpnPage"
+        x: 1600
+        width: 356
+        pageWidth: 356
+        backend: vpnBackend
+        pal: pal
+        metrics: metrics
+    }
+    AccessibilityPage {
+        objectName: "accessibilityPage"
+        x: 2000
+        width: 356
+        pageWidth: 356
         backend: backend
         pal: pal
         metrics: metrics
@@ -619,6 +690,15 @@ check(slider is not None and slider.isVisible() and slider.isEnabled() and slide
       "the stream row's volume slider is enabled and 44 px tall (%s)" % (round(slider.height(), 1) if slider else None))
 touch_assert(root, find(root, "audioPage"), "the Audio page (Applications tab)")
 touch_assert(root, find(root, "devicesPage"), "the Devices page")
+touch_assert(root, find(root, "vpnPage"), "the VPN & Tailscale page")
+touch_assert(root, find(root, "accessibilityPage"), "the Accessibility page")
+click(view, find(root, "vpn-nm-row-0"))
+click(view, find(root, "vpn-tailscale-node-0"))
+click(view, find(root, "a11y-grayscale-switch"))
+check("activateVpn:/c/vpn1" in root.property("extraCalls")
+      and "ts.exit:100.64.0.10" in root.property("extraCalls")
+      and "a11y.gray:true" in root.property("extraCalls"),
+      "VPN and Accessibility page clicks dispatch backend actions (%s)" % root.property("extraCalls"))
 display = find(root, "displayPage")
 touch_assert(root, display, "the Display page")
 pcts = [i for i in items(display) if i.property("text") and str(i.property("text")).endswith("%")]
@@ -743,6 +823,12 @@ Item {
         property QtObject keepAwake: QtObject {
             function toggle() { root.log("keepAwake.toggle"); }
         }
+        property QtObject accessibility: QtObject {
+            function toggle() { root.log("accessibility.toggle"); }
+        }
+        property QtObject osk: QtObject {
+            function toggle() { root.log("osk.toggle"); }
+        }
         property QtObject clipboard: QtObject {
             function stripFormatting() { root.log("clipboard.stripFormatting"); }
         }
@@ -794,6 +880,8 @@ toggle_cases = [
     ("toggle-dnd", "dnd.toggle"),
     ("toggle-darkstyle", "darkStyle.toggle"),
     ("toggle-keepawake", "keepAwake.toggle"),
+    ("toggle-grayscale", "accessibility.toggle"),
+    ("toggle-osk", "osk.toggle"),
 ]
 nonce = 1
 for mode, expected_call in toggle_cases:
@@ -851,6 +939,15 @@ check(
     root.property("popupOpen") is True and root.property("popupOpenCalls") == 1,
     "openRequest sheet continues to open the popup",
 )
+for page_mode in ("vpn", "accessibility"):
+    QMetaObject.invokeMethod(root, "resetState")
+    QMetaObject.invokeMethod(root, "sendRequest", Q_ARG(str, f"{page_mode}:{nonce}:eDP-1"))
+    nonce += 1
+    QTest.qWait(20)
+    check(
+        root.property("popupOpen") is True and root.property("requestedPage") == page_mode,
+        f"openRequest {page_mode} opens the popup on {page_mode}",
+    )
 view.close()
 
 # Verify the real staged Backend.qml exposes callable toggle() on every toggle target called by
@@ -858,7 +955,7 @@ view.close()
 perform_body = main_qml_text.split("function performRequest(", 1)[1].split("    // ---- Testing hook", 1)[0]
 toggle_targets = sorted(set(re.findall(r"backend\.([A-Za-z0-9_]+)\.toggle\(\)", perform_body)))
 check(
-    toggle_targets == ["darkStyle", "dnd", "keepAwake", "night"],
+    toggle_targets == ["accessibility", "darkStyle", "dnd", "keepAwake", "night", "osk"],
     f"main.qml performRequest targets Backend.qml toggle facades {toggle_targets!r}",
 )
 with tempfile.TemporaryDirectory(prefix="pf-qs-backend-probe-") as probe_home:
@@ -907,16 +1004,21 @@ for prop in {toggle_targets!r}:
     ).evaluate()
     assert not undef and val is True, f"Backend.qml missing callable {{prop}}.toggle() before popup open"
 
-# Verify direct toggles queued while notifLoader / keepAwakeLoader are still loading execute once
-# when the service loads, and execute immediately once ready.
+# Verify direct toggles queued while notifLoader / keepAwakeLoader / a11yLoader / tabletLoader
+# are still loading execute once when the service loads, and execute immediately once ready.
 from PySide6.QtTest import QTest
 notif_loader = backend.findChild(QObject, "notifLoader")
 ka_loader = backend.findChild(QObject, "keepAwakeLoader")
-assert notif_loader is not None and ka_loader is not None
+a11y_loader = backend.findChild(QObject, "a11yLoader")
+tablet_loader = backend.findChild(QObject, "tabletLoader")
+assert notif_loader is not None and ka_loader is not None and a11y_loader is not None and tablet_loader is not None
 notif_loader.setProperty("source", "")
 ka_loader.setProperty("source", "")
+a11y_loader.setProperty("source", "")
+tablet_loader.setProperty("source", "")
 QTest.qWait(20)
-assert notif_loader.property("item") is None and ka_loader.property("item") is None
+assert (notif_loader.property("item") is None and ka_loader.property("item") is None
+        and a11y_loader.property("item") is None and tablet_loader.property("item") is None)
 
 dnd_stub = QQmlComponent(engine)
 dnd_stub.setData(
@@ -929,33 +1031,65 @@ ka_stub.setData(
     b"function toggle(r) {{ count += 1; lastReason = r; }} }}",
     QUrl(),
 )
+a11y_stub = QQmlComponent(engine)
+a11y_stub.setData(
+    b"import QtQuick\\nQtObject {{ property int count: 0; property bool grayscaleSupported: true; "
+    b"property bool grayscaleActive: false; property bool highContrastActive: false; "
+    b"property bool reduceMotionActive: false; property bool largeTextActive: false; "
+    b"property bool busy: false; property bool anyActive: false; "
+    b"function toggleGrayscale() {{ count += 1; }} }}",
+    QUrl(),
+)
+osk_stub = QQmlComponent(engine)
+osk_stub.setData(
+    b"import QtQuick\\nQtObject {{ property int count: 0; property bool oskCanToggle: true; "
+    b"property bool oskVisible: false; property bool oskPendingActivate: false; "
+    b"function toggleOsk() {{ count += 1; }} }}",
+    QUrl(),
+)
 
 # Queue toggles before async loader items exist.
 QQmlExpression(bctx, backend, "backend.dnd.toggle()").evaluate()
 QQmlExpression(bctx, backend, "backend.keepAwake.toggle()").evaluate()
+QQmlExpression(bctx, backend, "backend.accessibility.toggle()").evaluate()
+QQmlExpression(bctx, backend, "backend.osk.toggle()").evaluate()
 dnd_p, _ = QQmlExpression(bctx, backend, "backend.dnd.pendingToggles").evaluate()
 ka_p, _ = QQmlExpression(bctx, backend, "backend.keepAwake.pendingToggles").evaluate()
-assert dnd_p == 1 and ka_p == 1, f"expected pendingToggles==1 while loading, got dnd={{dnd_p}} ka={{ka_p}}"
+a11y_p, _ = QQmlExpression(bctx, backend, "backend.accessibility.pendingToggles").evaluate()
+osk_p, _ = QQmlExpression(bctx, backend, "backend.osk.pendingToggles").evaluate()
+assert dnd_p == 1 and ka_p == 1 and a11y_p == 1 and osk_p == 1, f"expected pendingToggles==1 while loading, got dnd={{dnd_p}} ka={{ka_p}} a11y={{a11y_p}} osk={{osk_p}}"
 
 notif_loader.setProperty("sourceComponent", dnd_stub)
 ka_loader.setProperty("sourceComponent", ka_stub)
+a11y_loader.setProperty("sourceComponent", a11y_stub)
+tablet_loader.setProperty("sourceComponent", osk_stub)
 for _ in range(40):
     QTest.qWait(25)
-    if notif_loader.property("item") is not None and ka_loader.property("item") is not None:
+    if (notif_loader.property("item") is not None and ka_loader.property("item") is not None
+            and a11y_loader.property("item") is not None and tablet_loader.property("item") is not None):
         break
-assert notif_loader.property("item") is not None and ka_loader.property("item") is not None
+assert (notif_loader.property("item") is not None and ka_loader.property("item") is not None
+        and a11y_loader.property("item") is not None and tablet_loader.property("item") is not None)
 assert notif_loader.property("item").property("count") == 1, "queued DND toggle must run once on load"
 assert ka_loader.property("item").property("count") == 1, "queued KeepAwake toggle must run once on load"
 assert ka_loader.property("item").property("lastReason") != "", "queued KeepAwake toggle passes reason"
+assert a11y_loader.property("item").property("count") == 1, "queued Grayscale toggle must run once on load"
+assert tablet_loader.property("item").property("count") == 1, "queued OSK toggle must run once on load"
 dnd_p2, _ = QQmlExpression(bctx, backend, "backend.dnd.pendingToggles").evaluate()
 ka_p2, _ = QQmlExpression(bctx, backend, "backend.keepAwake.pendingToggles").evaluate()
-assert dnd_p2 == 0 and ka_p2 == 0, "pendingToggles cleared after flush"
+a11y_p2, _ = QQmlExpression(bctx, backend, "backend.accessibility.pendingToggles").evaluate()
+osk_p2, _ = QQmlExpression(bctx, backend, "backend.osk.pendingToggles").evaluate()
+assert dnd_p2 == 0 and ka_p2 == 0 and a11y_p2 == 0 and osk_p2 == 0, "pendingToggles cleared after flush"
 
 # Subsequent toggle while loaded runs immediately.
 QQmlExpression(bctx, backend, "backend.dnd.toggle()").evaluate()
 QQmlExpression(bctx, backend, "backend.keepAwake.toggle()").evaluate()
+QQmlExpression(bctx, backend, "backend.accessibility.toggle()").evaluate()
+QQmlExpression(bctx, backend, "backend.osk.toggle()").evaluate()
 assert notif_loader.property("item").property("count") == 2, "ready DND toggle runs immediately"
 assert ka_loader.property("item").property("count") == 2, "ready KeepAwake toggle runs immediately"
+assert a11y_loader.property("item").property("count") == 2, "ready Grayscale toggle runs immediately"
+assert tablet_loader.property("item").property("count") == 2, "ready OSK toggle runs immediately"
 print("BACKEND_TOGGLES_OK")
 """,
         ],

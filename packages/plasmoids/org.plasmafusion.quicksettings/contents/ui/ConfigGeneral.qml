@@ -40,6 +40,9 @@ KCM.SimpleKCM {
     property string cfg_glass: "full"
     property var cfg_tileOrder: []
     property var cfg_hiddenTiles: []
+    property var cfg_addedTiles: []
+    property string cfg_lockedA2dpDevices: ""
+    property string cfg_lastVpnConnection: ""
     property string cfg_clipboardSnippets: ""
     property real cfg_sharedRevision: 0
 
@@ -65,6 +68,9 @@ KCM.SimpleKCM {
     property string cfg_glassDefault
     property var cfg_tileOrderDefault
     property var cfg_hiddenTilesDefault
+    property var cfg_addedTilesDefault
+    property string cfg_lockedA2dpDevicesDefault
+    property string cfg_lastVpnConnectionDefault
     property string cfg_clipboardSnippetsDefault
     property real cfg_sharedRevisionDefault
 
@@ -77,9 +83,13 @@ KCM.SimpleKCM {
         cfg_airplaneRestore = config.airplaneRestore;
         // written by the settings module and the power service
         cfg_glass = config.glass;
-        // the tiles' order and the hidden tiles (the sheet's edit mode)
+        // the tiles' order, hidden tiles and added opt-in tiles (the sheet's edit mode)
         cfg_tileOrder = config.tileOrder;
         cfg_hiddenTiles = config.hiddenTiles;
+        cfg_addedTiles = config.addedTiles;
+        // Bluetooth A2DP locked devices and last-used VPN connection
+        cfg_lockedA2dpDevices = config.lockedA2dpDevices;
+        cfg_lastVpnConnection = config.lastVpnConnection;
         // local clipboard snippets (the clipboard sheet's Snippets tab)
         cfg_clipboardSnippets = config.clipboardSnippets;
         stampSharedRevision();

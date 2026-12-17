@@ -74,8 +74,18 @@ Press `Meta+A` or click the top-right status pill (network, active VPN shield
 indicator, audio, and battery) to open Quick Settings.
 
 - **Editable tiles:** Click the pencil icon in the header to drag tiles into a
-  new order, hide tiles you rarely use, or add hidden ones back. Keyboard
-  editing works too (`Ctrl+Arrows`, `Ctrl+Home`/`End`, `Delete`).
+  new order, hide tiles you rarely use, or add opt-in tiles such as
+  **Accessibility**, **On-screen keyboard**, and **Tablet mode** (so you can
+  force tablet mode or bring up the on-screen keyboard on demand even on a
+  regular laptop or desktop). Keyboard editing works too (`Ctrl+Arrows`,
+  `Ctrl+Home`/`End`, `Delete`).
+- **Daily quick tiles & drawers:** Toggle **Airplane mode** directly from the
+  grid; quick-toggle your last **VPN / WireGuard** profile or open the VPN
+  drawer to pick a **Tailscale** exit node; inspect active **Bluetooth** audio
+  codecs (`LDAC`, `AAC`, `aptX HD`, `SBC`) and lock headphones to **A2DP** so
+  voice apps cannot silently degrade them to hands-free audio; or open
+  **Accessibility** for **Bedside grayscale**, **High contrast**, **Reduce
+  motion**, and **Large text** (`+3 pt`).
 - **Configurable width:** Right-click the Quick Settings pill in the top bar
   and choose **Configure Plasma Fusion Quick Settings…** to adjust the desktop
   pop-up width (`popupWidth`) between `356` and `560 px` (default `356 px`;

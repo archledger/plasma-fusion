@@ -52,6 +52,22 @@ GERMAN = {
     "Done": "Fertig",
     "Password: %1": "Passwort: %1",
     "%1%": "%1 %",
+    "Network settings…": "Netzwerkeinstellungen …",
+    "VPN connections": "VPN-Verbindungen",
+    "Tailscale exit node": "Tailscale-Ausgangsknoten",
+    "None (direct)": "Keiner (direkt)",
+    "Accessibility": "Barrierefreiheit",
+    "Bedside grayscale": "Graustufenmodus am Abend",
+    "Desaturate the screen to monochrome": "Bildschirmfarben vollständig entsättigen",
+    "High contrast": "Hoher Kontrast",
+    "Stronger borders and surface contrast": "Stärkere Rahmen und Oberflächenkontraste",
+    "Reduce motion": "Bewegungen reduzieren",
+    "Disable window and panel animations": "Fenster- und Leistenanimationen deaktivieren",
+    "Large text": "Große Schrift",
+    "Increase interface font size by 3 pt": "Schriftgröße der Oberfläche um 3 pt vergrößern",
+    "Accessibility…": "Barrierefreiheit …",
+    "Fonts…": "Schriftarten …",
+    "On-screen keyboard": "Bildschirmtastatur",
 }
 
 
@@ -88,7 +104,7 @@ import "%(ui)s/components"
 
 Item {
     id: root
-    width: 1800
+    width: 3000
     height: 1200
     property real pageWidth: metrics.windowSize(metrics.px(356)) - 32
     property bool wifiDevice: true
@@ -105,12 +121,14 @@ Item {
         property bool showClipboard: true
         property var tileOrder: ["bluetooth", "wifi"]
         property var hiddenTiles: []
+        property var addedTiles: ["accessibility", "osk"]
         property var tabletPolicy: null
         property bool tabletAvailable: false
         property bool penPresent: false
         property string audioPage: "output"
         signal closeRequested()
-        signal tileLayoutRequested(var order, var hidden)
+        signal tileLayoutRequested(var order, var hidden, var added)
+        function openSettings(kcm, args) {}
         property QtObject session: QtObject {
             readonly property bool canLock: true
             function screenshot() {}
@@ -168,8 +186,19 @@ Item {
             readonly property bool portalLaunched: false
             readonly property string portalError: ""
             readonly property string connectionError: ""
-            readonly property int vpnCount: 0
-            readonly property var vpnModel: ListModel {}
+            readonly property int vpnCount: 1
+            readonly property bool vpnActive: true
+            readonly property string vpnName: "Firmennetzwerk WireGuard SehrLangerProfilname"
+            readonly property var vpnModel: ListModel {
+                ListElement {
+                    Name: "Firmennetzwerk WireGuard SehrLangerProfilname"
+                    ConnectionPath: "/c/vpn1"
+                    DevicePath: "/d/wg0"
+                    SpecificPath: "/"
+                    ConnectionState: 2
+                    ConnectionIcon: "network-vpn"
+                }
+            }
             readonly property bool hotspotActive: root.hotspotOn
             readonly property bool hotspotReady: true
             readonly property bool hotspotStarting: false
@@ -239,6 +268,60 @@ Item {
             function setEnabled(on) {}
             function pairNew() {}
             function openSettings() {}
+        }
+        property QtObject btAudio: QtObject {
+            readonly property int revision: 0
+            function infoForDevice(ubi: string, addr: string): var {
+                return ({
+                    hasCard: true,
+                    address: "BC:A2:40:6E:1B:04",
+                    activeProfileName: "a2dp-sink-ldac",
+                    codecLabel: "LDAC",
+                    profileKind: "a2dp",
+                    isA2dp: true,
+                    isHfp: false,
+                    bestA2dpIndex: 1,
+                    canLockA2dp: true,
+                    locked: true
+                });
+            }
+            function toggleA2dpLock(ubi, addr) {}
+        }
+        property QtObject tailscale: QtObject {
+            readonly property bool available: true
+            readonly property bool busy: false
+            readonly property string activeExitNodeId: "ts1"
+            readonly property string activeExitNodeName: "frankfurt-exit-node-super-long-name"
+            readonly property bool needsOperator: true
+            readonly property string errorText: ""
+            readonly property var exitNodes: [
+                { id: "ts1", name: "frankfurt-exit-node-super-long-name", target: "100.64.0.1", online: true, active: true, location: "Frankfurt am Main, Germany" },
+                { id: "ts2", name: "zurich-office-gateway", target: "100.64.0.2", online: false, active: false, location: "Zurich, Switzerland" }
+            ]
+            function refresh() {}
+            function selectExitNode(t) {}
+        }
+        property QtObject accessibility: QtObject {
+            readonly property bool available: true
+            readonly property bool grayscaleSupported: true
+            readonly property bool grayscaleActive: true
+            readonly property bool highContrastActive: false
+            readonly property bool reduceMotionActive: false
+            readonly property bool largeTextActive: false
+            readonly property bool busy: false
+            readonly property bool anyActive: true
+            readonly property string subtitle: "Graustufen"
+            function toggleGrayscale() {}
+            function setGrayscale(on) {}
+            function setHighContrast(on) {}
+            function setReduceMotion(on) {}
+            function setLargeText(on) {}
+        }
+        property QtObject osk: QtObject {
+            readonly property bool available: true
+            readonly property bool visible: false
+            readonly property string subtitle: "Aus"
+            function toggle() {}
         }
         property QtObject night: QtObject {
             readonly property bool available: true
@@ -354,6 +437,24 @@ Item {
         metrics: metrics
         editing: root.editing
     }
+    VpnPage {
+        objectName: "fitVpn"
+        x: 1800
+        width: root.pageWidth
+        pageWidth: root.pageWidth
+        backend: backend
+        pal: pal
+        metrics: metrics
+    }
+    AccessibilityPage {
+        objectName: "fitA11y"
+        x: 2400
+        width: root.pageWidth
+        pageWidth: root.pageWidth
+        backend: backend
+        pal: pal
+        metrics: metrics
+    }
 }
 """
 
@@ -462,6 +563,8 @@ check(abs(root.property("textScale") - 1.0) < 0.01 and abs(root.property("pageWi
 fit_wifi = find(root, "fitWifi")
 fit_bt = find(root, "fitBluetooth")
 fit_main = find(root, "fitMain")
+fit_vpn = find(root, "fitVpn")
+fit_a11y = find(root, "fitA11y")
 
 # 1. Default 356 px (324 px inner column) with shipped German strings and long names.
 no_overflow(fit_wifi, "German Wi-Fi page at default 356 px width")
@@ -503,12 +606,24 @@ power_btn = next((i for i in items(fit_main) if i.isVisible() and i.property("te
 check(power_btn is not None and power_btn.mapToItem(fit_main, power_btn.width(), 0).x() <= fit_main.width() + 0.5,
       "QuickSettingsMain header Power button stays inside 324 px with 100% battery")
 
+no_overflow(fit_vpn, "German VPN & Tailscale page at default 356 px width")
+vpn_settings = button_fits(fit_vpn, "Netzwerkeinstellungen …", "VPN footer")
+if vpn_settings:
+    check(abs(vpn_settings.mapToItem(fit_vpn, vpn_settings.width(), 0).x() - fit_vpn.width()) <= 1.5,
+          "VPN footer Network settings stays flush right at 324 px")
+
+no_overflow(fit_a11y, "German Accessibility page at default 356 px width")
+a11y_settings = button_fits(fit_a11y, "Barrierefreiheit …", "Accessibility footer")
+a11y_fonts = button_fits(fit_a11y, "Schriftarten …", "Accessibility footer")
+
 # 2. Widening the pop-up (e.g. popupWidth = 480 -> 448 px inner column) unstacks both footers.
 root.setProperty("pageWidth", 448)
 QTest.qWait(120)
 no_overflow(fit_wifi, "German Wi-Fi page widened to 448 px")
 no_overflow(fit_bt, "German Bluetooth page widened to 448 px")
 no_overflow(fit_main, "QuickSettingsMain widened to 448 px")
+no_overflow(fit_vpn, "German VPN & Tailscale page widened to 448 px")
+no_overflow(fit_a11y, "German Accessibility page widened to 448 px")
 if wifi_hidden and wifi_settings:
     check(abs(wifi_hidden.mapToItem(fit_wifi, 0, 0).y() - wifi_settings.mapToItem(fit_wifi, 0, 0).y()) <= 2.0
           and wifi_hidden.mapToItem(fit_wifi, wifi_hidden.width(), 0).x() < wifi_settings.mapToItem(fit_wifi, 0, 0).x(),
@@ -557,10 +672,15 @@ if edit_reset and edit_done:
     QTest.qWait(80)
     check(edit_done.mapToItem(fit_main, 0, 0).y() > edit_reset.mapToItem(fit_main, 0, edit_reset.height()).y() - 1,
           "QuickSettingsMain edit footer stacks when width is between 1 and 2 column gaps")
+if a11y_settings and a11y_fonts:
+    root.setProperty("pageWidth", math.ceil(a11y_settings.implicitWidth() + a11y_fonts.implicitWidth() + 8))
+    QTest.qWait(80)
+    check(a11y_fonts.mapToItem(fit_a11y, 0, 0).y() > a11y_settings.mapToItem(fit_a11y, 0, a11y_settings.height()).y() - 1,
+          "Accessibility footer stacks when width is between 1 and 2 column gaps")
 
 view.close()
-del view, root, fit_wifi, fit_bt, fit_main, wifi_hidden, wifi_settings, bt_pair, bt_settings, show_pw, power_btn
-del edit_reset, edit_done
+del view, root, fit_wifi, fit_bt, fit_main, fit_vpn, fit_a11y, wifi_hidden, wifi_settings, bt_pair, bt_settings, show_pw, power_btn
+del edit_reset, edit_done, vpn_settings, a11y_settings, a11y_fonts
 gc.collect()
 
 # 5. Configurable popupWidth contract: main.xml, main.qml sharedKeys, ConfigGeneral.qml.
@@ -575,8 +695,11 @@ check(width_entry is not None
 
 main_qml = (UI / "main.qml").read_text(encoding="utf-8")
 shared_match = re.search(r"property\s+var\s+sharedKeys\s*:\s*\[([^\]]+)\]", main_qml, re.S)
-check(shared_match is not None and '"popupWidth"' in shared_match.group(1),
-      "main.qml includes popupWidth in sharedKeys so all bars stay in sync")
+check(shared_match is not None and '"popupWidth"' in shared_match.group(1)
+      and '"addedTiles"' in shared_match.group(1)
+      and '"lockedA2dpDevices"' in shared_match.group(1)
+      and '"lastVpnConnection"' in shared_match.group(1),
+      "main.qml includes popupWidth, addedTiles, lockedA2dpDevices and lastVpnConnection in sharedKeys")
 
 en_ctx = LocalizedContext({})
 cfg_view = QQuickView()

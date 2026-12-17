@@ -21,10 +21,8 @@ python3 -B "$ROOT/packages/common/tests/backdrop_glass_test.py" "$SRC"
 python3 -B "$ROOT/packages/common/tests/config_page_keys_test.py" "$SRC"
 # The Disks & Devices list, power mode, Do Not Disturb, notification card, timed Keep awake,
 # hidden tray item, clipboard sheet, local snippets, tile order, openRequest, shared settings,
-# network status and captive-portal logic (contents/code/devices.js, power.js, dnd.js,
-# notifications.js, keepawake.js, tray.js, clipboard.js, snippets.js, tiles.js, requests.js,
-# shared.js, network.js and portal.js; the tests are not installed), when node is installed (the
-# package build has none).
+# network status, captive-portal, Bluetooth audio, Tailscale and accessibility logic
+# (the tests are not installed), when node is installed (the package build has none).
 if command -v node >/dev/null 2>&1; then
   node "$SRC/tests/devices.test.js" >/dev/null
   node "$SRC/tests/power.test.js" >/dev/null
@@ -40,11 +38,14 @@ if command -v node >/dev/null 2>&1; then
   node "$SRC/tests/sheet.test.js" >/dev/null
   node "$SRC/tests/network.test.js" >/dev/null
   node "$SRC/tests/portal.test.js" >/dev/null
+  node "$SRC/tests/bluetooth-audio.test.js" >/dev/null
+  node "$SRC/tests/tailscale.test.js" >/dev/null
+  node "$SRC/tests/accessibility.test.js" >/dev/null
 fi
 
 rm -rf "$DEST"
 mkdir -p "$DEST"
-cp -r "$SRC/metadata.json" "$SRC/contents" "$DEST/"
+cp -R "$SRC/metadata.json" "$SRC/contents" "$DEST/"
 bash "$ROOT/tools/build-lib/shared-qml.sh" install "$SRC" "$DEST/contents/ui/components"
 # The settings writer's command (docs/parts/config-write.md; an import a QML engine only fails on at
 # run time).

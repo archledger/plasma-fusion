@@ -61,6 +61,7 @@ ColumnLayout {
         }
     }
     property bool chargeChoicesOpen: false
+    property bool tabletModeChoicesOpen: false
 
     spacing: metrics.px(14)
 
@@ -277,7 +278,7 @@ ColumnLayout {
         }
         IconButton {
             objectName: "tabletRow-keyboard"
-            visible: page.tabletPolicy ? page.tabletPolicy.oskAvailable : false
+            visible: page.tabletPolicy ? page.tabletPolicy.oskCanToggle : false
             pal: page.pal
             size: 44
             iconPath: Icons.keyboard
@@ -555,20 +556,35 @@ ColumnLayout {
     }
 
     // ---------------------------------------------------------------- tiles
-    // The order and the hidden tiles come from the widget's settings (contents/code/tiles.js, the
-    // same in every quick settings widget); the tiles shown only when they apply keep their
-    // conditions here: a hidden tile never shows, a shown one only while its condition holds.
+    // The order, hidden tiles and added opt-in tiles come from the widget's settings
+    // (contents/code/tiles.js, the same in every quick settings widget); the tiles shown only when
+    // they apply keep their conditions here: a hidden tile never shows, a shown one only while its
+    // condition holds.
     property var tileConditions: ({
+        "airplane": !!page.backend.net.airplaneAvailable,
+        "vpn": page.backend.net.vpnCount > 0 || Boolean(page.backend.tailscale && page.backend.tailscale.available),
         "devices": page.backend.devices.count > 0,
         "hotspot": !!page.backend.net.wifiDevice,
         "chargelimit": !!page.backend.charge.present,
-        "tabletmode": !!page.tabletPolicy && (page.backend.tabletAvailable || page.tabletPolicy.tabletModeSetting !== "auto")
+        "tabletmode": !!page.tabletPolicy,
+        "accessibility": true,
+        "osk": Boolean(page.backend.osk && page.backend.osk.available)
     })
+    // Default-hidden opt-in tiles: always Accessibility and On-screen keyboard, plus Tablet mode on
+    // non-convertibles while TabletMode is still "auto" (always addable in Edit Mode).
+    readonly property var defaultHiddenTiles: {
+        const list = Tiles.DEFAULT_HIDDEN.slice();
+        if (!page.backend.tabletAvailable && (!page.tabletPolicy || page.tabletPolicy.tabletModeSetting === "auto")) {
+            list.push("tabletmode");
+        }
+        return list;
+    }
     readonly property var tileOrder: Tiles.merge(page.backend.tileOrder)
     readonly property var hiddenTiles: Tiles.known(page.backend.hiddenTiles)
-    readonly property var shownTiles: Tiles.shown(tileOrder, hiddenTiles, tileConditions)
-    // The edit mode's tray: hidden tiles that could show now.
-    readonly property var trayTiles: Tiles.addable(tileOrder, hiddenTiles, tileConditions)
+    readonly property var addedTiles: Tiles.known(page.backend.addedTiles)
+    readonly property var shownTiles: Tiles.shown(tileOrder, hiddenTiles, tileConditions, addedTiles, defaultHiddenTiles)
+    // The edit mode's tray: hidden and default-hidden tiles that could show now.
+    readonly property var trayTiles: Tiles.addable(tileOrder, hiddenTiles, tileConditions, addedTiles, defaultHiddenTiles)
 
     // ---- Edit mode. Every change is written at once (Done only leaves the mode), so closing the
     // sheet keeps it and the other screens' widgets follow; the mode ends when the sheet closes or
@@ -588,6 +604,7 @@ ColumnLayout {
         dragOrder = null;
         dndChoicesOpen = false;
         chargeChoicesOpen = false;
+        tabletModeChoicesOpen = false;
         if (!on) {
             // Back on the pencil, which stays where Done goes away.
             (tabletRow.visible ? tabletEditButton : editButton).forceActiveFocus(keyboard ? Qt.TabFocusReason : Qt.OtherFocusReason);
@@ -600,6 +617,7 @@ ColumnLayout {
                 page.editing = false;
                 page.dndChoicesOpen = false;
                 page.chargeChoicesOpen = false;
+                page.tabletModeChoicesOpen = false;
             }
         }
         function onPageChanged() {
@@ -607,35 +625,39 @@ ColumnLayout {
                 page.editing = false;
                 page.dndChoicesOpen = false;
                 page.chargeChoicesOpen = false;
+                page.tabletModeChoicesOpen = false;
             }
         }
     }
-    // The order and hidden tiles go to the widget's settings (main.qml). A hide or an add back keeps
-    // the stored order as it is (empty stays the default order, which later releases extend).
-    function writeTiles(order: var, hidden: var): void {
-        page.backend.tileLayoutRequested(Tiles.list(order), Tiles.list(hidden));
+    // The order, hidden tiles and added opt-in tiles go to the widget's settings (main.qml). A hide
+    // or an add back keeps the stored order as it is (empty stays the default order, which later
+    // releases extend).
+    function writeTiles(order: var, hidden: var, added: var): void {
+        page.backend.tileLayoutRequested(Tiles.list(order), Tiles.list(hidden), Tiles.list(added));
     }
     function arrangeShown(next: var): void {
         if (!Tiles.same(next, shownTiles)) {
-            writeTiles(Tiles.arrange(tileOrder, shownTiles, next), hiddenTiles);
+            writeTiles(Tiles.arrange(tileOrder, shownTiles, next), hiddenTiles, addedTiles);
         }
     }
     function hideTile(id: string): void {
         const at = shownTiles.indexOf(id);
         const hadFocus = tileById(id) !== null && tileById(id).editButton.activeFocus;
-        writeTiles(page.backend.tileOrder, Tiles.setHidden(hiddenTiles, id, true));
+        const next = Tiles.setTileVisibility(hiddenTiles, addedTiles, id, false, defaultHiddenTiles);
+        writeTiles(page.backend.tileOrder, next.hidden, next.added);
         if (hadFocus) {
             // The focus stays in the grid: the tile now in its place, else the one before, else the
             // tray's first tile.
             Qt.callLater(() => {
-                const next = page.shownTiles[Math.min(at, page.shownTiles.length - 1)];
-                const target = next ? page.tileById(next).editButton : (trayButtons.itemAt(0) ?? editDone);
+                const nextId = page.shownTiles[Math.min(at, page.shownTiles.length - 1)];
+                const target = nextId ? page.tileById(nextId).editButton : (trayButtons.itemAt(0) ?? editDone);
                 target.forceActiveFocus(Qt.TabFocusReason);
             });
         }
     }
     function showTile(id: string, fromKeyboard: bool): void {
-        writeTiles(page.backend.tileOrder, Tiles.setHidden(hiddenTiles, id, false));
+        const next = Tiles.setTileVisibility(hiddenTiles, addedTiles, id, true, defaultHiddenTiles);
+        writeTiles(page.backend.tileOrder, next.hidden, next.added);
         if (fromKeyboard) {
             Qt.callLater(() => {
                 const tile = page.tileById(id);
@@ -646,7 +668,7 @@ ColumnLayout {
         }
     }
     function resetTiles(): void {
-        writeTiles([], []);
+        writeTiles([], [], []);
     }
     function tileById(id: string): var {
         for (const child of tileGrid.children) {
@@ -874,6 +896,8 @@ ColumnLayout {
             toolTip: page.backend.dnd.description
             onToggled: page.backend.dnd.toggle()
             onDetailsRequested: {
+                page.chargeChoicesOpen = false;
+                page.tabletModeChoicesOpen = false;
                 page.dndChoicesOpen = !page.dndChoicesOpen;
                 // From the keyboard, focus goes to the first choice (the choices open below the
                 // whole grid, out of sight of the chevron's tab order).
@@ -950,6 +974,72 @@ ColumnLayout {
             onDetailsRequested: page.openPage("power", keepAwakeTile.detailsButton)
             id: keepAwakeTile
         }
+        // Airplane mode: fills row 4 beside Keep awake whenever a Wi-Fi or mobile radio exists;
+        // delegates to Backend.net.setAirplaneMode() so radio state survives restarts and BlueZ
+        // adapters restore cleanly.
+        Tile {
+            id: airplaneTile
+            objectName: "tile-airplane"
+            tileId: "airplane"
+            arrangement: page.arrangement
+            Layout.fillWidth: true
+            pal: page.pal
+            metrics: page.metrics
+            title: i18nc("@title tile", "Airplane mode")
+            subtitle: page.backend.net.airplaneSubtitle !== undefined
+                ? page.backend.net.airplaneSubtitle
+                : (page.backend.net.airplane ? i18nc("@info:status Airplane mode", "On")
+                                             : i18nc("@info:status Airplane mode", "Off"))
+            iconPath: Icons.airplane
+            checked: page.backend.net.airplane
+            available: page.backend.net.airplaneAvailable && !Boolean(page.backend.net.airplaneSwitching)
+            enabled: available || page.editing
+            toolTip: checked ? i18nc("@info:tooltip", "Click to turn radios back on")
+                             : i18nc("@info:tooltip", "Turns off Wi‑Fi and Bluetooth")
+            onToggled: page.backend.net.setAirplaneMode(!page.backend.net.airplane)
+        }
+        // VPN, WireGuard & Tailscale exit node: body quick-toggles the active or last-used NM VPN
+        // (or clears an active Tailscale exit node); chevron opens the interactive VPN drawer.
+        Tile {
+            id: vpnTile
+            objectName: "tile-vpn"
+            tileId: "vpn"
+            arrangement: page.arrangement
+            Layout.fillWidth: true
+            pal: page.pal
+            metrics: page.metrics
+            title: i18nc("@title tile", "VPN")
+            subtitle: {
+                if (page.backend.net.vpnActive) {
+                    return page.backend.net.vpnName || i18nc("@info:status VPN", "Connected");
+                }
+                if (page.backend.tailscale && page.backend.tailscale.activeExitNodeName) {
+                    return page.backend.tailscale.activeExitNodeName;
+                }
+                return i18nc("@info:status VPN", "Off");
+            }
+            iconPath: Icons.shield
+            checked: Boolean(page.backend.net.vpnActive)
+                || Boolean(page.backend.tailscale && page.backend.tailscale.activeExitNodeId !== "")
+            available: page.backend.net.vpnCount > 0 || Boolean(page.backend.tailscale && page.backend.tailscale.available)
+            hasDetails: true
+            detailsText: i18nc("@action:button", "Show VPN and Tailscale options")
+            toolTip: checked ? i18nc("@info:tooltip", "Click to disconnect VPN")
+                             : i18nc("@info:tooltip", "Click to connect last VPN or open VPN options")
+            onToggled: {
+                if (page.backend.net.vpnCount > 0 && typeof page.backend.net.quickToggleVpn === "function") {
+                    if (page.backend.net.quickToggleVpn()) {
+                        return;
+                    }
+                }
+                if (page.backend.tailscale && page.backend.tailscale.activeExitNodeId !== "") {
+                    page.backend.tailscale.selectExitNode("");
+                    return;
+                }
+                page.openPage("vpn", vpnTile.mainButton);
+            }
+            onDetailsRequested: page.openPage("vpn", vpnTile.detailsButton)
+        }
         // Disks & Devices (stock tray item): shown while a removable device is connected; accent
         // while one of them is mounted. The body and the chevron open the device list.
         Tile {
@@ -1018,11 +1108,17 @@ ColumnLayout {
                      ? i18nc("@info:tooltip", "TLP sets the charge limit on this computer (/etc/tlp.conf, /etc/tlp.d)")
                      : i18nc("@info:tooltip", "Click to limit charging to keep the battery healthy")
             onToggled: page.backend.charge.toggle()
-            onDetailsRequested: page.chargeChoicesOpen = !page.chargeChoicesOpen
+            onDetailsRequested: {
+                page.dndChoicesOpen = false;
+                page.tabletModeChoicesOpen = false;
+                page.chargeChoicesOpen = !page.chargeChoicesOpen;
+            }
         }
-        // Tablet mode Auto / On / Off (TABLET 3.2): shown where the posture can change by itself,
-        // or when it is not automatic.
+        // Tablet mode Auto / On / Off (TABLET 3.2): automatic on convertibles or when overridden,
+        // and always addable in Edit Mode on desktops/laptops. Body cycles; chevron offers direct
+        // Auto / On / Off choices.
         Tile {
+            id: tabletModeTile
             objectName: "tile-tabletmode"
             tileId: "tabletmode"
             arrangement: page.arrangement
@@ -1042,8 +1138,82 @@ ColumnLayout {
             }
             iconPath: Icons.tablet
             checked: page.tabletPolicy ? page.tabletPolicy.tabletModeSetting === "on" : false
+            hasDetails: page.tabletPolicy !== null
+            detailsText: i18nc("@action:button", "Tablet mode options")
             toolTip: i18nc("@info:tooltip", "Click to switch between Automatic, On and Off")
-            onToggled: page.tabletPolicy.cycleTabletMode()
+            onToggled: {
+                if (page.tabletPolicy) {
+                    page.tabletPolicy.cycleTabletMode();
+                }
+            }
+            onDetailsRequested: {
+                page.dndChoicesOpen = false;
+                page.chargeChoicesOpen = false;
+                page.tabletModeChoicesOpen = !page.tabletModeChoicesOpen;
+                if (page.tabletModeChoicesOpen && detailsButton.visualFocus) {
+                    Qt.callLater(() => {
+                        const first = tabletModeChoiceButtons.itemAt(0);
+                        if (first) {
+                            first.forceActiveFocus(Qt.TabFocusReason);
+                        }
+                    });
+                }
+            }
+        }
+        // Accessibility & Bedside grayscale (opt-in via Edit Mode): body toggles Bedside grayscale
+        // when KWin supports it (else opens the drawer); chevron opens all four accessibility
+        // switches.
+        Tile {
+            id: accessibilityTile
+            objectName: "tile-accessibility"
+            tileId: "accessibility"
+            arrangement: page.arrangement
+            Layout.fillWidth: true
+            pal: page.pal
+            metrics: page.metrics
+            title: i18nc("@title tile", "Accessibility")
+            subtitle: page.backend.accessibility ? page.backend.accessibility.subtitle
+                                                 : i18nc("@info:status Accessibility", "Off")
+            iconPath: Icons.accessibility
+            checked: Boolean(page.backend.accessibility && page.backend.accessibility.anyActive)
+            hasDetails: true
+            detailsText: i18nc("@action:button", "Show accessibility options")
+            toolTip: Boolean(page.backend.accessibility && page.backend.accessibility.grayscaleSupported)
+                ? i18nc("@info:tooltip", "Click to toggle Bedside grayscale, or use chevron for accessibility options")
+                : i18nc("@info:tooltip", "Open accessibility options")
+            onToggled: {
+                if (page.backend.accessibility && page.backend.accessibility.grayscaleSupported) {
+                    page.backend.accessibility.toggleGrayscale();
+                } else {
+                    page.openPage("accessibility", accessibilityTile.mainButton);
+                }
+            }
+            onDetailsRequested: page.openPage("accessibility", accessibilityTile.detailsButton)
+        }
+        // Manual on-demand On-screen keyboard toggle (opt-in via Edit Mode): brings up
+        // plasma-keyboard on demand even in laptop posture without popping KWin's mode OSD.
+        Tile {
+            id: oskTile
+            objectName: "tile-osk"
+            tileId: "osk"
+            arrangement: page.arrangement
+            Layout.fillWidth: true
+            pal: page.pal
+            metrics: page.metrics
+            title: i18nc("@title tile", "On-screen keyboard")
+            subtitle: page.backend.osk ? page.backend.osk.subtitle
+                                       : i18nc("@info:status On-screen keyboard", "Off")
+            iconPath: Icons.keyboard
+            checked: Boolean(page.backend.osk && page.backend.osk.visible)
+            available: Boolean(page.backend.osk && page.backend.osk.available)
+            enabled: available || page.editing
+            toolTip: checked ? i18nc("@info:tooltip", "Hide the on-screen keyboard")
+                             : i18nc("@info:tooltip", "Show the on-screen keyboard")
+            onToggled: {
+                if (page.backend.osk) {
+                    page.backend.osk.toggle();
+                }
+            }
         }
     }
 
@@ -1148,7 +1318,7 @@ ColumnLayout {
                 metrics: page.metrics
                 implicitHeight: page.pal.touch ? 44 : page.metrics.px(30)
                 fontSize: 12.5
-                enabled: !Tiles.isDefault(page.backend.tileOrder, page.backend.hiddenTiles)
+                enabled: !Tiles.isDefault(page.backend.tileOrder, page.backend.hiddenTiles, page.backend.addedTiles)
                 text: i18nc("@action:button the tiles' order and set", "Reset to defaults")
                 onClicked: page.resetTiles()
             }
@@ -1285,6 +1455,44 @@ ColumnLayout {
                         break;
                     }
                     page.chargeChoicesOpen = false;
+                }
+            }
+        }
+    }
+
+    // Tablet mode choices (Automatic / On / Off).
+    Flow {
+        id: tabletModeChoices
+        objectName: "tabletModeChoices"
+        Layout.fillWidth: true
+        visible: page.tabletModeChoicesOpen && page.tabletPolicy !== null && !page.editing
+        spacing: page.metrics.px(8)
+
+        Repeater {
+            id: tabletModeChoiceButtons
+            model: [
+                { "id": "auto", "text": i18nc("@action:button tablet mode", "Automatic") },
+                { "id": "on", "text": i18nc("@action:button tablet mode", "Force tablet mode") },
+                { "id": "off", "text": i18nc("@action:button tablet mode", "Force desktop mode") }
+            ]
+            delegate: TextButton {
+                required property var modelData
+                objectName: "tabletmode-" + modelData.id
+                pal: page.pal
+                metrics: page.metrics
+                radius: height / 2
+                primary: page.tabletPolicy !== null && page.tabletPolicy.tabletModeSetting === modelData.id
+                implicitHeight: page.pal.touch ? 44 : page.metrics.px(30)
+                fontSize: 12.5
+                text: modelData.text
+                onClicked: {
+                    if (page.tabletPolicy) {
+                        page.tabletPolicy.setTabletMode(modelData.id);
+                    }
+                    page.tabletModeChoicesOpen = false;
+                    if (visualFocus) {
+                        tabletModeTile.detailsButton.forceActiveFocus(Qt.TabFocusReason);
+                    }
                 }
             }
         }

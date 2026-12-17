@@ -83,6 +83,7 @@ Item {
     // The widget's settings keys and how often the page wrote them.
     property var tileOrder: []
     property var hiddenTiles: []
+    property var addedTiles: []
     property int writes: 0
     // Tablet posture's sizes, as main.qml sets them on the palette.
     property bool tablet: false
@@ -96,9 +97,11 @@ Item {
         leader: false
         tileOrder: root.tileOrder
         hiddenTiles: root.hiddenTiles
-        onTileLayoutRequested: (order, hidden) => {
+        addedTiles: root.addedTiles
+        onTileLayoutRequested: (order, hidden, added) => {
             root.tileOrder = order;
             root.hiddenTiles = hidden;
+            root.addedTiles = added;
             root.writes++;
         }
     }
@@ -120,7 +123,7 @@ Item {
         pal: backend.pal
         metrics: metrics
         // The conditional tiles' conditions are the test's (the private bus has no device).
-        tileConditions: ({ "devices": false, "hotspot": false, "chargelimit": false, "tabletmode": false })
+        tileConditions: ({ "airplane": false, "vpn": false, "devices": false, "hotspot": false, "chargelimit": false, "tabletmode": false, "accessibility": false, "osk": false })
     }
 }
 """
@@ -217,12 +220,18 @@ def shown():
 
 
 def stored():
-    """The two settings keys as lists."""
+    """The tile settings keys as lists."""
     def value(name):
         v = root.property(name)
         v = v.toVariant() if hasattr(v, "toVariant") else v
         return [str(x) for x in (v or [])]
     return value("tileOrder"), value("hiddenTiles")
+
+
+def stored_added():
+    v = root.property("addedTiles")
+    v = v.toVariant() if hasattr(v, "toVariant") else v
+    return [str(x) for x in (v or [])]
 
 
 def focused():
@@ -290,12 +299,16 @@ root.setProperty("tileOrder", [])
 QTest.qWait(100)
 
 # ---- Conditional tiles keep their conditions
-page.setProperty("tileConditions", {"devices": True, "hotspot": False, "chargelimit": False, "tabletmode": False})
+NO_COND = {"airplane": False, "vpn": False, "devices": False, "hotspot": False, "chargelimit": False, "tabletmode": False, "accessibility": False, "osk": False}
+page.setProperty("tileConditions", dict(NO_COND, devices=True))
 QTest.qWait(100)
 check(shown() == DEFAULT + ["devices"], "Disks & Devices shows while its condition holds, at its place")
-page.setProperty("tileConditions", {"devices": False, "hotspot": False, "chargelimit": False, "tabletmode": False})
+page.setProperty("tileConditions", dict(NO_COND, airplane=True, vpn=True))
 QTest.qWait(100)
-check("devices" not in shown(), "and not while it does not")
+check(shown() == DEFAULT + ["airplane", "vpn"], "Airplane mode fills slot 8 after Keep awake, followed by VPN when active")
+page.setProperty("tileConditions", NO_COND)
+QTest.qWait(100)
+check("devices" not in shown() and "airplane" not in shown() and "vpn" not in shown(), "and not while they do not apply")
 
 # ---- Edit mode
 click(pencil)
@@ -315,7 +328,7 @@ writes = root.property("writes")
 drag(find("edit-darkstyle"), centre(find("tile-wifi")))
 check(shown()[:2] == ["darkstyle", "wifi"], "a mouse drag moves Dark style first (%s)" % shown())
 order, hidden = stored()
-check(order[:2] == ["darkstyle", "wifi"] and len(order) == 11 and root.property("writes") == writes + 1,
+check(order[:2] == ["darkstyle", "wifi"] and len(order) == 15 and root.property("writes") == writes + 1,
       "the full order is written once, when the tile is let go")
 check(find("editReset").isEnabled(), "Reset is offered once the order is the user's")
 
@@ -375,15 +388,15 @@ check("nightlight" in shown() and stored()[1] == ["bluetooth"] and stored()[0] =
       "adding Night light back shows it at its place in the order")
 
 # A hidden conditional tile never shows; the tray offers it only while it applies.
-page.setProperty("tileConditions", {"devices": True, "hotspot": False, "chargelimit": False, "tabletmode": False})
+page.setProperty("tileConditions", dict(NO_COND, devices=True))
 QTest.qWait(100)
 check("devices" in shown(), "Disks & Devices appears in edit mode while it applies")
 click(find("remove-devices"))
 check("devices" not in shown() and find("add-devices") is not None, "removed, it waits in the tray")
-page.setProperty("tileConditions", {"devices": False, "hotspot": False, "chargelimit": False, "tabletmode": False})
+page.setProperty("tileConditions", NO_COND)
 QTest.qWait(100)
 check(find("add-devices") is None and "devices" not in shown(), "while it does not apply it is neither in the grid nor the tray")
-page.setProperty("tileConditions", {"devices": True, "hotspot": False, "chargelimit": False, "tabletmode": False})
+page.setProperty("tileConditions", dict(NO_COND, devices=True))
 QTest.qWait(100)
 check("devices" not in shown(), "hidden, it stays out of the grid when it applies again")
 
@@ -407,12 +420,36 @@ check(not page.property("editing"), "closing the sheet ends edit mode")
 # Reset to defaults.
 click(pencil)
 click(find("editReset"))
-check(stored() == ([], []) and shown() == DEFAULT + ["devices"] and not find("editReset").isEnabled(),
-      "Reset to defaults clears both keys: the default order, every tile")
+check(stored() == ([], []) and stored_added() == [] and shown() == DEFAULT + ["devices"] and not find("editReset").isEnabled(),
+      "Reset to defaults clears tileOrder, hiddenTiles and addedTiles: the default order, every tile")
+# Default-hidden opt-in tiles (Accessibility, Tablet mode on non-convertibles): wait in tray until added.
+page.setProperty("tileConditions", dict(NO_COND, accessibility=True, tabletmode=True))
+QTest.qWait(100)
+check("accessibility" not in shown() and "tabletmode" not in shown()
+      and find("add-accessibility") is not None and find("add-tabletmode") is not None,
+      "Accessibility and desktop Tablet mode stay out of the default grid and appear in the edit tray")
+click(find("add-accessibility"))
+check("accessibility" in shown() and stored_added() == ["accessibility"] and stored()[1] == [] and find("editReset").isEnabled(),
+      "adding Accessibility shows it in the grid and records it in addedTiles")
+click(find("remove-accessibility"))
+check("accessibility" not in shown() and stored_added() == [] and stored()[1] == [] and not find("editReset").isEnabled(),
+      "removing Accessibility drops it from addedTiles cleanly back to defaults")
+click(find("add-tabletmode"))
+check("tabletmode" in shown() and stored_added() == ["tabletmode"],
+      "adding Tablet mode on a non-convertible puts it in the grid")
+click(find("editDone"))
+tm_chevron = find("tile-tabletmode").childItems()[2]
+click(tm_chevron)
+check(page.property("tabletModeChoicesOpen") and find("tabletmode-auto") is not None
+      and find("tabletmode-on") is not None and find("tabletmode-off") is not None,
+      "Tablet mode chevron opens inline Automatic / Force tablet / Force desktop choices")
+click(pencil)
+check(not page.property("tabletModeChoicesOpen"), "edit mode closes Tablet mode choices")
+click(find("editReset"))
 click(find("editDone"))
 
 # A USB stick plugged in during a drag: Disks & Devices keeps its place and no tile is written twice.
-NO_DEVICES = {"devices": False, "hotspot": False, "chargelimit": False, "tabletmode": False}
+NO_DEVICES = dict(NO_COND)
 page.setProperty("tileConditions", NO_DEVICES)
 root.setProperty("tileOrder", ["devices"] + DEFAULT)
 QTest.qWait(100)
