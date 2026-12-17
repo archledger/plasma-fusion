@@ -127,18 +127,18 @@ bool PlasmaFusionKcm::State::operator==(const State &other) const
 {
     return style == other.style && sameAccent(other) && buttonStyle == other.buttonStyle && fusionDecoration == other.fusionDecoration
         && magnify == other.magnify && globalMenu == other.globalMenu && hotCorner == other.hotCorner && snapTrigger == other.snapTrigger
-        && glass == other.glass && highContrast == other.highContrast && reduceMotion == other.reduceMotion && everyScreen == other.everyScreen
-        && everyDock == other.everyDock && dndBehavior == other.dndBehavior && lighterOnCritical == other.lighterOnCritical
-        && fileContentIndexing == other.fileContentIndexing && iconsMode == other.iconsMode && lockNotifications == other.lockNotifications
-        && lockNotificationSummaries == other.lockNotificationSummaries && tabletMode == other.tabletMode && tabletApps == other.tabletApps
-        && tabletDock == other.tabletDock && edgeLeft == other.edgeLeft && edgeRight == other.edgeRight && magnifiedSize == other.magnifiedSize
-        && dockSize == other.dockSize && dockPosition == other.dockPosition && groupWindows == other.groupWindows && solidTopBar == other.solidTopBar
-        && topBarAutoHide == other.topBarAutoHide && systemMeters == other.systemMeters && desktopIcons == other.desktopIcons && iconSize == other.iconSize
-        && keyboardPolicy == other.keyboardPolicy && quickSettingsWidth == other.quickSettingsWidth && homeIndicator == other.homeIndicator
-        && launcherRecentFiles == other.launcherRecentFiles && launcherRecentApps == other.launcherRecentApps && launcherPlaces == other.launcherPlaces
-        && gestureSwipeUp == other.gestureSwipeUp && gestureSwipeDown == other.gestureSwipeDown && gestureSwipeLeft == other.gestureSwipeLeft
-        && gestureSwipeRight == other.gestureSwipeRight && gesturePinchIn == other.gesturePinchIn && gesturePinchOut == other.gesturePinchOut
-        && desktopsInOneRow == other.desktopsInOneRow;
+        && tilingShortcutPreset == other.tilingShortcutPreset && glass == other.glass && highContrast == other.highContrast
+        && reduceMotion == other.reduceMotion && everyScreen == other.everyScreen && everyDock == other.everyDock && dndBehavior == other.dndBehavior
+        && lighterOnCritical == other.lighterOnCritical && fileContentIndexing == other.fileContentIndexing && iconsMode == other.iconsMode
+        && lockNotifications == other.lockNotifications && lockNotificationSummaries == other.lockNotificationSummaries && tabletMode == other.tabletMode
+        && tabletApps == other.tabletApps && tabletDock == other.tabletDock && edgeLeft == other.edgeLeft && edgeRight == other.edgeRight
+        && magnifiedSize == other.magnifiedSize && dockSize == other.dockSize && dockPosition == other.dockPosition && groupWindows == other.groupWindows
+        && solidTopBar == other.solidTopBar && topBarAutoHide == other.topBarAutoHide && systemMeters == other.systemMeters
+        && desktopIcons == other.desktopIcons && iconSize == other.iconSize && keyboardPolicy == other.keyboardPolicy
+        && quickSettingsWidth == other.quickSettingsWidth && homeIndicator == other.homeIndicator && launcherRecentFiles == other.launcherRecentFiles
+        && launcherRecentApps == other.launcherRecentApps && launcherPlaces == other.launcherPlaces && gestureSwipeUp == other.gestureSwipeUp
+        && gestureSwipeDown == other.gestureSwipeDown && gestureSwipeLeft == other.gestureSwipeLeft && gestureSwipeRight == other.gestureSwipeRight
+        && gesturePinchIn == other.gesturePinchIn && gesturePinchOut == other.gesturePinchOut && desktopsInOneRow == other.desktopsInOneRow;
 }
 
 PlasmaFusionKcm::PlasmaFusionKcm(QObject *parent, const KPluginMetaData &metaData)
@@ -435,6 +435,27 @@ void PlasmaFusionKcm::setSnapTrigger(int value)
     if (value == SnapHold || value == SnapHover) {
         setField(&State::snapTrigger, value);
     }
+}
+
+int PlasmaFusionKcm::tilingShortcutPreset() const
+{
+    return m_current.tilingShortcutPreset;
+}
+
+void PlasmaFusionKcm::setTilingShortcutPreset(int value)
+{
+    if (value < TilingPresetOff || value > TilingPresetArrows) {
+        return;
+    }
+    if (value != TilingPresetOff && !m_dynamicTilingAvailable) {
+        return;
+    }
+    setField(&State::tilingShortcutPreset, value);
+}
+
+QString PlasmaFusionKcm::tilingShortcutNote() const
+{
+    return m_tilingShortcutNote;
 }
 
 int PlasmaFusionKcm::glass() const
@@ -963,6 +984,11 @@ bool PlasmaFusionKcm::snapScriptOn() const
     return m_snapScriptOn;
 }
 
+bool PlasmaFusionKcm::dynamicTilingAvailable() const
+{
+    return m_dynamicTilingAvailable;
+}
+
 bool PlasmaFusionKcm::fusionLookAndFeel() const
 {
     return m_saved.style != OtherStyle;
@@ -1111,12 +1137,17 @@ void PlasmaFusionKcm::updateEnvironment()
     // does ("0", "false" and empty do not), and by its EnabledByDefault when the entry is missing
     // (KWin 6.7.5 Scripting::queryScriptsToLoad): false for the snap script (its metadata.json).
     const bool snapOn = QVariant(KConfigGroup(kwin, u"Plugins"_s).readEntry("plasmafusion-snapEnabled", QString())).toBool();
+    const bool fullProfile = !QStandardPaths::locate(QStandardPaths::GenericDataLocation, s_fullProfileMarker).isEmpty();
+    const bool dynamicTiling = fullProfile || m_kwinTilingShortcutsRegistered;
 
-    if (highContrast != m_highContrastAvailable || previous != m_previousDesktopAvailable || critical != m_powerCritical || snapOn != m_snapScriptOn) {
+    m_fullProfileMarkerPresent = fullProfile;
+    if (highContrast != m_highContrastAvailable || previous != m_previousDesktopAvailable || critical != m_powerCritical || snapOn != m_snapScriptOn
+        || dynamicTiling != m_dynamicTilingAvailable) {
         m_highContrastAvailable = highContrast;
         m_previousDesktopAvailable = previous;
         m_powerCritical = critical;
         m_snapScriptOn = snapOn;
+        m_dynamicTilingAvailable = dynamicTiling;
         Q_EMIT environmentChanged();
     }
 
@@ -1149,6 +1180,25 @@ void PlasmaFusionKcm::requestTabletState()
         m_tabletModeAvailable = properties.value(u"tabletModeAvailable"_s).toBool();
         m_tabletModeActive = properties.value(u"tabletMode"_s).toBool();
         Q_EMIT environmentChanged();
+    });
+}
+
+void PlasmaFusionKcm::requestTilingShortcutState()
+{
+    const QDBusMessage message =
+        QDBusMessage::createMethodCall(u"org.kde.kglobalaccel"_s, u"/component/kwin"_s, u"org.kde.kglobalaccel.Component"_s, u"shortcutNames"_s);
+    const QDBusPendingCall call = QDBusConnection::sessionBus().asyncCall(message, s_dbusTimeout);
+    auto *watcher = new QDBusPendingCallWatcher(call, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *watcher) {
+        const QDBusPendingReply<QStringList> reply = *watcher;
+        watcher->deleteLater();
+        const bool advertised = !reply.isError() && reply.value().contains(s_tileWorkspaceAction);
+        const bool dynamicTiling = m_fullProfileMarkerPresent || advertised;
+        m_kwinTilingShortcutsRegistered = advertised;
+        if (dynamicTiling != m_dynamicTilingAvailable) {
+            m_dynamicTilingAvailable = dynamicTiling;
+            Q_EMIT environmentChanged();
+        }
     });
 }
 
@@ -1253,13 +1303,14 @@ void PlasmaFusionKcm::loadConfigState(State &state) const
     const QList<int> borders = KConfigGroup(kwin, u"Effect-overview"_s).readEntry("BorderActivate", QList<int>{s_hotCornerOn});
     state.hotCorner = borders.contains(s_hotCornerOn);
 
-    // Glass, top bars, battery, app icons (plasmafusionrc)
+    // Glass, top bars, battery, app icons, tiling shortcut preset (plasmafusionrc)
     state.glass = glassFromName(KConfigGroup(fusion, u"Effects"_s).readEntry("Glass", QString()));
     state.everyScreen = KConfigGroup(fusion, u"TopBar"_s).readEntry("EveryScreen", true);
     state.everyDock = KConfigGroup(fusion, u"Dock"_s).readEntry("EveryScreen", false);
     state.lighterOnCritical = KConfigGroup(fusion, u"Power"_s).readEntry("LighterOnCritical", true);
     // The app-icons service treats anything but "designs" as familiar (docs/parts/app-icons.md).
     state.iconsMode = KConfigGroup(fusion, u"Icons"_s).readEntry("AppIcons", QString()) == u"designs"_s ? IconsDesigned : IconsFamiliar;
+    state.tilingShortcutPreset = tilingPresetFromName(KConfigGroup(fusion, s_shortcutsConfigGroup).readEntry(s_tilingPresetKey, QString()));
 
     // Lock screen notification privacy (the two lock shell keys no Plasma page shows; the lock
     // shell's own defaults are true and false, docs/parts/lockscreen.md).
@@ -1307,6 +1358,7 @@ void PlasmaFusionKcm::copyConfigState(const State &from, State &to) const
     to.fusionDecoration = from.fusionDecoration;
     to.hotCorner = from.hotCorner;
     to.snapTrigger = from.snapTrigger;
+    to.tilingShortcutPreset = from.tilingShortcutPreset;
     to.glass = from.glass;
     to.highContrast = from.highContrast;
     to.reduceMotion = from.reduceMotion;
@@ -1336,6 +1388,7 @@ void PlasmaFusionKcm::load()
 {
     KQuickManagedConfigModule::load();
     setErrorText(QString());
+    m_tilingShortcutNote.clear();
     updateDecorationInstalled();
     updateEnvironment();
 
@@ -1351,6 +1404,7 @@ void PlasmaFusionKcm::load()
     settingsChanged();
     requestShellState();
     requestTabletState();
+    requestTilingShortcutState();
 }
 
 void PlasmaFusionKcm::requestWallpaperColor()
@@ -1449,6 +1503,7 @@ void PlasmaFusionKcm::onConfigChanged(const KConfigGroup &group, const QByteArra
         u"Desktops"_s,
         u"Gestures"_s,
         u"Plugins"_s,
+        s_shortcutsConfigGroup,
     };
     if (watched.contains(name)) {
         m_reloadTimer.start();
@@ -1560,6 +1615,11 @@ void PlasmaFusionKcm::save()
     if (after.snapTrigger != before.snapTrigger) {
         applySnapTrigger(after.snapTrigger);
         reconfigure = true;
+    }
+    if (after.tilingShortcutPreset != before.tilingShortcutPreset) {
+        if (!applyTilingShortcutPreset(after.tilingShortcutPreset)) {
+            m_current.tilingShortcutPreset = before.tilingShortcutPreset;
+        }
     }
     if (after.hotCorner != before.hotCorner) {
         applyHotCorner(after.hotCorner);
@@ -2104,6 +2164,119 @@ void PlasmaFusionKcm::applySnapTrigger(int trigger)
     fusion->reparseConfiguration();
     KConfigGroup(fusion, s_decorationConfigGroup).writeEntry("SnapLayoutsOnHover", trigger == SnapHover, KConfig::Notify);
     fusion->sync();
+}
+
+bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
+{
+    KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
+    fusion->reparseConfiguration();
+    KConfigGroup shortcutsGroup(fusion, s_shortcutsConfigGroup);
+    const int prevPreset = tilingPresetFromName(shortcutsGroup.readEntry(s_tilingPresetKey, QString()));
+    const bool hasOwnedKey = shortcutsGroup.hasKey(s_tilingPresetOwnedKey);
+    const QStringList prevOwned = shortcutsGroup.readEntry(s_tilingPresetOwnedKey, QStringList());
+
+    bool kgaOk = false;
+    const QStringList kwinNames = kgaComponentShortcutNames(u"kwin"_s, &kgaOk);
+    if (!kgaOk) {
+        addError(i18nc("@info", "Global shortcuts service is not running; dynamic tiling shortcuts could not be changed."));
+        m_tilingShortcutNote = i18nc("@info", "Global shortcuts service is not running.");
+        return false;
+    }
+
+    const QSet<QString> registered(kwinNames.cbegin(), kwinNames.cend());
+    m_kwinTilingShortcutsRegistered = registered.contains(s_tileWorkspaceAction);
+
+    QStringList newOwned;
+    QStringList conflicts;
+    int preservedCustom = 0;
+    int skippedUnregistered = 0;
+
+    for (const TilingActionSpec &spec : tilingPresetSpecs()) {
+        if (!registered.contains(spec.action)) {
+            ++skippedUnregistered;
+            continue;
+        }
+        const QList<int> current = kgaShortcutKeys(u"kwin"_s, spec.action);
+        const int prevCode = prevPreset != TilingPresetOff ? parseSingleShortcutKey(tilingPresetKeyForAction(prevPreset, spec.action)) : 0;
+        const bool ownedNow = prevPreset != TilingPresetOff && (!hasOwnedKey || prevOwned.contains(spec.action)) && prevCode > 0 && current.size() == 1
+            && current.constFirst() == prevCode;
+
+        if (preset == TilingPresetOff) {
+            if (current.isEmpty()) {
+                continue;
+            }
+            if (ownedNow) {
+                if (!kgaSetForeignShortcutKeys(u"kwin"_s, spec.action, {})) {
+                    addError(i18nc("@info %1 action", "Could not clear shortcut for %1.", spec.action));
+                }
+            } else {
+                ++preservedCustom;
+            }
+            continue;
+        }
+
+        const QString targetLabel = tilingPresetKeyForAction(preset, spec.action);
+        const int targetCode = parseSingleShortcutKey(targetLabel);
+        if (targetCode <= 0) {
+            continue;
+        }
+        if (current.size() == 1 && current.constFirst() == targetCode) {
+            if (ownedNow) {
+                newOwned.append(spec.action);
+            }
+            continue;
+        }
+        if (!current.isEmpty() && !ownedNow) {
+            // Non-intrusive contract: never overwrite a user-customized shortcut.
+            ++preservedCustom;
+            continue;
+        }
+
+        const QList<ShortcutHolder> holders = kgaGlobalShortcutsByKey(targetCode);
+        QStringList externalHolders;
+        for (const ShortcutHolder &h : holders) {
+            if (h.component == u"kwin"_s && h.action == spec.action) {
+                continue;
+            }
+            externalHolders.append(h.component + u" / "_s + h.action);
+        }
+        if (!externalHolders.isEmpty()) {
+            conflicts.append(i18nc("@item %1 shortcut key, %2 conflicting component and action", "%1 (%2)", targetLabel, externalHolders.join(u", "_s)));
+            if (ownedNow) {
+                // Switching presets: release the old preset binding so stale keys do not stay bound.
+                kgaSetForeignShortcutKeys(u"kwin"_s, spec.action, {});
+            }
+            continue;
+        }
+
+        if (kgaSetForeignShortcutKeys(u"kwin"_s, spec.action, {targetCode})) {
+            newOwned.append(spec.action);
+        } else {
+            addError(i18nc("@info %1 action", "Could not assign shortcut for %1.", spec.action));
+        }
+    }
+
+    shortcutsGroup.writeEntry(s_tilingPresetKey, s_tilingPresetNames.value(preset, u"off"_s), KConfig::Notify);
+    if (preset != TilingPresetOff && !newOwned.isEmpty()) {
+        shortcutsGroup.writeEntry(s_tilingPresetOwnedKey, newOwned, KConfig::Notify);
+    } else {
+        shortcutsGroup.deleteEntry(s_tilingPresetOwnedKey, KConfig::Notify);
+    }
+    fusion->sync();
+
+    QStringList noteParts;
+    if (!conflicts.isEmpty()) {
+        noteParts.append(i18nc("@info %1 list of shortcut conflicts", "Skipped due to conflicts: %1.", conflicts.join(u"; "_s)));
+    }
+    if (preservedCustom > 0) {
+        noteParts.append(i18ncp("@info", "Kept 1 custom binding.", "Kept %1 custom bindings.", preservedCustom));
+    }
+    if (skippedUnregistered > 0 && preset != TilingPresetOff) {
+        noteParts.append(
+            i18ncp("@info", "Skipped 1 action not registered in this KWin.", "Skipped %1 actions not registered in this KWin.", skippedUnregistered));
+    }
+    m_tilingShortcutNote = noteParts.join(u' ');
+    return true;
 }
 
 void PlasmaFusionKcm::applyHotCorner(bool on)

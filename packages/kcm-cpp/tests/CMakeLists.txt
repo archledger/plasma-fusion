@@ -75,6 +75,11 @@ if(DBUS_RUN_SESSION)
                      COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/run-gestures.sh" $<TARGET_FILE:kcmctl> "${CMAKE_BINARY_DIR}/bin"
                              "${CMAKE_CURRENT_BINARY_DIR}/kcmctl-gestures")
             set_tests_properties(kcmctl-gestures PROPERTIES TIMEOUT 240)
+            # Guided zero-collision dynamic-tiling shortcut presets (run-tiling-presets.sh).
+            add_test(NAME kcmctl-tiling-presets
+                     COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/run-tiling-presets.sh" $<TARGET_FILE:kcmctl> "${CMAKE_BINARY_DIR}/bin"
+                             "${CMAKE_CURRENT_BINARY_DIR}/kcmctl-tiling-presets")
+            set_tests_properties(kcmctl-tiling-presets PROPERTIES TIMEOUT 240)
         endif()
     endif()
 endif()

@@ -179,11 +179,11 @@ native Plasma screens:
 
 | Configuration surface | How to open | What lives here |
 |---|---|---|
-| **Plasma Fusion KCM (5 tabs)** | System Settings > Appearance & Style > Plasma Fusion (`systemsettings kcm_plasmafusion`) | **Appearance** (Light/Dark/Sunset, accent, glass, high contrast, motion, app icons); **Desktop** (dock, Quick Settings pop-up width, auto-hide bar/island, meters, global menu, launcher, desktop icons/drag); **Windows & Input** (buttons, snap trigger, tablet mode, touchpad gestures); **Power & Session** (lock notifications, 10 % battery saver, indexing); **Backup & Reset** (export/import, restore previous look, reset layout) |
+| **Plasma Fusion KCM (5 tabs)** | System Settings > Appearance & Style > Plasma Fusion (`systemsettings kcm_plasmafusion`) | **Appearance** (Light/Dark/Sunset, accent, glass, high contrast, motion, app icons); **Desktop** (dock, Quick Settings pop-up width, auto-hide bar/island, meters, global menu, launcher, desktop icons/drag); **Windows & Input** (buttons, snap trigger, dynamic tiling shortcut presets, tablet mode, touchpad gestures); **Power & Session** (lock notifications, 10 % battery saver, indexing); **Backup & Reset** (v2 profile export/import, restore previous look, reset layout) |
 | **Right-click widget dialogs** | Right-click a widget > Configure… | Launcher search sources (files, tools, windows, opt-in browser tabs) and Quick Keys; Quick Settings `popupWidth` (356–560 px) and start page; Clock Pill date format & menu width policy; Pen `showButton`; Weather location & units; System Meters sensors |
 | **KWin Scripts** | System Settings > Window Management > KWin Scripts | Snap Layouts (`Gap`, `FillOtherHalf`, `PairWindows`, `LegacyWidthCycle`), Attached Dialogs, Window Placement Memory (`RememberSize`, `IgnoreApps`), Dynamic Workspaces (opt-in), Tablet `InternalOutputs` |
 | **In-surface controls** | Directly inside pop-ups | Quick Settings pencil-icon tile editor, Wi-Fi/Bluetooth/Audio/Keep Awake/Charge Limit pages, Pen menu gear settings, Top-bar tiling menu, Alt+Tab workspace tabs |
-| **CLI (`plasma-fusion`)** | Terminal in Plasma session | `setup`, `update`, `status`, `gate`, `restore`, `wallpaper-video fit`, `drop-user-copy`; root-only `greeter-apply.sh` & `plymouth-install.sh` |
+| **CLI (`plasma-fusion`)** | Terminal in Plasma session | `setup`, `update`, `status`, `gate`, `restore`, `export`, `import`, `tiling-shortcuts`, `wallpaper-video fit`, `drop-user-copy`; root-only `greeter-apply.sh` & `plymouth-install.sh` |
 
 Next: master keyboard workflows in [`SHORTCUTS.md`](SHORTCUTS.md), or configure
 a 2-in-1 / stylus in [`CONVERTIBLE-AND-PEN.md`](CONVERTIBLE-AND-PEN.md).

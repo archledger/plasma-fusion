@@ -47,14 +47,19 @@ to itself (`../share/plasma-fusion`), so the same script serves `/usr` and a Nix
 | `plasma-fusion status` | version, each compiled part and what it was built against (navigation is compared with the installed KWin, the decoration with the installed KDecoration), the tested Plasma series, the profile (stock, or full with the pinned KWin and its fork tag), the installed KWin version and the capabilities of the KWin running in this session, the version this account was set up with, per-user copies that hide the package, the login screen state, and the full login check status (no line truncation; the login check itself bounds `last runs:` to 8 lines) |
 | `plasma-fusion gate [status\|check]` | inspect the login check without typing script paths: `status` (default) prints the tested record, switched-off parts and recent runs; `check` previews what the next login would do without modifying anything (works outside a Plasma session) |
 | `plasma-fusion restore [OPTIONS]` | `fusion-restore.sh` (by default the state before Plasma Fusion; `--latest`, `--list`, `--dry-run`; `-h`/`--help` and `--list` work outside a session, while `--dry-run` still requires a Plasma session because `fusion-restore.sh` queries plasmashell, kglobalaccel and systemd on the session bus) |
+| `plasma-fusion export [FILE] [--section S ...] [--no-layout]` | export a shared schema v2 JSON profile (`tools/device/profile-io.py`: settings, panel layout, allowlisted shortcuts, App Pairs, Quick Settings tile layout/width, and clipboard snippets) to stdout or atomically to `FILE` (`0600`, refusing symlinks and files over 8 MiB; works online or offline) |
+| `plasma-fusion import FILE [--dry-run] [--section S ...]` | validate and import a schema v1 or v2 JSON profile (`FILE` or `-` for stdin; `--section` accepts `settings`, `layout`, `shortcuts`, `app-pairs`, `quick-settings`, `snippets`; refuses symlinks, non-regular files, files over 8 MiB, non-allowlisted shortcuts, and `Exec` injection; writes KConfig via `plasma-fusion-config-write`) |
+| `plasma-fusion tiling-shortcuts [status\|check <vim\|arrows>\|apply <vim\|arrows> [--dry-run] [--force]\|clear [--all] [--dry-run]]` | inspect, conflict-check, apply, or clear guided zero-collision shortcut presets (`vim` / `arrows`) for the 8 unbound dynamic-tiling KWin actions via 4-int `(ai)` KGlobalAccel calls, preserving custom user bindings and reporting `<component> / <action>` conflicts without stealing keys |
 | `plasma-fusion wallpaper-video fit FILE [--width W --height H]` | fit a video to the screen's device pixels and frame rate (capped at 60 fps) into the user's wallpaper cache (`tools/device/wallpaper-video.sh`); `-h`/`--help` and `fit --help` print usage to stdout and exit 0 |
 | `plasma-fusion drop-user-copy` | moves the per-user copies of the package's files (`items.txt`, from an earlier `--install`) and `~/.local/libexec/plasma-fusion` to `~/.local/state/plasma-fusion/user-copy-<UTC>/` and prints how to put them back; Plasma prefers `~/.local/share`, so without this a package update would not show |
 | `plasma-fusion version` | the package version |
 
 Every `plasma-fusion` subcommand supports `-h`/`--help` (prints usage to stdout, exits 0, never
 mutates files) and rejects unrecognized flags with exit 2 (including `drop-user-copy`, `update`,
-`status`, `gate`, `version`, `setup`, `restore`, and `wallpaper-video`). Covered offline by
-`tools/tests/cli-help-test.sh` (run via `tools/device/tests/help-unit.sh`).
+`status`, `gate`, `export`, `import`, `tiling-shortcuts`, `version`, `setup`, `restore`, and
+`wallpaper-video`). Covered offline by `tools/tests/cli-help-test.sh` (run via
+`tools/device/tests/help-unit.sh`) and end-to-end offline/private-bus by
+`tools/device/tests/profile_io_test.py`.
 
 The order of a run: backup, "My previous desktop", install, Global Theme, **layout migration**
 (inside the plasmashell restart the run needs anyway), fonts and cursor (first run only), workspaces,

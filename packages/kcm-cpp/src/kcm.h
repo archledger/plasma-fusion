@@ -13,6 +13,7 @@
 
 #include <QColor>
 #include <QDeadlineTimer>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
 #include <QSet>
@@ -128,6 +129,8 @@ class PlasmaFusionKcm : public KQuickManagedConfigModule
 
     // The switches below all notify through stateChanged.
     Q_PROPERTY(int snapTrigger READ snapTrigger WRITE setSnapTrigger NOTIFY stateChanged)
+    Q_PROPERTY(int tilingShortcutPreset READ tilingShortcutPreset WRITE setTilingShortcutPreset NOTIFY stateChanged)
+    Q_PROPERTY(QString tilingShortcutNote READ tilingShortcutNote NOTIFY stateChanged)
     Q_PROPERTY(int glass READ glass WRITE setGlass NOTIFY stateChanged)
     Q_PROPERTY(int iconsMode READ iconsMode WRITE setIconsMode NOTIFY stateChanged)
     Q_PROPERTY(bool lockNotifications READ lockNotifications WRITE setLockNotifications NOTIFY stateChanged)
@@ -191,6 +194,8 @@ class PlasmaFusionKcm : public KQuickManagedConfigModule
     Q_PROPERTY(bool powerCritical READ powerCritical NOTIFY environmentChanged)
     // KWin loads the snap script, which does the touchpad gestures (kwinrc [Plugins]).
     Q_PROPERTY(bool snapScriptOn READ snapScriptOn NOTIFY environmentChanged)
+    // Dynamic tiling is available (full-profile marker present or KWin advertises Tile Workspace).
+    Q_PROPERTY(bool dynamicTilingAvailable READ dynamicTilingAvailable NOTIFY environmentChanged)
     // A Global Theme of Plasma Fusion is in use (the layout reset needs one).
     Q_PROPERTY(bool fusionLookAndFeel READ fusionLookAndFeel NOTIFY styleChanged)
     // An action (restore, layout reset) is running.
@@ -206,6 +211,12 @@ public:
     Q_ENUM(ButtonStyle)
     enum SnapTrigger { SnapHold = 0, SnapHover = 1 };
     Q_ENUM(SnapTrigger)
+    enum TilingShortcutPreset {
+        TilingPresetOff = 0,
+        TilingPresetVim = 1,
+        TilingPresetArrows = 2
+    };
+    Q_ENUM(TilingShortcutPreset)
     enum Glass { GlassFull = 0, GlassReduced = 1, GlassSolid = 2 };
     Q_ENUM(Glass)
     enum DndBehavior { DndAsk = 0, DndMove = 1 };
@@ -283,6 +294,9 @@ public:
 
     int snapTrigger() const;
     void setSnapTrigger(int value);
+    int tilingShortcutPreset() const;
+    void setTilingShortcutPreset(int value);
+    QString tilingShortcutNote() const;
     int glass() const;
     void setGlass(int value);
     int iconsMode() const;
@@ -373,6 +387,7 @@ public:
     bool tabletModeActive() const;
     bool powerCritical() const;
     bool snapScriptOn() const;
+    bool dynamicTilingAvailable() const;
     bool fusionLookAndFeel() const;
     bool busy() const;
 
@@ -447,6 +462,7 @@ private:
         bool hotCorner = false;
         // Configuration files
         int snapTrigger = SnapHold;
+        int tilingShortcutPreset = TilingPresetOff;
         int glass = GlassFull;
         bool highContrast = false;
         bool reduceMotion = false;
@@ -510,6 +526,7 @@ private:
     void shellStateArrived(QDBusPendingCallWatcher *watcher);
     void requestWallpaperColor();
     void requestTabletState();
+    void requestTilingShortcutState();
     void updateEnvironment();
     void emitAll();
     void setErrorText(const QString &text);
@@ -526,6 +543,7 @@ private:
     bool applyAccent(const State &state);
     bool applyDecoration(int buttonStyle);
     void applySnapTrigger(int trigger);
+    bool applyTilingShortcutPreset(int preset);
     void applyHotCorner(bool on);
     void reconfigureKWin(bool overviewEffect);
     void applyGlassConfig(int glass);
@@ -601,6 +619,9 @@ private:
     // After Apply: the file's "Dock on every screen" and top-bar opacity choice, which Apply
     // leaves as they were while there is no dock or top bar (the file's panels bring them).
     void keepPanelChoices(const QJsonObject &settings);
+    // Schema v2 portable sections (shortcuts, Quick Settings tile layout/width, clipboard snippets).
+    bool readQuickSettingsAndSnippets(QJsonObject *quickSettings, QJsonArray *snippets);
+    void applyQuickSettingsAndSnippets(const QJsonObject *quickSettings, const QJsonArray *snippets, QStringList *notes);
 
     State m_current;
     State m_saved;
@@ -625,6 +646,10 @@ private:
     bool m_tabletModeActive = false;
     bool m_powerCritical = false;
     bool m_snapScriptOn = false;
+    bool m_fullProfileMarkerPresent = false;
+    bool m_kwinTilingShortcutsRegistered = false;
+    bool m_dynamicTilingAvailable = false;
+    QString m_tilingShortcutNote;
     // kwinrc [Desktops] Number and Rows (KWin's default 2), and the rows the user had before
     // "desktops in one row" (plasmafusionrc [Gestures] PreviousRows).
     int m_desktopCount = 1;

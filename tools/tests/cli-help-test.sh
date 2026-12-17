@@ -15,6 +15,7 @@ CLI=$TOP/tools/plasma-fusion
 CONFIG_SH=$TOP/tools/device/fusion-config.sh
 RESTORE_SH=$TOP/tools/device/fusion-restore.sh
 WALLPAPER_SH=$TOP/tools/device/wallpaper-video.sh
+PROFILE_IO_PY=$TOP/tools/device/profile-io.py
 GATE_SH=$TOP/tools/device/gate/plasma-fusion-gate.sh
 KCM_QML=$TOP/packages/kcm-cpp/src/ui/main.qml
 KCM_JSON=$TOP/packages/kcm-cpp/src/kcm_plasmafusion.json
@@ -42,6 +43,7 @@ ln -s "$CLI" "$PKG/bin/plasma-fusion"
 ln -s "$CONFIG_SH" "$PKG/share/plasma-fusion/tools/device/fusion-config.sh"
 ln -s "$RESTORE_SH" "$PKG/share/plasma-fusion/tools/device/fusion-restore.sh"
 ln -s "$WALLPAPER_SH" "$PKG/share/plasma-fusion/tools/device/wallpaper-video.sh"
+ln -s "$PROFILE_IO_PY" "$PKG/share/plasma-fusion/tools/device/profile-io.py"
 ln -s "$GATE_SH" "$PKG/share/plasma-fusion/tools/device/gate/plasma-fusion-gate.sh"
 echo 0.10.0-test >"$PKG/share/plasma-fusion/version"
 echo 6.8 >"$PKG/share/plasma-fusion/tested-plasma.txt"
@@ -77,6 +79,9 @@ run_cli --help
 check "top-level --help exits 0" test "$RC" = 0
 check "top-level --help writes to stdout with empty stderr" bash -c '[ -s "$0" ] && [ ! -s "$1" ]' "$STDOUT" "$STDERR"
 check "top-level --help lists gate subcommand" grep -qF 'plasma-fusion gate' "$STDOUT"
+check "top-level --help lists export subcommand" grep -qF 'plasma-fusion export' "$STDOUT"
+check "top-level --help lists import subcommand" grep -qF 'plasma-fusion import' "$STDOUT"
+check "top-level --help lists tiling-shortcuts subcommand" grep -qF 'plasma-fusion tiling-shortcuts' "$STDOUT"
 check "top-level --help lists wallpaper-video subcommand" grep -qF 'plasma-fusion wallpaper-video' "$STDOUT"
 
 # 2. CRITICAL: drop-user-copy --help and unknown flags never move user files.
@@ -212,6 +217,26 @@ check "wallpaper-video --bogus exits 2" test "$RC" = 2
 run_cli wallpaper-video fit --bogus
 check "wallpaper-video fit --bogus exits 2" test "$RC" = 2
 
+# 10b. export, import, and tiling-shortcuts --help / -h and unknown flags outside a session.
+for sub in export import tiling-shortcuts; do
+  run_cli "$sub" --help
+  check "$sub --help exits 0 outside session" test "$RC" = 0
+  check "$sub --help writes to stdout with empty stderr" bash -c 'grep -qF "plasma-fusion $2" "$0" && [ ! -s "$1" ]' "$STDOUT" "$STDERR" "$sub"
+  run_cli "$sub" -h
+  check "$sub -h exits 0 outside session" test "$RC" = 0
+  run_cli "$sub" --bogus
+  check "$sub --bogus exits 2 outside session" test "$RC" = 2
+  run_cli "$sub" --help --bogus
+  check "$sub --help --bogus exits 2 outside session" test "$RC" = 2
+done
+for act in status check apply clear; do
+  run_cli tiling-shortcuts "$act" --help
+  check "tiling-shortcuts $act --help exits 0 outside session" test "$RC" = 0
+  check "tiling-shortcuts $act --help has empty stderr" test ! -s "$STDERR"
+  run_cli tiling-shortcuts "$act" --bogus
+  check "tiling-shortcuts $act --bogus exits 2 outside session" test "$RC" = 2
+done
+
 # 11. plasma-fusion-gate.sh direct --help, no set -e, and packaged PF_GATE_TOOL notification.
 env -i HOME="" PATH="$PATH" bash "$GATE_SH" --help >"$STDOUT" 2>"$STDERR"
 RC=$?
@@ -305,6 +330,7 @@ want = {
     "touchpad", "gestures", "dock", "auto-hide", "island", "meters",
     "lock screen", "notifications", "launcher", "export", "import",
     "video wallpaper", "app icons", "Plasma Fusion", "restore", "baloo",
+    "tiling", "dynamic tiling", "shortcuts", "vim", "presets",
 }
 missing = sorted(want - kws)
 assert not missing, f"missing keywords: {missing}"

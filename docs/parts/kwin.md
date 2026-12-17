@@ -2198,7 +2198,11 @@ window (`docs/DEFERRED.md`).
 | Plasma Fusion: Refresh Layout Controls | the bars ask for a read of their requests; it needs no key ("The layout provider's state") |
 
 Assign **Toggle the width of the tiling master column** in **System Settings → Keyboard →
-Shortcuts**, under KWin. It is unbound by default and appears only when KWin provides the
+Shortcuts**, under KWin, or pick a guided zero-collision preset (**Off (manual)**, **Vim-style**,
+or **Arrow-style**) in **System Settings → Appearance & Style → Plasma Fusion → Windows & Input →
+Windows** (`plasma-fusion tiling-shortcuts apply vim|arrows`; `docs/parts/kcm-cpp.md`,
+`docs/user/SHORTCUTS.md`). Both the KCM and CLI skip unregistered actions gracefully, never steal
+keys held by another action, and leave custom user bindings untouched. It is unbound by default and appears only when KWin provides the
 native `resizeMasterWidth` API or the workspace layout API (`applyWorkspaceLayout`), and the
 placement script registers as the native writer. Stock KWin and older forks do not register the
 action. On a desktop with a layout of its own (layout menu, "Independent workspace layouts") it

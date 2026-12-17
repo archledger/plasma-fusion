@@ -7,8 +7,11 @@
 
 #pragma once
 
+#include <QDBusArgument>
 #include <QDBusMessage>
+#include <QList>
 #include <QLoggingCategory>
+#include <QMetaType>
 #include <QString>
 #include <QStringList>
 
@@ -59,6 +62,57 @@ inline constexpr int s_quickSettingsWidthDefault = 356;
 inline constexpr int s_quickSettingsWidthMin = 356;
 inline constexpr int s_quickSettingsWidthMax = 560;
 
+// Guided dynamic-tiling shortcut presets (plasmafusionrc [Shortcuts] and full-profile marker).
+inline const QString s_shortcutsConfigGroup = u"Shortcuts"_s;
+inline const QString s_tilingPresetKey = u"TilingPreset"_s;
+inline const QString s_tilingPresetOwnedKey = u"TilingPresetOwned"_s;
+inline const QString s_fullProfileMarker = u"plasma-fusion/full-profile"_s;
+inline const QString s_tileWorkspaceAction = u"Plasma Fusion: Tile Workspace"_s;
+inline const QStringList s_tilingPresetNames = {u"off"_s, u"vim"_s, u"arrows"_s};
+
+struct KgaKeySequence {
+    QList<int> keys;
+};
+
+struct KgaMatchType {
+    int value = 0;
+};
+
+struct TilingActionSpec {
+    QString action;
+    QString vimKey;
+    QString arrowsKey;
+};
+
+struct ShortcutActionSpec {
+    QString component;
+    QString action;
+};
+
+struct ShortcutHolder {
+    QString component;
+    QString action;
+};
+
+QDBusArgument &operator<<(QDBusArgument &arg, const KgaKeySequence &seq);
+const QDBusArgument &operator>>(const QDBusArgument &arg, KgaKeySequence &seq);
+QDBusArgument &operator<<(QDBusArgument &arg, const KgaMatchType &match);
+const QDBusArgument &operator>>(const QDBusArgument &arg, KgaMatchType &match);
+
+const QList<TilingActionSpec> &tilingPresetSpecs();
+const QList<ShortcutActionSpec> &managedShortcuts();
+const QStringList &quickSettingsTileIds();
+int tilingPresetFromName(const QString &name);
+QString tilingPresetKeyForAction(int preset, const QString &action);
+int parseSingleShortcutKey(const QString &text);
+QString formatSingleShortcutKey(int combinedKey);
+
+bool kgaAvailable();
+QStringList kgaComponentShortcutNames(const QString &component, bool *ok = nullptr);
+QList<int> kgaShortcutKeys(const QString &component, const QString &action, bool *ok = nullptr);
+bool kgaSetForeignShortcutKeys(const QString &component, const QString &action, const QList<int> &keys);
+QList<ShortcutHolder> kgaGlobalShortcutsByKey(int combinedKey, bool *ok = nullptr);
+
 // D-Bus calls to services that answer at once (KWin's tablet state, kglobalaccel, the shell's
 // wallpaper colour).
 inline constexpr int s_dbusTimeout = 5000;
@@ -91,3 +145,7 @@ inline QString lastLine(const QString &output)
 // A string as a JavaScript literal (for values put into a shell script).
 QString jsString(const QString &value);
 } // namespace PlasmaFusion
+
+Q_DECLARE_METATYPE(PlasmaFusion::KgaKeySequence)
+Q_DECLARE_METATYPE(QList<PlasmaFusion::KgaKeySequence>)
+Q_DECLARE_METATYPE(PlasmaFusion::KgaMatchType)
