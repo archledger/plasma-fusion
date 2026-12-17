@@ -22,7 +22,7 @@ subsystem under [`parts/`](parts/system.md).
 
 ## Start here
 
-- [Project overview (`README.md`)](../README.md) — design previews, status, quick install, and licence summary.
+- [Project overview (`README.md`)](../README.md) — real desktop screenshots, status, quick install, and licence summary.
 - [Installation & setup](user/SETUP.md) — system requirements, supported distributions, Stock vs Full profile, and optional greeter/Plymouth setup.
 - [First 5 minutes](user/FIRST-5-MINUTES.md) — visual tour of the desktop surfaces and where each setting lives.
 - [Design boards (`design/README.md`)](../design/README.md) — the visual reference for every colour, size, and drawing.

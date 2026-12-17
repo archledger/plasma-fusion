@@ -334,8 +334,8 @@ comparisons with the old writer are listed in `tools/checks/config-notify-allow.
 
 **Documentation** is checked on every pull request and push to `main` by the merge-blocking
 `plasma-fusion RPM (Fedora 44)` job in `.github/workflows/build.yml` via
-`python3 tools/checks/docs-lint.py` (Python 3 standard library only; exit `0` clean, `1` on
-findings, `2` on usage errors):
+`python3 tools/checks/docs-lint.py --check-readme-width` (Python 3 standard library only; exit `0`
+clean, `1` on findings, `2` on usage errors):
 
 - `private-leak`: rejects private host paths, internal hostnames, and internal session scaffolding
   across tracked Markdown files and scripts (including extensionless shebang scripts).
@@ -346,12 +346,12 @@ findings, `2` on usage errors):
   repository root or point to missing targets.
 - `unlabelled-package`: requires every top-level directory under `packages/` to match a glob in
   `.github/labeler.yml`.
-- `code-width`: limits fenced code-block lines in `docs/user/*.md` (and `README.md` when invoked
-  with `--check-readme-width`) to at most 80 characters.
+- `code-width`: limits fenced code-block lines in `docs/user/*.md` and (with `--check-readme-width`,
+  enabled in CI) `README.md` to at most 80 characters.
 
-Run it locally with `python3 tools/checks/docs-lint.py` (`--root DIR` checks an alternate tree).
-Its fixture and installed-handbook self-test suite lives in `tools/checks/tests/docs-lint-test.sh`
-and runs as part of `tools/checks/tests/run.sh`.
+Run it locally with `python3 tools/checks/docs-lint.py --check-readme-width` (`--root DIR` checks
+an alternate tree). Its fixture and installed-handbook self-test suite lives in
+`tools/checks/tests/docs-lint-test.sh` and runs as part of `tools/checks/tests/run.sh`.
 
 ## Dynamic analysis
 
@@ -569,8 +569,9 @@ Checked on 2026-10-02 in Fedora 44 containers.
   the next daily run that finds the watch running or paused ([full-profile.md](../full-profile.md),
   "Arch: the full profile's repository").
 - **`Documentation drift, link, packaging-label, and leak guard` fails** (inside `plasma-fusion RPM
-  (Fedora 44)`): reproduce locally with `python3 tools/checks/docs-lint.py` (each line names file,
-  line, rule, and detail) and verify the self-tests with `bash tools/checks/tests/docs-lint-test.sh`.
+  (Fedora 44)`): reproduce locally with `python3 tools/checks/docs-lint.py --check-readme-width`
+  (each line names file, line, rule, and detail) and verify the self-tests with
+  `bash tools/checks/tests/docs-lint-test.sh`.
 - **`QML compiles with the newest Qt (Arch)` fails**: a new Qt release rejects a shipped file that
   the older Qt of the other jobs still accepts. The log names file, line and the compiler's
   message (`tools/checks/qml-compile.sh`); change the code so that both accept it, as for #285.
