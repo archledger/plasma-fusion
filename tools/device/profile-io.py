@@ -471,12 +471,21 @@ def atomic_write_bytes(path, data, mode=0o600):
 
 # ---------- Qt key sequence parsing / formatting ----------
 
+def _is_valid_unicode_key_cp(cp):
+    return (
+        0x21 <= cp <= 0xFFFF
+        and not (0x7F <= cp <= 0x9F)
+        and not (0xD800 <= cp <= 0xDFFF)
+        and not chr(cp).isspace()
+    )
+
+
 def parse_key_sequence(text):
     """Parse a single-chord Qt PortableText shortcut into a Qt combined key int, or None."""
     if not isinstance(text, str):
         return None
     s = text.strip()
-    if not s or any(ord(c) < 0x20 or ord(c) == 0x7F for c in s):
+    if not s or any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in s):
         return None
     # Allow single comma key ("," or "Ctrl+,") while rejecting multi-chord sequences ("Ctrl+A, B").
     if "," in s and not (s == "," or s.endswith("+,")):
@@ -500,8 +509,9 @@ def parse_key_sequence(text):
     key_low = key_tok.lower()
     if key_low in QT_NAME_TO_KEY:
         key_code = QT_NAME_TO_KEY[key_low]
-    elif len(key_tok) == 1 and 0x21 <= ord(key_tok) <= 0x7E:
-        key_code = ord(key_tok.upper()) if "a" <= key_tok <= "z" else ord(key_tok)
+    elif len(key_tok) == 1 and _is_valid_unicode_key_cp(ord(key_tok)):
+        up = key_tok.upper()
+        key_code = ord(up) if len(up) == 1 else ord(key_tok)
     else:
         return None
     return mods | key_code
@@ -517,8 +527,10 @@ def format_key_sequence(code):
     key = code & ~QT_MOD_MASK
     if key in QT_KEY_TO_NAME:
         parts.append(QT_KEY_TO_NAME[key])
-    elif 0x21 <= key <= 0x7E:
-        parts.append(chr(key).upper() if 0x61 <= key <= 0x7A else chr(key))
+    elif _is_valid_unicode_key_cp(key):
+        ch = chr(key)
+        up = ch.upper()
+        parts.append(up if len(up) == 1 else ch)
     else:
         return ""
     return "+".join(parts)
@@ -4151,6 +4163,9 @@ print(1);
     cfg = read_kconfig_file("plasma-org.kde.plasma.desktop-appletsrc")
     if not cfg:
         return skipped, notes
+    ps_cfg = read_kconfig_file("plasmashellrc") if (has_dock_size or has_topbar_hiding) else {}
+    resized_dock_panels = set()
+    updated_topbar_panels = set()
     for (group, key), val in list(cfg.items()):
         if key != "plugin":
             continue
@@ -4183,24 +4198,49 @@ print(1);
                 config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, dk, val_str, val_type="bool" if isinstance(dv, bool) else None)
             pf_grp = f"Containments][{cid}][PlasmaFusion"
             ta = parse_bool(cfg.get((pf_grp, "tabletApplied")), False)
-            if has_dock_size and ta:
+            if has_dock_size and cid not in resized_dock_panels:
+                resized_dock_panels.add(cid)
                 plates = (60, 72, 78)
                 old_plate = plates[old_ds] if 0 <= old_ds <= 2 else 72
-                saved_h = parse_int(cfg.get((pf_grp, "laptopHeight")), old_plate)
-                new_h = plates[valid["dockSize"]] + (16 if saved_h == old_plate + 16 else 0)
-                config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid, "PlasmaFusion"], "laptopHeight", str(new_h))
+                if ta:
+                    saved_h = parse_int(cfg.get((pf_grp, "laptopHeight")), old_plate)
+                    new_h = plates[valid["dockSize"]] + (16 if saved_h == old_plate + 16 else 0)
+                    config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid, "PlasmaFusion"], "laptopHeight", str(new_h))
+                else:
+                    pv_prefix = f"PlasmaViews][Panel {cid}]["
+                    defaults_grp = f"{pv_prefix}Defaults"
+                    updated_defaults = False
+                    had_headroom = False
+                    for (pg, pk), pv in ps_cfg.items():
+                        if pk != "thickness" or not pg.startswith(pv_prefix):
+                            continue
+                        cur_h = parse_int(pv, old_plate)
+                        extra = 16 if cur_h == old_plate + 16 else 0
+                        if extra:
+                            had_headroom = True
+                        config_write("plasmashellrc", pg.split("]["), "thickness", str(plates[valid["dockSize"]] + extra))
+                        if pg == defaults_grp:
+                            updated_defaults = True
+                    if not updated_defaults:
+                        new_h = plates[valid["dockSize"]] + (16 if had_headroom else 0)
+                        config_write("plasmashellrc", ["PlasmaViews", f"Panel {cid}", "Defaults"], "thickness", str(new_h))
             if has_dock_pos:
                 if ta:
                     where = "left" if valid["dockPosition"] == 1 else ("right" if valid["dockPosition"] == 2 else "bottom")
                     config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid, "PlasmaFusion"], "laptopLocation", where)
                 else:
                     loc_num = 5 if valid["dockPosition"] == 1 else (6 if valid["dockPosition"] == 2 else 4)
+                    ff_num = 3 if loc_num in (5, 6) else 2
                     config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid], "location", str(loc_num))
+                    config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid], "formfactor", str(ff_num))
         elif has_topbar_hiding and val in ("org.plasmafusion.appname", "org.plasmafusion.clockpill", "org.plasmafusion.quicksettings"):
             pf_grp = f"Containments][{cid}][PlasmaFusion"
             if parse_bool(cfg.get((pf_grp, "tabletApplied")), False):
                 hiding = "autohide" if valid["topBarAutoHide"] else "none"
                 config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid, "PlasmaFusion"], "laptopHiding", hiding)
+            elif cfg.get((f"Containments][{cid}", "location")) == "3" and cid not in updated_topbar_panels:
+                updated_topbar_panels.add(cid)
+                config_write("plasmashellrc", ["PlasmaViews", f"Panel {cid}"], "panelVisibility", "1" if valid["topBarAutoHide"] else "0")
         elif val == "org.plasmafusion.launcher":
             for lk, lv in launcher_keys.items():
                 config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, lk, "true" if lv else "false", val_type="bool")

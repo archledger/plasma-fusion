@@ -1092,6 +1092,77 @@ class OfflineProfileIoTests(unittest.TestCase):
         )
         self.assertEqual(remapped_keys["keepRequest"], "99:[act-1]\napplications:org.plasmafusion.pair-new2.desktop")
 
+        # 6. Non-ASCII single Unicode shortcuts round-trip across CLI parser/formatter and v2 profiles.
+        for raw, canon, cp in (
+            ("Meta+Ö", "Meta+Ö", 0x00D6),
+            ("Meta+ö", "Meta+Ö", 0x00D6),
+            ("Meta+ß", "Meta+ß", 0x00DF),
+            ("Meta+€", "Meta+€", 0x20AC),
+            ("Meta+ж", "Meta+Ж", 0x0416),
+            ("Meta+中", "Meta+中", 0x4E2D),
+        ):
+            code = mod.parse_key_sequence(raw)
+            self.assertEqual(code, mod.QT_MOD_BY_NAME["meta"] | cp, raw)
+            self.assertEqual(mod.format_key_sequence(code), canon, raw)
+        self.assertIsNone(mod.parse_key_sequence("Meta+😀"))
+
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write("[kwin]\nOverview=none,none,Overview\nPlasma Fusion: Snap Left=none,none,Snap Left\n")
+        uni_imp = os.path.join(self.tmp, "unicode-shortcut.json")
+        with open(uni_imp, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "shortcuts": [
+                    {"component": "kwin", "action": "Overview", "keys": ["Meta+Ö"]},
+                    {"component": "kwin", "action": "Plasma Fusion: Snap Left", "keys": ["Meta+ß"]},
+                ],
+            }, f, ensure_ascii=False)
+        res = _run_cli(self.pkg, self.env, "import", uni_imp, "--section", "shortcuts")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        uni_exp = os.path.join(self.tmp, "unicode-shortcut-out.json")
+        res = _run_cli(self.pkg, self.env, "export", uni_exp, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(uni_exp, encoding="utf-8") as f:
+            sc_by_act = {(s["component"], s["action"]): s["keys"] for s in json.load(f)["shortcuts"]}
+        self.assertEqual(sc_by_act[("kwin", "Overview")], ["Meta+Ö"])
+        self.assertEqual(sc_by_act[("kwin", "Plasma Fusion: Snap Left")], ["Meta+ß"])
+
+        # 7. Offline non-tablet dockSize import updates persisted panel thickness in plasmashellrc
+        #    (preserving +16 headroom), dockPosition updates formfactor, and topBarAutoHide updates panelVisibility.
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nformfactor=2\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][3]\nplugin=org.plasmafusion.appname\n\n"
+                "[Containments][5]\nlocation=4\nformfactor=2\nplugin=org.kde.panel\n\n"
+                "[Containments][5][Applets][6]\nplugin=org.plasmafusion.dock\n\n"
+                "[Containments][5][Applets][6][Configuration][General]\ndockSize=0\n"
+            )
+        with open(os.path.join(cfg, "plasmashellrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[PlasmaViews][Panel 2]\npanelVisibility=0\n\n"
+                "[PlasmaViews][Panel 5][Defaults]\nthickness=60\n\n"
+                "[PlasmaViews][Panel 5][Horizontal1920]\nthickness=76\n"
+            )
+        dock_off = os.path.join(self.tmp, "dock-offline-size.json")
+        with open(dock_off, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"dockSize": 2, "dockPosition": 1, "topBarAutoHide": True},
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", dock_off, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with mock.patch.dict(os.environ, env_patch, clear=False):
+            ps_after = mod.read_kconfig_file("plasmashellrc")
+            ap_after = mod.read_kconfig_file("plasma-org.kde.plasma.desktop-appletsrc")
+        self.assertEqual(ap_after.get(("Containments][5][Applets][6][Configuration][General", "dockSize")), "2")
+        self.assertEqual(ap_after.get(("Containments][5", "location")), "5")
+        self.assertEqual(ap_after.get(("Containments][5", "formfactor")), "3")
+        self.assertEqual(ps_after.get(("PlasmaViews][Panel 5][Defaults", "thickness")), "78")
+        self.assertEqual(ps_after.get(("PlasmaViews][Panel 5][Horizontal1920", "thickness")), "94")
+        self.assertEqual(ps_after.get(("PlasmaViews][Panel 2", "panelVisibility")), "1")
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),
