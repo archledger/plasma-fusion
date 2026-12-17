@@ -12,7 +12,8 @@
 # newest backup of any kind (undo only the last run). --list shows the backups.
 #
 # It gives the changed shortcuts their old keys back (the Windows-style set of owner decision 6, the
-# quick-settings, pen, Meta+N notification, Meta+V clipboard and Meta+Shift+T copy-text keys) and
+# quick-settings, pen, Meta+N notification, Meta+V clipboard, Ctrl+Meta+Alt+V plain-text clipboard
+# and Meta+Shift+T copy-text keys) and
 # releases the keys of widgets that are not in the restored layout,
 # renames the workspaces and removes the ones fusion-config.sh created, for that backup's run and every later one (each run
 # records only what it changed itself), undoes the pen defaults of those runs
@@ -36,6 +37,7 @@ GATE_STUB_REL=plasma-workspace/env/plasma-fusion-gate.sh
 NOTIFY_COMPONENT=org.plasmafusion.notifications.desktop
 COPYTEXT_COMPONENT=org.plasmafusion.copytext.desktop
 CLIPBOARD_COMPONENT=org.plasmafusion.clipboard.desktop
+PLAIN_CLIPBOARD_COMPONENT=org.plasmafusion.plain-clipboard.desktop
 HERE=$(cd "$(dirname "$0")" && pwd)
 GATE_FILES=("$GATE_STUB_REL" systemd/user/plasma-fusion-gate-notify.service
   systemd/user/xdg-desktop-autostart.target.wants/plasma-fusion-gate-notify.service)
@@ -166,18 +168,21 @@ for b in "${LATER[@]}" "$BACKUP"; do
   done
 done
 
-# The Meta+N notification and Meta+V clipboard components (Windows-style set) and the
-# Meta+Shift+T copy-text component: their keys went back to none above, and Klipper's pop-up
+# The Meta+N notification, Meta+V clipboard and Ctrl+Meta+Alt+V plain-text clipboard components
+# and the Meta+Shift+T copy-text component: their keys went back to none above, and Klipper's pop-up
 # has Meta+V again; a component goes with its desktop file (restored below when the backup had
 # it). A backup older than the component does not list its file: it did not exist then (only
 # fusion-config.sh writes it), so it is removed here.
-for comp in "$NOTIFY_COMPONENT" "$CLIPBOARD_COMPONENT" "$COPYTEXT_COMPONENT"; do
+for comp in "$NOTIFY_COMPONENT" "$CLIPBOARD_COMPONENT" "${PLAIN_CLIPBOARD_COMPONENT:-org.plasmafusion.plain-clipboard.desktop}" "$COPYTEXT_COMPONENT"; do
   rel=.local/share/kglobalaccel/$comp
-  if ! grep -qx "present-file $rel" "$BACKUP/manifest" && [ -e "$DATA/kglobalaccel/$comp" ]; then
+  drel=kglobalaccel/$comp
+  if ! grep -qx "present-data $drel" "$BACKUP/manifest" && ! grep -qx "present-file $rel" "$BACKUP/manifest" &&
+    [ -e "$DATA/kglobalaccel/$comp" ]; then
     note "$comp / _launch: unregistered"
     run bus call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel unregister ss "$comp" _launch >/dev/null 2>&1 || true
-    if ! grep -qx "absent-file $rel" "$BACKUP/manifest"; then
-      note "remove ~/$rel (made after this backup)"
+    if ! grep -qx "absent-data $drel" "$BACKUP/manifest" &&
+      { [ "$DATA" != "$HOME/.local/share" ] || ! grep -qx "absent-file $rel" "$BACKUP/manifest"; }; then
+      note "remove $DATA/$drel (made after this backup)"
       run rm -f "$DATA/kglobalaccel/$comp"
     fi
   fi
@@ -343,6 +348,20 @@ while read -r state path; do
       if [ -e "$HOME/$path" ] || [ -L "$HOME/$path" ]; then
         note "remove ~/$path (it did not exist before)"
         run rm -rf "${HOME:?}/$path"
+      fi
+      ;;
+    present-data)
+      case $path in /* | *..*) continue ;; esac
+      note "restore $DATA/$path"
+      run rm -rf "${DATA:?}/$path"
+      run mkdir -p "$(dirname "$DATA/$path")"
+      run cp -a "$BACKUP/data/$path" "$DATA/$path"
+      ;;
+    absent-data)
+      case $path in /* | *..*) continue ;; esac
+      if [ -e "$DATA/$path" ] || [ -L "$DATA/$path" ]; then
+        note "remove $DATA/$path (it did not exist before)"
+        run rm -rf "${DATA:?}/$path"
       fi
       ;;
   esac

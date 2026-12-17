@@ -12,7 +12,9 @@ const { pathToFileURL } = require("url");
 const file = path.join(__dirname, "..", "contents", "code", "clipboard.js");
 const code = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (line) => " ".repeat(line.length));
 vm.runInThisContext(code, { filename: pathToFileURL(file).href });
-const { matches, preview, fileNames, firstUrl, step, typesText, opening, TEXT, IMAGE, URL } = globalThis;
+const { matches, preview, fileNames, firstUrl, step, typesText, opening, quickPickIndex,
+        plainClipboardCommand, parsePlainClipboardResult,
+        TEXT, IMAGE, URL, KEY_1, KEY_9, MOD_CONTROL, MOD_ALT, MOD_META } = globalThis;
 
 // The entry types Klipper's model reports.
 assert.deepStrictEqual([TEXT, IMAGE, URL], [2, 4, 8], "Klipper's HistoryItemType values");
@@ -72,5 +74,45 @@ assert.ok(!typesText(undefined), "no text");
 assert.strictEqual(opening(true, false), "sheet", "the service is there: the sheet");
 assert.strictEqual(opening(false, true), "wait", "the service is still loading (the shell just started): wait for it");
 assert.strictEqual(opening(false, false), "legacy", "the service could not load: Klipper's own pop-up");
+
+// Alt+1..Alt+9 quick-pick: bare digits and Ctrl/Meta combinations must not trigger quick-pick.
+assert.strictEqual(typeof quickPickIndex, "function", "clipboard.js defines quickPickIndex");
+assert.strictEqual(quickPickIndex(KEY_1, MOD_ALT, 5), 0, "Alt+1 picks first row");
+assert.strictEqual(quickPickIndex(KEY_1 + 4, MOD_ALT, 5), 4, "Alt+5 picks fifth row when count is 5");
+assert.strictEqual(quickPickIndex(KEY_1 + 5, MOD_ALT, 5), -1, "Alt+6 returns -1 when count is 5");
+assert.strictEqual(quickPickIndex(KEY_9, MOD_ALT, 12), 8, "Alt+9 picks ninth row");
+assert.strictEqual(quickPickIndex(KEY_1, MOD_ALT, 0), -1, "empty list returns -1");
+assert.strictEqual(quickPickIndex(0x30, MOD_ALT, 9), -1, "Alt+0 is not a quick-pick key");
+assert.strictEqual(quickPickIndex(0x41, MOD_ALT, 9), -1, "Alt+A is not a quick-pick key");
+assert.strictEqual(quickPickIndex(KEY_1, 0, 9), -1, "bare digit 1 must not trigger quick-pick (typing 8080 searches)");
+assert.strictEqual(quickPickIndex(0x38, 0, 9), -1, "bare digit 8 must not trigger quick-pick");
+assert.strictEqual(quickPickIndex(KEY_1, MOD_ALT | MOD_CONTROL, 9), -1, "Ctrl+Alt+1 ignored");
+assert.strictEqual(quickPickIndex(KEY_1, MOD_ALT | MOD_META, 9), -1, "Meta+Alt+1 ignored");
+assert.strictEqual(quickPickIndex(KEY_1, MOD_ALT | MOD_CONTROL | MOD_META, 9), -1, "Ctrl+Meta+Alt+1 ignored");
+assert.strictEqual(quickPickIndex(KEY_1 + 2, 0x100, 5, 0x100, 0x200), 2, "explicit altBit/blockedMask supported");
+assert.strictEqual(quickPickIndex(KEY_1 + 2, 0x300, 5, 0x100, 0x200), -1, "explicit blockedMask blocks combo");
+
+// Live plain-clipboard helper command and JSON parser.
+const plainCmd = plainClipboardCommand();
+assert.ok(plainCmd.includes("plasma-fusion-clipboard-plain") && plainCmd.includes(" read;")
+    && plainCmd.includes("missing_helper"), "plainClipboardCommand constructs constant helper lookup");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"text","text":"Plain \\u00e9"}'),
+    { action: "text", code: "", text: "Plain é" }, "valid text payload parsed");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"no_text"}'),
+    { action: "no_text", code: "no_text", text: "" }, "no_text payload parsed");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"empty"}'),
+    { action: "no_text", code: "empty", text: "" }, "empty payload parsed");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"secret"}'),
+    { action: "no_text", code: "secret", text: "" }, "secret payload parsed");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"text","text":""}'),
+    { action: "no_text", code: "empty", text: "" }, "empty text string rejected as no_text");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"text","text":"a\\u0000b"}'),
+    { action: "no_text", code: "empty", text: "" }, "embedded NUL rejected as no_text");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"error","code":"timeout"}'),
+    { action: "error", code: "timeout", text: "" }, "helper error payload parsed");
+assert.deepStrictEqual(parsePlainClipboardResult(1, '{"status":"text","text":"ignored"}'),
+    { action: "error", code: "failed", text: "" }, "non-zero exit treated as error");
+assert.deepStrictEqual(parsePlainClipboardResult(0, 'not json'),
+    { action: "error", code: "failed", text: "" }, "malformed JSON treated as error");
 
 console.log("clipboard: all checks passed");

@@ -24,6 +24,16 @@ Item {
     // Words an image or a file list is also found by.
     property string imageWords: ""
     property string fileWords: ""
+    // Command runner for plasma-fusion-clipboard-plain (bound from Backend.qml).
+    property var execService: null
+    property string plainHelperCommandOverride: ""
+    property int stripGeneration: 0
+    readonly property var stripLife: QtObject { property bool alive: true }
+
+    Component.onDestruction: {
+        stripLife.alive = false;
+        ++stripGeneration;
+    }
 
     readonly property var model: filtered
     readonly property int count: filtered.count
@@ -35,19 +45,83 @@ Item {
     function choose(uuid: string): void {
         history.moveToTop(uuid);
     }
-    // After choosing: Plasma's on-screen display says how to paste. Nothing can paste into the
-    // window under the sheet without a new privilege (docs/parts/shell-quicksettings.md,
-    // "Clipboard sheet").
-    function showPasteHint(): void {
+    // Plasma's on-screen display (used after choosing an entry, copying plain text or a snippet).
+    // Nothing can paste into the window under the sheet without a new privilege
+    // (docs/parts/shell-quicksettings.md, "Clipboard sheet").
+    function showOsd(text: string): void {
+        if (text === "") {
+            return;
+        }
         DBus.SessionBus.asyncCall({
             "service": "org.kde.plasmashell",
             "path": "/org/kde/osdService",
             "iface": "org.kde.osdService",
             "member": "showText",
-            "arguments": [new DBus.string("edit-paste"),
-                          new DBus.string(i18nc("@info:osd after choosing a clipboard entry", "Copied, press Ctrl+V to paste"))],
+            "arguments": [new DBus.string("edit-paste"), new DBus.string(text)],
             "signature": "(ss)"
         });
+    }
+    function showPasteHint(): void {
+        showOsd(i18nc("@info:osd after choosing a clipboard entry", "Copied, press Ctrl+V to paste"));
+    }
+    // Replaces the clipboard with pure text/plain via Klipper's D-Bus interface (stripping any
+    // rich HTML or other MIME payloads) and optionally shows an OSD confirmation.
+    function copyText(text: string, osdHint: string): void {
+        if (text === "") {
+            return;
+        }
+        const message = osdHint || "";
+        DBus.SessionBus.asyncCall({
+            "service": "org.kde.klipper",
+            "path": "/klipper",
+            "iface": "org.kde.klipper.klipper",
+            "member": "setClipboardContents",
+            "arguments": [new DBus.string(text)],
+            "signature": "(s)"
+        }, () => {
+            if (service && message !== "") {
+                service.showOsd(message);
+            }
+        }, () => {});
+    }
+    // Strips formatting from the active Wayland clipboard without opening the sheet
+    // (openRequest "plain"). Reads the live selection's MIME payload through
+    // plasma-fusion-clipboard-plain instead of Klipper's getClipboardContents(), which returns
+    // history row 0's display role (a synthetic image-dimensions label when image history is
+    // enabled, or stale previous text when images are ignored).
+    function stripFormatting(): void {
+        const readyText = i18nc("@info:osd after stripping clipboard formatting", "Plain text ready, press Ctrl+V to paste");
+        const emptyText = i18nc("@info:osd when clipboard has no text to strip", "Clipboard has no text");
+        const secretText = i18nc("@info:osd when clipboard holds a password-manager secret",
+                                 "Protected clipboard entry left unchanged");
+        const errorText = i18nc("@info:osd when the live clipboard could not be read",
+                                "Could not read the clipboard");
+        if (!execService) {
+            service.showOsd(errorText);
+            return;
+        }
+        const gen = ++stripGeneration;
+        const token = stripLife;
+        const cmd = plainHelperCommandOverride.length > 0 ? plainHelperCommandOverride : Clip.plainClipboardCommand();
+        execService.run(cmd, (exitCode, stdout) => {
+            if (!token.alive || gen !== stripGeneration) {
+                return;
+            }
+            const parsed = Clip.parsePlainClipboardResult(exitCode, stdout);
+            if (parsed.action === "text") {
+                service.copyText(parsed.text, readyText);
+            } else if (parsed.action === "no_text") {
+                service.showOsd(parsed.code === "secret" ? secretText : emptyText);
+            } else {
+                service.showOsd(errorText);
+            }
+        });
+    }
+    function uuidAt(row: int): string {
+        if (row < 0 || row >= filtered.rowCount()) {
+            return "";
+        }
+        return String(filtered.data(filtered.index(row, 0), history.uuidRole) || "");
     }
     // Removes the entry; a starred one asks first (Klipper's own confirmation).
     // Both confirmations are modal dialogs that run an event loop of their own, in which the

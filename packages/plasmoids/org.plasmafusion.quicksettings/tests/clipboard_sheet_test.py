@@ -12,8 +12,11 @@ edit, remove, clear; then the page (ClipboardPage.qml) by keyboard. The history 
 process's clipboard, as Klipper takes it from the session's.
 """
 
+import json
 import os
 from pathlib import Path
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -72,9 +75,18 @@ app = QApplication(sys.argv[:1])
 app.setApplicationName(APP)
 # Offscreen Qt has no desktop icon theme; Klipper needs one for its file-preview fallback.
 QIcon.setThemeName("breeze")
-stage = Path(sys.argv[1]).resolve() / ".local/share/plasma/plasmoids/org.plasmafusion.quicksettings/contents/ui"
+stage_root = Path(sys.argv[1]).resolve()
+stage = stage_root / ".local/share/plasma/plasmoids/org.plasmafusion.quicksettings/contents/ui"
 if not (stage / "ClipboardPage.qml").exists():
     raise SystemExit(f"no staged quick settings with the clipboard sheet in {stage}")
+repo_root = Path(__file__).resolve().parents[4]
+plain_helper = stage_root / ".local/libexec/plasma-fusion/plasma-fusion-clipboard-plain"
+if not plain_helper.is_file():
+    plain_helper = repo_root / "packages/clipboard-plain/plasma-fusion-clipboard-plain"
+if not plain_helper.is_file():
+    raise SystemExit(f"no plasma-fusion-clipboard-plain helper at {plain_helper}")
+sys.path.insert(0, str(repo_root / "packages/clipboard-plain/tests"))
+from clipboard_plain_test import FakeWaylandClipboardServer  # noqa: E402
 checks = 0
 
 
@@ -123,19 +135,29 @@ Item {{
     property int emojis: 0
     property int copyTexts: 0
     property string chosenUuid: ""
-    Services.Clipboard {{ id: history; objectName: "clipboardService" }}
+    property string plainCopied: ""
+    property string snippetCopied: ""
+    property string snippetsJson: ""
+    Services.Exec {{ id: execRunner; objectName: "clipboardExec" }}
+    Services.Clipboard {{ id: history; objectName: "clipboardService"; execService: execRunner }}
     FusionMetrics {{ id: fusionMetrics }}
     property bool touch: false
     property FusionPalette pal: FusionPalette {{ touch: root.touch }}
     // What Backend.qml gives the page: the service, choose (on the clipboard, then the sheet
-    // closes), the emoji selector and copy text from the screen (the sheet closes first).
+    // closes), plain-text and snippet copy, snippets persistence, the emoji selector and copy text
+    // from the screen (the sheet closes first).
     QtObject {{
         id: stubBackend
+        property string clipboardSnippets: root.snippetsJson
+        signal clipboardSnippetsRequested(string json)
+        onClipboardSnippetsRequested: json => {{ root.snippetsJson = json; }}
         signal closeRequested()
         onCloseRequested: root.closes++
         property var clipboard: QtObject {{
             readonly property var service: history
             function choose(uuid) {{ history.choose(uuid); root.chosenUuid = uuid; stubBackend.closeRequested(); }}
+            function copyPlainText(text, hint) {{ root.plainCopied = text; stubBackend.closeRequested(); }}
+            function copySnippet(text) {{ root.snippetCopied = text; stubBackend.closeRequested(); }}
             function openEmoji() {{ root.emojis++; stubBackend.closeRequested(); }}
         }}
         property var session: QtObject {{
@@ -301,31 +323,189 @@ if confirmation is not None:
     QTest.qWait(100)
 check(filtered.rowCount() == count - 1, "remove takes one entry out")
 
-# The hint after choosing: Plasma's on-screen display, here a stand-in on the private bus that
-# writes what it was asked to show.
+# The hint after choosing and Klipper plain-text D-Bus calls: stand-ins on the private bus that
+# record what was asked of the on-screen display and org.kde.klipper. klipper_state deliberately
+# returns stale/synthetic history strings to prove stripFormatting() reads the live Wayland
+# selection through plasma-fusion-clipboard-plain rather than getClipboardContents() or currentText.
 shown = Path(HOME, "osd.txt")
+klipper_log = Path(HOME, "klipper.txt")
+klipper_state = Path(HOME, "klipper_current.txt")
+klipper_state.write_text("Stale history text")
 osd = subprocess.Popen([sys.executable, "-c", f'''
+from pathlib import Path
 import dbus, dbus.service
 from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
 DBusGMainLoop(set_as_default=True)
 bus = dbus.SessionBus()
-name = dbus.service.BusName("org.kde.plasmashell", bus)
+osd_name = dbus.service.BusName("org.kde.plasmashell", bus)
+klipper_name = dbus.service.BusName("org.kde.klipper", bus)
 class Osd(dbus.service.Object):
     @dbus.service.method("org.kde.osdService", in_signature="ss")
     def showText(self, icon, text):
         open({str(shown)!r}, "a").write(icon + "|" + text + "\\n")
+class Klipper(dbus.service.Object):
+    @dbus.service.method("org.kde.klipper.klipper", out_signature="s")
+    def getClipboardContents(self):
+        return Path({str(klipper_state)!r}).read_text()
+    @dbus.service.method("org.kde.klipper.klipper", in_signature="s")
+    def setClipboardContents(self, text):
+        open({str(klipper_log)!r}, "a").write(text + "\\n")
 Osd(bus, "/org/kde/osdService")
+Klipper(bus, "/klipper")
 GLib.MainLoop().run()
 '''])
+def run_live_strip(payloads, expected_klipper, expected_osd, label, *, klipper_stale="Stale history text"):
+    klipper_state.write_text(klipper_stale)
+    shown.write_text("")
+    klipper_log.write_text("")
+    with tempfile.TemporaryDirectory(prefix="pf-wl-clip-") as wdir:
+        sock = Path(wdir) / "wayland-live"
+        srv = FakeWaylandClipboardServer(sock, selection_payloads=payloads)
+        srv.start()
+        try:
+            cmd = (
+                f"XDG_RUNTIME_DIR={shlex.quote(wdir)} WAYLAND_DISPLAY=wayland-live "
+                f"{shlex.quote(sys.executable)} {shlex.quote(str(plain_helper))} read"
+            )
+            service.setProperty("plainHelperCommandOverride", cmd)
+            call(service, "stripFormatting")
+            wait_for(lambda: shown.read_text().strip() != "", f"{label}: did not show OSD")
+            QTest.qWait(80)
+        finally:
+            srv.stop()
+    check(klipper_log.read_text().strip() == expected_klipper
+          and shown.read_text().strip() == expected_osd,
+          f"{label} (klipper={klipper_log.read_text().strip()!r}, osd={shown.read_text().strip()!r})")
+
 try:
     import dbus
     session = dbus.SessionBus()
-    wait_for(lambda: session.name_has_owner("org.kde.plasmashell"), "the on-screen display stand-in did not start")
+    wait_for(lambda: session.name_has_owner("org.kde.plasmashell") and session.name_has_owner("org.kde.klipper"),
+             "the on-screen display and klipper stand-ins did not start")
     call(service, "showPasteHint")
     wait_for(lambda: shown.exists() and shown.read_text() != "", "nothing was asked of the on-screen display")
     check(shown.read_text().strip() == "edit-paste|Copied, press Ctrl+V to paste",
           "after choosing, the on-screen display says to press Ctrl+V")
+    shown.write_text("")
+    klipper_log.write_text("")
+    call(service, "copyText", "Plain hello", "Plain text copied, press Ctrl+V to paste")
+    wait_for(lambda: shown.read_text().strip() != "" and klipper_log.read_text().strip() != "",
+             "copyText did not reach klipper or OSD")
+    check(klipper_log.read_text().strip() == "Plain hello"
+          and shown.read_text().strip() == "edit-paste|Plain text copied, press Ctrl+V to paste",
+          "copyText sets plain clipboard contents via Klipper D-Bus and shows OSD")
+
+    # Service path: live Wayland clipboard validation across rich text, images, files, secrets, empty.
+    run_live_strip(
+        {"text/html": b"<b>Formatted</b>", "text/plain;charset=utf-8": "Formatted live text".encode("utf-8")},
+        "Formatted live text",
+        "edit-paste|Plain text ready, press Ctrl+V to paste",
+        "stripFormatting reads live Wayland text/plain from rich clipboard and rewrites as plain text",
+    )
+    run_live_strip(
+        {"image/png": b"\x89PNG\r\n\x1a\n"},
+        "",
+        "edit-paste|Clipboard has no text",
+        "stripFormatting leaves image-only clipboard untouched even when Klipper row 0 is synthetic dimensions",
+        klipper_stale="▨ 40x30",
+    )
+    run_live_strip(
+        {"image/png": b"\x89PNG\r\n\x1a\n"},
+        "",
+        "edit-paste|Clipboard has no text",
+        "stripFormatting leaves image-only clipboard untouched when Klipper ignores images (stale text in history)",
+        klipper_stale="Previous text before image copy",
+    )
+    run_live_strip(
+        {"text/uri-list": b"file:///tmp/shot.png\r\n"},
+        "",
+        "edit-paste|Clipboard has no text",
+        "stripFormatting leaves copied file URI list untouched",
+        klipper_stale="file:///tmp/shot.png",
+    )
+    run_live_strip(
+        {"text/plain;charset=utf-8": b"hunter2", "x-kde-passwordManagerHint": b"secret"},
+        "",
+        "edit-paste|Protected clipboard entry left unchanged",
+        "stripFormatting leaves password-manager secret untouched without writing to Klipper history",
+    )
+    run_live_strip(
+        None,
+        "",
+        "edit-paste|Clipboard has no text",
+        "stripFormatting with empty live clipboard ignores stale Klipper history and reports no text",
+    )
+
+    # Backend.qml fallback path (when services/Clipboard.qml is unavailable / null), run in a
+    # clean subprocess so Backend.qml's Plasma service loaders stay isolated from the sheet view.
+    fallback_probe = subprocess.run([sys.executable, "-c", f'''
+import os, shlex, sys, tempfile
+from pathlib import Path
+os.environ["QT_QPA_OFFSCREEN_NO_GLX"] = "1"
+os.environ.setdefault("QT_QUICK_BACKEND", "software")
+sys.path.insert(0, {str(repo_root / "packages/clipboard-plain/tests")!r})
+from clipboard_plain_test import FakeWaylandClipboardServer
+from PySide6.QtCore import QMetaObject, QObject, QUrl, Slot
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+class Ctx(QObject):
+    @Slot(str, result=str)
+    def i18n(self, t): return t
+    @Slot(str, str, result=str)
+    def i18nc(self, c, t): return t
+app = QApplication(sys.argv[:1])
+engine = QQmlEngine()
+ctx = Ctx()
+engine.rootContext().setContextObject(ctx)
+comp = QQmlComponent(engine, QUrl.fromLocalFile({str(stage / "Backend.qml")!r}))
+backend = comp.create()
+assert backend is not None, [e.toString() for e in comp.errors()]
+loader = backend.findChild(QObject, "clipboardLoader")
+loader.setProperty("active", False)
+def wait(pred, msg):
+    for _ in range(250):
+        if pred(): return
+        QTest.qWait(20)
+    raise AssertionError(msg)
+wait(lambda: backend.property("execService") is not None and backend.property("clipboard").property("service") is None,
+     "Backend.qml did not reach exec-ready + service-null state")
+shown = Path({str(shown)!r})
+klog = Path({str(klipper_log)!r})
+kstate = Path({str(klipper_state)!r})
+cases = [
+    ({{"text/html": b"<i>Fallback</i>", "text/plain;charset=utf-8": b"Fallback live text"}},
+     "Stale history text", "Fallback live text", "edit-paste|Plain text ready, press Ctrl+V to paste"),
+    ({{"image/png": b"\\x89PNG\\r\\n\\x1a\\n"}},
+     "Previous text before image copy", "", "edit-paste|Clipboard has no text"),
+    (None, "Stale history text", "", "edit-paste|Clipboard has no text"),
+]
+for payloads, stale, exp_k, exp_osd in cases:
+    kstate.write_text(stale)
+    shown.write_text("")
+    klog.write_text("")
+    with tempfile.TemporaryDirectory(prefix="pf-wl-fb-") as wdir:
+        srv = FakeWaylandClipboardServer(Path(wdir) / "wayland-fb", selection_payloads=payloads)
+        srv.start()
+        try:
+            cmd = (
+                f"XDG_RUNTIME_DIR={{shlex.quote(wdir)}} WAYLAND_DISPLAY=wayland-fb "
+                f"{{shlex.quote(sys.executable)}} {{shlex.quote({str(plain_helper)!r})}} read"
+            )
+            backend.setProperty("plainClipboardCommandOverride", cmd)
+            QMetaObject.invokeMethod(backend.property("clipboard"), "stripFormatting")
+            wait(lambda: shown.read_text().strip() != "", "fallback OSD missing")
+            QTest.qWait(80)
+        finally:
+            srv.stop()
+    assert klog.read_text().strip() == exp_k, f"klipper={{klog.read_text().strip()!r}} != {{exp_k!r}}"
+    assert shown.read_text().strip() == exp_osd, f"osd={{shown.read_text().strip()!r}} != {{exp_osd!r}}"
+print("FALLBACK_OK")
+'''], capture_output=True, text=True, timeout=60, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+    check(fallback_probe.returncode == 0 and "FALLBACK_OK" in fallback_probe.stdout,
+          "Backend.qml fallback stripFormatting validates live Wayland clipboard for rich text, image, and empty"
+          f" (rc={fallback_probe.returncode}, stderr={fallback_probe.stderr.strip()[-200:]!r})")
 finally:
     osd.terminate()
     osd.wait(timeout=5)
@@ -527,4 +707,322 @@ QTest.qWait(100)
 check(search.property("text") == "", "reset(): the search is cleared")
 check(page.property("mode") == "list", "reset(): the page is back in list mode")
 check(lst.property("currentIndex") == 0, "reset(): the newest entry is current")
+
+# ---- Clipboard & Snippets 2.0: tabs, plain-text action, save snippet, snippets CRUD, Alt+1..9
+copy("second entry 8080")
+copy("first rich entry")
+wait_for(lambda: filtered.rowCount() >= 2 and rows()[0] == "first rich entry",
+         "history did not receive plain/snippet test entries")
+call(page, "reset")
+QTest.qWait(80)
+
+all_tab = root.findChild(QQuickItem, "clipboardTab-all")
+snippets_tab = root.findChild(QQuickItem, "clipboardTab-snippets")
+starred_tab = root.findChild(QQuickItem, "clipboardTab-starred")
+check(all_tab is not None and all_tab.isVisible() and snippets_tab is not None and snippets_tab.isVisible(),
+      "All and Snippets tabs are always visible in list mode")
+check(page.property("activeTab") == "all", "page opens on All tab after reset()")
+if service.property("starredCount") > 0:
+    check(starred_tab is not None and starred_tab.isVisible(), "Starred tab appears when starred entries exist")
+    QMetaObject.invokeMethod(starred_tab, "clicked")
+    QTest.qWait(50)
+    check(page.property("activeTab") == "starred" and bool(service.property("starredOnly")),
+          "clicking Starred tab switches to starred history")
+    QMetaObject.invokeMethod(all_tab, "clicked")
+    QTest.qWait(50)
+    check(page.property("activeTab") == "all" and not bool(service.property("starredOnly")),
+          "clicking All tab returns to full history")
+
+# Plain text row action on text entry.
+lst.setProperty("currentIndex", 0)
+QMetaObject.invokeMethod(lst, "forceActiveFocus")
+QTest.qWait(50)
+QTest.keyClick(view, Qt.Key_Right)
+QTest.qWait(80)
+row0 = QMetaObject.invokeMethod(lst, "itemAtIndex", Q_RETURN_ARG(QQuickItem), Q_ARG(int, 0))
+plain_btn = row0.findChild(QObject, "clipboardPlainText") if row0 is not None else None
+save_snip_btn = row0.findChild(QObject, "clipboardSaveSnippet") if row0 is not None else None
+check(plain_btn is not None and plain_btn.property("visible")
+      and save_snip_btn is not None and save_snip_btn.property("visible"),
+      "expanded text entry shows Plain text and Save snippet actions")
+closes_before = root.property("closes")
+QMetaObject.invokeMethod(plain_btn, "clicked")
+QTest.qWait(80)
+check(root.property("plainCopied") == "first rich entry" and root.property("closes") == closes_before + 1,
+      "Plain text action copies entry text as plain text and closes sheet")
+
+# Save snippet from history pre-fills inline snippet editor and saves into Snippets tab.
+QMetaObject.invokeMethod(lst, "forceActiveFocus")
+QTest.keyClick(view, Qt.Key_Right)
+QTest.qWait(80)
+row0 = QMetaObject.invokeMethod(lst, "itemAtIndex", Q_RETURN_ARG(QQuickItem), Q_ARG(int, 0))
+save_snip_btn = row0.findChild(QObject, "clipboardSaveSnippet") if row0 is not None else None
+QMetaObject.invokeMethod(save_snip_btn, "clicked")
+QTest.qWait(100)
+snip_title = root.findChild(QObject, "snippetTitle")
+snip_tags = root.findChild(QObject, "snippetTags")
+snip_body = root.findChild(QObject, "snippetBody")
+snip_save = root.findChild(QObject, "snippetSave")
+check(page.property("mode") == "snippetEdit" and snip_body is not None and snip_body.property("text") == "first rich entry",
+      "Save snippet opens snippetEdit pre-filled with entry text")
+check(snip_title is not None and snip_title.property("text") == "" and snip_tags is not None and snip_tags.property("text") == "",
+      "Save snippet starts with empty title and tags")
+snip_title.setProperty("text", "Saved entry")
+snip_tags.setProperty("text", "history, quick")
+QTest.qWait(40)
+QMetaObject.invokeMethod(snip_save, "clicked")
+QTest.qWait(100)
+saved_items = json.loads(root.property("snippetsJson") or "[]")
+check(page.property("mode") == "list" and page.property("activeTab") == "snippets" and len(saved_items) == 1
+      and saved_items[0]["title"] == "Saved entry" and saved_items[0]["tags"] == ["history", "quick"],
+      "saving snippet persists JSON and opens Snippets tab")
+
+# Header buttons on Snippets tab: New shown, Clear all hidden.
+snip_new = root.findChild(QQuickItem, "snippetNew")
+clip_clear = root.findChild(QQuickItem, "clipboardClear")
+check(snip_new is not None and snip_new.isVisible() and (clip_clear is None or not clip_clear.isVisible()),
+      "Snippets tab shows New button and hides Clear all")
+
+# Create new snippet via New button: blank body disables Save; token snippet saves cleanly.
+QMetaObject.invokeMethod(snip_new, "clicked")
+QTest.qWait(100)
+snip_title = root.findChild(QObject, "snippetTitle")
+snip_tags = root.findChild(QObject, "snippetTags")
+snip_body = root.findChild(QObject, "snippetBody")
+snip_save = root.findChild(QObject, "snippetSave")
+check(page.property("mode") == "snippetEdit" and not snip_save.property("enabled"),
+      "New snippet disables Save while body is blank")
+snip_title.setProperty("text", "Daily log")
+snip_tags.setProperty("text", "daily, ops")
+snip_body.setProperty("text", "Log {{date}} {{time}} {{datetime}} {{1+1}}")
+QTest.qWait(40)
+check(bool(snip_save.property("enabled")), "Save enables once snippet body is non-empty")
+
+# Touch targets inside snippetEdit reach >= 44 px.
+root.setProperty("touch", True)
+QTest.qWait(80)
+edit_buttons = [i for i in items(page) if i.isVisible() and "QQuickAbstractButton" in classes(i)]
+edit_small = [(i.objectName() or str(i.property("text") or "")[:24], round(i.width(), 1), round(i.height(), 1))
+              for i in edit_buttons if i.width() + 0.5 < 44 or i.height() + 0.5 < 44]
+check(len(edit_buttons) >= 2 and not edit_small,
+      "touch mode: snippet editor buttons reach 44 x 44 (%d buttons, small: %r)" % (len(edit_buttons), edit_small))
+root.setProperty("touch", False)
+QTest.qWait(40)
+
+QMetaObject.invokeMethod(snip_save, "clicked")
+QTest.qWait(100)
+snippets_list = root.findChild(QQuickItem, "snippetsList")
+check(page.property("mode") == "list" and snippets_list is not None and snippets_list.isVisible()
+      and snippets_list.property("count") == 2,
+      "Snippets list shows newly created snippet at top")
+srow0_tags = QMetaObject.invokeMethod(snippets_list, "itemAtIndex", Q_RETURN_ARG(QQuickItem), Q_ARG(int, 0))
+tags_flow = srow0_tags.findChild(QQuickItem, "snippetTagsFlow") if srow0_tags is not None else None
+check(tags_flow is not None and tags_flow.isVisible() and tags_flow.height() > 0,
+      "tagged snippet renders visible tag pills in SnippetRow (QVariantList tags)")
+
+# Search snippets by tag and choose via Enter to verify offline token expansion.
+search = root.findChild(QObject, "clipboardSearch")
+QMetaObject.invokeMethod(search, "forceActiveFocus")
+QTest.qWait(40)
+for ch in "ops":
+    QTest.keyClick(view, ch)
+QTest.qWait(60)
+check(snippets_list.property("count") == 1, "searching snippets matches by tag")
+closes_before = root.property("closes")
+QTest.keyClick(view, Qt.Key_Return)
+QTest.qWait(80)
+expanded_copy = root.property("snippetCopied")
+check(bool(re.fullmatch(r"Log \d{4}-\d{2}-\d{2} \d{2}:\d{2} \d{4}-\d{2}-\d{2} \d{2}:\d{2} \{\{1\+1\}\}", expanded_copy))
+      and root.property("closes") == closes_before + 1,
+      "choosing snippet expands date/time tokens deterministically without eval (%r)" % expanded_copy)
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(60)
+check(search.property("text") == "" and snippets_list.property("count") == 2,
+      "Escape clears snippet search and restores full snippet list")
+
+# Snippet row actions: Edit, QR code, touch target check, and Remove.
+QMetaObject.invokeMethod(snippets_list, "forceActiveFocus")
+QTest.qWait(40)
+snippets_list.setProperty("currentIndex", 0)
+QTest.keyClick(view, Qt.Key_Right)
+QTest.qWait(80)
+root.setProperty("touch", True)
+QTest.qWait(80)
+snip_buttons = [i for i in items(page) if i.isVisible() and "QQuickAbstractButton" in classes(i)]
+snip_small = [(i.objectName() or str(i.property("text") or "")[:24], round(i.width(), 1), round(i.height(), 1))
+              for i in snip_buttons if i.width() + 0.5 < 44 or i.height() + 0.5 < 44]
+check(len(snip_buttons) >= 5 and not snip_small,
+      "touch mode: Snippets tab and expanded snippet actions reach 44 x 44 (%d buttons, small: %r)"
+      % (len(snip_buttons), snip_small))
+root.setProperty("touch", False)
+QTest.qWait(40)
+
+srow0 = QMetaObject.invokeMethod(snippets_list, "itemAtIndex", Q_RETURN_ARG(QQuickItem), Q_ARG(int, 0))
+s_edit = srow0.findChild(QObject, "snippetEdit") if srow0 is not None else None
+QMetaObject.invokeMethod(s_edit, "clicked")
+QTest.qWait(100)
+snip_title = root.findChild(QObject, "snippetTitle")
+snip_tags = root.findChild(QObject, "snippetTags")
+snip_save = root.findChild(QObject, "snippetSave")
+check(snip_tags is not None and snip_tags.property("text") == "daily, ops",
+      "editing a tagged snippet pre-fills its existing tags (%r)" % (snip_tags.property("text") if snip_tags else None))
+snip_title.setProperty("text", "Daily log v2")
+QMetaObject.invokeMethod(snip_save, "clicked")
+QTest.qWait(100)
+edited_items = json.loads(root.property("snippetsJson") or "[]")
+check(edited_items[0]["title"] == "Daily log v2" and edited_items[0]["tags"] == ["daily", "ops"] and len(edited_items) == 2,
+      "editing snippet updates it in place without dropping its tags")
+
+# Snippet QR view + Escape return.
+QMetaObject.invokeMethod(snippets_list, "forceActiveFocus")
+QTest.keyClick(view, Qt.Key_Right)
+QTest.qWait(80)
+srow0 = QMetaObject.invokeMethod(snippets_list, "itemAtIndex", Q_RETURN_ARG(QQuickItem), Q_ARG(int, 0))
+s_qr = srow0.findChild(QObject, "snippetQr") if srow0 is not None else None
+QMetaObject.invokeMethod(s_qr, "clicked")
+QTest.qWait(100)
+check(page.property("mode") == "qr", "snippet QR code opens QR view")
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(80)
+check(page.property("mode") == "list" and page.property("activeTab") == "snippets",
+      "Escape from snippet QR returns to Snippets tab")
+
+# Alt-hold badges and Alt+1..9 quick-pick on Snippets tab (with focus on search field too).
+QMetaObject.invokeMethod(search, "forceActiveFocus")
+QTest.qWait(40)
+QTest.keyPress(view, Qt.Key_Alt)
+QTest.qWait(50)
+srow0 = QMetaObject.invokeMethod(snippets_list, "itemAtIndex", Q_RETURN_ARG(QQuickItem), Q_ARG(int, 0))
+sbadge0 = srow0.findChild(QQuickItem, "snippetQuickBadge") if srow0 is not None else None
+check(bool(page.property("altHeld")) and sbadge0 is not None and sbadge0.isVisible(),
+      "holding Alt displays snippet quick-pick index badges")
+QTest.keyRelease(view, Qt.Key_Alt)
+QTest.qWait(50)
+check(not bool(page.property("altHeld")) and not sbadge0.isVisible(),
+      "releasing Alt hides snippet quick-pick index badges")
+
+root.setProperty("snippetCopied", "")
+closes_before = root.property("closes")
+QTest.keyClick(view, Qt.Key_2, Qt.AltModifier)
+QTest.qWait(80)
+check(root.property("snippetCopied") == "first rich entry" and root.property("closes") == closes_before + 1
+      and search.property("text") == "",
+      "Alt+2 from search field quick-picks second snippet without typing into search")
+
+# Remove snippet with Delete key.
+QMetaObject.invokeMethod(snippets_list, "forceActiveFocus")
+snippets_list.setProperty("currentIndex", 1)
+QTest.qWait(40)
+QTest.keyClick(view, Qt.Key_Delete)
+QTest.qWait(80)
+check(snippets_list.property("count") == 1, "Delete removes focused snippet")
+
+# Oversized snippet body (> 16384 chars) shows visible error, disables Save, and retains draft.
+before_json = root.property("snippetsJson")
+QMetaObject.invokeMethod(snip_new, "clicked")
+QTest.qWait(100)
+snip_body = root.findChild(QObject, "snippetBody")
+snip_save = root.findChild(QObject, "snippetSave")
+snip_err = root.findChild(QQuickItem, "snippetError")
+oversized_body = "x" * 16384 + "TAIL"
+snip_body.setProperty("text", oversized_body)
+QTest.qWait(40)
+check(snip_err is not None and snip_err.isVisible() and not bool(snip_save.property("enabled")),
+      "oversized snippet body shows error and disables Save")
+QMetaObject.invokeMethod(snip_body, "forceActiveFocus")
+QTest.qWait(30)
+QTest.keyClick(view, Qt.Key_Return, Qt.ControlModifier)
+QTest.qWait(80)
+check(page.property("mode") == "snippetEdit" and snip_body.property("text") == oversized_body
+      and root.property("snippetsJson") == before_json,
+      "Ctrl+Enter with oversized snippet body retains draft without truncating or saving")
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(80)
+
+# At 200-snippet capacity: new insert is blocked with visible error, while editing existing succeeds.
+full_snippets = [{"id": f"cap-{i}", "title": f"Cap {i}", "tags": [], "body": f"Body {i}"} for i in range(200)]
+root.setProperty("snippetsJson", json.dumps(full_snippets))
+QTest.qWait(80)
+QMetaObject.invokeMethod(snip_new, "clicked")
+QTest.qWait(100)
+snip_body = root.findChild(QObject, "snippetBody")
+snip_save = root.findChild(QObject, "snippetSave")
+snip_err = root.findChild(QQuickItem, "snippetError")
+snip_body.setProperty("text", "201st snippet draft")
+QTest.qWait(40)
+check(snip_err is not None and snip_err.isVisible() and not bool(snip_save.property("enabled")),
+      "at 200-snippet capacity, new snippet shows visible limit error and disables Save")
+QMetaObject.invokeMethod(snip_body, "forceActiveFocus")
+QTest.qWait(30)
+QTest.keyClick(view, Qt.Key_Return, Qt.ControlModifier)
+QTest.qWait(80)
+after_cap = json.loads(root.property("snippetsJson"))
+check(page.property("mode") == "snippetEdit" and len(after_cap) == 200 and after_cap[-1]["id"] == "cap-199",
+      "Ctrl+Enter at 200-snippet capacity keeps editor open without evicting the last snippet")
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(80)
+call(page, "openSnippetEditor", "cap-199", "Cap 199", "", "Body 199")
+QTest.qWait(100)
+snip_body = root.findChild(QObject, "snippetBody")
+snip_save = root.findChild(QObject, "snippetSave")
+snip_err = root.findChild(QQuickItem, "snippetError")
+snip_body.setProperty("text", "Body 199 edited")
+QTest.qWait(40)
+check(bool(snip_save.property("enabled")) and (snip_err is None or not snip_err.isVisible()),
+      "editing an existing snippet at 200-snippet capacity stays enabled")
+QMetaObject.invokeMethod(snip_save, "clicked")
+QTest.qWait(100)
+after_edit = json.loads(root.property("snippetsJson"))
+check(page.property("mode") == "list" and len(after_edit) == 200 and after_edit[-1]["body"] == "Body 199 edited",
+      "saving an edited snippet at 200-snippet capacity updates it in place")
+root.setProperty("snippetsJson", before_json)
+QTest.qWait(60)
+
+# Alt-hold badges, Alt+1..9 quick-pick, and bare-digit search preservation on History tab.
+call(page, "reset")
+QTest.qWait(80)
+check(page.property("activeTab") == "all" and not bool(page.property("altHeld")),
+      "reset() returns to All tab and clears altHeld")
+QMetaObject.invokeMethod(lst, "forceActiveFocus")
+QTest.qWait(40)
+QTest.keyPress(view, Qt.Key_Alt)
+QTest.qWait(50)
+hrow0 = QMetaObject.invokeMethod(lst, "itemAtIndex", Q_RETURN_ARG(QQuickItem), Q_ARG(int, 0))
+hbadge0 = hrow0.findChild(QQuickItem, "clipboardQuickBadge") if hrow0 is not None else None
+check(bool(page.property("altHeld")) and hbadge0 is not None and hbadge0.isVisible(),
+      "holding Alt displays history quick-pick index badges")
+QTest.keyRelease(view, Qt.Key_Alt)
+QTest.qWait(50)
+check(not bool(page.property("altHeld")) and not hbadge0.isVisible(),
+      "releasing Alt hides history quick-pick index badges")
+
+# Bare digits MUST filter search and never trigger quick-pick.
+closes_before = root.property("closes")
+for ch in "8080":
+    QTest.keyClick(view, ch)
+QTest.qWait(60)
+check(search.property("text") == "8080" and rows() == ["second entry 8080"]
+      and root.property("closes") == closes_before,
+      "bare digits (8080) type into search instead of quick-picking")
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(60)
+check(search.property("text") == "" and filtered.rowCount() >= 2, "Escape restores history after digit search")
+
+# Alt+2 quick-picks second history entry from list, Alt+1 quick-picks first from search field.
+second_text = rows()[1]
+closes_before = root.property("closes")
+QTest.keyClick(view, Qt.Key_2, Qt.AltModifier)
+QTest.qWait(150)
+check(app.clipboard().text() == second_text and root.property("closes") == closes_before + 1,
+      "Alt+2 quick-picks second history entry from list")
+QMetaObject.invokeMethod(search, "forceActiveFocus")
+QTest.qWait(40)
+first_text = rows()[0]
+closes_before = root.property("closes")
+QTest.keyClick(view, Qt.Key_1, Qt.AltModifier)
+QTest.qWait(150)
+check(app.clipboard().text() == first_text and root.property("closes") == closes_before + 1
+      and search.property("text") == "",
+      "Alt+1 quick-picks first history entry while focus is in search field")
+
 print(f"Clipboard sheet: {checks} checks, 0 failures")

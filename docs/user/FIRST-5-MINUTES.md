@@ -82,6 +82,24 @@ keys to step through selected files, `Enter` to open in the default app, and
 `Space` or `Esc` to close. **Quick Look** is also in the Dolphin and desktop
 right-click menus.
 
+### Clipboard & Snippets (`Meta+V`)
+
+Press `Meta+V` to open the Clipboard sheet with **All**, **Starred**, and
+**Snippets** tabs, word search (ignoring case and accents), and instant
+keyboard navigation:
+
+- **Snippets tab:** Store reusable text templates with optional titles and
+  tag pills. Click **New** (or **⋯ > Save snippet** on any text history entry)
+  to create or edit a snippet (`Ctrl+Enter` saves). Choosing a snippet expands
+  offline local-time tokens (`{{date}}`, `{{time}}`, `{{datetime}}`) and copies
+  the result to your clipboard.
+- **Plain-text strip (`Ctrl+Meta+Alt+V`):** Strip rich HTML or formatting from
+  the current clipboard in place without opening the sheet (also available per
+  text row under **⋯ > Plain text**).
+- **Quick-pick (`Alt+1`–`Alt+9`):** Hold `Alt` in the sheet to reveal `1`–`9`
+  badges on the first nine rows of the active tab, and press `Alt+1`–`Alt+9` to
+  pick directly from the list or search box (bare digits still filter search).
+
 ### Copy Text (`Meta+Shift+T`)
 
 Press `Meta+Shift+T` (or click the Copy Text button in the top bar, Quick

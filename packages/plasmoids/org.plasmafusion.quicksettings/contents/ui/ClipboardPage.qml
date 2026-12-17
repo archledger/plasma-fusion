@@ -6,28 +6,30 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC2
+import QtQuick.Templates as T
 import org.kde.plasma.extras as PlasmaExtras
 
 import "components"
 import "components/Icons.js" as Icons
 import "../code/clipboard.js" as Clip
+import "../code/snippets.js" as Snippets
 
 // The clipboard sheet (the clipboard button, Meta+V): Klipper's history, newest first, from
-// Plasma's own clipboard model (services/Clipboard.qml), so stars and entries are the stock
-// Clipboard widget's. Search (every word, as plain text), All / Starred as in the stock widget
-// (opening on All: Backend.qml), text, images and copied files, star, edit, QR code, Klipper's
-// actions, remove, and Clear all with Klipper's confirmation (starred entries stay). Choosing an
-// entry puts it on the clipboard and closes the sheet; the on-screen hint says to paste with Ctrl+V
-// (there is no paste on choosing: docs/parts/shell-quicksettings.md, "Clipboard sheet"). The
-// copy-text button copies text from the screen, as Meta+Shift+T and quick settings' own button do
-// (the sheet closes, the area's text becomes the newest entry: Popups board); the Emoji button
-// opens Plasma's emoji selector.
+// Plasma's own clipboard model (services/Clipboard.qml), plus local reusable snippets stored in
+// the widget's configuration (contents/code/snippets.js). Search (every word, as plain text),
+// All / Starred (when starred entries exist) / Snippets tabs (opening on All so Meta+V then Enter
+// chooses what was copied last), text, images and copied files, star, plain-text copy, save as
+// snippet, edit, QR code, Klipper's actions, remove, and Clear all with Klipper's confirmation
+// (starred entries stay). Choosing a history entry or snippet puts it on the clipboard and closes
+// the sheet; the on-screen hint says to paste with Ctrl+V (there is no paste on choosing:
+// docs/parts/shell-quicksettings.md, "Clipboard sheet"). Alt+1..Alt+9 quick-picks rows 1..9 in
+// either tab while holding Alt displays 1..9 badges.
 //
 // Keyboard: the list has the focus with the newest entry current; Up and Down move, Enter or Space
 // chooses, Delete removes, Menu or Right opens the entry's actions (Left and Right move between
-// them, Enter presses one, Left on the first closes them), typing goes to the search field (Down
-// goes back to the list), Escape closes the editor, the QR code or the actions, then clears the
-// search, then leaves the sheet.
+// them, Enter presses one, Left on the first closes them), Alt+1..9 quick-picks, typing goes to
+// the search field (Down goes back to the list), Escape closes the editor, the snippet editor, the
+// QR code or the actions, then clears the search, then leaves the sheet.
 ColumnLayout {
     id: page
 
@@ -46,22 +48,85 @@ ColumnLayout {
     // The clipboard service (null until it is loaded).
     readonly property var service: backend.clipboard.service
     readonly property int count: service ? service.count : 0
+    readonly property string snippetsJson: page.backend && typeof page.backend.clipboardSnippets === "string"
+        ? page.backend.clipboardSnippets : ""
+    readonly property var snippets: Snippets.parse(snippetsJson)
+    readonly property var filteredSnippets: Snippets.filter(snippets, search.text)
+    // "all", "starred", or "snippets". Always resets to "all" on open.
+    property string activeTab: "all"
+    readonly property var tabModel: {
+        const items = [{ id: "all", label: i18nc("@title:tab clipboard history", "All") }];
+        if (page.service !== null && page.service.starredCount > 0) {
+            items.push({ id: "starred", label: i18nc("@title:tab clipboard history", "Starred") });
+        }
+        items.push({ id: "snippets", label: i18nc("@title:tab clipboard snippets", "Snippets") });
+        return items;
+    }
+    readonly property int activeCount: activeTab === "snippets" ? filteredSnippets.length : count
+    readonly property Item activeList: activeTab === "snippets" ? snippetsList : list
     readonly property alias list: list
     readonly property alias searchField: search
-    readonly property Item firstFocusItem: mode !== "list" ? modeFocus : (count > 0 ? list : search)
-    // "list", "edit" (an entry's text in an editor) or "qr" (an entry as a QR code).
+    readonly property Item firstFocusItem: mode !== "list" ? modeFocus : (activeCount > 0 ? activeList : search)
+    // "list", "edit" (history text editor), "snippetEdit" (snippet editor), or "qr" (QR code).
     property string mode: "list"
     property string modeUuid: ""
     property string modeText: ""
     property Item modeFocus: null
-    // The entry whose actions are open, and the action the arrow keys are on.
+    property string snippetEditId: ""
+    property string snippetEditTitle: ""
+    property string snippetEditTags: ""
+    property string snippetEditBody: ""
+    property string snippetEditError: ""
+    // The entry or snippet whose actions are open, and the action the arrow keys are on.
     property string expandedUuid: ""
+    property string expandedSnippetId: ""
     property int actionIndex: 0
     // The current row was reached from the keyboard (its focus ring shows); a pointer on a row
     // makes it current without the ring.
     property bool keyboardMode: false
+    // True while Alt is held in list mode so 1..9 quick-pick badges show on rows 1..9.
+    property bool altHeld: false
 
     spacing: metrics.px(10)
+
+    onVisibleChanged: {
+        if (!visible) {
+            altHeld = false;
+        }
+    }
+    onModeChanged: {
+        if (mode !== "list") {
+            altHeld = false;
+        }
+    }
+    onTabModelChanged: Qt.callLater(syncTabBar)
+    Connections {
+        target: page.Window.window
+        function onActiveChanged() {
+            if (!page.Window.window || !page.Window.window.active) {
+                page.altHeld = false;
+            }
+        }
+    }
+    Connections {
+        target: page.service
+        function onStarredCountChanged() {
+            if (page.activeTab === "starred" && (!page.service || page.service.starredCount === 0)) {
+                page.selectTab("all");
+            } else {
+                Qt.callLater(page.syncTabBar);
+            }
+        }
+        function onStarredOnlyChanged() {
+            if (page.activeTab !== "snippets" && page.service) {
+                const want = page.service.starredOnly ? "starred" : "all";
+                if (page.activeTab !== want) {
+                    page.activeTab = want;
+                    Qt.callLater(page.syncTabBar);
+                }
+            }
+        }
+    }
 
     Binding {
         target: page.service
@@ -82,15 +147,64 @@ ColumnLayout {
         when: page.service !== null
     }
 
+    function syncTabBar(): void {
+        const idx = tabModel.findIndex(t => t.id === activeTab);
+        const wanted = idx >= 0 ? idx : 0;
+        if (tabs.currentIndex !== wanted) {
+            tabs.currentIndex = wanted;
+        }
+    }
+    function selectTab(tabId: string): void {
+        const target = (tabId === "starred" && (!page.service || page.service.starredCount === 0)) ? "all" : tabId;
+        if (activeTab !== target) {
+            activeTab = target;
+            expandedUuid = "";
+            expandedSnippetId = "";
+            actionIndex = 0;
+        }
+        if (page.service) {
+            const wantStarred = target === "starred";
+            if (page.service.starredOnly !== wantStarred) {
+                page.service.starredOnly = wantStarred;
+            }
+        }
+        if (target === "snippets") {
+            if (snippetsList.count > 0) {
+                snippetsList.currentIndex = 0;
+            }
+        } else if (list.count > 0) {
+            list.currentIndex = 0;
+        }
+        syncTabBar();
+    }
+
     function uuidAt(row: int): string {
         const item = list.itemAtIndex(row) as ClipboardEntry;
-        return item ? String(item.model.uuid) : "";
+        if (item) {
+            return String(item.model.uuid);
+        }
+        return page.service && typeof page.service.uuidAt === "function" ? page.service.uuidAt(row) : "";
     }
     function choose(row: int): void {
         const uuid = uuidAt(row);
         if (uuid !== "") {
             page.backend.clipboard.choose(uuid);
         }
+    }
+    function copyPlainText(row: int): void {
+        const item = list.itemAtIndex(row) as ClipboardEntry;
+        if (item && item.display !== "") {
+            page.expandedUuid = "";
+            page.backend.clipboard.copyPlainText(item.display, "");
+        }
+    }
+    function saveEntryAsSnippet(row: int): void {
+        const item = list.itemAtIndex(row) as ClipboardEntry;
+        if (!item || item.display.trim() === "") {
+            return;
+        }
+        page.expandedUuid = "";
+        page.openSnippetEditor("", "", "", item.display);
     }
     function remove(row: int): void {
         const uuid = uuidAt(row);
@@ -112,20 +226,132 @@ ColumnLayout {
         modeUuid = String(item.model.uuid);
         modeText = item.display;
         expandedUuid = "";
+        expandedSnippetId = "";
+        altHeld = false;
         // The list hides: it gives up the focus first, and the editor or the QR code takes it once
         // loaded (their Loaders, below).
         page.forceActiveFocus(Qt.TabFocusReason);
         mode = name;
+    }
+    function openSnippetQr(body: string): void {
+        if (body === "") {
+            return;
+        }
+        modeUuid = "";
+        modeText = Snippets.expand(body, new Date());
+        expandedUuid = "";
+        expandedSnippetId = "";
+        altHeld = false;
+        page.forceActiveFocus(Qt.TabFocusReason);
+        mode = "qr";
+    }
+    function openSnippetEditor(id: string, title: string, tags: string, body: string): void {
+        snippetEditId = id;
+        snippetEditTitle = title;
+        snippetEditTags = tags;
+        snippetEditBody = body;
+        snippetEditError = "";
+        expandedUuid = "";
+        expandedSnippetId = "";
+        altHeld = false;
+        page.forceActiveFocus(Qt.TabFocusReason);
+        mode = "snippetEdit";
+    }
+    function commitSnippets(items): void {
+        const json = Snippets.serialize(items);
+        if (page.backend && typeof page.backend.clipboardSnippetsRequested === "function") {
+            page.backend.clipboardSnippetsRequested(json);
+        }
+    }
+    function saveSnippet(title: string, tagsText: string, body: string): void {
+        snippetEditError = "";
+        const result = Snippets.upsert(page.snippets, {
+            id: page.snippetEditId,
+            title: title,
+            tags: Snippets.parseTags(tagsText),
+            body: body
+        }, Date.now());
+        if (result.id === "") {
+            if (result.error === "capacity") {
+                snippetEditError = i18nc("@info:status",
+                                         "Snippet limit reached (%1). Remove a snippet before saving a new one.",
+                                         Snippets.MAX_ITEMS);
+            } else if (result.error === "body_too_long") {
+                snippetEditError = i18nc("@info:status",
+                                         "Snippet text exceeds the %1-character limit.",
+                                         Snippets.MAX_BODY);
+            }
+            return;
+        }
+        commitSnippets(result.items);
+        selectTab("snippets");
+        closeMode();
+    }
+    function chooseSnippet(row: int): void {
+        if (row < 0 || row >= filteredSnippets.length) {
+            return;
+        }
+        const entry = filteredSnippets[row];
+        if (!entry || typeof entry.body !== "string") {
+            return;
+        }
+        const expanded = Snippets.expand(entry.body, new Date());
+        if (expanded !== "") {
+            page.backend.clipboard.copySnippet(expanded);
+        }
+    }
+    function removeSnippet(id: string): void {
+        if (id === "") {
+            return;
+        }
+        if (expandedSnippetId === id) {
+            expandedSnippetId = "";
+        }
+        commitSnippets(Snippets.remove(page.snippets, id));
+    }
+    function removeSnippetAt(row: int): void {
+        if (row < 0 || row >= filteredSnippets.length) {
+            return;
+        }
+        const entry = filteredSnippets[row];
+        if (entry && typeof entry.id === "string") {
+            removeSnippet(entry.id);
+        }
+    }
+    function toggleSnippetExpand(row: int): void {
+        if (row < 0 || row >= filteredSnippets.length) {
+            return;
+        }
+        const id = String(filteredSnippets[row].id || "");
+        actionIndex = 0;
+        snippetsList.currentIndex = row;
+        expandedSnippetId = expandedSnippetId === id ? "" : id;
     }
     function closeMode(): void {
         mode = "list";
         modeUuid = "";
         modeText = "";
         modeFocus = null;
+        snippetEditId = "";
+        snippetEditTitle = "";
+        snippetEditTags = "";
+        snippetEditBody = "";
+        snippetEditError = "";
+        altHeld = false;
         // After the editor or the QR code is gone (it had the focus).
         Qt.callLater(() => page.firstFocusItem.forceActiveFocus(Qt.TabFocusReason));
     }
     function focusList(): void {
+        if (activeTab === "snippets") {
+            if (snippetsList.count === 0) {
+                return;
+            }
+            if (snippetsList.currentIndex < 0 || snippetsList.currentIndex >= snippetsList.count) {
+                snippetsList.currentIndex = 0;
+            }
+            snippetsList.forceActiveFocus(Qt.TabFocusReason);
+            return;
+        }
         if (list.count === 0) {
             return;
         }
@@ -134,6 +360,23 @@ ColumnLayout {
         }
         list.forceActiveFocus(Qt.TabFocusReason);
     }
+    function handleQuickPick(event): bool {
+        if (page.mode !== "list") {
+            return false;
+        }
+        const idx = Clip.quickPickIndex(event.key, event.modifiers, page.activeCount,
+                                        Qt.AltModifier, Qt.ControlModifier | Qt.MetaModifier);
+        if (idx < 0) {
+            return false;
+        }
+        page.altHeld = false;
+        if (page.activeTab === "snippets") {
+            page.chooseSnippet(idx);
+        } else {
+            page.choose(idx);
+        }
+        return true;
+    }
     // Back to the state a fresh page had, for the kept instance: the sheet keeps this page
     // instantiated between opens (PopupContent, survey 4 2026-10-12), so every open resets here.
     function reset(): void {
@@ -141,14 +384,26 @@ ColumnLayout {
         modeUuid = "";
         modeText = "";
         modeFocus = null;
+        snippetEditId = "";
+        snippetEditTitle = "";
+        snippetEditTags = "";
+        snippetEditBody = "";
+        snippetEditError = "";
         expandedUuid = "";
+        expandedSnippetId = "";
         actionIndex = 0;
         keyboardMode = false;
+        altHeld = false;
+        selectTab("all");
         search.text = "";
         search.cursorPosition = 0;
         if (list.count > 0) {
             list.currentIndex = 0;
             list.positionViewAtBeginning();
+        }
+        if (snippetsList.count > 0) {
+            snippetsList.currentIndex = 0;
+            snippetsList.positionViewAtBeginning();
         }
     }
     // Typing on the list goes to the search field.
@@ -158,13 +413,34 @@ ColumnLayout {
         search.cursorPosition = search.text.length;
     }
 
-    // Escape: the editor or QR code back to the list, then an open action row, then the search;
-    // otherwise the sheet's own Escape (PopupContent: back to quick settings or close).
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_Alt) {
+            if (page.mode === "list") {
+                page.altHeld = true;
+            }
+            event.accepted = false;
+            return;
+        }
+        if (page.handleQuickPick(event)) {
+            event.accepted = true;
+            return;
+        }
+        event.accepted = false;
+    }
+    Keys.onReleased: event => {
+        if (event.key === Qt.Key_Alt) {
+            page.altHeld = false;
+        }
+        event.accepted = false;
+    }
+    // Escape: the editor, snippet editor or QR code back to the list, then an open action row,
+    // then the search; otherwise the sheet's own Escape (PopupContent: back or close).
     Keys.onEscapePressed: event => {
         if (mode !== "list") {
             closeMode();
-        } else if (expandedUuid !== "") {
+        } else if (expandedUuid !== "" || expandedSnippetId !== "") {
             expandedUuid = "";
+            expandedSnippetId = "";
             focusList();
         } else if (search.text !== "") {
             search.text = "";
@@ -176,6 +452,231 @@ ColumnLayout {
         event.accepted = true;
     }
 
+    component SnippetRow: ColumnLayout {
+        id: snippetRow
+
+        required property var modelData
+        required property int index
+        required property FusionPalette pal
+        required property FusionMetrics metrics
+        property bool current: false
+        property bool keyboardFocus: false
+        property bool expanded: false
+        property int actionIndex: 0
+        property int quickIndex: -1
+        property bool showQuickIndex: false
+
+        signal chosen()
+        signal hovered()
+        signal expandToggled()
+        signal editRequested()
+        signal qrRequested()
+        signal removeRequested()
+
+        readonly property string snippetId: String(modelData.id || "")
+        readonly property string snippetTitle: String(modelData.title || "")
+        readonly property var snippetTags: Snippets.parseTags(modelData.tags)
+        readonly property string snippetBody: String(modelData.body || "")
+        readonly property string snippetPreview: Clip.preview(snippetBody, 160)
+        readonly property bool showButtons: current || snippetButton.hovered || pal.touch || expanded
+        readonly property var actionButtons: [snippetEditAction, snippetQrAction, snippetRemoveAction]
+        function pressAction(i: int): void {
+            if (i >= 0 && i < actionButtons.length) {
+                actionButtons[i].clicked();
+            }
+        }
+
+        width: ListView.view ? ListView.view.width : implicitWidth
+        spacing: metrics.px(4)
+        onHeightChanged: {
+            if (expanded && ListView.view) {
+                const view = ListView.view;
+                const row = index;
+                Qt.callLater(() => view.positionViewAtIndex(row, ListView.Contain));
+            }
+        }
+
+        T.AbstractButton {
+            id: snippetButton
+            objectName: "snippetEntry"
+            Layout.fillWidth: true
+            implicitHeight: Math.max(snippetRow.metrics.px(snippetRow.pal.touch ? 56 : 52),
+                                     snippetContent.implicitHeight + snippetRow.metrics.px(12))
+            focusPolicy: Qt.NoFocus
+            hoverEnabled: true
+            text: snippetRow.snippetTitle
+            Accessible.role: Accessible.ListItem
+            Accessible.name: snippetRow.snippetTitle
+            Accessible.description: snippetRow.snippetTags.length > 0
+                ? snippetRow.snippetTags.join(", ") : snippetRow.snippetPreview
+            Accessible.selected: snippetRow.current
+            Accessible.onPressAction: snippetRow.chosen()
+            onClicked: snippetRow.chosen()
+            onHoveredChanged: if (hovered) snippetRow.hovered()
+            onPressAndHold: snippetRow.expandToggled()
+
+            background: Rectangle {
+                radius: 10
+                color: snippetButton.down ? snippetRow.pal.overlay(0.1)
+                     : (snippetRow.current || snippetButton.hovered ? snippetRow.pal.overlay(0.06) : "transparent")
+                FocusRing {
+                    anchors.margins: -2
+                    baseRadius: 10
+                    ringColor: snippetRow.pal.focus
+                    shown: snippetRow.current && snippetRow.keyboardFocus && !snippetRow.expanded
+                }
+            }
+
+            contentItem: RowLayout {
+                id: snippetContent
+                spacing: snippetRow.metrics.px(10)
+
+                Rectangle {
+                    id: snippetBadge
+                    objectName: "snippetQuickBadge"
+                    visible: snippetRow.showQuickIndex && snippetRow.quickIndex >= 1 && snippetRow.quickIndex <= 9
+                    Layout.leftMargin: snippetRow.metrics.px(8)
+                    Layout.preferredWidth: snippetRow.metrics.px(20)
+                    Layout.preferredHeight: snippetRow.metrics.px(20)
+                    Layout.alignment: Qt.AlignVCenter
+                    radius: snippetRow.metrics.px(6)
+                    color: snippetRow.pal.primaryBottom
+                    FText {
+                        anchors.centerIn: parent
+                        pal: snippetRow.pal
+                        metrics: snippetRow.metrics
+                        px: 11
+                        font.weight: Font.Bold
+                        font.features: ({ "tnum": 1 })
+                        color: snippetRow.pal.accentText
+                        text: String(snippetRow.quickIndex)
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: snippetBadge.visible ? 0 : snippetRow.metrics.px(12)
+                    spacing: snippetRow.metrics.px(2)
+
+                    FText {
+                        Layout.fillWidth: true
+                        pal: snippetRow.pal
+                        metrics: snippetRow.metrics
+                        font.weight: Font.DemiBold
+                        maximumLineCount: 1
+                        elide: Text.ElideRight
+                        color: snippetRow.pal.text
+                        text: snippetRow.snippetTitle
+                    }
+                    Flow {
+                        id: snippetTagsFlow
+                        objectName: "snippetTagsFlow"
+                        Layout.fillWidth: true
+                        visible: snippetRow.snippetTags.length > 0
+                        spacing: snippetRow.metrics.px(4)
+                        Repeater {
+                            model: snippetRow.snippetTags.slice(0, 4)
+                            Rectangle {
+                                id: tagPill
+                                required property string modelData
+                                radius: snippetRow.metrics.px(5)
+                                color: snippetRow.pal.overlay(0.08)
+                                implicitWidth: Math.min(tagLabel.implicitWidth + snippetRow.metrics.px(10),
+                                                        Math.max(snippetRow.metrics.px(32), snippetTagsFlow.width))
+                                implicitHeight: tagLabel.implicitHeight + snippetRow.metrics.px(2)
+                                FText {
+                                    id: tagLabel
+                                    anchors.centerIn: parent
+                                    width: Math.min(implicitWidth, Math.max(0, tagPill.width - snippetRow.metrics.px(10)))
+                                    elide: Text.ElideRight
+                                    pal: snippetRow.pal
+                                    metrics: snippetRow.metrics
+                                    px: 10.5
+                                    color: snippetRow.pal.secondary
+                                    text: tagPill.modelData
+                                }
+                            }
+                        }
+                    }
+                    FText {
+                        Layout.fillWidth: true
+                        pal: snippetRow.pal
+                        metrics: snippetRow.metrics
+                        px: 11.5
+                        maximumLineCount: 1
+                        elide: Text.ElideRight
+                        color: snippetRow.pal.secondary
+                        text: snippetRow.snippetPreview
+                    }
+                }
+
+                IconButton {
+                    objectName: "snippetMore"
+                    Layout.rightMargin: snippetRow.metrics.px(4)
+                    pal: snippetRow.pal
+                    size: snippetRow.metrics.px(30)
+                    iconSize: snippetRow.metrics.px(16)
+                    focusPolicy: Qt.NoFocus
+                    fill: snippetRow.expanded ? snippetRow.pal.overlay(0.1) : "transparent"
+                    opacity: snippetRow.showButtons ? 1 : 0
+                    enabled: opacity > 0
+                    iconPath: Icons.more
+                    text: i18nc("@action:button clipboard snippet", "More actions")
+                    toolTip: snippetRow.pal.touch ? "" : text
+                    onClicked: snippetRow.expandToggled()
+                }
+            }
+        }
+
+        Flow {
+            id: snippetActions
+            Layout.fillWidth: true
+            Layout.leftMargin: snippetRow.metrics.px(8)
+            Layout.bottomMargin: snippetRow.metrics.px(4)
+            visible: snippetRow.expanded
+            spacing: snippetRow.metrics.px(6)
+            readonly property real buttonHeight: snippetRow.pal.touch ? 44 : snippetRow.metrics.px(30)
+
+            TextButton {
+                id: snippetEditAction
+                objectName: "snippetEdit"
+                pal: snippetRow.pal
+                metrics: snippetRow.metrics
+                implicitHeight: snippetActions.buttonHeight
+                focusPolicy: Qt.NoFocus
+                highlighted: snippetRow.keyboardFocus && snippetRow.actionButtons[snippetRow.actionIndex] === snippetEditAction
+                iconPath: Icons.pen
+                text: i18nc("@action:button clipboard snippet", "Edit")
+                onClicked: snippetRow.editRequested()
+            }
+            TextButton {
+                id: snippetQrAction
+                objectName: "snippetQr"
+                pal: snippetRow.pal
+                metrics: snippetRow.metrics
+                implicitHeight: snippetActions.buttonHeight
+                focusPolicy: Qt.NoFocus
+                highlighted: snippetRow.keyboardFocus && snippetRow.actionButtons[snippetRow.actionIndex] === snippetQrAction
+                iconPath: Icons.qrCode
+                text: i18nc("@action:button clipboard snippet", "QR code")
+                onClicked: snippetRow.qrRequested()
+            }
+            TextButton {
+                id: snippetRemoveAction
+                objectName: "snippetRemove"
+                pal: snippetRow.pal
+                metrics: snippetRow.metrics
+                implicitHeight: snippetActions.buttonHeight
+                focusPolicy: Qt.NoFocus
+                highlighted: snippetRow.keyboardFocus && snippetRow.actionButtons[snippetRow.actionIndex] === snippetRemoveAction
+                iconPath: Icons.trash
+                textColor: snippetRow.pal.danger
+                text: i18nc("@action:button clipboard snippet", "Remove")
+                onClicked: snippetRow.removeRequested()
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- header
     PageHeader {
         id: header
@@ -183,6 +684,7 @@ ColumnLayout {
         pal: page.pal
         metrics: page.metrics
         title: page.mode === "edit" ? i18nc("@title", "Edit entry")
+             : page.mode === "snippetEdit" ? (page.snippetEditId !== "" ? i18nc("@title", "Edit snippet") : i18nc("@title", "New snippet"))
              : page.mode === "qr" ? i18nc("@title", "QR code")
              : i18nc("@title", "Clipboard")
         onBack: page.mode !== "list" ? page.closeMode() : page.back()
@@ -210,8 +712,24 @@ ColumnLayout {
             onClicked: page.backend.clipboard.openEmoji()
         }
         TextButton {
+            objectName: "snippetNew"
+            visible: page.mode === "list" && page.activeTab === "snippets"
+            pal: page.pal
+            metrics: page.metrics
+            radius: height / 2
+            primary: true
+            // 44 px targets in touch mode (ADAPTIVE 5.3).
+            implicitHeight: page.pal.touch ? 44 : page.metrics.px(26)
+            fontSize: 12
+            iconPath: Icons.plus
+            text: i18nc("@action:button clipboard snippets", "New")
+            Accessible.name: i18nc("@action:button", "New snippet")
+            onClicked: page.openSnippetEditor("", "", "", "")
+        }
+        TextButton {
             objectName: "clipboardClear"
-            visible: page.mode === "list" && page.service !== null && page.service.sourceCount > page.service.starredCount
+            visible: page.mode === "list" && page.activeTab !== "snippets"
+                && page.service !== null && page.service.sourceCount > page.service.starredCount
             pal: page.pal
             metrics: page.metrics
             radius: height / 2
@@ -233,42 +751,118 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.preferredHeight: page.pal.touch ? Math.max(44, implicitHeight) : implicitHeight
         visible: page.mode === "list"
-        placeholderText: i18nc("@info:placeholder", "Search the clipboard")
-        Accessible.name: i18nc("@label:textbox", "Search the clipboard")
+        placeholderText: page.activeTab === "snippets"
+            ? i18nc("@info:placeholder", "Search snippets")
+            : i18nc("@info:placeholder", "Search the clipboard")
+        Accessible.name: page.activeTab === "snippets"
+            ? i18nc("@label:textbox", "Search snippets")
+            : i18nc("@label:textbox", "Search the clipboard")
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Alt) {
+                page.altHeld = true;
+                event.accepted = false;
+                return;
+            }
+            if (page.handleQuickPick(event)) {
+                event.accepted = true;
+                return;
+            }
+            event.accepted = false;
+        }
+        Keys.onReleased: event => {
+            if (event.key === Qt.Key_Alt) {
+                page.altHeld = false;
+            }
+            event.accepted = false;
+        }
         Keys.onDownPressed: event => {
             page.keyboardMode = true;
             page.focusList();
             event.accepted = true;
         }
         Keys.onReturnPressed: event => {
-            page.choose(Math.max(0, list.currentIndex));
+            if (page.activeTab === "snippets") {
+                page.chooseSnippet(Math.max(0, snippetsList.currentIndex));
+            } else {
+                page.choose(Math.max(0, list.currentIndex));
+            }
             event.accepted = true;
         }
         Keys.onEnterPressed: event => Keys.returnPressed(event)
-        onTextChanged: list.currentIndex = 0
+        onTextChanged: {
+            list.currentIndex = 0;
+            snippetsList.currentIndex = 0;
+        }
     }
 
-    // The stock widget's tabs, shown once something is starred.
+    // All / Starred (when starred entries exist) / Snippets tabs.
+    Component {
+        id: starredTabComponent
+        QQC2.TabButton {
+            objectName: "clipboardTab-starred"
+            text: i18nc("@title:tab clipboard history", "Starred")
+            Accessible.role: Accessible.PageTab
+            Accessible.name: text
+            onClicked: page.selectTab("starred")
+        }
+    }
     QQC2.TabBar {
         id: tabs
+        objectName: "clipboardTabs"
         Layout.fillWidth: true
-        visible: page.mode === "list" && page.service !== null && page.service.starredCount > 0
-        currentIndex: page.service && page.service.starredOnly ? 1 : 0
-        onCurrentIndexChanged: {
-            if (page.service && page.service.starredOnly !== (currentIndex === 1)) {
-                page.service.starredOnly = currentIndex === 1;
-                list.currentIndex = 0;
+        visible: page.mode === "list"
+        readonly property bool hasStarred: page.service !== null && page.service.starredCount > 0
+        property var starredTabItem: null
+        // The bar gives its buttons its content height: 44 px tabs in touch mode.
+        contentHeight: page.pal.touch ? 44 : Math.max(allTab.implicitHeight, snippetsTab.implicitHeight)
+        function syncStarredTab(): void {
+            if (hasStarred && !starredTabItem) {
+                const btn = starredTabComponent.createObject(tabs.contentItem);
+                if (btn) {
+                    starredTabItem = btn;
+                    insertItem(1, btn);
+                }
+            } else if (!hasStarred && starredTabItem) {
+                const old = takeItem(1);
+                starredTabItem = null;
+                if (old) {
+                    old.destroy();
+                }
+            }
+            page.syncTabBar();
+        }
+        onHasStarredChanged: syncStarredTab()
+        Component.onCompleted: syncStarredTab()
+        Component.onDestruction: {
+            if (starredTabItem) {
+                starredTabItem.destroy();
+                starredTabItem = null;
             }
         }
-        // The bar gives its buttons its content height: 44 px tabs in touch mode.
-        contentHeight: page.pal.touch ? 44 : Math.max(allTab.implicitHeight, starredTab.implicitHeight)
-        QQC2.TabButton {
-            id: allTab
-            text: i18nc("@title:tab clipboard history", "All")
+        onCurrentIndexChanged: {
+            if (!tabs.activeFocus) {
+                return;
+            }
+            const entry = page.tabModel[currentIndex];
+            if (entry && entry.id !== page.activeTab) {
+                page.selectTab(entry.id);
+            }
         }
         QQC2.TabButton {
-            id: starredTab
-            text: i18nc("@title:tab clipboard history", "Starred")
+            id: allTab
+            objectName: "clipboardTab-all"
+            text: i18nc("@title:tab clipboard history", "All")
+            Accessible.role: Accessible.PageTab
+            Accessible.name: text
+            onClicked: page.selectTab("all")
+        }
+        QQC2.TabButton {
+            id: snippetsTab
+            objectName: "clipboardTab-snippets"
+            text: i18nc("@title:tab clipboard snippets", "Snippets")
+            Accessible.role: Accessible.PageTab
+            Accessible.name: text
+            onClicked: page.selectTab("snippets")
         }
     }
 
@@ -279,7 +873,7 @@ ColumnLayout {
         Layout.fillHeight: true
         Layout.preferredHeight: Math.min(contentHeight, page.listMaxHeight)
         Layout.minimumHeight: count > 0 ? Math.min(contentHeight, page.metrics.px(120)) : 0
-        visible: page.mode === "list" && count > 0
+        visible: page.mode === "list" && page.activeTab !== "snippets" && count > 0
         clip: true
         spacing: page.metrics.px(2)
         interactive: contentHeight > height
@@ -302,7 +896,22 @@ ColumnLayout {
             }
         }
 
+        Keys.onReleased: event => {
+            if (event.key === Qt.Key_Alt) {
+                page.altHeld = false;
+            }
+            event.accepted = false;
+        }
         Keys.onPressed: event => {
+            if (event.key === Qt.Key_Alt) {
+                page.altHeld = true;
+                event.accepted = false;
+                return;
+            }
+            if (page.handleQuickPick(event)) {
+                event.accepted = true;
+                return;
+            }
             page.keyboardMode = true;
             const current = list.itemAtIndex(list.currentIndex) as ClipboardEntry;
             switch (event.key) {
@@ -406,6 +1015,8 @@ ColumnLayout {
             keyboardFocus: list.activeFocus && page.keyboardMode
             expanded: page.expandedUuid !== "" && page.expandedUuid === String(entryItem.model.uuid)
             actionIndex: page.actionIndex
+            quickIndex: entryItem.index < 9 ? entryItem.index + 1 : -1
+            showQuickIndex: page.altHeld
             onHovered: {
                 page.keyboardMode = false;
                 list.currentIndex = entryItem.index;
@@ -417,6 +1028,8 @@ ColumnLayout {
                 list.currentIndex = entryItem.index;
                 page.expandedUuid = entryItem.expanded ? "" : String(entryItem.model.uuid);
             }
+            onPlainTextRequested: page.copyPlainText(entryItem.index)
+            onSaveSnippetRequested: page.saveEntryAsSnippet(entryItem.index)
             onEditRequested: page.openMode("edit", entryItem.index)
             onQrRequested: page.openMode("qr", entryItem.index)
             onActionsRequested: {
@@ -427,19 +1040,176 @@ ColumnLayout {
         }
     }
 
+    ListView {
+        id: snippetsList
+        objectName: "snippetsList"
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.preferredHeight: Math.min(contentHeight, page.listMaxHeight)
+        Layout.minimumHeight: count > 0 ? Math.min(contentHeight, page.metrics.px(120)) : 0
+        visible: page.mode === "list" && page.activeTab === "snippets" && count > 0
+        clip: true
+        spacing: page.metrics.px(2)
+        interactive: contentHeight > height
+        boundsBehavior: Flickable.StopAtBounds
+        highlightFollowsCurrentItem: false
+        keyNavigationEnabled: false
+        activeFocusOnTab: true
+        currentIndex: 0
+        model: page.filteredSnippets
+        Accessible.role: Accessible.List
+        Accessible.name: i18nc("@label", "Snippets")
+
+        onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+        onCountChanged: {
+            if (count > 0 && (currentIndex < 0 || currentIndex >= count)) {
+                currentIndex = currentIndex < 0 ? 0 : count - 1;
+            }
+            if (count === 0 && activeFocus) {
+                search.forceActiveFocus(Qt.TabFocusReason);
+            }
+        }
+
+        Keys.onReleased: event => {
+            if (event.key === Qt.Key_Alt) {
+                page.altHeld = false;
+            }
+            event.accepted = false;
+        }
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Alt) {
+                page.altHeld = true;
+                event.accepted = false;
+                return;
+            }
+            if (page.handleQuickPick(event)) {
+                event.accepted = true;
+                return;
+            }
+            page.keyboardMode = true;
+            const current = snippetsList.itemAtIndex(snippetsList.currentIndex) as SnippetRow;
+            switch (event.key) {
+            case Qt.Key_Up:
+            case Qt.Key_Down: {
+                page.expandedSnippetId = "";
+                const next = Clip.step(snippetsList.currentIndex, event.key === Qt.Key_Up ? -1 : 1, snippetsList.count);
+                if (next < 0) {
+                    search.forceActiveFocus(Qt.TabFocusReason);
+                } else {
+                    snippetsList.currentIndex = next;
+                }
+                event.accepted = true;
+                return;
+            }
+            case Qt.Key_Home:
+            case Qt.Key_End:
+                snippetsList.currentIndex = event.key === Qt.Key_Home ? 0 : snippetsList.count - 1;
+                event.accepted = true;
+                return;
+            case Qt.Key_PageUp:
+            case Qt.Key_PageDown: {
+                const rows = Math.max(1, Math.floor(snippetsList.height / page.metrics.px(56)));
+                snippetsList.currentIndex = Math.max(0, Math.min(snippetsList.count - 1,
+                    snippetsList.currentIndex + (event.key === Qt.Key_PageUp ? -rows : rows)));
+                event.accepted = true;
+                return;
+            }
+            case Qt.Key_Return:
+            case Qt.Key_Enter:
+            case Qt.Key_Space:
+                if (current && current.expanded) {
+                    current.pressAction(page.actionIndex);
+                } else {
+                    page.chooseSnippet(snippetsList.currentIndex);
+                }
+                event.accepted = true;
+                return;
+            case Qt.Key_Delete:
+                page.removeSnippetAt(snippetsList.currentIndex);
+                event.accepted = true;
+                return;
+            case Qt.Key_Menu:
+            case Qt.Key_Right:
+                if (current && current.expanded) {
+                    page.actionIndex = Math.min(page.actionIndex + 1, current.actionButtons.length - 1);
+                } else if (current) {
+                    page.expandedSnippetId = current.snippetId;
+                    page.actionIndex = 0;
+                }
+                event.accepted = true;
+                return;
+            case Qt.Key_Left:
+                if (current && current.expanded) {
+                    if (page.actionIndex > 0) {
+                        page.actionIndex -= 1;
+                    } else {
+                        page.expandedSnippetId = "";
+                    }
+                    event.accepted = true;
+                    return;
+                }
+                break;
+            case Qt.Key_Backspace:
+                search.text = search.text.slice(0, -1);
+                search.forceActiveFocus(Qt.TabFocusReason);
+                event.accepted = true;
+                return;
+            case Qt.Key_F:
+                if (event.modifiers & Qt.ControlModifier) {
+                    search.forceActiveFocus(Qt.TabFocusReason);
+                    search.selectAll();
+                    event.accepted = true;
+                    return;
+                }
+                break;
+            }
+            if (!(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) && Clip.typesText(event.text)) {
+                page.typeToSearch(event.text);
+                event.accepted = true;
+                return;
+            }
+            event.accepted = false;
+        }
+
+        delegate: SnippetRow {
+            id: snippetItem
+            pal: page.pal
+            metrics: page.metrics
+            current: snippetItem.ListView.isCurrentItem
+            keyboardFocus: snippetsList.activeFocus && page.keyboardMode
+            expanded: page.expandedSnippetId !== "" && page.expandedSnippetId === snippetItem.snippetId
+            actionIndex: page.actionIndex
+            quickIndex: snippetItem.index < 9 ? snippetItem.index + 1 : -1
+            showQuickIndex: page.altHeld
+            onHovered: {
+                page.keyboardMode = false;
+                snippetsList.currentIndex = snippetItem.index;
+            }
+            onChosen: page.chooseSnippet(snippetItem.index)
+            onExpandToggled: page.toggleSnippetExpand(snippetItem.index)
+            onEditRequested: page.openSnippetEditor(snippetItem.snippetId, snippetItem.snippetTitle,
+                                                    Snippets.tagsText(snippetItem.snippetTags), snippetItem.snippetBody)
+            onQrRequested: page.openSnippetQr(snippetItem.snippetBody)
+            onRemoveRequested: page.removeSnippet(snippetItem.snippetId)
+        }
+    }
+
     FText {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumHeight: page.metrics.px(64)
-        visible: page.mode === "list" && !list.visible
+        visible: page.mode === "list" && !list.visible && !snippetsList.visible
         pal: page.pal
         metrics: page.metrics
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
         color: page.pal.secondary
-        text: !page.service ? "" : search.text !== "" ? i18nc("@info clipboard search", "No matches")
-            : page.service.starredOnly ? i18nc("@info", "No starred entries")
-            : i18nc("@info", "Clipboard is empty")
+        text: page.activeTab === "snippets"
+            ? (search.text !== "" ? i18nc("@info snippet search", "No matching snippets")
+                                  : i18nc("@info", "No snippets yet. Use New or Save snippet from history."))
+            : (!page.service ? "" : search.text !== "" ? i18nc("@info clipboard search", "No matches")
+               : page.service.starredOnly ? i18nc("@info", "No starred entries")
+               : i18nc("@info", "Clipboard is empty"))
     }
 
     // ---------------------------------------------------------------- editor
@@ -508,6 +1278,146 @@ ColumnLayout {
                     sidePadding: page.metrics.px(14)
                     text: i18nc("@action:button save the edited clipboard entry", "Save")
                     onClicked: editView.save()
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- snippet editor
+    Loader {
+        id: snippetEditLoader
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.preferredHeight: page.metrics.px(290)
+        active: page.mode === "snippetEdit"
+        visible: active
+        onLoaded: {
+            page.modeFocus = item.titleField;
+            Qt.callLater(() => page.modeFocus && page.modeFocus.forceActiveFocus(Qt.TabFocusReason));
+        }
+        sourceComponent: ColumnLayout {
+            id: snippetForm
+            readonly property Item titleField: snippetTitleField
+            readonly property bool bodyTooLong: snippetBodyField.text.length > Snippets.MAX_BODY
+            readonly property bool isEditingExisting: page.snippetEditId !== ""
+                && page.snippets.some(s => s && s.id === page.snippetEditId)
+            readonly property bool atCapacity: !isEditingExisting && page.snippets.length >= Snippets.MAX_ITEMS
+            readonly property string validationError: atCapacity
+                ? i18nc("@info:status",
+                        "Snippet limit reached (%1). Remove a snippet before saving a new one.",
+                        Snippets.MAX_ITEMS)
+                : (bodyTooLong
+                    ? i18nc("@info:status",
+                            "Snippet text exceeds the %1-character limit.",
+                            Snippets.MAX_BODY)
+                    : page.snippetEditError)
+            spacing: page.metrics.px(8)
+            function save(): void {
+                if (snippetBodyField.text.trim() === "") {
+                    return;
+                }
+                page.saveSnippet(snippetTitleField.text, snippetTagsField.text, snippetBodyField.text);
+            }
+            QQC2.TextField {
+                id: snippetTitleField
+                objectName: "snippetTitle"
+                Layout.fillWidth: true
+                Layout.preferredHeight: page.pal.touch ? Math.max(44, implicitHeight) : implicitHeight
+                text: page.snippetEditTitle
+                maximumLength: Snippets.MAX_TITLE
+                placeholderText: i18nc("@info:placeholder", "Title (optional)")
+                Accessible.name: i18nc("@label:textbox", "Snippet title")
+                Keys.onReturnPressed: event => {
+                    snippetTagsField.forceActiveFocus(Qt.TabFocusReason);
+                    event.accepted = true;
+                }
+                Keys.onEnterPressed: event => Keys.returnPressed(event)
+            }
+            QQC2.TextField {
+                id: snippetTagsField
+                objectName: "snippetTags"
+                Layout.fillWidth: true
+                Layout.preferredHeight: page.pal.touch ? Math.max(44, implicitHeight) : implicitHeight
+                text: page.snippetEditTags
+                placeholderText: i18nc("@info:placeholder", "Tags (comma-separated, optional)")
+                Accessible.name: i18nc("@label:textbox", "Snippet tags")
+                Keys.onReturnPressed: event => {
+                    snippetBodyField.forceActiveFocus(Qt.TabFocusReason);
+                    event.accepted = true;
+                }
+                Keys.onEnterPressed: event => Keys.returnPressed(event)
+            }
+            QQC2.ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: page.metrics.px(110)
+                QQC2.TextArea {
+                    id: snippetBodyField
+                    objectName: "snippetBody"
+                    text: page.snippetEditBody
+                    wrapMode: TextEdit.Wrap
+                    textFormat: TextEdit.PlainText
+                    placeholderText: i18nc("@info:placeholder", "Snippet text")
+                    Accessible.name: i18nc("@label:textbox", "Snippet text")
+                    Component.onCompleted: cursorPosition = text.length
+                    onTextChanged: page.snippetEditError = ""
+                    // Ctrl+Enter saves; plain Enter starts a new line for multi-line snippets.
+                    Keys.onPressed: event => {
+                        if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                                && (event.modifiers & Qt.ControlModifier)) {
+                            snippetForm.save();
+                            event.accepted = true;
+                        } else {
+                            event.accepted = false;
+                        }
+                    }
+                }
+            }
+            FText {
+                Layout.fillWidth: true
+                pal: page.pal
+                metrics: page.metrics
+                px: 11.5
+                wrapMode: Text.WordWrap
+                color: page.pal.secondary
+                text: i18nc("@info:hint", "Tokens: {{date}}, {{time}}, {{datetime}}")
+            }
+            FText {
+                objectName: "snippetError"
+                Layout.fillWidth: true
+                visible: snippetForm.validationError !== ""
+                pal: page.pal
+                metrics: page.metrics
+                px: 11.5
+                wrapMode: Text.WordWrap
+                color: page.pal.danger
+                text: snippetForm.validationError
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: page.metrics.px(8)
+                Item {
+                    Layout.fillWidth: true
+                }
+                TextButton {
+                    objectName: "snippetCancel"
+                    pal: page.pal
+                    metrics: page.metrics
+                    implicitHeight: page.pal.touch ? 44 : page.metrics.px(32)
+                    sidePadding: page.metrics.px(14)
+                    text: i18nc("@action:button", "Cancel")
+                    onClicked: page.closeMode()
+                }
+                TextButton {
+                    objectName: "snippetSave"
+                    pal: page.pal
+                    metrics: page.metrics
+                    primary: true
+                    enabled: snippetBodyField.text.trim().length > 0 && !snippetForm.bodyTooLong && !snippetForm.atCapacity
+                    implicitHeight: page.pal.touch ? 44 : page.metrics.px(32)
+                    sidePadding: page.metrics.px(14)
+                    text: i18nc("@action:button save snippet", "Save")
+                    onClicked: snippetForm.save()
                 }
             }
         }

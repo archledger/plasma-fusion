@@ -40,6 +40,7 @@ KCM.SimpleKCM {
     property string cfg_glass: "full"
     property var cfg_tileOrder: []
     property var cfg_hiddenTiles: []
+    property string cfg_clipboardSnippets: ""
     property real cfg_sharedRevision: 0
 
     property bool cfg_showKeyboardLayoutDefault
@@ -64,6 +65,7 @@ KCM.SimpleKCM {
     property string cfg_glassDefault
     property var cfg_tileOrderDefault
     property var cfg_hiddenTilesDefault
+    property string cfg_clipboardSnippetsDefault
     property real cfg_sharedRevisionDefault
 
     function saveConfig() {
@@ -78,6 +80,8 @@ KCM.SimpleKCM {
         // the tiles' order and the hidden tiles (the sheet's edit mode)
         cfg_tileOrder = config.tileOrder;
         cfg_hiddenTiles = config.hiddenTiles;
+        // local clipboard snippets (the clipboard sheet's Snippets tab)
+        cfg_clipboardSnippets = config.clipboardSnippets;
         stampSharedRevision();
     }
     // The shared settings' revision is set by the page, not refreshed: Apply writes the shared
