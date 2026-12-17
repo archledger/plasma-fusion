@@ -1,0 +1,482 @@
+#!/usr/bin/python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Read the live Wayland clipboard's plain-text MIME payload for plain-text stripping.
+
+    plasma-fusion-clipboard-plain read [--timeout SECONDS] [--max-bytes BYTES]
+
+Connects directly to the Wayland compositor ($WAYLAND_DISPLAY) and queries the
+active clipboard selection via ext_data_control_manager_v1 (Plasma 6.7 and 6.8),
+falling back to zwlr_data_control_manager_v1. Unlike Klipper's D-Bus
+getClipboardContents(), which returns the display role of history row 0 (a
+synthetic image-dimensions label when image history is enabled, or the previous
+text item when images are ignored), this helper inspects the live selection's
+offered MIME types and reads only an explicit plain-text payload.
+
+Output on stdout is a single ASCII JSON object:
+  {"status":"text","text":"..."}        live clipboard offers non-empty plain text
+  {"status":"no_text"}                  live clipboard holds non-text data (image, files, ...)
+  {"status":"empty"}                    live clipboard is empty or text payload is empty
+  {"status":"secret"}                   live clipboard carries x-kde-passwordManagerHint=secret
+  {"status":"error","code":"..."}       unavailable | timeout | too_large | protocol
+"""
+
+from __future__ import annotations
+
+import argparse
+import errno
+import json
+import os
+import select
+import socket
+import struct
+import time
+
+DEFAULT_TIMEOUT_S = 2.0
+MAX_TIMEOUT_S = 10.0
+DEFAULT_MAX_BYTES = 1024 * 1024  # 1 MiB
+MAX_HINT_BYTES = 256
+MAX_WIRE_MSG_BYTES = 65536
+MAX_OFFERS = 128
+MAX_MIMES_PER_OFFER = 256
+
+WL_DISPLAY_ID = 1
+WL_DISPLAY_SYNC = 0
+WL_DISPLAY_GET_REGISTRY = 1
+WL_DISPLAY_EVENT_ERROR = 0
+WL_DISPLAY_EVENT_DELETE_ID = 1
+
+WL_REGISTRY_BIND = 0
+WL_REGISTRY_EVENT_GLOBAL = 0
+WL_REGISTRY_EVENT_GLOBAL_REMOVE = 1
+
+# ext_data_control_v1 and zwlr_data_control_v1 share identical opcodes for every
+# request and event used here.
+DATA_CONTROL_GET_DEVICE = 1
+DATA_CONTROL_MANAGER_DESTROY = 2
+DATA_CONTROL_DEVICE_DESTROY = 1
+DATA_CONTROL_DEVICE_EVENT_DATA_OFFER = 0
+DATA_CONTROL_DEVICE_EVENT_SELECTION = 1
+DATA_CONTROL_DEVICE_EVENT_FINISHED = 2
+DATA_CONTROL_DEVICE_EVENT_PRIMARY_SELECTION = 3
+DATA_CONTROL_OFFER_RECEIVE = 0
+DATA_CONTROL_OFFER_DESTROY = 1
+DATA_CONTROL_OFFER_EVENT_OFFER = 0
+
+PASSWORD_HINT_MIME = "x-kde-passwordManagerHint"
+
+
+class WaylandProtocolError(RuntimeError):
+    """Raised when the compositor reports a Wayland protocol error or invalid frame."""
+
+
+class PayloadTooLargeError(RuntimeError):
+    """Raised when the offered clipboard payload exceeds max_bytes."""
+
+
+def _pack_string(value: str) -> bytes:
+    raw = value.encode("utf-8") + b"\x00"
+    pad = (-len(raw)) & 3
+    return struct.pack("<I", len(raw)) + raw + (b"\x00" * pad)
+
+
+def _unpack_string(body: bytes, offset: int = 0) -> tuple[str, int]:
+    if offset + 4 > len(body):
+        raise WaylandProtocolError("truncated string length")
+    (slen,) = struct.unpack_from("<I", body, offset)
+    if slen == 0:
+        raise WaylandProtocolError("empty wire string length")
+    padded = (slen + 3) & ~3
+    end = offset + 4 + padded
+    if end > len(body):
+        raise WaylandProtocolError("truncated string payload")
+    raw = body[offset + 4 : offset + 4 + slen]
+    if raw.endswith(b"\x00"):
+        raw = raw[:-1]
+    return raw.decode("utf-8", errors="replace"), end
+
+
+def _send_msg(sock: socket.socket, obj_id: int, opcode: int, payload: bytes = b"", fd: int | None = None) -> None:
+    size = 8 + len(payload)
+    if size > MAX_WIRE_MSG_BYTES or (size & 3) != 0:
+        raise WaylandProtocolError("invalid outgoing Wayland message size")
+    packet = struct.pack("<IHH", obj_id, opcode, size) + payload
+    if fd is None:
+        sock.sendall(packet)
+        return
+    ancdata = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, struct.pack("i", fd))]
+    sent = sock.sendmsg([packet], ancdata)
+    if sent < len(packet):
+        sock.sendall(packet[sent:])
+
+
+def pick_text_mime(mimes: list[str]) -> tuple[str, str] | None:
+    """Choose the best plain-text MIME type from a live selection's offers.
+
+    Returns (offered_mime, python_encoding) or None when no plain-text MIME type
+    is advertised (for example, copied images, image+HTML snippets without plain
+    text, or file URI lists).
+    """
+    for mime in mimes:
+        parts = [p.strip().lower() for p in mime.split(";")]
+        if parts[0] == "text/plain":
+            for param in parts[1:]:
+                if param in ("charset=utf-8", "charset=utf8", 'charset="utf-8"', 'charset="utf8"'):
+                    return (mime, "utf-8")
+    for mime in mimes:
+        if mime.strip().lower() == "text/plain":
+            return (mime, "utf-8")
+    for mime in mimes:
+        parts = [p.strip().lower() for p in mime.split(";")]
+        if parts[0] == "text/plain":
+            for param in parts[1:]:
+                if param in (
+                    "charset=us-ascii",
+                    "charset=ascii",
+                    'charset="us-ascii"',
+                    'charset="ascii"',
+                    "charset=iso-8859-1",
+                    "charset=iso8859-1",
+                    "charset=latin-1",
+                    "charset=latin1",
+                    'charset="iso-8859-1"',
+                    'charset="latin-1"',
+                ):
+                    return (mime, "latin-1")
+    for mime in mimes:
+        if mime == "UTF8_STRING":
+            return (mime, "utf-8")
+    for mime in mimes:
+        if mime == "STRING":
+            return (mime, "latin-1")
+    for mime in mimes:
+        if mime == "TEXT":
+            return (mime, "utf-8")
+    return None
+
+
+def _resolve_socket_path(wayland_display: str | None, runtime_dir: str | None) -> str | None:
+    display = os.environ.get("WAYLAND_DISPLAY", "") if wayland_display is None else wayland_display
+    if not display:
+        return None
+    if os.path.isabs(display):
+        return display
+    rdir = os.environ.get("XDG_RUNTIME_DIR", "") if runtime_dir is None else runtime_dir
+    if not rdir:
+        return None
+    return os.path.join(rdir, display)
+
+
+class _WaylandClient:
+    def __init__(self, sock: socket.socket) -> None:
+        self.sock = sock
+        self.buf = bytearray()
+        self.next_id = 2
+        self.registry_id = 0
+        self.seat_global: tuple[int, int] | None = None
+        self.ext_mgr_global: tuple[int, int] | None = None
+        self.wlr_mgr_global: tuple[int, int] | None = None
+        self.manager_id = 0
+        self.device_id = 0
+        self.offers: dict[int, list[str]] = {}
+        self.selection_offer = 0
+        self.device_finished = False
+        self.sock_closed = False
+
+    def alloc_id(self) -> int:
+        oid = self.next_id
+        self.next_id += 1
+        return oid
+
+    def send(self, obj_id: int, opcode: int, payload: bytes = b"", fd: int | None = None) -> None:
+        _send_msg(self.sock, obj_id, opcode, payload, fd=fd)
+
+    def read_once(self, deadline: float) -> list[tuple[int, int, bytes]]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Wayland compositor timed out")
+        readable, _, _ = select.select([self.sock], [], [], remaining)
+        if not readable:
+            raise TimeoutError("Wayland compositor timed out")
+        chunk = self.sock.recv(65536)
+        if not chunk:
+            self.sock_closed = True
+            return []
+        self.buf.extend(chunk)
+        return self._drain_buffer()
+
+    def drain_nonblocking(self) -> list[tuple[int, int, bytes]]:
+        chunk = self.sock.recv(65536)
+        if not chunk:
+            self.sock_closed = True
+            return []
+        self.buf.extend(chunk)
+        return self._drain_buffer()
+
+    def _drain_buffer(self) -> list[tuple[int, int, bytes]]:
+        events: list[tuple[int, int, bytes]] = []
+        while len(self.buf) >= 8:
+            oid, op, size = struct.unpack_from("<IHH", self.buf, 0)
+            if size < 8 or (size & 3) != 0 or size > MAX_WIRE_MSG_BYTES:
+                raise WaylandProtocolError(f"invalid Wayland event size {size}")
+            if len(self.buf) < size:
+                break
+            body = bytes(self.buf[8:size])
+            del self.buf[:size]
+            events.append((oid, op, body))
+        return events
+
+    def handle_event(self, oid: int, op: int, body: bytes) -> None:
+        if oid == WL_DISPLAY_ID:
+            if op == WL_DISPLAY_EVENT_ERROR:
+                if len(body) >= 12:
+                    err_obj, err_code = struct.unpack_from("<II", body, 0)
+                    err_msg, _ = _unpack_string(body, 8)
+                    raise WaylandProtocolError(f"display error on object {err_obj} ({err_code}): {err_msg}")
+                raise WaylandProtocolError("display error")
+            return
+
+        if oid == self.registry_id:
+            if op == WL_REGISTRY_EVENT_GLOBAL and len(body) >= 12:
+                (name,) = struct.unpack_from("<I", body, 0)
+                iface, pos = _unpack_string(body, 4)
+                if pos + 4 <= len(body):
+                    (version,) = struct.unpack_from("<I", body, pos)
+                    if iface == "wl_seat" and self.seat_global is None and version >= 1:
+                        self.seat_global = (name, 1)
+                    elif iface == "ext_data_control_manager_v1" and self.ext_mgr_global is None and version >= 1:
+                        self.ext_mgr_global = (name, 1)
+                    elif iface == "zwlr_data_control_manager_v1" and self.wlr_mgr_global is None and version >= 1:
+                        self.wlr_mgr_global = (name, 1)
+            return
+
+        if self.device_id and oid == self.device_id:
+            if op == DATA_CONTROL_DEVICE_EVENT_DATA_OFFER and len(body) >= 4:
+                (offer_id,) = struct.unpack_from("<I", body, 0)
+                if offer_id and len(self.offers) < MAX_OFFERS:
+                    self.offers[offer_id] = []
+            elif op == DATA_CONTROL_DEVICE_EVENT_SELECTION and len(body) >= 4:
+                (offer_id,) = struct.unpack_from("<I", body, 0)
+                old = self.selection_offer
+                self.selection_offer = offer_id
+                if old and old != offer_id and old in self.offers:
+                    self._destroy_offer(old)
+            elif op == DATA_CONTROL_DEVICE_EVENT_PRIMARY_SELECTION and len(body) >= 4:
+                (offer_id,) = struct.unpack_from("<I", body, 0)
+                if offer_id and offer_id != self.selection_offer and offer_id in self.offers:
+                    self._destroy_offer(offer_id)
+            elif op == DATA_CONTROL_DEVICE_EVENT_FINISHED:
+                self.device_finished = True
+            return
+
+        if oid in self.offers and op == DATA_CONTROL_OFFER_EVENT_OFFER:
+            mime, _ = _unpack_string(body, 0)
+            if len(self.offers[oid]) < MAX_MIMES_PER_OFFER:
+                self.offers[oid].append(mime)
+
+    def _destroy_offer(self, offer_id: int) -> None:
+        self.offers.pop(offer_id, None)
+        try:
+            self.send(offer_id, DATA_CONTROL_OFFER_DESTROY)
+        except OSError:
+            pass
+
+    def sync(self, deadline: float) -> None:
+        cb_id = self.alloc_id()
+        self.send(WL_DISPLAY_ID, WL_DISPLAY_SYNC, struct.pack("<I", cb_id))
+        while True:
+            events = self.read_once(deadline)
+            if not events and self.sock_closed:
+                raise WaylandProtocolError("compositor closed connection during sync")
+            for oid, op, body in events:
+                if oid == cb_id and op == 0:
+                    return
+                self.handle_event(oid, op, body)
+
+    def receive_mime(self, offer_id: int, mime: str, max_bytes: int, deadline: float) -> bytes:
+        rfd, wfd = os.pipe2(os.O_CLOEXEC)
+        try:
+            # Keep the write end blocking so source clients never receive unexpected EAGAIN;
+            # our own read end stays non-blocking behind select().
+            os.set_blocking(rfd, False)
+            self.send(offer_id, DATA_CONTROL_OFFER_RECEIVE, _pack_string(mime), fd=wfd)
+            os.close(wfd)
+            wfd = -1
+            # Trigger a round-trip so the compositor dispatches the receive request promptly.
+            cb_id = self.alloc_id()
+            self.send(WL_DISPLAY_ID, WL_DISPLAY_SYNC, struct.pack("<I", cb_id))
+
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("clipboard transfer timed out")
+                wait_fds = [rfd] if self.sock_closed else [rfd, self.sock]
+                readable, _, _ = select.select(wait_fds, [], [], remaining)
+                if not readable:
+                    raise TimeoutError("clipboard transfer timed out")
+                if self.sock in readable:
+                    for oid, op, body in self.drain_nonblocking():
+                        if oid == cb_id and op == 0:
+                            continue
+                        self.handle_event(oid, op, body)
+                if rfd in readable:
+                    while True:
+                        try:
+                            data = os.read(rfd, 65536)
+                        except BlockingIOError:
+                            break
+                        except OSError as exc:
+                            if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                                break
+                            raise
+                        if not data:
+                            return b"".join(chunks)
+                        total += len(data)
+                        if total > max_bytes:
+                            raise PayloadTooLargeError("clipboard payload exceeds limit")
+                        chunks.append(data)
+        finally:
+            if wfd >= 0:
+                try:
+                    os.close(wfd)
+                except OSError:
+                    pass
+            try:
+                os.close(rfd)
+            except OSError:
+                pass
+
+    def cleanup(self) -> None:
+        if self.sock_closed:
+            return
+        for offer_id in list(self.offers):
+            self._destroy_offer(offer_id)
+        if self.device_id:
+            try:
+                self.send(self.device_id, DATA_CONTROL_DEVICE_DESTROY)
+            except OSError:
+                pass
+        if self.manager_id:
+            try:
+                self.send(self.manager_id, DATA_CONTROL_MANAGER_DESTROY)
+            except OSError:
+                pass
+
+
+def read_wayland_clipboard(
+    wayland_display: str | None = None,
+    runtime_dir: str | None = None,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+) -> dict[str, str]:
+    """Read and validate the active Wayland clipboard selection's plain text."""
+    sock_path = _resolve_socket_path(wayland_display, runtime_dir)
+    if not sock_path:
+        return {"status": "error", "code": "unavailable"}
+
+    deadline = time.monotonic() + max(0.05, min(timeout_s, MAX_TIMEOUT_S))
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(max(0.05, deadline - time.monotonic()))
+        sock.connect(sock_path)
+        client = _WaylandClient(sock)
+        try:
+            client.registry_id = client.alloc_id()
+            client.send(WL_DISPLAY_ID, WL_DISPLAY_GET_REGISTRY, struct.pack("<I", client.registry_id))
+            client.sync(deadline)
+
+            if client.seat_global is None:
+                return {"status": "error", "code": "unavailable"}
+            if client.ext_mgr_global is not None:
+                mgr_name, mgr_ver = client.ext_mgr_global
+                mgr_iface = "ext_data_control_manager_v1"
+            elif client.wlr_mgr_global is not None:
+                mgr_name, mgr_ver = client.wlr_mgr_global
+                mgr_iface = "zwlr_data_control_manager_v1"
+            else:
+                return {"status": "error", "code": "unavailable"}
+
+            seat_id = client.alloc_id()
+            client.send(
+                client.registry_id,
+                WL_REGISTRY_BIND,
+                struct.pack("<I", client.seat_global[0])
+                + _pack_string("wl_seat")
+                + struct.pack("<II", client.seat_global[1], seat_id),
+            )
+            client.manager_id = client.alloc_id()
+            client.send(
+                client.registry_id,
+                WL_REGISTRY_BIND,
+                struct.pack("<I", mgr_name) + _pack_string(mgr_iface) + struct.pack("<II", mgr_ver, client.manager_id),
+            )
+            client.device_id = client.alloc_id()
+            client.send(client.manager_id, DATA_CONTROL_GET_DEVICE, struct.pack("<II", client.device_id, seat_id))
+            client.sync(deadline)
+
+            if client.device_finished:
+                return {"status": "error", "code": "unavailable"}
+            offer_id = client.selection_offer
+            if not offer_id or offer_id not in client.offers:
+                return {"status": "empty"}
+            mimes = client.offers[offer_id]
+            if not mimes:
+                return {"status": "empty"}
+
+            if PASSWORD_HINT_MIME in mimes:
+                hint = client.receive_mime(offer_id, PASSWORD_HINT_MIME, MAX_HINT_BYTES, deadline)
+                if hint.strip() == b"secret":
+                    return {"status": "secret"}
+
+            picked = pick_text_mime(mimes)
+            if picked is None:
+                return {"status": "no_text"}
+            mime, encoding = picked
+            raw = client.receive_mime(offer_id, mime, max_bytes, deadline)
+            if mime == "STRING":
+                raw = raw.rstrip(b"\x00")
+            if b"\x00" in raw:
+                return {"status": "no_text"}
+            text = raw.decode(encoding, errors="replace")
+            if text == "":
+                return {"status": "empty"}
+            return {"status": "text", "text": text}
+        finally:
+            client.cleanup()
+    except PayloadTooLargeError:
+        return {"status": "error", "code": "too_large"}
+    except TimeoutError:
+        return {"status": "error", "code": "timeout"}
+    except (OSError, WaylandProtocolError):
+        return {"status": "error", "code": "unavailable"}
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="plasma-fusion-clipboard-plain",
+        description="Read the live Wayland clipboard's plain-text MIME payload.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    read_p = sub.add_parser("read", help="Read current Wayland clipboard text as JSON")
+    read_p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S)
+    read_p.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES)
+    args = parser.parse_args(argv)
+
+    if args.command == "read":
+        if args.timeout <= 0 or args.max_bytes <= 0:
+            parser.error("--timeout and --max-bytes must be positive")
+        result = read_wayland_clipboard(timeout_s=args.timeout, max_bytes=args.max_bytes)
+        print(json.dumps(result, ensure_ascii=True, separators=(",", ":")))
+        return 0
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

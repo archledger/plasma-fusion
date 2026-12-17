@@ -140,3 +140,43 @@ function quickPickIndex(key, modifiers, count, altBit, blockedMask) {
     var index = code - KEY_1;
     return index < (Number(count) || 0) ? index : -1;
 }
+
+var PLAIN_HELPER = "plasma-fusion-clipboard-plain";
+
+// Constant zero-interpolation shell lookup for plasma-fusion-clipboard-plain (CWE-78).
+function plainClipboardCommand() {
+    return "sh -c 'for d in \"$HOME/.local/libexec/plasma-fusion\" /usr/local/libexec/plasma-fusion "
+        + "/usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do "
+        + "if [ -x \"$d/" + PLAIN_HELPER + "\" ]; then exec \"$d/" + PLAIN_HELPER + "\" read; fi; done; "
+        + "printf \"%s\\n\" \"{\\\"status\\\":\\\"error\\\",\\\"code\\\":\\\"missing_helper\\\"}\"' "
+        + PLAIN_HELPER;
+}
+
+// Parses JSON from plasma-fusion-clipboard-plain read into { action, code, text }.
+// action is "text" (valid non-empty plain text without embedded NUL), "no_text" (empty, no_text,
+// or secret), or "error" (helper missing, unavailable, timeout, too_large, or invalid output).
+function parsePlainClipboardResult(exitCode, stdout) {
+    if (exitCode !== 0) {
+        return { action: "error", code: "failed", text: "" };
+    }
+    var payload = null;
+    try {
+        payload = JSON.parse(String(stdout || "").trim());
+    } catch (e) {
+        return { action: "error", code: "failed", text: "" };
+    }
+    if (!payload || typeof payload !== "object") {
+        return { action: "error", code: "failed", text: "" };
+    }
+    if (payload.status === "text") {
+        if (typeof payload.text !== "string" || payload.text.length === 0 || payload.text.indexOf("\u0000") >= 0) {
+            return { action: "no_text", code: "empty", text: "" };
+        }
+        return { action: "text", code: "", text: payload.text };
+    }
+    if (payload.status === "empty" || payload.status === "no_text" || payload.status === "secret") {
+        return { action: "no_text", code: payload.status, text: "" };
+    }
+    var code = typeof payload.code === "string" && payload.code.length > 0 ? payload.code : "failed";
+    return { action: "error", code: code, text: "" };
+}

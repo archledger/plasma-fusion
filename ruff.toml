@@ -12,6 +12,7 @@ line-length = 160
 # Python scripts without the .py suffix.
 extend-include = [
     "packages/appicons/plasma-fusion-app-icons",
+    "packages/clipboard-plain/plasma-fusion-clipboard-plain",
     "packages/keyboard/plasma-fusion-keyboard-keys",
     "packages/portal-login/plasma-fusion-portal-login",
     "tools/device/fieldlog/plasma-fusion-fieldlog",

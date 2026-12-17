@@ -175,11 +175,14 @@ done
 # fusion-config.sh writes it), so it is removed here.
 for comp in "$NOTIFY_COMPONENT" "$CLIPBOARD_COMPONENT" "${PLAIN_CLIPBOARD_COMPONENT:-org.plasmafusion.plain-clipboard.desktop}" "$COPYTEXT_COMPONENT"; do
   rel=.local/share/kglobalaccel/$comp
-  if ! grep -qx "present-file $rel" "$BACKUP/manifest" && [ -e "$DATA/kglobalaccel/$comp" ]; then
+  drel=kglobalaccel/$comp
+  if ! grep -qx "present-data $drel" "$BACKUP/manifest" && ! grep -qx "present-file $rel" "$BACKUP/manifest" &&
+    [ -e "$DATA/kglobalaccel/$comp" ]; then
     note "$comp / _launch: unregistered"
     run bus call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel unregister ss "$comp" _launch >/dev/null 2>&1 || true
-    if ! grep -qx "absent-file $rel" "$BACKUP/manifest"; then
-      note "remove ~/$rel (made after this backup)"
+    if ! grep -qx "absent-data $drel" "$BACKUP/manifest" &&
+      { [ "$DATA" != "$HOME/.local/share" ] || ! grep -qx "absent-file $rel" "$BACKUP/manifest"; }; then
+      note "remove $DATA/$drel (made after this backup)"
       run rm -f "$DATA/kglobalaccel/$comp"
     fi
   fi
@@ -345,6 +348,20 @@ while read -r state path; do
       if [ -e "$HOME/$path" ] || [ -L "$HOME/$path" ]; then
         note "remove ~/$path (it did not exist before)"
         run rm -rf "${HOME:?}/$path"
+      fi
+      ;;
+    present-data)
+      case $path in /* | *..*) continue ;; esac
+      note "restore $DATA/$path"
+      run rm -rf "${DATA:?}/$path"
+      run mkdir -p "$(dirname "$DATA/$path")"
+      run cp -a "$BACKUP/data/$path" "$DATA/$path"
+      ;;
+    absent-data)
+      case $path in /* | *..*) continue ;; esac
+      if [ -e "$DATA/$path" ] || [ -L "$DATA/$path" ]; then
+        note "remove $DATA/$path (it did not exist before)"
+        run rm -rf "${DATA:?}/$path"
       fi
       ;;
   esac

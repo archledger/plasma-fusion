@@ -13,6 +13,7 @@ const file = path.join(__dirname, "..", "contents", "code", "clipboard.js");
 const code = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (line) => " ".repeat(line.length));
 vm.runInThisContext(code, { filename: pathToFileURL(file).href });
 const { matches, preview, fileNames, firstUrl, step, typesText, opening, quickPickIndex,
+        plainClipboardCommand, parsePlainClipboardResult,
         TEXT, IMAGE, URL, KEY_1, KEY_9, MOD_CONTROL, MOD_ALT, MOD_META } = globalThis;
 
 // The entry types Klipper's model reports.
@@ -90,5 +91,28 @@ assert.strictEqual(quickPickIndex(KEY_1, MOD_ALT | MOD_META, 9), -1, "Meta+Alt+1
 assert.strictEqual(quickPickIndex(KEY_1, MOD_ALT | MOD_CONTROL | MOD_META, 9), -1, "Ctrl+Meta+Alt+1 ignored");
 assert.strictEqual(quickPickIndex(KEY_1 + 2, 0x100, 5, 0x100, 0x200), 2, "explicit altBit/blockedMask supported");
 assert.strictEqual(quickPickIndex(KEY_1 + 2, 0x300, 5, 0x100, 0x200), -1, "explicit blockedMask blocks combo");
+
+// Live plain-clipboard helper command and JSON parser.
+const plainCmd = plainClipboardCommand();
+assert.ok(plainCmd.includes("plasma-fusion-clipboard-plain") && plainCmd.includes(" read;")
+    && plainCmd.includes("missing_helper"), "plainClipboardCommand constructs constant helper lookup");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"text","text":"Plain \\u00e9"}'),
+    { action: "text", code: "", text: "Plain é" }, "valid text payload parsed");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"no_text"}'),
+    { action: "no_text", code: "no_text", text: "" }, "no_text payload parsed");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"empty"}'),
+    { action: "no_text", code: "empty", text: "" }, "empty payload parsed");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"secret"}'),
+    { action: "no_text", code: "secret", text: "" }, "secret payload parsed");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"text","text":""}'),
+    { action: "no_text", code: "empty", text: "" }, "empty text string rejected as no_text");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"text","text":"a\\u0000b"}'),
+    { action: "no_text", code: "empty", text: "" }, "embedded NUL rejected as no_text");
+assert.deepStrictEqual(parsePlainClipboardResult(0, '{"status":"error","code":"timeout"}'),
+    { action: "error", code: "timeout", text: "" }, "helper error payload parsed");
+assert.deepStrictEqual(parsePlainClipboardResult(1, '{"status":"text","text":"ignored"}'),
+    { action: "error", code: "failed", text: "" }, "non-zero exit treated as error");
+assert.deepStrictEqual(parsePlainClipboardResult(0, 'not json'),
+    { action: "error", code: "failed", text: "" }, "malformed JSON treated as error");
 
 console.log("clipboard: all checks passed");

@@ -82,6 +82,9 @@ jobs:
       - name: Captive-portal sign-in resolver (unit, TLS CAPPORT, adversarial redirects)
         run: python3 packages/portal-login/tests/portal_login_test.py
 
+      - name: Live Wayland plain-text clipboard reader (ext/zwlr data-control protocol)
+        run: python3 packages/clipboard-plain/tests/clipboard_plain_test.py
+
   rpm:
     name: "plasma-fusion RPM (Fedora 44)"
     runs-on: ubuntu-24.04
@@ -530,7 +533,8 @@ jobs:
       - name: Clipboard sheet on Plasma's clipboard model (offscreen, throw-away HOME)
         run: |
           set -euo pipefail
-          STAGE="$RUNNER_TEMP/qs-stage" tools/build.sh quicksettings
+          python3 packages/clipboard-plain/tests/clipboard_plain_test.py
+          STAGE="$RUNNER_TEMP/qs-stage" tools/build.sh clipboard-plain quicksettings
           QT_QPA_PLATFORM=offscreen dbus-run-session \
             --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
             python3 packages/plasmoids/org.plasmafusion.quicksettings/tests/clipboard_sheet_test.py "$RUNNER_TEMP/qs-stage"

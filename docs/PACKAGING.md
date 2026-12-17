@@ -50,9 +50,9 @@ Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44 a
   QML resources in `-settings`, `-quicklook`, `-copytext` with source-derived `SOURCE_DATE_EPOCH`)
   so Qt's QML cache invalidates reliably across upgrades without breaking build reproducibility.
 
-### The 9 bundled helpers in `plasma-fusion`
+### The 10 bundled helpers in `plasma-fusion`
 
-`packaging/install-tree.sh` installs all 9 helpers staged by `tools/build.sh` into
+`packaging/install-tree.sh` installs all 10 helpers staged by `tools/build.sh` into
 `<LIBEXECDIR>/plasma-fusion/`:
 
 | Helper | Source | Role |
@@ -60,6 +60,7 @@ Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44 a
 | `plasma-fusion-app-icons` | `packages/appicons/` | User service (`plasma-fusion-app-icons.service`) rendering familiar app-icon tiles |
 | `plasma-fusion-app-pair` | `packages/apppairs/` | Launches saved split-screen app pairs |
 | `plasma-fusion-charge-limit` | `packages/power/charge-limit/` | Root battery charge-threshold helper invoked via `pkexec` + `org.plasmafusion.charge-limit` |
+| `plasma-fusion-clipboard-plain` | `packages/clipboard-plain/` | Live Wayland clipboard plain-text reader (`ext_data_control_v1` / `zwlr_data_control_v1`) for Quick Settings `Ctrl+Meta+Alt+V` |
 | `plasma-fusion-config-write` | `packages/config-write/` | Writes KDE config keys via `kwriteconfig6` and sends change notifications via `busctl` |
 | `plasma-fusion-copytext` | `packages/copytext/` | Runs Tesseract OCR on screen selections (via `copytext-cpp` overlay or Spectacle fallback) |
 | `plasma-fusion-keyboard-keys` | `packages/keyboard/` | Adds Esc, Tab, and arrow keys to `plasma-keyboard` layouts |

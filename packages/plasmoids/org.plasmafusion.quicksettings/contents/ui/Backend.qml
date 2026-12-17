@@ -12,6 +12,7 @@ import "../code/power.js" as Power
 import "../code/dnd.js" as Dnd
 import "../code/keepawake.js" as Timed
 import "../code/notifications.js" as Notif
+import "../code/clipboard.js" as Clip
 
 // Every data source behind one null-safe object. Each service lives in its own
 // file and is loaded with a Loader, so a missing QML module (no Bluetooth stack,
@@ -131,7 +132,17 @@ Item {
     Loader { id: phoneLoader; asynchronous: true; active: backend.showKdeConnect; source: "services/KdeConnect.qml" }
     Loader { id: btLoader; asynchronous: true; source: "services/Bluetooth.qml" }
     Loader { id: sessionLoader; asynchronous: true; source: "services/Session.qml" }
-    Loader { id: execLoader; asynchronous: true; source: "services/Exec.qml" }
+    Loader {
+        id: execLoader
+        asynchronous: true
+        source: "services/Exec.qml"
+        onStatusChanged: {
+            if (backend.pendingStripFormatting && status !== Loader.Loading) {
+                backend.pendingStripFormatting = false;
+                Qt.callLater(() => backend.clipboard.stripFormatting());
+            }
+        }
+    }
     Loader { id: portalLoginLoader; asynchronous: true; source: "services/PortalLogin.qml" }
     Binding {
         target: portalLoginLoader.item
@@ -191,7 +202,27 @@ Item {
     readonly property var trayRevealed: trayItemsLoader.item ? trayItemsLoader.item.revealed : []
     // Plasma's clipboard module (Klipper's history), for the clipboard button and Meta+V (which
     // opens the sheet also without the button).
-    Loader { id: clipboardLoader; asynchronous: true; source: "services/Clipboard.qml" }
+    Loader { id: clipboardLoader; objectName: "clipboardLoader"; asynchronous: true; source: "services/Clipboard.qml" }
+    property string plainClipboardCommandOverride: ""
+    property bool pendingStripFormatting: false
+    property int stripGeneration: 0
+    readonly property var stripLife: QtObject { property bool alive: true }
+    Component.onDestruction: {
+        stripLife.alive = false;
+        ++stripGeneration;
+    }
+    Binding {
+        target: clipboardLoader.item
+        property: "execService"
+        value: backend.execService
+        when: clipboardLoader.item !== null
+    }
+    Binding {
+        target: clipboardLoader.item
+        property: "plainHelperCommandOverride"
+        value: backend.plainClipboardCommandOverride
+        when: clipboardLoader.item !== null
+    }
     Binding {
         target: chargeLoader.item
         property: "batteryKnown"
@@ -1448,9 +1479,14 @@ Item {
             copyPlainText(text, i18nc("@info:osd after copying a snippet",
                                       "Snippet copied, press Ctrl+V to paste"));
         }
-        // Strips formatting from the current clipboard without opening the sheet (openRequest
-        // "plain", Ctrl+Meta+Alt+V).
+        // Strips formatting from the active Wayland clipboard without opening the sheet
+        // (openRequest "plain", Ctrl+Meta+Alt+V). Uses the same live-clipboard helper fallback
+        // even when services/Clipboard.qml is unavailable or still loading.
         function stripFormatting(): void {
+            if (execLoader.status === Loader.Loading && !backend.execService) {
+                backend.pendingStripFormatting = true;
+                return;
+            }
             if (service) {
                 service.stripFormatting();
                 return;
@@ -1459,25 +1495,30 @@ Item {
                                     "Plain text ready, press Ctrl+V to paste");
             const emptyText = i18nc("@info:osd when clipboard has no text to strip",
                                     "Clipboard has no text");
-            DBus.SessionBus.asyncCall({
-                "service": "org.kde.klipper",
-                "path": "/klipper",
-                "iface": "org.kde.klipper.klipper",
-                "member": "getClipboardContents",
-                "arguments": []
-            }, reply => {
-                if (!backend) {
+            const secretText = i18nc("@info:osd when clipboard holds a password-manager secret",
+                                     "Protected clipboard entry left unchanged");
+            const errorText = i18nc("@info:osd when the live clipboard could not be read",
+                                    "Could not read the clipboard");
+            if (!backend.execService) {
+                backend.clipboard.showOsd(errorText);
+                return;
+            }
+            const gen = ++backend.stripGeneration;
+            const token = backend.stripLife;
+            const cmd = backend.plainClipboardCommandOverride.length > 0
+                ? backend.plainClipboardCommandOverride
+                : Clip.plainClipboardCommand();
+            backend.execService.run(cmd, (exitCode, stdout) => {
+                if (!token.alive || gen !== backend.stripGeneration) {
                     return;
                 }
-                const text = String(reply.value || "");
-                if (text !== "") {
-                    backend.clipboard.writePlainText(text, readyText);
+                const parsed = Clip.parsePlainClipboardResult(exitCode, stdout);
+                if (parsed.action === "text") {
+                    backend.clipboard.writePlainText(parsed.text, readyText);
+                } else if (parsed.action === "no_text") {
+                    backend.clipboard.showOsd(parsed.code === "secret" ? secretText : emptyText);
                 } else {
-                    backend.clipboard.showOsd(emptyText);
-                }
-            }, () => {
-                if (backend) {
-                    backend.clipboard.showOsd(emptyText);
+                    backend.clipboard.showOsd(errorText);
                 }
             });
         }

@@ -601,13 +601,14 @@ BACKUP_FILES=(
   systemd/user/plasma-fusion-pen-garage.service "$SESSION_WANTS_REL/plasma-fusion-pen-garage.service"
   systemd/user/plasma-fusion-app-icons.service "$SESSION_WANTS_REL/plasma-fusion-app-icons.service"
 )
-# Files below $HOME outside ~/.config (restored or removed the same way).
+# Files below $DATA (XDG_DATA_HOME, default ~/.local/share), restored or removed the same way.
+BACKUP_DATA=("kglobalaccel/$NOTIFY_COMPONENT" "kglobalaccel/$COPYTEXT_COMPONENT"
+  "kglobalaccel/$CLIPBOARD_COMPONENT" "kglobalaccel/$PLAIN_CLIPBOARD_COMPONENT")
+# Files below $HOME outside ~/.config and $DATA (restored or removed the same way).
 LO_GUARD_REL=.local/bin/libreoffice
 LO_ENTRY_REL=.local/share/applications/soffice.desktop
 DOLPHIN_UI_REL=.local/share/kxmlgui5/dolphin/dolphinui.rc
-BACKUP_HOME=(".local/share/kglobalaccel/$NOTIFY_COMPONENT" ".local/share/kglobalaccel/$COPYTEXT_COMPONENT"
-  ".local/share/kglobalaccel/$CLIPBOARD_COMPONENT" ".local/share/kglobalaccel/$PLAIN_CLIPBOARD_COMPONENT"
-  .local/libexec/plasma-fusion "$LO_GUARD_REL" "$LO_ENTRY_REL" "$DOLPHIN_UI_REL")
+BACKUP_HOME=(.local/libexec/plasma-fusion "$LO_GUARD_REL" "$LO_ENTRY_REL" "$DOLPHIN_UI_REL")
 # Configuration files the build or the system templates would install are saved as well.
 if [ -n "$CONFIG_SRC" ]; then
   while IFS= read -r -d '' f; do
@@ -634,6 +635,15 @@ make_backup() {
   done
   if [ -e "$HOME/.gtkrc-2.0" ]; then cp -a "$HOME/.gtkrc-2.0" "$BACKUP/gtkrc-2.0"; echo "present-home .gtkrc-2.0" >>"$BACKUP/manifest";
   else echo "absent-home .gtkrc-2.0" >>"$BACKUP/manifest"; fi
+  for f in ${BACKUP_DATA[@]+"${BACKUP_DATA[@]}"}; do
+    if [ -e "$DATA/$f" ] || [ -L "$DATA/$f" ]; then
+      mkdir -p "$BACKUP/data/$(dirname "$f")"
+      cp -a "$DATA/$f" "$BACKUP/data/$f"
+      echo "present-data $f" >>"$BACKUP/manifest"
+    else
+      echo "absent-data $f" >>"$BACKUP/manifest"
+    fi
+  done
   for f in "${BACKUP_HOME[@]}"; do
     if [ -e "$HOME/$f" ] || [ -L "$HOME/$f" ]; then
       mkdir -p "$BACKUP/home/$(dirname "$f")"
@@ -2047,10 +2057,13 @@ register_command_component() {
   [ "$DRY" = 1 ] && return 0
   if ! bus call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel doRegister as 4 "$1" "" "$2" "" >/dev/null 2>&1; then
     note "warning: kglobalaccel did not take $1"
-    return 0
+    return 1
   fi
   bus call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel unregister ss "$1" "" >/dev/null 2>&1 || true
-  bus call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel doRegister as 4 "$1" _launch "$2" "$2" >/dev/null 2>&1 || true
+  if ! bus call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel doRegister as 4 "$1" _launch "$2" "$2" >/dev/null 2>&1; then
+    note "warning: kglobalaccel did not register $1 / _launch"
+    return 1
+  fi
 }
 # kglobalaccel makes a component it loads at login active; an action registered while it runs stays
 # inactive (no key grab) until the next login. Its keys given again as present (SetPresent 2 |
@@ -2073,7 +2086,7 @@ ensure_notify_shortcut() {
   # executable bit ("not owned by root and executable flag not set"), so kglobalaccel would bind
   # Meta+N and then refuse to launch it. System Settings' "Add Command" entries are made the same way.
   install_text "$DATA/kglobalaccel/$NOTIFY_COMPONENT" "$(notify_desktop)" 0755 || true
-  register_command_component "$NOTIFY_COMPONENT" "Plasma Fusion: Notifications"
+  register_command_component "$NOTIFY_COMPONENT" "Plasma Fusion: Notifications" || true
   if [ "$mode" = claim ]; then
     shortcut_claim "$NOTIFY_COMPONENT" _launch "$NOTIFY_SHORTCUT"
   else
@@ -2217,7 +2230,7 @@ EOF
 ensure_clipboard_shortcut() {
   local mode=$1 cur
   install_text "$DATA/kglobalaccel/$CLIPBOARD_COMPONENT" "$(clipboard_desktop)" 0755 || true
-  register_command_component "$CLIPBOARD_COMPONENT" "Plasma Fusion: Clipboard"
+  register_command_component "$CLIPBOARD_COMPONENT" "Plasma Fusion: Clipboard" || true
   if [ "$mode" = claim ]; then
     shortcut_claim "$CLIPBOARD_COMPONENT" _launch "$CLIPBOARD_SHORTCUT"
   else
@@ -2254,9 +2267,15 @@ EOF
 ensure_plain_clipboard_shortcut() {
   local mode=$1 cur
   install_text "$DATA/kglobalaccel/$PLAIN_CLIPBOARD_COMPONENT" "$(plain_clipboard_desktop)" 0755 || true
-  register_command_component "$PLAIN_CLIPBOARD_COMPONENT" "Plasma Fusion: Copy as Plain Text"
+  if ! register_command_component "$PLAIN_CLIPBOARD_COMPONENT" "Plasma Fusion: Copy as Plain Text"; then
+    return 1
+  fi
   if [ "$mode" = claim ]; then
     shortcut_claim "$PLAIN_CLIPBOARD_COMPONENT" _launch "$PLAIN_CLIPBOARD_SHORTCUT"
+    if [ "$DRY" = 0 ] && [ -z "$(shortcut_get "$PLAIN_CLIPBOARD_COMPONENT" _launch)" ]; then
+      note "warning: kglobalaccel did not bind $PLAIN_CLIPBOARD_COMPONENT / _launch"
+      return 1
+    fi
   elif [ "$mode" = keep ]; then
     cur=$(shortcut_get "$PLAIN_CLIPBOARD_COMPONENT" _launch)
     if [ -n "$cur" ]; then
@@ -2272,6 +2291,10 @@ ensure_plain_clipboard_shortcut() {
       note "shortcut $PLAIN_CLIPBOARD_COMPONENT / _launch = $(keyname $cur) (kept)"
     elif [ -z "$(key_holders "$PLAIN_CLIPBOARD_SHORTCUT")" ]; then
       shortcut_set "$PLAIN_CLIPBOARD_COMPONENT" _launch "$PLAIN_CLIPBOARD_SHORTCUT"
+      if [ "$DRY" = 0 ] && [ -z "$(shortcut_get "$PLAIN_CLIPBOARD_COMPONENT" _launch)" ]; then
+        note "warning: kglobalaccel did not bind $PLAIN_CLIPBOARD_COMPONENT / _launch"
+        return 1
+      fi
     else
       note "copy as plain text: Ctrl+Meta+Alt+V is in use (no shortcut set; --shortcuts takes it)"
     fi
@@ -2345,11 +2368,12 @@ apply_clipboard_key_upgrade() {
 apply_plain_clipboard_key_upgrade() {
   read_key plasmafusionrc Shortcuts PlainClipboardKey
   if [ "$REPLY" = "$PLAIN_CLIPBOARD_KEY_VERSION" ]; then
-    ensure_plain_clipboard_shortcut keep
+    ensure_plain_clipboard_shortcut keep || true
     return 0
   fi
-  ensure_plain_clipboard_shortcut free
-  set_key plasmafusionrc Shortcuts PlainClipboardKey "$PLAIN_CLIPBOARD_KEY_VERSION"
+  if ensure_plain_clipboard_shortcut free; then
+    set_key plasmafusionrc Shortcuts PlainClipboardKey "$PLAIN_CLIPBOARD_KEY_VERSION"
+  fi
 }
 
 # Windows and the dock: Meta+PageUp maximize, Meta+Backspace restore, quick tile top/bottom on
@@ -2976,8 +3000,9 @@ if has_name org.kde.plasmashell; then
     ensure_notify_shortcut claim
     ensure_clipboard_shortcut claim
     set_key plasmafusionrc Shortcuts ClipboardKey "$CLIPBOARD_KEY_VERSION"
-    ensure_plain_clipboard_shortcut claim
-    set_key plasmafusionrc Shortcuts PlainClipboardKey "$PLAIN_CLIPBOARD_KEY_VERSION"
+    if ensure_plain_clipboard_shortcut claim; then
+      set_key plasmafusionrc Shortcuts PlainClipboardKey "$PLAIN_CLIPBOARD_KEY_VERSION"
+    fi
   elif [ "$SHORTCUTS" = keep ]; then
     ensure_widget_shortcut org.plasmafusion.quicksettings "$QS_OLD_SHORTCUT" "$QS_OLD_SHORTCUT_TEXT" "quick settings" "" free
     apply_plain_clipboard_key_upgrade

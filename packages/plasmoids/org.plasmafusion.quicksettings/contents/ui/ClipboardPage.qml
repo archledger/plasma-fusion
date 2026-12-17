@@ -76,6 +76,7 @@ ColumnLayout {
     property string snippetEditTitle: ""
     property string snippetEditTags: ""
     property string snippetEditBody: ""
+    property string snippetEditError: ""
     // The entry or snippet whose actions are open, and the action the arrow keys are on.
     property string expandedUuid: ""
     property string expandedSnippetId: ""
@@ -249,6 +250,7 @@ ColumnLayout {
         snippetEditTitle = title;
         snippetEditTags = tags;
         snippetEditBody = body;
+        snippetEditError = "";
         expandedUuid = "";
         expandedSnippetId = "";
         altHeld = false;
@@ -262,6 +264,7 @@ ColumnLayout {
         }
     }
     function saveSnippet(title: string, tagsText: string, body: string): void {
+        snippetEditError = "";
         const result = Snippets.upsert(page.snippets, {
             id: page.snippetEditId,
             title: title,
@@ -269,6 +272,15 @@ ColumnLayout {
             body: body
         }, Date.now());
         if (result.id === "") {
+            if (result.error === "capacity") {
+                snippetEditError = i18nc("@info:status",
+                                         "Snippet limit reached (%1). Remove a snippet before saving a new one.",
+                                         Snippets.MAX_ITEMS);
+            } else if (result.error === "body_too_long") {
+                snippetEditError = i18nc("@info:status",
+                                         "Snippet text exceeds the %1-character limit.",
+                                         Snippets.MAX_BODY);
+            }
             return;
         }
         commitSnippets(result.items);
@@ -324,6 +336,7 @@ ColumnLayout {
         snippetEditTitle = "";
         snippetEditTags = "";
         snippetEditBody = "";
+        snippetEditError = "";
         altHeld = false;
         // After the editor or the QR code is gone (it had the focus).
         Qt.callLater(() => page.firstFocusItem.forceActiveFocus(Qt.TabFocusReason));
@@ -375,6 +388,7 @@ ColumnLayout {
         snippetEditTitle = "";
         snippetEditTags = "";
         snippetEditBody = "";
+        snippetEditError = "";
         expandedUuid = "";
         expandedSnippetId = "";
         actionIndex = 0;
@@ -1284,6 +1298,19 @@ ColumnLayout {
         sourceComponent: ColumnLayout {
             id: snippetForm
             readonly property Item titleField: snippetTitleField
+            readonly property bool bodyTooLong: snippetBodyField.text.length > Snippets.MAX_BODY
+            readonly property bool isEditingExisting: page.snippetEditId !== ""
+                && page.snippets.some(s => s && s.id === page.snippetEditId)
+            readonly property bool atCapacity: !isEditingExisting && page.snippets.length >= Snippets.MAX_ITEMS
+            readonly property string validationError: atCapacity
+                ? i18nc("@info:status",
+                        "Snippet limit reached (%1). Remove a snippet before saving a new one.",
+                        Snippets.MAX_ITEMS)
+                : (bodyTooLong
+                    ? i18nc("@info:status",
+                            "Snippet text exceeds the %1-character limit.",
+                            Snippets.MAX_BODY)
+                    : page.snippetEditError)
             spacing: page.metrics.px(8)
             function save(): void {
                 if (snippetBodyField.text.trim() === "") {
@@ -1333,6 +1360,7 @@ ColumnLayout {
                     placeholderText: i18nc("@info:placeholder", "Snippet text")
                     Accessible.name: i18nc("@label:textbox", "Snippet text")
                     Component.onCompleted: cursorPosition = text.length
+                    onTextChanged: page.snippetEditError = ""
                     // Ctrl+Enter saves; plain Enter starts a new line for multi-line snippets.
                     Keys.onPressed: event => {
                         if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
@@ -1354,6 +1382,17 @@ ColumnLayout {
                 color: page.pal.secondary
                 text: i18nc("@info:hint", "Tokens: {{date}}, {{time}}, {{datetime}}")
             }
+            FText {
+                objectName: "snippetError"
+                Layout.fillWidth: true
+                visible: snippetForm.validationError !== ""
+                pal: page.pal
+                metrics: page.metrics
+                px: 11.5
+                wrapMode: Text.WordWrap
+                color: page.pal.danger
+                text: snippetForm.validationError
+            }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: page.metrics.px(8)
@@ -1374,7 +1413,7 @@ ColumnLayout {
                     pal: page.pal
                     metrics: page.metrics
                     primary: true
-                    enabled: snippetBodyField.text.trim().length > 0
+                    enabled: snippetBodyField.text.trim().length > 0 && !snippetForm.bodyTooLong && !snippetForm.atCapacity
                     implicitHeight: page.pal.touch ? 44 : page.metrics.px(32)
                     sidePadding: page.metrics.px(14)
                     text: i18nc("@action:button save snippet", "Save")

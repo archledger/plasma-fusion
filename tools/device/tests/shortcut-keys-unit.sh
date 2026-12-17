@@ -158,7 +158,7 @@ elif call == "doRegister":
         if not made:
             if not comp.endswith(".desktop"):
                 made = True
-            elif os.path.isfile(os.path.join(os.environ["HOME"], ".local/share/kglobalaccel", comp)):
+            elif os.path.isfile(os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(os.environ["HOME"], ".local/share"), "kglobalaccel", comp)):
                 rows.append([comp, "_launch", [], True])
                 made = True
             if made:
@@ -258,6 +258,8 @@ run_case() {
       restore-plain)
         ensure_plain_clipboard_shortcut "$4"
         if [ "$5" = absent ]; then
+          printf "absent-data kglobalaccel/%s\n" "$PLAIN_CLIPBOARD_COMPONENT" >"$BACKUP/manifest"
+        elif [ "$5" = legacy-absent ]; then
           printf "absent-file .local/share/kglobalaccel/%s\n" "$PLAIN_CLIPBOARD_COMPONENT" >"$BACKUP/manifest"
         else
           : >"$BACKUP/manifest"
@@ -265,6 +267,38 @@ run_case() {
         run() { "$@"; }
         CONFIG=$HOME/.config LATER=()
         . "$7" ;;
+      restore-plain-custom-data)
+        DATA=$HOME/custom-data
+        export XDG_DATA_HOME=$DATA
+        if [ "$5" = preexist ]; then
+          mkdir -p "$DATA/kglobalaccel" "$BACKUP/data/kglobalaccel"
+          printf "[Desktop Entry]\nName=Custom\n" >"$DATA/kglobalaccel/$PLAIN_CLIPBOARD_COMPONENT"
+          cp -a "$DATA/kglobalaccel/$PLAIN_CLIPBOARD_COMPONENT" "$BACKUP/data/kglobalaccel/$PLAIN_CLIPBOARD_COMPONENT"
+          printf "present-data kglobalaccel/%s\n" "$PLAIN_CLIPBOARD_COMPONENT" >"$BACKUP/manifest"
+        elif [ "$5" = legacy-absent ]; then
+          printf "absent-file .local/share/kglobalaccel/%s\n" "$PLAIN_CLIPBOARD_COMPONENT" >"$BACKUP/manifest"
+        else
+          printf "absent-data kglobalaccel/%s\n" "$PLAIN_CLIPBOARD_COMPONENT" >"$BACKUP/manifest"
+        fi
+        ensure_plain_clipboard_shortcut "$4"
+        run() { "$@"; }
+        CONFIG=$HOME/.config LATER=()
+        . "$7" ;;
+      plain-upgrade-regfail)
+        eval "fake_$(declare -f bus)"
+        bus() {
+          case "$*" in
+            *doRegister*) return 1 ;;
+            *) fake_bus "$@" ;;
+          esac
+        }
+        apply_plain_clipboard_key_upgrade
+        if [ -f "$HOME/plasmafusionrc" ] && grep -qx 'PlainClipboardKey=1' "$HOME/plasmafusionrc"; then
+          echo "FAIL: marked on regfail" >&2
+          exit 1
+        fi
+        bus() { fake_bus "$@"; }
+        apply_plain_clipboard_key_upgrade ;;
       snapcycle)
         # The script registered its actions (KWin runs it).
         snap_cycle_actions_registered() { true; }
@@ -612,10 +646,15 @@ else fail "runtime path preparation failure unloaded the old script"; fi
 # ---- Ctrl+Meta+Alt+V, copy clipboard as plain text
 OTHER_PLAIN="custom|Other Plain Paste|$CTRL_META_ALT_V"
 
-if grep -q 'PLAIN_CLIPBOARD_COMPONENT' < <(awk '/^BACKUP_HOME=\(/ { on = 1 } on { print } on && /\)$/ { exit }' "$TOOL"); then
-  pass "fusion-config.sh backs up the plain-text clipboard desktop file"
+if grep -q 'PLAIN_CLIPBOARD_COMPONENT' < <(awk '/^BACKUP_DATA=\(/ { on = 1 } on { print } on && /\)$/ { exit }' "$TOOL"); then
+  pass "fusion-config.sh backs up the plain-text clipboard desktop file in BACKUP_DATA"
 else
-  fail "fusion-config.sh does not list PLAIN_CLIPBOARD_COMPONENT in BACKUP_HOME"
+  fail "fusion-config.sh does not list PLAIN_CLIPBOARD_COMPONENT in BACKUP_DATA"
+fi
+if grep -q 'org\.plasmafusion\.plain-clipboard\.desktop' < <(awk '/^ADDED=\(/ { on = 1 } on { print } on && /^\)$/ { exit }' "$HERE/../restore-profile.sh"); then
+  pass "restore-profile.sh lists org.plasmafusion.plain-clipboard.desktop in ADDED"
+else
+  fail "restore-profile.sh does not list org.plasmafusion.plain-clipboard.desktop in ADDED"
 fi
 
 # Fresh Windows-style claim: Ctrl+Meta+Alt+V moves to org.plasmafusion.plain-clipboard.desktop,
@@ -722,13 +761,50 @@ expect_keys "after PlainClipboardKey=1, a user-changed key is preserved" "$PLAIN
 PLAINMARK=1 run_case plain-step-keep-cleared step 0 keep "$KLIPPER" "$PLAIN_COMP|_launch||1"
 expect_keys "after PlainClipboardKey=1, --keep-shortcuts also preserves a user-cleared key" "$PLAIN_COMP" _launch ""
 
+# Registration failure must keep PlainClipboardKey pending until a later run succeeds.
+run_case plain-upgrade-regfail plain-upgrade-regfail "" ""
+expect_keys "after registration failure recovers, upgrade binds Ctrl+Meta+Alt+V" "$PLAIN_COMP" _launch "$CTRL_META_ALT_V"
+if grep -qx 'PlainClipboardKey=1' "$H/plasmafusionrc" 2>/dev/null; then
+  pass "  and records PlainClipboardKey=1 only after registration succeeds"
+else
+  fail "  PlainClipboardKey=1 was not recorded after recovery"
+fi
+
 # fusion-restore.sh cleanup: restores displaced shortcut, unregisters component, removes desktop file.
 run_case plain-restore-absent restore-plain claim absent "$OTHER_PLAIN"
 expect_keys "fusion-restore.sh gives a displaced Ctrl+Meta+Alt+V back" custom "Other Plain Paste" "$CTRL_META_ALT_V"
 if [ ! -e "$H/.local/share/kglobalaccel/$PLAIN_COMP" ] && ! grep -q "^$PLAIN_COMP"$'\t'"_launch"$'\t' "$H/kga"; then
-  pass "fusion-restore.sh unregisters Copy as Plain Text and removes its desktop file (absent-file)"
+  pass "fusion-restore.sh unregisters Copy as Plain Text and removes its desktop file (absent-data)"
 else
-  fail "fusion-restore.sh left plain-text component behind (absent-file): $(cat "$H/kga")"
+  fail "fusion-restore.sh left plain-text component behind (absent-data): $(cat "$H/kga")"
+fi
+
+run_case plain-restore-legacy-absent restore-plain claim legacy-absent "$OTHER_PLAIN"
+if [ ! -e "$H/.local/share/kglobalaccel/$PLAIN_COMP" ] && ! grep -q "^$PLAIN_COMP"$'\t'"_launch"$'\t' "$H/kga"; then
+  pass "fusion-restore.sh removes Copy as Plain Text for legacy absent-file manifests too"
+else
+  fail "fusion-restore.sh left plain-text component behind (legacy absent-file)"
+fi
+
+run_case plain-restore-custom-data-absent restore-plain-custom-data claim absent "$OTHER_PLAIN"
+if [ ! -e "$H/custom-data/kglobalaccel/$PLAIN_COMP" ] && ! grep -q "^$PLAIN_COMP"$'\t'"_launch"$'\t' "$H/kga"; then
+  pass "fusion-restore.sh removes Copy as Plain Text under custom XDG_DATA_HOME (absent-data)"
+else
+  fail "fusion-restore.sh left plain-text component under custom XDG_DATA_HOME (absent-data)"
+fi
+
+run_case plain-restore-custom-data-preexist restore-plain-custom-data claim preexist "$OTHER_PLAIN"
+if [ -f "$H/custom-data/kglobalaccel/$PLAIN_COMP" ] && grep -qx 'Name=Custom' "$H/custom-data/kglobalaccel/$PLAIN_COMP"; then
+  pass "fusion-restore.sh restores pre-existing desktop file under custom XDG_DATA_HOME (present-data)"
+else
+  fail "fusion-restore.sh did not restore pre-existing file under custom XDG_DATA_HOME"
+fi
+
+run_case plain-restore-custom-data-legacy restore-plain-custom-data claim legacy-absent "$OTHER_PLAIN"
+if [ ! -e "$H/custom-data/kglobalaccel/$PLAIN_COMP" ]; then
+  pass "fusion-restore.sh also removes custom XDG_DATA_HOME desktop file for legacy absent-file manifests"
+else
+  fail "fusion-restore.sh left custom XDG_DATA_HOME desktop file behind for legacy manifest"
 fi
 
 run_case plain-restore-older restore-plain claim older "$OTHER_PLAIN"

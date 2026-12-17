@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -74,9 +75,18 @@ app = QApplication(sys.argv[:1])
 app.setApplicationName(APP)
 # Offscreen Qt has no desktop icon theme; Klipper needs one for its file-preview fallback.
 QIcon.setThemeName("breeze")
-stage = Path(sys.argv[1]).resolve() / ".local/share/plasma/plasmoids/org.plasmafusion.quicksettings/contents/ui"
+stage_root = Path(sys.argv[1]).resolve()
+stage = stage_root / ".local/share/plasma/plasmoids/org.plasmafusion.quicksettings/contents/ui"
 if not (stage / "ClipboardPage.qml").exists():
     raise SystemExit(f"no staged quick settings with the clipboard sheet in {stage}")
+repo_root = Path(__file__).resolve().parents[4]
+plain_helper = stage_root / ".local/libexec/plasma-fusion/plasma-fusion-clipboard-plain"
+if not plain_helper.is_file():
+    plain_helper = repo_root / "packages/clipboard-plain/plasma-fusion-clipboard-plain"
+if not plain_helper.is_file():
+    raise SystemExit(f"no plasma-fusion-clipboard-plain helper at {plain_helper}")
+sys.path.insert(0, str(repo_root / "packages/clipboard-plain/tests"))
+from clipboard_plain_test import FakeWaylandClipboardServer  # noqa: E402
 checks = 0
 
 
@@ -128,7 +138,8 @@ Item {{
     property string plainCopied: ""
     property string snippetCopied: ""
     property string snippetsJson: ""
-    Services.Clipboard {{ id: history; objectName: "clipboardService" }}
+    Services.Exec {{ id: execRunner; objectName: "clipboardExec" }}
+    Services.Clipboard {{ id: history; objectName: "clipboardService"; execService: execRunner }}
     FusionMetrics {{ id: fusionMetrics }}
     property bool touch: false
     property FusionPalette pal: FusionPalette {{ touch: root.touch }}
@@ -313,11 +324,13 @@ if confirmation is not None:
 check(filtered.rowCount() == count - 1, "remove takes one entry out")
 
 # The hint after choosing and Klipper plain-text D-Bus calls: stand-ins on the private bus that
-# record what was asked of the on-screen display and org.kde.klipper.
+# record what was asked of the on-screen display and org.kde.klipper. klipper_state deliberately
+# returns stale/synthetic history strings to prove stripFormatting() reads the live Wayland
+# selection through plasma-fusion-clipboard-plain rather than getClipboardContents() or currentText.
 shown = Path(HOME, "osd.txt")
 klipper_log = Path(HOME, "klipper.txt")
 klipper_state = Path(HOME, "klipper_current.txt")
-klipper_state.write_text("Formatted clipboard text")
+klipper_state.write_text("Stale history text")
 osd = subprocess.Popen([sys.executable, "-c", f'''
 from pathlib import Path
 import dbus, dbus.service
@@ -342,6 +355,29 @@ Osd(bus, "/org/kde/osdService")
 Klipper(bus, "/klipper")
 GLib.MainLoop().run()
 '''])
+def run_live_strip(payloads, expected_klipper, expected_osd, label, *, klipper_stale="Stale history text"):
+    klipper_state.write_text(klipper_stale)
+    shown.write_text("")
+    klipper_log.write_text("")
+    with tempfile.TemporaryDirectory(prefix="pf-wl-clip-") as wdir:
+        sock = Path(wdir) / "wayland-live"
+        srv = FakeWaylandClipboardServer(sock, selection_payloads=payloads)
+        srv.start()
+        try:
+            cmd = (
+                f"XDG_RUNTIME_DIR={shlex.quote(wdir)} WAYLAND_DISPLAY=wayland-live "
+                f"{shlex.quote(sys.executable)} {shlex.quote(str(plain_helper))} read"
+            )
+            service.setProperty("plainHelperCommandOverride", cmd)
+            call(service, "stripFormatting")
+            wait_for(lambda: shown.read_text().strip() != "", f"{label}: did not show OSD")
+            QTest.qWait(80)
+        finally:
+            srv.stop()
+    check(klipper_log.read_text().strip() == expected_klipper
+          and shown.read_text().strip() == expected_osd,
+          f"{label} (klipper={klipper_log.read_text().strip()!r}, osd={shown.read_text().strip()!r})")
+
 try:
     import dbus
     session = dbus.SessionBus()
@@ -359,22 +395,117 @@ try:
     check(klipper_log.read_text().strip() == "Plain hello"
           and shown.read_text().strip() == "edit-paste|Plain text copied, press Ctrl+V to paste",
           "copyText sets plain clipboard contents via Klipper D-Bus and shows OSD")
+
+    # Service path: live Wayland clipboard validation across rich text, images, files, secrets, empty.
+    run_live_strip(
+        {"text/html": b"<b>Formatted</b>", "text/plain;charset=utf-8": "Formatted live text".encode("utf-8")},
+        "Formatted live text",
+        "edit-paste|Plain text ready, press Ctrl+V to paste",
+        "stripFormatting reads live Wayland text/plain from rich clipboard and rewrites as plain text",
+    )
+    run_live_strip(
+        {"image/png": b"\x89PNG\r\n\x1a\n"},
+        "",
+        "edit-paste|Clipboard has no text",
+        "stripFormatting leaves image-only clipboard untouched even when Klipper row 0 is synthetic dimensions",
+        klipper_stale="▨ 40x30",
+    )
+    run_live_strip(
+        {"image/png": b"\x89PNG\r\n\x1a\n"},
+        "",
+        "edit-paste|Clipboard has no text",
+        "stripFormatting leaves image-only clipboard untouched when Klipper ignores images (stale text in history)",
+        klipper_stale="Previous text before image copy",
+    )
+    run_live_strip(
+        {"text/uri-list": b"file:///tmp/shot.png\r\n"},
+        "",
+        "edit-paste|Clipboard has no text",
+        "stripFormatting leaves copied file URI list untouched",
+        klipper_stale="file:///tmp/shot.png",
+    )
+    run_live_strip(
+        {"text/plain;charset=utf-8": b"hunter2", "x-kde-passwordManagerHint": b"secret"},
+        "",
+        "edit-paste|Protected clipboard entry left unchanged",
+        "stripFormatting leaves password-manager secret untouched without writing to Klipper history",
+    )
+    run_live_strip(
+        None,
+        "",
+        "edit-paste|Clipboard has no text",
+        "stripFormatting with empty live clipboard ignores stale Klipper history and reports no text",
+    )
+
+    # Backend.qml fallback path (when services/Clipboard.qml is unavailable / null), run in a
+    # clean subprocess so Backend.qml's Plasma service loaders stay isolated from the sheet view.
+    fallback_probe = subprocess.run([sys.executable, "-c", f'''
+import os, shlex, sys, tempfile
+from pathlib import Path
+os.environ["QT_QPA_OFFSCREEN_NO_GLX"] = "1"
+os.environ.setdefault("QT_QUICK_BACKEND", "software")
+sys.path.insert(0, {str(repo_root / "packages/clipboard-plain/tests")!r})
+from clipboard_plain_test import FakeWaylandClipboardServer
+from PySide6.QtCore import QMetaObject, QObject, QUrl, Slot
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+class Ctx(QObject):
+    @Slot(str, result=str)
+    def i18n(self, t): return t
+    @Slot(str, str, result=str)
+    def i18nc(self, c, t): return t
+app = QApplication(sys.argv[:1])
+engine = QQmlEngine()
+ctx = Ctx()
+engine.rootContext().setContextObject(ctx)
+comp = QQmlComponent(engine, QUrl.fromLocalFile({str(stage / "Backend.qml")!r}))
+backend = comp.create()
+assert backend is not None, [e.toString() for e in comp.errors()]
+loader = backend.findChild(QObject, "clipboardLoader")
+loader.setProperty("active", False)
+def wait(pred, msg):
+    for _ in range(250):
+        if pred(): return
+        QTest.qWait(20)
+    raise AssertionError(msg)
+wait(lambda: backend.property("execService") is not None and backend.property("clipboard").property("service") is None,
+     "Backend.qml did not reach exec-ready + service-null state")
+shown = Path({str(shown)!r})
+klog = Path({str(klipper_log)!r})
+kstate = Path({str(klipper_state)!r})
+cases = [
+    ({{"text/html": b"<i>Fallback</i>", "text/plain;charset=utf-8": b"Fallback live text"}},
+     "Stale history text", "Fallback live text", "edit-paste|Plain text ready, press Ctrl+V to paste"),
+    ({{"image/png": b"\\x89PNG\\r\\n\\x1a\\n"}},
+     "Previous text before image copy", "", "edit-paste|Clipboard has no text"),
+    (None, "Stale history text", "", "edit-paste|Clipboard has no text"),
+]
+for payloads, stale, exp_k, exp_osd in cases:
+    kstate.write_text(stale)
     shown.write_text("")
-    klipper_log.write_text("")
-    call(service, "stripFormatting")
-    wait_for(lambda: shown.read_text().strip() != "" and klipper_log.read_text().strip() != "",
-             "stripFormatting did not rewrite clipboard and show OSD")
-    check(klipper_log.read_text().strip() == "Formatted clipboard text"
-          and shown.read_text().strip() == "edit-paste|Plain text ready, press Ctrl+V to paste",
-          "stripFormatting reads Klipper text, rewrites as plain text and shows OSD")
-    shown.write_text("")
-    klipper_log.write_text("")
-    klipper_state.write_text("")
-    call(service, "stripFormatting")
-    wait_for(lambda: shown.read_text().strip() != "", "empty stripFormatting did not show OSD")
-    check(klipper_log.read_text().strip() == ""
-          and shown.read_text().strip() == "edit-paste|Clipboard has no text",
-          "stripFormatting with no text reports empty clipboard via OSD")
+    klog.write_text("")
+    with tempfile.TemporaryDirectory(prefix="pf-wl-fb-") as wdir:
+        srv = FakeWaylandClipboardServer(Path(wdir) / "wayland-fb", selection_payloads=payloads)
+        srv.start()
+        try:
+            cmd = (
+                f"XDG_RUNTIME_DIR={{shlex.quote(wdir)}} WAYLAND_DISPLAY=wayland-fb "
+                f"{{shlex.quote(sys.executable)}} {{shlex.quote({str(plain_helper)!r})}} read"
+            )
+            backend.setProperty("plainClipboardCommandOverride", cmd)
+            QMetaObject.invokeMethod(backend.property("clipboard"), "stripFormatting")
+            wait(lambda: shown.read_text().strip() != "", "fallback OSD missing")
+            QTest.qWait(80)
+        finally:
+            srv.stop()
+    assert klog.read_text().strip() == exp_k, f"klipper={{klog.read_text().strip()!r}} != {{exp_k!r}}"
+    assert shown.read_text().strip() == exp_osd, f"osd={{shown.read_text().strip()!r}} != {{exp_osd!r}}"
+print("FALLBACK_OK")
+'''], capture_output=True, text=True, timeout=60, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+    check(fallback_probe.returncode == 0 and "FALLBACK_OK" in fallback_probe.stdout,
+          "Backend.qml fallback stripFormatting validates live Wayland clipboard for rich text, image, and empty"
+          f" (rc={fallback_probe.returncode}, stderr={fallback_probe.stderr.strip()[-200:]!r})")
 finally:
     osd.terminate()
     osd.wait(timeout=5)
@@ -785,6 +916,67 @@ QTest.qWait(40)
 QTest.keyClick(view, Qt.Key_Delete)
 QTest.qWait(80)
 check(snippets_list.property("count") == 1, "Delete removes focused snippet")
+
+# Oversized snippet body (> 16384 chars) shows visible error, disables Save, and retains draft.
+before_json = root.property("snippetsJson")
+QMetaObject.invokeMethod(snip_new, "clicked")
+QTest.qWait(100)
+snip_body = root.findChild(QObject, "snippetBody")
+snip_save = root.findChild(QObject, "snippetSave")
+snip_err = root.findChild(QQuickItem, "snippetError")
+oversized_body = "x" * 16384 + "TAIL"
+snip_body.setProperty("text", oversized_body)
+QTest.qWait(40)
+check(snip_err is not None and snip_err.isVisible() and not bool(snip_save.property("enabled")),
+      "oversized snippet body shows error and disables Save")
+QMetaObject.invokeMethod(snip_body, "forceActiveFocus")
+QTest.qWait(30)
+QTest.keyClick(view, Qt.Key_Return, Qt.ControlModifier)
+QTest.qWait(80)
+check(page.property("mode") == "snippetEdit" and snip_body.property("text") == oversized_body
+      and root.property("snippetsJson") == before_json,
+      "Ctrl+Enter with oversized snippet body retains draft without truncating or saving")
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(80)
+
+# At 200-snippet capacity: new insert is blocked with visible error, while editing existing succeeds.
+full_snippets = [{"id": f"cap-{i}", "title": f"Cap {i}", "tags": [], "body": f"Body {i}"} for i in range(200)]
+root.setProperty("snippetsJson", json.dumps(full_snippets))
+QTest.qWait(80)
+QMetaObject.invokeMethod(snip_new, "clicked")
+QTest.qWait(100)
+snip_body = root.findChild(QObject, "snippetBody")
+snip_save = root.findChild(QObject, "snippetSave")
+snip_err = root.findChild(QQuickItem, "snippetError")
+snip_body.setProperty("text", "201st snippet draft")
+QTest.qWait(40)
+check(snip_err is not None and snip_err.isVisible() and not bool(snip_save.property("enabled")),
+      "at 200-snippet capacity, new snippet shows visible limit error and disables Save")
+QMetaObject.invokeMethod(snip_body, "forceActiveFocus")
+QTest.qWait(30)
+QTest.keyClick(view, Qt.Key_Return, Qt.ControlModifier)
+QTest.qWait(80)
+after_cap = json.loads(root.property("snippetsJson"))
+check(page.property("mode") == "snippetEdit" and len(after_cap) == 200 and after_cap[-1]["id"] == "cap-199",
+      "Ctrl+Enter at 200-snippet capacity keeps editor open without evicting the last snippet")
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(80)
+call(page, "openSnippetEditor", "cap-199", "Cap 199", "", "Body 199")
+QTest.qWait(100)
+snip_body = root.findChild(QObject, "snippetBody")
+snip_save = root.findChild(QObject, "snippetSave")
+snip_err = root.findChild(QQuickItem, "snippetError")
+snip_body.setProperty("text", "Body 199 edited")
+QTest.qWait(40)
+check(bool(snip_save.property("enabled")) and (snip_err is None or not snip_err.isVisible()),
+      "editing an existing snippet at 200-snippet capacity stays enabled")
+QMetaObject.invokeMethod(snip_save, "clicked")
+QTest.qWait(100)
+after_edit = json.loads(root.property("snippetsJson"))
+check(page.property("mode") == "list" and len(after_edit) == 200 and after_edit[-1]["body"] == "Body 199 edited",
+      "saving an edited snippet at 200-snippet capacity updates it in place")
+root.setProperty("snippetsJson", before_json)
+QTest.qWait(60)
 
 # Alt-hold badges, Alt+1..9 quick-pick, and bare-digit search preservation on History tab.
 call(page, "reset")

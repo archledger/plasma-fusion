@@ -24,6 +24,16 @@ Item {
     // Words an image or a file list is also found by.
     property string imageWords: ""
     property string fileWords: ""
+    // Command runner for plasma-fusion-clipboard-plain (bound from Backend.qml).
+    property var execService: null
+    property string plainHelperCommandOverride: ""
+    property int stripGeneration: 0
+    readonly property var stripLife: QtObject { property bool alive: true }
+
+    Component.onDestruction: {
+        stripLife.alive = false;
+        ++stripGeneration;
+    }
 
     readonly property var model: filtered
     readonly property int count: filtered.count
@@ -74,35 +84,36 @@ Item {
             }
         }, () => {});
     }
-    // Strips formatting from the current clipboard without opening the sheet (openRequest "plain").
+    // Strips formatting from the active Wayland clipboard without opening the sheet
+    // (openRequest "plain"). Reads the live selection's MIME payload through
+    // plasma-fusion-clipboard-plain instead of Klipper's getClipboardContents(), which returns
+    // history row 0's display role (a synthetic image-dimensions label when image history is
+    // enabled, or stale previous text when images are ignored).
     function stripFormatting(): void {
         const readyText = i18nc("@info:osd after stripping clipboard formatting", "Plain text ready, press Ctrl+V to paste");
         const emptyText = i18nc("@info:osd when clipboard has no text to strip", "Clipboard has no text");
-        DBus.SessionBus.asyncCall({
-            "service": "org.kde.klipper",
-            "path": "/klipper",
-            "iface": "org.kde.klipper.klipper",
-            "member": "getClipboardContents",
-            "arguments": []
-        }, reply => {
-            if (!service) {
+        const secretText = i18nc("@info:osd when clipboard holds a password-manager secret",
+                                 "Protected clipboard entry left unchanged");
+        const errorText = i18nc("@info:osd when the live clipboard could not be read",
+                                "Could not read the clipboard");
+        if (!execService) {
+            service.showOsd(errorText);
+            return;
+        }
+        const gen = ++stripGeneration;
+        const token = stripLife;
+        const cmd = plainHelperCommandOverride.length > 0 ? plainHelperCommandOverride : Clip.plainClipboardCommand();
+        execService.run(cmd, (exitCode, stdout) => {
+            if (!token.alive || gen !== stripGeneration) {
                 return;
             }
-            const text = String(reply.value || "");
-            if (text !== "") {
-                service.copyText(text, readyText);
+            const parsed = Clip.parsePlainClipboardResult(exitCode, stdout);
+            if (parsed.action === "text") {
+                service.copyText(parsed.text, readyText);
+            } else if (parsed.action === "no_text") {
+                service.showOsd(parsed.code === "secret" ? secretText : emptyText);
             } else {
-                service.showOsd(emptyText);
-            }
-        }, () => {
-            if (!service) {
-                return;
-            }
-            const fallback = String(service.currentText || "");
-            if (fallback !== "") {
-                service.copyText(fallback, readyText);
-            } else {
-                service.showOsd(emptyText);
+                service.showOsd(errorText);
             }
         });
     }

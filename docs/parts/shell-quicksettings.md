@@ -393,7 +393,7 @@ Widget options (`[General]` of the widget, `contents/config/main.xml`, also in i
 | `tileOrder` | (empty) | StringList: the tiles in the user's order (ids in `contents/code/tiles.js`: `wifi`, `bluetooth`, `nightlight`, `dnd`, `power`, `darkstyle`, `keepawake`, `devices`, `hotspot`, `chargelimit`, `tabletmode`); empty: the default order (section "Editable tiles") |
 | `hiddenTiles` | (empty) | StringList: the tiles taken out of the grid; a conditional tile listed here never shows |
 | `clipboardSnippets` | "" | local reusable clipboard snippets as bounded JSON (`contents/code/snippets.js`, max 200 items; shared across every screen's bar via `sharedKeys` and preserved by `ConfigGeneral.qml`) |
-| `openRequest` | "" | written by other shell parts: `MODE:NONCE[:OUTPUT]` with `sheet`, `notifications`, `toggle`, `close`, `clipboard` (the clipboard sheet, or closed when it is open: Meta+V), `plain` (strip formatting from the current clipboard to plain text via Klipper D-Bus without opening the sheet), `keepawake` (the Keep awake page, opened on its own: the live chips' Keep awake chip, with this widget's output); without OUTPUT only the widget on KWin's active screen acts, and only the leader when KWin does not answer or names no output (0.5.0; before, every widget did: the sheet opened on every screen); a widget that does not know its bar's output from the bar's screen geometry yet (its name is then the window's guess, which can name another screen) keeps a request that names an output until it does, 2 s at most, and then decides on the guess, where it decided at once and the request was lost (`MODE NONCE` accepted too; `contents/code/requests.js`, `tests/requests.test.js`) |
+| `openRequest` | "" | written by other shell parts: `MODE:NONCE[:OUTPUT]` with `sheet`, `notifications`, `toggle`, `close`, `clipboard` (the clipboard sheet, or closed when it is open: Meta+V), `plain` (strip formatting from the active Wayland clipboard via `plasma-fusion-clipboard-plain` and Klipper `setClipboardContents` without opening the sheet), `keepawake` (the Keep awake page, opened on its own: the live chips' Keep awake chip, with this widget's output); without OUTPUT only the widget on KWin's active screen acts, and only the leader when KWin does not answer or names no output (0.5.0; before, every widget did: the sheet opened on every screen); a widget that does not know its bar's output from the bar's screen geometry yet (its name is then the window's guess, which can name another screen) keeps a request that names an output until it does, 2 s at most, and then decides on the guess, where it decided at once and the request was lost (`MODE NONCE` accepted too; `contents/code/requests.js`, `tests/requests.test.js`) |
 | `glass` | `full` | written by the settings module and the power service (`full`, `reduced`, `solid`); `solid` draws only the tint behind the Notification Centre (no wallpaper picture) |
 | `debugAction` | "" | testing only: `dump:TAG` logs the sheet geometry and scrolling, every visible target with its centre and size, the history's count and unread count, the output (with "(guess)" while it is not known from the bar's geometry), the tablet policy state, the sheet's window against its content (`frame`: window, padding, the content's place, size and wanted size) and, on the clipboard sheet, its mode, entries shown, stars, current row and search; `keepawake:SECONDS` starts a timed Keep awake that ends after SECONDS (the sheet offers hours) |
 | `lightLookAndFeel` / `darkLookAndFeel` | `org.plasmafusion.light.desktop` / `org.plasmafusion.dark.desktop` | Dark style fallback targets |
@@ -1581,15 +1581,21 @@ Show notifications off, the bell's empty list, the clipboard page).
     "⋯" actions (**Edit**, **QR code**, **Remove**). The header's **New** button (or **Save
     snippet** on a text history row) opens the inline editor (`snippetEdit`) with Title (optional;
     falls back to the first non-empty line, <= 48 chars), comma-separated Tags, and Body fields
-    (Save stays disabled while the body is blank; Ctrl+Enter saves).
+    (Save stays disabled while the body is blank, exceeds 16,384 characters, or when adding a new
+    snippet at the 200-snippet limit, displaying an inline error while retaining the draft; editing
+    existing snippets remains allowed at capacity; Ctrl+Enter saves).
   - Choosing a snippet expands only the offline local-time tokens `{{date}}` (`YYYY-MM-DD`),
     `{{time}}` (`HH:MM`) and `{{datetime}}` (`YYYY-MM-DD HH:MM`) with zero expression evaluation,
     writes the result via Klipper's `setClipboardContents` D-Bus call, closes the sheet and shows
     Plasma's OSD ("Snippet copied, press Ctrl+V to paste").
   - `openRequest` mode `plain` (`Backend.clipboard.stripFormatting()`) strips rich formatting from
-    the active clipboard without opening the sheet by reading Klipper's `getClipboardContents` over
-    session D-Bus and rewriting pure `text/plain` with `setClipboardContents`, confirming with
-    "Plain text ready, press Ctrl+V to paste" (or "Clipboard has no text" when empty).
+    the active Wayland clipboard without opening the sheet by querying the live selection's offered
+    MIME types through `plasma-fusion-clipboard-plain` (`ext_data_control_manager_v1` with
+    `zwlr_data_control_manager_v1` fallback; `packages/clipboard-plain/`) rather than Klipper's
+    history-backed `getClipboardContents()`, rewriting pure `text/plain` with `setClipboardContents`
+    only when the live selection advertises plain text without `x-kde-passwordManagerHint=secret`,
+    and confirming via OSD ("Plain text ready, press Ctrl+V to paste", "Clipboard has no text",
+    "Protected clipboard entry left unchanged", or "Could not read the clipboard").
 - **Keyboard:** the list has the focus with the newest entry current (no ring until a key is used);
   Up and Down move (Up on the first entry goes to the search field, Down there comes back), Home,
   End, Page Up and Page Down, Enter or Space chooses (as on the notification cards and the stock
@@ -1632,21 +1638,27 @@ Show notifications off, the bell's empty list, the clipboard page).
   `/dev/uinput`. Klipper's model has no paste either. Revisit when Plasma itself offers paste on
   selection.
 - Tests: `tests/clipboard.test.js` (search, previews, file names, arrow-key steps, type to search,
-  `Alt+1`–`Alt+9` quick-pick and bare-digit preservation), `tests/snippets.test.js` (bounded JSON
-  parsing/recovery, tag normalization, CRUD, case/accent-insensitive word search, deterministic
-  offline token expansion) and `tests/clipboard_sheet_test.py` (93 checks, plus 2 when Klipper
-  prompts: the service on Klipper's model, newest first, search, image entries with their pictures,
-  stars shared with a second view and kept in Klipper's storage across processes, choose, the
-  on-screen hint, Klipper D-Bus `copyText` and `stripFormatting` with and without text, edit,
-  remove, Clear all keeping the stars; the page: focus, arrows, type to search, Enter, Escape,
-  Space, Delete, Tab, the action row by keyboard, QR code, editor typing, Enter and Escape, Emoji,
-  the copy-text button (quick settings' copy-text glyph and name, before Emoji and 32 px as it, a
-  click copies text with the sheet closing first, 44 px in touch mode), no row tooltips in touch
-  mode, a copied file's row with a non-empty preview, the entry's action buttons at 44 px with touch
-  input, All/Starred/Snippets tabs, Plain text and Save snippet row actions, Snippets CRUD with
-  blank-body save guard and 44 px touch targets, offline token expansion, snippet QR/edit/remove,
-  `Alt`-hold index badges, `Alt+1`–`Alt+9` quick-pick on both tabs from list and search, and
-  bare-digit search preservation). Both
+  `Alt+1`–`Alt+9` quick-pick, bare-digit preservation, and `plasma-fusion-clipboard-plain` command
+  and JSON parsing), `tests/snippets.test.js` (bounded JSON parsing/recovery, bounded sequence
+  conversion, prototype-safe tag/ID deduplication, 64-char duplicate-ID preservation, capacity and
+  body-length rejection, CRUD, case/accent-insensitive word search, deterministic offline token
+  expansion), `packages/clipboard-plain/tests/clipboard_plain_test.py` (synthetic Wayland
+  `ext_data_control_manager_v1` / `zwlr_data_control_manager_v1` protocol suite covering rich text,
+  images, file lists, primary selection isolation, password-manager secrets, size caps, and
+  timeouts) and `tests/clipboard_sheet_test.py` (108 checks, plus 2 when Klipper prompts: the
+  service on Klipper's model, newest first, search, image entries with their pictures, stars shared
+  with a second view and kept in Klipper's storage across processes, choose, the on-screen hint,
+  Klipper D-Bus `copyText` and live Wayland `stripFormatting` across both `services/Clipboard.qml`
+  and `Backend.qml` fallback for rich text, images with/without image history, file lists, secrets,
+  and empty clipboard, edit, remove, Clear all keeping the stars; the page: focus, arrows, type to
+  search, Enter, Escape, Space, Delete, Tab, the action row by keyboard, QR code, editor typing,
+  Enter and Escape, Emoji, the copy-text button (quick settings' copy-text glyph and name, before
+  Emoji and 32 px as it, a click copies text with the sheet closing first, 44 px in touch mode), no
+  row tooltips in touch mode, a copied file's row with a non-empty preview, the entry's action
+  buttons at 44 px with touch input, All/Starred/Snippets tabs, Plain text and Save snippet row
+  actions, Snippets CRUD with blank-body, oversized-body and 200-capacity editor guards plus 44 px
+  touch targets, offline token expansion, snippet QR/edit/remove, `Alt`-hold index badges,
+  `Alt+1`–`Alt+9` quick-pick on both tabs from list and search, and bare-digit search preservation). Both
   fail without the sheet (the files do not exist on 0.4.1); the file preview check fails on 2a872e3
   (0x0 picture).
   The test confirms the specific "Remove Starred Item" dialog when Klipper shows it despite

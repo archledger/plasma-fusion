@@ -14,6 +14,9 @@ var MAX_TITLE = 120;
 var MAX_TAGS = 12;
 var MAX_TAG_LENGTH = 32;
 var MAX_BODY = 16384;
+var MAX_ID_LENGTH = 64;
+var MAX_TAG_SCAN = 128;
+var MAX_ITEM_SCAN = MAX_ITEMS * 4;
 var FALLBACK_TITLE_LENGTH = 48;
 
 // Lower case without accents, matching clipboard.js's fold() semantics.
@@ -55,21 +58,30 @@ function fallbackTitle(body) {
     return flat;
 }
 
-// Converts a JS Array or a Qt QVariantList-like sequence ({ 0: ..., length: N }) into a plain JS
-// Array, returning null for non-sequences. Qt 6 QML passes list properties through QVariantList,
-// for which Array.isArray() is false.
-function toSequence(value) {
+// Converts a JS Array or a Qt QVariantList-like sequence ({ 0: ..., length: N }) into a bounded
+// plain JS Array, returning null for non-sequences. Qt 6 QML passes list properties through
+// QVariantList, for which Array.isArray() is false. Always bounds the scan so a malformed stored
+// object such as {"length": 1000000000} cannot cause unbounded indexed lookups in plasmashell.
+function toSequence(value, limit) {
     if (Array.isArray(value)) {
         return value;
     }
     if (value && typeof value === "object" && typeof value.length === "number") {
-        return Array.prototype.slice.call(value);
+        if (!isFinite(value.length) || value.length < 0 || Math.floor(value.length) !== value.length) {
+            return null;
+        }
+        var cap = (typeof limit === "number" && limit >= 0) ? Math.min(value.length, limit) : value.length;
+        var out = [];
+        for (var i = 0; i < cap; ++i) {
+            out.push(value[i]);
+        }
+        return out;
     }
     return null;
 }
 
 function normalizeTags(rawTags) {
-    var source = toSequence(rawTags);
+    var source = toSequence(rawTags, MAX_TAG_SCAN);
     if (!source) {
         if (typeof rawTags === "string") {
             source = rawTags.split(",");
@@ -77,9 +89,10 @@ function normalizeTags(rawTags) {
             return [];
         }
     }
-    var seen = {};
+    var seen = Object.create(null);
     var out = [];
-    for (var i = 0; i < source.length && out.length < MAX_TAGS; ++i) {
+    var scanLimit = Math.min(source.length, MAX_TAG_SCAN);
+    for (var i = 0; i < scanLimit && out.length < MAX_TAGS; ++i) {
         if (typeof source[i] !== "string") {
             continue;
         }
@@ -104,7 +117,7 @@ function normalizeTags(rawTags) {
 }
 
 function parseTags(text) {
-    var seq = toSequence(text);
+    var seq = toSequence(text, MAX_TAG_SCAN);
     if (seq) {
         return normalizeTags(seq);
     }
@@ -119,10 +132,12 @@ function tagsText(tags) {
 }
 
 function uniqueId(base, used) {
-    var candidate = base;
+    var stem = base.slice(0, MAX_ID_LENGTH);
+    var candidate = stem;
     var suffix = 2;
     while (used[candidate]) {
-        candidate = base + "-" + suffix;
+        var tag = "-" + suffix;
+        candidate = stem.slice(0, Math.max(1, MAX_ID_LENGTH - tag.length)) + tag;
         suffix += 1;
     }
     used[candidate] = true;
@@ -153,7 +168,7 @@ function parse(raw) {
         return [];
     }
     var out = [];
-    var used = {};
+    var used = Object.create(null);
     for (var i = 0; i < parsed.length && out.length < MAX_ITEMS; ++i) {
         var entry = parsed[i];
         if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
@@ -168,7 +183,7 @@ function parse(raw) {
         }
         var title = normalizeTitle(entry.title, body);
         var tags = normalizeTags(entry.tags);
-        var rawId = typeof entry.id === "string" ? entry.id.trim().slice(0, 64) : "";
+        var rawId = typeof entry.id === "string" ? entry.id.trim().slice(0, MAX_ID_LENGTH) : "";
         var baseId = rawId.length > 0 ? rawId : "s-" + stableHash(title + "\0" + body);
         var id = uniqueId(baseId, used);
         out.push({ id: id, title: title, tags: tags, body: body });
@@ -177,12 +192,12 @@ function parse(raw) {
 }
 
 function serialize(items) {
-    var seq = toSequence(items);
+    var seq = toSequence(items, MAX_ITEM_SCAN);
     if (!seq) {
         return "[]";
     }
     var clean = [];
-    var used = {};
+    var used = Object.create(null);
     for (var i = 0; i < seq.length && clean.length < MAX_ITEMS; ++i) {
         var entry = seq[i];
         if (!entry || typeof entry !== "object" || typeof entry.body !== "string") {
@@ -194,7 +209,7 @@ function serialize(items) {
         }
         var title = normalizeTitle(entry.title, body);
         var tags = normalizeTags(entry.tags);
-        var rawId = typeof entry.id === "string" ? entry.id.trim().slice(0, 64) : "";
+        var rawId = typeof entry.id === "string" ? entry.id.trim().slice(0, MAX_ID_LENGTH) : "";
         var baseId = rawId.length > 0 ? rawId : "s-" + stableHash(title + "\0" + body);
         clean.push({ id: uniqueId(baseId, used), title: title, tags: tags, body: body });
     }
@@ -202,47 +217,58 @@ function serialize(items) {
 }
 
 // Creates a new snippet (prepended to the top) when draft.id is empty, or updates the matching id
-// in place. Rejects blank bodies without changing the list.
+// in place. Rejects blank bodies, oversized bodies (> MAX_BODY), and new inserts when already at
+// MAX_ITEMS capacity without silently truncating or evicting saved entries.
 function upsert(items, draft, nowMs) {
-    var seq = toSequence(items);
+    var seq = toSequence(items, MAX_ITEM_SCAN);
     var list = seq ? seq.slice(0, MAX_ITEMS) : [];
     if (!draft || typeof draft !== "object" || typeof draft.body !== "string") {
-        return { items: list, id: "" };
+        return { items: list, id: "", error: "empty" };
     }
-    var body = draft.body.slice(0, MAX_BODY);
-    if (body.trim().length === 0) {
-        return { items: list, id: "" };
+    if (draft.body.length > MAX_BODY) {
+        return { items: list, id: "", error: "body_too_long" };
     }
+    if (draft.body.trim().length === 0) {
+        return { items: list, id: "", error: "empty" };
+    }
+    var body = draft.body;
     var title = normalizeTitle(draft.title, body);
     var tags = normalizeTags(draft.tags);
-    var draftId = typeof draft.id === "string" ? draft.id.trim().slice(0, 64) : "";
+    var rawDraftId = typeof draft.id === "string" ? draft.id.trim() : "";
 
-    if (draftId.length > 0) {
+    if (rawDraftId.length > 0) {
         for (var i = 0; i < list.length; ++i) {
-            if (list[i] && list[i].id === draftId) {
+            if (list[i] && list[i].id === rawDraftId) {
                 var edited = list.slice();
-                edited[i] = { id: draftId, title: title, tags: tags, body: body };
-                return { items: edited, id: draftId };
+                edited[i] = { id: list[i].id, title: title, tags: tags, body: body };
+                return { items: edited, id: list[i].id, error: "" };
             }
         }
-        var inserted = [{ id: draftId, title: title, tags: tags, body: body }].concat(list).slice(0, MAX_ITEMS);
-        return { items: inserted, id: draftId };
     }
 
-    var used = {};
+    if (list.length >= MAX_ITEMS) {
+        return { items: list, id: "", error: "capacity" };
+    }
+
+    var used = Object.create(null);
     for (var j = 0; j < list.length; ++j) {
         if (list[j] && typeof list[j].id === "string") {
             used[list[j].id] = true;
         }
     }
-    var stamp = (typeof nowMs === "number" && isFinite(nowMs)) ? Math.floor(nowMs) : Date.now();
-    var id = uniqueId("s-" + stamp, used);
-    var next = [{ id: id, title: title, tags: tags, body: body }].concat(list).slice(0, MAX_ITEMS);
-    return { items: next, id: id };
+    var id;
+    if (rawDraftId.length > 0) {
+        id = uniqueId(rawDraftId.slice(0, MAX_ID_LENGTH), used);
+    } else {
+        var stamp = (typeof nowMs === "number" && isFinite(nowMs)) ? Math.floor(nowMs) : Date.now();
+        id = uniqueId("s-" + stamp, used);
+    }
+    var next = [{ id: id, title: title, tags: tags, body: body }].concat(list);
+    return { items: next, id: id, error: "" };
 }
 
 function remove(items, id) {
-    var seq = toSequence(items);
+    var seq = toSequence(items, MAX_ITEM_SCAN);
     if (!seq) {
         return [];
     }
@@ -256,7 +282,7 @@ function remove(items, id) {
 
 // Case- and accent-insensitive plain-text word match across title, tags and body.
 function filter(items, query) {
-    var seq = toSequence(items);
+    var seq = toSequence(items, MAX_ITEM_SCAN);
     if (!seq) {
         return [];
     }

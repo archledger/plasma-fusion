@@ -117,11 +117,68 @@ assert.strictEqual(updated.items.length, 2);
 assert.strictEqual(updated.items[1].title, "Greeting v2", "update edits in place without reordering");
 assert.strictEqual(updated.items[0].id, created2.id, "other entries stay in order");
 
-// upsert(): enforces 200-item cap on prepend.
+// upsert(): rejects new inserts at 200-item capacity while still allowing edits to existing items.
 const full200 = parse(JSON.stringify(oversized));
 const capped = upsert(full200, { title: "Newest", tags: [], body: "Top entry" }, 9999);
-assert.strictEqual(capped.items.length, 200, "upsert keeps 200-item cap");
-assert.strictEqual(capped.items[0].title, "Newest", "newest item sits at top");
+assert.strictEqual(capped.id, "", "new insert at 200-item capacity is rejected");
+assert.strictEqual(capped.error, "capacity", "capacity rejection reports error code");
+assert.strictEqual(capped.items.length, 200, "existing 200 items preserved untouched");
+assert.strictEqual(capped.items[0].id, full200[0].id, "first item unchanged");
+assert.strictEqual(capped.items[199].id, full200[199].id, "last item is not silently evicted");
+
+const editedAtCap = upsert(full200, { id: full200[199].id, title: "Updated 199", tags: ["ok"], body: "Edited body" }, 9999);
+assert.strictEqual(editedAtCap.id, full200[199].id, "editing existing item at 200-item capacity succeeds");
+assert.strictEqual(editedAtCap.error, "", "no error on valid edit at capacity");
+assert.strictEqual(editedAtCap.items[199].title, "Updated 199", "edited item updated in place");
+
+// upsert(): rejects bodies longer than MAX_BODY without silently truncating.
+const overBody = "x".repeat(MAX_BODY) + "TAIL";
+const rejectedLongNew = upsert(updated.items, { title: "Too long", tags: [], body: overBody }, 3000);
+assert.strictEqual(rejectedLongNew.id, "", "oversized new body rejected");
+assert.strictEqual(rejectedLongNew.error, "body_too_long", "oversized new body reports body_too_long");
+assert.strictEqual(rejectedLongNew.items.length, updated.items.length, "list untouched on oversized insert");
+
+const rejectedLongEdit = upsert(updated.items, { id: created1.id, title: "Too long edit", tags: [], body: overBody }, 3000);
+assert.strictEqual(rejectedLongEdit.id, "", "oversized edit body rejected");
+assert.strictEqual(rejectedLongEdit.error, "body_too_long", "oversized edit reports body_too_long");
+assert.strictEqual(rejectedLongEdit.items[1].body, "Hi again", "existing item untouched on oversized edit");
+
+// Malformed array-like tags object with huge length must stay bounded (no O(1e9) scan).
+const maliciousTagsJson = JSON.stringify([{ body: "ok", tags: { length: 1000000000 } }]);
+const parsedMalicious = parse(maliciousTagsJson);
+assert.strictEqual(parsedMalicious.length, 1, "entry with huge spoofed tags.length still parses");
+assert.deepStrictEqual(parsedMalicious[0].tags, [], "spoofed huge tags.length yields empty tags promptly");
+
+// Prototype property names as tags or ids must not collide with Object.prototype.
+assert.deepStrictEqual(
+    parseTags(["constructor", "__proto__", "toString", "Constructor", "valueOf"]),
+    ["constructor", "__proto__", "toString", "valueOf"],
+    "prototype-named tags are preserved while case-insensitive duplicates are removed"
+);
+const protoIdParsed = parse(JSON.stringify([
+    { id: "constructor", title: "Ctor", tags: ["__proto__", "constructor"], body: "body 1" },
+    { id: "__proto__", title: "Proto", tags: ["toString"], body: "body 2" }
+]));
+assert.deepStrictEqual(protoIdParsed.map((s) => s.id), ["constructor", "__proto__"],
+    "prototype-named snippet ids stay distinct");
+assert.deepStrictEqual(protoIdParsed[0].tags, ["__proto__", "constructor"],
+    "prototype-named tags survive parse");
+
+// Duplicate 64-char ids stay within the 64-char limit and editing the second updates the second.
+const id64 = "a".repeat(64);
+const dup64 = parse(JSON.stringify([
+    { id: id64, title: "First", tags: [], body: "body first" },
+    { id: id64, title: "Second", tags: [], body: "body second" }
+]));
+assert.strictEqual(dup64.length, 2, "both duplicate 64-char id entries parsed");
+assert.notStrictEqual(dup64[0].id, dup64[1].id, "duplicate 64-char ids disambiguated");
+assert.ok(dup64[0].id.length <= 64 && dup64[1].id.length <= 64, "disambiguated ids stay <= 64 chars");
+assert.deepStrictEqual(parse(serialize(dup64)).map((s) => s.id), [dup64[0].id, dup64[1].id],
+    "disambiguated 64-char ids round-trip through serialize()");
+const editedDup64 = upsert(dup64, { id: dup64[1].id, title: "Second edited", tags: [], body: "body second edited" }, 4000);
+assert.strictEqual(editedDup64.id, dup64[1].id, "editing second duplicate-id entry keeps its id");
+assert.strictEqual(editedDup64.items[0].title, "First", "first entry untouched when editing second");
+assert.strictEqual(editedDup64.items[1].title, "Second edited", "second entry updated in place");
 
 // remove(): returns new array without mutating input.
 const beforeRemove = updated.items.slice();
