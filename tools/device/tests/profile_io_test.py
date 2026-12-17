@@ -1163,6 +1163,52 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertEqual(ps_after.get(("PlasmaViews][Panel 5][Horizontal1920", "thickness")), "94")
         self.assertEqual(ps_after.get(("PlasmaViews][Panel 2", "panelVisibility")), "1")
 
+        # 8. Offline export reads persisted panelVisibility (and laptopHiding in tablet posture) so
+        #    round-tripping does not disable auto-hide when [TopBar] AutoHide is absent.
+        if os.path.exists(os.path.join(cfg, "plasmafusionrc")):
+            os.unlink(os.path.join(cfg, "plasmafusionrc"))
+        with open(os.path.join(cfg, "plasmashellrc"), "w", encoding="utf-8") as f:
+            f.write("[PlasmaViews][Panel 2]\npanelVisibility=1\npanelOpacity=2\n")
+        hide_exp = os.path.join(self.tmp, "offline-autohide-exp.json")
+        res = _run_cli(self.pkg, self.env, "export", hide_exp, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(hide_exp, encoding="utf-8") as f:
+            s_hide = json.load(f)["settings"]
+        self.assertIs(s_hide["topBarAutoHide"], True)
+        self.assertIs(s_hide["solidTopBar"], False)
+        res = _run_cli(self.pkg, self.env, "import", hide_exp, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with mock.patch.dict(os.environ, env_patch, clear=False):
+            ps_rt = mod.read_kconfig_file("plasmashellrc")
+        self.assertEqual(ps_rt.get(("PlasmaViews][Panel 2", "panelVisibility")), "1")
+        self.assertEqual(ps_rt.get(("PlasmaViews][Panel 2", "panelOpacity")), "2")
+
+        # Tablet posture reads laptopHiding=autohide even if panelVisibility=0.
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nformfactor=2\nplugin=org.kde.panel\n\n"
+                "[Containments][2][PlasmaFusion]\ntabletApplied=true\nlaptopHiding=autohide\n\n"
+                "[Containments][2][Applets][3]\nplugin=org.plasmafusion.appname\n"
+            )
+        with open(os.path.join(cfg, "plasmashellrc"), "w", encoding="utf-8") as f:
+            f.write("[PlasmaViews][Panel 2]\npanelVisibility=0\n")
+        tab_hide_exp = os.path.join(self.tmp, "offline-tab-autohide-exp.json")
+        res = _run_cli(self.pkg, self.env, "export", tab_hide_exp, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(tab_hide_exp, encoding="utf-8") as f:
+            self.assertIs(json.load(f)["settings"]["topBarAutoHide"], True)
+
+        # 9. Online Quick Settings / snippets snapshot failure raises RuntimeError instead of
+        #    writing an incomplete export without snippets; valid {"found": false} returns (None, None).
+        for bad_qs in ((False, "timeout"), (True, "{bad-json"), (True, '{"ok": true}')):
+            with mock.patch.dict(os.environ, env_patch, clear=False), \
+                    mock.patch.object(mod, "plasmashell_eval", return_value=bad_qs):
+                with self.assertRaises(RuntimeError):
+                    mod.export_quick_settings_and_snippets(online=True)
+        with mock.patch.dict(os.environ, env_patch, clear=False), \
+                mock.patch.object(mod, "plasmashell_eval", return_value=(True, '{"found": false}')):
+            self.assertEqual(mod.export_quick_settings_and_snippets(online=True), (None, None))
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),

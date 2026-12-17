@@ -1843,16 +1843,23 @@ void PlasmaFusionKcm::keepPanelChoices(const QJsonObject &settings)
     }
 }
 
-bool PlasmaFusionKcm::readQuickSettingsAndSnippets(QJsonObject *quickSettings, QJsonArray *snippets)
+bool PlasmaFusionKcm::readQuickSettingsAndSnippets(QJsonObject *quickSettings, QJsonArray *snippets, bool *found)
 {
+    if (found) {
+        *found = false;
+    }
     bool ok = false;
     const QString result = evaluateShellScript(s_readQuickSettingsScript, &ok);
-    if (!ok) {
+    const QJsonDocument doc = QJsonDocument::fromJson(result.toUtf8());
+    if (!ok || !doc.isObject() || !doc.object().value(u"found"_s).isBool()) {
         return false;
     }
-    const QJsonObject obj = QJsonDocument::fromJson(result.toUtf8()).object();
+    const QJsonObject obj = doc.object();
     if (!obj.value(u"found"_s).toBool()) {
-        return false;
+        return true;
+    }
+    if (found) {
+        *found = true;
     }
     const int rawWidth = obj.value(u"popupWidth"_s).toInt(s_quickSettingsWidthDefault);
     const int width = std::clamp(rawWidth, s_quickSettingsWidthMin, s_quickSettingsWidthMax);
@@ -1983,8 +1990,12 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
     };
     QJsonObject quickSettings;
     QJsonArray snippets;
-    const bool qsReadOk = readQuickSettingsAndSnippets(&quickSettings, &snippets);
-    if (qsReadOk) {
+    bool qsFound = false;
+    if (!readQuickSettingsAndSnippets(&quickSettings, &snippets, &qsFound)) {
+        addError(i18nc("@info", "Quick Settings and clipboard snippets could not be read, so the settings were not exported."));
+        return false;
+    }
+    if (qsFound) {
         root.insert(u"quickSettings"_s, quickSettings);
         root.insert(u"snippets"_s, snippets);
     }
@@ -2032,8 +2043,8 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
                      "%1 panels of screens that are not connected are not in the file.",
                      away);
     }
-    if (!qsReadOk) {
-        info += u' ' + i18nc("@info", "Quick Settings layout and snippets could not be read and were left out.");
+    if (!qsFound) {
+        info += u' ' + i18nc("@info", "No Quick Settings widget was found, so its tile layout and snippets were left out.");
     }
     setInfoText(info);
     return true;

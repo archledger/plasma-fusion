@@ -620,7 +620,7 @@ private:
     // leaves as they were while there is no dock or top bar (the file's panels bring them).
     void keepPanelChoices(const QJsonObject &settings);
     // Schema v2 portable sections (shortcuts, Quick Settings tile layout/width, clipboard snippets).
-    bool readQuickSettingsAndSnippets(QJsonObject *quickSettings, QJsonArray *snippets);
+    bool readQuickSettingsAndSnippets(QJsonObject *quickSettings, QJsonArray *snippets, bool *found);
     void applyQuickSettingsAndSnippets(const QJsonObject *quickSettings, const QJsonArray *snippets, QStringList *notes);
 
     State m_current;

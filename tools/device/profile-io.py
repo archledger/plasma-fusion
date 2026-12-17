@@ -2031,30 +2031,36 @@ def _read_appletsrc_quicksettings():
 
 
 def export_quick_settings_and_snippets(online=None):
-    """Return (quickSettings dict or None, snippets list or None)."""
+    """Return (quickSettings dict or None, snippets list or None).
+
+    Raises RuntimeError if online plasmashell snapshot fails or returns invalid JSON.
+    """
     if online is None:
         online = plasmashell_available()
     if online:
         ok, out = plasmashell_eval(_QS_READ_SCRIPT)
-        if ok:
-            try:
-                data = json.loads(out)
-            except ValueError:
-                data = {}
-            if data.get("found"):
-                width = data.get("popupWidth", QUICKSETTINGS_WIDTH_DEFAULT)
-                if not isinstance(width, int) or width < QUICKSETTINGS_WIDTH_MIN or width > QUICKSETTINGS_WIDTH_MAX:
-                    raw_w = int(width) if isinstance(width, (int, float)) else QUICKSETTINGS_WIDTH_DEFAULT
-                    width = max(QUICKSETTINGS_WIDTH_MIN, min(QUICKSETTINGS_WIDTH_MAX, raw_w))
-                qs = {
-                    "tileOrder": _filter_tiles(data.get("tileOrder", [])),
-                    "hiddenTiles": _filter_tiles(data.get("hiddenTiles", [])),
-                    "addedTiles": _filter_tiles(data.get("addedTiles", [])),
-                    "popupWidth": width,
-                }
-                snippets = normalize_snippets_for_export(data.get("clipboardSnippets", ""))
-                return qs, snippets
+        if not ok:
+            raise RuntimeError(f"Quick Settings and clipboard snippets could not be read ({out})")
+        try:
+            data = json.loads(out)
+        except ValueError as exc:
+            raise RuntimeError("Quick Settings and clipboard snippets snapshot returned invalid JSON") from exc
+        if not isinstance(data, dict) or not isinstance(data.get("found"), bool):
+            raise RuntimeError("Quick Settings and clipboard snippets snapshot returned an unexpected response")
+        if not data["found"]:
             return None, None
+        width = data.get("popupWidth", QUICKSETTINGS_WIDTH_DEFAULT)
+        if not isinstance(width, int) or width < QUICKSETTINGS_WIDTH_MIN or width > QUICKSETTINGS_WIDTH_MAX:
+            raw_w = int(width) if isinstance(width, (int, float)) else QUICKSETTINGS_WIDTH_DEFAULT
+            width = max(QUICKSETTINGS_WIDTH_MIN, min(QUICKSETTINGS_WIDTH_MAX, raw_w))
+        qs = {
+            "tileOrder": _filter_tiles(data.get("tileOrder", [])),
+            "hiddenTiles": _filter_tiles(data.get("hiddenTiles", [])),
+            "addedTiles": _filter_tiles(data.get("addedTiles", [])),
+            "popupWidth": width,
+        }
+        snippets = normalize_snippets_for_export(data.get("clipboardSnippets", ""))
+        return qs, snippets
 
     cfg, applets = _read_appletsrc_quicksettings()
     if not applets:
@@ -2964,8 +2970,9 @@ print(JSON.stringify(state));
 
 
 def _read_offline_shell_settings():
-    """Read widget-backed settings from plasma-org.kde.plasma.desktop-appletsrc when offline."""
+    """Read widget-backed settings from plasma-org.kde.plasma.desktop-appletsrc and plasmashellrc when offline."""
     cfg = read_kconfig_file("plasma-org.kde.plasma.desktop-appletsrc")
+    ps_cfg = read_kconfig_file("plasmashellrc")
     state = {
         "magnify": True, "magnifiedSize": 62, "dockSize": 1, "dockPosition": 0,
         "groupWindows": True, "homeIndicator": True, "globalMenu": True, "systemMeters": False,
@@ -2975,7 +2982,9 @@ def _read_offline_shell_settings():
     found_dock = found_folder = False
     found_launcher = False
     qs_rev = -1
+    qs_containments = set()
     top_containments = set()
+    hiding_containments = set()
     menu_containments = set()
     meters_containments = set()
     for (group, key), val in cfg.items():
@@ -3024,6 +3033,8 @@ def _read_offline_shell_settings():
                 state["launcherRecentApps"] = state["launcherRecentApps"] and ra
                 state["launcherPlaces"] = state["launcherPlaces"] and pl
         elif val == "org.plasmafusion.quicksettings":
+            qs_containments.add(cid)
+            hiding_containments.add(cid)
             rev = parse_int(cfg.get((gen, "sharedRevision")), 0)
             if rev >= qs_rev:
                 qs_rev = rev
@@ -3033,6 +3044,9 @@ def _read_offline_shell_settings():
                 state["quickSettingsWidth"] = max(QUICKSETTINGS_WIDTH_MIN, min(QUICKSETTINGS_WIDTH_MAX, pw))
         elif val == "org.plasmafusion.appname":
             top_containments.add(cid)
+            hiding_containments.add(cid)
+        elif val == "org.plasmafusion.clockpill":
+            hiding_containments.add(cid)
         elif val == "org.kde.plasma.appmenu":
             menu_containments.add(cid)
         elif val == "org.plasmafusion.meters":
@@ -3040,6 +3054,21 @@ def _read_offline_shell_settings():
     if top_containments:
         state["globalMenu"] = bool(top_containments & menu_containments)
         state["systemMeters"] = bool(top_containments & meters_containments)
+        ordered_top = sorted(top_containments, key=lambda c: (0 if c in qs_containments else 1, int(c)))
+        top_op = ps_cfg.get((f"PlasmaViews][Panel {ordered_top[0]}", "panelOpacity"))
+        if top_op in ("0", "2"):
+            state["solidTopBar"] = (top_op == "0")
+    if hiding_containments:
+        ordered_hiding = sorted(hiding_containments, key=lambda c: (0 if c in qs_containments else 1, int(c)))
+        hcid = ordered_hiding[0]
+        pf_grp = f"Containments][{hcid}][PlasmaFusion"
+        if parse_bool(cfg.get((pf_grp, "tabletApplied")), False):
+            lh = (cfg.get((pf_grp, "laptopHiding")) or "none").strip().lower()
+            state["topBarAutoHide"] = (lh == "autohide")
+        else:
+            pvis = ps_cfg.get((f"PlasmaViews][Panel {hcid}", "panelVisibility"))
+            if pvis is not None:
+                state["topBarAutoHide"] = (pvis.strip() == "1")
     return state
 
 
@@ -4159,13 +4188,25 @@ print(1);
         skipped += 1
         notes.append("systemMeters requires a running Plasma desktop and was skipped offline")
 
-    # Offline: update plasma-org.kde.plasma.desktop-appletsrc directly if widgets exist.
+    # Offline: update plasma-org.kde.plasma.desktop-appletsrc and plasmashellrc directly if widgets exist.
     cfg = read_kconfig_file("plasma-org.kde.plasma.desktop-appletsrc")
     if not cfg:
         return skipped, notes
-    ps_cfg = read_kconfig_file("plasmashellrc") if (has_dock_size or has_topbar_hiding) else {}
+    ps_cfg = read_kconfig_file("plasmashellrc") if (has_dock_size or has_topbar_hiding or has_panels) else {}
+    eff_glass_off = False
+    solid_top = True
+    if has_panels:
+        fusion = read_kconfig_file("plasmafusionrc")
+        glass_name = (fusion.get(("Effects", "Glass")) or "Full").strip().lower()
+        power_crit = (
+            (fusion.get(("Power", "Tier")) or "").strip().lower() == "critical"
+            and parse_bool(fusion.get(("Power", "LighterOnCritical")), True)
+        )
+        eff_glass_off = (glass_name == "off") or power_crit
+        solid_top = parse_bool(fusion.get(("TopBar", "SolidNextToWindows")), True)
     resized_dock_panels = set()
     updated_topbar_panels = set()
+    updated_opacity_panels = set()
     for (group, key), val in list(cfg.items()):
         if key != "plugin":
             continue
@@ -4233,14 +4274,22 @@ print(1);
                     ff_num = 3 if loc_num in (5, 6) else 2
                     config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid], "location", str(loc_num))
                     config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid], "formfactor", str(ff_num))
-        elif has_topbar_hiding and val in ("org.plasmafusion.appname", "org.plasmafusion.clockpill", "org.plasmafusion.quicksettings"):
+            if "glass" in valid and cid not in updated_opacity_panels:
+                updated_opacity_panels.add(cid)
+                config_write("plasmashellrc", ["PlasmaViews", f"Panel {cid}"], "panelOpacity", "1" if eff_glass_off else "2")
+        elif val in ("org.plasmafusion.appname", "org.plasmafusion.clockpill", "org.plasmafusion.quicksettings"):
             pf_grp = f"Containments][{cid}][PlasmaFusion"
-            if parse_bool(cfg.get((pf_grp, "tabletApplied")), False):
-                hiding = "autohide" if valid["topBarAutoHide"] else "none"
-                config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid, "PlasmaFusion"], "laptopHiding", hiding)
-            elif cfg.get((f"Containments][{cid}", "location")) == "3" and cid not in updated_topbar_panels:
-                updated_topbar_panels.add(cid)
-                config_write("plasmashellrc", ["PlasmaViews", f"Panel {cid}"], "panelVisibility", "1" if valid["topBarAutoHide"] else "0")
+            if has_topbar_hiding:
+                if parse_bool(cfg.get((pf_grp, "tabletApplied")), False):
+                    hiding = "autohide" if valid["topBarAutoHide"] else "none"
+                    config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid, "PlasmaFusion"], "laptopHiding", hiding)
+                elif cid not in updated_topbar_panels:
+                    updated_topbar_panels.add(cid)
+                    config_write("plasmashellrc", ["PlasmaViews", f"Panel {cid}"], "panelVisibility", "1" if valid["topBarAutoHide"] else "0")
+            if has_panels and val == "org.plasmafusion.appname" and cid not in updated_opacity_panels:
+                updated_opacity_panels.add(cid)
+                op_val = "1" if eff_glass_off else ("0" if solid_top else "2")
+                config_write("plasmashellrc", ["PlasmaViews", f"Panel {cid}"], "panelOpacity", op_val)
         elif val == "org.plasmafusion.launcher":
             for lk, lv in launcher_keys.items():
                 config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, lk, "true" if lv else "false", val_type="bool")
@@ -4432,7 +4481,11 @@ def cmd_export(argv):
     if "appPairs" in selected:
         doc["appPairs"] = export_app_pairs()
     if "quickSettings" in selected or "snippets" in selected:
-        qs, snippets = export_quick_settings_and_snippets(online=shell_up)
+        try:
+            qs, snippets = export_quick_settings_and_snippets(online=shell_up)
+        except RuntimeError as exc:
+            print(f"plasma-fusion export: {exc}", file=sys.stderr)
+            return 1
         if "quickSettings" in selected:
             if qs is not None:
                 doc["quickSettings"] = qs
