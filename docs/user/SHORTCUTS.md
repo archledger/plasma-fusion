@@ -19,7 +19,8 @@ up for `plasma-fusion restore`.
 | `Alt+F2` | Open full KRunner (commands, calculator, web shortcuts) |
 | `Meta+A` | Open Quick Settings |
 | `Meta+N` | Open Notification Centre |
-| `Meta+V` | Open Clipboard history sheet (press again to close) |
+| `Meta+V` | Open Clipboard & Snippets sheet (press again to close; `Alt+1`–`Alt+9` quick-picks entries 1–9) |
+| `Ctrl+Meta+Alt+V` | Copy as Plain Text (strip rich formatting from the active clipboard without opening the sheet) |
 | `Meta+Shift+T` | Copy Text from screen (OCR to clipboard) |
 | `Meta+Shift+W` | Open Pen menu (set when running `plasma-fusion setup --pen`) |
 | `Space` (in Dolphin) | Quick Look preview of selected files (`Arrows` browse, `Enter` open, `Space`/`Esc` close) |
@@ -57,6 +58,20 @@ rearrange or hide tiles using the keyboard:
 | `Ctrl+Up` / `Ctrl+Down` | Move focused tile up or down one row |
 | `Ctrl+Home` / `Ctrl+End` | Move focused tile to the first or last slot |
 | `Delete` or `Backspace` | Hide focused tile |
+
+## Clipboard & Snippets sheet keys
+
+Inside the Clipboard sheet (`Meta+V`), typing searches immediately across
+history or snippets (title, tags, and body):
+
+| Shortcut | Action |
+|---|---|
+| Hold `Alt` | Display `1`–`9` index badges on the first nine rows of the active tab |
+| `Alt+1` .. `Alt+9` | Quick-pick entry 1–9 on History or Snippets (from list or search; bare digits still search) |
+| `Enter` or `Space` | Copy the focused entry or expand and copy the focused snippet |
+| `Right` / `Menu` | Open row actions (`Star`, `Plain text`, `Save snippet`, `Edit`, `QR code`, `Remove`) |
+| `Ctrl+Enter` | Save inside the inline Snippet editor |
+| `Esc` | Close open editor/actions/QR, clear search, then close the sheet |
 
 ## Preserving KDE's default shortcuts
 
