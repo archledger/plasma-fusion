@@ -48,6 +48,7 @@ functions) and calls the pure functions the tool's readers use:
 | `app_icons_fuzzer` | `packages/appicons/plasma-fusion-app-icons` | a desktop file's path below an applications directory (first line) and its bytes, which also stand for plasmafusionrc | keys and values stripped; a key seen twice keeps its first value; an icon only for a visible application; `app_tile_name` has no `-`; a name the tool builds fits in a file name; the mode is `familiar` or `designs` |
 | `previous_theme_fuzzer` | `tools/device/previous-theme.py` | four files separated by NUL bytes: the user's KConfig files, kdedefaults, the previous Global Theme's `contents/defaults` and `metadata.json` | parsed values stripped text; a later value of a key wins; the package's defaults files, with the theme's name in their comment, read back as exactly the values the generator chose |
 | `keyboard_keys_fuzzer` | `packages/keyboard/plasma-fusion-keyboard-keys` | plasma-keyboard's `symbols.qml` | either the reason the page was left alone, or Esc, Tab and the four arrows each added once, the trademark key removed once, the semicolon kept, two more long-press lists; no input slower than libFuzzer's timeout (exponential backtracking; a quadratic pattern needs longer inputs, which `packages/keyboard/tests/patch_test.py` times) |
+| `portal_login_fuzzer` | `packages/portal-login/plasma-fusion-portal-login` | captive-portal URLs, RFC 8908 CAPPORT JSON payloads, HTML meta/JS/base redirects, and gzip-encoded HTTP responses | `validate_url` enforces `http`/`https`, rejects credentials, control chars, bracketed non-IPv6 hosts, loopback/unspecified/numeric-shorthand IPs, and HSTS probe hosts; `parse_capport_response`, HTML/JS extractors, and `decode_gzip_bounded` enforce size caps without unhandled exceptions or unsafe redirect targets |
 
 The functions that read the files around those parsers are left to the unit tests: the icon
 fuzzer decodes the bytes and derives the desktop id itself, so `mode()` and `designed_names()`
@@ -521,18 +522,14 @@ Checked on 2026-10-02 in Fedora 44 containers.
   `packages/navigation-cpp/` has open work.
 - **User services** (`packages/appicons/plasma-fusion-app-icons.service`,
   `packages/powerfx/plasma-fusion-powerfx.service`) run as the user without capabilities, with
-  `NoNewPrivileges=yes`, `MemoryMax=`, `Nice=10` and `Slice=background.slice`. Not set yet, each to be
-  tried in a real session because both services talk to D-Bus and write to the user's files
-  (configuration, icons): `RestrictAddressFamilies=AF_UNIX` and `PrivateNetwork=yes` (neither uses the
-  network), `LockPersonality=yes`, `RestrictRealtime=yes`, `RestrictSUIDSGID=yes`,
-  `RestrictNamespaces=yes`, `SystemCallArchitectures=native`, `MemoryDenyWriteExecute=yes` (to be
-  tested with the app icon service, whose Python uses ctypes), `ProtectSystem=strict` with
-  `ReadWritePaths=` for the files each one writes, `PrivateTmp=yes`, `ProtectKernelTunables=yes`,
-  `ProtectKernelModules=yes`, `ProtectControlGroups=yes`, `ProtectClock=yes`. In a user service the
-  file system options need unprivileged user namespaces (systemd turns on `PrivateUsers=`).
-  `systemd-analyze security --offline=true --user` rates both units 9.0; most of the items it counts
-  are capability limits, which do not apply to a service without capabilities. The units were not
-  changed here, because `wip/portability` changes them.
+  `NoNewPrivileges=yes`, `LockPersonality=yes`, `RestrictRealtime=yes`, `RestrictSUIDSGID=yes`,
+  `RestrictNamespaces=yes`, `SystemCallArchitectures=native`, `SystemCallFilter=@system-service`,
+  `RestrictAddressFamilies=AF_UNIX`, `UMask=0077`, `MemoryMax=`, `Nice=10` and
+  `Slice=background.slice` (verified by `tools/build.d/85-powerfx.sh` and `89-app-icons.sh`). Not
+  set yet (would need unprivileged user namespaces or live-session ctypes verification):
+  `PrivateNetwork=yes`, `MemoryDenyWriteExecute=yes`, `ProtectSystem=strict` with `ReadWritePaths=`,
+  `PrivateTmp=yes`, `ProtectKernelTunables=yes`, `ProtectKernelModules=yes`,
+  `ProtectControlGroups=yes`, and `ProtectClock=yes`.
 
 ## When something speaks up
 

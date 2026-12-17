@@ -66,7 +66,7 @@ checker sees them.
 | `docs/` | `PLAN.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `PACKAGING.md`, `SECURITY-ASSURANCE.md`, `security/{VERIFY,AUDIT-GUIDE}.md`, `parts/*.md` (one page per part: architecture, tests, how CI runs), `RELEASING.md` |
 | `design/` | the 36 design boards — the reference; the boards decide visuals, not the code |
 | `packaging/` | `fedora/`, `arch/`, `debian/`, `nix/`, `check-version.sh`, `release-assets.sh` |
-| `fuzz/` | the fuzz targets (`app_icons`, `keyboard_keys`, `previous_theme`) |
+| `fuzz/` | the fuzz targets (`app_icons`, `keyboard_keys`, `portal_login`, `previous_theme`) |
 
 If you are not sure where a task lives, the part pages map it: widgets and the shell are under
 `docs/parts/shell-*.md` (top bar, dock, launcher, quick settings, meters); the theme, icons and

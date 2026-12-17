@@ -14,9 +14,9 @@ critical-path walkthrough of the privileged and boundary code, see
 
 | Tier | Component | Privilege / Execution Context | Primary Guard | Reference |
 |---|---|---|---|---|
-| **Tier 1** (root, polkit, early boot) | `scripts/install.sh` (3,306 L) + inline `ns-chroot.c` (115 L) | User-run, elevates via `sudo` for package & repo operations; `CLONE_NEWUSER\|CLONE_NEWNS` for Arch clean-chroot builds | Dry-run plan + prompt, pinned GPG release & Arch repo keys, `SHA256SUMS.asc` verification, strict `PKGBUILD` validation | [§3.11](#311-the-installer-and-arch-full-profile-restore-scriptsinstallsh-arch-full-restorec), [§6](#6-input-validation-at-each-boundary) |
-| **Tier 1** | `tools/system/arch-full-restore.c` (2,947 L) | Root (`sudo`), compiled on host against `libalpm` for Arch `--full-restore` and full-Arch `uninstall` | Single `libalpm` transaction, pre-flight snapshot/version-drift refusal, 19 container scenarios + ASan/UBSan unit suite | [§3.11](#311-the-installer-and-arch-full-profile-restore-scriptsinstallsh-arch-full-restorec) |
-| **Tier 1** | `packages/power/charge-limit/plasma-fusion-charge-limit` (85 L) | Root via `pkexec` + polkit action `org.plasmafusion.charge-limit` | Exact `exec.path`, `allow_active=yes` / `allow_inactive=no` / `allow_any=no`, `get` or `set 50..100` allowlist, internal battery sysfs only | [§3.1](#31-the-charge-limit-helper-user-to-root-through-pkexec-and-polkit) |
+| **Tier 1** (root, polkit, early boot) | `scripts/install.sh` (3,316 L) + inline `ns-chroot.c` (115 L) | User-run, elevates via `sudo` for package & repo operations; `CLONE_NEWUSER\|CLONE_NEWNS` for Arch clean-chroot builds | Dry-run plan + prompt, pinned GPG release & Arch repo keys, `SHA256SUMS.asc` verification, strict `PKGBUILD` validation, hardened runtime `gcc` flags (PIE/RELRO/FORTIFY) | [§3.11](#311-the-installer-and-arch-full-profile-restore-scriptsinstallsh-arch-full-restorec), [§6](#6-input-validation-at-each-boundary) |
+| **Tier 1** | `tools/system/arch-full-restore.c` (2,947 L) | Root (`sudo`), compiled on host against `libalpm` for Arch `--full-restore` and full-Arch `uninstall` | Single `libalpm` transaction, pre-flight snapshot/version-drift refusal, hardened `gcc` flags, 19 container scenarios + ASan/UBSan unit suite | [§3.11](#311-the-installer-and-arch-full-profile-restore-scriptsinstallsh-arch-full-restorec) |
+| **Tier 1** | `packages/power/charge-limit/plasma-fusion-charge-limit` (102 L) | Root via `pkexec` + polkit action `org.plasmafusion.charge-limit` | Exact `exec.path`, `allow_active=yes` / `allow_inactive=no` / `allow_any=no`, explicit trusted `PATH` pinning, `get` or `set 50..100` allowlist, internal battery sysfs only | [§3.1](#31-the-charge-limit-helper-user-to-root-through-pkexec-and-polkit) |
 | **Tier 1** | `tools/system/greeter-{apply,restore}.sh` (1,164 / 547 L) | Root (`sudo`), drops to `plasmalogin` / file owner via `setpriv --no-new-privs` | Symlink refusal, 1 MiB cap, `env -i`, `python3 -I`, 0700 backups, refuses `PF_GREETER_ROOT` as root | [§3.5](#35-the-login-greeter-styling-root-writing-into-the-greeters-home) |
 | **Tier 1** | `tools/system/plymouth-{install,uninstall}.sh` (504 / 304 L) + initramfs script | Root (`sudo`) at install; Plymouth early boot | Filtered greeting/layout (`python3 -I`), copies only `*.png`/`*.script`/`*.plymouth`, initramfs never sees passphrase text | [§3.4](#34-the-boot-splash-installer-root-and-the-boot-splash-early-boot) |
 | **Tier 1** | `packaging/arch/plasma-fusion-rebuild` (100 L) | Root (Arch AUR `libalpm` post-transaction hook) | Read-only version comparison; prints rebuild hints only, changes no files | [§1](#1-what-users-can-and-cannot-expect) |
@@ -28,10 +28,10 @@ critical-path walkthrough of the privileged and boundary code, see
 | **Tier 2** | `packages/style-cpp/` (`plasmafusionstyle.so`) | In-process `QProxyStyle` loaded by every Qt 6 application in the session | Exact-Qt + min-KF6 ABI gate (`built-against/style`) falls back to Breeze; ASan/UBSan in CI | [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
 | **Tier 2** | `packages/notifications-cpp/` (Fedora 44+ optional) | Private-path `plasmashell` plugin + launch selector + `pidfd`/`SIGUSR2` watcher | Exact `plasma-workspace` source+build version match, vendor unit SHA-256 pin, verified plugin load check, auto-fallback to stock | [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
 | **Tier 2** | `packages/kcm-cpp/`, `packages/quicklook-cpp/` | In-process System Settings KCM / standalone Qt viewer (`plasma-fusion-quicklook`) | KCM uses arg-list `QProcess` with timeouts and 8 MiB import cap; both tested under ASan/UBSan | [§3.7](#37-shell-widgets-running-commands), [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
-| **Tier 3** (network, login gate, user services, shell exec) | `packages/portal-login/plasma-fusion-portal-login` (1,092 L) | User helper invoked only on explicit Quick Settings **Sign in** click | Strict `http`/`https` allowlist, HSTS/loopback/credential rejection, 4 s timeout, 64 KiB read cap, `allow_redirects=False`, zero cookies | [§6](#6-input-validation-at-each-boundary) |
+| **Tier 3** (network, login gate, user services, shell exec) | `packages/portal-login/plasma-fusion-portal-login` (1,115 L) | User helper invoked only on explicit Quick Settings **Sign in** click | Strict `http`/`https` allowlist, HSTS/loopback/credential rejection, 4 s timeout, 64 KiB read cap, `allow_redirects=False`, zero cookies, ClusterFuzzLite Atheris fuzzer | [§6](#6-input-validation-at-each-boundary) |
 | **Tier 3** | `packages/plasmoids/org.plasmafusion.weathercard/` | User inside `plasmashell` (opt-in after picking a location) | Uses Plasma's own `weather` data engine; `isSafeSource` allowlist; polling `>= 10 min` | [§1](#1-what-users-can-and-cannot-expect), [§6](#6-input-validation-at-each-boundary) |
 | **Tier 3** | `tools/device/gate/plasma-fusion-gate.sh` (2,275 L) | Pre-desktop login environment stub (`timeout -k 1 4`) | Always exits 0; no GUI/D-Bus/systemd calls; atomic same-dir rename; fail-safe disable on unknown versions | [§3.3](#33-the-login-check-before-the-desktop-starts) |
-| **Tier 3** | `packages/appicons/`, `packages/powerfx/` | User systemd services (`NoNewPrivileges=yes`, memory/CPU/IO limits) | Path-traversal & symlink refusal in `app-icons`; child-process timeout; ClusterFuzzLite on `app-icons` parser | [§3.6](#36-user-services-data-from-other-packages) |
+| **Tier 3** | `packages/appicons/`, `packages/powerfx/` | User systemd services (`NoNewPrivileges=yes`, `LockPersonality=yes`, `RestrictNamespaces=yes`, `SystemCallFilter=@system-service`, `RestrictAddressFamilies=AF_UNIX`, `UMask=0077`, memory/CPU/IO limits) | Path-traversal & symlink refusal in `app-icons`; child-process timeout; private `0700` state-dir lock fallback in `powerfx`; ClusterFuzzLite on `app-icons` parser | [§3.6](#36-user-services-data-from-other-packages) |
 | **Tier 3** | `plasma5support` `executable` callers (11 QML files) | User inside `plasmashell` and KWin scripts | Typed params, regex allowlists, and explicit single-quoting before shell invocation | [§3.7](#37-shell-widgets-running-commands), [§5](#5-common-weaknesses-countered) |
 
 ## 1. What users can and cannot expect
@@ -304,7 +304,7 @@ Each boundary, what crosses it, and how it is guarded.
 
 ### 3.11 The installer and Arch full-profile restore (`scripts/install.sh`, `arch-full-restore.c`)
 
-- `scripts/install.sh` (3,306 lines, POSIX `sh`) runs as the unprivileged user, performs read-only
+- `scripts/install.sh` (3,316 lines, POSIX `sh`) runs as the unprivileged user, performs read-only
   system checks first, prints the exact commands it will run, and asks for confirmation before
   calling `sudo` for package installation or repository setup (`--dry-run` stops before any change).
 - By default, all downloaded release files (`.deb` packages, release tarball for Arch
@@ -374,7 +374,7 @@ The principles of Saltzer and Schroeder, as the OpenSSF Best Practices criteria 
 
 | Principle | Where |
 |---|---|
-| Economy of mechanism | In daily desktop use, the only part that runs as root is an 85-line shell script with two commands (`packages/power/charge-limit/plasma-fusion-charge-limit`). Root setup/restore helpers (`install.sh`, `arch-full-restore.c`, `greeter-apply.sh`, `plymouth-install.sh`) run only when explicitly invoked. Everything else runs inside Plasma's usual user processes ([`ARCHITECTURE.md`](ARCHITECTURE.md)). |
+| Economy of mechanism | In daily desktop use, the only part that runs as root is a 102-line shell script with two commands (`packages/power/charge-limit/plasma-fusion-charge-limit`). Root setup/restore helpers (`install.sh`, `arch-full-restore.c`, `greeter-apply.sh`, `plymouth-install.sh`) run only when explicitly invoked. Everything else runs inside Plasma's usual user processes ([`ARCHITECTURE.md`](ARCHITECTURE.md)). |
 | Fail-safe defaults | After a Plasma/Qt/KWin update, the login check falls back to KDE's lock screen, desktop, Breeze widget style, and Aurorae decoration (`plasma-fusion-gate.sh`); missing or unreadable version records count as untested ([`parts/gate.md`](parts/gate.md)). The polkit action denies remote and inactive sessions. Lock screen notification text is off by default. A QML error in the lock screen or optional notifications applet falls back to stock KDE. |
 | Complete mediation | Every charge-limit change goes through `pkexec` and polkit, and the helper checks root and its argument itself on every call. |
 | Open design | All code, packaging recipes, build-provenance checks, and signing public keys are public in this repository; nothing depends on secrecy. |
@@ -452,6 +452,21 @@ Widget files named here without a path are under
   executables, and `-z relro -z now` (`rpm --eval '%{optflags}'` and `'%{build_ldflags}'` on Fedora
   44); Arch (`makepkg.conf`) and Debian (`dpkg-buildflags`) apply their standard distro hardening
   flags.
+- **Runtime-compiled installer C hardening:** Every host and chroot `gcc` invocation in
+  `scripts/install.sh` compiling `ns-chroot.c` and `arch-full-restore.c` passes
+  `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-strong -fstack-clash-protection -fPIE
+  -pie -Wl,-z,relro,-z,now` (verified across all five paths in `tools/tests/installer/run.sh`).
+- **Shipped user unit sandboxing:** `plasma-fusion-powerfx.service` and
+  `plasma-fusion-app-icons.service` apply `NoNewPrivileges=yes`, `LockPersonality=yes`,
+  `RestrictRealtime=yes`, `RestrictSUIDSGID=yes`, `RestrictNamespaces=yes`,
+  `SystemCallArchitectures=native`, `SystemCallFilter=@system-service`,
+  `RestrictAddressFamilies=AF_UNIX`, and `UMask=0077` (checked by `tools/build.d/85-powerfx.sh` and
+  `89-app-icons.sh`).
+- **Root `PATH` pinning and private lock-file fallbacks:** `plasma-fusion-charge-limit` pins `PATH`
+  to trusted system directories (preserving only immutable NixOS store entries when wrapped), and
+  `plasma-fusion-copytext` and `plasma-fusion-powerfx` fall back to a private `0700` directory under
+  `${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion/` rather than `/tmp` when `XDG_RUNTIME_DIR`
+  is unset.
 - **ABI gates:** `plasma-fusion-gate.sh` (for `navigation-cpp` and `style-cpp`), the navigation
   effect's own startup version check, and `plasma-fusion-notifications-select` keep mismatched
   compiled plugins from loading after KWin, Qt, or `plasma-workspace` updates (sections 3.8, 3.12).
@@ -464,21 +479,10 @@ Widget files named here without a path are under
 
 ### Missing (known gaps)
 
-- **Shipped user unit sandboxing:** `plasma-fusion-powerfx.service` and
-  `plasma-fusion-app-icons.service` do not yet carry the extra systemd hardening directives
-  (`LockPersonality`, `RestrictNamespaces`, `SystemCallFilter`, `UMask=0077`, etc.) already proven
-  in `plasma-fusion-fieldlog.service`.
 - **App-icons renderer sandbox:** `plasma-fusion-app-icons` renders untrusted third-party SVGs with
-  QtSvg or `rsvg-convert` in a time- and memory-limited child process, without a separate seccomp or
-  namespace sandbox.
-- **`plasma-fusion-portal-login` fuzzing:** The captive-portal HTTP/HTML/JS/JSON/gzip parser
-  (`packages/portal-login/plasma-fusion-portal-login`, 1,092 lines facing untrusted networks) is not
-  yet included in ClusterFuzzLite (`cflite-pr.yml` / `cflite-batch.yml`) — tracked as an upcoming
-  hardening item.
-- **Runtime-compiled Arch restore C flags:** When `scripts/install.sh` compiles
-  `arch-full-restore.c` and inline `ns-chroot.c` on the user's host, the `gcc` invocation does not
-  yet pass full distro hardening flags (`-D_FORTIFY_SOURCE=3 -fstack-protector-strong -fPIE -pie
-  -Wl,-z,relro,-z,now`).
+  QtSvg or `rsvg-convert` in a time- and memory-limited child process, without a separate filesystem
+  namespace or dedicated renderer seccomp sandbox (`ProtectSystem=strict` / `PrivateTmp=yes` in a
+  systemd user unit requires unprivileged user namespaces).
 - **CodeQL C/C++ build mode:** `.github/workflows/codeql.yml` runs `c-cpp` with `build-mode: none`
   (no full KDE compiler database), which reduces interprocedural depth compared to a compiled build.
 - **Coverage-guided C++ fuzzing:** C++ tests run under ASan/UBSan with generation-based random
@@ -486,9 +490,6 @@ Widget files named here without a path are under
 - **Widget shell execution:** Eleven QML files pass command strings through Plasma's `executable`
   data engine; safety relies on the typing, allowlists, and quoting in section 6 rather than an
   argument-list API.
-- **Minor script hygiene:** `plasma-fusion-charge-limit` relies on `pkexec`'s sanitized `PATH`
-  rather than resetting `PATH` explicitly; `plasma-fusion-copytext` and `plasma-fusion-powerfx`
-  fall back to `/tmp` lock paths if `XDG_RUNTIME_DIR` is unset.
 - **CI artifacts, container tags, and key lifecycle:** CI artifact RPMs (kept 14 days) are unsigned;
   CI container images use mutable tags (`fedora:44`, `archlinux:base`, `debian:testing`,
   `ubuntu:26.10`, neon `plasma:user`) rather than digests; `.github/arch-repo-signing-key.asc`
@@ -516,10 +517,10 @@ Widget files named here without a path are under
   `zizmor`, `actionlint`, ShellCheck (`tools/checks/shellcheck.sh`), `ruff`, `clang-format`, and
   OpenSSF Scorecard.
 - **Fuzzing (ClusterFuzzLite):** `.github/workflows/cflite-pr.yml` and `cflite-batch.yml` fuzz the
-  Python parsers of `plasma-fusion-app-icons`, `plasma-fusion-keyboard-keys`, and
-  `previous-theme.py` (Atheris + UBSan) on pull requests (5 minutes) and weekly (30 minutes), with
-  property checks beyond crash detection ([`parts/ci.md`](parts/ci.md), "Fuzzing"). Adding
-  `plasma-fusion-portal-login` is tracked as a follow-up.
+  Python parsers of `plasma-fusion-app-icons`, `plasma-fusion-keyboard-keys`,
+  `plasma-fusion-portal-login`, and `previous-theme.py` (Atheris + UBSan) on pull requests (5
+  minutes) and weekly (30 minutes), with property checks beyond crash detection
+  ([`parts/ci.md`](parts/ci.md), "Fuzzing").
 - **Limits:** No independent third-party audit, single maintainer (bus factor 1), and the hardening
   gaps listed in section 7 remain open. This case is updated when a trust boundary or control
   changes.
