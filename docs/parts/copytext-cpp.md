@@ -7,8 +7,11 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Status: new in the release after 0.5.0 (the owner's request of 2026-10-17: copy text from the screen
 as NormCap does it, one click, a box, done; the research, the CopyText board and the prototype's
-measurements approved the same day). Package `plasma-fusion-copytext` (the fifth compiled part).
-Last edited 2026-10-18.
+measurements approved the same day). Extended for 0.11.0 (2026-12-17) with a unified mode strip
+covering OCR Text (with inline language selection), Pin-to-Screen floating screenshots, an OKLCH
+freeze-zoom color picker, and in-process QR/barcode decoding. Package `plasma-fusion-copytext` (the
+fifth compiled part).
+Last edited 2026-12-17.
 
 ## What it is
 
@@ -18,22 +21,55 @@ main package), used Spectacle's selection: Spectacle starts from scratch for eve
 2.5 s on the test laptop and 1 s on the UX5406SA before the selection shows. This program is a
 selection of Plasma Fusion's own that stays running, so it shows at once:
 
-1. **Start** (`org.plasmafusion.CopyTextOverlay`, `/`, `Start()` on the session bus): it takes a
+1. **Start** (`org.plasmafusion.CopyTextOverlay`, `/`, `Start()` or `StartMode(mode)` on the session
+   bus): `Start()` remains 100% backward-compatible and opens in `"ocr"` mode; `StartMode(mode)`
+   accepts `"ocr"`, `"pin"`, `"color"`, or `"qr"` (unknown/empty defaults to `"ocr"`). It takes a
    picture of every screen through KWin (`org.kde.KWin.ScreenShot2.CaptureScreen`, at native
    resolution, without the pointer; KWin 6.7.5 writes the raw image into a pipe passed with the call
    and answers with its width, height, stride, format and scale) and shows one window per screen
    over everything (LayerShellQt, the overlay layer, all four edges, the keyboard to itself): the
-   screen as it was at the click under the veil, the hint "Draw a box around the text · Esc cancels"
-   in the island's black 46 px from the top. Nothing moves while the box is drawn.
-2. **The box** (the CopyText board): clear inside, a 2 px `#5b9dff` edge (radius 4) and a soft
-   accent halo; the pointer a crosshair. As the drag ends (no Enter, as copy-text tools do) the
-   box's native pixels (`nativeArea()`: every pixel the box touches, at the screen's scale) are cut
-   from that screen's picture into a private directory in the runtime directory, the windows close,
-   and `plasma-fusion-copytext --image FILE` reads, copies and says it ("Text copied" or "No text
-   found"); the directory goes once the helper is done. Esc, a click without a drag or a box under 4
-   px end it without a word. A second `Start()` while the box is being chosen, or while the helper
-   still reads the last area, does nothing (the helper, which reads one area at a time, would drop a
-   second).
+   screen as it was at the click under the veil (clear with no veil in Color mode), the hint in the
+   island's black 46 px from the top, and the pure-`QtQuick` mode strip directly beneath it
+   (**Text** `1`, **Pin** `2`, **Color** `3`, **QR** `4`, plus mode-contextual OCR language or color
+   format pills, hidden while drawing a box). Nothing moves while a box is drawn.
+2. **Modes:**
+   - **Text (`1`, default):** the CopyText board box (clear inside, 2 px `#5b9dff` edge, soft accent
+     halo). As the drag ends, `nativeArea()` crops native pixels into a `0700` directory in the
+     runtime directory, the overlay windows close, and `plasma-fusion-copytext --image FILE` (plus
+     `--lang SPEC` when an explicit language selection is active) reads, copies and notifies; the
+     directory is removed when the helper ends. Installed Tesseract languages are enumerated
+     asynchronously (`tesseract --list-langs`) so `Start()` and Wayland paint never block, and 1–4
+     selected languages persist to `spectaclerc [General] ocrLanguages` via `KF6::ConfigCore`.
+   - **Pin (`2`):** crops native pixels from the captured screen, closes the overlay immediately
+     (freeing full-screen capture buffers so subsequent `Start()`/`StartMode()` works while pins stay
+     open), and opens a frameless `QQuickWindow` on `LayerShellQt::Window::LayerTop` anchored
+     `Top|Left` at the exact logical selection position on the origin `QScreen`
+     (`exclusiveZone(-1)`, `KeyboardInteractivityOnDemand`, `image://pin/<id>` provider). Drag
+     repositions via clamped `setMargins()` with delta accumulation; wheel or `+`/`-` zooms
+     `0.25x–4.0x` clamped to screen bounds (`0` resets); `Shift+wheel` or the hover toolbar button
+     adjusts opacity `0.30–1.00` (step `0.10`); hover toolbar and shortcuts provide Copy (`Ctrl+C`
+     + Plasma OSD `"Screenshot copied"`), atomic PNG Save (`Ctrl+S` into
+     `Pictures/Screenshots/plasma-fusion-pin-YYYYMMDD-HHMMSS.png` with collision suffixes + Plasma
+     OSD `"Screenshot saved"`), Opacity, and Close (`Esc`, double-click, or `×`). `PinManager`
+     bounds active pins to at most 8 windows and 96 MiB uncompressed pixels (evicting oldest or
+     refusing an oversized single crop with OSD) and calls `malloc_trim(0)` on close.
+   - **Color (`3`):** removes the veil and opens a crisp `15×15` native-pixel nearest-neighbor loupe
+     (`image://capture-loupe/<screen>/<serial>/<px>/<py>`, `smooth: false`, auto-flipping near
+     screen edges) with exact CSS Color 4 / Björn Ottosson sRGB → OKLCH conversion (achromatic
+     `C < 1e-4` clamped to `C=0, H=0`), `#rrggbb`, and `rgb(r, g, b)`. Arrow keys nudge `±1` native
+     pixel (`Shift+Arrow` `±10 px`), `Tab` cycles `OKLCH → HEX → RGB`, and click or `Enter`/`Return`
+     copies the formatted string via Klipper D-Bus (with `QGuiApplication::clipboard()` fallback)
+     and shows a Plasma OSD (`color-picker`), then closes the overlay.
+   - **QR (`4`):** crops native pixels and decodes off-GUI via `QtConcurrent::run` using `ZXing`
+     (`PF_HAVE_ZXING`, compatible with ZXing 2.2.x and 3.2.x `ReadBarcodes`), falling back to
+     `zbarimg --quiet --raw` on a `0700` temp PNG (4 s timeout) when built without ZXing. **Never
+     auto-opens URLs or URIs**: valid UTF-8 text is copied via Klipper D-Bus and shown in a
+     sanitized plain-text Plasma OSD (stripping ANSI/C0/C1/BiDi controls and explicitly noting
+     `(URL not opened)` for `http://`/`https://` payloads); binary or non-UTF-8 payloads report
+     format and byte length without touching the clipboard.
+   Esc, a click without a drag (in box modes), or a box under 4 px end the overlay without a word. A
+   second `Start()`/`StartMode()` while the overlay is open, or while the helper or QR decoder is
+   still running, does nothing.
 3. **Waiting:** the program stays on the bus with no window. It draws with Qt Quick's software
    renderer: one still picture, a veil and a box, as fast as the GPU renderer and without keeping
    the GPU driver's memory (below). After each use it gives the freed memory back (glibc's
@@ -80,14 +116,18 @@ earlier capture after a partial refusal, without changing the capture or fallbac
 
 | File | What |
 |---|---|
-| `packages/copytext-cpp/CMakeLists.txt`, `src/CMakeLists.txt` | ECM project: `copytextcore` (static library: KWin's picture, the box's arithmetic), `copytextoverlay` (static library: the overlay with its QML compiled in, `qt_add_qml_module`, `org.plasmafusion.copytextoverlay`), both shared with the tests; the program; `PF_HELPER_DIR`, the desktop and D-Bus service files, `built-against/copytext` |
+| `packages/copytext-cpp/CMakeLists.txt`, `src/CMakeLists.txt` | ECM project: `copytextcore` (static library: KWin's picture, box arithmetic, OKLCH color picker, QR/barcode decoder, OCR language store), `copytextoverlay` (static library: the overlay, PinManager and compiled QML module `org.plasmafusion.copytextoverlay`), both shared with tests; executable, desktop and D-Bus service files, `built-against/copytext` |
 | `src/capture.h`, `src/capture.cpp` | `ScreenCapture` (CaptureScreen, the pipe read off the main thread) and `readRawImage()` |
 | `src/area.h` | `nativeArea()`: the box in native pixels |
-| `src/overlay.h`, `src/overlay.cpp` | `Overlay`: `Start()`, the windows (LayerShellQt), the cut, the hand-over to the helper, the way back to Spectacle |
-| `src/main.cpp` | the bus name, the software renderer, `--now` (a capture at once, for tests) |
-| `src/qml/Overlay.qml` | one screen's overlay (CopyText board) |
+| `src/colorpicker.h`, `src/colorpicker.cpp` | Exact CSS Color 4 sRGB → OKLCH conversion, Hex/RGB formatting, DPR-aware native pixel sampling, and `15×15` loupe patch extraction |
+| `src/barcode.h`, `src/barcode.cpp` | In-process `ZXing` (2.2.x & 3.2.x compatible) QR/barcode decoding with `zbarimg` fallback, binary payload guard, ANSI/control/BiDi preview sanitization, and non-opening URL OSD messaging |
+| `src/ocrlang.h`, `src/ocrlang.cpp` | Async `tesseract --list-langs` enumeration, `--lang` spec validation/formatting, and `spectaclerc [General] ocrLanguages` persistence via `KF6::ConfigCore` |
+| `src/pin.h`, `src/pin.cpp` | `PinManager` and `PinImages` (`image://pin/<id>`): `LayerTop` floating screenshots, clamped drag/zoom/opacity, atomic PNG save, 8-pin / 96 MiB bounds, `malloc_trim(0)` |
+| `src/overlay.h`, `src/overlay.cpp` | `Overlay`: `Start()` / `StartMode()`, windows (LayerShellQt), loupe provider, mode dispatch, Klipper/OSD D-Bus calls, hand-over to the helper, Spectacle fallback |
+| `src/main.cpp` | the bus name, the software renderer, `--now [--mode ocr|pin|color|qr]` |
+| `src/qml/Overlay.qml`, `src/qml/PinWindow.qml` | Pure `QtQuick` + `QtQuick.Shapes` + `QtQuick.Window` overlay (mode strip, loupe, OCR language chips) and floating pin window |
 | `data/org.plasmafusion.copytextoverlay.desktop.in`, `data/org.plasmafusion.CopyTextOverlay.service.in` | KWin's permission; the bus's on-demand start |
-| `tests/coretest.cpp`, `tests/overlaytest.cpp`, `tests/capturetest.cpp`, `tests/flowtest.cpp` | `copytext-core`, `copytext-overlay`, `copytext-capture`, `copytext-flow` (QTest) |
+| `tests/coretest.cpp`, `tests/overlaytest.cpp`, `tests/capturetest.cpp`, `tests/flowtest.cpp`, `tests/featurestest.cpp` | `copytext-core`, `copytext-overlay`, `copytext-capture`, `copytext-flow`, `copytext-features` (QTest) |
 | `tests/fakekwin.h`, `tests/fake-helper.sh` | the stand-ins for KWin's ScreenShot2 and for the helper |
 | `tests/vsession/scenario-overlay.sh` | the program in a private session (below) |
 
@@ -99,14 +139,18 @@ cmake --build build/copytext
 QT_QPA_PLATFORM=offscreen ctest --test-dir build/copytext --output-on-failure
 ```
 
-Needs Qt 6.8 (Core, Concurrent, DBus, Gui, Qml, Quick), KDE Frameworks 6.10 (I18n) and LayerShellQt
-(Plasma's `layer-shell-qt`); at run time the QtQuick, QtQuick.Shapes and QtQuick.Window QML modules
-and Tesseract. `-DPF_HELPER_DIR=` sets where the program goes (default
-`PREFIX/libexec/plasma-fusion`). Packages: Fedora `plasma-fusion-copytext` (Requires
-qt6-qtdeclarative, layer-shell-qt, tesseract; its QML gets a time stamp derived from its sources, as
-Quick Look's), Debian `plasma-fusion-copytext` (layer-shell-qt, the qml6-module-qtquick* packages,
-tesseract-ocr), Arch `plasma-fusion-copytext` (the helper directory is `/usr/lib/plasma-fusion`
-there), Nix `plasma-fusion-copytext`. The main package recommends it (Arch: optdepends).
+Needs Qt 6.8 (Core, Concurrent, DBus, Gui, Qml, Quick), KDE Frameworks 6.10 (I18n, Config),
+LayerShellQt (Plasma's `layer-shell-qt`), and optionally `ZXing` (`zxing-cpp`; without it QR
+decoding falls back to `zbarimg` at run time); at run time only the QtQuick, QtQuick.Shapes and
+QtQuick.Window QML modules (zero `QtQuick.Controls`/`Layouts`/`Dialogs` dependencies) and Tesseract.
+`-DPF_HELPER_DIR=` sets where the program goes (default `PREFIX/libexec/plasma-fusion`). Packages:
+Fedora `plasma-fusion-copytext` (Requires qt6-qtdeclarative, layer-shell-qt, tesseract; BuildRequires
+`cmake(ZXing)`; its QML gets a time stamp derived from its sources, as Quick Look's), Debian
+`plasma-fusion-copytext` (layer-shell-qt, the qml6-module-qtquick* packages, tesseract-ocr;
+Build-Depends `libzxing-dev`), Arch `plasma-fusion-copytext` (the helper directory is
+`/usr/lib/plasma-fusion` there; depends on `kconfig` and `zxing-cpp`), Nix `plasma-fusion-copytext`
+(`dontWrapQtApps = true` preserved; adds `kdePackages.kconfig` and `pkgs.zxing-cpp`). The main
+package recommends it (Arch: optdepends).
 
 ## Tests
 
@@ -121,7 +165,20 @@ there), Nix `plasma-fusion-copytext`. The main package recommends it (Arch: optd
   the board: the hint 46 px from the top, 32 px high, centred within half a pixel, gone once the
   drag starts; the veil's colour over the picture outside the box, the picture clear inside, the
   accent edge beside it; a drag chooses its box (downwards and upwards), Esc, a click and a box
-  under 4 px cancel without choosing.
+  under 4 px cancel without choosing; mode switching (`1`/`2`/`3`/`4`, veil cleared in Color mode,
+  toolbar hidden while drawing); Color picker loupe visibility, `Tab` format cycling, `Arrow` /
+  `Shift+Arrow` nudging and `Return` picking; inline OCR language dropdown toggle and chip
+  selection.
+- `copytext-features` (`tests/featurestest.cpp`, offscreen, software renderer; registered in
+  `tools/tests/ctest-required.sh`): OKLCH/Hex/RGB conversion accuracy (primaries + white/black/gray
+  achromatic `C=0, H=0` clamping) and DPR `1×`/`1.75×`/`2×` pixel sampling + `15×15` loupe edge
+  clamping; deterministic in-code Version-1 QR decoding for plain text and `https://` URLs (verifying
+  `(URL not opened)` OSD wording and never opening URLs), blank image handling, ANSI/C0/C1/BiDi
+  preview sanitization, and NUL/invalid-UTF-8 binary payload protection; `PinManager` caps (8-pin
+  oldest-first eviction, 96 MiB memory eviction, >96 MiB single-crop refusal with OSD), sub-pixel
+  drag accumulation & bounds clamping, `0.25x–4.0x` zoom clamping, `0.30–1.00` opacity clamping, and
+  atomic `QSaveFile` PNG collision suffixes; `OcrLanguageStore` parsing, spec validation, 1–4 cap,
+  `spectaclerc` round-trip in isolated `XDG_CONFIG_HOME`, and async `QProcess` refresh.
 - `copytext-capture` (`tests/capturetest.cpp`, ctest under dbus-run-session): a stand-in for KWin's
   ScreenShot2 on the private bus answers CaptureScreen as KWin 6.7.5 does; the picture arrives with
   its size, scale and pixels, asked for by the screen's name, at native resolution, without the
@@ -130,21 +187,12 @@ there), Nix `plasma-fusion-copytext`. The main package recommends it (Arch: optd
    unchanged. The fake service uses a separate D-Bus connection so deferred replies exercise the
    real asynchronous path rather than Qt's local-call shortcut.
 - `copytext-flow` (`tests/flowtest.cpp`, ctest under dbus-run-session): the overlay itself with the
-  stand-in for KWin, offscreen on two screens (DP-1 at scale 2, HDMI-1 at scale 1, from a file for
-  Qt's offscreen platform), and a stand-in for the helper beside the test program, where the overlay
-  looks for it. `Start()` called on the bus as the helper calls it shows one window per screen, on
-  its screen and of its size, after one picture per screen; a box drawn on DP-1 reaches the helper
-  as `--image FILE` with exactly that box's native pixels (each pixel of the stand-in's picture says
-  where it is), the windows gone; a box on HDMI-1 is cut from HDMI-1's picture; the file is in a new
-  directory of mode 700 in the runtime directory, removed once the helper ends. A second `Start()`
-  while the box is chosen asks KWin for nothing more; one while the helper still reads (the stand-in
-  held) shows nothing, and the next after it does; Esc and a click close every window and run
-  nothing; KWin's refusal runs the helper once, with `PLASMA_FUSION_COPYTEXT_NO_OVERLAY=1`, and
-  shows no window; with one screen refused, the other's picture is dropped when it comes; a capture
-  that makes no window (QML that gives an item, or a window that cannot be made: a required property
-  the overlay does not set) runs the helper the same way, does not say "shown in", and the next
-  `Start()` asks KWin again and goes the same way. Against 0.6.0's `overlay.cpp` both of these
-  cases fail (2026-10-18: no helper run; the overlay stayed busy).
+  stand-in for KWin, FakeKlipper, FakeOsd, offscreen on two screens (DP-1 at scale 2, HDMI-1 at
+  scale 1), and a stand-in for the helper: `Start()` OCR box hand-over on both screens, cancel,
+  concurrent `Start()` guards, refusal/no-window Spectacle fallback, plus `StartMode("pin")`
+  (floating pin stays open while subsequent `Start()` works), `StartMode("color")` (OKLCH copy via
+  Klipper D-Bus + `color-picker` Plasma OSD), `StartMode("qr")` (synthesized URL QR decoded off-GUI,
+  copied via Klipper, `(URL not opened)` OSD), and explicit `--lang` forwarding to the helper.
 - All pass with `-Werror` and under AddressSanitizer and UndefinedBehaviorSanitizer with leak
   detection (`tools/sanitizers/run.sh`, Fedora 44 container, 2026-10-18). Line coverage
   (`tools/tests/coverage.sh cpp:copytext-cpp`, docs/parts/coverage.md): 82.2 % (189 of 230),

@@ -25,7 +25,7 @@ makedepends=(git python python-pillow python-numpy pyside6 qt6-shadertools qt6-t
              desktop-file-utils cmake ninja extra-cmake-modules qt6-base qt6-declarative kwin
              kdecoration plasma-activities kcoreaddons kconfig kconfigwidgets kglobalaccel ki18n
              kwindowsystem kpackage kcolorscheme kcmutils kio kdbusaddons kservice libarchive vulkan-headers libepoxy libdrm
-             plasma-workspace plasma-desktop plasma5support systemsettings layer-shell-qt tesseract)
+             plasma-workspace plasma-desktop plasma5support systemsettings layer-shell-qt tesseract zxing-cpp)
 source=("plasma-fusion::git+https://github.com/archledger/plasma-fusion.git#tag=v${pkgver}?signed")
 sha256sums=('SKIP')
 validpgpkeys=('F35053398E3C80FE20891B82C10B8492BD7F30C6') # Wisbendji Fimerlus (release key)
@@ -129,8 +129,8 @@ package_plasma-fusion-quicklook() {
 
 package_plasma-fusion-copytext() {
   license=('GPL-2.0-or-later')
-  pkgdesc="Plasma Fusion copy text: its own selection overlay (instead of Spectacle's)"
-  depends=("plasma-fusion=$pkgver" layer-shell-qt ki18n qt6-declarative qt6-base tesseract gcc-libs glibc)
+  pkgdesc="Plasma Fusion copy text: its own selection overlay (OCR, pin, color picker, QR)"
+  depends=("plasma-fusion=$pkgver" layer-shell-qt kconfig ki18n qt6-declarative qt6-base tesseract zxing-cpp gcc-libs glibc)
   DESTDIR="$pkgdir" cmake --install "$srcdir/build-copytext"
 }
 

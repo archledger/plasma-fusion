@@ -135,17 +135,34 @@ keyboard navigation:
   badges on the first nine rows of the active tab, and press `Alt+1`–`Alt+9` to
   pick directly from the list or search box (bare digits still filter search).
 
-### Copy Text (`Meta+Shift+T`)
+### Copy Text & Capture Overlay (`Meta+Shift+T`)
 
 Press `Meta+Shift+T` (or click the Copy Text button in the top bar, Quick
-Settings header, or `Meta+V` Clipboard sheet) and drag a rectangle around any
-on-screen text. Releasing the pointer copies the recognized text straight to
-Klipper and shows a brief **Text copied** notice.
+Settings header, or `Meta+V` Clipboard sheet) to freeze the screen in Plasma
+Fusion's native capture overlay (`plasma-fusion-copytext`). A top mode strip
+lets you switch modes with `1`–`4` or a click:
 
-Copy Text uses the native overlay (`plasma-fusion-copytext`) together with
-optional `tesseract` OCR, following the OCR languages you choose in Spectacle's
-settings. If `tesseract` is not installed, `Meta+Shift+T` opens Spectacle's
-region capture so you can click **Extract Text** manually.
+- **Text (`1`, default):** Drag a rectangle around on-screen text to run
+  `tesseract` OCR and copy the result straight to Klipper with a **Text copied**
+  notice. Click the language pill in the toolbar to toggle 1–4 installed OCR
+  languages live (persisted to Spectacle's `spectaclerc`).
+- **Pin (`2`):** Drag a box to float that native-pixel region above windows on
+  `LayerTop`. Drag to move, scroll (or `+`/`-`) to zoom (`0.25x`–`4x`),
+  `Shift+scroll` (or the hover button) to adjust opacity (`30%`–`100%`),
+  `Ctrl+C` to copy, `Ctrl+S` to save to `Pictures/Screenshots`, and `Esc` or
+  double-click to close.
+- **Color (`3`):** Inspect native pixels through a crisp `15×15` freeze-zoom
+  loupe with exact CSS Color 4 **OKLCH**, **HEX**, and **RGB** formatting. Use
+  arrow keys to nudge `±1 px` (`Shift+Arrows` `±10 px`), `Tab` to cycle format,
+  and click or `Enter` to copy via Klipper.
+- **QR (`4`):** Drag a box around any QR code or barcode to decode it offline
+  and copy valid UTF-8 text to Klipper. URLs are never auto-opened (the OSD
+  explicitly notes `(URL not opened)`), and binary payloads are reported safely
+  without corrupting the clipboard.
+
+If `tesseract` is not installed and the native overlay is unavailable,
+`Meta+Shift+T` opens Spectacle's region capture so you can click **Extract
+Text** manually.
 
 ### Desktop Cards
 

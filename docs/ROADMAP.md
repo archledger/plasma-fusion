@@ -44,7 +44,7 @@ existing QML applets, KCM, CLI, and compiled helpers.
    quick drawer; and a KCM mirror for Quick Settings desktop popup width
    ([`parts/shell-quicksettings.md`](parts/shell-quicksettings.md),
    [`parts/kcm-cpp.md`](parts/kcm-cpp.md)).
-4. **Capture and preview extensions on existing compiled helpers.** On `copytext-cpp`
+4. **Capture and preview extensions on existing compiled helpers (on `main`).** On `copytext-cpp`
    ([`parts/copytext-cpp.md`](parts/copytext-cpp.md)): Pin-to-Screen floating screenshots, an OKLCH
    freeze-zoom color picker, QR/barcode decoding, and an OCR language selector. On `quicklook-cpp`
    ([`parts/quicklook-cpp.md`](parts/quicklook-cpp.md)): archive listing and rendered Markdown and

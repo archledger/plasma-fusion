@@ -63,17 +63,87 @@ if [ -z "$run" ] || [ ! -d "$run" ] || [ ! -w "$run" ]; then
 fi
 
 # --image FILE: the area is already chosen (Plasma Fusion's own overlay saved it): read, copy, say.
+# --lang SPEC: optional '+'-separated Tesseract language spec (1..4 codes, intersected with installed).
+# --mode MODE: optional overlay mode (ocr, pin, color, qr) forwarded to StartMode.
+have_image=0
+have_lang=0
+have_mode=0
 image=
-if [ "${1:-}" = --image ]; then
-  image=${2:-}
+lang_arg=
+mode_arg=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --image)
+      [ $# -ge 2 ] || { echo "plasma-fusion-copytext: --image needs a picture" >&2; exit 2; }
+      have_image=1
+      image=$2
+      shift 2
+      ;;
+    --lang)
+      [ $# -ge 2 ] || { echo "plasma-fusion-copytext: --lang needs a language spec" >&2; exit 2; }
+      have_lang=1
+      lang_arg=$2
+      shift 2
+      ;;
+    --mode)
+      [ $# -ge 2 ] || { echo "plasma-fusion-copytext: --mode needs one of ocr, pin, color, qr" >&2; exit 2; }
+      have_mode=1
+      mode_arg=$2
+      shift 2
+      ;;
+    *)
+      echo "plasma-fusion-copytext: unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+if [ "$have_image" = 1 ]; then
   [ -s "$image" ] || { echo "plasma-fusion-copytext: --image needs a picture" >&2; exit 2; }
 fi
+if [ "$have_lang" = 1 ]; then
+  lang_re='^[A-Za-z0-9_.-]+(\+[A-Za-z0-9_.-]+){0,3}$'
+  if ! [[ $lang_arg =~ $lang_re ]]; then
+    echo "plasma-fusion-copytext: invalid --lang spec: $lang_arg" >&2
+    exit 2
+  fi
+fi
+if [ "$have_mode" = 1 ]; then
+  case $mode_arg in
+    ocr | pin | color | qr) ;;
+    *)
+      echo "plasma-fusion-copytext: invalid --mode: $mode_arg" >&2
+      exit 2
+      ;;
+  esac
+fi
+
 # Plasma Fusion's own overlay, when it runs (plasma-fusion-copytext-overlay, the CopyText board):
 # it shows at once, where Spectacle starts for each capture, and hands the area back with --image.
+# Non-OCR modes (pin, color, qr) run through the overlay directly and do not require tesseract.
 # PLASMA_FUSION_COPYTEXT_NO_OVERLAY is its way back here when KWin gives it no pictures.
-if [ -z "$image" ] && [ -z "${PLASMA_FUSION_COPYTEXT_NO_OVERLAY:-}" ] && command -v tesseract >/dev/null 2>&1 &&
-  bus -- call org.plasmafusion.CopyTextOverlay / org.plasmafusion.CopyTextOverlay Start >/dev/null 2>&1; then
-  exit 0
+if [ -z "$image" ]; then
+  case $mode_arg in
+    pin | color | qr)
+      if [ -z "${PLASMA_FUSION_COPYTEXT_NO_OVERLAY:-}" ] &&
+        bus -- call org.plasmafusion.CopyTextOverlay / org.plasmafusion.CopyTextOverlay StartMode s "$mode_arg" >/dev/null 2>&1; then
+        exit 0
+      fi
+      echo "plasma-fusion-copytext: overlay unavailable for --mode $mode_arg" >&2
+      exit 1
+      ;;
+    ocr)
+      if [ -z "${PLASMA_FUSION_COPYTEXT_NO_OVERLAY:-}" ] && command -v tesseract >/dev/null 2>&1 &&
+        bus -- call org.plasmafusion.CopyTextOverlay / org.plasmafusion.CopyTextOverlay StartMode s ocr >/dev/null 2>&1; then
+        exit 0
+      fi
+      ;;
+    '')
+      if [ -z "${PLASMA_FUSION_COPYTEXT_NO_OVERLAY:-}" ] && command -v tesseract >/dev/null 2>&1 &&
+        bus -- call org.plasmafusion.CopyTextOverlay / org.plasmafusion.CopyTextOverlay Start >/dev/null 2>&1; then
+        exit 0
+      fi
+      ;;
+  esac
 fi
 # One at a time; the lock is not handed on to the programs that stay (Spectacle, wl-copy: fd 9
 # closed for them).
@@ -105,15 +175,27 @@ tesseract-langpack-eng (Fedora), tesseract-ocr-eng (Debian, Ubuntu), tesseract-d
   exit 1
 fi
 langs=()
-wanted=$(kreadconfig6 --file spectaclerc --group General --key ocrLanguages 2>/dev/null) || wanted=
-IFS=, read -r -a wanted_list <<<"$wanted" || true
-for w in "${wanted_list[@]}"; do
-  for l in "${installed[@]}"; do
-    if [ "$w" = "$l" ] && [ ${#langs[@]} -lt 4 ]; then
-      case " ${langs[*]} " in *" $w "*) ;; *) langs+=("$w") ;; esac
-    fi
+if [ -n "$lang_arg" ]; then
+  IFS=+ read -r -a wanted_list <<<"$lang_arg" || true
+  for w in "${wanted_list[@]}"; do
+    for l in "${installed[@]}"; do
+      if [ "$w" = "$l" ] && [ ${#langs[@]} -lt 4 ]; then
+        case " ${langs[*]} " in *" $w "*) ;; *) langs+=("$w") ;; esac
+      fi
+    done
   done
-done
+fi
+if [ ${#langs[@]} -eq 0 ]; then
+  wanted=$(kreadconfig6 --file spectaclerc --group General --key ocrLanguages 2>/dev/null) || wanted=
+  IFS=, read -r -a wanted_list <<<"$wanted" || true
+  for w in "${wanted_list[@]}"; do
+    for l in "${installed[@]}"; do
+      if [ "$w" = "$l" ] && [ ${#langs[@]} -lt 4 ]; then
+        case " ${langs[*]} " in *" $w "*) ;; *) langs+=("$w") ;; esac
+      fi
+    done
+  done
+fi
 [ ${#langs[@]} -gt 0 ] || langs=("${installed[0]}")
 printf -v lang '%s+' "${langs[@]}"
 lang=${lang%+}

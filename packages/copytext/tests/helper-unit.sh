@@ -203,6 +203,64 @@ env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$C
 [ "$rc" = 2 ] && [ ! -e "$CASE/spectacle.log" ] && [ ! -e "$CASE/tesseract.log" ] && [ -z "$(calls Notify)" ] &&
   ok "--image without a picture: exit 2, nothing done" || bad "--image without a picture: exit $rc"
 
+# 1h2. --lang validation, rejection, and intersection with installed languages.
+setup_case lang-flag
+cp "$CASE/region.png" "$CASE/area.png"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
+  FAKE_LANGS="deu eng fra osd" FAKE_OCRLANGS="eng" \
+  /bin/bash "$HELPER" --image "$CASE/area.png" --lang deu+fra >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && [ "$(head -1 "$CASE/tesseract.log")" = "$CASE/area.png stdout -l deu+fra --psm 3" ] &&
+  ok "--lang valid spec: overrides spectaclerc" || bad "--lang valid spec: exit $rc, $(cat "$CASE/tesseract.log" 2>/dev/null) $(cat "$CASE/out")"
+
+setup_case lang-intersect
+cp "$CASE/region.png" "$CASE/area.png"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
+  FAKE_LANGS="deu eng fra osd" FAKE_OCRLANGS="eng" \
+  /bin/bash "$HELPER" --image "$CASE/area.png" --lang jpn+osd+fra+deu >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && [ "$(head -1 "$CASE/tesseract.log")" = "$CASE/area.png stdout -l fra+deu --psm 3" ] &&
+  ok "--lang intersection: keeps installed non-osd languages in order" || bad "--lang intersection: exit $rc, $(cat "$CASE/tesseract.log" 2>/dev/null)"
+
+setup_case lang-fallback
+cp "$CASE/region.png" "$CASE/area.png"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
+  FAKE_LANGS="deu eng fra osd" FAKE_OCRLANGS="deu" \
+  /bin/bash "$HELPER" --image "$CASE/area.png" --lang jpn >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && [ "$(head -1 "$CASE/tesseract.log")" = "$CASE/area.png stdout -l deu --psm 3" ] &&
+  ok "--lang none installed: falls back to spectaclerc" || bad "--lang fallback: exit $rc, $(cat "$CASE/tesseract.log" 2>/dev/null)"
+
+setup_case lang-invalid
+cp "$CASE/region.png" "$CASE/area.png"
+bad_lang_ok=1
+for bad_spec in "" "a+b+c+d+e" "eng;id" "eng deu" "../eng" "+eng"; do
+  rc=0
+  env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
+    FAKE_LANGS="eng osd" \
+    /bin/bash "$HELPER" --image "$CASE/area.png" --lang "$bad_spec" >>"$CASE/out" 2>&1 || rc=$?
+  [ "$rc" = 2 ] || bad_lang_ok=0
+done
+[ "$bad_lang_ok" = 1 ] && [ ! -e "$CASE/tesseract.log" ] &&
+  ok "--lang rejects empty, >4, and unsafe specs with exit 2" || bad "--lang invalid rejection failed ($(cat "$CASE/out"))"
+
+# 1h3. --mode pin|color|qr forwards to StartMode even without tesseract installed.
+setup_case mode-pin-notess
+rm "$CASE/bin/tesseract"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" FAKE_OVERLAY=1 \
+  /bin/bash "$HELPER" --mode pin >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && [ ! -e "$CASE/spectacle.log" ] &&
+  grep -qa 'StartMode' "$CASE"/bus.[0-9]* && grep -qa 'pin' "$CASE"/bus.[0-9]* &&
+  ok "--mode pin without tesseract: calls StartMode(pin) on overlay" ||
+  bad "--mode pin without tesseract: exit $rc, $(cat "$CASE/out")"
+
+setup_case mode-invalid
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" FAKE_OVERLAY=1 \
+  /bin/bash "$HELPER" --mode bogus >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 2 ] && ok "--mode invalid: exits 2" || bad "--mode invalid: exit $rc"
+
 # 1d. A second press while the area is being chosen does nothing; the first goes on.
 setup_case twice
 run_helper FAKE_SPECTACLE=slow &
@@ -363,7 +421,7 @@ fi
 
 # 3. Real text recognition: a line drawn in Manrope at 14 px on a dark surface, as on a screen.
 WORDS="Plasma Fusion copies 4812 words"
-if command -v tesseract >/dev/null 2>&1 && tesseract --list-langs 2>/dev/null | grep -qx eng &&
+if command -v tesseract >/dev/null 2>&1 && grep -qx eng < <(tesseract --list-langs 2>/dev/null || true) &&
   python3 -c 'import PIL' 2>/dev/null && have_bus; then
   OCR_IMAGE=$BASE/screen.png
   python3 - "$ROOT/fonts/manrope/static/Manrope-Regular.ttf" "$WORDS" "$OCR_IMAGE" <<'PY'

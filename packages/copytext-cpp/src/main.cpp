@@ -34,9 +34,17 @@ int main(int argc, char **argv)
     }
     Overlay overlay;
     bus.registerObject(u"/"_s, &overlay, QDBusConnection::ExportScriptableSlots);
-    // --now: a capture right away (tests; the helper calls Start() on the bus).
-    if (app.arguments().contains(u"--now"_s)) {
-        QTimer::singleShot(0, &overlay, &Overlay::Start);
+    // --now [--mode ocr|pin|color|qr]: a capture right away (tests; the helper calls Start/StartMode on the bus).
+    const QStringList args = app.arguments();
+    if (args.contains(u"--now"_s)) {
+        QString startMode = u"ocr"_s;
+        const int modeIdx = args.indexOf(u"--mode"_s);
+        if (modeIdx >= 0 && modeIdx + 1 < args.size()) {
+            startMode = args.at(modeIdx + 1);
+        }
+        QTimer::singleShot(0, &overlay, [&overlay, startMode] {
+            overlay.StartMode(startMode);
+        });
     }
     return app.exec();
 }

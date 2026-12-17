@@ -22,6 +22,11 @@ target_link_libraries(copytextoverlaytest PRIVATE Qt6::Test Qt6::Quick Qt6::Qml 
 add_test(NAME copytext-overlay COMMAND copytextoverlaytest)
 set_tests_properties(copytext-overlay PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 60)
 
+add_executable(copytextfeaturestest featurestest.cpp)
+target_link_libraries(copytextfeaturestest PRIVATE copytextoverlay Qt6::Test)
+add_test(NAME copytext-features COMMAND copytextfeaturestest)
+set_tests_properties(copytext-features PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 60)
+
 find_program(DBUS_RUN_SESSION dbus-run-session)
 if(DBUS_RUN_SESSION)
     add_executable(copytextcapturetest capturetest.cpp fakekwin.h)
