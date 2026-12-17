@@ -26,5 +26,36 @@ if [ "$root" = 0 ]; then
   for good in 50 55 79 80 95 99 100; do expect 77 set "$good"; done
 fi
 expect 64 set
+
+# Poisoned PATH: helper must pin PATH to trusted system directories before invoking external commands.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/id" <<'EOF'
+#!/bin/sh
+printf 'id\n' >>"$POISON_MARK"
+echo 1000
+EOF
+cat >"$tmp/bin/head" <<'EOF'
+#!/bin/sh
+printf 'head\n' >>"$POISON_MARK"
+exit 0
+EOF
+chmod +x "$tmp/bin/id" "$tmp/bin/head"
+mark=$tmp/poison.log
+PATH="$tmp/bin:$PATH" POISON_MARK="$mark" bash "$helper" get >/dev/null 2>&1 || true
+if [ "$root" = 0 ]; then
+  rc=0
+  PATH="$tmp/bin:$PATH" POISON_MARK="$mark" bash "$helper" set 80 >/dev/null 2>&1 || rc=$?
+  if [ "$rc" != 77 ]; then
+    echo "args_test: poisoned PATH 'set 80' exited $rc, expected 77" >&2
+    fail=1
+  fi
+fi
+if [ -e "$mark" ]; then
+  echo "args_test: helper invoked poisoned PATH command(s): $(tr '\n' ' ' <"$mark")" >&2
+  fail=1
+fi
+
 [ "$fail" = 0 ] && echo "charge-limit args: ok$([ "$root" = 0 ] || echo ' (as root: the rejected values only)')"
 exit "$fail"

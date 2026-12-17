@@ -9,7 +9,7 @@ never shortened unless the user asks for it.
 Status: built, tested offline (`packages/powerfx/tests`) and on the ThinkPad in private sessions
 (o1pw-tiers2, o1pw-unit2 under a real `systemd --user`, o1pw-idle3 with the CARD-1 system card), see
 "Verification". The POWER-1 acceptance is met. Not installed or enabled anywhere: DEVICE-1 installs
-and enables it. Last edited 2026-09-30.
+and enables it. Last edited 2026-12-16.
 
 ## Tiers
 
@@ -91,7 +91,10 @@ switched in its files; checked against the manager's environment in o1pw-unit2);
 found in `/usr/lib/plasma-fusion`);
 `KillMode=mixed` (SIGTERM to the script only: it finishes a change in progress, then stops its
 monitors); `Restart=on-failure`, `RestartSec=5`; `Slice=background.slice`, `Nice=10`,
-`MemoryMax=32M`, `NoNewPrivileges=yes`, `SyslogIdentifier=plasma-fusion-powerfx`.
+`MemoryMax=32M`, `SyslogIdentifier=plasma-fusion-powerfx`; and unprivileged user-unit hardening
+without a user namespace (`NoNewPrivileges=yes`, `LockPersonality=yes`, `RestrictRealtime=yes`,
+`RestrictSUIDSGID=yes`, `RestrictNamespaces=yes`, `SystemCallArchitectures=native`,
+`SystemCallFilter=@system-service`, `RestrictAddressFamilies=AF_UNIX`, `UMask=0077`).
 
 ## How it works
 
@@ -135,8 +138,10 @@ monitors); `Restart=on-failure`, `RestartSec=5`; `Slice=background.slice`, `Nice
 - **Journal.** One line per tier change, `logger -t plasma-fusion-powerfx`, for example
   `tier critical (on battery, 8 %, warning level 1, profile balanced): blur off, 7 widget setting(s)`,
   and one when plasmashell came back and something had to be set.
-- **Concurrency.** Every change holds `flock` on `$XDG_RUNTIME_DIR/plasma-fusion-powerfx-$UID.lock`;
-  the running service compares with the stored state, so a manual `--apply` is followed too.
+- **Concurrency.** Every change holds `flock` on `$XDG_RUNTIME_DIR/plasma-fusion-powerfx-$UID.lock`,
+  falling back when `XDG_RUNTIME_DIR` is unset or unwritable to a private `0700` directory under
+  `${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion/` (never world-writable `/tmp`); the running
+  service compares with the stored state, so a manual `--apply` is followed too.
 
 ## State in plasmafusionrc `[Power]` (written by the service, and the two page keys by the settings module)
 

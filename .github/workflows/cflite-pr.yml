@@ -21,6 +21,7 @@ on:
       - "fuzz/**"
       - "packages/appicons/plasma-fusion-app-icons"
       - "packages/keyboard/plasma-fusion-keyboard-keys"
+      - "packages/portal-login/plasma-fusion-portal-login"
       - "tools/device/previous-theme.py"
 
 permissions:

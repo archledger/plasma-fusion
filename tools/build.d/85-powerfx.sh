@@ -31,7 +31,10 @@ if command -v shellcheck >/dev/null 2>&1; then
 fi
 for line in 'ExecStart=plasma-fusion-powerfx' 'ExecStopPost=-plasma-fusion-powerfx --apply full' \
   'ExecSearchPath=%h/.local/libexec/plasma-fusion:/usr/local/libexec/plasma-fusion:/usr/libexec/plasma-fusion:/usr/lib/plasma-fusion:/run/current-system/sw/libexec/plasma-fusion' \
-  'PartOf=graphical-session.target' 'WantedBy=graphical-session.target'; do
+  'PartOf=graphical-session.target' 'WantedBy=graphical-session.target' \
+  'NoNewPrivileges=yes' 'LockPersonality=yes' 'RestrictRealtime=yes' 'RestrictSUIDSGID=yes' \
+  'RestrictNamespaces=yes' 'SystemCallArchitectures=native' 'SystemCallFilter=@system-service' \
+  'RestrictAddressFamilies=AF_UNIX' 'UMask=0077'; do
   grep -qxF "$line" "$UNIT" || { echo "powerfx: $UNIT lacks '$line'" >&2; exit 1; }
 done
 grep -q "<<'JS'\$" "$SCRIPT" && grep -qx 'JS' "$SCRIPT" || { echo "powerfx: widget script not found" >&2; exit 1; }

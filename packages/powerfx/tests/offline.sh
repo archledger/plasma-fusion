@@ -185,6 +185,25 @@ assert all((k[2], v) in (("powerTier", "0"), ("magnify", "true"), ("glass", "ful
 ' "$W/layout.orig.json" "$W/layout.json"
 check "full: only Tier, ShellTier, ShellLighter left in [Power]" bash -c "[ \"\$(sed -n '/^\[Power\]/,/^\[/p' $(printf %q "$W/home/.config/plasmafusionrc") | grep -c =)\" = 3 ]"
 
+# ---- unset XDG_RUNTIME_DIR lock-file fallback ----
+tmp_lock=/tmp/plasma-fusion-powerfx-$UID.lock
+had_tmp_lock=0
+[ -e "$tmp_lock" ] && had_tmp_lock=1
+E_NORUN=(env -i HOME="$W/home" XDG_CONFIG_HOME="$W/home/.config" LANG=C.UTF-8
+  PATH="$W/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS="$SES" DBUS_SYSTEM_BUS_ADDRESS="$SYS" QT_QPA_PLATFORM=offscreen)
+"${E_NORUN[@]}" bash "$SCRIPT" --apply full 2>>"$W/stderr.log"; rc=$?
+check "unset XDG_RUNTIME_DIR: --apply full exits 0" [ "$rc" = 0 ]
+state_lock_dir=$W/home/.local/state/plasma-fusion
+check "unset XDG_RUNTIME_DIR: lock uses private 0700 ~/.local/state/plasma-fusion" \
+  bash -c '[ -f "$0" ] && [ "$(stat -c %a "$1")" = 700 ]' "$state_lock_dir/plasma-fusion-powerfx-$UID.lock" "$state_lock_dir"
+if [ "$had_tmp_lock" = 0 ]; then
+  check "unset XDG_RUNTIME_DIR: no lock file created in /tmp" [ ! -e "$tmp_lock" ]
+fi
+"${E_NORUN[@]}" XDG_STATE_HOME="$W/xdg-state" bash "$SCRIPT" --apply full 2>>"$W/stderr.log"; rc=$?
+xdg_lock_dir=$W/xdg-state/plasma-fusion
+check "unset XDG_RUNTIME_DIR with XDG_STATE_HOME: lock uses private 0700 state dir" \
+  bash -c '[ "$2" = 0 ] && [ -f "$0" ] && [ "$(stat -c %a "$1")" = 700 ]' "$xdg_lock_dir/plasma-fusion-powerfx-$UID.lock" "$xdg_lock_dir" "$rc"
+
 # ---- options ----
 kwc --file plasmafusionrc --group Power --key LighterOnCritical false
 pfx --apply critical 2>>"$W/stderr.log"

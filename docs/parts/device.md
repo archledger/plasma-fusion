@@ -281,9 +281,10 @@ with a space, not used for one with a `$` or a `%`, `spectacle --region` without
 written again); a loaded 0.5.0 component made again with the user's key kept and no change recorded,
 and no reload on a second run; quick settings' command run as Plasma's executable source runs it
 (the helper, else `spectacle --region`; its places and their order against `HELPER_DIRS`).
-`packages/copytext/tests/helper-unit.sh` (CI, 32 checks) runs the helper itself with a PATH of
+`packages/copytext/tests/helper-unit.sh` (CI) runs the helper itself with a PATH of
 stand-ins (Spectacle, Tesseract, kreadconfig6, busctl, wl-copy): the capture's arguments and its
-directory, the text Klipper gets, the notifications, nothing left behind, Esc, Spectacle open, a
+directory, private `0700` state-directory lock fallback when `XDG_RUNTIME_DIR` is unset (no `/tmp`
+lock), the text Klipper gets, the notifications, nothing left behind, Esc, Spectacle open, a
 second press, the language choice, no language data, no `tesseract` command, no text, Tesseract
 failing, text that starts with a dash or holds markup, a long line cut in characters, wl-copy
 (without the helper's lock: it stays to serve the clipboard), no clipboard, the overlay on the bus

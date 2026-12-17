@@ -15,22 +15,22 @@ sources, excluding `tests/`). For the full threat model and known gaps, see
 
 ## Critical-path code inventory
 
-### Tier 1 — Root, `sudo`, polkit, and early boot (8,978 lines)
+### Tier 1 — Root, `sudo`, polkit, and early boot (9,005 lines)
 
 | Component | Path | Lines | Runs as |
 |---|---|---|---|
-| Release installer (+ inline `ns-chroot.c` at L1210–1324, 115 L) | `scripts/install.sh` | 3,306 | User -> `sudo` for packages/repos; userns for Arch chroot |
+| Release installer (+ inline `ns-chroot.c` at L1206–1320, 115 L) | `scripts/install.sh` | 3,316 | User -> `sudo` for packages/repos; userns for Arch chroot |
 | Arch full-profile atomic `libalpm` restore & uninstall helper | `tools/system/arch-full-restore.c` | 2,947 | `root` (compiled on host during Arch `--full-restore` / full `uninstall`) |
-| Charge-limit helper + polkit policy | `packages/power/charge-limit/plasma-fusion-charge-limit`<br>`packages/power/charge-limit/org.plasmafusion.charge-limit.policy` | 85<br>21 | `root` via `pkexec` (`org.plasmafusion.charge-limit`) |
+| Charge-limit helper + polkit policy | `packages/power/charge-limit/plasma-fusion-charge-limit`<br>`packages/power/charge-limit/org.plasmafusion.charge-limit.policy` | 102<br>21 | `root` via `pkexec` (`org.plasmafusion.charge-limit`) |
 | Login greeter apply / restore | `tools/system/greeter-apply.sh`<br>`tools/system/greeter-restore.sh` | 1,164<br>547 | `root` (drops to `plasmalogin` / file owner via `setpriv`) |
 | Plymouth boot splash install / uninstall | `tools/system/plymouth-install.sh`<br>`tools/system/plymouth-uninstall.sh` | 504<br>304 | `root` (install time); Plymouth early boot |
 | Arch AUR pacman rebuild-notice hook | `packaging/arch/plasma-fusion-rebuild` | 100 | `root` (`libalpm` post-transaction, read-only print) |
 
-### Tier 2 — Compositor, greeter, restricted D-Bus, and in-process C++ (35,250 lines)
+### Tier 2 — Compositor, greeter, restricted D-Bus, and in-process C++ (35,254 lines)
 
 | Component | Path | C/C++ | QML/JS | Other | Context |
 |---|---|---|---|---|---|
-| Copy-text selection overlay + OCR helper | `packages/copytext-cpp/src/`<br>`packages/copytext/plasma-fusion-copytext` | 512 | 170 | 160 (Py) | Restricted `org.kde.KWin.ScreenShot2` D-Bus interface |
+| Copy-text selection overlay + OCR helper | `packages/copytext-cpp/src/`<br>`packages/copytext/plasma-fusion-copytext` | 512 | 170 | 164 (Py) | Restricted `org.kde.KWin.ScreenShot2` D-Bus interface |
 | KDecoration3 window decoration | `packages/decoration-cpp/src/` | 2,818 | 0 | — | In-process inside `kwin_wayland` |
 | Tablet navigation KWin effect | `packages/navigation-cpp/src/` | 2,635 | 1,971 | — | In-process inside `kwin_wayland` |
 | Qt 6 widget style plugin (`PlasmaFusion`) | `packages/style-cpp/src/` | 4,298 | 0 | — | In-process inside **every Qt 6 app** |
@@ -45,14 +45,14 @@ sources, excluding `tests/`). For the full threat model and known gaps, see
 applet tracked in `packages/notifications-cpp/UPSTREAM-FILES`; the Plasma Fusion delta is the
 banner keyboard triage, version gate, and `gate/` wrapper.)*
 
-### Tier 3 — Network, login gate, user services, and shell callers (4,670 lines + 11 QML files)
+### Tier 3 — Network, login gate, user services, and shell callers (4,701 lines + 11 QML files)
 
 | Component | Path | Lines | Exposure |
 |---|---|---|---|
-| Captive-portal sign-in resolver | `packages/portal-login/plasma-fusion-portal-login` | 1,092 | Hostile Wi-Fi DHCP/HTTP/HTML/JS/JSON/gzip (click-initiated only) |
+| Captive-portal sign-in resolver | `packages/portal-login/plasma-fusion-portal-login` | 1,115 | Hostile Wi-Fi DHCP/HTTP/HTML/JS/JSON/gzip (click-initiated only; ClusterFuzzLite fuzzed) |
 | Pre-desktop login compatibility gate | `tools/device/gate/plasma-fusion-gate.sh` | 2,275 | Runs before KWin/plasmashell on every login (`timeout -k 1 4`, always exits 0) |
 | Familiar app icons daemon | `packages/appicons/plasma-fusion-app-icons` | 705 | Reads third-party `.desktop` files and renders untrusted SVGs |
-| Power tiers daemon | `packages/powerfx/plasma-fusion-powerfx` | 598 | Listens to UPower / power-profiles-daemon D-Bus signals |
+| Power tiers daemon | `packages/powerfx/plasma-fusion-powerfx` | 606 | Listens to UPower / power-profiles-daemon D-Bus signals |
 | Weather card | `packages/plasmoids/org.plasmafusion.weathercard/` | — | Opt-in Plasma `weather` data engine (`>= 10 min` polling, `isSafeSource`) |
 | `plasma5support` `executable` callers | 11 QML files (`dock`, `quicksettings`, `pen`, `meters`, `systemcard`, `livechips`, `desktop`, `plasmafusion-snap`) | — | Shell command lines built from widget state |
 
@@ -62,16 +62,19 @@ banner keyboard triage, version gate, and `gate/` wrapper.)*
 
 Start with the code that actually runs as `root` on a user's machine.
 
-1. **Charge-limit helper and polkit policy (106 lines total — read every line):**
+1. **Charge-limit helper and polkit policy (123 lines total — read every line):**
    - `packages/power/charge-limit/org.plasmafusion.charge-limit.policy`
    - `packages/power/charge-limit/plasma-fusion-charge-limit`
    - Verify: `exec.path` points only to the single helper; `allow_inactive=no` and `allow_any=no`;
-     input is validated against `^(5[0-9]|[6-9][0-9]|100)$` before root writes; only internal
-     battery `charge_control_*_threshold` sysfs nodes are touched.
+     `PATH` is pinned to trusted system directories; input is validated against
+     `^(5[0-9]|[6-9][0-9]|100)$` before root writes; only internal battery
+     `charge_control_*_threshold` sysfs nodes are touched.
 2. **Installer verification and elevation paths (`scripts/install.sh`):**
    - Inspect pinned key constants (`KEY_FP`, `ARCH_KEY_FP`), `SHA256SUMS.asc` verification
      (`gpg --batch --status-fd 1 --verify`), the Arch `PKGBUILD` validation checks in the
-     `--full-restore` path, and the inline 115-line `ns-chroot.c` helper (lines 1210–1324).
+     `--full-restore` path, the inline 115-line `ns-chroot.c` helper (lines 1206–1320), and the
+     hardened `gcc` flags (`-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-strong
+     -fstack-clash-protection -fPIE -pie -Wl,-z,relro,-z,now`).
    - Check where `sudo` is called and confirm `--dry-run` exits before any mutation:
      ```bash
      grep -nE '\$SUDO|sudo |KEY_FP|VALIDSIG|CLONE_NEW' scripts/install.sh
@@ -110,12 +113,13 @@ Start with the code that actually runs as `root` on a user's machine.
 
 ## Minutes 15–30: Untrusted network, third-party inputs, shell exec, and CI (Tier 3)
 
-8. **Captive-portal client (`packages/portal-login/plasma-fusion-portal-login`, 1,092 L):**
+8. **Captive-portal client (`packages/portal-login/plasma-fusion-portal-login`, 1,115 L):**
    - Audit URL allowlisting (`http://`/`https://`, strict TLS on CAPPORT, credential/control-char/
      loopback/HSTS rejection), socket timeout (4 s), response cap (64 KiB), `allow_redirects=False`,
      zero cookies, and confirm it is only invoked on user click from `PortalLogin.qml`.
-   - Note: `plasma-fusion-portal-login` is not yet in ClusterFuzzLite — worth extra manual focus on
-     its HTML/JS/JSON/gzip parsing functions.
+   - Fuzz coverage: exercised by `fuzz/portal_login_fuzzer.py` (with `fuzz/portal_login_fuzzer.dict`
+     and `fuzz/corpus/portal_login_fuzzer/`, wired into `.github/workflows/cflite-pr.yml` and
+     replayed in `packages/portal-login/tests/portal_login_test.py`).
 9. **Login gate (`tools/device/gate/plasma-fusion-gate.sh`) and user services:**
    - Confirm `plasma-fusion-gate.sh` never calls GUI/D-Bus/systemd during `login`, uses atomic
      same-directory renames, and always exits 0 under its 4 s timeout wrapper.

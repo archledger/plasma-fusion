@@ -52,7 +52,12 @@ PATH=${PATH:+$PATH:}/usr/local/bin:/usr/bin:/bin:/run/current-system/sw/bin:/run
 ME=plasma-fusion-powerfx
 CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 RCFILE=$CONFIG_HOME/plasmafusionrc
-LOCKFILE=${XDG_RUNTIME_DIR:-/tmp}/$ME-$UID.lock
+# Never fall back to world-writable /tmp for a predictable lock path when XDG_RUNTIME_DIR is unset.
+LOCKDIR=${XDG_RUNTIME_DIR:-}
+if [ -z "$LOCKDIR" ] || [ ! -d "$LOCKDIR" ] || [ ! -w "$LOCKDIR" ]; then
+  LOCKDIR=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
+fi
+LOCKFILE=$LOCKDIR/$ME-$UID.lock
 CRITICAL_PERCENT=10
 SAVER_PERCENT=20
 CRITICAL_WARNING_LEVEL=4          # UPower DisplayDevice WarningLevel: 3 low, 4 critical, 5 action
@@ -280,6 +285,9 @@ read_flags() {
 tier_index() { case $1 in saver) R=1 ;; critical) R=2 ;; *) R=0 ;; esac; }
 
 lock() {
+  if [ ! -d "$LOCKDIR" ]; then
+    (umask 077 && mkdir -p -- "$LOCKDIR") || return 1
+  fi
   exec {LOCKFD}>>"$LOCKFILE" || return 1
   flock -w 30 "$LOCKFD" || { exec {LOCKFD}>&-; return 1; }
 }

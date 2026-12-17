@@ -108,7 +108,10 @@ removes the familiar icons. fusion-restore.sh stops the service and runs `remove
 
 ## Checks
 
-`tools/build.d/89-app-icons.sh`: compile, the unit's key lines, `packages/appicons/tests/designed_test.py`
+`tools/build.d/89-app-icons.sh`: compile, the unit's key lines and hardening directives
+(`NoNewPrivileges=yes`, `LockPersonality=yes`, `RestrictRealtime=yes`, `RestrictSUIDSGID=yes`,
+`RestrictNamespaces=yes`, `SystemCallArchitectures=native`, `SystemCallFilter=@system-service`,
+`RestrictAddressFamilies=AF_UNIX`, `UMask=0077`), `packages/appicons/tests/designed_test.py`
 (a designed name gets no familiar icon; a file-path icon, a generic Breeze name and a name the theme
 hands back get a per-app tile only; dropping a familiar icon puts the theme's link back, keeps a link that replaced it since, and
 the backup is the newest file; standard library only),

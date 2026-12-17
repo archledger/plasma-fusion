@@ -289,6 +289,28 @@ rc=0; run_helper FAKE_KLIPPER=0 || rc=$?
 [ "$rc" = 1 ] && case $(calls Notify) in "Could not copy the text|"*) true ;; *) false ;; esac &&
   ok "no Klipper and no wl-copy: a notification says the text was not copied" || bad "no clipboard: exit $rc, $(calls Notify)"
 
+# 1k. Unset XDG_RUNTIME_DIR: lock and scratch stay in a private 0700 state dir, never /tmp or TMPDIR.
+setup_case noruntime
+mkdir -p "$CASE/tmp-trap"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" TMPDIR="$CASE/tmp-trap" T="$CASE" \
+  FAKE_LANGS="eng osd" /bin/bash "$HELPER" >>"$CASE/out" 2>&1 || rc=$?
+state_dir=$CASE/home/.local/state/plasma-fusion
+[ "$rc" = 0 ] && [ ! -e "$CASE/tmp-trap/plasma-fusion-copytext.lock" ] && [ -e "$state_dir/plasma-fusion-copytext.lock" ] &&
+  [ "$(stat -c %a "$state_dir")" = 700 ] &&
+  ok "without XDG_RUNTIME_DIR: lock uses private 0700 ~/.local/state/plasma-fusion, not TMPDIR" ||
+  bad "without XDG_RUNTIME_DIR: exit $rc, trap=$(ls -A "$CASE/tmp-trap" 2>/dev/null), state_dir=$(stat -c %a "$state_dir" 2>/dev/null || echo missing)"
+setup_case noruntime-xdg
+mkdir -p "$CASE/tmp-trap"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_STATE_HOME="$CASE/xdg-state" TMPDIR="$CASE/tmp-trap" T="$CASE" \
+  FAKE_LANGS="eng osd" /bin/bash "$HELPER" >>"$CASE/out" 2>&1 || rc=$?
+state_dir=$CASE/xdg-state/plasma-fusion
+[ "$rc" = 0 ] && [ ! -e "$CASE/tmp-trap/plasma-fusion-copytext.lock" ] && [ -e "$state_dir/plasma-fusion-copytext.lock" ] &&
+  [ "$(stat -c %a "$state_dir")" = 700 ] &&
+  ok "without XDG_RUNTIME_DIR with XDG_STATE_HOME: lock uses private 0700 state dir" ||
+  bad "without XDG_RUNTIME_DIR (XDG_STATE_HOME): exit $rc, trap=$(ls -A "$CASE/tmp-trap" 2>/dev/null), state_dir=$(stat -c %a "$state_dir" 2>/dev/null || echo missing)"
+
 # 2. A private session bus, the real busctl: Klipper and the notification server take the calls.
 bus_case() { # NAME [--no-klipper]: the helper on a private bus; LOG has the services' calls.
   # BUS_TEXT: what Tesseract "reads" instead of the default.

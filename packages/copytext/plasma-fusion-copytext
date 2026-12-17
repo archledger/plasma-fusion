@@ -56,7 +56,11 @@ markup() {
 }
 
 run=${XDG_RUNTIME_DIR:-}
-[ -n "$run" ] && [ -d "$run" ] && [ -w "$run" ] || run=${TMPDIR:-/tmp}
+if [ -z "$run" ] || [ ! -d "$run" ] || [ ! -w "$run" ]; then
+  # Never fall back to world-writable /tmp for a predictable lock path or capture scratch dir.
+  run=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
+  (umask 077 && mkdir -p -- "$run")
+fi
 
 # --image FILE: the area is already chosen (Plasma Fusion's own overlay saved it): read, copy, say.
 image=

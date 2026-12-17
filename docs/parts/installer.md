@@ -282,7 +282,10 @@ pre-consent and Plasma-stopped boundary:
 - **Single `libalpm` transaction (`tools/system/arch-full-restore.c`):** compiled on demand against
   the host's `/usr/include` and `/usr/lib` (`cc`/`gcc` on the host, or `gcc --sysroot=/host` inside
   the chroot — using `$CHROOT/var/cache/pacman/pkg/` when bootstrapping a minimal compiler chroot —
-  with host headers and libraries bind-mounted read-only; source read from
+  with host headers and libraries bind-mounted read-only and hardened compiler flags
+  `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-strong -fstack-clash-protection -fPIE
+  -pie -Wl,-z,relro,-z,now`, also applied to inline `ns-chroot.c` builds and verified across all
+  five `gcc` paths in `tools/tests/installer/run.sh`; source read from
   `/usr/share/plasma-fusion/tools/system/arch-full-restore.c` or the signed release asset).
   `pgrep` is required (failing closed with exit 3 if missing or if process inspection fails); if
   Plasma is running on another VT, `arch_stop_plasma` stops display managers (`getty@tty1.service`

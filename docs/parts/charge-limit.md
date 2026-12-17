@@ -31,7 +31,10 @@ below); lowering writes the start first and raising the stop first, so start sta
 The tile runs it with `pkexec`. PowerDevil's own setter needs an administrator password
 (`auth_admin_keep`); the Plasma Fusion action allows the user at the computer (active local session)
 without one, like a phone's or a laptop vendor's battery setting, and only for this helper and these
-two values. A remote or inactive session is refused.
+two values. A remote or inactive session is refused. Because the helper runs as root, it pins
+`PATH` to `/usr/sbin:/usr/bin:/sbin:/bin` at startup (preserving only immutable `/nix/store/*/bin`
+and `/run/current-system/sw/bin` entries when run from a NixOS store wrapper) before invoking any
+external command.
 
 ## Quick settings
 
@@ -55,6 +58,10 @@ names TLP's configuration. Change the limit in TLP's configuration instead. Olde
 extra line.
 
 ## Tests
+
+Offline: `packages/power/charge-limit/tests/args_test.sh` (also run by `tools/build.d/87-charge-limit.sh`)
+checks invalid `END` rejection (exit 64), non-root refusal (exit 77) and immunity to a poisoned
+caller `PATH`.
 
 Laptop (UX5406S, ASUS): `get` prints `85 -1` (an existing limit, no start threshold) and, since the
 TLP check (2026-10-02; TLP 1.10.2 with STOP_CHARGE_THRESH_BAT0=85 in /etc/tlp.d/01-charge-limit.conf),

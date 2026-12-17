@@ -218,6 +218,11 @@ def validate_url(
         close = netloc.find("]")
         if close < 2:
             return None
+        try:
+            if not isinstance(ipaddress.ip_address(netloc[1:close]), ipaddress.IPv6Address):
+                return None
+        except ValueError:
+            return None
         tail = netloc[close + 1:]
         if tail:
             if not tail.startswith(":"):
@@ -614,6 +619,45 @@ def is_online_response(status, headers, body_bytes):
     return text in ONLINE_EXACT_BODIES
 
 
+def decode_gzip_bounded(raw_body, *, truncated_by_cap=False, max_bytes=MAX_BODY_BYTES):
+    """Decompress a single or multi-member gzip body with a strict output cap.
+
+    fuzz/portal_login_fuzzer.py exercises this helper on arbitrary bytes alongside validate_url,
+    extract_html_redirects, _tokenize_js and parse_capport_response.
+    """
+    if not raw_body or max_bytes <= 0:
+        return b""
+    try:
+        remaining_raw = bytes(raw_body)
+        out_parts = []
+        out_len = 0
+        while remaining_raw:
+            decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            budget = (max_bytes + 1) - out_len
+            piece = decompressor.decompress(remaining_raw, budget)
+            out_parts.append(piece)
+            out_len += len(piece)
+            if out_len > max_bytes or decompressor.unconsumed_tail:
+                break
+            if truncated_by_cap:
+                break
+            flushed = decompressor.flush()
+            if flushed:
+                out_parts.append(flushed)
+                out_len += len(flushed)
+                if out_len > max_bytes:
+                    break
+            if not decompressor.eof:
+                raise http.client.IncompleteRead(b"".join(out_parts))
+            next_raw = decompressor.unused_data
+            if len(next_raw) >= len(remaining_raw):
+                raise http.client.HTTPException("Invalid gzip response")
+            remaining_raw = next_raw
+        return b"".join(out_parts)[:max_bytes]
+    except zlib.error as exc:
+        raise http.client.HTTPException("Invalid gzip response") from exc
+
+
 def _remaining_timeout(deadline):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -688,35 +732,7 @@ def _http_get(url, *, timeout=None, deadline=None, accept=None, ssl_context=None
                 truncated_by_cap = True
         body = b"".join(body_parts)[:MAX_BODY_BYTES]
         if resp_headers.get("content-encoding", "").strip().lower() == "gzip" and body:
-            try:
-                remaining_raw = body
-                out_parts = []
-                out_len = 0
-                while remaining_raw:
-                    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
-                    budget = (MAX_BODY_BYTES + 1) - out_len
-                    piece = decompressor.decompress(remaining_raw, budget)
-                    out_parts.append(piece)
-                    out_len += len(piece)
-                    if out_len > MAX_BODY_BYTES or decompressor.unconsumed_tail:
-                        break
-                    if truncated_by_cap:
-                        break
-                    flushed = decompressor.flush()
-                    if flushed:
-                        out_parts.append(flushed)
-                        out_len += len(flushed)
-                        if out_len > MAX_BODY_BYTES:
-                            break
-                    if not decompressor.eof:
-                        raise http.client.IncompleteRead(b"".join(out_parts))
-                    next_raw = decompressor.unused_data
-                    if len(next_raw) >= len(remaining_raw):
-                        raise http.client.HTTPException("Invalid gzip response")
-                    remaining_raw = next_raw
-                body = b"".join(out_parts)[:MAX_BODY_BYTES]
-            except zlib.error as exc:
-                raise http.client.HTTPException("Invalid gzip response") from exc
+            body = decode_gzip_bounded(body, truncated_by_cap=truncated_by_cap, max_bytes=MAX_BODY_BYTES)
         return resp.status, resp_headers, body
     finally:
         if resp is not None:
@@ -816,6 +832,34 @@ def _read_nm_metadata(deadline=None):
     return probe_uri, capport_uris
 
 
+def parse_capport_response(body, *, allow_loopback=False):
+    """Parse and validate an RFC 8908 CAPPORT JSON body. Returns result dict or None."""
+    if not body or not isinstance(body, (bytes, bytearray)) or len(body) > MAX_BODY_BYTES:
+        return None
+    try:
+        payload = json.loads(bytes(body).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    captive = payload.get("captive")
+    if not isinstance(captive, bool):
+        return None
+    if captive is False:
+        return {"status": "online", "source": "capport"}
+    portal_url = payload.get("user-portal-url")
+    valid_portal = validate_url(
+        portal_url,
+        require_https=True,
+        reject_hsts_http=True,
+        reject_https_probe=True,
+        allow_loopback=allow_loopback,
+    )
+    if valid_portal is None:
+        return None
+    return {"status": "open", "url": valid_portal, "source": "capport"}
+
+
 def _resolve_capport(capport_uri, *, deadline, allow_loopback=False, ssl_context=None):
     """Query an RFC 8908 Captive Portal API endpoint. Returns result dict or None to fall back."""
     if not capport_uri or capport_uri.strip().lower() == CAPPORT_UNRESTRICTED_URN:
@@ -840,28 +884,7 @@ def _resolve_capport(capport_uri, *, deadline, allow_loopback=False, ssl_context
         return None
     if status != 200 or not body:
         return None
-    try:
-        payload = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
-        return None
-    if not isinstance(payload, dict):
-        return None
-    captive = payload.get("captive")
-    if not isinstance(captive, bool):
-        return None
-    if captive is False:
-        return {"status": "online", "source": "capport"}
-    portal_url = payload.get("user-portal-url")
-    valid_portal = validate_url(
-        portal_url,
-        require_https=True,
-        reject_hsts_http=True,
-        reject_https_probe=True,
-        allow_loopback=allow_loopback,
-    )
-    if valid_portal is None:
-        return None
-    return {"status": "open", "url": valid_portal, "source": "capport"}
+    return parse_capport_response(body, allow_loopback=allow_loopback)
 
 
 def _is_hsts_or_probe_target(url, *, allow_loopback=False):
