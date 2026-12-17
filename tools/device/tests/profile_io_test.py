@@ -828,6 +828,189 @@ class OfflineProfileIoTests(unittest.TestCase):
         with open(icon_out, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["settings"]["iconSize"], 3)
 
+    def test_snapshot_abort_pair_fallback_collision_and_partial_preset_rollback(self):
+        import hashlib
+        import importlib.util
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("pf_profile_io_r3", PROFILE_IO)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        cfg = self.env["XDG_CONFIG_HOME"]
+        data = self.env["XDG_DATA_HOME"]
+        env_patch = {
+            "XDG_CONFIG_HOME": cfg,
+            "XDG_DATA_HOME": data,
+            "XDG_DATA_DIRS": os.path.join(self.pkg, "share"),
+            "HOME": self.env["HOME"],
+            "PATH": self.env["PATH"],
+        }
+
+        # 1. import_layout aborts before PHASE="remove" when QS snapshot fails, returns invalid JSON,
+        #    or omits a boolean "found" flag; valid {"found": false} proceeds normally.
+        lnf_layouts = os.path.join(
+            self.pkg, "share", "plasma", "look-and-feel",
+            "org.plasmafusion.dark.desktop", "contents", "layouts",
+        )
+        os.makedirs(lnf_layouts, exist_ok=True)
+        with open(os.path.join(lnf_layouts, "import-layout.js"), "w", encoding="utf-8") as f:
+            f.write('print(JSON.stringify({panels: 1}));\n')
+        sample_layout = {"version": 1, "screens": 1, "panels": []}
+
+        for bad_snap in ((False, "dbus timeout"), (True, "{not-json"), (True, '{"ok": true}'), (True, '{"found": "yes"}')):
+            calls = []
+
+            def fake_eval(script, _snap=bad_snap, _calls=calls):
+                _calls.append(script)
+                if script == mod._WIDGETS_SCRIPT:
+                    return True, '{"ids": [], "widgets": {}}'
+                if script == mod._QS_READ_SCRIPT:
+                    return _snap
+                raise AssertionError("panel removal or add must not execute when QS snapshot fails")
+
+            with mock.patch.dict(os.environ, env_patch, clear=False), \
+                    mock.patch.object(mod, "plasmashell_eval", side_effect=fake_eval), \
+                    mock.patch.object(mod, "find_layout_script", return_value=os.path.join(lnf_layouts, "import-layout.js")):
+                ok, notes = mod.import_layout(sample_layout, online=True)
+            self.assertFalse(ok)
+            self.assertTrue(any("left unchanged" in n for n in notes), notes)
+            self.assertEqual(len(calls), 2)
+
+        # Valid {"found": false} proceeds cleanly through remove and add.
+        ok_calls = []
+
+        def fake_eval_ok(script):
+            ok_calls.append(script)
+            if script == mod._WIDGETS_SCRIPT:
+                return True, '{"ids": [], "widgets": {}}'
+            if script == mod._QS_READ_SCRIPT:
+                return True, '{"found": false}'
+            if 'PHASE = "remove"' in script:
+                return True, '{"removed": 0}'
+            if 'PHASE = "add"' in script:
+                return True, '{"panels": 1, "notInstalled": [], "leftOut": 0, "keys": []}'
+            return True, '{}'
+
+        with mock.patch.dict(os.environ, env_patch, clear=False), \
+                mock.patch.object(mod, "plasmashell_eval", side_effect=fake_eval_ok), \
+                mock.patch.object(mod, "find_layout_script", return_value=os.path.join(lnf_layouts, "import-layout.js")), \
+                mock.patch.object(mod.time, "sleep"):
+            ok, _notes = mod.import_layout(sample_layout, online=True)
+        self.assertTrue(ok)
+        self.assertTrue(any('PHASE = "remove"' in c for c in ok_calls))
+        self.assertTrue(any('PHASE = "add"' in c for c in ok_calls))
+
+        # 2. Fallback app-pair hash filename collision preserves swapped local pair and remaps IDs.
+        apps_dir = os.path.join(data, "applications")
+        os.makedirs(apps_dir, exist_ok=True)
+        digest = hashlib.sha256(b"org.kde.konsole.desktop\0org.kde.dolphin.desktop").hexdigest()[:12]
+        colliding_name = f"org.plasmafusion.pair-{digest}.desktop"
+        colliding_path = os.path.join(apps_dir, colliding_name)
+        swapped_body = (
+            "[Desktop Entry]\nType=Application\nName=Dolphin · Konsole\n"
+            "X-PlasmaFusion-PairLeft=org.kde.dolphin.desktop\n"
+            "X-PlasmaFusion-PairRight=org.kde.konsole.desktop\n"
+            "X-PlasmaFusion-PairShare=0.6000\n"
+        )
+        with open(colliding_path, "w", encoding="utf-8") as f:
+            f.write(swapped_body)
+
+        with mock.patch.dict(os.environ, env_patch, clear=False):
+            # Case A: import without "id" allocates <digest>2.desktop and preserves swapped pair.
+            written, _notes, remap = mod.import_app_pairs([
+                {"left": "org.kde.konsole.desktop", "right": "org.kde.dolphin.desktop", "share": 0.4},
+            ])
+            self.assertEqual(written, 1)
+            self.assertEqual(remap, {})
+            with open(colliding_path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), swapped_body)
+            alt_name = f"org.plasmafusion.pair-{digest}2.desktop"
+            alt_path = os.path.join(apps_dir, alt_name)
+            self.assertTrue(os.path.exists(alt_path))
+            with open(alt_path, encoding="utf-8") as f:
+                alt_text = f.read()
+            self.assertIn("X-PlasmaFusion-PairLeft=org.kde.konsole.desktop", alt_text)
+            self.assertIn("X-PlasmaFusion-PairRight=org.kde.dolphin.desktop", alt_text)
+
+            # Case B: import with colliding "id" (and no prior (A, B) file) allocates <digest>2 and remaps.
+            os.unlink(alt_path)
+            written2, _notes2, remap2 = mod.import_app_pairs([
+                {"id": colliding_name, "left": "org.kde.konsole.desktop", "right": "org.kde.dolphin.desktop", "share": 0.4},
+            ])
+            self.assertEqual(written2, 1)
+            self.assertEqual(remap2, {colliding_name: alt_name})
+            with open(colliding_path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), swapped_body)
+            self.assertTrue(os.path.exists(alt_path))
+
+        # 3. Partially failed preset switch rolls back mutated actions and keeps full previous ownership
+        #    (including actions that already matched the target key).
+        act_tile = "Plasma Fusion: Tile Workspace"
+        act_master = "Plasma Fusion: Tile Focus Master"
+        act_next = "Plasma Fusion: Tile Focus Next"
+        act_dwindle = "Plasma Fusion: Use Dwindle Layout"
+        vim_tile = mod.preset_key_for_action("vim", act_tile)
+        vim_master = mod.preset_key_for_action("vim", act_master)
+        vim_next = mod.preset_key_for_action("vim", act_next)
+        vim_dwindle = mod.preset_key_for_action("vim", act_dwindle)
+        arr_next = mod.preset_key_for_action("arrows", act_next)
+        # Simulate one action sharing the exact same binding across both presets to test unchanged_prev_owned.
+        patched_specs = tuple(
+            (a, v, v if a == act_dwindle else arr)
+            for (a, v, arr) in mod.TILING_PRESET_SPECS
+        )
+
+        bindings = {
+            act_tile: [vim_tile],
+            act_master: [vim_master],
+            act_next: [vim_next],
+            act_dwindle: [vim_dwindle],
+        }
+        fail_next_arrows = [True]
+
+        def fake_names(comp):
+            return list(bindings.keys()) if comp == "kwin" else []
+
+        def fake_get(comp, act, unsupported=None):
+            return list(bindings.get(act, []))
+
+        def fake_by_key(code):
+            return [("kwin", a) for a, cs in bindings.items() if code in cs]
+
+        def fake_set(comp, act, codes):
+            if fail_next_arrows[0] and act == act_next and codes == [arr_next]:
+                return False
+            bindings[act] = list(codes)
+            return True
+
+        with mock.patch.dict(os.environ, env_patch, clear=False), \
+                mock.patch.object(mod, "TILING_PRESET_SPECS", patched_specs), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", side_effect=fake_names), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=fake_get), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", side_effect=fake_by_key), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=fake_set):
+            mod.write_recorded_tiling_preset("vim", [act_tile, act_master, act_next, act_dwindle])
+            plan = mod.apply_tiling_preset("arrows", require_online=True)
+            self.assertTrue(plan["errors"])
+            # All mutated actions rolled back to their vim keys; failed action kept its vim key.
+            self.assertEqual(bindings[act_tile], [vim_tile])
+            self.assertEqual(bindings[act_master], [vim_master])
+            self.assertEqual(bindings[act_next], [vim_next])
+            self.assertEqual(bindings[act_dwindle], [vim_dwindle])
+            rec_preset, rec_owned = mod.read_recorded_tiling_preset()
+            self.assertEqual(rec_preset, "vim")
+            self.assertEqual(set(rec_owned), {act_tile, act_master, act_next, act_dwindle})
+
+            # Subsequent ordinary clear removes ALL four preset-owned vim keys cleanly.
+            fail_next_arrows[0] = False
+            clear_plan = mod.apply_tiling_preset("off", require_online=True)
+            self.assertEqual(clear_plan["errors"], [])
+            for a in (act_tile, act_master, act_next, act_dwindle):
+                self.assertEqual(bindings[a], [], f"{a} should be cleared after rollback preserved ownership")
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("off", None))
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),

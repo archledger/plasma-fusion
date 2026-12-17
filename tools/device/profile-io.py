@@ -1357,7 +1357,14 @@ def evaluate_tiling_preset(target_preset, force=False, clear_all=False, online=N
         target_code = preset_key_for_action(target_preset, act)
         target_label = preset_key_label_for_action(target_preset, act)
         if not has_unsupported and current == [target_code]:
-            items.append({"action": act, "status": "already", "current": current, "target": [target_code], "label": target_label})
+            items.append({
+                "action": act,
+                "status": "already",
+                "current": current,
+                "target": [target_code],
+                "label": target_label,
+                "owned_now": owned_now,
+            })
             if owned_now:
                 new_owned.append(act)
             continue
@@ -1426,6 +1433,8 @@ def apply_tiling_preset(target_preset, dry_run=False, force=False, clear_all=Fal
 
     offline_table = None if online else _kglobalshortcutsrc_parse()
     applied_owned = []
+    unchanged_prev_owned = []
+    mutated = []
     retained_prev_owned = []
     errors = list(plan.get("errors", []))
     prev_preset = plan["prev_preset"]
@@ -1434,6 +1443,11 @@ def apply_tiling_preset(target_preset, dry_run=False, force=False, clear_all=Fal
         plan["errors"] = errors
         return plan
 
+    def _write_action(act, codes):
+        if online:
+            return kga_set_foreign_shortcut_keys("kwin", act, codes)
+        return _kglobalshortcutsrc_set("kwin", act, codes, offline_table)
+
     for item in plan["items"]:
         act = item["action"]
         st = item["status"]
@@ -1441,8 +1455,9 @@ def apply_tiling_preset(target_preset, dry_run=False, force=False, clear_all=Fal
             if item.get("owned_now") or item.get("previously_tracked"):
                 retained_prev_owned.append(act)
         elif st == "bind":
-            ok = kga_set_foreign_shortcut_keys("kwin", act, item["target"]) if online else _kglobalshortcutsrc_set("kwin", act, item["target"], offline_table)
+            ok = _write_action(act, item["target"])
             if ok:
+                mutated.append((act, list(item["current"]), bool(item.get("owned_now")), item))
                 applied_owned.append(act)
             else:
                 item["status"] = "failed"
@@ -1452,29 +1467,47 @@ def apply_tiling_preset(target_preset, dry_run=False, force=False, clear_all=Fal
         elif st == "already":
             if act in plan["new_owned"]:
                 applied_owned.append(act)
+            if item.get("owned_now"):
+                unchanged_prev_owned.append(act)
         elif st == "clear":
-            ok = kga_set_foreign_shortcut_keys("kwin", act, []) if online else _kglobalshortcutsrc_set("kwin", act, [], offline_table)
+            ok = _write_action(act, [])
             if not ok:
                 item["status"] = "failed"
                 errors.append(f"could not clear shortcut for {act}")
                 if item.get("owned_now"):
                     retained_prev_owned.append(act)
         elif st == "conflict" and item.get("release_old"):
-            ok = kga_set_foreign_shortcut_keys("kwin", act, []) if online else _kglobalshortcutsrc_set("kwin", act, [], offline_table)
-            if not ok:
+            ok = _write_action(act, [])
+            if ok:
+                mutated.append((act, list(item["current"]), True, item))
+            else:
                 item["release_failed"] = True
                 errors.append(f"could not release previous preset shortcut for {act}")
                 retained_prev_owned.append(act)
 
-    plan["errors"] = errors
     if target_preset == "off" and retained_prev_owned:
         # Preserve retryable ownership so a subsequent clear can finish removing surviving keys.
+        plan["errors"] = errors
         plan["new_owned"] = retained_prev_owned
         write_recorded_tiling_preset(prev_preset, retained_prev_owned)
-    elif target_preset != "off" and retained_prev_owned and prev_preset != target_preset and not applied_owned:
-        plan["new_owned"] = retained_prev_owned
-        write_recorded_tiling_preset(prev_preset, retained_prev_owned)
+    elif target_preset != "off" and retained_prev_owned and prev_preset != target_preset:
+        # Partially failed preset switch: roll back mutated actions so previous preset ownership stays intact.
+        restored_owned = list(retained_prev_owned)
+        for act in unchanged_prev_owned:
+            if act not in restored_owned:
+                restored_owned.append(act)
+        for act, prev_codes, was_owned, item in reversed(mutated):
+            if _write_action(act, prev_codes):
+                item["status"] = "rolled_back"
+                if was_owned and act not in restored_owned:
+                    restored_owned.append(act)
+            else:
+                errors.append(f"could not roll back shortcut for {act}")
+        plan["errors"] = errors
+        plan["new_owned"] = restored_owned
+        write_recorded_tiling_preset(prev_preset, restored_owned)
     else:
+        plan["errors"] = errors
         if target_preset != "off" and prev_preset == target_preset:
             for act in retained_prev_owned:
                 if act not in applied_owned:
@@ -1830,7 +1863,12 @@ def import_app_pairs(pairs, dry_run=False):
             dest_name = existing_by_pair.get((left, right))
         if not dest_name:
             digest = hashlib.sha256(f"{left}\0{right}".encode("utf-8")).hexdigest()[:12]
-            dest_name = f"org.plasmafusion.pair-{digest}.desktop"
+            cand = f"org.plasmafusion.pair-{digest}.desktop"
+            suffix = 2
+            while cand in existing_pair_by_name or os.path.lexists(os.path.join(apps_dir, cand)):
+                cand = f"org.plasmafusion.pair-{digest}{suffix}.desktop"
+                suffix += 1
+            dest_name = cand
         dest = os.path.join(apps_dir, dest_name)
         if dry_run:
             existing_by_pair[(left, right)] = dest_name
@@ -2675,22 +2713,26 @@ def import_layout(layout, dry_run=False, online=None, preserve_local_snippets=Tr
     except ValueError:
         before = {}
     # Preserve device-local Quick Settings state (VPN/Bluetooth/airplane, plus snippets on layout-only import).
+    # Abort before removing panels if the snapshot call fails or returns invalid JSON.
     preserved_qs = {}
     ok_qs, qs_out = plasmashell_eval(_QS_READ_SCRIPT)
-    if ok_qs:
-        try:
-            qs_snap = json.loads(qs_out)
-        except ValueError:
-            qs_snap = {}
-        if isinstance(qs_snap, dict) and qs_snap.get("found"):
-            for local_key in ("lastVpnConnection", "lockedA2dpDevices", "airplaneRestore"):
-                val = qs_snap.get(local_key)
-                if isinstance(val, str) and val:
-                    preserved_qs[local_key] = val
-            if preserve_local_snippets:
-                sn_val = qs_snap.get("clipboardSnippets")
-                if isinstance(sn_val, str) and sn_val:
-                    preserved_qs["clipboardSnippets"] = sn_val
+    if not ok_qs:
+        return False, [f"could not snapshot local Quick Settings state before replacing layout ({qs_out}); panels left unchanged"]
+    try:
+        qs_snap = json.loads(qs_out)
+    except ValueError:
+        return False, ["could not parse local Quick Settings state before replacing layout; panels left unchanged"]
+    if not isinstance(qs_snap, dict) or not isinstance(qs_snap.get("found"), bool):
+        return False, ["unexpected Quick Settings snapshot response before replacing layout; panels left unchanged"]
+    if qs_snap.get("found"):
+        for local_key in ("lastVpnConnection", "lockedA2dpDevices", "airplaneRestore"):
+            val = qs_snap.get(local_key)
+            if isinstance(val, str) and val:
+                preserved_qs[local_key] = val
+        if preserve_local_snippets:
+            sn_val = qs_snap.get("clipboardSnippets")
+            if isinstance(sn_val, str) and sn_val:
+                preserved_qs["clipboardSnippets"] = sn_val
     try:
         with open(script_path, "rb") as f:
             import_script = f.read(MAX_FILE_SIZE).decode("utf-8")
@@ -4635,6 +4677,8 @@ def cmd_tiling_shortcuts(argv):
                 print(f"  [conflict] {act} -> {item['label']} held by {item['conflict']}")
             elif st == "unregistered":
                 print(f"  [skipped]  {act} (not registered)")
+            elif st == "rolled_back":
+                print(f"  [reverted] {act} (rolled back after switch error)")
             elif st in ("failed", "error"):
                 print(f"  [failed]   {act}: {item.get('error', 'update failed')}")
         for err in plan.get("errors", []):

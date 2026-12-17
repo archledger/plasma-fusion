@@ -1068,8 +1068,13 @@ QHash<QString, QString> importAppPairsSection(const QJsonArray &pairs, QStringLi
             destName = existingByPair.value(pairKey);
         }
         if (destName.isEmpty()) {
-            const QByteArray digest = QCryptographicHash::hash((left + u'\0' + right).toUtf8(), QCryptographicHash::Sha256).toHex().left(12);
-            destName = u"org.plasmafusion.pair-"_s + QString::fromLatin1(digest) + u".desktop"_s;
+            const QString digest = QString::fromLatin1(QCryptographicHash::hash((left + u'\0' + right).toUtf8(), QCryptographicHash::Sha256).toHex().left(12));
+            QString cand = u"org.plasmafusion.pair-"_s + digest + u".desktop"_s;
+            int suffix = 2;
+            while (existingPairByName.contains(cand) || QFileInfo::exists(appsDir.filePath(cand)) || QFileInfo(appsDir.filePath(cand)).isSymLink()) {
+                cand = u"org.plasmafusion.pair-"_s + digest + QString::number(suffix++) + u".desktop"_s;
+            }
+            destName = cand;
         }
         const QString dest = appsDir.filePath(destName);
         if (!checkWritableTarget(dest).isEmpty()) {
@@ -2097,23 +2102,29 @@ void PlasmaFusionKcm::importSettings(const QString &location)
             return;
         }
         // Snapshot local device-specific Quick Settings keys before panel replacement so layout-only
-        // imports never lose VPN/Bluetooth/airplane state or local snippets.
+        // imports never lose VPN/Bluetooth/airplane state or local snippets. Abort before panel
+        // removal if the snapshot call fails or returns invalid JSON.
         bool qsSnapOk = false;
         const QString qsSnapStr = evaluateShellScript(s_readQuickSettingsScript, &qsSnapOk);
-        if (qsSnapOk) {
-            const QJsonObject qsSnap = QJsonDocument::fromJson(qsSnapStr.toUtf8()).object();
-            if (qsSnap.value(u"found"_s).toBool()) {
-                for (const QString &localKey : {u"lastVpnConnection"_s, u"lockedA2dpDevices"_s, u"airplaneRestore"_s}) {
-                    const QString val = qsSnap.value(localKey).toString();
-                    if (!val.isEmpty()) {
-                        preservedLocalQs.insert(localKey, val);
-                    }
+        const QJsonDocument qsSnapDoc = QJsonDocument::fromJson(qsSnapStr.toUtf8());
+        if (!qsSnapOk || !qsSnapDoc.isObject() || !qsSnapDoc.object().value(u"found"_s).isBool()) {
+            addError(i18nc("@info", "Quick Settings could not be read before replacing the panels, so the panels were left unchanged.")
+                     + partialFailureSuffix());
+            setBusy(false);
+            return;
+        }
+        const QJsonObject qsSnap = qsSnapDoc.object();
+        if (qsSnap.value(u"found"_s).toBool()) {
+            for (const QString &localKey : {u"lastVpnConnection"_s, u"lockedA2dpDevices"_s, u"airplaneRestore"_s}) {
+                const QString val = qsSnap.value(localKey).toString();
+                if (!val.isEmpty()) {
+                    preservedLocalQs.insert(localKey, val);
                 }
-                if (!hasSnippets) {
-                    const QString localSnippets = qsSnap.value(u"clipboardSnippets"_s).toString();
-                    if (!localSnippets.isEmpty()) {
-                        preservedLocalQs.insert(u"clipboardSnippets"_s, localSnippets);
-                    }
+            }
+            if (!hasSnippets) {
+                const QString localSnippets = qsSnap.value(u"clipboardSnippets"_s).toString();
+                if (!localSnippets.isEmpty()) {
+                    preservedLocalQs.insert(u"clipboardSnippets"_s, localSnippets);
                 }
             }
         }
