@@ -712,6 +712,61 @@ class OfflineProfileIoTests(unittest.TestCase):
             with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
                 self.assertIn("library=org.plasmafusion.decoration", f.read())
 
+        # 8. UTF-16 snippet length enforcement rejects supplementary-plane emoji over 16,384 UTF-16 units.
+        emoji_over = os.path.join(self.tmp, "emoji-over.json")
+        with open(emoji_over, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "snippets": [{"id": "e1", "title": "Emoji", "tags": [], "body": "\U0001f600" * 9000}],
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", emoji_over, "--dry-run")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("UTF-16", res.stderr.decode())
+
+        # 9. reduceMotion=false preserves custom nonzero AnimationDurationFactor and restores PreviousAnimationDurationFactor.
+        with open(os.path.join(cfg, "kdeglobals"), "w", encoding="utf-8") as f:
+            f.write("[KDE]\nAnimationDurationFactor=0.5\n")
+        rm_false = os.path.join(self.tmp, "rm-false.json")
+        rm_true = os.path.join(self.tmp, "rm-true.json")
+        with open(rm_false, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"reduceMotion": False}}, f)
+        with open(rm_true, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"reduceMotion": True}}, f)
+        res = _run_cli(self.pkg, self.env, "import", rm_false, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kdeglobals"), encoding="utf-8") as f:
+            self.assertIn("AnimationDurationFactor=0.5", f.read())
+        res = _run_cli(self.pkg, self.env, "import", rm_true, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kdeglobals"), encoding="utf-8") as f:
+            self.assertIn("AnimationDurationFactor=0", f.read())
+        res = _run_cli(self.pkg, self.env, "import", rm_false, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kdeglobals"), encoding="utf-8") as f:
+            self.assertIn("AnimationDurationFactor=0.5", f.read())
+
+        # 10. Multi-widget appletsrc exceeding 8 MiB (replicated snippets) still reads & writes cleanly offline.
+        big_snips_json = json.dumps([
+            {"id": f"m-{i}", "title": f"M {i}", "tags": [], "body": "a" * 16000}
+            for i in range(180)
+        ], separators=(",", ":"))
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            for idx in (1, 2, 3):
+                f.write(
+                    f"[Containments][{idx}]\nlocation=3\nplugin=org.kde.panel\n\n"
+                    f"[Containments][{idx}][Applets][{idx}]\nplugin=org.plasmafusion.quicksettings\n\n"
+                    f"[Containments][{idx}][Applets][{idx}][Configuration][General]\n"
+                    f"sharedRevision={10 + idx}\n"
+                    f"clipboardSnippets={big_snips_json}\n\n"
+                )
+        self.assertGreater(os.path.getsize(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc")), 8 * 1024 * 1024)
+        big_rc_out = os.path.join(self.tmp, "big-rc-export.json")
+        res = _run_cli(self.pkg, self.env, "export", big_rc_out, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(big_rc_out, encoding="utf-8") as f:
+            self.assertEqual(len(json.load(f)["snippets"]), 180)
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),

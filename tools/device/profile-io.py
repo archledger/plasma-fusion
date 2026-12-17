@@ -31,7 +31,8 @@ from urllib.parse import unquote as _url_unquote
 PROFILE_FORMAT = "plasma-fusion-settings"
 PROFILE_VERSION = 2
 SUPPORTED_VERSIONS = (1, 2)
-MAX_FILE_SIZE = 8 * 1024 * 1024  # 8 MiB hard read/write limit
+MAX_FILE_SIZE = 8 * 1024 * 1024  # 8 MiB hard read/write limit for portable profiles
+MAX_KCONFIG_FILE_SIZE = 64 * 1024 * 1024  # 64 MiB limit for local KConfig files (replicated widgets)
 
 DARK_LNF = "org.plasmafusion.dark.desktop"
 LIGHT_LNF = "org.plasmafusion.light.desktop"
@@ -1021,7 +1022,7 @@ def parse_kconfig_text(text):
 def read_kconfig_file(filename):
     path = os.path.join(xdg_config_home(), filename)
     try:
-        data = read_regular_bounded(path)
+        data = read_regular_bounded(path, max_bytes=MAX_KCONFIG_FILE_SIZE)
     except ValueError:
         return {}
     return parse_kconfig_text(data.decode("utf-8", errors="replace"))
@@ -1032,7 +1033,7 @@ def _edit_ini_offline(path, group_header, key, value, delete=False):
     encoded = "" if delete else _kconfig_escape(value)
     lines = []
     if os.path.exists(path):
-        raw = read_regular_bounded(path)
+        raw = read_regular_bounded(path, max_bytes=MAX_KCONFIG_FILE_SIZE)
         lines = _split_ini_lines(raw.decode("utf-8", errors="replace"))
     target_header = f"[{group_header}]"
     out = []
@@ -1491,24 +1492,44 @@ def _fnv1a_32(text):
     return f"{h:08x}"
 
 
+def _utf16_len(text):
+    """Count UTF-16 code units (matching QString::size() and JavaScript String.length)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _utf16_slice(text, max_units):
+    """Prefix of text fitting within max_units UTF-16 code units without splitting surrogate pairs."""
+    if _utf16_len(text) <= max_units:
+        return text
+    out = []
+    units = 0
+    for ch in text:
+        u = 2 if ord(ch) > 0xFFFF else 1
+        if units + u > max_units:
+            break
+        out.append(ch)
+        units += u
+    return "".join(out)
+
+
 def _snippet_fallback_title(body):
     flat = ""
     for line in re.split(r"\r?\n", body):
         flat = re.sub(r"\s+", " ", line).strip()
         if flat:
             break
-    if len(flat) > SNIPPET_FALLBACK_TITLE_LENGTH:
-        flat = flat[: SNIPPET_FALLBACK_TITLE_LENGTH - 1].rstrip() + "\u2026"
+    if _utf16_len(flat) > SNIPPET_FALLBACK_TITLE_LENGTH:
+        flat = _utf16_slice(flat, SNIPPET_FALLBACK_TITLE_LENGTH - 1).rstrip() + "\u2026"
     return flat
 
 
 def _snippet_unique_id(base, used):
-    stem = base[:SNIPPET_MAX_ID_LENGTH]
+    stem = _utf16_slice(base, SNIPPET_MAX_ID_LENGTH)
     cand = stem
     suffix = 2
     while cand in used:
         tag = f"-{suffix}"
-        cand = stem[: max(1, SNIPPET_MAX_ID_LENGTH - len(tag))] + tag
+        cand = _utf16_slice(stem, max(1, SNIPPET_MAX_ID_LENGTH - len(tag))) + tag
         suffix += 1
     used.add(cand)
     return cand
@@ -1531,11 +1552,11 @@ def normalize_snippets_for_export(raw_json):
             break
         if not isinstance(entry, dict) or not isinstance(entry.get("body"), str):
             continue
-        body = entry["body"][:SNIPPET_MAX_BODY]
+        body = _utf16_slice(entry["body"], SNIPPET_MAX_BODY)
         if not body.strip():
             continue
         raw_title = entry.get("title")
-        title = re.sub(r"\s+", " ", raw_title).strip()[:SNIPPET_MAX_TITLE].strip() if isinstance(raw_title, str) else ""
+        title = _utf16_slice(re.sub(r"\s+", " ", raw_title).strip(), SNIPPET_MAX_TITLE).strip() if isinstance(raw_title, str) else ""
         if not title:
             title = _snippet_fallback_title(body)
         raw_tags = entry.get("tags")
@@ -1547,13 +1568,13 @@ def normalize_snippets_for_export(raw_json):
             for t in raw_tags[:128]:
                 if len(tags) >= SNIPPET_MAX_TAGS or not isinstance(t, str):
                     continue
-                tag = re.sub(r"\s+", " ", t).strip()[:SNIPPET_MAX_TAG_LENGTH].strip()
+                tag = _utf16_slice(re.sub(r"\s+", " ", t).strip(), SNIPPET_MAX_TAG_LENGTH).strip()
                 if not tag or tag.lower() in seen_tags:
                     continue
                 seen_tags.add(tag.lower())
                 tags.append(tag)
         raw_id = entry.get("id")
-        clean_id = raw_id.strip()[:SNIPPET_MAX_ID_LENGTH] if isinstance(raw_id, str) else ""
+        clean_id = _utf16_slice(raw_id.strip(), SNIPPET_MAX_ID_LENGTH) if isinstance(raw_id, str) else ""
         base_id = clean_id if clean_id else f"s-{_fnv1a_32(title + chr(0) + body)}"
         out.append({"id": _snippet_unique_id(base_id, used), "title": title, "tags": tags, "body": body})
     return out
@@ -1577,14 +1598,14 @@ def validate_and_normalize_snippets(value):
         body = entry.get("body")
         if not isinstance(body, str) or not body.strip():
             raise ValueError(f"snippets[{idx}].body must be a non-empty string")
-        if len(body) > SNIPPET_MAX_BODY:
-            raise ValueError(f"snippets[{idx}].body exceeds {SNIPPET_MAX_BODY} characters")
+        if _utf16_len(body) > SNIPPET_MAX_BODY:
+            raise ValueError(f"snippets[{idx}].body exceeds {SNIPPET_MAX_BODY} UTF-16 code units")
         raw_title = entry.get("title", "")
         if not isinstance(raw_title, str):
             raise ValueError(f"snippets[{idx}].title must be a string")
         title = re.sub(r"\s+", " ", raw_title).strip()
-        if len(title) > SNIPPET_MAX_TITLE:
-            raise ValueError(f"snippets[{idx}].title exceeds {SNIPPET_MAX_TITLE} characters")
+        if _utf16_len(title) > SNIPPET_MAX_TITLE:
+            raise ValueError(f"snippets[{idx}].title exceeds {SNIPPET_MAX_TITLE} UTF-16 code units")
         if not title:
             title = _snippet_fallback_title(body)
         raw_tags = entry.get("tags", [])
@@ -1600,8 +1621,8 @@ def validate_and_normalize_snippets(value):
             tag = re.sub(r"\s+", " ", t).strip()
             if not tag:
                 raise ValueError(f"snippets[{idx}].tags[{tidx}] cannot be empty")
-            if len(tag) > SNIPPET_MAX_TAG_LENGTH:
-                raise ValueError(f"snippets[{idx}].tags[{tidx}] exceeds {SNIPPET_MAX_TAG_LENGTH} characters")
+            if _utf16_len(tag) > SNIPPET_MAX_TAG_LENGTH:
+                raise ValueError(f"snippets[{idx}].tags[{tidx}] exceeds {SNIPPET_MAX_TAG_LENGTH} UTF-16 code units")
             if tag.lower() not in seen_tags:
                 seen_tags.add(tag.lower())
                 tags.append(tag)
@@ -1609,8 +1630,8 @@ def validate_and_normalize_snippets(value):
         if not isinstance(raw_id, str):
             raise ValueError(f"snippets[{idx}].id must be a string")
         clean_id = raw_id.strip()
-        if len(clean_id) > SNIPPET_MAX_ID_LENGTH:
-            raise ValueError(f"snippets[{idx}].id exceeds {SNIPPET_MAX_ID_LENGTH} characters")
+        if _utf16_len(clean_id) > SNIPPET_MAX_ID_LENGTH:
+            raise ValueError(f"snippets[{idx}].id exceeds {SNIPPET_MAX_ID_LENGTH} UTF-16 code units")
         base_id = clean_id if clean_id else f"s-{_fnv1a_32(title + chr(0) + body)}"
         out.append({"id": _snippet_unique_id(base_id, used), "title": title, "tags": tags, "body": body})
     return out
@@ -3383,10 +3404,36 @@ def import_settings_section(settings, dry_run=False, online=None):
                 method = "unloadEffect" if valid["glass"] == 2 else "loadEffect"
                 run_busctl(["call", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects", method, "s", "blur"])
     if "reduceMotion" in valid:
+        anim_raw = read_kconfig_file("kdeglobals").get(("KDE", "AnimationDurationFactor"))
+        cur_factor = None
+        if anim_raw not in (None, ""):
+            try:
+                cur_factor = float(anim_raw)
+            except ValueError:
+                cur_factor = None
         if valid["reduceMotion"]:
+            if cur_factor is not None and cur_factor > 0.0:
+                config_write("plasmafusionrc", ["Motion"], "PreviousAnimationDurationFactor", str(anim_raw).strip())
+            elif cur_factor is None:
+                config_write("plasmafusionrc", ["Motion"], "PreviousAnimationDurationFactor", delete=True)
             config_write("kdeglobals", ["KDE"], "AnimationDurationFactor", "0")
         else:
-            config_write("kdeglobals", ["KDE"], "AnimationDurationFactor", delete=True)
+            if cur_factor is not None and cur_factor > 0.0:
+                # Preserve custom nonzero animation speed when already not reduced.
+                config_write("plasmafusionrc", ["Motion"], "PreviousAnimationDurationFactor", delete=True)
+            else:
+                prev_raw = read_kconfig_file("plasmafusionrc").get(("Motion", "PreviousAnimationDurationFactor"))
+                prev_factor = None
+                if prev_raw not in (None, ""):
+                    try:
+                        prev_factor = float(prev_raw)
+                    except ValueError:
+                        prev_factor = None
+                if prev_factor is not None and prev_factor > 0.0:
+                    config_write("kdeglobals", ["KDE"], "AnimationDurationFactor", str(prev_raw).strip())
+                else:
+                    config_write("kdeglobals", ["KDE"], "AnimationDurationFactor", delete=True)
+                config_write("plasmafusionrc", ["Motion"], "PreviousAnimationDurationFactor", delete=True)
     if "dndBehavior" in valid:
         if valid["dndBehavior"] == 1:
             config_write("kdeglobals", ["KDE"], "DndBehavior", "MoveIfSameDevice")

@@ -2006,3 +2006,11 @@ QList<ShortcutHolder> PlasmaFusion::kgaGlobalShortcutsByKey(int combinedKey, boo
     }
     return holders;
 }
+
+bool PlasmaFusion::kgaUnregisterShortcut(const QString &component, const QString &action)
+{
+    QDBusMessage msg = kglobalaccel(u"unregister"_s);
+    msg << component << action;
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, s_dbusTimeout);
+    return reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty() && reply.arguments().constFirst().toBool();
+}

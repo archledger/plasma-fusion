@@ -2153,6 +2153,26 @@ void PlasmaFusionKcm::importSettings(const QString &location)
             bool restoreOk = false;
             evaluateShellScript(s_writeQuickSettingsBatchScript.arg(jsJsonLiteral(QJsonDocument(preservedLocalQs))), &restoreOk);
         }
+        // Release shortcuts held by removed panel widgets before preflighting imported global
+        // shortcuts, so a key freed by removing a destination widget is immediately available.
+        if (hasShortcuts) {
+            bool afterOk = false;
+            const QJsonObject afterWidgets = widgetShortcuts(&afterOk);
+            if (afterOk) {
+                QSet<int> liveIds;
+                for (const QJsonValue &idVal : afterWidgets.value(u"ids"_s).toArray()) {
+                    liveIds.insert(idVal.toInt());
+                }
+                for (const QJsonValue &value : widgetsBefore.toArray()) {
+                    const QJsonObject widget = value.toObject();
+                    const int id = widget.value(u"id"_s).toInt();
+                    if (widget.value(u"key"_s).toString().isEmpty() || liveIds.contains(id)) {
+                        continue;
+                    }
+                    kgaUnregisterShortcut(u"plasmashell"_s, QString(u"activate widget "_s + QString::number(id)));
+                }
+            }
+        }
     }
 
     // 4. Quick Settings tile layout/width & clipboard snippets (after panel rebuild so layout never clobbers them).

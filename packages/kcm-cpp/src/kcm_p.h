@@ -111,6 +111,7 @@ bool kgaAvailable();
 QStringList kgaComponentShortcutNames(const QString &component, bool *ok = nullptr);
 QList<int> kgaShortcutKeys(const QString &component, const QString &action, bool *ok = nullptr, bool *hasUnsupported = nullptr);
 bool kgaSetForeignShortcutKeys(const QString &component, const QString &action, const QList<int> &keys);
+bool kgaUnregisterShortcut(const QString &component, const QString &action);
 QList<ShortcutHolder> kgaGlobalShortcutsByKey(int combinedKey, bool *ok = nullptr);
 
 // D-Bus calls to services that answer at once (KWin's tablet state, kglobalaccel, the shell's
