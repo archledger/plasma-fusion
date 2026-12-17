@@ -19,11 +19,14 @@ import math
 import os
 import re
 import shutil
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import unquote as _url_unquote
 
 PROFILE_FORMAT = "plasma-fusion-settings"
 PROFILE_VERSION = 2
@@ -697,14 +700,204 @@ def _plasmashell_eval_gio(script, timeout=25):
         return False, str(exc)
 
 
+def _dbus_unix_socket_address():
+    """Return a socket.AF_UNIX connect target for the session D-Bus, or None."""
+    addr = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    if not addr:
+        rt = os.environ.get("XDG_RUNTIME_DIR")
+        if rt:
+            cand = os.path.join(rt, "bus")
+            if os.path.exists(cand):
+                return cand
+        return None
+    for part in addr.split(";"):
+        part = part.strip()
+        if not part.startswith("unix:"):
+            continue
+        params = {}
+        for item in part[5:].split(","):
+            if "=" in item:
+                k, v = item.split("=", 1)
+                params[k] = _url_unquote(v)
+        if "path" in params and params["path"]:
+            return params["path"]
+        if "abstract" in params and params["abstract"]:
+            return "\0" + params["abstract"]
+    return None
+
+
+def _dbus_align(buf, n):
+    rem = len(buf) % n
+    if rem:
+        buf.extend(b"\x00" * (n - rem))
+
+
+def _dbus_pack_method_call(serial, dest, path, iface, member, string_arg=None):
+    """Build a little-endian D-Bus v1 METHOD_CALL frame."""
+    body = b""
+    if string_arg is not None:
+        sb = string_arg.encode("utf-8")
+        body = struct.pack("<I", len(sb)) + sb + b"\x00"
+
+    fields = bytearray()
+    header_entries = [
+        (1, b"o", path),
+        (2, b"s", iface),
+        (3, b"s", member),
+        (6, b"s", dest),
+    ]
+    if string_arg is not None:
+        header_entries.append((8, b"g", "s"))
+    for code, sig, val in header_entries:
+        _dbus_align(fields, 8)
+        vb = val.encode("utf-8")
+        fields.append(code)
+        fields.append(len(sig))
+        fields.extend(sig)
+        fields.append(0)
+        if sig == b"g":
+            fields.append(len(vb))
+            fields.extend(vb)
+            fields.append(0)
+        else:
+            _dbus_align(fields, 4)
+            fields.extend(struct.pack("<I", len(vb)))
+            fields.extend(vb)
+            fields.append(0)
+
+    hdr = bytearray(struct.pack("<BBBBIII", ord("l"), 1, 0, 1, len(body), serial, len(fields)))
+    hdr.extend(fields)
+    _dbus_align(hdr, 8)
+    hdr.extend(body)
+    return bytes(hdr)
+
+
+def _dbus_recv_exact(sock, n):
+    chunks = []
+    got = 0
+    while got < n:
+        chunk = sock.recv(n - got)
+        if not chunk:
+            raise EOFError("D-Bus connection closed unexpectedly")
+        chunks.append(chunk)
+        got += len(chunk)
+    return b"".join(chunks)
+
+
+def _dbus_read_reply(sock, expected_serial):
+    """Read D-Bus frames until the reply matching expected_serial arrives."""
+    while True:
+        fixed = _dbus_recv_exact(sock, 16)
+        endian = "<" if fixed[0] == ord("l") else ">"
+        msg_type = fixed[1]
+        body_len, _serial, fields_len = struct.unpack(endian + "III", fixed[4:16])
+        pad = (8 - (fields_len % 8)) % 8
+        rest = _dbus_recv_exact(sock, fields_len + pad + body_len)
+        fields_buf = rest[:fields_len]
+        body = rest[fields_len + pad:]
+
+        reply_serial = None
+        error_name = None
+        pos = 0
+        while pos < fields_len:
+            rem = pos % 8
+            if rem:
+                pos += 8 - rem
+            if pos >= fields_len:
+                break
+            code = fields_buf[pos]
+            pos += 1
+            sig_len = fields_buf[pos]
+            pos += 1
+            sig = fields_buf[pos:pos + sig_len].decode("ascii", errors="replace")
+            pos += sig_len + 1
+            if sig == "u":
+                rem4 = pos % 4
+                if rem4:
+                    pos += 4 - rem4
+                val = struct.unpack(endian + "I", fields_buf[pos:pos + 4])[0]
+                pos += 4
+                if code == 5:
+                    reply_serial = val
+            elif sig in ("s", "o"):
+                rem4 = pos % 4
+                if rem4:
+                    pos += 4 - rem4
+                slen = struct.unpack(endian + "I", fields_buf[pos:pos + 4])[0]
+                pos += 4
+                sval = fields_buf[pos:pos + slen].decode("utf-8", errors="replace")
+                pos += slen + 1
+                if code == 4:
+                    error_name = sval
+            elif sig == "g":
+                glen = fields_buf[pos]
+                pos += 1 + glen + 1
+            else:
+                break
+
+        if reply_serial != expected_serial:
+            continue
+        text = ""
+        if len(body) >= 4:
+            slen = struct.unpack(endian + "I", body[:4])[0]
+            if 4 + slen <= len(body):
+                text = body[4:4 + slen].decode("utf-8", errors="replace")
+        if msg_type == 2:
+            return True, text
+        return False, text or error_name or "D-Bus error"
+
+
+def _plasmashell_eval_dbus_socket(script, timeout=25):
+    """Invoke org.kde.PlasmaShell.evaluateScript directly over the session D-Bus Unix socket."""
+    target = _dbus_unix_socket_address()
+    if target is None:
+        return None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(target)
+            uid_hex = str(os.geteuid()).encode("ascii").hex().encode("ascii")
+            sock.sendall(b"\x00AUTH EXTERNAL " + uid_hex + b"\r\n")
+            line = bytearray()
+            while not line.endswith(b"\r\n"):
+                ch = sock.recv(1)
+                if not ch:
+                    return False, "D-Bus SASL handshake closed"
+                line.extend(ch)
+                if len(line) > 4096:
+                    return False, "D-Bus SASL handshake response too long"
+            if not line.startswith(b"OK "):
+                return False, f"D-Bus authentication failed: {line.decode('utf-8', errors='replace').strip()}"
+            sock.sendall(b"BEGIN\r\n")
+            sock.sendall(_dbus_pack_method_call(
+                1, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello",
+            ))
+            ok_hello, hello_out = _dbus_read_reply(sock, 1)
+            if not ok_hello:
+                return False, f"D-Bus Hello failed: {hello_out}"
+            sock.sendall(_dbus_pack_method_call(
+                2, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript", script,
+            ))
+            ok, text = _dbus_read_reply(sock, 2)
+            if not ok:
+                return False, text
+            lines = [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
+            return True, (lines[-1] if lines else "")
+    except OSError as exc:
+        return False, str(exc)
+
+
 def plasmashell_eval(script, timeout=25):
     if not has_session_bus():
         return False, "no D-Bus session bus"
     gio_res = _plasmashell_eval_gio(script, timeout=timeout)
     if gio_res is not None:
         return gio_res
+    sock_res = _plasmashell_eval_dbus_socket(script, timeout=timeout)
+    if sock_res is not None:
+        return sock_res
     if len(script.encode("utf-8")) > 100_000:
-        return False, "script exceeds process argument limit without python3-gobject"
+        return False, "script exceeds process argument limit on non-Unix session bus"
     ok, data = run_busctl(
         ["call", "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript", "s", script],
         expect_json=True,
@@ -1853,6 +2046,43 @@ print(ws.length);
     )
 
 
+def _qs_default_str(val):
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    return str(val)
+
+
+def _write_appletsrc_quicksettings(updates):
+    """Sync all non-updated shared keys (including defaults) from the newest QS widget, then stamp sharedRevision."""
+    cfg, applets = _read_appletsrc_quicksettings()
+    if not applets:
+        return 0
+    max_rev = max(rev for rev, _, _, _ in applets)
+    next_rev = max(int(time.time() * 1000), max_rev + 1)
+    best_gen = applets[0][3]
+    for _rev, cid, aid, gen in applets:
+        groups = ["Containments", str(cid), "Applets", str(aid), "Configuration", "General"]
+        if gen != best_gen:
+            for sk, default_val in QUICKSETTINGS_SHARED_DEFAULTS:
+                if sk in updates:
+                    continue
+                def_str = _qs_default_str(default_val)
+                best_val = cfg[(best_gen, sk)] if ((best_gen, sk) in cfg and cfg[(best_gen, sk)] is not None) else def_str
+                cur_val = cfg[(gen, sk)] if ((gen, sk) in cfg and cfg[(gen, sk)] is not None) else def_str
+                if cur_val != best_val:
+                    config_write(
+                        "plasma-org.kde.plasma.desktop-appletsrc",
+                        groups,
+                        sk,
+                        best_val,
+                        val_type="bool" if isinstance(default_val, bool) else None,
+                    )
+        for uk, uv in updates.items():
+            config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, uk, str(uv))
+        config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, "sharedRevision", str(next_rev))
+    return len(applets)
+
+
 def import_quick_settings_and_snippets(qs_data=None, snippets_data=None, dry_run=False, online=None):
     updates = {}
     if qs_data is not None:
@@ -1879,25 +2109,10 @@ def import_quick_settings_and_snippets(qs_data=None, snippets_data=None, dry_run
         count = parse_int(out, 0)
         return count, ([] if count > 0 else ["no Quick Settings widget found in running panels"])
 
-    cfg, applets = _read_appletsrc_quicksettings()
-    if not applets:
+    count = _write_appletsrc_quicksettings(updates)
+    if count == 0:
         return 0, ["no Quick Settings widget found in plasma-org.kde.plasma.desktop-appletsrc"]
-    max_rev = max(rev for rev, _, _, _ in applets)
-    next_rev = max(int(time.time() * 1000), max_rev + 1)
-    best_gen = applets[0][3]
-    for _rev, cid, aid, gen in applets:
-        groups = ["Containments", str(cid), "Applets", str(aid), "Configuration", "General"]
-        if gen != best_gen:
-            for sk, _def in QUICKSETTINGS_SHARED_DEFAULTS:
-                if sk in updates:
-                    continue
-                if (best_gen, sk) in cfg and cfg[(best_gen, sk)] is not None:
-                    if cfg.get((gen, sk)) != cfg[(best_gen, sk)]:
-                        config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, sk, cfg[(best_gen, sk)])
-        for uk, uv in updates.items():
-            config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, uk, uv)
-        config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, "sharedRevision", str(next_rev))
-    return len(applets), []
+    return count, []
 
 
 # ---------- Shortcuts section export / import ----------
@@ -3145,7 +3360,19 @@ def import_settings_section(settings, dry_run=False, online=None):
             config_write("kwinrc", [SNAP_SCRIPT_GROUP], kwin_key, GESTURE_ACTIONS[valid[prop_name]])
             kwin_reconfig = True
     if "desktopsInOneRow" in valid:
-        rows = 1 if valid["desktopsInOneRow"] else 2
+        rows_now = parse_int(read_kconfig_file("kwinrc").get(("Desktops", "Rows")), 2)
+        if valid["desktopsInOneRow"]:
+            if rows_now != 1:
+                config_write("plasmafusionrc", ["Gestures"], "PreviousRows", str(rows_now))
+            rows = 1
+        elif rows_now >= 2:
+            # Already multi-row (e.g. 3+ rows): preserve existing grid instead of resetting to 2.
+            rows = rows_now
+            config_write("plasmafusionrc", ["Gestures"], "PreviousRows", delete=True)
+        else:
+            prev_rows = parse_int(read_kconfig_file("plasmafusionrc").get(("Gestures", "PreviousRows")), 2)
+            rows = max(2, prev_rows)
+            config_write("plasmafusionrc", ["Gestures"], "PreviousRows", delete=True)
         config_write("kwinrc", ["Desktops"], "Rows", str(rows))
         if kwin_available():
             run_busctl(["set-property", "org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "rows", "u", str(rows)])
@@ -3732,15 +3959,7 @@ print(1);
             for lk, lv in launcher_keys.items():
                 config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, lk, "true" if lv else "false", val_type="bool")
     if qs_updates:
-        _, applets = _read_appletsrc_quicksettings()
-        if applets:
-            max_rev = max(rev for rev, _, _, _ in applets)
-            next_rev = max(int(time.time() * 1000), max_rev + 1)
-            for _rev, cid, aid, _gen in applets:
-                groups = ["Containments", str(cid), "Applets", str(aid), "Configuration", "General"]
-                for uk, uv in qs_updates.items():
-                    config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, uk, uv)
-                config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, "sharedRevision", str(next_rev))
+        _write_appletsrc_quicksettings(qs_updates)
     return skipped, notes
 
 

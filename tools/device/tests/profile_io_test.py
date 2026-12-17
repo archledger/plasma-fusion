@@ -638,6 +638,59 @@ class OfflineProfileIoTests(unittest.TestCase):
         with open(os.path.join(cfg, "kglobalshortcutsrc"), encoding="utf-8") as f:
             self.assertIn("Plasma Fusion: Snap Left=none,none,Snap Left", f.read())
 
+        # 5. desktopsInOneRow preserves a 3-row grid on false roundtrip and across true -> false via PreviousRows.
+        with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+            f.write("[Desktops]\nRows=3\n")
+        rows_false = os.path.join(self.tmp, "rows-false.json")
+        rows_true = os.path.join(self.tmp, "rows-true.json")
+        with open(rows_false, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"desktopsInOneRow": False}}, f)
+        with open(rows_true, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"desktopsInOneRow": True}}, f)
+        res = _run_cli(self.pkg, self.env, "import", rows_false, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
+            self.assertIn("Rows=3", f.read())
+        res = _run_cli(self.pkg, self.env, "import", rows_true, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
+            self.assertIn("Rows=1", f.read())
+        with open(os.path.join(cfg, "plasmafusionrc"), encoding="utf-8") as f:
+            self.assertIn("PreviousRows=3", f.read())
+        res = _run_cli(self.pkg, self.env, "import", rows_false, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
+            self.assertIn("Rows=3", f.read())
+
+        # 6. Offline multi-widget Quick Settings import syncs default-valued keys omitted by newest widget.
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][4]\nplugin=org.plasmafusion.quicksettings\n\n"
+                "[Containments][2][Applets][4][Configuration][General]\n"
+                "sharedRevision=20\n\n"
+                "[Containments][9]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][9][Applets][10]\nplugin=org.plasmafusion.quicksettings\n\n"
+                "[Containments][9][Applets][10][Configuration][General]\n"
+                "sharedRevision=10\n"
+                "showBatteryPercent=false\n"
+                "hiddenTiles=hotspot\n"
+            )
+        snips_only = os.path.join(self.tmp, "snips-only.json")
+        with open(snips_only, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "snippets": [{"id": "s1", "title": "Hi", "tags": [], "body": "hello"}],
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", snips_only, "--section", "snippets")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), encoding="utf-8") as f:
+            ap_synced = f.read()
+        self.assertNotIn("showBatteryPercent=false", ap_synced)
+        self.assertIn("showBatteryPercent=true", ap_synced)
+        self.assertNotIn("hiddenTiles=hotspot", ap_synced)
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),
@@ -1200,6 +1253,11 @@ bash "{cli_bin}" import "{remap_profile}" --section app-pairs --section layout >
         os.makedirs(cfg_dir, exist_ok=True)
         with open(os.path.join(cfg_dir, "plasmafusionrc"), "w", encoding="utf-8") as f:
             f.write("[Power]\nTier=critical\nLighterOnCritical=true\nUserDockMagnify=true\n")
+        # D. Large >150 KiB snippets import succeeds online WITHOUT python3-gobject (pure-Python D-Bus socket)!
+        no_gi_dir = os.path.join(self.tmp, "no-gi")
+        os.makedirs(no_gi_dir, exist_ok=True)
+        with open(os.path.join(no_gi_dir, "gi.py"), "w", encoding="utf-8") as f:
+            f.write('raise ImportError("gi intentionally unavailable")\n')
         body = f"""
 # A. Multi-chord tiling shortcut is preserved as custom on apply vim & status!
 bash "{cli_bin}" tiling-shortcuts apply vim
@@ -1208,8 +1266,8 @@ bash "{cli_bin}" tiling-shortcuts status
 bash "{cli_bin}" export "{exported}"
 # C. Layout-only import strips foreign non-portable QS keys AND preserves local VPN + local snippets!
 bash "{cli_bin}" import "{dirty_layout_prof}" --section layout
-# D. Large >150 KiB snippets import succeeds online via in-process GDBus!
-bash "{cli_bin}" import "{big_prof}" --section snippets
+# D. Large >150 KiB snippets import succeeds online without gi via direct Unix D-Bus socket!
+PYTHONPATH="{no_gi_dir}" bash "{cli_bin}" import "{big_prof}" --section snippets
 # E. Settings-only solidTopBar: false updates live top bar opacity to translucent and re-exports false!
 bash "{cli_bin}" import "{solid_off_prof}" --section settings
 bash "{cli_bin}" export "{exported_after_solid}" --no-layout
