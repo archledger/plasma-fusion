@@ -31,6 +31,7 @@ if command -v node >/dev/null 2>&1; then
   node "$src/tests/hidden.test.js" >/dev/null
   node "$src/tests/sections.test.js" >/dev/null
   node "$src/tests/beside.test.js" >/dev/null
+  node "$src/tests/commands.test.js" >/dev/null
 fi
 
 rm -rf "$dest"

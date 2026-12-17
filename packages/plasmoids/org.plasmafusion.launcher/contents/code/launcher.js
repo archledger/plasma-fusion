@@ -249,15 +249,29 @@ function pinnedSlots(entries) {
     return slots;
 }
 
-// The search's runners (S10, decision 6): apps first, then settings, files, calculators and the
-// session; no runner that reaches the network or starts a service (web shortcuts, bookmarks,
-// browser history and tabs, dictionary, software centre, contacts, spell checking).
-const searchRunners = [
-    "krunner_services", "krunner_systemsettings", "baloosearch", "krunner_recentdocuments",
-    "krunner_placesrunner", "calculator", "unitconverter", "org.kde.datetime", "windows",
-    "krunner_sessions", "krunner_powerdevil", "krunner_shell", "locations", "krunner_kill",
-    "krunner_charrunner", "krunner_katesessions", "krunner_konsoleprofiles",
-];
+// Local KRunner groups (S10, decision 6). Kept in sync with `commands.js`: apps, settings and
+// session actions, files, local tools, and windows; `browserTabs` is opt-in only and excluded
+// from `searchRunners`, and network/web runners (web shortcuts, bookmarks, dictionary, software
+// centre, contacts, spell checking) are never included.
+const runnerGroups = {
+    apps: ["krunner_services"],
+    settingsActions: ["krunner_systemsettings", "krunner_sessions", "krunner_powerdevil"],
+    files: ["baloosearch", "krunner_recentdocuments", "krunner_placesrunner", "locations"],
+    tools: [
+        "calculator", "unitconverter", "org.kde.datetime", "krunner_shell",
+        "krunner_kill", "krunner_charrunner", "krunner_katesessions", "krunner_konsoleprofiles",
+    ],
+    windows: ["windows"],
+    browserTabs: ["browsertabs"],
+};
+
+// Default local search runners (17 runners): matches `Commands.runnersForScope("all")` defaults.
+const searchRunners = runnerGroups.apps.concat(
+    runnerGroups.settingsActions,
+    runnerGroups.files,
+    runnerGroups.tools,
+    runnerGroups.windows
+);
 
 // An app id without the "applications:" scheme: Plasma 6.8's Kicker gives application entries
 // "applications:org.kde.dolphin.desktop" where 6.7 gave "org.kde.dolphin.desktop" (pinned entries

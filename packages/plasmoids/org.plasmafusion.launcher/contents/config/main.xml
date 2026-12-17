@@ -59,5 +59,25 @@
             <label>Glass level, written by the Plasma Fusion settings module and the power service: "full", "reduced" or "solid" (only a tint, no wallpaper picture, behind the tablet launcher sheet). A String, not an Enum: Applet.writeConfig would store an Enum's text as 0.</label>
             <default>full</default>
         </entry>
+        <entry name="searchFiles" type="Bool">
+            <label>Include files, recent documents and places in the All search scope</label>
+            <default>true</default>
+        </entry>
+        <entry name="searchTools" type="Bool">
+            <label>Include calculators, unit conversion, date and local tools in search</label>
+            <default>true</default>
+        </entry>
+        <entry name="searchWindows" type="Bool">
+            <label>Include open windows in the All search scope</label>
+            <default>true</default>
+        </entry>
+        <entry name="searchBrowserTabs" type="Bool">
+            <label>Include open browser tabs in search (opt-in; requires Plasma Browser Integration)</label>
+            <default>false</default>
+        </entry>
+        <entry name="quickKeys" type="String">
+            <label>JSON array of user-defined Quick Key aliases ({key, target, label}) for instant launcher actions, apps or queries</label>
+            <default></default>
+        </entry>
     </group>
 </kcfg>
