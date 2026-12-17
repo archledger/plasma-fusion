@@ -200,7 +200,50 @@ env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK
   QT_SCALE_FACTOR=1.3333333333 \
   dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/scaled.json" "$S/picture.png" "$S/large.png" \
   >"$WORK/scaled.log" 2>&1 || { echo "the application failed (scaled):"; cat "$WORK/scaled.log"; exit 1; }
-python3 - "$WORK/scaled.json" "$WORK/scaled.log" "$WORK/app.log" <<'PY' || first=1
+# Single-instance D-Bus switching across the Markdown, CSV, archive, and image viewers: replacing
+# the session's items tears down each prior viewer cleanly without QML null-dereference TypeErrors.
+env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK/home/.cache" \
+  XDG_DATA_HOME="$WORK/home/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
+  dbus-run-session -- timeout 60 bash -c '
+    set -euo pipefail
+    "$1" "$2/readme.md" &
+    pid=$!
+    trap "kill \"$pid\" 2>/dev/null || true" EXIT
+    ready=0
+    if command -v dbus-send >/dev/null 2>&1; then
+      for _ in $(seq 1 150); do
+        if dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply \
+            /org/freedesktop/DBus org.freedesktop.DBus.ListNames 2>/dev/null | grep -q "quicklook"; then
+          ready=1; break
+        fi
+        sleep 0.1
+      done
+    elif command -v gdbus >/dev/null 2>&1; then
+      for _ in $(seq 1 150); do
+        if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+            --method org.freedesktop.DBus.ListNames 2>/dev/null | grep -q "quicklook"; then
+          ready=1; break
+        fi
+        sleep 0.1
+      done
+    else
+      sleep 2
+      ready=1
+    fi
+    [ "$ready" -eq 1 ]
+    sleep 0.4
+    "$1" "$2/table.csv"
+    sleep 0.4
+    "$1" "$2/archive.zip"
+    sleep 0.4
+    "$1" "$2/picture.png"
+    sleep 0.4
+    "$1" "$2/picture.png"
+    wait "$pid"
+    trap - EXIT
+  ' _ "$APP" "$S" >"$WORK/switch.log" 2>&1 || { echo "the application failed (switch):"; cat "$WORK/switch.log"; exit 1; }
+
+python3 - "$WORK/scaled.json" "$WORK/scaled.log" "$WORK/app.log" "$WORK/switch.log" <<'PY' || first=1
 import json, sys
 r = {e["name"]: e for e in json.load(open(sys.argv[1]))}
 failed = 0
@@ -217,8 +260,14 @@ fits = (0 < big.get("paintedWidth", 0) <= big.get("boxWidth", 0) + 1
 aspect = big.get("paintedWidth", 0) / max(1, big.get("paintedHeight", 0))
 check(fits and abs(aspect - 1.6) < 0.02, "scaled: large.png scaled down into the viewer, 16:10 kept (%s)" % json.dumps(big))
 for path in sys.argv[2:]:
-    loops = [line.strip() for line in open(path, errors="replace") if "Binding loop" in line]
+    lines = open(path, errors="replace").readlines()
+    loops = [line.strip() for line in lines if "Binding loop" in line]
     check(not loops, "%s: no binding loop (%s)" % (path.rsplit("/", 1)[-1], loops[:2]))
+    qml_errs = [
+        line.strip() for line in lines
+        if "TypeError:" in line or "ReferenceError:" in line or "Unable to assign [undefined]" in line
+    ]
+    check(not qml_errs, "%s: no QML runtime errors (%s)" % (path.rsplit("/", 1)[-1], qml_errs[:3]))
 sys.exit(1 if failed else 0)
 PY
 exit "$first"

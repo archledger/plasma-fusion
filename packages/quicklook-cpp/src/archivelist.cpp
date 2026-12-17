@@ -14,6 +14,10 @@
 #include <archive.h>
 #include <archive_entry.h>
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -133,8 +137,24 @@ int archiveOpenCb(struct archive *a, void *clientData)
         archive_set_error(a, ECANCELED, "Cancelled");
         return ARCHIVE_FATAL;
     }
-    state->file.setFileName(state->path);
-    if (!state->file.open(QIODevice::ReadOnly)) {
+    const QByteArray encodedPath = QFile::encodeName(state->path);
+    const int fd = ::open(encodedPath.constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        archive_set_error(a, EIO, "Cannot open archive");
+        return ARCHIVE_FATAL;
+    }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        ::close(fd);
+        archive_set_error(a, EINVAL, "Archive must be a regular file");
+        return ARCHIVE_FATAL;
+    }
+    const int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) {
+        (void)::fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+    }
+    if (!state->file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
         archive_set_error(a, EIO, "Cannot open archive");
         return ARCHIVE_FATAL;
     }
@@ -158,6 +178,11 @@ la_ssize_t archiveReadCb(struct archive *a, void *clientData, const void **buffe
     const qint64 remaining = state->maxCompressedBytes - state->compressedBytesRead;
     const qint64 chunk = std::min<qint64>(state->buffer.size(), remaining);
     const qint64 readCount = state->file.read(state->buffer.data(), chunk);
+    if (isCancelled(state->cancel)) {
+        state->cancelled = true;
+        archive_set_error(a, ECANCELED, "Cancelled");
+        return -1;
+    }
     if (readCount < 0) {
         archive_set_error(a, EIO, "Failed reading archive");
         return -1;

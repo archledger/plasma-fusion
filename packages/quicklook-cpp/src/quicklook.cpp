@@ -16,16 +16,22 @@
 #include <KLocalizedString>
 
 #include <QClipboard>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFuture>
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocale>
 #include <QMimeDatabase>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QPixmap>
+#include <QThread>
+#include <QThreadPool>
 #include <QtConcurrentRun>
 
 #include <algorithm>
@@ -34,6 +40,71 @@
 
 namespace
 {
+struct ArchiveWorkerPool {
+    QMutex mutex;
+    QThreadPool *pool = nullptr;
+    QList<std::weak_ptr<std::atomic<bool>>> tokens;
+    bool postRoutineRegistered = false;
+};
+
+ArchiveWorkerPool &archiveWorkerPool()
+{
+    static ArchiveWorkerPool state;
+    return state;
+}
+
+void shutdownArchiveWorkerPool()
+{
+    QThreadPool *pool = nullptr;
+    QList<std::shared_ptr<std::atomic<bool>>> liveTokens;
+    {
+        ArchiveWorkerPool &state = archiveWorkerPool();
+        QMutexLocker lock(&state.mutex);
+        for (const auto &weak : std::as_const(state.tokens)) {
+            if (auto token = weak.lock()) {
+                liveTokens.append(std::move(token));
+            }
+        }
+        state.tokens.clear();
+        pool = state.pool;
+        state.pool = nullptr;
+        state.postRoutineRegistered = false;
+    }
+    for (const auto &token : liveTokens) {
+        token->store(true, std::memory_order_relaxed);
+    }
+    if (pool) {
+        // Bound teardown so a stalled filesystem read cannot hang application exit indefinitely.
+        // Normal runs finish well within this window and free the pool cleanly before static teardown.
+        constexpr int ShutdownWaitMs = 1500;
+        if (pool->waitForDone(ShutdownWaitMs)) {
+            delete pool;
+        }
+    }
+}
+
+QThreadPool *acquireArchiveWorkerPool(const std::shared_ptr<std::atomic<bool>> &cancelToken)
+{
+    ArchiveWorkerPool &state = archiveWorkerPool();
+    QMutexLocker lock(&state.mutex);
+    state.tokens.erase(std::remove_if(state.tokens.begin(),
+                                      state.tokens.end(),
+                                      [](const std::weak_ptr<std::atomic<bool>> &weak) {
+                                          return weak.expired();
+                                      }),
+                       state.tokens.end());
+    state.tokens.append(cancelToken);
+    if (!state.pool) {
+        state.pool = new QThreadPool();
+        state.pool->setMaxThreadCount(std::max(2, std::min(4, QThread::idealThreadCount())));
+    }
+    if (!state.postRoutineRegistered && QCoreApplication::instance()) {
+        qAddPostRoutine(&shutdownArchiveWorkerPool);
+        state.postRoutineRegistered = true;
+    }
+    return state.pool;
+}
+
 bool isImage(const QMimeType &mime)
 {
     if (mime.name().startsWith(QLatin1String("image/"))) {
@@ -137,19 +208,9 @@ QuickLookItem::~QuickLookItem()
         m_job->kill(KJob::Quietly);
         m_job.clear();
     }
+    // Cancel cooperatively without blocking the GUI thread on waitForFinished(); the worker only
+    // owns by-value path and shared cancelToken, and shutdownArchiveWorkerPool bounds app teardown.
     cancelArchive();
-    if (m_archiveWatcher) {
-        m_archiveWatcher->disconnect(this);
-    }
-    for (PendingArchive &pending : m_pendingArchiveFutures) {
-        if (pending.cancel) {
-            pending.cancel->store(true, std::memory_order_relaxed);
-        }
-        if (pending.future.isRunning()) {
-            pending.future.waitForFinished();
-        }
-    }
-    m_pendingArchiveFutures.clear();
     if (!m_thumbnailId.isEmpty()) {
         Thumbnails::remove(m_thumbnailId);
     }
@@ -354,11 +415,15 @@ void QuickLookItem::load()
 
 void QuickLookItem::cancelArchive()
 {
-    if (!m_archiveCancel) {
-        return;
+    if (m_archiveCancel) {
+        m_archiveCancel->store(true, std::memory_order_relaxed);
+        m_archiveCancel.reset();
     }
-    m_archiveCancel->store(true, std::memory_order_relaxed);
-    m_archiveCancel.reset();
+    if (m_archiveWatcher) {
+        m_archiveWatcher->disconnect(this);
+        m_archiveWatcher->deleteLater();
+        m_archiveWatcher.clear();
+    }
     // Allow re-loading if the user navigates back to this archive before it finished scanning.
     if (m_archiveLoading) {
         m_loaded = false;
@@ -434,6 +499,14 @@ void QuickLookItem::loadCsv()
 
 void QuickLookItem::loadArchive()
 {
+    if (m_archiveCancel) {
+        m_archiveCancel->store(true, std::memory_order_relaxed);
+    }
+    if (m_archiveWatcher) {
+        m_archiveWatcher->disconnect(this);
+        m_archiveWatcher->deleteLater();
+        m_archiveWatcher.clear();
+    }
     auto cancelToken = std::make_shared<std::atomic<bool>>(false);
     m_archiveCancel = cancelToken;
     m_archiveLoading = true;
@@ -444,12 +517,9 @@ void QuickLookItem::loadArchive()
     m_archiveWatcher = watcher;
     connect(watcher, &QFutureWatcher<ArchiveResult>::finished, this, [this, watcher, cancelToken]() {
         watcher->deleteLater();
-        m_pendingArchiveFutures.erase(std::remove_if(m_pendingArchiveFutures.begin(),
-                                                     m_pendingArchiveFutures.end(),
-                                                     [](const PendingArchive &pending) {
-                                                         return pending.future.isFinished();
-                                                     }),
-                                      m_pendingArchiveFutures.end());
+        if (m_archiveWatcher == watcher) {
+            m_archiveWatcher.clear();
+        }
         if (cancelToken != m_archiveCancel || cancelToken->load(std::memory_order_relaxed)) {
             return;
         }
@@ -470,10 +540,10 @@ void QuickLookItem::loadArchive()
     });
 
     const QString path = m_path;
-    QFuture<ArchiveResult> future = QtConcurrent::run([path, cancelToken]() {
+    QThreadPool *pool = acquireArchiveWorkerPool(cancelToken);
+    QFuture<ArchiveResult> future = QtConcurrent::run(pool, [path, cancelToken]() {
         return inspectArchive(path, cancelToken);
     });
-    m_pendingArchiveFutures.append({cancelToken, future});
     watcher->setFuture(future);
 }
 
@@ -539,14 +609,18 @@ bool QuickLookSession::setFiles(const QStringList &files, const QString &working
     if (!m_items.isEmpty() && paths == this->paths()) {
         return false;
     }
-    qDeleteAll(m_items);
-    m_items.clear();
+    QList<QuickLookItem *> oldItems;
+    oldItems.swap(m_items);
+    m_index = -1;
+    for (QuickLookItem *old : std::as_const(oldItems)) {
+        old->cancelArchive();
+    }
     for (const QString &path : std::as_const(paths)) {
         m_items << new QuickLookItem(path, this);
     }
-    m_index = -1;
     Q_EMIT filesChanged();
     setIndex(m_items.isEmpty() ? -1 : 0);
+    qDeleteAll(oldItems);
     return true;
 }
 

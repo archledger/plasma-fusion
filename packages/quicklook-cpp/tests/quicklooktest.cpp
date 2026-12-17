@@ -15,6 +15,7 @@
 #include "thumbnails.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
 #include <QNetworkReply>
@@ -27,6 +28,8 @@
 
 #include <archive.h>
 #include <archive_entry.h>
+
+#include <sys/stat.h>
 
 #include <memory>
 
@@ -537,6 +540,16 @@ void QuickLookTest::archiveCapsAndDecompressionBomb()
     const ArchiveResult cancelledRes = inspectArchive(manyZip, cancel);
     QVERIFY(cancelledRes.cancelled);
 
+    // Non-regular files (e.g. a FIFO) must be rejected immediately without hanging open()/read().
+    const QString fifoPath = m_dir.filePath(QStringLiteral("stall.zip"));
+    QCOMPARE(::mkfifo(QFile::encodeName(fifoPath).constData(), 0600), 0);
+    QElapsedTimer fifoTimer;
+    fifoTimer.start();
+    const ArchiveResult fifoRes = inspectArchive(fifoPath);
+    QVERIFY2(fifoTimer.elapsed() < 2000, "FIFO archive scan must reject immediately");
+    QVERIFY(!fifoRes.error.isEmpty());
+    QVERIFY(fifoRes.entries.isEmpty());
+
     {
         QuickLookSession switchSession;
         QVERIFY(switchSession.setFiles({multiTarGz, m_dir.filePath(QStringLiteral("notes.txt"))}, m_dir.path()));
@@ -546,6 +559,12 @@ void QuickLookTest::archiveCapsAndDecompressionBomb()
         QCOMPARE(switchSession.current()->kind(), QStringLiteral("archive"));
         QTRY_VERIFY_WITH_TIMEOUT(!switchSession.current()->archiveLoading(), 10000);
         QCOMPARE(switchSession.current()->archiveFileCount(), 4);
+        // Replacing items while an archive scan is active must not block the GUI thread.
+        QElapsedTimer replaceTimer;
+        replaceTimer.start();
+        QVERIFY(switchSession.setFiles({bombTarGz}, m_dir.path()));
+        QVERIFY(switchSession.setFiles({m_dir.filePath(QStringLiteral("notes.txt"))}, m_dir.path()));
+        QVERIFY2(replaceTimer.elapsed() < 2000, "Replacing active archive item should return promptly");
     }
 }
 
@@ -706,6 +725,30 @@ void QuickLookTest::csvAndTsvParsing()
     QCOMPARE(tsvItem.csvColumnCount(), 2);
     QCOMPARE(tsvItem.csvRowCount(), 1);
     QCOMPARE(tsvItem.csvDelimiterName(), QStringLiteral("Tab"));
+
+    // Copying single-column tables with empty final rows or empty headers preserves row/column count on round-trip.
+    CsvTableModel emptyRowModel;
+    emptyRowModel.setCsvData(parseCsv(QStringLiteral("h\n\"\""), QLatin1Char('\t')));
+    QCOMPARE(emptyRowModel.columnCountValue(), 1);
+    QCOMPARE(emptyRowModel.rowCount(), 1);
+    const QString copiedEmptyRow = emptyRowModel.plainText();
+    QCOMPARE(copiedEmptyRow, QStringLiteral("h\n\"\""));
+    const CsvData reparsedEmptyRow = parseCsv(copiedEmptyRow, QLatin1Char('\t'));
+    QCOMPARE(reparsedEmptyRow.columnCount, 1);
+    QCOMPARE(reparsedEmptyRow.headers, (QStringList{QStringLiteral("h")}));
+    QCOMPARE(reparsedEmptyRow.rows.size(), 1);
+    QCOMPARE(reparsedEmptyRow.rows.at(0), (QStringList{QString()}));
+
+    CsvTableModel emptyHeaderModel;
+    emptyHeaderModel.setCsvData(parseCsv(QStringLiteral("\"\""), QLatin1Char('\t')));
+    QCOMPARE(emptyHeaderModel.columnCountValue(), 1);
+    QCOMPARE(emptyHeaderModel.rowCount(), 0);
+    const QString copiedEmptyHeader = emptyHeaderModel.plainText();
+    QCOMPARE(copiedEmptyHeader, QStringLiteral("\"\""));
+    const CsvData reparsedEmptyHeader = parseCsv(copiedEmptyHeader, QLatin1Char('\t'));
+    QCOMPARE(reparsedEmptyHeader.columnCount, 1);
+    QCOMPARE(reparsedEmptyHeader.headers, (QStringList{QString()}));
+    QCOMPARE(reparsedEmptyHeader.rows.size(), 0);
 }
 
 void QuickLookTest::csvCapsAndEncoding()

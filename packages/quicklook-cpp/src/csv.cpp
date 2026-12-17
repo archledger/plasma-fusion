@@ -148,6 +148,9 @@ QString formatCsvField(const QString &field, QChar delimiter)
 
 QString formatCsvRecord(const QStringList &fields, QChar delimiter)
 {
+    if (fields.size() == 1 && fields.first().isEmpty()) {
+        return QStringLiteral("\"\"");
+    }
     QStringList formatted;
     formatted.reserve(fields.size());
     for (const QString &field : fields) {

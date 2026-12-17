@@ -15,6 +15,9 @@ ColumnLayout {
     // QuickLookItem (quicklook.h).
     required property var item
     readonly property int totalWidth: {
+        if (!viewer.item) {
+            return 0;
+        }
         const widths = viewer.item.csvColumnWidths;
         let sum = 0;
         for (let i = 0; i < widths.length; ++i) {
@@ -22,17 +25,17 @@ ColumnLayout {
         }
         return sum;
     }
-    readonly property bool ready: true
+    readonly property bool ready: viewer.item !== null && viewer.item !== undefined
     readonly property var report: ({
-        rows: viewer.item.csvRowCount,
-        columns: viewer.item.csvColumnCount,
-        headers: viewer.item.csvHeaders,
-        delimiter: viewer.item.csvDelimiterName,
-        truncated: viewer.item.csvTruncated,
+        rows: viewer.item ? viewer.item.csvRowCount : 0,
+        columns: viewer.item ? viewer.item.csvColumnCount : 0,
+        headers: viewer.item ? viewer.item.csvHeaders : [],
+        delimiter: viewer.item ? viewer.item.csvDelimiterName : "",
+        truncated: viewer.item ? viewer.item.csvTruncated : false,
         listRows: rowList.count
     })
     readonly property string extra: {
-        if (viewer.item.csvColumnCount === 0) {
+        if (!viewer.item || viewer.item.csvColumnCount === 0) {
             return "";
         }
         return i18ncp("@info rows in a CSV table", "%1 row", "%1 rows", viewer.item.csvRowCount) + " · "
@@ -41,6 +44,9 @@ ColumnLayout {
     }
 
     function copySelection() {
+        if (!viewer.item) {
+            return;
+        }
         viewer.item.copyText(viewer.item.csvPlainText());
     }
 
@@ -48,7 +54,7 @@ ColumnLayout {
 
     Kirigami.InlineMessage {
         Layout.fillWidth: true
-        visible: viewer.item.csvTruncated
+        visible: viewer.item ? viewer.item.csvTruncated : false
         type: Kirigami.MessageType.Information
         position: Kirigami.InlineMessage.Position.Header
         text: i18nc("@info", "Showing the first part of this table. Open it to see all rows and columns.")
@@ -57,7 +63,7 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth: true
         Layout.preferredHeight: Math.round(Kirigami.Units.gridUnit * 2)
-        visible: viewer.item.csvColumnCount > 0
+        visible: viewer.item ? viewer.item.csvColumnCount > 0 : false
         clip: true
         color: Kirigami.Theme.alternateBackgroundColor
 
@@ -66,13 +72,13 @@ ColumnLayout {
             height: parent.height
 
             Repeater {
-                model: viewer.item.csvHeaders
+                model: viewer.item ? viewer.item.csvHeaders : []
 
                 delegate: Item {
                     required property int index
                     required property string modelData
 
-                    width: index < viewer.item.csvColumnWidths.length ? viewer.item.csvColumnWidths[index] : 120
+                    width: viewer.item && index < viewer.item.csvColumnWidths.length ? viewer.item.csvColumnWidths[index] : 120
                     height: parent ? parent.height : Math.round(Kirigami.Units.gridUnit * 2)
 
                     QQC2.Label {
@@ -116,15 +122,15 @@ ColumnLayout {
         Kirigami.PlaceholderMessage {
             anchors.centerIn: parent
             width: parent.width - Kirigami.Units.gridUnit * 4
-            visible: viewer.item.csvColumnCount === 0 && viewer.item.csvRowCount === 0
-            icon.name: viewer.item.iconName
+            visible: viewer.item ? (viewer.item.csvColumnCount === 0 && viewer.item.csvRowCount === 0) : false
+            icon.name: viewer.item ? viewer.item.iconName : ""
             text: i18nc("@info", "This table is empty")
         }
 
         Flickable {
             id: hFlick
             anchors.fill: parent
-            visible: viewer.item.csvColumnCount > 0
+            visible: viewer.item ? viewer.item.csvColumnCount > 0 : false
             clip: true
             contentWidth: Math.max(width, viewer.totalWidth)
             contentHeight: height
@@ -144,7 +150,7 @@ ColumnLayout {
                 activeFocusOnTab: false
                 keyNavigationEnabled: false
                 focus: false
-                model: viewer.item.csvModel
+                model: viewer.item ? viewer.item.csvModel : null
                 QQC2.ScrollBar.vertical: vBar
 
                 delegate: Item {
@@ -170,7 +176,7 @@ ColumnLayout {
                                 required property int index
                                 required property string modelData
 
-                                width: index < viewer.item.csvColumnWidths.length ? viewer.item.csvColumnWidths[index] : 120
+                                width: viewer.item && index < viewer.item.csvColumnWidths.length ? viewer.item.csvColumnWidths[index] : 120
                                 height: parent ? parent.height : Math.round(Kirigami.Units.gridUnit * 1.8)
 
                                 QQC2.Label {
@@ -213,6 +219,7 @@ ColumnLayout {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.right: parent.right
+            Accessible.name: i18nc("@label vertical scrollbar for CSV table", "Table rows")
         }
 
         QQC2.ScrollBar {
@@ -221,6 +228,7 @@ ColumnLayout {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
+            Accessible.name: i18nc("@label horizontal scrollbar for CSV table", "Table columns")
         }
     }
 }

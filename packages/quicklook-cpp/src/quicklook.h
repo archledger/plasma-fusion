@@ -9,7 +9,6 @@
 #include <QAbstractListModel>
 #include <QColor>
 #include <QDateTime>
-#include <QFuture>
 #include <QFutureWatcher>
 #include <QList>
 #include <QObject>
@@ -131,11 +130,6 @@ Q_SIGNALS:
     void thumbnailChanged();
 
 private:
-    struct PendingArchive {
-        std::shared_ptr<std::atomic<bool>> cancel;
-        QFuture<ArchiveResult> future;
-    };
-
     void loadText();
     void loadMarkdown();
     void loadCsv();
@@ -164,7 +158,6 @@ private:
     bool m_archiveLoading = false;
     std::shared_ptr<std::atomic<bool>> m_archiveCancel;
     QPointer<QFutureWatcher<ArchiveResult>> m_archiveWatcher;
-    QList<PendingArchive> m_pendingArchiveFutures;
     CsvTableModel *m_csvModel = nullptr;
     QString m_folderSummary;
     QUrl m_thumbnail;

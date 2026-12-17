@@ -14,18 +14,18 @@ ColumnLayout {
 
     // QuickLookItem (quicklook.h).
     required property var item
-    readonly property bool ready: !viewer.item.archiveLoading
+    readonly property bool ready: viewer.item ? !viewer.item.archiveLoading : false
     readonly property var report: ({
-        format: viewer.item.archiveFormat,
-        files: viewer.item.archiveFileCount,
-        dirs: viewer.item.archiveDirCount,
+        format: viewer.item ? viewer.item.archiveFormat : "",
+        files: viewer.item ? viewer.item.archiveFileCount : 0,
+        dirs: viewer.item ? viewer.item.archiveDirCount : 0,
         entries: entryList.count,
-        totalSize: viewer.item.archiveTotalSize,
-        truncated: viewer.item.archiveTruncated,
-        error: viewer.item.archiveError
+        totalSize: viewer.item ? viewer.item.archiveTotalSize : 0,
+        truncated: viewer.item ? viewer.item.archiveTruncated : false,
+        error: viewer.item ? viewer.item.archiveError : ""
     })
     readonly property string extra: {
-        if (viewer.item.archiveLoading || viewer.item.archiveError.length > 0) {
+        if (!viewer.item || viewer.item.archiveLoading || viewer.item.archiveError.length > 0) {
             return "";
         }
         const filesText = i18ncp("@info files in an archive", "%1 file", "%1 files", viewer.item.archiveFileCount);
@@ -36,6 +36,9 @@ ColumnLayout {
     }
 
     function copySelection() {
+        if (!viewer.item) {
+            return;
+        }
         viewer.item.copyText(viewer.item.archivePlainText());
     }
 
@@ -43,7 +46,7 @@ ColumnLayout {
 
     Kirigami.InlineMessage {
         Layout.fillWidth: true
-        visible: !viewer.item.archiveLoading && viewer.item.archiveError.length > 0
+        visible: viewer.item ? (!viewer.item.archiveLoading && viewer.item.archiveError.length > 0) : false
         type: Kirigami.MessageType.Error
         position: Kirigami.InlineMessage.Position.Header
         text: i18nc("@info", "This archive could not be fully read.")
@@ -51,7 +54,7 @@ ColumnLayout {
 
     Kirigami.InlineMessage {
         Layout.fillWidth: true
-        visible: !viewer.item.archiveLoading && viewer.item.archiveTruncated
+        visible: viewer.item ? (!viewer.item.archiveLoading && viewer.item.archiveTruncated) : false
         type: Kirigami.MessageType.Information
         position: Kirigami.InlineMessage.Position.Header
         text: i18nc("@info", "Showing the first part of this archive. Open it to inspect all entries.")
@@ -60,7 +63,7 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth: true
         Layout.preferredHeight: Kirigami.Units.gridUnit * 2
-        visible: !viewer.item.archiveLoading && (viewer.item.archiveError.length === 0 || entryList.count > 0)
+        visible: viewer.item ? (!viewer.item.archiveLoading && (viewer.item.archiveError.length === 0 || entryList.count > 0)) : false
         color: Kirigami.Theme.alternateBackgroundColor
 
         RowLayout {
@@ -70,8 +73,8 @@ ColumnLayout {
             spacing: Kirigami.Units.mediumSpacing
 
             QQC2.Label {
-                visible: viewer.item.archiveFormat.length > 0
-                text: viewer.item.archiveFormat
+                visible: viewer.item ? viewer.item.archiveFormat.length > 0 : false
+                text: viewer.item ? viewer.item.archiveFormat : ""
                 textFormat: Text.PlainText
                 font.bold: true
                 elide: Text.ElideRight
@@ -84,8 +87,8 @@ ColumnLayout {
                 elide: Text.ElideRight
             }
             QQC2.Label {
-                visible: viewer.item.archiveTotalSize > 0
-                text: i18nc("@info total uncompressed size of an archive", "%1 uncompressed", viewer.item.archiveTotalSizeText)
+                visible: viewer.item ? viewer.item.archiveTotalSize > 0 : false
+                text: viewer.item ? i18nc("@info total uncompressed size of an archive", "%1 uncompressed", viewer.item.archiveTotalSizeText) : ""
                 textFormat: Text.PlainText
                 opacity: 0.78
                 font.features: {"tnum": 1}
@@ -108,14 +111,14 @@ ColumnLayout {
 
         QQC2.BusyIndicator {
             anchors.centerIn: parent
-            running: viewer.item.archiveLoading
-            visible: viewer.item.archiveLoading
+            running: viewer.item ? viewer.item.archiveLoading : false
+            visible: viewer.item ? viewer.item.archiveLoading : false
         }
 
         ColumnLayout {
             anchors.centerIn: parent
             width: Math.min(parent.width - Kirigami.Units.gridUnit * 4, Kirigami.Units.gridUnit * 28)
-            visible: !viewer.item.archiveLoading && viewer.item.archiveError.length > 0 && entryList.count === 0
+            visible: viewer.item ? (!viewer.item.archiveLoading && viewer.item.archiveError.length > 0 && entryList.count === 0) : false
             spacing: Kirigami.Units.smallSpacing
 
             Kirigami.Icon {
@@ -135,7 +138,7 @@ ColumnLayout {
             QQC2.Label {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
-                text: viewer.item.archiveError
+                text: viewer.item ? viewer.item.archiveError : ""
                 textFormat: Text.PlainText
                 opacity: 0.75
                 wrapMode: Text.Wrap
@@ -145,22 +148,24 @@ ColumnLayout {
         Kirigami.PlaceholderMessage {
             anchors.centerIn: parent
             width: parent.width - Kirigami.Units.gridUnit * 4
-            visible: !viewer.item.archiveLoading && viewer.item.archiveError.length === 0 && entryList.count === 0
-            icon.name: viewer.item.iconName
+            visible: viewer.item ? (!viewer.item.archiveLoading && !viewer.item.archiveTruncated && viewer.item.archiveError.length === 0 && entryList.count === 0) : false
+            icon.name: viewer.item ? viewer.item.iconName : ""
             text: i18nc("@info", "This archive is empty")
         }
 
         ListView {
             id: entryList
             anchors.fill: parent
-            visible: !viewer.item.archiveLoading && entryList.count > 0
+            visible: viewer.item ? (!viewer.item.archiveLoading && entryList.count > 0) : false
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             activeFocusOnTab: false
             keyNavigationEnabled: false
             focus: false
-            model: viewer.item.archiveModel
-            QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+            model: viewer.item ? viewer.item.archiveModel : null
+            QQC2.ScrollBar.vertical: QQC2.ScrollBar {
+                Accessible.name: i18nc("@label vertical scrollbar for archive listing", "Archive entries")
+            }
 
             delegate: Item {
                 required property int index

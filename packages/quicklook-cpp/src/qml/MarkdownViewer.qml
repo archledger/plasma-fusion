@@ -19,29 +19,32 @@ ColumnLayout {
     property bool sourceMode: false
     property bool toggledSourceChecked: false
 
-    readonly property string renderedHtml: viewer.item.renderMarkdown(
+    readonly property string renderedHtml: viewer.item ? viewer.item.renderMarkdown(
         Kirigami.Theme.textColor,
         Kirigami.Theme.backgroundColor,
         Kirigami.Theme.linkColor,
         Kirigami.Theme.alternateBackgroundColor
-    )
+    ) : ""
     readonly property int words: {
-        const trimmed = viewer.item.text.trim();
+        const trimmed = viewer.item ? viewer.item.text.trim() : "";
         return trimmed.length === 0 ? 0 : trimmed.split(/\s+/).length;
     }
-    readonly property bool ready: sourceArea.text.length === viewer.item.text.length
+    readonly property bool ready: viewer.item ? sourceArea.text.length === viewer.item.text.length : false
     readonly property var report: ({
         mode: sourceMode ? "source" : "rendered",
-        sourceLength: viewer.item.text.length,
+        sourceLength: viewer.item ? viewer.item.text.length : 0,
         renderedLength: renderedArea.length,
         hasImgTag: renderedHtml.toLowerCase().indexOf("<img") >= 0,
-        truncated: viewer.item.textTruncated,
+        truncated: viewer.item ? viewer.item.textTruncated : false,
         definition: highlighter.definition ? highlighter.definition.name : "",
         toggledSource: toggledSourceChecked
     })
     readonly property string extra: i18ncp("@info words in a markdown document", "%1 word", "%1 words", words)
 
     function copySelection() {
+        if (!viewer.item) {
+            return;
+        }
         const active = sourceMode ? sourceArea : renderedArea;
         if (active.selectionEnd > active.selectionStart) {
             viewer.item.copyText(active.getText(active.selectionStart, active.selectionEnd));
@@ -51,6 +54,9 @@ ColumnLayout {
     }
 
     function testAction() {
+        if (!viewer.item) {
+            return;
+        }
         sourceMode = true;
         toggledSourceChecked = sourceMode && sourceArea.text === viewer.item.text;
         sourceMode = false;
@@ -115,7 +121,7 @@ ColumnLayout {
 
     Kirigami.InlineMessage {
         Layout.fillWidth: true
-        visible: viewer.item.textTruncated
+        visible: viewer.item ? viewer.item.textTruncated : false
         type: Kirigami.MessageType.Information
         position: Kirigami.InlineMessage.Position.Header
         text: i18nc("@info", "This is the beginning of the file. Open it to see all of it.")
@@ -143,7 +149,7 @@ ColumnLayout {
                 topPadding: Kirigami.Units.mediumSpacing
                 bottomPadding: Kirigami.Units.mediumSpacing
                 background: null
-                Accessible.name: viewer.item.name
+                Accessible.name: viewer.item ? viewer.item.name : ""
             }
         }
 
@@ -153,7 +159,7 @@ ColumnLayout {
 
             QQC2.TextArea {
                 id: sourceArea
-                text: viewer.item.text
+                text: viewer.item ? viewer.item.text : ""
                 textFormat: TextEdit.PlainText
                 readOnly: true
                 selectByMouse: true
@@ -162,7 +168,7 @@ ColumnLayout {
                 wrapMode: TextEdit.NoWrap
                 font: Kirigami.Theme.fixedWidthFont
                 background: null
-                Accessible.name: viewer.item.name
+                Accessible.name: viewer.item ? viewer.item.name : ""
             }
         }
     }
@@ -170,7 +176,7 @@ ColumnLayout {
     SyntaxHighlighter {
         id: highlighter
         textEdit: sourceArea
-        definition: Repository.definitionForFileName(viewer.item.name)
+        definition: Repository.definitionForFileName(viewer.item ? viewer.item.name : "")
         theme: Repository.defaultTheme(Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Dark
                                        ? Repository.DarkTheme : Repository.LightTheme)
     }
