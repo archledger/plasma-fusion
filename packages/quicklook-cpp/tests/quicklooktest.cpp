@@ -384,6 +384,20 @@ void QuickLookTest::bomAndTextDecode()
     const QString decoded = decodeTextBytes(lateNul);
     QVERIFY(!decoded.contains(QChar(0)));
     QCOMPARE(decoded.size(), BinaryProbeBytes + 15);
+
+    // Non-regular files (FIFOs) named with .md/.csv/.txt suffixes must never block probes or classification.
+    for (const QString &name : {QStringLiteral("pipe.md"), QStringLiteral("pipe.csv"), QStringLiteral("pipe.txt")}) {
+        const QString fifoPath = m_dir.filePath(name);
+        QCOMPARE(::mkfifo(QFile::encodeName(fifoPath).constData(), 0600), 0);
+        QElapsedTimer timer;
+        timer.start();
+        QuickLookItem fifoItem(fifoPath);
+        QCOMPARE(fifoItem.kind(), QStringLiteral("file"));
+        QVERIFY(looksBinaryFile(fifoPath));
+        QVERIFY(!hasUnicodeTextBomFile(fifoPath));
+        QVERIFY(!readAndDecodeTextFile(fifoPath, 1024).ok);
+        QVERIFY2(timer.elapsed() < 1000, qPrintable(QStringLiteral("FIFO probe blocked for ") + name));
+    }
 }
 
 void QuickLookTest::archiveFormatsAndModel()

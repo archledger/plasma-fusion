@@ -151,6 +151,8 @@ QuickLookItem::QuickLookItem(const QString &path, QObject *parent)
     if (info.isDir()) {
         m_kind = QStringLiteral("folder");
         m_iconName = QStringLiteral("folder");
+    } else if (!info.isFile()) {
+        m_kind = QStringLiteral("file");
     } else {
         m_size = info.size();
         const QString suffix = info.suffix().toLower();

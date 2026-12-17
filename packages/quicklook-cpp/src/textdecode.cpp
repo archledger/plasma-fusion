@@ -6,10 +6,47 @@
 #include <QFile>
 #include <QStringDecoder>
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
 
 namespace
 {
+enum class OpenRegularStatus {
+    Ok,
+    NotRegular,
+    Failed,
+};
+
+OpenRegularStatus openRegularFileReadOnly(const QString &path, QFile &file)
+{
+    const QByteArray encodedPath = QFile::encodeName(path);
+    const int fd = ::open(encodedPath.constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        return OpenRegularStatus::Failed;
+    }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0) {
+        ::close(fd);
+        return OpenRegularStatus::Failed;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        ::close(fd);
+        return OpenRegularStatus::NotRegular;
+    }
+    const int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) {
+        (void)::fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+    }
+    if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
+        return OpenRegularStatus::Failed;
+    }
+    return OpenRegularStatus::Ok;
+}
+
 unsigned char byteAt(QByteArrayView data, qsizetype index)
 {
     return static_cast<unsigned char>(data.at(index));
@@ -89,8 +126,12 @@ bool looksBinaryBytes(QByteArrayView sample)
 
 bool looksBinaryFile(const QString &path)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
+    QFile file;
+    const OpenRegularStatus status = openRegularFileReadOnly(path, file);
+    if (status == OpenRegularStatus::NotRegular) {
+        return true;
+    }
+    if (status != OpenRegularStatus::Ok) {
         return false;
     }
     const QByteArray sample = file.read(BinaryProbeBytes);
@@ -99,8 +140,8 @@ bool looksBinaryFile(const QString &path)
 
 bool hasUnicodeTextBomFile(const QString &path)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
+    QFile file;
+    if (openRegularFileReadOnly(path, file) != OpenRegularStatus::Ok) {
         return false;
     }
     const QByteArray header = file.read(4);
@@ -150,8 +191,8 @@ QString decodeTextBytes(const QByteArray &raw, bool truncated, bool trimToLineBr
 
 DecodedText readAndDecodeTextFile(const QString &path, qint64 maxBytes, bool trimToLineBreak)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
+    QFile file;
+    if (openRegularFileReadOnly(path, file) != OpenRegularStatus::Ok) {
         return {};
     }
     const qint64 limit = std::max<qint64>(0, maxBytes);
