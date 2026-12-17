@@ -26,17 +26,17 @@ made is in [`GOVERNANCE.md`](../GOVERNANCE.md).
 Stock Plasma across all six distributions, with zero new packages: these additions extend the
 existing QML applets, KCM, CLI, and compiled helpers.
 
-1. **Clipboard & Snippets 2.0.** A local Snippets tab in the clipboard sheet
+1. **Clipboard & Snippets 2.0 (on `main`).** A local Snippets tab in the clipboard sheet
    ([`parts/shell-quicksettings.md`](parts/shell-quicksettings.md)) with safe offline date/time
    tokens, a one-action *"Save as snippet"* flow from clipboard history, a *"Plain text"*
    formatting strip as both a row action and a `Ctrl+Meta+Alt+V` shortcut (keeping the
    zero-privilege Wayland OSD boundary rather than injecting synthetic input), and `Alt+1`–`Alt+9`
    quick-pick with `Alt`-hold row badges.
-2. **Launcher 2.0.** Keyboard-addressable category tabs, user-toggleable local KRunner providers
+2. **Launcher 2.0 (on `main`).** Keyboard-addressable category tabs, user-toggleable local KRunner providers
    (including open browser tabs via `plasma-browser-integration`), user-defined Quick Keys and
    aliases, direct OS setting toggles, and contextual result actions including launch on dedicated
    GPU ([`parts/shell-launcher.md`](parts/shell-launcher.md)).
-3. **Quick Settings daily ergonomics.** Bluetooth A2DP profile lock with an inline codec badge; an
+3. **Quick Settings daily ergonomics (on `main`).** Bluetooth A2DP profile lock with an inline codec badge; an
    interactive VPN, WireGuard, and Tailscale exit-node tile; UPower live wattage, battery health,
    and cycle-count readouts paired with reboot-persistent battery charge limit enforcement
    ([`parts/charge-limit.md`](parts/charge-limit.md)); an Airplane Mode tile; a Force Tablet Mode

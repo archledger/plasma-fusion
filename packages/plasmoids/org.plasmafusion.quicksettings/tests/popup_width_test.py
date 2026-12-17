@@ -68,6 +68,11 @@ GERMAN = {
     "Accessibility…": "Barrierefreiheit …",
     "Fonts…": "Schriftarten …",
     "On-screen keyboard": "Bildschirmtastatur",
+    "+%1 W": "+%1 W",
+    "−%1 W": "−%1 W",
+    "Health %1%": "Zustand %1 %",
+    "%1 cycle": "%1 Ladezyklus",
+    "%1 cycles": "%1 Ladezyklen",
 }
 
 
@@ -148,6 +153,9 @@ Item {
             readonly property bool full: true
             readonly property bool pluggedIn: true
             readonly property int remainingMsec: 0
+            readonly property string wattsText: "−14,2 W"
+            readonly property string healthAndCyclesLine: "Zustand 94 %% · 142 Ladezyklen"
+            readonly property string telemetryLine: "−14,2 W · Zustand 94 %% · 142 Ladezyklen"
             function openSettings() {}
         }
         property QtObject audio: QtObject {
@@ -635,6 +643,16 @@ button_fits(fit_main, "Fertig", "QuickSettingsMain edit footer")
 power_btn = next((i for i in items(fit_main) if i.isVisible() and i.property("text") == "Shut down, restart or log out…"), None)
 check(power_btn is not None and power_btn.mapToItem(fit_main, power_btn.width(), 0).x() <= fit_main.width() + 0.5,
       "QuickSettingsMain header Power button stays inside 324 px with 100% battery")
+check(find(fit_main, "battery-chip-watts") is None,
+      "inline battery wattage stays hidden in header chip at default 356 px width")
+telemetry_caption = find(fit_main, "battery-telemetry-line")
+check(telemetry_caption is not None
+      and telemetry_caption.property("text") == "−14,2 W · Zustand 94 % · 142 Ladezyklen",
+      "battery telemetry caption shows full German wattage, health and cycles at default 356 px width")
+battery_tip = next((i for i in items(fit_main) if i.objectName() == "battery-chip-tooltip"), None)
+check(battery_tip is not None
+      and "−14,2 W · Zustand 94 % · 142 Ladezyklen" in str(battery_tip.property("subText")),
+      "battery chip tooltip includes live wattage, health and cycle telemetry")
 
 no_overflow(fit_vpn, "German VPN & Tailscale page at default 356 px width")
 vpn_settings = button_fits(fit_vpn, "Netzwerkeinstellungen …", "VPN footer")
@@ -652,6 +670,12 @@ QTest.qWait(120)
 no_overflow(fit_wifi, "German Wi-Fi page widened to 448 px")
 no_overflow(fit_bt, "German Bluetooth page widened to 448 px")
 no_overflow(fit_main, "QuickSettingsMain widened to 448 px")
+inline_watts = find(fit_main, "battery-chip-watts")
+check(inline_watts is not None and inline_watts.property("text") == "−14,2 W",
+      "widening QuickSettingsMain to 448 px shows inline wattage inside batteryChip")
+check(telemetry_caption is not None
+      and telemetry_caption.property("text") == "Zustand 94 % · 142 Ladezyklen",
+      "widening QuickSettingsMain avoids duplicating wattage in battery telemetry caption")
 no_overflow(fit_vpn, "German VPN & Tailscale page widened to 448 px")
 no_overflow(fit_a11y, "German Accessibility page widened to 448 px")
 if wifi_hidden and wifi_settings:
@@ -744,7 +768,7 @@ if vpn_tile is not None:
 
 view.close()
 del view, root, fit_wifi, fit_bt, fit_main, fit_vpn, fit_a11y, wifi_hidden, wifi_settings, bt_pair, bt_settings, show_pw, power_btn
-del edit_reset, edit_done, vpn_settings, a11y_settings, a11y_fonts, vpn_tile
+del edit_reset, edit_done, vpn_settings, a11y_settings, a11y_fonts, vpn_tile, telemetry_caption, battery_tip, inline_watts
 gc.collect()
 
 # 5. Configurable popupWidth contract: main.xml, main.qml sharedKeys, ConfigGeneral.qml.

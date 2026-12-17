@@ -48,10 +48,17 @@ kill-switch profiles are excluded, Wi-Fi excluding an active hotspot, or mobile)
 level from `AppletProxyModel` while `vpnActive` tracks both activated VPN rows and `-locked`.
 
 **The pop-up** (356 px wide by default — configurable from 356 to 560 px in desktop posture via
-`popupWidth`, 10 px under the bar, 16 px from the screen edge, frame = the Plasma style's
+`popupWidth`, both from the widget's settings dialog and from Plasma Fusion Settings under
+**Desktop > Dock and top bar**, 10 px under the bar, 16 px from the screen edge, frame = the Plasma style's
 `dialogs/background`, so radius, 88 % fill, edge, shadow and blur come from the Plasma style):
 
-* battery chip (`82%`, 34 px, radius 17) and five 34 px round buttons: screenshot (Spectacle's
+* battery chip (`82%`, 34 px, radius 17) with on-demand UPower live wattage (`+W` / `−W`), battery
+  health (`Capacity`, falling back to `EnergyFull / EnergyFullDesign`), and charge-cycle telemetry
+  (`contents/code/battery.js`, `services/Battery.qml`; queries individual system batteries over
+  UPower only while the pop-up is open — zero background polling while closed — ignores peripheral
+  batteries and `DisplayDevice`, shows live wattage inline inside the battery chip when the pop-up
+  is widened and underneath the header at default 356 px width, and appends the telemetry line to
+  both the battery chip and top-bar pill tooltips), plus five 34 px round buttons: screenshot (Spectacle's
   rectangular-region shortcut), copy text from the screen (after the pop-up closes: the selected
   area's text to the clipboard with `plasma-fusion-copytext`, found in the setup's helper
   directories in their order, else `spectacle --region`, where Extract Text copies it; the same as
@@ -286,6 +293,7 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/code/tiles.js            the tiles' order, hidden/added opt-in tiles and new tiles' places (tests/tiles.test.js)
   contents/code/portal.js           captive-portal URL validation and helper JSON parsing (tests/portal.test.js)
   contents/code/bluetooth-audio.js  Bluetooth audio card matching, codec label extraction and A2DP lock state (tests/bluetooth-audio.test.js)
+  contents/code/battery.js          UPower system-battery filtering, live wattage, design-weighted health and charge cycles (tests/battery.test.js)
   contents/code/tailscale.js        Tailscale local status JSON parsing and exit-node validation (tests/tailscale.test.js)
   contents/code/accessibility.js    KWin Bedside grayscale, High contrast, Reduce motion and Large text planners (tests/accessibility.test.js)
   contents/ui/NotificationCard.qml  one notification
