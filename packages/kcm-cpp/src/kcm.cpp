@@ -1741,18 +1741,22 @@ void PlasmaFusionKcm::save()
     if (after.keyboardPolicy != before.keyboardPolicy) {
         if (m_quickSettingsAvailable) {
             static const QStringList policies = {u"tablet"_s, u"touch"_s, u"never"_s};
-            applyQuickSettingsKey(u"keyboardPolicy"_s,
-                                  jsString(policies.value(after.keyboardPolicy)),
-                                  i18nc("@info", "The on-screen keyboard setting could not be changed."));
+            if (!applyQuickSettingsKey(u"keyboardPolicy"_s,
+                                       jsString(policies.value(after.keyboardPolicy)),
+                                       i18nc("@info", "The on-screen keyboard setting could not be changed."))) {
+                m_current.keyboardPolicy = before.keyboardPolicy;
+            }
         } else {
             m_current.keyboardPolicy = before.keyboardPolicy;
         }
     }
     if (after.quickSettingsWidth != before.quickSettingsWidth) {
         if (m_quickSettingsAvailable) {
-            applyQuickSettingsKey(u"popupWidth"_s,
-                                  QString::number(after.quickSettingsWidth),
-                                  i18nc("@info", "The Quick Settings pop-up width could not be changed."));
+            if (!applyQuickSettingsKey(u"popupWidth"_s,
+                                       QString::number(after.quickSettingsWidth),
+                                       i18nc("@info", "The Quick Settings pop-up width could not be changed."))) {
+                m_current.quickSettingsWidth = before.quickSettingsWidth;
+            }
         } else {
             m_current.quickSettingsWidth = before.quickSettingsWidth;
         }

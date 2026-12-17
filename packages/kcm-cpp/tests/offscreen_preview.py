@@ -589,8 +589,10 @@ QQC2.ApplicationWindow {
                 if i.metaObject().className().startswith(("ChoiceRow_QMLTYPE", "ToggleRow_QMLTYPE", "SpinRow_QMLTYPE"))]
 
     def act():
+        from PySide6.QtCore import QPoint, QPointF, Qt
         from PySide6.QtQml import QQmlEngine, QQmlExpression
         from PySide6.QtQuick import QQuickItem
+        from PySide6.QtTest import QTest
         for spec in args.act:
             text, _, index = spec.partition("=")
             for row in choice_and_switch_rows():
@@ -601,7 +603,17 @@ QQC2.ApplicationWindow {
                 if cls.startswith("ToggleRow_QMLTYPE"):
                     QQmlExpression(QQmlEngine.contextForObject(row), row, "requestToggle()").evaluate()
                 elif cls.startswith("SpinRow_QMLTYPE"):
-                    QQmlExpression(QQmlEngine.contextForObject(row), row, "valueModified(%d)" % int(index)).evaluate()
+                    if index in ("+", "-"):
+                        spin = next(
+                            c for c in row.findChildren(QQuickItem)
+                            if c.metaObject().className().startswith("QQuickSpinBox")
+                        )
+                        bw = float(spin.property("buttonWidth"))
+                        local_x = spin.width() - bw / 2.0 if index == "+" else bw / 2.0
+                        pt = spin.mapToScene(QPointF(local_x, spin.height() / 2.0))
+                        QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, QPoint(round(pt.x()), round(pt.y())))
+                    else:
+                        QQmlExpression(QQmlEngine.contextForObject(row), row, "valueModified(%d)" % int(index)).evaluate()
                 else:
                     # A click on a segment: the Segmented control's activated(index).
                     seg = [c for c in row.findChildren(QQuickItem) if c.metaObject().className().startswith("Segmented_QMLTYPE")][0]

@@ -158,8 +158,8 @@ clear_limit() {
 
 read_persisted_limit() {
   local size line end="" count=0
-  size=$(stat -c '%s' "$CONF_FILE")
-  if [ "$size" -eq 0 ] || [ "$size" -gt 64 ]; then
+  size=$(stat -c '%s' "$CONF_FILE") || return 1
+  if ! [[ $size =~ ^[0-9]+$ ]] || [ "$size" -eq 0 ] || [ "$size" -gt 64 ]; then
     echo "plasma-fusion-charge-limit: invalid state file size for $CONF_FILE" >&2
     return 1
   fi
@@ -175,7 +175,7 @@ read_persisted_limit() {
       echo "plasma-fusion-charge-limit: malformed state file $CONF_FILE" >&2
       return 1
     fi
-  done <"$CONF_FILE"
+  done <"$CONF_FILE" || return 1
   if [ -z "$end" ]; then
     echo "plasma-fusion-charge-limit: empty state file $CONF_FILE" >&2
     return 1
@@ -188,15 +188,18 @@ write_thresholds() {
   [ "$end" -lt 100 ] && start=$((end - 5))
   while IFS= read -r b; do
     found=1
-    current=$(cat "$b/charge_control_end_threshold")
+    current=$(cat "$b/charge_control_end_threshold") || return 1
     # Keep start below end at every step: raising the limit writes the stop threshold first,
-    # lowering it writes the start threshold first.
+    # lowering it writes the start threshold first. Check every read and write explicitly because
+    # callers invoke write_thresholds in || lists where Bash disables errexit.
     if [ -f "$b/charge_control_start_threshold" ] && [[ $current =~ ^[0-9]+$ ]] && [ "$end" -lt "$current" ]; then
-      printf '%s' "$start" >"$b/charge_control_start_threshold"
-      printf '%s' "$end" >"$b/charge_control_end_threshold"
+      printf '%s' "$start" >"$b/charge_control_start_threshold" || return 1
+      printf '%s' "$end" >"$b/charge_control_end_threshold" || return 1
     else
-      printf '%s' "$end" >"$b/charge_control_end_threshold"
-      [ -f "$b/charge_control_start_threshold" ] && printf '%s' "$start" >"$b/charge_control_start_threshold"
+      printf '%s' "$end" >"$b/charge_control_end_threshold" || return 1
+      if [ -f "$b/charge_control_start_threshold" ]; then
+        printf '%s' "$start" >"$b/charge_control_start_threshold" || return 1
+      fi
     fi
   done < <(batteries)
   [ "$found" = 1 ] || return 2

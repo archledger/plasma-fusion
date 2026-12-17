@@ -370,6 +370,59 @@ assert.deepStrictEqual(
     "dual-battery falls back to simple average when EnergyFullDesign is absent on one",
 );
 
+// Mixed-direction batteries sum signed flow (positive = discharging, negative = charging) and apply
+// the 0.2 W display threshold to the net magnitude.
+assert.deepStrictEqual(
+    aggregateBatteries([
+        { Type: 2, PowerSupply: true, IsPresent: true, State: 1, EnergyRate: -4.0, Capacity: 90, EnergyFullDesign: 50, ChargeCycles: 10 },
+        { Type: 2, PowerSupply: true, IsPresent: true, State: 2, EnergyRate: 10.0, Capacity: 90, EnergyFullDesign: 50, ChargeCycles: 20 },
+    ]),
+    { count: 2, watts: 6.0, direction: "discharging", healthPercent: 90, chargeCycles: 20 },
+    "mixed-direction packs (charging 4 W + discharging 10 W) yield net 6.0 W discharging",
+);
+assert.deepStrictEqual(
+    aggregateBatteries([
+        { Type: 2, PowerSupply: true, IsPresent: true, State: 1, EnergyRate: 4.0, Capacity: 90, EnergyFullDesign: 50, ChargeCycles: 10 },
+        { Type: 2, PowerSupply: true, IsPresent: true, State: 2, EnergyRate: 10.0, Capacity: 90, EnergyFullDesign: 50, ChargeCycles: 20 },
+    ]),
+    { count: 2, watts: 6.0, direction: "discharging", healthPercent: 90, chargeCycles: 20 },
+    "positive-magnitude charging driver still nets against discharging pack (6.0 W discharging)",
+);
+assert.deepStrictEqual(
+    aggregateBatteries([
+        { Type: 2, PowerSupply: true, IsPresent: true, State: 1, EnergyRate: -10.0, Capacity: 90, EnergyFullDesign: 50, ChargeCycles: 10 },
+        { Type: 2, PowerSupply: true, IsPresent: true, State: 2, EnergyRate: 4.0, Capacity: 90, EnergyFullDesign: 50, ChargeCycles: 20 },
+    ]),
+    { count: 2, watts: 6.0, direction: "charging", healthPercent: 90, chargeCycles: 20 },
+    "mixed-direction packs (charging 10 W + discharging 4 W) yield net 6.0 W charging",
+);
+assert.deepStrictEqual(
+    aggregateBatteries([
+        { Type: 2, PowerSupply: true, IsPresent: true, State: 1, EnergyRate: -5.0, Capacity: 90, EnergyFullDesign: 50, ChargeCycles: 10 },
+        { Type: 2, PowerSupply: true, IsPresent: true, State: 2, EnergyRate: 5.1, Capacity: 90, EnergyFullDesign: 50, ChargeCycles: 20 },
+    ]),
+    { count: 2, watts: 0, direction: "idle", healthPercent: 90, chargeCycles: 20 },
+    "mixed-direction packs cancelling below 0.2 W report 0 W idle",
+);
+
+// Unrounded per-battery health precision is preserved until final weighted/unweighted rounding.
+assert.deepStrictEqual(
+    aggregateBatteries([
+        { Type: 2, PowerSupply: true, IsPresent: true, State: 4, EnergyRate: 0, Capacity: 94.1, EnergyFullDesign: 50, ChargeCycles: 10 },
+        { Type: 2, PowerSupply: true, IsPresent: true, State: 4, EnergyRate: 0, Capacity: 94.6, EnergyFullDesign: 50, ChargeCycles: 10 },
+    ]),
+    { count: 2, watts: 0, direction: "full", healthPercent: 94, chargeCycles: 10 },
+    "weighted health of 94.1% and 94.6% (mean 94.35%) rounds once to 94%",
+);
+assert.deepStrictEqual(
+    aggregateBatteries([
+        { Type: 2, PowerSupply: true, IsPresent: true, State: 4, EnergyRate: 0, Capacity: 0, EnergyFull: 47.05, EnergyFullDesign: 50, ChargeCycles: 10 },
+        { Type: 2, PowerSupply: true, IsPresent: true, State: 4, EnergyRate: 0, Capacity: 0, EnergyFull: 47.3, EnergyFullDesign: 50, ChargeCycles: 10 },
+    ]),
+    { count: 2, watts: 0, direction: "full", healthPercent: 94, chargeCycles: 10 },
+    "energy-ratio fallback preserves fractional health until final weighted rounding (94.35% -> 94%)",
+);
+
 // Non-integer or non-number ChargeCycles and non-finite EnergyRate ignored safely.
 assert.deepStrictEqual(
     aggregateBatteries([

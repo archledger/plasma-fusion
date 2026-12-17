@@ -133,6 +133,12 @@ def main():
     by, k = rows("--act", "Quick Settings pop-up width=480")
     check(k["quickSettingsWidth"] == 480 and by["Quick Settings pop-up width"]["value"] == 480,
           "  modifying the spin row sets quickSettingsWidth (%s)" % k)
+    by, k = rows("--state", "quickSettingsWidth=440", "--act", "Quick Settings pop-up width=+")
+    check(k["quickSettingsWidth"] == 444 and by["Quick Settings pop-up width"]["value"] == 444,
+          "  pointer click on + indicator increments quickSettingsWidth by stepSize (%s)" % k)
+    by, k = rows("--state", "quickSettingsWidth=440", "--act", "Quick Settings pop-up width=-")
+    check(k["quickSettingsWidth"] == 436 and by["Quick Settings pop-up width"]["value"] == 436,
+          "  pointer click on - indicator decrements quickSettingsWidth by stepSize (%s)" % k)
     by, k = rows("--state", "quickSettingsAvailable=false")
     qsw_off = by.get("Quick Settings pop-up width")
     check(qsw_off is not None and qsw_off["enabled"] is False and "quick settings" in qsw_off["note"].lower(),

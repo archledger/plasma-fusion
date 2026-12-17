@@ -59,7 +59,7 @@ var state = { docks: 0, magnify: true, magnifiedSize: 62, dockSize: 1, dockPosit
               launchers: 0, recentFiles: true, recentApps: true, places: true,
               recentFilesOn: 0, recentAppsOn: 0, placesOn: 0,
               folders: 0, filterMode: 0, filterPattern: "*", iconSize: 3 };
-var mainTopBar = false, chosenTopBar = false, hidingMain = false, hidingChosen = false, qsRevision = -1;
+var mainTopBar = false, chosenTopBar = false, hidingMain = false, hidingChosen = false, qsRevision = -1, qsOnScreen = false;
 var ps = panels();
 for (var i = 0; i < ps.length; ++i) {
     var p = ps[i];
@@ -97,11 +97,13 @@ for (var i = 0; i < ps.length; ++i) {
         ++state.launchers;
     }
     var qs = p.widgets("org.plasmafusion.quicksettings");
+    var qsPanelOnScreen = p.screen >= 0 && p.screen < screenCount;
     for (var j = 0; j < qs.length; ++j) {
         qs[j].currentConfigGroup = ["General"];
         var rev = Math.max(0, Number(qs[j].readConfig("sharedRevision", 0)) || 0);
-        if (state.quickSettings === 0 || rev > qsRevision) {
+        if (state.quickSettings === 0 || rev > qsRevision || (rev === qsRevision && qsPanelOnScreen && !qsOnScreen)) {
             qsRevision = rev;
+            qsOnScreen = qsPanelOnScreen;
             state.keyboardPolicy = String(qs[j].readConfig("keyboardPolicy", "tablet"));
             var width = Number(qs[j].readConfig("popupWidth", 356));
             state.popupWidth = isFinite(width) && width > 0 ? Math.round(width) : 356;
@@ -188,28 +190,70 @@ print(count);
 )JS"_s;
 
 // %1 key, %2 value (JavaScript literals): a shared [General] key of every quick-settings widget
-// across all panels, with sharedRevision bumped monotonically above both Date.now() and every
-// existing revision so the newest set wins after a restart or monitor replug (quicksettings'
-// contents/code/shared.js nextRevision).
+// across all panels, synchronizing all other shared keys from the newest (highest sharedRevision,
+// preferring an on-screen panel on tie) widget before bumping sharedRevision monotonically above
+// Date.now() and every existing revision so equal revisions never pair stale values from an
+// unplugged panel with a newer revision (quicksettings' main.qml sharedKeys and shared.js).
 const QString s_quickSettingsKeyScript =
     uR"JS(
 var key = %1, value = %2;
+var SHARED_DEFAULTS = [
+    ["showKeyboardLayout", true], ["keyboardLayoutAlways", true], ["showKdeConnect", true],
+    ["showClipboard", true], ["showCopyText", true], ["showBatteryPercent", true],
+    ["popupOnNewDevice", true], ["showNotifications", true], ["popupGap", 10],
+    ["popupScreenMargin", 16], ["popupWidth", 356], ["startPage", "main"],
+    ["keyboardPolicy", "tablet"], ["tabletNotifications", "apart"],
+    ["lightLookAndFeel", "org.plasmafusion.light.desktop"],
+    ["darkLookAndFeel", "org.plasmafusion.dark.desktop"],
+    ["tileOrder", ""], ["hiddenTiles", ""], ["addedTiles", ""],
+    ["lockedA2dpDevices", ""], ["lastVpnConnection", ""], ["clipboardSnippets", ""]
+];
 var ps = panels();
 var ws = [];
 var next = Date.now();
+var best = null;
+var bestRev = -1;
+var bestOnScreen = false;
 for (var i = 0; i < ps.length; ++i) {
+    var onScreen = ps[i].screen >= 0 && ps[i].screen < screenCount;
     var list = ps[i].widgets("org.plasmafusion.quicksettings");
     for (var j = 0; j < list.length; ++j) {
         list[j].currentConfigGroup = ["General"];
-        var rev = Number(list[j].readConfig("sharedRevision", 0)) || 0;
+        var rev = Math.max(0, Number(list[j].readConfig("sharedRevision", 0)) || 0);
         if (rev >= next) {
             next = rev + 1;
+        }
+        if (!best || rev > bestRev || (rev === bestRev && onScreen && !bestOnScreen)) {
+            best = list[j];
+            bestRev = rev;
+            bestOnScreen = onScreen;
         }
         ws.push(list[j]);
     }
 }
+var bestValues = [];
+if (best) {
+    best.currentConfigGroup = ["General"];
+    for (var s = 0; s < SHARED_DEFAULTS.length; ++s) {
+        var sk = SHARED_DEFAULTS[s][0];
+        var def = SHARED_DEFAULTS[s][1];
+        bestValues.push(sk === key ? null : best.readConfig(sk, def));
+    }
+}
 for (var k = 0; k < ws.length; ++k) {
     ws[k].currentConfigGroup = ["General"];
+    if (ws[k] !== best) {
+        for (var s = 0; s < SHARED_DEFAULTS.length; ++s) {
+            var sk = SHARED_DEFAULTS[s][0];
+            if (sk === key) {
+                continue;
+            }
+            var cur = ws[k].readConfig(sk, SHARED_DEFAULTS[s][1]);
+            if (String(cur) !== String(bestValues[s])) {
+                ws[k].writeConfig(sk, bestValues[s]);
+            }
+        }
+    }
     ws[k].writeConfig(key, value);
     ws[k].writeConfig("sharedRevision", next);
 }

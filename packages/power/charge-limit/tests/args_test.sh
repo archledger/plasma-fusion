@@ -171,6 +171,32 @@ run_persistence_suite() {
   assert_eq "set with no battery rc" "$rc" "2"
   [ ! -e "$r/var/lib/plasma-fusion/charge-limit.conf" ] || fail_msg "set with no battery created conf"
 
+  # 3e2. Unwritable sysfs threshold must fail non-zero without persisting or deleting conf.
+  r=$(make_root unwritable-end)
+  chmod 0444 "$r/sys/class/power_supply/BAT0/charge_control_end_threshold"
+  rc=0
+  PF_CHARGE_LIMIT_ROOT="$r" bash "$h" set 80 >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 0 ] || fail_msg "set 80 on unwritable end threshold exited 0 unexpectedly"
+  [ ! -e "$r/var/lib/plasma-fusion/charge-limit.conf" ] || fail_msg "set 80 on unwritable end threshold persisted conf"
+  mkdir -p "$r/var/lib/plasma-fusion"
+  printf 'END=80\n' >"$r/var/lib/plasma-fusion/charge-limit.conf"
+  rc=0
+  PF_CHARGE_LIMIT_ROOT="$r" bash "$h" set 100 >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 0 ] || fail_msg "set 100 on unwritable end threshold exited 0 unexpectedly"
+  assert_eq "set 100 failure preserved conf" "$(cat "$r/var/lib/plasma-fusion/charge-limit.conf")" "END=80"
+  rc=0
+  PF_CHARGE_LIMIT_ROOT="$r" bash "$h" apply >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 0 ] || fail_msg "apply on unwritable end threshold exited 0 unexpectedly"
+  chmod 0644 "$r/sys/class/power_supply/BAT0/charge_control_end_threshold"
+
+  r=$(make_root unwritable-start)
+  chmod 0444 "$r/sys/class/power_supply/BAT0/charge_control_start_threshold"
+  rc=0
+  PF_CHARGE_LIMIT_ROOT="$r" bash "$h" set 80 >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 0 ] || fail_msg "set 80 on unwritable start threshold exited 0 unexpectedly"
+  [ ! -e "$r/var/lib/plasma-fusion/charge-limit.conf" ] || fail_msg "set 80 on unwritable start threshold persisted conf"
+  chmod 0644 "$r/sys/class/power_supply/BAT0/charge_control_start_threshold"
+
   # 3f. clear removes conf without touching hardware, and is a no-op when absent.
   r=$(make_root clear)
   PF_CHARGE_LIMIT_ROOT="$r" bash "$h" set 80 || fail_msg "clear setup failed"
@@ -332,7 +358,7 @@ run_persistence_suite() {
       -e "s|/var/lib/plasma-fusion/charge-limit.conf|$r/var/lib/plasma-fusion/charge-limit.conf|g" \
       "$sh_hook" >"$rendered"
     chmod 0755 "$rendered"
-    sh -n "$rendered" || fail_msg "rendered sleep hook failed sh -n"
+    bash -n "$rendered" || fail_msg "rendered sleep hook failed bash -n"
 
     # post with missing conf -> clean no-op
     out=$(PF_CHARGE_LIMIT_ROOT="$r" "$rendered" post suspend 2>&1) || fail_msg "sleep post missing conf failed"

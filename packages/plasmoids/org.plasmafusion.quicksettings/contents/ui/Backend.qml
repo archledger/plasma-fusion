@@ -736,10 +736,13 @@ Item {
         readonly property real remainingMsec: s ? s.remainingMsec : 0
         readonly property real watts: present && s ? s.watts : 0
         readonly property string wattsDirection: present && s ? s.wattsDirection : ""
+        readonly property bool wattsLive: present && s ? Boolean(s.wattsLive) : false
         readonly property int healthPercent: present && s ? s.healthPercent : -1
         readonly property int chargeCycles: present && s ? s.chargeCycles : -1
         readonly property bool telemetryAvailable: present && s ? s.telemetryAvailable : false
-        readonly property var wattsInfo: BatteryLogic.wattsDisplay(watts, wattsDirection)
+        readonly property var wattsInfo: wattsLive
+            ? BatteryLogic.wattsDisplay(watts, wattsDirection)
+            : ({ show: false, value: 0, valueText: "", sign: "", direction: "" })
         readonly property string wattsText: {
             if (!wattsInfo.show) {
                 return "";

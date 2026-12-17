@@ -65,11 +65,13 @@ unconditionally refused (exit 77) whenever the helper runs as root.
 ## Reboot and resume persistence
 
 - **Boot:** `90-plasma-fusion-charge-limit.rules` matches `ACTION=="add"`,
-  `SUBSYSTEM=="power_supply"`, `ATTR{type}=="Battery"`, `ATTR{charge_control_end_threshold}=="*"`,
-  and `TEST=="/var/lib/plasma-fusion/charge-limit.conf"`, activating
-  `plasma-fusion-charge-limit.service` via `SYSTEMD_WANTS`. Because the unit is static (no
-  `[Install]` section) and guarded by `ConditionPathExists=/var/lib/plasma-fusion/charge-limit.conf`,
-  packages enable nothing and machines without a persisted limit pay zero boot cost.
+  `SUBSYSTEM=="power_supply"`, `ATTR{type}=="Battery"`, and
+  `ATTR{charge_control_end_threshold}=="*"`, queuing
+  `plasma-fusion-charge-limit.service` via `SYSTEMD_WANTS`. Because coldplug can run before a
+  separate `/var` filesystem mounts, the udev rule does not check `TEST==` on `/var`; instead,
+  the static unit (no `[Install]` section) orders itself `After=local-fs.target` and checks
+  `ConditionPathExists=/var/lib/plasma-fusion/charge-limit.conf`, so machines without a persisted
+  limit skip spawning the helper cleanly after local filesystems are mounted.
 - **Hardening:** `plasma-fusion-charge-limit.service` runs `Type=oneshot` with
   `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateNetwork=yes`,
   `NoNewPrivileges=yes`, `ProtectKernelTunables=no` (required because `/sys/class/power_supply/BAT*`

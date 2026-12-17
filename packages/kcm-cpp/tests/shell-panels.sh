@@ -579,6 +579,34 @@ run qswidthnoqs "{\"showConfig\": true, \"panels\": [{\"widgets\": [\"$APPNAME\"
 expect qswidthnoqs "no quick settings widget: unavailable" is "$(value qswidthnoqs quickSettingsAvailable)" false
 expect qswidthnoqs "  keeps 356 without error" is "$(value qswidthnoqs quickSettingsWidth):$(value qswidthnoqs errorText)" "356:"
 
+# Failed popupWidth write (e.g. widget disappeared or shell script failed) must retain previous
+# width in m_saved/m_current rather than recording the rejected value as applied.
+run qswidtherror "{\"showConfig\": true, \"failScripts\": \"writeConfig(\\\"sharedRevision\\\"\", \"panels\": [
+  {\"widgets\": [\"$APPNAME\", {\"type\": \"$QS\", \"config\": {\"General/popupWidth\": 380}}]}]}" \
+  waitshell "get quickSettingsWidth" "set quickSettingsWidth 440" save "get quickSettingsWidth" \
+  "wait 500" "get quickSettingsWidth" "get needsSave" "get errorText"
+expect qswidtherror "failed popupWidth write retains 380 immediately after save (before async reload)" \
+  is "$(sed -n 's/^kcmctl: quickSettingsWidth=//p' "$work/qswidtherror/kcmctl.log" | sed -n '2p')" 380
+expect qswidtherror "  retains 380 cleanly and reports an error" \
+  is "$(value qswidtherror quickSettingsWidth):$(value qswidtherror needsSave)" "380:false"
+expect qswidtherror "  sets errorText on rejected write" test -n "$(value qswidtherror errorText)"
+
+# Updating another shared Quick Settings key (keyboardPolicy) must sync popupWidth from the newest
+# widget onto an unplugged panel before bumping sharedRevision so equal revisions stay consistent.
+run qswidthsyncrev "{\"screens\": 1, \"showConfig\": true, \"panels\": [
+  {\"screen\": 1, \"widgets\": [\"$APPNAME\", {\"type\": \"$QS\", \"config\": {\"General/popupWidth\": 380, \"General/sharedRevision\": 1000}}]},
+  {\"screen\": 0, \"widgets\": [\"$APPNAME\", {\"type\": \"$QS\", \"config\": {\"General/popupWidth\": 480, \"General/sharedRevision\": 2000}}]}]}" \
+  waitshell "get quickSettingsWidth" "set keyboardPolicy 1" save "wait 500" \
+  "get quickSettingsWidth" "get keyboardPolicy" "get errorText"
+expect qswidthsyncrev "unplugged bar receives newest popupWidth=480 alongside keyboardPolicy=touch" \
+  is "$(qs_key qswidthsyncrev 1 popupWidth):$(qs_key qswidthsyncrev 1 keyboardPolicy)" "480:touch"
+expect qswidthsyncrev "on-screen bar keeps popupWidth=480 with keyboardPolicy=touch" \
+  is "$(qs_key qswidthsyncrev 2 popupWidth):$(qs_key qswidthsyncrev 2 keyboardPolicy)" "480:touch"
+expect qswidthsyncrev "both bars share the new revision" \
+  is "$(qs_key qswidthsyncrev 1 sharedRevision)" "$(qs_key qswidthsyncrev 2 sharedRevision)"
+expect qswidthsyncrev "KCM keeps quickSettingsWidth=480 without error" \
+  is "$(value qswidthsyncrev quickSettingsWidth):$(value qswidthsyncrev errorText)" "480:"
+
 if [ "$failures" -gt 0 ]; then
   echo "FAIL: $failures failed"
   exit 1

@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Restore the persisted Plasma Fusion battery charge limit at boot (triggered on demand by
-# 90-plasma-fusion-charge-limit.rules when a threshold-capable built-in battery appears and
-# /var/lib/plasma-fusion/charge-limit.conf exists). Static unit: no [Install] section.
+# Restore the persisted Plasma Fusion battery charge limit at boot (queued on demand by
+# 90-plasma-fusion-charge-limit.rules when a threshold-capable built-in battery appears;
+# ConditionPathExists skips execution cleanly after local-fs.target when no limit is saved).
+# Static unit: no [Install] section.
 [Unit]
 Description=Restore Plasma Fusion battery charge limit
 ConditionPathExists=/var/lib/plasma-fusion/charge-limit.conf

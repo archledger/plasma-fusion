@@ -116,20 +116,26 @@ function isSystemBattery(props) {
         && readProp(props, "IsPresent") === true;
 }
 
-// Battery health percentage (1..100), or -1 when unknown. Prefers UPower's Capacity when valid
-// (0 < capacity <= 100), falling back to EnergyFull / EnergyFullDesign for kernels that omit it.
-function computeHealthPercent(capacity, energyFull, energyFullDesign) {
+// Unrounded battery health percentage in (0, 100], or -1 when unknown. Prefers UPower's Capacity
+// when valid (0 < capacity <= 100), falling back to EnergyFull / EnergyFullDesign.
+function computeHealthRaw(capacity, energyFull, energyFullDesign) {
     var cap = unwrapVariant(capacity);
     if (typeof cap === "number" && isFinite(cap) && cap > 0 && cap <= 100) {
-        return Math.min(100, Math.max(1, Math.round(cap)));
+        return cap;
     }
     var full = unwrapVariant(energyFull);
     var design = unwrapVariant(energyFullDesign);
     if (typeof full === "number" && typeof design === "number"
             && isFinite(full) && isFinite(design) && full > 0 && design > 0) {
-        return Math.min(100, Math.max(1, Math.round((full / design) * 100)));
+        return Math.min(100, (full / design) * 100);
     }
     return -1;
+}
+
+// Battery health percentage (1..100), or -1 when unknown.
+function computeHealthPercent(capacity, energyFull, energyFullDesign) {
+    var raw = computeHealthRaw(capacity, energyFull, energyFullDesign);
+    return raw > 0 ? Math.min(100, Math.max(1, Math.round(raw))) : -1;
 }
 
 // Aggregates UPower Device property maps across all present system batteries.
@@ -140,7 +146,8 @@ function aggregateBatteries(devicePropsList) {
     }
 
     var count = 0;
-    var totalWatts = 0;
+    // Signed net discharge power in watts: positive = discharging, negative = charging.
+    var netSignedWatts = 0;
     var hasCharging = false;
     var hasDischarging = false;
     var allFull = true;
@@ -161,11 +168,19 @@ function aggregateBatteries(devicePropsList) {
         ++count;
 
         var rawRate = readProp(props, "EnergyRate");
-        var rate = (typeof rawRate === "number" && isFinite(rawRate)) ? Math.abs(rawRate) : 0;
-        totalWatts += rate;
-
+        var finiteRate = (typeof rawRate === "number" && isFinite(rawRate)) ? rawRate : 0;
+        var mag = Math.abs(finiteRate);
         var state = readProp(props, "State");
-        if (state === STATE_CHARGING || (state === STATE_PENDING_CHARGE && rate >= MIN_WATTS_DISPLAY)) {
+
+        var signedRate = finiteRate;
+        if (state === STATE_CHARGING || state === STATE_PENDING_CHARGE) {
+            signedRate = -mag;
+        } else if (state === STATE_DISCHARGING) {
+            signedRate = mag;
+        }
+        netSignedWatts += signedRate;
+
+        if (state === STATE_CHARGING || (state === STATE_PENDING_CHARGE && mag >= MIN_WATTS_DISPLAY)) {
             hasCharging = true;
         }
         if (state === STATE_DISCHARGING) {
@@ -178,12 +193,12 @@ function aggregateBatteries(devicePropsList) {
         var capacity = readProp(props, "Capacity");
         var energyFull = readProp(props, "EnergyFull");
         var energyFullDesign = readProp(props, "EnergyFullDesign");
-        var health = computeHealthPercent(capacity, energyFull, energyFullDesign);
-        if (health > 0) {
+        var healthRaw = computeHealthRaw(capacity, energyFull, energyFullDesign);
+        if (healthRaw > 0) {
             ++healthValidCount;
-            healthSimpleSum += health;
+            healthSimpleSum += healthRaw;
             if (typeof energyFullDesign === "number" && isFinite(energyFullDesign) && energyFullDesign > 0) {
-                healthWeightedSum += health * energyFullDesign;
+                healthWeightedSum += healthRaw * energyFullDesign;
                 healthWeightTotal += energyFullDesign;
             } else {
                 allHealthHaveDesign = false;
@@ -202,11 +217,22 @@ function aggregateBatteries(devicePropsList) {
         return { count: 0, watts: 0, direction: "", healthPercent: -1, chargeCycles: -1 };
     }
 
-    var watts = totalWatts >= MIN_WATTS_DISPLAY ? Math.round(totalWatts * 10) / 10 : 0;
-    var direction = hasCharging ? "charging"
-        : hasDischarging ? "discharging"
-        : allFull ? "full"
-        : "idle";
+    var netMag = Math.abs(netSignedWatts);
+    var watts = netMag >= MIN_WATTS_DISPLAY ? Math.round(netMag * 10) / 10 : 0;
+    var direction;
+    if (netMag >= MIN_WATTS_DISPLAY) {
+        direction = netSignedWatts < 0 ? "charging" : "discharging";
+    } else if (hasCharging && hasDischarging) {
+        direction = "idle";
+    } else if (hasCharging) {
+        direction = "charging";
+    } else if (hasDischarging) {
+        direction = "discharging";
+    } else if (allFull) {
+        direction = "full";
+    } else {
+        direction = "idle";
+    }
 
     var healthPercent = -1;
     if (healthValidCount > 0) {

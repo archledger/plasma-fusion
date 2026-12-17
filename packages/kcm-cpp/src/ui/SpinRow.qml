@@ -87,6 +87,10 @@ Item {
         y: row.controlTop
         implicitWidth: Math.max(row.pal.m.px(148), buttonWidth * 2 + valueFieldWidth)
         implicitHeight: row.controlHeight
+        // Reserve indicator areas on the SpinBox itself so contentItem sits strictly between the
+        // minus and plus buttons and never intercepts pointer presses intended for them.
+        leftPadding: buttonWidth
+        rightPadding: buttonWidth
 
         from: row.from
         to: row.to
@@ -139,7 +143,6 @@ Item {
 
         contentItem: TextInput {
             id: valueInput
-            z: 2
             text: control.displayText
             font.family: row.pal.family
             font.pixelSize: row.pal.m.font(12)
@@ -149,8 +152,8 @@ Item {
             selectedTextColor: row.pal.accentText
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
-            leftPadding: control.buttonWidth + 6
-            rightPadding: control.buttonWidth + 6 + (suffixText.visible ? suffixText.implicitWidth : 0)
+            leftPadding: 6
+            rightPadding: 6 + (suffixText.visible ? suffixText.implicitWidth : 0)
             readOnly: !control.editable
             validator: control.validator
             inputMethodHints: Qt.ImhDigitsOnly
@@ -165,7 +168,7 @@ Item {
                 visible: row.suffix !== ""
                 text: row.suffix
                 x: Math.min(
-                    parent.width - control.buttonWidth - 4 - implicitWidth,
+                    parent.width - 4 - implicitWidth,
                     parent.leftPadding + (parent.width - parent.leftPadding - parent.rightPadding + parent.contentWidth) / 2
                 )
                 anchors.verticalCenter: parent.verticalCenter

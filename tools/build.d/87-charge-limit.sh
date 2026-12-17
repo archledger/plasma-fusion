@@ -16,7 +16,7 @@
 #   $STAGE/.local/lib/systemd/system-sleep/plasma-fusion-charge-limit
 #                                                                   suspend/resume restore hook (0755)
 # The quick settings' charge-limit tile shows only where the helper and policy are installed
-# system-wide and a battery has a stop threshold. Checks: bash -n, sh -n, shellcheck -x -S warning
+# system-wide and a battery has a stop threshold. Checks: bash -n, shellcheck -x -S warning
 # (when installed), xmllint, unit/rule/hook invariants, and tests/args_test.sh.
 set -euo pipefail
 : "${ROOT:?}" "${STAGE:?}"
@@ -29,7 +29,7 @@ UDEV=$SRC/90-plasma-fusion-charge-limit.rules
 SLEEP=$SRC/plasma-fusion-charge-limit-sleep
 
 bash -n "$HELPER"
-sh -n "$SLEEP"
+bash -n "$SLEEP"
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck -x -S warning "$HELPER" "$SLEEP" "$SRC/tests/args_test.sh"
 fi
@@ -70,11 +70,14 @@ for token in \
   'SUBSYSTEM=="power_supply"' \
   'ATTR{type}=="Battery"' \
   'ATTR{charge_control_end_threshold}=="*"' \
-  'TEST=="/var/lib/plasma-fusion/charge-limit.conf"' \
   'TAG+="systemd"' \
   'ENV{SYSTEMD_WANTS}+="plasma-fusion-charge-limit.service"'; do
   grep -qF "$token" "$UDEV" || { echo "charge-limit: $UDEV lacks '$token'" >&2; exit 1; }
 done
+if grep -qE '^[[:space:]]*[^#].*TEST==' "$UDEV"; then
+  echo "charge-limit: $UDEV must not gate on TEST== before local-fs.target mounts /var" >&2
+  exit 1
+fi
 [ -x "$SLEEP" ] || { echo "charge-limit: $SLEEP must be executable" >&2; exit 1; }
 grep -qF '@LIBEXECDIR@/plasma-fusion-charge-limit' "$SLEEP" || {
   echo "charge-limit: $SLEEP lacks @LIBEXECDIR@ placeholder" >&2

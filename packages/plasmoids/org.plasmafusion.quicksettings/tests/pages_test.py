@@ -12,6 +12,7 @@ import gc
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1431,11 +1432,10 @@ check(
 # popupOpen=true, peripheral filtering, design-weighted health & max cycles, localized formatting,
 # and TopBar tooltip integration.
 BATTERY_TELEMETRY_PROBE = r"""
-import os, subprocess, sys, tempfile, time
+import os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
-import dbus, dbus.service
+import dbus
 from dbus.mainloop.glib import DBusGMainLoop
-from gi.repository import GLib
 from PySide6.QtCore import QObject, QUrl, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
@@ -1473,6 +1473,7 @@ DEVICES = {
         "EnergyFullDesign": dbus.Double(10.0), "ChargeCycles": dbus.Int32(999),
     },
 }
+STATE = {"fail_bat1": False, "delay_ms": 0}
 class UPower(dbus.service.Object):
     def __init__(self, bus):
         super().__init__(bus, "/org/freedesktop/UPower")
@@ -1506,6 +1507,12 @@ class UPower(dbus.service.Object):
         DEVICES["/org/freedesktop/UPower/devices/battery_BAT1"]["EnergyRate"] = dbus.Double(0.0)
         DEVICES["/org/freedesktop/UPower/devices/battery_BAT0"]["ChargeCycles"] = dbus.Int32(1)
         DEVICES["/org/freedesktop/UPower/devices/battery_BAT1"]["ChargeCycles"] = dbus.Int32(1)
+    @dbus.service.method("org.plasmafusion.UPowerControl", in_signature="b")
+    def setBat1Fail(self, fail):
+        STATE["fail_bat1"] = bool(fail)
+    @dbus.service.method("org.plasmafusion.UPowerControl", in_signature="i")
+    def setDelayMs(self, ms):
+        STATE["delay_ms"] = max(0, int(ms))
 class Device(dbus.service.Object):
     def __init__(self, bus, path):
         super().__init__(bus, path)
@@ -1513,9 +1520,19 @@ class Device(dbus.service.Object):
     @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="ss", out_signature="v")
     def Get(self, iface, prop):
         return DEVICES[self.path][prop]
-    @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="s", out_signature="a{sv}")
-    def GetAll(self, iface):
-        return dbus.Dictionary(DEVICES[self.path], signature="sv")
+    @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="s", out_signature="a{sv}",
+                         async_callbacks=("ok", "err"))
+    def GetAll(self, iface, ok, err):
+        def reply():
+            if STATE["fail_bat1"] and self.path.endswith("battery_BAT1"):
+                err(dbus.DBusException("simulated GetAll failure"))
+            else:
+                ok(dbus.Dictionary(DEVICES[self.path], signature="sv"))
+            return False
+        if STATE["delay_ms"] > 0:
+            GLib.timeout_add(STATE["delay_ms"], reply)
+        else:
+            reply()
 name = dbus.service.BusName("org.freedesktop.UPower", bus)
 UPower(bus)
 for p in DEVICES:
@@ -1543,6 +1560,19 @@ class I18nCtx(QObject):
     @Slot(str, str, str, "QVariant", "QVariant", result=str)
     def i18ncp(self, context, singular, plural, count, *args):
         return fill(singular if count == 1 else plural, (count,) + args)
+
+def stop_helper(proc):
+    if proc is None:
+        return
+    try:
+        proc.terminate()
+        try:
+            proc.wait(5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(5)
+    except Exception:
+        pass
 
 ui_dir = Path(sys.argv[1])
 home_dir = tempfile.mkdtemp(prefix="pf-bat-probe-")
@@ -1611,18 +1641,33 @@ try:
     bat = backend.property("battery")
     wait_until(lambda: bool(bat.property("present")), "BatteryControlModel did not see mock system batteries")
 
-    # 1. With popupOpen=false, Battery.qml active is false and zero UPower telemetry calls run.
-    QTest.qWait(150)
+    # 1. With popupOpen=false, zero UPower telemetry calls run across more than 2x pollIntervalMs.
+    bat_svc.setProperty("pollIntervalMs", 200)
+    QTest.qWait(60)
+    calls_closed_start = int(ctrl.enumCalls())
+    QTest.qWait(550)
     assert bat_svc.property("active") is False, "Battery.qml active must stay false while popupOpen is false"
-    calls_before = int(ctrl.enumCalls())
+    assert int(ctrl.enumCalls()) == calls_closed_start, (
+        f"polling ran while closed: before={calls_closed_start} after={int(ctrl.enumCalls())}"
+    )
     assert bat.property("telemetryAvailable") is False
     assert str(bat.property("telemetryLine")) == ""
 
-    # 2. Opening popup activates Battery.qml -> enumerates BAT0+BAT1, ignores DisplayDevice and mouse.
-    # Weighted health = round((94*50 + 80*25) / 75) = 89%, watts = round(14.24*10)/10 = 14.2, max cycles = 142.
+    # 2. Partial GetAll failure (BAT1 fails) must withhold incomplete total rather than publishing BAT0 alone.
+    ctrl.setBat1Fail(True)
     backend.setProperty("popupOpen", True)
-    wait_until(lambda: bool(bat.property("telemetryAvailable")), "telemetry did not populate on popupOpen=true")
-    assert int(ctrl.enumCalls()) > calls_before, "popupOpen=true must trigger EnumerateDevices"
+    wait_until(lambda: int(ctrl.enumCalls()) > calls_closed_start and not bat_svc.property("_refreshing"),
+               "partial-error refresh did not finish")
+    assert bat.property("telemetryAvailable") is False, "partial GetAll failure must not publish partial total"
+    assert str(bat.property("wattsText")) == ""
+
+    # 3. Clear BAT1 fault: slow reply exceeding pollIntervalMs must finish without being cancelled by timer tick.
+    ctrl.setBat1Fail(False)
+    ctrl.setDelayMs(320)
+    bat.refreshTelemetry()
+    wait_until(lambda: bool(bat.property("telemetryAvailable")) and not bat_svc.property("_refreshing"),
+               "slow in-flight refresh was discarded by timer tick", secs=3.0)
+    ctrl.setDelayMs(0)
     assert bat_svc.property("active") is True
     assert abs(float(bat.property("watts")) - 14.2) < 0.05, f"unexpected watts: {bat.property('watts')}"
     assert str(bat.property("wattsDirection")) == "discharging"
@@ -1634,7 +1679,11 @@ try:
     assert str(bat.property("healthAndCyclesLine")) == "Health 89% · 142 cycles"
     assert str(bat.property("telemetryLine")) == "−14.2 W · Health 89% · 142 cycles"
 
-    # 3. Charging + singular 1 cycle formatting via refreshTelemetry().
+    # 4. Open polling interval triggers subsequent EnumerateDevices refreshes automatically.
+    open_calls_before = int(ctrl.enumCalls())
+    wait_until(lambda: int(ctrl.enumCalls()) > open_calls_before, "open popup did not poll on timer", secs=2.0)
+
+    # 5. Charging + singular 1 cycle formatting via refreshTelemetry().
     ctrl.setCharging()
     bat.refreshTelemetry()
     wait_until(lambda: str(bat.property("wattsDirection")) == "charging", "refreshTelemetry did not pick up charging")
@@ -1642,25 +1691,33 @@ try:
     assert str(bat.property("cyclesText")) == "1 cycle", f"bad singular cyclesText: {bat.property('cyclesText')!r}"
     assert str(bat.property("telemetryLine")) == "+28.6 W · Health 89% · 1 cycle"
 
-    # 4. Closing popup stops active polling while preserving last snapshot for TopBar tooltip.
+    # 6. Closing popup stops polling across >2x pollIntervalMs AND hides stale live wattage while
+    # preserving health and cycle count for TopBar tooltip.
     backend.setProperty("popupOpen", False)
-    QTest.qWait(50)
+    QTest.qWait(60)
     assert bat_svc.property("active") is False
-    assert str(bat.property("telemetryLine")) == "+28.6 W · Health 89% · 1 cycle"
+    assert str(bat.property("wattsText")) == "", f"stale watts leaked when closed: {bat.property('wattsText')!r}"
+    assert str(bat.property("telemetryLine")) == "Health 89% · 1 cycle", (
+        f"closed telemetryLine must keep health/cycles without stale watts: {bat.property('telemetryLine')!r}"
+    )
+    reclosed_calls = int(ctrl.enumCalls())
+    QTest.qWait(550)
+    assert int(ctrl.enumCalls()) == reclosed_calls, (
+        f"polling continued after closing popup: before={reclosed_calls} after={int(ctrl.enumCalls())}"
+    )
     print("BATTERY_TELEMETRY_OK")
 finally:
-    if upower is not None:
-        upower.terminate()
-        upower.wait(5)
-    sys_bus.terminate()
-    sys_bus.wait(5)
+    stop_helper(upower)
+    stop_helper(sys_bus)
+    shutil.rmtree(home_dir, ignore_errors=True)
 """
 
-bat_probe = subprocess.run(
+bat_proc = subprocess.Popen(
     [sys.executable, "-c", BATTERY_TELEMETRY_PROBE, str(UI)],
-    capture_output=True,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
     text=True,
-    timeout=60,
+    start_new_session=True,
     env=dict(
         os.environ,
         LC_ALL="C.UTF-8",
@@ -1670,10 +1727,21 @@ bat_probe = subprocess.run(
         QT_QUICK_BACKEND="software",
     ),
 )
+try:
+    bat_out, bat_err = bat_proc.communicate(timeout=60)
+    bat_rc = bat_proc.returncode
+except subprocess.TimeoutExpired:
+    try:
+        os.killpg(bat_proc.pid, signal.SIGTERM)
+        bat_out, bat_err = bat_proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        os.killpg(bat_proc.pid, signal.SIGKILL)
+        bat_out, bat_err = bat_proc.communicate()
+    bat_rc = -1
 check(
-    bat_probe.returncode == 0 and "BATTERY_TELEMETRY_OK" in bat_probe.stdout,
+    bat_rc == 0 and "BATTERY_TELEMETRY_OK" in bat_out,
     f"real Backend.qml + Battery.qml UPower telemetry probe passes "
-    f"(rc={bat_probe.returncode}, stderr={bat_probe.stderr.strip()[-320:]!r})",
+    f"(rc={bat_rc}, stderr={bat_err.strip()[-320:]!r})",
 )
 
 print(f"Quick settings pages: {checks} checks, 0 failures")
