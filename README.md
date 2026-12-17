@@ -200,9 +200,11 @@ isolated GPG keyring, inspect the script, and preview the plan before running:
 )
 ```
 
-On Fedora 44 and Arch, pass `sh install.sh --full` to opt into the Full profile
-(and `sh install.sh --full-restore` to return to stock KWin). Full installer
-flags (`update`, `uninstall`, `status`, `--package-only`, `--yes`) are in
+On Fedora 44 and Arch, pass `--full` to the final `sh "$work/install.sh"` call
+inside the verified subshell above to opt into the Full profile (or verify
+`install.sh` again and run `sh "$work/install.sh" --full-restore` to return to
+stock KWin). Full installer flags (`update`, `uninstall`, `status`,
+`--package-only`, `--yes`) are in
 [`docs/parts/installer.md`](docs/parts/installer.md).
 
 </details>
@@ -210,11 +212,12 @@ flags (`update`, `uninstall`, `status`, `--package-only`, `--yes`) are in
 ### Day-to-day commands
 
 ```sh
-plasma-fusion setup      # apply to another user account (backs up first)
-plasma-fusion update     # refresh user config after a package update
-plasma-fusion status     # show profile, versions, and Login Safe Mode
-plasma-fusion gate       # inspect or run the pre-login compatibility check
-plasma-fusion restore    # restore your account to its pre-install state
+plasma-fusion setup       # apply to another user account (backs up first)
+plasma-fusion update      # refresh user config after a package update
+plasma-fusion status      # show profile, versions, and Login Safe Mode
+plasma-fusion gate        # show Login Safe Mode status
+plasma-fusion gate check  # preview the next login compatibility check
+plasma-fusion restore     # restore your account to its pre-install state
 ```
 
 Optional login greeter (`plasma-login-manager` / SDDM) and Plymouth boot splash
