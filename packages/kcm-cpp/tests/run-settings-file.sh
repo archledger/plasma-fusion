@@ -139,12 +139,12 @@ mkdir -p "$XDG_CONFIG_HOME"
 # Another decoration than Plasma Fusion's (an Aurorae theme of this HOME), with its button order.
 printf '[org.kde.kdecoration2]\nButtonsOnLeft=XIA\nButtonsOnRight=_\nlibrary=org.kde.kwin.aurorae.v2\ntheme=__aurorae__svg__TestTheme\n' >"$XDG_CONFIG_HOME/kwinrc"
 mkdir -p "$XDG_DATA_HOME/aurorae/themes/TestTheme"
-session export "set glass 1" "set hotCorner false" "set reduceMotion true" "set iconsMode 0" save "set magnifiedSize 70" \
+session export "set glass 1" "set hotCorner false" "set reduceMotion true" "set iconsMode 0" "set quickSettingsWidth 440" save "set magnifiedSize 70" "set quickSettingsWidth 500" \
   "call exportSettings $work/export.json"
 check "export: the file is written" test -s "$work/export.json"
 check "  as a Plasma Fusion settings file of version 1" test "$(json "$work/export.json" 'f["format"], f["version"]')" = "('plasma-fusion-settings', 1)"
-check "  with the applied settings" test "$(json "$work/export.json" '[f["settings"][k] for k in ("glass", "hotCorner", "reduceMotion", "iconsMode")]')" = "[1, False, True, 0]"
-check "  and not the change still pending (magnifiedSize)" test "$(json "$work/export.json" 'f["settings"]["magnifiedSize"]')" = 62
+check "  with the applied settings" test "$(json "$work/export.json" '[f["settings"][k] for k in ("glass", "hotCorner", "reduceMotion", "iconsMode", "quickSettingsWidth")]')" = "[1, False, True, 0, 440]"
+check "  and not the changes still pending (magnifiedSize, quickSettingsWidth)" test "$(json "$work/export.json" '[f["settings"]["magnifiedSize"], f["settings"]["quickSettingsWidth"]]')" = "[62, 440]"
 check "  and the accent and decoration" test "$(json "$work/export.json" '"accentMode" in f["settings"] and "fusionDecoration" in f["settings"]')" = True
 check "  and the dock's size, position and grouping" test "$(json "$work/export.json" '[f["settings"][k] for k in ("dockSize", "dockPosition", "groupWindows")]')" = "[1, 0, True]"
 check "  and whether the top bar hides" test "$(json "$work/export.json" 'f["settings"]["topBarAutoHide"]')" = "False"
@@ -209,8 +209,8 @@ export XDG_CONFIG_HOME=$work/config-b
 mkdir -p "$XDG_CONFIG_HOME"
 printf '[org.kde.kdecoration2]\nButtonsOnLeft=M\nButtonsOnRight=IAX\nlibrary=org.plasmafusion.decoration\ntheme=\n' >"$XDG_CONFIG_HOME/kwinrc"
 echo 'print("top bars: stand-in ran");' >"$work/data/plasma/look-and-feel/org.plasmafusion.dark.desktop/contents/layouts/ensure-topbars.js"
-session import "call importSettings file://$work/export.json" "get glass" "get hotCorner" "get iconsMode"
-check "import: the settings are on the page" bash -c "grep -q '^kcmctl: glass=1' '$work/import.log' && grep -q '^kcmctl: hotCorner=false' '$work/import.log' && grep -q '^kcmctl: iconsMode=0' '$work/import.log'"
+session import "call importSettings file://$work/export.json" "get glass" "get hotCorner" "get iconsMode" "get quickSettingsWidth"
+check "import: the settings are on the page" bash -c "grep -q '^kcmctl: glass=1' '$work/import.log' && grep -q '^kcmctl: hotCorner=false' '$work/import.log' && grep -q '^kcmctl: iconsMode=0' '$work/import.log' && grep -q '^kcmctl: quickSettingsWidth=440' '$work/import.log'"
 check "  and applied (plasmafusionrc, kwinrc, kdeglobals)" bash -c "
   grep -q '^Glass=Reduced' '$XDG_CONFIG_HOME/plasmafusionrc' && grep -q '^AppIcons=designs' '$XDG_CONFIG_HOME/plasmafusionrc' &&
   grep -q '^BorderActivate=9' '$XDG_CONFIG_HOME/kwinrc' && grep -q '^AnimationDurationFactor=0' '$XDG_CONFIG_HOME/kdeglobals'"
@@ -246,6 +246,8 @@ write("nopanels", dict(good, layout=dict(good["layout"], panels=[])))
 bad = json.loads(json.dumps(good)); bad["layout"]["panels"][0]["location"] = "middle"; write("location", bad)
 bad = json.loads(json.dumps(good)); bad["layout"]["panels"][0]["widgets"][0]["config"][0]["keys"]["keyboardPolicy"] = 3; write("keytype", bad)
 bad = json.loads(json.dumps(good)); bad["settings"]["glass"] = 7; bad["settings"]["hotCorner"] = "yes"; bad["settings"]["gestureSwipeLeft"] = 4; write("values", bad)
+for tag, val in (("qsw-low", 355), ("qsw-high", 561), ("qsw-type", "440"), ("qsw-float", 400.5)):
+    bad = json.loads(json.dumps(good)); bad["settings"]["quickSettingsWidth"] = val; write(tag, bad)
 def panel(name, change):
     bad = json.loads(json.dumps(good)); change(bad["layout"]["panels"][0]); write(name, bad)
 panel("customlen", lambda p: p.update(lengthMode="custom"))
@@ -283,6 +285,12 @@ check "  and the page says so" grep -q '2 settings in the file have values this 
 check "  the rest of the file is in place" bash -c "grep -q importGot '$work/calls.log' && grep -q '^AppIcons=designs' '$XDG_CONFIG_HOME/plasmafusionrc'"
 check "  a gesture's choice too (kwinrc, the snap script's name)" bash -c "
   [ \"\$(kreadconfig6 --file kwinrc --group Script-plasmafusion-snap --key GestureSwipeLeft3)\" = windows ]"
+for tag in qsw-low qsw-high qsw-type qsw-float; do
+  session "$tag" "call importSettings $work/$tag.json" "get quickSettingsWidth"
+  check "invalid quickSettingsWidth ($tag) is rejected (not clamped) and counted in notTaken" bash -c "
+    grep -q '^kcmctl: quickSettingsWidth=356$' '$work/$tag.log' &&
+    grep -q 'One setting in the file has a value this version does not take; it stays as it was.' '$work/$tag.log'"
+done
 
 # ---- A decoration that is not installed here is named; a file without keys gives none (no
 # default either: the file is what the user had).

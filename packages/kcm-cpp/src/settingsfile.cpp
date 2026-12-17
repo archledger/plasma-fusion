@@ -270,6 +270,7 @@ const QList<PlasmaFusionKcm::FileSetting> &PlasmaFusionKcm::fileSettings()
         {"tabletApps", &State::tabletApps, nullptr},
         {"tabletDock", &State::tabletDock, nullptr},
         {"keyboardPolicy", &State::keyboardPolicy, nullptr},
+        {"quickSettingsWidth", &State::quickSettingsWidth, nullptr},
         {"edgeLeft", nullptr, &State::edgeLeft},
         {"edgeRight", nullptr, &State::edgeRight},
         {"homeIndicator", nullptr, &State::homeIndicator},

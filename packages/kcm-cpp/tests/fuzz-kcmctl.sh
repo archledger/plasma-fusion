@@ -193,7 +193,7 @@ json_value() {
 }
 # The settings file importSettings reads (settingsfile.cpp): whole, cut short, or not there.
 write_settings_file() {
-  local f=$work/settings.json format version glass corner accent color gesture row lv screen location height mode config type key s
+  local f=$work/settings.json format version glass corner accent color gesture row qsw lv screen location height mode config type key s
   json_value '"plasma-fusion-settings"'; format=$REPLY
   json_value 1; version=$REPLY
   json_value 0 1 2; glass=$REPLY
@@ -202,6 +202,7 @@ write_settings_file() {
   json_value '"#2f6fdf"' '"red"' '"#zz"'; color=$REPLY
   json_value 0 4 8 9; gesture=$REPLY
   json_value true false; row=$REPLY
+  json_value 355 356 440 560 561; qsw=$REPLY
   json_value 1; lv=$REPLY
   json_value 0 1 5; screen=$REPLY
   json_value '"top"' '"bottom"' '"left"'; location=$REPLY
@@ -211,7 +212,7 @@ write_settings_file() {
   json_value '"org.plasmafusion.dock"' '""'; type=$REPLY
   json_value '"Meta+A"' '""' '"Not a key"'; key=$REPLY
   s="{\"format\": $format, \"version\": $version, \"settings\": {\"glass\": $glass, \"hotCorner\": $corner, \"accentMode\": $accent,"
-  s+=" \"accentColor\": $color, \"gesturePinchIn\": $gesture, \"desktopsInOneRow\": $row},"
+  s+=" \"accentColor\": $color, \"gesturePinchIn\": $gesture, \"desktopsInOneRow\": $row, \"quickSettingsWidth\": $qsw},"
   s+=" \"layout\": {\"version\": $lv, \"panels\": [{\"screen\": $screen, \"location\": $location,"
   s+=" \"height\": $height, \"floating\": false, \"lengthMode\": $mode, \"alignment\": \"center\", \"hiding\": \"none\","
   s+=" \"opacity\": \"adaptive\", \"config\": $config, \"widgets\": [{\"type\": $type, \"shortcut\": $key, \"config\": $config}]}]}}"
@@ -223,7 +224,7 @@ write_settings_file() {
 }
 
 ints=(style buttonStyle snapTrigger glass magnifiedSize dockSize dockPosition iconSize dndBehavior tabletMode tabletApps tabletDock keyboardPolicy
-  gestureSwipeUp gestureSwipeDown gestureSwipeLeft gestureSwipeRight gesturePinchIn gesturePinchOut)
+  quickSettingsWidth gestureSwipeUp gestureSwipeDown gestureSwipeLeft gestureSwipeRight gesturePinchIn gesturePinchOut)
 bools=(magnify globalMenu hotCorner highContrast reduceMotion solidTopBar everyScreen everyDock desktopIcons lighterOnCritical
   fileContentIndexing edgeLeft edgeRight homeIndicator systemMeters launcherRecentFiles launcherRecentApps launcherPlaces desktopsInOneRow groupWindows
   topBarAutoHide)
@@ -246,7 +247,7 @@ write_commands() {
       1 | 2)
         pick "${ints[@]}"
         local name=$REPLY
-        pick -1 0 1 2 3 7 47 48 62 72 73 2147483647 -2147483648 9999999999 abc ''
+        pick -1 0 1 2 3 7 47 48 62 72 73 355 356 440 560 561 2147483647 -2147483648 9999999999 abc ''
         echo "set $name $REPLY"
         ;;
       3)
@@ -276,10 +277,10 @@ write_commands() {
 
 # The range of every integer property (kcm.h).
 declare -A low=([style]=-1 [accentMode]=0 [buttonStyle]=0 [snapTrigger]=0 [glass]=0 [magnifiedSize]=48 [dockSize]=0 [dockPosition]=0 [iconSize]=0
-  [dndBehavior]=0 [tabletMode]=0 [tabletApps]=0 [tabletDock]=0 [keyboardPolicy]=0
+  [dndBehavior]=0 [tabletMode]=0 [tabletApps]=0 [tabletDock]=0 [keyboardPolicy]=0 [quickSettingsWidth]=356
   [gestureSwipeUp]=0 [gestureSwipeDown]=0 [gestureSwipeLeft]=0 [gestureSwipeRight]=0 [gesturePinchIn]=0 [gesturePinchOut]=0)
 declare -A high=([style]=2 [accentMode]=2 [buttonStyle]=2 [snapTrigger]=1 [glass]=2 [magnifiedSize]=72 [dockSize]=2 [dockPosition]=2 [iconSize]=6
-  [dndBehavior]=1 [tabletMode]=2 [tabletApps]=1 [tabletDock]=1 [keyboardPolicy]=2
+  [dndBehavior]=1 [tabletMode]=2 [tabletApps]=1 [tabletDock]=1 [keyboardPolicy]=2 [quickSettingsWidth]=560
   [gestureSwipeUp]=8 [gestureSwipeDown]=8 [gestureSwipeLeft]=8 [gestureSwipeRight]=8 [gesturePinchIn]=8 [gesturePinchOut]=8)
 
 # Prints the reported values outside their range; the status is 1 when there is one.

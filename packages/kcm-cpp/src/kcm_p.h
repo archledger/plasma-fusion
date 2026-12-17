@@ -54,6 +54,11 @@ inline const QStringList s_glassWidgets = {
 // QRegularExpression::fromWildcard anchors it, and no file name can be "/".
 inline const QString s_hideAllPattern = u"/"_s;
 
+// Quick Settings desktop pop-up width (org.plasmafusion.quicksettings contents/code/sheet.js).
+inline constexpr int s_quickSettingsWidthDefault = 356;
+inline constexpr int s_quickSettingsWidthMin = 356;
+inline constexpr int s_quickSettingsWidthMax = 560;
+
 // D-Bus calls to services that answer at once (KWin's tablet state, kglobalaccel, the shell's
 // wallpaper colour).
 inline constexpr int s_dbusTimeout = 5000;

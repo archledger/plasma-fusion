@@ -609,6 +609,24 @@ KCM.SimpleKCM {
                             : root.shellNote(kcm.shellRunning, "")
                         onToggleRequested: kcm.everyScreen = !kcm.everyScreen
                     }
+                    SpinRow {
+                        objectName: "quickSettingsWidthRow"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        pal: fusionPalette
+                        title: i18nc("@label:spinbox", "Quick Settings pop-up width")
+                        subtitle: kcm.quickSettingsAvailable
+                            ? i18nc("@info", "Width in desktop posture (356–560 px; applies to every top bar)")
+                            : root.shellNote(kcm.quickSettingsAvailable, i18nc("@info", "Plasma Fusion quick settings are not in a panel."))
+                        from: 356
+                        to: 560
+                        stepSize: 4
+                        value: kcm.quickSettingsWidth
+                        suffix: i18nc("@label unit", " px")
+                        touchFriendly: kcm.tabletModeActive
+                        enabled: kcm.quickSettingsAvailable && !kcm.shellLoading
+                        onValueModified: newValue => kcm.quickSettingsWidth = newValue
+                    }
                     ToggleRow {
                         Layout.fillWidth: true
                         pal: fusionPalette

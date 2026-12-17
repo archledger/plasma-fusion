@@ -59,7 +59,9 @@ class QProcess;
                       plasmafusionrc [Motion] PreviousAnimationDurationFactor and put back.
       Top bar         panel opacity adaptive (solid next to windows) or translucent, kept in
                       plasmafusionrc [TopBar] SolidNextToWindows for opaque (Reduced) bars;
-                      [TopBar] EveryScreen with a top bar on every screen (ensure-topbars.js).
+                      [TopBar] EveryScreen with a top bar on every screen (ensure-topbars.js);
+                      the quick-settings widgets' [General] popupWidth (356–560 px in desktop
+                      posture, with sharedRevision bumped across every top bar).
       Dock            plasmafusionrc [Dock] EveryScreen: a dock on every screen (ensure-topbars.js
                       adds them; off: the docks on the other screens go, s_removeExtraDocksScript).
       Desktop icons   Folder View [General] filterMode=1 with the pattern "/", which matches no
@@ -150,6 +152,7 @@ class PlasmaFusionKcm : public KQuickManagedConfigModule
     Q_PROPERTY(int tabletApps READ tabletApps WRITE setTabletApps NOTIFY stateChanged)
     Q_PROPERTY(int tabletDock READ tabletDock WRITE setTabletDock NOTIFY stateChanged)
     Q_PROPERTY(int keyboardPolicy READ keyboardPolicy WRITE setKeyboardPolicy NOTIFY stateChanged)
+    Q_PROPERTY(int quickSettingsWidth READ quickSettingsWidth WRITE setQuickSettingsWidth NOTIFY quickSettingsWidthChanged)
     Q_PROPERTY(bool edgeLeft READ edgeLeft WRITE setEdgeLeft NOTIFY stateChanged)
     Q_PROPERTY(bool edgeRight READ edgeRight WRITE setEdgeRight NOTIFY stateChanged)
     Q_PROPERTY(bool homeIndicator READ homeIndicator WRITE setHomeIndicator NOTIFY stateChanged)
@@ -328,6 +331,8 @@ public:
     void setTabletDock(int value);
     int keyboardPolicy() const;
     void setKeyboardPolicy(int value);
+    int quickSettingsWidth() const;
+    void setQuickSettingsWidth(int value);
     bool edgeLeft() const;
     void setEdgeLeft(bool value);
     bool edgeRight() const;
@@ -418,6 +423,7 @@ Q_SIGNALS:
     void errorTextChanged();
     void infoTextChanged();
     void stateChanged();
+    void quickSettingsWidthChanged();
     void environmentChanged();
     void busyChanged();
 
@@ -471,6 +477,7 @@ private:
         bool desktopIcons = true;
         int iconSize = 2;
         int keyboardPolicy = KeyboardTablet;
+        int quickSettingsWidth = 356;
         bool homeIndicator = true;
         bool launcherRecentFiles = true;
         bool launcherRecentApps = true;
@@ -556,6 +563,7 @@ private:
     void reapplyPowerTier();
     bool applyDesktop(const State &before, const State &after);
     bool applyWidgetKey(const QString &plugin, const QString &key, const QString &jsValue, const QString &what);
+    bool applyQuickSettingsKey(const QString &key, const QString &jsValue, const QString &what);
     QString evaluateShellScript(const QString &script, bool *ok);
     bool runTool(const QString &program, const QStringList &arguments);
     bool currentVariantIsLight() const;

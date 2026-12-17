@@ -63,6 +63,13 @@
 #   topbarhidetablet in tablet posture the bar always shows: the page shows the hiding the tablet
 #               script gives back (laptopHiding), and a new one is written there (off, and on in
 #               topbarhidetablet2).
+#   qswidth     Quick Settings pop-up width (356..560 px): reads default 356, rejects out-of-range
+#               values without marking dirty, writes popupWidth and a monotonic sharedRevision to
+#               every org.plasmafusion.quicksettings widget across all panels (unplugged screen too),
+#               and Defaults resets to 356 with a newer sharedRevision; qswidthread picks the newest
+#               sharedRevision across panels and bumps a future revision monotonically; qswidthhigh /
+#               qswidthlow / qswidthbad clamp or fall back when reading odd widget values; qswidthnoqs
+#               keeps its value without error when no Quick Settings widget is present.
 #
 #   shell-panels.sh KCMCTL FAKESHELL PLUGIN_DIR WORKDIR
 set -euo pipefail
@@ -498,6 +505,79 @@ run topbarhidetablet2 "{\"showConfig\": true, \"showHiding\": true, \"panels\": 
   waitshell "set topBarAutoHide true" save "wait 500" "get errorText"
 expect topbarhidetablet2 "tablet posture, on: the bar still shows, on given back after" \
   is "$(panel topbarhidetablet2 1)" "top 0{PlasmaFusion/laptopHiding=autohide,PlasmaFusion/tabletApplied=true} none: appname clockpill quicksettings"
+
+qs_key() { panel "$1" "$2" | sed -n "s/.*quicksettings{[^}]*General\/$3=\([^,}]*\).*/\1/p"; }
+is_pos_int() { [[ $1 =~ ^[0-9]+$ ]] && [ "$1" -gt 0 ]; }
+
+run qswidth "{\"screens\": 2, \"showConfig\": true, \"panels\": [
+  {\"widgets\": [\"$APPNAME\", \"$CLOCK\", \"$TRAY\", \"$QS\"]},
+  {\"location\": \"bottom\", \"widgets\": [\"$LAUNCHER\", \"$DOCK\"]},
+  {\"screen\": 1, \"widgets\": [\"$APPNAME\", \"$CLOCK\", \"$QS\"]},
+  {\"screen\": 2, \"widgets\": [\"$APPNAME\", \"$CLOCK\", \"$QS\"]}]}" \
+  waitshell "get quickSettingsWidth" \
+  "set quickSettingsWidth 355" "set quickSettingsWidth 561" "set quickSettingsWidth 0" "set quickSettingsWidth -10" \
+  "get quickSettingsWidth" "get needsSave" \
+  "set quickSettingsWidth 440" "get needsSave" save "wait 500" \
+  "get quickSettingsWidth" "get needsSave" "get errorText"
+expect qswidth "the shell did not crash" alive qswidth
+expect qswidth "read: default 356 px" is "$(first qswidth quickSettingsWidth)" 356
+expect qswidth "out-of-range sets (355, 561, 0, -10) are rejected without dirtying" \
+  is "$(sed -n 's/^kcmctl: quickSettingsWidth=//p' "$work/qswidth/kcmctl.log" | sed -n '2p') $(first qswidth needsSave)" "356 false"
+expect qswidth "valid 440 marks needsSave before Apply" \
+  is "$(sed -n 's/^kcmctl: needsSave=//p' "$work/qswidth/kcmctl.log" | sed -n '2p')" true
+expect qswidth "popupWidth=440 written to the main bar's quick settings" is "$(qs_key qswidth 1 popupWidth)" 440
+expect qswidth "  and to the second screen's bar" is "$(qs_key qswidth 3 popupWidth)" 440
+expect qswidth "  and to an unplugged screen's bar" is "$(qs_key qswidth 4 popupWidth)" 440
+expect qswidth "  the dock is left alone" is "$(panel qswidth 2)" "bottom 0: launcher dock"
+rev1=$(qs_key qswidth 1 sharedRevision)
+rev3=$(qs_key qswidth 3 sharedRevision)
+rev4=$(qs_key qswidth 4 sharedRevision)
+expect qswidth "sharedRevision stamped as a positive timestamp ($rev1)" is_pos_int "$rev1"
+expect qswidth "  and identical across all three bars ($rev1, $rev3, $rev4)" is "$rev1:$rev1" "$rev3:$rev4"
+expect qswidth "applied: 440 on the page, nothing pending" is "$(value qswidth quickSettingsWidth) $(value qswidth needsSave)" "440 false"
+expect qswidth "no error" is "$(value qswidth errorText)" ""
+
+prepare_qswidthdefaults() {
+  printf '[KDE]\nLookAndFeelPackage=org.plasmafusion.dark.desktop\n' >"$1/config/kdeglobals"
+  printf '[Effect-overview]\nBorderActivate=9\n[Desktops]\nRows=1\n' >"$1/config/kwinrc"
+}
+run qswidthdefaults "{\"screens\": 2, \"showConfig\": true, \"panels\": [
+  {\"widgets\": [\"$CLOCK\", {\"type\": \"$QS\", \"config\": {\"General/popupWidth\": 440, \"General/sharedRevision\": 9000000000000}}]},
+  {\"screen\": 1, \"widgets\": [\"$CLOCK\", {\"type\": \"$QS\", \"config\": {\"General/popupWidth\": 440, \"General/sharedRevision\": 9000000000000}}]}]}" \
+  waitshell "get quickSettingsWidth" defaults "get quickSettingsWidth" "get needsSave" save "wait 500" \
+  "get quickSettingsWidth" "get needsSave" "get errorText"
+expect qswidthdefaults "reads 440 from the widgets" is "$(first qswidthdefaults quickSettingsWidth)" 440
+expect qswidthdefaults "Defaults resets to 356 as a pending change" \
+  is "$(sed -n 's/^kcmctl: quickSettingsWidth=//p' "$work/qswidthdefaults/kcmctl.log" | sed -n '2p') $(first qswidthdefaults needsSave)" "356 true"
+expect qswidthdefaults "Apply writes popupWidth=356 and bumps a future sharedRevision monotonically (bar 0)" \
+  is "$(qs_key qswidthdefaults 1 popupWidth):$(qs_key qswidthdefaults 1 sharedRevision)" "356:9000000000001"
+expect qswidthdefaults "  and on bar 1" \
+  is "$(qs_key qswidthdefaults 2 popupWidth):$(qs_key qswidthdefaults 2 sharedRevision)" "356:9000000000001"
+expect qswidthdefaults "applied: 356, nothing pending, no error" \
+  is "$(value qswidthdefaults quickSettingsWidth) $(value qswidthdefaults needsSave) $(value qswidthdefaults errorText)" "356 false "
+
+run qswidthread "{\"screens\": 2, \"panels\": [
+  {\"widgets\": [\"$APPNAME\", {\"type\": \"$QS\", \"config\": {\"General/popupWidth\": 380, \"General/sharedRevision\": 1000}}]},
+  {\"screen\": 1, \"widgets\": [\"$APPNAME\", {\"type\": \"$QS\", \"config\": {\"General/popupWidth\": 480, \"General/sharedRevision\": 2000}}]}]}" \
+  waitshell "get quickSettingsWidth"
+expect qswidthread "newest sharedRevision wins across panels (480 over stale 380)" is "$(value qswidthread quickSettingsWidth)" 480
+
+run qswidthhigh "{\"panels\": [{\"widgets\": [{\"type\": \"$QS\", \"config\": {\"General/popupWidth\": 999}}]}]}" \
+  waitshell "get quickSettingsWidth"
+expect qswidthhigh "out-of-range high widget value clamps to 560" is "$(value qswidthhigh quickSettingsWidth)" 560
+
+run qswidthlow "{\"panels\": [{\"widgets\": [{\"type\": \"$QS\", \"config\": {\"General/popupWidth\": 100}}]}]}" \
+  waitshell "get quickSettingsWidth"
+expect qswidthlow "out-of-range low widget value clamps to 356" is "$(value qswidthlow quickSettingsWidth)" 356
+
+run qswidthbad "{\"panels\": [{\"widgets\": [{\"type\": \"$QS\", \"config\": {\"General/popupWidth\": \"bogus\"}}]}]}" \
+  waitshell "get quickSettingsWidth"
+expect qswidthbad "non-numeric widget value falls back to 356" is "$(value qswidthbad quickSettingsWidth)" 356
+
+run qswidthnoqs "{\"showConfig\": true, \"panels\": [{\"widgets\": [\"$APPNAME\", \"$CLOCK\"]}, {\"location\": \"bottom\", \"widgets\": [\"$DOCK\"]}]}" \
+  waitshell "get quickSettingsAvailable" "set quickSettingsWidth 440" save "wait 500" "get quickSettingsWidth" "get errorText"
+expect qswidthnoqs "no quick settings widget: unavailable" is "$(value qswidthnoqs quickSettingsAvailable)" false
+expect qswidthnoqs "  keeps 356 without error" is "$(value qswidthnoqs quickSettingsWidth):$(value qswidthnoqs errorText)" "356:"
 
 if [ "$failures" -gt 0 ]; then
   echo "FAIL: $failures failed"

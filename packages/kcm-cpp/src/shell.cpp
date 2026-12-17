@@ -55,11 +55,11 @@ function bool(v, d) {
 var state = { docks: 0, magnify: true, magnifiedSize: 62, dockSize: 1, dockPosition: "bottom", groupWindows: true, homeIndicator: true,
               topBars: 0, menu: false, topOpacity: "", topHiding: "none", hidingBars: 0, meters: false,
               metersInstalled: knownWidgetTypes.indexOf("org.plasmafusion.meters") !== -1,
-              quickSettings: 0, keyboardPolicy: "tablet",
+              quickSettings: 0, keyboardPolicy: "tablet", popupWidth: 356,
               launchers: 0, recentFiles: true, recentApps: true, places: true,
               recentFilesOn: 0, recentAppsOn: 0, placesOn: 0,
               folders: 0, filterMode: 0, filterPattern: "*", iconSize: 3 };
-var mainTopBar = false, chosenTopBar = false, hidingMain = false, hidingChosen = false;
+var mainTopBar = false, chosenTopBar = false, hidingMain = false, hidingChosen = false, qsRevision = -1;
 var ps = panels();
 for (var i = 0; i < ps.length; ++i) {
     var p = ps[i];
@@ -99,8 +99,12 @@ for (var i = 0; i < ps.length; ++i) {
     var qs = p.widgets("org.plasmafusion.quicksettings");
     for (var j = 0; j < qs.length; ++j) {
         qs[j].currentConfigGroup = ["General"];
-        if (state.quickSettings === 0) {
+        var rev = Math.max(0, Number(qs[j].readConfig("sharedRevision", 0)) || 0);
+        if (state.quickSettings === 0 || rev > qsRevision) {
+            qsRevision = rev;
             state.keyboardPolicy = String(qs[j].readConfig("keyboardPolicy", "tablet"));
+            var width = Number(qs[j].readConfig("popupWidth", 356));
+            state.popupWidth = isFinite(width) && width > 0 ? Math.round(width) : 356;
         }
         ++state.quickSettings;
     }
@@ -181,6 +185,35 @@ for (var i = 0; i < ps.length; ++i) {
     }
 }
 print(count);
+)JS"_s;
+
+// %1 key, %2 value (JavaScript literals): a shared [General] key of every quick-settings widget
+// across all panels, with sharedRevision bumped monotonically above both Date.now() and every
+// existing revision so the newest set wins after a restart or monitor replug (quicksettings'
+// contents/code/shared.js nextRevision).
+const QString s_quickSettingsKeyScript =
+    uR"JS(
+var key = %1, value = %2;
+var ps = panels();
+var ws = [];
+var next = Date.now();
+for (var i = 0; i < ps.length; ++i) {
+    var list = ps[i].widgets("org.plasmafusion.quicksettings");
+    for (var j = 0; j < list.length; ++j) {
+        list[j].currentConfigGroup = ["General"];
+        var rev = Number(list[j].readConfig("sharedRevision", 0)) || 0;
+        if (rev >= next) {
+            next = rev + 1;
+        }
+        ws.push(list[j]);
+    }
+}
+for (var k = 0; k < ws.length; ++k) {
+    ws[k].currentConfigGroup = ["General"];
+    ws[k].writeConfig(key, value);
+    ws[k].writeConfig("sharedRevision", next);
+}
+print(ws.length);
 )JS"_s;
 
 // %1: the dock size (0 Small, 1 Medium, 2 Large; the dock's contents/code/metrics.js). Every dock
@@ -812,6 +845,9 @@ void PlasmaFusionKcm::shellStateArrived(QDBusPendingCallWatcher *watcher)
             static const QStringList policies = {u"tablet"_s, u"touch"_s, u"never"_s};
             const int policy = policies.indexOf(state.value(u"keyboardPolicy"_s).toString());
             take(m_current.keyboardPolicy, m_saved.keyboardPolicy, policy >= 0 ? policy : int(KeyboardTablet));
+            const int rawWidth = state.value(u"popupWidth"_s).toInt(s_quickSettingsWidthDefault);
+            const int width = rawWidth > 0 ? std::clamp(rawWidth, s_quickSettingsWidthMin, s_quickSettingsWidthMax) : s_quickSettingsWidthDefault;
+            take(m_current.quickSettingsWidth, m_saved.quickSettingsWidth, width);
         }
         if (m_launcherAvailable) {
             take(m_current.launcherRecentFiles, m_saved.launcherRecentFiles, state.value(u"recentFiles"_s).toBool(true));
@@ -843,6 +879,7 @@ void PlasmaFusionKcm::shellStateArrived(QDBusPendingCallWatcher *watcher)
     Q_EMIT shellStateChanged();
     Q_EMIT magnifyChanged();
     Q_EMIT globalMenuChanged();
+    Q_EMIT quickSettingsWidthChanged();
     Q_EMIT stateChanged();
     settingsChanged();
 }
@@ -924,6 +961,17 @@ bool PlasmaFusionKcm::applyWidgetKey(const QString &plugin, const QString &key, 
 {
     bool ok = false;
     const QString result = evaluateShellScript(s_widgetKeyScript.arg(jsString(plugin), jsString(key), jsValue), &ok);
+    if (!ok || result.toInt() < 1) {
+        addError(ok ? what : i18nc("@info %1 what failed, %2 error", "%1 %2", what, result));
+        return false;
+    }
+    return true;
+}
+
+bool PlasmaFusionKcm::applyQuickSettingsKey(const QString &key, const QString &jsValue, const QString &what)
+{
+    bool ok = false;
+    const QString result = evaluateShellScript(s_quickSettingsKeyScript.arg(jsString(key), jsValue), &ok);
     if (!ok || result.toInt() < 1) {
         addError(ok ? what : i18nc("@info %1 what failed, %2 error", "%1 %2", what, result));
         return false;

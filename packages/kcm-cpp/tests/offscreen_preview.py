@@ -126,6 +126,7 @@ def main():
              "dockPosition": 0, "groupWindows": True,
              "solidTopBar": True, "topBarAutoHide": False, "everyScreen": True, "everyDock": False, "desktopIcons": True, "iconSize": 2, "dndBehavior": 0,
              "lighterOnCritical": True, "tabletMode": 0, "tabletApps": 0, "tabletDock": 0, "keyboardPolicy": 0,
+             "quickSettingsWidth": 356,
              "edgeLeft": False, "edgeRight": False, "homeIndicator": True,
              "launcherAvailable": True, "launcherRecentFiles": True, "launcherRecentApps": True, "launcherPlaces": True,
              "launcherRecentFilesMixed": False, "launcherRecentAppsMixed": False, "launcherPlacesMixed": False,
@@ -203,6 +204,7 @@ def main():
         tabletApps = Property(int, _get("tabletApps"), _set("tabletApps"), notify=changed)
         tabletDock = Property(int, _get("tabletDock"), _set("tabletDock"), notify=changed)
         keyboardPolicy = Property(int, _get("keyboardPolicy"), _set("keyboardPolicy"), notify=changed)
+        quickSettingsWidth = Property(int, _get("quickSettingsWidth"), _set("quickSettingsWidth"), notify=changed)
         edgeLeft = Property(bool, _get("edgeLeft"), _set("edgeLeft"), notify=changed)
         edgeRight = Property(bool, _get("edgeRight"), _set("edgeRight"), notify=changed)
         homeIndicator = Property(bool, _get("homeIndicator"), _set("homeIndicator"), notify=changed)
@@ -584,7 +586,7 @@ QQC2.ApplicationWindow {
     def choice_and_switch_rows():
         from PySide6.QtQuick import QQuickItem
         return [i for i in root.findChildren(QQuickItem)
-                if i.metaObject().className().startswith(("ChoiceRow_QMLTYPE", "ToggleRow_QMLTYPE"))]
+                if i.metaObject().className().startswith(("ChoiceRow_QMLTYPE", "ToggleRow_QMLTYPE", "SpinRow_QMLTYPE"))]
 
     def act():
         from PySide6.QtQml import QQmlEngine, QQmlExpression
@@ -592,10 +594,14 @@ QQC2.ApplicationWindow {
         for spec in args.act:
             text, _, index = spec.partition("=")
             for row in choice_and_switch_rows():
-                if row.property("text") != text:
+                cls = row.metaObject().className()
+                row_text = row.property("title") if cls.startswith("SpinRow_QMLTYPE") else row.property("text")
+                if row_text != text:
                     continue
-                if row.metaObject().className().startswith("ToggleRow_QMLTYPE"):
+                if cls.startswith("ToggleRow_QMLTYPE"):
                     QQmlExpression(QQmlEngine.contextForObject(row), row, "requestToggle()").evaluate()
+                elif cls.startswith("SpinRow_QMLTYPE"):
+                    QQmlExpression(QQmlEngine.contextForObject(row), row, "valueModified(%d)" % int(index)).evaluate()
                 else:
                     # A click on a segment: the Segmented control's activated(index).
                     seg = [c for c in row.findChildren(QQuickItem) if c.metaObject().className().startswith("Segmented_QMLTYPE")][0]
@@ -604,7 +610,22 @@ QQC2.ApplicationWindow {
     def rows_report():
         out = []
         for row in choice_and_switch_rows():
-            toggle = row.metaObject().className().startswith("ToggleRow_QMLTYPE")
+            cls = row.metaObject().className()
+            if cls.startswith("SpinRow_QMLTYPE"):
+                out.append({
+                    "text": row.property("title"),
+                    "note": row.property("subtitle"),
+                    "enabled": row.isEnabled(),
+                    "value": row.property("value"),
+                    "from": row.property("from"),
+                    "to": row.property("to"),
+                    "stepSize": row.property("stepSize"),
+                    "suffix": row.property("suffix"),
+                    "height": row.height(),
+                    "objectName": row.objectName(),
+                })
+                continue
+            toggle = cls.startswith("ToggleRow_QMLTYPE")
             entry = {"text": row.property("text"), "note": row.property("note"), "enabled": row.isEnabled()}
             if toggle:
                 entry["checked"] = row.property("checked")
@@ -613,7 +634,7 @@ QQC2.ApplicationWindow {
                 entry["labels"] = list(model.toVariant()) if hasattr(model, "toVariant") else list(model or [])
                 entry["index"] = row.property("currentIndex")
             out.append(entry)
-        names = ("dockSize", "dockPosition", "groupWindows", "magnifiedSize", "topBarAutoHide")
+        names = ("dockSize", "dockPosition", "groupWindows", "magnifiedSize", "topBarAutoHide", "quickSettingsWidth")
         print("REPORT_ROWS " + json.dumps({"rows": out, "kcm": {n: kcm.s[n] for n in names}}))
 
     if args.act:
