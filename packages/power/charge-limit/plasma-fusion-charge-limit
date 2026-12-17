@@ -13,18 +13,30 @@
 #                                         exit 2 when no battery has one. Needs no privileges.
 #   plasma-fusion-charge-limit set END    END = 50..100 (whole percent); the start threshold becomes
 #                                         END - 5 below 100 and 0 at 100 (charge whenever below).
-#                                         Run as root: pkexec, polkit action org.plasmafusion.charge-limit
-#                                         (the active local session, no password). Refused (exit 69)
-#                                         while TLP sets the thresholds.
+#                                         Persists END=50..99 atomically to
+#                                         /var/lib/plasma-fusion/charge-limit.conf (or removes it at
+#                                         100) so reboots and resumes restore the limit. Run as root:
+#                                         pkexec, polkit action org.plasmafusion.charge-limit (the
+#                                         active local session, no password). Refused (exit 69) while
+#                                         TLP sets the thresholds.
+#   plasma-fusion-charge-limit clear      removes /var/lib/plasma-fusion/charge-limit.conf (no-op if
+#                                         absent) without modifying hardware thresholds. Root only.
+#   plasma-fusion-charge-limit apply      restores the persisted limit from
+#                                         /var/lib/plasma-fusion/charge-limit.conf at boot (udev ->
+#                                         static systemd unit) or resume (system-sleep hook). Silent
+#                                         no-op (exit 0) when no file exists, while TLP manages
+#                                         thresholds, or when no battery exposes a stop threshold.
+#                                         Root only.
 #
 # TLP (tlp.service enabled, START_/STOP_CHARGE_THRESH_* set in /etc/tlp.conf or /etc/tlp.d) writes the
 # thresholds again at boot, on unplugging and on resume, so a limit set here would not stay: the
-# quick settings then show TLP's limit without offering changes.
+# quick settings then show TLP's limit without offering changes, and apply steps aside.
 set -euo pipefail
 export LC_ALL=C
-# Runs as root via pkexec: pin PATH to trusted system directories so caller-supplied entries
-# cannot shadow cat/id/grep/systemctl/tlp. Under a NixOS store wrapper keep only immutable
-# /nix/store/*/bin entries and /run/current-system/sw/bin (where /usr/bin holds only env).
+# Runs as root via pkexec/systemd: pin PATH to trusted system directories so caller-supplied entries
+# cannot shadow cat/chmod/grep/head/id/install/mktemp/mv/rm/stat/systemctl/tlp. Under a NixOS store
+# wrapper keep only immutable /nix/store/*/bin entries and /run/current-system/sw/bin (where /usr/bin
+# holds only env).
 if [[ ${BASH_SOURCE[0]:-$0} == /nix/store/* ]]; then
   _nix_path=
   IFS=: read -r -a _path_parts <<<"${PATH:-}" || true
@@ -40,9 +52,34 @@ else
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 fi
 
+# PF_CHARGE_LIMIT_ROOT: tests run against a directory tree instead of / (never allowed as root, so
+# pkexec, systemd or sudo can never be redirected to an untrusted tree).
+SYSROOT=${PF_CHARGE_LIMIT_ROOT:-}
+if [ -n "$SYSROOT" ]; then
+  if [ "$(id -u)" = 0 ]; then
+    echo "plasma-fusion-charge-limit: PF_CHARGE_LIMIT_ROOT is for tests and never used as root" >&2
+    exit 77
+  fi
+  SYSROOT=${SYSROOT%/}
+  if [ -z "$SYSROOT" ] || [ ! -d "$SYSROOT" ]; then
+    echo "plasma-fusion-charge-limit: invalid PF_CHARGE_LIMIT_ROOT" >&2
+    exit 64
+  fi
+fi
+
+POWER_SUPPLY_DIR=${SYSROOT}/sys/class/power_supply
+STATE_DIR=${SYSROOT}/var/lib/plasma-fusion
+CONF_FILE=${STATE_DIR}/charge-limit.conf
+
+require_root() {
+  # In tests, PF_CHARGE_LIMIT_ROOT (refused as root above) substitutes a writable fake tree.
+  [ -n "$SYSROOT" ] && return 0
+  [ "$(id -u)" = 0 ] || { echo "plasma-fusion-charge-limit: run through pkexec" >&2; exit 77; }
+}
+
 batteries() {
   local b
-  for b in /sys/class/power_supply/*; do
+  for b in "$POWER_SUPPLY_DIR"/*; do
     [ -f "$b/type" ] && [ "$(cat "$b/type")" = Battery ] || continue
     # peripherals (a pen, a mouse) report scope Device
     [ "$(cat "$b/scope" 2>/dev/null || echo System)" = Device ] && continue
@@ -50,14 +87,129 @@ batteries() {
   done
 }
 
+tlp_service_enabled() {
+  if [ -n "$SYSROOT" ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --root="$SYSROOT" is-enabled --quiet tlp.service 2>/dev/null
+    else
+      [ -L "$SYSROOT/etc/systemd/system/multi-user.target.wants/tlp.service" ] ||
+        [ -e "$SYSROOT/etc/systemd/system/multi-user.target.wants/tlp.service" ]
+    fi
+    return $?
+  fi
+  # Fall back to offline unit-file lookup when D-Bus / AF_UNIX is unavailable (early boot or
+  # inside plasma-fusion-charge-limit.service with RestrictAddressFamilies=none).
+  systemctl is-enabled --quiet tlp.service 2>/dev/null ||
+    systemctl --root=/ is-enabled --quiet tlp.service 2>/dev/null
+}
+
 tlp_manages() {
+  if [ -n "$SYSROOT" ]; then
+    [ -x "$SYSROOT/usr/bin/tlp" ] || [ -x "$SYSROOT/usr/sbin/tlp" ] || return 1
+    tlp_service_enabled || return 1
+    grep -qsE '^[[:space:]]*(START|STOP)_CHARGE_THRESH_[A-Z0-9]+=' \
+      "$SYSROOT/etc/tlp.conf" "$SYSROOT/etc/tlp.d"/*.conf
+    return $?
+  fi
   command -v tlp >/dev/null 2>&1 || return 1
-  systemctl is-enabled --quiet tlp.service 2>/dev/null || return 1
+  tlp_service_enabled || return 1
   grep -qsE '^[[:space:]]*(START|STOP)_CHARGE_THRESH_[A-Z0-9]+=' /etc/tlp.conf /etc/tlp.d/*.conf
+}
+
+check_state_paths() {
+  if [ -L "$STATE_DIR" ]; then
+    echo "plasma-fusion-charge-limit: refusing symlink state directory $STATE_DIR" >&2
+    exit 1
+  fi
+  if [ -e "$STATE_DIR" ] && [ ! -d "$STATE_DIR" ]; then
+    echo "plasma-fusion-charge-limit: state path $STATE_DIR is not a directory" >&2
+    exit 1
+  fi
+  if [ -L "$CONF_FILE" ]; then
+    echo "plasma-fusion-charge-limit: refusing symlink state file $CONF_FILE" >&2
+    exit 1
+  fi
+  if [ -e "$CONF_FILE" ] && [ ! -f "$CONF_FILE" ]; then
+    echo "plasma-fusion-charge-limit: refusing non-regular state file $CONF_FILE" >&2
+    exit 1
+  fi
+}
+
+persist_limit() {
+  local end=$1 tmp
+  check_state_paths
+  # Create /var/lib/plasma-fusion mode 0755 when absent; keep existing mode (e.g. 0700 from
+  # greeter-apply.sh) intact when already present.
+  if [ ! -d "$STATE_DIR" ]; then
+    install -d -m 0755 "$STATE_DIR"
+  fi
+  tmp=$(mktemp "$STATE_DIR/.charge-limit.conf.XXXXXX")
+  if ! { printf 'END=%s\n' "$end" >"$tmp" && chmod 0644 "$tmp" && mv -fT -- "$tmp" "$CONF_FILE"; }; then
+    rm -f -- "$tmp"
+    exit 1
+  fi
+}
+
+clear_limit() {
+  check_state_paths
+  [ -e "$CONF_FILE" ] || return 0
+  rm -f -- "$CONF_FILE"
+}
+
+read_persisted_limit() {
+  local size line end="" count=0
+  size=$(stat -c '%s' "$CONF_FILE")
+  if [ "$size" -eq 0 ] || [ "$size" -gt 64 ]; then
+    echo "plasma-fusion-charge-limit: invalid state file size for $CONF_FILE" >&2
+    return 1
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    count=$((count + 1))
+    if [ "$count" -gt 1 ]; then
+      echo "plasma-fusion-charge-limit: malformed state file $CONF_FILE" >&2
+      return 1
+    fi
+    if [[ $line =~ ^END=([5-9][0-9])$ ]]; then
+      end=${BASH_REMATCH[1]}
+    else
+      echo "plasma-fusion-charge-limit: malformed state file $CONF_FILE" >&2
+      return 1
+    fi
+  done <"$CONF_FILE"
+  if [ -z "$end" ]; then
+    echo "plasma-fusion-charge-limit: empty state file $CONF_FILE" >&2
+    return 1
+  fi
+  REPLY=$end
+}
+
+write_thresholds() {
+  local end=$1 start=0 found=0 b current
+  [ "$end" -lt 100 ] && start=$((end - 5))
+  while IFS= read -r b; do
+    found=1
+    current=$(cat "$b/charge_control_end_threshold")
+    # Keep start below end at every step: raising the limit writes the stop threshold first,
+    # lowering it writes the start threshold first.
+    if [ -f "$b/charge_control_start_threshold" ] && [[ $current =~ ^[0-9]+$ ]] && [ "$end" -lt "$current" ]; then
+      printf '%s' "$start" >"$b/charge_control_start_threshold"
+      printf '%s' "$end" >"$b/charge_control_end_threshold"
+    else
+      printf '%s' "$end" >"$b/charge_control_end_threshold"
+      [ -f "$b/charge_control_start_threshold" ] && printf '%s' "$start" >"$b/charge_control_start_threshold"
+    fi
+  done < <(batteries)
+  [ "$found" = 1 ] || return 2
+}
+
+usage() {
+  echo "usage: plasma-fusion-charge-limit get | set END | clear | apply" >&2
+  exit 64
 }
 
 case ${1:-} in
   get)
+    [ $# -eq 1 ] || usage
     b=$(batteries | head -n 1)
     [ -n "$b" ] || exit 2
     end=$(cat "$b/charge_control_end_threshold")
@@ -69,34 +221,46 @@ case ${1:-} in
     fi
     ;;
   set)
-    end=${2:-}
+    [ $# -eq 2 ] || usage
+    end=$2
     # 50..100 written plainly: bash would read a leading zero as octal ("050" is 40).
     [[ $end =~ ^(5[0-9]|[6-9][0-9]|100)$ ]] || { echo "plasma-fusion-charge-limit: END must be 50..100" >&2; exit 64; }
-    [ "$(id -u)" = 0 ] || { echo "plasma-fusion-charge-limit: run through pkexec" >&2; exit 77; }
+    require_root
     if tlp_manages; then
       echo "plasma-fusion-charge-limit: TLP sets the charge thresholds (/etc/tlp.conf, /etc/tlp.d)" >&2
       exit 69
     fi
-    start=0
-    [ "$end" -lt 100 ] && start=$((end - 5))
-    found=0
-    while IFS= read -r b; do
-      found=1
-      current=$(cat "$b/charge_control_end_threshold")
-      # Keep start below end at every step: raising the limit writes the stop threshold first,
-      # lowering it writes the start threshold first.
-      if [ -f "$b/charge_control_start_threshold" ] && [ "$end" -lt "$current" ]; then
-        printf '%s' "$start" >"$b/charge_control_start_threshold"
-        printf '%s' "$end" >"$b/charge_control_end_threshold"
-      else
-        printf '%s' "$end" >"$b/charge_control_end_threshold"
-        [ -f "$b/charge_control_start_threshold" ] && printf '%s' "$start" >"$b/charge_control_start_threshold"
-      fi
-    done < <(batteries)
-    [ "$found" = 1 ] || exit 2
+    check_state_paths
+    write_thresholds "$end" || exit $?
+    if [ "$end" -lt 100 ]; then
+      persist_limit "$end"
+    else
+      clear_limit
+    fi
+    ;;
+  clear)
+    [ $# -eq 1 ] || usage
+    require_root
+    clear_limit
+    ;;
+  apply)
+    [ $# -eq 1 ] || usage
+    require_root
+    check_state_paths
+    [ -e "$CONF_FILE" ] || exit 0
+    read_persisted_limit || exit 1
+    end=$REPLY
+    if tlp_manages; then
+      exit 0
+    fi
+    rc=0
+    write_thresholds "$end" || rc=$?
+    if [ "$rc" = 2 ]; then
+      exit 0
+    fi
+    exit "$rc"
     ;;
   *)
-    echo "usage: plasma-fusion-charge-limit get | set END" >&2
-    exit 64
+    usage
     ;;
 esac

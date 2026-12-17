@@ -537,6 +537,13 @@ for h in powerfx libreoffice charge-limit keyboard-keys app-icons copytext app-p
 done
 grep -qF '%{_libexecdir}/plasma-fusion/plasma-fusion-charge-limit</annotate>' \
   %{buildroot}%{_datadir}/polkit-1/actions/org.plasmafusion.charge-limit.policy
+test -s %{buildroot}%{_prefix}/lib/systemd/system/plasma-fusion-charge-limit.service
+grep -qxF 'ExecStart=%{_libexecdir}/plasma-fusion/plasma-fusion-charge-limit apply' \
+  %{buildroot}%{_prefix}/lib/systemd/system/plasma-fusion-charge-limit.service
+test -s %{buildroot}%{_prefix}/lib/udev/rules.d/90-plasma-fusion-charge-limit.rules
+test -x %{buildroot}%{_prefix}/lib/systemd/system-sleep/plasma-fusion-charge-limit
+grep -qF 'exec "%{_libexecdir}/plasma-fusion/plasma-fusion-charge-limit" apply' \
+  %{buildroot}%{_prefix}/lib/systemd/system-sleep/plasma-fusion-charge-limit
 test -s %{buildroot}%{_datadir}/plasma-fusion/pen/templates/Note.xopp
 test -x %{buildroot}%{_datadir}/plasma-fusion/tools/device/gate/plasma-fusion-gate.sh
 test -x %{buildroot}%{_datadir}/plasma-fusion/tools/pen/pen-defaults.sh
@@ -689,6 +696,9 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %{_libexecdir}/plasma-fusion/plasma-fusion-clipboard-plain
 %{_libexecdir}/plasma-fusion/plasma-fusion-gpu-launch
 %{_datadir}/polkit-1/actions/org.plasmafusion.charge-limit.policy
+%{_prefix}/lib/systemd/system/plasma-fusion-charge-limit.service
+%{_prefix}/lib/udev/rules.d/90-plasma-fusion-charge-limit.rules
+%{_prefix}/lib/systemd/system-sleep/plasma-fusion-charge-limit
 
 %if %{with compiled}
 %files decoration

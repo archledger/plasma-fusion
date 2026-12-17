@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Restore the persisted Plasma Fusion battery charge limit when a threshold-capable built-in
+# battery appears at boot (only when /var/lib/plasma-fusion/charge-limit.conf exists).
+ACTION=="add", SUBSYSTEM=="power_supply", ATTR{type}=="Battery", ATTR{charge_control_end_threshold}=="*", TEST=="/var/lib/plasma-fusion/charge-limit.conf", TAG+="systemd", ENV{SYSTEMD_WANTS}+="plasma-fusion-charge-limit.service"

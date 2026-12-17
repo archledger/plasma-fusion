@@ -9,23 +9,83 @@
 #   $STAGE/.local/share/polkit-1/actions/org.plasmafusion.charge-limit.policy
 #                                                                   its polkit action (0644; only
 #                                                                   effective in /usr/share/polkit-1)
-# The quick settings' charge-limit tile shows only where both are installed system-wide and a
-# battery has a stop threshold. Checks: bash -n, shellcheck -S warning (when installed), xmllint.
+#   $STAGE/.local/lib/systemd/system/plasma-fusion-charge-limit.service
+#                                                                   static boot restore unit (0644)
+#   $STAGE/.local/lib/udev/rules.d/90-plasma-fusion-charge-limit.rules
+#                                                                   boot udev trigger rule (0644)
+#   $STAGE/.local/lib/systemd/system-sleep/plasma-fusion-charge-limit
+#                                                                   suspend/resume restore hook (0755)
+# The quick settings' charge-limit tile shows only where the helper and policy are installed
+# system-wide and a battery has a stop threshold. Checks: bash -n, sh -n, shellcheck -x -S warning
+# (when installed), xmllint, unit/rule/hook invariants, and tests/args_test.sh.
 set -euo pipefail
 : "${ROOT:?}" "${STAGE:?}"
 
 SRC=$ROOT/packages/power/charge-limit
-bash -n "$SRC/plasma-fusion-charge-limit"
+HELPER=$SRC/plasma-fusion-charge-limit
+POLICY=$SRC/org.plasmafusion.charge-limit.policy
+UNIT=$SRC/plasma-fusion-charge-limit.service
+UDEV=$SRC/90-plasma-fusion-charge-limit.rules
+SLEEP=$SRC/plasma-fusion-charge-limit-sleep
+
+bash -n "$HELPER"
+sh -n "$SLEEP"
 if command -v shellcheck >/dev/null 2>&1; then
-  shellcheck -S warning "$SRC/plasma-fusion-charge-limit"
+  shellcheck -x -S warning "$HELPER" "$SLEEP" "$SRC/tests/args_test.sh"
 fi
 if command -v xmllint >/dev/null 2>&1; then
-  xmllint --noout "$SRC/org.plasmafusion.charge-limit.policy"
+  xmllint --noout "$POLICY"
 fi
-bash "$SRC/tests/args_test.sh" "$SRC/plasma-fusion-charge-limit"
 grep -q '<annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/plasma-fusion/plasma-fusion-charge-limit</annotate>' \
-  "$SRC/org.plasmafusion.charge-limit.policy" || { echo "charge-limit: exec.path annotation missing" >&2; exit 1; }
+  "$POLICY" || { echo "charge-limit: exec.path annotation missing" >&2; exit 1; }
 
-install -D -m 0755 "$SRC/plasma-fusion-charge-limit" "$STAGE/.local/libexec/plasma-fusion/plasma-fusion-charge-limit"
-install -D -m 0644 "$SRC/org.plasmafusion.charge-limit.policy" "$STAGE/.local/share/polkit-1/actions/org.plasmafusion.charge-limit.policy"
-echo "  charge-limit -> .local/libexec/plasma-fusion/plasma-fusion-charge-limit, .local/share/polkit-1/actions/org.plasmafusion.charge-limit.policy"
+for line in \
+  'ConditionPathExists=/var/lib/plasma-fusion/charge-limit.conf' \
+  'DefaultDependencies=no' \
+  'After=local-fs.target' \
+  'Before=shutdown.target' \
+  'Conflicts=shutdown.target' \
+  'Type=oneshot' \
+  'ExecStart=@LIBEXECDIR@/plasma-fusion-charge-limit apply' \
+  'ProtectSystem=strict' \
+  'ProtectHome=yes' \
+  'PrivateTmp=yes' \
+  'PrivateNetwork=yes' \
+  'NoNewPrivileges=yes' \
+  'ProtectKernelTunables=no' \
+  'ReadWritePaths=/sys/class/power_supply' \
+  'ReadOnlyPaths=/var/lib/plasma-fusion' \
+  'RestrictAddressFamilies=none' \
+  'LockPersonality=yes' \
+  'MemoryDenyWriteExecute=yes' \
+  'SystemCallFilter=@system-service' \
+  'CapabilityBoundingSet='; do
+  grep -qxF "$line" "$UNIT" || { echo "charge-limit: $UNIT lacks '$line'" >&2; exit 1; }
+done
+if grep -qxF '[Install]' "$UNIT"; then
+  echo "charge-limit: $UNIT must remain static (no [Install] section)" >&2
+  exit 1
+fi
+for token in \
+  'SUBSYSTEM=="power_supply"' \
+  'ATTR{type}=="Battery"' \
+  'ATTR{charge_control_end_threshold}=="*"' \
+  'TEST=="/var/lib/plasma-fusion/charge-limit.conf"' \
+  'TAG+="systemd"' \
+  'ENV{SYSTEMD_WANTS}+="plasma-fusion-charge-limit.service"'; do
+  grep -qF "$token" "$UDEV" || { echo "charge-limit: $UDEV lacks '$token'" >&2; exit 1; }
+done
+[ -x "$SLEEP" ] || { echo "charge-limit: $SLEEP must be executable" >&2; exit 1; }
+grep -qF '@LIBEXECDIR@/plasma-fusion-charge-limit' "$SLEEP" || {
+  echo "charge-limit: $SLEEP lacks @LIBEXECDIR@ placeholder" >&2
+  exit 1
+}
+
+bash "$SRC/tests/args_test.sh" "$HELPER" "$SLEEP"
+
+install -D -m 0755 "$HELPER" "$STAGE/.local/libexec/plasma-fusion/plasma-fusion-charge-limit"
+install -D -m 0644 "$POLICY" "$STAGE/.local/share/polkit-1/actions/org.plasmafusion.charge-limit.policy"
+install -D -m 0644 "$UNIT" "$STAGE/.local/lib/systemd/system/plasma-fusion-charge-limit.service"
+install -D -m 0644 "$UDEV" "$STAGE/.local/lib/udev/rules.d/90-plasma-fusion-charge-limit.rules"
+install -D -m 0755 "$SLEEP" "$STAGE/.local/lib/systemd/system-sleep/plasma-fusion-charge-limit"
+echo "  charge-limit -> .local/libexec/plasma-fusion/plasma-fusion-charge-limit, .local/share/polkit-1/actions/org.plasmafusion.charge-limit.policy, .local/lib/{systemd/system,udev/rules.d,systemd/system-sleep}"

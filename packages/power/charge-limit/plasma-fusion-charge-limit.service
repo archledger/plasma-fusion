@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Restore the persisted Plasma Fusion battery charge limit at boot (triggered on demand by
+# 90-plasma-fusion-charge-limit.rules when a threshold-capable built-in battery appears and
+# /var/lib/plasma-fusion/charge-limit.conf exists). Static unit: no [Install] section.
+[Unit]
+Description=Restore Plasma Fusion battery charge limit
+ConditionPathExists=/var/lib/plasma-fusion/charge-limit.conf
+DefaultDependencies=no
+After=local-fs.target
+Before=shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=@LIBEXECDIR@/plasma-fusion-charge-limit apply
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+# /sys/class/power_supply/BAT* entries are symlinks into /sys/devices/; ProtectKernelTunables=yes
+# mounts /sys read-only even with ReadWritePaths=.
+ProtectKernelTunables=no
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ReadWritePaths=/sys/class/power_supply
+ReadOnlyPaths=/var/lib/plasma-fusion
+RestrictAddressFamilies=none
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=

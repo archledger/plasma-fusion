@@ -54,6 +54,14 @@ in
           pf.plasma-fusion-quicklook pf.plasma-fusion-copytext pf.plasma-fusion-style ];
       # Copy text's overlay is started by the session bus: its D-Bus service file.
       services.dbus.packages = lib.optionals cfg.compiledParts [ pf.plasma-fusion-copytext ];
+      # Restore the persisted battery charge limit at boot (udev -> static unit) and on resume.
+      systemd.packages = [ pf.plasma-fusion ];
+      services.udev.packages = [ pf.plasma-fusion ];
+      powerManagement.resumeCommands = ''
+        if [ -f /var/lib/plasma-fusion/charge-limit.conf ]; then
+          ${pf.plasma-fusion}/libexec/plasma-fusion/plasma-fusion-charge-limit apply
+        fi
+      '';
       environment.pathsToLink = [ "/libexec/plasma-fusion" ];
       # Manrope and Space Grotesk for every user (fontconfig reads fonts.packages).
       fonts.packages = [ pf.plasma-fusion ];
