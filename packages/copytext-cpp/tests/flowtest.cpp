@@ -5,6 +5,7 @@
 #include "fakekwin.h"
 #include "ocrlang.h"
 #include "pin.h"
+#include "qrfixture.h"
 
 #include <QDBusConnection>
 #include <QDBusPendingCall>
@@ -15,13 +16,11 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 
-#include <array>
 #include <csignal>
-#include <cstdint>
-#include <vector>
 
 using namespace Qt::StringLiterals;
 
@@ -50,168 +49,6 @@ public Q_SLOTS:
         shown.append({icon, text});
     }
 };
-
-namespace
-{
-
-uint8_t gfMul(uint8_t a, uint8_t b)
-{
-    uint8_t res = 0;
-    for (int i = 0; i < 8; ++i) {
-        if (b & 1U) {
-            res ^= a;
-        }
-        const bool carry = (a & 0x80U) != 0;
-        a <<= 1U;
-        if (carry) {
-            a ^= 0x1dU;
-        }
-        b >>= 1U;
-    }
-    return res;
-}
-
-QImage makeFlowQrImage(const QByteArray &payload, int modulePx, int quietModules)
-{
-    std::vector<bool> bits;
-    auto pushBits = [&bits](uint32_t value, int count) {
-        for (int i = count - 1; i >= 0; --i) {
-            bits.push_back(((value >> i) & 1U) != 0);
-        }
-    };
-    pushBits(0b0100U, 4);
-    pushBits(static_cast<uint32_t>(payload.size()), 8);
-    for (char ch : payload) {
-        pushBits(static_cast<uint8_t>(ch), 8);
-    }
-    const int termBits = std::min(4, 19 * 8 - static_cast<int>(bits.size()));
-    pushBits(0, termBits);
-    while (bits.size() % 8 != 0) {
-        bits.push_back(false);
-    }
-    std::vector<uint8_t> codewords;
-    for (size_t i = 0; i < bits.size(); i += 8) {
-        uint8_t byte = 0;
-        for (int b = 0; b < 8; ++b) {
-            byte = static_cast<uint8_t>((byte << 1U) | (bits[i + b] ? 1U : 0U));
-        }
-        codewords.push_back(byte);
-    }
-    const std::array<uint8_t, 2> pads{0xecU, 0x11U};
-    for (size_t idx = 0; codewords.size() < 19; ++idx) {
-        codewords.push_back(pads[idx % 2]);
-    }
-    std::array<uint8_t, 8> gen{1, 0, 0, 0, 0, 0, 0, 0};
-    uint8_t alphaPow = 1;
-    for (int i = 0; i < 7; ++i) {
-        for (int j = i + 1; j >= 1; --j) {
-            gen[j] = static_cast<uint8_t>(gen[j] ^ gfMul(gen[j - 1], alphaPow));
-        }
-        alphaPow = gfMul(alphaPow, 2);
-    }
-    std::array<uint8_t, 7> rem{};
-    for (uint8_t cw : codewords) {
-        const uint8_t factor = static_cast<uint8_t>(cw ^ rem[0]);
-        for (int j = 0; j < 6; ++j) {
-            rem[j] = static_cast<uint8_t>(rem[j + 1] ^ gfMul(gen[j + 1], factor));
-        }
-        rem[6] = gfMul(gen[7], factor);
-    }
-    for (uint8_t ec : rem) {
-        codewords.push_back(ec);
-    }
-    constexpr int kSize = 21;
-    std::array<std::array<bool, kSize>, kSize> dark{};
-    std::array<std::array<bool, kSize>, kSize> reserved{};
-    auto setFn = [&](int r, int c, bool d) {
-        if (r >= 0 && r < kSize && c >= 0 && c < kSize) {
-            dark[r][c] = d;
-            reserved[r][c] = true;
-        }
-    };
-    auto drawFinder = [&](int top, int left) {
-        for (int r = -1; r <= 7; ++r) {
-            for (int c = -1; c <= 7; ++c) {
-                const bool in = (r >= 0 && r <= 6 && c >= 0 && c <= 6);
-                setFn(top + r, left + c, in && (r == 0 || r == 6 || c == 0 || c == 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4)));
-            }
-        }
-    };
-    drawFinder(0, 0);
-    drawFinder(0, 14);
-    drawFinder(14, 0);
-    for (int i = 8; i <= 12; ++i) {
-        setFn(6, i, (i % 2) == 0);
-        setFn(i, 6, (i % 2) == 0);
-    }
-    setFn(13, 8, true);
-    for (int i = 0; i <= 8; ++i) {
-        if (i != 6) {
-            reserved[8][i] = true;
-            reserved[i][8] = true;
-        }
-    }
-    for (int i = 13; i < kSize; ++i) {
-        reserved[8][i] = true;
-    }
-    for (int i = 14; i < kSize; ++i) {
-        reserved[i][8] = true;
-    }
-    int bitIndex = 0;
-    bool upward = true;
-    for (int right = kSize - 1; right >= 1; right -= 2) {
-        if (right == 6) {
-            right = 5;
-        }
-        for (int step = 0; step < kSize; ++step) {
-            const int r = upward ? (kSize - 1 - step) : step;
-            for (int dx = 0; dx < 2; ++dx) {
-                const int c = right - dx;
-                if (reserved[r][c]) {
-                    continue;
-                }
-                bool bit = false;
-                if (bitIndex < static_cast<int>(codewords.size()) * 8) {
-                    const uint8_t cw = codewords[bitIndex / 8];
-                    bit = ((cw >> (7 - (bitIndex % 8))) & 1U) != 0;
-                    ++bitIndex;
-                }
-                if (((r + c) % 2) == 0) {
-                    bit = !bit;
-                }
-                dark[r][c] = bit;
-            }
-        }
-        upward = !upward;
-    }
-    constexpr uint16_t kFmt = 0x77c4U;
-    const std::array<std::pair<int, int>, 15> c1{
-        {{0, 8}, {1, 8}, {2, 8}, {3, 8}, {4, 8}, {5, 8}, {7, 8}, {8, 8}, {8, 7}, {8, 5}, {8, 4}, {8, 3}, {8, 2}, {8, 1}, {8, 0}}};
-    const std::array<std::pair<int, int>, 15> c2{
-        {{8, 20}, {8, 19}, {8, 18}, {8, 17}, {8, 16}, {8, 15}, {8, 14}, {8, 13}, {14, 8}, {15, 8}, {16, 8}, {17, 8}, {18, 8}, {19, 8}, {20, 8}}};
-    for (int i = 0; i < 15; ++i) {
-        const bool b = ((kFmt >> i) & 1U) != 0;
-        dark[c1[i].first][c1[i].second] = b;
-        dark[c2[i].first][c2[i].second] = b;
-    }
-    const int dim = (kSize + 2 * quietModules) * modulePx;
-    QImage img(dim, dim, QImage::Format_ARGB32);
-    img.fill(Qt::white);
-    for (int r = 0; r < kSize; ++r) {
-        for (int c = 0; c < kSize; ++c) {
-            if (!dark[r][c]) {
-                continue;
-            }
-            for (int dy = 0; dy < modulePx; ++dy) {
-                for (int dx = 0; dx < modulePx; ++dx) {
-                    img.setPixelColor((quietModules + c) * modulePx + dx, (quietModules + r) * modulePx + dy, Qt::black);
-                }
-            }
-        }
-    }
-    return img;
-}
-}
 
 // Two screens of known names and sizes (Qt's offscreen platform reads them from a file): DP-1 at
 // scale 2, HDMI-1 at scale 1 beside it.
@@ -583,10 +420,15 @@ private Q_SLOTS:
     }
     void qrModeDecodesAndCopiesSafely()
     {
+#ifndef PF_HAVE_ZXING
+        if (QStandardPaths::findExecutable(u"zbarimg"_s).isEmpty()) {
+            QSKIP("Built without ZXing and zbarimg is not in PATH");
+        }
+#endif
         // Place a deterministic Version-1 QR code encoding "https://kde.org" onto DP-1 (240x200 native).
         QImage dp1(240, 200, QImage::Format_ARGB32);
         dp1.fill(Qt::white);
-        const QImage qr = makeFlowQrImage("https://kde.org", 6, 4); // 174x174
+        const QImage qr = copytexttest::makeVersion1QrImage("https://kde.org", 6, 4); // 174x174
         for (int y = 0; y < qr.height(); ++y) {
             for (int x = 0; x < qr.width(); ++x) {
                 dp1.setPixel(10 + x, 10 + y, qr.pixel(x, y));
@@ -638,6 +480,16 @@ private Q_SLOTS:
             QRegularExpression::escape(qEnvironmentVariable("XDG_RUNTIME_DIR"))));
         QVERIFY2(expected.match(run).hasMatch(), qPrintable(run));
         QTRY_VERIFY_WITH_TIMEOUT(privateDirs().isEmpty(), 5000);
+    }
+    void destroyOverlayWithOpenPin()
+    {
+        QImage shot(64, 48, QImage::Format_ARGB32);
+        shot.fill(QColor(0x22, 0x88, 0xcc));
+        Overlay scopedOverlay;
+        const int pinId = scopedOverlay.pinManager()->pin(shot, QRectF(10, 10, 64, 48), nullptr);
+        QVERIFY(pinId > 0);
+        QCOMPARE(scopedOverlay.pinManager()->pinCount(), 1);
+        // Leaving scope must tear down PinManager and its windows before m_engine is destroyed.
     }
 };
 

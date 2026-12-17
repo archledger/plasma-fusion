@@ -14,8 +14,8 @@ class QProcess;
 // drops blank lines, header lines containing spaces or ending with ':', and "osd".
 QStringList parseTesseractLanguages(const QByteArray &output);
 
-// Validates a single OCR language code or a '+'-separated spec (1 to 4 codes) against
-// ^[A-Za-z0-9_.-]+(\+[A-Za-z0-9_.-]+){0,3}$.
+// Validates a single OCR language code (including Tesseract script/<Name> models) or a
+// '+'-separated spec (1 to 4 codes), rejecting path traversal, empty segments, and "osd".
 bool isValidOcrLangCode(const QString &code);
 bool isValidOcrLangSpec(const QString &spec);
 
@@ -52,10 +52,11 @@ public:
     {
         return formatOcrLangSpec(m_selected);
     }
-    // True when spectaclerc held a valid ocrLanguages entry or the user changed languages via UI.
+    // True when spectaclerc held a valid ocrLanguages entry or the user changed languages via UI,
+    // and no uncompleted refresh makes the cached spectaclerc entry stale.
     bool hasExplicitSelection() const
     {
-        return m_explicitSelection;
+        return m_explicitSelection && (!m_refreshPending || m_userModifiedDuringRefresh);
     }
     bool isLoaded() const
     {
@@ -69,8 +70,8 @@ public:
 
     // Reads spectaclerc [General] ocrLanguages without modifying disk.
     static QStringList readConfigLanguages();
-    // Persists spectaclerc [General] ocrLanguages via KF6::ConfigCore.
-    static void writeConfigLanguages(const QStringList &languages);
+    // Persists spectaclerc [General] ocrLanguages via KF6::ConfigCore; returns true on sync success.
+    static bool writeConfigLanguages(const QStringList &languages);
 
     // Test hooks for deterministic offline tests without depending on host tessdata packs.
     void setTesseractProgram(const QString &program);
@@ -78,6 +79,7 @@ public:
 
 Q_SIGNALS:
     void changed();
+    void saveFailed();
 
 private:
     QString m_program;
@@ -86,4 +88,6 @@ private:
     QStringList m_selected;
     bool m_explicitSelection = false;
     bool m_loaded = false;
+    bool m_refreshPending = false;
+    bool m_userModifiedDuringRefresh = false;
 };

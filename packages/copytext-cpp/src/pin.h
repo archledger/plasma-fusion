@@ -76,10 +76,14 @@ public Q_SLOTS:
     QString savePin(int id, const QString &directoryOverride = {});
     void closePin(int id);
     void closeAllPins();
+    void updateScreenGeometry(QScreen *screen, const QRect &geometry);
 
 Q_SIGNALS:
     void pinCountChanged();
     void osdMessage(const QString &icon, const QString &text);
+
+private Q_SLOTS:
+    void onScreenGeometryChanged(const QRect &geometry);
 
 private:
     struct PinEntry {
@@ -105,7 +109,7 @@ private:
     void notifyOsd(const QString &icon, const QString &text);
 
     std::unique_ptr<QQmlEngine> m_ownedEngine;
-    QQmlEngine *m_engine = nullptr;
+    QPointer<QQmlEngine> m_engine;
     QQmlComponent *m_component = nullptr;
     PinImages *m_images = nullptr; // owned by m_engine
     QList<PinEntry> m_pins;

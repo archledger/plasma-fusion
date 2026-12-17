@@ -232,8 +232,11 @@ installed (below):
    call) and ends; the overlay shows its selection at once (about 0.1 s against Spectacle's 1-2.5 s)
    and gives an OCR area back with `plasma-fusion-copytext --image FILE [--lang SPEC]`, which does
    steps 2 to 4 (docs/parts/copytext-cpp.md). Optional `--lang SPEC` is strictly validated against
-   `^[A-Za-z0-9_.-]+(\+[A-Za-z0-9_.-]+){0,3}$` and intersected with installed `tesseract --list-langs`
-   (falling back to `spectaclerc` when omitted or empty). Without the overlay:
+   `^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)?(\+[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)?){0,3}$`
+   (supporting Tesseract `script/<Name>` models; `--lang ""` or malformed specs exit 2) and
+   intersected with installed `tesseract --list-langs` (falling back to `spectaclerc` when `--lang`
+   is omitted or its intersection with installed languages is empty). Combining `--image` with a
+   non-OCR `--mode` (`pin|color|qr`) exits 2. Without the overlay:
    `spectacle -b -n -r -k -o $XDG_RUNTIME_DIR/plasma-fusion-copytext.XXXXXX/region.png`, the
    directory removed when the helper ends; `-k` (`--release-capture`, Spectacle 6.7.0, not in
    6.6.0) takes the area as the drag ends, for this capture only (Spectacle's own "Accept on

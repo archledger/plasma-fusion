@@ -15,13 +15,14 @@ namespace
 {
 const QRegularExpression &langCodeRegex()
 {
-    static const QRegularExpression re(u"^[A-Za-z0-9_.-]+$"_s);
+    static const QRegularExpression re(u"^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)?$"_s);
     return re;
 }
 
 const QRegularExpression &langSpecRegex()
 {
-    static const QRegularExpression re(u"^[A-Za-z0-9_.-]+(\\+[A-Za-z0-9_.-]+){0,3}$"_s);
+    static const QRegularExpression re(
+        u"^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)?(\\+[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)?){0,3}$"_s);
     return re;
 }
 }
@@ -134,23 +135,23 @@ QStringList OcrLanguageStore::readConfigLanguages()
         const QString trimmed = entry.trimmed();
         if (isValidOcrLangCode(trimmed) && !cleaned.contains(trimmed)) {
             cleaned.append(trimmed);
-            if (cleaned.size() >= kMaxLanguages) {
-                break;
-            }
         }
     }
     return cleaned;
 }
 
-void OcrLanguageStore::writeConfigLanguages(const QStringList &languages)
+bool OcrLanguageStore::writeConfigLanguages(const QStringList &languages)
 {
     KConfig config(u"spectaclerc"_s, KConfig::SimpleConfig);
+    if (!config.isConfigWritable(false)) {
+        return false;
+    }
     KConfigGroup general = config.group(u"General"_s);
     general.writeEntry(u"ocrLanguages"_s, languages);
 #if KCONFIG_VERSION >= QT_VERSION_CHECK(6, 33, 0)
-    config.syncNow();
+    return config.syncNow();
 #else
-    config.sync();
+    return config.sync();
 #endif
 }
 
@@ -182,6 +183,8 @@ void OcrLanguageStore::loadAvailableLanguages(const QStringList &installed)
         m_explicitSelection = false;
     }
     m_loaded = true;
+    m_refreshPending = false;
+    m_userModifiedDuringRefresh = false;
     Q_EMIT changed();
 }
 
@@ -190,6 +193,8 @@ void OcrLanguageStore::refresh()
     if (m_process && m_process->state() != QProcess::NotRunning) {
         return;
     }
+    m_refreshPending = true;
+    m_userModifiedDuringRefresh = false;
     auto *proc = new QProcess(this);
     m_process = proc;
     connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
@@ -248,9 +253,13 @@ bool OcrLanguageStore::setSelectedLanguages(const QStringList &languages)
     if (filtered.isEmpty()) {
         return false;
     }
+    if (!writeConfigLanguages(filtered)) {
+        Q_EMIT saveFailed();
+        return false;
+    }
     m_selected = filtered;
     m_explicitSelection = true;
-    writeConfigLanguages(m_selected);
+    m_userModifiedDuringRefresh = true;
     Q_EMIT changed();
     return true;
 }

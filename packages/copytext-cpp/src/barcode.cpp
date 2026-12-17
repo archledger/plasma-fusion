@@ -38,7 +38,7 @@ BarcodeResult decodeWithZbar(const QImage &image)
         return {};
     }
     QProcess proc;
-    proc.start(u"zbarimg"_s, {u"--quiet"_s, u"--raw"_s, filePath});
+    proc.start(u"zbarimg"_s, {u"--quiet"_s, u"--oneshot"_s, u"--raw"_s, filePath});
     if (!proc.waitForStarted(1500)) {
         return {};
     }
@@ -50,13 +50,8 @@ BarcodeResult decodeWithZbar(const QImage &image)
     if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
         return {};
     }
-    QByteArray raw = proc.readAllStandardOutput();
-    if (raw.endsWith('\n')) {
-        raw.chop(1);
-    }
-    if (raw.endsWith('\r')) {
-        raw.chop(1);
-    }
+    // --oneshot --raw emits the exact payload bytes of the first symbol without a trailing newline.
+    const QByteArray raw = proc.readAllStandardOutput();
     if (raw.isEmpty()) {
         return {};
     }
@@ -121,7 +116,7 @@ BarcodeResult classifyBarcodePayload(const QByteArray &rawBytes, const QString &
         return result;
     }
 
-    QStringDecoder utf8(QStringDecoder::Utf8);
+    QStringDecoder utf8(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
     const QString decoded = utf8.decode(rawBytes);
     if (utf8.hasError()) {
         result.isBinary = true;
@@ -171,6 +166,7 @@ BarcodeResult decodeBarcode(const QImage &image)
         opts.setTryHarder(true);
         opts.setTryRotate(true);
         opts.setTryInvert(true);
+        opts.setTextMode(ZXing::TextMode::Plain);
         // Use auto so both ZXing 2.2.x (Results/Result) and 3.2.x (Barcodes/Barcode) compile identically.
         const auto barcodes = ZXing::ReadBarcodes(view, opts);
         for (const auto &barcode : barcodes) {

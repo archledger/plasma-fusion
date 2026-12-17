@@ -141,7 +141,8 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build/copytext --output-on-failure
 
 Needs Qt 6.8 (Core, Concurrent, DBus, Gui, Qml, Quick), KDE Frameworks 6.10 (I18n, Config),
 LayerShellQt (Plasma's `layer-shell-qt`), and optionally `ZXing` (`zxing-cpp`; without it QR
-decoding falls back to `zbarimg` at run time); at run time only the QtQuick, QtQuick.Shapes and
+decoding falls back to `zbarimg` at run time, and positive QR decoding CTest cases require either
+`ZXing` at build time or `zbarimg` in `PATH`); at run time only the QtQuick, QtQuick.Shapes and
 QtQuick.Window QML modules (zero `QtQuick.Controls`/`Layouts`/`Dialogs` dependencies) and Tesseract.
 `-DPF_HELPER_DIR=` sets where the program goes (default `PREFIX/libexec/plasma-fusion`). Packages:
 Fedora `plasma-fusion-copytext` (Requires qt6-qtdeclarative, layer-shell-qt, tesseract; BuildRequires

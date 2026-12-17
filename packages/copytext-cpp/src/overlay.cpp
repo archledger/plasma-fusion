@@ -104,6 +104,9 @@ Overlay::Overlay(QObject *parent)
     m_pinManager = new PinManager(&m_engine, this);
     m_ocrLangs = new OcrLanguageStore(this);
     connect(m_ocrLangs, &OcrLanguageStore::changed, this, &Overlay::syncLanguagesToWindows);
+    connect(m_ocrLangs, &OcrLanguageStore::saveFailed, this, [] {
+        showPlasmaOsd(u"dialog-error"_s, i18nc("@info OSD message when saving OCR languages fails", "Could not save OCR languages"));
+    });
     // Compiled once, now: a capture then only makes its windows.
     m_component = new QQmlComponent(&m_engine, this);
     m_component->loadFromModule("org.plasmafusion.copytextoverlay", "Overlay", QQmlComponent::PreferSynchronous);
@@ -126,6 +129,11 @@ Overlay::~Overlay()
         delete window;
     }
     m_windows.clear();
+    // Destroy QML consumers before m_engine tears down its image providers and QML types.
+    delete m_pinManager;
+    m_pinManager = nullptr;
+    delete m_component;
+    m_component = nullptr;
     m_images->pictures.clear();
     m_loupeImages->pictures.clear();
 }

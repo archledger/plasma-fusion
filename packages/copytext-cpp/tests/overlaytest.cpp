@@ -276,6 +276,63 @@ private Q_SLOTS:
         QVERIFY(!langBtn->isVisible());
         QVERIFY(!langMenu->isVisible());
     }
+    void modeSwitchDiscardsInFlightPointerGesture()
+    {
+        QSignalSpy chosen(m_window.get(), SIGNAL(chosen(QString, QRectF)));
+        QSignalSpy picked(m_window.get(), SIGNAL(colorPicked(QString, int, int)));
+        QSignalSpy cancelled(m_window.get(), SIGNAL(cancelled()));
+
+        // Press in Color mode -> switch to Pin with '2' -> move -> release must NOT pin from (0,0).
+        QTest::keyClick(m_window.get(), Qt::Key_3);
+        QCOMPARE(m_window->property("mode").toString(), u"color"_s);
+        QTest::mousePress(m_window.get(), Qt::LeftButton, {}, QPoint(300, 300));
+        QTest::keyClick(m_window.get(), Qt::Key_2);
+        QCOMPARE(m_window->property("mode").toString(), u"pin"_s);
+        QTest::mouseMove(m_window.get(), QPoint(340, 340));
+        QTest::mouseRelease(m_window.get(), Qt::LeftButton, {}, QPoint(340, 340));
+        QCOMPARE(chosen.size(), 0);
+        QCOMPARE(picked.size(), 0);
+        QCOMPARE(cancelled.size(), 0);
+
+        // Press in Pin mode -> switch to Color with '3' -> release must NOT pick a color.
+        QTest::mousePress(m_window.get(), Qt::LeftButton, {}, QPoint(200, 200));
+        QTest::keyClick(m_window.get(), Qt::Key_3);
+        QCOMPARE(m_window->property("mode").toString(), u"color"_s);
+        QTest::mouseRelease(m_window.get(), Qt::LeftButton, {}, QPoint(220, 220));
+        QCOMPARE(chosen.size(), 0);
+        QCOMPARE(picked.size(), 0);
+    }
+    void ocrLanguageKeyboardAndScrollBounds()
+    {
+        QSignalSpy langSpy(m_window.get(), SIGNAL(languageToggled(QString)));
+        QStringList manyLangs;
+        for (int i = 0; i < 100; ++i) {
+            manyLangs.append(u"lang%1"_s.arg(i, 3, 10, QLatin1Char('0')));
+        }
+        m_window->resize(640, 320);
+        m_window->setProperty("availableLanguages", QVariant::fromValue(manyLangs));
+        m_window->setProperty("selectedLanguages", QVariant::fromValue(QStringList{u"lang000"_s}));
+
+        // Keyboard shortcut 'L' opens the OCR language selector and focuses the first chip.
+        QTest::keyClick(m_window.get(), Qt::Key_L);
+        QQuickItem *langMenu = item("ocrLangMenu");
+        QQuickItem *langFlick = item("langChipFlick");
+        QVERIFY(langMenu && langFlick);
+        QTRY_VERIFY(langMenu->isVisible());
+        QVERIFY2(langMenu->y() + langMenu->height() <= 320.0,
+                 qPrintable(u"menu overflows 320px screen: y=%1 h=%2"_s.arg(langMenu->y()).arg(langMenu->height())));
+        QVERIFY2(langFlick->property("contentHeight").toReal() > langFlick->height(),
+                 qPrintable(u"expected scrollable chip list: contentH=%1 h=%2"_s.arg(langFlick->property("contentHeight").toReal()).arg(langFlick->height())));
+
+        // Move focus to the second chip via Tab and toggle with Space (no pointer needed).
+        QTRY_VERIFY(item("langChip_lang000")->hasActiveFocus());
+        QTest::keyClick(m_window.get(), Qt::Key_Tab);
+        QTRY_VERIFY(item("langChip_lang001")->hasActiveFocus());
+        QTest::keyClick(m_window.get(), Qt::Key_Space);
+        QCOMPARE(langSpy.size(), 1);
+        QCOMPARE(langSpy.at(0).at(0).toString(), u"lang001"_s);
+        QCOMPARE(m_window->property("selectedLanguages").toStringList(), (QStringList{u"lang000"_s, u"lang001"_s}));
+    }
 };
 
 QTEST_MAIN(OverlayTest)

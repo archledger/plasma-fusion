@@ -101,7 +101,7 @@ if [ "$have_image" = 1 ]; then
   [ -s "$image" ] || { echo "plasma-fusion-copytext: --image needs a picture" >&2; exit 2; }
 fi
 if [ "$have_lang" = 1 ]; then
-  lang_re='^[A-Za-z0-9_.-]+(\+[A-Za-z0-9_.-]+){0,3}$'
+  lang_re='^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)?(\+[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)?){0,3}$'
   if ! [[ $lang_arg =~ $lang_re ]]; then
     echo "plasma-fusion-copytext: invalid --lang spec: $lang_arg" >&2
     exit 2
@@ -115,6 +115,10 @@ if [ "$have_mode" = 1 ]; then
       exit 2
       ;;
   esac
+fi
+if [ "$have_image" = 1 ] && [ "$have_mode" = 1 ] && [ "$mode_arg" != "ocr" ]; then
+  echo "plasma-fusion-copytext: --image cannot be combined with --mode $mode_arg" >&2
+  exit 2
 fi
 
 # Plasma Fusion's own overlay, when it runs (plasma-fusion-copytext-overlay, the CopyText board):

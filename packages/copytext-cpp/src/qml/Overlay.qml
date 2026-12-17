@@ -32,7 +32,7 @@ Window {
     property var availableLanguages: []
     property var selectedLanguages: []
     property bool languageMenuOpen: false
-    property bool dismissedMenuOnPress: false
+    property bool gestureActive: false
 
     signal chosen(string screenName, rect area)
     signal cancelled()
@@ -50,10 +50,20 @@ Window {
     readonly property color veil: Qt.rgba(8 / 255, 11 / 255, 22 / 255, 0.45)
     readonly property color accent: "#5b9dff"
 
+    onModeChanged: {
+        // Discard any in-flight pointer gesture whenever mode switches (via keyboard, toolbar, or host).
+        overlay.gestureActive = false;
+        overlay.box = Qt.rect(0, 0, 0, 0);
+        if (overlay.mode === "color") {
+            keyRoot.forceActiveFocus();
+        }
+    }
+
     function setMode(nextMode) {
         if (nextMode !== "ocr" && nextMode !== "pin" && nextMode !== "color" && nextMode !== "qr") {
             return;
         }
+        overlay.gestureActive = false;
         overlay.box = Qt.rect(0, 0, 0, 0);
         overlay.languageMenuOpen = false;
         overlay.mode = nextMode;
@@ -61,6 +71,25 @@ Window {
             overlay.sampleAt(overlay.width / 2, overlay.height / 2);
         }
         overlay.modeChangedByUser(nextMode);
+    }
+
+    function toggleLanguageMenu(focusFirstChip) {
+        if (overlay.mode !== "ocr" || overlay.availableLanguages.length === 0) {
+            return;
+        }
+        overlay.languageMenuOpen = !overlay.languageMenuOpen;
+        if (overlay.languageMenuOpen && focusFirstChip) {
+            Qt.callLater(function() {
+                if (langChipRepeater.count > 0) {
+                    const first = langChipRepeater.itemAt(0);
+                    if (first) {
+                        first.forceActiveFocus();
+                    }
+                }
+            });
+        } else if (!overlay.languageMenuOpen && focusFirstChip) {
+            keyRoot.forceActiveFocus();
+        }
     }
 
     function cycleColorFormat() {
@@ -175,31 +204,6 @@ Window {
         focus: true
 
         Keys.onPressed: event => {
-            if (event.key === Qt.Key_Escape) {
-                overlay.cancelled();
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_1) {
-                overlay.setMode("ocr");
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_2) {
-                overlay.setMode("pin");
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_3) {
-                overlay.setMode("color");
-                event.accepted = true;
-                return;
-            }
-            if (event.key === Qt.Key_4) {
-                overlay.setMode("qr");
-                event.accepted = true;
-                return;
-            }
             if (overlay.mode !== "color") {
                 return;
             }
@@ -357,10 +361,10 @@ Window {
         onPressed: mouse => {
             if (overlay.languageMenuOpen) {
                 overlay.languageMenuOpen = false;
-                overlay.dismissedMenuOnPress = true;
+                overlay.gestureActive = false;
                 return;
             }
-            overlay.dismissedMenuOnPress = false;
+            overlay.gestureActive = true;
             if (overlay.mode === "color") {
                 overlay.sampleAt(mouse.x, mouse.y);
                 return;
@@ -373,7 +377,7 @@ Window {
                 overlay.sampleAt(mouse.x, mouse.y);
                 return;
             }
-            if (!pressed || overlay.dismissedMenuOnPress) {
+            if (!pressed || !overlay.gestureActive) {
                 return;
             }
             const x = Math.max(0, Math.min(overlay.from.x, mouse.x));
@@ -382,10 +386,10 @@ Window {
                                   Math.min(overlay.height, Math.max(overlay.from.y, mouse.y)) - y);
         }
         onReleased: mouse => {
-            if (overlay.dismissedMenuOnPress) {
-                overlay.dismissedMenuOnPress = false;
+            if (!overlay.gestureActive) {
                 return;
             }
+            overlay.gestureActive = false;
             if (overlay.mode === "color") {
                 overlay.sampleAt(mouse.x, mouse.y);
                 overlay.colorPicked(overlay.screenName, overlay.sampleNativeX, overlay.sampleNativeY);
@@ -535,8 +539,15 @@ Window {
                 width: ocrBtnRow.implicitWidth + 16
                 radius: 13
                 color: overlay.mode === "ocr" ? overlay.accent : (ocrBtnMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent")
+                border.width: activeFocus ? 1 : 0
+                border.color: "#ffffff"
+                activeFocusOnTab: visible && overlay.mode !== "color"
                 Accessible.role: Accessible.Button
                 Accessible.name: i18nc("@action:button", "Text mode (1)")
+                Accessible.onPressAction: overlay.setMode("ocr")
+                Keys.onReturnPressed: overlay.setMode("ocr")
+                Keys.onEnterPressed: overlay.setMode("ocr")
+                Keys.onSpacePressed: overlay.setMode("ocr")
                 Row {
                     id: ocrBtnRow
                     anchors.centerIn: parent
@@ -562,8 +573,6 @@ Window {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    Accessible.role: Accessible.Button
-                    Accessible.name: i18nc("@action:button", "Text mode (1)")
                     onClicked: overlay.setMode("ocr")
                 }
             }
@@ -575,8 +584,15 @@ Window {
                 width: pinBtnRow.implicitWidth + 16
                 radius: 13
                 color: overlay.mode === "pin" ? overlay.accent : (pinBtnMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent")
+                border.width: activeFocus ? 1 : 0
+                border.color: "#ffffff"
+                activeFocusOnTab: visible && overlay.mode !== "color"
                 Accessible.role: Accessible.Button
                 Accessible.name: i18nc("@action:button", "Pin mode (2)")
+                Accessible.onPressAction: overlay.setMode("pin")
+                Keys.onReturnPressed: overlay.setMode("pin")
+                Keys.onEnterPressed: overlay.setMode("pin")
+                Keys.onSpacePressed: overlay.setMode("pin")
                 Row {
                     id: pinBtnRow
                     anchors.centerIn: parent
@@ -602,8 +618,6 @@ Window {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    Accessible.role: Accessible.Button
-                    Accessible.name: i18nc("@action:button", "Pin mode (2)")
                     onClicked: overlay.setMode("pin")
                 }
             }
@@ -615,8 +629,15 @@ Window {
                 width: colorBtnRow.implicitWidth + 16
                 radius: 13
                 color: overlay.mode === "color" ? overlay.accent : (colorBtnMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent")
+                border.width: activeFocus ? 1 : 0
+                border.color: "#ffffff"
+                activeFocusOnTab: visible && overlay.mode !== "color"
                 Accessible.role: Accessible.Button
                 Accessible.name: i18nc("@action:button", "Color picker mode (3)")
+                Accessible.onPressAction: overlay.setMode("color")
+                Keys.onReturnPressed: overlay.setMode("color")
+                Keys.onEnterPressed: overlay.setMode("color")
+                Keys.onSpacePressed: overlay.setMode("color")
                 Row {
                     id: colorBtnRow
                     anchors.centerIn: parent
@@ -642,8 +663,6 @@ Window {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    Accessible.role: Accessible.Button
-                    Accessible.name: i18nc("@action:button", "Color picker mode (3)")
                     onClicked: overlay.setMode("color")
                 }
             }
@@ -655,8 +674,15 @@ Window {
                 width: qrBtnRow.implicitWidth + 16
                 radius: 13
                 color: overlay.mode === "qr" ? overlay.accent : (qrBtnMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent")
+                border.width: activeFocus ? 1 : 0
+                border.color: "#ffffff"
+                activeFocusOnTab: visible && overlay.mode !== "color"
                 Accessible.role: Accessible.Button
                 Accessible.name: i18nc("@action:button", "QR and barcode mode (4)")
+                Accessible.onPressAction: overlay.setMode("qr")
+                Keys.onReturnPressed: overlay.setMode("qr")
+                Keys.onEnterPressed: overlay.setMode("qr")
+                Keys.onSpacePressed: overlay.setMode("qr")
                 Row {
                     id: qrBtnRow
                     anchors.centerIn: parent
@@ -682,8 +708,6 @@ Window {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    Accessible.role: Accessible.Button
-                    Accessible.name: i18nc("@action:button", "QR and barcode mode (4)")
                     onClicked: overlay.setMode("qr")
                 }
             }
@@ -697,7 +721,7 @@ Window {
                 color: Qt.rgba(1, 1, 1, 0.22)
             }
 
-            // Contextual OCR language pill (Text mode when installed languages exist)
+            // Contextual OCR language pill (Text mode when installed languages exist; L also toggles)
             Rectangle {
                 objectName: "ocrLangButton"
                 visible: overlay.mode === "ocr" && overlay.availableLanguages.length > 0
@@ -707,9 +731,14 @@ Window {
                 color: overlay.languageMenuOpen ? Qt.rgba(91 / 255, 157 / 255, 1, 0.35)
                                                 : (ocrLangMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08))
                 border.width: 1
-                border.color: overlay.languageMenuOpen ? overlay.accent : Qt.rgba(1, 1, 1, 0.18)
+                border.color: activeFocus ? "#ffffff" : (overlay.languageMenuOpen ? overlay.accent : Qt.rgba(1, 1, 1, 0.18))
+                activeFocusOnTab: visible
                 Accessible.role: Accessible.Button
                 Accessible.name: i18nc("@action:button", "OCR languages")
+                Accessible.onPressAction: overlay.toggleLanguageMenu(false)
+                Keys.onReturnPressed: overlay.toggleLanguageMenu(true)
+                Keys.onEnterPressed: overlay.toggleLanguageMenu(true)
+                Keys.onSpacePressed: overlay.toggleLanguageMenu(true)
                 Row {
                     id: ocrLangRow
                     anchors.centerIn: parent
@@ -734,9 +763,7 @@ Window {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    Accessible.role: Accessible.Button
-                    Accessible.name: i18nc("@action:button", "OCR languages")
-                    onClicked: overlay.languageMenuOpen = !overlay.languageMenuOpen
+                    onClicked: overlay.toggleLanguageMenu(false)
                 }
             }
 
@@ -749,9 +776,14 @@ Window {
                 radius: 13
                 color: colorFmtMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(1, 1, 1, 0.10)
                 border.width: 1
-                border.color: Qt.rgba(1, 1, 1, 0.22)
+                border.color: activeFocus ? "#ffffff" : Qt.rgba(1, 1, 1, 0.22)
+                activeFocusOnTab: false
                 Accessible.role: Accessible.Button
                 Accessible.name: i18nc("@action:button", "Cycle color format (Tab)")
+                Accessible.onPressAction: overlay.cycleColorFormat()
+                Keys.onReturnPressed: overlay.cycleColorFormat()
+                Keys.onEnterPressed: overlay.cycleColorFormat()
+                Keys.onSpacePressed: overlay.cycleColorFormat()
                 Text {
                     id: colorFmtText
                     anchors.centerIn: parent
@@ -766,8 +798,6 @@ Window {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    Accessible.role: Accessible.Button
-                    Accessible.name: i18nc("@action:button", "Cycle color format (Tab)")
                     onClicked: overlay.cycleColorFormat()
                 }
             }
@@ -781,12 +811,14 @@ Window {
         visible: !overlay.drawing && overlay.mode === "ocr" && overlay.languageMenuOpen && overlay.availableLanguages.length > 0
         anchors.horizontalCenter: parent.horizontalCenter
         y: 124
+        readonly property real maxChipHeight: Math.max(40, overlay.height - y - 16 - 20 - langCaption.implicitHeight - 8)
         width: langMenuCol.width + 24
         height: langMenuCol.implicitHeight + 20
         radius: 14
         color: Qt.rgba(10 / 255, 12 / 255, 18 / 255, 0.95)
         border.width: 1
         border.color: Qt.rgba(1, 1, 1, 0.18)
+        clip: true
         z: 20
 
         Column {
@@ -795,50 +827,78 @@ Window {
             width: Math.min(360, Math.max(180, overlay.width - 56))
             spacing: 8
 
-            Flow {
+            Flickable {
+                id: langChipFlick
+                objectName: "langChipFlick"
                 width: parent.width
-                spacing: 6
+                height: Math.min(langChipFlow.implicitHeight, ocrLangMenu.maxChipHeight)
+                contentWidth: width
+                contentHeight: langChipFlow.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.VerticalFlick
 
-                Repeater {
-                    model: overlay.availableLanguages
-                    delegate: Rectangle {
-                        id: langChip
-                        required property string modelData
-                        readonly property bool active: (overlay.selectedLanguages || []).indexOf(modelData) >= 0
-                        objectName: "langChip_" + modelData
-                        height: 26
-                        width: chipLabel.implicitWidth + 18
-                        radius: 13
-                        color: active ? overlay.accent : (chipMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08))
-                        border.width: 1
-                        border.color: active ? overlay.accent : Qt.rgba(1, 1, 1, 0.16)
-                        Accessible.role: Accessible.Button
-                        Accessible.name: i18nc("@action:button", "Toggle OCR language %1", modelData)
+                Flow {
+                    id: langChipFlow
+                    width: langChipFlick.width
+                    spacing: 6
 
-                        Text {
-                            id: chipLabel
-                            anchors.centerIn: parent
-                            text: langChip.modelData
-                            textFormat: Text.PlainText
-                            color: "#ffffff"
-                            font.pixelSize: 12
-                            font.weight: langChip.active ? Font.Bold : Font.DemiBold
-                        }
-
-                        MouseArea {
-                            id: chipMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
+                    Repeater {
+                        id: langChipRepeater
+                        model: overlay.availableLanguages
+                        delegate: Rectangle {
+                            id: langChip
+                            required property string modelData
+                            readonly property bool active: (overlay.selectedLanguages || []).indexOf(modelData) >= 0
+                            objectName: "langChip_" + modelData
+                            height: 26
+                            width: chipLabel.implicitWidth + 18
+                            radius: 13
+                            color: active ? overlay.accent : (chipMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08))
+                            border.width: 1
+                            border.color: activeFocus ? "#ffffff" : (active ? overlay.accent : Qt.rgba(1, 1, 1, 0.16))
+                            activeFocusOnTab: ocrLangMenu.visible
                             Accessible.role: Accessible.Button
-                            Accessible.name: i18nc("@action:button", "Toggle OCR language %1", langChip.modelData)
-                            onClicked: overlay.toggleLanguage(langChip.modelData)
+                            Accessible.name: i18nc("@action:button", "Toggle OCR language %1", modelData)
+                            Accessible.onPressAction: overlay.toggleLanguage(langChip.modelData)
+                            Keys.onReturnPressed: overlay.toggleLanguage(langChip.modelData)
+                            Keys.onEnterPressed: overlay.toggleLanguage(langChip.modelData)
+                            Keys.onSpacePressed: overlay.toggleLanguage(langChip.modelData)
+
+                            onActiveFocusChanged: {
+                                if (activeFocus) {
+                                    if (y < langChipFlick.contentY) {
+                                        langChipFlick.contentY = y;
+                                    } else if (y + height > langChipFlick.contentY + langChipFlick.height) {
+                                        langChipFlick.contentY = Math.max(0, y + height - langChipFlick.height);
+                                    }
+                                }
+                            }
+
+                            Text {
+                                id: chipLabel
+                                anchors.centerIn: parent
+                                text: langChip.modelData
+                                textFormat: Text.PlainText
+                                color: "#ffffff"
+                                font.pixelSize: 12
+                                font.weight: langChip.active ? Font.Bold : Font.DemiBold
+                            }
+
+                            MouseArea {
+                                id: chipMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: overlay.toggleLanguage(langChip.modelData)
+                            }
                         }
                     }
                 }
             }
 
             Text {
+                id: langCaption
                 width: parent.width
                 text: i18nc("@info helper caption in OCR language selector", "Select 1 to 4 installed languages")
                 textFormat: Text.PlainText
@@ -852,5 +912,26 @@ Window {
     Shortcut {
         sequence: "Escape"
         onActivated: overlay.cancelled()
+    }
+    Shortcut {
+        sequence: "1"
+        onActivated: overlay.setMode("ocr")
+    }
+    Shortcut {
+        sequence: "2"
+        onActivated: overlay.setMode("pin")
+    }
+    Shortcut {
+        sequence: "3"
+        onActivated: overlay.setMode("color")
+    }
+    Shortcut {
+        sequence: "4"
+        onActivated: overlay.setMode("qr")
+    }
+    Shortcut {
+        enabled: !overlay.drawing && overlay.mode === "ocr" && overlay.availableLanguages.length > 0
+        sequence: "L"
+        onActivated: overlay.toggleLanguageMenu(true)
     }
 }

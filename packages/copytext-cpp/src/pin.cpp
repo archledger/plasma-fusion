@@ -119,11 +119,14 @@ PinManager::~PinManager()
 {
     m_destroying = true;
     closeAllPins();
+    delete m_component;
+    m_component = nullptr;
+    m_images = nullptr;
 }
 
 int PinManager::pin(const QImage &image, const QRectF &logicalArea, QScreen *screen)
 {
-    if (image.isNull() || image.width() <= 0 || image.height() <= 0) {
+    if (image.isNull() || image.width() <= 0 || image.height() <= 0 || !m_engine || !m_images) {
         return -1;
     }
     const qint64 imgBytes = image.sizeInBytes();
@@ -178,6 +181,7 @@ int PinManager::pin(const QImage &image, const QRectF &logicalArea, QScreen *scr
 
     if (targetScreen) {
         window->setScreen(targetScreen);
+        connect(targetScreen, &QScreen::geometryChanged, this, &PinManager::onScreenGeometryChanged, Qt::UniqueConnection);
     }
     window->setGeometry(screenGeom.x() + left, screenGeom.y() + top, baseSize.width(), baseSize.height());
 
@@ -289,6 +293,10 @@ const PinManager::PinEntry *PinManager::findPin(int id) const
 
 void PinManager::applyGeometry(PinEntry &entry)
 {
+    if (entry.screen && entry.screenGeom != entry.screen->geometry()) {
+        // Keep bounds tied to live screen geometry if it changed without a cached update.
+        entry.screenGeom = entry.screen->geometry();
+    }
     const int maxLeft = std::max(0, entry.screenGeom.width() - entry.currentSize.width());
     const int maxTop = std::max(0, entry.screenGeom.height() - entry.currentSize.height());
     entry.left = std::clamp(entry.left, 0, maxLeft);
@@ -307,11 +315,59 @@ void PinManager::applyGeometry(PinEntry &entry)
     }
 }
 
+void PinManager::onScreenGeometryChanged(const QRect &geometry)
+{
+    if (auto *changedScreen = qobject_cast<QScreen *>(sender())) {
+        updateScreenGeometry(changedScreen, geometry);
+    }
+}
+
+void PinManager::updateScreenGeometry(QScreen *screen, const QRect &geometry)
+{
+    if (!screen || geometry.width() <= 0 || geometry.height() <= 0) {
+        return;
+    }
+    for (PinEntry &entry : m_pins) {
+        if (entry.screen != screen) {
+            continue;
+        }
+        entry.screenGeom = geometry;
+        if (entry.currentSize.width() > geometry.width() || entry.currentSize.height() > geometry.height()) {
+            const qreal maxFit =
+                std::min(qreal(geometry.width()) / std::max(1, entry.baseSize.width()), qreal(geometry.height()) / std::max(1, entry.baseSize.height()));
+            entry.zoom = std::clamp(std::min(entry.zoom, maxFit), kMinZoom, kMaxZoom);
+            const int nextW = std::clamp(qRound(entry.baseSize.width() * entry.zoom), 16, geometry.width());
+            const int nextH = std::clamp(qRound(entry.baseSize.height() * entry.zoom), 16, geometry.height());
+            entry.currentSize = QSize(nextW, nextH);
+            if (entry.window) {
+                entry.window->setProperty("zoom", entry.zoom);
+            }
+        }
+        const int maxLeft = std::max(0, entry.screenGeom.width() - entry.currentSize.width());
+        const int maxTop = std::max(0, entry.screenGeom.height() - entry.currentSize.height());
+        entry.left = std::clamp(entry.left, 0, maxLeft);
+        entry.top = std::clamp(entry.top, 0, maxTop);
+        if (entry.window) {
+            if (entry.window->size() != entry.currentSize) {
+                entry.window->resize(entry.currentSize);
+            }
+            entry.window->setPosition(entry.screenGeom.x() + entry.left, entry.screenGeom.y() + entry.top);
+            if (auto *layer = LayerShellQt::Window::get(entry.window)) {
+                layer->setDesiredSize(entry.currentSize);
+                layer->setMargins(QMargins(entry.left, entry.top, 0, 0));
+            }
+        }
+    }
+}
+
 void PinManager::movePin(int id, qreal dx, qreal dy)
 {
     PinEntry *entry = findPin(id);
     if (!entry) {
         return;
+    }
+    if (entry->screen) {
+        entry->screenGeom = entry->screen->geometry();
     }
     entry->accumX += dx;
     entry->accumY += dy;
@@ -348,6 +404,9 @@ void PinManager::zoomPin(int id, qreal factor)
     PinEntry *entry = findPin(id);
     if (!entry || factor <= 0.0) {
         return;
+    }
+    if (entry->screen) {
+        entry->screenGeom = entry->screen->geometry();
     }
     qreal nextZoom = std::clamp(entry->zoom * factor, kMinZoom, kMaxZoom);
     int nextW = std::max(16, qRound(entry->baseSize.width() * nextZoom));
@@ -454,7 +513,7 @@ void PinManager::closePin(int id)
         PinEntry entry = std::move(m_pins[i]);
         m_pins.removeAt(i);
         m_totalBytes = std::max<qint64>(0, m_totalBytes - entry.bytes);
-        if (m_images) {
+        if (m_engine && m_images) {
             m_images->images.remove(id);
         }
         if (entry.window) {

@@ -127,6 +127,7 @@ calls() { # METHOD: the matching busctl calls, one argument list per line, field
       [ "${a[$i]}" = "$1" ] || continue
       case $1 in
         setClipboardContents) printf '%s\n' "${a[$((i + 2))]}" ;;
+        StartMode) printf '%s|%s\n' "${a[$((i + 1))]:-}" "${a[$((i + 2))]:-}" ;;
         Notify) printf '%s|%s|%s|%s\n' "${a[$((i + 5))]}" "${a[$((i + 6))]}" "${a[*]:$((i + 8))}" "${a[$((i + 2))]}" ;;
       esac
     done
@@ -231,10 +232,19 @@ env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$C
 [ "$rc" = 0 ] && [ "$(head -1 "$CASE/tesseract.log")" = "$CASE/area.png stdout -l deu --psm 3" ] &&
   ok "--lang none installed: falls back to spectaclerc" || bad "--lang fallback: exit $rc, $(cat "$CASE/tesseract.log" 2>/dev/null)"
 
+setup_case lang-script
+cp "$CASE/region.png" "$CASE/area.png"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
+  FAKE_LANGS="eng script/Latin osd" FAKE_OCRLANGS="eng" \
+  /bin/bash "$HELPER" --image "$CASE/area.png" --lang eng+script/Latin >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && [ "$(head -1 "$CASE/tesseract.log")" = "$CASE/area.png stdout -l eng+script/Latin --psm 3" ] &&
+  ok "--lang script model: accepts script/Latin unchanged" || bad "--lang script model: exit $rc, $(cat "$CASE/tesseract.log" 2>/dev/null)"
+
 setup_case lang-invalid
 cp "$CASE/region.png" "$CASE/area.png"
 bad_lang_ok=1
-for bad_spec in "" "a+b+c+d+e" "eng;id" "eng deu" "../eng" "+eng"; do
+for bad_spec in "" "a+b+c+d+e" "eng;id" "eng deu" "../eng" "script/../eng" "/eng" "eng/" "+eng"; do
   rc=0
   env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
     FAKE_LANGS="eng osd" \
@@ -251,9 +261,18 @@ rc=0
 env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" FAKE_OVERLAY=1 \
   /bin/bash "$HELPER" --mode pin >>"$CASE/out" 2>&1 || rc=$?
 [ "$rc" = 0 ] && [ ! -e "$CASE/spectacle.log" ] &&
-  grep -qa 'StartMode' "$CASE"/bus.[0-9]* && grep -qa 'pin' "$CASE"/bus.[0-9]* &&
-  ok "--mode pin without tesseract: calls StartMode(pin) on overlay" ||
-  bad "--mode pin without tesseract: exit $rc, $(cat "$CASE/out")"
+  [ "$(calls StartMode)" = "s|pin" ] &&
+  ok "--mode pin without tesseract: calls exact StartMode(s, pin) on overlay" ||
+  bad "--mode pin without tesseract: exit $rc, calls=$(calls StartMode), $(cat "$CASE/out")"
+
+setup_case mode-image-conflict
+cp "$CASE/region.png" "$CASE/area.png"
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" FAKE_OVERLAY=1 \
+  /bin/bash "$HELPER" --image "$CASE/area.png" --mode pin >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 2 ] && [ ! -e "$CASE/tesseract.log" ] && [ -z "$(calls StartMode)" ] &&
+  ok "--image with non-OCR --mode pin: exits 2 without running OCR or StartMode" ||
+  bad "--image with non-OCR --mode pin: exit $rc"
 
 setup_case mode-invalid
 rc=0
