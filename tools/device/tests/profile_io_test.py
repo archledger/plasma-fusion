@@ -463,7 +463,7 @@ class OfflineProfileIoTests(unittest.TestCase):
             os.makedirs(aurorae_dir, exist_ok=True)
             with open(os.path.join(aurorae_dir, "metadata.desktop"), "w", encoding="utf-8") as f:
                 f.write(f"[Desktop Entry]\nName={theme_name}\n")
-        big_body = ("line1\\path\nline2\ttab\n" + ("x" * 1600))
+        big_body = ("line1\\path\nline2\ttab\u2028sep1\u2029sep2\n" + ("x" * 1600))
         snippets = [{"id": f"big-{i}", "title": f"Big {i}", "tags": ["ops"], "body": big_body} for i in range(100)]
         self.assertGreater(len(json.dumps(snippets)), 150 * 1024)
         prof = os.path.join(self.tmp, "big-prof.json")
@@ -690,6 +690,27 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertNotIn("showBatteryPercent=false", ap_synced)
         self.assertIn("showBatteryPercent=true", ap_synced)
         self.assertNotIn("hiddenTiles=hotspot", ap_synced)
+
+        # 7. fusionDecoration=false with an uninstalled external Aurorae theme or plugin preserves kwinrc.
+        with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+            f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\n")
+        for bad_deco in (
+            {"library": "org.kde.kwin.aurorae.v2", "theme": "__aurorae__svg__NoSuchTheme"},
+            {"library": "org.example.nonexistent.decoration", "theme": ""},
+        ):
+            missing_deco = os.path.join(self.tmp, "missing-deco.json")
+            with open(missing_deco, "w", encoding="utf-8") as f:
+                json.dump({
+                    "format": "plasma-fusion-settings",
+                    "version": 2,
+                    "settings": {"fusionDecoration": False, "decoration": bad_deco},
+                }, f)
+            res = _run_cli(self.pkg, self.env, "import", missing_deco, "--section", "settings")
+            self.assertEqual(res.returncode, 0, res.stderr.decode())
+            self.assertIn("settings: 0 value(s) applied", res.stdout.decode())
+            self.assertIn("is not installed", res.stdout.decode())
+            with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
+                self.assertIn("library=org.plasmafusion.decoration", f.read())
 
 
 @unittest.skipUnless(
@@ -1252,19 +1273,27 @@ bash "{cli_bin}" import "{remap_profile}" --section app-pairs --section layout >
         cfg_dir = os.path.join(self.tmp, "config")
         os.makedirs(cfg_dir, exist_ok=True)
         with open(os.path.join(cfg_dir, "plasmafusionrc"), "w", encoding="utf-8") as f:
-            f.write("[Power]\nTier=critical\nLighterOnCritical=true\nUserDockMagnify=true\n")
+            f.write("[Power]\nTier=critical\nLighterOnCritical=true\nUserDockMagnify=true\n[Dock]\nEveryScreen=true\n[TopBar]\nEveryScreen=true\n")
+        with open(os.path.join(lnf_layouts, "ensure-topbars.js"), "w", encoding="utf-8") as f:
+            f.write('print("post-layout-ensure: ok");\n')
+        systemctl_log = os.path.join(self.tmp, "systemctl.log")
+        fake_systemctl = os.path.join(self.pkg, "bin", "systemctl")
+        with open(fake_systemctl, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\necho "$@" >> "{systemctl_log}"\n')
+        os.chmod(fake_systemctl, 0o755)
         # D. Large >150 KiB snippets import succeeds online WITHOUT python3-gobject (pure-Python D-Bus socket)!
         no_gi_dir = os.path.join(self.tmp, "no-gi")
         os.makedirs(no_gi_dir, exist_ok=True)
         with open(os.path.join(no_gi_dir, "gi.py"), "w", encoding="utf-8") as f:
             f.write('raise ImportError("gi intentionally unavailable")\n')
         body = f"""
+export PATH="{os.path.join(self.pkg, 'bin')}:$PATH"
 # A. Multi-chord tiling shortcut is preserved as custom on apply vim & status!
 bash "{cli_bin}" tiling-shortcuts apply vim
 bash "{cli_bin}" tiling-shortcuts status
 # B. Export strips non-portable QS keys/snippets from layout AND exports UserDockMagnify=true under critical power!
 bash "{cli_bin}" export "{exported}"
-# C. Layout-only import strips foreign non-portable QS keys AND preserves local VPN + local snippets!
+# C. Layout-only import strips foreign non-portable QS keys, preserves local VPN/snippets, reconciles multi-screen, and restarts powerfx!
 bash "{cli_bin}" import "{dirty_layout_prof}" --section layout
 # D. Large >150 KiB snippets import succeeds online without gi via direct Unix D-Bus socket!
 PYTHONPATH="{no_gi_dir}" bash "{cli_bin}" import "{big_prof}" --section snippets
@@ -1274,9 +1303,13 @@ bash "{cli_bin}" export "{exported_after_solid}" --no-layout
 # F. Explicit keys: [] clears a multi-chord-only shortcut!
 bash "{cli_bin}" import "{clear_multi_prof}" --section shortcuts
 """
-        proc, layout_path, kga_path, _calls_path = self._run_on_private_bus(layout, kga_state, body)
+        proc, layout_path, kga_path, calls_path = self._run_on_private_bus(layout, kga_state, body)
         self.assertEqual(proc.returncode, 0, proc.stdout + "\n" + proc.stderr)
         self.assertIn("[custom ] Plasma Fusion: Tile Workspace = <multi-chord/custom>", proc.stdout)
+        with open(calls_path, encoding="utf-8") as f:
+            self.assertIn("post-layout-ensure: ok", f.read())
+        with open(systemctl_log, encoding="utf-8") as f:
+            self.assertIn("--user try-restart plasma-fusion-powerfx.service", f.read())
 
         # Verify F: explicit keys: [] cleared the multi-chord binding!
         with open(kga_path, encoding="utf-8") as f:

@@ -977,12 +977,22 @@ def _kconfig_escape(text):
     return s
 
 
+def _split_ini_lines(text):
+    """Split INI text on CR/LF only, preserving U+2028/U+2029 inside values."""
+    if not text:
+        return []
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if norm.endswith("\n"):
+        norm = norm[:-1]
+    return norm.split("\n")
+
+
 def parse_kconfig_text(text):
     """Parse INI/KConfig text into {(group_header, key): value} (None for [$d] deleted entries)."""
     out = {}
     group = ""
-    for raw in text.splitlines():
-        line = raw.strip()
+    for raw in _split_ini_lines(text):
+        line = raw.strip(" \t")
         if not line or line.startswith("#"):
             continue
         if line.startswith("["):
@@ -995,7 +1005,7 @@ def parse_kconfig_text(text):
                 out[(group, line[: line.index("[")])] = None
             continue
         key, value = line.split("=", 1)
-        key, value = key.strip(), _kconfig_unescape(value.strip())
+        key, value = key.strip(" \t"), _kconfig_unescape(value.strip(" \t"))
         if key.endswith("]") and "[" in key:
             opts = key[key.index("[") + 1: -1]
             if not opts.startswith("$"):
@@ -1023,7 +1033,7 @@ def _edit_ini_offline(path, group_header, key, value, delete=False):
     lines = []
     if os.path.exists(path):
         raw = read_regular_bounded(path)
-        lines = raw.decode("utf-8", errors="replace").splitlines()
+        lines = _split_ini_lines(raw.decode("utf-8", errors="replace"))
     target_header = f"[{group_header}]"
     out = []
     in_group = False
@@ -2687,6 +2697,54 @@ def import_layout(layout, dry_run=False, online=None, preserve_local_snippets=Tr
                 break
             if not conflict:
                 _set_widget_shortcut(wid, ktext)
+    # Match KCM finishResetLayout(imported=true): apply glass/panel opacity from plasmafusionrc,
+    # reconcile multi-screen docks/top bars via ensure-topbars.js, and restart powerfx when a
+    # non-full power tier is active so freshly created widgets receive the active policy.
+    fusion_cfg = read_kconfig_file("plasmafusionrc")
+    graw = (fusion_cfg.get(("Effects", "Glass")) or "Full").strip().lower()
+    eff_glass = next((i for i, n in enumerate(GLASS_NAMES) if n.lower() == graw), 0)
+    eff_solid = parse_bool(fusion_cfg.get(("TopBar", "SolidNextToWindows")), True)
+    every_screen = parse_bool(fusion_cfg.get(("TopBar", "EveryScreen")), True)
+    every_dock = parse_bool(fusion_cfg.get(("Dock", "EveryScreen")), False)
+    power_critical = (
+        (fusion_cfg.get(("Power", "Tier")) or "").strip().lower() == "critical"
+        and parse_bool(fusion_cfg.get(("Power", "LighterOnCritical")), True)
+    )
+    if eff_glass != 0 or not eff_solid:
+        top_op = "opaque" if eff_glass == 1 else ("adaptive" if eff_solid else "translucent")
+        dock_op = "opaque" if eff_glass == 1 else "translucent"
+        wglass = ("full", "reduced", "solid")[eff_glass] if (eff_glass != 0 and not power_critical) else None
+        plasmashell_eval(
+            _PANELS_OPACITY_SCRIPT % (
+                js_json_literal(top_op),
+                js_json_literal(dock_op),
+                "null" if wglass is None else js_json_literal(wglass),
+                js_json_literal(list(GLASS_WIDGETS)),
+            )
+        )
+    if every_dock or every_screen:
+        ensure_path = find_layout_script("ensure-topbars.js")
+        if not ensure_path:
+            if every_dock:
+                notes.append("extra docks could not be added back: ensure-topbars.js is not installed")
+        else:
+            try:
+                with open(ensure_path, "rb") as f:
+                    ensure_script = f.read(MAX_FILE_SIZE).decode("utf-8")
+            except OSError as exc:
+                notes.append(f"ensure-topbars.js could not be read: {exc}")
+            else:
+                ok_en, out_en = plasmashell_eval(ensure_script)
+                if not ok_en:
+                    notes.append(f"multi-screen panels could not be reconciled: {out_en}")
+                elif every_dock:
+                    sk_idx = out_en.find("docks: skipped")
+                    if sk_idx >= 0:
+                        notes.append(f"extra docks could not be added yet: {out_en[sk_idx + 15:].strip()}")
+                    nm = re.search(r"not made (\d+)", out_en)
+                    if nm:
+                        notes.append(f"docks could not be created for {nm.group(1)} screen(s)")
+    _reapply_power_tier(restart=True)
     return True, notes
 
 
@@ -3039,19 +3097,37 @@ _BOOL_SETTINGS = frozenset({
 })
 
 
-def _cpp_decoration_installed():
+def _kdecoration3_plugin_installed(plugin_id):
+    if not plugin_id or "/" in plugin_id or ".." in plugin_id:
+        return False
     dirs = [d for d in os.environ.get("QT_PLUGIN_PATH", "").split(":") if d]
     dirs.extend([
         "/usr/lib64/qt6/plugins",
         "/usr/lib/qt6/plugins",
         "/usr/lib/x86_64-linux-gnu/qt6/plugins",
+        "/usr/lib/aarch64-linux-gnu/qt6/plugins",
         "/run/current-system/sw/lib/qt-6/plugins",
     ])
-    return any(os.path.isfile(os.path.join(d, "org.kde.kdecoration3", f"{DECORATION_ID}.so")) for d in dirs)
+    return any(os.path.isfile(os.path.join(d, "org.kde.kdecoration3", f"{plugin_id}.so")) for d in dirs)
+
+
+def _cpp_decoration_installed():
+    return _kdecoration3_plugin_installed(DECORATION_ID)
 
 
 def _aurorae_theme_installed(theme):
+    if not theme or "/" in theme or ".." in theme or theme.startswith("."):
+        return False
     return any(os.path.isfile(os.path.join(d, "aurorae", "themes", theme, "metadata.desktop")) for d in xdg_data_dirs())
+
+
+def _external_decoration_installed(library, theme):
+    if library.startswith("org.kde.kwin.aurorae") and theme.startswith(AURORAE_PREFIX):
+        name = theme[len(AURORAE_PREFIX):]
+        if not name or "/" in name or ".." in name or name.startswith("."):
+            return False
+        return any(os.path.isdir(os.path.join(d, "aurorae", "themes", name)) for d in xdg_data_dirs())
+    return _kdecoration3_plugin_installed(library)
 
 
 def import_settings_section(settings, dry_run=False, online=None):
@@ -3243,14 +3319,19 @@ def import_settings_section(settings, dry_run=False, online=None):
         deco = settings.get("decoration")
         if isinstance(deco, dict):
             lib = deco.get("library", "")
+            theme = deco.get("theme", "")
             if isinstance(lib, str) and lib and lib != DECORATION_ID and all(isinstance(v, str) for v in deco.values()):
-                for dk in ("library", "theme", "ButtonsOnLeft", "ButtonsOnRight"):
-                    if dk in deco:
-                        config_write("kwinrc", [KWIN_DECO_GROUP], dk, deco[dk])
-                    else:
-                        config_write("kwinrc", [KWIN_DECO_GROUP], dk, delete=True)
-                config_write("kwinrc", [KWIN_DECO_GROUP], "NoPlugin", "false", val_type="bool")
-                kwin_reconfig = True
+                if not _external_decoration_installed(lib, theme):
+                    skipped_count += 1
+                    notes.append(f"window decoration {theme or lib} is not installed on this computer")
+                else:
+                    for dk in ("library", "theme", "ButtonsOnLeft", "ButtonsOnRight"):
+                        if dk in deco:
+                            config_write("kwinrc", [KWIN_DECO_GROUP], dk, deco[dk])
+                        else:
+                            config_write("kwinrc", [KWIN_DECO_GROUP], dk, delete=True)
+                    config_write("kwinrc", [KWIN_DECO_GROUP], "NoPlugin", "false", val_type="bool")
+                    kwin_reconfig = True
             else:
                 skipped_count += 1
                 notes.append("fusionDecoration=false had no valid external decoration specification and was skipped")
@@ -3663,13 +3744,14 @@ print(removed);
 """
 
 
-def _reapply_power_tier():
+def _reapply_power_tier(restart=False):
     tier = (read_kconfig_file("plasmafusionrc").get(("Power", "Tier")) or "").strip()
     if not tier or tier.lower() == "full":
         return
     if shutil.which("systemctl"):
+        verb = "try-restart" if restart else "try-reload-or-restart"
         subprocess.run(
-            ["systemctl", "--user", "try-reload-or-restart", "plasma-fusion-powerfx.service"],
+            ["systemctl", "--user", verb, "plasma-fusion-powerfx.service"],
             capture_output=True,
             timeout=10,
             check=False,
