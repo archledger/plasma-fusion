@@ -3,27 +3,38 @@
 
 #pragma once
 
+#include "archivelist.h"
+#include "csv.h"
+
+#include <QAbstractListModel>
+#include <QColor>
 #include <QDateTime>
+#include <QFuture>
+#include <QFutureWatcher>
 #include <QList>
 #include <QObject>
 #include <QPointer>
 #include <QSize>
 #include <QStringList>
 #include <QUrl>
+#include <QVariantList>
+
+#include <atomic>
+#include <memory>
 
 class KJob;
 
 // One file of a preview: what it is (which viewer shows it) and the facts under it. The text of a
-// text file, the size of a folder and the thumbnail of any other file are fetched only when the
-// item is shown (load()).
+// text/markdown file, the table of a CSV/TSV file, the streaming listing of an archive, the size
+// of a folder and the thumbnail of any other file are fetched only when the item is shown (load()).
 class QuickLookItem : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QUrl url READ url CONSTANT)
     Q_PROPERTY(QString path READ path CONSTANT)
     Q_PROPERTY(QString name READ name CONSTANT)
-    // image, animation, pdf, text, audio, video, folder or file (no viewer of its own: its thumbnail
-    // or icon), missing (gone since it was selected).
+    // image, animation, pdf, archive, markdown, csv, text, audio, video, folder or file (no viewer
+    // of its own: its thumbnail or icon), missing (gone since it was selected).
     Q_PROPERTY(QString kind READ kind CONSTANT)
     Q_PROPERTY(QString mimeType READ mimeType CONSTANT)
     Q_PROPERTY(QString typeName READ typeName CONSTANT)
@@ -33,6 +44,24 @@ class QuickLookItem : public QObject
     Q_PROPERTY(QString details READ details NOTIFY detailsChanged)
     Q_PROPERTY(QString text READ text NOTIFY textChanged)
     Q_PROPERTY(bool textTruncated READ textTruncated NOTIFY textChanged)
+    // Archive listing model and summary properties (kind "archive").
+    Q_PROPERTY(QAbstractListModel *archiveModel READ archiveModel CONSTANT)
+    Q_PROPERTY(QString archiveFormat READ archiveFormat NOTIFY archiveChanged)
+    Q_PROPERTY(int archiveFileCount READ archiveFileCount NOTIFY archiveChanged)
+    Q_PROPERTY(int archiveDirCount READ archiveDirCount NOTIFY archiveChanged)
+    Q_PROPERTY(qint64 archiveTotalSize READ archiveTotalSize NOTIFY archiveChanged)
+    Q_PROPERTY(QString archiveTotalSizeText READ archiveTotalSizeText NOTIFY archiveChanged)
+    Q_PROPERTY(bool archiveTruncated READ archiveTruncated NOTIFY archiveChanged)
+    Q_PROPERTY(QString archiveError READ archiveError NOTIFY archiveChanged)
+    Q_PROPERTY(bool archiveLoading READ archiveLoading NOTIFY archiveChanged)
+    // CSV/TSV table model and summary properties (kind "csv").
+    Q_PROPERTY(QAbstractListModel *csvModel READ csvModel CONSTANT)
+    Q_PROPERTY(QStringList csvHeaders READ csvHeaders NOTIFY csvChanged)
+    Q_PROPERTY(QVariantList csvColumnWidths READ csvColumnWidths NOTIFY csvChanged)
+    Q_PROPERTY(int csvRowCount READ csvRowCount NOTIFY csvChanged)
+    Q_PROPERTY(int csvColumnCount READ csvColumnCount NOTIFY csvChanged)
+    Q_PROPERTY(QString csvDelimiterName READ csvDelimiterName NOTIFY csvChanged)
+    Q_PROPERTY(bool csvTruncated READ csvTruncated NOTIFY csvChanged)
     // image://quicklook-thumbnail/... once KIO made one (kind "file"), else empty.
     Q_PROPERTY(QUrl thumbnail READ thumbnail NOTIFY thumbnailChanged)
     Q_PROPERTY(bool thumbnailDone READ thumbnailDone NOTIFY thumbnailChanged)
@@ -57,23 +86,60 @@ public:
     QString details() const;
     QString text() const;
     bool textTruncated() const;
+    QAbstractListModel *archiveModel() const;
+    QString archiveFormat() const;
+    int archiveFileCount() const;
+    int archiveDirCount() const;
+    qint64 archiveTotalSize() const;
+    QString archiveTotalSizeText() const;
+    bool archiveTruncated() const;
+    QString archiveError() const;
+    bool archiveLoading() const;
+    QAbstractListModel *csvModel() const;
+    QStringList csvHeaders() const;
+    QVariantList csvColumnWidths() const;
+    int csvRowCount() const;
+    int csvColumnCount() const;
+    QString csvDelimiterName() const;
+    bool csvTruncated() const;
     QUrl thumbnail() const;
     bool thumbnailDone() const;
     QString openWithName() const;
 
     // Fetches what showing the item needs (once).
     void load();
+    // Cooperatively cancels any in-flight background archive scan when switching away.
+    void cancelArchive();
     // KIO's thumbnail, for a file shown by the file view because its own viewer could not load
     // (its Qt module missing: a PDF without Qt PDF). Once; nothing for kinds that have one already.
     Q_INVOKABLE void requestThumbnail();
+    // Renders the loaded Markdown source using the active Kirigami palette.
+    Q_INVOKABLE QString renderMarkdown(const QColor &textColor,
+                                       const QColor &backgroundColor,
+                                       const QColor &linkColor,
+                                       const QColor &alternateBackground) const;
+    // Plain-text serialization and clipboard copy helpers for non-TextArea viewers.
+    Q_INVOKABLE QString archivePlainText() const;
+    Q_INVOKABLE QString csvPlainText() const;
+    Q_INVOKABLE void copyText(const QString &text) const;
 
 Q_SIGNALS:
     void detailsChanged();
     void textChanged();
+    void archiveChanged();
+    void csvChanged();
     void thumbnailChanged();
 
 private:
+    struct PendingArchive {
+        std::shared_ptr<std::atomic<bool>> cancel;
+        QFuture<ArchiveResult> future;
+    };
+
     void loadText();
+    void loadMarkdown();
+    void loadCsv();
+    void loadArchive();
     void loadFolder();
     void loadThumbnail();
 
@@ -88,6 +154,18 @@ private:
     QDateTime m_modified;
     QString m_text;
     bool m_textTruncated = false;
+    ArchiveModel *m_archiveModel = nullptr;
+    QString m_archiveFormat;
+    int m_archiveFileCount = 0;
+    int m_archiveDirCount = 0;
+    qint64 m_archiveTotalSize = 0;
+    bool m_archiveTruncated = false;
+    QString m_archiveError;
+    bool m_archiveLoading = false;
+    std::shared_ptr<std::atomic<bool>> m_archiveCancel;
+    QPointer<QFutureWatcher<ArchiveResult>> m_archiveWatcher;
+    QList<PendingArchive> m_pendingArchiveFutures;
+    CsvTableModel *m_csvModel = nullptr;
     QString m_folderSummary;
     QUrl m_thumbnail;
     QString m_thumbnailId;

@@ -47,6 +47,12 @@ QQC2.ApplicationWindow {
             return "ImageViewer.qml";
         case "pdf":
             return "PdfViewer.qml";
+        case "archive":
+            return "ArchiveViewer.qml";
+        case "markdown":
+            return "MarkdownViewer.qml";
+        case "csv":
+            return "CsvViewer.qml";
         case "text":
             return "TextViewer.qml";
         case "audio":

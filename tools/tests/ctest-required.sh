@@ -16,7 +16,7 @@ case $(basename "$part") in
   navigation-cpp) required=(navigation-capability) ;;
   decoration-cpp) required=(pfdeco-preview-dark pfdeco-preview-light pfdeco-fuzz) ;;
   kcm-cpp) required=(kcmctl-load kcmctl-fuzz kcmctl-meters kcmctl-panels kcmctl-fitvideo kcmctl-power kcmctl-reset kcmctl-settingsfile kcmctl-gestures) ;;
-  quicklook-cpp) required=(quicklook-model quicklook-viewers) ;;
+  quicklook-cpp) required=(quicklook-model quicklook-fuzz quicklook-viewers) ;;
   copytext-cpp) required=(copytext-core copytext-overlay copytext-capture copytext-flow) ;;
   style-cpp) required=(style-plugin controls-render popup-blur-shadow) ;;
   notifications-cpp) required=(notifications-plugin notifications-plugin-check-cli notifications-plugin-dir-guard

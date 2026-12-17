@@ -107,11 +107,15 @@ indicator, audio, and battery) to open Quick Settings.
 ### Quick Look (`Space` in Dolphin)
 
 Select one or more files in Dolphin and press `Space` to preview them
-instantly—images (including animated formats), PDFs, syntax-highlighted text
-and code, audio, video, folder sizes, or thumbnails for other files. Use arrow
-keys to step through selected files, `Enter` to open in the default app, and
-`Space` or `Esc` to close. **Quick Look** is also in the Dolphin and desktop
-right-click menus.
+instantly—images (including animated formats), PDFs, streaming archive listings
+(`.zip`, `.tar.*`, `.7z`, `.deb`, `.cpio`, `.rar`—without extracting to disk),
+rendered Markdown (press `M` or click **Source** to toggle raw syntax-highlighted
+Markdown), CSV and TSV tables (with auto-detected delimiters and frozen headers),
+syntax-highlighted text and code, audio, video, folder sizes, or thumbnails for
+other files. Use arrow keys to step through selected files, `Ctrl+C` to copy
+text, listings, or tables, `Enter` to open in the default app, and `Space` or
+`Esc` to close. **Quick Look** is also in the Dolphin and desktop right-click
+menus.
 
 ### Clipboard & Snippets (`Meta+V`)
 

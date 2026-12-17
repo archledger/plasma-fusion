@@ -47,6 +47,7 @@ Build-Depends: debhelper-compat (= 13),
                liblayershellqtinterface-dev,
                libkf6package-dev,
                libkf6kcmutils-dev,
+               libarchive-dev,
                libepoxy-dev,
                libdrm-dev,
                libvulkan-dev
@@ -117,10 +118,11 @@ Depends: ${shlibs:Depends}, ${misc:Depends}, plasma-fusion (>= ${source:Upstream
 Recommends: kio-extras, kimageformat6-plugins, qt6-image-formats-plugins, qt6-svg-plugins, dolphin
 Description: Plasma Fusion Quick Look: preview files without opening them
  Select files in Dolphin and press Space to see what is in them: pictures,
- PDF documents, text and code with its colors, songs and videos, the size of
- a folder; any other file shows its thumbnail. The arrow keys go through the
- selected files, Enter opens the shown one, Space or Esc closes the preview.
- "Quick Look" is in the context menus of Dolphin and the desktop as well.
+ PDF documents, streaming archive listings, rendered Markdown, CSV/TSV tables,
+ text and code with its colors, songs and videos, the size of a folder; any
+ other file shows its thumbnail. The arrow keys go through the selected files,
+ Enter opens the shown one, Space or Esc closes the preview. "Quick Look" is
+ in the context menus of Dolphin and the desktop as well.
 
 Package: plasma-fusion-copytext
 Architecture: any

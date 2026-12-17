@@ -130,8 +130,9 @@ rec {
   # sound and video, highlighted text) and the picture formats and thumbnailers it shows.
   plasma-fusion-quicklook = compiled {
     pname = "plasma-fusion-quicklook"; inherit version; dir = "quicklook-cpp"; app = true;
-    buildInputs = with kdePackages; [ qtbase qtdeclarative qtmultimedia qtwebengine qtsvg qtimageformats kio kdbusaddons
-      kservice kwindowsystem ki18n kcoreaddons kirigami qqc2-desktop-style syntax-highlighting kimageformats kio-extras ];
+    buildInputs = (with kdePackages; [ qtbase qtdeclarative qtmultimedia qtwebengine qtsvg qtimageformats kio kdbusaddons
+      kservice kwindowsystem ki18n kcoreaddons kirigami qqc2-desktop-style syntax-highlighting kimageformats kio-extras ])
+      ++ [ pkgs.libarchive ];
     cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
   };
 

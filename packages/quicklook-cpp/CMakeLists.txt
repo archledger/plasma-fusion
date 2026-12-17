@@ -18,8 +18,10 @@ include(KDECMakeSettings)
 include(KDECompilerSettings NO_POLICY_SCOPE)
 include(FeatureSummary)
 
-find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2)
+find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Concurrent Gui Network Widgets Qml Quick QuickControls2)
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS CoreAddons DBusAddons I18n KIO Service WindowSystem)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LibArchive REQUIRED IMPORTED_TARGET libarchive)
 
 add_subdirectory(src)
 

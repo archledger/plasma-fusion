@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "quicklook.h"
+#include "markdown.h"
+#include "textdecode.h"
 #include "thumbnails.h"
 
 #include <KApplicationTrader>
@@ -24,20 +26,14 @@
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QPixmap>
-#include <QStringDecoder>
+#include <QtConcurrentRun>
+
+#include <algorithm>
+#include <optional>
+#include <utility>
 
 namespace
 {
-// A text file is a binary one when its start holds a NUL byte (what file(1) and editors go by).
-bool looksBinary(const QString &path)
-{
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return false;
-    }
-    return file.read(8192).contains('\0');
-}
-
 bool isImage(const QMimeType &mime)
 {
     if (mime.name().startsWith(QLatin1String("image/"))) {
@@ -47,11 +43,25 @@ bool isImage(const QMimeType &mime)
     const QList<QByteArray> readable = QImageReader::supportedMimeTypes();
     return readable.contains(mime.name().toLatin1());
 }
+
+bool isMarkdownFile(const QString &mimeType, const QString &suffix)
+{
+    return mimeType == QLatin1String("text/markdown") || mimeType == QLatin1String("text/x-markdown") || suffix == QLatin1String("md")
+        || suffix == QLatin1String("markdown") || suffix == QLatin1String("mkd");
+}
+
+bool isCsvOrTsvFile(const QString &mimeType, const QString &suffix)
+{
+    return mimeType == QLatin1String("text/csv") || mimeType == QLatin1String("text/tab-separated-values") || suffix == QLatin1String("csv")
+        || suffix == QLatin1String("tsv");
+}
 }
 
 QuickLookItem::QuickLookItem(const QString &path, QObject *parent)
     : QObject(parent)
     , m_path(QFileInfo(path).absoluteFilePath())
+    , m_archiveModel(new ArchiveModel(this))
+    , m_csvModel(new CsvTableModel(this))
 {
     const QFileInfo info(m_path);
     if (!info.exists()) {
@@ -72,6 +82,7 @@ QuickLookItem::QuickLookItem(const QString &path, QObject *parent)
         m_iconName = QStringLiteral("folder");
     } else {
         m_size = info.size();
+        const QString suffix = info.suffix().toLower();
         if (m_mimeType == QLatin1String("application/pdf")) {
             m_kind = QStringLiteral("pdf");
         } else if (isImage(mime)) {
@@ -100,7 +111,16 @@ QuickLookItem::QuickLookItem(const QString &path, QObject *parent)
             m_kind = QStringLiteral("audio");
         } else if (m_mimeType.startsWith(QLatin1String("video/"))) {
             m_kind = QStringLiteral("video");
-        } else if (mime.inherits(QStringLiteral("text/plain")) && !looksBinary(m_path)) {
+        } else if (isSupportedArchiveMime(m_mimeType, m_path)) {
+            m_kind = QStringLiteral("archive");
+            m_archiveLoading = true;
+        } else if (isMarkdownFile(m_mimeType, suffix) && !looksBinaryFile(m_path)) {
+            m_kind = QStringLiteral("markdown");
+        } else if (isCsvOrTsvFile(m_mimeType, suffix) && !looksBinaryFile(m_path)) {
+            m_kind = QStringLiteral("csv");
+        } else if ((mime.inherits(QStringLiteral("text/plain"))
+                    || (db.mimeTypeForFile(info, QMimeDatabase::MatchExtension).inherits(QStringLiteral("text/plain")) && hasUnicodeTextBomFile(m_path)))
+                   && !looksBinaryFile(m_path)) {
             m_kind = QStringLiteral("text");
         } else {
             m_kind = QStringLiteral("file");
@@ -113,6 +133,23 @@ QuickLookItem::QuickLookItem(const QString &path, QObject *parent)
 
 QuickLookItem::~QuickLookItem()
 {
+    if (m_job) {
+        m_job->kill(KJob::Quietly);
+        m_job.clear();
+    }
+    cancelArchive();
+    if (m_archiveWatcher) {
+        m_archiveWatcher->disconnect(this);
+    }
+    for (PendingArchive &pending : m_pendingArchiveFutures) {
+        if (pending.cancel) {
+            pending.cancel->store(true, std::memory_order_relaxed);
+        }
+        if (pending.future.isRunning()) {
+            pending.future.waitForFinished();
+        }
+    }
+    m_pendingArchiveFutures.clear();
     if (!m_thumbnailId.isEmpty()) {
         Thumbnails::remove(m_thumbnailId);
     }
@@ -190,6 +227,86 @@ bool QuickLookItem::textTruncated() const
     return m_textTruncated;
 }
 
+QAbstractListModel *QuickLookItem::archiveModel() const
+{
+    return m_archiveModel;
+}
+
+QString QuickLookItem::archiveFormat() const
+{
+    return m_archiveFormat;
+}
+
+int QuickLookItem::archiveFileCount() const
+{
+    return m_archiveFileCount;
+}
+
+int QuickLookItem::archiveDirCount() const
+{
+    return m_archiveDirCount;
+}
+
+qint64 QuickLookItem::archiveTotalSize() const
+{
+    return m_archiveTotalSize;
+}
+
+QString QuickLookItem::archiveTotalSizeText() const
+{
+    return KFormat().formatByteSize(m_archiveTotalSize);
+}
+
+bool QuickLookItem::archiveTruncated() const
+{
+    return m_archiveTruncated;
+}
+
+QString QuickLookItem::archiveError() const
+{
+    return m_archiveError;
+}
+
+bool QuickLookItem::archiveLoading() const
+{
+    return m_archiveLoading;
+}
+
+QAbstractListModel *QuickLookItem::csvModel() const
+{
+    return m_csvModel;
+}
+
+QStringList QuickLookItem::csvHeaders() const
+{
+    return m_csvModel->headers();
+}
+
+QVariantList QuickLookItem::csvColumnWidths() const
+{
+    return m_csvModel->columnWidthsVariant();
+}
+
+int QuickLookItem::csvRowCount() const
+{
+    return m_csvModel->rowCount();
+}
+
+int QuickLookItem::csvColumnCount() const
+{
+    return m_csvModel->columnCountValue();
+}
+
+QString QuickLookItem::csvDelimiterName() const
+{
+    return m_csvModel->delimiterName();
+}
+
+bool QuickLookItem::csvTruncated() const
+{
+    return m_csvModel->truncated();
+}
+
 QUrl QuickLookItem::thumbnail() const
 {
     return m_thumbnail;
@@ -214,6 +331,15 @@ void QuickLookItem::load()
     if (m_kind == QLatin1String("text")) {
         loadText();
         m_thumbnailDone = true;
+    } else if (m_kind == QLatin1String("markdown")) {
+        loadMarkdown();
+        m_thumbnailDone = true;
+    } else if (m_kind == QLatin1String("csv")) {
+        loadCsv();
+        m_thumbnailDone = true;
+    } else if (m_kind == QLatin1String("archive")) {
+        loadArchive();
+        m_thumbnailDone = true;
     } else if (m_kind == QLatin1String("folder")) {
         loadFolder();
         m_thumbnailDone = true;
@@ -223,6 +349,19 @@ void QuickLookItem::load()
         loadThumbnail();
     } else {
         m_thumbnailDone = true;
+    }
+}
+
+void QuickLookItem::cancelArchive()
+{
+    if (!m_archiveCancel) {
+        return;
+    }
+    m_archiveCancel->store(true, std::memory_order_relaxed);
+    m_archiveCancel.reset();
+    // Allow re-loading if the user navigates back to this archive before it finished scanning.
+    if (m_archiveLoading) {
+        m_loaded = false;
     }
 }
 
@@ -236,31 +375,106 @@ void QuickLookItem::requestThumbnail()
     loadThumbnail();
 }
 
+QString QuickLookItem::renderMarkdown(const QColor &textColor, const QColor &backgroundColor, const QColor &linkColor, const QColor &alternateBackground) const
+{
+    return renderMarkdownHtml(m_text, MarkdownPalette::fromColors(textColor, backgroundColor, linkColor, alternateBackground));
+}
+
+QString QuickLookItem::archivePlainText() const
+{
+    return m_archiveModel->plainTextListing();
+}
+
+QString QuickLookItem::csvPlainText() const
+{
+    return m_csvModel->plainText();
+}
+
+void QuickLookItem::copyText(const QString &text) const
+{
+    if (QClipboard *clipboard = QGuiApplication::clipboard()) {
+        clipboard->setText(text);
+    }
+}
+
 void QuickLookItem::loadText()
 {
-    QFile file(m_path);
-    if (!file.open(QIODevice::ReadOnly)) {
+    const DecodedText decoded = readAndDecodeTextFile(m_path, TextLimit, true);
+    if (!decoded.ok) {
         return;
     }
-    QByteArray data = file.read(TextLimit);
-    m_textTruncated = file.size() > TextLimit;
-    if (m_textTruncated) {
-        // End at a line break, not inside a character or a line.
-        const qsizetype lineEnd = data.lastIndexOf('\n');
-        if (lineEnd > 0) {
-            data.truncate(lineEnd + 1);
-        }
-    }
-    // Stateful: a character the limit cut (one long line) stays in the decoder's state and is left
-    // out, without an error.
-    QStringDecoder utf8(QStringDecoder::Utf8);
-    QString text = utf8.decode(data);
-    if (utf8.hasError()) {
-        // Not UTF-8: the old 8-bit files are Latin-1 most of the time.
-        text = QString::fromLatin1(data);
-    }
-    m_text = text;
+    m_text = decoded.text;
+    m_textTruncated = decoded.truncated;
     Q_EMIT textChanged();
+}
+
+void QuickLookItem::loadMarkdown()
+{
+    const DecodedText decoded = readAndDecodeTextFile(m_path, MarkdownLimit, true);
+    if (!decoded.ok) {
+        return;
+    }
+    m_text = decoded.text;
+    m_textTruncated = decoded.truncated;
+    Q_EMIT textChanged();
+}
+
+void QuickLookItem::loadCsv()
+{
+    const DecodedText decoded = readAndDecodeTextFile(m_path, CsvByteLimit, true);
+    if (!decoded.ok) {
+        return;
+    }
+    const QString suffix = QFileInfo(m_path).suffix().toLower();
+    const bool isTsv = m_mimeType == QLatin1String("text/tab-separated-values") || suffix == QLatin1String("tsv");
+    const std::optional<QChar> forcedDelimiter = isTsv ? std::optional<QChar>(QLatin1Char('\t')) : std::nullopt;
+    m_csvModel->setCsvData(parseCsv(decoded.text, forcedDelimiter, decoded.truncated));
+    Q_EMIT csvChanged();
+}
+
+void QuickLookItem::loadArchive()
+{
+    auto cancelToken = std::make_shared<std::atomic<bool>>(false);
+    m_archiveCancel = cancelToken;
+    m_archiveLoading = true;
+    m_archiveError.clear();
+    Q_EMIT archiveChanged();
+
+    auto *watcher = new QFutureWatcher<ArchiveResult>(this);
+    m_archiveWatcher = watcher;
+    connect(watcher, &QFutureWatcher<ArchiveResult>::finished, this, [this, watcher, cancelToken]() {
+        watcher->deleteLater();
+        m_pendingArchiveFutures.erase(std::remove_if(m_pendingArchiveFutures.begin(),
+                                                     m_pendingArchiveFutures.end(),
+                                                     [](const PendingArchive &pending) {
+                                                         return pending.future.isFinished();
+                                                     }),
+                                      m_pendingArchiveFutures.end());
+        if (cancelToken != m_archiveCancel || cancelToken->load(std::memory_order_relaxed)) {
+            return;
+        }
+        const ArchiveResult result = watcher->result();
+        m_archiveCancel.reset();
+        if (result.cancelled) {
+            return;
+        }
+        m_archiveFormat = result.format;
+        m_archiveFileCount = result.fileCount;
+        m_archiveDirCount = result.dirCount;
+        m_archiveTotalSize = result.totalSize;
+        m_archiveTruncated = result.truncated;
+        m_archiveError = result.error;
+        m_archiveModel->setEntries(result.entries);
+        m_archiveLoading = false;
+        Q_EMIT archiveChanged();
+    });
+
+    const QString path = m_path;
+    QFuture<ArchiveResult> future = QtConcurrent::run([path, cancelToken]() {
+        return inspectArchive(path, cancelToken);
+    });
+    m_pendingArchiveFutures.append({cancelToken, future});
+    watcher->setFuture(future);
 }
 
 void QuickLookItem::loadFolder()
@@ -402,6 +616,9 @@ QString QuickLookSession::clipboardText() const
 
 void QuickLookSession::setIndex(int index)
 {
+    if (QuickLookItem *previous = current(); previous && index != m_index) {
+        previous->cancelArchive();
+    }
     m_index = index;
     if (QuickLookItem *item = current()) {
         item->load();
