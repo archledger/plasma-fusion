@@ -120,6 +120,10 @@ function run(script, layout, writes) {
             widgets(type) {
                 return list().filter((w) => type === undefined || w.type === type).map((w) => wrap(w, list(), writes));
             },
+            widgetById(id) {
+                const found = list().find((w) => w.id === id);
+                return found ? wrap(found, list(), writes) : null;
+            },
             // The containment goes with its widgets (Containment.remove()). The wrappers of the
             // containments after it then point one place on: a script removes from the last.
             remove() {

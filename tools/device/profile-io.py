@@ -666,6 +666,12 @@ def kga_unregister(component, action):
     return ok
 
 
+def _last_nonempty_line(text):
+    """Return the last non-empty CR/LF-delimited line without splitting on U+2028/U+2029."""
+    lines = [ln.strip(" \t") for ln in _split_ini_lines(str(text)) if ln.strip(" \t")]
+    return lines[-1] if lines else ""
+
+
 def _plasmashell_eval_gio(script, timeout=25):
     """Invoke org.kde.PlasmaShell.evaluateScript in-process over GDBus (avoids Linux MAX_ARG_STRLEN)."""
     try:
@@ -695,8 +701,7 @@ def _plasmashell_eval_gio(script, timeout=25):
             None,
         )
         (text,) = res.unpack()
-        lines = [ln.strip() for ln in str(text).strip().splitlines() if ln.strip()]
-        return True, (lines[-1] if lines else "")
+        return True, _last_nonempty_line(text)
     except Exception as exc:
         return False, str(exc)
 
@@ -882,8 +887,7 @@ def _plasmashell_eval_dbus_socket(script, timeout=25):
             ok, text = _dbus_read_reply(sock, 2)
             if not ok:
                 return False, text
-            lines = [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
-            return True, (lines[-1] if lines else "")
+            return True, _last_nonempty_line(text)
     except OSError as exc:
         return False, str(exc)
 
@@ -906,9 +910,7 @@ def plasmashell_eval(script, timeout=25):
     )
     if not ok or not isinstance(data, dict) or not data.get("data"):
         return False, str(data)
-    text = str(data["data"][0])
-    lines = [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
-    return True, lines[-1] if lines else ""
+    return True, _last_nonempty_line(data["data"][0])
 
 
 def js_json_literal(obj):
@@ -2628,7 +2630,36 @@ print(JSON.stringify({ found: found, key: now }));
     return bool(res.get("found"))
 
 
-def import_layout(layout, dry_run=False, online=None, preserve_local_snippets=True):
+def _apply_widget_shortcuts(assigns):
+    """Assign imported panel widget shortcuts after conflict checks against live KGlobalAccel holders."""
+    notes = []
+    if not assigns or not kga_available():
+        return notes
+    for assign in assigns:
+        if not isinstance(assign, dict):
+            continue
+        wid = assign.get("id")
+        ktext = assign.get("key") or ""
+        code = parse_key_sequence(ktext)
+        if not wid or not code:
+            continue
+        holders = kga_global_shortcuts_by_key(code)
+        if holders is None:
+            notes.append(f"widget shortcut {ktext} for {assign.get('type', wid)} skipped: could not check conflicts")
+            continue
+        conflict = False
+        for hc, ha in holders:
+            if hc == "plasmashell" and ha == f"activate widget {wid}":
+                continue
+            conflict = True
+            notes.append(f"widget shortcut {ktext} for {assign.get('type', wid)} held by {hc} / {ha}")
+            break
+        if not conflict:
+            _set_widget_shortcut(wid, ktext)
+    return notes
+
+
+def import_layout(layout, dry_run=False, online=None, preserve_local_snippets=True, pending_widget_keys=None):
     if online is None:
         online = plasmashell_available()
     if not online:
@@ -2710,25 +2741,11 @@ def import_layout(layout, dry_run=False, online=None, preserve_local_snippets=Tr
                     kga_unregister("plasmashell", f"activate widget {wid}")
         elif before.get("widgets"):
             notes.append("post-import widget inventory failed; skipped stale widget shortcut cleanup")
-        for assign in answer.get("keys") or []:
-            wid = assign.get("id")
-            ktext = assign.get("key") or ""
-            code = parse_key_sequence(ktext)
-            if not wid or not code:
-                continue
-            holders = kga_global_shortcuts_by_key(code)
-            if holders is None:
-                notes.append(f"widget shortcut {ktext} for {assign.get('type', wid)} skipped: could not check conflicts")
-                continue
-            conflict = False
-            for hc, ha in holders:
-                if hc == "plasmashell" and ha == f"activate widget {wid}":
-                    continue
-                conflict = True
-                notes.append(f"widget shortcut {ktext} for {assign.get('type', wid)} held by {hc} / {ha}")
-                break
-            if not conflict:
-                _set_widget_shortcut(wid, ktext)
+    assigns = answer.get("keys") or []
+    if pending_widget_keys is not None:
+        pending_widget_keys.extend(assigns)
+    else:
+        notes.extend(_apply_widget_shortcuts(assigns))
     # Match KCM finishResetLayout(imported=true): apply glass/panel opacity from plasmafusionrc,
     # reconcile multi-screen docks/top bars via ensure-topbars.js, and restart powerfx when a
     # non-full power tier is active so freshly created widgets receive the active policy.
@@ -2793,7 +2810,7 @@ var state = {
     topBars: 0, menu: false, topOpacity: "", topHiding: "none", hidingBars: 0, meters: false,
     quickSettings: 0, keyboardPolicy: "tablet", popupWidth: 356,
     launchers: 0, recentFiles: true, recentApps: true, places: true,
-    folders: 0, filterMode: 0, filterPattern: "*", iconSize: 2
+    folders: 0, filterMode: 0, filterPattern: "*", iconSize: 3
 };
 var mainTopBar = false, chosenTopBar = false, hidingMain = false, hidingChosen = false, qsRev = -1, qsOn = false;
 var ps = panels();
@@ -2866,7 +2883,7 @@ for (var i = 0; i < ds.length; ++i) {
     if (state.folders === 0) {
         state.filterMode = Number(ds[i].readConfig("filterMode", 0));
         state.filterPattern = String(ds[i].readConfig("filterPattern", "*"));
-        state.iconSize = Number(ds[i].readConfig("iconSize", 2));
+        state.iconSize = Number(ds[i].readConfig("iconSize", 3));
     }
     ++state.folders;
 }
@@ -2881,7 +2898,7 @@ def _read_offline_shell_settings():
         "magnify": True, "magnifiedSize": 62, "dockSize": 1, "dockPosition": 0,
         "groupWindows": True, "homeIndicator": True, "globalMenu": True, "systemMeters": False,
         "launcherRecentFiles": True, "launcherRecentApps": True, "launcherPlaces": True,
-        "desktopIcons": True, "iconSize": 2, "keyboardPolicy": 0, "quickSettingsWidth": 356,
+        "desktopIcons": True, "iconSize": 3, "keyboardPolicy": 0, "quickSettingsWidth": 356,
     }
     found_dock = found_folder = False
     found_launcher = False
@@ -2899,7 +2916,7 @@ def _read_offline_shell_settings():
             fm = parse_int(cfg.get((gen, "filterMode")), 0)
             fp = cfg.get((gen, "filterPattern"), "*")
             state["desktopIcons"] = not (fm == 1 and fp == HIDE_ALL_PATTERN)
-            state["iconSize"] = parse_int(cfg.get((gen, "iconSize")), 2)
+            state["iconSize"] = parse_int(cfg.get((gen, "iconSize")), 3)
             found_folder = True
             continue
         am = re.fullmatch(r"Containments\]\[(\d+)\]\[Applets\]\[(\d+)", group)
@@ -3086,7 +3103,7 @@ def export_settings(online=None):
         settings["launcherPlaces"] = bool(shell_state.get("places", True))
         hidden = shell_state.get("filterMode") == 1 and shell_state.get("filterPattern") == HIDE_ALL_PATTERN
         settings["desktopIcons"] = not hidden
-        settings["iconSize"] = parse_int(shell_state.get("iconSize"), 2)
+        settings["iconSize"] = parse_int(shell_state.get("iconSize"), 3)
     else:
         settings.update(_read_offline_shell_settings())
     # When the power service holds dock magnification off at the critical battery tier,
@@ -4426,10 +4443,18 @@ def cmd_import(argv):
         all_notes.extend(notes)
         print(f"{prefix}appPairs: {count} pair(s) {'would write' if dry_run else 'written'}")
 
+    will_import_shortcuts = "shortcuts" in selected and "shortcuts" in doc
+    pending_widget_keys = []
     if "layout" in selected and "layout" in doc:
         layout_doc = remap_layout_app_pair_ids(doc["layout"], pair_id_remap) if pair_id_remap else doc["layout"]
         preserve_sn = "snippets" not in selected or "snippets" not in doc
-        ok, notes = import_layout(layout_doc, dry_run=dry_run, online=shell_up, preserve_local_snippets=preserve_sn)
+        ok, notes = import_layout(
+            layout_doc,
+            dry_run=dry_run,
+            online=shell_up,
+            preserve_local_snippets=preserve_sn,
+            pending_widget_keys=pending_widget_keys if will_import_shortcuts else None,
+        )
         all_notes.extend(notes)
         if not ok and explicit_sections:
             for note in notes:
@@ -4457,10 +4482,13 @@ def cmd_import(argv):
             if sn_in is not None:
                 print(f"{prefix}snippets: {len(sn_in)} snippet(s) {'validated' if dry_run else 'applied'}")
 
-    if "shortcuts" in selected and "shortcuts" in doc:
+    if will_import_shortcuts:
         count, notes = import_shortcuts(doc["shortcuts"], dry_run=dry_run, online=kga_up)
         all_notes.extend(notes)
         print(f"{prefix}shortcuts: {count} binding(s) {'would update' if dry_run else 'updated'}")
+
+    if pending_widget_keys and not dry_run:
+        all_notes.extend(_apply_widget_shortcuts(pending_widget_keys))
 
     for note in all_notes:
         print(f"  note: {note}")

@@ -819,6 +819,15 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertIn("laptopLocation=right", ap_tab)
         self.assertIn("laptopHeight=78", ap_tab)
 
+        # 14. Default Fusion desktop iconSize exports as 3 (64 px, matching main.xml & KCM).
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write("[Containments][1]\nplugin=org.plasmafusion.desktop\n")
+        icon_out = os.path.join(self.tmp, "icon-default-export.json")
+        res = _run_cli(self.pkg, self.env, "export", icon_out, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(icon_out, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["settings"]["iconSize"], 3)
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),
@@ -1255,8 +1264,8 @@ bash "{cli_bin}" import "{remap_profile}" --section app-pairs --section layout >
                         "lockedA2dpDevices": "AA:BB:CC:DD",
                         "airplaneRestore": "wifi",
                         "clipboardSnippets": json.dumps([
-                            {"id": "loc-1", "title": "Local", "tags": ["priv"], "body": "keep-me"}
-                        ]),
+                            {"id": "loc-1", "title": "Local", "tags": ["priv"], "body": "keep\u2028me\u2029safe"}
+                        ], ensure_ascii=False),
                     }}},
                 ]},
                 {"id": 5, "location": "bottom", "opacity": "translucent", "widgets": [
@@ -1276,6 +1285,7 @@ bash "{cli_bin}" import "{remap_profile}" --section app-pairs --section layout >
                     "Plasma Fusion: Tile Swap Left": [],
                     "Plasma Fusion: Tile Swap Right": [],
                     "Plasma Fusion: Tile Cycle Layout": [],
+                    "Overview": [[0x10000057, 0, 0, 0]],  # Meta+W
                 }
             }
         }
@@ -1321,8 +1331,10 @@ bash "{cli_bin}" import "{remap_profile}" --section app-pairs --section layout >
                 '  w.writeConfig("lockedA2dpDevices", incoming.lockedA2dpDevices || "");\n'
                 '  w.writeConfig("airplaneRestore", incoming.airplaneRestore || "");\n'
                 '  w.writeConfig("clipboardSnippets", incoming.clipboardSnippets || "");\n'
+                '  var sc = LAYOUT.panels[0].widgets[0].shortcut || "";\n'
+                '  var keys = sc ? [{ id: w.id, type: w.type, key: sc }] : [];\n'
                 '  print(JSON.stringify({ panels: 1, widgets: 1, screens: screenCount, '
-                'notInstalled: [], leftOut: 0, keys: [] }));\n'
+                'notInstalled: [], leftOut: 0, keys: keys }));\n'
                 '}\n'
             )
 
@@ -1348,7 +1360,7 @@ bash "{cli_bin}" import "{remap_profile}" --section app-pairs --section layout >
                         "hiding": "none", "opacity": "translucent", "config": [],
                         "widgets": [{
                             "type": "org.plasmafusion.quicksettings",
-                            "shortcut": "",
+                            "shortcut": "Meta+W",
                             "config": [{
                                 "group": ["General"],
                                 "keys": {
@@ -1362,6 +1374,9 @@ bash "{cli_bin}" import "{remap_profile}" --section app-pairs --section layout >
                         }],
                     }],
                 },
+                "shortcuts": [
+                    {"component": "kwin", "action": "Overview", "keys": ["Meta+O"]},
+                ],
             }, f)
 
         cli_bin = os.path.join(self.pkg, "bin", "plasma-fusion")
@@ -1400,8 +1415,8 @@ bash "{cli_bin}" tiling-shortcuts apply vim
 bash "{cli_bin}" tiling-shortcuts status
 # B. Export strips non-portable QS keys/snippets from layout AND exports UserDockMagnify=true under critical power!
 bash "{cli_bin}" export "{exported}"
-# C. Layout-only import strips foreign non-portable QS keys, preserves local VPN/snippets, reconciles multi-screen, and restarts powerfx!
-bash "{cli_bin}" import "{dirty_layout_prof}" --section layout
+# C. Layout+shortcuts import strips foreign QS keys, preserves local state, transfers Meta+W, and reconciles panels.
+bash "{cli_bin}" import "{dirty_layout_prof}" --section layout --section shortcuts
 # D. Large >150 KiB snippets import succeeds online without gi via direct Unix D-Bus socket!
 PYTHONPATH="{no_gi_dir}" bash "{cli_bin}" import "{big_prof}" --section snippets
 # E. Settings-only solidTopBar: false updates live top bar opacity to translucent and re-exports false!
@@ -1418,15 +1433,19 @@ bash "{cli_bin}" import "{clear_multi_prof}" --section shortcuts
         with open(systemctl_log, encoding="utf-8") as f:
             self.assertIn("--user try-restart plasma-fusion-powerfx.service", f.read())
 
-        # Verify F: explicit keys: [] cleared the multi-chord binding!
+        # Verify F: explicit keys: [] cleared the multi-chord binding and Overview moved to Meta+O!
         with open(kga_path, encoding="utf-8") as f:
             kga_after = json.load(f)
         self.assertEqual(kga_after["components"]["kwin"]["Plasma Fusion: Tile Workspace"], [])
+        self.assertEqual(kga_after["components"]["kwin"]["Overview"], [[0x1000004F, 0, 0, 0]])
 
-        # Verify B: exported layout stripped non-portable QS keys & exported UserDockMagnify=true during critical power!
+        # Verify B: exported layout stripped non-portable QS keys, exported UserDockMagnify=true,
+        # iconSize default 3, AND preserved U+2028/U+2029 inside online snippet JSON!
         with open(exported, encoding="utf-8") as f:
             exp_doc = json.load(f)
         self.assertIs(exp_doc["settings"]["magnify"], True)
+        self.assertEqual(exp_doc["settings"]["iconSize"], 3)
+        self.assertEqual(exp_doc["snippets"][0]["body"], "keep\u2028me\u2029safe")
         qs_keys = exp_doc["layout"]["panels"][0]["widgets"][0]["config"][0]["keys"]
         for forbidden in ("lastVpnConnection", "lockedA2dpDevices", "airplaneRestore", "clipboardSnippets"):
             self.assertNotIn(forbidden, qs_keys)
@@ -1435,10 +1454,11 @@ bash "{cli_bin}" import "{clear_multi_prof}" --section shortcuts
         with open(exported_after_solid, encoding="utf-8") as f:
             self.assertIs(json.load(f)["settings"]["solidTopBar"], False)
 
-        # Verify C/D/E: local non-portable QS keys survived, >150 KiB snippets wrote, and panel opacity is translucent!
+        # Verify C/D/E: local non-portable QS keys survived, >150 KiB snippets wrote, widget got Meta+W, and panel opacity is translucent!
         with open(layout_path, encoding="utf-8") as f:
             final_layout = json.load(f)
         self.assertEqual(final_layout["panels"][0].get("opacity"), "translucent")
+        self.assertEqual(final_layout["panels"][0]["widgets"][0].get("shortcut"), "Meta+W")
         final_qs = final_layout["panels"][0]["widgets"][0]["config"]["General"]
         self.assertEqual(final_qs.get("lastVpnConnection"), "local-corp-vpn")
         self.assertEqual(final_qs.get("lockedA2dpDevices"), "AA:BB:CC:DD")
