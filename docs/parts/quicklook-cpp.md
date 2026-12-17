@@ -1,8 +1,8 @@
 # Quick Look: `plasma-fusion-quicklook` (Space in Dolphin)
 
-Status: new in the release after 0.5.0 (queue item 5 of the 2026-10-14 feature report, owner's
-choice of 2026-10-15: Plasma Fusion's own previewer, Space in Dolphin opens it). Package
-`plasma-fusion-quicklook` (the fourth compiled part). Last edited 2026-10-15.
+Status: shipped since 0.6.0, extended in 0.11.0 with streaming archive listings, rendered Markdown,
+and CSV/TSV tables. Package `plasma-fusion-quicklook` (the fourth compiled part). Last edited
+2026-12-17.
 
 ## What it is
 
@@ -14,10 +14,13 @@ opening them.
 |---|---|---|
 | `image`, `animation` | an `image/*` type (or one a Qt image plugin reads, Krita's for one) that `QImageReader` can read; more than one frame: `animation` | `ImageViewer.qml`: centred, scaled down to fit, never up, decoded at the shown size; GIF/WebP animations play |
 | `pdf` | `application/pdf` | `PdfViewer.qml`: Qt PDF (PDFium), the pages one under the other at the window's width, fitted again when the window is resized until the user zooms (a pinch) |
-| `text` | inherits `text/plain` and has no NUL byte in its first 8 KiB | `TextViewer.qml`: fixed-width font, KSyntaxHighlighting colours for the file name's language (dark or light theme by the window's colours), the first 512 KiB (ending at a line break; one longer line ends before the character the limit cut) with a note when cut; UTF-8, else Latin-1 |
+| `archive` | explicit archive MIME allowlist (`zip`, `tar`, `tar.{gz,bz2,xz,zst}`, `7z`, `cpio`, `ar`, `deb`, `rar`), explicitly excluding ZIP-backed document/app containers (`.odt`, `.ods`, `.odp`, `.docx`, `.xlsx`, `.pptx`, `.epub`, `.jar`, `.apk`) | `ArchiveViewer.qml`: streaming `libarchive` listing off the GUI thread (zero extraction to disk, never follows symlinks), bounded to 2,000 entries / 64 MiB compressed read / 256 MiB decompressed skip, with path/symlink sanitization (traversal, NUL, C0/C1, ANSI, BiDi) and plain-text copy |
+| `markdown` | `text/markdown`, `text/x-markdown`, or `.md`/`.markdown`/`.mkd` passing BOM-aware `!looksBinaryFile()` | `MarkdownViewer.qml`: GitHub-flavored Markdown rendered via `QTextDocument` (`MarkdownNoHTML`), first 256 KiB, palette-aware styling, all image formats replaced with plain `[alt]` placeholders, non-`http(s)://` links stripped, process-wide deny-all `OfflineNetworkAccessManager`, **Rendered / Source** toggle (`M` or click) with KSyntaxHighlighting in Source mode |
+| `csv` | `text/csv`, `text/tab-separated-values`, or `.csv`/`.tsv` passing BOM-aware `!looksBinaryFile()` | `CsvViewer.qml`: pure C++ RFC 4180 parser (multiline quoted fields, `""` escapes, CRLF/LF/CR, ragged rows, unclosed EOF quotes), fixed `\t` on TSV and quote-aware `,`/`;`/`\t`/`\|` auto-detection on CSV, BOM-aware UTF-8/UTF-16/UTF-32/Latin-1 decoding, bounded to 512 KiB / 2,000 rows / 100 columns / 4,096 chars per cell, frozen horizontally-synchronized header row + virtualized `ListView` |
+| `text` | inherits `text/plain` (or text extension with Unicode BOM) and passes BOM-aware `!looksBinaryFile()` | `TextViewer.qml`: fixed-width font, KSyntaxHighlighting colours for the file name's language (dark or light theme by the window's colours), the first 512 KiB (ending at a line break; one longer line ends before the character the limit cut) with a note when cut; BOM-aware UTF-8/UTF-16/UTF-32, else Latin-1 |
 | `audio`, `video` | `audio/*`, `video/*` | `MediaViewer.qml`: Qt Multimedia, plays at once; a song shows its cover (KIO's thumbnail) or icon; play/pause and the position |
 | `folder` | a directory | `FolderViewer.qml`: icon and name; the details give the items in it and KIO's size of everything below |
-| `file` | anything else | `FileViewer.qml`: KIO's thumbnail (the thumbnailers Dolphin uses: documents, fonts, comics...) or the type's icon, the name and type; also in place of a viewer whose Qt module is missing (a PDF without Qt PDF), asking KIO for the thumbnail then |
+| `file` | anything else (including `.odt`/`.docx`/`.epub`/`.jar`/`.apk`) | `FileViewer.qml`: KIO's thumbnail (the thumbnailers Dolphin uses: documents, fonts, comics...) or the type's icon, the name and type; also in place of a viewer whose Qt module is missing (a PDF without Qt PDF), asking KIO for the thumbnail then |
 | `missing` | gone since it was selected | `FileViewer.qml`: "This file is no longer there" |
 
 The window's title is the file's name ("beta.txt (2 of 5) — Quick Look" with several files).
@@ -27,8 +30,9 @@ Below: the type, the image size, the size, the modified time, and the viewer's o
 lines, the length of a song).
 
 Keys: Space or Esc closes, Left/Up and Right/Down go through the files (round), Enter opens the
-shown one, Ctrl+C copies the text selected in the text view. The keyboard stays with the window:
-the text area takes no focus (the mouse still selects text, and the window's Copy key copies it).
+shown one, Ctrl+C copies the selected text or viewer listing/table, M toggles Rendered/Source in
+Markdown view. The keyboard stays with the window: viewers keep no keyboard focus of their own so
+Space, Esc, and arrow navigation always remain available.
 
 The thumbnails KIO made are kept while their file is in the preview (`Thumbnails`, the image
 provider's store) and dropped with it, when another selection replaces it.
@@ -77,14 +81,20 @@ on 2026-10-15).
 
 | File | What |
 |---|---|
-| `packages/quicklook-cpp/CMakeLists.txt`, `src/CMakeLists.txt` | ECM project: `quicklookcore` (static library: the model, shared with the model test), the program with its QML compiled in (`qt_add_qml_module`, `org.plasmafusion.quicklook`), the two desktop files, `built-against/quicklook` |
-| `src/quicklook.h`, `src/quicklook.cpp` | `QuickLookItem` (the kind, the facts, the text, the folder size, the thumbnail, the application) and `QuickLookSession` (the files, the shown one, a second Space, opening, the test report) |
+| `packages/quicklook-cpp/CMakeLists.txt`, `src/CMakeLists.txt` | ECM project: `quicklookcore` (static library shared with unit and fuzz tests), the program with its QML compiled in (`qt_add_qml_module`, `org.plasmafusion.quicklook`), the two desktop files, `built-against/quicklook` |
+| `src/quicklook.h`, `src/quicklook.cpp` | `QuickLookItem` (classification, facts, decoded text/Markdown, async archive scan, CSV/TSV table, folder size, thumbnail, preferred app, cancellation) and `QuickLookSession` (files, current index, second Space, opening, test report) |
+| `src/textdecode.h`, `src/textdecode.cpp` | BOM-aware binary probe and stateful UTF-8/UTF-16/UTF-32/Latin-1 text decoder stripping leading BOM and stray NULs |
+| `src/archivelist.h`, `src/archivelist.cpp` | `libarchive` streaming reader with custom bounded read/seek/skip callbacks, path/symlink sanitizer, MIME allowlist, and `ArchiveModel` |
+| `src/markdown.h`, `src/markdown.cpp` | `QTextDocument` GFM renderer (`MarkdownNoHTML`), post-parse image/link sanitizer, and palette-aware HTML styling |
+| `src/csv.h`, `src/csv.cpp` | RFC 4180 CSV/TSV parser, quote-aware delimiter auto-detection, bounded `CsvTableModel`, and width estimation |
+| `src/offlinenetwork.h`, `src/offlinenetwork.cpp` | Deny-all `QQmlNetworkAccessManagerFactory` installed on `QQmlApplicationEngine` so QML previews can never issue network requests |
 | `src/thumbnails.h`, `src/thumbnails.cpp` | the thumbnails KIO made, `image://quicklook-thumbnail/<id>` |
-| `src/main.cpp` | command line, the single instance and its activation, the window |
-| `src/qml/*.qml` | the window and the six viewers |
+| `src/main.cpp` | command line, single instance and activation, deny-all network factory, the window |
+| `src/qml/*.qml` | `Main.qml` and the nine viewers (`Image`, `Pdf`, `Archive`, `Markdown`, `Csv`, `Text`, `Media`, `Folder`, `File`) |
 | `data/org.plasmafusion.quicklook.desktop` | the window's name and icon (its Wayland application id), not in the menus |
 | `data/plasma-fusion-quicklook.desktop` | the service menu |
 | `tests/quicklooktest.cpp` | `quicklook-model` (QTest) |
+| `tests/quicklookfuzztest.cpp` | `quicklook-fuzz` (seeded adversarial parser fuzz test honoring `PF_FUZZ_SEED` / `PF_FUZZ_COUNT`) |
 | `tests/run-viewers.sh` | `quicklook-viewers`: the program offscreen on sample files of every kind |
 
 ## Build
@@ -95,44 +105,42 @@ cmake --build build/quicklook
 QT_QPA_PLATFORM=offscreen ctest --test-dir build/quicklook --output-on-failure
 ```
 
-Needs Qt 6.8 (Core, Gui, Widgets, Qml, Quick, QuickControls2) and KDE Frameworks 6.10 (CoreAddons,
-DBusAddons, I18n, KIO, Service, WindowSystem); at run time the QML modules of Kirigami, the desktop
-style, Qt PDF, Qt Multimedia and KSyntaxHighlighting. Packages: Fedora `plasma-fusion-quicklook`
-(Requires those modules, Recommends kio-extras, kf6-kimageformats, qt6-qtimageformats, qt6-qtsvg,
-dolphin; the spec gives its QML a time stamp derived from its sources, as the settings page's,
-docs/parts/system.md); Debian `plasma-fusion-quicklook` (the qml6-module-* packages; KDE neon has
-the desktop style's module in `kf6-qqc2-desktop-style`, the alternative it depends on there); Arch
-`plasma-fusion-quicklook` (Qt PDF comes with qt6-webengine there, so it is optional: without it a
-PDF shows its thumbnail, the viewer's loader falling back); Nix `plasma-fusion-quicklook` (wrapped
-with its QML modules). The main package recommends it (Arch: optdepends).
+Needs Qt 6.8 (Core, Concurrent, Gui, Network, Widgets, Qml, Quick, QuickControls2), KDE Frameworks
+6.10 (CoreAddons, DBusAddons, I18n, KIO, Service, WindowSystem), and `libarchive` (`pkg-config`);
+at run time the QML modules of Kirigami, the desktop style, Qt PDF, Qt Multimedia and
+KSyntaxHighlighting. Packages: Fedora `plasma-fusion-quicklook` (BuildRequires `pkgconfig(libarchive)`
+and `cmake(Qt6Network)`, Requires those modules, Recommends kio-extras, kf6-kimageformats,
+qt6-qtimageformats, qt6-qtsvg, dolphin; the spec gives its QML a time stamp derived from its
+sources, as the settings page's, docs/parts/system.md); Debian `plasma-fusion-quicklook`
+(`libarchive-dev`, the qml6-module-* packages; KDE neon has the desktop style's module in
+`kf6-qqc2-desktop-style`, the alternative it depends on there); Arch `plasma-fusion-quicklook`
+(`libarchive`; Qt PDF comes with qt6-webengine there, so it is optional: without it a PDF shows its
+thumbnail, the viewer's loader falling back); Nix `plasma-fusion-quicklook` (`pkgs.libarchive`,
+wrapped with its QML modules). The main package recommends it (Arch: optdepends).
 
 ## Tests
 
-- `quicklook-model` (`tests/quicklooktest.cpp`, ctest; CI `compiled` and `sanitizers`; 23 QTest
-  results, all pass): every kind
-  (PNG, SVG, text, Python, JSON, a `.txt` holding a NUL, PDF, WAV, MP4, ZIP, a folder), the image
-  size in the details, UTF-8 and Latin-1 text, the 512 KiB limit ending at a line break, one longer
-  line cut inside a UTF-8 character (still UTF-8, the cut character left out, no replacement
-  character: `QStringDecoder` is stateful and keeps an unfinished character as its state), a
-  folder's 3 items and KIO's 9 B in all, a missing file, the session (a second Space on the same
-  files, next/previous round, another selection, relative paths and file: URLs, remote ones left
-  out), a text file's thumbnail asked for once by the file view and dropped from the store with
-  the next selection (skipped without kio-extras' text thumbnailer).
-- `quicklook-viewers` (`tests/run-viewers.sh`, ctest with dbus-run-session; 34 checks, all pass):
-  the program offscreen with `--test-report` shows eleven samples in turn and reports what each
-  viewer showed, again in a window 240 px wider and, for the PDF, after a zoom and the window
-  narrowed back: the PNG at 64 x 48, a two-frame GIF playing, the SVG drawn and fitted with its 4:3
-  kept, the text's length and
-  its 2 lines, the text view's selection copied to the clipboard, Python highlighting, the PDF's one
-  page ("1 page") as wide as the window when shown and after the resize (560 and 800 px) and a zoom
-  kept when the window narrows, the WAV's 1000 ms, the folder's "3 items", the ZIP in the file view,
-  an OpenDocument text's thumbnail of its first page (KIO, from kio-extras), the missing file; a
-  second run with `--test-unavailable text` (the text viewer taken as missing) shows the text file's
-  KIO thumbnail in the file view; a third at the scale 4/3 shows the 64 x 48 PNG not scaled up
-  and a 1600 x 1000 PNG scaled down into the viewer with 16:10 kept, and no run may log a binding
-  loop (2026-11-30: choosing the fit from the decoded size looped on `fillMode` for every large
-  picture and SVG on the ThinkPad, and stretched the SVG to the viewer's shape). CI installs the
-  run-time modules from the line in `tests/CMakeLists.txt`.
+- `quicklook-model` (`tests/quicklooktest.cpp`, ctest; CI `compiled` and `sanitizers`; 46 QTest
+  results): every kind (PNG, SVG, text, UTF-16 text, Python, JSON, NUL in `.txt`/`.md`/`.csv`,
+  Markdown, BOM Markdown, CSV, TSV, Excel UTF-16 CSV, PDF, WAV, MP4, ZIP, `.tar.gz`, `.7z`, `.odt`
+  excluded from archives, folder), EXIF rotation, BOM-aware UTF-8/UTF-16/UTF-32/Latin-1 decoding and
+  stray NUL stripping, streaming archive listing (`.zip`, `.tar.gz`, `.7z`), path/symlink traversal,
+  ANSI/BiDi/length sanitization, entry/compressed/decompressed-bomb/cancellation caps, corrupt ZIP
+  error handling, office/package container exclusion, GFM Markdown rendering with `MarkdownNoHTML`,
+  image placeholder stripping, non-`http(s)://` link scrubbing, 256 KiB truncation, deny-all
+  `OfflineNetworkAccessManager`, RFC 4180 CSV/TSV parsing (multiline quotes, `""` escapes, bare CR,
+  ragged rows, unclosed EOF quotes, semicolon/pipe/tab auto-detection, fixed TSV tab, caps), folder
+  size, thumbnails, missing file, and session navigation.
+- `quicklook-fuzz` (`tests/quicklookfuzztest.cpp`, ctest; CI `compiled` and `sanitizers`, weekly
+  500-round seeded run): exercises BOM decoding, archive path sanitization, adversarial bytes into
+  `libarchive`, Markdown HTML security invariants (zero `<img>`, zero `<script>`, only `http(s)://`
+  hrefs), and RFC 4180 CSV/TSV bounds with `PF_FUZZ_SEED` / `PF_FUZZ_COUNT`.
+- `quicklook-viewers` (`tests/run-viewers.sh`, ctest with dbus-run-session): the program offscreen
+  with `--test-report` shows thirteen samples in turn — adding `archive.zip` (`archiveViewer` with
+  entries and plain-text copy), `readme.md` (`markdownViewer` Rendered + Source toggle, remote image
+  stripped, plain-text copy), and `table.csv` (`csvViewer` semicolon UTF-8 headers/rows and CSV
+  copy) while keeping `letter.odt` in `fileViewer` with its KIO thumbnail, `--test-unavailable text`
+  fallback, 4/3 scaled picture checks, and zero `"Binding loop"` log assertions.
 - Both pass with `-Werror` and under AddressSanitizer and UndefinedBehaviorSanitizer with leak
   detection (`tools/sanitizers/run.sh`); `packaging/build-rpm.sh --compiled` builds the package
   with rpmlint at 0 errors (Fedora 44 container, 2026-10-15).

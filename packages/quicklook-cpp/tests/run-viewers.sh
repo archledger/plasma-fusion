@@ -40,6 +40,16 @@ open(s + "/drawing.svg", "w").write('<svg xmlns="http://www.w3.org/2000/svg" wid
                                     '<rect width="32" height="24" fill="#3daee9"/></svg>\n')
 open(s + "/notes.txt", "w", encoding="utf-8").write("Hello Plasma Fusion\nsecond line €\n")
 open(s + "/script.py", "w").write("def hello():\n    print('hello')\n")
+open(s + "/readme.md", "w", encoding="utf-8").write(
+    "# Quick Look Markdown\n\n"
+    "![Remote badge](https://example.invalid/badge.png)\n\n"
+    "| Key | Value |\n| --- | --- |\n| Mode | Rendered |\n"
+)
+open(s + "/table.csv", "w", encoding="utf-8").write(
+    "City;Temp;Note\n"
+    "Montréal;12,5;\"Clear, sunny\"\n"
+    "Zürich;9,0;Cloudy\n"
+)
 
 # A one-page PDF with a line of text, its cross-reference table at the right offsets.
 objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -68,7 +78,8 @@ with wave.open(s + "/tone.wav", "wb") as w:
 for name, data in (("folder/a.txt", "a\n"), ("folder/b.txt", "bb\n"), ("folder/sub/c.txt", "ccc\n")):
     open(s + "/" + name, "w").write(data)
 with zipfile.ZipFile(s + "/archive.zip", "w") as z:
-    z.writestr("inside.txt", "inside\n")
+    z.writestr("docs/", "")
+    z.writestr("docs/inside.txt", "inside\n")
 
 # A text document with the picture of its first page inside (what an office suite saves): KIO's
 # OpenDocument thumbnailer (kio-extras) shows it.
@@ -85,7 +96,7 @@ with zipfile.ZipFile(s + "/letter.odt", "w") as z:
     z.writestr("META-INF/manifest.xml", '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>')
 PY
 
-FILES=(picture.png moving.gif drawing.svg notes.txt script.py page.pdf tone.wav folder archive.zip letter.odt gone.txt)
+FILES=(picture.png moving.gif drawing.svg notes.txt script.py readme.md table.csv page.pdf tone.wav folder archive.zip letter.odt gone.txt)
 args=()
 for f in "${FILES[@]}"; do args+=("$S/$f"); done
 
@@ -126,6 +137,19 @@ check(rep.get("length") == len("Hello Plasma Fusion\nsecond line €\n") and rep
 check(rep.get("lines") == 2 and e.get("extra") == "2 lines", "notes.txt: 2 lines (%s, %s)" % (rep.get("lines"), e.get("extra")))
 rep, _ = entry("script.py", "textViewer")
 check(rep.get("definition") == "Python", "script.py: highlighted as Python (%s)" % rep.get("definition"))
+rep, e = entry("readme.md", "markdownViewer")
+check(e.get("kind") == "markdown" and rep.get("mode") == "rendered" and rep.get("toggledSource") is True,
+      "readme.md: rendered + source toggle verified (%s)" % json.dumps(rep))
+check(rep.get("hasImgTag") is False and rep.get("renderedLength", 0) > 0,
+      "readme.md: rendered with remote image stripped (%s)" % json.dumps(rep))
+check("# Quick Look Markdown" in e.get("copied", ""),
+      "readme.md: Copy puts plain text on clipboard (%r)" % e.get("copied"))
+rep, e = entry("table.csv", "csvViewer")
+check(e.get("kind") == "csv" and rep.get("rows") == 2 and rep.get("columns") == 3
+      and rep.get("delimiter") == "Semicolon" and rep.get("headers") == ["City", "Temp", "Note"],
+      "table.csv: semicolon UTF-8 table parsed (%s)" % json.dumps(rep))
+check("Montr\u00e9al" in e.get("copied", ""),
+      "table.csv: Copy puts CSV text on clipboard (%r)" % e.get("copied"))
 rep, e = entry("page.pdf", "pdfViewer")
 check(rep.get("status") == "ready" and rep.get("pages") == 1 and e.get("extra") == "1 page", "page.pdf: one page")
 for phase, r2 in (("shown", rep), ("wider", e.get("resized", {}))):
@@ -139,13 +163,17 @@ check(rep.get("status") == "ready" and 900 <= rep.get("duration", 0) <= 1100 and
       "tone.wav: a second of sound (%s ms)" % rep.get("duration"))
 rep, e = entry("folder", "folderViewer")
 check("3 items" in e.get("details", ""), "folder: 3 items (%s)" % e.get("details"))
-rep, e = entry("archive.zip", "fileViewer")
-check(e.get("kind") == "file", "archive.zip: the file view (thumbnail %s)" % rep.get("thumbnail"))
+rep, e = entry("archive.zip", "archiveViewer")
+check(e.get("kind") == "archive" and rep.get("files") == 1 and rep.get("dirs") == 1
+      and rep.get("entries") == 2 and rep.get("error") == "",
+      "archive.zip: archive viewer lists entries (%s)" % json.dumps(rep))
+check("docs/inside.txt" in e.get("copied", ""),
+      "archive.zip: Copy puts plain-text listing on clipboard (%r)" % e.get("copied"))
 rep, e = entry("letter.odt", "fileViewer")
 check(e.get("kind") == "file" and rep.get("thumbnail") is True, "letter.odt: KIO's thumbnail of its first page (%s)" % rep.get("thumbnail"))
 rep, e = entry("gone.txt", "fileViewer")
 check(e.get("kind") == "missing" and "no longer there" in e.get("details", ""), "gone.txt: said to be gone")
-check(len(r) == 11, "every file had its turn (%d)" % len(r))
+check(len(r) == 13, "every file had its turn (%d)" % len(r))
 print("quicklook-viewers: %d failed" % failed)
 sys.exit(1 if failed else 0)
 PY
@@ -172,7 +200,50 @@ env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK
   QT_SCALE_FACTOR=1.3333333333 \
   dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/scaled.json" "$S/picture.png" "$S/large.png" \
   >"$WORK/scaled.log" 2>&1 || { echo "the application failed (scaled):"; cat "$WORK/scaled.log"; exit 1; }
-python3 - "$WORK/scaled.json" "$WORK/scaled.log" "$WORK/app.log" <<'PY' || first=1
+# Single-instance D-Bus switching across the Markdown, CSV, archive, and image viewers: replacing
+# the session's items tears down each prior viewer cleanly without QML null-dereference TypeErrors.
+env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK/home/.cache" \
+  XDG_DATA_HOME="$WORK/home/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
+  dbus-run-session -- timeout 60 bash -c '
+    set -euo pipefail
+    "$1" "$2/readme.md" &
+    pid=$!
+    trap "kill \"$pid\" 2>/dev/null || true" EXIT
+    ready=0
+    if command -v dbus-send >/dev/null 2>&1; then
+      for _ in $(seq 1 150); do
+        if dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply \
+            /org/freedesktop/DBus org.freedesktop.DBus.ListNames 2>/dev/null | grep -q "quicklook"; then
+          ready=1; break
+        fi
+        sleep 0.1
+      done
+    elif command -v gdbus >/dev/null 2>&1; then
+      for _ in $(seq 1 150); do
+        if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+            --method org.freedesktop.DBus.ListNames 2>/dev/null | grep -q "quicklook"; then
+          ready=1; break
+        fi
+        sleep 0.1
+      done
+    else
+      sleep 2
+      ready=1
+    fi
+    [ "$ready" -eq 1 ]
+    sleep 0.4
+    "$1" "$2/table.csv"
+    sleep 0.4
+    "$1" "$2/archive.zip"
+    sleep 0.4
+    "$1" "$2/picture.png"
+    sleep 0.4
+    "$1" "$2/picture.png"
+    wait "$pid"
+    trap - EXIT
+  ' _ "$APP" "$S" >"$WORK/switch.log" 2>&1 || { echo "the application failed (switch):"; cat "$WORK/switch.log"; exit 1; }
+
+python3 - "$WORK/scaled.json" "$WORK/scaled.log" "$WORK/app.log" "$WORK/switch.log" <<'PY' || first=1
 import json, sys
 r = {e["name"]: e for e in json.load(open(sys.argv[1]))}
 failed = 0
@@ -189,8 +260,14 @@ fits = (0 < big.get("paintedWidth", 0) <= big.get("boxWidth", 0) + 1
 aspect = big.get("paintedWidth", 0) / max(1, big.get("paintedHeight", 0))
 check(fits and abs(aspect - 1.6) < 0.02, "scaled: large.png scaled down into the viewer, 16:10 kept (%s)" % json.dumps(big))
 for path in sys.argv[2:]:
-    loops = [line.strip() for line in open(path, errors="replace") if "Binding loop" in line]
+    lines = open(path, errors="replace").readlines()
+    loops = [line.strip() for line in lines if "Binding loop" in line]
     check(not loops, "%s: no binding loop (%s)" % (path.rsplit("/", 1)[-1], loops[:2]))
+    qml_errs = [
+        line.strip() for line in lines
+        if "TypeError:" in line or "ReferenceError:" in line or "Unable to assign [undefined]" in line
+    ]
+    check(not qml_errs, "%s: no QML runtime errors (%s)" % (path.rsplit("/", 1)[-1], qml_errs[:3]))
 sys.exit(1 if failed else 0)
 PY
 exit "$first"

@@ -47,6 +47,12 @@ QQC2.ApplicationWindow {
             return "ImageViewer.qml";
         case "pdf":
             return "PdfViewer.qml";
+        case "archive":
+            return "ArchiveViewer.qml";
+        case "markdown":
+            return "MarkdownViewer.qml";
+        case "csv":
+            return "CsvViewer.qml";
         case "text":
             return "TextViewer.qml";
         case "audio":
@@ -158,11 +164,12 @@ QQC2.ApplicationWindow {
             elide: Text.ElideMiddle
             opacity: 0.8
             text: {
-                if (!root.item) {
+                const details = root.item && root.item.details ? root.item.details : "";
+                if (details.length === 0) {
                     return "";
                 }
                 const more = viewer.item && viewer.item.extra ? viewer.item.extra : "";
-                return more.length > 0 ? root.item.details + " · " + more : root.item.details;
+                return more.length > 0 ? details + " · " + more : details;
             }
         }
     }

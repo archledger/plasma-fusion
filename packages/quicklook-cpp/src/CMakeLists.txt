@@ -3,13 +3,32 @@
 
 add_definitions(-DTRANSLATION_DOMAIN=\"plasma-fusion-quicklook\")
 
-# The model (what each file is, its text, its thumbnail, the folder sizes) in a static library the
-# application and the model test share; the QML viewers compiled in as resources.
-add_library(quicklookcore STATIC quicklook.cpp quicklook.h thumbnails.cpp thumbnails.h)
+# The model (what each file is, its text, archive listing, rendered Markdown, CSV/TSV table,
+# thumbnail, folder sizes) in a static library shared by the application and tests; the QML viewers
+# are compiled in as resources.
+add_library(quicklookcore STATIC
+    archivelist.cpp
+    archivelist.h
+    csv.cpp
+    csv.h
+    markdown.cpp
+    markdown.h
+    offlinenetwork.cpp
+    offlinenetwork.h
+    quicklook.cpp
+    quicklook.h
+    textdecode.cpp
+    textdecode.h
+    thumbnails.cpp
+    thumbnails.h
+)
 target_include_directories(quicklookcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(quicklookcore PUBLIC
     Qt6::Core
+    Qt6::Concurrent
     Qt6::Gui
+    Qt6::Network
+    Qt6::Qml
     Qt6::Quick
     KF6::CoreAddons
     KF6::I18n
@@ -17,6 +36,7 @@ target_link_libraries(quicklookcore PUBLIC
     KF6::KIOGui
     KF6::KIOWidgets
     KF6::Service
+    PkgConfig::LibArchive
 )
 
 qt_add_executable(plasma-fusion-quicklook main.cpp)
@@ -31,6 +51,9 @@ qt_add_qml_module(plasma-fusion-quicklook
         qml/ImageViewer.qml
         qml/PdfViewer.qml
         qml/TextViewer.qml
+        qml/ArchiveViewer.qml
+        qml/MarkdownViewer.qml
+        qml/CsvViewer.qml
         qml/MediaViewer.qml
         qml/FolderViewer.qml
         qml/FileViewer.qml
@@ -38,6 +61,7 @@ qt_add_qml_module(plasma-fusion-quicklook
 target_link_libraries(plasma-fusion-quicklook PRIVATE
     quicklookcore
     Qt6::Widgets
+    Qt6::Network
     Qt6::Qml
     Qt6::QuickControls2
     KF6::DBusAddons

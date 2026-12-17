@@ -5,6 +5,7 @@
 // Dolphin, "Quick Look" in the context menus), without opening them. Space or Esc closes it, the
 // arrow keys go through the files, Enter opens the shown one in its application.
 
+#include "offlinenetwork.h"
 #include "quicklook.h"
 #include "thumbnails.h"
 
@@ -78,7 +79,11 @@ int main(int argc, char *argv[])
     // and the same files again close it, as Space does in macOS's Quick Look.
     KDBusService service(report.isEmpty() ? KDBusService::Unique : KDBusService::Multiple);
 
+    // Deny all outbound network requests from QML viewers (for example rendered Markdown HTML).
+    // Stack-allocated before engine so the factory outlives QQmlApplicationEngine cleanly.
+    OfflineNetworkAccessManagerFactory offlineNetwork;
     QQmlApplicationEngine engine;
+    engine.setNetworkAccessManagerFactory(&offlineNetwork);
     KLocalization::setupLocalizedContext(&engine);
     engine.addImageProvider(QStringLiteral("quicklook-thumbnail"), new ThumbnailProvider);
     engine.setInitialProperties({{QStringLiteral("session"), QVariant::fromValue(&session)},

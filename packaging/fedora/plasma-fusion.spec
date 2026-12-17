@@ -108,6 +108,7 @@ BuildRequires:  cmake(PlasmaWaylandProtocols)
 BuildRequires:  cmake(LibNotificationManager)
 BuildRequires:  kf6-kitemmodels-devel
 BuildRequires:  pkgconfig(epoxy)
+BuildRequires:  pkgconfig(libarchive)
 BuildRequires:  pkgconfig(libdrm)
 BuildRequires:  pkgconfig(vulkan)
 BuildRequires:  pkgconfig(wayland-client)
@@ -115,6 +116,7 @@ BuildRequires:  cmake(Qt6Core)
 BuildRequires:  cmake(Qt6Concurrent)
 BuildRequires:  cmake(Qt6DBus)
 BuildRequires:  cmake(Qt6Gui)
+BuildRequires:  cmake(Qt6Network)
 BuildRequires:  cmake(Qt6Qml)
 BuildRequires:  cmake(Qt6Quick)
 BuildRequires:  cmake(Qt6QuickControls2)
@@ -319,11 +321,12 @@ Recommends:     dolphin
 %description quicklook
 Quick Look for the Plasma Fusion desktop: select files in Dolphin and press
 Space to see what is in them without opening them - pictures (moving ones
-play), PDF documents, text and code with its colors, songs and videos, the
-size of a folder; any other file shows its thumbnail. The arrow keys go
-through the selected files, Enter opens the shown one in its application,
-Space or Esc closes the preview. "Quick Look" is in the context menus of
-Dolphin and the desktop as well.
+play), PDF documents, streaming archive listings, rendered Markdown (with a
+Source toggle), CSV/TSV tables, text and code with its colors, songs and
+videos, the size of a folder; any other file shows its thumbnail. The arrow
+keys go through the selected files, Enter opens the shown one in its
+application, Space or Esc closes the preview. "Quick Look" is in the context
+menus of Dolphin and the desktop as well.
 
 %package copytext
 Summary:        Plasma Fusion copy text: its own selection overlay

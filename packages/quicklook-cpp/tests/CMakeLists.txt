@@ -13,9 +13,14 @@
 find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Test)
 
 add_executable(quicklooktest quicklooktest.cpp)
-target_link_libraries(quicklooktest PRIVATE quicklookcore Qt6::Test)
+target_link_libraries(quicklooktest PRIVATE quicklookcore Qt6::Test PkgConfig::LibArchive)
 add_test(NAME quicklook-model COMMAND quicklooktest)
 set_tests_properties(quicklook-model PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+
+add_executable(quicklookfuzztest quicklookfuzztest.cpp)
+target_link_libraries(quicklookfuzztest PRIVATE quicklookcore Qt6::Test)
+add_test(NAME quicklook-fuzz COMMAND quicklookfuzztest)
+set_tests_properties(quicklook-fuzz PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
 
 find_program(DBUS_RUN_SESSION dbus-run-session)
 if(DBUS_RUN_SESSION)
