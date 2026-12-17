@@ -1327,6 +1327,20 @@ class OfflineProfileIoTests(unittest.TestCase):
             unc_plan = mod.apply_tiling_preset("vim", require_online=True)
             self.assertTrue(unc_plan["errors"])
             self.assertEqual(mod.read_recorded_tiling_preset(), ("vim", [act_tile]))
+        # Once read-back recovers, an ordinary clear removes the unconfirmed binding and ownership record.
+        def unc_clear_set(comp, act, codes, verify=True):
+            unc_bindings[act] = list(codes)
+            return True
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=[act_tile]), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: list(unc_bindings.get(a, []))), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=unc_clear_set):
+            clr_plan = mod.apply_tiling_preset("off", require_online=True)
+            self.assertFalse(clr_plan["errors"])
+            self.assertEqual(unc_bindings[act_tile], [])
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("off", None))
 
         # 14. _set_widget_shortcut rejects mismatched returned key; _apply_widget_shortcuts reports failure;
         #     _plasmashell_eval_dbus_socket catches EOFError cleanly; offline glass=1 (Reduced) writes panelOpacity=1.
@@ -1401,10 +1415,34 @@ class OfflineProfileIoTests(unittest.TestCase):
                 mock.patch.object(mod.time, "sleep"):
             ok_zr, notes_zr = mod.import_layout(sample_layout, online=True)
         self.assertTrue(ok_zr)
-        backup_file = os.path.join(state_home, "plasma-fusion", "quicksettings-backup.json")
-        self.assertTrue(os.path.exists(backup_file))
-        self.assertEqual(os.stat(backup_file).st_mode & 0o777, 0o600)
+        state_pf = os.path.join(state_home, "plasma-fusion")
+        backups1 = sorted(f for f in os.listdir(state_pf) if f.startswith("quicksettings-backup-") and f.endswith(".json"))
+        self.assertEqual(len(backups1), 1)
+        backup_file1 = os.path.join(state_pf, backups1[0])
+        self.assertEqual(os.stat(backup_file1).st_mode & 0o777, 0o600)
         self.assertTrue(any("backup kept" in n for n in notes_zr), notes_zr)
+        # A second import creates a distinct backup without overwriting the first, and retains it after restore.
+        def fake_eval_ok_restore(script):
+            if script == mod._WIDGETS_SCRIPT:
+                return True, '{"ids": [], "widgets": {}}'
+            if script == mod._QS_READ_SCRIPT:
+                return True, '{"found": true, "clipboardSnippets": "[{\\"id\\":\\"k2\\",\\"body\\":\\"keep2\\"}]"}'
+            if 'PHASE = "remove"' in script:
+                return True, '{"removed": 1}'
+            if 'PHASE = "add"' in script:
+                return True, '{"panels": 1, "notInstalled": [], "leftOut": 0, "keys": []}'
+            return True, "1"
+
+        with mock.patch.dict(os.environ, dict(env_patch, XDG_STATE_HOME=state_home), clear=True), \
+                mock.patch.object(mod, "plasmashell_eval", side_effect=fake_eval_ok_restore), \
+                mock.patch.object(mod, "find_layout_script", return_value=os.path.join(lnf_layouts, "import-layout.js")), \
+                mock.patch.object(mod.time, "sleep"):
+            ok_r2, notes_r2 = mod.import_layout(sample_layout, online=True)
+        self.assertTrue(ok_r2)
+        backups2 = sorted(f for f in os.listdir(state_pf) if f.startswith("quicksettings-backup-") and f.endswith(".json"))
+        self.assertEqual(len(backups2), 2)
+        self.assertTrue(os.path.exists(backup_file1))
+        self.assertTrue(any("recovery backup" in n for n in notes_r2), notes_r2)
 
         rb_calls = []
         rb_fail_once = [True]
@@ -1531,6 +1569,229 @@ class OfflineProfileIoTests(unittest.TestCase):
             rc_off_lay = mod.cmd_export([offline_lay_out, "--section", "layout"])
         self.assertEqual(rc_off_lay, 1)
         self.assertFalse(os.path.exists(offline_lay_out))
+
+        # 18. Regression coverage for: individual shortcut read warning, forced multi-chord abort,
+        #     Off->Vim & mismatch preset rollback, Phase-B claimant reconsideration, Pass-2 dependent
+        #     transfer group rollback, Pass-1 subset preset ownership, explicit empty v1 snippet list,
+        #     and offline v1 skipped layout not mutating local snippets.
+        exp_warn = []
+        with mock.patch.object(mod, "kga_component_shortcut_names", side_effect=lambda c: ["Overview", "Plasma Fusion: Snap Left"] if c == "kwin" else []), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: None if a == "Overview" else []):
+            sc_out = mod.export_shortcuts(online=True, warnings=exp_warn)
+        self.assertEqual([e["action"] for e in sc_out], ["Plasma Fusion: Snap Left"])
+        self.assertEqual(sc_out[0]["keys"], [])
+        self.assertTrue(any("Overview" in w for w in exp_warn), exp_warn)
+
+        # Forced preset switch aborts before writing any binding when preflight sees a multi-chord shortcut.
+        force_writes = []
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=[act_tile, act_master]), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: (
+                    (unsupported.append([0x04000058, 0x04000053, 0, 0]) or []) if (a == act_tile and unsupported is not None) else [vim_master]
+                )), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=lambda c, a, k, verify=True: force_writes.append((a, k)) or True):
+            mod.write_recorded_tiling_preset("vim", [act_master])
+            fplan = mod.apply_tiling_preset("arrows", force=True, require_online=True)
+            self.assertTrue(fplan["errors"])
+            self.assertEqual(force_writes, [])
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("vim", [act_master]))
+
+        # Off -> Vim: refused bind on second action rolls back first action to [] and keeps preset=off.
+        off_state = {act_tile: [], act_master: []}
+
+        def off_busctl(args, expect_json=False, timeout=10):
+            if "setForeignShortcutKeys" in args:
+                act = args[args.index("kwin") + 1]
+                cnt = int(args[args.index("kwin") + 4])
+                codes = [int(args[args.index("kwin") + 6 + 5 * k]) for k in range(cnt)]
+                if act == act_master and codes:
+                    return False, "refused"
+                off_state[act] = codes
+                return True, ""
+            return False, "unexpected"
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=[act_tile, act_master]), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: list(off_state[a])), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]), \
+                mock.patch.object(mod, "run_busctl", side_effect=off_busctl):
+            mod.write_recorded_tiling_preset("off", [])
+            ov_plan = mod.apply_tiling_preset("vim", require_online=True)
+            self.assertTrue(ov_plan["errors"])
+            self.assertEqual(off_state[act_tile], [])
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("off", None))
+
+        # Vim -> Arrows: setter accepts bind for act_master but drops key to [] (mismatch); rollback restores vim_master!
+        mm_state = {act_tile: [vim_tile], act_master: [vim_master]}
+        mm_dropped_once = [False]
+
+        def mm_busctl(args, expect_json=False, timeout=10):
+            if "setForeignShortcutKeys" in args:
+                act = args[args.index("kwin") + 1]
+                cnt = int(args[args.index("kwin") + 4])
+                codes = [int(args[args.index("kwin") + 6 + 5 * k]) for k in range(cnt)]
+                if act == act_master and codes and not mm_dropped_once[0]:
+                    mm_dropped_once[0] = True
+                    mm_state[act] = []
+                    return True, ""
+                mm_state[act] = codes
+                return True, ""
+            return False, "unexpected"
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=[act_tile, act_master]), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: list(mm_state[a])), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]), \
+                mock.patch.object(mod, "run_busctl", side_effect=mm_busctl):
+            mod.write_recorded_tiling_preset("vim", [act_tile, act_master])
+            mm_plan = mod.apply_tiling_preset("arrows", require_online=True)
+            self.assertTrue(mm_plan["errors"])
+            self.assertEqual(mm_state[act_tile], [vim_tile])
+            self.assertEqual(mm_state[act_master], [vim_master])
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("vim", [act_master, act_tile]))
+
+        # Phase B claimant reconsideration: Overview requests [X, Y] while Snap Left holds [Y] and requests [X].
+        # Overview cannot succeed without Snap Left, so Snap Left must be allowed to take [X]!
+        code_y = mod.parse_key_sequence("Meta+Y")
+        pb_state = {"Overview": [], "Plasma Fusion: Snap Left": [code_y]}
+
+        def pb_holders(code):
+            return [("kwin", a) for a, ks in pb_state.items() if code in ks]
+
+        def pb_set(comp, act, codes, verify=True):
+            pb_state[act] = list(codes)
+            return True
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=list(pb_state.keys())), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: list(pb_state[a])), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", side_effect=pb_holders), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=pb_set):
+            pb_cnt, _pb_notes = mod.import_shortcuts([
+                {"component": "kwin", "action": "Overview", "keys": ["Meta+X", "Meta+Y"], "codes": [code_x, code_y]},
+                {"component": "kwin", "action": "Plasma Fusion: Snap Left", "keys": ["Meta+X"], "codes": [code_x]},
+            ], dry_run=False, online=True)
+        self.assertEqual(pb_cnt, 1)
+        self.assertEqual(pb_state["Plasma Fusion: Snap Left"], [code_x])
+        self.assertEqual(pb_state["Overview"], [])
+
+        # Dependent Pass-2 group rollback: A holds X, B->X succeeds, then A->Y hits live conflict.
+        # B must be undone before A restores X; unrelated C->Z stays applied.
+        code_z = mod.parse_key_sequence("Meta+Z")
+        dep_state = {
+            "Overview": [],
+            "Plasma Fusion: Snap Left": [code_x],
+            "Plasma Fusion: Snap Right": [],
+        }
+        dep_log = []
+        live_y_taken = [False]
+
+        def dep_holders(code):
+            out = [("kwin", a) for a, ks in dep_state.items() if code in ks]
+            if code == code_y and live_y_taken[0]:
+                out.append(("org.external.app", "StoleY"))
+            return out
+
+        def dep_set(comp, act, codes, verify=True):
+            dep_log.append((act, list(codes)))
+            dep_state[act] = list(codes)
+            if act == "Overview" and codes == [code_x]:
+                live_y_taken[0] = True
+            return True
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=list(dep_state.keys())), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: list(dep_state[a])), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", side_effect=dep_holders), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=dep_set):
+            dep_cnt, _dep_notes = mod.import_shortcuts([
+                {"component": "kwin", "action": "Overview", "keys": ["Meta+X"], "codes": [code_x]},
+                {"component": "kwin", "action": "Plasma Fusion: Snap Right", "keys": ["Meta+Z"], "codes": [code_z]},
+                {"component": "kwin", "action": "Plasma Fusion: Snap Left", "keys": ["Meta+Y"], "codes": [code_y]},
+            ], dry_run=False, online=True)
+        self.assertEqual(dep_cnt, 1)
+        self.assertEqual(dep_state["Overview"], [])
+        self.assertEqual(dep_state["Plasma Fusion: Snap Left"], [code_x])
+        self.assertEqual(dep_state["Plasma Fusion: Snap Right"], [code_z])
+        self.assertLess(dep_log.index(("Overview", [])), dep_log.index(("Plasma Fusion: Snap Left", [code_x])))
+
+        # Pass-1 subset update records preset ownership when narrowing [vim_tile, Meta+F9] -> [vim_tile].
+        code_f9 = mod.parse_key_sequence("Meta+F9")
+        p1_state = {act_tile: [vim_tile, code_f9]}
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=[act_tile]), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: list(p1_state[a])), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=lambda c, a, k, verify=True: p1_state.__setitem__(a, list(k)) or True):
+            mod.write_recorded_tiling_preset("vim", [])
+            p1_cnt, _p1_notes = mod.import_shortcuts([
+                {"component": "kwin", "action": act_tile, "keys": ["Meta+Shift+Space"], "codes": [vim_tile]},
+            ], dry_run=False, online=True, adopted_preset="vim")
+            self.assertEqual(p1_cnt, 1)
+            self.assertEqual(p1_state[act_tile], [vim_tile])
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("vim", [act_tile]))
+
+        # Legacy v1 snippet extraction: explicit "[]" -> [], missing/invalid -> None;
+        # offline v1 import with skipped layout must NOT overwrite local Quick Settings snippets.
+        v1_empty_lay = {
+            "version": 1,
+            "panels": [{"widgets": [{
+                "type": "org.plasmafusion.quicksettings",
+                "config": [{"group": ["General"], "keys": {"clipboardSnippets": "[]"}}],
+            }]}],
+        }
+        v1_bad_lay = {
+            "version": 1,
+            "panels": [{"widgets": [{
+                "type": "org.plasmafusion.quicksettings",
+                "config": [{"group": ["General"], "keys": {"clipboardSnippets": "not-json"}}],
+            }]}],
+        }
+        self.assertEqual(mod.extract_legacy_snippets_from_layout(v1_empty_lay), [])
+        self.assertIsNone(mod.extract_legacy_snippets_from_layout(v1_bad_lay))
+        self.assertIsNone(mod.extract_legacy_snippets_from_layout({"version": 1, "panels": []}))
+
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][4]\nplugin=org.plasmafusion.quicksettings\n\n"
+                "[Containments][2][Applets][4][Configuration][General]\n"
+                'clipboardSnippets=[{"id":"local1","title":"Local","tags":[],"body":"keep-me"}]\n'
+            )
+        v1_skip_file = os.path.join(self.tmp, "v1-offline-skip.json")
+        with open(v1_skip_file, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 1,
+                "settings": {"glass": 0},
+                "layout": {
+                    "version": 1,
+                    "panels": [{
+                        "screen": 0, "location": "top", "height": 34, "floating": False, "floatingApplets": False,
+                        "lengthMode": "fill", "alignment": "center", "hiding": "none", "opacity": "adaptive",
+                        "config": [],
+                        "widgets": [{
+                            "type": "org.plasmafusion.quicksettings", "shortcut": "",
+                            "config": [{"group": ["General"], "keys": {
+                                "clipboardSnippets": json.dumps([{"id": "rem1", "title": "Remote", "tags": [], "body": "clobber"}]),
+                            }}],
+                        }],
+                    }],
+                },
+            }, f)
+        res_v1_off = _run_cli(self.pkg, self.env, "import", v1_skip_file)
+        self.assertEqual(res_v1_off.returncode, 0, res_v1_off.stderr.decode())
+        self.assertIn("layout: skipped", res_v1_off.stdout.decode())
+        with mock.patch.dict(os.environ, env_patch, clear=True):
+            _qs_after, sn_after = mod.export_quick_settings_and_snippets(online=False)
+        self.assertEqual([s["body"] for s in sn_after], ["keep-me"])
 
 
 @unittest.skipUnless(

@@ -34,6 +34,7 @@
 #include <KSharedConfig>
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -48,6 +49,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
+#include <QTemporaryFile>
 #include <QTimer>
 #include <QUrl>
 
@@ -485,6 +487,9 @@ QJsonArray exportShortcutsSection(bool *incomplete = nullptr)
     }
     QJsonArray out;
     if (!kgaAvailable()) {
+        if (incomplete) {
+            *incomplete = true;
+        }
         return out;
     }
     QHash<QString, QSet<QString>> compNamesCache;
@@ -649,14 +654,11 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
         }
     }
 
-    QHash<qsizetype, QString> conflictByIndex;
-    QSet<qsizetype> failedLookupIdx;
-    while (true) {
-        // Phase A: monotone fixed-point against live/external holders and failed lookups.
+    const auto runPhaseA = [&](QList<bool> &acc, QHash<qsizetype, QString> &conf, QSet<qsizetype> &failIdx) {
         while (true) {
             QHash<int, QSet<QString>> releasedBy;
             for (qsizetype i = 0; i < entries.size(); ++i) {
-                if (!accepted.at(i)) {
+                if (!acc.at(i)) {
                     continue;
                 }
                 const ParsedEntry &e = entries.at(i);
@@ -669,7 +671,7 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
             }
             bool phaseAChanged = false;
             for (qsizetype i = 0; i < entries.size(); ++i) {
-                if (!accepted.at(i) || entries.at(i).target.isEmpty()) {
+                if (!acc.at(i) || entries.at(i).target.isEmpty()) {
                     continue;
                 }
                 const ParsedEntry &e = entries.at(i);
@@ -697,12 +699,12 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
                     }
                 }
                 if (lookupFailed) {
-                    accepted[i] = false;
-                    failedLookupIdx.insert(i);
+                    acc[i] = false;
+                    failIdx.insert(i);
                     phaseAChanged = true;
                 } else if (!conflict.isEmpty()) {
-                    accepted[i] = false;
-                    conflictByIndex.insert(i, conflict);
+                    acc[i] = false;
+                    conf.insert(i, conflict);
                     phaseAChanged = true;
                 }
             }
@@ -710,34 +712,66 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
                 break;
             }
         }
-        // Phase B: resolve duplicate target claims among entries surviving Phase A, then re-run Phase A.
-        QHash<int, ShortcutHolder> claimedBy;
-        bool claimRejected = false;
+    };
+
+    QHash<qsizetype, QString> conflictByIndex;
+    QSet<qsizetype> failedLookupIdx;
+    runPhaseA(accepted, conflictByIndex, failedLookupIdx);
+    while (true) {
+        // Phase B: resolve duplicate target claims among entries surviving Phase A.
+        // If rejecting a later claimant causes the earlier claimant to fail Phase A
+        // (because the earlier claimant depended on keys the later one would release),
+        // reject the earlier claimant instead so the viable competing entry is reconsidered.
+        QHash<int, qsizetype> claimedByIdx;
+        qsizetype winnerIdx = -1;
+        qsizetype loserIdx = -1;
+        QString claimConflict;
         for (qsizetype i = 0; i < entries.size(); ++i) {
             if (!accepted.at(i) || entries.at(i).target.isEmpty()) {
                 continue;
             }
             const ParsedEntry &e = entries.at(i);
-            QString conflict;
             for (const int code : e.target) {
-                if (claimedBy.contains(code)) {
-                    const ShortcutHolder &h = claimedBy.value(code);
-                    conflict = i18nc("@item %1 shortcut key, %2 component, %3 action", "%1 (%2 / %3)", formatSingleShortcutKey(code), h.component, h.action);
+                if (claimedByIdx.contains(code)) {
+                    winnerIdx = claimedByIdx.value(code);
+                    loserIdx = i;
+                    const ParsedEntry &w = entries.at(winnerIdx);
+                    claimConflict =
+                        i18nc("@item %1 shortcut key, %2 component, %3 action", "%1 (%2 / %3)", formatSingleShortcutKey(code), w.component, w.action);
                     break;
                 }
             }
-            if (!conflict.isEmpty()) {
-                accepted[i] = false;
-                conflictByIndex.insert(i, conflict);
-                claimRejected = true;
+            if (loserIdx >= 0) {
                 break;
             }
             for (const int code : e.target) {
-                claimedBy.insert(code, ShortcutHolder{e.component, e.action});
+                claimedByIdx.insert(code, i);
             }
         }
-        if (!claimRejected) {
+        if (loserIdx < 0) {
             break;
+        }
+        QList<bool> tryDropLoser = accepted;
+        QHash<qsizetype, QString> tryConflicts = conflictByIndex;
+        QSet<qsizetype> tryFailed = failedLookupIdx;
+        tryDropLoser[loserIdx] = false;
+        tryConflicts.insert(loserIdx, claimConflict);
+        runPhaseA(tryDropLoser, tryConflicts, tryFailed);
+        if (tryDropLoser.at(winnerIdx)) {
+            accepted = std::move(tryDropLoser);
+            conflictByIndex = std::move(tryConflicts);
+            failedLookupIdx = std::move(tryFailed);
+        } else {
+            accepted[winnerIdx] = false;
+            if (tryFailed.contains(winnerIdx)) {
+                failedLookupIdx.insert(winnerIdx);
+            } else if (tryConflicts.contains(winnerIdx)) {
+                conflictByIndex.insert(winnerIdx, tryConflicts.value(winnerIdx));
+            } else {
+                const ParsedEntry &l = entries.at(loserIdx);
+                conflictByIndex.insert(winnerIdx, i18nc("@item %1 component, %2 action", "conflicts with %1 / %2", l.component, l.action));
+            }
+            runPhaseA(accepted, conflictByIndex, failedLookupIdx);
         }
     }
 
@@ -750,9 +784,21 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
         }
     }
 
+    QStringList adoptedPresetActions;
+    const auto recordAdoptedIfPresetMatch = [&](const ParsedEntry &e) {
+        if (adoptedPreset > 0 && e.component == u"kwin"_s && e.target.size() == 1) {
+            const int presetCode = parseSingleShortcutKey(tilingPresetKeyForAction(adoptedPreset, e.action));
+            if (presetCode > 0 && e.target.constFirst() == presetCode && !adoptedPresetActions.contains(e.action)) {
+                adoptedPresetActions.append(e.action);
+            }
+        }
+    };
+
     // Pass 1: release keys dropped by accepted entries so intra-profile transfers succeed.
     QList<bool> releasedInPass1(entries.size(), false);
+    QList<QList<int>> pass1Kept(entries.size());
     for (qsizetype i = 0; i < entries.size(); ++i) {
+        pass1Kept[i] = entries.at(i).current;
         if (!accepted.at(i)) {
             continue;
         }
@@ -769,6 +815,11 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
         if ((e.currentHasUnsupported && e.target.isEmpty()) || (dropsAny && kept != e.current)) {
             if (writeAndVerify(e.component, e.action, kept)) {
                 releasedInPass1[i] = true;
+                pass1Kept[i] = kept;
+                if (sortedCopy(kept) == sortedCopy(e.target)) {
+                    accepted[i] = false;
+                    recordAdoptedIfPresetMatch(e);
+                }
             } else {
                 accepted[i] = false;
                 failedActions.append(e.component + u" / "_s + e.action);
@@ -779,8 +830,96 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
         }
     }
 
-    // Pass 2: bind target keys for accepted entries, restoring original keys on unexpected conflict or failure.
-    QStringList adoptedPresetActions;
+    // Pass 2: bind target keys for accepted entries, rolling back any dependent earlier Pass 2
+    // transfers before restoring original keys so failed transfers never leave duplicate owners.
+    QList<bool> appliedInPass2(entries.size(), false);
+    const auto rollbackDependentGroup = [&](qsizetype failIdx, bool restoreFailSelf) {
+        if (!restoreFailSelf) {
+            return;
+        }
+        QSet<qsizetype> group;
+        group.insert(failIdx);
+        QSet<int> neededKeys;
+        for (const int code : entries.at(failIdx).current) {
+            neededKeys.insert(code);
+        }
+        bool expanded = true;
+        while (expanded) {
+            expanded = false;
+            for (qsizetype j = 0; j < entries.size(); ++j) {
+                if (!appliedInPass2.at(j) || group.contains(j)) {
+                    continue;
+                }
+                bool sharesKey = false;
+                for (const int code : entries.at(j).target) {
+                    if (neededKeys.contains(code)) {
+                        sharesKey = true;
+                        break;
+                    }
+                }
+                if (sharesKey) {
+                    group.insert(j);
+                    for (const int oldCode : entries.at(j).current) {
+                        neededKeys.insert(oldCode);
+                    }
+                    expanded = true;
+                }
+            }
+        }
+        // Phase R1: release keys acquired in Pass 2 by dependent entries before restoring original owners.
+        QSet<int> stuckKeys;
+        QSet<qsizetype> releasedGroupMembers;
+        for (qsizetype j = 0; j < entries.size(); ++j) {
+            if (!group.contains(j) || !appliedInPass2.at(j)) {
+                continue;
+            }
+            const ParsedEntry &dep = entries.at(j);
+            const QList<int> releaseTo = releasedInPass1.at(j) ? pass1Kept.at(j) : dep.current;
+            if (writeAndVerify(dep.component, dep.action, releaseTo)) {
+                appliedInPass2[j] = false;
+                if (dep.component == u"kwin"_s) {
+                    adoptedPresetActions.removeAll(dep.action);
+                }
+                const QString depLabel = dep.component + u" / "_s + dep.action;
+                if (!failedActions.contains(depLabel)) {
+                    failedActions.append(depLabel);
+                }
+                releasedGroupMembers.insert(j);
+            } else {
+                const QString depLabel = dep.component + u" / "_s + dep.action;
+                if (!rollbackFailedActions.contains(depLabel)) {
+                    rollbackFailedActions.append(depLabel);
+                }
+                for (const int code : dep.target) {
+                    stuckKeys.insert(code);
+                }
+            }
+        }
+        // Phase R2: restore original bindings for failIdx and any dependent member that released keys in Pass 1.
+        for (qsizetype m = 0; m < entries.size(); ++m) {
+            if (!group.contains(m)) {
+                continue;
+            }
+            if (m != failIdx && (!releasedInPass1.at(m) || !releasedGroupMembers.contains(m))) {
+                continue;
+            }
+            const ParsedEntry &orig = entries.at(m);
+            bool blockedByStuck = false;
+            for (const int code : orig.current) {
+                if (stuckKeys.contains(code)) {
+                    blockedByStuck = true;
+                    break;
+                }
+            }
+            const QString origLabel = orig.component + u" / "_s + orig.action;
+            if (blockedByStuck || !writeAndVerify(orig.component, orig.action, orig.current)) {
+                if (!rollbackFailedActions.contains(origLabel)) {
+                    rollbackFailedActions.append(origLabel);
+                }
+            }
+        }
+    };
+
     for (qsizetype i = 0; i < entries.size(); ++i) {
         if (!accepted.at(i)) {
             continue;
@@ -817,29 +956,21 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
         }
         if (lookupFailed) {
             failedActions.append(e.component + u" / "_s + e.action);
-            if (releasedInPass1.at(i) && !writeAndVerify(e.component, e.action, e.current)) {
-                rollbackFailedActions.append(e.component + u" / "_s + e.action);
-            }
+            rollbackDependentGroup(i, releasedInPass1.at(i));
             continue;
         }
         if (!conflict.isEmpty()) {
             conflictNotes.append(conflict);
-            if (releasedInPass1.at(i) && !writeAndVerify(e.component, e.action, e.current)) {
-                rollbackFailedActions.append(e.component + u" / "_s + e.action);
-            }
+            rollbackDependentGroup(i, releasedInPass1.at(i));
             continue;
         }
         if (!writeAndVerify(e.component, e.action, e.target)) {
             failedActions.append(e.component + u" / "_s + e.action);
-            // Restore original binding even when originally empty, in case the write applied before read-back failed.
-            if (!writeAndVerify(e.component, e.action, e.current)) {
-                rollbackFailedActions.append(e.component + u" / "_s + e.action);
-            }
-        } else if (adoptedPreset > 0 && e.component == u"kwin"_s && e.target.size() == 1) {
-            const int presetCode = parseSingleShortcutKey(tilingPresetKeyForAction(adoptedPreset, e.action));
-            if (presetCode > 0 && e.target.constFirst() == presetCode && !adoptedPresetActions.contains(e.action)) {
-                adoptedPresetActions.append(e.action);
-            }
+            // Restore original binding (including empty ones) and undo any dependent earlier transfer.
+            rollbackDependentGroup(i, true);
+        } else {
+            appliedInPass2[i] = true;
+            recordAdoptedIfPresetMatch(e);
         }
     }
 
@@ -858,7 +989,11 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
             }
             if (added) {
                 shortcutsGroup.writeEntry(s_tilingPresetOwnedKey, owned, KConfig::Notify);
-                fusion->sync();
+                if (!fusion->sync()) {
+                    notes->append(i18nc("@info",
+                                        "Imported tiling preset shortcut ownership could not be saved; switching the tiling preset to Off may leave imported "
+                                        "shortcuts active."));
+                }
             }
         }
     }
@@ -1241,8 +1376,11 @@ QHash<QString, QString> importAppPairsSection(const QJsonArray &pairs, QStringLi
 
 QJsonArray normalizeSnippetsForExport(const QString &rawJson);
 
-QJsonArray extractLegacySnippetsFromLayout(const QJsonObject &layout)
+QJsonArray extractLegacySnippetsFromLayout(const QJsonObject &layout, bool *foundValid = nullptr)
 {
+    if (foundValid) {
+        *foundValid = false;
+    }
     QString bestRaw;
     int bestRev = -1;
     const QJsonArray panels = layout.value(u"panels"_s).toArray();
@@ -1270,6 +1408,16 @@ QJsonArray extractLegacySnippetsFromLayout(const QJsonObject &layout)
             }
         }
     }
+    if (bestRaw.isEmpty()) {
+        return {};
+    }
+    const QJsonDocument parsed = QJsonDocument::fromJson(bestRaw.toUtf8());
+    if (!parsed.isArray()) {
+        return {};
+    }
+    if (foundValid) {
+        *foundValid = true;
+    }
     return normalizeSnippetsForExport(bestRaw);
 }
 
@@ -1279,24 +1427,30 @@ bool writeQuickSettingsBackupFile(const QJsonObject &snapshot, QString *pathOut)
     if (!QDir().mkpath(stateDir)) {
         return false;
     }
-    const QString backupPath = stateDir + u"/quicksettings-backup.json"_s;
-    if (!checkWritableTarget(backupPath).isEmpty()) {
+    const QFileInfo dirInfo(stateDir);
+    if (dirInfo.isSymLink() || !dirInfo.isDir()) {
         return false;
     }
-    QSaveFile out(backupPath);
-    if (!out.open(QIODevice::WriteOnly)) {
+    const QString stamp = QDateTime::currentDateTimeUtc().toString(u"yyyyMMdd-HHmmss"_s);
+    QTemporaryFile out(stateDir + u"/quicksettings-backup-"_s + stamp + u"-XXXXXX.json"_s);
+    out.setAutoRemove(false);
+    if (!out.open()) {
         return false;
     }
+    const QString backupPath = out.fileName();
     constexpr QFileDevice::Permissions ownerMask = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser;
     if (!out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) || (out.permissions() & ~ownerMask) != 0) {
-        out.cancelWriting();
+        out.close();
+        QFile::remove(backupPath);
         return false;
     }
     const QByteArray bytes = QJsonDocument(snapshot).toJson(QJsonDocument::Indented);
-    if (out.write(bytes) < 0 || !checkWritableTarget(backupPath).isEmpty() || !out.commit()) {
-        out.cancelWriting();
+    if (out.write(bytes) != bytes.size() || !out.flush()) {
+        out.close();
+        QFile::remove(backupPath);
         return false;
     }
+    out.close();
     if (pathOut) {
         *pathOut = backupPath;
     }
@@ -2269,8 +2423,9 @@ void PlasmaFusionKcm::importSettings(const QString &location)
     int notTaken = 0;
     if (hasSettings) {
         const QJsonObject settings = file.value(u"settings"_s).toObject();
-        if (!(m_current == m_saved)) {
+        if (!(m_current == m_saved) || !m_launcherMixedSet.isEmpty()) {
             m_current = m_saved;
+            m_launcherMixedSet.clear();
             Q_EMIT stateChanged();
             setNeedsSave(false);
         }
@@ -2325,6 +2480,7 @@ void PlasmaFusionKcm::importSettings(const QString &location)
     QJsonObject answer;
     QJsonObject preservedLocalQs;
     QJsonArray legacySnippets;
+    bool hasLegacySnippets = false;
     if (hasLayout) {
         bool ok = false;
         const QJsonObject now = widgetShortcuts(&ok);
@@ -2363,7 +2519,7 @@ void PlasmaFusionKcm::importSettings(const QString &location)
 
         QJsonObject layout = file.value(u"layout"_s).toObject();
         if (file.value(u"version"_s).toInt() == 1 && !hasSnippets) {
-            legacySnippets = extractLegacySnippetsFromLayout(layout);
+            legacySnippets = extractLegacySnippetsFromLayout(layout, &hasLegacySnippets);
         }
         stripNonPortableQuickSettingsFromLayout(&layout);
         if (!pairIdRemap.isEmpty()) {
@@ -2401,9 +2557,10 @@ void PlasmaFusionKcm::importSettings(const QString &location)
             bool numOk = false;
             const int updatedWidgets = restoreOut.trimmed().toInt(&numOk);
             if (restoreOk && numOk && updatedWidgets > 0) {
+                // Plasma persists applet writeConfig() asynchronously without reporting disk flush
+                // errors back through evaluateScript, so retain the per-import recovery copy.
                 if (!qsBackupPath.isEmpty()) {
-                    QFile::remove(qsBackupPath);
-                    qsBackupPath.clear();
+                    notes.append(i18nc("@info %1 file path", "A recovery backup of previous Quick Settings state and snippets was kept at %1.", qsBackupPath));
                 }
             } else {
                 notes.append(i18nc("@info %1 file path",
@@ -2434,7 +2591,7 @@ void PlasmaFusionKcm::importSettings(const QString &location)
     }
 
     // 4. Quick Settings tile layout/width & clipboard snippets (after panel rebuild so layout never clobbers them).
-    const bool applySnippets = hasSnippets || !legacySnippets.isEmpty();
+    const bool applySnippets = hasSnippets || hasLegacySnippets;
     if (hasQuickSettings || applySnippets) {
         const QJsonObject qsObj = hasQuickSettings ? file.value(u"quickSettings"_s).toObject() : QJsonObject();
         const QJsonArray snArr = hasSnippets ? file.value(u"snippets"_s).toArray() : legacySnippets;

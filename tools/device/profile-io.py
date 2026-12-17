@@ -627,13 +627,13 @@ def kga_shortcut_keys(component, action, unsupported=None):
     return out
 
 
-_LAST_KGA_WRITE_UNCONFIRMED = False
+_LAST_KGA_WRITE_OUTCOME = "refused"
 
 
 def kga_set_foreign_shortcut_keys(component, action, codes, verify=True):
     """Set global shortcut keys using 4-int zero-padded (ai) structures and confirm write."""
-    global _LAST_KGA_WRITE_UNCONFIRMED
-    _LAST_KGA_WRITE_UNCONFIRMED = False
+    global _LAST_KGA_WRITE_OUTCOME
+    _LAST_KGA_WRITE_OUTCOME = "refused"
     expected = [int(c) for c in codes if isinstance(c, int) and c > 0]
     args = [
         "call", "org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel",
@@ -645,19 +645,25 @@ def kga_set_foreign_shortcut_keys(component, action, codes, verify=True):
     if not ok:
         return False
     if not verify:
+        _LAST_KGA_WRITE_OUTCOME = "verified"
         return True
     names = kga_component_shortcut_names(component)
     if names is None:
-        _LAST_KGA_WRITE_UNCONFIRMED = True
+        _LAST_KGA_WRITE_OUTCOME = "unconfirmed"
         return False
     if action not in names:
+        _LAST_KGA_WRITE_OUTCOME = "mismatch"
         return False
     unsupported = []
     after = kga_shortcut_keys(component, action, unsupported=unsupported)
     if after is None:
-        _LAST_KGA_WRITE_UNCONFIRMED = True
+        _LAST_KGA_WRITE_OUTCOME = "unconfirmed"
         return False
-    return not unsupported and sorted(after) == sorted(expected)
+    if not unsupported and sorted(after) == sorted(expected):
+        _LAST_KGA_WRITE_OUTCOME = "verified"
+        return True
+    _LAST_KGA_WRITE_OUTCOME = "mismatch"
+    return False
 
 
 def kga_global_shortcuts_by_key(code):
@@ -1476,24 +1482,26 @@ def apply_tiling_preset(target_preset, dry_run=False, force=False, clear_all=Fal
     errors = list(plan.get("errors", []))
     prev_preset = plan["prev_preset"]
 
-    if not plan["items"] and errors:
+    if (not plan["items"] or target_preset != "off") and errors:
         plan["errors"] = errors
         return plan
 
     def _write_action(act, codes):
-        global _LAST_KGA_WRITE_UNCONFIRMED
-        _LAST_KGA_WRITE_UNCONFIRMED = False
+        global _LAST_KGA_WRITE_OUTCOME
+        _LAST_KGA_WRITE_OUTCOME = "refused"
         if online:
             ok = kga_set_foreign_shortcut_keys("kwin", act, codes)
             if ok:
                 return "verified"
-            return "unconfirmed" if _LAST_KGA_WRITE_UNCONFIRMED else "rejected"
-        return "verified" if _kglobalshortcutsrc_set("kwin", act, codes, offline_table) else "rejected"
+            return _LAST_KGA_WRITE_OUTCOME if _LAST_KGA_WRITE_OUTCOME in ("unconfirmed", "mismatch") else "refused"
+        return "verified" if _kglobalshortcutsrc_set("kwin", act, codes, offline_table) else "refused"
 
+    has_confirmed_failure = False
     for item in plan["items"]:
         act = item["action"]
         st = item["status"]
         if st == "error":
+            has_confirmed_failure = True
             if item.get("owned_now") or item.get("previously_tracked"):
                 retained_prev_owned.append(act)
         elif st == "bind":
@@ -1504,8 +1512,11 @@ def apply_tiling_preset(target_preset, dry_run=False, force=False, clear_all=Fal
             else:
                 item["status"] = "failed"
                 errors.append(f"could not assign shortcut for {act}")
-                if res == "unconfirmed":
+                if res != "unconfirmed":
+                    has_confirmed_failure = True
+                if res != "refused":
                     mutated.append((act, list(item["current"]), bool(item.get("owned_now")), item))
+                if res == "unconfirmed":
                     applied_owned.append(act)
                 if item.get("owned_now"):
                     retained_prev_owned.append(act)
@@ -1528,7 +1539,9 @@ def apply_tiling_preset(target_preset, dry_run=False, force=False, clear_all=Fal
             else:
                 item["release_failed"] = True
                 errors.append(f"could not release previous preset shortcut for {act}")
-                if res == "unconfirmed":
+                if res != "unconfirmed":
+                    has_confirmed_failure = True
+                if res != "refused":
                     mutated.append((act, list(item["current"]), True, item))
                 retained_prev_owned.append(act)
 
@@ -1537,24 +1550,35 @@ def apply_tiling_preset(target_preset, dry_run=False, force=False, clear_all=Fal
         plan["errors"] = errors
         plan["new_owned"] = retained_prev_owned
         write_recorded_tiling_preset(prev_preset, retained_prev_owned)
-    elif target_preset != "off" and retained_prev_owned and prev_preset != target_preset:
+    elif target_preset != "off" and prev_preset != target_preset and (retained_prev_owned or has_confirmed_failure):
         # Partially failed preset switch: roll back mutated actions so previous preset ownership stays intact.
         restored_owned = list(retained_prev_owned)
+        failed_target_rollbacks = []
         for act in unchanged_prev_owned:
             if act not in restored_owned:
                 restored_owned.append(act)
         for act, prev_codes, was_owned, item in reversed(mutated):
             rb = _write_action(act, prev_codes)
-            if rb != "rejected":
+            if rb in ("verified", "unconfirmed"):
                 if rb == "verified":
                     item["status"] = "rolled_back"
                 if was_owned and act not in restored_owned:
                     restored_owned.append(act)
             if rb != "verified":
                 errors.append(f"could not roll back shortcut for {act}")
+                if not was_owned and not prev_codes and act not in failed_target_rollbacks:
+                    failed_target_rollbacks.append(act)
         plan["errors"] = errors
-        plan["new_owned"] = restored_owned
-        write_recorded_tiling_preset(prev_preset, restored_owned)
+        if prev_preset == "off":
+            if not failed_target_rollbacks:
+                plan["new_owned"] = []
+                write_recorded_tiling_preset("off", [])
+            else:
+                plan["new_owned"] = failed_target_rollbacks
+                write_recorded_tiling_preset(target_preset, failed_target_rollbacks)
+        else:
+            plan["new_owned"] = restored_owned
+            write_recorded_tiling_preset(prev_preset, restored_owned)
     else:
         plan["errors"] = errors
         if target_preset != "off" and prev_preset == target_preset:
@@ -2292,6 +2316,8 @@ def export_shortcuts(online=None, warnings=None):
             unsupported = []
             codes = kga_shortcut_keys(comp, action, unsupported=unsupported)
             if codes is None:
+                if warnings is not None:
+                    warnings.append(f"could not read shortcut {comp} / {action}; omitted from export")
                 continue
             if unsupported:
                 if warnings is not None:
@@ -2461,20 +2487,18 @@ def import_shortcuts(entries, dry_run=False, online=None, adopted_preset=None):
                     else:
                         holders_by_code[code] = hlist
 
-    conflict_by_idx = {}
-    while True:
-        # Phase A: monotone fixed-point against live/external holders and failed lookups.
+    def _run_phase_a(acc, conf):
         while True:
             releasing = {}
             for idx, (comp, action, cur, _cur_unsup, target) in enumerate(registered_entries):
-                if not accepted[idx]:
+                if not acc[idx]:
                     continue
                 for old_code in cur:
                     if old_code not in target:
                         releasing.setdefault(old_code, set()).add((comp, action))
             phase_a_changed = False
             for idx, (comp, action, cur, _cur_unsup, target) in enumerate(registered_entries):
-                if not accepted[idx] or not target:
+                if not acc[idx] or not target:
                     continue
                 conflict = None
                 for code in target:
@@ -2491,41 +2515,69 @@ def import_shortcuts(entries, dry_run=False, online=None, adopted_preset=None):
                     if conflict:
                         break
                 if conflict:
-                    accepted[idx] = False
-                    conflict_by_idx[idx] = conflict
+                    acc[idx] = False
+                    conf[idx] = conflict
                     phase_a_changed = True
             if not phase_a_changed:
                 break
 
-        # Phase B: resolve duplicate target claims among entries surviving Phase A, then re-run Phase A.
-        claimed_by = {}
-        claim_rejected = False
+    conflict_by_idx = {}
+    _run_phase_a(accepted, conflict_by_idx)
+    while True:
+        # Phase B: resolve duplicate target claims among entries surviving Phase A.
+        # If rejecting a later claimant causes the earlier claimant to fail Phase A
+        # (because it depended on keys the later entry would release), reject the
+        # earlier claimant instead so the viable competing entry is reconsidered.
+        claimed_by_idx = {}
+        winner_idx = None
+        loser_idx = None
+        claim_conflict = None
         for idx, (comp, action, _cur, _cur_unsup, target) in enumerate(registered_entries):
             if not accepted[idx] or not target:
                 continue
-            conflict = None
             for code in target:
-                if code in claimed_by:
-                    hc, ha = claimed_by[code]
-                    conflict = f"{format_key_sequence(code)} also targeted by {hc} / {ha}"
+                if code in claimed_by_idx:
+                    winner_idx = claimed_by_idx[code]
+                    loser_idx = idx
+                    wc, wa = registered_entries[winner_idx][0], registered_entries[winner_idx][1]
+                    claim_conflict = f"{format_key_sequence(code)} also targeted by {wc} / {wa}"
                     break
-            if conflict:
-                accepted[idx] = False
-                conflict_by_idx[idx] = conflict
-                claim_rejected = True
+            if loser_idx is not None:
                 break
             for code in target:
-                claimed_by[code] = (comp, action)
-        if not claim_rejected:
+                claimed_by_idx[code] = idx
+        if loser_idx is None:
             break
+        try_acc = list(accepted)
+        try_conf = dict(conflict_by_idx)
+        try_acc[loser_idx] = False
+        try_conf[loser_idx] = claim_conflict
+        _run_phase_a(try_acc, try_conf)
+        if try_acc[winner_idx]:
+            accepted = try_acc
+            conflict_by_idx = try_conf
+        else:
+            accepted[winner_idx] = False
+            lc, la = registered_entries[loser_idx][0], registered_entries[loser_idx][1]
+            conflict_by_idx[winner_idx] = try_conf.get(winner_idx, f"conflicts with {lc} / {la}")
+            _run_phase_a(accepted, conflict_by_idx)
 
     for idx, (comp, action, _cur, _cur_unsup, _target) in enumerate(registered_entries):
         if idx in conflict_by_idx:
             notes.append(f"skipped {comp} / {action}: {conflict_by_idx[idx]}")
 
+    adopted_preset_actions = []
+
+    def _record_adopted(comp, action, target):
+        if not dry_run and adopted_preset in ("vim", "arrows") and comp == "kwin" and len(target) == 1:
+            preset_code = preset_key_for_action(adopted_preset, action)
+            if preset_code and target[0] == preset_code and action not in adopted_preset_actions:
+                adopted_preset_actions.append(action)
+
     # Pass 1: release keys from accepted entries whose new binding removes currently held keys,
     # or explicitly unbinds an action currently holding unsupported/multi-chord keys.
     released_in_pass1 = [False] * len(registered_entries)
+    pass1_kept = [list(e[2]) for e in registered_entries]
     for idx, (comp, action, cur, cur_has_unsupported, target) in enumerate(registered_entries):
         if not accepted[idx]:
             continue
@@ -2535,17 +2587,61 @@ def import_shortcuts(entries, dry_run=False, online=None, adopted_preset=None):
             if (cur_has_unsupported and not target) or kept != cur:
                 if set_keys(comp, action, kept):
                     released_in_pass1[idx] = True
+                    pass1_kept[idx] = kept
                     if sorted(kept) == sorted(target):
                         applied += 1
                         accepted[idx] = False
+                        _record_adopted(comp, action, target)
                 else:
                     accepted[idx] = False
                     notes.append(f"failed to update shortcut {comp} / {action}")
                     if not dry_run and not cur_has_unsupported and not set_keys(comp, action, cur):
                         notes.append(f"failed to restore previous shortcut for {comp} / {action}")
 
-    # Pass 2: apply target keys for accepted entries, restoring original keys on unexpected failure.
-    adopted_preset_actions = []
+    # Pass 2: apply target keys for accepted entries, rolling back any dependent earlier Pass 2
+    # transfers before restoring original keys so failed transfers never leave duplicate owners.
+    applied_in_pass2 = [False] * len(registered_entries)
+
+    def _rollback_dependent_group(fail_idx, restore_fail_self):
+        nonlocal applied
+        if dry_run or not restore_fail_self:
+            return
+        group = {fail_idx}
+        needed_keys = set(registered_entries[fail_idx][2])
+        expanded = True
+        while expanded:
+            expanded = False
+            for j, (_jc, _ja, jcur, _ju, jtarget) in enumerate(registered_entries):
+                if not applied_in_pass2[j] or j in group:
+                    continue
+                if any(code in needed_keys for code in jtarget):
+                    group.add(j)
+                    needed_keys.update(jcur)
+                    expanded = True
+        stuck_keys = set()
+        released_members = set()
+        for j in sorted(group):
+            if not applied_in_pass2[j]:
+                continue
+            jc, ja, jcur, _ju, jtarget = registered_entries[j]
+            release_to = pass1_kept[j] if released_in_pass1[j] else jcur
+            if set_keys(jc, ja, release_to):
+                applied_in_pass2[j] = False
+                applied = max(0, applied - 1)
+                if jc == "kwin" and ja in adopted_preset_actions:
+                    adopted_preset_actions.remove(ja)
+                notes.append(f"rolled back dependent shortcut {jc} / {ja}")
+                released_members.add(j)
+            else:
+                notes.append(f"failed to roll back dependent shortcut {jc} / {ja}")
+                stuck_keys.update(jtarget)
+        for m in sorted(group):
+            if m != fail_idx and (not released_in_pass1[m] or m not in released_members):
+                continue
+            mc, ma, mcur, _mu, _mtarget = registered_entries[m]
+            if any(code in stuck_keys for code in mcur) or not set_keys(mc, ma, mcur):
+                notes.append(f"failed to restore previous shortcut for {mc} / {ma}")
+
     for idx, (comp, action, cur, cur_has_unsupported, target) in enumerate(registered_entries):
         if not accepted[idx] or not target:
             continue
@@ -2567,19 +2663,15 @@ def import_shortcuts(entries, dry_run=False, online=None, adopted_preset=None):
                     break
             if conflict:
                 notes.append(f"skipped {comp} / {action}: {conflict}")
-                if released_in_pass1[idx] and not set_keys(comp, action, cur):
-                    notes.append(f"failed to restore previous shortcut for {comp} / {action}")
+                _rollback_dependent_group(idx, released_in_pass1[idx])
                 continue
         if set_keys(comp, action, target):
             applied += 1
-            if not dry_run and adopted_preset in ("vim", "arrows") and comp == "kwin" and len(target) == 1:
-                preset_code = preset_key_for_action(adopted_preset, action)
-                if preset_code and target[0] == preset_code and action not in adopted_preset_actions:
-                    adopted_preset_actions.append(action)
+            applied_in_pass2[idx] = True
+            _record_adopted(comp, action, target)
         else:
             notes.append(f"failed to set shortcut {comp} / {action}")
-            if not dry_run and not set_keys(comp, action, cur):
-                notes.append(f"failed to restore previous shortcut for {comp} / {action}")
+            _rollback_dependent_group(idx, True)
 
     if not dry_run and adopted_preset_actions:
         rec_preset, rec_owned = read_recorded_tiling_preset()
@@ -2591,7 +2683,10 @@ def import_shortcuts(entries, dry_run=False, online=None, adopted_preset=None):
                     owned_list.append(act)
                     changed_owned = True
             if changed_owned:
-                write_recorded_tiling_preset(rec_preset, owned_list)
+                try:
+                    write_recorded_tiling_preset(rec_preset, owned_list)
+                except OSError as exc:
+                    notes.append(f"could not save imported tiling preset ownership ({exc})")
     return applied, notes
 
 
@@ -2643,9 +2738,13 @@ NON_PORTABLE_QS_LAYOUT_KEYS = frozenset({
 
 
 def extract_legacy_snippets_from_layout(layout):
-    """Extract and validate legacy clipboardSnippets from a v1 layout before stripping."""
+    """Extract and validate legacy clipboardSnippets from a v1 layout before stripping.
+
+    Returns a normalized snippet list (including [] for an explicit valid empty array),
+    or None if no valid JSON array was present.
+    """
     if not isinstance(layout, dict):
-        return []
+        return None
     best_raw = ""
     best_rev = -1
     for panel in layout.get("panels") or []:
@@ -2663,6 +2762,14 @@ def extract_legacy_snippets_from_layout(layout):
                 if not best_raw or rev > best_rev:
                     best_rev = rev
                     best_raw = raw
+    if not best_raw:
+        return None
+    try:
+        parsed = json.loads(best_raw)
+    except ValueError:
+        return None
+    if not isinstance(parsed, list):
+        return None
     return normalize_snippets_for_export(best_raw)
 
 
@@ -2670,9 +2777,26 @@ def _write_qs_backup_file(snapshot):
     state_base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
     state_dir = os.path.join(state_base, "plasma-fusion")
     os.makedirs(state_dir, exist_ok=True)
-    backup_path = os.path.join(state_dir, "quicksettings-backup.json")
+    if os.path.islink(state_dir) or not os.path.isdir(state_dir):
+        raise ValueError(f"backup directory is not a regular directory: {state_dir}")
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     payload = (json.dumps(snapshot, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-    atomic_write_bytes(backup_path, payload, mode=0o600)
+    fd, backup_path = tempfile.mkstemp(prefix=f"quicksettings-backup-{stamp}-", suffix=".json", dir=state_dir)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            fd = -1
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+    except Exception:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            os.unlink(backup_path)
+        except OSError:
+            pass
+        raise
     return backup_path
 
 
@@ -2921,11 +3045,10 @@ def import_layout(layout, dry_run=False, online=None, preserve_local_snippets=Tr
         ok_rest, rest_out = plasmashell_eval(_build_qs_apply_script(preserved_qs))
         rest_cnt = parse_int(rest_out, 0) if ok_rest else 0
         if ok_rest and rest_cnt > 0:
+            # Plasma persists applet writeConfig() asynchronously without reporting disk flush
+            # failures back through evaluateScript, so keep the per-import recovery copy.
             if qs_backup_path:
-                try:
-                    os.unlink(qs_backup_path)
-                except OSError:
-                    pass
+                notes.append(f"recovery backup of previous Quick Settings state/snippets kept at {qs_backup_path}")
         else:
             notes.append(f"local Quick Settings state/snippets could not be restored to new panels; backup kept at {qs_backup_path}")
     not_installed = answer.get("notInstalled") or []
@@ -4737,10 +4860,6 @@ def cmd_import(argv):
     exit_code = 0
     legacy_sn = None
     if "layout" in selected and "layout" in doc:
-        if doc.get("version") == 1 and "snippets" not in doc:
-            extracted_sn = extract_legacy_snippets_from_layout(doc["layout"])
-            if extracted_sn:
-                legacy_sn = extracted_sn
         layout_doc = remap_layout_app_pair_ids(doc["layout"], pair_id_remap) if pair_id_remap else doc["layout"]
         # Always preserve local snippets across layout replacement until a confirmed snippets write replaces them.
         ok, notes = import_layout(
@@ -4755,6 +4874,8 @@ def cmd_import(argv):
             for note in notes:
                 print(f"plasma-fusion import: {note}", file=sys.stderr)
             return 1
+        if ok and doc.get("version") == 1 and "snippets" not in doc:
+            legacy_sn = extract_legacy_snippets_from_layout(doc["layout"])
         print(f"{prefix}layout: {'would replace panels' if dry_run else ('applied' if ok else 'skipped')}")
 
     qs_in = doc.get("quickSettings") if "quickSettings" in selected and "quickSettings" in doc else None

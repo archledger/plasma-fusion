@@ -2199,15 +2199,17 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
     int preservedCustom = 0;
     int skippedUnregistered = 0;
     bool hadFailure = false;
+    bool hasConfirmedFailure = false;
 
     enum class WriteOutcome {
         Verified,
-        Rejected,
+        Refused,
+        Mismatch,
         Unconfirmed
     };
     const auto verifyWrite = [](const QString &action, const QList<int> &expected) -> WriteOutcome {
         if (!kgaSetForeignShortcutKeys(u"kwin"_s, action, expected)) {
-            return WriteOutcome::Rejected;
+            return WriteOutcome::Refused;
         }
         bool verifyOk = false;
         bool hasMulti = false;
@@ -2215,7 +2217,7 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
         if (!verifyOk) {
             return WriteOutcome::Unconfirmed;
         }
-        return (!hasMulti && after == expected) ? WriteOutcome::Verified : WriteOutcome::Rejected;
+        return (!hasMulti && after == expected) ? WriteOutcome::Verified : WriteOutcome::Mismatch;
     };
 
     for (const TilingActionSpec &spec : tilingPresetSpecs()) {
@@ -2230,6 +2232,7 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
         if (!readOk) {
             addError(i18nc("@info %1 action", "Could not read current shortcut for %1.", spec.action));
             hadFailure = true;
+            hasConfirmedFailure = true;
             if (previouslyTracked) {
                 retainedPrevOwned.append(spec.action);
             }
@@ -2277,6 +2280,7 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
         if (!holdersOk) {
             addError(i18nc("@info %1 action", "Could not check shortcut conflicts for %1.", spec.action));
             hadFailure = true;
+            hasConfirmedFailure = true;
             if (ownedNow) {
                 retainedPrevOwned.append(spec.action);
             }
@@ -2299,7 +2303,10 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
                 } else {
                     addError(i18nc("@info %1 action", "Could not release previous preset shortcut for %1.", spec.action));
                     hadFailure = true;
-                    if (relOut == WriteOutcome::Unconfirmed) {
+                    if (relOut != WriteOutcome::Unconfirmed) {
+                        hasConfirmedFailure = true;
+                    }
+                    if (relOut != WriteOutcome::Refused) {
                         mutated.append(MutatedAction{spec.action, current, true});
                     }
                     retainedPrevOwned.append(spec.action);
@@ -2315,8 +2322,13 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
         } else {
             addError(i18nc("@info %1 action", "Could not assign shortcut for %1.", spec.action));
             hadFailure = true;
-            if (bindOut == WriteOutcome::Unconfirmed) {
+            if (bindOut != WriteOutcome::Unconfirmed) {
+                hasConfirmedFailure = true;
+            }
+            if (bindOut != WriteOutcome::Refused) {
                 mutated.append(MutatedAction{spec.action, current, ownedNow});
+            }
+            if (bindOut == WriteOutcome::Unconfirmed) {
                 newOwned.append(spec.action);
             }
             if (ownedNow) {
@@ -2329,9 +2341,10 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
         // Keep the previous preset and surviving owned actions so a later retry can clear them.
         shortcutsGroup.writeEntry(s_tilingPresetKey, s_tilingPresetNames.value(prevPreset, u"off"_s), KConfig::Notify);
         shortcutsGroup.writeEntry(s_tilingPresetOwnedKey, retainedPrevOwned, KConfig::Notify);
-    } else if (preset != TilingPresetOff && !retainedPrevOwned.isEmpty() && prevPreset != preset) {
+    } else if (preset != TilingPresetOff && prevPreset != preset && (!retainedPrevOwned.isEmpty() || hasConfirmedFailure)) {
         // Partially failed preset switch: roll back mutated actions so previous preset ownership stays consistent.
         QStringList restoredOwned = retainedPrevOwned;
+        QStringList failedTargetRollbacks;
         for (const QString &act : unchangedPrevOwned) {
             if (!restoredOwned.contains(act)) {
                 restoredOwned.append(act);
@@ -2340,17 +2353,31 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
         for (int i = mutated.size() - 1; i >= 0; --i) {
             const MutatedAction &m = mutated.at(i);
             const WriteOutcome rbOut = verifyWrite(m.action, m.previous);
-            if (rbOut != WriteOutcome::Rejected) {
+            if (rbOut == WriteOutcome::Verified || rbOut == WriteOutcome::Unconfirmed) {
                 if (m.ownedBefore && !restoredOwned.contains(m.action)) {
                     restoredOwned.append(m.action);
                 }
             }
             if (rbOut != WriteOutcome::Verified) {
                 addError(i18nc("@info %1 action", "Could not roll back shortcut for %1.", m.action));
+                if (!m.ownedBefore && m.previous.isEmpty() && !failedTargetRollbacks.contains(m.action)) {
+                    failedTargetRollbacks.append(m.action);
+                }
             }
         }
-        shortcutsGroup.writeEntry(s_tilingPresetKey, s_tilingPresetNames.value(prevPreset, u"off"_s), KConfig::Notify);
-        shortcutsGroup.writeEntry(s_tilingPresetOwnedKey, restoredOwned, KConfig::Notify);
+        if (prevPreset == TilingPresetOff) {
+            if (failedTargetRollbacks.isEmpty()) {
+                shortcutsGroup.writeEntry(s_tilingPresetKey, s_tilingPresetNames.value(TilingPresetOff, u"off"_s), KConfig::Notify);
+                shortcutsGroup.deleteEntry(s_tilingPresetOwnedKey, KConfig::Notify);
+            } else {
+                // Keep newly bound actions that failed rollback recoverable by switching back to Off.
+                shortcutsGroup.writeEntry(s_tilingPresetKey, s_tilingPresetNames.value(preset, u"off"_s), KConfig::Notify);
+                shortcutsGroup.writeEntry(s_tilingPresetOwnedKey, failedTargetRollbacks, KConfig::Notify);
+            }
+        } else {
+            shortcutsGroup.writeEntry(s_tilingPresetKey, s_tilingPresetNames.value(prevPreset, u"off"_s), KConfig::Notify);
+            shortcutsGroup.writeEntry(s_tilingPresetOwnedKey, restoredOwned, KConfig::Notify);
+        }
     } else {
         shortcutsGroup.writeEntry(s_tilingPresetKey, s_tilingPresetNames.value(preset, u"off"_s), KConfig::Notify);
         if (preset != TilingPresetOff) {
@@ -2368,7 +2395,10 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
             shortcutsGroup.deleteEntry(s_tilingPresetOwnedKey, KConfig::Notify);
         }
     }
-    fusion->sync();
+    if (!fusion->sync()) {
+        addError(i18nc("@info", "Could not save the tiling shortcut preset setting."));
+        hadFailure = true;
+    }
 
     QStringList noteParts;
     if (!conflicts.isEmpty()) {
