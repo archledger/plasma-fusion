@@ -562,6 +562,8 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
     QSet<QString> failedComponents;
     QList<ParsedEntry> entries;
     QStringList failedActions;
+    QStringList skippedMultiChord;
+    QStringList rollbackFailedActions;
     int skippedUnregistered = 0;
 
     for (const QJsonValue &entryVal : shortcuts) {
@@ -600,6 +602,11 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
         const QList<int> current = kgaShortcutKeys(comp, act, &curOk, &curHasUnsupported);
         if (!curOk) {
             failedActions.append(comp + u" / "_s + act);
+            continue;
+        }
+        if (curHasUnsupported && !target.isEmpty()) {
+            // Multi-chord bindings cannot be restored losslessly on rollback; preserve them on replacement.
+            skippedMultiChord.append(comp + u" / "_s + act);
             continue;
         }
         entries.append(ParsedEntry{comp, act, current, curHasUnsupported, target});
@@ -744,6 +751,7 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
     }
 
     // Pass 1: release keys dropped by accepted entries so intra-profile transfers succeed.
+    QList<bool> releasedInPass1(entries.size(), false);
     for (qsizetype i = 0; i < entries.size(); ++i) {
         if (!accepted.at(i)) {
             continue;
@@ -759,9 +767,14 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
             }
         }
         if ((e.currentHasUnsupported && e.target.isEmpty()) || (dropsAny && kept != e.current)) {
-            if (!writeAndVerify(e.component, e.action, kept)) {
+            if (writeAndVerify(e.component, e.action, kept)) {
+                releasedInPass1[i] = true;
+            } else {
                 accepted[i] = false;
                 failedActions.append(e.component + u" / "_s + e.action);
+                if (!e.currentHasUnsupported && !writeAndVerify(e.component, e.action, e.current)) {
+                    rollbackFailedActions.append(e.component + u" / "_s + e.action);
+                }
             }
         }
     }
@@ -804,22 +817,23 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
         }
         if (lookupFailed) {
             failedActions.append(e.component + u" / "_s + e.action);
-            if (!e.current.isEmpty()) {
-                kgaSetForeignShortcutKeys(e.component, e.action, e.current);
+            if (releasedInPass1.at(i) && !writeAndVerify(e.component, e.action, e.current)) {
+                rollbackFailedActions.append(e.component + u" / "_s + e.action);
             }
             continue;
         }
         if (!conflict.isEmpty()) {
             conflictNotes.append(conflict);
-            if (!e.current.isEmpty()) {
-                kgaSetForeignShortcutKeys(e.component, e.action, e.current);
+            if (releasedInPass1.at(i) && !writeAndVerify(e.component, e.action, e.current)) {
+                rollbackFailedActions.append(e.component + u" / "_s + e.action);
             }
             continue;
         }
         if (!writeAndVerify(e.component, e.action, e.target)) {
             failedActions.append(e.component + u" / "_s + e.action);
-            if (!e.current.isEmpty()) {
-                kgaSetForeignShortcutKeys(e.component, e.action, e.current);
+            // Restore original binding even when originally empty, in case the write applied before read-back failed.
+            if (!writeAndVerify(e.component, e.action, e.current)) {
+                rollbackFailedActions.append(e.component + u" / "_s + e.action);
             }
         } else if (adoptedPreset > 0 && e.component == u"kwin"_s && e.target.size() == 1) {
             const int presetCode = parseSingleShortcutKey(tilingPresetKeyForAction(adoptedPreset, e.action));
@@ -852,8 +866,15 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int
     if (!conflictNotes.isEmpty()) {
         notes->append(i18nc("@info %1 list of shortcut conflicts", "Some shortcuts were skipped due to conflicts: %1.", conflictNotes.join(u"; "_s)));
     }
+    if (!skippedMultiChord.isEmpty()) {
+        notes->append(i18nc("@info %1 list of actions", "Some shortcuts use multi-chord bindings and were kept as-is: %1.", skippedMultiChord.join(u"; "_s)));
+    }
     if (!failedActions.isEmpty()) {
         notes->append(i18nc("@info %1 list of actions", "Some shortcuts could not be updated: %1.", failedActions.join(u"; "_s)));
+    }
+    if (!rollbackFailedActions.isEmpty()) {
+        notes->append(
+            i18nc("@info %1 list of actions", "Previous bindings could not be restored after shortcut errors: %1.", rollbackFailedActions.join(u"; "_s)));
     }
     if (skippedUnregistered > 0) {
         notes->append(i18ncp("@info",
@@ -1056,8 +1077,11 @@ QString appPairsProblem(const QJsonValue &value)
     return {};
 }
 
-QHash<QString, QString> importAppPairsSection(const QJsonArray &pairs, QStringList *notes)
+QHash<QString, QString> importAppPairsSection(const QJsonArray &pairs, QStringList *notes, int *writtenOut = nullptr)
 {
+    if (writtenOut) {
+        *writtenOut = 0;
+    }
     QHash<QString, QString> idRemap;
     if (pairs.isEmpty()) {
         return idRemap;
@@ -1197,6 +1221,9 @@ QHash<QString, QString> importAppPairsSection(const QJsonArray &pairs, QStringLi
     if (failed > 0) {
         notes->append(i18ncp("@info", "1 app pair could not be written.", "%1 app pairs could not be written.", failed));
     }
+    if (writtenOut) {
+        *writtenOut = written;
+    }
     if (written > 0) {
         const QString sycoca = QStandardPaths::findExecutable(u"kbuildsycoca6"_s);
         if (!sycoca.isEmpty()) {
@@ -1204,6 +1231,70 @@ QHash<QString, QString> importAppPairsSection(const QJsonArray &pairs, QStringLi
         }
     }
     return idRemap;
+}
+
+QJsonArray normalizeSnippetsForExport(const QString &rawJson);
+
+QJsonArray extractLegacySnippetsFromLayout(const QJsonObject &layout)
+{
+    QString bestRaw;
+    int bestRev = -1;
+    const QJsonArray panels = layout.value(u"panels"_s).toArray();
+    for (const QJsonValue &panelVal : panels) {
+        const QJsonArray widgets = panelVal.toObject().value(u"widgets"_s).toArray();
+        for (const QJsonValue &widgetVal : widgets) {
+            const QJsonObject widget = widgetVal.toObject();
+            if (widget.value(u"type"_s).toString() != u"org.plasmafusion.quicksettings"_s) {
+                continue;
+            }
+            for (const QJsonValue &cfgVal : widget.value(u"config"_s).toArray()) {
+                const QJsonObject grp = cfgVal.toObject();
+                const QJsonObject keys = grp.value(u"keys"_s).toObject();
+                const QString raw = keys.value(u"clipboardSnippets"_s).toString();
+                if (raw.isEmpty()) {
+                    continue;
+                }
+                bool okRev = false;
+                const int rev = keys.value(u"sharedRevision"_s).toString().toInt(&okRev);
+                const int rank = okRev ? std::max(0, rev) : 0;
+                if (bestRaw.isEmpty() || rank > bestRev) {
+                    bestRev = rank;
+                    bestRaw = raw;
+                }
+            }
+        }
+    }
+    return normalizeSnippetsForExport(bestRaw);
+}
+
+bool writeQuickSettingsBackupFile(const QJsonObject &snapshot, QString *pathOut)
+{
+    const QString stateDir = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + u"/plasma-fusion"_s;
+    if (!QDir().mkpath(stateDir)) {
+        return false;
+    }
+    const QString backupPath = stateDir + u"/quicksettings-backup.json"_s;
+    if (!checkWritableTarget(backupPath).isEmpty()) {
+        return false;
+    }
+    QSaveFile out(backupPath);
+    if (!out.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    constexpr QFileDevice::Permissions ownerMask = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser;
+    if (!out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) || (out.permissions() & ~ownerMask) != 0) {
+        out.cancelWriting();
+        return false;
+    }
+    const QByteArray bytes = QJsonDocument(snapshot).toJson(QJsonDocument::Indented);
+    if (out.write(bytes) < 0 || !checkWritableTarget(backupPath).isEmpty() || !out.commit()) {
+        out.cancelWriting();
+        return false;
+    }
+    if (pathOut) {
+        *pathOut = backupPath;
+    }
+    return true;
 }
 
 void stripNonPortableQuickSettingsFromLayout(QJsonObject *layout)
@@ -2158,11 +2249,17 @@ void PlasmaFusionKcm::importSettings(const QString &location)
     }
     setBusy(true);
 
-    // 1. Settings (as if set on the page, then applied).
+    // 1. Settings (as if set on the page, then applied against the saved state so unrelated pending
+    // UI edits are never silently committed).
     QStringList notes;
     int notTaken = 0;
     if (hasSettings) {
         const QJsonObject settings = file.value(u"settings"_s).toObject();
+        if (!(m_current == m_saved)) {
+            m_current = m_saved;
+            Q_EMIT stateChanged();
+            setNeedsSave(false);
+        }
         notTaken = settingsFromFile(settings, &notes);
         save();
         notTaken += applyFileDecoration(settings, &notes);
@@ -2172,11 +2269,15 @@ void PlasmaFusionKcm::importSettings(const QString &location)
     // 2. App Pairs (before panel rebuild so dock launchers resolve their desktop IDs immediately
     // and any ID remap can update dock pins in the imported layout).
     QHash<QString, QString> pairIdRemap;
+    int appPairsWritten = 0;
+    QStringList appPairNotes;
     if (hasAppPairs) {
-        pairIdRemap = importAppPairsSection(file.value(u"appPairs"_s).toArray(), &notes);
+        pairIdRemap = importAppPairsSection(file.value(u"appPairs"_s).toArray(), &appPairNotes, &appPairsWritten);
+        notes << appPairNotes;
     }
 
     // 3. Panels (when layout is present).
+    QString qsBackupPath;
     const auto partialFailureSuffix = [&]() -> QString {
         QStringList skipped;
         if (hasQuickSettings) {
@@ -2192,6 +2293,13 @@ void PlasmaFusionKcm::importSettings(const QString &location)
         if (hasSettings) {
             parts << i18nc("@info", "Settings from the file were already applied.");
         }
+        if (appPairsWritten > 0) {
+            parts << i18ncp("@info", "1 app pair was written.", "%1 app pairs were written.", appPairsWritten);
+        }
+        parts << appPairNotes;
+        if (!qsBackupPath.isEmpty()) {
+            parts << i18nc("@info %1 file path", "A backup of local Quick Settings state and snippets was kept at %1.", qsBackupPath);
+        }
         if (!skipped.isEmpty()) {
             parts << i18nc("@info %1 comma-separated section names", "Remaining sections were skipped: %1.", skipped.join(u", "_s));
         }
@@ -2202,6 +2310,7 @@ void PlasmaFusionKcm::importSettings(const QString &location)
     QJsonValue widgetsBefore;
     QJsonObject answer;
     QJsonObject preservedLocalQs;
+    QJsonArray legacySnippets;
     if (hasLayout) {
         bool ok = false;
         const QJsonObject now = widgetShortcuts(&ok);
@@ -2231,8 +2340,17 @@ void PlasmaFusionKcm::importSettings(const QString &location)
                 }
             }
         }
+        if (!preservedLocalQs.isEmpty() && !writeQuickSettingsBackupFile(preservedLocalQs, &qsBackupPath)) {
+            addError(i18nc("@info", "Local Quick Settings state could not be backed up before replacing the panels, so the panels were left unchanged.")
+                     + partialFailureSuffix());
+            setBusy(false);
+            return;
+        }
 
         QJsonObject layout = file.value(u"layout"_s).toObject();
+        if (file.value(u"version"_s).toInt() == 1 && !hasSnippets) {
+            legacySnippets = extractLegacySnippetsFromLayout(layout);
+        }
         stripNonPortableQuickSettingsFromLayout(&layout);
         if (!pairIdRemap.isEmpty()) {
             remapLayoutAppPairIds(&layout, pairIdRemap);
@@ -2265,7 +2383,19 @@ void PlasmaFusionKcm::importSettings(const QString &location)
         waitWithoutInput(1000);
         if (!preservedLocalQs.isEmpty()) {
             bool restoreOk = false;
-            evaluateShellScript(s_writeQuickSettingsBatchScript.arg(jsJsonLiteral(QJsonDocument(preservedLocalQs))), &restoreOk);
+            const QString restoreOut = evaluateShellScript(s_writeQuickSettingsBatchScript.arg(jsJsonLiteral(QJsonDocument(preservedLocalQs))), &restoreOk);
+            bool numOk = false;
+            const int updatedWidgets = restoreOut.trimmed().toInt(&numOk);
+            if (restoreOk && numOk && updatedWidgets > 0) {
+                if (!qsBackupPath.isEmpty()) {
+                    QFile::remove(qsBackupPath);
+                    qsBackupPath.clear();
+                }
+            } else {
+                notes.append(i18nc("@info %1 file path",
+                                   "Local Quick Settings state and snippets could not be restored to the new panels; a backup was kept at %1.",
+                                   qsBackupPath));
+            }
         }
         // Release shortcuts held by removed panel widgets before preflighting imported global
         // shortcuts, so a key freed by removing a destination widget is immediately available.
@@ -2290,10 +2420,11 @@ void PlasmaFusionKcm::importSettings(const QString &location)
     }
 
     // 4. Quick Settings tile layout/width & clipboard snippets (after panel rebuild so layout never clobbers them).
-    if (hasQuickSettings || hasSnippets) {
+    const bool applySnippets = hasSnippets || !legacySnippets.isEmpty();
+    if (hasQuickSettings || applySnippets) {
         const QJsonObject qsObj = hasQuickSettings ? file.value(u"quickSettings"_s).toObject() : QJsonObject();
-        const QJsonArray snArr = hasSnippets ? file.value(u"snippets"_s).toArray() : QJsonArray();
-        applyQuickSettingsAndSnippets(hasQuickSettings ? &qsObj : nullptr, hasSnippets ? &snArr : nullptr, &notes);
+        const QJsonArray snArr = hasSnippets ? file.value(u"snippets"_s).toArray() : legacySnippets;
+        applyQuickSettingsAndSnippets(hasQuickSettings ? &qsObj : nullptr, applySnippets ? &snArr : nullptr, &notes);
     }
 
     // 5. Allowlisted global shortcuts (preflighted two-pass conflict-safe import).

@@ -1366,6 +1366,75 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertEqual(ps_red.get(("PlasmaViews][Panel 2", "panelOpacity")), "1")
         self.assertEqual(ps_red.get(("PlasmaViews][Panel 5", "panelOpacity")), "1")
 
+        # 15. Legacy v1 layout snippet extraction, QS backup file kept on 0-widget restore,
+        #     and shortcut multi-chord replacement skip + empty-original Pass 2 rollback.
+        v1_layout = {
+            "version": 1,
+            "panels": [{"widgets": [{
+                "type": "org.plasmafusion.quicksettings",
+                "config": [{"group": ["General"], "keys": {
+                    "sharedRevision": "5",
+                    "lastVpnConnection": "corp-vpn",
+                    "clipboardSnippets": json.dumps([{"id": "s1", "title": "V1", "tags": ["work"], "body": "hello"}]),
+                }}],
+            }]}],
+        }
+        v1_sn = mod.extract_legacy_snippets_from_layout(v1_layout)
+        self.assertEqual(len(v1_sn), 1)
+        self.assertEqual(v1_sn[0]["body"], "hello")
+
+        def fake_eval_zero_restore(script):
+            if script == mod._WIDGETS_SCRIPT:
+                return True, '{"ids": [], "widgets": {}}'
+            if script == mod._QS_READ_SCRIPT:
+                return True, '{"found": true, "clipboardSnippets": "[{\\"id\\":\\"k1\\",\\"body\\":\\"keep\\"}]"}'
+            if 'PHASE = "remove"' in script:
+                return True, '{"removed": 1}'
+            if 'PHASE = "add"' in script:
+                return True, '{"panels": 1, "notInstalled": [], "leftOut": 0, "keys": []}'
+            return True, "0"
+
+        state_home = os.path.join(self.tmp, "state-home")
+        with mock.patch.dict(os.environ, dict(env_patch, XDG_STATE_HOME=state_home), clear=True), \
+                mock.patch.object(mod, "plasmashell_eval", side_effect=fake_eval_zero_restore), \
+                mock.patch.object(mod, "find_layout_script", return_value=os.path.join(lnf_layouts, "import-layout.js")), \
+                mock.patch.object(mod.time, "sleep"):
+            ok_zr, notes_zr = mod.import_layout(sample_layout, online=True)
+        self.assertTrue(ok_zr)
+        backup_file = os.path.join(state_home, "plasma-fusion", "quicksettings-backup.json")
+        self.assertTrue(os.path.exists(backup_file))
+        self.assertEqual(os.stat(backup_file).st_mode & 0o777, 0o600)
+        self.assertTrue(any("backup kept" in n for n in notes_zr), notes_zr)
+
+        rb_calls = []
+        rb_fail_once = [True]
+
+        def rb_get(comp, act, unsupported=None):
+            if act == "Plasma Fusion: Snap Up" and unsupported is not None:
+                unsupported.append([0x04000058, 0x04000053, 0, 0])
+                return []
+            return []
+
+        def rb_set(comp, act, codes):
+            rb_calls.append((act, list(codes)))
+            if act == "Overview" and codes == [code_b] and rb_fail_once[0]:
+                rb_fail_once[0] = False
+                return False
+            return True
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=["Overview", "Plasma Fusion: Snap Up"]), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=rb_get), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=rb_set):
+            _cnt, rb_notes = mod.import_shortcuts([
+                {"component": "kwin", "action": "Plasma Fusion: Snap Up", "keys": ["Meta+X"], "codes": [code_x]},
+                {"component": "kwin", "action": "Overview", "keys": ["Meta+B"], "codes": [code_b]},
+            ], dry_run=False, online=True)
+        self.assertTrue(any("multi-chord binding kept" in n for n in rb_notes), rb_notes)
+        self.assertEqual(rb_calls, [("Overview", [code_b]), ("Overview", [])])
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),

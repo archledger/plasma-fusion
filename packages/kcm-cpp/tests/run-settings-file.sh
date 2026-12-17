@@ -438,6 +438,9 @@ import json, sys
 s = json.load(open(sys.argv[1]))
 assert s["components"]["kwin"]["Overview"] == [[268435521, 0, 0, 0]], s
 PY' "$work/kga-conflict.json"
+check "v2 shortcut conflict names external holder and skips writing Overview" bash -c '
+  grep -qF "org.example.other / HoldMetaB" "$0" && ! grep -q "kglobalaccel setForeignShortcutKeys kwin Overview" "$1"
+' "$work/v2-sc-conflict.log" "$work/calls.log"
 
 # v2 appPair id remap updates plain and activity-scoped dock launchers when local pair uses a different desktop id.
 cat >"$work/v2-pair-remap.json" <<'JSON'

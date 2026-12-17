@@ -2441,6 +2441,9 @@ def import_shortcuts(entries, dry_run=False, online=None, adopted_preset=None):
         if cur is None:
             notes.append(f"skipped {comp} / {action}: could not read current binding")
             continue
+        if cur_has_unsupported and target:
+            notes.append(f"skipped {comp} / {action}: multi-chord binding kept as-is")
+            continue
         registered_entries.append((comp, action, cur, cur_has_unsupported, target))
 
     accepted = []
@@ -2522,6 +2525,7 @@ def import_shortcuts(entries, dry_run=False, online=None, adopted_preset=None):
 
     # Pass 1: release keys from accepted entries whose new binding removes currently held keys,
     # or explicitly unbinds an action currently holding unsupported/multi-chord keys.
+    released_in_pass1 = [False] * len(registered_entries)
     for idx, (comp, action, cur, cur_has_unsupported, target) in enumerate(registered_entries):
         if not accepted[idx]:
             continue
@@ -2530,12 +2534,15 @@ def import_shortcuts(entries, dry_run=False, online=None, adopted_preset=None):
             kept = [c for c in cur if c in target]
             if (cur_has_unsupported and not target) or kept != cur:
                 if set_keys(comp, action, kept):
+                    released_in_pass1[idx] = True
                     if sorted(kept) == sorted(target):
                         applied += 1
                         accepted[idx] = False
                 else:
                     accepted[idx] = False
                     notes.append(f"failed to update shortcut {comp} / {action}")
+                    if not dry_run and not cur_has_unsupported and not set_keys(comp, action, cur):
+                        notes.append(f"failed to restore previous shortcut for {comp} / {action}")
 
     # Pass 2: apply target keys for accepted entries, restoring original keys on unexpected failure.
     adopted_preset_actions = []
@@ -2560,8 +2567,8 @@ def import_shortcuts(entries, dry_run=False, online=None, adopted_preset=None):
                     break
             if conflict:
                 notes.append(f"skipped {comp} / {action}: {conflict}")
-                if cur:
-                    set_keys(comp, action, cur)
+                if released_in_pass1[idx] and not set_keys(comp, action, cur):
+                    notes.append(f"failed to restore previous shortcut for {comp} / {action}")
                 continue
         if set_keys(comp, action, target):
             applied += 1
@@ -2571,8 +2578,8 @@ def import_shortcuts(entries, dry_run=False, online=None, adopted_preset=None):
                     adopted_preset_actions.append(action)
         else:
             notes.append(f"failed to set shortcut {comp} / {action}")
-            if not dry_run and cur:
-                set_keys(comp, action, cur)
+            if not dry_run and not set_keys(comp, action, cur):
+                notes.append(f"failed to restore previous shortcut for {comp} / {action}")
 
     if not dry_run and adopted_preset_actions:
         rec_preset, rec_owned = read_recorded_tiling_preset()
@@ -2633,6 +2640,40 @@ def _layout_has_reserved_keys(config, is_panel):
 NON_PORTABLE_QS_LAYOUT_KEYS = frozenset({
     "lastVpnConnection", "lockedA2dpDevices", "airplaneRestore", "clipboardSnippets",
 })
+
+
+def extract_legacy_snippets_from_layout(layout):
+    """Extract and validate legacy clipboardSnippets from a v1 layout before stripping."""
+    if not isinstance(layout, dict):
+        return []
+    best_raw = ""
+    best_rev = -1
+    for panel in layout.get("panels") or []:
+        for widget in panel.get("widgets") or []:
+            if widget.get("type") != "org.plasmafusion.quicksettings":
+                continue
+            for grp in widget.get("config") or []:
+                keys = grp.get("keys")
+                if not isinstance(keys, dict):
+                    continue
+                raw = keys.get("clipboardSnippets")
+                if not isinstance(raw, str) or not raw:
+                    continue
+                rev = max(0, parse_int(keys.get("sharedRevision"), 0))
+                if not best_raw or rev > best_rev:
+                    best_rev = rev
+                    best_raw = raw
+    return normalize_snippets_for_export(best_raw)
+
+
+def _write_qs_backup_file(snapshot):
+    state_base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    state_dir = os.path.join(state_base, "plasma-fusion")
+    os.makedirs(state_dir, exist_ok=True)
+    backup_path = os.path.join(state_dir, "quicksettings-backup.json")
+    payload = (json.dumps(snapshot, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    atomic_write_bytes(backup_path, payload, mode=0o600)
+    return backup_path
 
 
 def strip_non_portable_qs_from_layout(layout):
@@ -2846,6 +2887,12 @@ def import_layout(layout, dry_run=False, online=None, preserve_local_snippets=Tr
             sn_val = qs_snap.get("clipboardSnippets")
             if isinstance(sn_val, str) and sn_val:
                 preserved_qs["clipboardSnippets"] = sn_val
+    qs_backup_path = None
+    if preserved_qs:
+        try:
+            qs_backup_path = _write_qs_backup_file(preserved_qs)
+        except (ValueError, OSError) as exc:
+            return False, [f"could not back up local Quick Settings state before replacing layout ({exc}); panels left unchanged"]
     try:
         with open(script_path, "rb") as f:
             import_script = f.read(MAX_FILE_SIZE).decode("utf-8")
@@ -2867,10 +2914,20 @@ def import_layout(layout, dry_run=False, online=None, preserve_local_snippets=Tr
     except ValueError:
         answer = {}
     if not ok or not isinstance(answer.get("panels"), (int, float)):
-        return False, [f"panels could not be added: {answer.get('error', add_out)}"]
-    if preserved_qs:
-        plasmashell_eval(_build_qs_apply_script(preserved_qs))
+        extra = f" (local Quick Settings backup kept at {qs_backup_path})" if qs_backup_path else ""
+        return False, [f"panels could not be added: {answer.get('error', add_out)}{extra}"]
     notes = []
+    if preserved_qs:
+        ok_rest, rest_out = plasmashell_eval(_build_qs_apply_script(preserved_qs))
+        rest_cnt = parse_int(rest_out, 0) if ok_rest else 0
+        if ok_rest and rest_cnt > 0:
+            if qs_backup_path:
+                try:
+                    os.unlink(qs_backup_path)
+                except OSError:
+                    pass
+        else:
+            notes.append(f"local Quick Settings state/snippets could not be restored to new panels; backup kept at {qs_backup_path}")
     not_installed = answer.get("notInstalled") or []
     if not_installed:
         notes.append("widgets not installed were left out: " + ", ".join(str(x) for x in not_installed))
@@ -4672,7 +4729,12 @@ def cmd_import(argv):
     will_import_shortcuts = "shortcuts" in selected and "shortcuts" in doc
     pending_widget_keys = []
     exit_code = 0
+    legacy_sn = None
     if "layout" in selected and "layout" in doc:
+        if doc.get("version") == 1 and "snippets" not in doc:
+            extracted_sn = extract_legacy_snippets_from_layout(doc["layout"])
+            if extracted_sn:
+                legacy_sn = extracted_sn
         layout_doc = remap_layout_app_pair_ids(doc["layout"], pair_id_remap) if pair_id_remap else doc["layout"]
         # Always preserve local snippets across layout replacement until a confirmed snippets write replaces them.
         ok, notes = import_layout(
@@ -4690,7 +4752,7 @@ def cmd_import(argv):
         print(f"{prefix}layout: {'would replace panels' if dry_run else ('applied' if ok else 'skipped')}")
 
     qs_in = doc.get("quickSettings") if "quickSettings" in selected and "quickSettings" in doc else None
-    sn_in = doc.get("snippets") if "snippets" in selected and "snippets" in doc else None
+    sn_in = doc.get("snippets") if "snippets" in selected and "snippets" in doc else legacy_sn
     if qs_in is not None or sn_in is not None:
         count, notes = import_quick_settings_and_snippets(qs_in, sn_in, dry_run=dry_run, online=shell_up)
         all_notes.extend(notes)
