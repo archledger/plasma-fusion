@@ -109,6 +109,9 @@ jobs:
       - name: Lint self-tests
         run: tools/checks/tests/run.sh
 
+      - name: Documentation drift, link, packaging-label, and leak guard
+        run: python3 tools/checks/docs-lint.py
+
       - name: Performance timing oracle unit tests
         run: |
           python3 -m unittest discover -s tools/tests/perf/tests

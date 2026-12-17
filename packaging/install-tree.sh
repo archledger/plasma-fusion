@@ -190,10 +190,33 @@ done | LC_ALL=C sort >"$dest/plasma-fusion/items.txt"
 # The command (setup, update, status, restore, drop-user-copy).
 install -Dm 0755 tools/plasma-fusion "$DESTDIR$PREFIX/bin/plasma-fusion"
 
-# Documentation.
-mkdir -p "$dest/plasma-fusion/docs/parts"
-install -m 0644 README.md docs/PLAN.md "$dest/plasma-fusion/docs/"
+# Documentation: install the offline handbook and its referenced guides, policies, and signing
+# keys under share/plasma-fusion/docs/ so relative links in INDEX.md, user/*.md, and security/*.md
+# resolve locally without escaping the installed documentation tree.
+mkdir -p "$dest/plasma-fusion/docs"/{parts,user,security,adr,design,po}
+install -m 0644 README.md AGENTS.md CHANGELOG.md CODE_OF_CONDUCT.md CONTRIBUTING.md GOVERNANCE.md \
+  SECURITY.md "$dest/plasma-fusion/docs/"
+for f in docs/*.md; do
+  [ "${f##*/}" = README.md ] && continue
+  install -m 0644 "$f" "$dest/plasma-fusion/docs/"
+done
+install -m 0644 docs/README.md "$dest/plasma-fusion/docs/INDEX.md"
+install -m 0644 docs/user/*.md "$dest/plasma-fusion/docs/user/"
 install -m 0644 docs/parts/*.md "$dest/plasma-fusion/docs/parts/"
+install -m 0644 docs/security/*.md .github/release-signing-key.asc .github/arch-repo-signing-key.asc \
+  "$dest/plasma-fusion/docs/security/"
+install -m 0644 docs/adr/*.md "$dest/plasma-fusion/docs/adr/"
+install -m 0644 design/README.md "$dest/plasma-fusion/docs/design/"
+install -m 0644 po/README.md "$dest/plasma-fusion/docs/po/"
+# Adjust repo-root relative links in the installed handbook copies so every target resolves offline.
+replace "$dest/plasma-fusion/docs/INDEX.md" "](../" "]("
+replace "$dest/plasma-fusion/docs/user/FAQ.md" "](../../po/README.md)" "](../po/README.md)"
+replace "$dest/plasma-fusion/docs/user/SETUP.md" "](../../.github/release-signing-key.asc)" \
+  "](../security/release-signing-key.asc)"
+replace "$dest/plasma-fusion/docs/security/VERIFY.md" "](../../.github/" "]("
+replace "$dest/plasma-fusion/docs/ARCHITECTURE.md" "](../design/README.md)" "](design/README.md)"
+replace "$dest/plasma-fusion/docs/SECURITY-ASSURANCE.md" "](../" "]("
+replace "$dest/plasma-fusion/docs/changelog-archive.md" "](../CHANGELOG.md)" "](CHANGELOG.md)"
 
 # Plain permissions everywhere (links keep theirs), executable scripts only in tools/ and libexec.
 find "$dest" -type d -exec chmod 0755 {} +
