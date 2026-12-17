@@ -77,12 +77,13 @@ exit 0
 EOF
 chmod +x "$tmp/bin/id" "$tmp/bin/head"
 mark=$tmp/poison.log
-PATH="$tmp/bin:$PATH" POISON_MARK="$mark" bash "$helper" get >/dev/null 2>&1 || true
+poison_path="$tmp/bin:/nix/store/fake/../../..$tmp/bin:$PATH"
+PATH="$poison_path" POISON_MARK="$mark" bash "$helper" get >/dev/null 2>&1 || true
 if [ "$root" = 0 ]; then
   for cmd in "set 80" "clear" "apply"; do
     rc=0
     # shellcheck disable=SC2086
-    PATH="$tmp/bin:$PATH" POISON_MARK="$mark" bash "$helper" $cmd >/dev/null 2>&1 || rc=$?
+    PATH="$poison_path" POISON_MARK="$mark" bash "$helper" $cmd >/dev/null 2>&1 || rc=$?
     if [ "$rc" != 77 ]; then
       echo "args_test: poisoned PATH '$cmd' exited $rc, expected 77" >&2
       fail=1
