@@ -130,13 +130,13 @@ Description: KWin libraries — the Plasma Fusion fork
 
 Package: plasma-fusion-full
 Architecture: all
-Depends: plasma-fusion (= 0.10.0-1),
-         plasma-fusion-decoration (= 0.10.0-1),
-         plasma-fusion-settings (= 0.10.0-1),
-         plasma-fusion-navigation (= 0.10.0-1),
-         plasma-fusion-quicklook (= 0.10.0-1),
-         plasma-fusion-copytext (= 0.10.0-1),
-         plasma-fusion-style (= 0.10.0-1),
+Depends: plasma-fusion (= 0.11.0-1),
+         plasma-fusion-decoration (= 0.11.0-1),
+         plasma-fusion-settings (= 0.11.0-1),
+         plasma-fusion-navigation (= 0.11.0-1),
+         plasma-fusion-quicklook (= 0.11.0-1),
+         plasma-fusion-copytext (= 0.11.0-1),
+         plasma-fusion-style (= 0.11.0-1),
          kwin-fusion (= ${binary:Version}),
          ${misc:Depends},
 Description: The Plasma Fusion full profile: the desktop with the pinned KWin fork

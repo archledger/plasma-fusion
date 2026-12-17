@@ -29,7 +29,7 @@
 # pass the bcond, so enabling the stock repository never offers a KWin replacement (the stock
 # Copr project and the full project are separate). The pin moves only through a release.
 %bcond full 0
-%global kwin_full_pin 6.8.4-1.fc44.pf1
+%global kwin_full_pin 6.8.4-3.fc44.pf2
 %global build_full 0
 # The full profile's own project builds --with full; anything else never emits the metapackage.
 # Inside a full build the pin must be set and must target this Fedora release - a wrong-series
@@ -56,7 +56,7 @@
 %endif
 
 Name:           plasma-fusion
-Version:        0.10.0
+Version:        0.11.0
 Release:        1%{?dist}
 Summary:        Plasma Fusion desktop for KDE Plasma 6 (themes, widgets, icons, fonts)
 
@@ -774,6 +774,21 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %endif
 
 %changelog
+* Thu Dec 17 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.11.0-1
+- Clipboard & Snippets 2.0 (Snippets tab, offline date/time tokens, plain-text
+  strip shortcut Ctrl+Meta+Alt+V, Alt+1..9 quick-pick) and Launcher 2.0
+  (category tabs, local KRunner providers, Quick Keys, OS toggles, GPU launch)
+- Quick Settings daily ergonomics: configurable popup width (356-560 px) with
+  KCM mirror, Bluetooth A2DP lock and codec badge, VPN/WireGuard and Tailscale
+  drawer, Airplane Mode, Accessibility/Bedside Grayscale drawer, Force Tablet
+  Mode and manual OSK, UPower battery telemetry, and persistent charge limits
+- Quick Look archive listing (libarchive), offline Markdown, and CSV/TSV tables;
+  CopyText overlay mode strip with Pin-to-Screen, OKLCH color picker, in-process
+  ZXing QR/barcode decoding, and persistent OCR language selection
+- Login safe-mode ABI gating for plasma-fusion-decoration, v2 JSON profile
+  export/import CLI and KCM support, guided dynamic-tiling shortcut presets, and
+  Fedora 44 full-profile KWin pin advance to 6.8.4-3.fc44.pf2 (v6.8.4-pf2)
+
 * Tue Dec 15 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.10.0-1
 - Full profile on Arch Linux from its signed pacman repository, with
   install.sh --full, update, --full-restore and full-Arch uninstall

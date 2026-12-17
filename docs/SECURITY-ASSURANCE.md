@@ -3,7 +3,7 @@
 Why Plasma Fusion's security requirements are met, and where they are not yet. It covers what
 users can and cannot expect, the threat model, the trust boundaries, the secure design principles
 applied, the common weaknesses countered, input validation, and hardening. The claims point to
-the files that show them. Updated 2026-12-16 for release `0.10.0`; report problems as
+the files that show them. Updated 2026-12-17 for release `0.11.0`; report problems as
 [`SECURITY.md`](../SECURITY.md) says.
 
 For release verification commands, see [`security/VERIFY.md`](security/VERIFY.md). For a 30-minute

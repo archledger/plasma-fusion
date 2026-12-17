@@ -1,3 +1,18 @@
+plasma-fusion (0.11.0-1) unstable; urgency=medium
+
+  * Clipboard & Snippets 2.0, Launcher 2.0, and Quick Settings daily
+    ergonomics (configurable popup width, Bluetooth A2DP lock, VPN and
+    Tailscale drawer, Accessibility/Grayscale, UPower telemetry, and
+    reboot-persistent battery charge limits).
+  * Quick Look archive listing, offline Markdown, and CSV/TSV table
+    viewers; CopyText Pin-to-Screen, OKLCH freeze-zoom color picker,
+    QR/barcode decoding, and OCR language selector.
+  * Login safe-mode ABI coverage for plasma-fusion-decoration, v2 JSON
+    profile export/import CLI and KCM support, and guided dynamic-tiling
+    shortcut presets.
+
+ -- Wisbendji Fimerlus <archledger236@gmail.com>  Thu, 17 Dec 2026 19:30:00 +0000
+
 plasma-fusion (0.10.0-1) unstable; urgency=medium
 
   * Full profile on Arch Linux from its signed pacman repository, with

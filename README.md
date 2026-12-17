@@ -171,7 +171,7 @@ isolated GPG keyring, inspect the script, and preview the plan before running:
 ```bash
 (
   set -euo pipefail
-  v=v0.10.0
+  v=v0.11.0
   fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
   base="https://github.com/archledger/plasma-fusion/releases/download/$v"
   raw="https://raw.githubusercontent.com/archledger/plasma-fusion/$v"
