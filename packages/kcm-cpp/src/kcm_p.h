@@ -109,7 +109,7 @@ QString formatSingleShortcutKey(int combinedKey);
 
 bool kgaAvailable();
 QStringList kgaComponentShortcutNames(const QString &component, bool *ok = nullptr);
-QList<int> kgaShortcutKeys(const QString &component, const QString &action, bool *ok = nullptr);
+QList<int> kgaShortcutKeys(const QString &component, const QString &action, bool *ok = nullptr, bool *hasUnsupported = nullptr);
 bool kgaSetForeignShortcutKeys(const QString &component, const QString &action, const QList<int> &keys);
 QList<ShortcutHolder> kgaGlobalShortcutsByKey(int combinedKey, bool *ok = nullptr);
 

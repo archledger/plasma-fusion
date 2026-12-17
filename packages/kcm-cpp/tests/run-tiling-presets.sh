@@ -57,9 +57,11 @@ session() {
   local mock=$!
   for _ in $(seq 300); do grep -q ready "$work/mock-session.out" 2>/dev/null && break; sleep 0.1; done
   check "stand-in session ready ($name)" grep -q ready "$work/mock-session.out"
+  local rc=0
   printf '%s\n' waitshell "wait 150" "$@" "get tilingShortcutPreset" "get dynamicTilingAvailable" "get tilingShortcutNote" "get errorText" \
-    | timeout 120 "$kcmctl" >"$work/$name.log" 2>&1
+    | timeout 120 "$kcmctl" >"$work/$name.log" 2>&1 || rc=$?
   kill "$mock" 2>/dev/null; wait "$mock" 2>/dev/null
+  check "kcmctl exited cleanly ($name)" test "$rc" -eq 0
 }
 
 val() { sed -n "s/^kcmctl: $2=//p" "$work/$1.log" | tail -1; }
@@ -170,7 +172,32 @@ check "partial KWin (6 actions): binds registered actions without error" bash -c
 check "  Tile Focus Next bound to Meta+Shift+J (0x1200004a = 301989962)" test "$(kga_get "$work/kga-partial.json" kwin "Plasma Fusion: Tile Focus Next")" = "301989962"
 check "  tilingShortcutNote notes 2 unregistered actions skipped" grep -qF "Skipped 2 actions not registered in this KWin." "$work/partial-vim.log"
 
-# 7. External plasmafusionrc [Shortcuts] change triggers watched reload, and defaults resets to 0.
+# 7. Pre-existing user bindings matching vim stay unowned (explicit empty TilingPresetOwned) and survive revert to off.
+export XDG_CONFIG_HOME=$work/cfg-prebound
+mkdir -p "$XDG_CONFIG_HOME"
+cat >"$work/kga-prebound.json" <<'JSON'
+{"components": {
+  "kwin": {
+    "Plasma Fusion: Tile Workspace": [[301989920, 0, 0, 0]],
+    "Plasma Fusion: Use Master/Stack Layout": [[402653261, 0, 0, 0]],
+    "Plasma Fusion: Use Dwindle Layout": [[402653252, 0, 0, 0]],
+    "Plasma Fusion: Toggle Master Column Width": [[469762124, 0, 0, 0]],
+    "Plasma Fusion: Promote Window to Master": [[318767108, 0, 0, 0]],
+    "Plasma Fusion: Tile Focus Master": [[301989960, 0, 0, 0]],
+    "Plasma Fusion: Tile Focus Next": [[301989962, 0, 0, 0]],
+    "Plasma Fusion: Tile Focus Previous": [[301989963, 0, 0, 0]]
+  }
+}}
+JSON
+session prebound-vim "$work/kga-prebound.json" "set tilingShortcutPreset 1" save
+check "pre-existing vim keys: plasmafusionrc records explicit empty TilingPresetOwned=" \
+  grep -qxF 'TilingPresetOwned=' "$XDG_CONFIG_HOME/plasmafusionrc"
+session prebound-off "$work/kga-prebound.json" "set tilingShortcutPreset 0" save
+check "pre-existing vim keys: revert to Off preserves user-created Tile Workspace binding" \
+  test "$(kga_get "$work/kga-prebound.json" kwin "Plasma Fusion: Tile Workspace")" = "301989920"
+
+# 8. External plasmafusionrc [Shortcuts] change triggers watched reload, and defaults resets to 0.
+export XDG_CONFIG_HOME=$work/cfg-partial
 session watched-reload "$work/kga-partial.json" \
   "sh plasma-fusion-config-write --file plasmafusionrc --group Shortcuts --key TilingPreset arrows" \
   "wait 900" "get tilingShortcutPreset" defaults

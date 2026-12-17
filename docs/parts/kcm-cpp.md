@@ -778,13 +778,18 @@ and shared with `plasma-fusion export` / `plasma-fusion import` in `tools/device
   CLI exports; KCM import skips panel replacement cleanly when absent, while v1 still requires both
   `settings` and `layout`).
 - `shortcuts`: allowlisted Plasma Fusion-managed `(component, action)` global shortcuts (excludes
-  internal IPC and probe actions; never exports or writes `.desktop` `Exec=`), imported in two
-  passes with `globalShortcutsByKey` conflict detection and 4-int zero-padded `(ai)` D-Bus calls.
-- `appPairs`: up to 64 `{left, right, share}` entries (`^[A-Za-z0-9._-]+\.desktop$`, `left != right`,
-  share snapped to `0.3333` / `0.5` / `0.6667`) backed by
-  `$XDG_DATA_HOME/applications/org.plasmafusion.pair-*.desktop`. Symlinks are skipped on export;
-  import rejects extra keys (`Exec`, `Name`, `Icon`) and generates `.desktop` files atomically
-  pinned to the resolved installed `plasma-fusion-app-pair` helper path.
+  internal IPC and probe actions; never exports or writes `.desktop` `Exec=`, and omits actions
+  whose bindings cannot be represented losslessly rather than exporting them as unbound),
+  preflighted to a fixed point and imported in two passes with `globalShortcutsByKey` conflict
+  detection so conflicted entries keep their existing keys and 4-int zero-padded `(ai)` D-Bus calls.
+- `appPairs`: up to 64 `{id?, left, right, share}` entries (`id` optional
+  `^org\.plasmafusion\.pair-[0-9A-Za-z]{1,64}\.desktop$`, `left`/`right`
+  `^[A-Za-z0-9._-]+\.desktop$`, `left != right`, share snapped to `0.3333` / `0.5` / `0.6667`)
+  backed by `$XDG_DATA_HOME/applications/org.plasmafusion.pair-*.desktop`. Export preserves the
+  pair desktop `id` so dock launcher pins migrate intact (remapping layout references when an
+  existing local pair uses another ID); symlinks are skipped on export, and import rejects extra
+  keys (`Exec`, `Name`, `Icon`) and generates `.desktop` files atomically pinned to the resolved
+  installed `plasma-fusion-app-pair` helper path.
 - `quickSettings`: `{tileOrder, hiddenTiles, addedTiles, popupWidth}` allowlisted against the 15
   tile IDs in `tiles.js` and `popupWidth` `356`–`560`, synchronized across all
   `org.plasmafusion.quicksettings` widgets with a monotonic `sharedRevision` bump. Never exports or
@@ -798,9 +803,10 @@ Export writes atomically (`QSaveFile`, mode `0600`) and refuses symlinks and non
 
 Import first reads the whole file via `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`, refusing
 symlinks, FIFOs, devices, directories, and files over 8 MiB, and validates every section present
-before mutating any state. Import applies sections in dependency order (`settings` → `layout` →
-`quickSettings` & `snippets` → `shortcuts` → `appPairs`) so panel replacement never clobbers
-imported Quick Settings tile state or snippets. One that is not
+before mutating any state. Import applies sections in dependency order (`settings` → `appPairs` →
+`layout` → `quickSettings` & `snippets` → `shortcuts`) so migrated app-pair desktop files exist
+(and any remapped IDs are rewritten) before dock panels are rebuilt, and panel replacement never
+clobbers imported Quick Settings tile state or snippets. One that is not
 JSON, not of this format or version (1 or 2), with invalid v2 sections, or with a panel or widget that is not
 complete is refused with the reason, and nothing changes. Complete means every value `import-layout.js` gives the new panel as plasma-workspace
 6.7.5's `Panel` takes it (the old panels are gone before the new ones are made): a whole screen

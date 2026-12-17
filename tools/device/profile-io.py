@@ -171,7 +171,7 @@ SNIPPET_FALLBACK_TITLE_LENGTH = 48
 # Exact rules from packages/apppairs/plasma-fusion-app-pair.
 APP_PAIRS_MAX = 64
 APP_ID_RE = re.compile(r"^[A-Za-z0-9._-]+\.desktop$")
-PAIR_FILE_RE = re.compile(r"^org\.plasmafusion\.pair-[0-9A-Za-z]+\.desktop$")
+PAIR_FILE_RE = re.compile(r"^org\.plasmafusion\.pair-[0-9A-Za-z]{1,64}\.desktop$")
 
 # Layout reserved keys (matches export-layout.js and settingsfile.cpp).
 LAYOUT_SKIP = frozenset({
@@ -205,11 +205,13 @@ ALL_SECTIONS = ("settings", "layout", "shortcuts", "appPairs", "quickSettings", 
 
 # Qt 6 keyboard modifiers and key codes (matching QKeySequence::PortableText).
 QT_MOD_MASK = 0xFE000000
+QT_KNOWN_MOD_MASK = 0x3E000000
 QT_MODS_ORDER = (
     (0x10000000, "Meta"),
     (0x04000000, "Ctrl"),
     (0x08000000, "Alt"),
     (0x02000000, "Shift"),
+    (0x20000000, "Num"),
 )
 QT_MOD_BY_NAME = {
     "meta": 0x10000000,
@@ -217,6 +219,7 @@ QT_MOD_BY_NAME = {
     "control": 0x04000000,
     "alt": 0x08000000,
     "shift": 0x02000000,
+    "num": 0x20000000,
 }
 QT_KEY_TO_NAME = {
     0x01000000: "Esc",
@@ -229,6 +232,8 @@ QT_KEY_TO_NAME = {
     0x01000007: "Del",
     0x01000008: "Pause",
     0x01000009: "Print",
+    0x0100000A: "SysReq",
+    0x0100000B: "Clear",
     0x01000010: "Home",
     0x01000011: "End",
     0x01000012: "Left",
@@ -237,11 +242,62 @@ QT_KEY_TO_NAME = {
     0x01000015: "Down",
     0x01000016: "PgUp",
     0x01000017: "PgDown",
+    0x01000024: "CapsLock",
+    0x01000025: "NumLock",
+    0x01000026: "ScrollLock",
+    0x01000055: "Menu",
+    0x01000058: "Help",
+    0x01000061: "Back",
+    0x01000062: "Forward",
+    0x01000063: "Stop",
+    0x01000064: "Refresh",
+    0x01000070: "Volume Down",
+    0x01000071: "Volume Mute",
+    0x01000072: "Volume Up",
+    0x01000080: "Media Play",
+    0x01000081: "Media Stop",
+    0x01000082: "Media Previous",
+    0x01000083: "Media Next",
+    0x01000084: "Media Record",
+    0x01000085: "Media Pause",
+    0x01000086: "Toggle Media Play/Pause",
+    0x01000090: "Home Page",
+    0x01000091: "Favorites",
     0x01000092: "Search",
+    0x01000093: "Standby",
+    0x01000094: "Open URL",
+    0x010000A0: "Launch Mail",
+    0x010000A1: "Launch Media",
+    0x010000B2: "Monitor Brightness Up",
+    0x010000B3: "Monitor Brightness Down",
+    0x010000B4: "Keyboard Light On/Off",
+    0x010000B5: "Keyboard Brightness Up",
+    0x010000B6: "Keyboard Brightness Down",
+    0x010000B7: "Power Off",
+    0x010000B8: "Wake Up",
+    0x010000B9: "Eject",
+    0x010000BA: "Screensaver",
+    0x010000BB: "WWW",
+    0x010000CB: "Calculator",
+    0x010000CF: "Copy",
+    0x010000D0: "Cut",
+    0x010000E2: "Paste",
+    0x010000F6: "Zoom In",
+    0x010000F7: "Zoom Out",
+    0x01000108: "Hibernate",
+    0x0100010C: "Suspend",
+    0x01000123: "Undo",
+    0x01000124: "Redo",
+    0x01010000: "Select",
+    0x01020004: "Sleep",
     0x20: "Space",
 }
 for _fn in range(1, 36):
     QT_KEY_TO_NAME[0x01000030 + _fn - 1] = f"F{_fn}"
+for _ln in range(10):
+    QT_KEY_TO_NAME[0x010000A2 + _ln] = f"Launch ({_ln})"
+for _idx, _ch in enumerate("ABCDEF"):
+    QT_KEY_TO_NAME[0x010000AC + _idx] = f"Launch ({_ch})"
 
 QT_NAME_TO_KEY = {name.lower(): code for code, name in QT_KEY_TO_NAME.items()}
 QT_NAME_TO_KEY.update({
@@ -418,7 +474,8 @@ def parse_key_sequence(text):
     s = text.strip()
     if not s or any(ord(c) < 0x20 or ord(c) == 0x7F for c in s):
         return None
-    if "," in s and s != ",":
+    # Allow single comma key ("," or "Ctrl+,") while rejecting multi-chord sequences ("Ctrl+A, B").
+    if "," in s and not (s == "," or s.endswith("+,")):
         return None
     # Handle trailing literal '+' (e.g. "Meta++").
     if s.endswith("++"):
@@ -449,6 +506,8 @@ def parse_key_sequence(text):
 def format_key_sequence(code):
     """Format a Qt combined key int into canonical QKeySequence::PortableText."""
     if not isinstance(code, int) or isinstance(code, bool) or code <= 0:
+        return ""
+    if (code & QT_MOD_MASK) & ~QT_KNOWN_MOD_MASK:
         return ""
     parts = [name for mask, name in QT_MODS_ORDER if code & mask]
     key = code & ~QT_MOD_MASK
@@ -525,7 +584,7 @@ def kga_component_shortcut_names(component):
     return list(names) if isinstance(names, list) else None
 
 
-def kga_shortcut_keys(component, action):
+def kga_shortcut_keys(component, action, unsupported=None):
     """Return list of Qt combined int key codes for (component, action), or None on D-Bus failure."""
     ok, data = run_busctl(
         ["call", "org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel",
@@ -542,22 +601,36 @@ def kga_shortcut_keys(component, action):
         # busctl json represents (ai) as [[k0, k1, k2, k3]] or [k0, k1, k2, k3] depending on version.
         codes = item[0] if (isinstance(item, list) and len(item) == 1 and isinstance(item[0], list)) else item
         if isinstance(codes, list) and codes:
+            if any(isinstance(k, int) and k > 0 for k in codes[1:]):
+                if unsupported is not None:
+                    unsupported.append(codes)
+                continue
             first = codes[0]
             if isinstance(first, int) and first > 0 and first not in out:
                 out.append(first)
     return out
 
 
-def kga_set_foreign_shortcut_keys(component, action, codes):
-    """Set global shortcut keys using 4-int zero-padded (ai) structures."""
+def kga_set_foreign_shortcut_keys(component, action, codes, verify=True):
+    """Set global shortcut keys using 4-int zero-padded (ai) structures and confirm write."""
+    expected = [int(c) for c in codes if isinstance(c, int) and c > 0]
     args = [
         "call", "org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel",
-        "setForeignShortcutKeys", "asa(ai)", "4", component, action, "", "", str(len(codes)),
+        "setForeignShortcutKeys", "asa(ai)", "4", component, action, "", "", str(len(expected)),
     ]
-    for code in codes:
-        args.extend(["4", str(int(code)), "0", "0", "0"])
+    for code in expected:
+        args.extend(["4", str(code), "0", "0", "0"])
     ok, _ = run_busctl(args, expect_json=False)
-    return ok
+    if not ok:
+        return False
+    if not verify:
+        return True
+    names = kga_component_shortcut_names(component)
+    if names is None or action not in names:
+        return False
+    unsupported = []
+    after = kga_shortcut_keys(component, action, unsupported=unsupported)
+    return after is not None and not unsupported and sorted(after) == sorted(expected)
 
 
 def kga_global_shortcuts_by_key(code):
@@ -589,7 +662,49 @@ def kga_unregister(component, action):
     return ok
 
 
+def _plasmashell_eval_gio(script, timeout=25):
+    """Invoke org.kde.PlasmaShell.evaluateScript in-process over GDBus (avoids Linux MAX_ARG_STRLEN)."""
+    try:
+        from gi.repository import Gio, GLib
+    except ImportError:
+        return None
+    try:
+        addr = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+        if addr:
+            conn = Gio.DBusConnection.new_for_address_sync(
+                addr,
+                Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+                None,
+                None,
+            )
+        else:
+            conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        res = conn.call_sync(
+            "org.kde.plasmashell",
+            "/PlasmaShell",
+            "org.kde.PlasmaShell",
+            "evaluateScript",
+            GLib.Variant("(s)", (script,)),
+            GLib.VariantType("(s)"),
+            Gio.DBusCallFlags.NONE,
+            int(timeout * 1000),
+            None,
+        )
+        (text,) = res.unpack()
+        lines = [ln.strip() for ln in str(text).strip().splitlines() if ln.strip()]
+        return True, (lines[-1] if lines else "")
+    except Exception as exc:
+        return False, str(exc)
+
+
 def plasmashell_eval(script, timeout=25):
+    if not has_session_bus():
+        return False, "no D-Bus session bus"
+    gio_res = _plasmashell_eval_gio(script, timeout=timeout)
+    if gio_res is not None:
+        return gio_res
+    if len(script.encode("utf-8")) > 100_000:
+        return False, "script exceeds process argument limit without python3-gobject"
     ok, data = run_busctl(
         ["call", "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript", "s", script],
         expect_json=True,
@@ -610,6 +725,65 @@ def js_json_literal(obj):
 
 # ---------- KConfig read / write helpers ----------
 
+def _kconfig_unescape(text):
+    """Decode KConfigIniBackend escapes (\\s, \\t, \\n, \\r, \\\\, \\xHH) once."""
+    if "\\" not in text:
+        return text
+    out = bytearray()
+    raw = text.encode("utf-8")
+    i = 0
+    n = len(raw)
+    while i < n:
+        if raw[i] == 0x5C and i + 1 < n:
+            nxt = raw[i + 1]
+            if nxt == ord("s"):
+                out.append(0x20)
+                i += 2
+                continue
+            if nxt == ord("t"):
+                out.append(0x09)
+                i += 2
+                continue
+            if nxt == ord("n"):
+                out.append(0x0A)
+                i += 2
+                continue
+            if nxt == ord("r"):
+                out.append(0x0D)
+                i += 2
+                continue
+            if nxt == 0x5C:
+                out.append(0x5C)
+                i += 2
+                continue
+            if nxt == ord("x") and i + 3 < n:
+                hx = raw[i + 2 : i + 4]
+                if all(c in b"0123456789abcdefABCDEF" for c in hx):
+                    out.append(int(hx, 16))
+                    i += 4
+                    continue
+        out.append(raw[i])
+        i += 1
+    return out.decode("utf-8", errors="replace")
+
+
+def _kconfig_escape(text):
+    """Encode a string for KConfigIniBackend on-disk storage."""
+    if not text:
+        return ""
+    s = (
+        text.replace("\\", "\\\\")
+        .replace("\t", "\\t")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+    )
+    if s.startswith(" "):
+        s = "\\s" + s[1:]
+    if s.endswith(" "):
+        s = s[:-1] + "\\s"
+    return s
+
+
 def parse_kconfig_text(text):
     """Parse INI/KConfig text into {(group_header, key): value} (None for [$d] deleted entries)."""
     out = {}
@@ -628,7 +802,7 @@ def parse_kconfig_text(text):
                 out[(group, line[: line.index("[")])] = None
             continue
         key, value = line.split("=", 1)
-        key, value = key.strip(), value.strip()
+        key, value = key.strip(), _kconfig_unescape(value.strip())
         if key.endswith("]") and "[" in key:
             opts = key[key.index("[") + 1: -1]
             if not opts.startswith("$"):
@@ -651,7 +825,8 @@ def read_kconfig_file(filename):
 
 
 def _edit_ini_offline(path, group_header, key, value, delete=False):
-    """Update one key in a KConfig INI file atomically when kwriteconfig6 is unavailable."""
+    """Update one key in a KConfig INI file atomically when kwriteconfig6 is unavailable or value is large."""
+    encoded = "" if delete else _kconfig_escape(value)
     lines = []
     if os.path.exists(path):
         raw = read_regular_bounded(path)
@@ -665,7 +840,7 @@ def _edit_ini_offline(path, group_header, key, value, delete=False):
         stripped = line.strip()
         if stripped.startswith("[") and stripped.endswith("]"):
             if in_group and not written and not delete:
-                out.append(f"{key}={value}")
+                out.append(f"{key}={encoded}")
                 written = True
             in_group = (stripped == target_header)
             if in_group:
@@ -676,28 +851,30 @@ def _edit_ini_offline(path, group_header, key, value, delete=False):
             k = stripped.split("=", 1)[0].strip()
             if k == key:
                 if not delete and not written:
-                    out.append(f"{key}={value}")
+                    out.append(f"{key}={encoded}")
                     written = True
                 continue
         out.append(line)
     if in_group and not written and not delete:
-        out.append(f"{key}={value}")
+        out.append(f"{key}={encoded}")
         written = True
     if not found_group and not delete:
         if out and out[-1] != "":
             out.append("")
         out.append(target_header)
-        out.append(f"{key}={value}")
+        out.append(f"{key}={encoded}")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     atomic_write_bytes(path, ("\n".join(out) + ("\n" if out else "")).encode("utf-8"), mode=0o600)
 
 
 def config_write(filename, groups, key, value=None, delete=False, val_type=None):
-    """Write a KConfig setting via plasma-fusion-config-write (zero kwriteconfig6 notify calls)."""
+    """Write a KConfig setting via plasma-fusion-config-write (or atomically offline for large values)."""
     if isinstance(groups, str):
         groups = [groups]
+    val_str = "" if value is None else str(value)
     writer = find_helper("plasma-fusion-config-write")
-    if writer and shutil.which("kwriteconfig6"):
+    # Values above 100 KiB risk hitting Linux MAX_ARG_STRLEN (128 KiB) via argv; write atomically instead.
+    if writer and shutil.which("kwriteconfig6") and (delete or len(val_str.encode("utf-8")) <= 100_000):
         cmd = [writer, "--file", filename]
         for g in groups:
             cmd.extend(["--group", g])
@@ -707,14 +884,13 @@ def config_write(filename, groups, key, value=None, delete=False, val_type=None)
         if delete:
             cmd.append("--delete")
         else:
-            cmd.extend(["--", str(value)])
+            cmd.extend(["--", val_str])
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if proc.returncode != 0:
             raise RuntimeError(f"plasma-fusion-config-write failed: {proc.stderr.strip()}")
         return
-    # Minimal offline fallback when kwriteconfig6/plasma-fusion-config-write is absent.
     path = os.path.join(xdg_config_home(), filename)
-    _edit_ini_offline(path, "][".join(groups), key, "" if value is None else str(value), delete=delete)
+    _edit_ini_offline(path, "][".join(groups), key, val_str, delete=delete)
 
 
 def parse_bool(val, default):
@@ -758,9 +934,40 @@ def hex_to_rgb_csv(hex_color):
 
 # ---------- Offline kglobalshortcutsrc helpers ----------
 
+def _kconfig_split_list(text):
+    """Split a KConfig serialized QStringList on unescaped commas (\\, and \\\\)."""
+    items = []
+    buf = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            buf.append(text[i + 1])
+            i += 2
+            continue
+        if ch == ",":
+            items.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    items.append("".join(buf))
+    return items
+
+
+def _kconfig_join_list(items):
+    """Serialize items to match KConfigGroup::writeEntry(QStringList)."""
+    out = []
+    for item in items:
+        out.append(item.replace("\\", "\\\\").replace(",", "\\,"))
+    return ",".join(out)
+
+
 def _kglobalshortcutsrc_parse():
     cfg = read_kconfig_file("kglobalshortcutsrc")
-    # Map (comp, action) -> (codes, group_header, default_part, friendly_part, is_service)
+    # Map (comp, action) -> (codes, group_header, default_part, friendly_part, is_service, unparsed)
     table = {}
     for (group, action), raw in cfg.items():
         if raw is None or not action or action == "_k_friendly_name":
@@ -770,20 +977,23 @@ def _kglobalshortcutsrc_parse():
         if is_service:
             active_str, default_part, friendly_part = raw, "", ""
         else:
-            parts = raw.split(",", 2)
+            parts = _kconfig_split_list(raw)
             active_str = parts[0] if parts else ""
             default_part = parts[1] if len(parts) > 1 else "none"
-            friendly_part = parts[2] if len(parts) > 2 else action
+            friendly_part = ",".join(parts[2:]) if len(parts) > 2 else action
         codes = []
+        unparsed = []
         if active_str and active_str != "none":
             for tok in active_str.replace("\\t", "\t").split("\t"):
                 tok = tok.strip()
                 if not tok or tok == "none":
                     continue
                 code = parse_key_sequence(tok)
-                if code and code not in codes:
+                if code is None:
+                    unparsed.append(tok)
+                elif code not in codes:
                     codes.append(code)
-        table[(comp, action)] = (codes, group, default_part, friendly_part, is_service)
+        table[(comp, action)] = (codes, group, default_part, friendly_part, is_service, unparsed)
     return table
 
 
@@ -791,16 +1001,16 @@ def _kglobalshortcutsrc_set(component, action, codes, table):
     entry = table.get((component, action))
     if entry is None:
         return False
-    _, group, default_part, friendly_part, is_service = entry
-    active_str = "\\t".join(format_key_sequence(c) for c in codes if format_key_sequence(c)) if codes else "none"
+    _, group, default_part, friendly_part, is_service, _unparsed = entry
+    active_str = "\t".join(format_key_sequence(c) for c in codes if format_key_sequence(c)) if codes else "none"
     if is_service:
         val = "" if not codes else active_str
         groups = ["services", component]
     else:
-        val = f"{active_str},{default_part},{friendly_part}"
+        val = _kconfig_join_list([active_str, default_part, friendly_part])
         groups = group.split("][")
     config_write("kglobalshortcutsrc", groups, action, val)
-    table[(component, action)] = (list(codes), group, default_part, friendly_part, is_service)
+    table[(component, action)] = (list(codes), group, default_part, friendly_part, is_service, [])
     return True
 
 
@@ -845,7 +1055,8 @@ def read_recorded_tiling_preset():
 
 def write_recorded_tiling_preset(preset_name, owned_actions):
     config_write("plasmafusionrc", ["Shortcuts"], "TilingPreset", preset_name)
-    if owned_actions:
+    if preset_name != "off":
+        # Keep an explicit empty ownership list for an active preset; missing key means legacy state.
         config_write("plasmafusionrc", ["Shortcuts"], "TilingPresetOwned", ",".join(owned_actions))
     else:
         config_write("plasmafusionrc", ["Shortcuts"], "TilingPresetOwned", delete=True)
@@ -864,28 +1075,45 @@ def evaluate_tiling_preset(target_preset, force=False, clear_all=False, online=N
     """Plan a dynamic-tiling preset transition without mutating anything.
 
     Returns dict with keys: online, registered (set), prev_preset, prev_owned, items (list),
-    conflicts (list), new_owned (list).
+    conflicts (list), errors (list), new_owned (list).
     """
     if online is None:
         online = kga_available()
     prev_preset, prev_owned = read_recorded_tiling_preset()
     offline_table = None if online else _kglobalshortcutsrc_parse()
 
+    errors = []
     if online:
         kwin_names = kga_component_shortcut_names("kwin")
-        registered = set(kwin_names or [])
+        if kwin_names is None:
+            errors.append("could not query KWin shortcut names from kglobalaccel")
+            return {
+                "online": online,
+                "registered": set(),
+                "prev_preset": prev_preset,
+                "prev_owned": prev_owned,
+                "items": [],
+                "conflicts": [],
+                "errors": errors,
+                "new_owned": [],
+            }
+        registered = set(kwin_names)
     else:
         registered = {act for (comp, act) in offline_table if comp == "kwin"}
 
     def get_current(act):
         if online:
-            return kga_shortcut_keys("kwin", act) or []
+            unsupported = []
+            codes = kga_shortcut_keys("kwin", act, unsupported=unsupported)
+            return codes, bool(unsupported)
         entry = offline_table.get(("kwin", act))
-        return list(entry[0]) if entry else []
+        if entry is None:
+            return [], False
+        return list(entry[0]), bool(entry[5])
 
     def get_holders(code):
         if online:
-            return kga_global_shortcuts_by_key(code) or []
+            return kga_global_shortcuts_by_key(code)
         return [(c, a) for (c, a), (codes, *_rest) in offline_table.items() if code in codes]
 
     items = []
@@ -895,35 +1123,67 @@ def evaluate_tiling_preset(target_preset, force=False, clear_all=False, online=N
         if act not in registered:
             items.append({"action": act, "status": "unregistered", "current": [], "target": None})
             continue
-        current = get_current(act)
-        owned_now = _is_preset_owned(act, current, prev_preset, prev_owned)
+        previously_tracked = prev_preset in ("vim", "arrows") and (prev_owned is None or act in prev_owned)
+        current, has_unsupported = get_current(act)
+        if current is None:
+            msg = f"could not read current shortcut for {act}"
+            errors.append(msg)
+            items.append({
+                "action": act,
+                "status": "error",
+                "current": [],
+                "target": None,
+                "previously_tracked": previously_tracked,
+                "error": msg,
+            })
+            continue
+        owned_now = (not has_unsupported) and _is_preset_owned(act, current, prev_preset, prev_owned)
 
         if target_preset == "off":
-            if not current:
+            if not current and not has_unsupported:
                 items.append({"action": act, "status": "unchanged", "current": [], "target": []})
             elif clear_all or owned_now:
-                items.append({"action": act, "status": "clear", "current": current, "target": []})
+                items.append({"action": act, "status": "clear", "current": current, "target": [], "owned_now": owned_now})
             else:
-                items.append({"action": act, "status": "preserved", "current": current, "target": current})
+                items.append({"action": act, "status": "preserved", "current": current, "target": current, "has_unsupported": has_unsupported})
             continue
 
         target_code = preset_key_for_action(target_preset, act)
         target_label = preset_key_label_for_action(target_preset, act)
-        if current == [target_code]:
+        if not has_unsupported and current == [target_code]:
             items.append({"action": act, "status": "already", "current": current, "target": [target_code], "label": target_label})
             if owned_now:
                 new_owned.append(act)
             continue
-        if current and not owned_now and not force:
-            items.append({"action": act, "status": "preserved", "current": current, "target": current, "label": target_label})
+        if (current or has_unsupported) and not owned_now and not force:
+            items.append({
+                "action": act,
+                "status": "preserved",
+                "current": current,
+                "target": current,
+                "label": target_label,
+                "has_unsupported": has_unsupported,
+            })
             continue
 
-        holders = [(c, a) for (c, a) in get_holders(target_code) if not (c == "kwin" and a == act)]
+        raw_holders = get_holders(target_code)
+        if raw_holders is None:
+            msg = f"could not check shortcut conflicts for {act} ({target_label})"
+            errors.append(msg)
+            items.append({
+                "action": act,
+                "status": "error",
+                "current": current,
+                "target": None,
+                "owned_now": owned_now,
+                "label": target_label,
+                "error": msg,
+            })
+            continue
+        holders = [(c, a) for (c, a) in raw_holders if not (c == "kwin" and a == act)]
         if holders:
             conflict_str = ", ".join(f"{c} / {a}" for c, a in holders)
             conflicts.append({"action": act, "key": target_label, "holders": holders, "text": conflict_str})
-            # If switching from an earlier preset, release the old preset-owned binding so stale
-            # keys from the previous preset do not remain active.
             items.append({
                 "action": act,
                 "status": "conflict",
@@ -935,7 +1195,7 @@ def evaluate_tiling_preset(target_preset, force=False, clear_all=False, online=N
             })
             continue
 
-        items.append({"action": act, "status": "bind", "current": current, "target": [target_code], "label": target_label})
+        items.append({"action": act, "status": "bind", "current": current, "target": [target_code], "label": target_label, "owned_now": owned_now})
         new_owned.append(act)
 
     return {
@@ -945,6 +1205,7 @@ def evaluate_tiling_preset(target_preset, force=False, clear_all=False, online=N
         "prev_owned": prev_owned,
         "items": items,
         "conflicts": conflicts,
+        "errors": errors,
         "new_owned": new_owned,
     }
 
@@ -959,15 +1220,29 @@ def apply_tiling_preset(target_preset, dry_run=False, force=False, clear_all=Fal
 
     offline_table = None if online else _kglobalshortcutsrc_parse()
     applied_owned = []
+    retained_prev_owned = []
+    errors = list(plan.get("errors", []))
+    prev_preset = plan["prev_preset"]
+
+    if not plan["items"] and errors:
+        plan["errors"] = errors
+        return plan
+
     for item in plan["items"]:
         act = item["action"]
         st = item["status"]
-        if st == "bind":
+        if st == "error":
+            if item.get("owned_now") or item.get("previously_tracked"):
+                retained_prev_owned.append(act)
+        elif st == "bind":
             ok = kga_set_foreign_shortcut_keys("kwin", act, item["target"]) if online else _kglobalshortcutsrc_set("kwin", act, item["target"], offline_table)
             if ok:
                 applied_owned.append(act)
             else:
                 item["status"] = "failed"
+                errors.append(f"could not assign shortcut for {act}")
+                if item.get("owned_now"):
+                    retained_prev_owned.append(act)
         elif st == "already":
             if act in plan["new_owned"]:
                 applied_owned.append(act)
@@ -975,13 +1250,31 @@ def apply_tiling_preset(target_preset, dry_run=False, force=False, clear_all=Fal
             ok = kga_set_foreign_shortcut_keys("kwin", act, []) if online else _kglobalshortcutsrc_set("kwin", act, [], offline_table)
             if not ok:
                 item["status"] = "failed"
+                errors.append(f"could not clear shortcut for {act}")
+                if item.get("owned_now"):
+                    retained_prev_owned.append(act)
         elif st == "conflict" and item.get("release_old"):
-            if online:
-                kga_set_foreign_shortcut_keys("kwin", act, [])
-            else:
-                _kglobalshortcutsrc_set("kwin", act, [], offline_table)
-    plan["new_owned"] = applied_owned
-    write_recorded_tiling_preset(target_preset, applied_owned if target_preset != "off" else [])
+            ok = kga_set_foreign_shortcut_keys("kwin", act, []) if online else _kglobalshortcutsrc_set("kwin", act, [], offline_table)
+            if not ok:
+                item["release_failed"] = True
+                errors.append(f"could not release previous preset shortcut for {act}")
+                retained_prev_owned.append(act)
+
+    plan["errors"] = errors
+    if target_preset == "off" and retained_prev_owned:
+        # Preserve retryable ownership so a subsequent clear can finish removing surviving keys.
+        plan["new_owned"] = retained_prev_owned
+        write_recorded_tiling_preset(prev_preset, retained_prev_owned)
+    elif target_preset != "off" and retained_prev_owned and prev_preset != target_preset and not applied_owned:
+        plan["new_owned"] = retained_prev_owned
+        write_recorded_tiling_preset(prev_preset, retained_prev_owned)
+    else:
+        if target_preset != "off" and prev_preset == target_preset:
+            for act in retained_prev_owned:
+                if act not in applied_owned:
+                    applied_owned.append(act)
+        plan["new_owned"] = applied_owned if target_preset != "off" else []
+        write_recorded_tiling_preset(target_preset, plan["new_owned"])
     return plan
 
 
@@ -1206,7 +1499,7 @@ def export_app_pairs():
         if share is None or (left, right) in seen:
             continue
         seen.add((left, right))
-        pairs.append({"left": left, "right": right, "share": share})
+        pairs.append({"id": name, "left": left, "right": right, "share": share})
     return pairs
 
 
@@ -1215,15 +1508,23 @@ def validate_app_pairs(value):
         raise ValueError("appPairs must be an array")
     if len(value) > APP_PAIRS_MAX:
         raise ValueError(f"appPairs exceeds maximum of {APP_PAIRS_MAX} entries")
-    allowed = {"left", "right", "share"}
+    allowed = {"id", "left", "right", "share"}
     out = []
     seen = set()
+    seen_ids = set()
     for idx, item in enumerate(value):
         if not isinstance(item, dict):
             raise ValueError(f"appPairs[{idx}] must be an object")
         extra = set(item.keys()) - allowed
         if extra:
             raise ValueError(f"appPairs[{idx}] has unsupported keys: {', '.join(sorted(extra))}")
+        pair_id = item.get("id")
+        if "id" in item:
+            if not isinstance(pair_id, str) or not PAIR_FILE_RE.fullmatch(pair_id):
+                raise ValueError(f"appPairs[{idx}].id is not a valid Plasma Fusion app-pair desktop id")
+            if pair_id in seen_ids:
+                raise ValueError(f"appPairs[{idx}].id duplicates {pair_id}")
+            seen_ids.add(pair_id)
         left = item.get("left")
         right = item.get("right")
         if not valid_app_id(left) or not valid_app_id(right):
@@ -1235,7 +1536,10 @@ def validate_app_pairs(value):
             raise ValueError(f"appPairs[{idx}].share must be a number between 0 and 1")
         if (left, right) not in seen:
             seen.add((left, right))
-            out.append({"left": left, "right": right, "share": share})
+            entry = {"left": left, "right": right, "share": share}
+            if pair_id:
+                entry["id"] = pair_id
+            out.append(entry)
     return out
 
 
@@ -1247,14 +1551,16 @@ def _safe_exec_helper_path(path):
 
 def import_app_pairs(pairs, dry_run=False):
     notes = []
+    id_remap = {}
     helper = find_helper("plasma-fusion-app-pair")
     if not helper or not _safe_exec_helper_path(helper):
         if pairs:
             notes.append("plasma-fusion-app-pair helper not found; app pairs were skipped")
-        return 0, notes
+        return 0, notes, id_remap
     helper_abs = os.path.abspath(helper)
     apps_dir = os.path.join(xdg_data_home(), "applications")
     existing_by_pair = {}
+    existing_pair_by_name = {}
     if os.path.isdir(apps_dir):
         for name in sorted(os.listdir(apps_dir)):
             if not PAIR_FILE_RE.fullmatch(name):
@@ -1264,18 +1570,36 @@ def import_app_pairs(pairs, dry_run=False):
                 continue
             left = _desktop_entry_key(full, "X-PlasmaFusion-PairLeft")
             right = _desktop_entry_key(full, "X-PlasmaFusion-PairRight")
-            if left and right and (left, right) not in existing_by_pair:
-                existing_by_pair[(left, right)] = full
+            if left and right:
+                existing_pair_by_name[name] = (left, right)
+                if (left, right) not in existing_by_pair:
+                    existing_by_pair[(left, right)] = name
 
     written = 0
     for pair in pairs:
+        source_id = pair.get("id", "")
         left, right, share = pair["left"], pair["right"], pair["share"]
         share_str = "0.5" if share == 0.5 else f"{share:.4f}"
-        dest = existing_by_pair.get((left, right))
-        if not dest:
+        dest_name = None
+        if source_id and PAIR_FILE_RE.fullmatch(source_id):
+            cand_path = os.path.join(apps_dir, source_id)
+            if existing_pair_by_name.get(source_id) == (left, right):
+                dest_name = source_id
+            elif (left, right) in existing_by_pair:
+                dest_name = existing_by_pair[(left, right)]
+            elif source_id not in existing_pair_by_name and not os.path.lexists(cand_path):
+                dest_name = source_id
+        if not dest_name:
+            dest_name = existing_by_pair.get((left, right))
+        if not dest_name:
             digest = hashlib.sha256(f"{left}\0{right}".encode("utf-8")).hexdigest()[:12]
-            dest = os.path.join(apps_dir, f"org.plasmafusion.pair-{digest}.desktop")
+            dest_name = f"org.plasmafusion.pair-{digest}.desktop"
+        dest = os.path.join(apps_dir, dest_name)
         if dry_run:
+            existing_by_pair[(left, right)] = dest_name
+            existing_pair_by_name[dest_name] = (left, right)
+            if source_id and source_id != dest_name:
+                id_remap[source_id] = dest_name
             written += 1
             continue
         os.makedirs(apps_dir, exist_ok=True)
@@ -1293,11 +1617,44 @@ def import_app_pairs(pairs, dry_run=False):
             f"X-PlasmaFusion-PairShare={share_str}\n"
         )
         atomic_write_bytes(dest, content.encode("utf-8"), mode=0o644)
+        existing_by_pair[(left, right)] = dest_name
+        existing_pair_by_name[dest_name] = (left, right)
+        if source_id and source_id != dest_name:
+            id_remap[source_id] = dest_name
         written += 1
 
     if written > 0 and not dry_run and shutil.which("kbuildsycoca6"):
         subprocess.run(["kbuildsycoca6"], capture_output=True, check=False)
-    return written, notes
+    return written, notes, id_remap
+
+
+def remap_layout_app_pair_ids(layout, id_remap):
+    """Return a copy of layout with dock launcher references updated per id_remap."""
+    if not id_remap or not isinstance(layout, dict):
+        return layout
+    cloned = json.loads(json.dumps(layout))
+
+    def remap_token(token):
+        if token.startswith("applications:"):
+            old_id = token[len("applications:"):]
+            if old_id in id_remap:
+                return "applications:" + id_remap[old_id]
+        return token
+
+    for panel in cloned.get("panels", []):
+        for widget in panel.get("widgets", []):
+            if widget.get("type") != "org.plasmafusion.dock":
+                continue
+            for grp in widget.get("config", []):
+                keys = grp.get("keys")
+                if not isinstance(keys, dict):
+                    continue
+                if isinstance(keys.get("launchers"), str):
+                    keys["launchers"] = ",".join(remap_token(tok) for tok in keys["launchers"].split(","))
+                if isinstance(keys.get("keepRequest"), str) and ":" in keys["keepRequest"]:
+                    nonce, rest = keys["keepRequest"].split(":", 1)
+                    keys["keepRequest"] = f"{nonce}:{remap_token(rest)}"
+    return cloned
 
 
 # ---------- Quick Settings & Snippets export / import ----------
@@ -1334,7 +1691,10 @@ if (!best) {
         hiddenTiles: toList(best.readConfig("hiddenTiles", "")),
         addedTiles: toList(best.readConfig("addedTiles", "")),
         popupWidth: isFinite(width) && width > 0 ? Math.round(width) : 356,
-        clipboardSnippets: String(best.readConfig("clipboardSnippets", ""))
+        clipboardSnippets: String(best.readConfig("clipboardSnippets", "")),
+        lastVpnConnection: String(best.readConfig("lastVpnConnection", "")),
+        lockedA2dpDevices: String(best.readConfig("lockedA2dpDevices", "")),
+        airplaneRestore: String(best.readConfig("airplaneRestore", ""))
     }));
 }
 """
@@ -1542,7 +1902,10 @@ def import_quick_settings_and_snippets(qs_data=None, snippets_data=None, dry_run
 
 # ---------- Shortcuts section export / import ----------
 
-def export_shortcuts(online=None):
+MAX_SHORTCUT_BINDINGS = 32
+
+
+def export_shortcuts(online=None, warnings=None):
     if online is None:
         online = kga_available()
     out = []
@@ -1554,10 +1917,30 @@ def export_shortcuts(online=None):
             names = comp_names_cache[comp]
             if names is None or action not in names:
                 continue
-            codes = kga_shortcut_keys(comp, action)
+            unsupported = []
+            codes = kga_shortcut_keys(comp, action, unsupported=unsupported)
             if codes is None:
                 continue
-            keys = [format_key_sequence(c) for c in codes if format_key_sequence(c)]
+            if unsupported:
+                if warnings is not None:
+                    warnings.append(f"omitted {comp} / {action}: multi-chord shortcut cannot be represented")
+                continue
+            if len(codes) > MAX_SHORTCUT_BINDINGS:
+                if warnings is not None:
+                    warnings.append(f"omitted {comp} / {action}: exceeds {MAX_SHORTCUT_BINDINGS} bindings")
+                continue
+            keys = []
+            lossless = True
+            for c in codes:
+                formatted = format_key_sequence(c)
+                if not formatted or parse_key_sequence(formatted) != c:
+                    lossless = False
+                    break
+                keys.append(formatted)
+            if not lossless:
+                if warnings is not None:
+                    warnings.append(f"omitted {comp} / {action}: binding uses an unsupported Qt key code")
+                continue
             out.append({"component": comp, "action": action, "keys": keys})
         return out
 
@@ -1566,7 +1949,28 @@ def export_shortcuts(online=None):
         entry = table.get((comp, action))
         if entry is None:
             continue
-        keys = [format_key_sequence(c) for c in entry[0] if format_key_sequence(c)]
+        codes = entry[0]
+        unparsed = entry[5]
+        if unparsed:
+            if warnings is not None:
+                warnings.append(f"omitted {comp} / {action}: unsupported key sequence ({', '.join(unparsed)})")
+            continue
+        if len(codes) > MAX_SHORTCUT_BINDINGS:
+            if warnings is not None:
+                warnings.append(f"omitted {comp} / {action}: exceeds {MAX_SHORTCUT_BINDINGS} bindings")
+            continue
+        keys = []
+        lossless = True
+        for c in codes:
+            formatted = format_key_sequence(c)
+            if not formatted or parse_key_sequence(formatted) != c:
+                lossless = False
+                break
+            keys.append(formatted)
+        if not lossless:
+            if warnings is not None:
+                warnings.append(f"omitted {comp} / {action}: binding uses an unsupported Qt key code")
+            continue
         out.append({"component": comp, "action": action, "keys": keys})
     return out
 
@@ -1595,8 +1999,8 @@ def validate_shortcuts(value):
         if (comp, action) in seen:
             raise ValueError(f"shortcuts[{idx}] duplicates {comp} / {action}")
         seen.add((comp, action))
-        if not isinstance(raw_keys, list) or len(raw_keys) > 8:
-            raise ValueError(f"shortcuts[{idx}].keys must be an array of at most 8 key sequences")
+        if not isinstance(raw_keys, list) or len(raw_keys) > MAX_SHORTCUT_BINDINGS:
+            raise ValueError(f"shortcuts[{idx}].keys must be an array of at most {MAX_SHORTCUT_BINDINGS} key sequences")
         codes = []
         canon_keys = []
         for kidx, ktext in enumerate(raw_keys):
@@ -1631,13 +2035,13 @@ def import_shortcuts(entries, dry_run=False, online=None):
 
     def get_current(comp, action):
         if online:
-            return kga_shortcut_keys(comp, action) or []
+            return kga_shortcut_keys(comp, action)
         entry = offline_table.get((comp, action))
         return list(entry[0]) if entry else []
 
     def get_holders(code):
         if online:
-            return kga_global_shortcuts_by_key(code) or []
+            return kga_global_shortcuts_by_key(code)
         return [(c, a) for (c, a), (codes, *_rest) in offline_table.items() if code in codes]
 
     def set_keys(comp, action, codes):
@@ -1647,8 +2051,8 @@ def import_shortcuts(entries, dry_run=False, online=None):
             return kga_set_foreign_shortcut_keys(comp, action, codes)
         return _kglobalshortcutsrc_set(comp, action, codes, offline_table)
 
-    # Track keys that will be freed by entries in this import (enables safe dry-run conflict checks).
-    releasing = {}
+    # Preflight conflicts to a fixed point before mutating any binding, so an entry blocked by an
+    # external holder (or transitively blocked by another conflicted entry) keeps its existing keys.
     registered_entries = []
     for item in entries:
         comp, action, target = item["component"], item["action"], item["codes"]
@@ -1656,50 +2060,117 @@ def import_shortcuts(entries, dry_run=False, online=None):
             notes.append(f"skipped unregistered shortcut {comp} / {action}")
             continue
         cur = get_current(comp, action)
+        if cur is None:
+            notes.append(f"skipped {comp} / {action}: could not read current binding")
+            continue
         registered_entries.append((comp, action, cur, target))
-        for old_code in cur:
-            if old_code not in target:
-                releasing.setdefault(old_code, set()).add((comp, action))
 
-    # Pass 1: release keys from entries whose new binding removes currently held keys.
+    accepted = []
+    holders_by_code = {}
+    failed_holder_codes = set()
     for comp, action, cur, target in registered_entries:
+        needs_change = sorted(cur) != sorted(target)
+        accepted.append(needs_change)
+        if needs_change:
+            for code in target:
+                if code not in holders_by_code and code not in failed_holder_codes:
+                    hlist = get_holders(code)
+                    if hlist is None:
+                        failed_holder_codes.add(code)
+                    else:
+                        holders_by_code[code] = hlist
+
+    conflict_by_idx = {}
+    while True:
+        releasing = {}
+        for idx, (comp, action, cur, target) in enumerate(registered_entries):
+            if not accepted[idx]:
+                continue
+            for old_code in cur:
+                if old_code not in target:
+                    releasing.setdefault(old_code, set()).add((comp, action))
+        claimed_by = {}
+        changed = False
+        for idx, (comp, action, cur, target) in enumerate(registered_entries):
+            if not accepted[idx] or not target:
+                continue
+            conflict = None
+            for code in target:
+                if code in failed_holder_codes:
+                    conflict = f"could not check conflicts for {format_key_sequence(code)}"
+                    break
+                if code in claimed_by:
+                    hc, ha = claimed_by[code]
+                    conflict = f"{format_key_sequence(code)} also targeted by {hc} / {ha}"
+                    break
+                for hc, ha in holders_by_code.get(code, []):
+                    if (hc, ha) == (comp, action):
+                        continue
+                    if (hc, ha) in releasing.get(code, set()):
+                        continue
+                    conflict = f"{format_key_sequence(code)} held by {hc} / {ha}"
+                    break
+                if conflict:
+                    break
+            if conflict:
+                accepted[idx] = False
+                conflict_by_idx[idx] = conflict
+                changed = True
+            else:
+                for code in target:
+                    claimed_by[code] = (comp, action)
+        if not changed:
+            break
+
+    for idx, (comp, action, _cur, _target) in enumerate(registered_entries):
+        if idx in conflict_by_idx:
+            notes.append(f"skipped {comp} / {action}: {conflict_by_idx[idx]}")
+
+    # Pass 1: release keys from accepted entries whose new binding removes currently held keys.
+    for idx, (comp, action, cur, target) in enumerate(registered_entries):
+        if not accepted[idx]:
+            continue
         if any(c not in target for c in cur):
-            # If the target also adds new keys, first narrow to intersection so Pass 2 checks conflicts.
             kept = [c for c in cur if c in target]
             if kept != cur:
-                set_keys(comp, action, kept)
-                if not target:
-                    applied += 1
+                if set_keys(comp, action, kept):
+                    if not target:
+                        applied += 1
+                else:
+                    accepted[idx] = False
+                    notes.append(f"failed to update shortcut {comp} / {action}")
 
-    # Pass 2: apply target keys, checking conflicts against external actions.
-    for comp, action, cur, target in registered_entries:
-        if not target:
-            if cur and not any(c not in target for c in cur):
-                set_keys(comp, action, [])
-                applied += 1
+    # Pass 2: apply target keys for accepted entries, restoring original keys on unexpected failure.
+    for idx, (comp, action, cur, target) in enumerate(registered_entries):
+        if not accepted[idx] or not target:
             continue
         cur_now = cur if dry_run else get_current(comp, action)
-        if sorted(cur_now) == sorted(target):
+        if cur_now is not None and sorted(cur_now) == sorted(target):
             continue
-        conflict = None
-        for code in target:
-            holders = get_holders(code)
-            for hc, ha in holders:
-                if (hc, ha) == (comp, action):
-                    continue
-                if dry_run and (hc, ha) in releasing.get(code, set()):
-                    continue
-                conflict = f"{format_key_sequence(code)} held by {hc} / {ha}"
-                break
+        if not dry_run:
+            conflict = None
+            for code in target:
+                live_holders = get_holders(code)
+                if live_holders is None:
+                    conflict = f"could not check conflicts for {format_key_sequence(code)}"
+                    break
+                for hc, ha in live_holders:
+                    if (hc, ha) != (comp, action):
+                        conflict = f"{format_key_sequence(code)} held by {hc} / {ha}"
+                        break
+                if conflict:
+                    break
             if conflict:
-                break
-        if conflict:
-            notes.append(f"skipped {comp} / {action}: {conflict}")
-            continue
+                notes.append(f"skipped {comp} / {action}: {conflict}")
+                if cur:
+                    set_keys(comp, action, cur)
+                continue
         if set_keys(comp, action, target):
             applied += 1
         else:
             notes.append(f"failed to set shortcut {comp} / {action}")
+            if not dry_run and cur:
+                set_keys(comp, action, cur)
     return applied, notes
 
 
@@ -1745,6 +2216,34 @@ def _layout_has_reserved_keys(config, is_panel):
     return False
 
 
+NON_PORTABLE_QS_LAYOUT_KEYS = frozenset({
+    "lastVpnConnection", "lockedA2dpDevices", "airplaneRestore", "clipboardSnippets",
+})
+
+
+def strip_non_portable_qs_from_layout(layout):
+    """Return a copy of layout with non-portable Quick Settings keys stripped from widget config."""
+    if not isinstance(layout, dict):
+        return layout
+    cloned = json.loads(json.dumps(layout))
+    for panel in cloned.get("panels", []):
+        for widget in panel.get("widgets", []):
+            if widget.get("type") != "org.plasmafusion.quicksettings":
+                continue
+            new_cfg = []
+            for grp in widget.get("config", []):
+                keys = grp.get("keys")
+                if not isinstance(keys, dict):
+                    new_cfg.append(grp)
+                    continue
+                filtered = {k: v for k, v in keys.items() if k not in NON_PORTABLE_QS_LAYOUT_KEYS}
+                if filtered:
+                    grp["keys"] = filtered
+                    new_cfg.append(grp)
+            widget["config"] = new_cfg
+    return cloned
+
+
 def validate_layout(layout):
     if not isinstance(layout, dict):
         raise ValueError("layout must be an object")
@@ -1756,9 +2255,11 @@ def validate_layout(layout):
     for idx, panel in enumerate(panels):
         if not isinstance(panel, dict):
             raise ValueError(f"layout.panels[{idx}] must be an object")
+        loc = panel.get("location")
         complete = (
             _is_whole_int(panel.get("screen"))
-            and panel.get("location") in LAYOUT_LOCATIONS
+            and isinstance(loc, str)
+            and loc in LAYOUT_LOCATIONS
             and _is_whole_int(panel.get("height"))
             and panel.get("height", 0) > 0
             and isinstance(panel.get("floating"), bool)
@@ -1767,7 +2268,8 @@ def validate_layout(layout):
             and _valid_layout_config(panel.get("config"))
         )
         for choice_key, allowed in LAYOUT_CHOICES.items():
-            complete = complete and panel.get(choice_key) in allowed
+            choice_val = panel.get(choice_key)
+            complete = complete and isinstance(choice_val, str) and choice_val in allowed
         if panel.get("lengthMode") == "custom":
             for length_key in ("offset", "length", "minimumLength", "maximumLength"):
                 complete = complete and _is_whole_int(panel.get(length_key))
@@ -1811,7 +2313,7 @@ def export_layout(online=None):
     except ValueError as exc:
         return None, f"invalid layout JSON from plasmashell: {exc}"
     validate_layout(layout)
-    return layout, None
+    return strip_non_portable_qs_from_layout(layout), None
 
 
 _WIDGETS_SCRIPT = r"""
@@ -1861,7 +2363,7 @@ print(JSON.stringify({ found: found, key: now }));
     return bool(res.get("found"))
 
 
-def import_layout(layout, dry_run=False, online=None):
+def import_layout(layout, dry_run=False, online=None, preserve_local_snippets=True):
     if online is None:
         online = plasmashell_available()
     if not online:
@@ -1876,12 +2378,30 @@ def import_layout(layout, dry_run=False, online=None):
         before = json.loads(before_out) if ok_before else {}
     except ValueError:
         before = {}
+    # Preserve device-local Quick Settings state (VPN/Bluetooth/airplane, plus snippets on layout-only import).
+    preserved_qs = {}
+    ok_qs, qs_out = plasmashell_eval(_QS_READ_SCRIPT)
+    if ok_qs:
+        try:
+            qs_snap = json.loads(qs_out)
+        except ValueError:
+            qs_snap = {}
+        if isinstance(qs_snap, dict) and qs_snap.get("found"):
+            for local_key in ("lastVpnConnection", "lockedA2dpDevices", "airplaneRestore"):
+                val = qs_snap.get(local_key)
+                if isinstance(val, str) and val:
+                    preserved_qs[local_key] = val
+            if preserve_local_snippets:
+                sn_val = qs_snap.get("clipboardSnippets")
+                if isinstance(sn_val, str) and sn_val:
+                    preserved_qs["clipboardSnippets"] = sn_val
     try:
         with open(script_path, "rb") as f:
             import_script = f.read(MAX_FILE_SIZE).decode("utf-8")
     except OSError as exc:
         return False, [f"cannot read import-layout.js: {exc}"]
-    layout_line = f"var LAYOUT = {js_json_literal(layout)};\n"
+    sanitized_layout = strip_non_portable_qs_from_layout(layout)
+    layout_line = f"var LAYOUT = {js_json_literal(sanitized_layout)};\n"
     ok, rem_out = plasmashell_eval(layout_line + 'var PHASE = "remove";\n' + import_script)
     try:
         removed = json.loads(rem_out) if ok else {}
@@ -1897,6 +2417,8 @@ def import_layout(layout, dry_run=False, online=None):
         answer = {}
     if not ok or not isinstance(answer.get("panels"), (int, float)):
         return False, [f"panels could not be added: {answer.get('error', add_out)}"]
+    if preserved_qs:
+        plasmashell_eval(_build_qs_apply_script(preserved_qs))
     notes = []
     not_installed = answer.get("notInstalled") or []
     if not_installed:
@@ -1904,25 +2426,35 @@ def import_layout(layout, dry_run=False, online=None):
     left_out = int(answer.get("leftOut", 0) or 0)
     if left_out > 0:
         notes.append(f"{left_out} panel(s) for disconnected screens were left out")
-    # Release shortcuts held by removed panel widgets and re-apply imported widget shortcuts.
+    # Release shortcuts held by removed panel widgets ONLY when the post-import inventory succeeded.
     ok_after, after_out = plasmashell_eval(_WIDGETS_SCRIPT)
-    try:
-        after = json.loads(after_out) if ok_after else {}
-    except ValueError:
-        after = {}
-    live_ids = set(after.get("ids") or [])
+    after = None
+    if ok_after:
+        try:
+            parsed_after = json.loads(after_out)
+            if isinstance(parsed_after, dict) and isinstance(parsed_after.get("ids"), list):
+                after = parsed_after
+        except ValueError:
+            after = None
     if kga_available():
-        for w in before.get("widgets") or []:
-            wid = w.get("id")
-            if w.get("key") and wid not in live_ids:
-                kga_unregister("plasmashell", f"activate widget {wid}")
+        if after is not None:
+            live_ids = set(after["ids"])
+            for w in before.get("widgets") or []:
+                wid = w.get("id")
+                if w.get("key") and wid not in live_ids:
+                    kga_unregister("plasmashell", f"activate widget {wid}")
+        elif before.get("widgets"):
+            notes.append("post-import widget inventory failed; skipped stale widget shortcut cleanup")
         for assign in answer.get("keys") or []:
             wid = assign.get("id")
             ktext = assign.get("key") or ""
             code = parse_key_sequence(ktext)
             if not wid or not code:
                 continue
-            holders = kga_global_shortcuts_by_key(code) or []
+            holders = kga_global_shortcuts_by_key(code)
+            if holders is None:
+                notes.append(f"widget shortcut {ktext} for {assign.get('type', wid)} skipped: could not check conflicts")
+                continue
             conflict = False
             for hc, ha in holders:
                 if hc == "plasmashell" and ha == f"activate widget {wid}":
@@ -2276,6 +2808,21 @@ _BOOL_SETTINGS = frozenset({
 })
 
 
+def _cpp_decoration_installed():
+    dirs = [d for d in os.environ.get("QT_PLUGIN_PATH", "").split(":") if d]
+    dirs.extend([
+        "/usr/lib64/qt6/plugins",
+        "/usr/lib/qt6/plugins",
+        "/usr/lib/x86_64-linux-gnu/qt6/plugins",
+        "/run/current-system/sw/lib/qt-6/plugins",
+    ])
+    return any(os.path.isfile(os.path.join(d, "org.kde.kdecoration3", f"{DECORATION_ID}.so")) for d in dirs)
+
+
+def _aurorae_theme_installed(theme):
+    return any(os.path.isfile(os.path.join(d, "aurorae", "themes", theme, "metadata.desktop")) for d in xdg_data_dirs())
+
+
 def import_settings_section(settings, dry_run=False, online=None):
     """Apply KCM settings section (online via config-write + D-Bus, or offline to KConfig files)."""
     if not isinstance(settings, dict):
@@ -2313,8 +2860,19 @@ def import_settings_section(settings, dry_run=False, online=None):
             not_taken += 1
 
     if dry_run:
-        return len(valid), not_taken, notes
+        skipped_dry = 0
+        if not online:
+            for live_key in ("globalMenu", "systemMeters"):
+                if live_key in valid:
+                    skipped_dry += 1
+                    notes.append(f"{live_key} requires a running Plasma desktop and would be skipped offline")
+        return len(valid) - skipped_dry, not_taken, notes
 
+    prev_globals = read_kconfig_file("kdeglobals")
+    prev_auto = parse_bool(prev_globals.get(("KDE", "AutomaticLookAndFeel")), False)
+    prev_lnf = (prev_globals.get(("KDE", "LookAndFeelPackage")) or "").strip()
+
+    skipped_count = 0
     kwin_reconfig = False
     overview_reconfig = False
     if "style" in valid:
@@ -2325,36 +2883,149 @@ def import_settings_section(settings, dry_run=False, online=None):
         else:
             lnf = LIGHT_LNF if valid["style"] == 0 else DARK_LNF
             config_write("kdeglobals", ["KDE"], "AutomaticLookAndFeel", "false", val_type="bool")
-            config_write("kdeglobals", ["KDE"], "LookAndFeelPackage", lnf)
+            if online:
+                if prev_auto or prev_lnf != lnf:
+                    tool = shutil.which("plasma-apply-lookandfeel")
+                    if not tool:
+                        notes.append(f"plasma-apply-lookandfeel was not found; Global Theme {lnf} was not applied")
+                        skipped_count += 1
+                    else:
+                        try:
+                            proc = subprocess.run([tool, "--apply", lnf], capture_output=True, text=True, timeout=30, check=False)
+                        except (OSError, subprocess.TimeoutExpired) as exc:
+                            notes.append(f"plasma-apply-lookandfeel --apply {lnf} failed: {exc}")
+                            skipped_count += 1
+                        else:
+                            if proc.returncode != 0:
+                                detail = (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
+                                notes.append(f"plasma-apply-lookandfeel --apply {lnf} failed: {detail}")
+                                skipped_count += 1
+            else:
+                config_write("kdeglobals", ["KDE"], "LookAndFeelPackage", lnf)
+                if prev_auto or prev_lnf != lnf:
+                    notes.append(
+                        f"offline import recorded Global Theme {lnf}; apply it in a Plasma session with plasma-apply-lookandfeel --apply {lnf}"
+                    )
     if "highContrast" in valid:
-        scheme = HIGH_CONTRAST_SCHEME if valid["highContrast"] else (LIGHT_SCHEME if valid.get("style") == 0 else DARK_SCHEME)
-        config_write("kdeglobals", ["General"], "ColorScheme", scheme)
+        cur_lnf = (read_kconfig_file("kdeglobals").get(("KDE", "LookAndFeelPackage")) or "").strip()
+        is_light = cur_lnf == LIGHT_LNF
+        scheme = HIGH_CONTRAST_SCHEME if valid["highContrast"] else (LIGHT_SCHEME if is_light else DARK_SCHEME)
+        cs_tool = shutil.which("plasma-apply-colorscheme") if online else None
+        if cs_tool:
+            try:
+                proc = subprocess.run([cs_tool, scheme], capture_output=True, text=True, timeout=30, check=False)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                notes.append(f"plasma-apply-colorscheme {scheme} failed: {exc}")
+                skipped_count += 1
+            else:
+                if proc.returncode != 0:
+                    detail = (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
+                    notes.append(f"plasma-apply-colorscheme {scheme} failed: {detail}")
+                    skipped_count += 1
+                elif shutil.which("gsettings"):
+                    subprocess.run(
+                        ["gsettings", "set", "org.gnome.desktop.a11y.interface", "high-contrast", "true" if valid["highContrast"] else "false"],
+                        capture_output=True,
+                        timeout=10,
+                        check=False,
+                    )
+        else:
+            config_write("kdeglobals", ["General"], "ColorScheme", scheme)
     if "accentMode" in valid:
         am = valid["accentMode"]
+        accent_arg = ""
         if am == 0:
             config_write("kdeglobals", ["General"], "AccentColor", delete=True)
             config_write("kdeglobals", ["General"], "accentColorFromWallpaper", delete=True)
+            accent_arg = "transparent"
         elif am == 1:
             rgb = hex_to_rgb_csv(valid["accentColor"])
             config_write("kdeglobals", ["General"], "AccentColor", rgb)
             config_write("kdeglobals", ["General"], "LastUsedCustomAccentColor", rgb)
             config_write("kdeglobals", ["General"], "accentColorFromWallpaper", delete=True)
+            accent_arg = valid["accentColor"]
         elif am == 2:
             config_write("kdeglobals", ["General"], "accentColorFromWallpaper", "true", val_type="bool")
+            if online:
+                ok_col, col_data = run_busctl(
+                    ["call", "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "color"],
+                    expect_json=True,
+                )
+                if ok_col and isinstance(col_data, dict) and col_data.get("data"):
+                    argb = col_data["data"][0]
+                    if isinstance(argb, int) and ((argb >> 24) & 0xFF) > 0:
+                        r_c, g_c, b_c = (argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF
+                        config_write("kdeglobals", ["General"], "AccentColor", f"{r_c},{g_c},{b_c}")
+                        accent_arg = f"#{r_c:02x}{g_c:02x}{b_c:02x}"
+        if online and accent_arg and shutil.which("plasma-apply-colorscheme"):
+            try:
+                proc = subprocess.run(
+                    ["plasma-apply-colorscheme", "--accent-color", accent_arg],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                notes.append(f"plasma-apply-colorscheme --accent-color {accent_arg} failed: {exc}")
+            else:
+                if proc.returncode == 0:
+                    run_busctl(["emit", "/KGlobalSettings", "org.kde.KGlobalSettings", "notifyChange", "ii", "0", "0"])
+                else:
+                    detail = (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
+                    notes.append(f"plasma-apply-colorscheme --accent-color {accent_arg} failed: {detail}")
     if "buttonStyle" in valid:
         config_write("plasmafusionrc", ["Decoration"], "ButtonStyle", BUTTON_STYLES[valid["buttonStyle"]])
         kwin_reconfig = True
-    if valid.get("fusionDecoration") is False and isinstance(settings.get("decoration"), dict):
-        deco = settings["decoration"]
-        lib = deco.get("library", "")
-        if isinstance(lib, str) and lib and lib != DECORATION_ID and all(isinstance(v, str) for v in deco.values()):
-            for dk in ("library", "theme", "ButtonsOnLeft", "ButtonsOnRight"):
-                if dk in deco:
-                    config_write("kwinrc", [KWIN_DECO_GROUP], dk, deco[dk])
-                else:
-                    config_write("kwinrc", [KWIN_DECO_GROUP], dk, delete=True)
+    if valid.get("fusionDecoration") is True:
+        cur_lnf = (read_kconfig_file("kdeglobals").get(("KDE", "LookAndFeelPackage")) or "").strip()
+        is_light = cur_lnf == LIGHT_LNF
+        bstyle = valid.get("buttonStyle")
+        if bstyle is None:
+            raw_bs = (read_kconfig_file("plasmafusionrc").get(("Decoration", "ButtonStyle")) or "").strip()
+            bstyle = BUTTON_STYLES.index(raw_bs) if raw_bs in BUTTON_STYLES else 0
+        left = bstyle == 2
+        if _cpp_decoration_installed():
+            config_write("kwinrc", [KWIN_DECO_GROUP], "library", DECORATION_ID)
+            config_write("kwinrc", [KWIN_DECO_GROUP], "theme", "")
             config_write("kwinrc", [KWIN_DECO_GROUP], "NoPlugin", "false", val_type="bool")
+            kwin_cfg = read_kconfig_file("kwinrc")
+            lbtn = kwin_cfg.get((KWIN_DECO_GROUP, "ButtonsOnLeft")) or ""
+            rbtn = kwin_cfg.get((KWIN_DECO_GROUP, "ButtonsOnRight")) or ""
+            if not left and lbtn == "XIA" and rbtn == "_":
+                config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnLeft", "M")
+                config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnRight", "IAX")
             kwin_reconfig = True
+        else:
+            theme = f"PlasmaFusion{'Light' if is_light else 'Dark'}{'-Left' if left else ''}"
+            if _aurorae_theme_installed(theme):
+                config_write("kwinrc", [KWIN_DECO_GROUP], "library", "org.kde.kwin.aurorae.v2")
+                config_write("kwinrc", [KWIN_DECO_GROUP], "theme", f"__aurorae__svg__{theme}")
+                config_write("kwinrc", [KWIN_DECO_GROUP], "NoPlugin", "false", val_type="bool")
+                config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnLeft", "XIA" if left else "M")
+                config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnRight", "_" if left else "IAX")
+                kwin_reconfig = True
+            else:
+                skipped_count += 1
+                notes.append("Plasma Fusion window decoration is not installed on this computer")
+    elif valid.get("fusionDecoration") is False:
+        deco = settings.get("decoration")
+        if isinstance(deco, dict):
+            lib = deco.get("library", "")
+            if isinstance(lib, str) and lib and lib != DECORATION_ID and all(isinstance(v, str) for v in deco.values()):
+                for dk in ("library", "theme", "ButtonsOnLeft", "ButtonsOnRight"):
+                    if dk in deco:
+                        config_write("kwinrc", [KWIN_DECO_GROUP], dk, deco[dk])
+                    else:
+                        config_write("kwinrc", [KWIN_DECO_GROUP], dk, delete=True)
+                config_write("kwinrc", [KWIN_DECO_GROUP], "NoPlugin", "false", val_type="bool")
+                kwin_reconfig = True
+            else:
+                skipped_count += 1
+                notes.append("fusionDecoration=false had no valid external decoration specification and was skipped")
+        else:
+            skipped_count += 1
+            notes.append("fusionDecoration=false had no decoration object and was skipped")
     if "snapTrigger" in valid:
         config_write("plasmafusionrc", ["Decoration"], "SnapLayoutsOnHover", "true" if valid["snapTrigger"] == 1 else "false", val_type="bool")
         kwin_reconfig = True
@@ -2429,18 +3100,121 @@ def import_settings_section(settings, dry_run=False, online=None):
         plan = apply_tiling_preset(preset_name, dry_run=False, force=False, require_online=False)
         for conf in plan["conflicts"]:
             notes.append(f"tiling shortcut conflict: {conf['action']} ({conf['key']} held by {conf['text']})")
+        for err in plan.get("errors", []):
+            notes.append(f"tiling shortcut error: {err}")
 
-    # Apply shell-backed widget keys (dock, launcher, desktop icons, quick settings).
-    _apply_shell_settings_from_profile(valid, online=online)
+    # Apply shell-backed widget keys (dock, launcher, desktop icons, quick settings, top bar widgets).
+    shell_skipped, shell_notes = _apply_shell_settings_from_profile(valid, online=online)
+    skipped_count += shell_skipped
+    notes.extend(shell_notes)
 
     if kwin_reconfig and kwin_available():
         run_busctl(["call", "org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure"])
         if overview_reconfig:
             run_busctl(["call", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects", "reconfigureEffect", "s", "overview"])
-    return len(valid), not_taken, notes
+    return max(0, len(valid) - skipped_count), not_taken, notes
+
+
+_GLOBAL_MENU_SCRIPT = r"""
+var want = %s;
+var changed = 0;
+var ps = panels();
+for (var i = 0; i < ps.length; ++i) {
+    var names = ps[i].widgets("org.plasmafusion.appname");
+    if (names.length === 0) continue;
+    var menus = ps[i].widgets("org.kde.plasma.appmenu");
+    if (want && menus.length === 0) {
+        var g = names[0].geometry;
+        var menu = g ? ps[i].addWidget("org.kde.plasma.appmenu", Math.max(0, g.x + g.width + 2), 1, -1, -1)
+                     : ps[i].addWidget("org.kde.plasma.appmenu");
+        if (menu) ++changed;
+    } else if (!want) {
+        for (var j = 0; j < menus.length; ++j) {
+            menus[j].remove();
+            ++changed;
+        }
+    }
+}
+print(changed);
+"""
+
+_PLACE_MENU_SCRIPT = r"""
+var placed = 0;
+var ps = panels();
+for (var i = 0; i < ps.length; ++i) {
+    var names = ps[i].widgets("org.plasmafusion.appname");
+    var menus = ps[i].widgets("org.kde.plasma.appmenu");
+    if (names.length === 0 || menus.length === 0) continue;
+    var at = names[0].index + 1;
+    if (menus[0].index !== at) menus[0].index = at;
+    ++placed;
+}
+print(placed);
+"""
+
+_METERS_SCRIPT = r"""
+var want = %s;
+var result = { added: [], present: 0, failed: 0 };
+var ps = panels();
+for (var i = 0; i < ps.length; ++i) {
+    var meters = ps[i].widgets("org.plasmafusion.meters");
+    if (!want) {
+        for (var j = 0; j < meters.length; ++j) meters[j].remove();
+        continue;
+    }
+    if (ps[i].widgets("org.plasmafusion.appname").length === 0) continue;
+    if (meters.length > 0) {
+        ++result.present;
+        continue;
+    }
+    var qs = ps[i].widgets("org.plasmafusion.quicksettings");
+    if (qs.length === 0) continue;
+    var g = qs[0].geometry;
+    var added = g ? ps[i].addWidget("org.plasmafusion.meters", Math.max(0, g.x - 2), 1, -1, -1)
+                  : ps[i].addWidget("org.plasmafusion.meters");
+    if (added && !(added instanceof Error)) {
+        result.added.push(added.id);
+    } else {
+        ++result.failed;
+    }
+}
+print(JSON.stringify(result));
+"""
+
+_PLACE_METERS_SCRIPT = r"""
+var ids = %s;
+var placed = 0;
+var ps = panels();
+for (var i = 0; i < ps.length; ++i) {
+    var qs = ps[i].widgets("org.plasmafusion.quicksettings");
+    var meters = ps[i].widgets("org.plasmafusion.meters");
+    for (var j = 0; j < meters.length && qs.length > 0; ++j) {
+        if (ids.indexOf(meters[j].id) === -1) continue;
+        var at = meters[j].index < qs[0].index ? qs[0].index - 1 : qs[0].index;
+        if (meters[j].index !== at) meters[j].index = at;
+        ++placed;
+    }
+}
+print(placed);
+"""
+
+
+def _reapply_power_tier():
+    tier = (read_kconfig_file("plasmafusionrc").get(("Power", "Tier")) or "").strip()
+    if not tier or tier.lower() == "full":
+        return
+    if shutil.which("systemctl"):
+        subprocess.run(
+            ["systemctl", "--user", "try-reload-or-restart", "plasma-fusion-powerfx.service"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
 
 
 def _apply_shell_settings_from_profile(valid, online=False):
+    notes = []
+    skipped = 0
     dock_keys = {}
     for k in ("magnify", "magnifiedSize", "dockSize", "groupWindows", "homeIndicator"):
         if k in valid:
@@ -2458,10 +3232,54 @@ def _apply_shell_settings_from_profile(valid, online=False):
         qs_updates["popupWidth"] = valid["quickSettingsWidth"]
     has_desktop = "desktopIcons" in valid or "iconSize" in valid
     has_dock_pos = "dockPosition" in valid
-    if not (dock_keys or launcher_keys or qs_updates or has_desktop or has_dock_pos):
-        return
+    has_global_menu = "globalMenu" in valid
+    has_system_meters = "systemMeters" in valid
+    if not (dock_keys or launcher_keys or qs_updates or has_desktop or has_dock_pos or has_global_menu or has_system_meters):
+        return 0, notes
 
     if online:
+        if has_global_menu:
+            want_menu = bool(valid["globalMenu"])
+            ok, out = plasmashell_eval(_GLOBAL_MENU_SCRIPT % ("true" if want_menu else "false"))
+            if not ok:
+                skipped += 1
+                notes.append(f"globalMenu could not be applied: {out}")
+            elif want_menu:
+                time.sleep(0.3)
+                ok_p, out_p = plasmashell_eval(_PLACE_MENU_SCRIPT)
+                if not ok_p or parse_int(out_p, 0) < 1:
+                    notes.append("globalMenu could not be placed after the application name")
+        if has_system_meters:
+            want_meters = bool(valid["systemMeters"])
+            ok, out = plasmashell_eval(_METERS_SCRIPT % ("true" if want_meters else "false"))
+            if not ok:
+                skipped += 1
+                notes.append(f"systemMeters could not be applied: {out}")
+            elif want_meters:
+                try:
+                    res = json.loads(out)
+                except ValueError:
+                    res = {}
+                added = [int(x) for x in res.get("added", []) if isinstance(x, int)]
+                present = parse_int(res.get("present"), 0)
+                failed = parse_int(res.get("failed"), 0)
+                if failed > 0:
+                    skipped += 1
+                    notes.append("systemMeters could not be added to the top bar")
+                elif not added and present == 0:
+                    skipped += 1
+                    notes.append("systemMeters skipped: top bar has no Quick Settings widget")
+                elif added:
+                    _reapply_power_tier()
+                    placed_ok = False
+                    for _attempt in range(10):
+                        time.sleep(0.3)
+                        ok_p, out_p = plasmashell_eval(_PLACE_METERS_SCRIPT % js_json_literal(added))
+                        if ok_p and parse_int(out_p, 0) >= len(added):
+                            placed_ok = True
+                            break
+                    if not placed_ok:
+                        notes.append("systemMeters could not be placed before Quick Settings")
         if dock_keys:
             script = (
                 f"var U = {js_json_literal(dock_keys)};\n"
@@ -2541,12 +3359,19 @@ print(1);
             plasmashell_eval(script)
         if qs_updates:
             plasmashell_eval(_build_qs_apply_script(qs_updates))
-        return
+        return skipped, notes
+
+    if has_global_menu:
+        skipped += 1
+        notes.append("globalMenu requires a running Plasma desktop and was skipped offline")
+    if has_system_meters:
+        skipped += 1
+        notes.append("systemMeters requires a running Plasma desktop and was skipped offline")
 
     # Offline: update plasma-org.kde.plasma.desktop-appletsrc directly if widgets exist.
     cfg = read_kconfig_file("plasma-org.kde.plasma.desktop-appletsrc")
     if not cfg:
-        return
+        return skipped, notes
     for (group, key), val in list(cfg.items()):
         if key != "plugin":
             continue
@@ -2589,6 +3414,7 @@ print(1);
                 for uk, uv in qs_updates.items():
                     config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, uk, uv)
                 config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, "sharedRevision", str(next_rev))
+    return skipped, notes
 
 
 # ---------- Profile document validation ----------
@@ -2768,16 +3594,30 @@ def cmd_export(argv):
         elif explicit_sections:
             print(f"plasma-fusion export: cannot export layout: {reason}", file=sys.stderr)
             return 1
+    export_warnings = []
     if "shortcuts" in selected:
-        doc["shortcuts"] = export_shortcuts(online=kga_up)
+        doc["shortcuts"] = export_shortcuts(online=kga_up, warnings=export_warnings)
     if "appPairs" in selected:
         doc["appPairs"] = export_app_pairs()
     if "quickSettings" in selected or "snippets" in selected:
         qs, snippets = export_quick_settings_and_snippets(online=shell_up)
-        if "quickSettings" in selected and qs is not None:
-            doc["quickSettings"] = qs
+        if "quickSettings" in selected:
+            if qs is not None:
+                doc["quickSettings"] = qs
+            elif explicit_sections:
+                print("plasma-fusion export: cannot export quick-settings: no Quick Settings widget found", file=sys.stderr)
+                return 1
         if "snippets" in selected:
-            doc["snippets"] = snippets if snippets is not None else []
+            if snippets is not None:
+                doc["snippets"] = snippets
+            elif explicit_sections:
+                print("plasma-fusion export: cannot export snippets: no Quick Settings widget found", file=sys.stderr)
+                return 1
+            else:
+                export_warnings.append("Quick Settings widget could not be read; quickSettings and snippets were omitted")
+
+    for warn in export_warnings:
+        print(f"plasma-fusion export: warning: {warn}", file=sys.stderr)
 
     payload = (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     if len(payload) > MAX_FILE_SIZE:
@@ -2848,20 +3688,33 @@ def cmd_import(argv):
         return 1
 
     explicit_sections = sections is not None
+    if explicit_sections:
+        missing = [s for s in sections if s not in doc]
+        if missing:
+            print(f"plasma-fusion import: requested section(s) not present in '{src}': {', '.join(missing)}", file=sys.stderr)
+            return 1
     selected = list(sections) if explicit_sections else [s for s in ALL_SECTIONS if s in doc]
     shell_up = plasmashell_available()
     kga_up = kga_available()
     all_notes = []
     prefix = "[dry-run] " if dry_run else ""
 
-    # Apply in safe dependency order: settings -> layout -> quickSettings & snippets -> shortcuts -> appPairs.
+    # Apply in safe dependency order: settings -> appPairs -> layout (with remapped pair IDs) -> quickSettings & snippets -> shortcuts.
     if "settings" in selected and "settings" in doc:
         applied, not_taken, notes = import_settings_section(doc["settings"], dry_run=dry_run, online=shell_up)
         all_notes.extend(notes)
         print(f"{prefix}settings: {applied} value(s) {'validated' if dry_run else 'applied'}" + (f" ({not_taken} ignored)" if not_taken else ""))
 
+    pair_id_remap = {}
+    if "appPairs" in selected and "appPairs" in doc:
+        count, notes, pair_id_remap = import_app_pairs(doc["appPairs"], dry_run=dry_run)
+        all_notes.extend(notes)
+        print(f"{prefix}appPairs: {count} pair(s) {'would write' if dry_run else 'written'}")
+
     if "layout" in selected and "layout" in doc:
-        ok, notes = import_layout(doc["layout"], dry_run=dry_run, online=shell_up)
+        layout_doc = remap_layout_app_pair_ids(doc["layout"], pair_id_remap) if pair_id_remap else doc["layout"]
+        preserve_sn = "snippets" not in selected or "snippets" not in doc
+        ok, notes = import_layout(layout_doc, dry_run=dry_run, online=shell_up, preserve_local_snippets=preserve_sn)
         all_notes.extend(notes)
         if not ok and explicit_sections:
             for note in notes:
@@ -2874,20 +3727,25 @@ def cmd_import(argv):
     if qs_in is not None or sn_in is not None:
         count, notes = import_quick_settings_and_snippets(qs_in, sn_in, dry_run=dry_run, online=shell_up)
         all_notes.extend(notes)
-        if qs_in is not None:
-            print(f"{prefix}quickSettings: {'would update' if dry_run else f'updated {count} widget(s)'}")
-        if sn_in is not None:
-            print(f"{prefix}snippets: {len(sn_in)} snippet(s) {'validated' if dry_run else 'applied'}")
+        if not dry_run and count == 0 and (qs_in or sn_in is not None):
+            if explicit_sections:
+                for note in notes:
+                    print(f"plasma-fusion import: {note}", file=sys.stderr)
+                return 1
+            if qs_in is not None:
+                print(f"{prefix}quickSettings: skipped (0 widget(s) updated)")
+            if sn_in is not None:
+                print(f"{prefix}snippets: skipped (0 widget(s) updated)")
+        else:
+            if qs_in is not None:
+                print(f"{prefix}quickSettings: {'would update' if dry_run else f'updated {count} widget(s)'}")
+            if sn_in is not None:
+                print(f"{prefix}snippets: {len(sn_in)} snippet(s) {'validated' if dry_run else 'applied'}")
 
     if "shortcuts" in selected and "shortcuts" in doc:
         count, notes = import_shortcuts(doc["shortcuts"], dry_run=dry_run, online=kga_up)
         all_notes.extend(notes)
         print(f"{prefix}shortcuts: {count} binding(s) {'would update' if dry_run else 'updated'}")
-
-    if "appPairs" in selected and "appPairs" in doc:
-        count, notes = import_app_pairs(doc["appPairs"], dry_run=dry_run)
-        all_notes.extend(notes)
-        print(f"{prefix}appPairs: {count} pair(s) {'would write' if dry_run else 'written'}")
 
     for note in all_notes:
         print(f"  note: {note}")
@@ -2928,9 +3786,25 @@ def cmd_tiling_shortcuts(argv):
             if act not in registered:
                 print(f"  [unregistered] {act}")
                 continue
-            codes = (kga_shortcut_keys("kwin", act) or []) if online else list(offline_table[("kwin", act)][0])
-            label = ", ".join(format_key_sequence(c) for c in codes if format_key_sequence(c)) or "none"
-            tag = "preset" if _is_preset_owned(act, codes, prev_preset, prev_owned) else ("custom" if codes else "unbound")
+            unsupported = []
+            if online:
+                codes = kga_shortcut_keys("kwin", act, unsupported=unsupported)
+                if codes is None:
+                    print(f"  [error  ] {act} = (query failed)")
+                    continue
+            else:
+                entry = offline_table[("kwin", act)]
+                codes, unsupported = list(entry[0]), list(entry[5])
+            parts = [format_key_sequence(c) for c in codes if format_key_sequence(c)]
+            if unsupported:
+                parts.append("<multi-chord/custom>")
+            label = ", ".join(parts) or "none"
+            if not unsupported and _is_preset_owned(act, codes, prev_preset, prev_owned):
+                tag = "preset"
+            elif codes or unsupported:
+                tag = "custom"
+            else:
+                tag = "unbound"
             print(f"  [{tag:7s}] {act} = {label}")
         return 0
 
@@ -2963,11 +3837,16 @@ def cmd_tiling_shortcuts(argv):
             elif st == "bind":
                 print(f"  [ok]       {act} -> {item['label']}")
             elif st == "preserved":
-                cur = ", ".join(format_key_sequence(c) for c in item["current"])
+                cur = ", ".join(format_key_sequence(c) for c in item["current"]) or ("<custom>" if item.get("has_unsupported") else "")
                 print(f"  [keep]     {act} = {cur} (user binding preserved)")
             elif st == "conflict":
                 print(f"  [conflict] {act} -> {item['label']} held by {item['conflict']}")
-        return 1 if plan["conflicts"] else 0
+            elif st == "error":
+                print(f"  [error]    {act}: {item.get('error', 'query failed')}")
+        for err in plan.get("errors", []):
+            if not plan["items"]:
+                print(f"  [error]    {err}", file=sys.stderr)
+        return 1 if (plan["conflicts"] or plan.get("errors")) else 0
 
     if action == "apply":
         want_help = False
@@ -3007,15 +3886,17 @@ def cmd_tiling_shortcuts(argv):
             elif st == "already":
                 print(f"  [already]  {act} = {item['label']}")
             elif st == "preserved":
-                cur = ", ".join(format_key_sequence(c) for c in item["current"])
+                cur = ", ".join(format_key_sequence(c) for c in item["current"]) or ("<custom>" if item.get("has_unsupported") else "")
                 print(f"  [kept]     {act} = {cur} (user binding preserved)")
             elif st == "conflict":
                 print(f"  [conflict] {act} -> {item['label']} held by {item['conflict']}")
             elif st == "unregistered":
                 print(f"  [skipped]  {act} (not registered)")
-            elif st == "failed":
-                print(f"  [failed]   {act}")
-        return 0
+            elif st in ("failed", "error"):
+                print(f"  [failed]   {act}: {item.get('error', 'update failed')}")
+        for err in plan.get("errors", []):
+            print(f"plasma-fusion tiling-shortcuts apply: {err}", file=sys.stderr)
+        return 1 if plan.get("errors") else 0
 
     if action == "clear":
         want_help = False
@@ -3048,13 +3929,17 @@ def cmd_tiling_shortcuts(argv):
                 old = ", ".join(format_key_sequence(c) for c in item["current"])
                 print(f"  [cleared]  {act} (was {old})")
             elif st == "preserved":
-                cur = ", ".join(format_key_sequence(c) for c in item["current"])
+                cur = ", ".join(format_key_sequence(c) for c in item["current"]) or ("<custom>" if item.get("has_unsupported") else "")
                 print(f"  [kept]     {act} = {cur} (user binding preserved)")
             elif st == "unregistered":
                 print(f"  [skipped]  {act} (not registered)")
             elif st == "unchanged":
                 print(f"  [unbound]  {act}")
-        return 0
+            elif st in ("failed", "error"):
+                print(f"  [failed]   {act}: {item.get('error', 'update failed')}")
+        for err in plan.get("errors", []):
+            print(f"plasma-fusion tiling-shortcuts clear: {err}", file=sys.stderr)
+        return 1 if plan.get("errors") else 0
 
     print(f"plasma-fusion tiling-shortcuts: unknown action '{action}' (see plasma-fusion tiling-shortcuts --help)", file=sys.stderr)
     return 2

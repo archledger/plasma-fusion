@@ -1812,9 +1812,6 @@ int PlasmaFusion::parseSingleShortcutKey(const QString &text)
             return 0;
         }
     }
-    if (trimmed.contains(u',') && trimmed != u","_s) {
-        return 0;
-    }
     trimmed.replace(QRegularExpression(u"(^|\\+)PageUp$"_s, QRegularExpression::CaseInsensitiveOption), u"\\1PgUp"_s);
     trimmed.replace(QRegularExpression(u"(^|\\+)PageDown$"_s, QRegularExpression::CaseInsensitiveOption), u"\\1PgDown"_s);
     const QKeySequence seq = QKeySequence::fromString(trimmed, QKeySequence::PortableText);
@@ -1861,25 +1858,37 @@ QStringList PlasmaFusion::kgaComponentShortcutNames(const QString &component, bo
         QDBusMessage getComp = kglobalaccel(u"getComponent"_s);
         getComp << component;
         const QDBusMessage compReply = QDBusConnection::sessionBus().call(getComp, QDBus::Block, s_dbusTimeout);
+        if (compReply.type() == QDBusMessage::ErrorMessage) {
+            if (ok) {
+                *ok = compReply.errorName() == u"org.freedesktop.DBus.Error.UnknownObject"_s;
+            }
+            return {};
+        }
         if (compReply.type() != QDBusMessage::ReplyMessage || compReply.arguments().isEmpty()) {
             if (ok) {
-                *ok = true;
+                *ok = false;
             }
             return {};
         }
         path = compReply.arguments().constFirst().value<QDBusObjectPath>().path();
         if (path.isEmpty() || !path.startsWith(u'/')) {
             if (ok) {
-                *ok = true;
+                *ok = false;
             }
             return {};
         }
     }
     QDBusMessage msg = QDBusMessage::createMethodCall(u"org.kde.kglobalaccel"_s, path, u"org.kde.kglobalaccel.Component"_s, u"shortcutNames"_s);
     const QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, s_dbusTimeout);
+    if (reply.type() == QDBusMessage::ErrorMessage) {
+        if (ok) {
+            *ok = reply.errorName() == u"org.freedesktop.DBus.Error.UnknownObject"_s;
+        }
+        return {};
+    }
     if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
         if (ok) {
-            *ok = true;
+            *ok = false;
         }
         return {};
     }
@@ -1889,9 +1898,12 @@ QStringList PlasmaFusion::kgaComponentShortcutNames(const QString &component, bo
     return reply.arguments().constFirst().toStringList();
 }
 
-QList<int> PlasmaFusion::kgaShortcutKeys(const QString &component, const QString &action, bool *ok)
+QList<int> PlasmaFusion::kgaShortcutKeys(const QString &component, const QString &action, bool *ok, bool *hasUnsupported)
 {
     registerKgaMetaTypes();
+    if (hasUnsupported) {
+        *hasUnsupported = false;
+    }
     QDBusMessage msg = kglobalaccel(u"shortcutKeys"_s);
     msg << QStringList{component, action, QString(), QString()};
     const QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, s_dbusTimeout);
@@ -1907,6 +1919,19 @@ QList<int> PlasmaFusion::kgaShortcutKeys(const QString &component, const QString
     while (!arg.atEnd()) {
         KgaKeySequence seq;
         arg >> seq;
+        bool multiChord = false;
+        for (qsizetype i = 1; i < seq.keys.size(); ++i) {
+            if (seq.keys.at(i) > 0) {
+                multiChord = true;
+                break;
+            }
+        }
+        if (multiChord) {
+            if (hasUnsupported) {
+                *hasUnsupported = true;
+            }
+            continue;
+        }
         if (!seq.keys.isEmpty() && seq.keys.constFirst() > 0 && !out.contains(seq.keys.constFirst())) {
             out.append(seq.keys.constFirst());
         }

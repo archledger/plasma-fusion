@@ -217,8 +217,9 @@ def main():
                                               f"expected 4-int (ai), got len={len(arr)}")
                         return
                     parsed.append([int(x) for x in arr])
-                kga_state["components"].setdefault(comp, {})[act] = parsed
-                _save_kga_state(a.kglobalaccel_state, kga_state)
+                if not a.kglobalaccel_state or (comp in kga_state["components"] and act in kga_state["components"][comp]):
+                    kga_state["components"].setdefault(comp, {})[act] = parsed
+                    _save_kga_state(a.kglobalaccel_state, kga_state)
                 codes_str = ",".join(str(s[0]) for s in parsed) if parsed else "none"
                 log(f"kglobalaccel setForeignShortcutKeys {comp} {act} {codes_str}")
                 inv.return_value(None)

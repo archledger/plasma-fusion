@@ -182,8 +182,16 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertIn(("org.plasmafusion.notifications.desktop", "_launch"), sc_map)
         self.assertNotIn(("kwin", "Plasma Fusion: Tablet Window Mode"), sc_map)
 
-        # App pairs exported cleanly (symlink ignored, no Exec leaked).
-        self.assertEqual(doc["appPairs"], [{"left": "org.kde.dolphin.desktop", "right": "org.kde.konsole.desktop", "share": 0.3333}])
+        # App pairs exported cleanly with preserved desktop id (symlink ignored, no Exec leaked).
+        self.assertEqual(
+            doc["appPairs"],
+            [{
+                "id": "org.plasmafusion.pair-112233445566.desktop",
+                "left": "org.kde.dolphin.desktop",
+                "right": "org.kde.konsole.desktop",
+                "share": 0.3333,
+            }],
+        )
 
         # Quick Settings exported with sensitive keys excluded.
         self.assertEqual(doc["quickSettings"], {
@@ -237,10 +245,10 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertIn("AppIcons=designs", pf_rc)
         self.assertIn("TilingPreset=vim", pf_rc)
 
-        # App pair .desktop pinned to installed helper path (never old Exec).
+        # App pair .desktop preserves source id and pins to installed helper path (never old Exec).
         apps_dst = os.path.join(dst_env["XDG_DATA_HOME"], "applications")
         pair_files = [n for n in os.listdir(apps_dst) if n.startswith("org.plasmafusion.pair-")]
-        self.assertEqual(len(pair_files), 1)
+        self.assertEqual(pair_files, ["org.plasmafusion.pair-112233445566.desktop"])
         with open(os.path.join(apps_dst, pair_files[0]), encoding="utf-8") as f:
             desktop_text = f.read()
         expected_helper = os.path.abspath(os.path.join(self.pkg, "libexec", "plasma-fusion", "plasma-fusion-app-pair"))
@@ -322,6 +330,11 @@ class OfflineProfileIoTests(unittest.TestCase):
             ("path-traversal", dict(good, appPairs=[{"left": "../a.desktop", "right": "b.desktop", "share": 0.5}])),
             ("same-app-pair", dict(good, appPairs=[{"left": "a.desktop", "right": "a.desktop", "share": 0.5}])),
             ("too-many-pairs", dict(good, appPairs=[{"left": f"a{i}.desktop", "right": f"b{i}.desktop", "share": 0.5} for i in range(65)])),
+            ("bad-pair-id", dict(good, appPairs=[{"id": "../evil.desktop", "left": "a.desktop", "right": "b.desktop", "share": 0.5}])),
+            ("dup-pair-id", dict(good, appPairs=[
+                {"id": "org.plasmafusion.pair-dup1.desktop", "left": "a.desktop", "right": "b.desktop", "share": 0.5},
+                {"id": "org.plasmafusion.pair-dup1.desktop", "left": "c.desktop", "right": "d.desktop", "share": 0.5},
+            ])),
             ("ipc-shortcut", dict(good, shortcuts=[{"component": "kwin", "action": "Plasma Fusion: Tablet Window Mode", "keys": ["Meta+T"]}])),
             ("vpn-key", dict(good, quickSettings={"lastVpnConnection": "corp"})),
             ("airplane-key", dict(good, quickSettings={"airplaneRestore": "wifi"})),
@@ -343,6 +356,151 @@ class OfflineProfileIoTests(unittest.TestCase):
         r = _run_cli(self.pkg, self.env, "tiling-shortcuts", "apply", "vim")
         self.assertEqual(r.returncode, 1)
         self.assertIn("kglobalaccel", r.stderr.decode().lower())
+
+    def test_offline_unsupported_shortcut_omitted_and_conflict_preserves_existing(self):
+        cfg = self.env["XDG_CONFIG_HOME"]
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[kwin]\n"
+                "Overview=Meta+A,none,Overview\n"
+                "Plasma Fusion: Snap Left=Meta+Menu,none,Snap Left\n"
+                "Plasma Fusion: Snap Right=Hyper+MysteryKey,none,Snap Right\n"
+                "ExternalAction=Meta+B,none,ExternalAction\n"
+            )
+        exp = _run_cli(self.pkg, self.env, "export", "--no-layout", "--section", "shortcuts")
+        self.assertEqual(exp.returncode, 0, exp.stderr.decode())
+        self.assertIn("omitted kwin / Plasma Fusion: Snap Right", exp.stderr.decode())
+        doc = json.loads(exp.stdout.decode("utf-8"))
+        sc_map = {(s["component"], s["action"]): s["keys"] for s in doc["shortcuts"]}
+        # Menu key is supported and preserved; unparseable binding is omitted (never exported as []).
+        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Snap Left")], ["Meta+Menu"])
+        self.assertNotIn(("kwin", "Plasma Fusion: Snap Right"), sc_map)
+
+        # Importing a conflicting replacement (Overview: Meta+A -> Meta+B held by ExternalAction)
+        # MUST preserve Overview=Meta+A instead of clearing it first.
+        conflict_path = os.path.join(self.tmp, "conflict-sc.json")
+        with open(conflict_path, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "shortcuts": [
+                    {"component": "kwin", "action": "Overview", "keys": ["Meta+B"]},
+                ],
+            }, f)
+        imp = _run_cli(self.pkg, self.env, "import", conflict_path, "--section", "shortcuts")
+        self.assertEqual(imp.returncode, 0, imp.stderr.decode())
+        self.assertIn("skipped kwin / Overview", imp.stdout.decode())
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), encoding="utf-8") as f:
+            after = f.read()
+        self.assertIn("Overview=Meta+A,", after)
+
+    def test_offline_topbar_widgets_reported_skipped(self):
+        p = os.path.join(self.tmp, "topbar.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"globalMenu": True, "systemMeters": True},
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", p, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        out = res.stdout.decode()
+        self.assertIn("settings: 0 value(s) applied", out)
+        self.assertIn("globalMenu requires a running Plasma desktop", out)
+        self.assertIn("systemMeters requires a running Plasma desktop", out)
+
+    def test_offline_kconfig_escaping_large_snippets_comma_shortcut_and_section_checks(self):
+        # 1. Non-string panel choices return a clean validation error instead of TypeError.
+        bad_layout = os.path.join(self.tmp, "bad-layout.json")
+        with open(bad_layout, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "layout": {
+                    "version": 1,
+                    "panels": [{
+                        "screen": 0, "location": [], "height": 30, "floating": False,
+                        "floatingApplets": False, "lengthMode": "fill", "alignment": [],
+                        "hiding": "none", "opacity": "translucent", "config": [], "widgets": [],
+                    }],
+                },
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", bad_layout, "--dry-run")
+        self.assertEqual(res.returncode, 1)
+        self.assertNotIn("Traceback", res.stderr.decode())
+        self.assertIn("invalid", res.stderr.decode())
+
+        # 2. Explicitly requesting a section missing from a profile fails without mutating.
+        settings_only = os.path.join(self.tmp, "settings-only.json")
+        with open(settings_only, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"glass": "Reduced"}}, f)
+        res = _run_cli(self.pkg, self.env, "import", settings_only, "--section", "snippets")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("requested section(s) not present", res.stderr.decode())
+
+        # 3. Explicitly exporting quick-settings when no widget exists fails with exit 1.
+        res = _run_cli(self.pkg, self.env, "export", "--section", "quick-settings")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("quick-settings", res.stderr.decode())
+
+        # 4. Seed Quick Settings widget, then import KConfig-escaped + >150 KiB snippets,
+        #    modified comma shortcut ("Ctrl+,"), and fusionDecoration: true (Aurorae fallback).
+        cfg = self.env["XDG_CONFIG_HOME"]
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][4]\nplugin=org.plasmafusion.quicksettings\n\n"
+                "[Containments][2][Applets][4][Configuration][General]\n"
+                "sharedRevision=5\n"
+            )
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[kwin]\n"
+                "Plasma Fusion: Snap Left=Meta+Left,none,Snap Left\n"
+            )
+        aurorae_dir = os.path.join(self.env["XDG_DATA_HOME"], "aurorae", "themes", "plasma-fusion-decoration")
+        os.makedirs(aurorae_dir, exist_ok=True)
+        with open(os.path.join(aurorae_dir, "metadata.desktop"), "w", encoding="utf-8") as f:
+            f.write("[Desktop Entry]\nName=Plasma Fusion\n")
+        big_body = ("line1\\path\nline2\ttab\n" + ("x" * 1600))
+        snippets = [{"id": f"big-{i}", "title": f"Big {i}", "tags": ["ops"], "body": big_body} for i in range(100)]
+        self.assertGreater(len(json.dumps(snippets)), 150 * 1024)
+        prof = os.path.join(self.tmp, "big-prof.json")
+        with open(prof, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"fusionDecoration": True},
+                "snippets": snippets,
+                "shortcuts": [
+                    {"component": "kwin", "action": "Plasma Fusion: Snap Left", "keys": ["Ctrl+,"]},
+                ],
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", prof)
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+
+        with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
+            kwin_text = f.read()
+        self.assertIn("[org.kde.kdecoration2]", kwin_text)
+        self.assertTrue(
+            "library=org.plasmafusion.decoration" in kwin_text
+            or (
+                "library=org.kde.kwin.aurorae" in kwin_text
+                and "theme=__aurorae__svg__plasma-fusion-decoration" in kwin_text
+            ),
+            f"unexpected kwinrc decoration config:\n{kwin_text}",
+        )
+
+        # Export back offline and confirm KConfig escapes (\n, \\, \t) and Ctrl+, survived intact.
+        out_path = os.path.join(self.tmp, "big-roundtrip.json")
+        res = _run_cli(self.pkg, self.env, "export", out_path, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(out_path, encoding="utf-8") as f:
+            rt = json.load(f)
+        self.assertEqual(len(rt["snippets"]), 100)
+        self.assertEqual(rt["snippets"][0]["body"], big_body)
+        by_act = {(s["component"], s["action"]): s["keys"] for s in rt["shortcuts"]}
+        self.assertEqual(by_act[("kwin", "Plasma Fusion: Snap Left")], ["Ctrl+,"])
 
 
 @unittest.skipUnless(
@@ -473,6 +631,12 @@ bash "{cli_bin}" tiling-shortcuts clear
         cli_bin = os.path.join(self.pkg, "bin", "plasma-fusion")
         body = f"""
 bash "{cli_bin}" tiling-shortcuts apply vim --force
+# Verify --force actually overwrote custom Meta+F9 with Meta+Shift+Space (0x12000020) BEFORE clearing.
+python3 - "{os.path.join(self.tmp, 'kga.json')}" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+assert s["components"]["kwin"]["Plasma Fusion: Tile Workspace"] == [[0x12000020, 0, 0, 0]], s
+PY
 bash "{cli_bin}" tiling-shortcuts clear --all
 """
         proc, _lay, kga_path, _calls = self._run_on_private_bus(layout, kga, body)
@@ -556,6 +720,370 @@ bash "{cli_bin}" import "{exported}" --section quick-settings --section snippets
             kga_after = json.load(f)
         self.assertEqual(kga_after["components"]["kwin"]["Plasma Fusion: Snap Left"], [[0x11000012, 0, 0, 0]])
         self.assertEqual(kga_after["components"]["org.plasmafusion.notifications.desktop"]["_launch"], [[0x1000004E, 0, 0, 0]])
+
+    def test_online_review_regressions_style_topbar_shortcuts_preset_and_pair_remap(self):
+        # 1. Mock plasma-apply-lookandfeel & plasma-apply-colorscheme in pkg/bin.
+        tool_log = os.path.join(self.tmp, "tools.log")
+        lnf_mock = os.path.join(self.pkg, "bin", "plasma-apply-lookandfeel")
+        with open(lnf_mock, "w", encoding="utf-8") as f:
+            f.write(
+                "#!/bin/bash\nset -euo pipefail\n"
+                f'echo "lookandfeel $*" >> "{tool_log}"\n'
+                'theme="${2:-}"\n'
+                'mkdir -p "$XDG_CONFIG_HOME"\n'
+                'kwriteconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage "$theme"\n'
+                'kwriteconfig6 --file kdeglobals --group General --key AccentColor "1,2,3"\n'
+            )
+        os.chmod(lnf_mock, 0o755)
+        cs_mock = os.path.join(self.pkg, "bin", "plasma-apply-colorscheme")
+        with open(cs_mock, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/bash\necho "colorscheme $*" >> "{tool_log}"\n')
+        os.chmod(cs_mock, 0o755)
+
+        layout = {
+            "knownWidgetTypes": [
+                "org.plasmafusion.appname", "org.kde.plasma.appmenu",
+                "org.plasmafusion.meters", "org.plasmafusion.quicksettings",
+                "org.plasmafusion.dock",
+            ],
+            "screens": 1,
+            "desktops": [{"id": 1, "widgets": []}],
+            "panels": [
+                {"id": 2, "screen": 0, "location": "top", "height": 34, "floating": False,
+                 "lengthMode": "fill", "alignment": "center", "hiding": "none", "opacity": "adaptive",
+                 "widgets": [
+                     {"id": 3, "type": "org.plasmafusion.appname", "config": {}},
+                     {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": {"sharedRevision": "1"}}},
+                 ]},
+            ],
+        }
+        # Pre-bind ALL 8 vim keys manually (non-owned) + test Menu/unsupported/multi-chord + conflict preservation.
+        kga = {
+            "components": {
+                "kwin": {
+                    "Plasma Fusion: Tile Workspace": [[0x12000020, 0, 0, 0]],
+                    "Plasma Fusion: Use Master/Stack Layout": [[0x1800004D, 0, 0, 0]],
+                    "Plasma Fusion: Use Dwindle Layout": [[0x18000044, 0, 0, 0]],
+                    "Plasma Fusion: Toggle Master Column Width": [[0x1C00004C, 0, 0, 0]],
+                    "Plasma Fusion: Promote Window to Master": [[0x13000004, 0, 0, 0]],
+                    "Plasma Fusion: Tile Focus Master": [[0x12000048, 0, 0, 0]],
+                    "Plasma Fusion: Tile Focus Next": [[0x1200004A, 0, 0, 0]],
+                    "Plasma Fusion: Tile Focus Previous": [[0x1200004B, 0, 0, 0]],
+                    "Overview": [[0x10000041, 0, 0, 0]],  # Meta+A
+                    "Plasma Fusion: Snap Left": [[0x11000055, 0, 0, 0]],  # Meta+Menu
+                    "Plasma Fusion: Snap Right": [[0x0100FFFF, 0, 0, 0]],  # unknown Qt key -> omitted
+                    "Plasma Fusion: Snap Up": [[0x04000058, 0x04000053, 0, 0]],  # multi-chord -> omitted
+                },
+                "org.example.other": {
+                    "HoldMetaB": [[0x10000042, 0, 0, 0]],  # Meta+B
+                },
+            }
+        }
+        cli_bin = os.path.join(self.pkg, "bin", "plasma-fusion")
+        style_profile = os.path.join(self.tmp, "style-topbar.json")
+        with open(style_profile, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {
+                    "style": 0,
+                    "accentMode": 1,
+                    "accentColor": "#123456",
+                    "globalMenu": True,
+                    "systemMeters": True,
+                },
+                "shortcuts": [
+                    {"component": "kwin", "action": "Overview", "keys": ["Meta+B"]},
+                ],
+            }, f)
+        topbar_off_profile = os.path.join(self.tmp, "topbar-off.json")
+        with open(topbar_off_profile, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"globalMenu": False, "systemMeters": False},
+            }, f)
+        exp_sc = os.path.join(self.tmp, "exp-sc.json")
+        exp_err = os.path.join(self.tmp, "exp-sc.err")
+        remap_profile = os.path.join(self.tmp, "remap.json")
+        remap_got = os.path.join(self.tmp, "remap-got.json")
+        with open(remap_profile, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "appPairs": [{
+                    "id": "org.plasmafusion.pair-src999.desktop",
+                    "left": "org.kde.dolphin.desktop",
+                    "right": "org.kde.konsole.desktop",
+                    "share": 0.5,
+                }],
+                "layout": {
+                    "version": 1,
+                    "panels": [{
+                        "screen": 0, "location": "bottom", "height": 72, "floating": True,
+                        "floatingApplets": False, "lengthMode": "fit", "alignment": "center",
+                        "hiding": "dodgewindows", "opacity": "translucent", "config": [],
+                        "widgets": [{
+                            "type": "org.plasmafusion.dock",
+                            "shortcut": "",
+                            "config": [{
+                                "group": ["General"],
+                                "keys": {"launchers": "applications:org.kde.dolphin.desktop,applications:org.plasmafusion.pair-src999.desktop"},
+                            }],
+                        }],
+                    }],
+                },
+            }, f)
+        # Override import-layout.js in fake pkg to record the remapped LAYOUT it received.
+        lnf_layouts = os.path.join(self.pkg, "share", "plasma", "look-and-feel", "org.plasmafusion.dark.desktop", "contents", "layouts")
+        with open(os.path.join(lnf_layouts, "import-layout.js"), "w", encoding="utf-8") as f:
+            f.write(
+                'if (PHASE === "remove") { print(JSON.stringify({ removed: panels().length })); }\n'
+                'else { print(JSON.stringify({ panels: LAYOUT.panels.length, widgets: 1, screens: screenCount, '
+                'notInstalled: [], leftOut: 0, keys: [], '
+                'seenLaunchers: LAYOUT.panels[0].widgets[0].config[0].keys.launchers })); }\n'
+            )
+
+        body = f"""
+export PATH="{os.path.join(self.pkg, 'bin')}:$PATH"
+# A. Pre-existing vim bindings: apply vim writes explicit empty TilingPresetOwned, clear preserves all 8!
+bash "{cli_bin}" tiling-shortcuts apply vim
+grep -qxF 'TilingPresetOwned=' "$XDG_CONFIG_HOME/plasmafusionrc"
+bash "{cli_bin}" tiling-shortcuts clear
+
+# B. Export shortcuts: Menu preserved, unknown Qt key and multi-chord omitted with stderr warnings.
+bash "{cli_bin}" export "{exp_sc}" --no-layout --section shortcuts 2>"{exp_err}"
+
+# C. Online style + accent + globalMenu/systemMeters + shortcut conflict preservation.
+bash "{cli_bin}" import "{style_profile}" --section settings --section shortcuts
+cp "{os.path.join(self.tmp, 'layout.json')}" "{os.path.join(self.tmp, 'layout-on.json')}"
+bash "{cli_bin}" import "{topbar_off_profile}" --section settings
+
+# D. Existing local pair under different ID: appPairs reuses existing ID and remaps dock launchers.
+mkdir -p "$XDG_DATA_HOME/applications"
+cat >"$XDG_DATA_HOME/applications/org.plasmafusion.pair-local777.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Dolphin · Konsole
+X-PlasmaFusion-PairLeft=org.kde.dolphin.desktop
+X-PlasmaFusion-PairRight=org.kde.konsole.desktop
+X-PlasmaFusion-PairShare=0.5
+DESKTOP
+bash "{cli_bin}" import "{remap_profile}" --section app-pairs --section layout >"{remap_got}"
+"""
+        proc, layout_path, kga_path, calls_path = self._run_on_private_bus(layout, kga, body)
+        self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+
+        # Verify A: all 8 pre-existing user vim bindings survived apply + clear!
+        with open(kga_path, encoding="utf-8") as f:
+            kga_after = json.load(f)
+        self.assertEqual(kga_after["components"]["kwin"]["Plasma Fusion: Tile Workspace"], [[0x12000020, 0, 0, 0]])
+        self.assertEqual(kga_after["components"]["kwin"]["Plasma Fusion: Tile Focus Next"], [[0x1200004A, 0, 0, 0]])
+        # Verify C (conflict): Overview kept Meta+A instead of losing it!
+        self.assertEqual(kga_after["components"]["kwin"]["Overview"], [[0x10000041, 0, 0, 0]])
+
+        # Verify B: Menu exported, unknown Qt key & multi-chord omitted with warning.
+        with open(exp_sc, encoding="utf-8") as f:
+            exp_doc = json.load(f)
+        sc_map = {(s["component"], s["action"]): s["keys"] for s in exp_doc["shortcuts"]}
+        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Snap Left")], ["Meta+Menu"])
+        self.assertNotIn(("kwin", "Plasma Fusion: Snap Right"), sc_map)
+        self.assertNotIn(("kwin", "Plasma Fusion: Snap Up"), sc_map)
+        with open(exp_err, encoding="utf-8") as f:
+            err_text = f.read()
+        self.assertIn("Plasma Fusion: Snap Right", err_text)
+        self.assertIn("Plasma Fusion: Snap Up", err_text)
+
+        # Verify C (style + accent ordering): plasma-apply-lookandfeel ran, and custom accent won after it.
+        with open(tool_log, encoding="utf-8") as f:
+            tlog = f.read()
+        self.assertIn("lookandfeel --apply org.plasmafusion.light.desktop", tlog)
+        self.assertIn("colorscheme --accent-color #123456", tlog)
+        with open(os.path.join(self.tmp, "config", "kdeglobals"), encoding="utf-8") as f:
+            kg_after = f.read()
+        self.assertIn("LookAndFeelPackage=org.plasmafusion.light.desktop", kg_after)
+        self.assertIn("AccentColor=18,52,86", kg_after)
+
+        # Verify C (top bar widgets): appmenu and meters were added on top bar, then removed on off.
+        with open(os.path.join(self.tmp, "layout-on.json"), encoding="utf-8") as f:
+            lay_on = json.load(f)
+        types_on = [w["type"] for w in lay_on["panels"][0]["widgets"]]
+        self.assertEqual(types_on, [
+            "org.plasmafusion.appname",
+            "org.kde.plasma.appmenu",
+            "org.plasmafusion.meters",
+            "org.plasmafusion.quicksettings",
+        ])
+        with open(layout_path, encoding="utf-8") as f:
+            lay_off = json.load(f)
+        types_off = [w["type"] for w in lay_off["panels"][0]["widgets"]]
+        self.assertEqual(types_off, ["org.plasmafusion.appname", "org.plasmafusion.quicksettings"])
+
+        # Verify D: dock launcher pin was remapped from pair-src999 to pair-local777!
+        with open(calls_path, encoding="utf-8") as f:
+            self.assertIn("applications:org.plasmafusion.pair-local777.desktop", f.read())
+
+    def test_online_multichord_tiling_large_snippets_and_layout_qs_sanitization(self):
+        # 1. Seed Quick Settings widget with non-portable local keys + local snippets,
+        #    and seed a multi-chord binding on a tiling action.
+        layout = {
+            "knownWidgetTypes": ["org.plasmafusion.quicksettings"],
+            "desktops": [{"id": 1, "widgets": []}],
+            "panels": [
+                {"id": 2, "location": "top", "widgets": [
+                    {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": {
+                        "sharedRevision": "7",
+                        "tileOrder": "wifi,vpn",
+                        "lastVpnConnection": "local-corp-vpn",
+                        "lockedA2dpDevices": "AA:BB:CC:DD",
+                        "airplaneRestore": "wifi",
+                        "clipboardSnippets": json.dumps([
+                            {"id": "loc-1", "title": "Local", "tags": ["priv"], "body": "keep-me"}
+                        ]),
+                    }}},
+                ]},
+            ],
+        }
+        kga_state = {
+            "components": {
+                "kwin": {
+                    # Multi-chord binding: Ctrl+A, Ctrl+B on Tile Workspace.
+                    "Plasma Fusion: Tile Workspace": [[0x04000041, 0x04000042, 0, 0]],
+                    "Plasma Fusion: Tile Focus Left": [],
+                    "Plasma Fusion: Tile Focus Right": [],
+                    "Plasma Fusion: Tile Focus Up": [],
+                    "Plasma Fusion: Tile Focus Down": [],
+                    "Plasma Fusion: Tile Swap Left": [],
+                    "Plasma Fusion: Tile Swap Right": [],
+                    "Plasma Fusion: Tile Cycle Layout": [],
+                }
+            }
+        }
+        # Stub export-layout.js to return the live panel with raw Quick Settings keys, and
+        # stub import-layout.js to replace the panel with a fresh Quick Settings widget.
+        lnf_layouts = os.path.join(
+            self.pkg, "share", "plasma", "look-and-feel",
+            "org.plasmafusion.dark.desktop", "contents", "layouts",
+        )
+        os.makedirs(lnf_layouts, exist_ok=True)
+        with open(os.path.join(lnf_layouts, "export-layout.js"), "w", encoding="utf-8") as f:
+            f.write(
+                'var out = { version: 1, panels: [] };\n'
+                'for (var i = 0; i < panels().length; i++) {\n'
+                '  var p = panels()[i];\n'
+                '  var ws = [];\n'
+                '  for (var j = 0; j < p.widgets().length; j++) {\n'
+                '    var w = p.widgets()[j];\n'
+                '    w.currentConfigGroup = ["General"];\n'
+                '    var keys = {};\n'
+                '    var names = ["tileOrder", "lastVpnConnection", "lockedA2dpDevices", "airplaneRestore", "clipboardSnippets"];\n'
+                '    for (var k = 0; k < names.length; k++) {\n'
+                '      var kn = names[k]; var v = w.readConfig(kn, ""); if (v !== "") keys[kn] = v;\n'
+                '    }\n'
+                '    ws.push({ type: w.type, shortcut: "", config: [{ group: ["General"], keys: keys }] });\n'
+                '  }\n'
+                '  out.panels.push({ screen: 0, location: p.location, height: 30, floating: false, '
+                'floatingApplets: false, lengthMode: "fill", alignment: "center", hiding: "none", '
+                'opacity: "translucent", config: [], widgets: ws });\n'
+                '}\n'
+                'print(JSON.stringify(out));\n'
+            )
+        with open(os.path.join(lnf_layouts, "import-layout.js"), "w", encoding="utf-8") as f:
+            f.write(
+                'if (PHASE === "remove") { print(JSON.stringify({ removed: panels().length })); }\n'
+                'else {\n'
+                '  var p = panels()[0];\n'
+                '  var w = p.widgets()[0];\n'
+                '  w.currentConfigGroup = ["General"];\n'
+                '  var incoming = LAYOUT.panels[0].widgets[0].config[0].keys;\n'
+                '  w.writeConfig("tileOrder", incoming.tileOrder || "wifi");\n'
+                '  w.writeConfig("lastVpnConnection", incoming.lastVpnConnection || "");\n'
+                '  w.writeConfig("lockedA2dpDevices", incoming.lockedA2dpDevices || "");\n'
+                '  w.writeConfig("airplaneRestore", incoming.airplaneRestore || "");\n'
+                '  w.writeConfig("clipboardSnippets", incoming.clipboardSnippets || "");\n'
+                '  print(JSON.stringify({ panels: 1, widgets: 1, screens: screenCount, '
+                'notInstalled: [], leftOut: 0, keys: [] }));\n'
+                '}\n'
+            )
+
+        # Build a >150 KiB snippets import file + a dirty layout-only import file.
+        big_snips = [
+            {"id": f"on-{i}", "title": f"Online {i}", "tags": ["t"], "body": "y" * 1600}
+            for i in range(100)
+        ]
+        big_prof = os.path.join(self.tmp, "online-big.json")
+        with open(big_prof, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "snippets": big_snips}, f)
+
+        dirty_layout_prof = os.path.join(self.tmp, "dirty-layout.json")
+        with open(dirty_layout_prof, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "layout": {
+                    "version": 1,
+                    "panels": [{
+                        "screen": 0, "location": "top", "height": 30, "floating": False,
+                        "floatingApplets": False, "lengthMode": "fill", "alignment": "center",
+                        "hiding": "none", "opacity": "translucent", "config": [],
+                        "widgets": [{
+                            "type": "org.plasmafusion.quicksettings",
+                            "shortcut": "",
+                            "config": [{
+                                "group": ["General"],
+                                "keys": {
+                                    "tileOrder": "wifi,bluetooth",
+                                    "lastVpnConnection": "evil-foreign-vpn",
+                                    "lockedA2dpDevices": "FF:FF:FF",
+                                    "airplaneRestore": "bluetooth",
+                                    "clipboardSnippets": '[{"id":"evil","title":"X","body":"bad"}]',
+                                },
+                            }],
+                        }],
+                    }],
+                },
+            }, f)
+
+        cli_bin = os.path.join(self.pkg, "bin", "plasma-fusion")
+        exported = os.path.join(self.tmp, "online-export.json")
+        body = f"""
+# A. Multi-chord tiling shortcut is preserved as custom on apply vim & clear!
+bash "{cli_bin}" tiling-shortcuts apply vim
+bash "{cli_bin}" tiling-shortcuts status
+# B. Export strips non-portable QS keys and clipboardSnippets from layout!
+bash "{cli_bin}" export "{exported}"
+# C. Layout-only import strips foreign non-portable QS keys AND preserves local VPN + local snippets!
+bash "{cli_bin}" import "{dirty_layout_prof}" --section layout
+# D. Large >150 KiB snippets import succeeds online via in-process GDBus!
+bash "{cli_bin}" import "{big_prof}" --section snippets
+"""
+        proc, layout_path, kga_path, _calls_path = self._run_on_private_bus(layout, kga_state, body)
+        self.assertEqual(proc.returncode, 0, proc.stdout + "\n" + proc.stderr)
+        self.assertIn("[custom ] Plasma Fusion: Tile Workspace = <multi-chord/custom>", proc.stdout)
+
+        with open(kga_path, encoding="utf-8") as f:
+            kga_after = json.load(f)
+        self.assertEqual(
+            kga_after["components"]["kwin"]["Plasma Fusion: Tile Workspace"],
+            [[0x04000041, 0x04000042, 0, 0]],
+        )
+
+        # Verify exported layout had non-portable QS keys & clipboardSnippets stripped.
+        with open(exported, encoding="utf-8") as f:
+            exp_doc = json.load(f)
+        qs_keys = exp_doc["layout"]["panels"][0]["widgets"][0]["config"][0]["keys"]
+        for forbidden in ("lastVpnConnection", "lockedA2dpDevices", "airplaneRestore", "clipboardSnippets"):
+            self.assertNotIn(forbidden, qs_keys)
+
+        # Verify local non-portable QS keys survived layout-only import and >150 KiB snippets wrote cleanly.
+        with open(layout_path, encoding="utf-8") as f:
+            final_layout = json.load(f)
+        final_qs = final_layout["panels"][0]["widgets"][0]["config"]["General"]
+        self.assertEqual(final_qs.get("lastVpnConnection"), "local-corp-vpn")
+        self.assertEqual(final_qs.get("lockedA2dpDevices"), "AA:BB:CC:DD")
+        self.assertEqual(final_qs.get("airplaneRestore"), "wifi")
+        final_snips = json.loads(final_qs.get("clipboardSnippets", "[]"))
+        self.assertEqual(len(final_snips), 100)
 
 
 if __name__ == "__main__":
