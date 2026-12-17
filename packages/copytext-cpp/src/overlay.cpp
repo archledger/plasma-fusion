@@ -292,6 +292,9 @@ void Overlay::closeAll()
     m_windows.clear();
     m_images->pictures.clear();
     m_loupeImages->pictures.clear();
+    m_activeSampleScreen.clear();
+    m_activeSampleNativePos = {};
+    m_hasActiveSample = false;
     if (m_active) {
         qInfo().noquote() << "copytext-overlay: closed";
         // It waits for the next capture, maybe for hours: the pictures and the windows' memory go
@@ -394,31 +397,48 @@ void Overlay::onColorSampleRequested(const QString &screenName, qreal logicalX, 
 
 void Overlay::onColorNudgeRequested(const QString &screenName, int dx, int dy)
 {
-    const QImage pic = m_pictures.value(screenName);
-    QQuickWindow *window = windowForScreen(screenName);
+    // Route keyboard nudges to the centrally active sample's screen when one exists, so pressing
+    // arrows while another monitor's overlay holds keyboard focus never jumps the loupe away.
+    const QString targetScreen = (m_hasActiveSample && !m_activeSampleScreen.isEmpty()) ? m_activeSampleScreen : screenName;
+    const QImage pic = m_pictures.value(targetScreen);
+    QQuickWindow *window = windowForScreen(targetScreen);
     if (pic.isNull() || !window) {
         return;
     }
     const qreal dpr = pic.devicePixelRatio() > 0.0 ? pic.devicePixelRatio() : 1.0;
-    const bool hasSample = window->property("hasSample").toBool();
-    const int curX = hasSample ? window->property("sampleNativeX").toInt() : pic.width() / 2;
-    const int curY = hasSample ? window->property("sampleNativeY").toInt() : pic.height() / 2;
+    const bool useActive = m_hasActiveSample && targetScreen == m_activeSampleScreen;
+    const int curX = useActive ? m_activeSampleNativePos.x() : pic.width() / 2;
+    const int curY = useActive ? m_activeSampleNativePos.y() : pic.height() / 2;
     const int nextX = std::clamp(curX + dx, 0, pic.width() - 1);
     const int nextY = std::clamp(curY + dy, 0, pic.height() - 1);
     const QPointF logicalPos((nextX + 0.5) / dpr, (nextY + 0.5) / dpr);
-    applyColorSample(screenName, QPoint(nextX, nextY), logicalPos);
+    applyColorSample(targetScreen, QPoint(nextX, nextY), logicalPos);
 }
 
 void Overlay::onColorPicked(const QString &screenName, int nativeX, int nativeY)
 {
-    const QImage pic = m_pictures.value(screenName);
+    QString targetScreen = screenName;
+    QPoint targetPos(nativeX, nativeY);
+    if (targetScreen.isEmpty()) {
+        if (!m_hasActiveSample) {
+            seedInitialColorSample();
+        }
+        if (!m_hasActiveSample) {
+            m_pictures.clear();
+            closeAll();
+            return;
+        }
+        targetScreen = m_activeSampleScreen;
+        targetPos = m_activeSampleNativePos;
+    }
+    const QImage pic = m_pictures.value(targetScreen);
     const ColorFormat fmt = m_colorFormat;
     m_pictures.clear();
     closeAll();
     if (pic.isNull()) {
         return;
     }
-    const QColor color = sampleNativePixel(pic, QPoint(nativeX, nativeY));
+    const QColor color = sampleNativePixel(pic, targetPos);
     if (!color.isValid()) {
         return;
     }
@@ -456,6 +476,9 @@ void Overlay::applyColorSample(const QString &screenName, const QPoint &nativePo
     }
     const QColor color = sampleNativePixel(pic, nativePos);
     const QString formatted = formatColor(color, m_colorFormat);
+    m_activeSampleScreen = screenName;
+    m_activeSampleNativePos = nativePos;
+    m_hasActiveSample = true;
     const QUrl loupeUrl(u"image://capture-loupe/%1/%2/%3/%4"_s.arg(screenName).arg(m_serial).arg(nativePos.x()).arg(nativePos.y()));
     for (QQuickWindow *window : std::as_const(m_windows)) {
         if (window == target) {

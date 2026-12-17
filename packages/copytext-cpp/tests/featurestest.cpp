@@ -211,13 +211,22 @@ private Q_SLOTS:
         QVERIFY(manager.pinMargins(activeId).left() >= 0);
         QVERIFY(manager.pinMargins(activeId).top() >= 0);
 
-        // Shrinking screen geometry immediately clamps existing pins within the smaller screen.
+        // Shrinking screen geometry immediately clamps existing pins within the smaller screen,
+        // and resetZoom/movePin keep the pin bounded inside the shrunk dimensions.
         if (QScreen *primary = QGuiApplication::primaryScreen()) {
             const int shrinkId = manager.pin(small, QRectF(500, 300, 200, 150), primary);
             QVERIFY(shrinkId > 0);
-            manager.updateScreenGeometry(primary, QRect(0, 0, 400, 250));
-            QVERIFY(manager.pinMargins(shrinkId).left() + manager.pinSize(shrinkId).width() <= 400);
-            QVERIFY(manager.pinMargins(shrinkId).top() + manager.pinSize(shrinkId).height() <= 250);
+            manager.updateScreenGeometry(primary, QRect(0, 0, 160, 120));
+            QVERIFY(manager.pinSize(shrinkId).width() <= 160);
+            QVERIFY(manager.pinSize(shrinkId).height() <= 120);
+            QVERIFY(manager.pinMargins(shrinkId).left() + manager.pinSize(shrinkId).width() <= 160);
+            QVERIFY(manager.pinMargins(shrinkId).top() + manager.pinSize(shrinkId).height() <= 120);
+            manager.resetZoom(shrinkId);
+            QVERIFY(manager.pinSize(shrinkId).width() <= 160);
+            QVERIFY(manager.pinSize(shrinkId).height() <= 120);
+            manager.movePin(shrinkId, 500, 500);
+            QVERIFY(manager.pinMargins(shrinkId).left() + manager.pinSize(shrinkId).width() <= 160);
+            QVERIFY(manager.pinMargins(shrinkId).top() + manager.pinSize(shrinkId).height() <= 120);
             manager.closePin(shrinkId);
         }
 
@@ -388,20 +397,13 @@ private Q_SLOTS:
         QVERIFY(fiveCfg.hasExplicitSelection());
 
         // Save failure leaves in-memory selection unchanged and emits saveFailed().
-        QTemporaryDir roCfgDir;
-        QVERIFY(roCfgDir.isValid());
-        const QString roRc = roCfgDir.filePath(u"spectaclerc"_s);
-        QFile roFile(roRc);
-        QVERIFY(roFile.open(QIODevice::WriteOnly));
-        roFile.write("[General]\nocrLanguages=eng\n");
-        roFile.close();
-        QVERIFY(QFile::setPermissions(roRc, QFileDevice::ReadOwner));
-        QVERIFY(QFile::setPermissions(roCfgDir.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner));
-        auto restoreRo = qScopeGuard([&roCfgDir, &roRc] {
-            QFile::setPermissions(roCfgDir.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-            QFile::setPermissions(roRc, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        });
-        qputenv("XDG_CONFIG_HOME", roCfgDir.path().toLocal8Bit());
+        // Point XDG_CONFIG_HOME at an existing regular file so KConfig gets ENOTDIR even when tests run as root.
+        const QString notADir = cfgDir.filePath(u"not-a-dir"_s);
+        QFile blocker(notADir);
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.write("block");
+        blocker.close();
+        qputenv("XDG_CONFIG_HOME", notADir.toLocal8Bit());
         OcrLanguageStore roStore;
         roStore.loadAvailableLanguages({u"eng"_s, u"deu"_s});
         QCOMPARE(roStore.selectedLanguages(), QStringList{u"eng"_s});

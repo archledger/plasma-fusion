@@ -274,6 +274,24 @@ env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$C
   ok "--image with non-OCR --mode pin: exits 2 without running OCR or StartMode" ||
   bad "--image with non-OCR --mode pin: exit $rc"
 
+setup_case mode-lang-conflict
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" FAKE_OVERLAY=1 \
+  /bin/bash "$HELPER" --mode pin --lang deu >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 2 ] && [ ! -e "$CASE/tesseract.log" ] && [ -z "$(calls StartMode)" ] &&
+  ok "--lang with non-OCR --mode pin: exits 2 without calling StartMode" ||
+  bad "--lang with non-OCR --mode pin: exit $rc"
+
+setup_case lang-preserves-without-image
+rc=0
+env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" \
+  FAKE_OVERLAY=1 FAKE_LANGS="deu eng osd" FAKE_OCRLANGS="eng" \
+  /bin/bash "$HELPER" --mode ocr --lang deu >>"$CASE/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && [ -z "$(calls StartMode)" ] &&
+  grep -q 'stdout -l deu --psm 3' "$CASE/tesseract.log" &&
+  ok "--mode ocr --lang deu with overlay present: preserves explicit --lang instead of dropping it" ||
+  bad "--mode ocr --lang deu: exit $rc, $(cat "$CASE/tesseract.log" 2>/dev/null)"
+
 setup_case mode-invalid
 rc=0
 env -i PATH="$CASE/bin:$SYS" HOME="$CASE/home" XDG_RUNTIME_DIR="$CASE/run" T="$CASE" FAKE_OVERLAY=1 \

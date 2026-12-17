@@ -293,10 +293,6 @@ const PinManager::PinEntry *PinManager::findPin(int id) const
 
 void PinManager::applyGeometry(PinEntry &entry)
 {
-    if (entry.screen && entry.screenGeom != entry.screen->geometry()) {
-        // Keep bounds tied to live screen geometry if it changed without a cached update.
-        entry.screenGeom = entry.screen->geometry();
-    }
     const int maxLeft = std::max(0, entry.screenGeom.width() - entry.currentSize.width());
     const int maxTop = std::max(0, entry.screenGeom.height() - entry.currentSize.height());
     entry.left = std::clamp(entry.left, 0, maxLeft);
@@ -343,20 +339,7 @@ void PinManager::updateScreenGeometry(QScreen *screen, const QRect &geometry)
                 entry.window->setProperty("zoom", entry.zoom);
             }
         }
-        const int maxLeft = std::max(0, entry.screenGeom.width() - entry.currentSize.width());
-        const int maxTop = std::max(0, entry.screenGeom.height() - entry.currentSize.height());
-        entry.left = std::clamp(entry.left, 0, maxLeft);
-        entry.top = std::clamp(entry.top, 0, maxTop);
-        if (entry.window) {
-            if (entry.window->size() != entry.currentSize) {
-                entry.window->resize(entry.currentSize);
-            }
-            entry.window->setPosition(entry.screenGeom.x() + entry.left, entry.screenGeom.y() + entry.top);
-            if (auto *layer = LayerShellQt::Window::get(entry.window)) {
-                layer->setDesiredSize(entry.currentSize);
-                layer->setMargins(QMargins(entry.left, entry.top, 0, 0));
-            }
-        }
+        applyGeometry(entry);
     }
 }
 
@@ -365,9 +348,6 @@ void PinManager::movePin(int id, qreal dx, qreal dy)
     PinEntry *entry = findPin(id);
     if (!entry) {
         return;
-    }
-    if (entry->screen) {
-        entry->screenGeom = entry->screen->geometry();
     }
     entry->accumX += dx;
     entry->accumY += dy;
@@ -405,16 +385,14 @@ void PinManager::zoomPin(int id, qreal factor)
     if (!entry || factor <= 0.0) {
         return;
     }
-    if (entry->screen) {
-        entry->screenGeom = entry->screen->geometry();
-    }
     qreal nextZoom = std::clamp(entry->zoom * factor, kMinZoom, kMaxZoom);
     int nextW = std::max(16, qRound(entry->baseSize.width() * nextZoom));
     int nextH = std::max(16, qRound(entry->baseSize.height() * nextZoom));
 
     // Keep pinned window within screen bounds while preserving aspect ratio.
     if (entry->screenGeom.width() > 0 && entry->screenGeom.height() > 0 && (nextW > entry->screenGeom.width() || nextH > entry->screenGeom.height())) {
-        const qreal maxFit = std::min(qreal(entry->screenGeom.width()) / entry->baseSize.width(), qreal(entry->screenGeom.height()) / entry->baseSize.height());
+        const qreal maxFit = std::min(qreal(entry->screenGeom.width()) / std::max(1, entry->baseSize.width()),
+                                      qreal(entry->screenGeom.height()) / std::max(1, entry->baseSize.height()));
         nextZoom = std::clamp(std::min(nextZoom, maxFit), kMinZoom, kMaxZoom);
         nextW = std::clamp(qRound(entry->baseSize.width() * nextZoom), 16, entry->screenGeom.width());
         nextH = std::clamp(qRound(entry->baseSize.height() * nextZoom), 16, entry->screenGeom.height());
@@ -434,8 +412,18 @@ void PinManager::resetZoom(int id)
     if (!entry) {
         return;
     }
-    entry->zoom = 1.0;
-    entry->currentSize = entry->baseSize;
+    qreal nextZoom = 1.0;
+    int nextW = std::max(16, entry->baseSize.width());
+    int nextH = std::max(16, entry->baseSize.height());
+    if (entry->screenGeom.width() > 0 && entry->screenGeom.height() > 0 && (nextW > entry->screenGeom.width() || nextH > entry->screenGeom.height())) {
+        const qreal maxFit = std::min(qreal(entry->screenGeom.width()) / std::max(1, entry->baseSize.width()),
+                                      qreal(entry->screenGeom.height()) / std::max(1, entry->baseSize.height()));
+        nextZoom = std::clamp(std::min(nextZoom, maxFit), kMinZoom, kMaxZoom);
+        nextW = std::clamp(qRound(entry->baseSize.width() * nextZoom), 16, entry->screenGeom.width());
+        nextH = std::clamp(qRound(entry->baseSize.height() * nextZoom), 16, entry->screenGeom.height());
+    }
+    entry->zoom = nextZoom;
+    entry->currentSize = QSize(nextW, nextH);
     applyGeometry(*entry);
     if (entry->window) {
         entry->window->setProperty("zoom", entry->zoom);

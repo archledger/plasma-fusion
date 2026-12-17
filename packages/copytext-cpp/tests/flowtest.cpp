@@ -418,6 +418,45 @@ private Q_SLOTS:
         QCOMPARE(m_osd.shown.constFirst().first, u"color-picker"_s);
         QCOMPARE(m_osd.shown.constFirst().second, u"oklch(62.8% 0.258 29.2)"_s);
     }
+    void colorModeKeyboardPicksActiveSampleScreen()
+    {
+        // DP-1 is solid blue, HDMI-1 is solid green except pixel (11, 10) which is pure red (#ff0000).
+        QImage blue(240, 200, QImage::Format_ARGB32);
+        blue.fill(QColor(0, 0, 255));
+        blue.setDevicePixelRatio(2.0);
+        m_kwin.pictures.insert(u"DP-1"_s, blue);
+
+        QImage green(100, 80, QImage::Format_ARGB32);
+        green.fill(QColor(0, 255, 0));
+        green.setPixelColor(11, 10, QColor(255, 0, 0));
+        green.setDevicePixelRatio(1.0);
+        m_kwin.pictures.insert(u"HDMI-1"_s, green);
+
+        m_overlay.StartMode(u"color"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(overlays().size(), 2, 5000);
+        QQuickWindow *dp1Win = overlayOn(u"DP-1"_s);
+        QQuickWindow *hdmiWin = overlayOn(u"HDMI-1"_s);
+        QVERIFY(QTest::qWaitForWindowExposed(dp1Win));
+        QVERIFY(QTest::qWaitForWindowExposed(hdmiWin));
+
+        // Sample pixel (10, 10) on HDMI-1 while keyboard focus sits on DP-1.
+        QTest::mouseMove(hdmiWin, QPoint(10, 10));
+        QTRY_VERIFY(hdmiWin->property("hasSample").toBool());
+        QVERIFY(!dp1Win->property("hasSample").toBool());
+
+        // Nudge right (+1 -> native (11, 10) pure red) and press Enter on the OTHER monitor (DP-1).
+        dp1Win->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(dp1Win));
+        QTest::keyClick(dp1Win, Qt::Key_Right);
+        QTRY_COMPARE(hdmiWin->property("sampleNativeX").toInt(), 11);
+        QVERIFY(hdmiWin->property("hasSample").toBool());
+        QVERIFY(!dp1Win->property("hasSample").toBool());
+
+        QTest::keyClick(dp1Win, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(overlays().isEmpty(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(m_klipper.copied.size(), 1, 5000);
+        QCOMPARE(m_klipper.copied.constFirst(), u"oklch(62.8% 0.258 29.2)"_s);
+    }
     void qrModeDecodesAndCopiesSafely()
     {
 #ifndef PF_HAVE_ZXING

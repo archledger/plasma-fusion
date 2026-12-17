@@ -96,6 +96,9 @@ private:
     QElapsedTimer m_clock;
     QString m_mode;
     ColorFormat m_colorFormat = ColorFormat::Oklch;
+    QString m_activeSampleScreen;
+    QPoint m_activeSampleNativePos;
+    bool m_hasActiveSample = false;
     int m_waiting = 0;
     int m_serial = 0;
     bool m_active = false;

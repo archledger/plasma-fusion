@@ -213,10 +213,15 @@ Window {
                 return;
             }
             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                if (!overlay.hasSample) {
-                    overlay.sampleAt(overlay.width / 2, overlay.height / 2);
+                if (overlay.managedByHost) {
+                    // Let Overlay pick the centrally tracked active sample regardless of which monitor has focus.
+                    overlay.colorPicked("", -1, -1);
+                } else {
+                    if (!overlay.hasSample) {
+                        overlay.sampleAt(overlay.width / 2, overlay.height / 2);
+                    }
+                    overlay.colorPicked(overlay.screenName, overlay.sampleNativeX, overlay.sampleNativeY);
                 }
-                overlay.colorPicked(overlay.screenName, overlay.sampleNativeX, overlay.sampleNativeY);
                 event.accepted = true;
                 return;
             }

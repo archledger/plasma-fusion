@@ -120,10 +120,15 @@ if [ "$have_image" = 1 ] && [ "$have_mode" = 1 ] && [ "$mode_arg" != "ocr" ]; th
   echo "plasma-fusion-copytext: --image cannot be combined with --mode $mode_arg" >&2
   exit 2
 fi
+if [ "$have_lang" = 1 ] && [ "$have_mode" = 1 ] && [ "$mode_arg" != "ocr" ]; then
+  echo "plasma-fusion-copytext: --lang cannot be combined with --mode $mode_arg" >&2
+  exit 2
+fi
 
 # Plasma Fusion's own overlay, when it runs (plasma-fusion-copytext-overlay, the CopyText board):
 # it shows at once, where Spectacle starts for each capture, and hands the area back with --image.
 # Non-OCR modes (pin, color, qr) run through the overlay directly and do not require tesseract.
+# When an explicit --lang override is given without --image, keep capture here so --lang is honored.
 # PLASMA_FUSION_COPYTEXT_NO_OVERLAY is its way back here when KWin gives it no pictures.
 if [ -z "$image" ]; then
   case $mode_arg in
@@ -136,13 +141,13 @@ if [ -z "$image" ]; then
       exit 1
       ;;
     ocr)
-      if [ -z "${PLASMA_FUSION_COPYTEXT_NO_OVERLAY:-}" ] && command -v tesseract >/dev/null 2>&1 &&
+      if [ -z "$lang_arg" ] && [ -z "${PLASMA_FUSION_COPYTEXT_NO_OVERLAY:-}" ] && command -v tesseract >/dev/null 2>&1 &&
         bus -- call org.plasmafusion.CopyTextOverlay / org.plasmafusion.CopyTextOverlay StartMode s ocr >/dev/null 2>&1; then
         exit 0
       fi
       ;;
     '')
-      if [ -z "${PLASMA_FUSION_COPYTEXT_NO_OVERLAY:-}" ] && command -v tesseract >/dev/null 2>&1 &&
+      if [ -z "$lang_arg" ] && [ -z "${PLASMA_FUSION_COPYTEXT_NO_OVERLAY:-}" ] && command -v tesseract >/dev/null 2>&1 &&
         bus -- call org.plasmafusion.CopyTextOverlay / org.plasmafusion.CopyTextOverlay Start >/dev/null 2>&1; then
         exit 0
       fi
