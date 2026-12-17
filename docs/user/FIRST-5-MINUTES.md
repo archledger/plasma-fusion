@@ -49,8 +49,24 @@ Settings.
 
 Press `Meta+Space` (or `Meta`) to open the centered launcher. It combines your
 pinned apps, a **Recent** apps chip, a **Places** chip for folders and drives,
-and **Recent files** beneath the grid. Start typing to search apps and files;
-the last search row hands any query directly to full KRunner (`Alt+F2`).
+and **Recent files** beneath the grid. Start typing to search apps, files,
+windows, and built-in offline OS actions; the last search row hands any query
+directly to full KRunner (`Alt+F2`):
+
+- **Search scopes (`Ctrl+1`–`Ctrl+5`):** Filter live search results across
+  **All**, **Apps**, **Files**, **Actions**, and **Windows** using the scope
+  chips or `Ctrl+1`–`Ctrl+5` (bare digits still type into search).
+- **Instant OS Quick Actions:** Type commands like *"Toggle Dark Mode"*,
+  *"Toggle Night Light"*, *"Toggle Do Not Disturb"*, *"Toggle Keep Awake"*,
+  *"Copy as Plain Text"*, *"Open Clipboard & Snippets"*, or *"Lock Screen"* and
+  press `Enter` immediately.
+- **Quick Keys & Search sources:** Right-click the launcher icon (or open its
+  configure dialog) to toggle local search sources (including opt-in **Open
+  browser tabs** via Plasma Browser Integration) or add short **Quick Keys**
+  (for example, `cc` -> Clipboard & Snippets) pinned to the top of results.
+- **Contextual result actions:** Right-click any local file or folder to **Copy
+  Path** to your clipboard, or right-click an app on hybrid-GPU laptops for
+  **Launch on Dedicated GPU** when Kicker does not already show one.
 
 ### Quick Settings (`Meta+A`)
 
@@ -128,7 +144,7 @@ native Plasma screens:
 | Configuration surface | How to open | What lives here |
 |---|---|---|
 | **Plasma Fusion KCM (5 tabs)** | System Settings > Appearance & Style > Plasma Fusion (`systemsettings kcm_plasmafusion`) | **Appearance** (Light/Dark/Sunset, accent, glass, high contrast, motion, app icons); **Desktop** (dock, auto-hide bar/island, meters, global menu, launcher, desktop icons/drag); **Windows & Input** (buttons, snap trigger, tablet mode, touchpad gestures); **Power & Session** (lock notifications, 10 % battery saver, indexing); **Backup & Reset** (export/import, restore previous look, reset layout) |
-| **Right-click widget dialogs** | Right-click a widget > Configure… | Quick Settings `popupWidth` (356–560 px) and start page; Clock Pill date format & menu width policy; Pen `showButton`; Weather location & units; System Meters sensors |
+| **Right-click widget dialogs** | Right-click a widget > Configure… | Launcher search sources (files, tools, windows, opt-in browser tabs) and Quick Keys; Quick Settings `popupWidth` (356–560 px) and start page; Clock Pill date format & menu width policy; Pen `showButton`; Weather location & units; System Meters sensors |
 | **KWin Scripts** | System Settings > Window Management > KWin Scripts | Snap Layouts (`Gap`, `FillOtherHalf`, `PairWindows`, `LegacyWidthCycle`), Attached Dialogs, Window Placement Memory (`RememberSize`, `IgnoreApps`), Dynamic Workspaces (opt-in), Tablet `InternalOutputs` |
 | **In-surface controls** | Directly inside pop-ups | Quick Settings pencil-icon tile editor, Wi-Fi/Bluetooth/Audio/Keep Awake/Charge Limit pages, Pen menu gear settings, Top-bar tiling menu, Alt+Tab workspace tabs |
 | **CLI (`plasma-fusion`)** | Terminal in Plasma session | `setup`, `update`, `status`, `gate`, `restore`, `wallpaper-video fit`, `drop-user-copy`; root-only `greeter-apply.sh` & `plymouth-install.sh` |

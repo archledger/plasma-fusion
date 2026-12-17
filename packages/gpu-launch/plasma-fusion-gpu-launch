@@ -1,0 +1,550 @@
+#!/usr/bin/python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Launch a validated desktop application on the discrete GPU without D-Bus activation.
+
+    plasma-fusion-gpu-launch [--switcheroo | --no-switcheroo] <app-id.desktop>
+
+`kstart --application <service>` delegates to KIO::ApplicationLauncherJob, which activates
+`DBusActivatable=true` desktop files over the session bus (`org.freedesktop.Application.Activate`)
+without forwarding `DRI_PRIME` or NVIDIA PRIME offload environment variables. This helper resolves
+the `.desktop` entry across XDG application directories, parses `[Desktop Entry]` `Exec=`, `Path=`,
+and `Terminal=` safely without shell evaluation, and spawns the resolved command via `kstart --`
+(KIO::CommandLauncherJob, which forwards the full process environment to systemd/forking runners)
+under `switcherooctl launch` or explicit NVIDIA/Mesa discrete-GPU offload variables.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+DESKTOP_ID_RE = re.compile(r"^[A-Za-z0-9._-]+\.desktop$")
+DROP_FIELD_CODES = frozenset("fFuUdDnNvm")
+EXEC_QUOTE_ESCAPES = frozenset('"`$\\')
+ENV_PAIR_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S+")
+NVIDIA_ENV = {
+    "DRI_PRIME": "1",
+    "__NV_PRIME_RENDER_OFFLOAD": "1",
+    "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+    "__VK_LAYER_NV_optimus": "NVIDIA_only",
+}
+
+
+@dataclass(frozen=True)
+class DesktopEntry:
+    path: Path
+    entry_type: str
+    exec_raw: str
+    name: str
+    icon: str
+    working_dir: str
+    terminal: bool
+    dbus_activatable: bool
+    hidden: bool
+
+
+def is_safe_desktop_id(value: str) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    if value.startswith(".") or ".." in value:
+        return False
+    return DESKTOP_ID_RE.match(value) is not None
+
+
+def _xdg_application_dirs(env: dict[str, str]) -> list[Path]:
+    home = Path(env.get("HOME") or str(Path.home()))
+    data_home = env.get("XDG_DATA_HOME", "").strip()
+    roots: list[Path] = [Path(data_home) if data_home else (home / ".local/share")]
+
+    data_dirs = env.get("XDG_DATA_DIRS", "").strip()
+    if not data_dirs:
+        data_dirs = "/usr/local/share:/usr/share"
+    for item in data_dirs.split(":"):
+        item = item.strip()
+        if item:
+            roots.append(Path(item))
+
+    for extra in (home / ".local/share/flatpak/exports/share", Path("/var/lib/flatpak/exports/share")):
+        roots.append(extra)
+
+    seen: set[str] = set()
+    app_dirs: list[Path] = []
+    for root in roots:
+        cand = root / "applications"
+        key = str(cand)
+        if key not in seen:
+            seen.add(key)
+            app_dirs.append(cand)
+    return app_dirs
+
+
+MAX_SUBDIR_DEPTH = 8
+
+
+def _resolve_in_app_dir(app_dir: Path, remaining: str, depth: int = 0) -> Path | None:
+    direct = app_dir / remaining
+    if direct.is_file():
+        return direct
+    if depth >= MAX_SUBDIR_DEPTH or "-" not in remaining:
+        return None
+    # Freedesktop Desktop Entry Spec: dashes in a desktop file ID may represent '/' directory
+    # separators, while subdirectory names themselves can also contain hyphens (for example,
+    # applications/vendor-suite/tool.desktop -> vendor-suite-tool.desktop). Descend only into
+    # subdirectories that exist on disk.
+    start = 0
+    while True:
+        idx = remaining.find("-", start)
+        if idx < 0:
+            break
+        if idx > 0:
+            prefix = remaining[:idx]
+            rest = remaining[idx + 1 :]
+            if prefix not in (".", "..") and rest:
+                sub = app_dir / prefix
+                if sub.is_dir():
+                    hit = _resolve_in_app_dir(sub, rest, depth + 1)
+                    if hit is not None:
+                        return hit
+        start = idx + 1
+    return None
+
+
+def find_desktop_file(app_id: str, env: dict[str, str] | None = None) -> Path | None:
+    if not is_safe_desktop_id(app_id):
+        return None
+    env_map = dict(os.environ) if env is None else env
+    for app_dir in _xdg_application_dirs(env_map):
+        if not app_dir.is_dir():
+            continue
+        hit = _resolve_in_app_dir(app_dir, app_id)
+        if hit is not None:
+            return hit
+    return None
+
+
+def _unescape_desktop_string(value: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(value)
+    while i < n:
+        ch = value[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = value[i + 1]
+            if nxt == "s":
+                out.append(" ")
+                i += 2
+                continue
+            if nxt == "n":
+                out.append("\n")
+                i += 2
+                continue
+            if nxt == "t":
+                out.append("\t")
+                i += 2
+                continue
+            if nxt == "r":
+                out.append("\r")
+                i += 2
+                continue
+            if nxt == "\\":
+                out.append("\\")
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _locale_keys(locale: str | None) -> list[str]:
+    raw = locale if locale is not None else (
+        os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or ""
+    )
+    cleaned = raw.split(".", 1)[0].strip()
+    if not cleaned or cleaned in ("C", "POSIX"):
+        return []
+    modifier = ""
+    if "@" in cleaned:
+        cleaned, modifier = cleaned.split("@", 1)
+    parts = cleaned.split("_", 1)
+    lang = parts[0]
+    country = parts[1] if len(parts) > 1 else ""
+    keys: list[str] = []
+    if country and modifier:
+        keys.append(f"{lang}_{country}@{modifier}")
+    if country:
+        keys.append(f"{lang}_{country}")
+    if modifier:
+        keys.append(f"{lang}@{modifier}")
+    if lang:
+        keys.append(lang)
+    return keys
+
+
+def parse_desktop_entry(path: Path, locale: str | None = None) -> DesktopEntry:
+    in_desktop_entry = False
+    seen_desktop_entry = False
+    raw_fields: dict[str, str] = {}
+
+    for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            group = line[1:-1].strip()
+            if group == "Desktop Entry":
+                in_desktop_entry = True
+                seen_desktop_entry = True
+            else:
+                if in_desktop_entry:
+                    break
+                in_desktop_entry = False
+            continue
+        if not in_desktop_entry or "=" not in raw_line:
+            continue
+        key, val = raw_line.split("=", 1)
+        key = key.strip()
+        if key and key not in raw_fields:
+            raw_fields[key] = val.lstrip()
+
+    if not seen_desktop_entry:
+        raise ValueError(f"{path}: missing [Desktop Entry] section")
+
+    name = ""
+    for lk in _locale_keys(locale):
+        lk_key = f"Name[{lk}]"
+        if lk_key in raw_fields:
+            name = _unescape_desktop_string(raw_fields[lk_key])
+            break
+    if not name and "Name" in raw_fields:
+        name = _unescape_desktop_string(raw_fields["Name"])
+
+    return DesktopEntry(
+        path=path,
+        entry_type=_unescape_desktop_string(raw_fields.get("Type", "")).strip(),
+        exec_raw=_unescape_desktop_string(raw_fields.get("Exec", "")).strip(),
+        name=name,
+        icon=_unescape_desktop_string(raw_fields.get("Icon", "")).strip(),
+        working_dir=_unescape_desktop_string(raw_fields.get("Path", "")).strip(),
+        terminal=raw_fields.get("Terminal", "").strip().lower() == "true",
+        dbus_activatable=raw_fields.get("DBusActivatable", "").strip().lower() == "true",
+        hidden=raw_fields.get("Hidden", "").strip().lower() == "true",
+    )
+
+
+def _tokenize_exec(exec_line: str) -> list[tuple[str, bool]]:
+    tokens: list[tuple[str, bool]] = []
+    buf: list[str] = []
+    in_token = False
+    was_quoted = False
+    in_quote = False
+    i = 0
+    n = len(exec_line)
+
+    while i < n:
+        ch = exec_line[i]
+        if in_quote:
+            if ch == '"':
+                in_quote = False
+                i += 1
+                continue
+            if ch == "\\" and i + 1 < n and exec_line[i + 1] in EXEC_QUOTE_ESCAPES:
+                buf.append(exec_line[i + 1])
+                i += 2
+                continue
+            buf.append(ch)
+            i += 1
+            continue
+
+        if ch in (" ", "\t"):
+            if in_token:
+                tokens.append(("".join(buf), was_quoted))
+                buf = []
+                in_token = False
+                was_quoted = False
+            i += 1
+            continue
+        if ch == '"':
+            in_quote = True
+            in_token = True
+            was_quoted = True
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(exec_line[i + 1])
+            in_token = True
+            i += 2
+            continue
+        buf.append(ch)
+        in_token = True
+        i += 1
+
+    if in_quote:
+        raise ValueError("unterminated quote in Exec=")
+    if in_token:
+        tokens.append(("".join(buf), was_quoted))
+    return tokens
+
+
+def _expand_field_codes(token: str, entry: DesktopEntry) -> list[str]:
+    if token == "%i":
+        return ["--icon", entry.icon] if entry.icon else []
+    if len(token) == 2 and token[0] == "%" and token[1] in DROP_FIELD_CODES:
+        return []
+    if token == "%c":
+        return [entry.name] if entry.name else []
+    if token == "%k":
+        return [str(entry.path)]
+
+    out: list[str] = []
+    i = 0
+    n = len(token)
+    while i < n:
+        ch = token[i]
+        if ch == "%" and i + 1 < n:
+            code = token[i + 1]
+            if code == "%":
+                out.append("%")
+                i += 2
+                continue
+            if code == "c":
+                out.append(entry.name)
+                i += 2
+                continue
+            if code == "k":
+                out.append(str(entry.path))
+                i += 2
+                continue
+            if code in DROP_FIELD_CODES or code == "i":
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return ["".join(out)]
+
+
+def build_exec_argv(entry: DesktopEntry) -> list[str]:
+    if entry.hidden:
+        raise ValueError(f"{entry.path}: desktop entry is hidden")
+    if entry.entry_type != "Application":
+        raise ValueError(f"{entry.path}: unsupported Type={entry.entry_type!r}")
+    if not entry.exec_raw:
+        raise ValueError(f"{entry.path}: missing Exec=")
+
+    argv: list[str] = []
+    for token, was_quoted in _tokenize_exec(entry.exec_raw):
+        expanded = _expand_field_codes(token, entry)
+        for item in expanded:
+            if "\x00" in item:
+                raise ValueError(f"{entry.path}: NUL byte in Exec=")
+            if item or was_quoted:
+                argv.append(item)
+
+    if not argv or not argv[0]:
+        raise ValueError(f"{entry.path}: Exec= resolved to empty command")
+    return argv
+
+
+def _wrap_terminal(argv: list[str], env: dict[str, str]) -> list[str]:
+    path_env = env.get("PATH")
+    candidates: list[tuple[str, list[str]]] = []
+    user_term = env.get("TERMINAL", "").strip()
+    if user_term:
+        candidates.append((user_term, ["-e"]))
+    candidates.extend([
+        ("konsole", ["-e"]),
+        ("xdg-terminal-exec", []),
+        ("xterm", ["-e"]),
+    ])
+    for term, flags in candidates:
+        resolved = shutil.which(term, path=path_env)
+        if resolved:
+            return [resolved, *flags, *argv]
+    return argv
+
+
+def switcheroo_has_discrete_env(list_output: str) -> bool:
+    if not list_output:
+        return False
+    in_block = False
+    is_discrete = False
+    has_env = False
+
+    def flush() -> bool:
+        return in_block and is_discrete and has_env
+
+    for raw_line in list_output.splitlines():
+        line = raw_line.strip()
+        if line.startswith("Device:"):
+            if flush():
+                return True
+            in_block = True
+            is_discrete = False
+            has_env = False
+            continue
+        if not in_block:
+            continue
+        if line.startswith("Discrete:"):
+            is_discrete = line.split(":", 1)[1].strip().lower() == "yes"
+        elif line.startswith("Environment:"):
+            env_val = line.split(":", 1)[1].strip()
+            has_env = ENV_PAIR_RE.search(env_val) is not None
+
+    return flush()
+
+
+def _probe_switcheroo_discrete(switcheroo_bin: str, env: dict[str, str]) -> bool:
+    try:
+        res = subprocess.run(
+            [switcheroo_bin, "list"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return res.returncode == 0 and switcheroo_has_discrete_env(res.stdout)
+
+
+def _fallback_gpu_env(base_env: dict[str, str]) -> dict[str, str]:
+    env = dict(base_env)
+    nvidia_ctl = env.get("PF_GPU_LAUNCH_NVIDIA_CTL", "/dev/nvidiactl")
+    if nvidia_ctl and os.path.exists(nvidia_ctl):
+        env.update(NVIDIA_ENV)
+    else:
+        env["DRI_PRIME"] = "1"
+    return env
+
+
+def launch_desktop_app(app_id: str, use_switcheroo: bool, env: dict[str, str] | None = None) -> int:
+    base_env = dict(os.environ) if env is None else dict(env)
+    desktop_path = find_desktop_file(app_id, base_env)
+    if desktop_path is None:
+        sys.stderr.write(f"plasma-fusion-gpu-launch: desktop entry not found: {app_id}\n")
+        return 1
+
+    try:
+        entry = parse_desktop_entry(desktop_path)
+        argv = build_exec_argv(entry)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"plasma-fusion-gpu-launch: {exc}\n")
+        return 1
+
+    if entry.terminal:
+        argv = _wrap_terminal(argv, base_env)
+
+    working_dir = entry.working_dir if entry.working_dir and os.path.isdir(entry.working_dir) else ""
+    path_env = base_env.get("PATH")
+    kstart_bin = shutil.which("kstart", path=path_env)
+    switcheroo_bin = shutil.which("switcherooctl", path=path_env) if use_switcheroo else None
+    use_sw = bool(switcheroo_bin) and _probe_switcheroo_discrete(switcheroo_bin, base_env)
+
+    if kstart_bin:
+        if working_dir:
+            sh_bin = shutil.which("sh", path=path_env) or "/bin/sh"
+            launch_cmd = [
+                kstart_bin, "--", sh_bin, "-c", 'cd -- "$1" && shift && exec "$@"',
+                "plasma-fusion-gpu-launch", working_dir, *argv,
+            ]
+        else:
+            launch_cmd = [kstart_bin, "--", *argv]
+
+        if use_sw and switcheroo_bin:
+            try:
+                res = subprocess.run(
+                    [switcheroo_bin, "launch", *launch_cmd],
+                    env=base_env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                if res.returncode == 0:
+                    return 0
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+        gpu_env = _fallback_gpu_env(base_env)
+        try:
+            res = subprocess.run(
+                launch_cmd,
+                env=gpu_env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if res.returncode != 0 and res.stderr:
+                sys.stderr.write(res.stderr)
+            return res.returncode
+        except (OSError, subprocess.SubprocessError) as exc:
+            sys.stderr.write(f"plasma-fusion-gpu-launch: {exc}\n")
+            return 1
+
+    # Fallback when kstart is absent: detach the resolved command directly with GPU env vars.
+    if use_sw and switcheroo_bin:
+        try:
+            subprocess.Popen(
+                [switcheroo_bin, "launch", *argv],
+                cwd=working_dir or None,
+                env=base_env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return 0
+        except OSError:
+            pass
+
+    gpu_env = _fallback_gpu_env(base_env)
+    try:
+        subprocess.Popen(
+            argv,
+            cwd=working_dir or None,
+            env=gpu_env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return 0
+    except OSError as exc:
+        sys.stderr.write(f"plasma-fusion-gpu-launch: {exc}\n")
+        return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="plasma-fusion-gpu-launch",
+        description="Launch a validated .desktop application on the discrete GPU without D-Bus activation.",
+    )
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--switcheroo", action="store_true", help="Prefer switcherooctl when a discrete GPU is listed")
+    group.add_argument("--no-switcheroo", action="store_true", help="Skip switcherooctl and use NVIDIA/Mesa offload vars")
+    parser.add_argument("app_id", help="Validated .desktop application ID (for example, org.kde.dolphin.desktop)")
+    args = parser.parse_args(argv)
+
+    if not is_safe_desktop_id(args.app_id):
+        sys.stderr.write(f"plasma-fusion-gpu-launch: invalid desktop id: {args.app_id!r}\n")
+        return 2
+    use_switcheroo = bool(args.switcheroo) and not bool(args.no_switcheroo)
+    return launch_desktop_app(args.app_id, use_switcheroo=use_switcheroo)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -13,6 +13,7 @@ import org.kde.plasma.private.sessions as Sessions
 import org.kde.plasma.workspace.dbus as DBus
 
 import "../code/launcher.js" as Launcher
+import "../code/commands.js" as Commands
 
 // The launcher in tablet posture (TABLET 4.5): a full-screen app grid over the Tinted backdrop.
 // Search pill 560 x 48 under the top bar (not focused on open, so no keyboard appears), session
@@ -53,17 +54,67 @@ FocusScope {
     readonly property var allModel: launcher ? launcher.allAppsModel() : null
     readonly property int allCount: allModel ? allModel.count : 0
     readonly property int pageCount: 1 + Math.ceil(allCount / Math.max(1, perPage))
+    property string searchScope: "all"
+    readonly property var searchScopes: Commands.SEARCH_SCOPES
     readonly property bool searching: search.text.length > 0
+    BuiltinActionText {
+        id: actionText
+    }
+    readonly property var commandMatches: searching
+        ? Commands.matchCommands(
+            search.text, searchScope, launcher ? launcher.parsedQuickKeys : [], actionText.localizedMap)
+        : []
     readonly property real pillY: topBar + 24
     readonly property real gridY: pillY + 48 + 52
     readonly property real gridWidth: columns * cellWidth
     readonly property real gridHeight: rows * cellHeight
     readonly property alias currentPage: pages.currentIndex
 
+    function scopeLabel(id: string): string {
+        if (id === "apps") {
+            return i18nc("@title:tab search scope", "Apps");
+        }
+        if (id === "files") {
+            return i18nc("@title:tab search scope", "Files");
+        }
+        if (id === "actions") {
+            return i18nc("@title:tab search scope", "Actions");
+        }
+        if (id === "windows") {
+            return i18nc("@title:tab search scope", "Windows");
+        }
+        return i18nc("@title:tab search scope", "All");
+    }
+
+    function selectSearchScope(index: int): void {
+        if (index < 0 || index >= searchScopes.length) {
+            return;
+        }
+        const nextScope = searchScopes[index].id;
+        searchScope = nextScope;
+        results.resetPointer();
+        if (launcher && launcher.searchScope !== undefined) {
+            launcher.searchScope = nextScope;
+        }
+    }
+
+    function setSearchQuery(text: string): void {
+        if (searchScope === "actions") {
+            selectSearchScope(0);
+        }
+        search.text = text;
+        search.cursorPosition = text.length;
+        search.forceActiveFocus();
+    }
+
     function reset() {
         // The field gives up the focus: the next open must not bring up the keyboard.
         search.focus = false;
         search.text = "";
+        searchScope = "all";
+        if (launcher && launcher.searchScope !== undefined) {
+            launcher.searchScope = "all";
+        }
         pages.positionViewAtIndex(0, ListView.Beginning);
         pages.currentIndex = 0;
         dragDown = 0;
@@ -206,16 +257,21 @@ FocusScope {
                 Accessible.name: i18nc("@label:textbox", "Search")
                 Accessible.searchEdit: true
                 onTextChanged: {
+                    if (text.length === 0 && sheet.searchScope !== "all") {
+                        sheet.selectSearchScope(0);
+                    }
                     if (sheet.launcher) {
                         sheet.launcher.searchText = text;
                     }
                 }
-                Keys.onReturnPressed: results.launch(Math.max(0, results.currentIndex))
-                Keys.onEnterPressed: results.launch(Math.max(0, results.currentIndex))
-                Keys.onDownPressed: {
-                    if (results.count > 0) {
-                        results.keyboardNavigation = true;
-                        results.forceActiveFocus(Qt.TabFocusReason);
+                Keys.onReturnPressed: results.launchCurrent()
+                Keys.onEnterPressed: results.launchCurrent()
+                Keys.onDownPressed: results.focusFromSearch()
+                Keys.onPressed: event => {
+                    const scopeIndex = Commands.scopeIndexForKey(event.key, event.modifiers, Qt.ControlModifier, Qt.AltModifier | Qt.MetaModifier);
+                    if (scopeIndex >= 0 && search.text.length > 0) {
+                        sheet.selectSearchScope(scopeIndex);
+                        event.accepted = true;
                     }
                 }
 
@@ -435,17 +491,45 @@ FocusScope {
             }
         }
 
+        // Search scope chips (>= 44 px touch targets) above search results.
+        Row {
+            id: tabletScopeChips
+            objectName: "tabletSearchScopeChips"
+            x: (sheet.width - width) / 2
+            y: sheet.pillY + 48 + 14
+            spacing: 8
+            visible: sheet.searching
+            Accessible.role: Accessible.PageTabList
+            Accessible.name: i18nc("@label", "Search scope")
+
+            Repeater {
+                model: sheet.searchScopes
+                delegate: Chip {
+                    required property int index
+                    required property var modelData
+                    pal: sheet.pal
+                    metrics: sheet.metrics
+                    implicitWidth: Math.max(drawnWidth, 44)
+                    implicitHeight: Math.max(drawnHeight, 44)
+                    text: sheet.scopeLabel(modelData.id)
+                    selected: modelData.id === sheet.searchScope
+                    onClicked: sheet.selectSearchScope(index)
+                }
+            }
+        }
+
         // Search results: rows 56 px, at most 720 wide, above the keyboard.
         ResultsList {
             id: results
             x: (sheet.width - width) / 2
-            y: sheet.pillY + 48 + 24
+            y: tabletScopeChips.y + Math.max(44, tabletScopeChips.height) + 12
             width: Math.min(720, sheet.width - 32)
             height: Math.max(120, Math.min(sheet.height - 128, sheet.keyboardTop - 16) - y)
             visible: sheet.searching
             pal: sheet.pal
             metrics: sheet.metrics
             launcher: sheet.launcher
+            commandMatches: sheet.commandMatches
             model: sheet.launcher && sheet.searching && sheet.launcher.runnerModel.count > 0 ? sheet.launcher.runnerModel.modelForRow(0) : null
             onExitTop: search.forceActiveFocus()
             onTyped: text => {
@@ -456,6 +540,7 @@ FocusScope {
                     search.insert(search.cursorPosition, text);
                 }
             }
+            onSelectScope: index => sheet.selectSearchScope(index)
             onCountChanged: {
                 if (sheet.launcher) {
                     sheet.launcher.noteResults(count);

@@ -101,6 +101,9 @@ rec {
       wrapProgram $out/libexec/plasma-fusion/plasma-fusion-portal-login \
         --prefix PATH : ${lib.makeBinPath [ pkgs.systemd ]} \
         --suffix PATH : ${sw}/bin
+      # Discrete-GPU launcher helper (docs/parts/shell-launcher.md): kstart / switcherooctl from profile.
+      wrapProgram $out/libexec/plasma-fusion/plasma-fusion-gpu-launch \
+        --suffix PATH : ${sw}/bin
     '';
     meta = {
       description = "Plasma Fusion: a KDE Plasma 6 desktop (themes, widgets, icons, fonts and setup tools)";

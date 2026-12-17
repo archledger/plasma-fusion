@@ -20,10 +20,12 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
 | `.../contents/ui/SearchBox.qml`, `Chip.qml`, `PillButton.qml`, `SectionHeader.qml`, `RoundButton.qml`, `FocusRing.qml`, `ThinScrollBar.qml` | controls of the board |
 | `.../contents/ui/NavGrid.qml`, `AppGrid.qml`, `AppTile.qml`, `DocGrid.qml`, `DocItem.qml`, `ResultsList.qml` | grids and lists |
 | `.../contents/ui/Footer.qml` | avatar or letter, real full name, "Local account" (account menu), Lock / Sleep (Hibernate menu) / Restart / Shut Down |
-| `.../contents/ui/ActionMenu.qml` | right-click / Menu-key menu: Pin/Unpin, Keep in Dock (when the Fusion dock is in the panel) plus the model's own actions |
+| `.../contents/ui/ActionMenu.qml` | right-click / Menu-key menu: Pin/Unpin, Keep in Dock (when the Fusion dock is in the panel), Copy Path for local files/folders, hybrid-GPU Launch on Dedicated GPU fallback, plus the model's own actions |
 | `.../contents/ui/FusionColors.qml` | dark and light tints of the boards |
 | `.../contents/ui/FusionText.qml` | text in CSS px and CSS weight (see "Manrope weights") |
-| `.../contents/ui/Glyph.qml`, `FusionLogo.qml`, `code/launcher.js` | the boards' stroke glyphs and logo, category/file-type/design-name tables |
+| `.../contents/ui/Glyph.qml`, `FusionLogo.qml`, `code/launcher.js` | the boards' stroke glyphs and logo, category/file-type/design-name tables, and local KRunner groups |
+| `.../contents/ui/BuiltinActionText.qml`, `code/commands.js`, `code/context-actions.js` | localized built-in Quick Action titles/descriptions (`i18nc`), search scopes (`All`, `Apps`, `Files`, `Actions`, `Windows`), 12 built-in offline OS Quick Actions, bounded Quick Keys (`quickKeys`), safe `file://` decoding, and multi-GPU action deduplication/launch lookup |
+| `packages/gpu-launch/plasma-fusion-gpu-launch`, `tools/build.d/66-gpu-launch.sh` | resolves validated `.desktop` entries and launches `Exec=` directly under `switcherooctl launch` or NVIDIA/Mesa GPU offload vars via `kstart --` (preserving GPU selection for `DBusActivatable=true` apps) |
 | `.../contents/icons/fusion-logo.svg` | the three-circle logo (24 x 24), usable by other parts |
 | `tools/build.d/72-launcher.sh` | copies the package to `$STAGE/.local/share/plasma/plasmoids/org.plasmafusion.launcher` |
 
@@ -58,6 +60,11 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
 | `openRequest` | "" | written by other parts through desktop scripting: `<mode>:<nonce>[:<argument>]`, modes `home`, `search` (argument = query), `apps`, `recent` (recent files), `history` (the "Recent" chip: recently and often used apps), `places` (the "Places" chip), `category` (argument = key such as `graphics`); `configure` opens the settings dialog |
 | `hiddenApplications` | [] | Kicker's "Hide Application" list (menu ids such as `org.kde.kcalc.desktop`); the settings page lists these apps under "Hidden apps" with a Show button each and Show All |
 | `glass` | `full` | written by the settings module and the power service (`full`, `reduced`, `solid`); `solid` draws only the tint behind the tablet sheet (no wallpaper picture) |
+| `searchFiles` | true | include local file/folder KRunner providers (`baloosearch`, `krunner_recentdocuments`, `krunner_placesrunner`, `locations`) in `All` search |
+| `searchTools` | true | include local utility KRunner providers (calculator, unit converter, date/time, shell, kill, characters, Kate sessions, Konsole profiles) in search |
+| `searchWindows` | true | include open windows (`windows`) in `All` search |
+| `searchBrowserTabs` | false | opt-in open browser tab search (`browsertabs`, via `plasma-browser-integration`); stays off by default to preserve zero-daemon/zero-network defaults |
+| `quickKeys` | "" | JSON array (up to 64 entries) of `{ key, target, label }` Quick Key aliases pinning exact matches (`action:<id>`, `app:<desktop-id>`, `query:<text>`) to the top of search results |
 
 ### API for other parts
 
@@ -507,3 +514,49 @@ on the left, the right side, the Small plate, null at the bottom or without a pl
 both ends, the keyboard's limit, the card narrowed to 664 px on a 768 px screen on either side,
 centred when less than 420 px is left, and a second screen's own edges. The session check is
 docs/parts/shell-dock.md's.
+
+## Launcher 2.0: search scopes, built-in actions, Quick Keys and contextual actions (2026-12-16)
+
+Stock Plasma ergonomics extension (`code/commands.js`, `code/context-actions.js`) adding zero new
+packages or background daemons:
+
+- **Search scope filter chips (`All | Apps | Files | Actions | Windows`):** shown while searching
+  in both `LauncherCard.qml` (`objectName: "searchScopeChips"`) and `TabletSheet.qml`
+  (`objectName: "tabletSearchScopeChips"`, `>= 44 px` touch targets). Press `Ctrl+1`–`Ctrl+5` (from
+  the search field, scope chips, or results list; bare digits keep typing and `Ctrl+Alt`/`Ctrl+Meta`
+  chords remain free) or click a chip to narrow `Kicker.RunnerModel.runners` via
+  `Commands.runnersForScope()` and filter Fusion Quick Actions. Clearing search or closing resets
+  the scope to `All`.
+- **12 deterministic offline OS Quick Actions:** matched case- and accent-insensitively across
+  `All` and `Actions` scopes (query length >= 2) and shown above KRunner results in
+  `ResultsList.qml` so `Enter` executes row 0 immediately even before async KRunner plugins finish:
+  *Toggle Night Light*, *Toggle Dark Mode*, *Toggle Do Not Disturb*, *Toggle Keep Awake*,
+  *Open Clipboard & Snippets*, *Copy as Plain Text*, *Copy Text from Screen*,
+  *Take Region Screenshot*, *Open Quick Settings*, *Open Notifications*,
+  *Plasma Fusion Settings*, and *Lock Screen*. OS toggles dispatch directly to Quick Settings
+  `openRequest` (`toggle-nightlight`, `toggle-darkstyle`, `toggle-dnd`, `toggle-keepawake`)
+  without duplicating backend code; popup and screen-capture actions wait briefly after closing the
+  launcher so focus and captures stay clean.
+- **Quick Keys (`quickKeys`):** user-defined short aliases (up to 64 entries, editable under
+  Launcher Settings > **Quick keys**) mapping a key alias to `action:<id>`, `app:<desktop-id>`, or
+  `query:<text>`. Exact matches pin to row 0 of search results; `query:` aliases populate the
+  search field in place without closing the launcher.
+- **Configurable local KRunner groups:** Launcher Settings > **Search** lets users toggle
+  *Files and folders* (`searchFiles`), *Calculators and local tools* (`searchTools`), *Open windows*
+  (`searchWindows`), and opt-in *Open browser tabs* (`searchBrowserTabs`, `browsertabs`, default
+  `false`). Web/network KRunner plugins stay excluded.
+- **Contextual result actions (`ActionMenu.qml`):** local `file://` files and folders gain
+  **Copy Path** (safe percent-decoding via `ContextActions.localPathFromUrl()`, written to Klipper
+  with a `"Path copied"` OSD); on multi-GPU systems (`net.hadess.SwitcherooControl` `HasDualGpu`
+  with `/dev/dri/renderD*` fallback), valid `.desktop` apps gain **Launch on Dedicated GPU** only
+  when Kicker did not already supply a discrete-GPU entry (deduplicated via
+  `ContextActions.shouldShowDedicatedGpu()`, launching via `plasma-fusion-gpu-launch`, which
+  resolves the `.desktop` entry's `Exec=` and `Path=` and runs it via `kstart --` under
+  `switcherooctl launch` or NVIDIA/Mesa offload vars so `DBusActivatable=true` apps do not lose GPU
+  selection over D-Bus activation).
+- **Verification:** `tests/commands.test.js` and `tests/context-actions.test.js` (Node, run in
+  `tools/build.d/72-launcher.sh`), `packages/gpu-launch/tests/gpu_launch_test.py`,
+  `tests/views_test.py` (offscreen Qt6 checks covering scope chips, `Ctrl+1`–`Ctrl+5`, bare-digit
+  typing, opt-in `browsertabs`, built-in Quick Actions + i18n, Quick Keys, unified keyboard
+  navigation, and settings), `tests/opening_test.py`, and
+  `quicksettings/tests/pages_test.py` (verifying direct OS toggle hooks while closed).

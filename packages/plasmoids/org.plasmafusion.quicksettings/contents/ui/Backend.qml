@@ -116,7 +116,17 @@ Item {
         interval: 5000
         onTriggered: backend.profile.failedProfile = ""
     }
-    Loader { id: keepAwakeLoader; asynchronous: true; source: "services/KeepAwake.qml" }
+    Loader {
+        id: keepAwakeLoader
+        objectName: "keepAwakeLoader"
+        asynchronous: true
+        source: "services/KeepAwake.qml"
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                backend.keepAwake.pendingToggles = 0;
+            }
+        }
+    }
     Loader { id: devicesLoader; asynchronous: true; source: "services/Devices.qml" }
     Connections {
         target: devicesLoader.item
@@ -124,9 +134,29 @@ Item {
             backend.deviceAdded(udi);
         }
     }
-    Loader { id: displayLoader; asynchronous: true; source: "services/Display.qml" }
+    Loader {
+        id: displayLoader
+        objectName: "displayLoader"
+        asynchronous: true
+        source: "services/Display.qml"
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                backend.night.pendingToggles = 0;
+            }
+        }
+    }
     Loader { id: mediaLoader; asynchronous: true; source: "services/Media.qml" }
-    Loader { id: notifLoader; asynchronous: true; source: "services/Notifications.qml" }
+    Loader {
+        id: notifLoader
+        objectName: "notifLoader"
+        asynchronous: true
+        source: "services/Notifications.qml"
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                backend.dnd.pendingToggles = 0;
+            }
+        }
+    }
     Loader { id: kbdLoader; asynchronous: true; source: "services/Keyboard.qml" }
     // Only when the phone button is wanted: the model D-Bus-activates kdeconnectd.
     Loader { id: phoneLoader; asynchronous: true; active: backend.showKdeConnect; source: "services/KdeConnect.qml" }
@@ -686,7 +716,21 @@ Item {
             return mode === 2 && time ? i18nc("@info:status Night Light, %1 is a time", "From %1", time)
                                       : i18nc("@info:status Night Light", "From sunset");
         }
+        property int pendingToggles: 0
+        onSChanged: {
+            if (s && pendingToggles > 0) {
+                const count = pendingToggles;
+                pendingToggles = 0;
+                for (let i = 0; i < count; ++i) {
+                    toggle();
+                }
+            }
+        }
         function toggle() {
+            if (!s && displayLoader.active && displayLoader.status === Loader.Loading) {
+                pendingToggles += 1;
+                return;
+            }
             if (!available) {
                 backend.openSettings("kcm_nightlight", []);
                 return;
@@ -734,9 +778,21 @@ Item {
             const parts = untilText !== "" ? [i18nc("@info:status Do not disturb, %1 is a time", "Until %1", untilText)] : [];
             return parts.concat(reasons).join(" · ");
         }
+        property int pendingToggles: 0
+        onSChanged: {
+            if (s && pendingToggles > 0) {
+                const count = pendingToggles;
+                pendingToggles = 0;
+                for (let i = 0; i < count; ++i) {
+                    s.toggleDnd();
+                }
+            }
+        }
         function toggle() {
             if (s) {
                 s.toggleDnd();
+            } else if (notifLoader.active && notifLoader.status !== Loader.Error) {
+                pendingToggles += 1;
             }
         }
         // G18 and the stock applet's choices (contents/code/dnd.js): [{id, until}] at `now` (a Date).
@@ -1001,9 +1057,21 @@ Item {
             : timed ? i18nc("@info:tooltip %1 remaining time, %2 a time of day", "Keep awake: sleep and automatic screen locking are blocked for %1 more, until %2", leftText, untilText)
                     : i18nc("@info:tooltip", "Keep awake: sleep and automatic screen locking are blocked")
         readonly property string reason: i18nc("@info reason for manual power inhibition", "Manually block sleep and screen locking")
+        property int pendingToggles: 0
+        onSChanged: {
+            if (s && pendingToggles > 0) {
+                const count = pendingToggles;
+                pendingToggles = 0;
+                for (let i = 0; i < count; ++i) {
+                    s.toggle(reason);
+                }
+            }
+        }
         function toggle(): void {
             if (s) {
                 s.toggle(reason);
+            } else if (keepAwakeLoader.active && keepAwakeLoader.status !== Loader.Error) {
+                pendingToggles += 1;
             }
         }
         // For a while: hours from now, until a time of day (minutes after midnight, today or

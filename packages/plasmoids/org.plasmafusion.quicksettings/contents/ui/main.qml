@@ -568,6 +568,18 @@ PlasmoidItem {
             requestedPage = "power";
             setPopupOpen(true);
             break;
+        case "toggle-nightlight":
+            backend.night.toggle();
+            break;
+        case "toggle-dnd":
+            backend.dnd.toggle();
+            break;
+        case "toggle-darkstyle":
+            backend.darkStyle.toggle();
+            break;
+        case "toggle-keepawake":
+            backend.keepAwake.toggle();
+            break;
         case "close":
             if (popupOpen) {
                 setPopupOpen(false);

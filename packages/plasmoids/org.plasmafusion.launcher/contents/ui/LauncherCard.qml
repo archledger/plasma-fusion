@@ -9,6 +9,7 @@ import QtQuick
 import org.kde.plasma.extras as PlasmaExtras
 
 import "../code/launcher.js" as Launcher
+import "../code/commands.js" as Commands
 
 // The launcher card in board coordinates: (0, 0) is the top-left corner of the 680 px wide
 // window, including the Plasma style frame (1 px edge + 24 px padding = 25 px inset). Rows,
@@ -109,7 +110,16 @@ FocusScope {
     // removing the last app of a category takes that category's chip away), so the index is found
     // again by key; a category that is gone gives way to "All", the home view.
     property string chipKey: "all"
+    property string searchScope: "all"
+    readonly property var searchScopes: Commands.SEARCH_SCOPES
     readonly property bool searching: search.text.length > 0
+    BuiltinActionText {
+        id: actionText
+    }
+    readonly property var commandMatches: searching
+        ? Commands.matchCommands(
+            search.text, searchScope, launcher ? launcher.parsedQuickKeys : [], actionText.localizedMap)
+        : []
     // Enter was pressed before the first search results arrived: launch the top one when they do.
     property bool launchWhenReady: false
     readonly property var chips: launcher ? launcher.chips : []
@@ -150,9 +160,51 @@ FocusScope {
     readonly property int maxPinnedRows: metrics.portrait ? 5 : 3
     readonly property int pinnedRows: Math.max(1, Math.min(maxPinnedRows, Math.floor((bodyHeight - gridY - (recommendedFits ? recommendedHeight : 0) + 4) / rowPitch)))
 
+    function scopeLabel(id: string): string {
+        if (id === "apps") {
+            return i18nc("@title:tab search scope", "Apps");
+        }
+        if (id === "files") {
+            return i18nc("@title:tab search scope", "Files");
+        }
+        if (id === "actions") {
+            return i18nc("@title:tab search scope", "Actions");
+        }
+        if (id === "windows") {
+            return i18nc("@title:tab search scope", "Windows");
+        }
+        return i18nc("@title:tab search scope", "All");
+    }
+
+    function selectSearchScope(index: int): void {
+        if (index < 0 || index >= searchScopes.length) {
+            return;
+        }
+        const nextScope = searchScopes[index].id;
+        searchScope = nextScope;
+        launchWhenReady = false;
+        results.resetPointer();
+        if (launcher && launcher.searchScope !== undefined) {
+            launcher.searchScope = nextScope;
+        }
+    }
+
+    function setSearchQuery(text: string): void {
+        if (searchScope === "actions") {
+            selectSearchScope(0);
+        }
+        search.text = text;
+        search.input.cursorPosition = text.length;
+        search.input.forceActiveFocus(Qt.OtherFocusReason);
+    }
+
     function reset() {
         _suppressViewSlide = true;
         search.clear();
+        searchScope = "all";
+        if (launcher && launcher.searchScope !== undefined) {
+            launcher.searchScope = "all";
+        }
         launchWhenReady = false;
         view = "home";
         chipIndex = 0;
@@ -328,23 +380,21 @@ FocusScope {
             card.launchWhenReady = false;
             // New results under a resting pointer must not look hovered.
             results.resetPointer();
+            if (text.length === 0 && card.searchScope !== "all") {
+                card.selectSearchScope(0);
+            }
             if (card.launcher) {
                 card.launcher.searchText = text;
             }
         }
+        onSelectScope: index => {
+            if (card.searching) {
+                card.selectSearchScope(index);
+            }
+        }
         onNavigateDown: {
             if (card.searching) {
-                if (results.count > 0) {
-                    results.keyboardNavigation = true;
-                    results.pointerActive = false;
-                    results.handoffCurrent = false;
-                    results.currentIndex = Math.min(1, results.count - 1);
-                    results.forceActiveFocus(Qt.TabFocusReason);
-                } else if (results.handoffShown) {
-                    // No results: the KRunner hand-off is the only row.
-                    results.selectHandoff();
-                    results.forceActiveFocus(Qt.TabFocusReason);
-                }
+                results.focusFromSearch();
             } else if (!card.primaryGrid().focusFirst() && !card.lastGrid().focusFirst()) {
                 // Nothing to focus in the view (focusFromChips()): the chips below the field.
                 chipRow.forceActiveFocus(Qt.TabFocusReason);
@@ -352,8 +402,8 @@ FocusScope {
         }
         onAccepted: {
             if (card.searching) {
-                if (results.count > 0) {
-                    results.launch(Math.max(0, results.currentIndex));
+                if (results.totalCount > 0) {
+                    results.launchCurrent();
                 } else {
                     card.launchWhenReady = true;
                 }
@@ -366,7 +416,7 @@ FocusScope {
             if (backwards) {
                 card.focusFooterLast();
             } else if (card.searching) {
-                results.forceActiveFocus(Qt.TabFocusReason);
+                scopeChipRow.forceActiveFocus(Qt.TabFocusReason);
             } else {
                 chipRow.forceActiveFocus(Qt.TabFocusReason);
             }
@@ -530,6 +580,78 @@ FocusScope {
             }
             onObjectAdded: (index, object) => moreMenu.addMenuItem(object)
             onObjectRemoved: (index, object) => moreMenu.removeMenuItem(object)
+        }
+
+        // Search scope filter chips (All | Apps | Files | Actions | Windows; Ctrl+1..Ctrl+5).
+        FocusScope {
+            id: scopeChipRow
+            objectName: "searchScopeChips"
+            width: parent.width
+            height: card.chipHeight
+            visible: card.searching
+            activeFocusOnTab: true
+            Accessible.role: Accessible.PageTabList
+            Accessible.name: i18nc("@label", "Search scope")
+
+            readonly property int currentScopeIndex: Math.max(0, card.searchScopes.findIndex(s => s.id === card.searchScope))
+
+            Row {
+                spacing: card.metrics.px(8)
+
+                Repeater {
+                    model: card.searchScopes
+
+                    delegate: Chip {
+                        required property int index
+                        required property var modelData
+                        pal: card.pal
+                        metrics: card.metrics
+                        text: card.scopeLabel(modelData.id)
+                        selected: modelData.id === card.searchScope
+                        showFocus: selected && scopeChipRow.activeFocus
+                        onClicked: card.selectSearchScope(index)
+                    }
+                }
+            }
+
+            Keys.onLeftPressed: card.selectSearchScope(Math.max(0, currentScopeIndex - 1))
+            Keys.onRightPressed: card.selectSearchScope(Math.min(card.searchScopes.length - 1, currentScopeIndex + 1))
+            Keys.onUpPressed: card.focusSearch()
+            Keys.onBacktabPressed: card.focusSearch()
+            Keys.onDownPressed: {
+                if (results.totalCount > 0 || results.handoffShown) {
+                    results.focusFromSearch();
+                } else {
+                    card.focusFooter();
+                }
+            }
+            Keys.onTabPressed: {
+                if (results.totalCount > 0 || results.handoffShown) {
+                    results.focusFromSearch();
+                } else {
+                    card.focusFooter();
+                }
+            }
+            Keys.onPressed: event => {
+                const scopeIndex = Commands.scopeIndexForKey(event.key, event.modifiers, Qt.ControlModifier, Qt.AltModifier | Qt.MetaModifier);
+                if (scopeIndex >= 0) {
+                    card.selectSearchScope(scopeIndex);
+                    event.accepted = true;
+                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                    if (results.totalCount > 0) {
+                        results.launchCurrent();
+                    } else {
+                        card.launchWhenReady = true;
+                    }
+                    event.accepted = true;
+                } else if (event.key === Qt.Key_Backspace) {
+                    card.typeIntoSearch("\b");
+                    event.accepted = true;
+                } else if (Launcher.isPrintable(event.text) && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+                    card.typeIntoSearch(event.text);
+                    event.accepted = true;
+                }
+            }
         }
 
         Item {
@@ -904,29 +1026,32 @@ FocusScope {
         ResultsList {
             id: results
             objectName: "searchResults"
+            y: card.chipHeight + card.metrics.px(10)
             width: parent.width + 10
-            height: parent.height
+            height: Math.max(0, parent.height - y)
             visible: card.searching
             pal: card.pal
             metrics: card.metrics
             launcher: card.launcher
+            commandMatches: card.commandMatches
             model: card.launcher && card.launcher.runnerModel.count > 0 ? card.launcher.runnerModel.modelForRow(0) : null
             onCountChanged: {
-                if (card.launcher) {
-                    card.launcher.noteResults(count);
+                if (card.launcher && typeof card.launcher["noteResults"] === "function") {
+                    card.launcher["noteResults"](count);
                 }
-                if (!activeFocus) {
+                if (!activeFocus && commandCount === 0) {
                     currentIndex = count > 0 ? 0 : -1;
                 }
                 if (card.launchWhenReady && count > 0) {
                     card.launchWhenReady = false;
-                    launch(0);
+                    launchCurrent();
                 }
             }
             onExitTop: card.focusSearch()
             onTyped: text => card.typeIntoSearch(text)
+            onSelectScope: index => card.selectSearchScope(index)
             Keys.onTabPressed: card.focusFooter()
-            Keys.onBacktabPressed: card.focusSearch()
+            Keys.onBacktabPressed: scopeChipRow.forceActiveFocus(Qt.BacktabFocusReason)
         }
         }
     }

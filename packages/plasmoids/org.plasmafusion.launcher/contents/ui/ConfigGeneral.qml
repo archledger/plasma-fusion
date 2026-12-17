@@ -12,6 +12,7 @@ import org.kde.plasma.plasmoid
 import org.kde.plasma.private.kicker as Kicker
 
 import "../code/launcher.js" as Launcher
+import "../code/commands.js" as Commands
 
 KCMUtils.SimpleKCM {
     id: page
@@ -23,6 +24,11 @@ KCMUtils.SimpleKCM {
     property alias cfg_showRecentApps: showRecentApps.checked
     property alias cfg_showPlaces: showPlaces.checked
     property alias cfg_bottomOffset: bottomOffset.value
+    property alias cfg_searchFiles: searchFiles.checked
+    property alias cfg_searchTools: searchTools.checked
+    property alias cfg_searchWindows: searchWindows.checked
+    property alias cfg_searchBrowserTabs: searchBrowserTabs.checked
+    property string cfg_quickKeys
 
     // Keys this page does not edit. The settings dialog passes every key in and writes every
     // declared one back, so they are declared (no warnings) and refreshed from the live
@@ -51,6 +57,109 @@ KCMUtils.SimpleKCM {
     property string cfg_openRequestDefault
     property var cfg_hiddenApplicationsDefault
     property string cfg_glassDefault
+    property bool cfg_searchFilesDefault
+    property bool cfg_searchToolsDefault
+    property bool cfg_searchWindowsDefault
+    property bool cfg_searchBrowserTabsDefault
+    property string cfg_quickKeysDefault
+
+    BuiltinActionText {
+        id: actionText
+    }
+
+    readonly property var quickKeyEntries: Commands.parseQuickKeys(cfg_quickKeys)
+    property string quickKeyError: ""
+    readonly property var quickKeyTargetOptions: {
+        const opts = [];
+        for (let i = 0; i < Commands.BUILTIN_ACTIONS.length; ++i) {
+            const act = Commands.BUILTIN_ACTIONS[i];
+            opts.push({ text: actionText.titleFor(act.id, act.title), value: "action:" + act.id });
+        }
+        opts.push({ text: i18nc("@item:inlistbox", "App (.desktop id)…"), value: "custom:app" });
+        opts.push({ text: i18nc("@item:inlistbox", "Search query…"), value: "custom:query" });
+        return opts;
+    }
+
+    function quickKeyErrorMessage(code: string): string {
+        if (code === "empty_key") {
+            return i18nc("@info:status", "Enter a key alias first (for example, cc).");
+        }
+        if (code === "key_too_long") {
+            return i18nc("@info:status", "Key alias must be at most %1 characters.", Commands.MAX_KEY_LENGTH);
+        }
+        if (code === "invalid_key") {
+            return i18nc("@info:status", "Key alias must start with a letter or digit and use only letters, digits, '.', '_' or '-'.");
+        }
+        if (code === "empty_target") {
+            return i18nc("@info:status", "Enter a target value for this quick key.");
+        }
+        if (code === "target_too_long") {
+            return i18nc("@info:status", "Target value exceeds the maximum length.");
+        }
+        if (code === "invalid_target") {
+            return i18nc("@info:status", "Target must be a built-in action, a valid .desktop id, or a search query.");
+        }
+        if (code === "duplicate_key") {
+            return i18nc("@info:status", "That key alias is already in use.");
+        }
+        if (code === "capacity") {
+            return i18nc("@info:status", "Quick key limit reached (%1). Remove one before adding another.", Commands.MAX_QUICK_KEYS);
+        }
+        return i18nc("@info:status", "Could not save quick key.");
+    }
+
+    function quickKeySummary(entry: var): string {
+        if (!entry || typeof entry !== "object") {
+            return "";
+        }
+        const target = String(entry.target || "");
+        if (target.indexOf("action:") === 0) {
+            const act = Commands.builtinActionById(target.slice(7));
+            if (act) {
+                const label = String(entry.label || "");
+                return (label.length > 0 && label !== act.title) ? label : actionText.titleFor(act.id, act.title);
+            }
+            return entry.label || target;
+        }
+        if (target.indexOf("app:") === 0) {
+            return i18nc("@info %1 desktop id", "App: %1", target.slice(4));
+        }
+        if (target.indexOf("query:") === 0) {
+            return i18nc("@info %1 search query", "Query: %1", target.slice(6));
+        }
+        return target;
+    }
+
+    function addQuickKeyEntry(): void {
+        const selected = String(quickKeyTargetKind.currentValue || "");
+        let target = selected;
+        if (selected === "custom:app") {
+            const rawApp = quickKeyCustomValue.text.trim();
+            target = rawApp.length === 0 ? "" : (rawApp.indexOf("app:") === 0 ? rawApp : "app:" + rawApp);
+        } else if (selected === "custom:query") {
+            const rawQuery = quickKeyCustomValue.text.trim();
+            target = rawQuery.length === 0 ? "" : (rawQuery.indexOf("query:") === 0 ? rawQuery : "query:" + rawQuery);
+        }
+        const res = Commands.upsertQuickKey(page.quickKeyEntries, {
+            key: quickKeyInput.text,
+            target: target,
+            label: ""
+        });
+        if (res.error !== "") {
+            page.quickKeyError = page.quickKeyErrorMessage(res.error);
+            return;
+        }
+        page.quickKeyError = "";
+        page.cfg_quickKeys = Commands.serializeQuickKeys(res.items);
+        quickKeyInput.text = "";
+        quickKeyCustomValue.text = "";
+    }
+
+    function removeQuickKeyEntry(key: string): void {
+        page.quickKeyError = "";
+        const next = Commands.removeQuickKey(page.quickKeyEntries, key);
+        page.cfg_quickKeys = next.length > 0 ? Commands.serializeQuickKeys(next) : "";
+    }
 
     function saveConfig() {
         const config = Plasmoid.configuration;
@@ -137,6 +246,132 @@ KCMUtils.SimpleKCM {
         QQC2.CheckBox {
             id: showPlaces
             text: i18nc("@option:check the launcher's Places chip", "Show the Places chip (places, drives and recent folders)")
+        }
+
+        QQC2.CheckBox {
+            id: searchFiles
+            Kirigami.FormData.label: i18nc("@label", "Search:")
+            text: i18nc("@option:check", "Files and folders")
+        }
+
+        QQC2.CheckBox {
+            id: searchTools
+            text: i18nc("@option:check", "Calculators and local tools")
+        }
+
+        QQC2.CheckBox {
+            id: searchWindows
+            text: i18nc("@option:check", "Open windows")
+        }
+
+        QQC2.CheckBox {
+            id: searchBrowserTabs
+            text: i18nc("@option:check", "Open browser tabs (opt-in; requires Plasma Browser Integration)")
+        }
+
+        ColumnLayout {
+            id: quickKeysSection
+            Kirigami.FormData.label: i18nc("@label", "Quick keys:")
+            Kirigami.FormData.labelAlignment: Qt.AlignTop
+            spacing: Kirigami.Units.smallSpacing
+
+            QQC2.Label {
+                visible: page.quickKeyEntries.length === 0
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+                wrapMode: Text.WordWrap
+                text: i18nc("@info", "None. Add a short key (for example, cc) to trigger an action, app or search at the top of results.")
+            }
+
+            Repeater {
+                model: page.quickKeyEntries
+                delegate: RowLayout {
+                    id: quickKeyRow
+                    required property var modelData
+                    spacing: Kirigami.Units.smallSpacing
+
+                    QQC2.Label {
+                        Layout.minimumWidth: Kirigami.Units.gridUnit * 4
+                        font.bold: true
+                        text: quickKeyRow.modelData.key
+                        elide: Text.ElideRight
+                    }
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: Kirigami.Units.gridUnit * 10
+                        text: page.quickKeySummary(quickKeyRow.modelData)
+                        elide: Text.ElideRight
+                    }
+                    QQC2.Button {
+                        objectName: "removeQuickKey:" + quickKeyRow.modelData.key
+                        text: i18nc("@action:button remove a configured quick key", "Remove")
+                        icon.name: "edit-delete-remove"
+                        Accessible.name: i18nc("@action:button %1 quick key", "Remove quick key %1", quickKeyRow.modelData.key)
+                        onClicked: page.removeQuickKeyEntry(quickKeyRow.modelData.key)
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
+
+                QQC2.TextField {
+                    id: quickKeyInput
+                    objectName: "quickKeyInput"
+                    Layout.preferredWidth: Kirigami.Units.gridUnit * 7
+                    placeholderText: i18nc("@info:placeholder", "Key (e.g. cc)")
+                    Accessible.name: i18nc("@label:textbox", "Quick key alias")
+                    maximumLength: Commands.MAX_KEY_LENGTH
+                    onTextChanged: page.quickKeyError = ""
+                    onAccepted: page.addQuickKeyEntry()
+                }
+
+                QQC2.ComboBox {
+                    id: quickKeyTargetKind
+                    objectName: "quickKeyTargetKind"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: Kirigami.Units.gridUnit * 12
+                    textRole: "text"
+                    valueRole: "value"
+                    model: page.quickKeyTargetOptions
+                    Accessible.name: i18nc("@label:listbox", "Quick key target")
+                    onActivated: page.quickKeyError = ""
+                }
+
+                QQC2.Button {
+                    id: addQuickKeyButton
+                    objectName: "addQuickKey"
+                    text: i18nc("@action:button add a quick key", "Add")
+                    icon.name: "list-add"
+                    onClicked: page.addQuickKeyEntry()
+                }
+            }
+
+            QQC2.TextField {
+                id: quickKeyCustomValue
+                objectName: "quickKeyCustomValue"
+                visible: quickKeyTargetKind.currentValue === "custom:app" || quickKeyTargetKind.currentValue === "custom:query"
+                Layout.fillWidth: true
+                placeholderText: quickKeyTargetKind.currentValue === "custom:app"
+                    ? i18nc("@info:placeholder", "org.kde.dolphin.desktop")
+                    : i18nc("@info:placeholder", "Search query text")
+                Accessible.name: quickKeyTargetKind.currentValue === "custom:app"
+                    ? i18nc("@label:textbox", "Application desktop ID")
+                    : i18nc("@label:textbox", "Search query text")
+                maximumLength: Commands.MAX_TARGET_LENGTH
+                onTextChanged: page.quickKeyError = ""
+                onAccepted: page.addQuickKeyEntry()
+            }
+
+            QQC2.Label {
+                id: quickKeyErrorLabel
+                visible: page.quickKeyError.length > 0
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+                wrapMode: Text.WordWrap
+                color: Kirigami.Theme.negativeTextColor
+                text: page.quickKeyError
+            }
         }
 
         QQC2.CheckBox {

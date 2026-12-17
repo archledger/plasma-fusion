@@ -31,11 +31,13 @@ if command -v node >/dev/null 2>&1; then
   node "$src/tests/hidden.test.js" >/dev/null
   node "$src/tests/sections.test.js" >/dev/null
   node "$src/tests/beside.test.js" >/dev/null
+  node "$src/tests/commands.test.js" >/dev/null
+  node "$src/tests/context-actions.test.js" >/dev/null
 fi
 
 rm -rf "$dest"
 mkdir -p "$dest"
-cp -r "$src/metadata.json" "$src/contents" "$dest/"
+cp -R "$src/metadata.json" "$src/contents" "$dest/"
 bash "$ROOT/tools/build-lib/shared-qml.sh" install "$src" "$dest/contents/ui"
 find "$dest" -type f -exec chmod 0644 {} +
 echo "launcher: $dest"
