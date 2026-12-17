@@ -478,18 +478,29 @@ QString shortcutsProblem(const QJsonValue &value)
     return {};
 }
 
-QJsonArray exportShortcutsSection()
+QJsonArray exportShortcutsSection(bool *incomplete = nullptr)
 {
+    if (incomplete) {
+        *incomplete = false;
+    }
     QJsonArray out;
     if (!kgaAvailable()) {
         return out;
     }
     QHash<QString, QSet<QString>> compNamesCache;
+    QSet<QString> failedComponents;
     for (const ShortcutActionSpec &spec : managedShortcuts()) {
+        if (failedComponents.contains(spec.component)) {
+            continue;
+        }
         if (!compNamesCache.contains(spec.component)) {
             bool namesOk = false;
             const QStringList names = kgaComponentShortcutNames(spec.component, &namesOk);
             if (!namesOk) {
+                failedComponents.insert(spec.component);
+                if (incomplete) {
+                    *incomplete = true;
+                }
                 continue;
             }
             compNamesCache.insert(spec.component, QSet<QString>(names.cbegin(), names.cend()));
@@ -500,7 +511,13 @@ QJsonArray exportShortcutsSection()
         bool ok = false;
         bool hasUnsupported = false;
         const QList<int> codes = kgaShortcutKeys(spec.component, spec.action, &ok, &hasUnsupported);
-        if (!ok || hasUnsupported || codes.size() > s_maxShortcutBindings) {
+        if (!ok) {
+            if (incomplete) {
+                *incomplete = true;
+            }
+            continue;
+        }
+        if (hasUnsupported || codes.size() > s_maxShortcutBindings) {
             continue;
         }
         QJsonArray keyList;
@@ -525,7 +542,7 @@ QJsonArray exportShortcutsSection()
     return out;
 }
 
-void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes)
+void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int adoptedPreset = 0)
 {
     if (shortcuts.isEmpty()) {
         return;
@@ -628,68 +645,91 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes)
     QHash<qsizetype, QString> conflictByIndex;
     QSet<qsizetype> failedLookupIdx;
     while (true) {
-        QHash<int, QSet<QString>> releasedBy;
-        for (qsizetype i = 0; i < entries.size(); ++i) {
-            if (!accepted.at(i)) {
-                continue;
-            }
-            const ParsedEntry &e = entries.at(i);
-            const QString ownerKey = e.component + u'\0' + e.action;
-            for (const int oldCode : e.current) {
-                if (!e.target.contains(oldCode)) {
-                    releasedBy[oldCode].insert(ownerKey);
+        // Phase A: monotone fixed-point against live/external holders and failed lookups.
+        while (true) {
+            QHash<int, QSet<QString>> releasedBy;
+            for (qsizetype i = 0; i < entries.size(); ++i) {
+                if (!accepted.at(i)) {
+                    continue;
+                }
+                const ParsedEntry &e = entries.at(i);
+                const QString ownerKey = e.component + u'\0' + e.action;
+                for (const int oldCode : e.current) {
+                    if (!e.target.contains(oldCode)) {
+                        releasedBy[oldCode].insert(ownerKey);
+                    }
                 }
             }
+            bool phaseAChanged = false;
+            for (qsizetype i = 0; i < entries.size(); ++i) {
+                if (!accepted.at(i) || entries.at(i).target.isEmpty()) {
+                    continue;
+                }
+                const ParsedEntry &e = entries.at(i);
+                bool lookupFailed = false;
+                QString conflict;
+                for (const int code : e.target) {
+                    if (failedHolderLookups.contains(code)) {
+                        lookupFailed = true;
+                        break;
+                    }
+                    const QSet<QString> released = releasedBy.value(code);
+                    for (const ShortcutHolder &h : holdersByCode.value(code)) {
+                        if (h.component == e.component && h.action == e.action) {
+                            continue;
+                        }
+                        if (released.contains(h.component + u'\0' + h.action)) {
+                            continue;
+                        }
+                        conflict =
+                            i18nc("@item %1 shortcut key, %2 component, %3 action", "%1 (%2 / %3)", formatSingleShortcutKey(code), h.component, h.action);
+                        break;
+                    }
+                    if (!conflict.isEmpty()) {
+                        break;
+                    }
+                }
+                if (lookupFailed) {
+                    accepted[i] = false;
+                    failedLookupIdx.insert(i);
+                    phaseAChanged = true;
+                } else if (!conflict.isEmpty()) {
+                    accepted[i] = false;
+                    conflictByIndex.insert(i, conflict);
+                    phaseAChanged = true;
+                }
+            }
+            if (!phaseAChanged) {
+                break;
+            }
         }
+        // Phase B: resolve duplicate target claims among entries surviving Phase A, then re-run Phase A.
         QHash<int, ShortcutHolder> claimedBy;
-        bool changed = false;
+        bool claimRejected = false;
         for (qsizetype i = 0; i < entries.size(); ++i) {
             if (!accepted.at(i) || entries.at(i).target.isEmpty()) {
                 continue;
             }
             const ParsedEntry &e = entries.at(i);
-            bool lookupFailed = false;
             QString conflict;
             for (const int code : e.target) {
-                if (failedHolderLookups.contains(code)) {
-                    lookupFailed = true;
-                    break;
-                }
                 if (claimedBy.contains(code)) {
                     const ShortcutHolder &h = claimedBy.value(code);
                     conflict = i18nc("@item %1 shortcut key, %2 component, %3 action", "%1 (%2 / %3)", formatSingleShortcutKey(code), h.component, h.action);
                     break;
                 }
-                const QSet<QString> released = releasedBy.value(code);
-                for (const ShortcutHolder &h : holdersByCode.value(code)) {
-                    if (h.component == e.component && h.action == e.action) {
-                        continue;
-                    }
-                    if (released.contains(h.component + u'\0' + h.action)) {
-                        continue;
-                    }
-                    conflict = i18nc("@item %1 shortcut key, %2 component, %3 action", "%1 (%2 / %3)", formatSingleShortcutKey(code), h.component, h.action);
-                    break;
-                }
-                if (!conflict.isEmpty()) {
-                    break;
-                }
             }
-            if (lookupFailed) {
-                accepted[i] = false;
-                failedLookupIdx.insert(i);
-                changed = true;
-            } else if (!conflict.isEmpty()) {
+            if (!conflict.isEmpty()) {
                 accepted[i] = false;
                 conflictByIndex.insert(i, conflict);
-                changed = true;
-            } else {
-                for (const int code : e.target) {
-                    claimedBy.insert(code, ShortcutHolder{e.component, e.action});
-                }
+                claimRejected = true;
+                break;
+            }
+            for (const int code : e.target) {
+                claimedBy.insert(code, ShortcutHolder{e.component, e.action});
             }
         }
-        if (!changed) {
+        if (!claimRejected) {
             break;
         }
     }
@@ -727,6 +767,7 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes)
     }
 
     // Pass 2: bind target keys for accepted entries, restoring original keys on unexpected conflict or failure.
+    QStringList adoptedPresetActions;
     for (qsizetype i = 0; i < entries.size(); ++i) {
         if (!accepted.at(i)) {
             continue;
@@ -779,6 +820,31 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes)
             failedActions.append(e.component + u" / "_s + e.action);
             if (!e.current.isEmpty()) {
                 kgaSetForeignShortcutKeys(e.component, e.action, e.current);
+            }
+        } else if (adoptedPreset > 0 && e.component == u"kwin"_s && e.target.size() == 1) {
+            const int presetCode = parseSingleShortcutKey(tilingPresetKeyForAction(adoptedPreset, e.action));
+            if (presetCode > 0 && e.target.constFirst() == presetCode && !adoptedPresetActions.contains(e.action)) {
+                adoptedPresetActions.append(e.action);
+            }
+        }
+    }
+
+    if (!adoptedPresetActions.isEmpty()) {
+        KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
+        fusion->reparseConfiguration();
+        KConfigGroup shortcutsGroup(fusion, s_shortcutsConfigGroup);
+        if (tilingPresetFromName(shortcutsGroup.readEntry(s_tilingPresetKey, QString())) == adoptedPreset) {
+            QStringList owned = shortcutsGroup.readEntry(s_tilingPresetOwnedKey, QStringList());
+            bool added = false;
+            for (const QString &act : adoptedPresetActions) {
+                if (!owned.contains(act)) {
+                    owned.append(act);
+                    added = true;
+                }
+            }
+            if (added) {
+                shortcutsGroup.writeEntry(s_tilingPresetOwnedKey, owned, KConfig::Notify);
+                fusion->sync();
             }
         }
     }
@@ -1980,12 +2046,13 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
     stripNonPortableQuickSettingsFromLayout(&layout);
 
     // What is applied (m_saved), as the panels are, plus schema v2 portable sections.
+    bool shortcutsIncomplete = false;
     QJsonObject root{
         {u"format"_s, s_format},
         {u"version"_s, s_version},
         {u"settings"_s, settingsToFile(m_saved)},
         {u"layout"_s, layout},
-        {u"shortcuts"_s, exportShortcutsSection()},
+        {u"shortcuts"_s, exportShortcutsSection(&shortcutsIncomplete)},
         {u"appPairs"_s, exportAppPairsSection()},
     };
     QJsonObject quickSettings;
@@ -2045,6 +2112,9 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
     }
     if (!qsFound) {
         info += u' ' + i18nc("@info", "No Quick Settings widget was found, so its tile layout and snippets were left out.");
+    }
+    if (shortcutsIncomplete) {
+        info += u' ' + i18nc("@info", "Some global shortcuts could not be read and were left out.");
     }
     setInfoText(info);
     return true;
@@ -2154,16 +2224,10 @@ void PlasmaFusionKcm::importSettings(const QString &location)
         }
         const QJsonObject qsSnap = qsSnapDoc.object();
         if (qsSnap.value(u"found"_s).toBool()) {
-            for (const QString &localKey : {u"lastVpnConnection"_s, u"lockedA2dpDevices"_s, u"airplaneRestore"_s}) {
+            for (const QString &localKey : {u"lastVpnConnection"_s, u"lockedA2dpDevices"_s, u"airplaneRestore"_s, u"clipboardSnippets"_s}) {
                 const QString val = qsSnap.value(localKey).toString();
                 if (!val.isEmpty()) {
                     preservedLocalQs.insert(localKey, val);
-                }
-            }
-            if (!hasSnippets) {
-                const QString localSnippets = qsSnap.value(u"clipboardSnippets"_s).toString();
-                if (!localSnippets.isEmpty()) {
-                    preservedLocalQs.insert(u"clipboardSnippets"_s, localSnippets);
                 }
             }
         }
@@ -2234,7 +2298,17 @@ void PlasmaFusionKcm::importSettings(const QString &location)
 
     // 5. Allowlisted global shortcuts (preflighted two-pass conflict-safe import).
     if (hasShortcuts) {
-        importShortcutsSection(file.value(u"shortcuts"_s).toArray(), &notes);
+        int adoptedPreset = 0;
+        if (hasSettings) {
+            const QJsonValue pv = file.value(u"settings"_s).toObject().value(u"tilingShortcutPreset"_s);
+            if (pv.isDouble()) {
+                const int pInt = pv.toInt(0);
+                if (double(pInt) == pv.toDouble() && pInt >= 1 && pInt <= 2) {
+                    adoptedPreset = pInt;
+                }
+            }
+        }
+        importShortcutsSection(file.value(u"shortcuts"_s).toArray(), &notes, adoptedPreset);
     }
 
     QStringList outcome{i18nc("@info %1 file name", "The settings of %1 are in place.", name)};

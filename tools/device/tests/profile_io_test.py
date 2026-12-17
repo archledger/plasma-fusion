@@ -519,13 +519,8 @@ class OfflineProfileIoTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("pf_profile_io", PROFILE_IO)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        env_patch = {
-            "XDG_CONFIG_HOME": cfg,
-            "XDG_DATA_HOME": data,
-            "XDG_DATA_DIRS": data,
-            "HOME": self.env["HOME"],
-        }
-        with mock.patch.dict(os.environ, env_patch, clear=False), mock.patch.object(mod, "_cpp_decoration_installed", return_value=False):
+        env_patch = dict(self.env, XDG_DATA_DIRS=data)
+        with mock.patch.dict(os.environ, env_patch, clear=True), mock.patch.object(mod, "_cpp_decoration_installed", return_value=False):
             mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
             kwin_lc = mod.read_kconfig_file("kwinrc")
             self.assertEqual(kwin_lc.get((mod.KWIN_DECO_GROUP, "library")), "org.kde.kwin.aurorae.v2")
@@ -839,13 +834,7 @@ class OfflineProfileIoTests(unittest.TestCase):
 
         cfg = self.env["XDG_CONFIG_HOME"]
         data = self.env["XDG_DATA_HOME"]
-        env_patch = {
-            "XDG_CONFIG_HOME": cfg,
-            "XDG_DATA_HOME": data,
-            "XDG_DATA_DIRS": os.path.join(self.pkg, "share"),
-            "HOME": self.env["HOME"],
-            "PATH": self.env["PATH"],
-        }
+        env_patch = dict(self.env, XDG_DATA_DIRS=os.path.join(self.pkg, "share"))
 
         # 1. import_layout aborts before PHASE="remove" when QS snapshot fails, returns invalid JSON,
         #    or omits a boolean "found" flag; valid {"found": false} proceeds normally.
@@ -869,7 +858,7 @@ class OfflineProfileIoTests(unittest.TestCase):
                     return _snap
                 raise AssertionError("panel removal or add must not execute when QS snapshot fails")
 
-            with mock.patch.dict(os.environ, env_patch, clear=False), \
+            with mock.patch.dict(os.environ, env_patch, clear=True), \
                     mock.patch.object(mod, "plasmashell_eval", side_effect=fake_eval), \
                     mock.patch.object(mod, "find_layout_script", return_value=os.path.join(lnf_layouts, "import-layout.js")):
                 ok, notes = mod.import_layout(sample_layout, online=True)
@@ -892,7 +881,7 @@ class OfflineProfileIoTests(unittest.TestCase):
                 return True, '{"panels": 1, "notInstalled": [], "leftOut": 0, "keys": []}'
             return True, '{}'
 
-        with mock.patch.dict(os.environ, env_patch, clear=False), \
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
                 mock.patch.object(mod, "plasmashell_eval", side_effect=fake_eval_ok), \
                 mock.patch.object(mod, "find_layout_script", return_value=os.path.join(lnf_layouts, "import-layout.js")), \
                 mock.patch.object(mod.time, "sleep"):
@@ -916,7 +905,7 @@ class OfflineProfileIoTests(unittest.TestCase):
         with open(colliding_path, "w", encoding="utf-8") as f:
             f.write(swapped_body)
 
-        with mock.patch.dict(os.environ, env_patch, clear=False):
+        with mock.patch.dict(os.environ, env_patch, clear=True):
             # Case A: import without "id" allocates <digest>2.desktop and preserves swapped pair.
             written, _notes, remap = mod.import_app_pairs([
                 {"left": "org.kde.konsole.desktop", "right": "org.kde.dolphin.desktop", "share": 0.4},
@@ -984,7 +973,7 @@ class OfflineProfileIoTests(unittest.TestCase):
             bindings[act] = list(codes)
             return True
 
-        with mock.patch.dict(os.environ, env_patch, clear=False), \
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
                 mock.patch.object(mod, "TILING_PRESET_SPECS", patched_specs), \
                 mock.patch.object(mod, "kga_available", return_value=True), \
                 mock.patch.object(mod, "kga_component_shortcut_names", side_effect=fake_names), \
@@ -1025,7 +1014,7 @@ class OfflineProfileIoTests(unittest.TestCase):
                     f"X-PlasmaFusion-PairShare={share_s}\n"
                 )
         dup_env = dict(env_patch, XDG_DATA_HOME=dup_data)
-        with mock.patch.dict(os.environ, dup_env, clear=False):
+        with mock.patch.dict(os.environ, dup_env, clear=True):
             exported_pairs = mod.export_app_pairs()
         self.assertEqual([p["id"] for p in exported_pairs], [
             "org.plasmafusion.pair-111111111111.desktop",
@@ -1046,7 +1035,7 @@ class OfflineProfileIoTests(unittest.TestCase):
                 "X-PlasmaFusion-PairShare=0.3333\n"
             )
         dst_env = dict(env_patch, XDG_DATA_HOME=dst_data)
-        with mock.patch.dict(os.environ, dst_env, clear=False):
+        with mock.patch.dict(os.environ, dst_env, clear=True):
             written_dup, _notes_dup, remap_dup = mod.import_app_pairs(validated_pairs)
         self.assertEqual(written_dup, 2)
         self.assertEqual(remap_dup, {})
@@ -1153,7 +1142,7 @@ class OfflineProfileIoTests(unittest.TestCase):
             }, f)
         res = _run_cli(self.pkg, self.env, "import", dock_off, "--section", "settings")
         self.assertEqual(res.returncode, 0, res.stderr.decode())
-        with mock.patch.dict(os.environ, env_patch, clear=False):
+        with mock.patch.dict(os.environ, env_patch, clear=True):
             ps_after = mod.read_kconfig_file("plasmashellrc")
             ap_after = mod.read_kconfig_file("plasma-org.kde.plasma.desktop-appletsrc")
         self.assertEqual(ap_after.get(("Containments][5][Applets][6][Configuration][General", "dockSize")), "2")
@@ -1178,7 +1167,7 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertIs(s_hide["solidTopBar"], False)
         res = _run_cli(self.pkg, self.env, "import", hide_exp, "--section", "settings")
         self.assertEqual(res.returncode, 0, res.stderr.decode())
-        with mock.patch.dict(os.environ, env_patch, clear=False):
+        with mock.patch.dict(os.environ, env_patch, clear=True):
             ps_rt = mod.read_kconfig_file("plasmashellrc")
         self.assertEqual(ps_rt.get(("PlasmaViews][Panel 2", "panelVisibility")), "1")
         self.assertEqual(ps_rt.get(("PlasmaViews][Panel 2", "panelOpacity")), "2")
@@ -1201,13 +1190,181 @@ class OfflineProfileIoTests(unittest.TestCase):
         # 9. Online Quick Settings / snippets snapshot failure raises RuntimeError instead of
         #    writing an incomplete export without snippets; valid {"found": false} returns (None, None).
         for bad_qs in ((False, "timeout"), (True, "{bad-json"), (True, '{"ok": true}')):
-            with mock.patch.dict(os.environ, env_patch, clear=False), \
+            with mock.patch.dict(os.environ, env_patch, clear=True), \
                     mock.patch.object(mod, "plasmashell_eval", return_value=bad_qs):
                 with self.assertRaises(RuntimeError):
                     mod.export_quick_settings_and_snippets(online=True)
-        with mock.patch.dict(os.environ, env_patch, clear=False), \
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
                 mock.patch.object(mod, "plasmashell_eval", return_value=(True, '{"found": false}')):
             self.assertEqual(mod.export_quick_settings_and_snippets(online=True), (None, None))
+
+        # 10. Null widget config is normalized in both layout transformations.
+        null_cfg_layout = {
+            "version": 1,
+            "panels": [{"widgets": [
+                {"type": "org.plasmafusion.quicksettings", "config": None},
+                {"type": "org.plasmafusion.dock", "config": None},
+            ]}],
+        }
+        self.assertEqual(mod.strip_non_portable_qs_from_layout(null_cfg_layout)["panels"][0]["widgets"][0]["config"], [])
+        self.assertIsNone(mod.remap_layout_app_pair_ids(null_cfg_layout, {"a.desktop": "b.desktop"})["panels"][0]["widgets"][1]["config"])
+
+        # 11. Fixed-point shortcut conflict loop reconsiders C blocked by A when B fails externally,
+        #     and pass-1 subset release counts applied=1 in both live and dry-run.
+        code_x = mod.parse_key_sequence("Meta+X")
+        code_y = mod.parse_key_sequence("Meta+Y")
+        code_z = mod.parse_key_sequence("Meta+Z")
+        code_a = mod.parse_key_sequence("Meta+A")
+        code_b = mod.parse_key_sequence("Meta+B")
+        sc_live = {
+            ("kwin", "Plasma Fusion: Snap Left"): [],
+            ("kwin", "Plasma Fusion: Snap Right"): [code_y],
+            ("kwin", "Plasma Fusion: Snap Up"): [],
+            ("kwin", "Overview"): [code_a, code_b],
+        }
+        ext_holders = {code_z: [("org.example.ext", "HoldZ")]}
+
+        def sc_names(comp):
+            return [a for c, a in sc_live if c == comp]
+
+        def sc_get(comp, act, unsupported=None):
+            return list(sc_live.get((comp, act), []))
+
+        def sc_holders(code):
+            res_h = [(c, a) for (c, a), cs in sc_live.items() if code in cs]
+            return res_h + ext_holders.get(code, [])
+
+        def sc_set(comp, act, codes):
+            sc_live[(comp, act)] = list(codes)
+            return True
+
+        entries_fp = [
+            {"component": "kwin", "action": "Plasma Fusion: Snap Left", "keys": ["Meta+X", "Meta+Y"], "codes": [code_x, code_y]},
+            {"component": "kwin", "action": "Plasma Fusion: Snap Right", "keys": ["Meta+Z"], "codes": [code_z]},
+            {"component": "kwin", "action": "Plasma Fusion: Snap Up", "keys": ["Meta+X"], "codes": [code_x]},
+            {"component": "kwin", "action": "Overview", "keys": ["Meta+A"], "codes": [code_a]},
+        ]
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", side_effect=sc_names), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=sc_get), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", side_effect=sc_holders), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=sc_set):
+            dry_cnt, _ = mod.import_shortcuts(entries_fp, dry_run=True, online=True)
+            live_cnt, _ = mod.import_shortcuts(entries_fp, dry_run=False, online=True)
+        # Snap Up won Meta+X (reconsidered after Snap Left rejected), Overview trimmed to Meta+A -> 2 updates in both!
+        self.assertEqual(dry_cnt, 2)
+        self.assertEqual(live_cnt, 2)
+        self.assertEqual(sc_live[("kwin", "Plasma Fusion: Snap Up")], [code_x])
+        self.assertEqual(sc_live[("kwin", "Overview")], [code_a])
+
+        # 12. Imported shortcut transfer records preset ownership without claiming pre-existing custom keys.
+        sc_tr = {
+            ("kwin", "Overview"): [vim_tile],
+            ("kwin", "Plasma Fusion: Tile Workspace"): [],
+            ("kwin", "Plasma Fusion: Tile Focus Master"): [vim_master],
+        }
+
+        def tr_names(comp):
+            return [a for c, a in sc_tr if c == comp]
+
+        def tr_get(comp, act, unsupported=None):
+            return list(sc_tr.get((comp, act), []))
+
+        def tr_holders(code):
+            return [(c, a) for (c, a), cs in sc_tr.items() if code in cs]
+
+        def tr_set(comp, act, codes):
+            sc_tr[(comp, act)] = list(codes)
+            return True
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", side_effect=tr_names), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=tr_get), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", side_effect=tr_holders), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=tr_set):
+            mod.write_recorded_tiling_preset("vim", [])
+            mod.import_shortcuts([
+                {"component": "kwin", "action": "Overview", "keys": [], "codes": []},
+                {"component": "kwin", "action": "Plasma Fusion: Tile Workspace", "keys": ["Meta+Shift+Space"], "codes": [vim_tile]},
+                {"component": "kwin", "action": "Plasma Fusion: Tile Focus Master", "keys": ["Meta+Shift+H"], "codes": [vim_master]},
+            ], dry_run=False, online=True, adopted_preset="vim")
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("vim", [act_tile]))
+
+        # 13. Unconfirmed read-back keeps binding recoverable in TilingPresetOwned; --force rejects multi-chord.
+        unc_bindings = {act_tile: [], act_master: []}
+
+        def unc_get(comp, act, unsupported=None):
+            if act == act_master and unsupported is not None:
+                unsupported.append([0x04000058, 0x04000053, 0, 0])
+                return []
+            return list(unc_bindings.get(act, []))
+
+        def unc_busctl(args, expect_json=False, timeout=10):
+            if "setForeignShortcutKeys" in args:
+                unc_bindings[act_tile] = [vim_tile]
+                return True, ""
+            return False, "bus timeout"
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", side_effect=lambda c: [act_tile, act_master] if c == "kwin" else []), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=unc_get), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]):
+            mod.write_recorded_tiling_preset("off", [])
+            force_plan = mod.apply_tiling_preset("vim", dry_run=True, force=True, require_online=True)
+            master_item = next(i for i in force_plan["items"] if i["action"] == act_master)
+            self.assertEqual(master_item["status"], "error")
+            self.assertIn("multi-chord", master_item["error"])
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", side_effect=[([act_tile]), None]), \
+                mock.patch.object(mod, "kga_shortcut_keys", return_value=[]), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]), \
+                mock.patch.object(mod, "run_busctl", side_effect=unc_busctl):
+            mod.write_recorded_tiling_preset("off", [])
+            unc_plan = mod.apply_tiling_preset("vim", require_online=True)
+            self.assertTrue(unc_plan["errors"])
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("vim", [act_tile]))
+
+        # 14. _set_widget_shortcut rejects mismatched returned key; _apply_widget_shortcuts reports failure;
+        #     _plasmashell_eval_dbus_socket catches EOFError cleanly; offline glass=1 (Reduced) writes panelOpacity=1.
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "plasmashell_eval", return_value=(True, '{"found": true, "key": ""}')), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]):
+            self.assertFalse(mod._set_widget_shortcut(42, "Meta+W"))
+            wnotes = mod._apply_widget_shortcuts([{"id": 42, "type": "org.plasmafusion.quicksettings", "key": "Meta+W"}])
+            self.assertTrue(any("could not be assigned" in n for n in wnotes), wnotes)
+
+        with mock.patch.dict(os.environ, dict(env_patch, DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent.sock"), clear=True), \
+                mock.patch.object(mod.socket, "socket") as mock_sock_cls:
+            sock_inst = mock_sock_cls.return_value.__enter__.return_value
+            sock_inst.recv.side_effect = [b"O", b"K", b" ", b"1", b"\r", b"\n"]
+            with mock.patch.object(mod, "_dbus_read_reply", side_effect=EOFError("bus closed")):
+                ok_eof, msg_eof = mod._plasmashell_eval_dbus_socket("print(1);")
+            self.assertFalse(ok_eof)
+            self.assertIn("bus closed", msg_eof)
+
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][3]\nplugin=org.plasmafusion.appname\n\n"
+                "[Containments][5]\nlocation=4\nplugin=org.kde.panel\n\n"
+                "[Containments][5][Applets][6]\nplugin=org.plasmafusion.dock\n"
+            )
+        if os.path.exists(os.path.join(cfg, "plasmashellrc")):
+            os.unlink(os.path.join(cfg, "plasmashellrc"))
+        red_imp = os.path.join(self.tmp, "reduced-glass.json")
+        with open(red_imp, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"glass": 1}}, f)
+        res = _run_cli(self.pkg, self.env, "import", red_imp, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with mock.patch.dict(os.environ, env_patch, clear=True):
+            ps_red = mod.read_kconfig_file("plasmashellrc")
+        self.assertEqual(ps_red.get(("PlasmaViews][Panel 2", "panelOpacity")), "1")
+        self.assertEqual(ps_red.get(("PlasmaViews][Panel 5", "panelOpacity")), "1")
 
 
 @unittest.skipUnless(
@@ -1438,8 +1595,12 @@ bash "{cli_bin}" import "{exported}" --section quick-settings --section snippets
                 f'echo "lookandfeel $*" >> "{tool_log}"\n'
                 'theme="${2:-}"\n'
                 'mkdir -p "$XDG_CONFIG_HOME"\n'
-                'kwriteconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage "$theme"\n'
-                'kwriteconfig6 --file kdeglobals --group General --key AccentColor "1,2,3"\n'
+                'python3 - "$XDG_CONFIG_HOME/kdeglobals" "$theme" <<\'PY\'\n'
+                'import sys\n'
+                'path, theme = sys.argv[1], sys.argv[2]\n'
+                'with open(path, "w", encoding="utf-8") as out:\n'
+                '    out.write(f"[KDE]\\nLookAndFeelPackage={theme}\\n\\n[General]\\nAccentColor=1,2,3\\n")\n'
+                'PY\n'
             )
         os.chmod(lnf_mock, 0o755)
         cs_mock = os.path.join(self.pkg, "bin", "plasma-apply-colorscheme")

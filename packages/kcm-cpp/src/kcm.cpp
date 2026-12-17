@@ -2200,14 +2200,22 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
     int skippedUnregistered = 0;
     bool hadFailure = false;
 
-    const auto verifyWrite = [](const QString &action, const QList<int> &expected) {
+    enum class WriteOutcome {
+        Verified,
+        Rejected,
+        Unconfirmed
+    };
+    const auto verifyWrite = [](const QString &action, const QList<int> &expected) -> WriteOutcome {
         if (!kgaSetForeignShortcutKeys(u"kwin"_s, action, expected)) {
-            return false;
+            return WriteOutcome::Rejected;
         }
         bool verifyOk = false;
         bool hasMulti = false;
         const QList<int> after = kgaShortcutKeys(u"kwin"_s, action, &verifyOk, &hasMulti);
-        return verifyOk && !hasMulti && after == expected;
+        if (!verifyOk) {
+            return WriteOutcome::Unconfirmed;
+        }
+        return (!hasMulti && after == expected) ? WriteOutcome::Verified : WriteOutcome::Rejected;
     };
 
     for (const TilingActionSpec &spec : tilingPresetSpecs()) {
@@ -2235,7 +2243,7 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
                 continue;
             }
             if (ownedNow) {
-                if (!verifyWrite(spec.action, {})) {
+                if (verifyWrite(spec.action, {}) != WriteOutcome::Verified) {
                     addError(i18nc("@info %1 action", "Could not clear shortcut for %1.", spec.action));
                     hadFailure = true;
                     retainedPrevOwned.append(spec.action);
@@ -2285,23 +2293,32 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
             conflicts.append(i18nc("@item %1 shortcut key, %2 conflicting component and action", "%1 (%2)", targetLabel, externalHolders.join(u", "_s)));
             if (ownedNow) {
                 // Switching presets: release the old preset binding so stale keys do not stay bound.
-                if (verifyWrite(spec.action, {})) {
+                const WriteOutcome relOut = verifyWrite(spec.action, {});
+                if (relOut == WriteOutcome::Verified) {
                     mutated.append(MutatedAction{spec.action, current, true});
                 } else {
                     addError(i18nc("@info %1 action", "Could not release previous preset shortcut for %1.", spec.action));
                     hadFailure = true;
+                    if (relOut == WriteOutcome::Unconfirmed) {
+                        mutated.append(MutatedAction{spec.action, current, true});
+                    }
                     retainedPrevOwned.append(spec.action);
                 }
             }
             continue;
         }
 
-        if (verifyWrite(spec.action, {targetCode})) {
+        const WriteOutcome bindOut = verifyWrite(spec.action, {targetCode});
+        if (bindOut == WriteOutcome::Verified) {
             mutated.append(MutatedAction{spec.action, current, ownedNow});
             newOwned.append(spec.action);
         } else {
             addError(i18nc("@info %1 action", "Could not assign shortcut for %1.", spec.action));
             hadFailure = true;
+            if (bindOut == WriteOutcome::Unconfirmed) {
+                mutated.append(MutatedAction{spec.action, current, ownedNow});
+                newOwned.append(spec.action);
+            }
             if (ownedNow) {
                 retainedPrevOwned.append(spec.action);
             }
@@ -2322,11 +2339,13 @@ bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)
         }
         for (int i = mutated.size() - 1; i >= 0; --i) {
             const MutatedAction &m = mutated.at(i);
-            if (verifyWrite(m.action, m.previous)) {
+            const WriteOutcome rbOut = verifyWrite(m.action, m.previous);
+            if (rbOut != WriteOutcome::Rejected) {
                 if (m.ownedBefore && !restoredOwned.contains(m.action)) {
                     restoredOwned.append(m.action);
                 }
-            } else {
+            }
+            if (rbOut != WriteOutcome::Verified) {
                 addError(i18nc("@info %1 action", "Could not roll back shortcut for %1.", m.action));
             }
         }
