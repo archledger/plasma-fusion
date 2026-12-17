@@ -538,6 +538,7 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes)
         QString component;
         QString action;
         QList<int> current;
+        bool currentHasUnsupported = false;
         QList<int> target;
     };
     QHash<QString, QSet<QString>> compNamesCache;
@@ -578,12 +579,13 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes)
             }
         }
         bool curOk = false;
-        const QList<int> current = kgaShortcutKeys(comp, act, &curOk);
+        bool curHasUnsupported = false;
+        const QList<int> current = kgaShortcutKeys(comp, act, &curOk, &curHasUnsupported);
         if (!curOk) {
             failedActions.append(comp + u" / "_s + act);
             continue;
         }
-        entries.append(ParsedEntry{comp, act, current, target});
+        entries.append(ParsedEntry{comp, act, current, curHasUnsupported, target});
     }
 
     const auto sortedCopy = [](QList<int> list) {
@@ -606,7 +608,7 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes)
     QHash<int, QList<ShortcutHolder>> holdersByCode;
     QSet<int> failedHolderLookups;
     for (qsizetype i = 0; i < entries.size(); ++i) {
-        if (sortedCopy(entries.at(i).current) == sortedCopy(entries.at(i).target)) {
+        if (!entries.at(i).currentHasUnsupported && sortedCopy(entries.at(i).current) == sortedCopy(entries.at(i).target)) {
             continue;
         }
         accepted[i] = true;
@@ -716,7 +718,7 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes)
                 dropsAny = true;
             }
         }
-        if (dropsAny && kept != e.current) {
+        if ((e.currentHasUnsupported && e.target.isEmpty()) || (dropsAny && kept != e.current)) {
             if (!writeAndVerify(e.component, e.action, kept)) {
                 accepted[i] = false;
                 failedActions.append(e.component + u" / "_s + e.action);
@@ -734,8 +736,9 @@ void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes)
             continue;
         }
         bool curOk = false;
-        const QList<int> currentNow = kgaShortcutKeys(e.component, e.action, &curOk);
-        if (curOk && sortedCopy(currentNow) == sortedCopy(e.target)) {
+        bool curHasMulti = false;
+        const QList<int> currentNow = kgaShortcutKeys(e.component, e.action, &curOk, &curHasMulti);
+        if (curOk && !curHasMulti && sortedCopy(currentNow) == sortedCopy(e.target)) {
             continue;
         }
         bool lookupFailed = false;

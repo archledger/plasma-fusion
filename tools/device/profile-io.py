@@ -2035,9 +2035,15 @@ def import_shortcuts(entries, dry_run=False, online=None):
 
     def get_current(comp, action):
         if online:
-            return kga_shortcut_keys(comp, action)
+            unsupported = []
+            codes = kga_shortcut_keys(comp, action, unsupported=unsupported)
+            if codes is None:
+                return None, False
+            return codes, bool(unsupported)
         entry = offline_table.get((comp, action))
-        return list(entry[0]) if entry else []
+        if not entry:
+            return [], False
+        return list(entry[0]), bool(entry[5])
 
     def get_holders(code):
         if online:
@@ -2059,17 +2065,17 @@ def import_shortcuts(entries, dry_run=False, online=None):
         if not is_registered(comp, action):
             notes.append(f"skipped unregistered shortcut {comp} / {action}")
             continue
-        cur = get_current(comp, action)
+        cur, cur_has_unsupported = get_current(comp, action)
         if cur is None:
             notes.append(f"skipped {comp} / {action}: could not read current binding")
             continue
-        registered_entries.append((comp, action, cur, target))
+        registered_entries.append((comp, action, cur, cur_has_unsupported, target))
 
     accepted = []
     holders_by_code = {}
     failed_holder_codes = set()
-    for comp, action, cur, target in registered_entries:
-        needs_change = sorted(cur) != sorted(target)
+    for comp, action, cur, cur_has_unsupported, target in registered_entries:
+        needs_change = cur_has_unsupported or sorted(cur) != sorted(target)
         accepted.append(needs_change)
         if needs_change:
             for code in target:
@@ -2083,7 +2089,7 @@ def import_shortcuts(entries, dry_run=False, online=None):
     conflict_by_idx = {}
     while True:
         releasing = {}
-        for idx, (comp, action, cur, target) in enumerate(registered_entries):
+        for idx, (comp, action, cur, _cur_unsup, target) in enumerate(registered_entries):
             if not accepted[idx]:
                 continue
             for old_code in cur:
@@ -2091,7 +2097,7 @@ def import_shortcuts(entries, dry_run=False, online=None):
                     releasing.setdefault(old_code, set()).add((comp, action))
         claimed_by = {}
         changed = False
-        for idx, (comp, action, cur, target) in enumerate(registered_entries):
+        for idx, (comp, action, cur, _cur_unsup, target) in enumerate(registered_entries):
             if not accepted[idx] or not target:
                 continue
             conflict = None
@@ -2122,17 +2128,19 @@ def import_shortcuts(entries, dry_run=False, online=None):
         if not changed:
             break
 
-    for idx, (comp, action, _cur, _target) in enumerate(registered_entries):
+    for idx, (comp, action, _cur, _cur_unsup, _target) in enumerate(registered_entries):
         if idx in conflict_by_idx:
             notes.append(f"skipped {comp} / {action}: {conflict_by_idx[idx]}")
 
-    # Pass 1: release keys from accepted entries whose new binding removes currently held keys.
-    for idx, (comp, action, cur, target) in enumerate(registered_entries):
+    # Pass 1: release keys from accepted entries whose new binding removes currently held keys,
+    # or explicitly unbinds an action currently holding unsupported/multi-chord keys.
+    for idx, (comp, action, cur, cur_has_unsupported, target) in enumerate(registered_entries):
         if not accepted[idx]:
             continue
-        if any(c not in target for c in cur):
+        drops_any = any(c not in target for c in cur)
+        if drops_any or (cur_has_unsupported and not target):
             kept = [c for c in cur if c in target]
-            if kept != cur:
+            if (cur_has_unsupported and not target) or kept != cur:
                 if set_keys(comp, action, kept):
                     if not target:
                         applied += 1
@@ -2141,11 +2149,11 @@ def import_shortcuts(entries, dry_run=False, online=None):
                     notes.append(f"failed to update shortcut {comp} / {action}")
 
     # Pass 2: apply target keys for accepted entries, restoring original keys on unexpected failure.
-    for idx, (comp, action, cur, target) in enumerate(registered_entries):
+    for idx, (comp, action, cur, cur_has_unsupported, target) in enumerate(registered_entries):
         if not accepted[idx] or not target:
             continue
-        cur_now = cur if dry_run else get_current(comp, action)
-        if cur_now is not None and sorted(cur_now) == sorted(target):
+        cur_now, cur_now_unsup = (cur, cur_has_unsupported) if dry_run else get_current(comp, action)
+        if cur_now is not None and not cur_now_unsup and sorted(cur_now) == sorted(target):
             continue
         if not dry_run:
             conflict = None
@@ -2771,6 +2779,14 @@ def export_settings(online=None):
         settings["iconSize"] = parse_int(shell_state.get("iconSize"), 2)
     else:
         settings.update(_read_offline_shell_settings())
+    # When the power service holds dock magnification off at the critical battery tier,
+    # export the user's saved preference ([Power] UserDockMagnify) just like KCM does.
+    power_critical = (
+        (fusion.get(("Power", "Tier")) or "").strip().lower() == "critical"
+        and parse_bool(fusion.get(("Power", "LighterOnCritical")), True)
+    )
+    if power_critical and ("Power", "UserDockMagnify") in fusion:
+        settings["magnify"] = parse_bool(fusion.get(("Power", "UserDockMagnify")), settings["magnify"])
     return settings
 
 
@@ -2984,7 +3000,7 @@ def import_settings_section(settings, dry_run=False, online=None):
         if bstyle is None:
             raw_bs = (read_kconfig_file("plasmafusionrc").get(("Decoration", "ButtonStyle")) or "").strip()
             bstyle = BUTTON_STYLES.index(raw_bs) if raw_bs in BUTTON_STYLES else 0
-        left = bstyle == 2
+        left = bstyle == 1
         if _cpp_decoration_installed():
             config_write("kwinrc", [KWIN_DECO_GROUP], "library", DECORATION_ID)
             config_write("kwinrc", [KWIN_DECO_GROUP], "theme", "")
@@ -3030,7 +3046,26 @@ def import_settings_section(settings, dry_run=False, online=None):
         config_write("plasmafusionrc", ["Decoration"], "SnapLayoutsOnHover", "true" if valid["snapTrigger"] == 1 else "false", val_type="bool")
         kwin_reconfig = True
     if "hotCorner" in valid:
-        config_write("kwinrc", ["Effect-overview"], "BorderActivate", "7" if valid["hotCorner"] else "9")
+        # Preserve other screen edges set for Overview (matches KCM applyHotCorner).
+        borders_raw = read_kconfig_file("kwinrc").get(("Effect-overview", "BorderActivate"))
+        if borders_raw in (None, ""):
+            borders = [7]
+        else:
+            borders = []
+            for tok in borders_raw.split(","):
+                tok = tok.strip()
+                if not tok:
+                    continue
+                try:
+                    borders.append(int(tok))
+                except ValueError:
+                    pass
+        borders = [b for b in borders if b not in (7, 9)]
+        if valid["hotCorner"]:
+            borders.insert(0, 7)
+        if not borders:
+            borders = [9]
+        config_write("kwinrc", ["Effect-overview"], "BorderActivate", ",".join(str(b) for b in borders))
         kwin_reconfig = True
         overview_reconfig = True
     if "glass" in valid:
@@ -3198,6 +3233,38 @@ for (var i = 0; i < ps.length; ++i) {
 print(placed);
 """
 
+_PANELS_OPACITY_SCRIPT = r"""
+var topOpacity = %s, dockOpacity = %s, glass = %s, glassTypes = %s;
+var result = { panels: 0, widgets: 0 };
+function glassFor(c) {
+    if (glass === null) return;
+    var ws = c.widgets();
+    for (var j = 0; j < ws.length; ++j) {
+        if (glassTypes.indexOf(String(ws[j].type)) < 0) continue;
+        ws[j].currentConfigGroup = ["General"];
+        ws[j].writeConfig("glass", glass);
+        ++result.widgets;
+    }
+}
+var ps = panels();
+for (var i = 0; i < ps.length; ++i) {
+    var p = ps[i];
+    var top = p.widgets("org.plasmafusion.appname").length > 0
+        || p.widgets("org.plasmafusion.clockpill").length > 0
+        || p.widgets("org.plasmafusion.quicksettings").length > 0;
+    var dock = p.widgets("org.plasmafusion.dock").length > 0;
+    var want = top ? topOpacity : (dock ? dockOpacity : "");
+    if (want !== "" && p.screen >= 0 && p.screen < screenCount && String(p.opacity) !== want) {
+        p.opacity = want;
+        ++result.panels;
+    }
+    glassFor(p);
+}
+var ds = desktops();
+for (var i = 0; i < ds.length; ++i) glassFor(ds[i]);
+print(JSON.stringify(result));
+"""
+
 
 def _reapply_power_tier():
     tier = (read_kconfig_file("plasmafusionrc").get(("Power", "Tier")) or "").strip()
@@ -3234,10 +3301,39 @@ def _apply_shell_settings_from_profile(valid, online=False):
     has_dock_pos = "dockPosition" in valid
     has_global_menu = "globalMenu" in valid
     has_system_meters = "systemMeters" in valid
-    if not (dock_keys or launcher_keys or qs_updates or has_desktop or has_dock_pos or has_global_menu or has_system_meters):
+    has_panels = "solidTopBar" in valid or "glass" in valid
+    if not (dock_keys or launcher_keys or qs_updates or has_desktop or has_dock_pos or has_global_menu or has_system_meters or has_panels):
         return 0, notes
 
     if online:
+        if has_panels:
+            fusion_cfg = read_kconfig_file("plasmafusionrc")
+            power_critical = (
+                (fusion_cfg.get(("Power", "Tier")) or "").strip().lower() == "critical"
+                and parse_bool(fusion_cfg.get(("Power", "LighterOnCritical")), True)
+            )
+            if "glass" in valid:
+                eff_glass = valid["glass"]
+            else:
+                graw = (fusion_cfg.get(("Effects", "Glass")) or "Full").strip().lower()
+                eff_glass = next((i for i, n in enumerate(GLASS_NAMES) if n.lower() == graw), 0)
+            if "solidTopBar" in valid:
+                eff_solid = bool(valid["solidTopBar"])
+            else:
+                eff_solid = parse_bool(fusion_cfg.get(("TopBar", "SolidNextToWindows")), True)
+            top_op = "opaque" if eff_glass == 1 else ("adaptive" if eff_solid else "translucent")
+            dock_op = "opaque" if eff_glass == 1 else "translucent"
+            widget_glass = ("full", "reduced", "solid")[eff_glass] if ("glass" in valid and not power_critical) else None
+            ok_pan, out_pan = plasmashell_eval(
+                _PANELS_OPACITY_SCRIPT % (
+                    js_json_literal(top_op),
+                    js_json_literal(dock_op),
+                    "null" if widget_glass is None else js_json_literal(widget_glass),
+                    js_json_literal(list(GLASS_WIDGETS)),
+                )
+            )
+            if not ok_pan:
+                notes.append(f"panel opacity/glass could not be applied to running panels: {out_pan}")
         if has_global_menu:
             want_menu = bool(valid["globalMenu"])
             ok, out = plasmashell_eval(_GLOBAL_MENU_SCRIPT % ("true" if want_menu else "false"))
