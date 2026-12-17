@@ -43,17 +43,47 @@ changed() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ]; }
 # An unchanged snapshot cannot trigger a notice, but rules out rebuilding for the other change.
 same_snapshot() { [ -n "$1" ] && [ "$1" = "$2" ] && ! plain "$2"; }
 records=$root/usr/share/plasma-fusion/built-against
-for entry in decoration:kdecoration navigation:kwin; do
-  part=${entry%%:*} pkg=${entry#*:}
-  f=$records/$part
-  [ -f "$f" ] || continue
-  built=$(sed -n "s/^$pkg=//p" "$f" | head -n 1)
-  now=$(upstream "$pkg")
-  if changed "$built" "$now"; then
-    echo "plasma-fusion-$part was built against $pkg $built, $now is installed:"
-    echo "  rebuild it (for example yay -S --rebuild plasma-fusion-$part)"
+live_qt=$(upstream qt6-base)
+
+# Check both dependencies for the window decoration: the login check enforces exact plain
+# release matches for both KDecoration and Qt. Name the decoration only once.
+f=$records/decoration
+if [ -f "$f" ]; then
+  kdec=$(sed -n 's/^kdecoration=//p' "$f" | head -n 1)
+  dqt=$(sed -n 's/^qt=//p' "$f" | head -n 1)
+  live_kdec=$(upstream kdecoration)
+  advice=
+  if changed "$kdec" "$live_kdec" && ! plain "$live_kdec"; then
+    pkg=kdecoration built=$kdec now=$live_kdec advice=plain
+  elif changed "$dqt" "$live_qt" && ! plain "$live_qt"; then
+    pkg=qt6-base built=$dqt now=$live_qt advice=plain
+  elif changed "$kdec" "$live_kdec"; then
+    pkg=kdecoration built=$kdec now=$live_kdec advice=rebuild
+    same_snapshot "$dqt" "$live_qt" && advice=plain
+  elif changed "$dqt" "$live_qt"; then
+    pkg=qt6-base built=$dqt now=$live_qt advice=rebuild
+    same_snapshot "$kdec" "$live_kdec" && advice=plain
   fi
-done
+  if [ -n "$advice" ]; then
+    echo "plasma-fusion-decoration was built against $pkg $built, $now is installed:"
+    case $advice in
+      plain) echo "  the login check accepts only plain release numbers for KDecoration and Qt. The" ;;
+      rebuild)
+        echo "  rebuild it (for example yay -S --rebuild plasma-fusion-decoration); until then the" ;;
+    esac
+    echo "  Plasma Fusion login check uses the Aurorae (or Breeze) title bars"
+  fi
+fi
+
+f=$records/navigation
+if [ -f "$f" ]; then
+  built=$(sed -n 's/^kwin=//p' "$f" | head -n 1)
+  now=$(upstream kwin)
+  if changed "$built" "$now"; then
+    echo "plasma-fusion-navigation was built against kwin $built, $now is installed:"
+    echo "  rebuild it (for example yay -S --rebuild plasma-fusion-navigation)"
+  fi
+fi
 
 # Check both dependencies before suggesting a rebuild: a Qt update can coincide with a KConfig
 # version the style cannot use even after rebuilding. Name the style only once.
@@ -62,7 +92,6 @@ f=$records/style
 qt=$(sed -n 's/^qt=//p' "$f" | head -n 1)
 kf=$(sed -n 's/^kf=//p' "$f" | head -n 1)
 [ -n "$qt" ] && [ -n "$kf" ] || exit 0
-live_qt=$(upstream qt6-base)
 live_kf=$(upstream kconfig)
 [ -n "$live_qt" ] && [ -n "$live_kf" ] || exit 0
 kf_result=0

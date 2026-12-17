@@ -8,7 +8,9 @@
 # signed release tag. When the pacman hook recommends a rebuild, use the split package it names
 # (for example yay -S --rebuild plasma-fusion-navigation). The widget style needs plain Qt and
 # KConfig release numbers and a compatible KDE Frameworks series. Otherwise the login check
-# uses Breeze. Running plasma-fusion update can restore the decoration before a rebuild.
+# uses Breeze. The window decoration needs plain KDecoration and Qt release numbers matching
+# its build; otherwise the login check uses the Aurorae (or Breeze) title bars even after
+# plasma-fusion update.
 # Setup and login require the navigation build to match the installed KWin's upstream version
 # exactly. Setup also checks the running KWin before loading the effect. The effect stays idle
 # if that version differs or the compositor lacks the required offscreen opacity capability.
@@ -78,7 +80,7 @@ package_plasma-fusion() {
   bash packaging/install-tree.sh --stage "$srcdir/stage" --plymouth "$srcdir/plymouth/plasma-fusion" \
     --sddm "$srcdir/sddm/plasmafusion" --destdir "$pkgdir" --prefix /usr --libexecdir /usr/lib
   install -d "$pkgdir/usr/share/plasma-fusion/built-against"
-  # After a kwin or kdecoration upgrade: which compiled part needs a rebuild.
+  # After a kwin, kdecoration, qt6-base or kconfig upgrade: which compiled part needs a rebuild.
   install -Dm0644 packaging/arch/plasma-fusion-rebuild.hook -t "$pkgdir/usr/share/libalpm/hooks/"
   install -Dm0755 packaging/arch/plasma-fusion-rebuild -t "$pkgdir/usr/share/libalpm/scripts/"
   install -Dm0644 LICENSES/GPL-2.0-or-later.txt LICENSES/LGPL-2.0-or-later.txt \

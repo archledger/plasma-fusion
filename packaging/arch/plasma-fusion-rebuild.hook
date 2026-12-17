@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # A dependency upgrade (pacman counts downgrades too) can leave an old AUR build installed.
-# Recommend a rebuild for a KWin or KDecoration mismatch and check the widget style's Qt and
-# KConfig requirements. Only the per-user login check knows which parts it switched off.
+# Recommend a rebuild for a KWin, KDecoration, Qt or KConfig mismatch and note the login check's
+# safe-mode fallback for decoration and widget style. Only the per-user login check knows which
+# parts it switched off.
 [Trigger]
 Operation = Upgrade
 Type = Package

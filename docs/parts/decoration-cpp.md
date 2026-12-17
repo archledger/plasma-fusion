@@ -60,11 +60,14 @@ the reviewed Aurorae part (docs/parts/decoration.md), value for value.
 | `tools/shadow-alpha.py` | the shadow's alpha from two session screenshots (window shown / minimized) against the CSS model, in device pixels |
 
 The package also installs `share/plasma-fusion/built-against/decoration`
-(`kdecoration=<KDecoration3_VERSION>`, `qt=<Qt6_VERSION>`): `plasma-fusion status` compares that
-KDecoration version with the installed one and names the part when they differ, upstream versions
-only. It never compares the decoration with KWin: on the full profile the pinned fork's KWin and
-Fedora's KDecoration move apart, and a comparison with KWin would make the note permanent (#194,
-system.md).
+(`kdecoration=<KDecoration3_VERSION>`, `qt=<Qt6_VERSION>`). The login check (`docs/parts/gate.md`,
+#305) enforces exact upstream matches for both KDecoration and Qt from system `XDG_DATA_DIRS`
+across logins and `plasma-fusion update` (stripping Debian/Ubuntu `+dfsg`/`+ds`/`+repack` repack
+suffixes on Qt, never `+really`, and holding on Aurorae or Breeze until a matching build is
+installed), and `plasma-fusion status` notes when either installed KDecoration or Qt differs.
+Neither ever compares the decoration with KWin: on the full profile the pinned fork's KWin and
+the distribution's KDecoration move apart, and a comparison with KWin would make the mismatch
+permanent (#194, system.md).
 
 ## Build
 
