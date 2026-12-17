@@ -8,16 +8,20 @@
 # fake-shell.js against a layout JSON file, and loadLookAndFeelDefaultLayout, which puts
 # LAYOUT.json.reset in its place when there is one. org.plasmafusion.MockSession on /MockSession
 # plays a plasmashell restart: ReleaseShell drops the name, OwnShell takes it again. With
-# --kglobalaccel it is org.kde.kglobalaccel too: no key is held (actionList answers none, every
-# key is available) and unregister is logged. With --kwin-config KWin's /KWin reconfigure and
-# /VirtualDesktopManager's rows property (set) answer too, each logged ("kwin reconfigure",
-# "kwin rows N"), and its createDesktop adds one to kwinrc [Desktops] Number and sends
-# countChanged, as KWin 6.7.5 saves and then signals a new desktop (without a change notification).
+# --kglobalaccel it is org.kde.kglobalaccel too: actionList, globalShortcutAvailable, unregister,
+# getComponent, shortcutKeys, setForeignShortcutKeys, globalShortcutsByKey and /component/<name>
+# shortcutNames (stateful when --kglobalaccel-state JSON is passed; validates 4-int (ai) wire
+# tuples). With --kwin-config KWin's /KWin reconfigure and /VirtualDesktopManager's rows property
+# (set) answer too, each logged ("kwin reconfigure", "kwin rows N"), and its createDesktop adds one
+# to kwinrc [Desktops] Number and sends countChanged, as KWin 6.7.5 saves and then signals a new
+# desktop (without a change notification).
 #
 #   mock-session.py --address ADDRESS --layout LAYOUT.json --log CALLS.log [--node PATH] [--no-shell]
-#                   [--no-kwin] [--kglobalaccel] [--kwin-config]
+#                   [--no-kwin] [--kglobalaccel] [--kglobalaccel-state JSON] [--kwin-config]
 import argparse
+import json
 import os
+import re
 import subprocess
 import sys
 
@@ -38,6 +42,14 @@ XML = """
     <method name="actionList"><arg type="(ai)" direction="in"/><arg type="as" direction="out"/></method>
     <method name="globalShortcutAvailable"><arg type="(ai)" direction="in"/><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
     <method name="unregister"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+    <method name="getComponent"><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+    <method name="shortcutKeys"><arg type="as" direction="in"/><arg type="a(ai)" direction="out"/></method>
+    <method name="setForeignShortcutKeys"><arg type="as" direction="in"/><arg type="a(ai)" direction="in"/></method>
+    <method name="globalShortcutsByKey"><arg type="(ai)" direction="in"/><arg type="(i)" direction="in"/><arg type="a(ssssssaiai)" direction="out"/></method>
+  </interface>
+  <interface name="org.kde.kglobalaccel.Component">
+    <method name="shortcutNames"><arg type="as" direction="out"/></method>
+    <method name="invokeShortcut"><arg type="s" direction="in"/></method>
   </interface>
   <interface name="org.kde.KWin">
     <method name="reconfigure"/>
@@ -56,6 +68,42 @@ XML = """
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def _comp_path(comp):
+    return "/component/" + re.sub(r"[^A-Za-z0-9_]", "_", comp)
+
+
+def _load_kga_state(path):
+    if not path or not os.path.exists(path):
+        return {"components": {"kwin": {}}}
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    comps = {}
+    for comp, actions in (data.get("components") or {}).items():
+        comps[comp] = {}
+        for act, raw_keys in (actions or {}).items():
+            norm = []
+            for item in raw_keys or []:
+                if isinstance(item, int) and item > 0:
+                    norm.append([item, 0, 0, 0])
+                elif isinstance(item, list) and item:
+                    padded = [int(x) for x in item[:4]]
+                    while len(padded) < 4:
+                        padded.append(0)
+                    if padded[0] > 0:
+                        norm.append(padded)
+            comps[comp][act] = norm
+    return {"components": comps}
+
+
+def _save_kga_state(path, state):
+    if not path:
+        return
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2)
+    os.replace(tmp, path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--address", required=True)
@@ -65,11 +113,14 @@ def main():
     ap.add_argument("--no-shell", action="store_true")
     ap.add_argument("--no-kwin", action="store_true")
     ap.add_argument("--kglobalaccel", action="store_true")
+    ap.add_argument("--kglobalaccel-state", default="")
     ap.add_argument("--kwin-config", action="store_true")
     a = ap.parse_args()
     node = Gio.DBusNodeInfo.new_for_xml(XML)
     iface = {i.name: i for i in node.interfaces}
     loaded = {"blur": True}
+    kga_state = _load_kga_state(a.kglobalaccel_state)
+    path_to_comp = {}
 
     def log(text):
         with open(a.log, "a") as f:
@@ -80,7 +131,15 @@ def main():
                            GLib.Variant("(" + "".join(t for t, _ in args) + ")", tuple(v for _, v in args)),
                            None, Gio.DBusCallFlags.NONE, -1, None)
 
-    def call(_c, _s, _path, name, method, params, inv):
+    def _find_holders(code):
+        holders = []
+        for comp, actions in kga_state["components"].items():
+            for act, seqs in actions.items():
+                if any(seq and seq[0] == code for seq in seqs):
+                    holders.append((comp, act, seqs))
+        return holders
+
+    def call(_c, _s, path, name, method, params, inv):
         if name == "org.kde.kwin.Effects":
             (effect,) = params.unpack()
             if method == "isEffectLoaded":
@@ -105,13 +164,90 @@ def main():
             log(f"kwin createDesktop {count}")
             inv.return_value(None)
             c.emit_signal(None, "/VirtualDesktopManager", name, "countChanged", GLib.Variant("(u)", (count,)))
+        elif name == "org.kde.kglobalaccel.Component":
+            comp = path_to_comp.get(path)
+            if comp is None:
+                inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownObject", path)
+                return
+            if method == "invokeShortcut":
+                (act,) = params.unpack()
+                log(f"kglobalaccel invokeShortcut {comp} {act}")
+                inv.return_value(None)
+                return
+            names_list = list(kga_state["components"].get(comp, {}).keys())
+            inv.return_value(GLib.Variant("(as)", (names_list,)))
         elif name == "org.kde.KGlobalAccel":
             if method == "actionList":
-                inv.return_value(GLib.Variant("(as)", ([],)))
+                if not a.kglobalaccel_state:
+                    inv.return_value(GLib.Variant("(as)", ([],)))
+                    return
+                (seq_tuple,) = params.unpack()
+                codes = seq_tuple[0] if isinstance(seq_tuple, tuple) else seq_tuple
+                code = codes[0] if codes else 0
+                holders = _find_holders(code)
+                if holders:
+                    comp, act, _ = holders[0]
+                    inv.return_value(GLib.Variant("(as)", ([comp, act, comp, act],)))
+                else:
+                    inv.return_value(GLib.Variant("(as)", ([],)))
             elif method == "globalShortcutAvailable":
-                inv.return_value(GLib.Variant("(b)", (True,)))
+                if not a.kglobalaccel_state:
+                    inv.return_value(GLib.Variant("(b)", (True,)))
+                    return
+                seq_tuple, _comp = params.unpack()
+                codes = seq_tuple[0] if isinstance(seq_tuple, tuple) else seq_tuple
+                code = codes[0] if codes else 0
+                inv.return_value(GLib.Variant("(b)", (not _find_holders(code),)))
+            elif method == "getComponent":
+                (comp,) = params.unpack()
+                if comp in kga_state["components"]:
+                    inv.return_value(GLib.Variant("(o)", (_comp_path(comp),)))
+                else:
+                    inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownObject", comp)
+            elif method == "shortcutKeys":
+                (action_id,) = params.unpack()
+                comp = action_id[0] if len(action_id) > 0 else ""
+                act = action_id[1] if len(action_id) > 1 else ""
+                seqs = kga_state["components"].get(comp, {}).get(act, [])
+                inv.return_value(GLib.Variant("(a(ai))", ([(list(s),) for s in seqs],)))
+            elif method == "setForeignShortcutKeys":
+                action_id, seqs = params.unpack()
+                comp = action_id[0] if len(action_id) > 0 else ""
+                act = action_id[1] if len(action_id) > 1 else ""
+                parsed = []
+                for item in seqs:
+                    arr = item[0] if isinstance(item, tuple) else item
+                    if len(arr) != 4:
+                        log(f"kglobalaccel ERROR short-seq {comp} {act} len={len(arr)}")
+                        inv.return_dbus_error("org.plasmafusion.Error.ShortKeySeq",
+                                              f"expected 4-int (ai), got len={len(arr)}")
+                        return
+                    parsed.append([int(x) for x in arr])
+                if not a.kglobalaccel_state or (comp in kga_state["components"] and act in kga_state["components"][comp]):
+                    kga_state["components"].setdefault(comp, {})[act] = parsed
+                    _save_kga_state(a.kglobalaccel_state, kga_state)
+                codes_str = ",".join(str(s[0]) for s in parsed) if parsed else "none"
+                log(f"kglobalaccel setForeignShortcutKeys {comp} {act} {codes_str}")
+                inv.return_value(None)
+            elif method == "globalShortcutsByKey":
+                seq_tuple, _match = params.unpack()
+                arr = seq_tuple[0] if isinstance(seq_tuple, tuple) else seq_tuple
+                if len(arr) != 4:
+                    log(f"kglobalaccel ERROR globalShortcutsByKey len={len(arr)}")
+                    inv.return_dbus_error("org.plasmafusion.Error.ShortKeySeq",
+                                          f"expected 4-int (ai), got len={len(arr)}")
+                    return
+                code = arr[0] if arr else 0
+                infos = []
+                for comp, act, seqs in _find_holders(code):
+                    flat = [s[0] for s in seqs if s and s[0] > 0]
+                    infos.append((act, act, comp, comp, "default", "Default", flat, []))
+                inv.return_value(GLib.Variant("(a(ssssssaiai))", (infos,)))
             else:
                 component, action = params.unpack()
+                if component in kga_state["components"] and action in kga_state["components"][component]:
+                    kga_state["components"][component][action] = []
+                    _save_kga_state(a.kglobalaccel_state, kga_state)
                 log(f"kglobalaccel unregister {component} {action}")
                 inv.return_value(GLib.Variant("(b)", (True,)))
         elif name == "org.kde.PlasmaShell" and method == "loadLookAndFeelDefaultLayout":
@@ -160,6 +296,10 @@ def main():
         c.register_object("/VirtualDesktopManager", iface["org.kde.KWin.VirtualDesktopManager"], call, get_rows, set_rows)
     if a.kglobalaccel:
         c.register_object("/kglobalaccel", iface["org.kde.KGlobalAccel"], call, None, None)
+        for comp in sorted(kga_state["components"].keys()):
+            p = _comp_path(comp)
+            path_to_comp[p] = comp
+            c.register_object(p, iface["org.kde.kglobalaccel.Component"], call, None, None)
         names.append("org.kde.kglobalaccel")
     if not a.no_kwin:
         names.append("org.kde.KWin")

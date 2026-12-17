@@ -1,0 +1,2591 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Unit and integration tests for tools/device/profile-io.py and plasma-fusion
+export / import / tiling-shortcuts subcommands.
+
+Runs offline tests in isolated scratch directories and online tests on a private
+dbus-run-session bus backed by packages/powerfx/tests/mock-session.py (never touching
+the user's live session).
+"""
+import json
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOP = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+PROFILE_IO = os.path.join(TOP, "tools", "device", "profile-io.py")
+CLI = os.path.join(TOP, "tools", "plasma-fusion")
+MOCK_SESSION = os.path.join(TOP, "packages", "powerfx", "tests", "mock-session.py")
+SESSION_BUS_CONF = os.path.join(TOP, "packages", "kcm-cpp", "tests", "session-bus.conf")
+APP_PAIR_HELPER = os.path.join(TOP, "packages", "apppairs", "plasma-fusion-app-pair")
+CONFIG_WRITE_HELPER = os.path.join(TOP, "packages", "config-write", "plasma-fusion-config-write")
+LAYOUT_DIR = os.path.join(TOP, "packages", "look-and-feel", "common", "contents", "layouts")
+
+
+def _build_fake_pkg(root):
+    pkg = os.path.join(root, "pkg")
+    os.makedirs(os.path.join(pkg, "bin"), exist_ok=True)
+    os.makedirs(os.path.join(pkg, "share", "plasma-fusion", "tools", "device"), exist_ok=True)
+    os.makedirs(os.path.join(pkg, "libexec", "plasma-fusion"), exist_ok=True)
+    os.symlink(CLI, os.path.join(pkg, "bin", "plasma-fusion"))
+    os.symlink(PROFILE_IO, os.path.join(pkg, "share", "plasma-fusion", "tools", "device", "profile-io.py"))
+    os.symlink(APP_PAIR_HELPER, os.path.join(pkg, "libexec", "plasma-fusion", "plasma-fusion-app-pair"))
+    os.symlink(CONFIG_WRITE_HELPER, os.path.join(pkg, "libexec", "plasma-fusion", "plasma-fusion-config-write"))
+    with open(os.path.join(pkg, "share", "plasma-fusion", "version"), "w", encoding="utf-8") as f:
+        f.write("0.11.0-test\n")
+    lnf_layouts = os.path.join(pkg, "share", "plasma", "look-and-feel", "org.plasmafusion.dark.desktop", "contents", "layouts")
+    os.makedirs(lnf_layouts, exist_ok=True)
+    with open(os.path.join(lnf_layouts, "export-layout.js"), "w", encoding="utf-8") as f:
+        f.write(
+            'print(JSON.stringify({ version: 1, screens: screenCount, left: [], panels: ['
+            '{ screen: 0, location: "top", height: 34, floating: false, lengthMode: "fill", '
+            'alignment: "center", hiding: "none", opacity: "adaptive", floatingApplets: false, '
+            'config: [], widgets: [{ type: "org.plasmafusion.quicksettings", shortcut: "", config: [] }] }] }));\n'
+        )
+    with open(os.path.join(lnf_layouts, "import-layout.js"), "w", encoding="utf-8") as f:
+        f.write(
+            'if (PHASE === "remove") { print(JSON.stringify({ removed: panels().length })); }\n'
+            'else { print(JSON.stringify({ panels: LAYOUT.panels.length, widgets: 1, screens: screenCount, notInstalled: [], leftOut: 0, keys: [] })); }\n'
+        )
+    return pkg
+
+
+def _base_env(root, pkg, bus_addr=None):
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": os.path.join(root, "home"),
+        "XDG_CONFIG_HOME": os.path.join(root, "config"),
+        "XDG_DATA_HOME": os.path.join(root, "data"),
+        "XDG_STATE_HOME": os.path.join(root, "state"),
+        "XDG_CACHE_HOME": os.path.join(root, "cache"),
+        "XDG_DATA_DIRS": os.path.join(pkg, "share"),
+    }
+    for key in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+        os.makedirs(env[key], exist_ok=True)
+    if bus_addr:
+        env["DBUS_SESSION_BUS_ADDRESS"] = bus_addr
+        rt = os.path.join(root, "runtime")
+        os.makedirs(rt, mode=0o700, exist_ok=True)
+        env["XDG_RUNTIME_DIR"] = rt
+    return env
+
+
+def _run_cli(pkg, env, *args, stdin_bytes=None):
+    return subprocess.run(
+        ["bash", os.path.join(pkg, "bin", "plasma-fusion"), *args],
+        env=env,
+        input=stdin_bytes,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+
+
+class OfflineProfileIoTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="pf-profile-io-off-")
+        self.pkg = _build_fake_pkg(self.tmp)
+        self.env = _base_env(self.tmp, self.pkg)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _seed_offline_state(self):
+        cfg = self.env["XDG_CONFIG_HOME"]
+        data = self.env["XDG_DATA_HOME"]
+        with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Effects]\nGlass=Reduced\n\n"
+                "[Icons]\nAppIcons=designs\n\n"
+                "[Shortcuts]\nTilingPreset=vim\n"
+                "TilingPresetOwned=Plasma Fusion: Tile Workspace\n"
+            )
+        with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Effect-overview]\nBorderActivate=9\n\n"
+                "[Desktops]\nRows=1\n\n"
+                "[Script-plasmafusion-snap]\nGestureSwipeUp3=grid\n"
+            )
+        with open(os.path.join(cfg, "kdeglobals"), "w", encoding="utf-8") as f:
+            f.write(
+                "[KDE]\nLookAndFeelPackage=org.plasmafusion.light.desktop\n"
+                "AnimationDurationFactor=0\n\n"
+                "[General]\nAccentColor=47,111,223\n"
+            )
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[kwin]\n"
+                "Plasma Fusion: Snap Left=Meta+Left,none,Snap Left\n"
+                "Plasma Fusion: Tile Workspace=Meta+Shift+Space,none,Tile Workspace\n"
+                "Plasma Fusion: Tablet Window Mode=Meta+T,none,Tablet Window Mode\n\n"
+                "[services][org.plasmafusion.notifications.desktop]\n"
+                "_launch=Meta+N\n"
+            )
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][4]\nplugin=org.plasmafusion.quicksettings\n\n"
+                "[Containments][2][Applets][4][Configuration][General]\n"
+                "sharedRevision=50\n"
+                "tileOrder=wifi,bluetooth,vpn\n"
+                "hiddenTiles=hotspot\n"
+                "addedTiles=chargelimit\n"
+                "popupWidth=432\n"
+                "lastVpnConnection=secret-corp\n"
+                "lockedA2dpDevices=AA:BB:CC\n"
+                "airplaneRestore=wifi\n"
+                'clipboardSnippets=[{"id":"s-1","title":"Demo","tags":["ops","Ops"],"body":"line1\\u2028line2"}]\n'
+            )
+        apps = os.path.join(data, "applications")
+        os.makedirs(apps, exist_ok=True)
+        pair_file = os.path.join(apps, "org.plasmafusion.pair-112233445566.desktop")
+        with open(pair_file, "w", encoding="utf-8") as f:
+            f.write(
+                "[Desktop Entry]\nType=Application\nName=Ignored\n"
+                'Exec="/some/old/path" open %k\n'
+                "X-PlasmaFusion-PairLeft=org.kde.dolphin.desktop\n"
+                "X-PlasmaFusion-PairRight=org.kde.konsole.desktop\n"
+                "X-PlasmaFusion-PairShare=0.3333\n"
+            )
+        # Symlink pair file MUST be ignored on export.
+        os.symlink(pair_file, os.path.join(apps, "org.plasmafusion.pair-deadbeef0000.desktop"))
+
+    def test_offline_export_and_import_roundtrip(self):
+        self._seed_offline_state()
+        out_path = os.path.join(self.tmp, "profile.json")
+        res = _run_cli(self.pkg, self.env, "export", out_path, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        mode = stat.S_IMODE(os.stat(out_path).st_mode)
+        self.assertEqual(mode, 0o600)
+
+        with open(out_path, encoding="utf-8") as f:
+            doc = json.load(f)
+        self.assertEqual(doc["format"], "plasma-fusion-settings")
+        self.assertEqual(doc["version"], 2)
+        self.assertNotIn("layout", doc)
+        self.assertEqual(doc["settings"]["glass"], 1)
+        self.assertEqual(doc["settings"]["iconsMode"], 0)
+        self.assertEqual(doc["settings"]["tilingShortcutPreset"], 1)
+        self.assertEqual(doc["settings"]["style"], 0)
+        self.assertEqual(doc["settings"]["accentMode"], 1)
+        self.assertEqual(doc["settings"]["accentColor"], "#2f6fdf")
+        self.assertEqual(doc["settings"]["gestureSwipeUp"], 3)
+
+        # Allowlisted shortcuts present; internal IPC action excluded.
+        sc_map = {(s["component"], s["action"]): s["keys"] for s in doc["shortcuts"]}
+        self.assertIn(("kwin", "Plasma Fusion: Snap Left"), sc_map)
+        self.assertIn(("org.plasmafusion.notifications.desktop", "_launch"), sc_map)
+        self.assertNotIn(("kwin", "Plasma Fusion: Tablet Window Mode"), sc_map)
+
+        # App pairs exported cleanly with preserved desktop id (symlink ignored, no Exec leaked).
+        self.assertEqual(
+            doc["appPairs"],
+            [{
+                "id": "org.plasmafusion.pair-112233445566.desktop",
+                "left": "org.kde.dolphin.desktop",
+                "right": "org.kde.konsole.desktop",
+                "share": 0.3333,
+            }],
+        )
+
+        # Quick Settings exported with sensitive keys excluded.
+        self.assertEqual(doc["quickSettings"], {
+            "tileOrder": ["wifi", "bluetooth", "vpn"],
+            "hiddenTiles": ["hotspot"],
+            "addedTiles": ["chargelimit"],
+            "popupWidth": 432,
+        })
+
+        # Snippets normalized and deduplicated tags.
+        self.assertEqual(len(doc["snippets"]), 1)
+        self.assertEqual(doc["snippets"][0]["tags"], ["ops"])
+        self.assertEqual(doc["snippets"][0]["body"], "line1\u2028line2")
+
+        # Export to stdout works and matches JSON.
+        res_stdout = _run_cli(self.pkg, self.env, "export", "--no-layout", "--section", "snippets")
+        self.assertEqual(res_stdout.returncode, 0, res_stdout.stderr.decode())
+        only_sn = json.loads(res_stdout.stdout.decode("utf-8"))
+        self.assertEqual(list(only_sn.keys()), ["format", "version", "snippets"])
+
+        # Import into fresh offline destination HOME: dry-run mutates nothing, real import writes all sections.
+        dst_root = os.path.join(self.tmp, "dst")
+        dst_env = _base_env(dst_root, self.pkg)
+        # Seed minimal appletsrc with 2 Quick Settings widgets and minimal kglobalshortcutsrc.
+        with open(os.path.join(dst_env["XDG_CONFIG_HOME"], "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2][Applets][4]\nplugin=org.plasmafusion.quicksettings\n"
+                "[Containments][2][Applets][4][Configuration][General]\nsharedRevision=5\n"
+                "[Containments][9][Applets][11]\nplugin=org.plasmafusion.quicksettings\n"
+                "[Containments][9][Applets][11][Configuration][General]\nsharedRevision=3\n"
+            )
+        with open(os.path.join(dst_env["XDG_CONFIG_HOME"], "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[kwin]\n"
+                "Plasma Fusion: Snap Left=none,none,Snap Left\n"
+                "Plasma Fusion: Tile Workspace=none,none,Tile Workspace\n"
+                "[services][org.plasmafusion.notifications.desktop]\n_launch=\n"
+            )
+
+        dry = _run_cli(self.pkg, dst_env, "import", out_path, "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr.decode())
+        self.assertIn("[dry-run]", dry.stdout.decode())
+        self.assertFalse(os.path.exists(os.path.join(dst_env["XDG_CONFIG_HOME"], "plasmafusionrc")))
+        self.assertFalse(os.path.exists(os.path.join(dst_env["XDG_DATA_HOME"], "applications")))
+
+        imp = _run_cli(self.pkg, dst_env, "import", out_path)
+        self.assertEqual(imp.returncode, 0, imp.stderr.decode())
+        with open(os.path.join(dst_env["XDG_CONFIG_HOME"], "plasmafusionrc"), encoding="utf-8") as f:
+            pf_rc = f.read()
+        self.assertIn("Glass=Reduced", pf_rc)
+        self.assertIn("AppIcons=designs", pf_rc)
+        self.assertIn("TilingPreset=vim", pf_rc)
+
+        # App pair .desktop preserves source id and pins to installed helper path (never old Exec).
+        apps_dst = os.path.join(dst_env["XDG_DATA_HOME"], "applications")
+        pair_files = [n for n in os.listdir(apps_dst) if n.startswith("org.plasmafusion.pair-")]
+        self.assertEqual(pair_files, ["org.plasmafusion.pair-112233445566.desktop"])
+        with open(os.path.join(apps_dst, pair_files[0]), encoding="utf-8") as f:
+            desktop_text = f.read()
+        expected_helper = os.path.abspath(os.path.join(self.pkg, "libexec", "plasma-fusion", "plasma-fusion-app-pair"))
+        self.assertIn(f'Exec="{expected_helper}" open %k', desktop_text)
+        self.assertIn("X-PlasmaFusion-PairShare=0.3333", desktop_text)
+
+        # Both Quick Settings widgets updated and given identical monotonic sharedRevision > 5.
+        with open(os.path.join(dst_env["XDG_CONFIG_HOME"], "plasma-org.kde.plasma.desktop-appletsrc"), encoding="utf-8") as f:
+            applets_text = f.read()
+        self.assertEqual(applets_text.count("tileOrder=wifi,bluetooth,vpn"), 2)
+        self.assertEqual(applets_text.count("popupWidth=432"), 2)
+        self.assertEqual(applets_text.count("line1"), 2)
+
+    def test_v1_backward_compatibility(self):
+        v1_path = os.path.join(self.tmp, "v1.json")
+        v1 = {
+            "format": "plasma-fusion-settings",
+            "version": 1,
+            "settings": {"glass": 2, "hotCorner": False},
+            "layout": {
+                "version": 1,
+                "panels": [{
+                    "screen": 0, "location": "top", "height": 34, "floating": False,
+                    "floatingApplets": False, "lengthMode": "fill", "alignment": "center",
+                    "hiding": "none", "opacity": "adaptive", "config": [], "widgets": [],
+                }],
+            },
+        }
+        with open(v1_path, "w", encoding="utf-8") as f:
+            json.dump(v1, f)
+        res = _run_cli(self.pkg, self.env, "import", v1_path)
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(self.env["XDG_CONFIG_HOME"], "plasmafusionrc"), encoding="utf-8") as f:
+            self.assertIn("Glass=Solid", f.read())
+
+    def test_security_hardening_refusals(self):
+        good = {"format": "plasma-fusion-settings", "version": 2, "settings": {"glass": 1}}
+        good_path = os.path.join(self.tmp, "good.json")
+        with open(good_path, "w", encoding="utf-8") as f:
+            json.dump(good, f)
+
+        # 1. Symlink refusal on import & export.
+        sym_in = os.path.join(self.tmp, "sym-in.json")
+        os.symlink(good_path, sym_in)
+        r = _run_cli(self.pkg, self.env, "import", sym_in)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("symbolic link", r.stderr.decode().lower())
+
+        target = os.path.join(self.tmp, "target.txt")
+        with open(target, "w", encoding="utf-8") as f:
+            f.write("untouched")
+        sym_out = os.path.join(self.tmp, "sym-out.json")
+        os.symlink(target, sym_out)
+        r = _run_cli(self.pkg, self.env, "export", sym_out, "--no-layout")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("symbolic link", r.stderr.decode().lower())
+        with open(target, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "untouched")
+
+        # 2. FIFO refusal (must not block!).
+        fifo = os.path.join(self.tmp, "pipe.json")
+        os.mkfifo(fifo)
+        r = _run_cli(self.pkg, self.env, "import", fifo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not a regular file", r.stderr.decode().lower())
+
+        # 3. Over 8 MiB file refusal.
+        huge = os.path.join(self.tmp, "huge.json")
+        with open(huge, "wb") as f:
+            f.truncate(8 * 1024 * 1024 + 10)
+        r = _run_cli(self.pkg, self.env, "import", huge)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("8 mib", r.stderr.decode().lower())
+
+        # 4. Malicious / disallowed schema payloads refused before any write.
+        bad_cases = [
+            ("bad-version", {"format": "plasma-fusion-settings", "version": 99, "settings": {"glass": 1}}),
+            ("exec-injection", dict(good, appPairs=[{"left": "a.desktop", "right": "b.desktop", "share": 0.5, "Exec": "id"}])),
+            ("path-traversal", dict(good, appPairs=[{"left": "../a.desktop", "right": "b.desktop", "share": 0.5}])),
+            ("same-app-pair", dict(good, appPairs=[{"left": "a.desktop", "right": "a.desktop", "share": 0.5}])),
+            ("too-many-pairs", dict(good, appPairs=[{"left": f"a{i}.desktop", "right": f"b{i}.desktop", "share": 0.5} for i in range(65)])),
+            ("bad-pair-id", dict(good, appPairs=[{"id": "../evil.desktop", "left": "a.desktop", "right": "b.desktop", "share": 0.5}])),
+            ("dup-pair-id", dict(good, appPairs=[
+                {"id": "org.plasmafusion.pair-dup1.desktop", "left": "a.desktop", "right": "b.desktop", "share": 0.5},
+                {"id": "org.plasmafusion.pair-dup1.desktop", "left": "c.desktop", "right": "d.desktop", "share": 0.5},
+            ])),
+            ("ipc-shortcut", dict(good, shortcuts=[{"component": "kwin", "action": "Plasma Fusion: Tablet Window Mode", "keys": ["Meta+T"]}])),
+            ("vpn-key", dict(good, quickSettings={"lastVpnConnection": "corp"})),
+            ("airplane-key", dict(good, quickSettings={"airplaneRestore": "wifi"})),
+            ("a2dp-key", dict(good, quickSettings={"lockedA2dpDevices": "00:11"})),
+            ("bad-tile", dict(good, quickSettings={"tileOrder": ["wifi", "evil"]})),
+            ("bad-width", dict(good, quickSettings={"popupWidth": 999})),
+            ("huge-snippet", dict(good, snippets=[{"id": "s1", "title": "t", "tags": [], "body": "x" * 16385}])),
+            ("too-many-snippets", dict(good, snippets=[{"id": f"s{i}", "title": "t", "tags": [], "body": "ok"} for i in range(201)])),
+        ]
+        for label, payload in bad_cases:
+            p = os.path.join(self.tmp, f"{label}.json")
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+            r = _run_cli(self.pkg, self.env, "import", p)
+            self.assertEqual(r.returncode, 1, f"{label} unexpectedly succeeded")
+            self.assertFalse(os.path.exists(os.path.join(self.env["XDG_CONFIG_HOME"], "plasmafusionrc")), f"{label} mutated config")
+
+    def test_tiling_apply_requires_online_kglobalaccel(self):
+        r = _run_cli(self.pkg, self.env, "tiling-shortcuts", "apply", "vim")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("kglobalaccel", r.stderr.decode().lower())
+
+    def test_offline_unsupported_shortcut_omitted_and_conflict_preserves_existing(self):
+        cfg = self.env["XDG_CONFIG_HOME"]
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[kwin]\n"
+                "Overview=Meta+A,none,Overview\n"
+                "Plasma Fusion: Snap Left=Meta+Menu,none,Snap Left\n"
+                "Plasma Fusion: Snap Right=Hyper+MysteryKey,none,Snap Right\n"
+                "ExternalAction=Meta+B,none,ExternalAction\n"
+            )
+        exp = _run_cli(self.pkg, self.env, "export", "--no-layout", "--section", "shortcuts")
+        self.assertEqual(exp.returncode, 0, exp.stderr.decode())
+        self.assertIn("omitted kwin / Plasma Fusion: Snap Right", exp.stderr.decode())
+        doc = json.loads(exp.stdout.decode("utf-8"))
+        sc_map = {(s["component"], s["action"]): s["keys"] for s in doc["shortcuts"]}
+        # Menu key is supported and preserved; unparseable binding is omitted (never exported as []).
+        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Snap Left")], ["Meta+Menu"])
+        self.assertNotIn(("kwin", "Plasma Fusion: Snap Right"), sc_map)
+
+        # Importing a conflicting replacement (Overview: Meta+A -> Meta+B held by ExternalAction)
+        # MUST preserve Overview=Meta+A instead of clearing it first.
+        conflict_path = os.path.join(self.tmp, "conflict-sc.json")
+        with open(conflict_path, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "shortcuts": [
+                    {"component": "kwin", "action": "Overview", "keys": ["Meta+B"]},
+                ],
+            }, f)
+        imp = _run_cli(self.pkg, self.env, "import", conflict_path, "--section", "shortcuts")
+        self.assertEqual(imp.returncode, 0, imp.stderr.decode())
+        self.assertIn("skipped kwin / Overview", imp.stdout.decode())
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), encoding="utf-8") as f:
+            after = f.read()
+        self.assertIn("Overview=Meta+A,", after)
+
+    def test_offline_topbar_widgets_reported_skipped(self):
+        p = os.path.join(self.tmp, "topbar.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"globalMenu": True, "systemMeters": True},
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", p, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        out = res.stdout.decode()
+        self.assertIn("settings: 0 value(s) applied", out)
+        self.assertIn("globalMenu requires a running Plasma desktop", out)
+        self.assertIn("systemMeters requires a running Plasma desktop", out)
+
+    def test_offline_kconfig_escaping_large_snippets_comma_shortcut_and_section_checks(self):
+        # 1. Non-string panel choices return a clean validation error instead of TypeError.
+        bad_layout = os.path.join(self.tmp, "bad-layout.json")
+        with open(bad_layout, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "layout": {
+                    "version": 1,
+                    "panels": [{
+                        "screen": 0, "location": [], "height": 30, "floating": False,
+                        "floatingApplets": False, "lengthMode": "fill", "alignment": [],
+                        "hiding": "none", "opacity": "translucent", "config": [], "widgets": [],
+                    }],
+                },
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", bad_layout, "--dry-run")
+        self.assertEqual(res.returncode, 1)
+        self.assertNotIn("Traceback", res.stderr.decode())
+        self.assertIn("invalid", res.stderr.decode())
+
+        # 2. Explicitly requesting a section missing from a profile fails without mutating.
+        settings_only = os.path.join(self.tmp, "settings-only.json")
+        with open(settings_only, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"glass": "Reduced"}}, f)
+        res = _run_cli(self.pkg, self.env, "import", settings_only, "--section", "snippets")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("requested section(s) not present", res.stderr.decode())
+
+        # 3. Explicitly exporting quick-settings when no widget exists fails with exit 1.
+        res = _run_cli(self.pkg, self.env, "export", "--section", "quick-settings")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("quick-settings", res.stderr.decode())
+
+        # 4. Seed Quick Settings widget, then import KConfig-escaped + >150 KiB snippets,
+        #    modified comma shortcut ("Ctrl+,"), and fusionDecoration: true (Aurorae fallback).
+        cfg = self.env["XDG_CONFIG_HOME"]
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][4]\nplugin=org.plasmafusion.quicksettings\n\n"
+                "[Containments][2][Applets][4][Configuration][General]\n"
+                "sharedRevision=5\n"
+            )
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[kwin]\n"
+                "Plasma Fusion: Snap Left=Meta+Left,none,Snap Left\n"
+            )
+        for theme_name in ("PlasmaFusionDark", "PlasmaFusionDark-Left"):
+            aurorae_dir = os.path.join(self.env["XDG_DATA_HOME"], "aurorae", "themes", theme_name)
+            os.makedirs(aurorae_dir, exist_ok=True)
+            with open(os.path.join(aurorae_dir, "metadata.desktop"), "w", encoding="utf-8") as f:
+                f.write(f"[Desktop Entry]\nName={theme_name}\n")
+        big_body = ("line1\\path\nline2\ttab\u2028sep1\u2029sep2\n" + ("x" * 1600))
+        snippets = [{"id": f"big-{i}", "title": f"Big {i}", "tags": ["ops"], "body": big_body} for i in range(100)]
+        self.assertGreater(len(json.dumps(snippets)), 150 * 1024)
+        prof = os.path.join(self.tmp, "big-prof.json")
+        with open(prof, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"fusionDecoration": True},
+                "snippets": snippets,
+                "shortcuts": [
+                    {"component": "kwin", "action": "Plasma Fusion: Snap Left", "keys": ["Ctrl+,"]},
+                ],
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", prof)
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+
+        with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
+            kwin_text = f.read()
+        self.assertIn("[org.kde.kdecoration2]", kwin_text)
+        self.assertTrue(
+            "library=org.plasmafusion.decoration" in kwin_text
+            or (
+                "library=org.kde.kwin.aurorae.v2" in kwin_text
+                and "theme=__aurorae__svg__PlasmaFusionDark" in kwin_text
+            ),
+            f"unexpected kwinrc decoration config:\n{kwin_text}",
+        )
+
+        # Export back offline and confirm KConfig escapes (\n, \\, \t) and Ctrl+, survived intact.
+        out_path = os.path.join(self.tmp, "big-roundtrip.json")
+        res = _run_cli(self.pkg, self.env, "export", out_path, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(out_path, encoding="utf-8") as f:
+            rt = json.load(f)
+        self.assertEqual(len(rt["snippets"]), 100)
+        self.assertEqual(rt["snippets"][0]["body"], big_body)
+        by_act = {(s["component"], s["action"]): s["keys"] for s in rt["shortcuts"]}
+        self.assertEqual(by_act[("kwin", "Plasma Fusion: Snap Left")], ["Ctrl+,"])
+
+    def test_offline_aurorae_leftcircles_hotcorner_critical_magnify_and_unparsed_clear(self):
+        import importlib.util
+        from unittest import mock
+
+        cfg = self.env["XDG_CONFIG_HOME"]
+        data = self.env["XDG_DATA_HOME"]
+        for theme_name in ("PlasmaFusionDark", "PlasmaFusionDark-Left"):
+            adir = os.path.join(data, "aurorae", "themes", theme_name)
+            os.makedirs(adir, exist_ok=True)
+            with open(os.path.join(adir, "metadata.desktop"), "w", encoding="utf-8") as f:
+                f.write(f"[Desktop Entry]\nName={theme_name}\n")
+
+        # 1. Aurorae fallback must select -Left for LeftCircles (1) and standard for ShowOnHover (2).
+        spec = importlib.util.spec_from_file_location("pf_profile_io", PROFILE_IO)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        env_patch = dict(self.env, XDG_DATA_DIRS=data)
+        with mock.patch.dict(os.environ, env_patch, clear=True), mock.patch.object(mod, "_cpp_decoration_installed", return_value=False):
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            kwin_lc = mod.read_kconfig_file("kwinrc")
+            self.assertEqual(kwin_lc.get((mod.KWIN_DECO_GROUP, "library")), "org.kde.kwin.aurorae.v2")
+            self.assertEqual(kwin_lc.get((mod.KWIN_DECO_GROUP, "theme")), "__aurorae__svg__PlasmaFusionDark-Left")
+            self.assertEqual(kwin_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "XIA")
+            self.assertEqual(kwin_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "_")
+
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 2}, online=False)
+            kwin_hover = mod.read_kconfig_file("kwinrc")
+            self.assertEqual(kwin_hover.get((mod.KWIN_DECO_GROUP, "theme")), "__aurorae__svg__PlasmaFusionDark")
+            self.assertEqual(kwin_hover.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "M")
+            self.assertEqual(kwin_hover.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "IAX")
+
+        # 2. hotCorner preserves unrelated Overview screen edges (e.g. 7,3 -> 3 -> 7,3).
+        with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+            f.write("[Effect-overview]\nBorderActivate=7,3\n")
+        hc_off = os.path.join(self.tmp, "hc-off.json")
+        with open(hc_off, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"hotCorner": False}}, f)
+        res = _run_cli(self.pkg, self.env, "import", hc_off, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
+            self.assertIn("BorderActivate=3", f.read())
+
+        hc_on = os.path.join(self.tmp, "hc-on.json")
+        with open(hc_on, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"hotCorner": True}}, f)
+        res = _run_cli(self.pkg, self.env, "import", hc_on, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
+            self.assertIn("BorderActivate=7,3", f.read())
+
+        # 3. Critical power: export UserDockMagnify=true even while dock magnify is temporarily false,
+        #    and importing magnify=false updates UserDockMagnify + PageDockMagnify without touching dock.
+        with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+            f.write("[Power]\nTier=critical\nLighterOnCritical=true\nUserDockMagnify=true\n")
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][1]\nplugin=org.kde.plasma.folder\n\n"
+                "[Containments][1][General]\nfilterMode=1\nfilterPattern=*.desktop\n\n"
+                "[Containments][5]\nlocation=4\nplugin=org.kde.panel\n\n"
+                "[Containments][5][Applets][6]\nplugin=org.plasmafusion.dock\n\n"
+                "[Containments][5][Applets][6][Configuration][General]\n"
+                "magnify=false\n"
+            )
+        crit_out = os.path.join(self.tmp, "crit-export.json")
+        res = _run_cli(self.pkg, self.env, "export", crit_out, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(crit_out, encoding="utf-8") as f:
+            crit_doc = json.load(f)
+        self.assertIs(crit_doc["settings"]["magnify"], True)
+        self.assertIs(crit_doc["settings"]["desktopIcons"], True)
+
+        # Offline import desktopIcons=true must preserve custom filter (filterMode=1, *.desktop),
+        # while magnify=false under critical power updates UserDockMagnify & PageDockMagnify.
+        crit_imp = os.path.join(self.tmp, "crit-import.json")
+        with open(crit_imp, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"magnify": False, "glass": 0, "desktopIcons": True},
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", crit_imp, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "plasmafusionrc"), encoding="utf-8") as f:
+            pf_after = f.read()
+        self.assertIn("UserDockMagnify=false", pf_after)
+        self.assertIn("PageDockMagnify=false", pf_after)
+        self.assertIn("PageGlass=Full", pf_after)
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), encoding="utf-8") as f:
+            ap_after = f.read()
+        self.assertIn("filterMode=1", ap_after)
+        self.assertIn("filterPattern=*.desktop", ap_after)
+
+        # Re-exporting under critical power now immediately reports magnify=False.
+        crit_out2 = os.path.join(self.tmp, "crit-export2.json")
+        res = _run_cli(self.pkg, self.env, "export", crit_out2, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(crit_out2, encoding="utf-8") as f:
+            self.assertIs(json.load(f)["settings"]["magnify"], False)
+
+        # Offline import desktopIcons=true DOES clear Fusion's hide-all sentinel (filterMode=1, /).
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][1]\nplugin=org.kde.plasma.folder\n\n"
+                "[Containments][1][General]\nfilterMode=1\nfilterPattern=/\n"
+            )
+        show_icons = os.path.join(self.tmp, "show-icons.json")
+        with open(show_icons, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"desktopIcons": True}}, f)
+        res = _run_cli(self.pkg, self.env, "import", show_icons, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), encoding="utf-8") as f:
+            ap_cleared = f.read()
+        self.assertIn("filterMode=0", ap_cleared)
+        self.assertIn("filterPattern=*", ap_cleared)
+
+        # 4. Offline explicit empty shortcut clears an unparsed/multi-chord binding instead of ignoring it.
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write("[kwin]\nPlasma Fusion: Snap Left=Ctrl+A\\, Ctrl+B,none,Snap Left\n")
+        clear_prof = os.path.join(self.tmp, "clear-unparsed.json")
+        with open(clear_prof, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "shortcuts": [{"component": "kwin", "action": "Plasma Fusion: Snap Left", "keys": []}],
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", clear_prof, "--section", "shortcuts")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), encoding="utf-8") as f:
+            self.assertIn("Plasma Fusion: Snap Left=none,none,Snap Left", f.read())
+
+        # 5. desktopsInOneRow preserves a 3-row grid on false roundtrip and across true -> false via PreviousRows.
+        with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+            f.write("[Desktops]\nRows=3\n")
+        rows_false = os.path.join(self.tmp, "rows-false.json")
+        rows_true = os.path.join(self.tmp, "rows-true.json")
+        with open(rows_false, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"desktopsInOneRow": False}}, f)
+        with open(rows_true, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"desktopsInOneRow": True}}, f)
+        res = _run_cli(self.pkg, self.env, "import", rows_false, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
+            self.assertIn("Rows=3", f.read())
+        res = _run_cli(self.pkg, self.env, "import", rows_true, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
+            self.assertIn("Rows=1", f.read())
+        with open(os.path.join(cfg, "plasmafusionrc"), encoding="utf-8") as f:
+            self.assertIn("PreviousRows=3", f.read())
+        res = _run_cli(self.pkg, self.env, "import", rows_false, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
+            self.assertIn("Rows=3", f.read())
+
+        # 6. Offline multi-widget Quick Settings import syncs default-valued keys omitted by newest widget.
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][4]\nplugin=org.plasmafusion.quicksettings\n\n"
+                "[Containments][2][Applets][4][Configuration][General]\n"
+                "sharedRevision=20\n\n"
+                "[Containments][9]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][9][Applets][10]\nplugin=org.plasmafusion.quicksettings\n\n"
+                "[Containments][9][Applets][10][Configuration][General]\n"
+                "sharedRevision=10\n"
+                "showBatteryPercent=false\n"
+                "hiddenTiles=hotspot\n"
+            )
+        snips_only = os.path.join(self.tmp, "snips-only.json")
+        with open(snips_only, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "snippets": [{"id": "s1", "title": "Hi", "tags": [], "body": "hello"}],
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", snips_only, "--section", "snippets")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), encoding="utf-8") as f:
+            ap_synced = f.read()
+        self.assertNotIn("showBatteryPercent=false", ap_synced)
+        self.assertIn("showBatteryPercent=true", ap_synced)
+        self.assertNotIn("hiddenTiles=hotspot", ap_synced)
+
+        # 7. fusionDecoration=false with an uninstalled external Aurorae theme or plugin preserves kwinrc.
+        with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+            f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\n")
+        for bad_deco in (
+            {"library": "org.kde.kwin.aurorae.v2", "theme": "__aurorae__svg__NoSuchTheme"},
+            {"library": "org.example.nonexistent.decoration", "theme": ""},
+        ):
+            missing_deco = os.path.join(self.tmp, "missing-deco.json")
+            with open(missing_deco, "w", encoding="utf-8") as f:
+                json.dump({
+                    "format": "plasma-fusion-settings",
+                    "version": 2,
+                    "settings": {"fusionDecoration": False, "decoration": bad_deco},
+                }, f)
+            res = _run_cli(self.pkg, self.env, "import", missing_deco, "--section", "settings")
+            self.assertEqual(res.returncode, 0, res.stderr.decode())
+            self.assertIn("settings: 0 value(s) applied", res.stdout.decode())
+            self.assertIn("is not installed", res.stdout.decode())
+            with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
+                self.assertIn("library=org.plasmafusion.decoration", f.read())
+
+        # 8. UTF-16 snippet length enforcement rejects supplementary-plane emoji over 16,384 UTF-16 units.
+        emoji_over = os.path.join(self.tmp, "emoji-over.json")
+        with open(emoji_over, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "snippets": [{"id": "e1", "title": "Emoji", "tags": [], "body": "\U0001f600" * 9000}],
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", emoji_over, "--dry-run")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("UTF-16", res.stderr.decode())
+
+        # 9. reduceMotion=false preserves custom nonzero AnimationDurationFactor and restores PreviousAnimationDurationFactor.
+        with open(os.path.join(cfg, "kdeglobals"), "w", encoding="utf-8") as f:
+            f.write("[KDE]\nAnimationDurationFactor=0.5\n")
+        rm_false = os.path.join(self.tmp, "rm-false.json")
+        rm_true = os.path.join(self.tmp, "rm-true.json")
+        with open(rm_false, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"reduceMotion": False}}, f)
+        with open(rm_true, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"reduceMotion": True}}, f)
+        res = _run_cli(self.pkg, self.env, "import", rm_false, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kdeglobals"), encoding="utf-8") as f:
+            self.assertIn("AnimationDurationFactor=0.5", f.read())
+        res = _run_cli(self.pkg, self.env, "import", rm_true, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kdeglobals"), encoding="utf-8") as f:
+            self.assertIn("AnimationDurationFactor=0", f.read())
+        res = _run_cli(self.pkg, self.env, "import", rm_false, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kdeglobals"), encoding="utf-8") as f:
+            self.assertIn("AnimationDurationFactor=0.5", f.read())
+
+        # 10. Multi-widget appletsrc exceeding 8 MiB (replicated snippets) still reads & writes cleanly offline.
+        big_snips_json = json.dumps([
+            {"id": f"m-{i}", "title": f"M {i}", "tags": [], "body": "a" * 16000}
+            for i in range(180)
+        ], separators=(",", ":"))
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            for idx in (1, 2, 3):
+                f.write(
+                    f"[Containments][{idx}]\nlocation=3\nplugin=org.kde.panel\n\n"
+                    f"[Containments][{idx}][Applets][{idx}]\nplugin=org.plasmafusion.quicksettings\n\n"
+                    f"[Containments][{idx}][Applets][{idx}][Configuration][General]\n"
+                    f"sharedRevision={10 + idx}\n"
+                    f"clipboardSnippets={big_snips_json}\n\n"
+                )
+        self.assertGreater(os.path.getsize(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc")), 8 * 1024 * 1024)
+        big_rc_out = os.path.join(self.tmp, "big-rc-export.json")
+        res = _run_cli(self.pkg, self.env, "export", big_rc_out, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(big_rc_out, encoding="utf-8") as f:
+            self.assertEqual(len(json.load(f)["snippets"]), 180)
+
+        # 11. Stored snippet ending with a lone UTF-16 high surrogate exports cleanly as valid UTF-8.
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][1]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][1][Applets][1]\nplugin=org.plasmafusion.quicksettings\n\n"
+                "[Containments][1][Applets][1][Configuration][General]\n"
+                "sharedRevision=5\n"
+                'clipboardSnippets=[{"id":"sur","title":"Sur","tags":[],"body":"' + ("a" * 16383) + '\\ud83d"}]\n'
+            )
+        sur_out = os.path.join(self.tmp, "sur-export.json")
+        res = _run_cli(self.pkg, self.env, "export", sur_out, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(sur_out, encoding="utf-8") as f:
+            sur_doc = json.load(f)
+        self.assertEqual(len(sur_doc["snippets"]), 1)
+        self.assertTrue(sur_doc["snippets"][0]["body"].endswith("\uFFFD"))
+
+        # 12. highContrast=false preserves a non-Fusion, non-high-contrast ColorScheme (e.g. BreezeLight).
+        with open(os.path.join(cfg, "kdeglobals"), "w", encoding="utf-8") as f:
+            f.write("[KDE]\nLookAndFeelPackage=org.kde.breeze.desktop\n\n[General]\nColorScheme=BreezeLight\n")
+        hc_false_out = os.path.join(self.tmp, "breeze-export.json")
+        res = _run_cli(self.pkg, self.env, "export", hc_false_out, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        res = _run_cli(self.pkg, self.env, "import", hc_false_out, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kdeglobals"), encoding="utf-8") as f:
+            self.assertIn("ColorScheme=BreezeLight", f.read())
+
+        # 13. Offline tablet-posture dockPosition reads/writes [PlasmaFusion] laptopLocation.
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][5]\nlocation=4\nplugin=org.kde.panel\n\n"
+                "[Containments][5][PlasmaFusion]\ntabletApplied=true\nlaptopLocation=left\nlaptopHeight=72\n\n"
+                "[Containments][5][Applets][6]\nplugin=org.plasmafusion.dock\n\n"
+                "[Containments][5][Applets][6][Configuration][General]\ndockSize=1\n"
+            )
+        tab_out = os.path.join(self.tmp, "tab-dock-export.json")
+        res = _run_cli(self.pkg, self.env, "export", tab_out, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(tab_out, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["settings"]["dockPosition"], 1)
+        tab_imp = os.path.join(self.tmp, "tab-dock-import.json")
+        with open(tab_imp, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"dockPosition": 2, "dockSize": 2}}, f)
+        res = _run_cli(self.pkg, self.env, "import", tab_imp, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), encoding="utf-8") as f:
+            ap_tab = f.read()
+        self.assertIn("location=4", ap_tab)
+        self.assertIn("laptopLocation=right", ap_tab)
+        self.assertIn("laptopHeight=78", ap_tab)
+
+        # 14. Default Fusion desktop iconSize exports as 3 (64 px, matching main.xml & KCM).
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write("[Containments][1]\nplugin=org.plasmafusion.desktop\n")
+        icon_out = os.path.join(self.tmp, "icon-default-export.json")
+        res = _run_cli(self.pkg, self.env, "export", icon_out, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(icon_out, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["settings"]["iconSize"], 3)
+
+    def test_snapshot_abort_pair_fallback_collision_and_partial_preset_rollback(self):
+        import hashlib
+        import importlib.util
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("pf_profile_io_r3", PROFILE_IO)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        cfg = self.env["XDG_CONFIG_HOME"]
+        data = self.env["XDG_DATA_HOME"]
+        env_patch = dict(self.env, XDG_DATA_DIRS=os.path.join(self.pkg, "share"))
+
+        # 1. import_layout aborts before PHASE="remove" when QS snapshot fails, returns invalid JSON,
+        #    or omits a boolean "found" flag; valid {"found": false} proceeds normally.
+        lnf_layouts = os.path.join(
+            self.pkg, "share", "plasma", "look-and-feel",
+            "org.plasmafusion.dark.desktop", "contents", "layouts",
+        )
+        os.makedirs(lnf_layouts, exist_ok=True)
+        with open(os.path.join(lnf_layouts, "import-layout.js"), "w", encoding="utf-8") as f:
+            f.write('print(JSON.stringify({panels: 1}));\n')
+        sample_layout = {"version": 1, "screens": 1, "panels": []}
+
+        for bad_snap in ((False, "dbus timeout"), (True, "{not-json"), (True, '{"ok": true}'), (True, '{"found": "yes"}')):
+            calls = []
+
+            def fake_eval(script, _snap=bad_snap, _calls=calls):
+                _calls.append(script)
+                if script == mod._WIDGETS_SCRIPT:
+                    return True, '{"ids": [], "widgets": {}}'
+                if script == mod._QS_READ_SCRIPT:
+                    return _snap
+                raise AssertionError("panel removal or add must not execute when QS snapshot fails")
+
+            with mock.patch.dict(os.environ, env_patch, clear=True), \
+                    mock.patch.object(mod, "plasmashell_eval", side_effect=fake_eval), \
+                    mock.patch.object(mod, "find_layout_script", return_value=os.path.join(lnf_layouts, "import-layout.js")):
+                ok, notes = mod.import_layout(sample_layout, online=True)
+            self.assertFalse(ok)
+            self.assertTrue(any("left unchanged" in n for n in notes), notes)
+            self.assertEqual(len(calls), 2)
+
+        # Valid {"found": false} proceeds cleanly through remove and add.
+        ok_calls = []
+
+        def fake_eval_ok(script):
+            ok_calls.append(script)
+            if script == mod._WIDGETS_SCRIPT:
+                return True, '{"ids": [], "widgets": {}}'
+            if script == mod._QS_READ_SCRIPT:
+                return True, '{"found": false}'
+            if 'PHASE = "remove"' in script:
+                return True, '{"removed": 0}'
+            if 'PHASE = "add"' in script:
+                return True, '{"panels": 1, "notInstalled": [], "leftOut": 0, "keys": []}'
+            return True, '{}'
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "plasmashell_eval", side_effect=fake_eval_ok), \
+                mock.patch.object(mod, "find_layout_script", return_value=os.path.join(lnf_layouts, "import-layout.js")), \
+                mock.patch.object(mod.time, "sleep"):
+            ok, _notes = mod.import_layout(sample_layout, online=True)
+        self.assertTrue(ok)
+        self.assertTrue(any('PHASE = "remove"' in c for c in ok_calls))
+        self.assertTrue(any('PHASE = "add"' in c for c in ok_calls))
+
+        # 2. Fallback app-pair hash filename collision preserves swapped local pair and remaps IDs.
+        apps_dir = os.path.join(data, "applications")
+        os.makedirs(apps_dir, exist_ok=True)
+        digest = hashlib.sha256(b"org.kde.konsole.desktop\0org.kde.dolphin.desktop").hexdigest()[:12]
+        colliding_name = f"org.plasmafusion.pair-{digest}.desktop"
+        colliding_path = os.path.join(apps_dir, colliding_name)
+        swapped_body = (
+            "[Desktop Entry]\nType=Application\nName=Dolphin · Konsole\n"
+            "X-PlasmaFusion-PairLeft=org.kde.dolphin.desktop\n"
+            "X-PlasmaFusion-PairRight=org.kde.konsole.desktop\n"
+            "X-PlasmaFusion-PairShare=0.6000\n"
+        )
+        with open(colliding_path, "w", encoding="utf-8") as f:
+            f.write(swapped_body)
+
+        with mock.patch.dict(os.environ, env_patch, clear=True):
+            # Case A: import without "id" allocates <digest>2.desktop and preserves swapped pair.
+            written, _notes, remap = mod.import_app_pairs([
+                {"left": "org.kde.konsole.desktop", "right": "org.kde.dolphin.desktop", "share": 0.4},
+            ])
+            self.assertEqual(written, 1)
+            self.assertEqual(remap, {})
+            with open(colliding_path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), swapped_body)
+            alt_name = f"org.plasmafusion.pair-{digest}2.desktop"
+            alt_path = os.path.join(apps_dir, alt_name)
+            self.assertTrue(os.path.exists(alt_path))
+            with open(alt_path, encoding="utf-8") as f:
+                alt_text = f.read()
+            self.assertIn("X-PlasmaFusion-PairLeft=org.kde.konsole.desktop", alt_text)
+            self.assertIn("X-PlasmaFusion-PairRight=org.kde.dolphin.desktop", alt_text)
+
+            # Case B: import with colliding "id" (and no prior (A, B) file) allocates <digest>2 and remaps.
+            os.unlink(alt_path)
+            written2, _notes2, remap2 = mod.import_app_pairs([
+                {"id": colliding_name, "left": "org.kde.konsole.desktop", "right": "org.kde.dolphin.desktop", "share": 0.4},
+            ])
+            self.assertEqual(written2, 1)
+            self.assertEqual(remap2, {colliding_name: alt_name})
+            with open(colliding_path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), swapped_body)
+            self.assertTrue(os.path.exists(alt_path))
+
+        # 3. Partially failed preset switch rolls back mutated actions and keeps full previous ownership
+        #    (including actions that already matched the target key).
+        act_tile = "Plasma Fusion: Tile Workspace"
+        act_master = "Plasma Fusion: Tile Focus Master"
+        act_next = "Plasma Fusion: Tile Focus Next"
+        act_dwindle = "Plasma Fusion: Use Dwindle Layout"
+        vim_tile = mod.preset_key_for_action("vim", act_tile)
+        vim_master = mod.preset_key_for_action("vim", act_master)
+        vim_next = mod.preset_key_for_action("vim", act_next)
+        vim_dwindle = mod.preset_key_for_action("vim", act_dwindle)
+        arr_next = mod.preset_key_for_action("arrows", act_next)
+        # Simulate one action sharing the exact same binding across both presets to test unchanged_prev_owned.
+        patched_specs = tuple(
+            (a, v, v if a == act_dwindle else arr)
+            for (a, v, arr) in mod.TILING_PRESET_SPECS
+        )
+
+        bindings = {
+            act_tile: [vim_tile],
+            act_master: [vim_master],
+            act_next: [vim_next],
+            act_dwindle: [vim_dwindle],
+        }
+        fail_next_arrows = [True]
+
+        def fake_names(comp):
+            return list(bindings.keys()) if comp == "kwin" else []
+
+        def fake_get(comp, act, unsupported=None):
+            return list(bindings.get(act, []))
+
+        def fake_by_key(code):
+            return [("kwin", a) for a, cs in bindings.items() if code in cs]
+
+        def fake_set(comp, act, codes):
+            if fail_next_arrows[0] and act == act_next and codes == [arr_next]:
+                return False
+            bindings[act] = list(codes)
+            return True
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "TILING_PRESET_SPECS", patched_specs), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", side_effect=fake_names), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=fake_get), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", side_effect=fake_by_key), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=fake_set):
+            mod.write_recorded_tiling_preset("vim", [act_tile, act_master, act_next, act_dwindle])
+            plan = mod.apply_tiling_preset("arrows", require_online=True)
+            self.assertTrue(plan["errors"])
+            # All mutated actions rolled back to their vim keys; failed action kept its vim key.
+            self.assertEqual(bindings[act_tile], [vim_tile])
+            self.assertEqual(bindings[act_master], [vim_master])
+            self.assertEqual(bindings[act_next], [vim_next])
+            self.assertEqual(bindings[act_dwindle], [vim_dwindle])
+            rec_preset, rec_owned = mod.read_recorded_tiling_preset()
+            self.assertEqual(rec_preset, "vim")
+            self.assertEqual(set(rec_owned), {act_tile, act_master, act_next, act_dwindle})
+
+            # Subsequent ordinary clear removes ALL four preset-owned vim keys cleanly.
+            fail_next_arrows[0] = False
+            clear_plan = mod.apply_tiling_preset("off", require_online=True)
+            self.assertEqual(clear_plan["errors"], [])
+            for a in (act_tile, act_master, act_next, act_dwindle):
+                self.assertEqual(bindings[a], [], f"{a} should be cleared after rollback preserved ownership")
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("off", None))
+
+        # 4. Duplicate ordered app-pair files with distinct IDs are all exported, validated, and imported
+        #    without clobbering or stealing reserved exact-match IDs.
+        dup_data = os.path.join(self.tmp, "dup-pairs-data")
+        dup_apps = os.path.join(dup_data, "applications")
+        os.makedirs(dup_apps, exist_ok=True)
+        for pid, share_s in (("org.plasmafusion.pair-111111111111.desktop", "0.5"), ("org.plasmafusion.pair-222222222222.desktop", "0.6667")):
+            with open(os.path.join(dup_apps, pid), "w", encoding="utf-8") as f:
+                f.write(
+                    "[Desktop Entry]\nType=Application\nName=Konsole · Dolphin\n"
+                    "X-PlasmaFusion-PairLeft=org.kde.konsole.desktop\n"
+                    "X-PlasmaFusion-PairRight=org.kde.dolphin.desktop\n"
+                    f"X-PlasmaFusion-PairShare={share_s}\n"
+                )
+        dup_env = dict(env_patch, XDG_DATA_HOME=dup_data)
+        with mock.patch.dict(os.environ, dup_env, clear=True):
+            exported_pairs = mod.export_app_pairs()
+        self.assertEqual([p["id"] for p in exported_pairs], [
+            "org.plasmafusion.pair-111111111111.desktop",
+            "org.plasmafusion.pair-222222222222.desktop",
+        ])
+        validated_pairs = mod.validate_app_pairs(exported_pairs)
+        self.assertEqual(len(validated_pairs), 2)
+
+        # Import both into a directory that already has ONLY the second exact-match ID.
+        dst_data = os.path.join(self.tmp, "dup-pairs-dst")
+        dst_apps = os.path.join(dst_data, "applications")
+        os.makedirs(dst_apps, exist_ok=True)
+        with open(os.path.join(dst_apps, "org.plasmafusion.pair-222222222222.desktop"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Desktop Entry]\nType=Application\nName=Konsole · Dolphin\n"
+                "X-PlasmaFusion-PairLeft=org.kde.konsole.desktop\n"
+                "X-PlasmaFusion-PairRight=org.kde.dolphin.desktop\n"
+                "X-PlasmaFusion-PairShare=0.3333\n"
+            )
+        dst_env = dict(env_patch, XDG_DATA_HOME=dst_data)
+        with mock.patch.dict(os.environ, dst_env, clear=True):
+            written_dup, _notes_dup, remap_dup = mod.import_app_pairs(validated_pairs)
+        self.assertEqual(written_dup, 2)
+        self.assertEqual(remap_dup, {})
+        self.assertTrue(os.path.exists(os.path.join(dst_apps, "org.plasmafusion.pair-111111111111.desktop")))
+        self.assertTrue(os.path.exists(os.path.join(dst_apps, "org.plasmafusion.pair-222222222222.desktop")))
+        with open(os.path.join(dst_apps, "org.plasmafusion.pair-111111111111.desktop"), encoding="utf-8") as f:
+            self.assertIn("X-PlasmaFusion-PairShare=0.5", f.read())
+        with open(os.path.join(dst_apps, "org.plasmafusion.pair-222222222222.desktop"), encoding="utf-8") as f:
+            self.assertIn("X-PlasmaFusion-PairShare=0.6667", f.read())
+
+        # 5. Activity-scoped dock pins ([uuid]\napplications:... and [u1,u2]\napplications:...) are remapped.
+        act_layout = {
+            "version": 1,
+            "panels": [{
+                "widgets": [{
+                    "type": "org.plasmafusion.dock",
+                    "config": [{
+                        "group": ["General"],
+                        "keys": {
+                            "launchers": (
+                                "applications:org.kde.dolphin.desktop,"
+                                "[act-1]\napplications:org.plasmafusion.pair-old1.desktop,"
+                                "[act-1,act-2]\napplications:org.plasmafusion.pair-old1.desktop,"
+                                "applications:org.plasmafusion.pair-old1.desktop"
+                            ),
+                            "keepRequest": "99:[act-1]\napplications:org.plasmafusion.pair-old1.desktop",
+                        },
+                    }],
+                }],
+            }],
+        }
+        remapped_layout = mod.remap_layout_app_pair_ids(
+            act_layout,
+            {"org.plasmafusion.pair-old1.desktop": "org.plasmafusion.pair-new2.desktop"},
+        )
+        remapped_keys = remapped_layout["panels"][0]["widgets"][0]["config"][0]["keys"]
+        self.assertEqual(
+            remapped_keys["launchers"],
+            "applications:org.kde.dolphin.desktop,"
+            "[act-1]\napplications:org.plasmafusion.pair-new2.desktop,"
+            "[act-1,act-2]\napplications:org.plasmafusion.pair-new2.desktop,"
+            "applications:org.plasmafusion.pair-new2.desktop",
+        )
+        self.assertEqual(remapped_keys["keepRequest"], "99:[act-1]\napplications:org.plasmafusion.pair-new2.desktop")
+
+        # 6. Non-ASCII single Unicode shortcuts round-trip across CLI parser/formatter and v2 profiles.
+        for raw, canon, cp in (
+            ("Meta+Ö", "Meta+Ö", 0x00D6),
+            ("Meta+ö", "Meta+Ö", 0x00D6),
+            ("Meta+ß", "Meta+ß", 0x00DF),
+            ("Meta+€", "Meta+€", 0x20AC),
+            ("Meta+ж", "Meta+Ж", 0x0416),
+            ("Meta+中", "Meta+中", 0x4E2D),
+        ):
+            code = mod.parse_key_sequence(raw)
+            self.assertEqual(code, mod.QT_MOD_BY_NAME["meta"] | cp, raw)
+            self.assertEqual(mod.format_key_sequence(code), canon, raw)
+        self.assertIsNone(mod.parse_key_sequence("Meta+😀"))
+
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write("[kwin]\nOverview=none,none,Overview\nPlasma Fusion: Snap Left=none,none,Snap Left\n")
+        uni_imp = os.path.join(self.tmp, "unicode-shortcut.json")
+        with open(uni_imp, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "shortcuts": [
+                    {"component": "kwin", "action": "Overview", "keys": ["Meta+Ö"]},
+                    {"component": "kwin", "action": "Plasma Fusion: Snap Left", "keys": ["Meta+ß"]},
+                ],
+            }, f, ensure_ascii=False)
+        res = _run_cli(self.pkg, self.env, "import", uni_imp, "--section", "shortcuts")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        uni_exp = os.path.join(self.tmp, "unicode-shortcut-out.json")
+        res = _run_cli(self.pkg, self.env, "export", uni_exp, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(uni_exp, encoding="utf-8") as f:
+            sc_by_act = {(s["component"], s["action"]): s["keys"] for s in json.load(f)["shortcuts"]}
+        self.assertEqual(sc_by_act[("kwin", "Overview")], ["Meta+Ö"])
+        self.assertEqual(sc_by_act[("kwin", "Plasma Fusion: Snap Left")], ["Meta+ß"])
+
+        # 7. Offline non-tablet dockSize import updates persisted panel thickness in plasmashellrc
+        #    (preserving +16 headroom), dockPosition updates formfactor, and topBarAutoHide updates panelVisibility.
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nformfactor=2\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][3]\nplugin=org.plasmafusion.appname\n\n"
+                "[Containments][5]\nlocation=4\nformfactor=2\nplugin=org.kde.panel\n\n"
+                "[Containments][5][Applets][6]\nplugin=org.plasmafusion.dock\n\n"
+                "[Containments][5][Applets][6][Configuration][General]\ndockSize=0\n"
+            )
+        with open(os.path.join(cfg, "plasmashellrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[PlasmaViews][Panel 2]\npanelVisibility=0\n\n"
+                "[PlasmaViews][Panel 5][Defaults]\nthickness=60\n\n"
+                "[PlasmaViews][Panel 5][Horizontal1920]\nthickness=76\n"
+            )
+        dock_off = os.path.join(self.tmp, "dock-offline-size.json")
+        with open(dock_off, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"dockSize": 2, "dockPosition": 1, "topBarAutoHide": True},
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", dock_off, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with mock.patch.dict(os.environ, env_patch, clear=True):
+            ps_after = mod.read_kconfig_file("plasmashellrc")
+            ap_after = mod.read_kconfig_file("plasma-org.kde.plasma.desktop-appletsrc")
+        self.assertEqual(ap_after.get(("Containments][5][Applets][6][Configuration][General", "dockSize")), "2")
+        self.assertEqual(ap_after.get(("Containments][5", "location")), "5")
+        self.assertEqual(ap_after.get(("Containments][5", "formfactor")), "3")
+        self.assertEqual(ps_after.get(("PlasmaViews][Panel 5][Defaults", "thickness")), "78")
+        self.assertEqual(ps_after.get(("PlasmaViews][Panel 5][Horizontal1920", "thickness")), "94")
+        self.assertEqual(ps_after.get(("PlasmaViews][Panel 2", "panelVisibility")), "1")
+
+        # 8. Offline export reads persisted panelVisibility (and laptopHiding in tablet posture) so
+        #    round-tripping does not disable auto-hide when [TopBar] AutoHide is absent.
+        if os.path.exists(os.path.join(cfg, "plasmafusionrc")):
+            os.unlink(os.path.join(cfg, "plasmafusionrc"))
+        with open(os.path.join(cfg, "plasmashellrc"), "w", encoding="utf-8") as f:
+            f.write("[PlasmaViews][Panel 2]\npanelVisibility=1\npanelOpacity=2\n")
+        hide_exp = os.path.join(self.tmp, "offline-autohide-exp.json")
+        res = _run_cli(self.pkg, self.env, "export", hide_exp, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(hide_exp, encoding="utf-8") as f:
+            s_hide = json.load(f)["settings"]
+        self.assertIs(s_hide["topBarAutoHide"], True)
+        self.assertIs(s_hide["solidTopBar"], False)
+        res = _run_cli(self.pkg, self.env, "import", hide_exp, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with mock.patch.dict(os.environ, env_patch, clear=True):
+            ps_rt = mod.read_kconfig_file("plasmashellrc")
+        self.assertEqual(ps_rt.get(("PlasmaViews][Panel 2", "panelVisibility")), "1")
+        self.assertEqual(ps_rt.get(("PlasmaViews][Panel 2", "panelOpacity")), "2")
+
+        # Tablet posture reads laptopHiding=autohide even if panelVisibility=0.
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nformfactor=2\nplugin=org.kde.panel\n\n"
+                "[Containments][2][PlasmaFusion]\ntabletApplied=true\nlaptopHiding=autohide\n\n"
+                "[Containments][2][Applets][3]\nplugin=org.plasmafusion.appname\n"
+            )
+        with open(os.path.join(cfg, "plasmashellrc"), "w", encoding="utf-8") as f:
+            f.write("[PlasmaViews][Panel 2]\npanelVisibility=0\n")
+        tab_hide_exp = os.path.join(self.tmp, "offline-tab-autohide-exp.json")
+        res = _run_cli(self.pkg, self.env, "export", tab_hide_exp, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(tab_hide_exp, encoding="utf-8") as f:
+            self.assertIs(json.load(f)["settings"]["topBarAutoHide"], True)
+
+        # 9. Online Quick Settings / snippets snapshot failure raises RuntimeError instead of
+        #    writing an incomplete export without snippets; valid {"found": false} returns (None, None).
+        for bad_qs in ((False, "timeout"), (True, "{bad-json"), (True, '{"ok": true}')):
+            with mock.patch.dict(os.environ, env_patch, clear=True), \
+                    mock.patch.object(mod, "plasmashell_eval", return_value=bad_qs):
+                with self.assertRaises(RuntimeError):
+                    mod.export_quick_settings_and_snippets(online=True)
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "plasmashell_eval", return_value=(True, '{"found": false}')):
+            self.assertEqual(mod.export_quick_settings_and_snippets(online=True), (None, None))
+
+        # 10. Null widget config is normalized in both layout transformations.
+        null_cfg_layout = {
+            "version": 1,
+            "panels": [{"widgets": [
+                {"type": "org.plasmafusion.quicksettings", "config": None},
+                {"type": "org.plasmafusion.dock", "config": None},
+            ]}],
+        }
+        self.assertEqual(mod.strip_non_portable_qs_from_layout(null_cfg_layout)["panels"][0]["widgets"][0]["config"], [])
+        self.assertIsNone(mod.remap_layout_app_pair_ids(null_cfg_layout, {"a.desktop": "b.desktop"})["panels"][0]["widgets"][1]["config"])
+
+        # 11. Fixed-point shortcut conflict loop reconsiders C blocked by A when B fails externally,
+        #     and pass-1 subset release counts applied=1 in both live and dry-run.
+        code_x = mod.parse_key_sequence("Meta+X")
+        code_y = mod.parse_key_sequence("Meta+Y")
+        code_z = mod.parse_key_sequence("Meta+Z")
+        code_a = mod.parse_key_sequence("Meta+A")
+        code_b = mod.parse_key_sequence("Meta+B")
+        sc_live = {
+            ("kwin", "Plasma Fusion: Snap Left"): [],
+            ("kwin", "Plasma Fusion: Snap Right"): [code_y],
+            ("kwin", "Plasma Fusion: Snap Up"): [],
+            ("kwin", "Overview"): [code_a, code_b],
+        }
+        ext_holders = {code_z: [("org.example.ext", "HoldZ")]}
+
+        def sc_names(comp):
+            return [a for c, a in sc_live if c == comp]
+
+        def sc_get(comp, act, unsupported=None):
+            return list(sc_live.get((comp, act), []))
+
+        def sc_holders(code):
+            res_h = [(c, a) for (c, a), cs in sc_live.items() if code in cs]
+            return res_h + ext_holders.get(code, [])
+
+        def sc_set(comp, act, codes):
+            sc_live[(comp, act)] = list(codes)
+            return True
+
+        entries_fp = [
+            {"component": "kwin", "action": "Plasma Fusion: Snap Left", "keys": ["Meta+X", "Meta+Y"], "codes": [code_x, code_y]},
+            {"component": "kwin", "action": "Plasma Fusion: Snap Right", "keys": ["Meta+Z"], "codes": [code_z]},
+            {"component": "kwin", "action": "Plasma Fusion: Snap Up", "keys": ["Meta+X"], "codes": [code_x]},
+            {"component": "kwin", "action": "Overview", "keys": ["Meta+A"], "codes": [code_a]},
+        ]
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", side_effect=sc_names), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=sc_get), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", side_effect=sc_holders), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=sc_set):
+            dry_cnt, _ = mod.import_shortcuts(entries_fp, dry_run=True, online=True)
+            live_cnt, _ = mod.import_shortcuts(entries_fp, dry_run=False, online=True)
+        # Snap Up won Meta+X (reconsidered after Snap Left rejected), Overview trimmed to Meta+A -> 2 updates in both!
+        self.assertEqual(dry_cnt, 2)
+        self.assertEqual(live_cnt, 2)
+        self.assertEqual(sc_live[("kwin", "Plasma Fusion: Snap Up")], [code_x])
+        self.assertEqual(sc_live[("kwin", "Overview")], [code_a])
+
+        # 12. Imported shortcut transfer records preset ownership without claiming pre-existing custom keys.
+        sc_tr = {
+            ("kwin", "Overview"): [vim_tile],
+            ("kwin", "Plasma Fusion: Tile Workspace"): [],
+            ("kwin", "Plasma Fusion: Tile Focus Master"): [vim_master],
+        }
+
+        def tr_names(comp):
+            return [a for c, a in sc_tr if c == comp]
+
+        def tr_get(comp, act, unsupported=None):
+            return list(sc_tr.get((comp, act), []))
+
+        def tr_holders(code):
+            return [(c, a) for (c, a), cs in sc_tr.items() if code in cs]
+
+        def tr_set(comp, act, codes):
+            sc_tr[(comp, act)] = list(codes)
+            return True
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", side_effect=tr_names), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=tr_get), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", side_effect=tr_holders), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=tr_set):
+            mod.write_recorded_tiling_preset("vim", [])
+            mod.import_shortcuts([
+                {"component": "kwin", "action": "Overview", "keys": [], "codes": []},
+                {"component": "kwin", "action": "Plasma Fusion: Tile Workspace", "keys": ["Meta+Shift+Space"], "codes": [vim_tile]},
+                {"component": "kwin", "action": "Plasma Fusion: Tile Focus Master", "keys": ["Meta+Shift+H"], "codes": [vim_master]},
+            ], dry_run=False, online=True, adopted_preset="vim")
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("vim", [act_tile]))
+
+        # 13. Unconfirmed read-back keeps binding recoverable in TilingPresetOwned; --force rejects multi-chord.
+        unc_bindings = {act_tile: [], act_master: []}
+
+        def unc_get(comp, act, unsupported=None):
+            if act == act_master and unsupported is not None:
+                unsupported.append([0x04000058, 0x04000053, 0, 0])
+                return []
+            return list(unc_bindings.get(act, []))
+
+        def unc_busctl(args, expect_json=False, timeout=10):
+            if "setForeignShortcutKeys" in args:
+                unc_bindings[act_tile] = [vim_tile]
+                return True, ""
+            return False, "bus timeout"
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", side_effect=lambda c: [act_tile, act_master] if c == "kwin" else []), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=unc_get), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]):
+            mod.write_recorded_tiling_preset("off", [])
+            force_plan = mod.apply_tiling_preset("vim", dry_run=True, force=True, require_online=True)
+            master_item = next(i for i in force_plan["items"] if i["action"] == act_master)
+            self.assertEqual(master_item["status"], "error")
+            self.assertIn("multi-chord", master_item["error"])
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", side_effect=[([act_tile]), None]), \
+                mock.patch.object(mod, "kga_shortcut_keys", return_value=[]), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]), \
+                mock.patch.object(mod, "run_busctl", side_effect=unc_busctl):
+            mod.write_recorded_tiling_preset("off", [])
+            unc_plan = mod.apply_tiling_preset("vim", require_online=True)
+            self.assertTrue(unc_plan["errors"])
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("vim", [act_tile]))
+        # Once read-back recovers, an ordinary clear removes the unconfirmed binding and ownership record.
+        def unc_clear_set(comp, act, codes, verify=True):
+            unc_bindings[act] = list(codes)
+            return True
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=[act_tile]), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: list(unc_bindings.get(a, []))), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=unc_clear_set):
+            clr_plan = mod.apply_tiling_preset("off", require_online=True)
+            self.assertFalse(clr_plan["errors"])
+            self.assertEqual(unc_bindings[act_tile], [])
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("off", None))
+
+        # 14. _set_widget_shortcut rejects mismatched returned key; _apply_widget_shortcuts reports failure;
+        #     _plasmashell_eval_dbus_socket catches EOFError cleanly; offline glass=1 (Reduced) writes panelOpacity=1.
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "plasmashell_eval", return_value=(True, '{"found": true, "key": ""}')), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]):
+            self.assertFalse(mod._set_widget_shortcut(42, "Meta+W"))
+            wnotes = mod._apply_widget_shortcuts([{"id": 42, "type": "org.plasmafusion.quicksettings", "key": "Meta+W"}])
+            self.assertTrue(any("could not be assigned" in n for n in wnotes), wnotes)
+
+        with mock.patch.dict(os.environ, dict(env_patch, DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent.sock"), clear=True), \
+                mock.patch.object(mod.socket, "socket") as mock_sock_cls:
+            sock_inst = mock_sock_cls.return_value.__enter__.return_value
+            sock_inst.recv.side_effect = [b"O", b"K", b" ", b"1", b"\r", b"\n"]
+            with mock.patch.object(mod, "_dbus_read_reply", side_effect=EOFError("bus closed")):
+                ok_eof, msg_eof = mod._plasmashell_eval_dbus_socket("print(1);")
+            self.assertFalse(ok_eof)
+            self.assertIn("bus closed", msg_eof)
+
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][3]\nplugin=org.plasmafusion.appname\n\n"
+                "[Containments][5]\nlocation=4\nplugin=org.kde.panel\n\n"
+                "[Containments][5][Applets][6]\nplugin=org.plasmafusion.dock\n"
+            )
+        if os.path.exists(os.path.join(cfg, "plasmashellrc")):
+            os.unlink(os.path.join(cfg, "plasmashellrc"))
+        red_imp = os.path.join(self.tmp, "reduced-glass.json")
+        with open(red_imp, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"glass": 1}}, f)
+        res = _run_cli(self.pkg, self.env, "import", red_imp, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with mock.patch.dict(os.environ, env_patch, clear=True):
+            ps_red = mod.read_kconfig_file("plasmashellrc")
+        self.assertEqual(ps_red.get(("PlasmaViews][Panel 2", "panelOpacity")), "1")
+        self.assertEqual(ps_red.get(("PlasmaViews][Panel 5", "panelOpacity")), "1")
+
+        # 15. Legacy v1 layout snippet extraction, QS backup file kept on 0-widget restore,
+        #     and shortcut multi-chord replacement skip + empty-original Pass 2 rollback.
+        v1_layout = {
+            "version": 1,
+            "panels": [{"widgets": [{
+                "type": "org.plasmafusion.quicksettings",
+                "config": [{"group": ["General"], "keys": {
+                    "sharedRevision": "5",
+                    "lastVpnConnection": "corp-vpn",
+                    "clipboardSnippets": json.dumps([{"id": "s1", "title": "V1", "tags": ["work"], "body": "hello"}]),
+                }}],
+            }]}],
+        }
+        v1_sn = mod.extract_legacy_snippets_from_layout(v1_layout)
+        self.assertEqual(len(v1_sn), 1)
+        self.assertEqual(v1_sn[0]["body"], "hello")
+
+        def fake_eval_zero_restore(script):
+            if script == mod._WIDGETS_SCRIPT:
+                return True, '{"ids": [], "widgets": {}}'
+            if script == mod._QS_READ_SCRIPT:
+                return True, '{"found": true, "clipboardSnippets": "[{\\"id\\":\\"k1\\",\\"body\\":\\"keep\\"}]"}'
+            if 'PHASE = "remove"' in script:
+                return True, '{"removed": 1}'
+            if 'PHASE = "add"' in script:
+                return True, '{"panels": 1, "notInstalled": [], "leftOut": 0, "keys": []}'
+            return True, "0"
+
+        state_home = os.path.join(self.tmp, "state-home")
+        with mock.patch.dict(os.environ, dict(env_patch, XDG_STATE_HOME=state_home), clear=True), \
+                mock.patch.object(mod, "plasmashell_eval", side_effect=fake_eval_zero_restore), \
+                mock.patch.object(mod, "find_layout_script", return_value=os.path.join(lnf_layouts, "import-layout.js")), \
+                mock.patch.object(mod.time, "sleep"):
+            ok_zr, notes_zr = mod.import_layout(sample_layout, online=True)
+        self.assertTrue(ok_zr)
+        state_pf = os.path.join(state_home, "plasma-fusion")
+        backups1 = sorted(f for f in os.listdir(state_pf) if f.startswith("quicksettings-backup-") and f.endswith(".json"))
+        self.assertEqual(len(backups1), 1)
+        backup_file1 = os.path.join(state_pf, backups1[0])
+        self.assertEqual(os.stat(backup_file1).st_mode & 0o777, 0o600)
+        self.assertTrue(any("backup kept" in n for n in notes_zr), notes_zr)
+        # A second import creates a distinct backup without overwriting the first, and retains it after restore.
+        def fake_eval_ok_restore(script):
+            if script == mod._WIDGETS_SCRIPT:
+                return True, '{"ids": [], "widgets": {}}'
+            if script == mod._QS_READ_SCRIPT:
+                return True, '{"found": true, "clipboardSnippets": "[{\\"id\\":\\"k2\\",\\"body\\":\\"keep2\\"}]"}'
+            if 'PHASE = "remove"' in script:
+                return True, '{"removed": 1}'
+            if 'PHASE = "add"' in script:
+                return True, '{"panels": 1, "notInstalled": [], "leftOut": 0, "keys": []}'
+            return True, "1"
+
+        with mock.patch.dict(os.environ, dict(env_patch, XDG_STATE_HOME=state_home), clear=True), \
+                mock.patch.object(mod, "plasmashell_eval", side_effect=fake_eval_ok_restore), \
+                mock.patch.object(mod, "find_layout_script", return_value=os.path.join(lnf_layouts, "import-layout.js")), \
+                mock.patch.object(mod.time, "sleep"):
+            ok_r2, notes_r2 = mod.import_layout(sample_layout, online=True)
+        self.assertTrue(ok_r2)
+        backups2 = sorted(f for f in os.listdir(state_pf) if f.startswith("quicksettings-backup-") and f.endswith(".json"))
+        self.assertEqual(len(backups2), 2)
+        self.assertTrue(os.path.exists(backup_file1))
+        self.assertTrue(any("recovery backup" in n for n in notes_r2), notes_r2)
+
+        rb_calls = []
+        rb_fail_once = [True]
+
+        def rb_get(comp, act, unsupported=None):
+            if act == "Plasma Fusion: Snap Up" and unsupported is not None:
+                unsupported.append([0x04000058, 0x04000053, 0, 0])
+                return []
+            return []
+
+        def rb_set(comp, act, codes):
+            rb_calls.append((act, list(codes)))
+            if act == "Overview" and codes == [code_b] and rb_fail_once[0]:
+                rb_fail_once[0] = False
+                return False
+            return True
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=["Overview", "Plasma Fusion: Snap Up"]), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=rb_get), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=rb_set):
+            _cnt, rb_notes = mod.import_shortcuts([
+                {"component": "kwin", "action": "Plasma Fusion: Snap Up", "keys": ["Meta+X"], "codes": [code_x]},
+                {"component": "kwin", "action": "Overview", "keys": ["Meta+B"], "codes": [code_b]},
+            ], dry_run=False, online=True)
+        self.assertTrue(any("multi-chord binding kept" in n for n in rb_notes), rb_notes)
+        self.assertEqual(rb_calls, [("Overview", [code_b]), ("Overview", [])])
+
+        # 16. Exporting more than APP_PAIRS_MAX (64) valid app pairs fails explicitly instead of truncating.
+        many_data = os.path.join(self.tmp, "many-pairs-data")
+        many_apps = os.path.join(many_data, "applications")
+        os.makedirs(many_apps, exist_ok=True)
+        for i in range(64):
+            with open(os.path.join(many_apps, f"org.plasmafusion.pair-{i:012d}.desktop"), "w", encoding="utf-8") as f:
+                f.write(
+                    "[Desktop Entry]\nType=Application\nName=Pair\n"
+                    f"X-PlasmaFusion-PairLeft=org.kde.app{i}.desktop\n"
+                    "X-PlasmaFusion-PairRight=org.kde.dolphin.desktop\n"
+                    "X-PlasmaFusion-PairShare=0.5\n"
+                )
+        # 64 valid + 1 invalid/non-pair file succeeds cleanly.
+        with open(os.path.join(many_apps, "org.plasmafusion.pair-invalid00001.desktop"), "w", encoding="utf-8") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=Incomplete\n")
+        many_env = dict(env_patch, XDG_DATA_HOME=many_data)
+        with mock.patch.dict(os.environ, many_env, clear=True):
+            self.assertEqual(len(mod.export_app_pairs()), 64)
+        # Adding a 65th valid pair triggers an explicit export error.
+        with open(os.path.join(many_apps, "org.plasmafusion.pair-000000000064.desktop"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Desktop Entry]\nType=Application\nName=Pair65\n"
+                "X-PlasmaFusion-PairLeft=org.kde.app64.desktop\n"
+                "X-PlasmaFusion-PairRight=org.kde.dolphin.desktop\n"
+                "X-PlasmaFusion-PairShare=0.5\n"
+            )
+        with mock.patch.dict(os.environ, many_env, clear=True):
+            with self.assertRaises(ValueError):
+                mod.export_app_pairs()
+        res = _run_cli(self.pkg, many_env, "export", os.path.join(self.tmp, "too-many.json"), "--no-layout")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("more than 64 saved app pairs", res.stderr.decode())
+
+        # 17. Online layout snapshot failure aborts ordinary export without overwriting existing backup,
+        #     while offline omission and explicit --no-layout continue to work as intended.
+        import contextlib
+        import io
+
+        existing_backup = os.path.join(self.tmp, "existing-backup.json")
+        sentinel = '{"sentinel": "preserve-existing-backup"}\n'
+        with open(existing_backup, "w", encoding="utf-8") as f:
+            f.write(sentinel)
+        err_buf = io.StringIO()
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "plasmashell_available", return_value=True), \
+                mock.patch.object(mod, "kga_available", return_value=False), \
+                mock.patch.object(mod, "export_settings", return_value={"style": 1}), \
+                mock.patch.object(mod, "export_layout", return_value=(None, "panels could not be read: dbus timeout")), \
+                mock.patch.object(mod, "export_quick_settings_and_snippets", return_value=(None, None)), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(err_buf):
+            rc_fail = mod.cmd_export([existing_backup])
+        self.assertEqual(rc_fail, 1)
+        self.assertIn("cannot export layout: panels could not be read: dbus timeout", err_buf.getvalue())
+        with open(existing_backup, encoding="utf-8") as f:
+            self.assertEqual(f.read(), sentinel)
+
+        no_layout_out = os.path.join(self.tmp, "online-no-layout.json")
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "plasmashell_available", return_value=True), \
+                mock.patch.object(mod, "kga_available", return_value=False), \
+                mock.patch.object(mod, "export_settings", return_value={"style": 1}), \
+                mock.patch.object(mod, "export_layout", side_effect=AssertionError("should not be called")), \
+                mock.patch.object(mod, "export_quick_settings_and_snippets", return_value=(None, None)), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            rc_nl = mod.cmd_export([no_layout_out, "--no-layout"])
+        self.assertEqual(rc_nl, 0)
+        with open(no_layout_out, encoding="utf-8") as f:
+            nl_doc = json.load(f)
+        self.assertNotIn("layout", nl_doc)
+
+        offline_out = os.path.join(self.tmp, "offline-default.json")
+        offline_err = io.StringIO()
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "plasmashell_available", return_value=False), \
+                mock.patch.object(mod, "kga_available", return_value=False), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(offline_err):
+            rc_off = mod.cmd_export([offline_out])
+        self.assertEqual(rc_off, 0)
+        self.assertIn("panel layout omitted", offline_err.getvalue())
+        with open(offline_out, encoding="utf-8") as f:
+            off_doc = json.load(f)
+        self.assertNotIn("layout", off_doc)
+        self.assertIn("settings", off_doc)
+
+        offline_lay_out = os.path.join(self.tmp, "offline-layout-explicit.json")
+        offline_lay_err = io.StringIO()
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "plasmashell_available", return_value=False), \
+                mock.patch.object(mod, "kga_available", return_value=False), \
+                contextlib.redirect_stderr(offline_lay_err):
+            rc_off_lay = mod.cmd_export([offline_lay_out, "--section", "layout"])
+        self.assertEqual(rc_off_lay, 1)
+        self.assertFalse(os.path.exists(offline_lay_out))
+
+        # 18. Regression coverage for: individual shortcut read warning, forced multi-chord abort,
+        #     Off->Vim & mismatch preset rollback, Phase-B claimant reconsideration, Pass-2 dependent
+        #     transfer group rollback, Pass-1 subset preset ownership, explicit empty v1 snippet list,
+        #     and offline v1 skipped layout not mutating local snippets.
+        exp_warn = []
+        with mock.patch.object(mod, "kga_component_shortcut_names", side_effect=lambda c: ["Overview", "Plasma Fusion: Snap Left"] if c == "kwin" else []), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: None if a == "Overview" else []):
+            sc_out = mod.export_shortcuts(online=True, warnings=exp_warn)
+        self.assertEqual([e["action"] for e in sc_out], ["Plasma Fusion: Snap Left"])
+        self.assertEqual(sc_out[0]["keys"], [])
+        self.assertTrue(any("Overview" in w for w in exp_warn), exp_warn)
+
+        # Forced preset switch aborts before writing any binding when preflight sees a multi-chord shortcut.
+        force_writes = []
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=[act_tile, act_master]), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: (
+                    (unsupported.append([0x04000058, 0x04000053, 0, 0]) or []) if (a == act_tile and unsupported is not None) else [vim_master]
+                )), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=lambda c, a, k, verify=True: force_writes.append((a, k)) or True):
+            mod.write_recorded_tiling_preset("vim", [act_master])
+            fplan = mod.apply_tiling_preset("arrows", force=True, require_online=True)
+            self.assertTrue(fplan["errors"])
+            self.assertEqual(force_writes, [])
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("vim", [act_master]))
+
+        # Off -> Vim: refused bind on second action rolls back first action to [] and keeps preset=off.
+        off_state = {act_tile: [], act_master: []}
+
+        def off_busctl(args, expect_json=False, timeout=10):
+            if "setForeignShortcutKeys" in args:
+                act = args[args.index("kwin") + 1]
+                cnt = int(args[args.index("kwin") + 4])
+                codes = [int(args[args.index("kwin") + 6 + 5 * k]) for k in range(cnt)]
+                if act == act_master and codes:
+                    return False, "refused"
+                off_state[act] = codes
+                return True, ""
+            return False, "unexpected"
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=[act_tile, act_master]), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: list(off_state[a])), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]), \
+                mock.patch.object(mod, "run_busctl", side_effect=off_busctl):
+            mod.write_recorded_tiling_preset("off", [])
+            ov_plan = mod.apply_tiling_preset("vim", require_online=True)
+            self.assertTrue(ov_plan["errors"])
+            self.assertEqual(off_state[act_tile], [])
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("off", None))
+
+        # Vim -> Arrows: setter accepts bind for act_master but drops key to [] (mismatch); rollback restores vim_master!
+        mm_state = {act_tile: [vim_tile], act_master: [vim_master]}
+        mm_dropped_once = [False]
+
+        def mm_busctl(args, expect_json=False, timeout=10):
+            if "setForeignShortcutKeys" in args:
+                act = args[args.index("kwin") + 1]
+                cnt = int(args[args.index("kwin") + 4])
+                codes = [int(args[args.index("kwin") + 6 + 5 * k]) for k in range(cnt)]
+                if act == act_master and codes and not mm_dropped_once[0]:
+                    mm_dropped_once[0] = True
+                    mm_state[act] = []
+                    return True, ""
+                mm_state[act] = codes
+                return True, ""
+            return False, "unexpected"
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=[act_tile, act_master]), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: list(mm_state[a])), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]), \
+                mock.patch.object(mod, "run_busctl", side_effect=mm_busctl):
+            mod.write_recorded_tiling_preset("vim", [act_tile, act_master])
+            mm_plan = mod.apply_tiling_preset("arrows", require_online=True)
+            self.assertTrue(mm_plan["errors"])
+            self.assertEqual(mm_state[act_tile], [vim_tile])
+            self.assertEqual(mm_state[act_master], [vim_master])
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("vim", [act_master, act_tile]))
+
+        # Phase B claimant reconsideration: Overview requests [X, Y] while Snap Left holds [Y] and requests [X].
+        # Overview cannot succeed without Snap Left, so Snap Left must be allowed to take [X]!
+        code_y = mod.parse_key_sequence("Meta+Y")
+        pb_state = {"Overview": [], "Plasma Fusion: Snap Left": [code_y]}
+
+        def pb_holders(code):
+            return [("kwin", a) for a, ks in pb_state.items() if code in ks]
+
+        def pb_set(comp, act, codes, verify=True):
+            pb_state[act] = list(codes)
+            return True
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=list(pb_state.keys())), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: list(pb_state[a])), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", side_effect=pb_holders), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=pb_set):
+            pb_cnt, _pb_notes = mod.import_shortcuts([
+                {"component": "kwin", "action": "Overview", "keys": ["Meta+X", "Meta+Y"], "codes": [code_x, code_y]},
+                {"component": "kwin", "action": "Plasma Fusion: Snap Left", "keys": ["Meta+X"], "codes": [code_x]},
+            ], dry_run=False, online=True)
+        self.assertEqual(pb_cnt, 1)
+        self.assertEqual(pb_state["Plasma Fusion: Snap Left"], [code_x])
+        self.assertEqual(pb_state["Overview"], [])
+
+        # Dependent Pass-2 group rollback: A holds X, B->X succeeds, then A->Y hits live conflict.
+        # B must be undone before A restores X; unrelated C->Z stays applied.
+        code_z = mod.parse_key_sequence("Meta+Z")
+        dep_state = {
+            "Overview": [],
+            "Plasma Fusion: Snap Left": [code_x],
+            "Plasma Fusion: Snap Right": [],
+        }
+        dep_log = []
+        live_y_taken = [False]
+
+        def dep_holders(code):
+            out = [("kwin", a) for a, ks in dep_state.items() if code in ks]
+            if code == code_y and live_y_taken[0]:
+                out.append(("org.external.app", "StoleY"))
+            return out
+
+        def dep_set(comp, act, codes, verify=True):
+            dep_log.append((act, list(codes)))
+            dep_state[act] = list(codes)
+            if act == "Overview" and codes == [code_x]:
+                live_y_taken[0] = True
+            return True
+
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=list(dep_state.keys())), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: list(dep_state[a])), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", side_effect=dep_holders), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=dep_set):
+            dep_cnt, _dep_notes = mod.import_shortcuts([
+                {"component": "kwin", "action": "Overview", "keys": ["Meta+X"], "codes": [code_x]},
+                {"component": "kwin", "action": "Plasma Fusion: Snap Right", "keys": ["Meta+Z"], "codes": [code_z]},
+                {"component": "kwin", "action": "Plasma Fusion: Snap Left", "keys": ["Meta+Y"], "codes": [code_y]},
+            ], dry_run=False, online=True)
+        self.assertEqual(dep_cnt, 1)
+        self.assertEqual(dep_state["Overview"], [])
+        self.assertEqual(dep_state["Plasma Fusion: Snap Left"], [code_x])
+        self.assertEqual(dep_state["Plasma Fusion: Snap Right"], [code_z])
+        self.assertLess(dep_log.index(("Overview", [])), dep_log.index(("Plasma Fusion: Snap Left", [code_x])))
+
+        # Pass-1 subset update records preset ownership when narrowing [vim_tile, Meta+F9] -> [vim_tile].
+        code_f9 = mod.parse_key_sequence("Meta+F9")
+        p1_state = {act_tile: [vim_tile, code_f9]}
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "kga_available", return_value=True), \
+                mock.patch.object(mod, "kga_component_shortcut_names", return_value=[act_tile]), \
+                mock.patch.object(mod, "kga_shortcut_keys", side_effect=lambda c, a, unsupported=None: list(p1_state[a])), \
+                mock.patch.object(mod, "kga_global_shortcuts_by_key", return_value=[]), \
+                mock.patch.object(mod, "kga_set_foreign_shortcut_keys", side_effect=lambda c, a, k, verify=True: p1_state.__setitem__(a, list(k)) or True):
+            mod.write_recorded_tiling_preset("vim", [])
+            p1_cnt, _p1_notes = mod.import_shortcuts([
+                {"component": "kwin", "action": act_tile, "keys": ["Meta+Shift+Space"], "codes": [vim_tile]},
+            ], dry_run=False, online=True, adopted_preset="vim")
+            self.assertEqual(p1_cnt, 1)
+            self.assertEqual(p1_state[act_tile], [vim_tile])
+            self.assertEqual(mod.read_recorded_tiling_preset(), ("vim", [act_tile]))
+
+        # Legacy v1 snippet extraction: explicit "[]" -> [], missing/invalid -> None;
+        # offline v1 import with skipped layout must NOT overwrite local Quick Settings snippets.
+        v1_empty_lay = {
+            "version": 1,
+            "panels": [{"widgets": [{
+                "type": "org.plasmafusion.quicksettings",
+                "config": [{"group": ["General"], "keys": {"clipboardSnippets": "[]"}}],
+            }]}],
+        }
+        v1_bad_lay = {
+            "version": 1,
+            "panels": [{"widgets": [{
+                "type": "org.plasmafusion.quicksettings",
+                "config": [{"group": ["General"], "keys": {"clipboardSnippets": "not-json"}}],
+            }]}],
+        }
+        self.assertEqual(mod.extract_legacy_snippets_from_layout(v1_empty_lay), [])
+        self.assertIsNone(mod.extract_legacy_snippets_from_layout(v1_bad_lay))
+        self.assertIsNone(mod.extract_legacy_snippets_from_layout({"version": 1, "panels": []}))
+
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][4]\nplugin=org.plasmafusion.quicksettings\n\n"
+                "[Containments][2][Applets][4][Configuration][General]\n"
+                'clipboardSnippets=[{"id":"local1","title":"Local","tags":[],"body":"keep-me"}]\n'
+            )
+        v1_skip_file = os.path.join(self.tmp, "v1-offline-skip.json")
+        with open(v1_skip_file, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 1,
+                "settings": {"glass": 0},
+                "layout": {
+                    "version": 1,
+                    "panels": [{
+                        "screen": 0, "location": "top", "height": 34, "floating": False, "floatingApplets": False,
+                        "lengthMode": "fill", "alignment": "center", "hiding": "none", "opacity": "adaptive",
+                        "config": [],
+                        "widgets": [{
+                            "type": "org.plasmafusion.quicksettings", "shortcut": "",
+                            "config": [{"group": ["General"], "keys": {
+                                "clipboardSnippets": json.dumps([{"id": "rem1", "title": "Remote", "tags": [], "body": "clobber"}]),
+                            }}],
+                        }],
+                    }],
+                },
+            }, f)
+        res_v1_off = _run_cli(self.pkg, self.env, "import", v1_skip_file)
+        self.assertEqual(res_v1_off.returncode, 0, res_v1_off.stderr.decode())
+        self.assertIn("layout: skipped", res_v1_off.stdout.decode())
+        with mock.patch.dict(os.environ, env_patch, clear=True):
+            _qs_after, sn_after = mod.export_quick_settings_and_snippets(online=False)
+        self.assertEqual([s["body"] for s in sn_after], ["keep-me"])
+
+        # 19. Disabling everyDock or everyScreen offline is skipped (preserving plasmafusionrc) when
+        #     persisted appletsrc has generated secondary copies / screen-filter state or extra top bars,
+        #     but still applies cleanly on a single-dock / single-topbar offline desktop.
+        with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+            f.write("[Dock]\nEveryScreen=true\n\n[TopBar]\nEveryScreen=true\n")
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlastScreen=0\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][3]\nplugin=org.plasmafusion.appname\n\n"
+                "[Containments][4]\nlastScreen=1\nplugin=org.kde.panel\n\n"
+                "[Containments][4][Applets][5]\nplugin=org.plasmafusion.appname\n\n"
+                "[Containments][6]\nlastScreen=0\nplugin=org.kde.panel\n\n"
+                "[Containments][6][Applets][7]\nplugin=org.plasmafusion.dock\n\n"
+                "[Containments][6][Applets][7][Configuration][General]\nshowOnlyCurrentScreen=true\n\n"
+                "[Containments][6][Applets][7][Configuration][PlasmaFusion]\nonlyCurrentScreenBefore=false\n\n"
+                "[Containments][8]\nlastScreen=1\nplugin=org.kde.panel\n\n"
+                "[Containments][8][PlasmaFusion]\neveryScreenCopy=true\n\n"
+                "[Containments][8][Applets][9]\nplugin=org.plasmafusion.dock\n\n"
+                "[Containments][8][Applets][9][Configuration][PlasmaFusion]\neveryScreenCopy=true\n"
+            )
+        with mock.patch.dict(os.environ, env_patch, clear=True):
+            dry_ed_ap, dry_ed_nt, dry_ed_notes = mod.import_settings_section({"everyDock": False}, dry_run=True, online=False)
+            self.assertEqual((dry_ed_ap, dry_ed_nt), (0, 0))
+            self.assertTrue(any("everyDock=false" in n for n in dry_ed_notes), dry_ed_notes)
+
+            ed_ap, ed_nt, ed_notes = mod.import_settings_section({"everyDock": False}, dry_run=False, online=False)
+            self.assertEqual((ed_ap, ed_nt), (0, 0))
+            self.assertTrue(any("everyDock=false" in n for n in ed_notes), ed_notes)
+
+            es_ap, es_nt, es_notes = mod.import_settings_section({"everyScreen": False}, dry_run=False, online=False)
+            self.assertEqual((es_ap, es_nt), (0, 0))
+            self.assertTrue(any("everyScreen=false" in n for n in es_notes), es_notes)
+
+            pf_still = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(pf_still.get(("Dock", "EveryScreen")), "true")
+            self.assertEqual(pf_still.get(("TopBar", "EveryScreen")), "true")
+
+        # Single-dock / single-topbar offline desktop applies everyDock=false and everyScreen=false cleanly.
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlastScreen=0\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][3]\nplugin=org.plasmafusion.appname\n\n"
+                "[Containments][6]\nlastScreen=0\nplugin=org.kde.panel\n\n"
+                "[Containments][6][Applets][7]\nplugin=org.plasmafusion.dock\n"
+            )
+        with mock.patch.dict(os.environ, env_patch, clear=True):
+            ok_ap, ok_nt, ok_notes = mod.import_settings_section({"everyDock": False, "everyScreen": False}, dry_run=False, online=False)
+            self.assertEqual((ok_ap, ok_nt, ok_notes), (2, 0, []))
+            pf_done = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(pf_done.get(("Dock", "EveryScreen")), "false")
+            self.assertEqual(pf_done.get(("TopBar", "EveryScreen")), "false")
+
+
+@unittest.skipUnless(
+    all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),
+    "requires dbus-run-session, busctl, and node",
+)
+class OnlineSessionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="pf-profile-io-on-")
+        self.pkg = _build_fake_pkg(self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _run_on_private_bus(self, layout_obj, kga_state_obj, script_body):
+        layout_path = os.path.join(self.tmp, "layout.json")
+        kga_path = os.path.join(self.tmp, "kga.json")
+        calls_path = os.path.join(self.tmp, "calls.log")
+        mock_out = os.path.join(self.tmp, "mock.out")
+        with open(layout_path, "w", encoding="utf-8") as f:
+            json.dump(layout_obj, f)
+        with open(kga_path, "w", encoding="utf-8") as f:
+            json.dump(kga_state_obj, f)
+
+        runner = os.path.join(self.tmp, "runner.sh")
+        with open(runner, "w", encoding="utf-8") as f:
+            f.write(
+                "#!/bin/bash\nset -euo pipefail\n"
+                f'python3 "{MOCK_SESSION}" --address "$DBUS_SESSION_BUS_ADDRESS" '
+                f'--layout "{layout_path}" --log "{calls_path}" --node "$(command -v node)" '
+                f'--kglobalaccel --kglobalaccel-state "{kga_path}" >"{mock_out}" 2>&1 &\n'
+                "MOCK_PID=$!\n"
+                'trap "kill $MOCK_PID 2>/dev/null || true; wait $MOCK_PID 2>/dev/null || true" EXIT\n'
+                f'for _ in $(seq 200); do grep -q ready "{mock_out}" 2>/dev/null && break; sleep 0.05; done\n'
+                f'grep -q ready "{mock_out}" || {{ cat "{mock_out}" >&2; exit 1; }}\n'
+                + script_body
+            )
+        os.chmod(runner, 0o755)
+        env = _base_env(self.tmp, self.pkg, bus_addr=None)
+        rt = os.path.join(self.tmp, "runtime")
+        os.makedirs(rt, mode=0o700, exist_ok=True)
+        env["XDG_RUNTIME_DIR"] = rt
+        proc = subprocess.run(
+            ["dbus-run-session", f"--config-file={SESSION_BUS_CONF}", "--", "bash", runner],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return proc, layout_path, kga_path, calls_path
+
+    def test_online_tiling_presets_full_lifecycle(self):
+        layout = {
+            "knownWidgetTypes": ["org.plasmafusion.appname", "org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
+            "desktops": [{"id": 1, "widgets": []}],
+            "panels": [
+                {"id": 2, "location": "top", "widgets": [
+                    {"id": 3, "type": "org.plasmafusion.appname", "config": {}},
+                    {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"sharedRevision": 1}},
+                ]},
+            ],
+        }
+        kga = {
+            "components": {
+                "kwin": {
+                    "Plasma Fusion: Tile Workspace": [],
+                    "Plasma Fusion: Use Master/Stack Layout": [],
+                    "Plasma Fusion: Use Dwindle Layout": [],
+                    "Plasma Fusion: Toggle Master Column Width": [],
+                    "Plasma Fusion: Promote Window to Master": [],
+                    "Plasma Fusion: Tile Focus Master": [],
+                    "Plasma Fusion: Tile Focus Next": [],
+                    "Plasma Fusion: Tile Focus Previous": [],
+                },
+                "org.example.app": {
+                    # Hold Meta+Alt+M (0x1800004D) to test conflict detection on arrows preset.
+                    "ExternalAction": [[0x1800004D, 0, 0, 0]],
+                },
+            }
+        }
+        cli_bin = os.path.join(self.pkg, "bin", "plasma-fusion")
+        body = f"""
+bash "{cli_bin}" tiling-shortcuts check vim
+bash "{cli_bin}" tiling-shortcuts apply vim --dry-run
+test ! -e "$XDG_CONFIG_HOME/plasmafusionrc"
+bash "{cli_bin}" tiling-shortcuts apply vim
+bash "{cli_bin}" tiling-shortcuts status
+# Conflict check on arrows must exit 1 and name org.example.app / ExternalAction.
+rc=0
+out=$(bash "{cli_bin}" tiling-shortcuts check arrows) || rc=$?
+test "$rc" = 1
+grep -qF "org.example.app / ExternalAction" <<<"$out"
+# Customize Tile Workspace to Meta+F9 (0x11000038), then switch vim -> arrows.
+busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel \
+  setForeignShortcutKeys "asa(ai)" 4 kwin "Plasma Fusion: Tile Workspace" "" "" 1 4 285212728 0 0 0
+bash "{cli_bin}" tiling-shortcuts apply arrows
+# Clear preset-owned only (keeps Meta+F9).
+bash "{cli_bin}" tiling-shortcuts clear
+"""
+        proc, _lay, kga_path, calls_path = self._run_on_private_bus(layout, kga, body)
+        self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        with open(calls_path, encoding="utf-8") as f:
+            calls_text = f.read()
+        self.assertNotIn("ShortKeySeq", calls_text)
+        with open(kga_path, encoding="utf-8") as f:
+            state = json.load(f)
+        # User custom Meta+F9 preserved; external holder untouched; preset-owned keys cleared.
+        self.assertEqual(state["components"]["kwin"]["Plasma Fusion: Tile Workspace"], [[0x11000038, 0, 0, 0]])
+        self.assertEqual(state["components"]["org.example.app"]["ExternalAction"], [[0x1800004D, 0, 0, 0]])
+        self.assertEqual(state["components"]["kwin"]["Plasma Fusion: Toggle Master Column Width"], [])
+
+    def test_online_tiling_force_and_clear_all_and_unregistered(self):
+        layout = {"knownWidgetTypes": [], "desktops": [], "panels": []}
+        # Only 6 actions registered (actions 4 & 5 absent), action 1 has custom binding Meta+F9.
+        kga = {
+            "components": {
+                "kwin": {
+                    "Plasma Fusion: Tile Workspace": [[0x11000038, 0, 0, 0]],
+                    "Plasma Fusion: Use Master/Stack Layout": [],
+                    "Plasma Fusion: Use Dwindle Layout": [],
+                    "Plasma Fusion: Tile Focus Master": [],
+                    "Plasma Fusion: Tile Focus Next": [],
+                    "Plasma Fusion: Tile Focus Previous": [],
+                }
+            }
+        }
+        cli_bin = os.path.join(self.pkg, "bin", "plasma-fusion")
+        body = f"""
+bash "{cli_bin}" tiling-shortcuts apply vim --force
+# Verify --force actually overwrote custom Meta+F9 with Meta+Shift+Space (0x12000020) BEFORE clearing.
+python3 - "{os.path.join(self.tmp, 'kga.json')}" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+assert s["components"]["kwin"]["Plasma Fusion: Tile Workspace"] == [[0x12000020, 0, 0, 0]], s
+PY
+bash "{cli_bin}" tiling-shortcuts clear --all
+"""
+        proc, _lay, kga_path, _calls = self._run_on_private_bus(layout, kga, body)
+        self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("not registered", proc.stdout)
+        with open(kga_path, encoding="utf-8") as f:
+            state = json.load(f)
+        for act, seqs in state["components"]["kwin"].items():
+            self.assertEqual(seqs, [], f"expected {act} cleared")
+
+    def test_online_export_import_full_v2_and_quicksettings_sync(self):
+        layout = {
+            "knownWidgetTypes": ["org.plasmafusion.appname", "org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
+            "screens": 2,
+            "desktops": [{"id": 1, "widgets": []}],
+            "panels": [
+                {"id": 2, "screen": 0, "location": "top", "height": 34, "floating": False,
+                 "lengthMode": "fill", "alignment": "center", "hiding": "none", "opacity": "adaptive",
+                 "widgets": [
+                     {"id": 3, "type": "org.plasmafusion.appname", "config": {}},
+                     {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": {
+                         "sharedRevision": "12",
+                         "tileOrder": "wifi,vpn,bluetooth",
+                         "hiddenTiles": "osk",
+                         "addedTiles": "hotspot",
+                         "popupWidth": "448",
+                         "clipboardSnippets": json.dumps([{"id": "sn1", "title": "T", "tags": ["a"], "body": "B\u2029C"}]),
+                     }}},
+                 ]},
+                {"id": 20, "screen": 1, "location": "top", "height": 34, "floating": False,
+                 "lengthMode": "fill", "alignment": "center", "hiding": "none", "opacity": "adaptive",
+                 "widgets": [
+                     {"id": 21, "type": "org.plasmafusion.quicksettings", "config": {"General": {"sharedRevision": "1"}}},
+                 ]},
+            ],
+        }
+        kga = {
+            "components": {
+                "kwin": {
+                    "Plasma Fusion: Snap Left": [[0x11000012, 0, 0, 0]],
+                    "Plasma Fusion: Snap Right": [[0x11000014, 0, 0, 0]],
+                },
+                "org.plasmafusion.notifications.desktop": {
+                    "_launch": [[0x1000004E, 0, 0, 0]],
+                },
+            }
+        }
+        cli_bin = os.path.join(self.pkg, "bin", "plasma-fusion")
+        exported = os.path.join(self.tmp, "online.json")
+        body = f"""
+bash "{cli_bin}" export "{exported}"
+# Clear shortcuts and reset widget config, then import quickSettings + snippets + shortcuts.
+busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel \
+  setForeignShortcutKeys "asa(ai)" 4 kwin "Plasma Fusion: Snap Left" "" "" 0
+busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel \
+  setForeignShortcutKeys "asa(ai)" 4 org.plasmafusion.notifications.desktop _launch "" "" 0
+bash "{cli_bin}" import "{exported}" --section quick-settings --section snippets --section shortcuts
+"""
+        proc, layout_path, kga_path, calls_path = self._run_on_private_bus(layout, kga, body)
+        self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        with open(calls_path, encoding="utf-8") as f:
+            self.assertNotIn("ShortKeySeq", f.read())
+        with open(exported, encoding="utf-8") as f:
+            doc = json.load(f)
+        self.assertEqual(doc["version"], 2)
+        self.assertIn("layout", doc)
+        self.assertEqual(doc["quickSettings"]["popupWidth"], 448)
+        self.assertEqual(doc["snippets"][0]["body"], "B\u2029C")
+
+        with open(layout_path, encoding="utf-8") as f:
+            lay_after = json.load(f)
+        qs0 = lay_after["panels"][0]["widgets"][1]["config"]["General"]
+        qs1 = lay_after["panels"][1]["widgets"][0]["config"]["General"]
+        self.assertEqual(qs0["tileOrder"], "wifi,vpn,bluetooth")
+        self.assertEqual(qs1["tileOrder"], "wifi,vpn,bluetooth")
+        self.assertEqual(int(qs0["sharedRevision"]), int(qs1["sharedRevision"]))
+        self.assertGreater(int(qs0["sharedRevision"]), 12)
+        self.assertEqual(json.loads(qs1["clipboardSnippets"])[0]["body"], "B\u2029C")
+
+        with open(kga_path, encoding="utf-8") as f:
+            kga_after = json.load(f)
+        self.assertEqual(kga_after["components"]["kwin"]["Plasma Fusion: Snap Left"], [[0x11000012, 0, 0, 0]])
+        self.assertEqual(kga_after["components"]["org.plasmafusion.notifications.desktop"]["_launch"], [[0x1000004E, 0, 0, 0]])
+
+    def test_online_review_regressions_style_topbar_shortcuts_preset_and_pair_remap(self):
+        # 1. Mock plasma-apply-lookandfeel & plasma-apply-colorscheme in pkg/bin.
+        tool_log = os.path.join(self.tmp, "tools.log")
+        lnf_mock = os.path.join(self.pkg, "bin", "plasma-apply-lookandfeel")
+        with open(lnf_mock, "w", encoding="utf-8") as f:
+            f.write(
+                "#!/bin/bash\nset -euo pipefail\n"
+                f'echo "lookandfeel $*" >> "{tool_log}"\n'
+                'theme="${2:-}"\n'
+                'mkdir -p "$XDG_CONFIG_HOME"\n'
+                'python3 - "$XDG_CONFIG_HOME/kdeglobals" "$theme" <<\'PY\'\n'
+                'import sys\n'
+                'path, theme = sys.argv[1], sys.argv[2]\n'
+                'with open(path, "w", encoding="utf-8") as out:\n'
+                '    out.write(f"[KDE]\\nLookAndFeelPackage={theme}\\n\\n[General]\\nAccentColor=1,2,3\\n")\n'
+                'PY\n'
+            )
+        os.chmod(lnf_mock, 0o755)
+        cs_mock = os.path.join(self.pkg, "bin", "plasma-apply-colorscheme")
+        with open(cs_mock, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/bash\necho "colorscheme $*" >> "{tool_log}"\n')
+        os.chmod(cs_mock, 0o755)
+
+        layout = {
+            "knownWidgetTypes": [
+                "org.plasmafusion.appname", "org.kde.plasma.appmenu",
+                "org.plasmafusion.meters", "org.plasmafusion.quicksettings",
+                "org.plasmafusion.dock",
+            ],
+            "screens": 1,
+            "desktops": [{"id": 1, "widgets": []}],
+            "panels": [
+                {"id": 2, "screen": 0, "location": "top", "height": 34, "floating": False,
+                 "lengthMode": "fill", "alignment": "center", "hiding": "none", "opacity": "adaptive",
+                 "widgets": [
+                     {"id": 3, "type": "org.plasmafusion.appname", "config": {}},
+                     {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": {"sharedRevision": "1"}}},
+                 ]},
+            ],
+        }
+        # Pre-bind ALL 8 vim keys manually (non-owned) + test Menu/unsupported/multi-chord + conflict preservation.
+        kga = {
+            "components": {
+                "kwin": {
+                    "Plasma Fusion: Tile Workspace": [[0x12000020, 0, 0, 0]],
+                    "Plasma Fusion: Use Master/Stack Layout": [[0x1800004D, 0, 0, 0]],
+                    "Plasma Fusion: Use Dwindle Layout": [[0x18000044, 0, 0, 0]],
+                    "Plasma Fusion: Toggle Master Column Width": [[0x1C00004C, 0, 0, 0]],
+                    "Plasma Fusion: Promote Window to Master": [[0x13000004, 0, 0, 0]],
+                    "Plasma Fusion: Tile Focus Master": [[0x12000048, 0, 0, 0]],
+                    "Plasma Fusion: Tile Focus Next": [[0x1200004A, 0, 0, 0]],
+                    "Plasma Fusion: Tile Focus Previous": [[0x1200004B, 0, 0, 0]],
+                    "Overview": [[0x10000041, 0, 0, 0]],  # Meta+A
+                    "Plasma Fusion: Snap Left": [[0x11000055, 0, 0, 0]],  # Meta+Menu
+                    "Plasma Fusion: Snap Right": [[0x0100FFFF, 0, 0, 0]],  # unknown Qt key -> omitted
+                    "Plasma Fusion: Snap Up": [[0x04000058, 0x04000053, 0, 0]],  # multi-chord -> omitted
+                },
+                "org.example.other": {
+                    "HoldMetaB": [[0x10000042, 0, 0, 0]],  # Meta+B
+                },
+            }
+        }
+        cli_bin = os.path.join(self.pkg, "bin", "plasma-fusion")
+        style_profile = os.path.join(self.tmp, "style-topbar.json")
+        with open(style_profile, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {
+                    "style": 0,
+                    "accentMode": 1,
+                    "accentColor": "#123456",
+                    "globalMenu": True,
+                    "systemMeters": True,
+                },
+                "shortcuts": [
+                    {"component": "kwin", "action": "Overview", "keys": ["Meta+B"]},
+                ],
+            }, f)
+        topbar_off_profile = os.path.join(self.tmp, "topbar-off.json")
+        with open(topbar_off_profile, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"globalMenu": False, "systemMeters": False},
+            }, f)
+        exp_sc = os.path.join(self.tmp, "exp-sc.json")
+        exp_err = os.path.join(self.tmp, "exp-sc.err")
+        remap_profile = os.path.join(self.tmp, "remap.json")
+        remap_got = os.path.join(self.tmp, "remap-got.json")
+        with open(remap_profile, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "appPairs": [{
+                    "id": "org.plasmafusion.pair-src999.desktop",
+                    "left": "org.kde.dolphin.desktop",
+                    "right": "org.kde.konsole.desktop",
+                    "share": 0.5,
+                }],
+                "layout": {
+                    "version": 1,
+                    "panels": [{
+                        "screen": 0, "location": "bottom", "height": 72, "floating": True,
+                        "floatingApplets": False, "lengthMode": "fit", "alignment": "center",
+                        "hiding": "dodgewindows", "opacity": "translucent", "config": [],
+                        "widgets": [{
+                            "type": "org.plasmafusion.dock",
+                            "shortcut": "",
+                            "config": [{
+                                "group": ["General"],
+                                "keys": {"launchers": "applications:org.kde.dolphin.desktop,applications:org.plasmafusion.pair-src999.desktop"},
+                            }],
+                        }],
+                    }],
+                },
+            }, f)
+        # Override import-layout.js in fake pkg to record the remapped LAYOUT it received.
+        lnf_layouts = os.path.join(self.pkg, "share", "plasma", "look-and-feel", "org.plasmafusion.dark.desktop", "contents", "layouts")
+        with open(os.path.join(lnf_layouts, "import-layout.js"), "w", encoding="utf-8") as f:
+            f.write(
+                'if (PHASE === "remove") { print(JSON.stringify({ removed: panels().length })); }\n'
+                'else { print(JSON.stringify({ panels: LAYOUT.panels.length, widgets: 1, screens: screenCount, '
+                'notInstalled: [], leftOut: 0, keys: [], '
+                'seenLaunchers: LAYOUT.panels[0].widgets[0].config[0].keys.launchers })); }\n'
+            )
+
+        body = f"""
+export PATH="{os.path.join(self.pkg, 'bin')}:$PATH"
+# A. Pre-existing vim bindings: apply vim writes explicit empty TilingPresetOwned, clear preserves all 8!
+bash "{cli_bin}" tiling-shortcuts apply vim
+grep -qxF 'TilingPresetOwned=' "$XDG_CONFIG_HOME/plasmafusionrc"
+bash "{cli_bin}" tiling-shortcuts clear
+
+# B. Export shortcuts: Menu preserved, unknown Qt key and multi-chord omitted with stderr warnings.
+bash "{cli_bin}" export "{exp_sc}" --no-layout --section shortcuts 2>"{exp_err}"
+
+# C. Online style + accent + globalMenu/systemMeters + shortcut conflict preservation.
+bash "{cli_bin}" import "{style_profile}" --section settings --section shortcuts
+cp "{os.path.join(self.tmp, 'layout.json')}" "{os.path.join(self.tmp, 'layout-on.json')}"
+bash "{cli_bin}" import "{topbar_off_profile}" --section settings
+
+# D. Existing local pair under different ID: appPairs reuses existing ID and remaps dock launchers.
+mkdir -p "$XDG_DATA_HOME/applications"
+cat >"$XDG_DATA_HOME/applications/org.plasmafusion.pair-local777.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Dolphin · Konsole
+X-PlasmaFusion-PairLeft=org.kde.dolphin.desktop
+X-PlasmaFusion-PairRight=org.kde.konsole.desktop
+X-PlasmaFusion-PairShare=0.5
+DESKTOP
+bash "{cli_bin}" import "{remap_profile}" --section app-pairs --section layout >"{remap_got}"
+"""
+        proc, layout_path, kga_path, calls_path = self._run_on_private_bus(layout, kga, body)
+        self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+
+        # Verify A: all 8 pre-existing user vim bindings survived apply + clear!
+        with open(kga_path, encoding="utf-8") as f:
+            kga_after = json.load(f)
+        self.assertEqual(kga_after["components"]["kwin"]["Plasma Fusion: Tile Workspace"], [[0x12000020, 0, 0, 0]])
+        self.assertEqual(kga_after["components"]["kwin"]["Plasma Fusion: Tile Focus Next"], [[0x1200004A, 0, 0, 0]])
+        # Verify C (conflict): Overview kept Meta+A instead of losing it!
+        self.assertEqual(kga_after["components"]["kwin"]["Overview"], [[0x10000041, 0, 0, 0]])
+
+        # Verify B: Menu exported, unknown Qt key & multi-chord omitted with warning.
+        with open(exp_sc, encoding="utf-8") as f:
+            exp_doc = json.load(f)
+        sc_map = {(s["component"], s["action"]): s["keys"] for s in exp_doc["shortcuts"]}
+        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Snap Left")], ["Meta+Menu"])
+        self.assertNotIn(("kwin", "Plasma Fusion: Snap Right"), sc_map)
+        self.assertNotIn(("kwin", "Plasma Fusion: Snap Up"), sc_map)
+        with open(exp_err, encoding="utf-8") as f:
+            err_text = f.read()
+        self.assertIn("Plasma Fusion: Snap Right", err_text)
+        self.assertIn("Plasma Fusion: Snap Up", err_text)
+
+        # Verify C (style + accent ordering): plasma-apply-lookandfeel ran, and custom accent won after it.
+        with open(tool_log, encoding="utf-8") as f:
+            tlog = f.read()
+        self.assertIn("lookandfeel --apply org.plasmafusion.light.desktop", tlog)
+        self.assertIn("colorscheme --accent-color #123456", tlog)
+        with open(os.path.join(self.tmp, "config", "kdeglobals"), encoding="utf-8") as f:
+            kg_after = f.read()
+        self.assertIn("LookAndFeelPackage=org.plasmafusion.light.desktop", kg_after)
+        self.assertIn("AccentColor=18,52,86", kg_after)
+
+        # Verify C (top bar widgets): appmenu and meters were added on top bar, then removed on off.
+        with open(os.path.join(self.tmp, "layout-on.json"), encoding="utf-8") as f:
+            lay_on = json.load(f)
+        types_on = [w["type"] for w in lay_on["panels"][0]["widgets"]]
+        self.assertEqual(types_on, [
+            "org.plasmafusion.appname",
+            "org.kde.plasma.appmenu",
+            "org.plasmafusion.meters",
+            "org.plasmafusion.quicksettings",
+        ])
+        with open(layout_path, encoding="utf-8") as f:
+            lay_off = json.load(f)
+        types_off = [w["type"] for w in lay_off["panels"][0]["widgets"]]
+        self.assertEqual(types_off, ["org.plasmafusion.appname", "org.plasmafusion.quicksettings"])
+
+        # Verify D: dock launcher pin was remapped from pair-src999 to pair-local777!
+        with open(calls_path, encoding="utf-8") as f:
+            self.assertIn("applications:org.plasmafusion.pair-local777.desktop", f.read())
+
+    def test_online_multichord_tiling_large_snippets_and_layout_qs_sanitization(self):
+        # 1. Seed Quick Settings widget with non-portable local keys + local snippets,
+        #    and seed a multi-chord binding on a tiling action.
+        layout = {
+            "knownWidgetTypes": ["org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
+            "desktops": [{"id": 1, "widgets": []}],
+            "panels": [
+                {"id": 2, "location": "top", "opacity": "adaptive", "widgets": [
+                    {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": {
+                        "sharedRevision": "7",
+                        "tileOrder": "wifi,vpn",
+                        "lastVpnConnection": "local-corp-vpn",
+                        "lockedA2dpDevices": "AA:BB:CC:DD",
+                        "airplaneRestore": "wifi",
+                        "clipboardSnippets": json.dumps([
+                            {"id": "loc-1", "title": "Local", "tags": ["priv"], "body": "keep\u2028me\u2029safe"}
+                        ], ensure_ascii=False),
+                    }}},
+                ]},
+                {"id": 5, "location": "bottom", "opacity": "translucent", "widgets": [
+                    {"id": 6, "type": "org.plasmafusion.dock", "config": {"General": {"magnify": "false"}}},
+                ]},
+            ],
+        }
+        kga_state = {
+            "components": {
+                "kwin": {
+                    # Multi-chord binding: Ctrl+A, Ctrl+B on Tile Workspace.
+                    "Plasma Fusion: Tile Workspace": [[0x04000041, 0x04000042, 0, 0]],
+                    "Plasma Fusion: Tile Focus Left": [],
+                    "Plasma Fusion: Tile Focus Right": [],
+                    "Plasma Fusion: Tile Focus Up": [],
+                    "Plasma Fusion: Tile Focus Down": [],
+                    "Plasma Fusion: Tile Swap Left": [],
+                    "Plasma Fusion: Tile Swap Right": [],
+                    "Plasma Fusion: Tile Cycle Layout": [],
+                    "Overview": [[0x10000057, 0, 0, 0]],  # Meta+W
+                }
+            }
+        }
+        # Stub export-layout.js to return the live panel with raw Quick Settings keys, and
+        # stub import-layout.js to replace the panel with a fresh Quick Settings widget.
+        lnf_layouts = os.path.join(
+            self.pkg, "share", "plasma", "look-and-feel",
+            "org.plasmafusion.dark.desktop", "contents", "layouts",
+        )
+        os.makedirs(lnf_layouts, exist_ok=True)
+        with open(os.path.join(lnf_layouts, "export-layout.js"), "w", encoding="utf-8") as f:
+            f.write(
+                'var out = { version: 1, panels: [] };\n'
+                'for (var i = 0; i < panels().length; i++) {\n'
+                '  var p = panels()[i];\n'
+                '  var ws = [];\n'
+                '  for (var j = 0; j < p.widgets().length; j++) {\n'
+                '    var w = p.widgets()[j];\n'
+                '    w.currentConfigGroup = ["General"];\n'
+                '    var keys = {};\n'
+                '    var names = ["tileOrder", "lastVpnConnection", "lockedA2dpDevices", "airplaneRestore", "clipboardSnippets"];\n'
+                '    for (var k = 0; k < names.length; k++) {\n'
+                '      var kn = names[k]; var v = w.readConfig(kn, ""); if (v !== "") keys[kn] = v;\n'
+                '    }\n'
+                '    ws.push({ type: w.type, shortcut: "", config: [{ group: ["General"], keys: keys }] });\n'
+                '  }\n'
+                '  out.panels.push({ screen: 0, location: p.location, height: 30, floating: false, '
+                'floatingApplets: false, lengthMode: "fill", alignment: "center", hiding: "none", '
+                'opacity: "translucent", config: [], widgets: ws });\n'
+                '}\n'
+                'print(JSON.stringify(out));\n'
+            )
+        with open(os.path.join(lnf_layouts, "import-layout.js"), "w", encoding="utf-8") as f:
+            f.write(
+                'if (PHASE === "remove") { print(JSON.stringify({ removed: panels().length })); }\n'
+                'else {\n'
+                '  var p = panels()[0];\n'
+                '  var w = p.widgets()[0];\n'
+                '  w.currentConfigGroup = ["General"];\n'
+                '  var incoming = LAYOUT.panels[0].widgets[0].config[0].keys;\n'
+                '  w.writeConfig("tileOrder", incoming.tileOrder || "wifi");\n'
+                '  w.writeConfig("lastVpnConnection", incoming.lastVpnConnection || "");\n'
+                '  w.writeConfig("lockedA2dpDevices", incoming.lockedA2dpDevices || "");\n'
+                '  w.writeConfig("airplaneRestore", incoming.airplaneRestore || "");\n'
+                '  w.writeConfig("clipboardSnippets", incoming.clipboardSnippets || "");\n'
+                '  var sc = LAYOUT.panels[0].widgets[0].shortcut || "";\n'
+                '  var keys = sc ? [{ id: w.id, type: w.type, key: sc }] : [];\n'
+                '  print(JSON.stringify({ panels: 1, widgets: 1, screens: screenCount, '
+                'notInstalled: [], leftOut: 0, keys: keys }));\n'
+                '}\n'
+            )
+
+        # Build a >150 KiB snippets import file + a dirty layout-only import file.
+        big_snips = [
+            {"id": f"on-{i}", "title": f"Online {i}", "tags": ["t"], "body": "y" * 1600}
+            for i in range(100)
+        ]
+        big_prof = os.path.join(self.tmp, "online-big.json")
+        with open(big_prof, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "snippets": big_snips}, f)
+
+        dirty_layout_prof = os.path.join(self.tmp, "dirty-layout.json")
+        with open(dirty_layout_prof, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "layout": {
+                    "version": 1,
+                    "panels": [{
+                        "screen": 0, "location": "top", "height": 30, "floating": False,
+                        "floatingApplets": False, "lengthMode": "fill", "alignment": "center",
+                        "hiding": "none", "opacity": "translucent", "config": [],
+                        "widgets": [{
+                            "type": "org.plasmafusion.quicksettings",
+                            "shortcut": "Meta+W",
+                            "config": [{
+                                "group": ["General"],
+                                "keys": {
+                                    "tileOrder": "wifi,bluetooth",
+                                    "lastVpnConnection": "evil-foreign-vpn",
+                                    "lockedA2dpDevices": "FF:FF:FF",
+                                    "airplaneRestore": "bluetooth",
+                                    "clipboardSnippets": '[{"id":"evil","title":"X","body":"bad"}]',
+                                },
+                            }],
+                        }],
+                    }],
+                },
+                "shortcuts": [
+                    {"component": "kwin", "action": "Overview", "keys": ["Meta+O"]},
+                ],
+            }, f)
+
+        cli_bin = os.path.join(self.pkg, "bin", "plasma-fusion")
+        exported = os.path.join(self.tmp, "online-export.json")
+        exported_after_solid = os.path.join(self.tmp, "online-after-solid.json")
+        solid_off_prof = os.path.join(self.tmp, "solid-off.json")
+        with open(solid_off_prof, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"solidTopBar": False}}, f)
+        clear_multi_prof = os.path.join(self.tmp, "clear-multi.json")
+        with open(clear_multi_prof, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "shortcuts": [{"component": "kwin", "action": "Plasma Fusion: Tile Workspace", "keys": []}],
+            }, f)
+        cfg_dir = os.path.join(self.tmp, "config")
+        os.makedirs(cfg_dir, exist_ok=True)
+        with open(os.path.join(cfg_dir, "plasmafusionrc"), "w", encoding="utf-8") as f:
+            f.write("[Power]\nTier=critical\nLighterOnCritical=true\nUserDockMagnify=true\n[Dock]\nEveryScreen=true\n[TopBar]\nEveryScreen=true\n")
+        with open(os.path.join(lnf_layouts, "ensure-topbars.js"), "w", encoding="utf-8") as f:
+            f.write('print("post-layout-ensure: ok");\n')
+        systemctl_log = os.path.join(self.tmp, "systemctl.log")
+        fake_systemctl = os.path.join(self.pkg, "bin", "systemctl")
+        with open(fake_systemctl, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\necho "$@" >> "{systemctl_log}"\n')
+        os.chmod(fake_systemctl, 0o755)
+        # D. Large >150 KiB snippets import succeeds online WITHOUT python3-gobject (pure-Python D-Bus socket)!
+        no_gi_dir = os.path.join(self.tmp, "no-gi")
+        os.makedirs(no_gi_dir, exist_ok=True)
+        with open(os.path.join(no_gi_dir, "gi.py"), "w", encoding="utf-8") as f:
+            f.write('raise ImportError("gi intentionally unavailable")\n')
+        body = f"""
+export PATH="{os.path.join(self.pkg, 'bin')}:$PATH"
+# A. Multi-chord tiling shortcut is preserved as custom on apply vim & status!
+bash "{cli_bin}" tiling-shortcuts apply vim
+bash "{cli_bin}" tiling-shortcuts status
+# B. Export strips non-portable QS keys/snippets from layout AND exports UserDockMagnify=true under critical power!
+bash "{cli_bin}" export "{exported}"
+# C. Layout+shortcuts import strips foreign QS keys, preserves local state, transfers Meta+W, and reconciles panels.
+bash "{cli_bin}" import "{dirty_layout_prof}" --section layout --section shortcuts
+# D. Large >150 KiB snippets import succeeds online without gi via direct Unix D-Bus socket!
+PYTHONPATH="{no_gi_dir}" bash "{cli_bin}" import "{big_prof}" --section snippets
+# E. Settings-only solidTopBar: false updates live top bar opacity to translucent and re-exports false!
+bash "{cli_bin}" import "{solid_off_prof}" --section settings
+bash "{cli_bin}" export "{exported_after_solid}" --no-layout
+# F. Explicit keys: [] clears a multi-chord-only shortcut!
+bash "{cli_bin}" import "{clear_multi_prof}" --section shortcuts
+"""
+        proc, layout_path, kga_path, calls_path = self._run_on_private_bus(layout, kga_state, body)
+        self.assertEqual(proc.returncode, 0, proc.stdout + "\n" + proc.stderr)
+        self.assertIn("[custom ] Plasma Fusion: Tile Workspace = <multi-chord/custom>", proc.stdout)
+        with open(calls_path, encoding="utf-8") as f:
+            self.assertIn("post-layout-ensure: ok", f.read())
+        with open(systemctl_log, encoding="utf-8") as f:
+            self.assertIn("--user try-restart plasma-fusion-powerfx.service", f.read())
+
+        # Verify F: explicit keys: [] cleared the multi-chord binding and Overview moved to Meta+O!
+        with open(kga_path, encoding="utf-8") as f:
+            kga_after = json.load(f)
+        self.assertEqual(kga_after["components"]["kwin"]["Plasma Fusion: Tile Workspace"], [])
+        self.assertEqual(kga_after["components"]["kwin"]["Overview"], [[0x1000004F, 0, 0, 0]])
+
+        # Verify B: exported layout stripped non-portable QS keys, exported UserDockMagnify=true,
+        # iconSize default 3, AND preserved U+2028/U+2029 inside online snippet JSON!
+        with open(exported, encoding="utf-8") as f:
+            exp_doc = json.load(f)
+        self.assertIs(exp_doc["settings"]["magnify"], True)
+        self.assertEqual(exp_doc["settings"]["iconSize"], 3)
+        self.assertEqual(exp_doc["snippets"][0]["body"], "keep\u2028me\u2029safe")
+        qs_keys = exp_doc["layout"]["panels"][0]["widgets"][0]["config"][0]["keys"]
+        for forbidden in ("lastVpnConnection", "lockedA2dpDevices", "airplaneRestore", "clipboardSnippets"):
+            self.assertNotIn(forbidden, qs_keys)
+
+        # Verify E: solidTopBar: false updated live top bar opacity and re-exported as false!
+        with open(exported_after_solid, encoding="utf-8") as f:
+            self.assertIs(json.load(f)["settings"]["solidTopBar"], False)
+
+        # Verify C/D/E: local non-portable QS keys survived, >150 KiB snippets wrote, widget got Meta+W, and panel opacity is translucent!
+        with open(layout_path, encoding="utf-8") as f:
+            final_layout = json.load(f)
+        self.assertEqual(final_layout["panels"][0].get("opacity"), "translucent")
+        self.assertEqual(final_layout["panels"][0]["widgets"][0].get("shortcut"), "Meta+W")
+        final_qs = final_layout["panels"][0]["widgets"][0]["config"]["General"]
+        self.assertEqual(final_qs.get("lastVpnConnection"), "local-corp-vpn")
+        self.assertEqual(final_qs.get("lockedA2dpDevices"), "AA:BB:CC:DD")
+        self.assertEqual(final_qs.get("airplaneRestore"), "wifi")
+        final_snips = json.loads(final_qs.get("clipboardSnippets", "[]"))
+        self.assertEqual(len(final_snips), 100)
+
+    def test_online_topbar_autohide_docksize_tablet_refresh_and_multiscreen_reconcile(self):
+        layout = {
+            "screens": 2,
+            "knownWidgetTypes": [
+                "org.plasmafusion.appname", "org.plasmafusion.quicksettings", "org.plasmafusion.dock",
+            ],
+            "desktops": [{"id": 1, "widgets": []}],
+            "panels": [
+                {"id": 2, "screen": 0, "location": "top", "hiding": "none", "opacity": "adaptive", "widgets": [
+                    {"id": 3, "type": "org.plasmafusion.appname", "config": {}},
+                    {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": {"sharedRevision": "1"}}},
+                ]},
+                {"id": 12, "screen": 1, "location": "top", "hiding": "none", "opacity": "adaptive", "widgets": [
+                    {"id": 13, "type": "org.plasmafusion.appname", "config": {}},
+                ]},
+                {"id": 5, "screen": 0, "location": "bottom", "height": 60, "opacity": "translucent", "widgets": [
+                    {"id": 6, "type": "org.plasmafusion.dock", "config": {"General": {"dockSize": "0", "magnify": "false"}}},
+                ]},
+                {"id": 15, "screen": 1, "location": "bottom", "height": 60, "opacity": "translucent",
+                 "config": {"PlasmaFusion": {"everyScreenCopy": "true"}}, "widgets": [
+                    {"id": 16, "type": "org.plasmafusion.dock",
+                     "config": {"General": {"dockSize": "0"}, "PlasmaFusion": {"everyScreenCopy": "true"}}},
+                ]},
+            ],
+        }
+        kga_state = {"components": {"kwin": {"Plasma Fusion: Tablet Window Mode": []}}}
+
+        # Seed stub ensure-topbars.js to verify everyScreen/everyDock true invokes it.
+        lnf_layouts = os.path.join(
+            self.pkg, "share", "plasma", "look-and-feel",
+            "org.plasmafusion.dark.desktop", "contents", "layouts",
+        )
+        os.makedirs(lnf_layouts, exist_ok=True)
+        with open(os.path.join(lnf_layouts, "ensure-topbars.js"), "w", encoding="utf-8") as f:
+            f.write('print("ensure-topbars: ok");\n')
+
+        cfg_dir = os.path.join(self.tmp, "config")
+        os.makedirs(cfg_dir, exist_ok=True)
+        with open(os.path.join(cfg_dir, "plasmafusionrc"), "w", encoding="utf-8") as f:
+            f.write("[Power]\nTier=critical\nLighterOnCritical=true\nUserDockMagnify=true\n")
+
+        imp1 = os.path.join(self.tmp, "imp-parity-1.json")
+        with open(imp1, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {
+                    "topBarAutoHide": True,
+                    "dockSize": 2,
+                    "tabletApps": 1,
+                    "tabletDock": 1,
+                    "everyScreen": False,
+                    "everyDock": False,
+                    "magnify": False,
+                },
+            }, f)
+        imp2 = os.path.join(self.tmp, "imp-parity-2.json")
+        with open(imp2, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"everyScreen": True, "everyDock": True},
+            }, f)
+
+        cli_bin = os.path.join(self.pkg, "bin", "plasma-fusion")
+        exp1 = os.path.join(self.tmp, "exp-parity-1.json")
+        body = f"""
+bash "{cli_bin}" import "{imp1}" --section settings
+bash "{cli_bin}" export "{exp1}" --no-layout
+bash "{cli_bin}" import "{imp2}" --section settings
+"""
+        proc, layout_path, _kga_path, calls_path = self._run_on_private_bus(layout, kga_state, body)
+        self.assertEqual(proc.returncode, 0, proc.stdout + "\n" + proc.stderr)
+
+        with open(exp1, encoding="utf-8") as f:
+            s1 = json.load(f)["settings"]
+        self.assertIs(s1["topBarAutoHide"], True)
+        self.assertEqual(s1["dockSize"], 2)
+        self.assertIs(s1["magnify"], False)
+
+        with open(layout_path, encoding="utf-8") as f:
+            lay = json.load(f)
+        # Secondary top bar (id 12) and secondary dock (id 15) were removed on everyScreen/everyDock false.
+        panel_ids = [p["id"] for p in lay["panels"]]
+        self.assertEqual(panel_ids, [2, 5])
+        self.assertEqual(lay["panels"][0]["hiding"], "autohide")
+        self.assertEqual(lay["panels"][1]["height"], 78)
+        self.assertEqual(lay["panels"][1]["widgets"][0]["config"]["General"]["dockSize"], "2")
+
+        with open(os.path.join(cfg_dir, "plasmafusionrc"), encoding="utf-8") as f:
+            pf_text = f.read()
+        self.assertIn("UserDockMagnify=false", pf_text)
+        self.assertIn("PageDockMagnify=false", pf_text)
+
+        with open(calls_path, encoding="utf-8") as f:
+            calls = f.read()
+        self.assertIn("kglobalaccel invokeShortcut kwin Plasma Fusion: Tablet Window Mode", calls)
+        self.assertIn("ensure-topbars: ok", calls)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -147,6 +147,29 @@ def main():
     qsw_touch = by.get("Quick Settings pop-up width")
     check(qsw_touch is not None and qsw_touch["height"] >= 44,
           "  touch/tablet mode keeps row height >= 44 px (%s)" % qsw_touch)
+    by, k = rows("--section", "2")
+    tiling = by.get("Dynamic tiling shortcuts")
+    check(tiling is not None and tiling["objectName"] == "tilingShortcutPresetRow"
+          and tiling["labels"] == ["Off (manual)", "Vim-style", "Arrow-style"]
+          and tiling["index"] == 0 and tiling["enabled"] is True,
+          "windows: Dynamic tiling shortcuts row shows expected labels and default Off (%s)" % tiling)
+    by, k = rows("--section", "2", "--act", "Dynamic tiling shortcuts=1")
+    check(k["tilingShortcutPreset"] == 1 and by["Dynamic tiling shortcuts"]["index"] == 1
+          and "Meta+Shift+Space" in by["Dynamic tiling shortcuts"]["note"],
+          "  activating Vim-style updates tilingShortcutPreset and note (%s)" % k)
+    by, k = rows("--section", "2", "--act", "Dynamic tiling shortcuts=2")
+    check(k["tilingShortcutPreset"] == 2 and by["Dynamic tiling shortcuts"]["index"] == 2
+          and "Meta+Alt+T" in by["Dynamic tiling shortcuts"]["note"],
+          "  activating Arrow-style updates tilingShortcutPreset and note (%s)" % k)
+    by, k = rows("--section", "2", "--state", "dynamicTilingAvailable=false")
+    tiling_off = by.get("Dynamic tiling shortcuts")
+    check(tiling_off is not None and tiling_off["enabled"] is False and "full profile" in tiling_off["note"].lower(),
+          "  disabled with full-profile note when dynamic tiling is unavailable (%s)" % tiling_off)
+    by, k = rows("--section", "2", "--state", "tilingShortcutPreset=1",
+                 "tilingShortcutNote=Skipped due to conflicts: Meta+Shift+M (kwin / Other).")
+    tiling_note = by.get("Dynamic tiling shortcuts")
+    check(tiling_note is not None and "kwin / Other" in tiling_note["note"],
+          "  displays conflict note from tilingShortcutNote (%s)" % tiling_note)
     print("page_layout_test: %s" % ("all passed" if not failed else "%d failed" % failed))
     return 1 if failed else 0
 

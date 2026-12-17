@@ -49,7 +49,7 @@ existing QML applets, KCM, CLI, and compiled helpers.
    freeze-zoom color picker, QR/barcode decoding, and an OCR language selector. On `quicklook-cpp`
    ([`parts/quicklook-cpp.md`](parts/quicklook-cpp.md)): archive listing and rendered Markdown and
    CSV tables.
-5. **Profile portability and onboarding.** `plasma-fusion export` and `import` CLI commands over
+5. **Profile portability and onboarding (on `main`).** `plasma-fusion export` and `import` CLI commands over
    an expanded JSON profile schema covering shortcuts, App Pairs, tile layout, and snippets
    ([`parts/kcm-cpp.md`](parts/kcm-cpp.md)), login safe-mode coverage for
    `plasma-fusion-decoration` ([`parts/decoration-cpp.md`](parts/decoration-cpp.md)), and guided

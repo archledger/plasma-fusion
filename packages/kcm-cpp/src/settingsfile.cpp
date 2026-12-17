@@ -2,8 +2,17 @@
     Plasma Fusion settings module: the settings file ("Export my settings…" and "Import
     settings…" at the end of the page).
 
-    A settings file is one JSON object:
-      {"format": "plasma-fusion-settings", "version": 1, "settings": {...}, "layout": {...}}
+    A settings file is one JSON object (schema v2, backward-compatible with v1):
+      {
+        "format": "plasma-fusion-settings",
+        "version": 2,
+        "settings": {...},
+        "layout": {...},          // optional in v2 (required in v1)
+        "shortcuts": [...],       // allowlisted Plasma Fusion-managed global shortcuts
+        "appPairs": [...],        // {left, right, share} pairs backed by pair-*.desktop files
+        "quickSettings": {...},   // tileOrder, hiddenTiles, addedTiles, popupWidth
+        "snippets": [...]         // Quick Settings clipboard snippets (never Klipper history)
+      }
     "settings" holds the page's settings by their property names (kcm.h): numbers for the choices
     (the enums there), true/false for the switches, and the accent (accentMode, with accentColor
     "#rrggbb" for a fixed colour), fusionDecoration and decoration (the kwinrc
@@ -24,19 +33,34 @@
 #include <KPluginMetaData>
 #include <KSharedConfig>
 
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileDevice>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
+#include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
+#include <QTemporaryFile>
 #include <QTimer>
 #include <QUrl>
 
+#include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstring>
+#include <fcntl.h>
 #include <limits>
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace Qt::StringLiterals;
 using namespace PlasmaFusion;
@@ -44,14 +68,140 @@ using namespace PlasmaFusion;
 namespace
 {
 const QString s_format = u"plasma-fusion-settings"_s;
-constexpr int s_version = 1;
+constexpr int s_version = 2;
 // A settings file is some KiB (every widget's configuration included); a larger file is not one.
 constexpr qint64 s_maxFileSize = 8 * 1024 * 1024;
+
+// Limits matching packages/plasmoids/org.plasmafusion.quicksettings/contents/code/snippets.js.
+constexpr int s_snippetMaxItems = 200;
+constexpr int s_snippetMaxTitle = 120;
+constexpr int s_snippetMaxTags = 12;
+constexpr int s_snippetMaxTagLength = 32;
+constexpr int s_snippetMaxBody = 16384;
+constexpr int s_snippetMaxIdLength = 64;
+constexpr int s_snippetFallbackTitleLength = 48;
+
+// Limits matching packages/apppairs/plasma-fusion-app-pair and shortcut schema.
+constexpr int s_appPairsMax = 64;
+constexpr int s_maxShortcutBindings = 32;
+
+const QString s_readQuickSettingsScript =
+    uR"JS(
+var best = null, bestRev = -1, bestOnScreen = false;
+var ps = panels();
+function toList(v) {
+    if (v === undefined || v === null || v === "") return [];
+    if (Array.isArray(v)) return v.map(String).filter(function (s) { return s !== ""; });
+    return String(v).split(",").map(function (s) { return s.trim(); }).filter(function (s) { return s !== ""; });
+}
+for (var i = 0; i < ps.length; ++i) {
+    var onScreen = ps[i].screen >= 0 && ps[i].screen < screenCount;
+    var ws = ps[i].widgets("org.plasmafusion.quicksettings");
+    for (var j = 0; j < ws.length; ++j) {
+        ws[j].currentConfigGroup = ["General"];
+        var rev = Math.max(0, Number(ws[j].readConfig("sharedRevision", 0)) || 0);
+        if (!best || rev > bestRev || (rev === bestRev && onScreen && !bestOnScreen)) {
+            best = ws[j];
+            bestRev = rev;
+            bestOnScreen = onScreen;
+        }
+    }
+}
+if (!best) {
+    print(JSON.stringify({ found: false }));
+} else {
+    best.currentConfigGroup = ["General"];
+    var width = Number(best.readConfig("popupWidth", 356));
+    print(JSON.stringify({
+        found: true,
+        tileOrder: toList(best.readConfig("tileOrder", "")),
+        hiddenTiles: toList(best.readConfig("hiddenTiles", "")),
+        addedTiles: toList(best.readConfig("addedTiles", "")),
+        popupWidth: isFinite(width) && width > 0 ? Math.round(width) : 356,
+        clipboardSnippets: String(best.readConfig("clipboardSnippets", "")),
+        lastVpnConnection: String(best.readConfig("lastVpnConnection", "")),
+        lockedA2dpDevices: String(best.readConfig("lockedA2dpDevices", "")),
+        airplaneRestore: String(best.readConfig("airplaneRestore", ""))
+    }));
+}
+)JS"_s;
+
+// %1: compact JSON object of updates (U+2028/U+2029 escaped). Updates every quicksettings widget
+// across all panels while synchronizing the other shared keys from the newest widget and bumping
+// sharedRevision monotonically above Date.now() and every existing revision.
+const QString s_writeQuickSettingsBatchScript =
+    uR"JS(
+var UPDATES = %1;
+var SHARED_DEFAULTS = [
+    ["showKeyboardLayout", true], ["keyboardLayoutAlways", true], ["showKdeConnect", true],
+    ["showClipboard", true], ["showCopyText", true], ["showBatteryPercent", true],
+    ["popupOnNewDevice", true], ["showNotifications", true], ["popupGap", 10],
+    ["popupScreenMargin", 16], ["popupWidth", 356], ["startPage", "main"],
+    ["keyboardPolicy", "tablet"], ["tabletNotifications", "apart"],
+    ["lightLookAndFeel", "org.plasmafusion.light.desktop"],
+    ["darkLookAndFeel", "org.plasmafusion.dark.desktop"],
+    ["tileOrder", ""], ["hiddenTiles", ""], ["addedTiles", ""],
+    ["lockedA2dpDevices", ""], ["lastVpnConnection", ""], ["clipboardSnippets", ""]
+];
+var ps = panels();
+var ws = [];
+var next = Date.now();
+var best = null;
+var bestRev = -1;
+var bestOnScreen = false;
+for (var i = 0; i < ps.length; ++i) {
+    var onScreen = ps[i].screen >= 0 && ps[i].screen < screenCount;
+    var list = ps[i].widgets("org.plasmafusion.quicksettings");
+    for (var j = 0; j < list.length; ++j) {
+        list[j].currentConfigGroup = ["General"];
+        var rev = Math.max(0, Number(list[j].readConfig("sharedRevision", 0)) || 0);
+        if (rev >= next) next = rev + 1;
+        if (!best || rev > bestRev || (rev === bestRev && onScreen && !bestOnScreen)) {
+            best = list[j];
+            bestRev = rev;
+            bestOnScreen = onScreen;
+        }
+        ws.push(list[j]);
+    }
+}
+var bestValues = [];
+if (best) {
+    best.currentConfigGroup = ["General"];
+    for (var s = 0; s < SHARED_DEFAULTS.length; ++s) {
+        var sk = SHARED_DEFAULTS[s][0];
+        bestValues.push(Object.prototype.hasOwnProperty.call(UPDATES, sk) ? null : best.readConfig(sk, SHARED_DEFAULTS[s][1]));
+    }
+}
+for (var k = 0; k < ws.length; ++k) {
+    ws[k].currentConfigGroup = ["General"];
+    if (ws[k] !== best) {
+        for (var s = 0; s < SHARED_DEFAULTS.length; ++s) {
+            var sk = SHARED_DEFAULTS[s][0];
+            if (Object.prototype.hasOwnProperty.call(UPDATES, sk)) continue;
+            var cur = ws[k].readConfig(sk, SHARED_DEFAULTS[s][1]);
+            if (String(cur) !== String(bestValues[s])) ws[k].writeConfig(sk, bestValues[s]);
+        }
+    }
+    for (var uk in UPDATES) {
+        if (Object.prototype.hasOwnProperty.call(UPDATES, uk)) ws[k].writeConfig(uk, UPDATES[uk]);
+    }
+    ws[k].writeConfig("sharedRevision", next);
+}
+print(ws.length);
+)JS"_s;
 
 QString localPath(const QString &location)
 {
     const QUrl url = QUrl::fromUserInput(location, QString(), QUrl::AssumeLocalFile);
     return url.isLocalFile() ? url.toLocalFile() : QString();
+}
+
+// Escape U+2028/U+2029 so compact JSON is safe to embed inside QJSEngine scripts.
+QString jsJsonLiteral(const QJsonDocument &doc)
+{
+    QString json = QString::fromUtf8(doc.toJson(QJsonDocument::Compact));
+    json.replace(QChar(0x2028), u"\\u2028"_s).replace(QChar(0x2029), u"\\u2029"_s);
+    return json;
 }
 
 // Waits MS without taking user input, as evaluateShellScript waits for the shell.
@@ -78,11 +228,85 @@ bool wholeNumber(const QJsonValue &value)
     return wholeNumber(value, &number);
 }
 
-// Whether CONFIG (valid, of a panel when PANEL is set) holds a key export-layout.js leaves out:
-// the [Applets] groups, a containment's own keys at its top, the ids of widgets, the one-time
-// requests and the power tier, a panel's marks naming other panels (its SKIP, ROOT_SKIP and
-// PANEL_MARKS). Written back, they would name what the new panel gets anew (an old lastScreen
-// moves it to another screen at the next login) or ask a widget for something.
+// Read a regular non-symlink file bounded to maxBytes. Refuses symlinks, FIFOs, devices and dirs.
+QString readRegularFileBounded(const QString &path, qint64 maxBytes, QByteArray *out, bool *tooLarge = nullptr)
+{
+    if (tooLarge) {
+        *tooLarge = false;
+    }
+    if (path.isEmpty()) {
+        return i18nc("@info reason", "it is not a local file");
+    }
+    const QByteArray encoded = QFile::encodeName(path);
+    const int fd = ::open(encoded.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        const int err = errno;
+        if (err == ELOOP) {
+            return i18nc("@info reason", "symbolic links are not supported");
+        }
+        return QString::fromLocal8Bit(std::strerror(err));
+    }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0) {
+        const int err = errno;
+        ::close(fd);
+        return QString::fromLocal8Bit(std::strerror(err));
+    }
+    if (!S_ISREG(st.st_mode)) {
+        ::close(fd);
+        return i18nc("@info reason", "it is not a regular file");
+    }
+    QByteArray data;
+    const qint64 limit = maxBytes + 1;
+    char buf[65536];
+    while (data.size() < limit) {
+        const qint64 want = std::min<qint64>(sizeof(buf), limit - data.size());
+        const ssize_t got = ::read(fd, buf, size_t(want));
+        if (got < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            const int err = errno;
+            ::close(fd);
+            return QString::fromLocal8Bit(std::strerror(err));
+        }
+        if (got == 0) {
+            break;
+        }
+        data.append(buf, qsizetype(got));
+    }
+    ::close(fd);
+    if (data.size() > maxBytes) {
+        if (tooLarge) {
+            *tooLarge = true;
+        }
+        return i18nc("@info reason", "it is not a Plasma Fusion settings file");
+    }
+    *out = std::move(data);
+    return {};
+}
+
+// Refuse writing through a symlink or onto a non-regular file (FIFO, socket, device, directory).
+QString checkWritableTarget(const QString &path)
+{
+    const QByteArray encoded = QFile::encodeName(path);
+    struct stat st{};
+    if (::lstat(encoded.constData(), &st) != 0) {
+        if (errno == ENOENT) {
+            return {};
+        }
+        return QString::fromLocal8Bit(std::strerror(errno));
+    }
+    if (S_ISLNK(st.st_mode)) {
+        return i18nc("@info reason", "symbolic links are not supported");
+    }
+    if (!S_ISREG(st.st_mode)) {
+        return i18nc("@info reason", "it is not a regular file");
+    }
+    return {};
+}
+
+// Whether CONFIG (valid, of a panel when PANEL is set) holds a key export-layout.js leaves out.
 bool reservedKeys(const QJsonValue &config, bool panel)
 {
     static const QStringList skip = {u"debugAction"_s,
@@ -151,16 +375,14 @@ bool validConfig(const QJsonValue &config)
 // Why LAYOUT is not a layout import-layout.js takes, or "" when it is one.
 QString layoutProblem(const QJsonObject &layout)
 {
-    if (layout.value(u"version"_s).toInt() != 1) {
+    int version = 0;
+    if (!wholeNumber(layout.value(u"version"_s), &version) || version != 1) {
         return i18nc("@info reason", "its panels are of another version");
     }
     const QJsonValue panels = layout.value(u"panels"_s);
     if (!panels.isArray() || panels.toArray().isEmpty()) {
         return i18nc("@info reason", "it has no panels");
     }
-    // Every value import-layout.js gives the new panel, as plasma-workspace 6.7.5's Panel
-    // (shell/scripting/panel.cpp) takes it: the panels there are are removed before the file's
-    // are added, so a value that would fail or be taken for another must not get that far.
     static const QStringList locations = {u"top"_s, u"bottom"_s, u"left"_s, u"right"_s};
     static const QHash<QString, QStringList> choices = {
         {u"lengthMode"_s, {u"fill"_s, u"fit"_s, u"custom"_s}},
@@ -200,23 +422,1443 @@ QString layoutProblem(const QJsonObject &layout)
     return {};
 }
 
+// ---------- Allowlisted shortcuts validation / export / import ----------
+
+bool isManagedShortcut(const QString &component, const QString &action)
+{
+    for (const ShortcutActionSpec &spec : managedShortcuts()) {
+        if (spec.component == component && spec.action == action) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QString shortcutsProblem(const QJsonValue &value)
+{
+    if (!value.isArray()) {
+        return i18nc("@info reason", "its shortcuts list is invalid");
+    }
+    const QJsonArray arr = value.toArray();
+    if (arr.size() > managedShortcuts().size()) {
+        return i18nc("@info reason", "it contains too many shortcuts");
+    }
+    QSet<QString> seen;
+    for (const QJsonValue &entryVal : arr) {
+        if (!entryVal.isObject()) {
+            return i18nc("@info reason", "a shortcut entry is invalid");
+        }
+        const QJsonObject entry = entryVal.toObject();
+        for (auto it = entry.constBegin(); it != entry.constEnd(); ++it) {
+            if (it.key() != u"component"_s && it.key() != u"action"_s && it.key() != u"keys"_s) {
+                return i18nc("@info reason", "a shortcut entry has unsupported keys");
+            }
+        }
+        if (!entry.value(u"component"_s).isString() || !entry.value(u"action"_s).isString() || !entry.value(u"keys"_s).isArray()) {
+            return i18nc("@info reason", "a shortcut entry is incomplete");
+        }
+        const QString comp = entry.value(u"component"_s).toString();
+        const QString act = entry.value(u"action"_s).toString();
+        if (!isManagedShortcut(comp, act)) {
+            return i18nc("@info reason", "it includes a shortcut that Plasma Fusion does not manage");
+        }
+        const QString id = comp + u'\0' + act;
+        if (seen.contains(id)) {
+            return i18nc("@info reason", "it lists the same shortcut twice");
+        }
+        seen.insert(id);
+        const QJsonArray keys = entry.value(u"keys"_s).toArray();
+        if (keys.size() > s_maxShortcutBindings) {
+            return i18nc("@info reason", "a shortcut entry has too many key bindings");
+        }
+        for (const QJsonValue &kv : keys) {
+            if (!kv.isString() || parseSingleShortcutKey(kv.toString()) <= 0) {
+                return i18nc("@info reason", "a shortcut entry contains an invalid key sequence");
+            }
+        }
+    }
+    return {};
+}
+
+QJsonArray exportShortcutsSection(bool *incomplete = nullptr)
+{
+    if (incomplete) {
+        *incomplete = false;
+    }
+    QJsonArray out;
+    if (!kgaAvailable()) {
+        if (incomplete) {
+            *incomplete = true;
+        }
+        return out;
+    }
+    QHash<QString, QSet<QString>> compNamesCache;
+    QSet<QString> failedComponents;
+    for (const ShortcutActionSpec &spec : managedShortcuts()) {
+        if (failedComponents.contains(spec.component)) {
+            continue;
+        }
+        if (!compNamesCache.contains(spec.component)) {
+            bool namesOk = false;
+            const QStringList names = kgaComponentShortcutNames(spec.component, &namesOk);
+            if (!namesOk) {
+                failedComponents.insert(spec.component);
+                if (incomplete) {
+                    *incomplete = true;
+                }
+                continue;
+            }
+            compNamesCache.insert(spec.component, QSet<QString>(names.cbegin(), names.cend()));
+        }
+        if (!compNamesCache.value(spec.component).contains(spec.action)) {
+            continue;
+        }
+        bool ok = false;
+        bool hasUnsupported = false;
+        const QList<int> codes = kgaShortcutKeys(spec.component, spec.action, &ok, &hasUnsupported);
+        if (!ok) {
+            if (incomplete) {
+                *incomplete = true;
+            }
+            continue;
+        }
+        if (hasUnsupported || codes.size() > s_maxShortcutBindings) {
+            continue;
+        }
+        QJsonArray keyList;
+        bool lossless = true;
+        for (const int code : codes) {
+            const QString label = formatSingleShortcutKey(code);
+            if (label.isEmpty() || parseSingleShortcutKey(label) != code) {
+                lossless = false;
+                break;
+            }
+            keyList.append(label);
+        }
+        if (!lossless) {
+            continue;
+        }
+        out.append(QJsonObject{
+            {u"component"_s, spec.component},
+            {u"action"_s, spec.action},
+            {u"keys"_s, keyList},
+        });
+    }
+    return out;
+}
+
+void importShortcutsSection(const QJsonArray &shortcuts, QStringList *notes, int adoptedPreset = 0)
+{
+    if (shortcuts.isEmpty()) {
+        return;
+    }
+    if (!kgaAvailable()) {
+        notes->append(i18nc("@info", "Global shortcuts service is not running, so shortcuts were skipped."));
+        return;
+    }
+    struct ParsedEntry {
+        QString component;
+        QString action;
+        QList<int> current;
+        bool currentHasUnsupported = false;
+        QList<int> target;
+    };
+    QHash<QString, QSet<QString>> compNamesCache;
+    QSet<QString> failedComponents;
+    QList<ParsedEntry> entries;
+    QStringList failedActions;
+    QStringList skippedMultiChord;
+    QStringList rollbackFailedActions;
+    int skippedUnregistered = 0;
+
+    for (const QJsonValue &entryVal : shortcuts) {
+        const QJsonObject entry = entryVal.toObject();
+        const QString comp = entry.value(u"component"_s).toString();
+        const QString act = entry.value(u"action"_s).toString();
+        if (!isManagedShortcut(comp, act)) {
+            continue;
+        }
+        if (!compNamesCache.contains(comp) && !failedComponents.contains(comp)) {
+            bool namesOk = false;
+            const QStringList names = kgaComponentShortcutNames(comp, &namesOk);
+            if (namesOk) {
+                compNamesCache.insert(comp, QSet<QString>(names.cbegin(), names.cend()));
+            } else {
+                failedComponents.insert(comp);
+            }
+        }
+        if (failedComponents.contains(comp)) {
+            failedActions.append(comp + u" / "_s + act);
+            continue;
+        }
+        if (!compNamesCache.value(comp).contains(act)) {
+            ++skippedUnregistered;
+            continue;
+        }
+        QList<int> target;
+        for (const QJsonValue &kv : entry.value(u"keys"_s).toArray()) {
+            const int code = parseSingleShortcutKey(kv.toString());
+            if (code > 0 && !target.contains(code)) {
+                target.append(code);
+            }
+        }
+        bool curOk = false;
+        bool curHasUnsupported = false;
+        const QList<int> current = kgaShortcutKeys(comp, act, &curOk, &curHasUnsupported);
+        if (!curOk) {
+            failedActions.append(comp + u" / "_s + act);
+            continue;
+        }
+        if (curHasUnsupported && !target.isEmpty()) {
+            // Multi-chord bindings cannot be restored losslessly on rollback; preserve them on replacement.
+            skippedMultiChord.append(comp + u" / "_s + act);
+            continue;
+        }
+        entries.append(ParsedEntry{comp, act, current, curHasUnsupported, target});
+    }
+
+    const auto sortedCopy = [](QList<int> list) {
+        std::sort(list.begin(), list.end());
+        return list;
+    };
+    const auto writeAndVerify = [&sortedCopy](const QString &comp, const QString &act, const QList<int> &expected) {
+        if (!kgaSetForeignShortcutKeys(comp, act, expected)) {
+            return false;
+        }
+        bool readOk = false;
+        bool hasMulti = false;
+        const QList<int> after = kgaShortcutKeys(comp, act, &readOk, &hasMulti);
+        return readOk && !hasMulti && sortedCopy(after) == sortedCopy(expected);
+    };
+
+    // Preflight conflicts to a fixed point before mutating any binding, so an entry blocked by an
+    // external holder (or a transitive dependency on a blocked entry) never loses its existing key.
+    QList<bool> accepted(entries.size(), false);
+    QHash<int, QList<ShortcutHolder>> holdersByCode;
+    QSet<int> failedHolderLookups;
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        if (!entries.at(i).currentHasUnsupported && sortedCopy(entries.at(i).current) == sortedCopy(entries.at(i).target)) {
+            continue;
+        }
+        accepted[i] = true;
+        for (const int code : entries.at(i).target) {
+            if (!holdersByCode.contains(code) && !failedHolderLookups.contains(code)) {
+                bool hOk = false;
+                const QList<ShortcutHolder> holders = kgaGlobalShortcutsByKey(code, &hOk);
+                if (hOk) {
+                    holdersByCode.insert(code, holders);
+                } else {
+                    failedHolderLookups.insert(code);
+                }
+            }
+        }
+    }
+
+    const auto runPhaseA = [&](QList<bool> &acc, QHash<qsizetype, QString> &conf, QSet<qsizetype> &failIdx) {
+        while (true) {
+            QHash<int, QSet<QString>> releasedBy;
+            for (qsizetype i = 0; i < entries.size(); ++i) {
+                if (!acc.at(i)) {
+                    continue;
+                }
+                const ParsedEntry &e = entries.at(i);
+                const QString ownerKey = e.component + u'\0' + e.action;
+                for (const int oldCode : e.current) {
+                    if (!e.target.contains(oldCode)) {
+                        releasedBy[oldCode].insert(ownerKey);
+                    }
+                }
+            }
+            bool phaseAChanged = false;
+            for (qsizetype i = 0; i < entries.size(); ++i) {
+                if (!acc.at(i) || entries.at(i).target.isEmpty()) {
+                    continue;
+                }
+                const ParsedEntry &e = entries.at(i);
+                bool lookupFailed = false;
+                QString conflict;
+                for (const int code : e.target) {
+                    if (failedHolderLookups.contains(code)) {
+                        lookupFailed = true;
+                        break;
+                    }
+                    const QSet<QString> released = releasedBy.value(code);
+                    for (const ShortcutHolder &h : holdersByCode.value(code)) {
+                        if (h.component == e.component && h.action == e.action) {
+                            continue;
+                        }
+                        if (released.contains(h.component + u'\0' + h.action)) {
+                            continue;
+                        }
+                        conflict =
+                            i18nc("@item %1 shortcut key, %2 component, %3 action", "%1 (%2 / %3)", formatSingleShortcutKey(code), h.component, h.action);
+                        break;
+                    }
+                    if (!conflict.isEmpty()) {
+                        break;
+                    }
+                }
+                if (lookupFailed) {
+                    acc[i] = false;
+                    failIdx.insert(i);
+                    phaseAChanged = true;
+                } else if (!conflict.isEmpty()) {
+                    acc[i] = false;
+                    conf.insert(i, conflict);
+                    phaseAChanged = true;
+                }
+            }
+            if (!phaseAChanged) {
+                break;
+            }
+        }
+    };
+
+    QHash<qsizetype, QString> conflictByIndex;
+    QSet<qsizetype> failedLookupIdx;
+    runPhaseA(accepted, conflictByIndex, failedLookupIdx);
+    while (true) {
+        // Phase B: resolve duplicate target claims among entries surviving Phase A.
+        // If rejecting a later claimant causes the earlier claimant to fail Phase A
+        // (because the earlier claimant depended on keys the later one would release),
+        // reject the earlier claimant instead so the viable competing entry is reconsidered.
+        QHash<int, qsizetype> claimedByIdx;
+        qsizetype winnerIdx = -1;
+        qsizetype loserIdx = -1;
+        QString claimConflict;
+        for (qsizetype i = 0; i < entries.size(); ++i) {
+            if (!accepted.at(i) || entries.at(i).target.isEmpty()) {
+                continue;
+            }
+            const ParsedEntry &e = entries.at(i);
+            for (const int code : e.target) {
+                if (claimedByIdx.contains(code)) {
+                    winnerIdx = claimedByIdx.value(code);
+                    loserIdx = i;
+                    const ParsedEntry &w = entries.at(winnerIdx);
+                    claimConflict =
+                        i18nc("@item %1 shortcut key, %2 component, %3 action", "%1 (%2 / %3)", formatSingleShortcutKey(code), w.component, w.action);
+                    break;
+                }
+            }
+            if (loserIdx >= 0) {
+                break;
+            }
+            for (const int code : e.target) {
+                claimedByIdx.insert(code, i);
+            }
+        }
+        if (loserIdx < 0) {
+            break;
+        }
+        QList<bool> tryDropLoser = accepted;
+        QHash<qsizetype, QString> tryConflicts = conflictByIndex;
+        QSet<qsizetype> tryFailed = failedLookupIdx;
+        tryDropLoser[loserIdx] = false;
+        tryConflicts.insert(loserIdx, claimConflict);
+        runPhaseA(tryDropLoser, tryConflicts, tryFailed);
+        if (tryDropLoser.at(winnerIdx)) {
+            accepted = std::move(tryDropLoser);
+            conflictByIndex = std::move(tryConflicts);
+            failedLookupIdx = std::move(tryFailed);
+        } else {
+            accepted[winnerIdx] = false;
+            if (tryFailed.contains(winnerIdx)) {
+                failedLookupIdx.insert(winnerIdx);
+            } else if (tryConflicts.contains(winnerIdx)) {
+                conflictByIndex.insert(winnerIdx, tryConflicts.value(winnerIdx));
+            } else {
+                const ParsedEntry &l = entries.at(loserIdx);
+                conflictByIndex.insert(winnerIdx, i18nc("@item %1 component, %2 action", "conflicts with %1 / %2", l.component, l.action));
+            }
+            runPhaseA(accepted, conflictByIndex, failedLookupIdx);
+        }
+    }
+
+    QStringList conflictNotes;
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        if (failedLookupIdx.contains(i)) {
+            failedActions.append(entries.at(i).component + u" / "_s + entries.at(i).action);
+        } else if (conflictByIndex.contains(i)) {
+            conflictNotes.append(conflictByIndex.value(i));
+        }
+    }
+
+    QStringList adoptedPresetActions;
+    const auto recordAdoptedIfPresetMatch = [&](const ParsedEntry &e) {
+        if (adoptedPreset > 0 && e.component == u"kwin"_s && e.target.size() == 1) {
+            const int presetCode = parseSingleShortcutKey(tilingPresetKeyForAction(adoptedPreset, e.action));
+            if (presetCode > 0 && e.target.constFirst() == presetCode && !adoptedPresetActions.contains(e.action)) {
+                adoptedPresetActions.append(e.action);
+            }
+        }
+    };
+
+    // Pass 1: release keys dropped by accepted entries so intra-profile transfers succeed.
+    QList<bool> releasedInPass1(entries.size(), false);
+    QList<QList<int>> pass1Kept(entries.size());
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        pass1Kept[i] = entries.at(i).current;
+        if (!accepted.at(i)) {
+            continue;
+        }
+        const ParsedEntry &e = entries.at(i);
+        bool dropsAny = false;
+        QList<int> kept;
+        for (const int code : e.current) {
+            if (e.target.contains(code)) {
+                kept.append(code);
+            } else {
+                dropsAny = true;
+            }
+        }
+        if ((e.currentHasUnsupported && e.target.isEmpty()) || (dropsAny && kept != e.current)) {
+            if (writeAndVerify(e.component, e.action, kept)) {
+                releasedInPass1[i] = true;
+                pass1Kept[i] = kept;
+                if (sortedCopy(kept) == sortedCopy(e.target)) {
+                    accepted[i] = false;
+                    recordAdoptedIfPresetMatch(e);
+                }
+            } else {
+                accepted[i] = false;
+                failedActions.append(e.component + u" / "_s + e.action);
+                if (!e.currentHasUnsupported && !writeAndVerify(e.component, e.action, e.current)) {
+                    rollbackFailedActions.append(e.component + u" / "_s + e.action);
+                }
+            }
+        }
+    }
+
+    // Pass 2: bind target keys for accepted entries, rolling back any dependent earlier Pass 2
+    // transfers before restoring original keys so failed transfers never leave duplicate owners.
+    QList<bool> appliedInPass2(entries.size(), false);
+    const auto rollbackDependentGroup = [&](qsizetype failIdx, bool restoreFailSelf) {
+        if (!restoreFailSelf) {
+            return;
+        }
+        QSet<qsizetype> group;
+        group.insert(failIdx);
+        QSet<int> neededKeys;
+        for (const int code : entries.at(failIdx).current) {
+            neededKeys.insert(code);
+        }
+        bool expanded = true;
+        while (expanded) {
+            expanded = false;
+            for (qsizetype j = 0; j < entries.size(); ++j) {
+                if (!appliedInPass2.at(j) || group.contains(j)) {
+                    continue;
+                }
+                bool sharesKey = false;
+                for (const int code : entries.at(j).target) {
+                    if (neededKeys.contains(code)) {
+                        sharesKey = true;
+                        break;
+                    }
+                }
+                if (sharesKey) {
+                    group.insert(j);
+                    for (const int oldCode : entries.at(j).current) {
+                        neededKeys.insert(oldCode);
+                    }
+                    expanded = true;
+                }
+            }
+        }
+        // Phase R1: release keys acquired in Pass 2 by dependent entries before restoring original owners.
+        QSet<int> stuckKeys;
+        QSet<qsizetype> releasedGroupMembers;
+        for (qsizetype j = 0; j < entries.size(); ++j) {
+            if (!group.contains(j) || !appliedInPass2.at(j)) {
+                continue;
+            }
+            const ParsedEntry &dep = entries.at(j);
+            const QList<int> releaseTo = releasedInPass1.at(j) ? pass1Kept.at(j) : dep.current;
+            if (writeAndVerify(dep.component, dep.action, releaseTo)) {
+                appliedInPass2[j] = false;
+                if (dep.component == u"kwin"_s) {
+                    adoptedPresetActions.removeAll(dep.action);
+                }
+                const QString depLabel = dep.component + u" / "_s + dep.action;
+                if (!failedActions.contains(depLabel)) {
+                    failedActions.append(depLabel);
+                }
+                releasedGroupMembers.insert(j);
+            } else {
+                const QString depLabel = dep.component + u" / "_s + dep.action;
+                if (!rollbackFailedActions.contains(depLabel)) {
+                    rollbackFailedActions.append(depLabel);
+                }
+                for (const int code : dep.target) {
+                    stuckKeys.insert(code);
+                }
+            }
+        }
+        // Phase R2: restore original bindings for failIdx and any dependent member that released keys in Pass 1.
+        for (qsizetype m = 0; m < entries.size(); ++m) {
+            if (!group.contains(m)) {
+                continue;
+            }
+            if (m != failIdx && (!releasedInPass1.at(m) || !releasedGroupMembers.contains(m))) {
+                continue;
+            }
+            const ParsedEntry &orig = entries.at(m);
+            bool blockedByStuck = false;
+            for (const int code : orig.current) {
+                if (stuckKeys.contains(code)) {
+                    blockedByStuck = true;
+                    break;
+                }
+            }
+            const QString origLabel = orig.component + u" / "_s + orig.action;
+            if (blockedByStuck || !writeAndVerify(orig.component, orig.action, orig.current)) {
+                if (!rollbackFailedActions.contains(origLabel)) {
+                    rollbackFailedActions.append(origLabel);
+                }
+            }
+        }
+    };
+
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        if (!accepted.at(i)) {
+            continue;
+        }
+        const ParsedEntry &e = entries.at(i);
+        if (e.target.isEmpty()) {
+            continue;
+        }
+        bool curOk = false;
+        bool curHasMulti = false;
+        const QList<int> currentNow = kgaShortcutKeys(e.component, e.action, &curOk, &curHasMulti);
+        if (curOk && !curHasMulti && sortedCopy(currentNow) == sortedCopy(e.target)) {
+            continue;
+        }
+        bool lookupFailed = false;
+        QString conflict;
+        for (const int code : e.target) {
+            bool hOk = false;
+            const QList<ShortcutHolder> holders = kgaGlobalShortcutsByKey(code, &hOk);
+            if (!hOk) {
+                lookupFailed = true;
+                break;
+            }
+            for (const ShortcutHolder &h : holders) {
+                if (h.component == e.component && h.action == e.action) {
+                    continue;
+                }
+                conflict = i18nc("@item %1 shortcut key, %2 component, %3 action", "%1 (%2 / %3)", formatSingleShortcutKey(code), h.component, h.action);
+                break;
+            }
+            if (!conflict.isEmpty()) {
+                break;
+            }
+        }
+        if (lookupFailed) {
+            failedActions.append(e.component + u" / "_s + e.action);
+            rollbackDependentGroup(i, releasedInPass1.at(i));
+            continue;
+        }
+        if (!conflict.isEmpty()) {
+            conflictNotes.append(conflict);
+            rollbackDependentGroup(i, releasedInPass1.at(i));
+            continue;
+        }
+        if (!writeAndVerify(e.component, e.action, e.target)) {
+            failedActions.append(e.component + u" / "_s + e.action);
+            // Restore original binding (including empty ones) and undo any dependent earlier transfer.
+            rollbackDependentGroup(i, true);
+        } else {
+            appliedInPass2[i] = true;
+            recordAdoptedIfPresetMatch(e);
+        }
+    }
+
+    if (!adoptedPresetActions.isEmpty()) {
+        KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
+        fusion->reparseConfiguration();
+        KConfigGroup shortcutsGroup(fusion, s_shortcutsConfigGroup);
+        if (tilingPresetFromName(shortcutsGroup.readEntry(s_tilingPresetKey, QString())) == adoptedPreset) {
+            QStringList owned = shortcutsGroup.readEntry(s_tilingPresetOwnedKey, QStringList());
+            bool added = false;
+            for (const QString &act : adoptedPresetActions) {
+                if (!owned.contains(act)) {
+                    owned.append(act);
+                    added = true;
+                }
+            }
+            if (added) {
+                shortcutsGroup.writeEntry(s_tilingPresetOwnedKey, owned, KConfig::Notify);
+                if (!fusion->sync()) {
+                    notes->append(i18nc("@info",
+                                        "Imported tiling preset shortcut ownership could not be saved; switching the tiling preset to Off may leave imported "
+                                        "shortcuts active."));
+                }
+            }
+        }
+    }
+
+    if (!conflictNotes.isEmpty()) {
+        notes->append(i18nc("@info %1 list of shortcut conflicts", "Some shortcuts were skipped due to conflicts: %1.", conflictNotes.join(u"; "_s)));
+    }
+    if (!skippedMultiChord.isEmpty()) {
+        notes->append(i18nc("@info %1 list of actions", "Some shortcuts use multi-chord bindings and were kept as-is: %1.", skippedMultiChord.join(u"; "_s)));
+    }
+    if (!failedActions.isEmpty()) {
+        notes->append(i18nc("@info %1 list of actions", "Some shortcuts could not be updated: %1.", failedActions.join(u"; "_s)));
+    }
+    if (!rollbackFailedActions.isEmpty()) {
+        notes->append(
+            i18nc("@info %1 list of actions", "Previous bindings could not be restored after shortcut errors: %1.", rollbackFailedActions.join(u"; "_s)));
+    }
+    if (skippedUnregistered > 0) {
+        notes->append(i18ncp("@info",
+                             "1 shortcut in the file is not registered on this computer and was skipped.",
+                             "%1 shortcuts in the file are not registered on this computer and were skipped.",
+                             skippedUnregistered));
+    }
+}
+
+// ---------- App Pairs validation / export / import ----------
+
+bool validAppId(const QString &value)
+{
+    static const QRegularExpression appIdRe(u"^[A-Za-z0-9._-]+\\.desktop$"_s);
+    return !value.isEmpty() && !value.startsWith(u'.') && !value.contains(u".."_s) && appIdRe.match(value).hasMatch();
+}
+
+bool snapPairShare(const QJsonValue &val, double *snapped)
+{
+    if (!val.isDouble()) {
+        return false;
+    }
+    const double d = val.toDouble();
+    if (!std::isfinite(d) || d <= 0.0 || d >= 1.0) {
+        return false;
+    }
+    if (d < 0.4167) {
+        *snapped = 0.3333;
+    } else if (d > 0.5833) {
+        *snapped = 0.6667;
+    } else {
+        *snapped = 0.5;
+    }
+    return true;
+}
+
+QString desktopEntryKey(const QString &path, const QString &key)
+{
+    QByteArray raw;
+    if (!readRegularFileBounded(path, 65536, &raw).isEmpty()) {
+        return {};
+    }
+    const QString text = QString::fromUtf8(raw);
+    QString group;
+    const QString prefix = key + u'=';
+    for (const QString &line : text.split(u'\n')) {
+        const QString trimmed = line.trimmed();
+        if (trimmed.startsWith(u'[')) {
+            group = trimmed;
+            continue;
+        }
+        if (group == u"[Desktop Entry]"_s && trimmed.startsWith(prefix)) {
+            return trimmed.mid(prefix.size()).trimmed();
+        }
+    }
+    return {};
+}
+
+QString lookupAppName(const QString &appId)
+{
+    for (const QString &dir : QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation)) {
+        const QString cand = dir + u'/' + appId;
+        QFile f(cand);
+        if (!QFileInfo(cand).isFile() || !f.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        const QString text = QString::fromUtf8(f.read(65536));
+        QString group;
+        for (const QString &line : text.split(u'\n')) {
+            const QString trimmed = line.trimmed();
+            if (trimmed.startsWith(u'[')) {
+                group = trimmed;
+                continue;
+            }
+            if (group == u"[Desktop Entry]"_s && trimmed.startsWith(u"Name="_s)) {
+                QString name = trimmed.mid(5).trimmed();
+                name.replace(u'\r', u' ').replace(u'\n', u' ');
+                name = name.trimmed();
+                if (!name.isEmpty()) {
+                    return name;
+                }
+            }
+        }
+    }
+    return appId.chopped(8); // strip ".desktop"
+}
+
+QString resolveAppPairHelper()
+{
+    const QStringList candidates = {
+        QDir::homePath() + u"/.local/libexec/plasma-fusion/plasma-fusion-app-pair"_s,
+        u"/usr/local/libexec/plasma-fusion/plasma-fusion-app-pair"_s,
+        u"/usr/libexec/plasma-fusion/plasma-fusion-app-pair"_s,
+        u"/usr/lib/plasma-fusion/plasma-fusion-app-pair"_s,
+        u"/run/current-system/sw/libexec/plasma-fusion/plasma-fusion-app-pair"_s,
+        QStandardPaths::findExecutable(u"plasma-fusion-app-pair"_s),
+    };
+    for (const QString &cand : candidates) {
+        if (cand.isEmpty() || !QDir::isAbsolutePath(cand)) {
+            continue;
+        }
+        const QFileInfo info(cand);
+        if (!info.isFile() || !info.isExecutable()) {
+            continue;
+        }
+        const QString abs = info.absoluteFilePath();
+        bool safe = true;
+        for (const QChar c : abs) {
+            if (c == u'"' || c == u'`' || c == u'$' || c == u'\\' || c == u'%' || c == u'\n' || c == u'\r') {
+                safe = false;
+                break;
+            }
+        }
+        if (safe) {
+            return abs;
+        }
+    }
+    return {};
+}
+
+bool validPairDesktopId(const QString &value)
+{
+    static const QRegularExpression pairFileRe(u"^org\\.plasmafusion\\.pair-[0-9A-Za-z]{1,64}\\.desktop$"_s);
+    return pairFileRe.match(value).hasMatch();
+}
+
+QJsonArray exportAppPairsSection(bool *tooMany = nullptr)
+{
+    if (tooMany) {
+        *tooMany = false;
+    }
+    QJsonArray out;
+    const QString appsDirPath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/applications"_s;
+    const QDir appsDir(appsDirPath);
+    if (!appsDir.exists()) {
+        return out;
+    }
+    const QStringList entries = appsDir.entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &name : entries) {
+        if (!validPairDesktopId(name)) {
+            continue;
+        }
+        const QString full = appsDir.filePath(name);
+        if (QFileInfo(full).isSymLink()) {
+            continue;
+        }
+        const QString left = desktopEntryKey(full, u"X-PlasmaFusion-PairLeft"_s);
+        const QString right = desktopEntryKey(full, u"X-PlasmaFusion-PairRight"_s);
+        if (!validAppId(left) || !validAppId(right) || left == right) {
+            continue;
+        }
+        bool okDouble = false;
+        const QString rawShare = desktopEntryKey(full, u"X-PlasmaFusion-PairShare"_s);
+        const double parsed = rawShare.isEmpty() ? 0.5 : rawShare.toDouble(&okDouble);
+        double share = 0.5;
+        if (!snapPairShare(QJsonValue(okDouble || rawShare.isEmpty() ? parsed : 0.5), &share)) {
+            continue;
+        }
+        if (out.size() >= s_appPairsMax) {
+            if (tooMany) {
+                *tooMany = true;
+            }
+            break;
+        }
+        out.append(QJsonObject{{u"id"_s, name}, {u"left"_s, left}, {u"right"_s, right}, {u"share"_s, share}});
+    }
+    return out;
+}
+
+QString appPairsProblem(const QJsonValue &value)
+{
+    if (!value.isArray()) {
+        return i18nc("@info reason", "its app pairs list is invalid");
+    }
+    const QJsonArray arr = value.toArray();
+    if (arr.size() > s_appPairsMax) {
+        return i18nc("@info reason", "it contains too many app pairs");
+    }
+    QSet<QString> seenIds;
+    for (const QJsonValue &entryVal : arr) {
+        if (!entryVal.isObject()) {
+            return i18nc("@info reason", "an app pair entry is invalid");
+        }
+        const QJsonObject entry = entryVal.toObject();
+        for (auto it = entry.constBegin(); it != entry.constEnd(); ++it) {
+            if (it.key() != u"id"_s && it.key() != u"left"_s && it.key() != u"right"_s && it.key() != u"share"_s) {
+                return i18nc("@info reason", "an app pair entry has unsupported keys");
+            }
+        }
+        if (entry.contains(u"id"_s)) {
+            const QJsonValue idVal = entry.value(u"id"_s);
+            const QString id = idVal.toString();
+            if (!idVal.isString() || !validPairDesktopId(id) || seenIds.contains(id)) {
+                return i18nc("@info reason", "an app pair entry has an invalid or duplicate desktop id");
+            }
+            seenIds.insert(id);
+        }
+        const QString left = entry.value(u"left"_s).toString();
+        const QString right = entry.value(u"right"_s).toString();
+        double share = 0.5;
+        if (!entry.value(u"left"_s).isString() || !entry.value(u"right"_s).isString() || !validAppId(left) || !validAppId(right) || left == right
+            || !snapPairShare(entry.value(u"share"_s), &share)) {
+            return i18nc("@info reason", "an app pair entry is incomplete or invalid");
+        }
+    }
+    return {};
+}
+
+QHash<QString, QString> importAppPairsSection(const QJsonArray &pairs, QStringList *notes, int *writtenOut = nullptr)
+{
+    if (writtenOut) {
+        *writtenOut = 0;
+    }
+    QHash<QString, QString> idRemap;
+    if (pairs.isEmpty()) {
+        return idRemap;
+    }
+    const QString helper = resolveAppPairHelper();
+    if (helper.isEmpty()) {
+        notes->append(i18nc("@info", "The app-pair helper is not installed on this computer, so app pairs were skipped."));
+        return idRemap;
+    }
+    const QString appsDirPath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/applications"_s;
+    if (!QDir().mkpath(appsDirPath) || !QFileInfo(appsDirPath).isDir()) {
+        notes->append(i18nc("@info %1 directory", "App pairs could not be written: could not create %1.", appsDirPath));
+        return idRemap;
+    }
+    const QDir appsDir(appsDirPath);
+
+    QHash<QString, QStringList> existingByPair;
+    QHash<QString, QString> existingPairByName;
+    for (const QString &name : appsDir.entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name)) {
+        if (!validPairDesktopId(name)) {
+            continue;
+        }
+        const QString full = appsDir.filePath(name);
+        if (QFileInfo(full).isSymLink()) {
+            continue;
+        }
+        const QString left = desktopEntryKey(full, u"X-PlasmaFusion-PairLeft"_s);
+        const QString right = desktopEntryKey(full, u"X-PlasmaFusion-PairRight"_s);
+        if (!left.isEmpty() && !right.isEmpty()) {
+            const QString key = left + u'\0' + right;
+            existingPairByName.insert(name, key);
+            existingByPair[key].append(name);
+        }
+    }
+
+    QSet<QString> reservedExact;
+    for (const QJsonValue &entryVal : pairs) {
+        const QJsonObject entry = entryVal.toObject();
+        const QString sourceId = entry.value(u"id"_s).toString();
+        const QString left = entry.value(u"left"_s).toString();
+        const QString right = entry.value(u"right"_s).toString();
+        if (!sourceId.isEmpty() && existingPairByName.value(sourceId) == left + u'\0' + right) {
+            reservedExact.insert(sourceId);
+        }
+    }
+
+    QSet<QString> usedDests;
+    const auto unusedExistingForPair = [&existingByPair, &usedDests, &reservedExact](const QString &pairKey) -> QString {
+        const QStringList candidates = existingByPair.value(pairKey);
+        for (const QString &cand : candidates) {
+            if (!usedDests.contains(cand) && !reservedExact.contains(cand)) {
+                return cand;
+            }
+        }
+        return {};
+    };
+
+    QSet<QString> seenIdless;
+    int written = 0;
+    int failed = 0;
+    for (const QJsonValue &entryVal : pairs) {
+        const QJsonObject entry = entryVal.toObject();
+        const QString sourceId = entry.value(u"id"_s).toString();
+        const QString left = entry.value(u"left"_s).toString();
+        const QString right = entry.value(u"right"_s).toString();
+        double share = 0.5;
+        if (!validAppId(left) || !validAppId(right) || left == right || !snapPairShare(entry.value(u"share"_s), &share)) {
+            continue;
+        }
+        const QString pairKey = left + u'\0' + right;
+        if (sourceId.isEmpty()) {
+            if (seenIdless.contains(pairKey)) {
+                continue;
+            }
+            seenIdless.insert(pairKey);
+        }
+
+        QString destName;
+        if (!sourceId.isEmpty() && validPairDesktopId(sourceId)) {
+            const QString cand = appsDir.filePath(sourceId);
+            if (existingPairByName.value(sourceId) == pairKey && !usedDests.contains(sourceId)) {
+                destName = sourceId;
+            } else {
+                const QString reusable = unusedExistingForPair(pairKey);
+                if (!reusable.isEmpty()) {
+                    destName = reusable;
+                } else if (!existingPairByName.contains(sourceId) && !usedDests.contains(sourceId) && !QFileInfo::exists(cand)
+                           && !QFileInfo(cand).isSymLink()) {
+                    destName = sourceId;
+                }
+            }
+        }
+        if (destName.isEmpty()) {
+            destName = unusedExistingForPair(pairKey);
+        }
+        if (destName.isEmpty()) {
+            const QString digest = QString::fromLatin1(QCryptographicHash::hash((left + u'\0' + right).toUtf8(), QCryptographicHash::Sha256).toHex().left(12));
+            QString cand = u"org.plasmafusion.pair-"_s + digest + u".desktop"_s;
+            int suffix = 2;
+            while (existingPairByName.contains(cand) || usedDests.contains(cand) || QFileInfo::exists(appsDir.filePath(cand))
+                   || QFileInfo(appsDir.filePath(cand)).isSymLink()) {
+                cand = u"org.plasmafusion.pair-"_s + digest + QString::number(suffix++) + u".desktop"_s;
+            }
+            destName = cand;
+        }
+        const QString dest = appsDir.filePath(destName);
+        if (!checkWritableTarget(dest).isEmpty()) {
+            ++failed;
+            continue;
+        }
+        const QString shareStr = qFuzzyCompare(share, 0.5) ? u"0.5"_s : QString::number(share, 'f', 4);
+        const QString content =
+            u"[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=%1 \u00b7 %2\n"
+            "Comment=App pair: opens both apps side by side\n"
+            "Icon=view-split-left-right\n"
+            "Exec=\"%3\" open %k\n"
+            "NoDisplay=true\n"
+            "StartupNotify=false\n"
+            "X-PlasmaFusion-PairLeft=%4\n"
+            "X-PlasmaFusion-PairRight=%5\n"
+            "X-PlasmaFusion-PairShare=%6\n"_s.arg(lookupAppName(left), lookupAppName(right), helper, left, right, shareStr);
+        QSaveFile out(dest);
+        if (out.open(QIODevice::WriteOnly) && out.write(content.toUtf8()) >= 0 && checkWritableTarget(dest).isEmpty() && out.commit()) {
+            ++written;
+            usedDests.insert(destName);
+            existingPairByName.insert(destName, pairKey);
+            if (!sourceId.isEmpty() && sourceId != destName) {
+                idRemap.insert(sourceId, destName);
+            }
+        } else {
+            out.cancelWriting();
+            ++failed;
+        }
+    }
+    if (failed > 0) {
+        notes->append(i18ncp("@info", "1 app pair could not be written.", "%1 app pairs could not be written.", failed));
+    }
+    if (writtenOut) {
+        *writtenOut = written;
+    }
+    if (written > 0) {
+        const QString sycoca = QStandardPaths::findExecutable(u"kbuildsycoca6"_s);
+        if (!sycoca.isEmpty()) {
+            QProcess::startDetached(sycoca, {});
+        }
+    }
+    return idRemap;
+}
+
+QJsonArray normalizeSnippetsForExport(const QString &rawJson);
+
+QJsonArray extractLegacySnippetsFromLayout(const QJsonObject &layout, bool *foundValid = nullptr)
+{
+    if (foundValid) {
+        *foundValid = false;
+    }
+    QString bestRaw;
+    int bestRev = -1;
+    const QJsonArray panels = layout.value(u"panels"_s).toArray();
+    for (const QJsonValue &panelVal : panels) {
+        const QJsonArray widgets = panelVal.toObject().value(u"widgets"_s).toArray();
+        for (const QJsonValue &widgetVal : widgets) {
+            const QJsonObject widget = widgetVal.toObject();
+            if (widget.value(u"type"_s).toString() != u"org.plasmafusion.quicksettings"_s) {
+                continue;
+            }
+            for (const QJsonValue &cfgVal : widget.value(u"config"_s).toArray()) {
+                const QJsonObject grp = cfgVal.toObject();
+                const QJsonObject keys = grp.value(u"keys"_s).toObject();
+                const QString raw = keys.value(u"clipboardSnippets"_s).toString();
+                if (raw.isEmpty()) {
+                    continue;
+                }
+                bool okRev = false;
+                const int rev = keys.value(u"sharedRevision"_s).toString().toInt(&okRev);
+                const int rank = okRev ? std::max(0, rev) : 0;
+                if (bestRaw.isEmpty() || rank > bestRev) {
+                    bestRev = rank;
+                    bestRaw = raw;
+                }
+            }
+        }
+    }
+    if (bestRaw.isEmpty()) {
+        return {};
+    }
+    const QJsonDocument parsed = QJsonDocument::fromJson(bestRaw.toUtf8());
+    if (!parsed.isArray()) {
+        return {};
+    }
+    if (foundValid) {
+        *foundValid = true;
+    }
+    return normalizeSnippetsForExport(bestRaw);
+}
+
+bool writeQuickSettingsBackupFile(const QJsonObject &snapshot, QString *pathOut)
+{
+    const QString stateDir = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + u"/plasma-fusion"_s;
+    if (!QDir().mkpath(stateDir)) {
+        return false;
+    }
+    const QFileInfo dirInfo(stateDir);
+    if (dirInfo.isSymLink() || !dirInfo.isDir()) {
+        return false;
+    }
+    const QString stamp = QDateTime::currentDateTimeUtc().toString(u"yyyyMMdd-HHmmss"_s);
+    QTemporaryFile out(stateDir + u"/quicksettings-backup-"_s + stamp + u"-XXXXXX.json"_s);
+    out.setAutoRemove(false);
+    if (!out.open()) {
+        return false;
+    }
+    const QString backupPath = out.fileName();
+    constexpr QFileDevice::Permissions ownerMask = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser;
+    if (!out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) || (out.permissions() & ~ownerMask) != 0) {
+        out.close();
+        QFile::remove(backupPath);
+        return false;
+    }
+    const QByteArray bytes = QJsonDocument(snapshot).toJson(QJsonDocument::Indented);
+    if (out.write(bytes) != bytes.size() || !out.flush()) {
+        out.close();
+        QFile::remove(backupPath);
+        return false;
+    }
+    out.close();
+    if (pathOut) {
+        *pathOut = backupPath;
+    }
+    return true;
+}
+
+void stripNonPortableQuickSettingsFromLayout(QJsonObject *layout)
+{
+    if (!layout) {
+        return;
+    }
+    static const QSet<QString> nonPortableKeys = {
+        u"lastVpnConnection"_s,
+        u"lockedA2dpDevices"_s,
+        u"airplaneRestore"_s,
+        u"clipboardSnippets"_s,
+    };
+    QJsonArray panels = layout->value(u"panels"_s).toArray();
+    for (qsizetype pi = 0; pi < panels.size(); ++pi) {
+        QJsonObject panel = panels.at(pi).toObject();
+        QJsonArray widgets = panel.value(u"widgets"_s).toArray();
+        bool panelChanged = false;
+        for (qsizetype wi = 0; wi < widgets.size(); ++wi) {
+            QJsonObject widget = widgets.at(wi).toObject();
+            if (widget.value(u"type"_s).toString() != u"org.plasmafusion.quicksettings"_s) {
+                continue;
+            }
+            QJsonArray configs = widget.value(u"config"_s).toArray();
+            QJsonArray filteredConfigs;
+            bool widgetChanged = false;
+            for (qsizetype ci = 0; ci < configs.size(); ++ci) {
+                QJsonObject grp = configs.at(ci).toObject();
+                QJsonObject keys = grp.value(u"keys"_s).toObject();
+                bool grpChanged = false;
+                for (const QString &bad : nonPortableKeys) {
+                    if (keys.contains(bad)) {
+                        keys.remove(bad);
+                        grpChanged = true;
+                    }
+                }
+                if (grpChanged) {
+                    widgetChanged = true;
+                    if (!keys.isEmpty()) {
+                        grp.insert(u"keys"_s, keys);
+                        filteredConfigs.append(grp);
+                    }
+                } else {
+                    filteredConfigs.append(grp);
+                }
+            }
+            if (widgetChanged) {
+                widget.insert(u"config"_s, filteredConfigs);
+                widgets[wi] = widget;
+                panelChanged = true;
+            }
+        }
+        if (panelChanged) {
+            panel.insert(u"widgets"_s, widgets);
+            panels[pi] = panel;
+        }
+    }
+    layout->insert(u"panels"_s, panels);
+}
+
+void remapLayoutAppPairIds(QJsonObject *layout, const QHash<QString, QString> &idRemap)
+{
+    if (!layout || idRemap.isEmpty()) {
+        return;
+    }
+    const auto remapToken = [&idRemap](const QString &token) -> QString {
+        QString activityPrefix;
+        QString body = token;
+        const qsizetype nl = token.lastIndexOf(u'\n');
+        if (nl > 0 && token.at(nl - 1) == u']') {
+            activityPrefix = token.left(nl + 1);
+            body = token.mid(nl + 1);
+        }
+        constexpr QLatin1StringView prefix("applications:");
+        if (body.startsWith(prefix)) {
+            const QString id = body.mid(prefix.size());
+            const auto it = idRemap.constFind(id);
+            if (it != idRemap.constEnd()) {
+                return activityPrefix + QString(prefix) + it.value();
+            }
+        }
+        return token;
+    };
+    QJsonArray panels = layout->value(u"panels"_s).toArray();
+    for (qsizetype pi = 0; pi < panels.size(); ++pi) {
+        QJsonObject panel = panels.at(pi).toObject();
+        QJsonArray widgets = panel.value(u"widgets"_s).toArray();
+        bool panelChanged = false;
+        for (qsizetype wi = 0; wi < widgets.size(); ++wi) {
+            QJsonObject widget = widgets.at(wi).toObject();
+            if (widget.value(u"type"_s).toString() != u"org.plasmafusion.dock"_s) {
+                continue;
+            }
+            QJsonArray configs = widget.value(u"config"_s).toArray();
+            bool widgetChanged = false;
+            for (qsizetype ci = 0; ci < configs.size(); ++ci) {
+                QJsonObject grp = configs.at(ci).toObject();
+                QJsonObject keys = grp.value(u"keys"_s).toObject();
+                bool grpChanged = false;
+                if (keys.contains(u"launchers"_s) && keys.value(u"launchers"_s).isString()) {
+                    const QString raw = keys.value(u"launchers"_s).toString();
+                    QStringList parts = raw.split(u',');
+                    bool any = false;
+                    for (QString &part : parts) {
+                        const QString mapped = remapToken(part);
+                        if (mapped != part) {
+                            part = mapped;
+                            any = true;
+                        }
+                    }
+                    if (any) {
+                        keys.insert(u"launchers"_s, parts.join(u','));
+                        grpChanged = true;
+                    }
+                }
+                if (keys.contains(u"keepRequest"_s) && keys.value(u"keepRequest"_s).isString()) {
+                    const QString raw = keys.value(u"keepRequest"_s).toString();
+                    const qsizetype sep = raw.indexOf(u':');
+                    if (sep > 0) {
+                        const QString mapped = remapToken(raw.mid(sep + 1));
+                        if (mapped != raw.mid(sep + 1)) {
+                            keys.insert(u"keepRequest"_s, QString(raw.left(sep + 1) + mapped));
+                            grpChanged = true;
+                        }
+                    }
+                }
+                if (grpChanged) {
+                    grp.insert(u"keys"_s, keys);
+                    configs[ci] = grp;
+                    widgetChanged = true;
+                }
+            }
+            if (widgetChanged) {
+                widget.insert(u"config"_s, configs);
+                widgets[wi] = widget;
+                panelChanged = true;
+            }
+        }
+        if (panelChanged) {
+            panel.insert(u"widgets"_s, widgets);
+            panels[pi] = panel;
+        }
+    }
+    layout->insert(u"panels"_s, panels);
+}
+
+// ---------- Quick Settings & Snippets normalization / validation ----------
+
+QString fnv1a32Hex(const QString &text)
+{
+    quint32 h = 2166136261u;
+    for (const QChar c : text) {
+        h ^= quint32(c.unicode());
+        h = quint32(h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24)));
+    }
+    return QString::number(h, 16).rightJustified(8, u'0');
+}
+
+QString collapseSpaces(const QString &s)
+{
+    static const QRegularExpression wsRe(u"\\s+"_s);
+    return QString(s).replace(wsRe, u" "_s).trimmed();
+}
+
+QString snippetFallbackTitle(const QString &body)
+{
+    QString flat;
+    for (const QString &line : body.split(QRegularExpression(u"\\r?\\n"_s))) {
+        flat = collapseSpaces(line);
+        if (!flat.isEmpty()) {
+            break;
+        }
+    }
+    if (flat.size() > s_snippetFallbackTitleLength) {
+        flat = flat.left(s_snippetFallbackTitleLength - 1).trimmed() + QChar(0x2026);
+    }
+    return flat;
+}
+
+QString snippetUniqueId(const QString &base, QSet<QString> &used)
+{
+    const QString stem = base.left(s_snippetMaxIdLength);
+    QString cand = stem;
+    int suffix = 2;
+    while (used.contains(cand)) {
+        const QString tag = u'-' + QString::number(suffix++);
+        const qsizetype keep = std::max<qsizetype>(1, s_snippetMaxIdLength - tag.size());
+        cand = stem.left(keep) + tag;
+    }
+    used.insert(cand);
+    return cand;
+}
+
+QJsonArray normalizeSnippetsForExport(const QString &rawJson)
+{
+    QJsonArray out;
+    if (rawJson.isEmpty()) {
+        return out;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(rawJson.toUtf8());
+    if (!doc.isArray()) {
+        return out;
+    }
+    QSet<QString> usedIds;
+    for (const QJsonValue &entryVal : doc.array()) {
+        if (out.size() >= s_snippetMaxItems) {
+            break;
+        }
+        if (!entryVal.isObject()) {
+            continue;
+        }
+        const QJsonObject entry = entryVal.toObject();
+        if (!entry.value(u"body"_s).isString()) {
+            continue;
+        }
+        const QString body = entry.value(u"body"_s).toString().left(s_snippetMaxBody);
+        if (body.trimmed().isEmpty()) {
+            continue;
+        }
+        QString title = entry.value(u"title"_s).isString() ? collapseSpaces(entry.value(u"title"_s).toString()).left(s_snippetMaxTitle).trimmed() : QString();
+        if (title.isEmpty()) {
+            title = snippetFallbackTitle(body);
+        }
+        QJsonArray tagsOut;
+        QSet<QString> seenTags;
+        const QJsonValue rawTags = entry.value(u"tags"_s);
+        QStringList tagStrings;
+        if (rawTags.isArray()) {
+            const QJsonArray ta = rawTags.toArray();
+            for (qsizetype i = 0; i < std::min<qsizetype>(ta.size(), 128); ++i) {
+                if (ta.at(i).isString()) {
+                    tagStrings.append(ta.at(i).toString());
+                }
+            }
+        } else if (rawTags.isString()) {
+            tagStrings = rawTags.toString().split(u',');
+        }
+        for (const QString &t : tagStrings) {
+            if (tagsOut.size() >= s_snippetMaxTags) {
+                break;
+            }
+            const QString tag = collapseSpaces(t).left(s_snippetMaxTagLength).trimmed();
+            const QString lower = tag.toLower();
+            if (tag.isEmpty() || seenTags.contains(lower)) {
+                continue;
+            }
+            seenTags.insert(lower);
+            tagsOut.append(tag);
+        }
+        const QString cleanId = entry.value(u"id"_s).isString() ? entry.value(u"id"_s).toString().trimmed().left(s_snippetMaxIdLength) : QString();
+        const QString baseId = cleanId.isEmpty() ? (u"s-"_s + fnv1a32Hex(title + QChar(0) + body)) : cleanId;
+        out.append(QJsonObject{
+            {u"id"_s, snippetUniqueId(baseId, usedIds)},
+            {u"title"_s, title},
+            {u"tags"_s, tagsOut},
+            {u"body"_s, body},
+        });
+    }
+    return out;
+}
+
+QString snippetsProblem(const QJsonValue &value, QJsonArray *normalizedOut = nullptr)
+{
+    if (!value.isArray()) {
+        return i18nc("@info reason", "its snippets list is invalid");
+    }
+    const QJsonArray arr = value.toArray();
+    if (arr.size() > s_snippetMaxItems) {
+        return i18nc("@info reason", "it contains too many snippets");
+    }
+    QJsonArray out;
+    QSet<QString> usedIds;
+    for (const QJsonValue &entryVal : arr) {
+        if (!entryVal.isObject()) {
+            return i18nc("@info reason", "a snippet entry is invalid");
+        }
+        const QJsonObject entry = entryVal.toObject();
+        for (auto it = entry.constBegin(); it != entry.constEnd(); ++it) {
+            if (it.key() != u"id"_s && it.key() != u"title"_s && it.key() != u"tags"_s && it.key() != u"body"_s) {
+                return i18nc("@info reason", "a snippet entry has unsupported keys");
+            }
+        }
+        if (!entry.value(u"body"_s).isString()) {
+            return i18nc("@info reason", "a snippet is missing its body");
+        }
+        const QString body = entry.value(u"body"_s).toString();
+        if (body.trimmed().isEmpty() || body.size() > s_snippetMaxBody) {
+            return i18nc("@info reason", "a snippet body is empty or too long");
+        }
+        const QJsonValue titleVal = entry.value(u"title"_s);
+        if (!titleVal.isUndefined() && !titleVal.isString()) {
+            return i18nc("@info reason", "a snippet title is invalid");
+        }
+        QString title = titleVal.isString() ? collapseSpaces(titleVal.toString()) : QString();
+        if (title.size() > s_snippetMaxTitle) {
+            return i18nc("@info reason", "a snippet title is too long");
+        }
+        if (title.isEmpty()) {
+            title = snippetFallbackTitle(body);
+        }
+        const QJsonValue tagsVal = entry.value(u"tags"_s);
+        QJsonArray tagsOut;
+        if (!tagsVal.isUndefined()) {
+            if (!tagsVal.isArray()) {
+                return i18nc("@info reason", "a snippet's tags are invalid");
+            }
+            const QJsonArray ta = tagsVal.toArray();
+            if (ta.size() > s_snippetMaxTags) {
+                return i18nc("@info reason", "a snippet has too many tags");
+            }
+            QSet<QString> seenTags;
+            for (const QJsonValue &tv : ta) {
+                if (!tv.isString()) {
+                    return i18nc("@info reason", "a snippet tag is invalid");
+                }
+                const QString tag = collapseSpaces(tv.toString());
+                if (tag.isEmpty() || tag.size() > s_snippetMaxTagLength) {
+                    return i18nc("@info reason", "a snippet tag is empty or too long");
+                }
+                const QString lower = tag.toLower();
+                if (!seenTags.contains(lower)) {
+                    seenTags.insert(lower);
+                    tagsOut.append(tag);
+                }
+            }
+        }
+        const QJsonValue idVal = entry.value(u"id"_s);
+        if (!idVal.isUndefined() && !idVal.isString()) {
+            return i18nc("@info reason", "a snippet id is invalid");
+        }
+        const QString cleanId = idVal.isString() ? idVal.toString().trimmed() : QString();
+        if (cleanId.size() > s_snippetMaxIdLength) {
+            return i18nc("@info reason", "a snippet id is too long");
+        }
+        const QString baseId = cleanId.isEmpty() ? (u"s-"_s + fnv1a32Hex(title + QChar(0) + body)) : cleanId;
+        out.append(QJsonObject{
+            {u"id"_s, snippetUniqueId(baseId, usedIds)},
+            {u"title"_s, title},
+            {u"tags"_s, tagsOut},
+            {u"body"_s, body},
+        });
+    }
+    if (normalizedOut) {
+        *normalizedOut = out;
+    }
+    return {};
+}
+
+QString quickSettingsProblem(const QJsonValue &value)
+{
+    if (!value.isObject()) {
+        return i18nc("@info reason", "its Quick Settings section is invalid");
+    }
+    const QJsonObject obj = value.toObject();
+    const QStringList &validTiles = quickSettingsTileIds();
+    for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+        const QString key = it.key();
+        if (key == u"tileOrder"_s || key == u"hiddenTiles"_s || key == u"addedTiles"_s) {
+            if (!it.value().isArray()) {
+                return i18nc("@info reason", "its Quick Settings tile list is invalid");
+            }
+            const QJsonArray arr = it.value().toArray();
+            if (arr.size() > validTiles.size()) {
+                return i18nc("@info reason", "its Quick Settings tile list has too many entries");
+            }
+            for (const QJsonValue &tileVal : arr) {
+                if (!tileVal.isString() || !validTiles.contains(tileVal.toString())) {
+                    return i18nc("@info reason", "its Quick Settings section names an unknown tile");
+                }
+            }
+        } else if (key == u"popupWidth"_s) {
+            int width = 0;
+            if (!wholeNumber(it.value(), &width) || width < s_quickSettingsWidthMin || width > s_quickSettingsWidthMax) {
+                return i18nc("@info reason", "its Quick Settings pop-up width is out of range");
+            }
+        } else {
+            return i18nc("@info reason", "its Quick Settings section holds settings a settings file does not carry");
+        }
+    }
+    return {};
+}
+
+QJsonArray filterTileList(const QJsonArray &raw)
+{
+    const QStringList &validTiles = quickSettingsTileIds();
+    QJsonArray out;
+    QSet<QString> seen;
+    for (const QJsonValue &v : raw) {
+        const QString s = v.toString().trimmed();
+        if (validTiles.contains(s) && !seen.contains(s)) {
+            seen.insert(s);
+            out.append(s);
+        }
+    }
+    return out;
+}
+
 // The settings file at PATH in *FILE, or why it is not one.
 QString readSettingsFile(const QString &path, QJsonObject *file)
 {
-    // A regular file only, and read no further than a settings file can be: a FIFO blocks the page
-    // in open() until something writes to it, and a device such as /dev/zero has no size and no
-    // end (Qt 6.11.2 takes only S_IFREG for a file, qfilesystemengine_unix.cpp).
-    const QFileInfo info(path);
-    if (!path.isEmpty() && info.exists() && !info.isFile()) {
-        return i18nc("@info reason", "it is not a regular file");
-    }
-    QFile in(path);
-    if (path.isEmpty() || !in.open(QIODevice::ReadOnly)) {
-        return path.isEmpty() ? i18nc("@info reason", "it is not a local file") : in.errorString();
-    }
-    const QByteArray data = in.read(s_maxFileSize + 1);
-    if (data.size() > s_maxFileSize) {
-        return i18nc("@info reason", "it is not a Plasma Fusion settings file");
+    QByteArray data;
+    const QString readError = readRegularFileBounded(path, s_maxFileSize, &data);
+    if (!readError.isEmpty()) {
+        return readError;
     }
     QJsonParseError error;
     const QJsonDocument document = QJsonDocument::fromJson(data, &error);
@@ -224,13 +1866,58 @@ QString readSettingsFile(const QString &path, QJsonObject *file)
     if (error.error != QJsonParseError::NoError || !document.isObject() || file->value(u"format"_s).toString() != s_format) {
         return i18nc("@info reason", "it is not a Plasma Fusion settings file");
     }
-    if (file->value(u"version"_s).toInt() != s_version) {
+    int version = 0;
+    if (!wholeNumber(file->value(u"version"_s), &version) || (version != 1 && version != s_version)) {
         return i18nc("@info reason", "it is of another version of Plasma Fusion");
     }
-    if (!file->value(u"settings"_s).isObject() || !file->value(u"layout"_s).isObject()) {
+    if (version == 1) {
+        if (!file->value(u"settings"_s).isObject() || !file->value(u"layout"_s).isObject()) {
+            return i18nc("@info reason", "it is not complete");
+        }
+    } else {
+        const bool anyKnown = file->contains(u"settings"_s) || file->contains(u"layout"_s) || file->contains(u"shortcuts"_s) || file->contains(u"appPairs"_s)
+            || file->contains(u"quickSettings"_s) || file->contains(u"snippets"_s);
+        if (!anyKnown) {
+            return i18nc("@info reason", "it is not complete");
+        }
+    }
+    if (file->contains(u"settings"_s) && !file->value(u"settings"_s).isObject()) {
         return i18nc("@info reason", "it is not complete");
     }
-    return layoutProblem(file->value(u"layout"_s).toObject());
+    if (file->contains(u"layout"_s)) {
+        if (!file->value(u"layout"_s).isObject()) {
+            return i18nc("@info reason", "it is not complete");
+        }
+        const QString problem = layoutProblem(file->value(u"layout"_s).toObject());
+        if (!problem.isEmpty()) {
+            return problem;
+        }
+    }
+    if (file->contains(u"shortcuts"_s)) {
+        const QString problem = shortcutsProblem(file->value(u"shortcuts"_s));
+        if (!problem.isEmpty()) {
+            return problem;
+        }
+    }
+    if (file->contains(u"appPairs"_s)) {
+        const QString problem = appPairsProblem(file->value(u"appPairs"_s));
+        if (!problem.isEmpty()) {
+            return problem;
+        }
+    }
+    if (file->contains(u"quickSettings"_s)) {
+        const QString problem = quickSettingsProblem(file->value(u"quickSettings"_s));
+        if (!problem.isEmpty()) {
+            return problem;
+        }
+    }
+    if (file->contains(u"snippets"_s)) {
+        const QString problem = snippetsProblem(file->value(u"snippets"_s));
+        if (!problem.isEmpty()) {
+            return problem;
+        }
+    }
+    return {};
 }
 
 } // namespace
@@ -246,6 +1933,7 @@ const QList<PlasmaFusionKcm::FileSetting> &PlasmaFusionKcm::fileSettings()
         {"globalMenu", nullptr, &State::globalMenu},
         {"hotCorner", nullptr, &State::hotCorner},
         {"snapTrigger", &State::snapTrigger, nullptr},
+        {"tilingShortcutPreset", &State::tilingShortcutPreset, nullptr},
         {"highContrast", nullptr, &State::highContrast},
         {"glass", &State::glass, nullptr},
         {"iconsMode", &State::iconsMode, nullptr},
@@ -342,6 +2030,21 @@ int PlasmaFusionKcm::settingsFromFile(const QJsonObject &settings, QStringList *
         }
         int number = 0;
         if (setting.number && wholeNumber(value, &number)) {
+            if (setting.number == &State::tilingShortcutPreset && number != TilingPresetOff && number >= TilingPresetOff && number <= TilingPresetArrows) {
+                if (!m_dynamicTilingAvailable) {
+                    bool kgaOk = false;
+                    const QStringList kwinNames = kgaComponentShortcutNames(u"kwin"_s, &kgaOk);
+                    if (kgaOk && kwinNames.contains(s_tileWorkspaceAction)) {
+                        m_kwinTilingShortcutsRegistered = true;
+                        m_dynamicTilingAvailable = true;
+                        Q_EMIT environmentChanged();
+                    }
+                }
+                if (!m_dynamicTilingAvailable) {
+                    notes->append(i18nc("@info", "Dynamic tiling is not available on this computer, so tiling shortcuts stay off."));
+                    continue;
+                }
+            }
             setProperty(setting.name, number);
             notTaken += m_current.*setting.number == number ? 0 : 1;
             continue;
@@ -384,9 +2087,6 @@ int PlasmaFusionKcm::applyFileDecoration(const QJsonObject &settings, QStringLis
     if (settings.value(u"fusionDecoration"_s) != QJsonValue(false)) {
         return 0;
     }
-    // Apply puts Plasma Fusion's decoration on whenever it is installed; a file made with
-    // another one gets that one back, when it is here (its plugin; an Aurorae SVG theme: the
-    // theme's folder, as applyDecoration checks the fallback's).
     const QJsonObject decoration = settings.value(u"decoration"_s).toObject();
     const QString library = decoration.value(u"library"_s).toString();
     const QString theme = decoration.value(u"theme"_s).toString();
@@ -422,8 +2122,6 @@ int PlasmaFusionKcm::applyFileDecoration(const QJsonObject &settings, QStringLis
     group.writeEntry("NoPlugin", false, KConfig::Notify);
     kwin->sync();
     reconfigureKWin(false);
-    // The decoration chosen: not put back when "Follow sunset" switches the Global Theme now
-    // (restoreDecorationIfReplaced).
     m_reapplyDecorationUntil = QDeadlineTimer();
     m_current.fusionDecoration = false;
     m_saved.fusionDecoration = false;
@@ -433,11 +2131,6 @@ int PlasmaFusionKcm::applyFileDecoration(const QJsonObject &settings, QStringLis
 
 void PlasmaFusionKcm::keepPanelChoices(const QJsonObject &settings)
 {
-    // Apply turns "Dock on every screen" on only with a dock to copy, and keeps the top bar's
-    // opacity and hiding choices only with a top bar; on a desktop without them the file's choice
-    // would be lost, though its panels bring them (the tablet script gives the hiding choice to the
-    // bars as their windows appear). finishResetLayout and ensure-topbars.js read the choice
-    // from plasmafusionrc once the panels are there.
     const struct {
         const char *name;
         bool State::*field;
@@ -467,6 +2160,93 @@ void PlasmaFusionKcm::keepPanelChoices(const QJsonObject &settings)
     }
 }
 
+bool PlasmaFusionKcm::readQuickSettingsAndSnippets(QJsonObject *quickSettings, QJsonArray *snippets, bool *found)
+{
+    if (found) {
+        *found = false;
+    }
+    bool ok = false;
+    const QString result = evaluateShellScript(s_readQuickSettingsScript, &ok);
+    const QJsonDocument doc = QJsonDocument::fromJson(result.toUtf8());
+    if (!ok || !doc.isObject() || !doc.object().value(u"found"_s).isBool()) {
+        return false;
+    }
+    const QJsonObject obj = doc.object();
+    if (!obj.value(u"found"_s).toBool()) {
+        return true;
+    }
+    if (found) {
+        *found = true;
+    }
+    const int rawWidth = obj.value(u"popupWidth"_s).toInt(s_quickSettingsWidthDefault);
+    const int width = std::clamp(rawWidth, s_quickSettingsWidthMin, s_quickSettingsWidthMax);
+    *quickSettings = QJsonObject{
+        {u"tileOrder"_s, filterTileList(obj.value(u"tileOrder"_s).toArray())},
+        {u"hiddenTiles"_s, filterTileList(obj.value(u"hiddenTiles"_s).toArray())},
+        {u"addedTiles"_s, filterTileList(obj.value(u"addedTiles"_s).toArray())},
+        {u"popupWidth"_s, width},
+    };
+    *snippets = normalizeSnippetsForExport(obj.value(u"clipboardSnippets"_s).toString());
+    return true;
+}
+
+void PlasmaFusionKcm::applyQuickSettingsAndSnippets(const QJsonObject *quickSettings, const QJsonArray *snippets, QStringList *notes)
+{
+    QJsonObject updates;
+    if (quickSettings) {
+        const auto joinTiles = [](const QJsonArray &arr) {
+            QStringList items;
+            QSet<QString> seen;
+            for (const QJsonValue &v : arr) {
+                const QString s = v.toString();
+                if (!seen.contains(s)) {
+                    seen.insert(s);
+                    items.append(s);
+                }
+            }
+            return items.join(u',');
+        };
+        if (quickSettings->contains(u"tileOrder"_s)) {
+            updates.insert(u"tileOrder"_s, joinTiles(quickSettings->value(u"tileOrder"_s).toArray()));
+        }
+        if (quickSettings->contains(u"hiddenTiles"_s)) {
+            updates.insert(u"hiddenTiles"_s, joinTiles(quickSettings->value(u"hiddenTiles"_s).toArray()));
+        }
+        if (quickSettings->contains(u"addedTiles"_s)) {
+            updates.insert(u"addedTiles"_s, joinTiles(quickSettings->value(u"addedTiles"_s).toArray()));
+        }
+        if (quickSettings->contains(u"popupWidth"_s)) {
+            updates.insert(u"popupWidth"_s, quickSettings->value(u"popupWidth"_s).toInt(s_quickSettingsWidthDefault));
+        }
+    }
+    if (snippets) {
+        QJsonArray normalized;
+        snippetsProblem(*snippets, &normalized);
+        updates.insert(u"clipboardSnippets"_s, QString::fromUtf8(QJsonDocument(normalized).toJson(QJsonDocument::Compact)));
+    }
+    if (updates.isEmpty()) {
+        return;
+    }
+    if (!m_shellRunning) {
+        notes->append(i18nc("@info", "Quick Settings layout and snippets were skipped because the Plasma desktop is not running."));
+        return;
+    }
+    bool ok = false;
+    const QString script = s_writeQuickSettingsBatchScript.arg(jsJsonLiteral(QJsonDocument(updates)));
+    const QString result = evaluateShellScript(script, &ok);
+    if (!ok) {
+        notes->append(i18nc("@info %1 reason", "Quick Settings layout could not be updated: %1", result));
+        return;
+    }
+    bool countOk = false;
+    const int updated = result.trimmed().toInt(&countOk);
+    if (!countOk) {
+        notes->append(i18nc("@info %1 output", "Quick Settings layout update returned an unexpected response: %1", result));
+    } else if (updated == 0) {
+        notes->append(i18nc("@info", "No Quick Settings widget was found in the running panels, so Quick Settings and snippets were skipped."));
+    }
+}
+
 bool PlasmaFusionKcm::settingsFileAvailable() const
 {
     return !layoutScriptPath(u"export-layout.js"_s).isEmpty() && !layoutScriptPath(u"import-layout.js"_s).isEmpty();
@@ -488,6 +2268,11 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
         addError(i18nc("@info", "The settings can only be saved in a local file."));
         return false;
     }
+    const QString targetProblem = checkWritableTarget(path);
+    if (!targetProblem.isEmpty()) {
+        addError(i18nc("@info %1 file, %2 reason", "%1 could not be written: %2", path, targetProblem));
+        return false;
+    }
     QFile script(layoutScriptPath(u"export-layout.js"_s));
     if (script.fileName().isEmpty() || !script.open(QIODevice::ReadOnly)) {
         addError(i18nc("@info", "The settings cannot be exported: the Global Theme's export-layout.js is not installed."));
@@ -495,7 +2280,7 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
     }
     bool ok = false;
     const QString result = evaluateShellScript(QString::fromUtf8(script.readAll()), &ok);
-    const QJsonObject layout = QJsonDocument::fromJson(result.toUtf8()).object();
+    QJsonObject layout = QJsonDocument::fromJson(result.toUtf8()).object();
     if (!ok) {
         addError(i18nc("@info", "The panels could not be read: %1", result));
         return false;
@@ -509,14 +2294,38 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
         addError(i18nc("@info %1 reason", "The panels could not be read: %1.", problem));
         return false;
     }
+    stripNonPortableQuickSettingsFromLayout(&layout);
 
-    // What is applied (m_saved), as the panels are.
-    const QJsonObject root{
+    // What is applied (m_saved), as the panels are, plus schema v2 portable sections.
+    bool tooManyAppPairs = false;
+    const QJsonArray appPairs = exportAppPairsSection(&tooManyAppPairs);
+    if (tooManyAppPairs) {
+        addError(i18nc("@info %1 limit",
+                       "The settings were not exported: more than %1 saved app pairs were found. Remove unused app pairs and try again.",
+                       s_appPairsMax));
+        return false;
+    }
+    bool shortcutsIncomplete = false;
+    QJsonObject root{
         {u"format"_s, s_format},
         {u"version"_s, s_version},
         {u"settings"_s, settingsToFile(m_saved)},
         {u"layout"_s, layout},
+        {u"shortcuts"_s, exportShortcutsSection(&shortcutsIncomplete)},
+        {u"appPairs"_s, appPairs},
     };
+    QJsonObject quickSettings;
+    QJsonArray snippets;
+    bool qsFound = false;
+    if (!readQuickSettingsAndSnippets(&quickSettings, &snippets, &qsFound)) {
+        addError(i18nc("@info", "Quick Settings and clipboard snippets could not be read, so the settings were not exported."));
+        return false;
+    }
+    if (qsFound) {
+        root.insert(u"quickSettings"_s, quickSettings);
+        root.insert(u"snippets"_s, snippets);
+    }
+
     // No file an import refuses (readSettingsFile takes at most s_maxFileSize).
     const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
     if (bytes.size() > s_maxFileSize) {
@@ -527,7 +2336,24 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
         return false;
     }
     QSaveFile out(path);
-    if (!out.open(QIODevice::WriteOnly) || out.write(bytes) < 0 || !out.commit()) {
+    if (!out.open(QIODevice::WriteOnly)) {
+        addError(i18nc("@info %1 file, %2 reason", "%1 could not be written: %2", path, out.errorString()));
+        return false;
+    }
+    constexpr QFileDevice::Permissions ownerMask = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser;
+    if (!out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) || (out.permissions() & ~ownerMask) != 0) {
+        const QString reason = out.errorString().isEmpty() ? i18nc("@info reason", "owner-only permissions could not be set") : out.errorString();
+        out.cancelWriting();
+        addError(i18nc("@info %1 file, %2 reason", "%1 could not be written: %2", path, reason));
+        return false;
+    }
+    const QString commitCheck = checkWritableTarget(path);
+    if (!commitCheck.isEmpty()) {
+        out.cancelWriting();
+        addError(i18nc("@info %1 file, %2 reason", "%1 could not be written: %2", path, commitCheck));
+        return false;
+    }
+    if (out.write(bytes) < 0 || !out.commit()) {
         addError(i18nc("@info %1 file, %2 reason", "%1 could not be written: %2", path, out.errorString()));
         return false;
     }
@@ -542,6 +2368,12 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
                      "A panel of a screen that is not connected is not in the file.",
                      "%1 panels of screens that are not connected are not in the file.",
                      away);
+    }
+    if (!qsFound) {
+        info += u' ' + i18nc("@info", "No Quick Settings widget was found, so its tile layout and snippets were left out.");
+    }
+    if (shortcutsIncomplete) {
+        info += u' ' + i18nc("@info", "Some global shortcuts could not be read and were left out.");
     }
     setInfoText(info);
     return true;
@@ -562,85 +2394,241 @@ void PlasmaFusionKcm::importSettings(const QString &location)
         addError(i18nc("@info %1 file, %2 reason", "%1 cannot be imported: %2.", name, problem));
         return;
     }
-    // Nothing of the file is used without the shell: its settings and panels go together.
-    if (!m_shellRunning) {
-        addError(i18nc("@info", "The settings cannot be imported while the Plasma desktop is not running."));
-        return;
+
+    const bool hasLayout = file.contains(u"layout"_s);
+    const bool hasSettings = file.contains(u"settings"_s);
+    const bool hasQuickSettings = file.contains(u"quickSettings"_s);
+    const bool hasSnippets = file.contains(u"snippets"_s);
+    const bool hasShortcuts = file.contains(u"shortcuts"_s);
+    const bool hasAppPairs = file.contains(u"appPairs"_s);
+
+    QString importScript;
+    if (hasLayout) {
+        if (!m_shellRunning) {
+            addError(i18nc("@info", "The settings cannot be imported while the Plasma desktop is not running."));
+            return;
+        }
+        QFile script(layoutScriptPath(u"import-layout.js"_s));
+        if (script.fileName().isEmpty() || !script.open(QIODevice::ReadOnly)) {
+            addError(i18nc("@info", "The settings cannot be imported: the Global Theme's import-layout.js is not installed."));
+            return;
+        }
+        importScript = QString::fromUtf8(script.readAll());
     }
-    QFile script(layoutScriptPath(u"import-layout.js"_s));
-    if (script.fileName().isEmpty() || !script.open(QIODevice::ReadOnly)) {
-        addError(i18nc("@info", "The settings cannot be imported: the Global Theme's import-layout.js is not installed."));
-        return;
-    }
-    const QString importScript = QString::fromUtf8(script.readAll());
     setBusy(true);
 
-    // 1. The settings, as if set on the page, then applied (Apply clears the messages first).
+    // 1. Settings (as if set on the page, then applied against the saved state so unrelated pending
+    // UI edits are never silently committed).
     QStringList notes;
-    const QJsonObject settings = file.value(u"settings"_s).toObject();
-    int notTaken = settingsFromFile(settings, &notes);
-    save();
-    notTaken += applyFileDecoration(settings, &notes);
-    keepPanelChoices(settings);
-
-    // 2. The panels. The ids there are now: the new widgets' are all above them (finishResetLayout).
-    bool ok = false;
-    const QJsonObject now = widgetShortcuts(&ok);
-    if (!ok) {
-        addError(i18nc("@info", "The Plasma desktop did not answer."));
-        setBusy(false);
-        return;
+    int notTaken = 0;
+    if (hasSettings) {
+        const QJsonObject settings = file.value(u"settings"_s).toObject();
+        if (!(m_current == m_saved) || !m_launcherMixedSet.isEmpty()) {
+            m_current = m_saved;
+            m_launcherMixedSet.clear();
+            Q_EMIT stateChanged();
+            setNeedsSave(false);
+        }
+        notTaken = settingsFromFile(settings, &notes);
+        save();
+        notTaken += applyFileDecoration(settings, &notes);
+        keepPanelChoices(settings);
     }
-    const QJsonObject layout = file.value(u"layout"_s).toObject();
-    const QJsonValue ids = now.value(u"ids"_s);
-    const QJsonValue widgetsBefore = now.value(u"widgets"_s);
 
-    // JSON is JavaScript but for these two characters, which QJSEngine refuses in a string literal
-    // (Qt 6.11.2).
-    QString json = QString::fromUtf8(QJsonDocument(layout).toJson(QJsonDocument::Compact));
-    json.replace(QChar(0x2028), u"\\u2028"_s).replace(QChar(0x2029), u"\\u2029"_s);
-    const QString layoutLine = u"var LAYOUT = "_s + json + u";\n"_s;
-    // In two steps, as a layout reset (import-layout.js explains why): the panels there are go, and
-    // a moment later, once the shell has deleted their widgets, the file's come. The steps run in
-    // one go, waiting as evaluateShellScript waits (no user input meanwhile), not from timers of
-    // the page: leaving the page or closing System Settings in between deletes the page, and a
-    // timer of it would never fire, leaving no panels. Closing System Settings ends every event
-    // loop at once (QCoreApplication::exit), so the waits then return at once and the steps
-    // still run, the shell's answers being read as they come.
-    const QString result = evaluateShellScript(layoutLine + u"var PHASE = \"remove\";\n"_s + importScript, &ok);
-    const QJsonObject removed = QJsonDocument::fromJson(result.toUtf8()).object();
-    if (!ok || !removed.value(u"removed"_s).isDouble()) {
-        addError(i18nc("@info %1 reason", "The panels could not be imported: %1", ok ? removed.value(u"error"_s).toString(result) : result));
-        setBusy(false);
-        requestShellState();
-        return;
+    // 2. App Pairs (before panel rebuild so dock launchers resolve their desktop IDs immediately
+    // and any ID remap can update dock pins in the imported layout).
+    QHash<QString, QString> pairIdRemap;
+    int appPairsWritten = 0;
+    QStringList appPairNotes;
+    if (hasAppPairs) {
+        pairIdRemap = importAppPairsSection(file.value(u"appPairs"_s).toArray(), &appPairNotes, &appPairsWritten);
+        notes << appPairNotes;
     }
-    waitWithoutInput(500);
-    const QString added = evaluateShellScript(layoutLine + u"var PHASE = \"add\";\n"_s + importScript, &ok);
-    const QJsonObject answer = QJsonDocument::fromJson(added.toUtf8()).object();
-    if (!ok || !answer.value(u"panels"_s).isDouble()) {
-        addError(i18nc("@info %1 reason",
-                       "The panels of the file could not be added: %1. Reset Fusion layout brings Plasma Fusion's panels back.",
-                       ok ? answer.value(u"error"_s).toString(added) : added));
-        setBusy(false);
-        requestShellState();
-        return;
+
+    // 3. Panels (when layout is present).
+    QString qsBackupPath;
+    const auto partialFailureSuffix = [&]() -> QString {
+        QStringList skipped;
+        if (hasQuickSettings) {
+            skipped << i18nc("@item section name", "Quick Settings");
+        }
+        if (hasSnippets) {
+            skipped << i18nc("@item section name", "snippets");
+        }
+        if (hasShortcuts) {
+            skipped << i18nc("@item section name", "shortcuts");
+        }
+        QStringList parts;
+        if (hasSettings) {
+            parts << i18nc("@info", "Settings from the file were already applied.");
+        }
+        if (appPairsWritten > 0) {
+            parts << i18ncp("@info", "1 app pair was written.", "%1 app pairs were written.", appPairsWritten);
+        }
+        parts << appPairNotes;
+        if (!qsBackupPath.isEmpty()) {
+            parts << i18nc("@info %1 file path", "A backup of local Quick Settings state and snippets was kept at %1.", qsBackupPath);
+        }
+        if (!skipped.isEmpty()) {
+            parts << i18nc("@info %1 comma-separated section names", "Remaining sections were skipped: %1.", skipped.join(u", "_s));
+        }
+        return parts.isEmpty() ? QString() : (u' ' + parts.join(u' '));
+    };
+
+    QJsonValue ids;
+    QJsonValue widgetsBefore;
+    QJsonObject answer;
+    QJsonObject preservedLocalQs;
+    QJsonArray legacySnippets;
+    bool hasLegacySnippets = false;
+    if (hasLayout) {
+        bool ok = false;
+        const QJsonObject now = widgetShortcuts(&ok);
+        if (!ok) {
+            addError(i18nc("@info", "The Plasma desktop did not answer.") + partialFailureSuffix());
+            setBusy(false);
+            return;
+        }
+        // Snapshot local device-specific Quick Settings keys before panel replacement so layout-only
+        // imports never lose VPN/Bluetooth/airplane state or local snippets. Abort before panel
+        // removal if the snapshot call fails or returns invalid JSON.
+        bool qsSnapOk = false;
+        const QString qsSnapStr = evaluateShellScript(s_readQuickSettingsScript, &qsSnapOk);
+        const QJsonDocument qsSnapDoc = QJsonDocument::fromJson(qsSnapStr.toUtf8());
+        if (!qsSnapOk || !qsSnapDoc.isObject() || !qsSnapDoc.object().value(u"found"_s).isBool()) {
+            addError(i18nc("@info", "Quick Settings could not be read before replacing the panels, so the panels were left unchanged.")
+                     + partialFailureSuffix());
+            setBusy(false);
+            return;
+        }
+        const QJsonObject qsSnap = qsSnapDoc.object();
+        if (qsSnap.value(u"found"_s).toBool()) {
+            for (const QString &localKey : {u"lastVpnConnection"_s, u"lockedA2dpDevices"_s, u"airplaneRestore"_s, u"clipboardSnippets"_s}) {
+                const QString val = qsSnap.value(localKey).toString();
+                if (!val.isEmpty()) {
+                    preservedLocalQs.insert(localKey, val);
+                }
+            }
+        }
+        if (!preservedLocalQs.isEmpty() && !writeQuickSettingsBackupFile(preservedLocalQs, &qsBackupPath)) {
+            addError(i18nc("@info", "Local Quick Settings state could not be backed up before replacing the panels, so the panels were left unchanged.")
+                     + partialFailureSuffix());
+            setBusy(false);
+            return;
+        }
+
+        QJsonObject layout = file.value(u"layout"_s).toObject();
+        if (file.value(u"version"_s).toInt() == 1 && !hasSnippets) {
+            legacySnippets = extractLegacySnippetsFromLayout(layout, &hasLegacySnippets);
+        }
+        stripNonPortableQuickSettingsFromLayout(&layout);
+        if (!pairIdRemap.isEmpty()) {
+            remapLayoutAppPairIds(&layout, pairIdRemap);
+        }
+        ids = now.value(u"ids"_s);
+        widgetsBefore = now.value(u"widgets"_s);
+
+        const QString layoutLine = u"var LAYOUT = "_s + jsJsonLiteral(QJsonDocument(layout)) + u";\n"_s;
+        const QString result = evaluateShellScript(layoutLine + u"var PHASE = \"remove\";\n"_s + importScript, &ok);
+        const QJsonObject removed = QJsonDocument::fromJson(result.toUtf8()).object();
+        if (!ok || !removed.value(u"removed"_s).isDouble()) {
+            addError(i18nc("@info %1 reason", "The panels could not be imported: %1", ok ? removed.value(u"error"_s).toString(result) : result)
+                     + partialFailureSuffix());
+            setBusy(false);
+            requestShellState();
+            return;
+        }
+        waitWithoutInput(500);
+        const QString added = evaluateShellScript(layoutLine + u"var PHASE = \"add\";\n"_s + importScript, &ok);
+        answer = QJsonDocument::fromJson(added.toUtf8()).object();
+        if (!ok || !answer.value(u"panels"_s).isDouble()) {
+            addError(i18nc("@info %1 reason",
+                           "The panels of the file could not be added: %1. Reset Fusion layout brings Plasma Fusion's panels back.",
+                           ok ? answer.value(u"error"_s).toString(added) : added)
+                     + partialFailureSuffix());
+            setBusy(false);
+            requestShellState();
+            return;
+        }
+        waitWithoutInput(1000);
+        if (!preservedLocalQs.isEmpty()) {
+            bool restoreOk = false;
+            const QString restoreOut = evaluateShellScript(s_writeQuickSettingsBatchScript.arg(jsJsonLiteral(QJsonDocument(preservedLocalQs))), &restoreOk);
+            bool numOk = false;
+            const int updatedWidgets = restoreOut.trimmed().toInt(&numOk);
+            if (restoreOk && numOk && updatedWidgets > 0) {
+                // Plasma persists applet writeConfig() asynchronously without reporting disk flush
+                // errors back through evaluateScript, so retain the per-import recovery copy.
+                if (!qsBackupPath.isEmpty()) {
+                    notes.append(i18nc("@info %1 file path", "A recovery backup of previous Quick Settings state and snippets was kept at %1.", qsBackupPath));
+                }
+            } else {
+                notes.append(i18nc("@info %1 file path",
+                                   "Local Quick Settings state and snippets could not be restored to the new panels; a backup was kept at %1.",
+                                   qsBackupPath));
+            }
+        }
+        // Release shortcuts held by removed panel widgets before preflighting imported global
+        // shortcuts, so a key freed by removing a destination widget is immediately available.
+        if (hasShortcuts) {
+            bool afterOk = false;
+            const QJsonObject afterWidgets = widgetShortcuts(&afterOk);
+            if (afterOk) {
+                QSet<int> liveIds;
+                for (const QJsonValue &idVal : afterWidgets.value(u"ids"_s).toArray()) {
+                    liveIds.insert(idVal.toInt());
+                }
+                for (const QJsonValue &value : widgetsBefore.toArray()) {
+                    const QJsonObject widget = value.toObject();
+                    const int id = widget.value(u"id"_s).toInt();
+                    if (widget.value(u"key"_s).toString().isEmpty() || liveIds.contains(id)) {
+                        continue;
+                    }
+                    kgaUnregisterShortcut(u"plasmashell"_s, QString(u"activate widget "_s + QString::number(id)));
+                }
+            }
+        }
+    }
+
+    // 4. Quick Settings tile layout/width & clipboard snippets (after panel rebuild so layout never clobbers them).
+    const bool applySnippets = hasSnippets || hasLegacySnippets;
+    if (hasQuickSettings || applySnippets) {
+        const QJsonObject qsObj = hasQuickSettings ? file.value(u"quickSettings"_s).toObject() : QJsonObject();
+        const QJsonArray snArr = hasSnippets ? file.value(u"snippets"_s).toArray() : legacySnippets;
+        applyQuickSettingsAndSnippets(hasQuickSettings ? &qsObj : nullptr, applySnippets ? &snArr : nullptr, &notes);
+    }
+
+    // 5. Allowlisted global shortcuts (preflighted two-pass conflict-safe import).
+    if (hasShortcuts) {
+        int adoptedPreset = 0;
+        if (hasSettings) {
+            const QJsonValue pv = file.value(u"settings"_s).toObject().value(u"tilingShortcutPreset"_s);
+            if (pv.isDouble()) {
+                const int pInt = pv.toInt(0);
+                if (double(pInt) == pv.toDouble() && pInt >= 1 && pInt <= 2) {
+                    adoptedPreset = pInt;
+                }
+            }
+        }
+        importShortcutsSection(file.value(u"shortcuts"_s).toArray(), &notes, adoptedPreset);
     }
 
     QStringList outcome{i18nc("@info %1 file name", "The settings of %1 are in place.", name)};
-    QStringList notInstalled;
-    for (const QJsonValue &type : answer.value(u"notInstalled"_s).toArray()) {
-        notInstalled << type.toString();
-    }
-    if (!notInstalled.isEmpty()) {
-        outcome << i18nc("@info %1 list of widget ids", "Widgets that are not installed here were left out: %1.", notInstalled.join(u", "_s));
-    }
-    const int leftOut = answer.value(u"leftOut"_s).toInt();
-    if (leftOut > 0) {
-        outcome << i18ncp("@info",
-                          "A panel was left out: its screen is not connected, and the first screen has a panel at that edge.",
-                          "%1 panels were left out: their screens are not connected, and the first screen has panels at those edges.",
-                          leftOut);
+    if (hasLayout) {
+        QStringList notInstalled;
+        for (const QJsonValue &type : answer.value(u"notInstalled"_s).toArray()) {
+            notInstalled << type.toString();
+        }
+        if (!notInstalled.isEmpty()) {
+            outcome << i18nc("@info %1 list of widget ids", "Widgets that are not installed here were left out: %1.", notInstalled.join(u", "_s));
+        }
+        const int leftOut = answer.value(u"leftOut"_s).toInt();
+        if (leftOut > 0) {
+            outcome << i18ncp("@info",
+                              "A panel was left out: its screen is not connected, and the first screen has a panel at that edge.",
+                              "%1 panels were left out: their screens are not connected, and the first screen has panels at those edges.",
+                              leftOut);
+        }
     }
     if (notTaken > 0) {
         outcome << i18ncp("@info",
@@ -649,8 +2637,16 @@ void PlasmaFusionKcm::importSettings(const QString &location)
                           notTaken);
     }
     outcome << notes;
-    // As after a layout reset: a moment for the new widgets to start, then their shortcuts (each
-    // widget made gets the key the file gives it; import-layout.js lists them by id).
-    waitWithoutInput(1000);
-    finishResetLayout(QJsonObject{{u"ids"_s, ids}, {u"widgets"_s, widgetsBefore}, {u"assign"_s, answer.value(u"keys"_s).toArray()}}, true, outcome.join(u' '));
+
+    if (hasLayout) {
+        finishResetLayout(QJsonObject{{u"ids"_s, ids}, {u"widgets"_s, widgetsBefore}, {u"assign"_s, answer.value(u"keys"_s).toArray()}},
+                          true,
+                          outcome.join(u' '));
+    } else {
+        setInfoText(outcome.join(u' '));
+        setBusy(false);
+        if (m_shellRunning) {
+            requestShellState();
+        }
+    }
 }

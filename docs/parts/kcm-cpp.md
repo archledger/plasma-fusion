@@ -116,6 +116,7 @@ control is `ChoiceRow`, an action row `ActionRow`). The keys are the plan's regi
 | Section | Control | Written on Apply |
 |---|---|---|
 | Windows | Snap layouts on maximize: Hold / Hover | plasmafusionrc `[Decoration] SnapLayoutsOnHover` `false` / `true`, always written (the installed decoration 1.0-2 reads a missing key as hover; 1.0-3 defaults to hold, owner decision 4), then KWin reconfigure. The note under it gives the caveat of Hover (a click on maximize only closes an open picker) and says when the Plasma Fusion title bars are not in use |
+| | Dynamic tiling shortcuts: Off (manual) / Vim-style / Arrow-style | `plasmafusionrc [Shortcuts] TilingPreset` (`off` / `vim` / `arrows`) and `TilingPresetOwned` (comma-joined list of preset-bound action names), plus KGlobalAccel v2 `setForeignShortcutKeys` (4-int zero-padded `(ai)` sequences) on the 8 unbound dynamic-tiling KWin actions (`Tile Workspace`, `Use Master/Stack Layout`, `Use Dwindle Layout`, `Toggle Master Column Width`, `Promote Window to Master`, `Tile Focus Master`, `Tile Focus Next`, `Tile Focus Previous`). Enabled when the full-profile marker (`plasma-fusion/full-profile`) exists or `/component/kwin shortcutNames` advertises `Plasma Fusion: Tile Workspace`. Never overwrites non-empty user bindings, checks `globalShortcutsByKey` before binding (reporting exact `<component> / <action>` conflicts in `tilingShortcutNote`), skips unregistered actions gracefully, and clears only preset-owned bindings when switching presets or returning to `Off (manual)`. Defaults to `Off (manual)` |
 | Glass and motion | Glass: Full / Reduced / Solid | plasmafusionrc `[Effects] Glass=Full\|Reduced\|Solid` (EFFECTS.md 2, 3.3). Full and Reduced: kwinrc `[Plugins] blurEnabled` removed and `org.kde.kwin.Effects.loadEffect blur`; Solid: `blurEnabled=false` and `unloadEffect blur`. Reduced: both Fusion panels `opacity = "opaque"`; Full / Solid: top bar `adaptive` or `translucent` (next switch), dock `translucent`. The `[General] glass` key (`full` / `reduced` / `solid`) of every dock, quick-settings, launcher and system-card widget. One evaluateScript call for panels and widgets |
 | | High contrast colors | `plasma-apply-colorscheme PlasmaFusionHighContrast` (the style part's scheme; the switch is disabled with a note while it is not installed) and the gsettings key `org.gnome.desktop.a11y.interface high-contrast`, written quietly when gsettings is present: that key is what the XDG settings portal's `contrast` is served from (xdg-desktop-portal-kde 6.7.5 does not serve the key at all, the GTK impl does), so applications that follow the portal see the mode too; turning it on selects Solid on the page (GAPS.md G10), which can be changed before Apply. Off: the scheme of the Global Theme in use (`PlasmaFusionDark` / `PlasmaFusionLight`). The accent colour is kept. After Light / Dark it is applied again on top of the theme's scheme; Follow sunset's switches at dawn and dusk bring the normal scheme back (the note says so) |
 | | Reduce motion | kdeglobals `[KDE] AnimationDurationFactor=0` with notification; the previous factor goes to plasmafusionrc `[Motion] PreviousAnimationDurationFactor` (not written when the key was missing, = 1.0). Off: the saved factor is written back, or the key removed; the saved one is then removed. The switch shows the live state (`factor == 0`), so it follows the Animations page's slider |
@@ -166,7 +167,7 @@ off.
 | `src/shell.cpp` | everything through the Plasma shell (desktop scripting over `evaluateScript`: dock, top bar, panels, glass keys, Folder View, widget keys) and the two actions (restore, layout reset with the widgets' shortcuts) |
 | `src/settingsfile.cpp` | the settings file: Export my settings, Import settings ("Settings file" below) |
 | `src/kcm_p.h` | names and helpers shared by the source files |
-| `src/kcm_plasmafusion.json` | plugin metadata: name "Plasma Fusion", icon `plasmafusion-logo`, `X-KDE-System-Settings-Parent-Category: appearance`, weight 1 (first in Appearance & Style), search keywords (covering appearance, dock, top bar, quick settings, pop-up width, auto-hide, island, meters, touchpad gestures, lock screen, notifications, launcher, export/import, video wallpaper, app icons, restore and file search) |
+| `src/kcm_plasmafusion.json` | plugin metadata: name "Plasma Fusion", icon `plasmafusion-logo`, `X-KDE-System-Settings-Parent-Category: appearance`, weight 1 (first in Appearance & Style), search keywords (covering appearance, dock, top bar, quick settings, pop-up width, auto-hide, island, meters, touchpad gestures, dynamic tiling shortcut presets, lock screen, notifications, launcher, export/import, video wallpaper, app icons, restore and file search) |
 | `src/ui/main.qml` | the page (`KCM.SimpleKCM`) |
 | `src/ui/FusionPalette.qml` | board colours dark / light; accent-dependent ones from the colour scheme |
 | `src/ui/SectionTitle.qml`, `StyleCard.qml`, `Swatch.qml`, `WallpaperPill.qml`, `Segmented.qml`, `ToggleRow.qml` | the board's controls |
@@ -177,7 +178,7 @@ off.
 | `build-remote.sh`, `container-build.sh` | development: build in the container on the ThinkPad and fetch the installed tree (`root/`) for test sessions; the package is built by `packaging/build-rpm.sh --compiled` (system.md) |
 | `LICENSES/` | GPL-2.0-or-later (code), CC-BY-SA-4.0 (icon) |
 | `tests/` | test tooling, not installed: `offscreen_preview.py` (renders the QML with a stand-in module, laptop; `--report` prints where the content column is, `--gestures` the touchpad gesture rows, `--key-dropdown` presses a key in a drop-down, `--open-dropdown` opens one's list, `--rows` the choice and switch rows, `--act` clicks one), `page_layout_test.py` (the column's place in System Settings' widths, the touchpad gesture rows and the dock's rows, CI `build`), `make-seed.sh`, `session-common.sh`, `scenario-look.sh`, `scenario-interact.sh`, `scenario-decoration.sh`, `scenario-sunset.sh`; 1.0.0-4: `kcmctl/` (loads the plugin as System Settings does and drives it from stdin commands: set, save, load, defaults, call, get, dump; its first line names the plugin file it loaded), `scenario-controls.sh`, `scenario-actions.sh`, `scenario-page.sh`, `scenario-everydock.sh` ("Dock on every screen" on two outputs), `scenario-docksize.sh` (the dock's sizes and grouping), `scenario-dockedge.sh` (the dock on the left or right) |
-| `tests/CMakeLists.txt`, `tests/run-kcmctl.sh`, `tests/run-power-tier.sh`, `tests/run-reset-layout.sh`, `tests/run-settings-file.sh`, `tests/run-gestures.sh`, `tests/shell-panels.sh`, `tests/fit-video.sh`, `tests/session-bus.conf` | with `BUILD_TESTING` (on by default; the RPM build turns it off) `kcmctl` is built with the module, and the ctest test `kcmctl-load` loads the built module in a scratch HOME on a private D-Bus session without service activation: every property read, the defaults applied in memory, every property read again; nothing is saved. `tests/fuzz-kcmctl.sh` (ctest test `kcmctl-fuzz`) writes random configuration files and settings files and drives the module with random commands, saving and importing included, in a scratch HOME with stand-ins for the programs it starts. `tests/meters-switch.sh` (ctest test `kcmctl-meters`) turns the system meters switch on and off against `fakeshell` (`tests/fakeshell/`: a stand-in Plasma shell answering `evaluateScript` with a QJSEngine model of desktop scripting, `shell.js`, that can list new widgets late, per bar too, add them at the bar's end or fail to make them): meters placed by hand stay, the new ones are placed before quick settings, also on two bars whose meters are listed 0.4 s and 1.8 s late (the module placed only the first bar's before a71fb66), the errors without quick settings and when the widget cannot be made, Apply returning at once while the shell is slow, and off removing every one. `tests/shell-panels.sh` (ctest test `kcmctl-panels`) changes the panels against it: with a top bar on a missing screen (the model crashes on its opacity, as plasmashell 6.8 does) the state is read and the look applied without touching that bar; with a shell that answers 7 s late (`scriptDelayMs`, `slowFrom`) the page reads it, and turning on the system meters or "Top bar on every screen" reports no error while kcmctl's `heartbeat` timer keeps ticking during Apply. `tests/run-power-tier.sh` (ctest test `kcmctl-power`, with node and python3-gobject) runs the module and the power service against a stand-in plasmashell and KWin (`packages/powerfx/tests/mock-session.py`): the page's choices while a tier is held; `tests/run-reset-layout.sh` (`kcmctl-reset`) the layout reset and the keys it gives, `tests/run-settings-file.sh` (`kcmctl-settingsfile`) the settings file, `tests/run-gestures.sh` (`kcmctl-gestures`) the touchpad gestures and the desktops in one row. The `compiled` and `sanitizers` workflows run all nine, `kcmctl-fitvideo` included (docs/parts/ci.md, "Dynamic analysis") |
+| `tests/CMakeLists.txt`, `tests/run-kcmctl.sh`, `tests/run-power-tier.sh`, `tests/run-reset-layout.sh`, `tests/run-settings-file.sh`, `tests/run-gestures.sh`, `tests/run-tiling-presets.sh`, `tests/shell-panels.sh`, `tests/fit-video.sh`, `tests/session-bus.conf` | with `BUILD_TESTING` (on by default; the RPM build turns it off) `kcmctl` is built with the module, and the ctest test `kcmctl-load` loads the built module in a scratch HOME on a private D-Bus session without service activation: every property read, the defaults applied in memory, every property read again; nothing is saved. `tests/fuzz-kcmctl.sh` (ctest test `kcmctl-fuzz`) writes random configuration files and settings files and drives the module with random commands, saving and importing included, in a scratch HOME with stand-ins for the programs it starts. `tests/meters-switch.sh` (ctest test `kcmctl-meters`) turns the system meters switch on and off against `fakeshell` (`tests/fakeshell/`: a stand-in Plasma shell answering `evaluateScript` with a QJSEngine model of desktop scripting, `shell.js`, that can list new widgets late, per bar too, add them at the bar's end or fail to make them): meters placed by hand stay, the new ones are placed before quick settings, also on two bars whose meters are listed 0.4 s and 1.8 s late (the module placed only the first bar's before a71fb66), the errors without quick settings and when the widget cannot be made, Apply returning at once while the shell is slow, and off removing every one. `tests/shell-panels.sh` (ctest test `kcmctl-panels`) changes the panels against it: with a top bar on a missing screen (the model crashes on its opacity, as plasmashell 6.8 does) the state is read and the look applied without touching that bar; with a shell that answers 7 s late (`scriptDelayMs`, `slowFrom`) the page reads it, and turning on the system meters or "Top bar on every screen" reports no error while kcmctl's `heartbeat` timer keeps ticking during Apply. `tests/run-power-tier.sh` (ctest test `kcmctl-power`, with node and python3-gobject) runs the module and the power service against a stand-in plasmashell and KWin (`packages/powerfx/tests/mock-session.py`): the page's choices while a tier is held; `tests/run-reset-layout.sh` (`kcmctl-reset`) the layout reset and the keys it gives, `tests/run-settings-file.sh` (`kcmctl-settingsfile`) the v1/v2 settings file, `tests/run-gestures.sh` (`kcmctl-gestures`) the touchpad gestures and the desktops in one row, and `tests/run-tiling-presets.sh` (`kcmctl-tiling-presets`) the guided dynamic-tiling shortcut presets. The `compiled` and `sanitizers` workflows run all ten, `kcmctl-fitvideo` included (docs/parts/ci.md, "Dynamic analysis") |
 
 ## Build
 
@@ -756,14 +757,16 @@ settings and the panels to another computer or back to later (`src/settingsfile.
 them; they are two more `ActionRow`s with the system's file dialog (`QtQuick.Dialogs`), Documents
 and `plasma-fusion-settings.json` by default.
 
-The file is one JSON object, `{"format": "plasma-fusion-settings", "version": 1, "settings": {...},
-"layout": {...}}`:
+The file is one JSON object following **schema v2** (backward-compatible with **v1** on import,
+and shared with `plasma-fusion export` / `plasma-fusion import` in `tools/device/profile-io.py`):
+`{"format": "plasma-fusion-settings", "version": 2, "settings": {...}, "layout": {...},
+"shortcuts": [...], "appPairs": [...], "quickSettings": {...}, "snippets": [...]}`:
 
-- `settings`: the page's settings by their property names (`kcm.h`), numbers for the choices (the
-  enums there), `true` / `false` for the switches, plus `accentMode`, `accentColor` (`#rrggbb`, for
-  a fixed colour), `fusionDecoration` and `decoration`, the decoration KWin uses (kwinrc
-  `[org.kde.kdecoration2]` `library`, `theme`, `ButtonsOnLeft`, `ButtonsOnRight`; Apply always
-  uses Plasma Fusion's when it is installed, so a file made with another one names it).
+- `settings`: the page's settings by their property names (`kcm.h`), including `tilingShortcutPreset`,
+  numbers for the choices (the enums there), `true` / `false` for the switches, plus `accentMode`,
+  `accentColor` (`#rrggbb`, for a fixed colour), `fusionDecoration` and `decoration`, the decoration
+  KWin uses (kwinrc `[org.kde.kdecoration2]` `library`, `theme`, `ButtonsOnLeft`, `ButtonsOnRight`;
+  Apply always uses Plasma Fusion's when it is installed, so a file made with another one names it).
   `style` is left out while another Global Theme than
   Plasma Fusion's is in use. These are the applied values: the power service's held values do not
   show on the page (it shows the user's), and neither does a change not applied yet.
@@ -771,14 +774,40 @@ The file is one JSON object, `{"format": "plasma-fusion-settings", "version": 1,
   (docs/parts/lookandfeel.md, "Settings file"): each panel with its screen, place, look and own
   configuration, its widgets in order with their global shortcut and every configuration group.
   The docks "Dock on every screen" made and the panels of screens that are not connected are left
-  out; the page says how many of the latter.
+  out; the page says how many of the latter. Optional in schema v2 (omitted by headless/selective
+  CLI exports; KCM import skips panel replacement cleanly when absent, while v1 still requires both
+  `settings` and `layout`).
+- `shortcuts`: allowlisted Plasma Fusion-managed `(component, action)` global shortcuts (excludes
+  internal IPC and probe actions; never exports or writes `.desktop` `Exec=`, and omits actions
+  whose bindings cannot be represented losslessly rather than exporting them as unbound),
+  preflighted to a fixed point and imported in two passes with `globalShortcutsByKey` conflict
+  detection so conflicted entries keep their existing keys and 4-int zero-padded `(ai)` D-Bus calls.
+- `appPairs`: up to 64 `{id?, left, right, share}` entries (`id` optional
+  `^org\.plasmafusion\.pair-[0-9A-Za-z]{1,64}\.desktop$`, `left`/`right`
+  `^[A-Za-z0-9._-]+\.desktop$`, `left != right`, share snapped to `0.3333` / `0.5` / `0.6667`)
+  backed by `$XDG_DATA_HOME/applications/org.plasmafusion.pair-*.desktop`. Export preserves the
+  pair desktop `id` so dock launcher pins migrate intact (remapping layout references when an
+  existing local pair uses another ID); symlinks are skipped on export, and import rejects extra
+  keys (`Exec`, `Name`, `Icon`) and generates `.desktop` files atomically pinned to the resolved
+  installed `plasma-fusion-app-pair` helper path.
+- `quickSettings`: `{tileOrder, hiddenTiles, addedTiles, popupWidth}` allowlisted against the 15
+  tile IDs in `tiles.js` and `popupWidth` `356`–`560`, synchronized across all
+  `org.plasmafusion.quicksettings` widgets with a monotonic `sharedRevision` bump. Never exports or
+  accepts sensitive/device-local keys (`airplaneRestore`, `lockedA2dpDevices`, `lastVpnConnection`).
+- `snippets`: structured `{id, title, tags, body}` array normalized to `snippets.js` caps (200
+  items, 120-char title, 12 tags of 32 chars, 16 KiB body, 64-char id; U+2028/U+2029 escaped before
+  `evaluateScript`). Never exports Klipper clipboard history.
 
 A file larger than an import takes (8 MiB) is not written: the page says how large it would be.
+Export writes atomically (`QSaveFile`, mode `0600`) and refuses symlinks and non-regular targets.
 
-Import first reads the whole file, a regular file only and no more than 8 MiB of it (a FIFO
-would block the page when it is opened, until something writes to it, and a device such as
-`/dev/zero` has no size and no end; Qt 6.11.2 takes only `S_IFREG` for a file): one that is not
-JSON, not of this format or version, without panels, or with a panel or widget that is not
+Import first reads the whole file via `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`, refusing
+symlinks, FIFOs, devices, directories, and files over 8 MiB, and validates every section present
+before mutating any state. Import applies sections in dependency order (`settings` → `appPairs` →
+`layout` → `quickSettings` & `snippets` → `shortcuts`) so migrated app-pair desktop files exist
+(and any remapped IDs are rewritten) before dock panels are rebuilt, and panel replacement never
+clobbers imported Quick Settings tile state or snippets. One that is not
+JSON, not of this format or version (1 or 2), with invalid v2 sections, or with a panel or widget that is not
 complete is refused with the reason, and nothing changes. Complete means every value `import-layout.js` gives the new panel as plasma-workspace
 6.7.5's `Panel` takes it (the old panels are gone before the new ones are made): a whole screen
 number, an edge, a whole height above 0, `floating` and `floatingApplets` true or false, one of

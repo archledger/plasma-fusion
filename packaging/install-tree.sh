@@ -193,6 +193,7 @@ for d in device device/gate pen system; do
   done
 done
 install -m 0755 tools/device/previous-theme.py "$dest/plasma-fusion/tools/device/"
+install -m 0755 tools/device/profile-io.py "$dest/plasma-fusion/tools/device/"
 install -m 0644 tools/system/arch-full-restore.c "$dest/plasma-fusion/tools/system/"
 # The Plasma series this version was tested with (the login check records no other as tested).
 install -m 0644 packaging/tested-plasma.txt "$dest/plasma-fusion/tested-plasma.txt"

@@ -1,0 +1,218 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# ctest driver (tests/CMakeLists.txt, test kcmctl-tiling-presets): guided zero-collision dynamic
+# tiling shortcut presets on kcm_plasmafusion against a stateful stand-in KGlobalAccel
+# (packages/powerfx/tests/mock-session.py --kglobalaccel --kglobalaccel-state) on a private D-Bus
+# session. Exercises dynamicTilingAvailable (marker and /component/kwin shortcutNames), preset
+# apply (vim and arrows), 4-int (ai) wire marshalling, conflict detection and non-stealing,
+# user-bound shortcut preservation across switches and revert to off, unregistered action skip,
+# watched config reload, and defaults.
+#
+#   run-tiling-presets.sh KCMCTL PLUGIN_DIR WORKDIR
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+kcmctl=$1 plugins=$2 work=$3
+powerfx=$here/../../powerfx
+for t in node python3 dbus-run-session busctl kreadconfig6; do
+  command -v "$t" >/dev/null || { echo "FAIL: run-tiling-presets.sh needs $t"; exit 1; }
+done
+
+rm -rf "$work"
+mkdir -p "$work/home" "$work/data" "$work/cache" "$work/state" "$work/runtime" "$work/bin"
+chmod 700 "$work/runtime"
+work=$(cd "$work" && pwd)
+unset DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS
+export HOME=$work/home XDG_DATA_HOME=$work/data XDG_CACHE_HOME=$work/cache
+export XDG_STATE_HOME=$work/state XDG_RUNTIME_DIR=$work/runtime XDG_DATA_DIRS=$work/nodata
+export QT_PLUGIN_PATH=$plugins QT_QPA_PLATFORM=offscreen
+install -m 0755 "$here/../../config-write/plasma-fusion-config-write" "$work/bin/"
+export PATH=$work/bin:$PATH
+
+cat >"$work/layout.json" <<'JSON'
+{"knownWidgetTypes": ["org.plasmafusion.appname", "org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
+ "desktops": [{"id": 1, "widgets": []}],
+ "panels": [{"id": 2, "location": "top", "widgets": [
+               {"id": 3, "type": "org.plasmafusion.appname", "config": {}},
+               {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {}}]},
+            {"id": 5, "location": "bottom", "opacity": "translucent", "widgets": [
+               {"id": 6, "type": "org.plasmafusion.dock", "config": {}}]}]}
+JSON
+
+cat >"$work/inner.sh" <<'EOF2'
+set -u
+work=$1 kcmctl=$2 powerfx=$3
+N=0 FAIL=0
+check() { local d=$1; shift; N=$((N + 1)); if "$@"; then echo "ok $N $d"; else FAIL=$((FAIL + 1)); echo "not ok $N $d"; fi; }
+
+session() {
+  local name=$1 state_file=$2; shift 2
+  : >"$work/calls.log"
+  : >"$work/calls.log.writes"
+  rm -f "$work/mock-session.out"
+  python3 "$powerfx/tests/mock-session.py" --address "$DBUS_SESSION_BUS_ADDRESS" --layout "$work/layout.json" \
+    --log "$work/calls.log" --node "$(command -v node)" --kglobalaccel --kglobalaccel-state "$state_file" \
+    >"$work/mock-session.out" 2>&1 &
+  local mock=$!
+  for _ in $(seq 300); do grep -q ready "$work/mock-session.out" 2>/dev/null && break; sleep 0.1; done
+  check "stand-in session ready ($name)" grep -q ready "$work/mock-session.out"
+  local rc=0
+  printf '%s\n' waitshell "wait 150" "$@" "get tilingShortcutPreset" "get dynamicTilingAvailable" "get tilingShortcutNote" "get errorText" \
+    | timeout 120 "$kcmctl" >"$work/$name.log" 2>&1 || rc=$?
+  kill "$mock" 2>/dev/null; wait "$mock" 2>/dev/null
+  check "kcmctl exited cleanly ($name)" test "$rc" -eq 0
+}
+
+val() { sed -n "s/^kcmctl: $2=//p" "$work/$1.log" | tail -1; }
+kga_get() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+seqs = s.get("components", {}).get(sys.argv[2], {}).get(sys.argv[3], [])
+print(",".join(str(x[0]) for x in seqs))
+PY
+}
+
+# 1. Unavailable when neither full-profile marker nor KWin Tile Workspace action exists.
+export XDG_CONFIG_HOME=$work/cfg-unavail
+mkdir -p "$XDG_CONFIG_HOME"
+cat >"$work/kga-empty.json" <<'JSON'
+{"components": {"kwin": {"Overview": []}}}
+JSON
+session unavail "$work/kga-empty.json" "set tilingShortcutPreset 1"
+check "unavailable without marker or KWin action" test "$(val unavail dynamicTilingAvailable)" = false
+check "  setting vim while unavailable is ignored" test "$(val unavail tilingShortcutPreset)" = 0
+
+# 2. Available via full-profile marker alone (even if KWin has no tiling actions yet).
+mkdir -p "$XDG_DATA_HOME/plasma-fusion"
+printf 'kwin=6.8.4-1.pf1\ntag=v6.8.4-pf1\n' >"$XDG_DATA_HOME/plasma-fusion/full-profile"
+session marker "$work/kga-empty.json"
+check "available when full-profile marker exists" test "$(val marker dynamicTilingAvailable)" = true
+rm -rf "$XDG_DATA_HOME/plasma-fusion"
+
+# 3. Available via /component/kwin shortcutNames without full-profile marker; apply vim preset cleanly.
+export XDG_CONFIG_HOME=$work/cfg-main
+mkdir -p "$XDG_CONFIG_HOME"
+cat >"$work/kga-all8.json" <<'JSON'
+{"components": {
+  "kwin": {
+    "Plasma Fusion: Tile Workspace": [],
+    "Plasma Fusion: Use Master/Stack Layout": [],
+    "Plasma Fusion: Use Dwindle Layout": [],
+    "Plasma Fusion: Toggle Master Column Width": [],
+    "Plasma Fusion: Promote Window to Master": [],
+    "Plasma Fusion: Tile Focus Master": [],
+    "Plasma Fusion: Tile Focus Next": [],
+    "Plasma Fusion: Tile Focus Previous": []
+  },
+  "org.example.app": {
+    "DoThing": []
+  }
+}}
+JSON
+session apply-vim "$work/kga-all8.json" "set tilingShortcutPreset 1" save
+check "available via KWin shortcutNames (no marker)" test "$(val apply-vim dynamicTilingAvailable)" = true
+check "vim preset saved without errors" bash -c '[ "$(sed -n "s/^kcmctl: tilingShortcutPreset=//p" "$0" | tail -1)" = 1 ] && [ -z "$(sed -n "s/^kcmctl: errorText=//p" "$0" | tail -1)" ]' "$work/apply-vim.log"
+check "  4-int wire check: zero ShortKeySeq errors" bash -c '! grep -q ShortKeySeq "$0"' "$work/calls.log"
+check "  Tile Workspace bound to Meta+Shift+Space (0x12000020 = 301989920)" test "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Tile Workspace")" = "301989920"
+check "  Promote Window bound to Meta+Shift+Return (0x13000004 = 318767108)" test "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Promote Window to Master")" = "318767108"
+check "  plasmafusionrc records TilingPreset=vim and TilingPresetOwned" bash -c '
+  [ "$(kreadconfig6 --file plasmafusionrc --group Shortcuts --key TilingPreset)" = vim ] &&
+  kreadconfig6 --file plasmafusionrc --group Shortcuts --key TilingPresetOwned | grep -qF "Plasma Fusion: Tile Workspace"'
+
+# 4. User customizes Tile Workspace to Meta+F9 (0x11000038 = 285212728) and external app holds Meta+Alt+M (0x1800004d = 402653261).
+# Switching vim -> arrows must: preserve Meta+F9, skip conflicting Master/Stack (releasing old vim key and naming org.example.app / DoThing), and move the other 6 to arrow keys!
+python3 - "$work/kga-all8.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+s["components"]["kwin"]["Plasma Fusion: Tile Workspace"] = [[0x11000038, 0, 0, 0]]
+s["components"]["org.example.app"]["DoThing"] = [[0x1800004D, 0, 0, 0]]
+json.dump(s, open(sys.argv[1], "w"), indent=2)
+PY
+session switch-arrows "$work/kga-all8.json" "set tilingShortcutPreset 2" save
+check "vim->arrows: preset switched cleanly without stealing" test -z "$(val switch-arrows errorText)"
+check "  user custom binding Meta+F9 preserved on Tile Workspace" test "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Tile Workspace")" = "285212728"
+check "  external holder org.example.app / DoThing untouched" test "$(kga_get "$work/kga-all8.json" org.example.app DoThing)" = "402653261"
+check "  conflicting Master/Stack released old vim key (not left stale)" test -z "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Use Master/Stack Layout")"
+check "  non-conflicting Toggle Master Column Width bound to Ctrl+Meta+Alt+Right (0x1d000014 = 486539284)" \
+  test "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Toggle Master Column Width")" = "486539284"
+check "  tilingShortcutNote reports exact component / action and kept custom count" bash -c '
+  note=$(sed -n "s/^kcmctl: tilingShortcutNote=//p" "$0" | tail -1)
+  grep -qF "org.example.app / DoThing" <<<"$note" && grep -qF "Kept 1 custom binding." <<<"$note"' "$work/switch-arrows.log"
+
+# 5. Revert to Off (0): clears ONLY preset-owned arrow bindings and keeps user custom Meta+F9!
+session revert-off "$work/kga-all8.json" "set tilingShortcutPreset 0" save
+check "revert to Off: clears preset-owned Toggle Master Column Width" test -z "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Toggle Master Column Width")"
+check "  keeps user custom Meta+F9 on Tile Workspace" test "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Tile Workspace")" = "285212728"
+check "  keeps external org.example.app / DoThing" test "$(kga_get "$work/kga-all8.json" org.example.app DoThing)" = "402653261"
+check "  records TilingPreset=off and removes TilingPresetOwned" bash -c '
+  [ "$(kreadconfig6 --file plasmafusionrc --group Shortcuts --key TilingPreset)" = off ] &&
+  [ -z "$(kreadconfig6 --file plasmafusionrc --group Shortcuts --key TilingPresetOwned)" ]'
+
+# 6. Unregistered actions (actions 4 & 5 missing without full-profile KWin fork) are skipped gracefully.
+export XDG_CONFIG_HOME=$work/cfg-partial
+mkdir -p "$XDG_CONFIG_HOME"
+cat >"$work/kga-partial.json" <<'JSON'
+{"components": {
+  "kwin": {
+    "Plasma Fusion: Tile Workspace": [],
+    "Plasma Fusion: Use Master/Stack Layout": [],
+    "Plasma Fusion: Use Dwindle Layout": [],
+    "Plasma Fusion: Tile Focus Master": [],
+    "Plasma Fusion: Tile Focus Next": [],
+    "Plasma Fusion: Tile Focus Previous": []
+  }
+}}
+JSON
+session partial-vim "$work/kga-partial.json" "set tilingShortcutPreset 1" save
+check "partial KWin (6 actions): binds registered actions without error" bash -c '
+  [ -z "$(sed -n "s/^kcmctl: errorText=//p" "$0" | tail -1)" ] &&
+  [ "$(sed -n "s/^kcmctl: tilingShortcutPreset=//p" "$0" | tail -1)" = 1 ]' "$work/partial-vim.log"
+check "  Tile Focus Next bound to Meta+Shift+J (0x1200004a = 301989962)" test "$(kga_get "$work/kga-partial.json" kwin "Plasma Fusion: Tile Focus Next")" = "301989962"
+check "  tilingShortcutNote notes 2 unregistered actions skipped" grep -qF "Skipped 2 actions not registered in this KWin." "$work/partial-vim.log"
+
+# 7. Pre-existing user bindings matching vim stay unowned (explicit empty TilingPresetOwned) and survive revert to off.
+export XDG_CONFIG_HOME=$work/cfg-prebound
+mkdir -p "$XDG_CONFIG_HOME"
+cat >"$work/kga-prebound.json" <<'JSON'
+{"components": {
+  "kwin": {
+    "Plasma Fusion: Tile Workspace": [[301989920, 0, 0, 0]],
+    "Plasma Fusion: Use Master/Stack Layout": [[402653261, 0, 0, 0]],
+    "Plasma Fusion: Use Dwindle Layout": [[402653252, 0, 0, 0]],
+    "Plasma Fusion: Toggle Master Column Width": [[469762124, 0, 0, 0]],
+    "Plasma Fusion: Promote Window to Master": [[318767108, 0, 0, 0]],
+    "Plasma Fusion: Tile Focus Master": [[301989960, 0, 0, 0]],
+    "Plasma Fusion: Tile Focus Next": [[301989962, 0, 0, 0]],
+    "Plasma Fusion: Tile Focus Previous": [[301989963, 0, 0, 0]]
+  }
+}}
+JSON
+session prebound-vim "$work/kga-prebound.json" "set tilingShortcutPreset 1" save
+check "pre-existing vim keys: plasmafusionrc records explicit empty TilingPresetOwned=" \
+  grep -qxF 'TilingPresetOwned=' "$XDG_CONFIG_HOME/plasmafusionrc"
+session prebound-off "$work/kga-prebound.json" "set tilingShortcutPreset 0" save
+check "pre-existing vim keys: revert to Off preserves user-created Tile Workspace binding" \
+  test "$(kga_get "$work/kga-prebound.json" kwin "Plasma Fusion: Tile Workspace")" = "301989920"
+
+# 8. External plasmafusionrc [Shortcuts] change triggers watched reload, and defaults resets to 0.
+export XDG_CONFIG_HOME=$work/cfg-partial
+session watched-reload "$work/kga-partial.json" \
+  "sh plasma-fusion-config-write --file plasmafusionrc --group Shortcuts --key TilingPreset arrows" \
+  "wait 900" "get tilingShortcutPreset" defaults
+check "watched config reload picks up TilingPreset=arrows" grep -q '^kcmctl: tilingShortcutPreset=2$' "$work/watched-reload.log"
+check "defaults resets tilingShortcutPreset to 0 (off)" test "$(val watched-reload tilingShortcutPreset)" = 0
+
+echo "$((N - FAIL)) of $N passed"
+[ "$FAIL" = 0 ]
+EOF2
+
+status=0
+dbus-run-session --config-file="$here/session-bus.conf" -- bash "$work/inner.sh" "$work" "$kcmctl" "$powerfx" || status=$?
+if [ "$status" != 0 ]; then
+  for f in "$work"/*.log; do echo "--- $f"; cat "$f"; done
+  echo "FAIL: kcmctl-tiling-presets"
+  exit 1
+fi
+echo "PASS: kcmctl-tiling-presets"

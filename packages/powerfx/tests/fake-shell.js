@@ -113,10 +113,16 @@ function run(script, layout, writes) {
             get location() { return prop("location", kind === "panels" ? "top" : "floating"); },
             get opacity() { return prop("opacity", "adaptive"); },
             set opacity(v) { obj().opacity = String(v); writes.push(`containment ${prop("id", at)} opacity=${v}`); },
+            get height() { return prop("height", prop("location", "top") === "bottom" ? 72 : 30); },
+            set height(v) { obj().height = Number(v); writes.push(`containment ${prop("id", at)} height=${v}`); },
             get hiding() { return prop("hiding", prop("location", "top") === "bottom" ? "dodgewindows" : "none"); },
             set hiding(v) { obj().hiding = String(v); writes.push(`containment ${prop("id", at)} hiding=${v}`); },
             widgets(type) {
                 return list().filter((w) => type === undefined || w.type === type).map((w) => wrap(w, list(), writes));
+            },
+            widgetById(id) {
+                const found = list().find((w) => w.id === id);
+                return found ? wrap(found, list(), writes) : null;
             },
             // The containment goes with its widgets (Containment.remove()). The wrappers of the
             // containments after it then point one place on: a script removes from the last.

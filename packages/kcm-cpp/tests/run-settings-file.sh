@@ -110,7 +110,8 @@ session() {
   rm -f "$work/mock-session.out"
   cp "${LAYOUT:-$work/layout-base.json}" "$work/layout.json"
   python3 "$powerfx/tests/mock-session.py" --address "$DBUS_SESSION_BUS_ADDRESS" --layout "$work/layout.json" \
-    --log "$work/calls.log" --node "$(command -v node)" --kglobalaccel >"$work/mock-session.out" 2>&1 &
+    --log "$work/calls.log" --node "$(command -v node)" --kglobalaccel \
+    ${KGA_STATE:+--kglobalaccel-state "$KGA_STATE"} >"$work/mock-session.out" 2>&1 &
   local mock=$!
   # Up to 30 s (a loaded machine, sanitizer builds).
   for _ in $(seq 300); do grep -q ready "$work/mock-session.out" 2>/dev/null && break; sleep 0.1; done
@@ -142,7 +143,10 @@ mkdir -p "$XDG_DATA_HOME/aurorae/themes/TestTheme"
 session export "set glass 1" "set hotCorner false" "set reduceMotion true" "set iconsMode 0" "set quickSettingsWidth 440" save "set magnifiedSize 70" "set quickSettingsWidth 500" \
   "call exportSettings $work/export.json"
 check "export: the file is written" test -s "$work/export.json"
-check "  as a Plasma Fusion settings file of version 1" test "$(json "$work/export.json" 'f["format"], f["version"]')" = "('plasma-fusion-settings', 1)"
+check "  with mode 0600" test "$(stat -c %a "$work/export.json")" = "600"
+check "  as a Plasma Fusion settings file of version 2" test "$(json "$work/export.json" 'f["format"], f["version"]')" = "('plasma-fusion-settings', 2)"
+check "  with v2 sections (shortcuts, appPairs, quickSettings, snippets) and tilingShortcutPreset" \
+  test "$(json "$work/export.json" 'all(k in f for k in ("shortcuts", "appPairs", "quickSettings", "snippets")) and "tilingShortcutPreset" in f["settings"]')" = True
 check "  with the applied settings" test "$(json "$work/export.json" '[f["settings"][k] for k in ("glass", "hotCorner", "reduceMotion", "iconsMode", "quickSettingsWidth")]')" = "[1, False, True, 0, 440]"
 check "  and not the changes still pending (magnifiedSize, quickSettingsWidth)" test "$(json "$work/export.json" '[f["settings"]["magnifiedSize"], f["settings"]["quickSettingsWidth"]]')" = "[62, 440]"
 check "  and the accent and decoration" test "$(json "$work/export.json" '"accentMode" in f["settings"] and "fusionDecoration" in f["settings"]')" = True
@@ -241,8 +245,21 @@ def write(name, f):
         out.write(f if isinstance(f, str) else json.dumps(f))
 write("garbage", "{not json")
 write("format", dict(good, format="something-else"))
-write("version", dict(good, version=2))
+write("version", dict(good, version=99))
 write("nopanels", dict(good, layout=dict(good["layout"], panels=[])))
+# v2 security / validation rejections: disallowed shortcut, Exec injection in appPairs, path traversal, forbidden quickSettings key, unknown tile, oversized snippet.
+write("bad-shortcut", dict(good, shortcuts=[{"component": "kwin", "action": "Plasma Fusion: Tablet Window Mode", "keys": ["Meta+T"]}]))
+write("bad-pair-exec", dict(good, appPairs=[{"left": "a.desktop", "right": "b.desktop", "share": 0.5, "Exec": "sh -c id"}]))
+write("bad-pair-trav", dict(good, appPairs=[{"left": "../evil.desktop", "right": "b.desktop", "share": 0.5}]))
+write("bad-qs-key", dict(good, quickSettings={"lastVpnConnection": "corp-vpn"}))
+write("bad-qs-tile", dict(good, quickSettings={"tileOrder": ["wifi", "not-a-tile"]}))
+write("bad-snippet-big", dict(good, snippets=[{"id": "s1", "title": "t", "tags": [], "body": "x" * 16385}]))
+# v1 backward-compatible file (settings + layout only, no v2 sections, no widget shortcuts so errorText stays empty).
+v1_layout = json.loads(json.dumps(good["layout"]))
+for p in v1_layout["panels"]:
+    for w in p["widgets"]:
+        w["shortcut"] = ""
+write("v1-compat", {"format": "plasma-fusion-settings", "version": 1, "settings": good["settings"], "layout": v1_layout})
 bad = json.loads(json.dumps(good)); bad["layout"]["panels"][0]["location"] = "middle"; write("location", bad)
 bad = json.loads(json.dumps(good)); bad["layout"]["panels"][0]["widgets"][0]["config"][0]["keys"]["keyboardPolicy"] = 3; write("keytype", bad)
 bad = json.loads(json.dumps(good)); bad["settings"]["glass"] = 7; bad["settings"]["hotCorner"] = "yes"; bad["settings"]["gestureSwipeLeft"] = 4; write("values", bad)
@@ -264,11 +281,185 @@ write("nokeys", bad)
 PY
 export XDG_CONFIG_HOME=$work/config-c
 mkdir -p "$XDG_CONFIG_HOME"
-for bad in garbage format version nopanels location keytype customlen floating hiding height applets missing; do
+for bad in garbage format version nopanels location keytype customlen floating hiding height applets missing bad-shortcut bad-pair-exec bad-pair-trav bad-qs-key bad-qs-tile bad-snippet-big; do
   session "bad-$bad" "call importSettings $work/$bad.json" "get glass"
   check "a bad file ($bad) is refused" grep -q "^kcmctl: errorText=$bad.json cannot be imported: " "$work/bad-$bad.log"
   check "  and nothing is changed" bash -c "grep -q '^kcmctl: glass=0' '$work/bad-$bad.log' && ! grep -q importGot '$work/calls.log' && ! test -e '$XDG_CONFIG_HOME/plasmafusionrc'"
 done
+# Symlink refusal on BOTH import and export.
+ln -sf "$work/good.json" "$work/symlink-in.json"
+session sym-in "call importSettings $work/symlink-in.json"
+check "symlink import is refused" grep -q '^kcmctl: errorText=symlink-in.json cannot be imported: symbolic links are not supported.' "$work/sym-in.log"
+printf 'keep-me\n' >"$work/symlink-target.json"
+ln -sf "$work/symlink-target.json" "$work/symlink-out.json"
+session sym-out "call exportSettings $work/symlink-out.json"
+check "symlink export is refused and target untouched" bash -c '
+  grep -q "symbolic links are not supported" "$0" && [ "$(cat "$1")" = "keep-me" ]' "$work/sym-out.log" "$work/symlink-target.json"
+
+# v1 backward compatibility: imports cleanly on v2 KCM.
+export XDG_CONFIG_HOME=$work/config-v1
+mkdir -p "$XDG_CONFIG_HOME"
+session v1-import "call importSettings $work/v1-compat.json" "get glass"
+check "v1 backward-compat file imports cleanly" bash -c '
+  grep -q "^kcmctl: glass=1" "$0" && grep -q "The settings of v1-compat.json are in place." "$0" && [ -z "$(sed -n "s/^kcmctl: errorText=//p" "$0" | tail -1)" ]' "$work/v1-import.log"
+
+# Full v2 round-trip: tilingShortcutPreset, shortcuts, appPairs, quickSettings, snippets (with U+2028) + v2 without layout.
+export XDG_CONFIG_HOME=$work/config-v2-src
+mkdir -p "$XDG_CONFIG_HOME" "$work/data/applications" "$HOME/.local/libexec/plasma-fusion"
+printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/libexec/plasma-fusion/plasma-fusion-app-pair"
+chmod +x "$HOME/.local/libexec/plasma-fusion/plasma-fusion-app-pair"
+cat >"$work/data/applications/org.plasmafusion.pair-abc123def456.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Files · Terminal
+Exec="/usr/libexec/plasma-fusion/plasma-fusion-app-pair" open %k
+X-PlasmaFusion-PairLeft=org.kde.dolphin.desktop
+X-PlasmaFusion-PairRight=org.kde.konsole.desktop
+X-PlasmaFusion-PairShare=0.6667
+DESKTOP
+# Symlink pair file must be skipped on export.
+ln -sf "$work/data/applications/org.plasmafusion.pair-abc123def456.desktop" "$work/data/applications/org.plasmafusion.pair-deadbeef1234.desktop"
+cat >"$work/layout-v2.json" <<'JSON'
+{"knownWidgetTypes": ["org.plasmafusion.appname", "org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
+ "desktops": [{"id": 1, "widgets": []}],
+ "panels": [{"id": 2, "location": "top", "widgets": [
+               {"id": 3, "type": "org.plasmafusion.appname", "config": {}},
+               {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": {
+                 "sharedRevision": "10",
+                 "tileOrder": "wifi,bluetooth,vpn",
+                 "hiddenTiles": "hotspot",
+                 "addedTiles": "chargelimit",
+                 "popupWidth": "420",
+                 "clipboardSnippets": "[{\"id\":\"s-greet\",\"title\":\"Greeting\",\"tags\":[\"work\"],\"body\":\"Hello\u2028World\"}]"
+               }}}]},
+            {"id": 5, "location": "bottom", "opacity": "translucent", "widgets": [
+               {"id": 6, "type": "org.plasmafusion.dock", "config": {}}]}]}
+JSON
+cat >"$work/kga-v2-src.json" <<'JSON'
+{"components": {
+  "kwin": {
+    "Plasma Fusion: Tile Workspace": [[301989920, 0, 0, 0]],
+    "Plasma Fusion: Snap Left": [[285212690, 0, 0, 0]],
+    "Plasma Fusion: Tablet Window Mode": [[268435540, 0, 0, 0]]
+  },
+  "org.plasmafusion.notifications.desktop": {
+    "_launch": [[268435534, 0, 0, 0]]
+  }
+}}
+JSON
+plasma-fusion-config-write --file plasmafusionrc --group Shortcuts --key TilingPreset vim
+LAYOUT=$work/layout-v2.json KGA_STATE=$work/kga-v2-src.json session v2-export "call exportSettings $work/v2-full.json"
+check "v2 full export succeeds" test -s "$work/v2-full.json"
+check "  exports allowlisted shortcuts and excludes Tablet Window Mode" bash -c '
+  python3 - "$0" <<PY
+import json, sys
+f = json.load(open(sys.argv[1]))
+pairs = {(s["component"], s["action"]): s["keys"] for s in f["shortcuts"]}
+assert ("kwin", "Plasma Fusion: Tile Workspace") in pairs
+assert ("kwin", "Plasma Fusion: Snap Left") in pairs
+assert ("org.plasmafusion.notifications.desktop", "_launch") in pairs
+assert ("kwin", "Plasma Fusion: Tablet Window Mode") not in pairs
+assert f["settings"]["tilingShortcutPreset"] == 1
+assert f["appPairs"] == [{"id": "org.plasmafusion.pair-abc123def456.desktop", "left": "org.kde.dolphin.desktop", "right": "org.kde.konsole.desktop", "share": 0.6667}]
+assert f["quickSettings"] == {"tileOrder": ["wifi", "bluetooth", "vpn"], "hiddenTiles": ["hotspot"], "addedTiles": ["chargelimit"], "popupWidth": 420}
+assert len(f["snippets"]) == 1 and f["snippets"][0]["body"] == "Hello\u2028World"
+PY' "$work/v2-full.json"
+
+# Import v2 without layout (skips panel replacement, applies settings/quickSettings/snippets/shortcuts/appPairs).
+python3 - "$work/v2-full.json" "$work/v2-nolayout.json" <<'PY'
+import json, sys
+f = json.load(open(sys.argv[1]))
+f.pop("layout", None)
+json.dump(f, open(sys.argv[2], "w"), indent=2)
+PY
+export XDG_CONFIG_HOME=$work/config-v2-dst
+mkdir -p "$XDG_CONFIG_HOME"
+rm -rf "$work/data/applications"
+cat >"$work/kga-v2-dst.json" <<'JSON'
+{"components": {
+  "kwin": {
+    "Plasma Fusion: Tile Workspace": [],
+    "Plasma Fusion: Snap Left": []
+  },
+  "org.plasmafusion.notifications.desktop": {
+    "_launch": []
+  }
+}}
+JSON
+LAYOUT=$work/layout-base.json KGA_STATE=$work/kga-v2-dst.json session v2-nolayout-import "call importSettings $work/v2-nolayout.json" "get tilingShortcutPreset"
+check "v2 without layout imports cleanly without replacing panels" bash -c '
+  grep -q "The settings of v2-nolayout.json are in place." "$0" &&
+  grep -q "^kcmctl: tilingShortcutPreset=1$" "$0" &&
+  ! grep -q "importGot" "$1" &&
+  [ -z "$(sed -n "s/^kcmctl: errorText=//p" "$0" | tail -1)" ]' "$work/v2-nolayout-import.log" "$work/calls.log"
+check "  v2 import preserved appPair desktop id pinned to installed plasma-fusion-app-pair helper" bash -c '
+  f="$0/org.plasmafusion.pair-abc123def456.desktop"
+  [ -f "$f" ] && grep -qF "Exec=\"$1/.local/libexec/plasma-fusion/plasma-fusion-app-pair\" open %k" "$f" && grep -qF "X-PlasmaFusion-PairShare=0.6667" "$f"' "$work/data/applications" "$HOME"
+check "  v2 import updated Quick Settings tiles, popupWidth, snippets (U+2028) and bumped sharedRevision" bash -c '
+  python3 - "$0" <<PY
+import json, sys
+lay = json.load(open(sys.argv[1]))
+qs = lay["panels"][0]["widgets"][1]["config"]["General"]
+assert qs["tileOrder"] == "wifi,bluetooth,vpn", qs
+assert qs["hiddenTiles"] == "hotspot", qs
+assert qs["addedTiles"] == "chargelimit", qs
+assert int(qs["popupWidth"]) == 420, qs
+assert int(qs["sharedRevision"]) > 0, qs
+sn = json.loads(qs["clipboardSnippets"])
+assert len(sn) == 1 and sn[0]["body"] == "Hello\u2028World", sn
+PY' "$work/layout.json"
+check "  v2 import restored allowlisted shortcuts via 4-int KGlobalAccel" bash -c '
+  python3 - "$0" <<PY
+import json, sys
+s = json.load(open(sys.argv[1]))
+assert s["components"]["kwin"]["Plasma Fusion: Snap Left"] == [[285212690, 0, 0, 0]], s
+assert s["components"]["org.plasmafusion.notifications.desktop"]["_launch"] == [[268435534, 0, 0, 0]], s
+PY' "$work/kga-v2-dst.json"
+
+# v2 shortcut conflict preserves existing binding instead of clearing it first.
+cat >"$work/kga-conflict.json" <<'JSON'
+{"components": {
+  "kwin": {
+    "Overview": [[268435521, 0, 0, 0]]
+  },
+  "org.example.other": {
+    "HoldMetaB": [[268435522, 0, 0, 0]]
+  }
+}}
+JSON
+cat >"$work/v2-conflict.json" <<'JSON'
+{"format": "plasma-fusion-settings", "version": 2,
+ "shortcuts": [{"component": "kwin", "action": "Overview", "keys": ["Meta+B"]}]}
+JSON
+LAYOUT=$work/layout-base.json KGA_STATE=$work/kga-conflict.json session v2-sc-conflict "call importSettings $work/v2-conflict.json"
+check "v2 shortcut conflict preserves existing Meta+A binding on Overview" bash -c '
+  python3 - "$0" <<PY
+import json, sys
+s = json.load(open(sys.argv[1]))
+assert s["components"]["kwin"]["Overview"] == [[268435521, 0, 0, 0]], s
+PY' "$work/kga-conflict.json"
+check "v2 shortcut conflict names external holder and skips writing Overview" bash -c '
+  grep -qF "org.example.other / HoldMetaB" "$0" && test -r "$1" && { rc=0; grep -q "kglobalaccel setForeignShortcutKeys kwin Overview" "$1" || rc=$?; test "$rc" -eq 1; }
+' "$work/v2-sc-conflict.log" "$work/calls.log"
+
+# v2 appPair id remap updates plain and activity-scoped dock launchers when local pair uses a different desktop id.
+cat >"$work/v2-pair-remap.json" <<'JSON'
+{"format": "plasma-fusion-settings", "version": 2,
+ "appPairs": [{"id": "org.plasmafusion.pair-remote111.desktop", "left": "org.kde.dolphin.desktop", "right": "org.kde.konsole.desktop", "share": 0.5}],
+ "layout": {"version": 1, "panels": [{
+   "screen": 0, "location": "bottom", "height": 72, "floating": true, "floatingApplets": false,
+   "lengthMode": "fit", "alignment": "center", "hiding": "dodgewindows", "opacity": "translucent",
+   "config": [],
+   "widgets": [{"type": "org.plasmafusion.dock", "shortcut": "", "config": [{
+     "group": ["General"],
+     "keys": {"launchers": "applications:org.kde.dolphin.desktop,[act-1]\napplications:org.plasmafusion.pair-remote111.desktop,applications:org.plasmafusion.pair-remote111.desktop"}
+   }]}]
+ }]}}
+JSON
+LAYOUT=$work/layout-base.json session v2-pair-remap "call importSettings $work/v2-pair-remap.json"
+check "v2 appPair import remaps plain and activity-scoped dock launcher ids to existing local desktop id" \
+  bash -c 'grep -qF "[act-1]\\napplications:org.plasmafusion.pair-abc123def456.desktop" "$0" && grep -qF ",applications:org.plasmafusion.pair-abc123def456.desktop" "$0"' "$work/calls.log"
+export XDG_CONFIG_HOME=$work/config-c
 # Not regular files, or one larger than a settings file: refused without being read through (a
 # FIFO would block the page in open(), /dev/zero has no end).
 mkfifo "$work/fifo.json"

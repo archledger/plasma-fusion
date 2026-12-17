@@ -15,6 +15,13 @@
 #                                    inspect the login check (status) or preview what the next
 #                                    login would do (check; changes nothing)
 #   plasma-fusion restore [OPTIONS]  undo setup from a backup (--list shows them; see --help)
+#   plasma-fusion export [FILE] [--section S ...] [--no-layout]
+#                                    export a v2 JSON profile (settings, layout, shortcuts, App
+#                                    Pairs, Quick Settings, snippets); writes to stdout if omitted
+#   plasma-fusion import FILE [--dry-run] [--section S ...]
+#                                    validate and import a v1 or v2 JSON profile
+#   plasma-fusion tiling-shortcuts [status|check <vim|arrows>|apply <vim|arrows>|clear]
+#                                    manage zero-collision shortcut presets for dynamic tiling
 #   plasma-fusion wallpaper-video fit FILE [--width W --height H]
 #                                    fit a video to this screen's pixels and frame rate, into the cache
 #   plasma-fusion drop-user-copy     move a per-user copy in ~/.local that hides the package aside
@@ -700,6 +707,8 @@ case $cmd in
     exec bash "$TOOLS/fusion-restore.sh" "$@" ;;
   gate)
     gate_cmd "$@" ;;
+  export|import|tiling-shortcuts)
+    PF_SHARE="$SHARE" exec python3 "$TOOLS/profile-io.py" "$cmd" "$@" ;;
   wallpaper-video)
     exec bash "$TOOLS/wallpaper-video.sh" "$@" ;;
   status)

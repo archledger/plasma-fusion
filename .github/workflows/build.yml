@@ -203,6 +203,9 @@ jobs:
       - name: Setup command shortcuts (against a fake kglobalaccel)
         run: tools/device/tests/shortcut-keys-unit.sh build/shortcut-keys
 
+      - name: Profile export/import v2 and dynamic-tiling shortcut presets
+        run: python3 tools/device/tests/profile_io_test.py
+
       - name: Depth features' check (its driver, with a stand-in session runner)
         run: |
           set -euo pipefail

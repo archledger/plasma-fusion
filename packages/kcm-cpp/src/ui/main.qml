@@ -394,21 +394,51 @@ KCM.SimpleKCM {
                     text: i18nc("@title:group", "Windows")
                     pal: fusionPalette
                 }
-                ChoiceRow {
+                ColumnLayout {
+                    spacing: 0
                     Layout.fillWidth: true
-                    pal: fusionPalette
-                    last: true
-                    text: i18nc("@label snap layout picker on the maximize button", "Snap layouts on maximize")
-                    model: [
-                        i18nc("@option:radio press and hold the maximize button", "Hold"),
-                        i18nc("@option:radio rest the pointer on the maximize button", "Hover")
-                    ]
-                    currentIndex: kcm.snapTrigger
-                    onActivated: index => kcm.snapTrigger = index
-                    note: (kcm.snapTrigger === 0
-                           ? i18nc("@info", "Hold the maximize button for half a second, or press Meta+Z. A click always maximizes.")
-                           : i18nc("@info", "Resting the pointer on maximize opens the picker. While it is open, a click on maximize only closes it."))
-                        + (kcm.fusionDecoration ? "" : " " + i18nc("@info", "Needs the Plasma Fusion title bars."))
+
+                    ChoiceRow {
+                        Layout.fillWidth: true
+                        pal: fusionPalette
+                        text: i18nc("@label snap layout picker on the maximize button", "Snap layouts on maximize")
+                        model: [
+                            i18nc("@option:radio press and hold the maximize button", "Hold"),
+                            i18nc("@option:radio rest the pointer on the maximize button", "Hover")
+                        ]
+                        currentIndex: kcm.snapTrigger
+                        onActivated: index => kcm.snapTrigger = index
+                        note: (kcm.snapTrigger === 0
+                               ? i18nc("@info", "Hold the maximize button for half a second, or press Meta+Z. A click always maximizes.")
+                               : i18nc("@info", "Resting the pointer on maximize opens the picker. While it is open, a click on maximize only closes it."))
+                            + (kcm.fusionDecoration ? "" : " " + i18nc("@info", "Needs the Plasma Fusion title bars."))
+                    }
+                    ChoiceRow {
+                        objectName: "tilingShortcutPresetRow"
+                        Layout.fillWidth: true
+                        pal: fusionPalette
+                        last: true
+                        text: i18nc("@label guided shortcut preset for dynamic tiling", "Dynamic tiling shortcuts")
+                        model: [
+                            i18nc("@option:radio leave dynamic tiling shortcuts manual or unbound", "Off (manual)"),
+                            i18nc("@option:radio vim-style Meta+Shift dynamic tiling shortcuts", "Vim-style"),
+                            i18nc("@option:radio arrow-style Meta+Alt dynamic tiling shortcuts", "Arrow-style")
+                        ]
+                        currentIndex: kcm.tilingShortcutPreset
+                        enabled: kcm.dynamicTilingAvailable || kcm.tilingShortcutPreset !== 0
+                        onActivated: index => kcm.tilingShortcutPreset = index
+                        note: {
+                            if (!kcm.dynamicTilingAvailable && kcm.tilingShortcutPreset === 0) {
+                                return i18nc("@info", "Needs the full profile (KWin dynamic tiling).");
+                            }
+                            const base = kcm.tilingShortcutPreset === 1
+                                ? i18nc("@info", "Meta+Shift+Space tiles the workspace; H/J/K focus, M/D switch layouts, L toggles width, Return promotes. Custom bindings stay untouched.")
+                                : kcm.tilingShortcutPreset === 2
+                                    ? i18nc("@info", "Meta+Alt+T tiles the workspace; Ctrl+Meta+Alt+Arrows focus and resize, M/D switch layouts, Return promotes. Custom bindings stay untouched.")
+                                    : i18nc("@info", "Leaves the 8 dynamic tiling actions unbound or set in System Settings > Keyboard > Shortcuts.");
+                            return kcm.tilingShortcutNote !== "" ? base + " " + kcm.tilingShortcutNote : base;
+                        }
+                    }
                 }
             }
 

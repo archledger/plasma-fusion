@@ -16,6 +16,8 @@
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusMetaType>
+#include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QEventLoop>
@@ -1618,4 +1620,397 @@ void PlasmaFusionKcm::finishResetLayout(const QJsonObject &before, bool imported
     setInfoText(given.isEmpty() ? outcome : outcome + u' ' + i18nc("@info %1 list of shortcuts", "Shortcuts: %1.", given.join(u", "_s)));
     setBusy(false);
     requestShellState();
+}
+
+// ---------- Shared preset tables, allowlists and KGlobalAccel v2 D-Bus helpers ----------
+
+namespace
+{
+void registerKgaMetaTypes()
+{
+    static const bool registered = [] {
+        qDBusRegisterMetaType<KgaKeySequence>();
+        qDBusRegisterMetaType<QList<KgaKeySequence>>();
+        qDBusRegisterMetaType<KgaMatchType>();
+        return true;
+    }();
+    Q_UNUSED(registered);
+}
+} // namespace
+
+QDBusArgument &PlasmaFusion::operator<<(QDBusArgument &arg, const KgaKeySequence &seq)
+{
+    arg.beginStructure();
+    arg.beginArray(QMetaType::fromType<int>());
+    // KGlobalAccel v2 expects 4-int zero-padded sequences; shorter arrays abort KWin on some releases.
+    for (int i = 0; i < 4; ++i) {
+        arg << (i < seq.keys.size() ? seq.keys.at(i) : 0);
+    }
+    arg.endArray();
+    arg.endStructure();
+    return arg;
+}
+
+const QDBusArgument &PlasmaFusion::operator>>(const QDBusArgument &arg, KgaKeySequence &seq)
+{
+    seq.keys.clear();
+    arg.beginStructure();
+    arg.beginArray();
+    while (!arg.atEnd()) {
+        int code = 0;
+        arg >> code;
+        seq.keys.append(code);
+    }
+    arg.endArray();
+    arg.endStructure();
+    return arg;
+}
+
+QDBusArgument &PlasmaFusion::operator<<(QDBusArgument &arg, const KgaMatchType &match)
+{
+    arg.beginStructure();
+    arg << match.value;
+    arg.endStructure();
+    return arg;
+}
+
+const QDBusArgument &PlasmaFusion::operator>>(const QDBusArgument &arg, KgaMatchType &match)
+{
+    arg.beginStructure();
+    arg >> match.value;
+    arg.endStructure();
+    return arg;
+}
+
+const QList<TilingActionSpec> &PlasmaFusion::tilingPresetSpecs()
+{
+    static const QList<TilingActionSpec> specs = {
+        {u"Plasma Fusion: Tile Workspace"_s, u"Meta+Shift+Space"_s, u"Meta+Alt+T"_s},
+        {u"Plasma Fusion: Use Master/Stack Layout"_s, u"Meta+Shift+M"_s, u"Meta+Alt+M"_s},
+        {u"Plasma Fusion: Use Dwindle Layout"_s, u"Meta+Shift+D"_s, u"Meta+Alt+D"_s},
+        {u"Plasma Fusion: Toggle Master Column Width"_s, u"Meta+Shift+L"_s, u"Ctrl+Meta+Alt+Right"_s},
+        {u"Plasma Fusion: Promote Window to Master"_s, u"Meta+Shift+Return"_s, u"Meta+Alt+Return"_s},
+        {u"Plasma Fusion: Tile Focus Master"_s, u"Meta+Shift+H"_s, u"Ctrl+Meta+Alt+Left"_s},
+        {u"Plasma Fusion: Tile Focus Next"_s, u"Meta+Shift+J"_s, u"Ctrl+Meta+Alt+Down"_s},
+        {u"Plasma Fusion: Tile Focus Previous"_s, u"Meta+Shift+K"_s, u"Ctrl+Meta+Alt+Up"_s},
+    };
+    return specs;
+}
+
+const QList<ShortcutActionSpec> &PlasmaFusion::managedShortcuts()
+{
+    // Strict allowlist of Plasma Fusion-managed global shortcuts. Internal IPC and probe actions
+    // (Tablet Window Mode, Refresh Layout Controls, Startup Probe *) are explicitly excluded.
+    static const QList<ShortcutActionSpec> list = {
+        {u"org.plasmafusion.notifications.desktop"_s, u"_launch"_s},
+        {u"org.plasmafusion.clipboard.desktop"_s, u"_launch"_s},
+        {u"org.plasmafusion.plain-clipboard.desktop"_s, u"_launch"_s},
+        {u"org.plasmafusion.copytext.desktop"_s, u"_launch"_s},
+        {u"kwin"_s, u"Plasma Fusion: Snap Layouts"_s},
+        {u"kwin"_s, u"Plasma Fusion: Snap Left"_s},
+        {u"kwin"_s, u"Plasma Fusion: Snap Right"_s},
+        {u"kwin"_s, u"Plasma Fusion: Snap Up"_s},
+        {u"kwin"_s, u"Plasma Fusion: Snap Down"_s},
+        {u"kwin"_s, u"Plasma Fusion: Move to Screen Left"_s},
+        {u"kwin"_s, u"Plasma Fusion: Move to Screen Right"_s},
+        {u"kwin"_s, u"Plasma Fusion: Move to Screen Up"_s},
+        {u"kwin"_s, u"Plasma Fusion: Move to Screen Down"_s},
+        {u"kwin"_s, u"Plasma Fusion: Activate Dock Entry 1"_s},
+        {u"kwin"_s, u"Plasma Fusion: Activate Dock Entry 2"_s},
+        {u"kwin"_s, u"Plasma Fusion: Activate Dock Entry 3"_s},
+        {u"kwin"_s, u"Plasma Fusion: Activate Dock Entry 4"_s},
+        {u"kwin"_s, u"Plasma Fusion: Activate Dock Entry 5"_s},
+        {u"kwin"_s, u"Plasma Fusion: Activate Dock Entry 6"_s},
+        {u"kwin"_s, u"Plasma Fusion: Activate Dock Entry 7"_s},
+        {u"kwin"_s, u"Plasma Fusion: Activate Dock Entry 8"_s},
+        {u"kwin"_s, u"Plasma Fusion: Activate Dock Entry 9"_s},
+        {u"kwin"_s, u"Plasma Fusion: Split One Third"_s},
+        {u"kwin"_s, u"Plasma Fusion: Split Half"_s},
+        {u"kwin"_s, u"Plasma Fusion: Split Two Thirds"_s},
+        {u"kwin"_s, u"Plasma Fusion: Tile Workspace"_s},
+        {u"kwin"_s, u"Plasma Fusion: Use Master/Stack Layout"_s},
+        {u"kwin"_s, u"Plasma Fusion: Use Dwindle Layout"_s},
+        {u"kwin"_s, u"Plasma Fusion: Toggle Master Column Width"_s},
+        {u"kwin"_s, u"Plasma Fusion: Promote Window to Master"_s},
+        {u"kwin"_s, u"Plasma Fusion: Tile Focus Master"_s},
+        {u"kwin"_s, u"Plasma Fusion: Tile Focus Next"_s},
+        {u"kwin"_s, u"Plasma Fusion: Tile Focus Previous"_s},
+        {u"kwin"_s, u"Overview"_s},
+        {u"kwin"_s, u"Walk Through Windows"_s},
+        {u"kwin"_s, u"Walk Through Windows (Reverse)"_s},
+        {u"kwin"_s, u"Walk Through Windows of Current Application"_s},
+        {u"kwin"_s, u"Walk Through Windows of Current Application (Reverse)"_s},
+        {u"kwin"_s, u"Window Maximize"_s},
+        {u"kwin"_s, u"Window Restore"_s},
+        {u"kwin"_s, u"Window Quick Tile Left"_s},
+        {u"kwin"_s, u"Window Quick Tile Right"_s},
+        {u"kwin"_s, u"Window Quick Tile Top"_s},
+        {u"kwin"_s, u"Window Quick Tile Bottom"_s},
+        {u"kwin"_s, u"Switch to Desktop 1"_s},
+        {u"kwin"_s, u"Switch to Desktop 2"_s},
+        {u"kwin"_s, u"Switch to Desktop 3"_s},
+        {u"kwin"_s, u"Switch to Desktop 4"_s},
+        {u"plasmashell"_s, u"activate application launcher"_s},
+        {u"plasmashell"_s, u"show-on-mouse-pos"_s},
+        {u"org.kde.krunner.desktop"_s, u"_launch"_s},
+        {u"org.kde.krunner.desktop"_s, u"RunClipboard"_s},
+    };
+    return list;
+}
+
+const QStringList &PlasmaFusion::quickSettingsTileIds()
+{
+    // Exact 15 tile IDs from packages/plasmoids/org.plasmafusion.quicksettings/contents/code/tiles.js.
+    static const QStringList ids = {
+        u"wifi"_s,
+        u"bluetooth"_s,
+        u"nightlight"_s,
+        u"dnd"_s,
+        u"power"_s,
+        u"darkstyle"_s,
+        u"keepawake"_s,
+        u"airplane"_s,
+        u"vpn"_s,
+        u"devices"_s,
+        u"hotspot"_s,
+        u"chargelimit"_s,
+        u"tabletmode"_s,
+        u"accessibility"_s,
+        u"osk"_s,
+    };
+    return ids;
+}
+
+int PlasmaFusion::tilingPresetFromName(const QString &name)
+{
+    const QString lowered = name.trimmed().toLower();
+    const int idx = s_tilingPresetNames.indexOf(lowered);
+    return idx >= 0 ? idx : PlasmaFusionKcm::TilingPresetOff;
+}
+
+QString PlasmaFusion::tilingPresetKeyForAction(int preset, const QString &action)
+{
+    if (preset != PlasmaFusionKcm::TilingPresetVim && preset != PlasmaFusionKcm::TilingPresetArrows) {
+        return {};
+    }
+    for (const TilingActionSpec &spec : tilingPresetSpecs()) {
+        if (spec.action == action) {
+            return preset == PlasmaFusionKcm::TilingPresetVim ? spec.vimKey : spec.arrowsKey;
+        }
+    }
+    return {};
+}
+
+int PlasmaFusion::parseSingleShortcutKey(const QString &text)
+{
+    QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
+        return 0;
+    }
+    for (const QChar c : trimmed) {
+        if (c.unicode() < 0x20 || c.unicode() == 0x7F) {
+            return 0;
+        }
+    }
+    trimmed.replace(QRegularExpression(u"(^|\\+)PageUp$"_s, QRegularExpression::CaseInsensitiveOption), u"\\1PgUp"_s);
+    trimmed.replace(QRegularExpression(u"(^|\\+)PageDown$"_s, QRegularExpression::CaseInsensitiveOption), u"\\1PgDown"_s);
+    const QKeySequence seq = QKeySequence::fromString(trimmed, QKeySequence::PortableText);
+    if (seq.count() != 1) {
+        return 0;
+    }
+    const int combined = seq[0].toCombined();
+    const int keyOnly = combined & ~static_cast<int>(Qt::KeyboardModifierMask);
+    if (combined <= 0 || keyOnly == Qt::Key_unknown) {
+        return 0;
+    }
+    return combined;
+}
+
+QString PlasmaFusion::formatSingleShortcutKey(int combinedKey)
+{
+    if (combinedKey <= 0) {
+        return {};
+    }
+    return QKeySequence(combinedKey).toString(QKeySequence::PortableText);
+}
+
+bool PlasmaFusion::kgaAvailable()
+{
+    QDBusMessage msg = QDBusMessage::createMethodCall(u"org.freedesktop.DBus"_s, u"/org/freedesktop/DBus"_s, u"org.freedesktop.DBus"_s, u"NameHasOwner"_s);
+    msg << u"org.kde.kglobalaccel"_s;
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, s_dbusTimeout);
+    return reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty() && reply.arguments().constFirst().toBool();
+}
+
+QStringList PlasmaFusion::kgaComponentShortcutNames(const QString &component, bool *ok)
+{
+    registerKgaMetaTypes();
+    if (!kgaAvailable()) {
+        if (ok) {
+            *ok = false;
+        }
+        return {};
+    }
+    QString path;
+    if (component == u"kwin"_s) {
+        path = u"/component/kwin"_s;
+    } else {
+        QDBusMessage getComp = kglobalaccel(u"getComponent"_s);
+        getComp << component;
+        const QDBusMessage compReply = QDBusConnection::sessionBus().call(getComp, QDBus::Block, s_dbusTimeout);
+        if (compReply.type() == QDBusMessage::ErrorMessage) {
+            if (ok) {
+                *ok = compReply.errorName() == u"org.freedesktop.DBus.Error.UnknownObject"_s;
+            }
+            return {};
+        }
+        if (compReply.type() != QDBusMessage::ReplyMessage || compReply.arguments().isEmpty()) {
+            if (ok) {
+                *ok = false;
+            }
+            return {};
+        }
+        path = compReply.arguments().constFirst().value<QDBusObjectPath>().path();
+        if (path.isEmpty() || !path.startsWith(u'/')) {
+            if (ok) {
+                *ok = false;
+            }
+            return {};
+        }
+    }
+    QDBusMessage msg = QDBusMessage::createMethodCall(u"org.kde.kglobalaccel"_s, path, u"org.kde.kglobalaccel.Component"_s, u"shortcutNames"_s);
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, s_dbusTimeout);
+    if (reply.type() == QDBusMessage::ErrorMessage) {
+        if (ok) {
+            *ok = reply.errorName() == u"org.freedesktop.DBus.Error.UnknownObject"_s;
+        }
+        return {};
+    }
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
+        if (ok) {
+            *ok = false;
+        }
+        return {};
+    }
+    if (ok) {
+        *ok = true;
+    }
+    return reply.arguments().constFirst().toStringList();
+}
+
+QList<int> PlasmaFusion::kgaShortcutKeys(const QString &component, const QString &action, bool *ok, bool *hasUnsupported)
+{
+    registerKgaMetaTypes();
+    if (hasUnsupported) {
+        *hasUnsupported = false;
+    }
+    QDBusMessage msg = kglobalaccel(u"shortcutKeys"_s);
+    msg << QStringList{component, action, QString(), QString()};
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, s_dbusTimeout);
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
+        if (ok) {
+            *ok = false;
+        }
+        return {};
+    }
+    QList<int> out;
+    const QDBusArgument arg = reply.arguments().constFirst().value<QDBusArgument>();
+    arg.beginArray();
+    while (!arg.atEnd()) {
+        KgaKeySequence seq;
+        arg >> seq;
+        bool multiChord = false;
+        for (qsizetype i = 1; i < seq.keys.size(); ++i) {
+            if (seq.keys.at(i) > 0) {
+                multiChord = true;
+                break;
+            }
+        }
+        if (multiChord) {
+            if (hasUnsupported) {
+                *hasUnsupported = true;
+            }
+            continue;
+        }
+        if (!seq.keys.isEmpty() && seq.keys.constFirst() > 0 && !out.contains(seq.keys.constFirst())) {
+            out.append(seq.keys.constFirst());
+        }
+    }
+    arg.endArray();
+    if (ok) {
+        *ok = true;
+    }
+    return out;
+}
+
+bool PlasmaFusion::kgaSetForeignShortcutKeys(const QString &component, const QString &action, const QList<int> &keys)
+{
+    registerKgaMetaTypes();
+    QList<KgaKeySequence> seqs;
+    seqs.reserve(keys.size());
+    for (const int code : keys) {
+        if (code > 0) {
+            seqs.append(KgaKeySequence{{code, 0, 0, 0}});
+        }
+    }
+    QDBusMessage msg = kglobalaccel(u"setForeignShortcutKeys"_s);
+    msg << QStringList{component, action, QString(), QString()} << QVariant::fromValue(seqs);
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, s_dbusTimeout);
+    return reply.type() == QDBusMessage::ReplyMessage;
+}
+
+QList<ShortcutHolder> PlasmaFusion::kgaGlobalShortcutsByKey(int combinedKey, bool *ok)
+{
+    registerKgaMetaTypes();
+    QDBusMessage msg = kglobalaccel(u"globalShortcutsByKey"_s);
+    msg << QVariant::fromValue(KgaKeySequence{{combinedKey, 0, 0, 0}}) << QVariant::fromValue(KgaMatchType{0});
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, s_dbusTimeout);
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
+        if (ok) {
+            *ok = false;
+        }
+        return {};
+    }
+    QList<ShortcutHolder> holders;
+    const QDBusArgument arg = reply.arguments().constFirst().value<QDBusArgument>();
+    arg.beginArray();
+    while (!arg.atEnd()) {
+        QString uniqueName;
+        QString friendlyName;
+        QString compUnique;
+        QString compFriendly;
+        QString ctxUnique;
+        QString ctxFriendly;
+        arg.beginStructure();
+        arg >> uniqueName >> friendlyName >> compUnique >> compFriendly >> ctxUnique >> ctxFriendly;
+        arg.beginArray();
+        while (!arg.atEnd()) {
+            int code = 0;
+            arg >> code;
+        }
+        arg.endArray();
+        arg.beginArray();
+        while (!arg.atEnd()) {
+            int code = 0;
+            arg >> code;
+        }
+        arg.endArray();
+        arg.endStructure();
+        if (!compUnique.isEmpty() && !uniqueName.isEmpty()) {
+            holders.append(ShortcutHolder{compUnique, uniqueName});
+        }
+    }
+    arg.endArray();
+    if (ok) {
+        *ok = true;
+    }
+    return holders;
+}
+
+bool PlasmaFusion::kgaUnregisterShortcut(const QString &component, const QString &action)
+{
+    QDBusMessage msg = kglobalaccel(u"unregister"_s);
+    msg << component << action;
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, s_dbusTimeout);
+    return reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty() && reply.arguments().constFirst().toBool();
 }

@@ -122,7 +122,8 @@ def main():
              "dockAvailable": True, "topBarAvailable": True, "topBarHidingAvailable": True, "decorationInstalled": False,
              "fusionDecoration": False,
              "errorText": "", "infoText": "",
-             "snapTrigger": 0, "glass": 0, "highContrast": False, "reduceMotion": False, "magnifiedSize": 62, "dockSize": 1,
+             "snapTrigger": 0, "tilingShortcutPreset": 0, "dynamicTilingAvailable": True, "tilingShortcutNote": "",
+             "glass": 0, "highContrast": False, "reduceMotion": False, "magnifiedSize": 62, "dockSize": 1,
              "dockPosition": 0, "groupWindows": True,
              "solidTopBar": True, "topBarAutoHide": False, "everyScreen": True, "everyDock": False, "desktopIcons": True, "iconSize": 2, "dndBehavior": 0,
              "lighterOnCritical": True, "tabletMode": 0, "tabletApps": 0, "tabletDock": 0, "keyboardPolicy": 0,
@@ -181,6 +182,9 @@ def main():
         errorText = Property(str, _get("errorText"), notify=changed)
         infoText = Property(str, _get("infoText"), notify=changed)
         snapTrigger = Property(int, _get("snapTrigger"), _set("snapTrigger"), notify=changed)
+        tilingShortcutPreset = Property(int, _get("tilingShortcutPreset"), _set("tilingShortcutPreset"), notify=changed)
+        dynamicTilingAvailable = Property(bool, _get("dynamicTilingAvailable"), notify=changed)
+        tilingShortcutNote = Property(str, _get("tilingShortcutNote"), notify=changed)
         glass = Property(int, _get("glass"), _set("glass"), notify=changed)
         highContrast = Property(bool, _get("highContrast"), _set("highContrast"), notify=changed)
         reduceMotion = Property(bool, _get("reduceMotion"), _set("reduceMotion"), notify=changed)
@@ -638,7 +642,7 @@ QQC2.ApplicationWindow {
                 })
                 continue
             toggle = cls.startswith("ToggleRow_QMLTYPE")
-            entry = {"text": row.property("text"), "note": row.property("note"), "enabled": row.isEnabled()}
+            entry = {"text": row.property("text"), "note": row.property("note"), "enabled": row.isEnabled(), "objectName": row.objectName()}
             if toggle:
                 entry["checked"] = row.property("checked")
             else:
@@ -646,7 +650,7 @@ QQC2.ApplicationWindow {
                 entry["labels"] = list(model.toVariant()) if hasattr(model, "toVariant") else list(model or [])
                 entry["index"] = row.property("currentIndex")
             out.append(entry)
-        names = ("dockSize", "dockPosition", "groupWindows", "magnifiedSize", "topBarAutoHide", "quickSettingsWidth")
+        names = ("dockSize", "dockPosition", "groupWindows", "magnifiedSize", "topBarAutoHide", "quickSettingsWidth", "tilingShortcutPreset")
         print("REPORT_ROWS " + json.dumps({"rows": out, "kcm": {n: kcm.s[n] for n in names}}))
 
     if args.act:

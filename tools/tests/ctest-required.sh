@@ -15,7 +15,7 @@ build=${2:?usage: ctest-required.sh PART_DIR BUILD_DIR}
 case $(basename "$part") in
   navigation-cpp) required=(navigation-capability) ;;
   decoration-cpp) required=(pfdeco-preview-dark pfdeco-preview-light pfdeco-fuzz) ;;
-  kcm-cpp) required=(kcmctl-load kcmctl-fuzz kcmctl-meters kcmctl-panels kcmctl-fitvideo kcmctl-power kcmctl-reset kcmctl-settingsfile kcmctl-gestures) ;;
+  kcm-cpp) required=(kcmctl-load kcmctl-fuzz kcmctl-meters kcmctl-panels kcmctl-fitvideo kcmctl-power kcmctl-reset kcmctl-settingsfile kcmctl-gestures kcmctl-tiling-presets) ;;
   quicklook-cpp) required=(quicklook-model quicklook-fuzz quicklook-viewers) ;;
   copytext-cpp) required=(copytext-core copytext-overlay copytext-capture copytext-flow copytext-features) ;;
   style-cpp) required=(style-plugin controls-render popup-blur-shadow) ;;

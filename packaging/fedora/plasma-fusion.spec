@@ -553,6 +553,7 @@ test -s %{buildroot}%{_datadir}/plasma-fusion/pen/templates/Note.xopp
 test -x %{buildroot}%{_datadir}/plasma-fusion/tools/device/gate/plasma-fusion-gate.sh
 test -x %{buildroot}%{_datadir}/plasma-fusion/tools/pen/pen-defaults.sh
 test -s %{buildroot}%{_datadir}/plasma-fusion/tools/device/previous-theme.py
+test -x %{buildroot}%{_datadir}/plasma-fusion/tools/device/profile-io.py
 for t in dark light; do
   test -s %{buildroot}%{_datadir}/plasma/look-and-feel/org.plasmafusion.$t.desktop/contents/layouts/ensure-topbars.js
 done
