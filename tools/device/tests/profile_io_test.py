@@ -1793,6 +1793,58 @@ class OfflineProfileIoTests(unittest.TestCase):
             _qs_after, sn_after = mod.export_quick_settings_and_snippets(online=False)
         self.assertEqual([s["body"] for s in sn_after], ["keep-me"])
 
+        # 19. Disabling everyDock or everyScreen offline is skipped (preserving plasmafusionrc) when
+        #     persisted appletsrc has generated secondary copies / screen-filter state or extra top bars,
+        #     but still applies cleanly on a single-dock / single-topbar offline desktop.
+        with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+            f.write("[Dock]\nEveryScreen=true\n\n[TopBar]\nEveryScreen=true\n")
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlastScreen=0\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][3]\nplugin=org.plasmafusion.appname\n\n"
+                "[Containments][4]\nlastScreen=1\nplugin=org.kde.panel\n\n"
+                "[Containments][4][Applets][5]\nplugin=org.plasmafusion.appname\n\n"
+                "[Containments][6]\nlastScreen=0\nplugin=org.kde.panel\n\n"
+                "[Containments][6][Applets][7]\nplugin=org.plasmafusion.dock\n\n"
+                "[Containments][6][Applets][7][Configuration][General]\nshowOnlyCurrentScreen=true\n\n"
+                "[Containments][6][Applets][7][Configuration][PlasmaFusion]\nonlyCurrentScreenBefore=false\n\n"
+                "[Containments][8]\nlastScreen=1\nplugin=org.kde.panel\n\n"
+                "[Containments][8][PlasmaFusion]\neveryScreenCopy=true\n\n"
+                "[Containments][8][Applets][9]\nplugin=org.plasmafusion.dock\n\n"
+                "[Containments][8][Applets][9][Configuration][PlasmaFusion]\neveryScreenCopy=true\n"
+            )
+        with mock.patch.dict(os.environ, env_patch, clear=True):
+            dry_ed_ap, dry_ed_nt, dry_ed_notes = mod.import_settings_section({"everyDock": False}, dry_run=True, online=False)
+            self.assertEqual((dry_ed_ap, dry_ed_nt), (0, 0))
+            self.assertTrue(any("everyDock=false" in n for n in dry_ed_notes), dry_ed_notes)
+
+            ed_ap, ed_nt, ed_notes = mod.import_settings_section({"everyDock": False}, dry_run=False, online=False)
+            self.assertEqual((ed_ap, ed_nt), (0, 0))
+            self.assertTrue(any("everyDock=false" in n for n in ed_notes), ed_notes)
+
+            es_ap, es_nt, es_notes = mod.import_settings_section({"everyScreen": False}, dry_run=False, online=False)
+            self.assertEqual((es_ap, es_nt), (0, 0))
+            self.assertTrue(any("everyScreen=false" in n for n in es_notes), es_notes)
+
+            pf_still = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(pf_still.get(("Dock", "EveryScreen")), "true")
+            self.assertEqual(pf_still.get(("TopBar", "EveryScreen")), "true")
+
+        # Single-dock / single-topbar offline desktop applies everyDock=false and everyScreen=false cleanly.
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][2]\nlastScreen=0\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][3]\nplugin=org.plasmafusion.appname\n\n"
+                "[Containments][6]\nlastScreen=0\nplugin=org.kde.panel\n\n"
+                "[Containments][6][Applets][7]\nplugin=org.plasmafusion.dock\n"
+            )
+        with mock.patch.dict(os.environ, env_patch, clear=True):
+            ok_ap, ok_nt, ok_notes = mod.import_settings_section({"everyDock": False, "everyScreen": False}, dry_run=False, online=False)
+            self.assertEqual((ok_ap, ok_nt, ok_notes), (2, 0, []))
+            pf_done = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(pf_done.get(("Dock", "EveryScreen")), "false")
+            self.assertEqual(pf_done.get(("TopBar", "EveryScreen")), "false")
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),

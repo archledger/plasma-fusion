@@ -3542,6 +3542,40 @@ def _external_decoration_installed(library, theme):
     return _kdecoration3_plugin_installed(library)
 
 
+def _appletsrc_has_extra_docks(cfg=None):
+    """Return True if persisted appletsrc has generated everyScreenCopy dock copies
+    or original docks with onlyCurrentScreenBefore awaiting live-session restoration."""
+    if cfg is None:
+        cfg = read_kconfig_file("plasma-org.kde.plasma.desktop-appletsrc")
+    for (group, key), val in cfg.items():
+        if key == "everyScreenCopy" and parse_bool(val, False):
+            if (
+                re.fullmatch(r"Containments\]\[\d+\]\[PlasmaFusion", group)
+                or re.fullmatch(r"Containments\]\[\d+\]\[Applets\]\[\d+\](?:\]\[Configuration)?\]\[PlasmaFusion", group)
+            ):
+                return True
+        if key == "onlyCurrentScreenBefore" and (val or "").strip() != "":
+            if re.fullmatch(r"Containments\]\[\d+\]\[Applets\]\[\d+\](?:\]\[Configuration)?\]\[PlasmaFusion", group):
+                return True
+    return False
+
+
+def _appletsrc_has_extra_topbars(cfg=None):
+    """Return True if persisted appletsrc has Plasma Fusion top bars on more than one screen."""
+    if cfg is None:
+        cfg = read_kconfig_file("plasma-org.kde.plasma.desktop-appletsrc")
+    bar_cids = set()
+    bar_screens = set()
+    for (group, key), val in cfg.items():
+        if key == "plugin" and val == "org.plasmafusion.appname":
+            am = re.fullmatch(r"Containments\]\[(\d+)\]\[Applets\]\[\d+", group)
+            if am:
+                cid = am.group(1)
+                bar_cids.add(cid)
+                bar_screens.add((cfg.get((f"Containments][{cid}", "lastScreen")) or "").strip() or cid)
+    return len(bar_cids) > 1 and len(bar_screens) > 1
+
+
 def import_settings_section(settings, dry_run=False, online=None):
     """Apply KCM settings section (online via config-write + D-Bus, or offline to KConfig files)."""
     if not isinstance(settings, dict):
@@ -3585,7 +3619,16 @@ def import_settings_section(settings, dry_run=False, online=None):
                 if live_key in valid:
                     skipped_dry += 1
                     notes.append(f"{live_key} requires a running Plasma desktop and would be skipped offline")
-        return len(valid) - skipped_dry, not_taken, notes
+            if valid.get("everyScreen") is False and _appletsrc_has_extra_topbars():
+                skipped_dry += 1
+                notes.append("everyScreen=false requires a running Plasma desktop to remove existing extra top bars; would be skipped offline")
+            if valid.get("everyDock") is False and _appletsrc_has_extra_docks():
+                skipped_dry += 1
+                notes.append(
+                    "everyDock=false requires a running Plasma desktop to remove generated extra docks "
+                    "and restore dock screen filtering; would be skipped offline"
+                )
+        return max(0, len(valid) - skipped_dry), not_taken, notes
 
     prev_globals = read_kconfig_file("kdeglobals")
     prev_auto = parse_bool(prev_globals.get(("KDE", "AutomaticLookAndFeel")), False)
@@ -3837,9 +3880,20 @@ def import_settings_section(settings, dry_run=False, online=None):
         else:
             config_write("kdeglobals", ["KDE"], "DndBehavior", delete=True)
     if "everyScreen" in valid:
-        config_write("plasmafusionrc", ["TopBar"], "EveryScreen", "true" if valid["everyScreen"] else "false", val_type="bool")
+        if not online and not valid["everyScreen"] and _appletsrc_has_extra_topbars():
+            skipped_count += 1
+            notes.append("everyScreen=false requires a running Plasma desktop to remove existing extra top bars; skipped offline")
+        else:
+            config_write("plasmafusionrc", ["TopBar"], "EveryScreen", "true" if valid["everyScreen"] else "false", val_type="bool")
     if "everyDock" in valid:
-        config_write("plasmafusionrc", ["Dock"], "EveryScreen", "true" if valid["everyDock"] else "false", val_type="bool")
+        if not online and not valid["everyDock"] and _appletsrc_has_extra_docks():
+            skipped_count += 1
+            notes.append(
+                "everyDock=false requires a running Plasma desktop to remove generated extra docks "
+                "and restore dock screen filtering; skipped offline"
+            )
+        else:
+            config_write("plasmafusionrc", ["Dock"], "EveryScreen", "true" if valid["everyDock"] else "false", val_type="bool")
     if "solidTopBar" in valid:
         config_write("plasmafusionrc", ["TopBar"], "SolidNextToWindows", "true" if valid["solidTopBar"] else "false", val_type="bool")
     if "topBarAutoHide" in valid:
@@ -4251,11 +4305,13 @@ def _apply_shell_settings_from_profile(valid, online=False, power_critical=False
         if has_every_screen and not valid["everyScreen"]:
             ok_rm, out_rm = plasmashell_eval(_REMOVE_EXTRA_TOPBARS_SCRIPT)
             if not ok_rm:
+                skipped += 1
                 notes.append(f"extra top bars could not be removed: {out_rm}")
         if has_every_dock and not valid["everyDock"]:
             ok_rm, out_rm = plasmashell_eval(_REMOVE_EXTRA_DOCKS_SCRIPT)
             if not ok_rm:
                 config_write("plasmafusionrc", ["Dock"], "EveryScreen", "true", val_type="bool")
+                skipped += 1
                 notes.append(f"extra docks could not be removed: {out_rm}")
         want_add_bars = has_every_screen and bool(valid["everyScreen"])
         want_add_docks = has_every_dock and bool(valid["everyDock"])
