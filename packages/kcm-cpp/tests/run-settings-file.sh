@@ -439,7 +439,7 @@ s = json.load(open(sys.argv[1]))
 assert s["components"]["kwin"]["Overview"] == [[268435521, 0, 0, 0]], s
 PY' "$work/kga-conflict.json"
 
-# v2 appPair id remap updates dock launchers when local pair already uses a different desktop id.
+# v2 appPair id remap updates plain and activity-scoped dock launchers when local pair uses a different desktop id.
 cat >"$work/v2-pair-remap.json" <<'JSON'
 {"format": "plasma-fusion-settings", "version": 2,
  "appPairs": [{"id": "org.plasmafusion.pair-remote111.desktop", "left": "org.kde.dolphin.desktop", "right": "org.kde.konsole.desktop", "share": 0.5}],
@@ -449,13 +449,13 @@ cat >"$work/v2-pair-remap.json" <<'JSON'
    "config": [],
    "widgets": [{"type": "org.plasmafusion.dock", "shortcut": "", "config": [{
      "group": ["General"],
-     "keys": {"launchers": "applications:org.kde.dolphin.desktop,applications:org.plasmafusion.pair-remote111.desktop"}
+     "keys": {"launchers": "applications:org.kde.dolphin.desktop,[act-1]\napplications:org.plasmafusion.pair-remote111.desktop,applications:org.plasmafusion.pair-remote111.desktop"}
    }]}]
  }]}}
 JSON
 LAYOUT=$work/layout-base.json session v2-pair-remap "call importSettings $work/v2-pair-remap.json"
-check "v2 appPair import remaps dock launcher id to existing local desktop id" \
-  grep -qF 'applications:org.plasmafusion.pair-abc123def456.desktop' "$work/calls.log"
+check "v2 appPair import remaps plain and activity-scoped dock launcher ids to existing local desktop id" \
+  bash -c 'grep -qF "[act-1]\\napplications:org.plasmafusion.pair-abc123def456.desktop" "$0" && grep -qF ",applications:org.plasmafusion.pair-abc123def456.desktop" "$0"' "$work/calls.log"
 export XDG_CONFIG_HOME=$work/config-c
 # Not regular files, or one larger than a settings file: refused without being read through (a
 # FIFO would block the page in open(), /dev/zero has no end).

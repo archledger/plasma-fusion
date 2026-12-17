@@ -1011,6 +1011,87 @@ class OfflineProfileIoTests(unittest.TestCase):
                 self.assertEqual(bindings[a], [], f"{a} should be cleared after rollback preserved ownership")
             self.assertEqual(mod.read_recorded_tiling_preset(), ("off", None))
 
+        # 4. Duplicate ordered app-pair files with distinct IDs are all exported, validated, and imported
+        #    without clobbering or stealing reserved exact-match IDs.
+        dup_data = os.path.join(self.tmp, "dup-pairs-data")
+        dup_apps = os.path.join(dup_data, "applications")
+        os.makedirs(dup_apps, exist_ok=True)
+        for pid, share_s in (("org.plasmafusion.pair-111111111111.desktop", "0.5"), ("org.plasmafusion.pair-222222222222.desktop", "0.6667")):
+            with open(os.path.join(dup_apps, pid), "w", encoding="utf-8") as f:
+                f.write(
+                    "[Desktop Entry]\nType=Application\nName=Konsole · Dolphin\n"
+                    "X-PlasmaFusion-PairLeft=org.kde.konsole.desktop\n"
+                    "X-PlasmaFusion-PairRight=org.kde.dolphin.desktop\n"
+                    f"X-PlasmaFusion-PairShare={share_s}\n"
+                )
+        dup_env = dict(env_patch, XDG_DATA_HOME=dup_data)
+        with mock.patch.dict(os.environ, dup_env, clear=False):
+            exported_pairs = mod.export_app_pairs()
+        self.assertEqual([p["id"] for p in exported_pairs], [
+            "org.plasmafusion.pair-111111111111.desktop",
+            "org.plasmafusion.pair-222222222222.desktop",
+        ])
+        validated_pairs = mod.validate_app_pairs(exported_pairs)
+        self.assertEqual(len(validated_pairs), 2)
+
+        # Import both into a directory that already has ONLY the second exact-match ID.
+        dst_data = os.path.join(self.tmp, "dup-pairs-dst")
+        dst_apps = os.path.join(dst_data, "applications")
+        os.makedirs(dst_apps, exist_ok=True)
+        with open(os.path.join(dst_apps, "org.plasmafusion.pair-222222222222.desktop"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Desktop Entry]\nType=Application\nName=Konsole · Dolphin\n"
+                "X-PlasmaFusion-PairLeft=org.kde.konsole.desktop\n"
+                "X-PlasmaFusion-PairRight=org.kde.dolphin.desktop\n"
+                "X-PlasmaFusion-PairShare=0.3333\n"
+            )
+        dst_env = dict(env_patch, XDG_DATA_HOME=dst_data)
+        with mock.patch.dict(os.environ, dst_env, clear=False):
+            written_dup, _notes_dup, remap_dup = mod.import_app_pairs(validated_pairs)
+        self.assertEqual(written_dup, 2)
+        self.assertEqual(remap_dup, {})
+        self.assertTrue(os.path.exists(os.path.join(dst_apps, "org.plasmafusion.pair-111111111111.desktop")))
+        self.assertTrue(os.path.exists(os.path.join(dst_apps, "org.plasmafusion.pair-222222222222.desktop")))
+        with open(os.path.join(dst_apps, "org.plasmafusion.pair-111111111111.desktop"), encoding="utf-8") as f:
+            self.assertIn("X-PlasmaFusion-PairShare=0.5", f.read())
+        with open(os.path.join(dst_apps, "org.plasmafusion.pair-222222222222.desktop"), encoding="utf-8") as f:
+            self.assertIn("X-PlasmaFusion-PairShare=0.6667", f.read())
+
+        # 5. Activity-scoped dock pins ([uuid]\napplications:... and [u1,u2]\napplications:...) are remapped.
+        act_layout = {
+            "version": 1,
+            "panels": [{
+                "widgets": [{
+                    "type": "org.plasmafusion.dock",
+                    "config": [{
+                        "group": ["General"],
+                        "keys": {
+                            "launchers": (
+                                "applications:org.kde.dolphin.desktop,"
+                                "[act-1]\napplications:org.plasmafusion.pair-old1.desktop,"
+                                "[act-1,act-2]\napplications:org.plasmafusion.pair-old1.desktop,"
+                                "applications:org.plasmafusion.pair-old1.desktop"
+                            ),
+                            "keepRequest": "99:[act-1]\napplications:org.plasmafusion.pair-old1.desktop",
+                        },
+                    }],
+                }],
+            }],
+        }
+        remapped_layout = mod.remap_layout_app_pair_ids(
+            act_layout,
+            {"org.plasmafusion.pair-old1.desktop": "org.plasmafusion.pair-new2.desktop"},
+        )
+        remapped_keys = remapped_layout["panels"][0]["widgets"][0]["config"][0]["keys"]
+        self.assertEqual(
+            remapped_keys["launchers"],
+            "applications:org.kde.dolphin.desktop,"
+            "[act-1]\napplications:org.plasmafusion.pair-new2.desktop,"
+            "[act-1,act-2]\napplications:org.plasmafusion.pair-new2.desktop,"
+            "applications:org.plasmafusion.pair-new2.desktop",
+        )
+        self.assertEqual(remapped_keys["keepRequest"], "99:[act-1]\napplications:org.plasmafusion.pair-new2.desktop")
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),

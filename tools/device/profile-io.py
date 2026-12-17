@@ -1748,7 +1748,6 @@ def export_app_pairs():
     if not os.path.isdir(apps_dir):
         return []
     pairs = []
-    seen = set()
     for name in sorted(os.listdir(apps_dir)):
         if len(pairs) >= APP_PAIRS_MAX:
             break
@@ -1766,9 +1765,8 @@ def export_app_pairs():
             share = snap_pair_share(float(raw_share if raw_share is not None else "0.5"))
         except ValueError:
             share = 0.5
-        if share is None or (left, right) in seen:
+        if share is None:
             continue
-        seen.add((left, right))
         pairs.append({"id": name, "left": left, "right": right, "share": share})
     return pairs
 
@@ -1780,7 +1778,7 @@ def validate_app_pairs(value):
         raise ValueError(f"appPairs exceeds maximum of {APP_PAIRS_MAX} entries")
     allowed = {"id", "left", "right", "share"}
     out = []
-    seen = set()
+    seen_idless = set()
     seen_ids = set()
     for idx, item in enumerate(value):
         if not isinstance(item, dict):
@@ -1804,12 +1802,11 @@ def validate_app_pairs(value):
         share = snap_pair_share(item.get("share"))
         if share is None:
             raise ValueError(f"appPairs[{idx}].share must be a number between 0 and 1")
-        if (left, right) not in seen:
-            seen.add((left, right))
-            entry = {"left": left, "right": right, "share": share}
-            if pair_id:
-                entry["id"] = pair_id
-            out.append(entry)
+        if pair_id:
+            out.append({"id": pair_id, "left": left, "right": right, "share": share})
+        elif (left, right) not in seen_idless:
+            seen_idless.add((left, right))
+            out.append({"left": left, "right": right, "share": share})
     return out
 
 
@@ -1842,8 +1839,20 @@ def import_app_pairs(pairs, dry_run=False):
             right = _desktop_entry_key(full, "X-PlasmaFusion-PairRight")
             if left and right:
                 existing_pair_by_name[name] = (left, right)
-                if (left, right) not in existing_by_pair:
-                    existing_by_pair[(left, right)] = name
+                existing_by_pair.setdefault((left, right), []).append(name)
+
+    reserved_exact = {
+        p["id"]
+        for p in pairs
+        if p.get("id") and existing_pair_by_name.get(p["id"]) == (p["left"], p["right"])
+    }
+    used_dests = set()
+
+    def unused_existing_for_pair(left_id, right_id):
+        for cand_name in existing_by_pair.get((left_id, right_id), ()):
+            if cand_name not in used_dests and cand_name not in reserved_exact:
+                return cand_name
+        return None
 
     written = 0
     for pair in pairs:
@@ -1853,25 +1862,27 @@ def import_app_pairs(pairs, dry_run=False):
         dest_name = None
         if source_id and PAIR_FILE_RE.fullmatch(source_id):
             cand_path = os.path.join(apps_dir, source_id)
-            if existing_pair_by_name.get(source_id) == (left, right):
+            if existing_pair_by_name.get(source_id) == (left, right) and source_id not in used_dests:
                 dest_name = source_id
-            elif (left, right) in existing_by_pair:
-                dest_name = existing_by_pair[(left, right)]
-            elif source_id not in existing_pair_by_name and not os.path.lexists(cand_path):
-                dest_name = source_id
+            else:
+                reusable = unused_existing_for_pair(left, right)
+                if reusable:
+                    dest_name = reusable
+                elif source_id not in existing_pair_by_name and source_id not in used_dests and not os.path.lexists(cand_path):
+                    dest_name = source_id
         if not dest_name:
-            dest_name = existing_by_pair.get((left, right))
+            dest_name = unused_existing_for_pair(left, right)
         if not dest_name:
             digest = hashlib.sha256(f"{left}\0{right}".encode("utf-8")).hexdigest()[:12]
             cand = f"org.plasmafusion.pair-{digest}.desktop"
             suffix = 2
-            while cand in existing_pair_by_name or os.path.lexists(os.path.join(apps_dir, cand)):
+            while cand in existing_pair_by_name or cand in used_dests or os.path.lexists(os.path.join(apps_dir, cand)):
                 cand = f"org.plasmafusion.pair-{digest}{suffix}.desktop"
                 suffix += 1
             dest_name = cand
         dest = os.path.join(apps_dir, dest_name)
         if dry_run:
-            existing_by_pair[(left, right)] = dest_name
+            used_dests.add(dest_name)
             existing_pair_by_name[dest_name] = (left, right)
             if source_id and source_id != dest_name:
                 id_remap[source_id] = dest_name
@@ -1892,7 +1903,7 @@ def import_app_pairs(pairs, dry_run=False):
             f"X-PlasmaFusion-PairShare={share_str}\n"
         )
         atomic_write_bytes(dest, content.encode("utf-8"), mode=0o644)
-        existing_by_pair[(left, right)] = dest_name
+        used_dests.add(dest_name)
         existing_pair_by_name[dest_name] = (left, right)
         if source_id and source_id != dest_name:
             id_remap[source_id] = dest_name
@@ -1910,10 +1921,17 @@ def remap_layout_app_pair_ids(layout, id_remap):
     cloned = json.loads(json.dumps(layout))
 
     def remap_token(token):
-        if token.startswith("applications:"):
-            old_id = token[len("applications:"):]
+        nl = token.rfind("\n")
+        if nl > 0 and token[nl - 1] == "]":
+            prefix = token[:nl + 1]
+            body = token[nl + 1:]
+        else:
+            prefix = ""
+            body = token
+        if body.startswith("applications:"):
+            old_id = body[len("applications:"):]
             if old_id in id_remap:
-                return "applications:" + id_remap[old_id]
+                return prefix + "applications:" + id_remap[old_id]
         return token
 
     for panel in cloned.get("panels", []):

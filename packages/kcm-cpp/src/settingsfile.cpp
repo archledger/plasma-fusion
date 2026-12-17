@@ -923,7 +923,6 @@ QJsonArray exportAppPairsSection()
         return out;
     }
     const QStringList entries = appsDir.entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
-    QSet<QString> seen;
     for (const QString &name : entries) {
         if (out.size() >= s_appPairsMax) {
             break;
@@ -947,11 +946,6 @@ QJsonArray exportAppPairsSection()
         if (!snapPairShare(QJsonValue(okDouble || rawShare.isEmpty() ? parsed : 0.5), &share)) {
             continue;
         }
-        const QString pairKey = left + u'\0' + right;
-        if (seen.contains(pairKey)) {
-            continue;
-        }
-        seen.insert(pairKey);
         out.append(QJsonObject{{u"id"_s, name}, {u"left"_s, left}, {u"right"_s, right}, {u"share"_s, share}});
     }
     return out;
@@ -1014,7 +1008,7 @@ QHash<QString, QString> importAppPairsSection(const QJsonArray &pairs, QStringLi
     }
     const QDir appsDir(appsDirPath);
 
-    QHash<QString, QString> existingByPair;
+    QHash<QString, QStringList> existingByPair;
     QHash<QString, QString> existingPairByName;
     for (const QString &name : appsDir.entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name)) {
         if (!validPairDesktopId(name)) {
@@ -1029,13 +1023,33 @@ QHash<QString, QString> importAppPairsSection(const QJsonArray &pairs, QStringLi
         if (!left.isEmpty() && !right.isEmpty()) {
             const QString key = left + u'\0' + right;
             existingPairByName.insert(name, key);
-            if (!existingByPair.contains(key)) {
-                existingByPair.insert(key, name);
-            }
+            existingByPair[key].append(name);
         }
     }
 
-    QSet<QString> seen;
+    QSet<QString> reservedExact;
+    for (const QJsonValue &entryVal : pairs) {
+        const QJsonObject entry = entryVal.toObject();
+        const QString sourceId = entry.value(u"id"_s).toString();
+        const QString left = entry.value(u"left"_s).toString();
+        const QString right = entry.value(u"right"_s).toString();
+        if (!sourceId.isEmpty() && existingPairByName.value(sourceId) == left + u'\0' + right) {
+            reservedExact.insert(sourceId);
+        }
+    }
+
+    QSet<QString> usedDests;
+    const auto unusedExistingForPair = [&existingByPair, &usedDests, &reservedExact](const QString &pairKey) -> QString {
+        const QStringList candidates = existingByPair.value(pairKey);
+        for (const QString &cand : candidates) {
+            if (!usedDests.contains(cand) && !reservedExact.contains(cand)) {
+                return cand;
+            }
+        }
+        return {};
+    };
+
+    QSet<QString> seenIdless;
     int written = 0;
     int failed = 0;
     for (const QJsonValue &entryVal : pairs) {
@@ -1048,30 +1062,37 @@ QHash<QString, QString> importAppPairsSection(const QJsonArray &pairs, QStringLi
             continue;
         }
         const QString pairKey = left + u'\0' + right;
-        if (seen.contains(pairKey)) {
-            continue;
+        if (sourceId.isEmpty()) {
+            if (seenIdless.contains(pairKey)) {
+                continue;
+            }
+            seenIdless.insert(pairKey);
         }
-        seen.insert(pairKey);
 
         QString destName;
         if (!sourceId.isEmpty() && validPairDesktopId(sourceId)) {
             const QString cand = appsDir.filePath(sourceId);
-            if (existingPairByName.value(sourceId) == pairKey) {
+            if (existingPairByName.value(sourceId) == pairKey && !usedDests.contains(sourceId)) {
                 destName = sourceId;
-            } else if (existingByPair.contains(pairKey)) {
-                destName = existingByPair.value(pairKey);
-            } else if (!existingPairByName.contains(sourceId) && !QFileInfo::exists(cand) && !QFileInfo(cand).isSymLink()) {
-                destName = sourceId;
+            } else {
+                const QString reusable = unusedExistingForPair(pairKey);
+                if (!reusable.isEmpty()) {
+                    destName = reusable;
+                } else if (!existingPairByName.contains(sourceId) && !usedDests.contains(sourceId) && !QFileInfo::exists(cand)
+                           && !QFileInfo(cand).isSymLink()) {
+                    destName = sourceId;
+                }
             }
         }
         if (destName.isEmpty()) {
-            destName = existingByPair.value(pairKey);
+            destName = unusedExistingForPair(pairKey);
         }
         if (destName.isEmpty()) {
             const QString digest = QString::fromLatin1(QCryptographicHash::hash((left + u'\0' + right).toUtf8(), QCryptographicHash::Sha256).toHex().left(12));
             QString cand = u"org.plasmafusion.pair-"_s + digest + u".desktop"_s;
             int suffix = 2;
-            while (existingPairByName.contains(cand) || QFileInfo::exists(appsDir.filePath(cand)) || QFileInfo(appsDir.filePath(cand)).isSymLink()) {
+            while (existingPairByName.contains(cand) || usedDests.contains(cand) || QFileInfo::exists(appsDir.filePath(cand))
+                   || QFileInfo(appsDir.filePath(cand)).isSymLink()) {
                 cand = u"org.plasmafusion.pair-"_s + digest + QString::number(suffix++) + u".desktop"_s;
             }
             destName = cand;
@@ -1097,7 +1118,7 @@ QHash<QString, QString> importAppPairsSection(const QJsonArray &pairs, QStringLi
         QSaveFile out(dest);
         if (out.open(QIODevice::WriteOnly) && out.write(content.toUtf8()) >= 0 && checkWritableTarget(dest).isEmpty() && out.commit()) {
             ++written;
-            existingByPair.insert(pairKey, destName);
+            usedDests.insert(destName);
             existingPairByName.insert(destName, pairKey);
             if (!sourceId.isEmpty() && sourceId != destName) {
                 idRemap.insert(sourceId, destName);
@@ -1183,12 +1204,19 @@ void remapLayoutAppPairIds(QJsonObject *layout, const QHash<QString, QString> &i
         return;
     }
     const auto remapToken = [&idRemap](const QString &token) -> QString {
+        QString activityPrefix;
+        QString body = token;
+        const qsizetype nl = token.lastIndexOf(u'\n');
+        if (nl > 0 && token.at(nl - 1) == u']') {
+            activityPrefix = token.left(nl + 1);
+            body = token.mid(nl + 1);
+        }
         constexpr QLatin1StringView prefix("applications:");
-        if (token.startsWith(prefix)) {
-            const QString id = token.mid(prefix.size());
+        if (body.startsWith(prefix)) {
+            const QString id = body.mid(prefix.size());
             const auto it = idRemap.constFind(id);
             if (it != idRemap.constEnd()) {
-                return QString(prefix) + it.value();
+                return activityPrefix + QString(prefix) + it.value();
             }
         }
         return token;
