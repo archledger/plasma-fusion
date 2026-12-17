@@ -558,11 +558,14 @@ class OfflineProfileIoTests(unittest.TestCase):
         with open(os.path.join(cfg, "kwinrc"), encoding="utf-8") as f:
             self.assertIn("BorderActivate=7,3", f.read())
 
-        # 3. Critical power: export UserDockMagnify=true even while dock magnify is temporarily false.
+        # 3. Critical power: export UserDockMagnify=true even while dock magnify is temporarily false,
+        #    and importing magnify=false updates UserDockMagnify + PageDockMagnify without touching dock.
         with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
             f.write("[Power]\nTier=critical\nLighterOnCritical=true\nUserDockMagnify=true\n")
         with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
             f.write(
+                "[Containments][1]\nplugin=org.kde.plasma.folder\n\n"
+                "[Containments][1][General]\nfilterMode=1\nfilterPattern=*.desktop\n\n"
                 "[Containments][5]\nlocation=4\nplugin=org.kde.panel\n\n"
                 "[Containments][5][Applets][6]\nplugin=org.plasmafusion.dock\n\n"
                 "[Containments][5][Applets][6][Configuration][General]\n"
@@ -572,7 +575,53 @@ class OfflineProfileIoTests(unittest.TestCase):
         res = _run_cli(self.pkg, self.env, "export", crit_out, "--no-layout")
         self.assertEqual(res.returncode, 0, res.stderr.decode())
         with open(crit_out, encoding="utf-8") as f:
-            self.assertIs(json.load(f)["settings"]["magnify"], True)
+            crit_doc = json.load(f)
+        self.assertIs(crit_doc["settings"]["magnify"], True)
+        self.assertIs(crit_doc["settings"]["desktopIcons"], True)
+
+        # Offline import desktopIcons=true must preserve custom filter (filterMode=1, *.desktop),
+        # while magnify=false under critical power updates UserDockMagnify & PageDockMagnify.
+        crit_imp = os.path.join(self.tmp, "crit-import.json")
+        with open(crit_imp, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"magnify": False, "glass": 0, "desktopIcons": True},
+            }, f)
+        res = _run_cli(self.pkg, self.env, "import", crit_imp, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "plasmafusionrc"), encoding="utf-8") as f:
+            pf_after = f.read()
+        self.assertIn("UserDockMagnify=false", pf_after)
+        self.assertIn("PageDockMagnify=false", pf_after)
+        self.assertIn("PageGlass=Full", pf_after)
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), encoding="utf-8") as f:
+            ap_after = f.read()
+        self.assertIn("filterMode=1", ap_after)
+        self.assertIn("filterPattern=*.desktop", ap_after)
+
+        # Re-exporting under critical power now immediately reports magnify=False.
+        crit_out2 = os.path.join(self.tmp, "crit-export2.json")
+        res = _run_cli(self.pkg, self.env, "export", crit_out2, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(crit_out2, encoding="utf-8") as f:
+            self.assertIs(json.load(f)["settings"]["magnify"], False)
+
+        # Offline import desktopIcons=true DOES clear Fusion's hide-all sentinel (filterMode=1, /).
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][1]\nplugin=org.kde.plasma.folder\n\n"
+                "[Containments][1][General]\nfilterMode=1\nfilterPattern=/\n"
+            )
+        show_icons = os.path.join(self.tmp, "show-icons.json")
+        with open(show_icons, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"desktopIcons": True}}, f)
+        res = _run_cli(self.pkg, self.env, "import", show_icons, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), encoding="utf-8") as f:
+            ap_cleared = f.read()
+        self.assertIn("filterMode=0", ap_cleared)
+        self.assertIn("filterPattern=*", ap_cleared)
 
         # 4. Offline explicit empty shortcut clears an unparsed/multi-chord binding instead of ignoring it.
         with open(os.path.join(cfg, "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
@@ -1198,6 +1247,105 @@ bash "{cli_bin}" import "{clear_multi_prof}" --section shortcuts
         self.assertEqual(final_qs.get("airplaneRestore"), "wifi")
         final_snips = json.loads(final_qs.get("clipboardSnippets", "[]"))
         self.assertEqual(len(final_snips), 100)
+
+    def test_online_topbar_autohide_docksize_tablet_refresh_and_multiscreen_reconcile(self):
+        layout = {
+            "screens": 2,
+            "knownWidgetTypes": [
+                "org.plasmafusion.appname", "org.plasmafusion.quicksettings", "org.plasmafusion.dock",
+            ],
+            "desktops": [{"id": 1, "widgets": []}],
+            "panels": [
+                {"id": 2, "screen": 0, "location": "top", "hiding": "none", "opacity": "adaptive", "widgets": [
+                    {"id": 3, "type": "org.plasmafusion.appname", "config": {}},
+                    {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": {"sharedRevision": "1"}}},
+                ]},
+                {"id": 12, "screen": 1, "location": "top", "hiding": "none", "opacity": "adaptive", "widgets": [
+                    {"id": 13, "type": "org.plasmafusion.appname", "config": {}},
+                ]},
+                {"id": 5, "screen": 0, "location": "bottom", "height": 60, "opacity": "translucent", "widgets": [
+                    {"id": 6, "type": "org.plasmafusion.dock", "config": {"General": {"dockSize": "0", "magnify": "false"}}},
+                ]},
+                {"id": 15, "screen": 1, "location": "bottom", "height": 60, "opacity": "translucent",
+                 "config": {"PlasmaFusion": {"everyScreenCopy": "true"}}, "widgets": [
+                    {"id": 16, "type": "org.plasmafusion.dock",
+                     "config": {"General": {"dockSize": "0"}, "PlasmaFusion": {"everyScreenCopy": "true"}}},
+                ]},
+            ],
+        }
+        kga_state = {"components": {"kwin": {"Plasma Fusion: Tablet Window Mode": []}}}
+
+        # Seed stub ensure-topbars.js to verify everyScreen/everyDock true invokes it.
+        lnf_layouts = os.path.join(
+            self.pkg, "share", "plasma", "look-and-feel",
+            "org.plasmafusion.dark.desktop", "contents", "layouts",
+        )
+        os.makedirs(lnf_layouts, exist_ok=True)
+        with open(os.path.join(lnf_layouts, "ensure-topbars.js"), "w", encoding="utf-8") as f:
+            f.write('print("ensure-topbars: ok");\n')
+
+        cfg_dir = os.path.join(self.tmp, "config")
+        os.makedirs(cfg_dir, exist_ok=True)
+        with open(os.path.join(cfg_dir, "plasmafusionrc"), "w", encoding="utf-8") as f:
+            f.write("[Power]\nTier=critical\nLighterOnCritical=true\nUserDockMagnify=true\n")
+
+        imp1 = os.path.join(self.tmp, "imp-parity-1.json")
+        with open(imp1, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {
+                    "topBarAutoHide": True,
+                    "dockSize": 2,
+                    "tabletApps": 1,
+                    "tabletDock": 1,
+                    "everyScreen": False,
+                    "everyDock": False,
+                    "magnify": False,
+                },
+            }, f)
+        imp2 = os.path.join(self.tmp, "imp-parity-2.json")
+        with open(imp2, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"everyScreen": True, "everyDock": True},
+            }, f)
+
+        cli_bin = os.path.join(self.pkg, "bin", "plasma-fusion")
+        exp1 = os.path.join(self.tmp, "exp-parity-1.json")
+        body = f"""
+bash "{cli_bin}" import "{imp1}" --section settings
+bash "{cli_bin}" export "{exp1}" --no-layout
+bash "{cli_bin}" import "{imp2}" --section settings
+"""
+        proc, layout_path, _kga_path, calls_path = self._run_on_private_bus(layout, kga_state, body)
+        self.assertEqual(proc.returncode, 0, proc.stdout + "\n" + proc.stderr)
+
+        with open(exp1, encoding="utf-8") as f:
+            s1 = json.load(f)["settings"]
+        self.assertIs(s1["topBarAutoHide"], True)
+        self.assertEqual(s1["dockSize"], 2)
+        self.assertIs(s1["magnify"], False)
+
+        with open(layout_path, encoding="utf-8") as f:
+            lay = json.load(f)
+        # Secondary top bar (id 12) and secondary dock (id 15) were removed on everyScreen/everyDock false.
+        panel_ids = [p["id"] for p in lay["panels"]]
+        self.assertEqual(panel_ids, [2, 5])
+        self.assertEqual(lay["panels"][0]["hiding"], "autohide")
+        self.assertEqual(lay["panels"][1]["height"], 78)
+        self.assertEqual(lay["panels"][1]["widgets"][0]["config"]["General"]["dockSize"], "2")
+
+        with open(os.path.join(cfg_dir, "plasmafusionrc"), encoding="utf-8") as f:
+            pf_text = f.read()
+        self.assertIn("UserDockMagnify=false", pf_text)
+        self.assertIn("PageDockMagnify=false", pf_text)
+
+        with open(calls_path, encoding="utf-8") as f:
+            calls = f.read()
+        self.assertIn("kglobalaccel invokeShortcut kwin Plasma Fusion: Tablet Window Mode", calls)
+        self.assertIn("ensure-topbars: ok", calls)
 
 
 if __name__ == "__main__":

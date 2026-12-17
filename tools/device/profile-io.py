@@ -3068,15 +3068,24 @@ def import_settings_section(settings, dry_run=False, online=None):
         config_write("kwinrc", ["Effect-overview"], "BorderActivate", ",".join(str(b) for b in borders))
         kwin_reconfig = True
         overview_reconfig = True
+    fusion_before = read_kconfig_file("plasmafusionrc")
+    power_critical = (
+        (fusion_before.get(("Power", "Tier")) or "").strip().lower() == "critical"
+        and parse_bool(fusion_before.get(("Power", "LighterOnCritical")), True)
+    )
     if "glass" in valid:
         config_write("plasmafusionrc", ["Effects"], "Glass", GLASS_NAMES[valid["glass"]])
-        if valid["glass"] == 2:
-            config_write("kwinrc", ["Plugins"], "blurEnabled", "false", val_type="bool")
+        if power_critical:
+            config_write("plasmafusionrc", ["Power"], "PageGlass", GLASS_NAMES[valid["glass"]])
         else:
-            config_write("kwinrc", ["Plugins"], "blurEnabled", delete=True)
-        if kwin_available():
-            method = "unloadEffect" if valid["glass"] == 2 else "loadEffect"
-            run_busctl(["call", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects", method, "s", "blur"])
+            config_write("plasmafusionrc", ["Power"], "PageGlass", delete=True)
+            if valid["glass"] == 2:
+                config_write("kwinrc", ["Plugins"], "blurEnabled", "false", val_type="bool")
+            else:
+                config_write("kwinrc", ["Plugins"], "blurEnabled", delete=True)
+            if kwin_available():
+                method = "unloadEffect" if valid["glass"] == 2 else "loadEffect"
+                run_busctl(["call", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects", method, "s", "blur"])
     if "reduceMotion" in valid:
         if valid["reduceMotion"]:
             config_write("kdeglobals", ["KDE"], "AnimationDurationFactor", "0")
@@ -3113,14 +3122,24 @@ def import_settings_section(settings, dry_run=False, online=None):
             config_write("kwinrc", ["Input"], "TabletMode", delete=True)
         else:
             config_write("kwinrc", ["Input"], "TabletMode", "on" if valid["tabletMode"] == 1 else "off")
+    tablet_script_changed = False
     if "tabletApps" in valid:
         config_write("kwinrc", [TABLET_SCRIPT_GROUP], "WindowMode", "windowed" if valid["tabletApps"] == 1 else "fullscreen")
+        tablet_script_changed = True
     if "tabletDock" in valid:
         config_write("kwinrc", [TABLET_SCRIPT_GROUP], "DockHiding", "none" if valid["tabletDock"] == 1 else "dodgewindows")
+        tablet_script_changed = True
     if "edgeLeft" in valid:
         config_write("kwinrc", [TABLET_SCRIPT_GROUP], "EdgeLeft", "true" if valid["edgeLeft"] else "false", val_type="bool")
+        tablet_script_changed = True
     if "edgeRight" in valid:
         config_write("kwinrc", [TABLET_SCRIPT_GROUP], "EdgeRight", "true" if valid["edgeRight"] else "false", val_type="bool")
+        tablet_script_changed = True
+    if tablet_script_changed and kga_available():
+        run_busctl([
+            "call", "org.kde.kglobalaccel", "/component/kwin",
+            "org.kde.kglobalaccel.Component", "invokeShortcut", "s", TABLET_SHORTCUT,
+        ])
     for prop_name, kwin_key, _fallback in GESTURE_KEYS:
         if prop_name in valid:
             config_write("kwinrc", [SNAP_SCRIPT_GROUP], kwin_key, GESTURE_ACTIONS[valid[prop_name]])
@@ -3139,7 +3158,7 @@ def import_settings_section(settings, dry_run=False, online=None):
             notes.append(f"tiling shortcut error: {err}")
 
     # Apply shell-backed widget keys (dock, launcher, desktop icons, quick settings, top bar widgets).
-    shell_skipped, shell_notes = _apply_shell_settings_from_profile(valid, online=online)
+    shell_skipped, shell_notes = _apply_shell_settings_from_profile(valid, online=online, power_critical=power_critical)
     skipped_count += shell_skipped
     notes.extend(shell_notes)
 
@@ -3265,6 +3284,157 @@ for (var i = 0; i < ds.length; ++i) glassFor(ds[i]);
 print(JSON.stringify(result));
 """
 
+_TOPBAR_HIDING_SCRIPT = r"""
+var HIDING = %s, count = 0;
+var ps = panels();
+for (var i = 0; i < ps.length; ++i) {
+    var p = ps[i];
+    if (p.widgets("org.plasmafusion.appname").length === 0
+        && p.widgets("org.plasmafusion.clockpill").length === 0
+        && p.widgets("org.plasmafusion.quicksettings").length === 0) {
+        continue;
+    }
+    if (!(p.screen >= 0 && p.screen < screenCount)) continue;
+    p.currentConfigGroup = ["PlasmaFusion"];
+    var tablet = p.readConfig("tabletApplied", false) === true || p.readConfig("tabletApplied", "") === "true";
+    if (tablet) p.writeConfig("laptopHiding", HIDING);
+    p.currentConfigGroup = [];
+    if (!tablet && String(p.hiding) !== HIDING) p.hiding = HIDING;
+    ++count;
+}
+print(count);
+"""
+
+_DOCK_SIZE_SCRIPT = r"""
+var SIZE = %d, PLATES = [60, 72, 78], count = 0;
+var ps = panels();
+for (var i = 0; i < ps.length; ++i) {
+    var p = ps[i];
+    var docks = p.widgets("org.plasmafusion.dock");
+    if (docks.length === 0) continue;
+    var before = 1;
+    for (var j = 0; j < docks.length; ++j) {
+        docks[j].currentConfigGroup = ["General"];
+        before = Number(docks[j].readConfig("dockSize", 1));
+        docks[j].writeConfig("dockSize", SIZE);
+        docks[j].currentConfigGroup = [];
+        ++count;
+    }
+    var plate = PLATES[before] || 72;
+    p.currentConfigGroup = ["PlasmaFusion"];
+    var tablet = p.readConfig("tabletApplied", false) === true || p.readConfig("tabletApplied", "") === "true";
+    if (tablet) {
+        var saved = Number(p.readConfig("laptopHeight", plate));
+        p.writeConfig("laptopHeight", PLATES[SIZE] + (saved === plate + 16 ? 16 : 0));
+    }
+    p.currentConfigGroup = [];
+    if (!tablet && p.screen >= 0 && p.screen < screenCount) {
+        p.height = PLATES[SIZE] + (p.height === plate + 16 ? 16 : 0);
+    }
+}
+print(count);
+"""
+
+_REMOVE_EXTRA_TOPBARS_SCRIPT = r"""
+var tops = [], main = null, removed = 0;
+var ps = panels();
+for (var i = 0; i < ps.length; ++i) {
+    var p = ps[i];
+    if (p.widgets("org.plasmafusion.appname").length === 0
+        && p.widgets("org.plasmafusion.clockpill").length === 0) {
+        continue;
+    }
+    tops.push(p);
+    if (p.widgets("org.plasmafusion.quicksettings").length > 0 && p.screen >= 0
+            && (main === null || p.screen < main.screen)) {
+        main = p;
+    }
+}
+if (main === null) {
+    for (var i = 0; i < tops.length; ++i) {
+        if (main === null || tops[i].screen < main.screen) main = tops[i];
+    }
+}
+var mainQs = main !== null ? main.widgets("org.plasmafusion.quicksettings") : [];
+for (var i = tops.length - 1; main !== null && i >= 0; --i) {
+    if (tops[i].id !== main.id && tops[i].screen !== main.screen) {
+        var qs = tops[i].widgets("org.plasmafusion.quicksettings");
+        for (var j = 0; j < qs.length; ++j) {
+            var key = String(qs[j].globalShortcut || "");
+            if (key !== "" && mainQs.length > 0 && String(mainQs[0].globalShortcut || "") === "") {
+                qs[j].globalShortcut = "";
+                mainQs[0].globalShortcut = key;
+            }
+        }
+        tops[i].remove();
+        ++removed;
+    }
+}
+print(removed);
+"""
+
+_REMOVE_EXTRA_DOCKS_SCRIPT = r"""
+function mark(w, key) {
+    w.currentConfigGroup = ["PlasmaFusion"];
+    var value = String(w.readConfig(key, ""));
+    w.currentConfigGroup = [];
+    return value;
+}
+function isCopy(p, docks) {
+    var copy = mark(p, "everyScreenCopy") === "true";
+    for (var j = 0; j < docks.length; ++j) copy = copy || mark(docks[j], "everyScreenCopy") === "true";
+    return copy;
+}
+function shown(p) { return p.screen >= 0 && p.screen < screenCount; }
+var removed = 0, keep = null, original = false, away = [];
+var ps = panels();
+for (var i = 0; i < ps.length; ++i) {
+    var docks = ps[i].widgets("org.plasmafusion.dock");
+    if (docks.length === 0) continue;
+    if (!isCopy(ps[i], docks)) {
+        original = original || shown(ps[i]);
+        if (!shown(ps[i])) away.push(ps[i].id);
+    } else if (shown(ps[i]) && (keep === null || ps[i].screen < keep.screen)) {
+        keep = ps[i];
+    }
+}
+if (original) keep = null;
+for (var i = ps.length - 1; i >= 0; --i) {
+    var docks = ps[i].widgets("org.plasmafusion.dock");
+    var copy = isCopy(ps[i], docks);
+    if (keep !== null && ps[i].id === keep.id) {
+        ps[i].currentConfigGroup = ["PlasmaFusion"];
+        ps[i].writeConfig("everyScreenCopy", "");
+        ps[i].writeConfig("standInFor", away.join(","));
+        ps[i].currentConfigGroup = [];
+        for (var j = 0; j < docks.length; ++j) {
+            docks[j].currentConfigGroup = ["PlasmaFusion"];
+            docks[j].writeConfig("everyScreenCopy", "");
+            docks[j].currentConfigGroup = ["General"];
+            docks[j].writeConfig("showOnlyCurrentScreen", false);
+            docks[j].currentConfigGroup = [];
+        }
+        continue;
+    }
+    if (copy) {
+        ps[i].remove();
+        ++removed;
+        continue;
+    }
+    for (var j = 0; j < docks.length; ++j) {
+        var before = mark(docks[j], "onlyCurrentScreenBefore");
+        if (before !== "") {
+            docks[j].currentConfigGroup = ["PlasmaFusion"];
+            docks[j].writeConfig("onlyCurrentScreenBefore", "");
+            docks[j].currentConfigGroup = ["General"];
+            docks[j].writeConfig("showOnlyCurrentScreen", before === "true");
+            docks[j].currentConfigGroup = [];
+        }
+    }
+}
+print(removed);
+"""
+
 
 def _reapply_power_tier():
     tier = (read_kconfig_file("plasmafusionrc").get(("Power", "Tier")) or "").strip()
@@ -3279,13 +3449,24 @@ def _reapply_power_tier():
         )
 
 
-def _apply_shell_settings_from_profile(valid, online=False):
+def _apply_shell_settings_from_profile(valid, online=False, power_critical=False):
     notes = []
     skipped = 0
     dock_keys = {}
-    for k in ("magnify", "magnifiedSize", "dockSize", "groupWindows", "homeIndicator"):
+    if "magnify" in valid:
+        mag_str = "true" if valid["magnify"] else "false"
+        if power_critical:
+            config_write("plasmafusionrc", ["Power"], "UserDockMagnify", mag_str, val_type="bool")
+            config_write("plasmafusionrc", ["Power"], "PageDockMagnify", mag_str, val_type="bool")
+        else:
+            config_write("plasmafusionrc", ["Power"], "PageDockMagnify", delete=True)
+            dock_keys["magnify"] = valid["magnify"]
+    for k in ("magnifiedSize", "groupWindows", "homeIndicator"):
         if k in valid:
             dock_keys[k] = valid[k]
+    has_dock_size = "dockSize" in valid
+    if has_dock_size and not online:
+        dock_keys["dockSize"] = valid["dockSize"]
     launcher_map = (
         ("launcherRecentFiles", "showRecommended"),
         ("launcherRecentApps", "showRecentApps"),
@@ -3302,16 +3483,52 @@ def _apply_shell_settings_from_profile(valid, online=False):
     has_global_menu = "globalMenu" in valid
     has_system_meters = "systemMeters" in valid
     has_panels = "solidTopBar" in valid or "glass" in valid
-    if not (dock_keys or launcher_keys or qs_updates or has_desktop or has_dock_pos or has_global_menu or has_system_meters or has_panels):
+    has_topbar_hiding = "topBarAutoHide" in valid
+    has_every_screen = "everyScreen" in valid
+    has_every_dock = "everyDock" in valid
+    if not (
+        dock_keys or has_dock_size or launcher_keys or qs_updates or has_desktop
+        or has_dock_pos or has_global_menu or has_system_meters or has_panels
+        or has_topbar_hiding or has_every_screen or has_every_dock
+    ):
         return 0, notes
 
     if online:
-        if has_panels:
+        reconciled_added = False
+        if has_every_screen and not valid["everyScreen"]:
+            ok_rm, out_rm = plasmashell_eval(_REMOVE_EXTRA_TOPBARS_SCRIPT)
+            if not ok_rm:
+                notes.append(f"extra top bars could not be removed: {out_rm}")
+        if has_every_dock and not valid["everyDock"]:
+            ok_rm, out_rm = plasmashell_eval(_REMOVE_EXTRA_DOCKS_SCRIPT)
+            if not ok_rm:
+                config_write("plasmafusionrc", ["Dock"], "EveryScreen", "true", val_type="bool")
+                notes.append(f"extra docks could not be removed: {out_rm}")
+        want_add_bars = has_every_screen and bool(valid["everyScreen"])
+        want_add_docks = has_every_dock and bool(valid["everyDock"])
+        if want_add_bars or want_add_docks:
+            ensure_path = find_layout_script("ensure-topbars.js")
+            if ensure_path:
+                try:
+                    with open(ensure_path, "rb") as f:
+                        ensure_script = f.read(MAX_FILE_SIZE).decode("utf-8")
+                except OSError as exc:
+                    notes.append(f"ensure-topbars.js could not be read: {exc}")
+                else:
+                    ok_en, out_en = plasmashell_eval(ensure_script)
+                    if not ok_en:
+                        notes.append(f"multi-screen panels could not be added: {out_en}")
+                    else:
+                        reconciled_added = True
+                        if want_add_docks:
+                            sk_idx = out_en.find("docks: skipped")
+                            if sk_idx >= 0:
+                                notes.append(f"extra docks could not be added yet: {out_en[sk_idx + 15:].strip()}")
+                            nm = re.search(r"not made (\d+)", out_en)
+                            if nm:
+                                notes.append(f"docks could not be created for {nm.group(1)} screen(s)")
+        if has_panels or reconciled_added:
             fusion_cfg = read_kconfig_file("plasmafusionrc")
-            power_critical = (
-                (fusion_cfg.get(("Power", "Tier")) or "").strip().lower() == "critical"
-                and parse_bool(fusion_cfg.get(("Power", "LighterOnCritical")), True)
-            )
             if "glass" in valid:
                 eff_glass = valid["glass"]
             else:
@@ -3323,7 +3540,7 @@ def _apply_shell_settings_from_profile(valid, online=False):
                 eff_solid = parse_bool(fusion_cfg.get(("TopBar", "SolidNextToWindows")), True)
             top_op = "opaque" if eff_glass == 1 else ("adaptive" if eff_solid else "translucent")
             dock_op = "opaque" if eff_glass == 1 else "translucent"
-            widget_glass = ("full", "reduced", "solid")[eff_glass] if ("glass" in valid and not power_critical) else None
+            widget_glass = ("full", "reduced", "solid")[eff_glass] if (("glass" in valid or reconciled_added) and not power_critical) else None
             ok_pan, out_pan = plasmashell_eval(
                 _PANELS_OPACITY_SCRIPT % (
                     js_json_literal(top_op),
@@ -3334,6 +3551,13 @@ def _apply_shell_settings_from_profile(valid, online=False):
             )
             if not ok_pan:
                 notes.append(f"panel opacity/glass could not be applied to running panels: {out_pan}")
+            if reconciled_added:
+                _reapply_power_tier()
+        if has_topbar_hiding:
+            hiding = "autohide" if valid["topBarAutoHide"] else "none"
+            ok_hd, out_hd = plasmashell_eval(_TOPBAR_HIDING_SCRIPT % js_json_literal(hiding))
+            if not ok_hd:
+                notes.append(f"topBarAutoHide could not be applied to running panels: {out_hd}")
         if has_global_menu:
             want_menu = bool(valid["globalMenu"])
             ok, out = plasmashell_eval(_GLOBAL_MENU_SCRIPT % ("true" if want_menu else "false"))
@@ -3376,6 +3600,10 @@ def _apply_shell_settings_from_profile(valid, online=False):
                             break
                     if not placed_ok:
                         notes.append("systemMeters could not be placed before Quick Settings")
+        if has_dock_size:
+            ok_ds, out_ds = plasmashell_eval(_DOCK_SIZE_SCRIPT % int(valid["dockSize"]))
+            if not ok_ds:
+                notes.append(f"dockSize could not be applied to running docks: {out_ds}")
         if dock_keys:
             script = (
                 f"var U = {js_json_literal(dock_keys)};\n"
@@ -3480,8 +3708,11 @@ print(1);
                     config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, "filterPattern", HIDE_ALL_PATTERN)
                     config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, "filterMode", "1")
                 else:
-                    config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, "filterMode", "0")
-                    config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, "filterPattern", "*")
+                    cur_fm = parse_int(cfg.get((f"Containments][{cid}][General", "filterMode")), 0)
+                    cur_fp = cfg.get((f"Containments][{cid}][General", "filterPattern"), "*")
+                    if cur_fm == 1 and cur_fp == HIDE_ALL_PATTERN:
+                        config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, "filterMode", "0")
+                        config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, "filterPattern", "*")
             if "iconSize" in valid:
                 config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, "iconSize", str(valid["iconSize"]))
             continue

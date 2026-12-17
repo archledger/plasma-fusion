@@ -49,6 +49,7 @@ XML = """
   </interface>
   <interface name="org.kde.kglobalaccel.Component">
     <method name="shortcutNames"><arg type="as" direction="out"/></method>
+    <method name="invokeShortcut"><arg type="s" direction="in"/></method>
   </interface>
   <interface name="org.kde.KWin">
     <method name="reconfigure"/>
@@ -167,6 +168,11 @@ def main():
             comp = path_to_comp.get(path)
             if comp is None:
                 inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownObject", path)
+                return
+            if method == "invokeShortcut":
+                (act,) = params.unpack()
+                log(f"kglobalaccel invokeShortcut {comp} {act}")
+                inv.return_value(None)
                 return
             names_list = list(kga_state["components"].get(comp, {}).keys())
             inv.return_value(GLib.Variant("(as)", (names_list,)))

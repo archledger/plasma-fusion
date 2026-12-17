@@ -113,6 +113,8 @@ function run(script, layout, writes) {
             get location() { return prop("location", kind === "panels" ? "top" : "floating"); },
             get opacity() { return prop("opacity", "adaptive"); },
             set opacity(v) { obj().opacity = String(v); writes.push(`containment ${prop("id", at)} opacity=${v}`); },
+            get height() { return prop("height", prop("location", "top") === "bottom" ? 72 : 30); },
+            set height(v) { obj().height = Number(v); writes.push(`containment ${prop("id", at)} height=${v}`); },
             get hiding() { return prop("hiding", prop("location", "top") === "bottom" ? "dodgewindows" : "none"); },
             set hiding(v) { obj().hiding = String(v); writes.push(`containment ${prop("id", at)} hiding=${v}`); },
             widgets(type) {
