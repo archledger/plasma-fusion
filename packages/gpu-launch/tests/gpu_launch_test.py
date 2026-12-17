@@ -154,17 +154,26 @@ class DesktopParsingTest(unittest.TestCase):
         sys_share = self.root / "sys/share"
         (data_home / "applications").mkdir(parents=True)
         (sys_share / "applications/kde4").mkdir(parents=True)
+        (sys_share / "applications/vendor-suite").mkdir(parents=True)
+        (sys_share / "applications/vendor-suite/sub-dir").mkdir(parents=True)
 
         user_copy = data_home / "applications/org.kde.dolphin.desktop"
         sys_copy = sys_share / "applications/org.kde.dolphin.desktop"
         vendor_copy = sys_share / "applications/kde4/kapp.desktop"
+        hyphen_dir_copy = sys_share / "applications/vendor-suite/tool.desktop"
+        nested_hyphen_copy = sys_share / "applications/vendor-suite/sub-dir/my-tool.desktop"
         user_copy.write_text("[Desktop Entry]\nType=Application\nExec=user-dolphin\n", encoding="utf-8")
         sys_copy.write_text("[Desktop Entry]\nType=Application\nExec=sys-dolphin\n", encoding="utf-8")
         vendor_copy.write_text("[Desktop Entry]\nType=Application\nExec=kapp\n", encoding="utf-8")
+        hyphen_dir_copy.write_text("[Desktop Entry]\nType=Application\nExec=vendor-tool\n", encoding="utf-8")
+        nested_hyphen_copy.write_text("[Desktop Entry]\nType=Application\nExec=nested-tool\n", encoding="utf-8")
 
         env = {"HOME": str(home), "XDG_DATA_HOME": str(data_home), "XDG_DATA_DIRS": str(sys_share)}
         self.assertEqual(self.mod.find_desktop_file("org.kde.dolphin.desktop", env), user_copy)
         self.assertEqual(self.mod.find_desktop_file("kde4-kapp.desktop", env), vendor_copy)
+        self.assertEqual(self.mod.find_desktop_file("vendor-suite-tool.desktop", env), hyphen_dir_copy)
+        self.assertEqual(self.mod.find_desktop_file("vendor-suite-sub-dir-my-tool.desktop", env), nested_hyphen_copy)
+        self.assertIsNone(self.mod.find_desktop_file("a-b-c-d-e-f-g-h-i-j-k-l-m-n.desktop", env))
         self.assertIsNone(self.mod.find_desktop_file("missing.desktop", env))
 
     def test_switcheroo_list_parser_detects_discrete_gpu_env(self) -> None:

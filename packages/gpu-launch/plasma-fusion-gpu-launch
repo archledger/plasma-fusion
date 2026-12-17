@@ -85,28 +85,47 @@ def _xdg_application_dirs(env: dict[str, str]) -> list[Path]:
     return app_dirs
 
 
-def _desktop_id_candidates(app_id: str) -> list[str]:
-    candidates = [app_id]
-    parts = app_id.split("-")
-    if len(parts) > 1:
-        # Freedesktop Desktop Entry Spec: vendor-prefix dashes may map to subdirectories.
-        for split_at in range(1, min(len(parts), 5)):
-            rel = "/".join(parts[:split_at]) + "/" + "-".join(parts[split_at:])
-            if not rel.startswith("/") and ".." not in rel.split("/"):
-                candidates.append(rel)
-    return candidates
+MAX_SUBDIR_DEPTH = 8
+
+
+def _resolve_in_app_dir(app_dir: Path, remaining: str, depth: int = 0) -> Path | None:
+    direct = app_dir / remaining
+    if direct.is_file():
+        return direct
+    if depth >= MAX_SUBDIR_DEPTH or "-" not in remaining:
+        return None
+    # Freedesktop Desktop Entry Spec: dashes in a desktop file ID may represent '/' directory
+    # separators, while subdirectory names themselves can also contain hyphens (for example,
+    # applications/vendor-suite/tool.desktop -> vendor-suite-tool.desktop). Descend only into
+    # subdirectories that exist on disk.
+    start = 0
+    while True:
+        idx = remaining.find("-", start)
+        if idx < 0:
+            break
+        if idx > 0:
+            prefix = remaining[:idx]
+            rest = remaining[idx + 1 :]
+            if prefix not in (".", "..") and rest:
+                sub = app_dir / prefix
+                if sub.is_dir():
+                    hit = _resolve_in_app_dir(sub, rest, depth + 1)
+                    if hit is not None:
+                        return hit
+        start = idx + 1
+    return None
 
 
 def find_desktop_file(app_id: str, env: dict[str, str] | None = None) -> Path | None:
     if not is_safe_desktop_id(app_id):
         return None
     env_map = dict(os.environ) if env is None else env
-    rel_candidates = _desktop_id_candidates(app_id)
     for app_dir in _xdg_application_dirs(env_map):
-        for rel in rel_candidates:
-            candidate = app_dir / rel
-            if candidate.is_file():
-                return candidate
+        if not app_dir.is_dir():
+            continue
+        hit = _resolve_in_app_dir(app_dir, app_id)
+        if hit is not None:
+            return hit
     return None
 
 
