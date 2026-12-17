@@ -943,7 +943,10 @@ deco_case() { # DESC ABI_OK WAS_HELD HAS_AURORAE WANT_LIB WANT_DEFER
   home=$BASE/deco-$((PASS + FAIL))
   mkdir -p "$home/kdedefaults" "$home/state/gate" "$home/data" "$home/plugins/org.kde.kdecoration3"
   : >"$home/plugins/org.kde.kdecoration3/org.plasmafusion.decoration.so"
-  [ "$aur" = 0 ] || { mkdir -p "$home/data/aurorae/themes/PlasmaFusionDark"; : >"$home/data/aurorae/themes/PlasmaFusionDark/metadata.json"; }
+  case $aur in
+    1) mkdir -p "$home/data/aurorae/themes/PlasmaFusionDark"; : >"$home/data/aurorae/themes/PlasmaFusionDark/metadata.desktop" ;;
+    json) mkdir -p "$home/data/aurorae/themes/PlasmaFusionDark"; : >"$home/data/aurorae/themes/PlasmaFusionDark/metadata.json" ;;
+  esac
   [ "$held" = 0 ] || printf 'decoration\tupdate\tkey\tkwinrc\torg.kde.kdecoration2\tlibrary\t-\t=org.kde.kwin.aurorae.v2\t=org.plasmafusion.decoration\n' >"$home/state/gate/off"
   kwriteconfig6 --file "$home/kdedefaults/kwinrc" --group org.kde.kdecoration2 --key library org.plasmafusion.decoration
   kwriteconfig6 --file "$home/kdedefaults/kwinrc" --group org.kde.kdecoration2 --key theme ""
@@ -969,6 +972,7 @@ deco_case "decoration guard: matching ABI keeps compiled decoration" 1 0 1 org.p
 deco_case "decoration guard: stale ABI (unheld) writes Aurorae before reconfigure and defers hold" 0 0 1 org.kde.kwin.aurorae.v2 1
 deco_case "decoration guard: stale ABI (already held) restores Aurorae without deferring hold" 0 1 1 org.kde.kwin.aurorae.v2 0
 deco_case "decoration guard: stale ABI without Aurorae falls back to Breeze" 0 0 0 org.kde.breeze 1
+deco_case "decoration guard: stale ABI ignores theme dir with only metadata.json" 0 0 json org.kde.breeze 1
 
 # Section 8 DEFER_DECO_HOLD handoff: removes temporary override before deploy so gate deploy sees
 # org.plasmafusion.decoration and records the hold; if deploy fails without writing, restores fallback.

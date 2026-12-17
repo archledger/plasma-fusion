@@ -716,7 +716,7 @@ aurorae_installed() {
   local d dirs=()
   IFS=: read -r -a dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
   for d in "$DATA" ${INSTALL:+"$INSTALL/.local/share"} "${dirs[@]}"; do
-    [ -n "$d" ] && [ -f "$d/aurorae/themes/$1/metadata.json" ] && return 0
+    [ -n "$d" ] && [ -f "$d/aurorae/themes/$1/metadata.desktop" ] && return 0
   done
   return 1
 }

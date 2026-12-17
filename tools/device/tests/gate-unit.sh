@@ -926,13 +926,19 @@ pacman_versions() { # KWIN-VERSION
   printf '%s\n' 'plasma-workspace 6.7.5-1' 'plasma-desktop 6.7.5-1' "kwin 1:$1-2" 'kscreenlocker 6.7.5-1' \
     'libplasma 6.7.5-1' 'kdecoration 6.7.5-1' 'qt6-base 6.11.2-3' 'qt6-declarative 6.11.2-1' >"$FB/pacman/versions"
 }
+DPKG_SEQ=0
 dpkg_status() { # KWIN-VERSION: what dpkg-query reports, and a new status file (a dpkg run)
+  DPKG_SEQ=$((DPKG_SEQ + 1))
   printf '%s\n' 'installed bash=5.3-1' 'installed plasma-workspace=4:6.7.4-2' 'installed plasma-workspace=4:6.7.4-2' \
     'installed plasma-desktop=4:6.7.4-1' "installed kwin=4:$1-2" 'config-files kwin=4:6.3.6-1' \
     'installed kscreenlocker=6.7.4-1' 'installed libplasma=6.7.4-2' 'installed kdecoration=4:6.7.4-1' \
     'installed qt6-base=6.11.2+dfsg-5' 'installed qt6-declarative=6.11.2+dfsg-3' 'not-installed kwin-x11=' >"$FB/dpkg/lines"
   mkdir -p "$ROOT/var/lib/dpkg"
-  echo "$1" >"$ROOT/var/lib/dpkg/status.new" && mv -f "$ROOT/var/lib/dpkg/status.new" "$ROOT/var/lib/dpkg/status"
+  # Advance mtime on every simulated transaction: rapid same-second rewrites can reuse the unlinked
+  # inode at the same size and collide on db_stamp's %i:%s:%Y check.
+  printf '%s %d\n' "$1" "$DPKG_SEQ" >"$ROOT/var/lib/dpkg/status.new" &&
+    touch -d "@$((EPOCHSECONDS + DPKG_SEQ))" "$ROOT/var/lib/dpkg/status.new" &&
+    mv -f "$ROOT/var/lib/dpkg/status.new" "$ROOT/var/lib/dpkg/status"
 }
 nix_system() { # N PLASMA-VERSION [QT-STORE-NAME...]: system profile N, current, with that Plasma
   # and Qt 6.11.2 (or the Qt store names given, in that order) in its closure
