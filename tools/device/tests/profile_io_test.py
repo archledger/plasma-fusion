@@ -795,6 +795,30 @@ class OfflineProfileIoTests(unittest.TestCase):
         with open(os.path.join(cfg, "kdeglobals"), encoding="utf-8") as f:
             self.assertIn("ColorScheme=BreezeLight", f.read())
 
+        # 13. Offline tablet-posture dockPosition reads/writes [PlasmaFusion] laptopLocation.
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][5]\nlocation=4\nplugin=org.kde.panel\n\n"
+                "[Containments][5][PlasmaFusion]\ntabletApplied=true\nlaptopLocation=left\nlaptopHeight=72\n\n"
+                "[Containments][5][Applets][6]\nplugin=org.plasmafusion.dock\n\n"
+                "[Containments][5][Applets][6][Configuration][General]\ndockSize=1\n"
+            )
+        tab_out = os.path.join(self.tmp, "tab-dock-export.json")
+        res = _run_cli(self.pkg, self.env, "export", tab_out, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(tab_out, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["settings"]["dockPosition"], 1)
+        tab_imp = os.path.join(self.tmp, "tab-dock-import.json")
+        with open(tab_imp, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"dockPosition": 2, "dockSize": 2}}, f)
+        res = _run_cli(self.pkg, self.env, "import", tab_imp, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), encoding="utf-8") as f:
+            ap_tab = f.read()
+        self.assertIn("location=4", ap_tab)
+        self.assertIn("laptopLocation=right", ap_tab)
+        self.assertIn("laptopHeight=78", ap_tab)
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),

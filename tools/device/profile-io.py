@@ -2914,9 +2914,14 @@ def _read_offline_shell_settings():
             state["dockSize"] = ds if 0 <= ds <= 2 else 1
             state["groupWindows"] = parse_bool(cfg.get((gen, "groupWindows")), True)
             state["homeIndicator"] = parse_bool(cfg.get((gen, "homeIndicator")), True)
-            loc = parse_int(cfg.get((f"Containments][{cid}", "location")), 4)
-            # Plasma containment location enum: 5=LeftEdge, 6=RightEdge, 4=BottomEdge
-            state["dockPosition"] = 1 if loc == 5 else (2 if loc == 6 else 0)
+            pf_grp = f"Containments][{cid}][PlasmaFusion"
+            if parse_bool(cfg.get((pf_grp, "tabletApplied")), False):
+                dpos = (cfg.get((pf_grp, "laptopLocation")) or "bottom").strip().lower()
+                state["dockPosition"] = 1 if dpos == "left" else (2 if dpos == "right" else 0)
+            else:
+                loc = parse_int(cfg.get((f"Containments][{cid}", "location")), 4)
+                # Plasma containment location enum: 5=LeftEdge, 6=RightEdge, 4=BottomEdge
+                state["dockPosition"] = 1 if loc == 5 else (2 if loc == 6 else 0)
             found_dock = True
         elif val == "org.plasmafusion.launcher":
             rf = parse_bool(cfg.get((gen, "showRecommended")), True)
@@ -4095,12 +4100,30 @@ print(1);
         cid, aid = am.group(1), am.group(2)
         groups = ["Containments", cid, "Applets", aid, "Configuration", "General"]
         if val == "org.plasmafusion.dock":
+            old_ds = parse_int(cfg.get((f"Containments][{cid}][Applets][{aid}][Configuration][General", "dockSize")), 1)
             for dk, dv in dock_keys.items():
                 val_str = ("true" if dv else "false") if isinstance(dv, bool) else str(dv)
                 config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, dk, val_str, val_type="bool" if isinstance(dv, bool) else None)
+            pf_grp = f"Containments][{cid}][PlasmaFusion"
+            ta = parse_bool(cfg.get((pf_grp, "tabletApplied")), False)
+            if has_dock_size and ta:
+                plates = (60, 72, 78)
+                old_plate = plates[old_ds] if 0 <= old_ds <= 2 else 72
+                saved_h = parse_int(cfg.get((pf_grp, "laptopHeight")), old_plate)
+                new_h = plates[valid["dockSize"]] + (16 if saved_h == old_plate + 16 else 0)
+                config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid, "PlasmaFusion"], "laptopHeight", str(new_h))
             if has_dock_pos:
-                loc_num = 5 if valid["dockPosition"] == 1 else (6 if valid["dockPosition"] == 2 else 4)
-                config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid], "location", str(loc_num))
+                if ta:
+                    where = "left" if valid["dockPosition"] == 1 else ("right" if valid["dockPosition"] == 2 else "bottom")
+                    config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid, "PlasmaFusion"], "laptopLocation", where)
+                else:
+                    loc_num = 5 if valid["dockPosition"] == 1 else (6 if valid["dockPosition"] == 2 else 4)
+                    config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid], "location", str(loc_num))
+        elif has_topbar_hiding and val in ("org.plasmafusion.appname", "org.plasmafusion.clockpill", "org.plasmafusion.quicksettings"):
+            pf_grp = f"Containments][{cid}][PlasmaFusion"
+            if parse_bool(cfg.get((pf_grp, "tabletApplied")), False):
+                hiding = "autohide" if valid["topBarAutoHide"] else "none"
+                config_write("plasma-org.kde.plasma.desktop-appletsrc", ["Containments", cid, "PlasmaFusion"], "laptopHiding", hiding)
         elif val == "org.plasmafusion.launcher":
             for lk, lv in launcher_keys.items():
                 config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, lk, "true" if lv else "false", val_type="bool")
