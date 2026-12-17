@@ -10,7 +10,7 @@
 #
 #   packaging/install-tree.sh --stage DIR --plymouth DIR --sddm DIR [options]
 #
-#   --stage DIR        tools/build.sh's STAGE (its .local/share, .local/libexec and .config)
+#   --stage DIR        tools/build.sh's STAGE (its .local/share, .local/libexec, .local/lib and .config)
 #   --plymouth DIR     generators/plymouth/build.sh's theme directory (…/plasma-fusion)
 #   --sddm DIR         packages/sddm-theme/build.sh's theme directory (…/plasmafusion),
 #                      installed as P/share/sddm/themes/plasmafusion
@@ -56,6 +56,7 @@ SYSSHARE=${SYSSHARE:-$PREFIX/share}
 share=$STAGE/.local/share
 dest=$DESTDIR$PREFIX/share
 libexec=$DESTDIR$LIBEXECDIR/plasma-fusion
+lib=$DESTDIR$PREFIX/lib
 
 # replace FILE OLD NEW: every OLD becomes NEW; OLD must occur (nothing to do when they are equal).
 replace() {
@@ -105,6 +106,11 @@ fi
 # system profile.
 mkdir -p "$libexec"
 cp -a "$STAGE/.local/libexec/plasma-fusion/." "$libexec/"
+# Systemd units, udev rules and system-sleep hooks staged under .local/lib (charge-limit persistence).
+if [ -d "$STAGE/.local/lib" ]; then
+  mkdir -p "$lib"
+  cp -a "$STAGE/.local/lib/." "$lib/"
+fi
 
 # Everything the build staged must be installed.
 not_copied=$(
@@ -112,8 +118,12 @@ not_copied=$(
     <(cd "$dest" && find . \( -type f -o -type l \) | LC_ALL=C sort)
   LC_ALL=C comm -23 <(cd "$STAGE/.local/libexec/plasma-fusion" && find . \( -type f -o -type l \) | LC_ALL=C sort) \
     <(cd "$libexec" && find . \( -type f -o -type l \) | LC_ALL=C sort)
+  if [ -d "$STAGE/.local/lib" ]; then
+    LC_ALL=C comm -23 <(cd "$STAGE/.local/lib" && find . \( -type f -o -type l \) | LC_ALL=C sort) \
+      <(cd "$lib" && find . \( -type f -o -type l \) | LC_ALL=C sort)
+  fi
   cd "$STAGE" && find . -mindepth 1 -maxdepth 2 ! -path ./.local ! -path ./.local/share \
-    ! -path ./.local/libexec ! -path ./.config ! -path './.config/*'
+    ! -path ./.local/libexec ! -path ./.local/lib ! -path ./.config ! -path './.config/*'
 )
 if [ -n "$not_copied" ]; then
   echo "staged by tools/build.sh but not installed:" >&2
@@ -139,6 +149,12 @@ find "$dest/icons" -type l -lname '/usr/share/icons/*' -print0 |
 # Paths of this package and of others in the files that name them.
 replace "$dest/polkit-1/actions/org.plasmafusion.charge-limit.policy" \
   /usr/libexec/plasma-fusion/ "$LIBEXECDIR/plasma-fusion/"
+if [ -d "$STAGE/.local/lib" ]; then
+  replace "$lib/systemd/system/plasma-fusion-charge-limit.service" \
+    "@LIBEXECDIR@" "$LIBEXECDIR/plasma-fusion"
+  replace "$lib/systemd/system-sleep/plasma-fusion-charge-limit" \
+    "@LIBEXECDIR@" "$LIBEXECDIR/plasma-fusion"
+fi
 qs=$dest/plasma/plasmoids/org.plasmafusion.quicksettings/contents/ui/services
 replace "$qs/ChargeLimit.qml" /usr/libexec/plasma-fusion/ "$LIBEXECDIR/plasma-fusion/"
 replace "$qs/ChargeLimit.qml" /usr/share/polkit-1/actions/ "$SYSSHARE/polkit-1/actions/"
@@ -218,8 +234,18 @@ replace "$dest/plasma-fusion/docs/ARCHITECTURE.md" "](../design/README.md)" "](d
 replace "$dest/plasma-fusion/docs/SECURITY-ASSURANCE.md" "](../" "]("
 replace "$dest/plasma-fusion/docs/changelog-archive.md" "](../CHANGELOG.md)" "](CHANGELOG.md)"
 
-# Plain permissions everywhere (links keep theirs), executable scripts only in tools/ and libexec.
+# Plain permissions everywhere (links keep theirs), executable scripts only in tools/, system-sleep and libexec.
 find "$dest" -type d -exec chmod 0755 {} +
 find "$dest" -type f -exec chmod 0644 {} +
 find "$dest/plasma-fusion/tools" -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod 0755 {} +
+if [ -d "$STAGE/.local/lib" ]; then
+  # Only touch our systemd/udev subtrees (on Arch, $libexec is $lib/plasma-fusion).
+  for d in systemd/system udev/rules.d systemd/system-sleep; do
+    if [ -d "$lib/$d" ]; then
+      find "$lib/$d" -type d -exec chmod 0755 {} +
+      find "$lib/$d" -type f -exec chmod 0644 {} +
+    fi
+  done
+  [ ! -d "$lib/systemd/system-sleep" ] || find "$lib/systemd/system-sleep" -type f -exec chmod 0755 {} +
+fi
 find "$libexec" -type f -exec chmod 0755 {} +

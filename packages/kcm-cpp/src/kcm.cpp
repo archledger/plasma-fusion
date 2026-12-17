@@ -134,10 +134,11 @@ bool PlasmaFusionKcm::State::operator==(const State &other) const
         && tabletDock == other.tabletDock && edgeLeft == other.edgeLeft && edgeRight == other.edgeRight && magnifiedSize == other.magnifiedSize
         && dockSize == other.dockSize && dockPosition == other.dockPosition && groupWindows == other.groupWindows && solidTopBar == other.solidTopBar
         && topBarAutoHide == other.topBarAutoHide && systemMeters == other.systemMeters && desktopIcons == other.desktopIcons && iconSize == other.iconSize
-        && keyboardPolicy == other.keyboardPolicy && homeIndicator == other.homeIndicator && launcherRecentFiles == other.launcherRecentFiles
-        && launcherRecentApps == other.launcherRecentApps && launcherPlaces == other.launcherPlaces && gestureSwipeUp == other.gestureSwipeUp
-        && gestureSwipeDown == other.gestureSwipeDown && gestureSwipeLeft == other.gestureSwipeLeft && gestureSwipeRight == other.gestureSwipeRight
-        && gesturePinchIn == other.gesturePinchIn && gesturePinchOut == other.gesturePinchOut && desktopsInOneRow == other.desktopsInOneRow;
+        && keyboardPolicy == other.keyboardPolicy && quickSettingsWidth == other.quickSettingsWidth && homeIndicator == other.homeIndicator
+        && launcherRecentFiles == other.launcherRecentFiles && launcherRecentApps == other.launcherRecentApps && launcherPlaces == other.launcherPlaces
+        && gestureSwipeUp == other.gestureSwipeUp && gestureSwipeDown == other.gestureSwipeDown && gestureSwipeLeft == other.gestureSwipeLeft
+        && gestureSwipeRight == other.gestureSwipeRight && gesturePinchIn == other.gesturePinchIn && gesturePinchOut == other.gesturePinchOut
+        && desktopsInOneRow == other.desktopsInOneRow;
 }
 
 PlasmaFusionKcm::PlasmaFusionKcm(QObject *parent, const KPluginMetaData &metaData)
@@ -712,6 +713,23 @@ void PlasmaFusionKcm::setKeyboardPolicy(int value)
     }
 }
 
+int PlasmaFusionKcm::quickSettingsWidth() const
+{
+    return m_current.quickSettingsWidth;
+}
+
+void PlasmaFusionKcm::setQuickSettingsWidth(int value)
+{
+    // Quick Settings' desktop pop-up width range (sheet.js MIN_WIDTH..MAX_WIDTH). Reject
+    // out-of-range values rather than clamping so settings-file import reports them.
+    if (value < s_quickSettingsWidthMin || value > s_quickSettingsWidthMax || value == m_current.quickSettingsWidth) {
+        return;
+    }
+    m_current.quickSettingsWidth = value;
+    Q_EMIT quickSettingsWidthChanged();
+    settingsChanged();
+}
+
 bool PlasmaFusionKcm::edgeLeft() const
 {
     return m_current.edgeLeft;
@@ -999,6 +1017,7 @@ void PlasmaFusionKcm::emitAll()
     Q_EMIT magnifyChanged();
     Q_EMIT globalMenuChanged();
     Q_EMIT hotCornerChanged();
+    Q_EMIT quickSettingsWidthChanged();
     Q_EMIT stateChanged();
 }
 
@@ -1469,6 +1488,7 @@ PlasmaFusionKcm::State PlasmaFusionKcm::defaultState() const
     }
     if (!m_quickSettingsAvailable) {
         defaults.keyboardPolicy = m_current.keyboardPolicy;
+        defaults.quickSettingsWidth = m_current.quickSettingsWidth;
     }
     if (!m_launcherAvailable) {
         defaults.launcherRecentFiles = m_current.launcherRecentFiles;
@@ -1721,12 +1741,24 @@ void PlasmaFusionKcm::save()
     if (after.keyboardPolicy != before.keyboardPolicy) {
         if (m_quickSettingsAvailable) {
             static const QStringList policies = {u"tablet"_s, u"touch"_s, u"never"_s};
-            applyWidgetKey(u"org.plasmafusion.quicksettings"_s,
-                           u"keyboardPolicy"_s,
-                           jsString(policies.value(after.keyboardPolicy)),
-                           i18nc("@info", "The on-screen keyboard setting could not be changed."));
+            if (!applyQuickSettingsKey(u"keyboardPolicy"_s,
+                                       jsString(policies.value(after.keyboardPolicy)),
+                                       i18nc("@info", "The on-screen keyboard setting could not be changed."))) {
+                m_current.keyboardPolicy = before.keyboardPolicy;
+            }
         } else {
             m_current.keyboardPolicy = before.keyboardPolicy;
+        }
+    }
+    if (after.quickSettingsWidth != before.quickSettingsWidth) {
+        if (m_quickSettingsAvailable) {
+            if (!applyQuickSettingsKey(u"popupWidth"_s,
+                                       QString::number(after.quickSettingsWidth),
+                                       i18nc("@info", "The Quick Settings pop-up width could not be changed."))) {
+                m_current.quickSettingsWidth = before.quickSettingsWidth;
+            }
+        } else {
+            m_current.quickSettingsWidth = before.quickSettingsWidth;
         }
     }
 

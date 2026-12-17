@@ -16,7 +16,7 @@ critical-path walkthrough of the privileged and boundary code, see
 |---|---|---|---|---|
 | **Tier 1** (root, polkit, early boot) | `scripts/install.sh` (3,316 L) + inline `ns-chroot.c` (115 L) | User-run, elevates via `sudo` for package & repo operations; `CLONE_NEWUSER\|CLONE_NEWNS` for Arch clean-chroot builds | Dry-run plan + prompt, pinned GPG release & Arch repo keys, `SHA256SUMS.asc` verification, strict `PKGBUILD` validation, hardened runtime `gcc` flags (PIE/RELRO/FORTIFY) | [§3.11](#311-the-installer-and-arch-full-profile-restore-scriptsinstallsh-arch-full-restorec), [§6](#6-input-validation-at-each-boundary) |
 | **Tier 1** | `tools/system/arch-full-restore.c` (2,947 L) | Root (`sudo`), compiled on host against `libalpm` for Arch `--full-restore` and full-Arch `uninstall` | Single `libalpm` transaction, pre-flight snapshot/version-drift refusal, hardened `gcc` flags, 19 container scenarios + ASan/UBSan unit suite | [§3.11](#311-the-installer-and-arch-full-profile-restore-scriptsinstallsh-arch-full-restorec) |
-| **Tier 1** | `packages/power/charge-limit/plasma-fusion-charge-limit` (102 L) | Root via `pkexec` + polkit action `org.plasmafusion.charge-limit` | Exact `exec.path`, `allow_active=yes` / `allow_inactive=no` / `allow_any=no`, explicit trusted `PATH` pinning, `get` or `set 50..100` allowlist, internal battery sysfs only | [§3.1](#31-the-charge-limit-helper-user-to-root-through-pkexec-and-polkit) |
+| **Tier 1** | `packages/power/charge-limit/plasma-fusion-charge-limit` (266 L) + static boot unit, udev rule & `system-sleep` hook | Root via `pkexec` + polkit action `org.plasmafusion.charge-limit`, on-demand boot unit, and `system-sleep` hook | Exact `exec.path`, `allow_active=yes` / `allow_inactive=no` / `allow_any=no`, trusted `PATH` pinning, `get`/`set 50..100`/`clear`/`apply` allowlist, symlink-refusing atomic state file (strict `^END=([5-9][0-9])$`, never sourced), `PF_CHARGE_LIMIT_ROOT` refused as root, hardened static systemd unit, internal battery sysfs only | [§3.1](#31-the-charge-limit-helper-user-to-root-through-pkexec-and-polkit) |
 | **Tier 1** | `tools/system/greeter-{apply,restore}.sh` (1,164 / 547 L) | Root (`sudo`), drops to `plasmalogin` / file owner via `setpriv --no-new-privs` | Symlink refusal, 1 MiB cap, `env -i`, `python3 -I`, 0700 backups, refuses `PF_GREETER_ROOT` as root | [§3.5](#35-the-login-greeter-styling-root-writing-into-the-greeters-home) |
 | **Tier 1** | `tools/system/plymouth-{install,uninstall}.sh` (504 / 304 L) + initramfs script | Root (`sudo`) at install; Plymouth early boot | Filtered greeting/layout (`python3 -I`), copies only `*.png`/`*.script`/`*.plymouth`, initramfs never sees passphrase text | [§3.4](#34-the-boot-splash-installer-root-and-the-boot-splash-early-boot) |
 | **Tier 1** | `packaging/arch/plasma-fusion-rebuild` (100 L) | Root (Arch AUR `libalpm` post-transaction hook) | Read-only version comparison; prints rebuild hints only, changes no files | [§1](#1-what-users-can-and-cannot-expect) |
@@ -54,8 +54,10 @@ network requests, or run before the desktop starts are what this case is about.
   optional installers for the login greeter and boot splash (started with `sudo`, sections 3.4 and
   3.5), and the Arch AUR pacman hook (`packaging/arch/plasma-fusion-rebuild`, which only reads
   versions and prints rebuild advice). The packages have no install scriptlets, no setuid files, and
-  no system services (`packaging/fedora/plasma-fusion.spec`, `packaging/arch/PKGBUILD`,
-  `packaging/debian/`).
+  no persistent system daemons (`packaging/fedora/plasma-fusion.spec`, `packaging/arch/PKGBUILD`,
+  `packaging/debian/`); the only shipped system unit is a static, disabled-by-default oneshot
+  (`plasma-fusion-charge-limit.service`, no `[Install]` section) triggered on demand by udev only
+  when `/var/lib/plasma-fusion/charge-limit.conf` exists (section 3.1).
 - **The lock screen does not decide who gets in.** The Plasma Fusion lock screen is QML that
   `kscreenlocker`'s greeter loads; the password is checked by `kscreenlocker` and PAM, unchanged
   from upstream Plasma 6.7/6.8. If the QML fails to load, `kscreenlocker`'s built-in lock screen is
@@ -158,10 +160,23 @@ Each boundary, what crosses it, and how it is guarded.
   `allow_inactive=no`, `allow_any=no`
   (`packages/power/charge-limit/org.plasmafusion.charge-limit.policy`).
 - `pkexec` starts it with a minimal environment. The helper sets `set -euo pipefail` and `LC_ALL=C`,
-  accepts only `get` or `set` with a whole number from 50 to 100, refuses to write without root
-  (exit 77) and while TLP manages the thresholds (exit 69), and writes only the
-  `charge_control_*_threshold` files of built-in batteries (not of a pen or mouse battery)
-  (`packages/power/charge-limit/plasma-fusion-charge-limit`).
+  pins `PATH` to trusted system directories, refuses `PF_CHARGE_LIMIT_ROOT` whenever run as root,
+  accepts only `get`, `set` with a whole number from 50 to 100, `clear`, or `apply`, refuses
+  privileged operations without root (exit 77) and `set` while TLP manages the thresholds (exit 69),
+  and writes only the `charge_control_*_threshold` files of built-in batteries (not of a pen or
+  mouse battery) (`packages/power/charge-limit/plasma-fusion-charge-limit`).
+- When `set` succeeds with `50..99`, it atomically persists `END=<N>` to
+  `/var/lib/plasma-fusion/charge-limit.conf` (via `mktemp` inside `/var/lib/plasma-fusion`,
+  `chmod 0644`, and `mv -fT`), refusing symlinks and non-regular files on both the directory and
+  state file; `set 100` and `clear` remove the state file.
+- Across reboots and suspend/resume, `90-plasma-fusion-charge-limit.rules` triggers the static
+  sandboxed unit `plasma-fusion-charge-limit.service` (only when `charge-limit.conf` exists) and
+  `plasma-fusion-charge-limit-sleep` invokes `plasma-fusion-charge-limit apply` on `post` resume
+  (NixOS wires `systemd.packages`, `services.udev.packages`, and `powerManagement.resumeCommands` in
+  `packaging/nix/module.nix`). `apply` never `source`s the state file: it enforces size `1..64`
+  bytes and a single line matching `^END=([5-9][0-9])$`, steps aside silently if the file is absent,
+  TLP manages thresholds (with offline `systemctl --root=/` fallback when `AF_UNIX` is blocked), or
+  no threshold-capable battery exists.
 
 ### 3.2 The lock screen (the locked session)
 
@@ -374,13 +389,13 @@ The principles of Saltzer and Schroeder, as the OpenSSF Best Practices criteria 
 
 | Principle | Where |
 |---|---|
-| Economy of mechanism | In daily desktop use, the only part that runs as root is a 102-line shell script with two commands (`packages/power/charge-limit/plasma-fusion-charge-limit`). Root setup/restore helpers (`install.sh`, `arch-full-restore.c`, `greeter-apply.sh`, `plymouth-install.sh`) run only when explicitly invoked. Everything else runs inside Plasma's usual user processes ([`ARCHITECTURE.md`](ARCHITECTURE.md)). |
+| Economy of mechanism | In daily desktop use, the only part that runs as root is a 266-line shell script with four commands (`get`, `set`, `clear`, `apply`) plus its static boot unit and 10-line `system-sleep` hook (`packages/power/charge-limit/`). Root setup/restore helpers (`install.sh`, `arch-full-restore.c`, `greeter-apply.sh`, `plymouth-install.sh`) run only when explicitly invoked. Everything else runs inside Plasma's usual user processes ([`ARCHITECTURE.md`](ARCHITECTURE.md)). |
 | Fail-safe defaults | After a Plasma/Qt/KWin update, the login check falls back to KDE's lock screen, desktop, Breeze widget style, and Aurorae decoration (`plasma-fusion-gate.sh`); missing or unreadable version records count as untested ([`parts/gate.md`](parts/gate.md)). The polkit action denies remote and inactive sessions. Lock screen notification text is off by default. A QML error in the lock screen or optional notifications applet falls back to stock KDE. |
 | Complete mediation | Every charge-limit change goes through `pkexec` and polkit, and the helper checks root and its argument itself on every call. |
 | Open design | All code, packaging recipes, build-provenance checks, and signing public keys are public in this repository; nothing depends on secrecy. |
 | Separation of privilege | Reading the charge limit needs no privilege; writing needs `pkexec` ([`parts/charge-limit.md`](parts/charge-limit.md)). The greeter tool writes `/etc/plasmalogin.conf` (or SDDM's root-owned configuration) as root but the greeter's home as the greeter user (`tools/system/greeter-apply.sh`). Release signing and Arch full-repo signing use separate Ed25519 keys. |
 | Least privilege | Per-user setup needs no root. The charge-limit polkit action is bound to one helper. User services run with `NoNewPrivileges=yes`. The greeter tool drops to the greeter user and to a file's owner to read it. Arch `--full-restore` builds packages in an unprivileged user/mount namespace (`ns-chroot.c`). CI tokens default to read-only. |
-| Least common mechanism | Plasma Fusion adds no daemon shared between users and no system service; per-user state stays in each HOME ([`ARCHITECTURE.md`](ARCHITECTURE.md), "Where state lives"). |
+| Least common mechanism | Plasma Fusion adds no persistent daemon shared between users; per-user state stays in each HOME ([`ARCHITECTURE.md`](ARCHITECTURE.md), "Where state lives"), and the only shared runtime state is the single-line `/var/lib/plasma-fusion/charge-limit.conf` hardware threshold restored by a static oneshot unit. |
 | Psychological acceptability | Safe defaults need no setup; every change can be previewed (`--dry-run`) and undone (`plasma-fusion restore`, `greeter-restore.sh`, `plymouth-uninstall.sh`, `install.sh --full-restore`); the login check explains itself in a notification. |
 | Limited attack surface | Zero unsolicited background network traffic, no listening sockets, no setuid files, and no package install scriptlets. Network activity is restricted to user-invoked `install.sh` downloads, click-initiated `plasma-fusion-portal-login` probes, and opt-in `weathercard` polling (`>= 10 min`) through Plasma's weather engine. |
 | Input validation with allowlists | Section 6. |
@@ -392,10 +407,10 @@ The principles of Saltzer and Schroeder, as the OpenSSF Best Practices criteria 
 | CWE-78 | OS command injection | Widgets put outside values into commands only typed (`setLimit(value: int)` in `ChargeLimit.qml`; integer device ids in `packages/plasmoids/org.plasmafusion.pen/contents/ui/services/PenDevice.qml`), allowlisted, or single-quoted (`shellQuote` in `packages/plasmoids/org.plasmafusion.dock/contents/ui/main.qml`, `quote` in `packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/TabletPolicy.qml`, `q` in `packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml`). Python tools never use `shell=True` or `os.system`; the settings module runs programs with an argument list (`QProcess`). |
 | CWE-20 | Improper input validation | Allowlists at each boundary (section 6). |
 | CWE-22 | Path traversal | The app icons service skips icon names containing `/` and replaces `/` in desktop ids before using them as file names (`packages/appicons/plasma-fusion-app-icons`). |
-| CWE-59 | Link following | The greeter tool works in the greeter's home as the greeter user, refuses symlinks for `--display-from` and SDDM targets, and never follows symlinks on restore; the app icons service copies without following links. |
+| CWE-59 | Link following | The greeter tool works in the greeter's home as the greeter user, refuses symlinks for `--display-from` and SDDM targets, and never follows symlinks on restore; the charge-limit helper refuses symlinks on `/var/lib/plasma-fusion` and `/var/lib/plasma-fusion/charge-limit.conf` across `set`, `clear`, and `apply`; the app icons service copies without following links. |
 | CWE-250, CWE-269 | Unnecessary or badly managed privilege | Section 4, least privilege; the polkit action is bound to one program by `exec.path`; Arch package rebuilds run inside a user namespace. |
 | CWE-862 | Missing authorization | Writing the charge limit needs polkit's `allow_active` and root in the helper. |
-| CWE-377 | Insecure temporary files | `mktemp -d` with mode 0700 in the root tools and `copytext` overlay; the login check writes its temporary file next to the target in the user's own directory and renames it atomically. |
+| CWE-377 | Insecure temporary files | `mktemp -d` with mode 0700 in the root tools and `copytext` overlay; the charge-limit helper (`mktemp` inside `/var/lib/plasma-fusion`, `chmod 0644`, `mv -fT`) and login check write temporary files next to the target and rename atomically. |
 | CWE-400 | Resource exhaustion | Time limits on the login check (4 s), on `portal-login` HTTP probes (4 s, 64 KiB cap), on child processes in `app-icons`, and on the settings module's tools; memory limits on `powerfx` and `app-icons`; 1 MiB limit on `--display-from`; 8 MiB limit on KCM settings imports. |
 | CWE-426 | Untrusted search path | The charge-limit helper is called by absolute path and started by `pkexec` with a minimal environment; every Python call in the root tools runs isolated (`python3 -I`); the greeter tool runs KDE tools with `env -i` and a fixed `PATH`. |
 | CWE-200, CWE-359 | Private information shown on the lock screen | Notification titles off and text never shown (`config.xml`); no notification watcher at all when cards are off. |
@@ -413,7 +428,7 @@ Widget files named here without a path are under
 
 | Boundary | Input | Check |
 |---|---|---|
-| Charge-limit helper (root) | the command and END | `get` or `set` only; END must be 50..100 written without a leading zero (`^(5[0-9]|[6-9][0-9]|100)$`), else exit 64, checked before the root check (`plasma-fusion-charge-limit`; `tests/args_test.sh` in the build) |
+| Charge-limit helper (root) | the command, END, and `/var/lib/plasma-fusion/charge-limit.conf` | `get`, `set`, `clear`, or `apply` only (exact argument count); END must be 50..100 without a leading zero (`^(5[0-9]\|[6-9][0-9]\|100)$`), else exit 64 before the root check; `apply` refuses symlinks/non-regular files, caps size at 64 bytes, and parses a single line matching `^END=([5-9][0-9])$` without sourcing (`plasma-fusion-charge-limit`; `tests/args_test.sh` in the build) |
 | Quick settings to the helper | the limit | an `int` parameter (`ChargeLimit.qml`) |
 | Quick settings, notifications | an app's desktop entry name, put into a `kwriteconfig6` command | must match `^[A-Za-z0-9._-]+$`, else nothing is written (`NotificationCentreContent.qml`, `setAppKey`) |
 | Quick settings, light and dark | a Global Theme id from the configuration | reduced to `[A-Za-z0-9._-]` and checked against `plasma-apply-lookandfeel --list` before it is applied (`Backend.qml`) |
@@ -433,8 +448,17 @@ Widget files named here without a path are under
 
 ### In place
 
-- **Polkit scoping:** `org.plasmafusion.charge-limit` is limited to one helper path and active local
-  sessions (section 3.1).
+- **Polkit scoping and static boot-unit sandboxing:** `org.plasmafusion.charge-limit` is limited to
+  one helper path and active local sessions (section 3.1). `plasma-fusion-charge-limit.service` is
+  static (no `[Install]` section), conditioned on `/var/lib/plasma-fusion/charge-limit.conf`, and
+  sandboxed with `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateNetwork=yes`,
+  `NoNewPrivileges=yes`, `ProtectKernelTunables=no` (needed for `/sys/class/power_supply` symlinks
+  into `/sys/devices/`), `ProtectControlGroups=yes`, `ProtectKernelModules=yes`,
+  `ProtectKernelLogs=yes`, `ReadWritePaths=/sys/class/power_supply`,
+  `ReadOnlyPaths=/var/lib/plasma-fusion`, `RestrictAddressFamilies=none`, `LockPersonality=yes`,
+  `MemoryDenyWriteExecute=yes`, `RestrictRealtime=yes`, `RestrictSUIDSGID=yes`,
+  `RestrictNamespaces=yes`, `SystemCallArchitectures=native`, `SystemCallFilter=@system-service`,
+  and `CapabilityBoundingSet=` (checked by `tools/build.d/87-charge-limit.sh`).
 - **User service limits:** `plasma-fusion-powerfx` and `plasma-fusion-app-icons` set
   `NoNewPrivileges=yes`, `MemoryMax` (32 MiB / 512 MiB), `Nice=10`, `Slice=background.slice`, and
   idle I/O for icons (section 3.6). `plasma-fusion-gate-notify.service` sets `NoNewPrivileges=yes`

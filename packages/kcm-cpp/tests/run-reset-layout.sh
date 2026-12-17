@@ -71,8 +71,12 @@ reset() { # NAME: a reset with layout.json and layout.json.reset prepared; the m
   # The last session's output goes first: the stand-in's redirection happens in the background
   # child, so the wait below could see the old "ready" and start the module before the stand-in
   # shell is there (its actions then do nothing).
+  # Each case uses its own layout files so a trailing fake-shell.js child from the previous
+  # case's post-reset requestShellState() cannot overwrite the next case's layout.json.
+  cp "$work/layout.json" "$work/$1-layout.json"
+  cp "$work/layout.json.reset" "$work/$1-layout.json.reset"
   rm -f "$work/mock-session.out"
-  python3 "$powerfx/tests/mock-session.py" --address "$DBUS_SESSION_BUS_ADDRESS" --layout "$work/layout.json" \
+  python3 "$powerfx/tests/mock-session.py" --address "$DBUS_SESSION_BUS_ADDRESS" --layout "$work/$1-layout.json" \
     --log "$work/calls.log" --node "$(command -v node)" >"$work/mock-session.out" 2>&1 &
   local mock=$!
   # Up to 30 s (a loaded machine, sanitizer builds).

@@ -531,6 +531,11 @@ Item {
                                          bar.formatDuration(battery.remainingMsec));
                         }
                         lines.push(line);
+                        const telemetry = typeof battery.telemetryLine === "string"
+                            ? battery.telemetryLine.trim() : "";
+                        if (telemetry !== "") {
+                            lines.push(telemetry);
+                        }
                     }
                     if (audio.available) {
                         lines.push(i18nc("@info:tooltip", "Scroll to change the volume, middle-click to mute"));

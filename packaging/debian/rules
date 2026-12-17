@@ -78,6 +78,9 @@ override_dh_auto_install:
 	    touch -h -d "@$$(( $(SOURCE_DATE_EPOCH) - 1 - 0x$$(sha256sum "$$f" | cut -c1-6) ))" "$$f"; \
 	  done
 
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start
+
 override_dh_gencontrol:
 	dh_gencontrol -- '-Vkwin:Depends=kwin-wayland (>= $(KWIN_VERSION)), kwin-wayland (<< $(KWIN_EPOCH)$(KWIN_SERIES)~)' \
 	  '-Vlayershell:Depends=$(LAYERSHELL_DEP)'

@@ -124,6 +124,29 @@ def main():
     by, k = rows("--act", "Hide the top bar automatically")
     check(k["topBarAutoHide"] is True and by["Hide the top bar automatically"]["checked"] is True,
           "  a click turns it on (%s)" % k)
+    by, k = rows("--state", "quickSettingsWidth=440")
+    qsw = by.get("Quick Settings pop-up width")
+    check(qsw is not None and qsw["objectName"] == "quickSettingsWidthRow" and qsw["value"] == 440
+          and qsw["from"] == 356 and qsw["to"] == 560 and qsw["stepSize"] == 4 and qsw["suffix"] == " px"
+          and qsw["enabled"] is True and "356" in qsw["note"] and "560" in qsw["note"],
+          "quick settings: pop-up width spin row shows module value, range, step and note (%s)" % qsw)
+    by, k = rows("--act", "Quick Settings pop-up width=480")
+    check(k["quickSettingsWidth"] == 480 and by["Quick Settings pop-up width"]["value"] == 480,
+          "  modifying the spin row sets quickSettingsWidth (%s)" % k)
+    by, k = rows("--state", "quickSettingsWidth=440", "--act", "Quick Settings pop-up width=+")
+    check(k["quickSettingsWidth"] == 444 and by["Quick Settings pop-up width"]["value"] == 444,
+          "  pointer click on + indicator increments quickSettingsWidth by stepSize (%s)" % k)
+    by, k = rows("--state", "quickSettingsWidth=440", "--act", "Quick Settings pop-up width=-")
+    check(k["quickSettingsWidth"] == 436 and by["Quick Settings pop-up width"]["value"] == 436,
+          "  pointer click on - indicator decrements quickSettingsWidth by stepSize (%s)" % k)
+    by, k = rows("--state", "quickSettingsAvailable=false")
+    qsw_off = by.get("Quick Settings pop-up width")
+    check(qsw_off is not None and qsw_off["enabled"] is False and "quick settings" in qsw_off["note"].lower(),
+          "  disabled with missing-widget note when quick settings are absent (%s)" % qsw_off)
+    by, k = rows("--state", "tabletModeActive=true")
+    qsw_touch = by.get("Quick Settings pop-up width")
+    check(qsw_touch is not None and qsw_touch["height"] >= 44,
+          "  touch/tablet mode keeps row height >= 44 px (%s)" % qsw_touch)
     print("page_layout_test: %s" % ("all passed" if not failed else "%d failed" % failed))
     return 1 if failed else 0
 

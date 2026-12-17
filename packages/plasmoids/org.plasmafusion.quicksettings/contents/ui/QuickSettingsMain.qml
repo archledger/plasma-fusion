@@ -75,166 +75,231 @@ ColumnLayout {
     }
 
     // ---------------------------------------------------------------- header row
-    RowLayout {
-        id: headerRow
+    ColumnLayout {
+        id: headerSection
         Layout.fillWidth: true
-        Layout.preferredHeight: page.tablet ? Math.max(44, page.metrics.px(34)) : Math.max(34, page.metrics.px(34))
-        spacing: 0
+        spacing: page.metrics.px(4)
 
-        Rectangle {
-            id: batteryChip
-            visible: page.backend.battery.present
-            Layout.preferredHeight: page.tablet ? Math.max(44, page.metrics.px(34)) : page.metrics.px(34)
-            Layout.preferredWidth: chipRow.implicitWidth + page.metrics.px(18)
-            radius: height / 2
-            border.width: 1
-            border.color: page.pal.borderSubtle
-            gradient: Gradient {
-                GradientStop {
-                    position: 0.0
-                    color: chipHover.hovered ? page.pal.buttonHoverTop : page.pal.buttonRestTop
-                    Behavior on color {
-                        enabled: page.pal.motion.animate
-                        ColorAnimation { duration: page.pal.motion.hover }
+        RowLayout {
+            id: headerRow
+            Layout.fillWidth: true
+            Layout.preferredHeight: page.tablet ? Math.max(44, page.metrics.px(34)) : Math.max(34, page.metrics.px(34))
+            spacing: 0
+
+            Rectangle {
+                id: batteryChip
+                objectName: "batteryChip"
+                readonly property string wattsText: typeof page.backend.battery.wattsText === "string"
+                    ? page.backend.battery.wattsText : ""
+                TextMetrics {
+                    id: batteryPercentMetrics
+                    font: batteryPercentLabel.font
+                    text: batteryPercentLabel.text
+                }
+                TextMetrics {
+                    id: batteryWattsMetrics
+                    font: batteryWattsLabel.font
+                    text: batteryChip.wattsText
+                }
+                readonly property real baseChipWidth: page.metrics.px(18) + page.metrics.px(6)
+                    + Math.ceil(batteryPercentMetrics.advanceWidth) + page.metrics.px(18) + 2
+                readonly property real expandedChipWidth: baseChipWidth + page.metrics.px(6)
+                    + Math.ceil(batteryWattsMetrics.advanceWidth) + 2
+                readonly property bool showInlineWatts: wattsText !== ""
+                    && (headerRow.width - headerButtons.implicitWidth - (page.tablet ? 12 : 4)) >= expandedChipWidth + 4
+                visible: page.backend.battery.present
+                Layout.preferredHeight: page.tablet ? Math.max(44, page.metrics.px(34)) : page.metrics.px(34)
+                Layout.preferredWidth: chipRow.implicitWidth + page.metrics.px(18)
+                radius: height / 2
+                border.width: 1
+                border.color: page.pal.borderSubtle
+                gradient: Gradient {
+                    GradientStop {
+                        position: 0.0
+                        color: chipHover.hovered ? page.pal.buttonHoverTop : page.pal.buttonRestTop
+                        Behavior on color {
+                            enabled: page.pal.motion.animate
+                            ColorAnimation { duration: page.pal.motion.hover }
+                        }
+                    }
+                    GradientStop {
+                        position: 1.0
+                        color: chipHover.hovered ? page.pal.buttonHoverBottom : page.pal.buttonRestBottom
+                        Behavior on color {
+                            enabled: page.pal.motion.animate
+                            ColorAnimation { duration: page.pal.motion.hover }
+                        }
                     }
                 }
-                GradientStop {
-                    position: 1.0
-                    color: chipHover.hovered ? page.pal.buttonHoverBottom : page.pal.buttonRestBottom
-                    Behavior on color {
-                        enabled: page.pal.motion.animate
-                        ColorAnimation { duration: page.pal.motion.hover }
+                FusionSpecularRim {
+                    objectName: "battery-chip-rim"
+                    anchors.fill: parent
+                    radius: parent.radius
+                    inset: parent.border.width
+                    color: page.pal.rimColor(page.pal.controlRimAlpha)
+                }
+                Accessible.role: Accessible.Button
+                Accessible.name: i18nc("@action:button %1 battery charge", "Battery %1%, power settings", page.backend.battery.percent)
+                Accessible.description: batteryTelemetryCaption.fullLine
+                Accessible.onPressAction: page.backend.battery.openSettings()
+
+                Row {
+                    id: chipRow
+                    anchors.centerIn: parent
+                    spacing: page.metrics.px(6)
+                    BatteryGlyph {
+                        anchors.verticalCenter: parent.verticalCenter
+                        pal: page.pal
+                        size: page.metrics.px(18)
+                        percent: page.backend.battery.percent
+                        charging: page.backend.battery.charging
+                    }
+                    FText {
+                        id: batteryPercentLabel
+                        anchors.verticalCenter: parent.verticalCenter
+                        pal: page.pal
+                        metrics: page.metrics
+                        text: i18nc("@info battery charge", "%1%", page.backend.battery.percent)
+                        font.weight: Font.ExtraBold
+                        font.features: { "tnum": 1 }
+                    }
+                    FText {
+                        id: batteryWattsLabel
+                        objectName: "battery-chip-watts"
+                        visible: batteryChip.showInlineWatts
+                        anchors.verticalCenter: parent.verticalCenter
+                        pal: page.pal
+                        metrics: page.metrics
+                        text: batteryChip.wattsText
+                        color: page.pal.secondary
+                        px: 11.5
+                        font.weight: Font.Bold
+                        font.features: { "tnum": 1 }
+                    }
+                }
+                HoverHandler {
+                    id: chipHover
+                }
+                TapHandler {
+                    onTapped: page.backend.battery.openSettings()
+                }
+                PlasmaCore.ToolTipArea {
+                    objectName: "battery-chip-tooltip"
+                    anchors.fill: parent
+                    location: PlasmaCore.Types.Floating
+                    textFormat: Text.PlainText
+                    mainText: i18nc("@info:tooltip", "Battery %1%", page.backend.battery.percent)
+                    subText: {
+                        const b = page.backend.battery;
+                        const lines = [];
+                        if (b.charging) {
+                            lines.push(i18nc("@info:tooltip", "Charging"));
+                        } else if (b.full) {
+                            lines.push(i18nc("@info:tooltip", "Fully charged"));
+                        } else if (b.pluggedIn) {
+                            lines.push(i18nc("@info:tooltip", "Plugged in, not charging"));
+                        } else if (b.remainingMsec > 0) {
+                            const minutes = Math.round(b.remainingMsec / 60000);
+                            lines.push(i18nc("@info:tooltip %1 hours %2 minutes", "About %1 h %2 min left",
+                                             Math.floor(minutes / 60), minutes % 60));
+                        }
+                        const telemetry = batteryTelemetryCaption.fullLine.trim();
+                        if (telemetry !== "") {
+                            lines.push(telemetry);
+                        }
+                        return lines.join("\n");
                     }
                 }
             }
-            FusionSpecularRim {
-                objectName: "battery-chip-rim"
-                anchors.fill: parent
-                radius: parent.radius
-                inset: parent.border.width
-                color: page.pal.rimColor(page.pal.controlRimAlpha)
+
+            Item {
+                Layout.fillWidth: true
+                Layout.minimumWidth: batteryChip.visible ? (page.tablet ? 12 : 4) : 0
             }
-            Accessible.role: Accessible.Button
-            Accessible.name: i18nc("@action:button %1 battery charge", "Battery %1%, power settings", page.backend.battery.percent)
-            Accessible.onPressAction: page.backend.battery.openSettings()
 
             Row {
-                id: chipRow
-                anchors.centerIn: parent
-                spacing: page.metrics.px(6)
-                BatteryGlyph {
-                    anchors.verticalCenter: parent.verticalCenter
+                id: headerButtons
+                spacing: page.tablet ? 12 : 5
+
+                IconButton {
+                    id: editButton
+                    objectName: "editTilesButton"
+                    visible: !tabletRow.visible
                     pal: page.pal
-                    size: page.metrics.px(18)
-                    percent: page.backend.battery.percent
-                    charging: page.backend.battery.charging
+                    size: page.tablet ? 44 : 34
+                    hitSize: page.headerHitSize
+                    iconPath: Icons.editTiles
+                    toggleOn: page.editing
+                    text: i18nc("@action:button", "Edit the tiles")
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.checkable: true
+                    Accessible.checked: toggleOn
+                    onClicked: page.setEditing(!page.editing, false)
                 }
-                FText {
-                    anchors.verticalCenter: parent.verticalCenter
+                IconButton {
+                    id: screenshotButton
                     pal: page.pal
-                    metrics: page.metrics
-                    text: i18nc("@info battery charge", "%1%", page.backend.battery.percent)
-                    font.weight: Font.ExtraBold
-                    font.features: { "tnum": 1 }
+                    size: page.tablet ? 44 : 34
+                    hitSize: page.headerHitSize
+                    iconPath: Icons.screenshot
+                    text: i18nc("@action:button", "Take a screenshot")
+                    onClicked: page.backend.session.screenshot()
                 }
-            }
-            HoverHandler {
-                id: chipHover
-            }
-            TapHandler {
-                onTapped: page.backend.battery.openSettings()
-            }
-            PlasmaCore.ToolTipArea {
-                anchors.fill: parent
-                location: PlasmaCore.Types.Floating
-                mainText: i18nc("@info:tooltip", "Battery %1%", page.backend.battery.percent)
-                subText: {
-                    const b = page.backend.battery;
-                    if (b.charging) {
-                        return i18nc("@info:tooltip", "Charging");
-                    }
-                    if (b.full) {
-                        return i18nc("@info:tooltip", "Fully charged");
-                    }
-                    if (b.pluggedIn) {
-                        return i18nc("@info:tooltip", "Plugged in, not charging");
-                    }
-                    if (b.remainingMsec > 0) {
-                        const minutes = Math.round(b.remainingMsec / 60000);
-                        return i18nc("@info:tooltip %1 hours %2 minutes", "About %1 h %2 min left",
-                                     Math.floor(minutes / 60), minutes % 60);
-                    }
-                    return "";
+                IconButton {
+                    objectName: "copyTextButton"
+                    pal: page.pal
+                    size: page.tablet ? 44 : 34
+                    hitSize: page.headerHitSize
+                    iconPath: Icons.copyText
+                    text: i18nc("@action:button", "Copy text from the screen")
+                    onClicked: page.backend.session.copyText()
+                }
+                IconButton {
+                    pal: page.pal
+                    size: page.tablet ? 44 : 34
+                    hitSize: page.headerHitSize
+                    iconPath: Icons.settings
+                    text: i18nc("@action:button", "System Settings")
+                    onClicked: page.backend.session.openSystemSettings()
+                }
+                IconButton {
+                    pal: page.pal
+                    size: page.tablet ? 44 : 34
+                    hitSize: page.headerHitSize
+                    iconPath: Icons.lock
+                    text: i18nc("@action:button", "Lock the screen")
+                    enabled: page.backend.session.canLock
+                    onClicked: page.backend.session.lock()
+                }
+                IconButton {
+                    pal: page.pal
+                    size: page.tablet ? 44 : 34
+                    hitSize: page.headerHitSize
+                    iconPath: Icons.power
+                    text: i18nc("@action:button", "Shut down, restart or log out…")
+                    onClicked: page.backend.session.leave()
                 }
             }
         }
 
-        Item {
+        FText {
+            id: batteryTelemetryCaption
+            objectName: "battery-telemetry-line"
+            readonly property string fullLine: typeof page.backend.battery.telemetryLine === "string"
+                ? page.backend.battery.telemetryLine : ""
+            readonly property string secondaryLine: typeof page.backend.battery.healthAndCyclesLine === "string"
+                ? page.backend.battery.healthAndCyclesLine : ""
+            readonly property string shownText: batteryChip.showInlineWatts ? secondaryLine : fullLine
             Layout.fillWidth: true
-            Layout.minimumWidth: batteryChip.visible ? (page.tablet ? 12 : 4) : 0
-        }
-
-        Row {
-            spacing: page.tablet ? 12 : 5
-
-            IconButton {
-                id: editButton
-                objectName: "editTilesButton"
-                visible: !tabletRow.visible
-                pal: page.pal
-                size: page.tablet ? 44 : 34
-                hitSize: page.headerHitSize
-                iconPath: Icons.editTiles
-                toggleOn: page.editing
-                text: i18nc("@action:button", "Edit the tiles")
-                Accessible.role: Accessible.CheckBox
-                Accessible.checkable: true
-                Accessible.checked: toggleOn
-                onClicked: page.setEditing(!page.editing, false)
-            }
-            IconButton {
-                id: screenshotButton
-                pal: page.pal
-                size: page.tablet ? 44 : 34
-                hitSize: page.headerHitSize
-                iconPath: Icons.screenshot
-                text: i18nc("@action:button", "Take a screenshot")
-                onClicked: page.backend.session.screenshot()
-            }
-            IconButton {
-                objectName: "copyTextButton"
-                pal: page.pal
-                size: page.tablet ? 44 : 34
-                hitSize: page.headerHitSize
-                iconPath: Icons.copyText
-                text: i18nc("@action:button", "Copy text from the screen")
-                onClicked: page.backend.session.copyText()
-            }
-            IconButton {
-                pal: page.pal
-                size: page.tablet ? 44 : 34
-                hitSize: page.headerHitSize
-                iconPath: Icons.settings
-                text: i18nc("@action:button", "System Settings")
-                onClicked: page.backend.session.openSystemSettings()
-            }
-            IconButton {
-                pal: page.pal
-                size: page.tablet ? 44 : 34
-                hitSize: page.headerHitSize
-                iconPath: Icons.lock
-                text: i18nc("@action:button", "Lock the screen")
-                enabled: page.backend.session.canLock
-                onClicked: page.backend.session.lock()
-            }
-            IconButton {
-                pal: page.pal
-                size: page.tablet ? 44 : 34
-                hitSize: page.headerHitSize
-                iconPath: Icons.power
-                text: i18nc("@action:button", "Shut down, restart or log out…")
-                onClicked: page.backend.session.leave()
-            }
+            Layout.leftMargin: page.metrics.px(4)
+            visible: page.backend.battery.present && shownText !== ""
+            pal: page.pal
+            metrics: page.metrics
+            text: shownText
+            color: page.pal.secondary
+            px: 11.5
+            elide: Text.ElideRight
+            font.features: { "tnum": 1 }
         }
     }
 

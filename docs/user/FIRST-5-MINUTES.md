@@ -86,18 +86,23 @@ indicator, audio, and battery) to open Quick Settings.
   voice apps cannot silently degrade them to hands-free audio; or open
   **Accessibility** for **Bedside grayscale**, **High contrast**, **Reduce
   motion**, and **Large text** (`+3 pt`).
-- **Configurable width:** Right-click the Quick Settings pill in the top bar
-  and choose **Configure Plasma Fusion Quick Settings…** to adjust the desktop
-  pop-up width (`popupWidth`) between `356` and `560 px` (default `356 px`;
-  applied across every screen's bar).
+- **Configurable width:** Adjust the desktop pop-up width (`356`–`560 px`,
+  default `356 px`; applied across every screen's bar) either from **System
+  Settings > Appearance & Style > Plasma Fusion > Desktop > Dock and top bar**
+  or by right-clicking the Quick Settings pill and choosing **Configure Plasma
+  Fusion Quick Settings…**.
 - **Captive Portal sign-in:** When Wi-Fi is behind a hotel or cafe sign-in
   page, the Wi-Fi drill-down displays a **Sign in** card (plus **Recheck**).
   Clicking **Sign in** discovers the network's portal URL safely without
   hitting browser HSTS errors; opening Quick Settings never probes the network
   passively.
-- **Battery Charge Limit:** Sets hardware start/stop charge limits on laptops
-  whose kernel driver exposes charge thresholds (prompts via polkit). If TLP
-  manages thresholds on your system, the tile shows TLP's setting read-only.
+- **Battery Telemetry & Persistent Charge Limit:** On laptops, Quick Settings
+  reads live charge/discharge wattage (`W`), battery health (`%`), and cycle
+  count from UPower only while the pop-up is open (zero background polling) and
+  displays them in the header and tooltips. **Charge Limit** sets hardware
+  start/stop charge thresholds (prompts via polkit) and persists them across
+  reboots and suspend/resume automatically while stepping aside whenever TLP
+  manages thresholds.
 
 ### Quick Look (`Space` in Dolphin)
 
@@ -153,7 +158,7 @@ native Plasma screens:
 
 | Configuration surface | How to open | What lives here |
 |---|---|---|
-| **Plasma Fusion KCM (5 tabs)** | System Settings > Appearance & Style > Plasma Fusion (`systemsettings kcm_plasmafusion`) | **Appearance** (Light/Dark/Sunset, accent, glass, high contrast, motion, app icons); **Desktop** (dock, auto-hide bar/island, meters, global menu, launcher, desktop icons/drag); **Windows & Input** (buttons, snap trigger, tablet mode, touchpad gestures); **Power & Session** (lock notifications, 10 % battery saver, indexing); **Backup & Reset** (export/import, restore previous look, reset layout) |
+| **Plasma Fusion KCM (5 tabs)** | System Settings > Appearance & Style > Plasma Fusion (`systemsettings kcm_plasmafusion`) | **Appearance** (Light/Dark/Sunset, accent, glass, high contrast, motion, app icons); **Desktop** (dock, Quick Settings pop-up width, auto-hide bar/island, meters, global menu, launcher, desktop icons/drag); **Windows & Input** (buttons, snap trigger, tablet mode, touchpad gestures); **Power & Session** (lock notifications, 10 % battery saver, indexing); **Backup & Reset** (export/import, restore previous look, reset layout) |
 | **Right-click widget dialogs** | Right-click a widget > Configure… | Launcher search sources (files, tools, windows, opt-in browser tabs) and Quick Keys; Quick Settings `popupWidth` (356–560 px) and start page; Clock Pill date format & menu width policy; Pen `showButton`; Weather location & units; System Meters sensors |
 | **KWin Scripts** | System Settings > Window Management > KWin Scripts | Snap Layouts (`Gap`, `FillOtherHalf`, `PairWindows`, `LegacyWidthCycle`), Attached Dialogs, Window Placement Memory (`RememberSize`, `IgnoreApps`), Dynamic Workspaces (opt-in), Tablet `InternalOutputs` |
 | **In-surface controls** | Directly inside pop-ups | Quick Settings pencil-icon tile editor, Wi-Fi/Bluetooth/Audio/Keep Awake/Charge Limit pages, Pen menu gear settings, Top-bar tiling menu, Alt+Tab workspace tabs |

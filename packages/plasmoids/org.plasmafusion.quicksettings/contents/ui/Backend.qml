@@ -9,6 +9,7 @@ import "components"
 import "components/FusionConfigWrite.js" as ConfigWrite
 import "global"
 import "../code/power.js" as Power
+import "../code/battery.js" as BatteryLogic
 import "../code/dnd.js" as Dnd
 import "../code/keepawake.js" as Timed
 import "../code/notifications.js" as Notif
@@ -110,7 +111,13 @@ Item {
         }
     }
     Loader { id: audioLoader; asynchronous: true; source: "services/Audio.qml" }
-    Loader { id: batteryLoader; asynchronous: true; source: "services/Battery.qml" }
+    Loader { id: batteryLoader; objectName: "batteryLoader"; asynchronous: true; source: "services/Battery.qml" }
+    Binding {
+        target: batteryLoader.item
+        property: "active"
+        value: backend.popupOpen
+        when: batteryLoader.item !== null
+    }
     Loader { id: profilesLoader; asynchronous: true; source: "services/PowerProfiles.qml" }
     Connections {
         target: profilesLoader.item
@@ -727,6 +734,55 @@ Item {
         readonly property bool pluggedIn: s ? s.pluggedIn : false
         readonly property bool full: s ? s.full : false
         readonly property real remainingMsec: s ? s.remainingMsec : 0
+        readonly property real watts: present && s ? s.watts : 0
+        readonly property string wattsDirection: present && s ? s.wattsDirection : ""
+        readonly property bool wattsLive: present && s ? Boolean(s.wattsLive) : false
+        readonly property int healthPercent: present && s ? s.healthPercent : -1
+        readonly property int chargeCycles: present && s ? s.chargeCycles : -1
+        readonly property bool telemetryAvailable: present && s ? s.telemetryAvailable : false
+        readonly property var wattsInfo: wattsLive
+            ? BatteryLogic.wattsDisplay(watts, wattsDirection)
+            : ({ show: false, value: 0, valueText: "", sign: "", direction: "" })
+        readonly property string wattsText: {
+            if (!wattsInfo.show) {
+                return "";
+            }
+            const formatted = Qt.locale().toString(wattsInfo.value, "f", 1);
+            return wattsInfo.direction === "charging"
+                ? i18nc("@info battery charging power in watts, %1 decimal watts", "+%1 W", formatted)
+                : i18nc("@info battery discharging power in watts, %1 decimal watts", "−%1 W", formatted);
+        }
+        readonly property string healthText: healthPercent > 0
+            ? i18nc("@info battery health percentage, %1 integer percent", "Health %1%", healthPercent)
+            : ""
+        readonly property string cyclesText: chargeCycles > 0
+            ? i18ncp("@info battery charge cycle count", "%1 cycle", "%1 cycles", chargeCycles)
+            : ""
+        readonly property string healthAndCyclesLine: {
+            const parts = [];
+            if (healthText !== "") {
+                parts.push(healthText);
+            }
+            if (cyclesText !== "") {
+                parts.push(cyclesText);
+            }
+            return parts.join(" · ");
+        }
+        readonly property string telemetryLine: {
+            const parts = [];
+            if (wattsText !== "") {
+                parts.push(wattsText);
+            }
+            if (healthAndCyclesLine !== "") {
+                parts.push(healthAndCyclesLine);
+            }
+            return parts.join(" · ");
+        }
+        function refreshTelemetry(): void {
+            if (s) {
+                s.refreshTelemetry();
+            }
+        }
         function openSettings() {
             backend.openSettings("kcm_powerdevilprofilesconfig", []);
         }
