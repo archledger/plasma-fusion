@@ -16,19 +16,23 @@ vm.runInThisContext(code, { filename: pathToFileURL(file).href });
 
 const {
     MAX_ACTION_SCAN,
+    isSafeDesktopId,
     toSequence,
     localPathFromUrl,
     hasDedicatedGpuAction,
     desktopAppId,
     shouldShowDedicatedGpu,
+    dedicatedGpuCommand,
 } = globalThis;
 
 assert.strictEqual(MAX_ACTION_SCAN, 256, "MAX_ACTION_SCAN is 256");
+assert.strictEqual(typeof isSafeDesktopId, "function", "defines isSafeDesktopId");
 assert.strictEqual(typeof toSequence, "function", "defines toSequence");
 assert.strictEqual(typeof localPathFromUrl, "function", "defines localPathFromUrl");
 assert.strictEqual(typeof hasDedicatedGpuAction, "function", "defines hasDedicatedGpuAction");
 assert.strictEqual(typeof desktopAppId, "function", "defines desktopAppId");
 assert.strictEqual(typeof shouldShowDedicatedGpu, "function", "defines shouldShowDedicatedGpu");
+assert.strictEqual(typeof dedicatedGpuCommand, "function", "defines dedicatedGpuCommand");
 
 // toSequence(): JS Arrays, Qt 6 QVariantList-like objects, bounds, and invalid inputs.
 const srcArr = [{ actionId: "a" }, { actionId: "b" }];
@@ -270,5 +274,27 @@ assert.strictEqual(shouldShowDedicatedGpu(true, "org.kde.dolphin.desktop", {
     0: { actionId: "custom", text: "Launch on Dedicated GPU" },
     length: 1,
 }), false, "suppressed when QVariantList-like actionList already provides GPU action");
+
+// dedicatedGpuCommand(): safe shell-free launch command with switcherooctl/NVIDIA/Mesa fallback.
+const cmdWithSwitcheroo = dedicatedGpuCommand("org.kde.dolphin.desktop", true);
+assert.ok(cmdWithSwitcheroo.includes("switcherooctl launch kstart --application org.kde.dolphin"),
+    "uses switcherooctl when available");
+assert.ok(cmdWithSwitcheroo.includes("/dev/nvidiactl") && cmdWithSwitcheroo.includes("DRI_PRIME=1"),
+    "falls back to NVIDIA offload or Mesa DRI_PRIME=1");
+assert.ok(!cmdWithSwitcheroo.includes(".desktop"), "passes service basename to kstart --application");
+
+const cmdWithoutSwitcheroo = dedicatedGpuCommand("com.valvesoftware.Steam.desktop", false);
+assert.ok(!cmdWithoutSwitcheroo.includes("switcherooctl"), "skips switcherooctl when disabled");
+assert.ok(cmdWithoutSwitcheroo.includes("kstart --application com.valvesoftware.Steam"),
+    "launches validated service basename");
+assert.ok(cmdWithoutSwitcheroo.includes("/dev/nvidiactl"), "checks NVIDIA control node before GLX vendor override");
+
+for (const badId of [
+    "", null, undefined, "org.kde.dolphin", "../evil.desktop", "a;id.desktop",
+    "a$(id).desktop", "a`id`.desktop", ".hidden.desktop", "a..b.desktop", "a b.desktop",
+]) {
+    assert.strictEqual(dedicatedGpuCommand(badId, true), "", `rejects unsafe appId ${JSON.stringify(badId)}`);
+    assert.strictEqual(dedicatedGpuCommand(badId, false), "", `rejects unsafe appId without switcheroo ${JSON.stringify(badId)}`);
+}
 
 console.log("context-actions: ok");

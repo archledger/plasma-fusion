@@ -6,6 +6,8 @@
 import QtQuick
 import QtQuick.Templates as T
 
+import "../code/commands.js" as Commands
+
 // Search field of the launcher: 50 px pill, 1.5 px accent border while focused, "Meta" hint badge.
 // Heights, paddings and the text follow the user's text size (`metrics`); the border does not.
 FocusScope {
@@ -20,6 +22,7 @@ FocusScope {
     signal navigateTab(bool backwards)
     signal accepted()
     signal escapePressed()
+    signal selectScope(int index)
 
     implicitHeight: metrics.px(50)
 
@@ -93,6 +96,14 @@ FocusScope {
 
         Keys.priority: Keys.BeforeItem
         Keys.onPressed: event => {
+            const scopeIndex = Commands.scopeIndexForKey(event.key, event.modifiers, Qt.ControlModifier, Qt.AltModifier | Qt.MetaModifier);
+            if (scopeIndex >= 0) {
+                if (input.text.length > 0) {
+                    box.selectScope(scopeIndex);
+                    event.accepted = true;
+                }
+                return;
+            }
             switch (event.key) {
             case Qt.Key_Down:
                 box.navigateDown();

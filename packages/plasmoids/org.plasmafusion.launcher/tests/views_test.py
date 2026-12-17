@@ -189,6 +189,9 @@ Window {
         property bool showRecommended: true
         property bool menuOpen: true
         property string searchText: ""
+        property string searchScope: "all"
+        property var parsedQuickKeys: []
+        function runCommand(cmd) {}
         function close() { launcherWin.visible = false }
         function allAppsModel() { return emptyModel }
         function openActionMenu() {}
@@ -683,6 +686,7 @@ import QtQuick
 import QtQuick.Window
 import org.kde.plasma.private.kicker as Kicker
 import "../code/launcher.js" as Launcher
+import "../code/commands.js" as Commands
 
 Window {
     id: win
@@ -706,13 +710,33 @@ Window {
         property var frequentAppsModel: usage.frequentApps
         property var placesModel: usage.places
         property var recentFoldersModel: usage.recentFolders
+        property string searchScope: "all"
+        property bool showSearchFiles: true
+        property bool showSearchTools: true
+        property bool showSearchWindows: true
+        property bool showSearchBrowserTabs: false
+        property var parsedQuickKeys: []
+        property var lastCommand: null
         property var runnerModel: Kicker.RunnerModel {
             mergeResults: true
-            runners: Launcher.searchRunners
+            runners: Commands.runnersForScope(mock.searchScope, {
+                files: mock.showSearchFiles,
+                tools: mock.showSearchTools,
+                windows: mock.showSearchWindows,
+                browserTabs: mock.showSearchBrowserTabs
+            })
             query: mock.searchText
         }
         property string krunnerQuery: ""
         function searchInKRunner(query) { krunnerQuery = query; close(); }
+        function runCommand(cmd) {
+            lastCommand = cmd;
+            if (cmd && cmd.dispatch && cmd.dispatch.kind === "query" && typeof card["setSearchQuery"] === "function") {
+                card["setSearchQuery"](cmd.dispatch.value);
+                return;
+            }
+            close();
+        }
         property var rootModel: QtObject { function modelForRow(i) { return null } }
         property var chips: [
             { key: "all", label: "All", row: -1, view: "home" },
@@ -790,7 +814,57 @@ Window {
         const list = find(card, "searchResults");
         return JSON.stringify({ visible: list.visible, count: list.count, current: list.currentIndex, focus: list.activeFocus,
                                 shown: list.handoffShown, handoff: list.handoffCurrent, query: mock.krunnerQuery,
-                                closed: mock.closed, querying: mock.runnerModel.querying });
+                                closed: mock.closed, querying: mock.runnerModel.querying,
+                                commandCount: list.commandCount !== undefined ? list.commandCount : -1,
+                                commandIndex: list.commandIndex !== undefined ? list.commandIndex : -2,
+                                totalCount: list.totalCount !== undefined ? list.totalCount : -1 });
+    }
+    function scopeState() {
+        const row = find(card, "searchScopeChips");
+        const list = find(card, "searchResults");
+        const chipLabels = [];
+        let selectedLabel = "";
+        if (row) {
+            (function walk(item) {
+                for (const child of item.children) {
+                    if (child.selected !== undefined && child.width > 0) {
+                        chipLabels.push(String(child.text || ""));
+                        if (child.selected) {
+                            selectedLabel = String(child.text || "");
+                        }
+                    }
+                    walk(child);
+                }
+            })(row);
+        }
+        const firstCmd = list && list.commandMatches && list.commandMatches.length > 0 ? list.commandMatches[0] : null;
+        return JSON.stringify({
+            rowExists: row !== null,
+            rowVisible: row ? row.visible : false,
+            chipLabels: chipLabels,
+            selectedLabel: selectedLabel,
+            cardScope: card.searchScope !== undefined ? card.searchScope : "",
+            mockScope: mock.searchScope,
+            searchText: mock.searchText,
+            runners: Array.from(mock.runnerModel.runners || []),
+            commandCount: list && list.commandCount !== undefined ? list.commandCount : -1,
+            commandIndex: list && list.commandIndex !== undefined ? list.commandIndex : -2,
+            firstCommand: firstCmd ? { id: firstCmd.id, title: firstCmd.title, isQuickKey: !!firstCmd.isQuickKey } : null,
+            lastCommand: mock.lastCommand ? {
+                id: mock.lastCommand.id,
+                kind: mock.lastCommand.dispatch ? mock.lastCommand.dispatch.kind : "",
+                value: mock.lastCommand.dispatch ? mock.lastCommand.dispatch.value : "",
+            } : null,
+            closed: mock.closed,
+        });
+    }
+    function setQuickKeys(rawJson) { mock.parsedQuickKeys = Commands.parseQuickKeys(rawJson); }
+    function setBrowserTabs(on) { mock.showSearchBrowserTabs = on; }
+    function clearLastCommand() { mock.lastCommand = null; }
+    function selectSearchScope(index) {
+        if (typeof card["selectSearchScope"] === "function") {
+            card["selectSearchScope"](index);
+        }
     }
     // The card's typed functions, for Python (which passes QVariant arguments).
     function openMode(mode) { card.openMode(mode, ""); }
@@ -1022,6 +1096,137 @@ try:
     QTest.qWait(50)
     check(json.loads(call(win, "results"))["query"] == "zzqxj", "and Enter hands that query over")
 
+    # Launcher 2.0: Search Scope chips (Ctrl+1..Ctrl+5), built-in Quick Actions, Quick Keys,
+    # opt-in browsertabs runner gating, and unified keyboard navigation.
+    call(win, "openMode", "home")
+    QTest.qWait(100)
+    sc0 = json.loads(call(win, "scopeState"))
+    check(sc0["rowExists"] and not sc0["rowVisible"] and sc0["cardScope"] == "all",
+          "scope chips exist and stay hidden until searching (%s)" % sc0)
+    type_text(win, "dark")
+    QTest.qWait(100)
+    sc1 = json.loads(call(win, "scopeState"))
+    check(sc1["rowVisible"] and sc1["chipLabels"] == ["All", "Apps", "Files", "Actions", "Windows"]
+          and sc1["selectedLabel"] == "All" and sc1["commandCount"] >= 1
+          and sc1["firstCommand"] is not None and sc1["firstCommand"]["id"] == "toggle-darkstyle"
+          and sc1["commandIndex"] == 0,
+          "searching 'dark' shows 5 scope chips and pins Toggle Dark Mode at command row 0 (%s)" % sc1)
+    # Bare digits still type into search without changing scope; Ctrl+Alt / Ctrl+Meta chords stay free.
+    QTest.keyClick(win, Qt.Key_3, Qt.ControlModifier | Qt.AltModifier)
+    QTest.qWait(50)
+    check(json.loads(call(win, "scopeState"))["cardScope"] == "all",
+          "Ctrl+Alt+3 does not switch search scope")
+    # Reset query to "dark" and verify bare digit "2" types into search without switching scope.
+    call(win, "openMode", "home")
+    QTest.qWait(50)
+    type_text(win, "dark2")
+    QTest.qWait(50)
+    sc_digit = json.loads(call(win, "scopeState"))
+    check(sc_digit["cardScope"] == "all" and sc_digit["searchText"] == "dark2",
+          "bare digit types into search without switching scope (%s)" % sc_digit)
+    QTest.keyClick(win, Qt.Key_Backspace)
+    QTest.qWait(50)
+    # Ctrl+3 switches to Files scope (hides Quick Actions, narrows runners to files).
+    QTest.keyClick(win, Qt.Key_3, Qt.ControlModifier)
+    QTest.qWait(50)
+    sc_files = json.loads(call(win, "scopeState"))
+    check(sc_files["cardScope"] == "files" and sc_files["mockScope"] == "files"
+          and sc_files["selectedLabel"] == "Files" and sc_files["commandCount"] == 0
+          and "baloosearch" in sc_files["runners"] and "krunner_services" not in sc_files["runners"],
+          "Ctrl+3 switches to Files scope, hides commands, and narrows runners (%s)" % sc_files)
+    # Ctrl+5 switches to Windows scope; browsertabs stays off unless explicitly opted in.
+    QTest.keyClick(win, Qt.Key_5, Qt.ControlModifier)
+    QTest.qWait(50)
+    sc_win = json.loads(call(win, "scopeState"))
+    check(sc_win["cardScope"] == "windows" and sc_win["runners"] == ["windows"],
+          "Ctrl+5 switches to Windows scope without opt-in browsertabs (%s)" % sc_win)
+    call(win, "setBrowserTabs", True)
+    QTest.qWait(50)
+    sc_win_tabs = json.loads(call(win, "scopeState"))
+    check(sc_win_tabs["runners"] == ["windows", "browsertabs"],
+          "enabling searchBrowserTabs adds browsertabs runner to Windows scope (%s)" % sc_win_tabs)
+    call(win, "setBrowserTabs", False)
+    # Ctrl+4 switches to Actions scope and restores Toggle Dark Mode; Enter runs it immediately.
+    QTest.keyClick(win, Qt.Key_4, Qt.ControlModifier)
+    QTest.qWait(50)
+    sc_act = json.loads(call(win, "scopeState"))
+    check(sc_act["cardScope"] == "actions" and sc_act["selectedLabel"] == "Actions"
+          and sc_act["commandCount"] >= 1 and sc_act["commandIndex"] == 0,
+          "Ctrl+4 switches to Actions scope with Toggle Dark Mode selected (%s)" % sc_act)
+    call(win, "clearLastCommand")
+    closed_before = sc_act["closed"]
+    QTest.keyClick(win, Qt.Key_Return)
+    QTest.qWait(50)
+    sc_run = json.loads(call(win, "scopeState"))
+    check(sc_run["lastCommand"] == {"id": "toggle-darkstyle", "kind": "qs", "value": "toggle-darkstyle"}
+          and sc_run["closed"] == closed_before + 1,
+          "Enter in search dispatches Toggle Dark Mode immediately and closes (%s)" % sc_run)
+
+    # Quick Key exact match pinning (1-char or short alias), plus query: Quick Key filling search.
+    call(win, "setQuickKeys", json.dumps([
+        {"key": "cc", "target": "action:open-clipboard", "label": "Clipboard"},
+        {"key": "q", "target": "query:night", "label": "Night query"},
+    ]))
+    call(win, "openMode", "home")
+    QTest.qWait(100)
+    type_text(win, "cc")
+    QTest.qWait(50)
+    sc_qk = json.loads(call(win, "scopeState"))
+    check(sc_qk["firstCommand"] == {"id": "qk:cc", "title": "Clipboard", "isQuickKey": True}
+          and sc_qk["commandIndex"] == 0,
+          "Quick Key 'cc' pins to command row 0 (%s)" % sc_qk)
+    call(win, "clearLastCommand")
+    QTest.keyClick(win, Qt.Key_Return)
+    QTest.qWait(50)
+    sc_qk_run = json.loads(call(win, "scopeState"))
+    check(sc_qk_run["lastCommand"] == {"id": "qk:cc", "kind": "qs", "value": "clipboard"},
+          "Enter launches Quick Key action:open-clipboard (%s)" % sc_qk_run)
+
+    # Query Quick Key expands in place without closing launcher and matches built-in Night Light.
+    call(win, "openMode", "home")
+    QTest.qWait(100)
+    closed_q = json.loads(call(win, "scopeState"))["closed"]
+    type_text(win, "q")
+    QTest.qWait(50)
+    QTest.keyClick(win, Qt.Key_Return)
+    QTest.qWait(50)
+    sc_q = json.loads(call(win, "scopeState"))
+    check(sc_q["searchText"] == "night" and sc_q["closed"] == closed_q
+          and sc_q["firstCommand"] is not None and sc_q["firstCommand"]["id"] == "toggle-nightlight",
+          "query: Quick Key populates search field in place without closing (%s)" % sc_q)
+
+    # Keyboard navigation through command rows into KRunner handoff and Ctrl+1 from results list.
+    call(win, "openMode", "home")
+    QTest.qWait(100)
+    type_text(win, "toggle")
+    QTest.qWait(100)
+    sc_tog = json.loads(call(win, "scopeState"))
+    check(sc_tog["commandCount"] >= 4 and sc_tog["commandIndex"] == 0,
+          "'toggle' matches multiple built-in OS toggles (%s)" % sc_tog)
+    QTest.keyClick(win, Qt.Key_Down)
+    QTest.qWait(50)
+    r_nav = json.loads(call(win, "results"))
+    check(r_nav["focus"] and r_nav["commandIndex"] == 1 and not r_nav["handoff"],
+          "Down from SearchBox moves to second command row when >= 2 commands match (%s)" % r_nav)
+    QTest.keyClick(win, Qt.Key_Up)
+    QTest.qWait(50)
+    check(json.loads(call(win, "results"))["commandIndex"] == 0,
+          "Up moves back to first command row")
+    QTest.keyClick(win, Qt.Key_End)
+    QTest.qWait(50)
+    check(json.loads(call(win, "results"))["handoff"],
+          "End jumps from command rows to KRunner handoff row")
+    QTest.keyClick(win, Qt.Key_Home)
+    QTest.qWait(50)
+    r_home = json.loads(call(win, "results"))
+    check(not r_home["handoff"] and r_home["commandIndex"] == 0,
+          "Home jumps back from handoff row to command row 0 (%s)" % r_home)
+    QTest.keyClick(win, Qt.Key_2, Qt.ControlModifier)
+    QTest.qWait(50)
+    check(json.loads(call(win, "scopeState"))["cardScope"] == "apps",
+          "Ctrl+2 switches search scope even while ResultsList holds focus")
+    call(win, "setQuickKeys", "[]")
+
     # The settings page: the hidden apps by name, one shown again, then all.
     SETTINGS = b"""
 import QtQuick
@@ -1075,6 +1280,13 @@ Window {
     main_qml = (package / "contents/ui/main.qml").read_text()
     check(re.search(r"^    readonly property QtObject configuration: Plasmoid\.configuration$", main_qml, re.M) is not None,
           "main.qml gives Kicker the applet's configuration (appletInterface.configuration)")
+    check("Commands.runnersForScope(" in main_qml and "function runCommand(" in main_qml
+          and "function copyPath(" in main_qml and "function launchOnDiscreteGpu(" in main_qml
+          and "property bool hasDiscreteGpu" in main_qml,
+          "main.qml wires dynamic scope runners, runCommand, copyPath, and hybrid-GPU fallback")
+    tablet_qml = (package / "contents/ui/TabletSheet.qml").read_text()
+    check("searchScope" in tablet_qml and "commandMatches" in tablet_qml and "tabletSearchScopeChips" in tablet_qml,
+          "TabletSheet.qml wires search scope chips and commandMatches")
     with warnings.catch_warnings():
         # PySide6 6.11 marks the constructor deprecated (its parent argument); Kicker needs the type.
         warnings.simplefilter("ignore", DeprecationWarning)

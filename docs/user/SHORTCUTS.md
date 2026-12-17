@@ -45,6 +45,20 @@ same arrow. If you prefer cycling through 1/2, 1/3, and 2/3 widths on
 **System Settings > Window Management > KWin Scripts > Plasma Fusion Snap
 Layouts > Configure**.
 
+## Launcher search & scope keys
+
+Inside the centered Launcher (`Meta+Space` or `Meta`), typing anywhere searches
+immediately across apps, local files, open windows, and 12 built-in offline OS
+Quick Actions (plus any custom **Quick Keys** configured in Launcher Settings):
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+1` .. `Ctrl+5` | Switch search scope while searching: **All** (`1`), **Apps** (`2`), **Files** (`3`), **Actions** (`4`), **Windows** (`5`) |
+| `Enter` | Run the top Quick Key / Quick Action immediately, or launch the highlighted result |
+| `Down` / `Up` / `Home` / `End` / `PageUp` / `PageDown` | Navigate across Quick Actions, KRunner results, and the full-KRunner hand-off row |
+| `Menu` (or right-click) | Open item context menu (`Pin`, `Keep in Dock`, `Copy Path` for local files/folders, `Launch on Dedicated GPU` on multi-GPU systems) |
+| `Esc` | Clear search and reset scope to **All**, return to Home, then close |
+
 ## Quick Settings edit-mode keys
 
 Open Quick Settings (`Meta+A`) and click the **pencil icon** in the header to

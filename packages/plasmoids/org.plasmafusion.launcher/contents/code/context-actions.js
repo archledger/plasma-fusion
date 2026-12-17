@@ -155,3 +155,22 @@ function desktopAppId(favoriteId, url) {
 function shouldShowDedicatedGpu(hasMultipleGpus, appId, existingActions) {
     return hasMultipleGpus === true && isSafeDesktopId(appId) && !hasDedicatedGpuAction(existingActions);
 }
+
+// Builds a safe sh -c command that launches a validated .desktop application on the discrete GPU.
+// Uses switcherooctl when available on the system bus, otherwise NVIDIA PRIME offload when
+// /dev/nvidiactl is present or Mesa DRI_PRIME=1 on AMD/Intel dual-GPU laptops.
+function dedicatedGpuCommand(appId, useSwitcheroo) {
+    if (!isSafeDesktopId(appId)) {
+        return "";
+    }
+    var service = appId.slice(0, -8);
+    var fallback = "if [ -e /dev/nvidiactl ]; then "
+        + "DRI_PRIME=1 __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only "
+        + "kstart --application " + service + "; "
+        + "else DRI_PRIME=1 kstart --application " + service + "; fi";
+    if (useSwitcheroo === true) {
+        return "if command -v switcherooctl >/dev/null 2>&1 && switcherooctl launch kstart --application " + service + "; then "
+            + "exit 0; fi; " + fallback;
+    }
+    return fallback;
+}

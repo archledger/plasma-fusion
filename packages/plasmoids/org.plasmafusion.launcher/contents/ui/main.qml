@@ -8,11 +8,16 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
+import org.kde.plasma.plasma5support as P5Support
 import org.kde.plasma.private.kicker as Kicker
+import org.kde.plasma.private.sessions as Sessions
 import org.kde.plasma.workspace.dbus as DBus
+import org.kde.kcmutils as KCMUtils
 import org.kde.kirigami as Kirigami
 
 import "../code/launcher.js" as Launcher
+import "../code/commands.js" as Commands
+import "../code/context-actions.js" as ContextActions
 
 PlasmoidItem {
     id: root
@@ -62,6 +67,20 @@ PlasmoidItem {
     property string dockEdge: ""
     property rect dockRect: Qt.rect(0, 0, 0, 0)
     property string searchText: ""
+    property string searchScope: "all"
+    readonly property bool showSearchFiles: Plasmoid.configuration.searchFiles
+    readonly property bool showSearchTools: Plasmoid.configuration.searchTools
+    readonly property bool showSearchWindows: Plasmoid.configuration.searchWindows
+    readonly property bool showSearchBrowserTabs: Plasmoid.configuration.searchBrowserTabs
+    readonly property var parsedQuickKeys: Commands.parseQuickKeys(Plasmoid.configuration.quickKeys)
+    readonly property var activeSearchRunners: Commands.runnersForScope(searchScope, {
+        files: showSearchFiles,
+        tools: showSearchTools,
+        windows: showSearchWindows,
+        browserTabs: showSearchBrowserTabs,
+    })
+    property bool hasDiscreteGpu: false
+    property bool hasSwitcheroo: false
     property var chips: fixedChips()
     property double lastClosed: 0
     property int seedAttempts: 0
@@ -97,8 +116,9 @@ PlasmoidItem {
     readonly property Kicker.RunnerModel runnerModel: Kicker.RunnerModel {
         appletInterface: root
         mergeResults: true
-        // No web or network runners (decision 6, S10).
-        runners: Launcher.searchRunners
+        // Local runners filtered by scope and user search preferences (no web/network runners;
+        // browser tabs are opt-in via searchBrowserTabs).
+        runners: root.activeSearchRunners
         favoritesModel: root.favoritesModel
         query: root.searchText
     }
@@ -841,11 +861,211 @@ PlasmoidItem {
 
     // Search timing: the query's first results (the budget is 100 ms).
     property real searchStarted: 0
-    onSearchTextChanged: searchStarted = searchText.length > 0 ? Date.now() : 0
+    onSearchTextChanged: {
+        searchStarted = searchText.length > 0 ? Date.now() : 0;
+        if (searchText.length === 0 && searchScope !== "all") {
+            searchScope = "all";
+        }
+    }
     function noteResults(count: int) {
         if (searchStarted > 0 && count > 0) {
             console.info("launcher: first results for \"" + searchText + "\" after " + (Date.now() - searchStarted) + " ms");
             searchStarted = 0;
+        }
+    }
+
+    // ---- Command palette dispatch, Copy Path, and hybrid-GPU fallback
+    Sessions.SessionManagement {
+        id: sessionManagement
+    }
+
+    readonly property string copyTextFallbackCommand: "sh -c 'for d in \"$HOME/.local/libexec/plasma-fusion\" /usr/local/libexec/plasma-fusion "
+        + "/usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do "
+        + "if [ -x \"$d/plasma-fusion-copytext\" ]; then exec \"$d/plasma-fusion-copytext\"; fi; done; "
+        + "exec spectacle --region' >/dev/null 2>&1 &"
+
+    property int execSerial: 0
+    property var execPending: ({})
+    function runExec(command: string, handler): void {
+        if (!command || command.length === 0) {
+            return;
+        }
+        const name = command + " #" + (++execSerial);
+        execPending[name] = handler || null;
+        execSource.connectSource(name);
+    }
+    P5Support.DataSource {
+        id: execSource
+        engine: "executable"
+        connectedSources: []
+        onNewData: (sourceName, data) => {
+            const cb = root.execPending[sourceName];
+            delete root.execPending[sourceName];
+            disconnectSource(sourceName);
+            if (typeof cb === "function") {
+                cb(Number(data["exit code"]), String(data["stdout"] || ""));
+            }
+        }
+    }
+
+    function detectDiscreteGpu(): void {
+        DBus.SystemBus.asyncCall({
+            "service": "net.hadess.SwitcherooControl",
+            "path": "/net/hadess/SwitcherooControl",
+            "iface": "org.freedesktop.DBus.Properties",
+            "member": "Get",
+            "arguments": [new DBus.string("net.hadess.SwitcherooControl"), new DBus.string("HasDualGpu")],
+            "signature": "(ss)"
+        }, reply => {
+            root.hasSwitcheroo = true;
+            root.hasDiscreteGpu = reply && reply.value === true;
+        }, () => {
+            root.hasSwitcheroo = false;
+            root.runExec("sh -c 'set -- /dev/dri/renderD*; [ \"$#\" -ge 2 ] && [ -e \"$1\" ] && echo 1 || echo 0'",
+                (code, out) => {
+                    root.hasDiscreteGpu = code === 0 && out.trim() === "1";
+                });
+        });
+    }
+
+    function showOsd(icon: string, text: string): void {
+        if (!text || text.length === 0) {
+            return;
+        }
+        DBus.SessionBus.asyncCall({
+            "service": "org.kde.plasmashell",
+            "path": "/org/kde/osdService",
+            "iface": "org.kde.osdService",
+            "member": "showText",
+            "arguments": [new DBus.string(icon || "dialog-information"), new DBus.string(text)],
+            "signature": "(ss)"
+        }, () => {}, () => {});
+    }
+
+    function copyPath(path: string): void {
+        const clean = String(path || "");
+        if (clean.length === 0 || /[\u0000-\u001f\u007f]/.test(clean)) {
+            return;
+        }
+        DBus.SessionBus.asyncCall({
+            "service": "org.kde.klipper",
+            "path": "/klipper",
+            "iface": "org.kde.klipper.klipper",
+            "member": "setClipboardContents",
+            "arguments": [new DBus.string(clean)],
+            "signature": "(s)"
+        }, () => {
+            root.showOsd("edit-copy", i18nc("@info:osd after copying a file path", "Path copied"));
+        }, () => {
+            console.warn("launcher: failed to copy path via Klipper");
+        });
+    }
+
+    function launchOnDiscreteGpu(appId: string): void {
+        const cmd = ContextActions.dedicatedGpuCommand(String(appId || ""), root.hasSwitcheroo);
+        if (cmd.length === 0) {
+            return;
+        }
+        runExec(cmd, null);
+    }
+
+    function sendQuickSettingsRequest(mode: string): void {
+        const safeMode = String(mode || "").replace(/[^a-z0-9-]/g, "");
+        if (safeMode.length === 0) {
+            return;
+        }
+        const payload = safeMode + ":" + Date.now();
+        const script = "panels().forEach(function (p) { p.widgets(\"org.plasmafusion.quicksettings\").forEach(function (w) {"
+            + " w.currentConfigGroup = [\"General\"]; w.writeConfig(\"openRequest\", " + JSON.stringify(payload) + "); }); });";
+        DBus.SessionBus.asyncCall({
+            "service": "org.kde.plasmashell",
+            "path": "/PlasmaShell",
+            "iface": "org.kde.PlasmaShell",
+            "member": "evaluateScript",
+            "arguments": [new DBus.string(script)],
+            "signature": "(s)"
+        }, () => {}, () => {});
+    }
+
+    Timer {
+        id: deferredActionTimer
+        property string kind: ""
+        property string value: ""
+        onTriggered: {
+            const k = kind;
+            const v = value;
+            kind = "";
+            value = "";
+            if (k === "qs") {
+                root.sendQuickSettingsRequest(v);
+            } else if (k === "shortcut") {
+                const comp = v.replace(/[^A-Za-z0-9]/g, "_");
+                DBus.SessionBus.asyncCall({
+                    "service": "org.kde.kglobalaccel",
+                    "path": "/component/" + comp,
+                    "iface": "org.kde.kglobalaccel.Component",
+                    "member": "invokeShortcut",
+                    "arguments": [new DBus.string("_launch")],
+                    "signature": "(s)"
+                }, () => {}, () => {
+                    if (v === "org.plasmafusion.copytext.desktop") {
+                        root.runExec(root.copyTextFallbackCommand, null);
+                    }
+                });
+            } else if (k === "spectacle-region") {
+                DBus.SessionBus.asyncCall({
+                    "service": "org.kde.kglobalaccel",
+                    "path": "/component/org_kde_spectacle_desktop",
+                    "iface": "org.kde.kglobalaccel.Component",
+                    "member": "invokeShortcut",
+                    "arguments": [new DBus.string("RectangularRegionScreenShot")],
+                    "signature": "(s)"
+                }, () => {}, () => {
+                    root.runExec("spectacle --region >/dev/null 2>&1 &", null);
+                });
+            }
+        }
+    }
+
+    function runCommand(cmd): void {
+        if (!cmd || !cmd.dispatch) {
+            return;
+        }
+        const kind = String(cmd.dispatch.kind || "");
+        const value = String(cmd.dispatch.value || "");
+        if (kind === "query") {
+            if (sheetWindow.visible && sheetWindow.sheet && typeof sheetWindow.sheet["setSearchQuery"] === "function") {
+                sheetWindow.sheet["setSearchQuery"](value);
+            } else if (launcherWindow.card && typeof launcherWindow.card["setSearchQuery"] === "function") {
+                launcherWindow.card["setSearchQuery"](value);
+            } else {
+                searchText = value;
+            }
+            return;
+        }
+        close();
+        if (kind === "qs") {
+            if (value === "sheet" || value === "notifications" || value === "clipboard") {
+                deferredActionTimer.kind = "qs";
+                deferredActionTimer.value = value;
+                deferredActionTimer.interval = 80;
+                deferredActionTimer.restart();
+            } else {
+                sendQuickSettingsRequest(value);
+            }
+        } else if (kind === "shortcut" || kind === "spectacle-region") {
+            deferredActionTimer.kind = kind;
+            deferredActionTimer.value = value;
+            deferredActionTimer.interval = 250;
+            deferredActionTimer.restart();
+        } else if (kind === "settings") {
+            KCMUtils.KCMLauncher.openSystemSettings(value);
+        } else if (kind === "lock") {
+            sessionManagement.lock();
+        } else if (kind === "app") {
+            if (ContextActions.isSafeDesktopId(value) && !launchApp(value)) {
+                runExec("kstart --application " + value.slice(0, -8), null);
+            }
         }
     }
 
@@ -947,5 +1167,6 @@ PlasmoidItem {
 
     Component.onCompleted: {
         rootModel.refresh();
+        detectDiscreteGpu();
     }
 }
