@@ -110,6 +110,10 @@ Item {
     property bool wifiDevice: true
     property bool hotspotOn: false
     property bool editing: true
+    property bool nmVpnActive: true
+    property string tsExitId: "ts1"
+    property string vpnActionLog: ""
+    function logVpn(entry: string) { vpnActionLog += (vpnActionLog ? ";" : "") + entry; }
     FusionPalette { id: pal; touch: false }
     FusionMetrics { id: metrics }
     readonly property real textScale: metrics.ts
@@ -187,7 +191,7 @@ Item {
             readonly property string portalError: ""
             readonly property string connectionError: ""
             readonly property int vpnCount: 1
-            readonly property bool vpnActive: true
+            readonly property bool vpnActive: root.nmVpnActive
             readonly property string vpnName: "Firmennetzwerk WireGuard SehrLangerProfilname"
             readonly property var vpnModel: ListModel {
                 ListElement {
@@ -245,6 +249,17 @@ Item {
             function openSettings() {}
             function openCaptivePortal() {}
             function recheckCaptivePortal() {}
+            function disconnectActiveVpn(): bool {
+                if (root.nmVpnActive) {
+                    root.logVpn("nm.disconnect");
+                    return true;
+                }
+                return false;
+            }
+            function quickToggleVpn(): bool {
+                root.logVpn("nm.quickToggle");
+                return true;
+            }
         }
         property QtObject bt: QtObject {
             readonly property bool available: true
@@ -290,19 +305,34 @@ Item {
         property QtObject tailscale: QtObject {
             readonly property bool available: true
             readonly property bool busy: false
-            readonly property string activeExitNodeId: "ts1"
+            readonly property string activeExitNodeId: root.tsExitId
             readonly property string activeExitNodeName: "frankfurt-exit-node-super-long-name"
             readonly property bool needsOperator: true
             readonly property string errorText: ""
             readonly property var exitNodes: [
-                { id: "ts1", name: "frankfurt-exit-node-super-long-name", target: "100.64.0.1", online: true, active: true, location: "Frankfurt am Main, Germany" },
-                { id: "ts2", name: "zurich-office-gateway", target: "100.64.0.2", online: false, active: false, location: "Zurich, Switzerland" }
+                {
+                    id: "ts1",
+                    name: "frankfurt-exit-node-super-long-name",
+                    target: "100.64.0.1",
+                    online: true,
+                    active: true,
+                    location: "Frankfurt am Main, Germany",
+                },
+                {
+                    id: "ts2",
+                    name: "zurich-office-gateway",
+                    target: "100.64.0.2",
+                    online: false,
+                    active: false,
+                    location: "Zurich, Switzerland",
+                }
             ]
             function refresh() {}
-            function selectExitNode(t) {}
+            function selectExitNode(t) { root.logVpn("ts.exit:" + t); }
         }
         property QtObject accessibility: QtObject {
             readonly property bool available: true
+            readonly property bool ready: true
             readonly property bool grayscaleSupported: true
             readonly property bool grayscaleActive: true
             readonly property bool highContrastActive: false
@@ -678,9 +708,43 @@ if a11y_settings and a11y_fonts:
     check(a11y_fonts.mapToItem(fit_a11y, 0, 0).y() > a11y_settings.mapToItem(fit_a11y, 0, a11y_settings.height()).y() - 1,
           "Accessibility footer stacks when width is between 1 and 2 column gaps")
 
+# VPN tile click priority: disconnect active NM VPN first, then active Tailscale exit node
+# BEFORE activating an idle NM VPN profile.
+fit_main.setProperty("editing", False)
+QTest.qWait(40)
+vpn_tile = find(fit_main, "tile-vpn")
+check(vpn_tile is not None, "QuickSettingsMain exposes tile-vpn for click-priority checks")
+if vpn_tile is not None:
+    root.setProperty("nmVpnActive", False)
+    root.setProperty("tsExitId", "ts1")
+    root.setProperty("vpnActionLog", "")
+    QTest.qWait(30)
+    evaluated(vpn_tile, "mainButton.clicked()")
+    QTest.qWait(30)
+    check(root.property("vpnActionLog") == "ts.exit:",
+          f"active Tailscale exit node + idle NM VPN disconnects exit node first (got {root.property('vpnActionLog')!r})")
+
+    root.setProperty("nmVpnActive", False)
+    root.setProperty("tsExitId", "")
+    root.setProperty("vpnActionLog", "")
+    QTest.qWait(30)
+    evaluated(vpn_tile, "mainButton.clicked()")
+    QTest.qWait(30)
+    check(root.property("vpnActionLog") == "nm.quickToggle",
+          f"idle NM VPN with no active exit node activates NM profile (got {root.property('vpnActionLog')!r})")
+
+    root.setProperty("nmVpnActive", True)
+    root.setProperty("tsExitId", "ts1")
+    root.setProperty("vpnActionLog", "")
+    QTest.qWait(30)
+    evaluated(vpn_tile, "mainButton.clicked()")
+    QTest.qWait(30)
+    check(root.property("vpnActionLog") == "nm.disconnect",
+          f"active NM VPN disconnects NM before Tailscale (got {root.property('vpnActionLog')!r})")
+
 view.close()
 del view, root, fit_wifi, fit_bt, fit_main, fit_vpn, fit_a11y, wifi_hidden, wifi_settings, bt_pair, bt_settings, show_pw, power_btn
-del edit_reset, edit_done, vpn_settings, a11y_settings, a11y_fonts
+del edit_reset, edit_done, vpn_settings, a11y_settings, a11y_fonts, vpn_tile
 gc.collect()
 
 # 5. Configurable popupWidth contract: main.xml, main.qml sharedKeys, ConfigGeneral.qml.

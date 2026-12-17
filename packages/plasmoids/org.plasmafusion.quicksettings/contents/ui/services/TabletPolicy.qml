@@ -61,6 +61,10 @@ Item {
     property bool oskInstalled: false
     property bool oskManualOverride: false
     property bool oskPendingActivate: false
+    property bool _oskDesktopProbed: false
+    property bool _oskDbusProbed: false
+    property bool _oskForceActivateSent: false
+    readonly property bool oskReady: _oskDesktopProbed && _oskDbusProbed
     readonly property bool oskCanToggle: oskAvailable || oskInstalled
     readonly property var life: QtObject { property bool alive: true }
     Component.onDestruction: life.alive = false
@@ -84,6 +88,50 @@ Item {
     // ---- Keyboard policy
     property bool inputMethodKnown: false
     property string inputMethod: ""
+    property bool _inputMethodWriting: false
+    property bool _inputMethodDirty: false
+    property string _desiredInputMethod: ""
+    property bool _inputMethodRefreshAfter: false
+
+    function writeInputMethod(want: string, refreshAfter: bool): void {
+        inputMethod = want;
+        _desiredInputMethod = want;
+        _inputMethodRefreshAfter = _inputMethodRefreshAfter || refreshAfter;
+        if (_inputMethodWriting) {
+            _inputMethodDirty = true;
+            return;
+        }
+        _flushInputMethodWrite();
+    }
+
+    function _flushInputMethodWrite(): void {
+        if (!life.alive || !policy) {
+            _inputMethodWriting = false;
+            _inputMethodDirty = false;
+            _inputMethodRefreshAfter = false;
+            return;
+        }
+        const want = _desiredInputMethod;
+        const shouldRefresh = _inputMethodRefreshAfter;
+        _inputMethodWriting = true;
+        _inputMethodDirty = false;
+        _inputMethodRefreshAfter = false;
+        const token = life;
+        run(ConfigWrite.command(["--file", "kwinrc", "--group", "Wayland", "--key", "InputMethod", want]), () => {
+            if (!token.alive || !policy) {
+                return;
+            }
+            policy._inputMethodWriting = false;
+            if (policy._inputMethodDirty) {
+                policy._flushInputMethodWrite();
+                return;
+            }
+            if (shouldRefresh) {
+                policy.refreshOsk();
+            }
+        });
+    }
+
     function wantedInputMethod(): string {
         switch (keyboardPolicy) {
         case "never":
@@ -102,16 +150,17 @@ Item {
         if (want === inputMethod) {
             return;
         }
-        inputMethod = want;
         console.info("quicksettings: keyboard policy " + keyboardPolicy + ", " + (tablet ? "tablet" : "laptop")
                      + ": InputMethod " + (want === "" ? "off" : "plasma-keyboard"));
-        run(ConfigWrite.command(["--file", "kwinrc", "--group", "Wayland", "--key", "InputMethod", want]));
+        writeInputMethod(want, false);
     }
     onKeyboardPolicyChanged: {
-        oskManualOverride = false;
-        oskPendingActivate = false;
-        oskActivateTimer.stop();
-        oskRestoreTimer.stop();
+        if (oskManualOverride || oskPendingActivate) {
+            restoreKeyboardPolicy();
+        } else {
+            oskActivateTimer.stop();
+            oskRestoreTimer.stop();
+        }
         Qt.callLater(applyKeyboard);
     }
     onPostureKnownChanged: {
@@ -232,21 +281,30 @@ Item {
             if (!token.alive || !policy) {
                 return;
             }
+            policy._oskDbusProbed = true;
             const props = reply.value;
             if (props) {
                 const wasVisible = policy.oskVisible;
                 policy.oskAvailable = props.available === true;
                 policy.oskVisible = props.visible === true;
                 policy.oskActive = props.active === true;
-                if (policy.oskPendingActivate && policy.oskAvailable) {
+                if (policy.oskPendingActivate && policy.oskVisible) {
                     policy.oskPendingActivate = false;
+                    policy._oskForceActivateSent = false;
                     oskActivateTimer.stop();
+                } else if (policy.oskPendingActivate && policy.oskAvailable && !policy._oskForceActivateSent) {
+                    policy._oskForceActivateSent = true;
+                    oskActivateTimer.restart();
                     policy.forceActivateOsk();
                 } else if (policy.oskManualOverride && !policy.oskPendingActivate && wasVisible && !policy.oskVisible) {
                     oskRestoreTimer.restart();
                 }
             }
-        }, () => {});
+        }, () => {
+            if (token.alive && policy) {
+                policy._oskDbusProbed = true;
+            }
+        });
     }
     Timer {
         id: oskActivateTimer
@@ -267,17 +325,18 @@ Item {
         }
     }
     function restoreKeyboardPolicy(): void {
+        const hadOverride = oskManualOverride || oskPendingActivate;
         oskManualOverride = false;
         oskPendingActivate = false;
+        _oskForceActivateSent = false;
         oskActivateTimer.stop();
         oskRestoreTimer.stop();
         if (leader && inputMethodKnown && postureKnown) {
             applyKeyboard();
-        } else if (inputMethodKnown && postureKnown) {
+        } else if (hadOverride && postureKnown) {
             const want = wantedInputMethod();
             if (want !== inputMethod) {
-                inputMethod = want;
-                run(ConfigWrite.command(["--file", "kwinrc", "--group", "Wayland", "--key", "InputMethod", want]));
+                writeInputMethod(want, false);
             }
         }
     }
@@ -293,7 +352,11 @@ Item {
             if (token.alive && policy) {
                 policy.refreshOsk();
             }
-        }, () => {});
+        }, () => {
+            if (token.alive && policy && (policy.oskPendingActivate || policy.oskManualOverride)) {
+                policy.restoreKeyboardPolicy();
+            }
+        });
     }
     DBus.SignalWatcher {
         busType: DBus.BusType.Session
@@ -341,6 +404,7 @@ Item {
     function toggleOsk() {
         if (oskVisible) {
             oskPendingActivate = false;
+            _oskForceActivateSent = false;
             oskActivateTimer.stop();
             setOskProperty("active", false);
             if (oskManualOverride) {
@@ -360,17 +424,12 @@ Item {
         if (!oskInstalled || oskDesktop === "") {
             return;
         }
-        const token = life;
         oskRestoreTimer.stop();
         oskManualOverride = true;
         oskPendingActivate = true;
-        inputMethod = oskDesktop;
+        _oskForceActivateSent = false;
         oskActivateTimer.restart();
-        run(ConfigWrite.command(["--file", "kwinrc", "--group", "Wayland", "--key", "InputMethod", oskDesktop]), () => {
-            if (token.alive && policy) {
-                policy.refreshOsk();
-            }
-        });
+        writeInputMethod(oskDesktop, true);
     }
 
     // ---- Gesture lock (TABLET2 G1): plasmafusionrc [Tablet] GestureLock, which the navigation
@@ -438,11 +497,8 @@ Item {
     // Leaving tablet mode while locked: back to the normal rotation, lock kept (so the laptop is
     // landscape and the next tablet session starts in landscape).
     onTabletChanged: {
-        if (tablet) {
-            oskManualOverride = false;
-            oskPendingActivate = false;
-            oskActivateTimer.stop();
-            oskRestoreTimer.stop();
+        if (tablet && (oskManualOverride || oskPendingActivate)) {
+            restoreKeyboardPolicy();
         }
         Qt.callLater(applyKeyboard);
         Qt.callLater(applyPostureSettings);
@@ -523,11 +579,14 @@ Item {
             if (trimmed !== "") {
                 policy.oskDesktop = trimmed;
             }
+            policy._oskDesktopProbed = true;
             run("kreadconfig6 --file kwinrc --group Wayland --key InputMethod", (code, out) => {
                 if (!policy) {
                     return;
                 }
-                policy.inputMethod = out.trim();
+                if (!policy.oskManualOverride && !policy._inputMethodWriting && !policy._inputMethodDirty) {
+                    policy.inputMethod = out.trim();
+                }
                 policy.inputMethodKnown = true;
                 policy.applyKeyboard();
             });

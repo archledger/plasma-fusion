@@ -26,6 +26,12 @@ var DEFAULT_ORDER = [
 // hiddenTiles stays unambiguous when all opt-in tiles are shown, and upgrades never bloat grids).
 var DEFAULT_HIDDEN = ["accessibility", "osk"];
 
+// Tiles whose default-hidden classification can change at runtime (for example, Tablet mode on
+// non-convertibles switches between default-hidden in Automatic and default-shown when forced).
+// Recording explicit show/hide intent in addedTiles/hiddenTiles preserves user choices across
+// policy transitions while keeping static opt-in tiles minimal.
+var DYNAMIC_DEFAULT_HIDDEN = ["tabletmode"];
+
 // A list from the settings as a plain array of strings (a KConfig StringList comes to QML as a
 // sequence, and an empty one may come as an empty string).
 function list(value) {
@@ -181,17 +187,20 @@ function setHidden(hidden, id, hide) {
 }
 
 // Returns `{ hidden, added }` after showing (`visible === true`) or hiding (`visible === false`)
-// tile `id`, keeping `hiddenTiles` and `addedTiles` minimal and free of empty-list ambiguity.
-function setTileVisibility(hidden, added, id, visible, defaultHidden) {
+// tile `id`, keeping `hiddenTiles` and `addedTiles` minimal and free of empty-list ambiguity
+// while preserving explicit show/hide choices for dynamic default-hidden tiles.
+function setTileVisibility(hidden, added, id, visible, defaultHidden, dynamicDefaultHidden) {
     const defaultsOff = defaultHidden !== undefined ? list(defaultHidden) : DEFAULT_HIDDEN;
+    const dynamicOff = dynamicDefaultHidden !== undefined ? list(dynamicDefaultHidden) : DYNAMIC_DEFAULT_HIDDEN;
     const isDefaultOff = defaultsOff.indexOf(id) !== -1;
+    const isDynamic = dynamicOff.indexOf(id) !== -1;
     let nextHidden = list(hidden).filter(h => h !== id);
     let nextAdded = list(added).filter(a => a !== id);
     if (visible) {
-        if (isDefaultOff) {
+        if (isDefaultOff || isDynamic) {
             nextAdded.push(id);
         }
-    } else if (!isDefaultOff) {
+    } else if (!isDefaultOff || isDynamic) {
         nextHidden.push(id);
     }
     return { hidden: nextHidden, added: nextAdded };

@@ -71,10 +71,20 @@ DBusGMainLoop(set_as_default=True)
 bus = dbus.SessionBus()
 DELAY = 400
 class Keyboard(dbus.service.Object):
+    def __init__(self, bus, path):
+        super().__init__(bus, path)
+        self.available = True
+        self.visible = False
+        self.fail_activate = False
+    @dbus.service.method("org.plasmafusion.TestControl", in_signature="bbb")
+    def setState(self, available, visible, fail_activate):
+        self.available = bool(available)
+        self.visible = bool(visible)
+        self.fail_activate = bool(fail_activate)
     @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="s",
                          out_signature="a{sv}", async_callbacks=("ok", "err"))
     def GetAll(self, iface, ok, err):
-        state = {"available": True, "visible": False, "active": False, "enabled": True}
+        state = {"available": self.available, "visible": self.visible, "active": False, "enabled": True}
         GLib.timeout_add(DELAY, lambda: ok(state) and False)
     @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="ssv",
                          async_callbacks=("ok", "err"))
@@ -82,7 +92,10 @@ class Keyboard(dbus.service.Object):
         GLib.timeout_add(DELAY, lambda: ok() and False)
     @dbus.service.method("org.kde.kwin.VirtualKeyboard", async_callbacks=("ok", "err"))
     def forceActivate(self, ok, err):
-        GLib.timeout_add(DELAY, lambda: ok() and False)
+        if self.fail_activate:
+            GLib.timeout_add(DELAY, lambda: err(dbus.DBusException("activation failed")) and False)
+        else:
+            GLib.timeout_add(DELAY, lambda: ok() and False)
 class Effects(dbus.service.Object):
     @dbus.service.method("org.kde.kwin.Effects", in_signature="s", out_signature="b",
                          async_callbacks=("ok", "err"))
@@ -236,6 +249,71 @@ try:
                      [("kwinrc", "Wayland", "InputMethod", "")])
     check(leader.property("oskManualOverride") is False, "dismissing on-demand OSK clears oskManualOverride and restores laptop policy")
     leader.deleteLater()
+    QTest.qWait(100)
+
+    kwin_ctrl = dbus.Interface(bus.get_object("org.kde.KWin", "/VirtualKeyboard"), "org.plasmafusion.TestControl")
+
+    # Nonleader manual override: entering tablet posture with keyboardPolicy="never" OR changing
+    # keyboardPolicy to "never" must restore InputMethod="" rather than leaving it enabled.
+    kwin_ctrl.setState(False, False, False)
+    nonleader = component.createWithInitialProperties({"leader": False, "tablet": False, "keyboardPolicy": "never"})
+    wait_for(lambda: nonleader.property("inputMethodKnown") and nonleader.property("oskReady"),
+             "nonleader did not complete initial keyboard probes")
+    nonleader.setProperty("oskInstalled", True)
+    nonleader.setProperty("oskAvailable", False)
+    written_and_told("nonleader manual OSK override",
+                     lambda: QMetaObject.invokeMethod(nonleader, "toggleOsk"),
+                     [("kwinrc", "Wayland", "InputMethod", osk)])
+    written_and_told("nonleader tablet posture with policy=never restores InputMethod",
+                     lambda: nonleader.setProperty("tablet", True),
+                     [("kwinrc", "Wayland", "InputMethod", "")])
+    check(nonleader.property("oskManualOverride") is False and nonleader.property("oskPendingActivate") is False,
+          "nonleader tablet posture change clears override flags and restores policy")
+
+    nonleader.setProperty("tablet", False)
+    nonleader.setProperty("keyboardPolicy", "tablet")
+    QTest.qWait(50)
+    written_and_told("nonleader manual OSK override before policy change",
+                     lambda: QMetaObject.invokeMethod(nonleader, "toggleOsk"),
+                     [("kwinrc", "Wayland", "InputMethod", osk)])
+    written_and_told("nonleader policy change to never restores InputMethod",
+                     lambda: nonleader.setProperty("keyboardPolicy", "never"),
+                     [("kwinrc", "Wayland", "InputMethod", "")])
+    check(nonleader.property("oskManualOverride") is False,
+          "nonleader keyboardPolicy change clears override and restores InputMethod")
+
+    # forceActivate D-Bus error must immediately restore InputMethod and clear pending state.
+    kwin_ctrl.setState(False, False, True)
+    nonleader.setProperty("oskAvailable", False)
+    nonleader.setProperty("oskVisible", False)
+    written_and_told("manual OSK before forceActivate error",
+                     lambda: QMetaObject.invokeMethod(nonleader, "toggleOsk"),
+                     [("kwinrc", "Wayland", "InputMethod", osk)])
+    kwin_ctrl.setState(True, False, True)
+    written_and_told("forceActivate D-Bus error restores InputMethod",
+                     lambda: QMetaObject.invokeMethod(nonleader, "refreshOsk"),
+                     [("kwinrc", "Wayland", "InputMethod", "")])
+    check(nonleader.property("oskManualOverride") is False and nonleader.property("oskPendingActivate") is False,
+          "forceActivate D-Bus error clears pending/override state and restores InputMethod")
+
+    # Rapid double toggle during startup serializes InputMethod writes so cancellation always wins.
+    kwin_ctrl.setState(False, False, False)
+    nonleader.setProperty("oskAvailable", False)
+    nonleader.setProperty("oskVisible", False)
+
+    def rapid_double_toggle():
+        QMetaObject.invokeMethod(nonleader, "toggleOsk")
+        QMetaObject.invokeMethod(nonleader, "toggleOsk")
+
+    rapid_double_toggle()
+    wait_for(lambda: not nonleader.property("_inputMethodWriting") and not nonleader.property("_inputMethodDirty"),
+             "serialized InputMethod writes did not settle", seconds=10)
+    wait_for(lambda: read("kwinrc", "Wayland", "InputMethod") == "",
+             "rapid double toggle left stale InputMethod=%r" % read("kwinrc", "Wayland", "InputMethod"), seconds=5)
+    check(nonleader.property("oskManualOverride") is False and nonleader.property("oskPendingActivate") is False,
+          "rapid double toggle serializes writes and settles cleanly at InputMethod=''")
+    nonleader.deleteLater()
+    kwin_ctrl.setState(True, False, False)
     QTest.qWait(100)
     # No helper installed (a partial build, the widget installed per user over an older package):
     # kwriteconfig6 --notify gets the same arguments, so the setting is still written.

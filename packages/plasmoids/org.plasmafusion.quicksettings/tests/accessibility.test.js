@@ -20,7 +20,7 @@ const {
     LARGE_TEXT_DELTA_PT,
     MIN_FONT_PT,
     MAX_FONT_PT,
-    LARGE_TEXT_THRESHOLD_PT,
+    INHERITED_FONT_SENTINEL,
     parseKWinGrayscaleState,
     planGrayscaleToggle,
     parseFontPointSize,
@@ -41,7 +41,7 @@ assert.strictEqual(HIGH_CONTRAST_SCHEME, "PlasmaFusionHighContrast");
 assert.strictEqual(LARGE_TEXT_DELTA_PT, 3.0);
 assert.strictEqual(MIN_FONT_PT, 6.0);
 assert.strictEqual(MAX_FONT_PT, 24.0);
-assert.strictEqual(LARGE_TEXT_THRESHOLD_PT, 12.0);
+assert.strictEqual(INHERITED_FONT_SENTINEL, "__inherited__");
 
 // 2. parseKWinGrayscaleState
 assert.deepStrictEqual(
@@ -249,6 +249,33 @@ assert.strictEqual(scaleFontString(MANROPE_975, Infinity), "", "Infinity delta r
     assert.strictEqual(plan.clearSaved, false);
     assert.deepStrictEqual(plan.save, cur);
     assert.deepStrictEqual(plan.write, { font: MANROPE_1275, menuFont: MANROPE_1275, toolBarFont: MANROPE_1275 });
+    assert.deepStrictEqual(plan.deleteKeys, []);
+}
+{
+    // Enabling when General/font is absent (inherited) scales from default UI font but saves
+    // INHERITED_FONT_SENTINEL so disabling deletes the key instead of pinning an explicit font.
+    const cur = { font: "", menuFont: "", toolBarFont: "" };
+    const enablePlan = planLargeTextToggle(true, cur, { font: "", menuFont: "", toolBarFont: "" });
+    assert.strictEqual(enablePlan.action, "enable");
+    assert.deepStrictEqual(enablePlan.save, { font: INHERITED_FONT_SENTINEL, menuFont: "", toolBarFont: "" });
+    assert.deepStrictEqual(enablePlan.write, { font: MANROPE_1275, menuFont: "", toolBarFont: "" });
+    assert.deepStrictEqual(enablePlan.deleteKeys, []);
+    assert.strictEqual(
+        isLargeTextActive(enablePlan.write.font, enablePlan.save.font),
+        true,
+        "enlarged inherited font reports active via sentinel",
+    );
+
+    const disablePlan = planLargeTextToggle(
+        false,
+        { font: MANROPE_1275, menuFont: "", toolBarFont: "" },
+        { font: INHERITED_FONT_SENTINEL, menuFont: "", toolBarFont: "" },
+    );
+    assert.strictEqual(disablePlan.action, "disable");
+    assert.strictEqual(disablePlan.clearSaved, true);
+    assert.deepStrictEqual(disablePlan.write, { font: "", menuFont: "", toolBarFont: "" });
+    assert.deepStrictEqual(disablePlan.deleteKeys, ["font"], "inherited font is restored by deleting the override");
+    assert.strictEqual(isLargeTextActive("", ""), false, "after fresh probe with deleted key, Large text is off");
 }
 {
     // If savedFonts.font is already set, do not clobber saved snapshot.
@@ -264,6 +291,7 @@ assert.strictEqual(scaleFontString(MANROPE_975, Infinity), "", "Infinity delta r
     const plan = planLargeTextToggle(true, { font: "broken", menuFont: "", toolBarFont: "" }, {});
     assert.strictEqual(plan.action, "noop");
     assert.strictEqual(plan.save, null);
+    assert.deepStrictEqual(plan.deleteKeys, []);
 }
 {
     // Disable restores savedFonts verbatim and clears saved keys.
@@ -274,9 +302,10 @@ assert.strictEqual(scaleFontString(MANROPE_975, Infinity), "", "Infinity delta r
     assert.strictEqual(plan.clearSaved, true);
     assert.strictEqual(plan.save, null);
     assert.deepStrictEqual(plan.write, sav);
+    assert.deepStrictEqual(plan.deleteKeys, []);
 }
 {
-    // Disable without savedFonts scales down by -3.0 pt, clamped >= 9.75.
+    // Disable without savedFonts scales down by -3.0 pt, clamped >= 9.75, and stays OFF on a fresh probe.
     const plan15 = planLargeTextToggle(
         false,
         { font: "Manrope,15,-1,5,400,0,0,0,0,0", menuFont: "Manrope,12,-1,5,400,0,0,0,0,0", toolBarFont: "" },
@@ -287,12 +316,31 @@ assert.strictEqual(scaleFontString(MANROPE_975, Infinity), "", "Infinity delta r
     assert.strictEqual(plan15.write.font, "Manrope,12,-1,5,400,0,0,0,0,0");
     assert.strictEqual(plan15.write.menuFont, "Manrope,9.75,-1,5,400,0,0,0,0,0", "12 - 3 = 9 clamped >= 9.75");
     assert.strictEqual(plan15.write.toolBarFont, "");
+    assert.deepStrictEqual(plan15.deleteKeys, []);
+    assert.strictEqual(
+        isLargeTextActive(plan15.write.font, ""),
+        false,
+        "after disabling 15 pt -> 12 pt and clearing saved font, a fresh probe must report Large text OFF",
+    );
+}
+{
+    // User-selected 12 pt baseline is NOT treated as active until Quick Settings enlarges it.
+    const user12 = "Manrope,12,-1,5,400,0,0,0,0,0";
+    assert.strictEqual(isLargeTextActive(user12, ""), false, "user-chosen 12 pt baseline without saved font is OFF");
+    assert.strictEqual(isLargeTextActive(MANROPE_1275, ""), false, "unowned 12.75 pt font without saved font is OFF");
+    const en = planLargeTextToggle(true, { font: user12, menuFont: "", toolBarFont: "" }, { font: "", menuFont: "", toolBarFont: "" });
+    assert.strictEqual(en.write.font, "Manrope,15,-1,5,400,0,0,0,0,0");
+    assert.strictEqual(en.save.font, user12);
+    assert.strictEqual(isLargeTextActive(en.write.font, en.save.font), true, "enlarged 15 pt over 12 pt baseline is ON");
+    const dis = planLargeTextToggle(false, { font: en.write.font, menuFont: "", toolBarFont: "" }, { font: en.save.font, menuFont: "", toolBarFont: "" });
+    assert.strictEqual(dis.write.font, user12, "disabling restores user's 12 pt baseline");
+    assert.strictEqual(isLargeTextActive(dis.write.font, ""), false, "fresh probe after restoring 12 pt baseline is OFF");
 }
 assert.strictEqual(isLargeTextActive(MANROPE_975, ""), false);
-assert.strictEqual(isLargeTextActive(MANROPE_1275, ""), true);
-assert.strictEqual(isLargeTextActive("Manrope,12,-1,5,400,0,0,0,0,0", ""), true);
+assert.strictEqual(isLargeTextActive(MANROPE_1275, MANROPE_975), true);
 assert.strictEqual(isLargeTextActive("Manrope,11.5,-1,5,400,0,0,0,0,0", "Manrope,8.5,-1,5,400,0,0,0,0,0"), true);
 assert.strictEqual(isLargeTextActive("Manrope,8.5,-1,5,400,0,0,0,0,0", "Manrope,8.5,-1,5,400,0,0,0,0,0"), false);
+assert.strictEqual(isLargeTextActive(MANROPE_975, INHERITED_FONT_SENTINEL), false, "manually shrunk font with sentinel is OFF");
 
 // 6. planReduceMotionToggle & isReduceMotionActive
 assert.deepStrictEqual(
@@ -306,14 +354,34 @@ assert.deepStrictEqual(
     "enable preserves non-zero custom AnimationDurationFactor",
 );
 assert.deepStrictEqual(
+    planReduceMotionToggle(true, "0.004", ""),
+    { action: "enable", factor: "0", deleteFactor: false, savePrevious: "0.004", clearPrevious: false },
+    "enable preserves small positive factor 0.004 without rounding to 0",
+);
+assert.deepStrictEqual(
     planReduceMotionToggle(true, "0", "0.5"),
     { action: "enable", factor: "0", deleteFactor: false, savePrevious: "0.5", clearPrevious: false },
     "re-enabling while factor is 0 preserves saved previous factor",
 );
 assert.deepStrictEqual(
+    planReduceMotionToggle(true, "0", "0.004"),
+    { action: "enable", factor: "0", deleteFactor: false, savePrevious: "0.004", clearPrevious: false },
+    "re-enabling while factor is 0 preserves saved 0.004 without rounding",
+);
+assert.deepStrictEqual(
     planReduceMotionToggle(false, "0", "0.5"),
     { action: "disable", factor: "0.5", deleteFactor: false, savePrevious: null, clearPrevious: true },
     "disable restores saved positive factor and clears PreviousAnimationDurationFactor",
+);
+assert.deepStrictEqual(
+    planReduceMotionToggle(false, "0", "0.004"),
+    { action: "disable", factor: "0.004", deleteFactor: false, savePrevious: null, clearPrevious: true },
+    "disable restores saved 0.004 without rounding to 0",
+);
+assert.deepStrictEqual(
+    planReduceMotionToggle(true, ".250", ""),
+    { action: "enable", factor: "0", deleteFactor: false, savePrevious: "0.25", clearPrevious: false },
+    "normalizes leading dot and trailing zeros without precision loss",
 );
 assert.deepStrictEqual(
     planReduceMotionToggle(false, "0", ""),

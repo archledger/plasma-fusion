@@ -123,7 +123,10 @@ Item {
         pal: backend.pal
         metrics: metrics
         // The conditional tiles' conditions are the test's (the private bus has no device).
-        tileConditions: ({ "airplane": false, "vpn": false, "devices": false, "hotspot": false, "chargelimit": false, "tabletmode": false, "accessibility": false, "osk": false })
+        tileConditions: ({
+            "airplane": false, "vpn": false, "devices": false, "hotspot": false,
+            "chargelimit": false, "tabletmode": false, "accessibility": false, "osk": false
+        })
     }
 }
 """

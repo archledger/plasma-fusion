@@ -726,8 +726,8 @@ PlasmoidItem {
         onLockedA2dpDevicesRequested: json => {
             Plasmoid.configuration.lockedA2dpDevices = json;
         }
-        onLastVpnConnectionRequested: path => {
-            Plasmoid.configuration.lastVpnConnection = path;
+        onLastVpnConnectionRequested: uuid => {
+            Plasmoid.configuration.lastVpnConnection = uuid;
         }
         onClipboardSnippetsRequested: json => {
             Plasmoid.configuration.clipboardSnippets = json;

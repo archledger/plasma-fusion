@@ -185,6 +185,7 @@ Item {
     property int portalRecheckCalls: 0
     property bool acceptConnection: true
     property var connectionRequest: []
+    property bool a11yReady: true
     property string extraCalls: ""
     function logExtra(t: string) { root.extraCalls += (root.extraCalls ? "; " : "") + t; }
     function changeNetwork(role: string, value) { backend.net.otherModel.setProperty(0, role, value); }
@@ -297,6 +298,7 @@ Item {
             function selectExitNode(t) { root.logExtra("ts.exit:" + t); }
         }
         property QtObject accessibility: QtObject {
+            readonly property bool ready: root.a11yReady
             readonly property bool grayscaleSupported: true
             readonly property bool grayscaleActive: false
             readonly property bool highContrastActive: false
@@ -347,7 +349,14 @@ Item {
         property QtObject net: QtObject {
             readonly property int vpnCount: 1
             readonly property var vpnModel: ListModel {
-                ListElement { Name: "Work WireGuard"; ConnectionPath: "/c/vpn1"; DevicePath: "/d/wg0"; SpecificPath: "/"; ConnectionState: 4; ConnectionIcon: "network-vpn" }
+                ListElement {
+                    Name: "Work WireGuard"
+                    ConnectionPath: "/c/vpn1"
+                    DevicePath: "/d/wg0"
+                    SpecificPath: "/"
+                    ConnectionState: 4
+                    ConnectionIcon: "network-vpn"
+                }
             }
             function activateVpn(c: string, d: string, s: string) { root.logExtra("activateVpn:" + c); }
             function activate(c: string, d: string, s: string) {}
@@ -692,6 +701,24 @@ touch_assert(root, find(root, "audioPage"), "the Audio page (Applications tab)")
 touch_assert(root, find(root, "devicesPage"), "the Devices page")
 touch_assert(root, find(root, "vpnPage"), "the VPN & Tailscale page")
 touch_assert(root, find(root, "accessibilityPage"), "the Accessibility page")
+a11y_switch_names = (
+    "a11y-grayscale-switch",
+    "a11y-highcontrast-switch",
+    "a11y-reducemotion-switch",
+    "a11y-largetext-switch",
+)
+root.setProperty("a11yReady", False)
+QTest.qWait(50)
+check(
+    all(not find(root, sw).isEnabled() for sw in a11y_switch_names),
+    "Accessibility switches stay disabled before initial state is ready",
+)
+root.setProperty("a11yReady", True)
+QTest.qWait(50)
+check(
+    all(find(root, sw).isEnabled() for sw in a11y_switch_names),
+    "Accessibility switches enable once initial state is ready",
+)
 click(view, find(root, "vpn-nm-row-0"))
 click(view, find(root, "vpn-tailscale-node-0"))
 click(view, find(root, "a11y-grayscale-switch"))
@@ -1033,18 +1060,20 @@ ka_stub.setData(
 )
 a11y_stub = QQmlComponent(engine)
 a11y_stub.setData(
-    b"import QtQuick\\nQtObject {{ property int count: 0; property bool grayscaleSupported: true; "
+    b"import QtQuick\\nQtObject {{ property int count: 0; property bool ready: false; "
+    b"property bool initialized: false; property bool grayscaleSupported: false; "
     b"property bool grayscaleActive: false; property bool highContrastActive: false; "
     b"property bool reduceMotionActive: false; property bool largeTextActive: false; "
     b"property bool busy: false; property bool anyActive: false; "
-    b"function toggleGrayscale() {{ count += 1; }} }}",
+    b"function toggleGrayscale() {{ if (grayscaleSupported) {{ count += 1; }} }} }}",
     QUrl(),
 )
 osk_stub = QQmlComponent(engine)
 osk_stub.setData(
-    b"import QtQuick\\nQtObject {{ property int count: 0; property bool oskCanToggle: true; "
-    b"property bool oskVisible: false; property bool oskPendingActivate: false; "
-    b"function toggleOsk() {{ count += 1; }} }}",
+    b"import QtQuick\\nQtObject {{ property int count: 0; property bool oskReady: false; "
+    b"property bool oskCanToggle: false; property bool oskVisible: false; "
+    b"property bool oskPendingActivate: false; "
+    b"function toggleOsk() {{ if (oskCanToggle) {{ count += 1; }} }} }}",
     QUrl(),
 )
 
@@ -1057,7 +1086,9 @@ dnd_p, _ = QQmlExpression(bctx, backend, "backend.dnd.pendingToggles").evaluate(
 ka_p, _ = QQmlExpression(bctx, backend, "backend.keepAwake.pendingToggles").evaluate()
 a11y_p, _ = QQmlExpression(bctx, backend, "backend.accessibility.pendingToggles").evaluate()
 osk_p, _ = QQmlExpression(bctx, backend, "backend.osk.pendingToggles").evaluate()
-assert dnd_p == 1 and ka_p == 1 and a11y_p == 1 and osk_p == 1, f"expected pendingToggles==1 while loading, got dnd={{dnd_p}} ka={{ka_p}} a11y={{a11y_p}} osk={{osk_p}}"
+assert (dnd_p == 1 and ka_p == 1 and a11y_p == 1 and osk_p == 1), (
+    f"expected pendingToggles==1 while loading, got dnd={{dnd_p}} ka={{ka_p}} a11y={{a11y_p}} osk={{osk_p}}"
+)
 
 notif_loader.setProperty("sourceComponent", dnd_stub)
 ka_loader.setProperty("sourceComponent", ka_stub)
@@ -1073,8 +1104,27 @@ assert (notif_loader.property("item") is not None and ka_loader.property("item")
 assert notif_loader.property("item").property("count") == 1, "queued DND toggle must run once on load"
 assert ka_loader.property("item").property("count") == 1, "queued KeepAwake toggle must run once on load"
 assert ka_loader.property("item").property("lastReason") != "", "queued KeepAwake toggle passes reason"
-assert a11y_loader.property("item").property("count") == 1, "queued Grayscale toggle must run once on load"
-assert tablet_loader.property("item").property("count") == 1, "queued OSK toggle must run once on load"
+
+# Accessibility and OSK must retain pendingToggles until initial probes complete.
+assert a11y_loader.property("item").property("count") == 0, "grayscale toggle must wait for initialized"
+assert tablet_loader.property("item").property("count") == 0, "OSK toggle must wait for oskReady"
+a11y_p_wait, _ = QQmlExpression(bctx, backend, "backend.accessibility.pendingToggles").evaluate()
+osk_p_wait, _ = QQmlExpression(bctx, backend, "backend.osk.pendingToggles").evaluate()
+assert a11y_p_wait == 1 and osk_p_wait == 1, (
+    f"pendingToggles lost before probes finished: a11y={{a11y_p_wait}} osk={{osk_p_wait}}"
+)
+
+# Complete async capability probes; queued toggles must now drain once.
+a11y_item = a11y_loader.property("item")
+a11y_item.setProperty("grayscaleSupported", True)
+a11y_item.setProperty("ready", True)
+a11y_item.setProperty("initialized", True)
+osk_item = tablet_loader.property("item")
+osk_item.setProperty("oskCanToggle", True)
+osk_item.setProperty("oskReady", True)
+QTest.qWait(25)
+assert a11y_item.property("count") == 1, "queued Grayscale toggle must run once after initialized"
+assert osk_item.property("count") == 1, "queued OSK toggle must run once after oskReady"
 dnd_p2, _ = QQmlExpression(bctx, backend, "backend.dnd.pendingToggles").evaluate()
 ka_p2, _ = QQmlExpression(bctx, backend, "backend.keepAwake.pendingToggles").evaluate()
 a11y_p2, _ = QQmlExpression(bctx, backend, "backend.accessibility.pendingToggles").evaluate()
@@ -1088,8 +1138,8 @@ QQmlExpression(bctx, backend, "backend.accessibility.toggle()").evaluate()
 QQmlExpression(bctx, backend, "backend.osk.toggle()").evaluate()
 assert notif_loader.property("item").property("count") == 2, "ready DND toggle runs immediately"
 assert ka_loader.property("item").property("count") == 2, "ready KeepAwake toggle runs immediately"
-assert a11y_loader.property("item").property("count") == 2, "ready Grayscale toggle runs immediately"
-assert tablet_loader.property("item").property("count") == 2, "ready OSK toggle runs immediately"
+assert a11y_item.property("count") == 2, "ready Grayscale toggle runs immediately"
+assert osk_item.property("count") == 2, "ready OSK toggle runs immediately"
 print("BACKEND_TOGGLES_OK")
 """,
         ],
@@ -1114,5 +1164,266 @@ for entry in main_xml_root.iter():
                 open_req_label = child.text
 for mode, _ in toggle_cases:
     check(mode in open_req_label, f"main.xml openRequest label documents {mode}")
+
+# Verify real staged Accessibility.qml against a private-bus KWin /Effects stand-in and scripted Exec:
+# readiness, probe failure propagation, live grayscale toggle & verification, deferred snapshot delete,
+# stale refresh rejection, High contrast save-before-apply, and Large text inherited delete + refreshFonts.
+A11Y_SERVICE_PROBE = r"""
+import os, stat, subprocess, sys, tempfile, time
+from pathlib import Path
+import dbus
+from PySide6.QtCore import QMetaObject, QUrl, Q_ARG
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtTest import QTest
+
+KWIN_EFFECTS = '''
+import dbus, dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+class Effects(dbus.service.Object):
+    def __init__(self, bus, path):
+        super().__init__(bus, path)
+        self.supported = True
+        self.loaded = False
+        self.fail_loaded = False
+        self.allow_load = True
+        self.allow_unload = True
+        self.calls = []
+    @dbus.service.method("org.plasmafusion.EffectsControl", in_signature="bbbbb")
+    def setState(self, supported, loaded, fail_loaded, allow_load, allow_unload):
+        self.supported = bool(supported)
+        self.loaded = bool(loaded)
+        self.fail_loaded = bool(fail_loaded)
+        self.allow_load = bool(allow_load)
+        self.allow_unload = bool(allow_unload)
+    @dbus.service.method("org.plasmafusion.EffectsControl", out_signature="as")
+    def takeCalls(self):
+        out = list(self.calls)
+        self.calls.clear()
+        return out
+    @dbus.service.method("org.kde.kwin.Effects", in_signature="s", out_signature="b")
+    def isEffectSupported(self, name):
+        return self.supported
+    @dbus.service.method("org.kde.kwin.Effects", in_signature="s", out_signature="b")
+    def isEffectLoaded(self, name):
+        if self.fail_loaded:
+            raise dbus.DBusException("isEffectLoaded failed")
+        return self.loaded
+    @dbus.service.method("org.kde.kwin.Effects", in_signature="s", out_signature="b")
+    def loadEffect(self, name):
+        self.calls.append("loadEffect")
+        if self.allow_load:
+            self.loaded = True
+            return True
+        return False
+    @dbus.service.method("org.kde.kwin.Effects", in_signature="s")
+    def reconfigureEffect(self, name):
+        self.calls.append("reconfigureEffect")
+    @dbus.service.method("org.kde.kwin.Effects", in_signature="s", out_signature="b")
+    def unloadEffect(self, name):
+        self.calls.append("unloadEffect")
+        if self.allow_unload:
+            self.loaded = False
+            return True
+        return False
+name = dbus.service.BusName("org.kde.KWin", bus)
+Effects(bus, "/Effects")
+print("ready", flush=True)
+GLib.MainLoop().run()
+'''
+
+a11y_qml = Path(sys.argv[1])
+kwin = subprocess.Popen([sys.executable, "-c", KWIN_EFFECTS], stdout=subprocess.PIPE, text=True)
+try:
+    assert kwin.stdout.readline().strip() == "ready"
+    bus = dbus.SessionBus()
+    ctrl = dbus.Interface(bus.get_object("org.kde.KWin", "/Effects"), "org.plasmafusion.EffectsControl")
+
+    app = QGuiApplication(sys.argv[:1])
+    engine = QQmlEngine()
+    exec_comp = QQmlComponent(engine)
+    exec_comp.setData(b'''
+import QtQuick
+QtObject {
+    property string probeOut: ""
+    property int probeCode: 0
+    property int writeCode: 0
+    property bool holdNextProbe: false
+    property var heldProbeCb: null
+    property var writeCmds: []
+    function clearWrites() { writeCmds = []; }
+    function releaseHeldProbe(code, out) {
+        var cb = heldProbeCb;
+        heldProbeCb = null;
+        if (cb) { cb(code, out); }
+    }
+    function run(cmd, cb) {
+        var isProbe = cmd.indexOf("r() { k=$1;") >= 0;
+        if (isProbe) {
+            if (holdNextProbe) {
+                holdNextProbe = false;
+                heldProbeCb = cb;
+                return;
+            }
+            var c = probeCode, o = probeOut;
+            Qt.callLater(function() { if (cb) cb(c, o); });
+            return;
+        }
+        var next = writeCmds.slice();
+        next.push(cmd);
+        writeCmds = next;
+        var wc = writeCode;
+        Qt.callLater(function() { if (cb) cb(wc, ""); });
+    }
+}
+''', QUrl())
+    mock_exec = exec_comp.create()
+    assert mock_exec is not None, [e.toString() for e in exec_comp.errors()]
+
+    svc_comp = QQmlComponent(engine, QUrl.fromLocalFile(str(a11y_qml)))
+    svc = svc_comp.create()
+    assert svc is not None, [e.toString() for e in svc_comp.errors()]
+
+    def wait_until(pred, msg, secs=4.0):
+        end = time.monotonic() + secs
+        while time.monotonic() < end:
+            QTest.qWait(20)
+            if pred():
+                return
+        raise AssertionError(msg)
+
+    def writes():
+        val = svc.property("exec").property("writeCmds")
+        val = val.toVariant() if hasattr(val, "toVariant") else val
+        return [str(x) for x in (val or [])]
+
+    # 1. Before exec attaches, ready is False; once exec attaches and probes finish, ready is True.
+    assert svc.property("ready") is False
+    mock_exec.setProperty("probeOut", "mode=0\nintensity=1.0\ncolorScheme=PlasmaFusionDark\nanimFactor=1\n")
+    svc.setProperty("exec", mock_exec)
+    wait_until(lambda: svc.property("ready") is True and svc.property("initialized") is True, "service did not become ready")
+    assert svc.property("grayscaleSupported") is True and svc.property("grayscaleActive") is False
+
+    # 2. probeCommand propagates non-zero kreadconfig6 exit status (never silently returns 0).
+    probe_cmd = str(svc.property("probeCommand"))
+    with tempfile.TemporaryDirectory(prefix="pf-a11y-kread-") as shim_dir:
+        shim = Path(shim_dir) / "kreadconfig6"
+        shim.write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
+        shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+        res = subprocess.run(
+            ["sh", "-c", probe_cmd],
+            env=dict(os.environ, PATH=f"{shim_dir}:{os.environ.get('PATH', '')}"),
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 2, f"probeCommand masked kreadconfig6 failure: rc={res.returncode}"
+
+    # 3. Multi-monitor toggleGrayscale() derives target from LIVE KWin state (cached false, live loaded + mode=3 -> turns OFF).
+    ctrl.setState(True, True, False, True, True)
+    ctrl.takeCalls()
+    mock_exec.setProperty("probeOut", "mode=3\nintensity=1.0\n")
+    QMetaObject.invokeMethod(mock_exec, "clearWrites")
+    assert svc.property("grayscaleActive") is False
+    QMetaObject.invokeMethod(svc, "toggleGrayscale")
+    wait_until(lambda: not svc.property("busy") and len(writes()) >= 2, "live toggleGrayscale did not finish")
+    assert "unloadEffect" in [str(c) for c in ctrl.takeCalls()], "stale cached false must still disable live grayscale"
+    assert svc.property("grayscaleActive") is False
+
+    # 4. D-Bus isEffectLoaded error aborts toggle without writing kwinrc or clobbering saved filter.
+    ctrl.setState(True, True, True, True, True)
+    QMetaObject.invokeMethod(mock_exec, "clearWrites")
+    QMetaObject.invokeMethod(svc, "setGrayscale", Q_ARG(bool, True))
+    wait_until(lambda: not svc.property("busy"), "failed isEffectLoaded did not clear busy")
+    assert writes() == [], f"D-Bus error must not perform any writes, got {writes()!r}"
+
+    # 5. Enable fails live verification if loadEffect returns false & effect stays unloaded.
+    ctrl.setState(True, False, False, False, True)
+    ctrl.takeCalls()
+    mock_exec.setProperty("probeOut", "mode=0\nintensity=1.0\n")
+    QMetaObject.invokeMethod(mock_exec, "clearWrites")
+    QMetaObject.invokeMethod(svc, "setGrayscale", Q_ARG(bool, True))
+    wait_until(lambda: not svc.property("busy"), "failed loadEffect verify did not settle")
+    assert svc.property("grayscaleActive") is False, "unloaded effect must never report grayscaleActive=true"
+
+    # 6. Disable keeps PreviousColorBlindness* intact when live unload fails, and deletes only after verified unload.
+    ctrl.setState(True, True, False, True, False)
+    mock_exec.setProperty("probeOut", "mode=3\nintensity=1.0\nprevLoaded=false\nprevMode=1\nprevIntensity=0.8\n")
+    QMetaObject.invokeMethod(mock_exec, "clearWrites")
+    QMetaObject.invokeMethod(svc, "setGrayscale", Q_ARG(bool, False))
+    wait_until(lambda: not svc.property("busy") and len(writes()) >= 1, "failed unload did not finish")
+    assert not any("PreviousColorBlindness" in w and "--delete" in w for w in writes()), (
+        f"saved filter must not be deleted when unload fails: {writes()!r}"
+    )
+    ctrl.setState(True, True, False, True, True)
+    QMetaObject.invokeMethod(mock_exec, "clearWrites")
+    QMetaObject.invokeMethod(svc, "setGrayscale", Q_ARG(bool, False))
+    wait_until(lambda: not svc.property("busy") and len(writes()) >= 2, "verified unload did not clear saved keys")
+    assert any("PreviousColorBlindnessMode" in w and "--delete" in w for w in writes()[1:]), (
+        f"saved filter must be deleted in post-verify phase: {writes()!r}"
+    )
+
+    # 7. Stale refresh completing after a successful write must not overwrite reduceMotionActive.
+    ctrl.setState(True, False, False, True, True)
+    mock_exec.setProperty("probeOut", "animFactor=1\n")
+    mock_exec.setProperty("holdNextProbe", True)
+    QMetaObject.invokeMethod(svc, "refresh")
+    QTest.qWait(30)
+    QMetaObject.invokeMethod(svc, "setReduceMotion", Q_ARG(bool, True))
+    wait_until(lambda: not svc.property("busy") and svc.property("reduceMotionActive") is True, "setReduceMotion(true) failed")
+    QMetaObject.invokeMethod(mock_exec, "releaseHeldProbe", Q_ARG("QVariant", 0), Q_ARG("QVariant", "animFactor=1\n"))
+    QTest.qWait(40)
+    assert svc.property("reduceMotionActive") is True, "stale refresh overwrote successful reduceMotion write"
+
+    # 8. High contrast writes PreviousColorScheme BEFORE plasma-apply-colorscheme on enable, and deletes AFTER on disable.
+    mock_exec.setProperty("probeOut", "colorScheme=PlasmaFusionDark\nlookAndFeel=org.plasmafusion.dark.desktop\n")
+    QMetaObject.invokeMethod(mock_exec, "clearWrites")
+    QMetaObject.invokeMethod(svc, "setHighContrast", Q_ARG(bool, True))
+    wait_until(lambda: not svc.property("busy") and len(writes()) == 1, "setHighContrast(true) failed")
+    hc_en = writes()[0]
+    assert hc_en.index("PreviousColorScheme") < hc_en.index("plasma-apply-colorscheme"), f"wrong enable order: {hc_en}"
+    mock_exec.setProperty("probeOut", "colorScheme=PlasmaFusionHighContrast\nprevColorScheme=PlasmaFusionDark\n")
+    QMetaObject.invokeMethod(mock_exec, "clearWrites")
+    QMetaObject.invokeMethod(svc, "setHighContrast", Q_ARG(bool, False))
+    wait_until(lambda: not svc.property("busy") and len(writes()) == 1, "setHighContrast(false) failed")
+    hc_dis = writes()[0]
+    assert hc_dis.index("plasma-apply-colorscheme") < hc_dis.index("PreviousColorScheme"), f"wrong disable order: {hc_dis}"
+
+    # 9. Large text with inherited (absent) General/font saves __inherited__, emits refreshFonts on enable AND disable,
+    # and deletes General/font on disable instead of writing an explicit font.
+    mock_exec.setProperty("probeOut", "font=\nprevFont=\n")
+    QMetaObject.invokeMethod(mock_exec, "clearWrites")
+    QMetaObject.invokeMethod(svc, "setLargeText", Q_ARG(bool, True))
+    wait_until(lambda: not svc.property("busy") and len(writes()) == 1, "setLargeText(true) failed")
+    lt_en = writes()[0]
+    assert "__inherited__" in lt_en and "Manrope,12.75" in lt_en and "refreshFonts" in lt_en, f"bad enable cmd: {lt_en}"
+    mock_exec.setProperty("probeOut", "font=Manrope,12.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0\nprevFont=__inherited__\n")
+    QMetaObject.invokeMethod(mock_exec, "clearWrites")
+    QMetaObject.invokeMethod(svc, "setLargeText", Q_ARG(bool, False))
+    wait_until(lambda: not svc.property("busy") and len(writes()) == 1, "setLargeText(false) failed")
+    lt_dis = writes()[0]
+    assert "--key" in lt_dis and "'font'" in lt_dis and "'--delete'" in lt_dis, f"must delete inherited font: {lt_dis}"
+    assert "Manrope" not in lt_dis, f"must not pin explicit Manrope when restoring inherited font: {lt_dis}"
+    assert "refreshFonts" in lt_dis, f"disable must emit refreshFonts: {lt_dis}"
+    print("A11Y_SERVICE_OK")
+finally:
+    kwin.terminate()
+    kwin.wait(5)
+"""
+
+a11y_probe = subprocess.run(
+    ["dbus-run-session", "--", sys.executable, "-c", A11Y_SERVICE_PROBE, str(UI / "services/Accessibility.qml")],
+    capture_output=True,
+    text=True,
+    timeout=60,
+    env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QPA_OFFSCREEN_NO_GLX="1", QT_QUICK_BACKEND="software"),
+)
+check(
+    a11y_probe.returncode == 0 and "A11Y_SERVICE_OK" in a11y_probe.stdout,
+    f"real Accessibility.qml service lifecycle, live KWin checks, probe failure, and refreshFonts pass "
+    f"(rc={a11y_probe.returncode}, stderr={a11y_probe.stderr.strip()[-320:]!r})",
+)
 
 print(f"Quick settings pages: {checks} checks, 0 failures")

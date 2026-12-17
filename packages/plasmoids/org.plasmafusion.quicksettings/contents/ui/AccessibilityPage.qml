@@ -119,7 +119,7 @@ ColumnLayout {
             title: i18nc("@option:check", "Bedside grayscale")
             subtitle: i18nc("@info", "Desaturate the screen to monochrome")
             checked: Boolean(page.a11y && page.a11y.grayscaleActive)
-            switchEnabled: Boolean(page.a11y && !page.a11y.busy)
+            switchEnabled: Boolean(page.a11y && page.a11y.ready && !page.a11y.busy)
             switchObjectName: "a11y-grayscale-switch"
             onToggled: on => {
                 if (page.a11y) {
@@ -145,7 +145,7 @@ ColumnLayout {
             title: i18nc("@option:check", "High contrast")
             subtitle: i18nc("@info", "Stronger borders and surface contrast")
             checked: Boolean(page.a11y && page.a11y.highContrastActive)
-            switchEnabled: Boolean(page.a11y && !page.a11y.busy)
+            switchEnabled: Boolean(page.a11y && page.a11y.ready && !page.a11y.busy)
             switchObjectName: "a11y-highcontrast-switch"
             onToggled: on => {
                 if (page.a11y) {
@@ -170,7 +170,7 @@ ColumnLayout {
             title: i18nc("@option:check", "Reduce motion")
             subtitle: i18nc("@info", "Disable window and panel animations")
             checked: Boolean(page.a11y && page.a11y.reduceMotionActive)
-            switchEnabled: Boolean(page.a11y && !page.a11y.busy)
+            switchEnabled: Boolean(page.a11y && page.a11y.ready && !page.a11y.busy)
             switchObjectName: "a11y-reducemotion-switch"
             onToggled: on => {
                 if (page.a11y) {
@@ -195,7 +195,7 @@ ColumnLayout {
             title: i18nc("@option:check", "Large text")
             subtitle: i18nc("@info", "Increase interface font size by 3 pt")
             checked: Boolean(page.a11y && page.a11y.largeTextActive)
-            switchEnabled: Boolean(page.a11y && !page.a11y.busy)
+            switchEnabled: Boolean(page.a11y && page.a11y.ready && !page.a11y.busy)
             switchObjectName: "a11y-largetext-switch"
             onToggled: on => {
                 if (page.a11y) {

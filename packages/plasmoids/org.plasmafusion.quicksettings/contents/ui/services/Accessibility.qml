@@ -34,12 +34,17 @@ Item {
     property bool busy: false
 
     readonly property bool anyActive: grayscaleActive || highContrastActive || reduceMotionActive || largeTextActive
+    readonly property bool ready: exec !== null && _supportProbed && _loadedProbed && _configProbed
+    readonly property bool initialized: exec !== null && _supportProbed && _loadedProbed && (_configProbed || _configProbeFailed)
 
     // Internal cached state from the latest D-Bus and config probes.
     property bool _effectLoaded: false
     property string _kwinMode: ""
     property string _kwinIntensity: ""
+    property bool _supportProbed: false
+    property bool _loadedProbed: false
     property bool _configProbed: false
+    property bool _configProbeFailed: false
     property int _refreshGen: 0
 
     // Independent lifetime token checked in every async D-Bus and exec callback.
@@ -53,24 +58,33 @@ Item {
         ++_refreshGen;
     }
 
-    readonly property string probeCommand: [
-        "printf 'mode=%s\\n' \"$(kreadconfig6 --file kwinrc --group Effect-colorblindnesscorrection --key Mode --default 0)\"",
-        "printf 'intensity=%s\\n' \"$(kreadconfig6 --file kwinrc --group Effect-colorblindnesscorrection --key Intensity --default 1)\"",
-        "printf 'prevLoaded=%s\\n' \"$(kreadconfig6 --file plasmafusionrc --group Accessibility --key PreviousColorBlindnessLoaded)\"",
-        "printf 'prevMode=%s\\n' \"$(kreadconfig6 --file plasmafusionrc --group Accessibility --key PreviousColorBlindnessMode)\"",
-        "printf 'prevIntensity=%s\\n' \"$(kreadconfig6 --file plasmafusionrc --group Accessibility --key PreviousColorBlindnessIntensity)\"",
-        "printf 'colorScheme=%s\\n' \"$(kreadconfig6 --file kdeglobals --group General --key ColorScheme)\"",
-        "printf 'prevColorScheme=%s\\n' \"$(kreadconfig6 --file plasmafusionrc --group Accessibility --key PreviousColorScheme)\"",
-        "printf 'lookAndFeel=%s\\n' \"$(kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage)\"",
-        "printf 'animFactor=%s\\n' \"$(kreadconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor)\"",
-        "printf 'prevAnimFactor=%s\\n' \"$(kreadconfig6 --file plasmafusionrc --group Motion --key PreviousAnimationDurationFactor)\"",
-        "printf 'font=%s\\n' \"$(kreadconfig6 --file kdeglobals --group General --key font)\"",
-        "printf 'menuFont=%s\\n' \"$(kreadconfig6 --file kdeglobals --group General --key menuFont)\"",
-        "printf 'toolBarFont=%s\\n' \"$(kreadconfig6 --file kdeglobals --group General --key toolBarFont)\"",
-        "printf 'prevFont=%s\\n' \"$(kreadconfig6 --file plasmafusionrc --group Accessibility --key PreviousFont)\"",
-        "printf 'prevMenuFont=%s\\n' \"$(kreadconfig6 --file plasmafusionrc --group Accessibility --key PreviousMenuFont)\"",
-        "printf 'prevToolBarFont=%s\\n' \"$(kreadconfig6 --file plasmafusionrc --group Accessibility --key PreviousToolBarFont)\""
-    ].join("; ")
+    // Fail the whole probe on any non-zero kreadconfig6 exit while preserving empty values for
+    // absent optional keys (kreadconfig6 exits 0 with empty stdout when a key is not set).
+    readonly property string probeCommand: "sh -c '"
+        + "r() { k=$1; shift; v=$(kreadconfig6 \"$@\") || exit $?; printf \"%s=%s\\n\" \"$k\" \"$v\"; }; "
+        + "r mode --file kwinrc --group Effect-colorblindnesscorrection --key Mode --default 0; "
+        + "r intensity --file kwinrc --group Effect-colorblindnesscorrection --key Intensity --default 1; "
+        + "r prevLoaded --file plasmafusionrc --group Accessibility --key PreviousColorBlindnessLoaded; "
+        + "r prevMode --file plasmafusionrc --group Accessibility --key PreviousColorBlindnessMode; "
+        + "r prevIntensity --file plasmafusionrc --group Accessibility --key PreviousColorBlindnessIntensity; "
+        + "r colorScheme --file kdeglobals --group General --key ColorScheme; "
+        + "r prevColorScheme --file plasmafusionrc --group Accessibility --key PreviousColorScheme; "
+        + "r lookAndFeel --file kdeglobals --group KDE --key LookAndFeelPackage; "
+        + "r animFactor --file kdeglobals --group KDE --key AnimationDurationFactor; "
+        + "r prevAnimFactor --file plasmafusionrc --group Motion --key PreviousAnimationDurationFactor; "
+        + "r font --file kdeglobals --group General --key font; "
+        + "r menuFont --file kdeglobals --group General --key menuFont; "
+        + "r toolBarFont --file kdeglobals --group General --key toolBarFont; "
+        + "r prevFont --file plasmafusionrc --group Accessibility --key PreviousFont; "
+        + "r prevMenuFont --file plasmafusionrc --group Accessibility --key PreviousMenuFont; "
+        + "r prevToolBarFont --file plasmafusionrc --group Accessibility --key PreviousToolBarFont'"
+
+    // Notify running non-sandboxed KDE applications (KFontSettingsData) to reload kdeglobals fonts.
+    readonly property string refreshFontsCommand:
+        "(busctl --user emit /KDEPlatformTheme org.kde.KDEPlatformTheme refreshFonts >/dev/null 2>&1 "
+        + "|| dbus-send --session --type=signal /KDEPlatformTheme org.kde.KDEPlatformTheme.refreshFonts >/dev/null 2>&1 "
+        + "|| gdbus emit --session --object-path /KDEPlatformTheme --signal org.kde.KDEPlatformTheme.refreshFonts >/dev/null 2>&1 "
+        + "|| true)"
 
     function quote(value: string): string {
         return "'" + String(value).replace(/'/g, "'\\''") + "'";
@@ -148,6 +162,7 @@ Item {
         highContrastActive = probe.colorScheme === A11y.HIGH_CONTRAST_SCHEME;
         reduceMotionActive = A11y.isReduceMotionActive(probe.animFactor);
         largeTextActive = A11y.isLargeTextActive(probe.currentFonts.font, probe.savedFonts.font);
+        _configProbeFailed = false;
         _configProbed = true;
     }
 
@@ -161,16 +176,22 @@ Item {
                 return;
             }
             service.grayscaleSupported = ok && val === true;
+            service._supportProbed = true;
         });
         kwinEffectCall("isEffectLoaded", (ok, val) => {
             if (gen !== service._refreshGen) {
                 return;
             }
             service._effectLoaded = ok && val === true;
+            service._loadedProbed = true;
             service._syncGrayscaleActive();
         });
         run(probeCommand, (code, out) => {
-            if (gen !== service._refreshGen || code !== 0) {
+            if (gen !== service._refreshGen) {
+                return;
+            }
+            if (code !== 0) {
+                service._configProbeFailed = true;
                 return;
             }
             service._applyProbe(A11y.parseProbeOutput(out));
@@ -184,7 +205,7 @@ Item {
     }
 
     onExecChanged: {
-        if (exec && !_configProbed) {
+        if (exec && !initialized) {
             refresh();
         }
     }
@@ -192,16 +213,24 @@ Item {
     Component.onCompleted: refresh()
 
     function toggleGrayscale(): void {
-        setGrayscale(!grayscaleActive);
+        _applyGrayscale(true, false);
     }
 
     function setGrayscale(on: bool): void {
-        if (!life.alive || busy || (on && !grayscaleSupported) || !exec) {
+        _applyGrayscale(false, on);
+    }
+
+    function _applyGrayscale(isToggle: bool, explicitOn: bool): void {
+        if (!life.alive || busy || (!isToggle && explicitOn && !grayscaleSupported) || !exec) {
             return;
         }
         busy = true;
         kwinEffectCall("isEffectLoaded", (dbusOk, loadedVal) => {
-            const liveLoaded = dbusOk && loadedVal === true;
+            if (!dbusOk) {
+                service.busy = false;
+                return;
+            }
+            const liveLoaded = loadedVal === true;
             const started = service.run(service.probeCommand, (probeCode, out) => {
                 if (probeCode !== 0) {
                     service.busy = false;
@@ -209,17 +238,29 @@ Item {
                 }
                 const probe = A11y.parseProbeOutput(out);
                 const cur = A11y.parseKWinGrayscaleState(liveLoaded, probe.mode, probe.intensity);
+                const targetOn = isToggle ? !cur.grayscaleActive : explicitOn;
+                if (targetOn && !service.grayscaleSupported) {
+                    ++service._refreshGen;
+                    service._effectLoaded = liveLoaded;
+                    service._kwinMode = probe.mode;
+                    service._kwinIntensity = probe.intensity;
+                    service.grayscaleActive = cur.grayscaleActive;
+                    service.busy = false;
+                    return;
+                }
                 const plan = A11y.planGrayscaleToggle(
-                    on,
+                    targetOn,
                     { loaded: liveLoaded, mode: cur.mode, intensity: cur.intensity },
                     probe.savedGrayscale
                 );
-                const writes = on
+                // Save PreviousColorBlindness* before writing kwinrc on enable; on disable keep
+                // the saved filter intact until live KWin restoration is verified.
+                const preWrites = targetOn
                     ? plan.stateWrites.concat(plan.kwinWrites)
-                    : plan.kwinWrites.concat(plan.stateWrites);
+                    : plan.kwinWrites;
                 const cmds = [];
-                for (let i = 0; i < writes.length; ++i) {
-                    cmds.push(ConfigWrite.command(writes[i]));
+                for (let i = 0; i < preWrites.length; ++i) {
+                    cmds.push(ConfigWrite.command(preWrites[i]));
                 }
                 const writeStarted = service.run(cmds.join(" && "), writeCode => {
                     if (writeCode !== 0) {
@@ -228,15 +269,47 @@ Item {
                         return;
                     }
                     service.runDbusChain(plan.dbusCalls, 0, chainOk => {
-                        service.busy = false;
-                        if (chainOk) {
-                            service._effectLoaded = plan.pluginEnabled;
-                            service._kwinMode = plan.targetMode >= 0 ? String(plan.targetMode) : service._kwinMode;
-                            service.grayscaleActive = on;
-                            console.info("quicksettings: bedside grayscale " + (on ? "on" : "off"));
-                        } else {
+                        if (!chainOk) {
+                            service.busy = false;
                             service.refresh();
+                            return;
                         }
+                        service.kwinEffectCall("isEffectLoaded", (verifyOk, verifyLoaded) => {
+                            const loadedNow = verifyOk && verifyLoaded === true;
+                            if (!verifyOk || loadedNow !== plan.pluginEnabled) {
+                                service.busy = false;
+                                service.refresh();
+                                return;
+                            }
+                            const finish = () => {
+                                ++service._refreshGen;
+                                service._effectLoaded = loadedNow;
+                                service._kwinMode = plan.targetMode >= 0 ? String(plan.targetMode) : service._kwinMode;
+                                service._kwinIntensity = A11y.formatIntensity(plan.targetIntensity);
+                                service.grayscaleActive = targetOn;
+                                service.busy = false;
+                                console.info("quicksettings: bedside grayscale " + (targetOn ? "on" : "off"));
+                            };
+                            if (!targetOn && plan.clearSaved && plan.stateWrites.length > 0) {
+                                const clearCmds = [];
+                                for (let j = 0; j < plan.stateWrites.length; ++j) {
+                                    clearCmds.push(ConfigWrite.command(plan.stateWrites[j]));
+                                }
+                                const clearStarted = service.run(clearCmds.join(" && "), clearCode => {
+                                    if (clearCode === 0) {
+                                        finish();
+                                    } else {
+                                        service.busy = false;
+                                        service.refresh();
+                                    }
+                                });
+                                if (!clearStarted) {
+                                    service.busy = false;
+                                }
+                            } else {
+                                finish();
+                            }
+                        });
                     });
                 });
                 if (!writeStarted) {
@@ -266,13 +339,15 @@ Item {
             const probe = A11y.parseProbeOutput(out);
             const darkLnf = A11y.isDarkLookAndFeel(probe.lookAndFeel);
             const plan = A11y.planHighContrastToggle(on, probe.colorScheme, probe.prevColorScheme, darkLnf);
-            const cmds = ["plasma-apply-colorscheme " + service.quote(plan.targetScheme)];
+            const cmds = [];
             if (plan.savePrevious) {
                 cmds.push(ConfigWrite.command([
                     "--file", "plasmafusionrc", "--group", "Accessibility",
                     "--key", "PreviousColorScheme", plan.savePrevious
                 ]));
-            } else if (plan.clearPrevious) {
+            }
+            cmds.push("plasma-apply-colorscheme " + service.quote(plan.targetScheme));
+            if (plan.clearPrevious) {
                 cmds.push(ConfigWrite.command([
                     "--file", "plasmafusionrc", "--group", "Accessibility",
                     "--key", "PreviousColorScheme", "--delete"
@@ -284,6 +359,7 @@ Item {
             const writeStarted = service.run(cmds.join(" && "), writeCode => {
                 service.busy = false;
                 if (writeCode === 0) {
+                    ++service._refreshGen;
                     service.highContrastActive = on;
                     console.info("quicksettings: high contrast " + (on ? "on" : "off"));
                 } else {
@@ -342,6 +418,7 @@ Item {
             const writeStarted = service.run(cmds.join(" && "), writeCode => {
                 service.busy = false;
                 if (writeCode === 0) {
+                    ++service._refreshGen;
                     service.reduceMotionActive = on;
                     console.info("quicksettings: reduce motion " + (on ? "on" : "off"));
                 } else {
@@ -374,19 +451,18 @@ Item {
             const probe = A11y.parseProbeOutput(out);
             const currentlyActive = A11y.isLargeTextActive(probe.currentFonts.font, probe.savedFonts.font);
             if (on && currentlyActive) {
+                ++service._refreshGen;
                 service.largeTextActive = true;
                 service.busy = false;
                 return;
             }
             if (!on && !currentlyActive && probe.savedFonts.font === "") {
+                ++service._refreshGen;
                 service.largeTextActive = false;
                 service.busy = false;
                 return;
             }
-            const curFonts = (on && probe.currentFonts.font === "")
-                ? { font: A11y.DEFAULT_UI_FONT, menuFont: probe.currentFonts.menuFont, toolBarFont: probe.currentFonts.toolBarFont }
-                : probe.currentFonts;
-            const plan = A11y.planLargeTextToggle(on, curFonts, probe.savedFonts);
+            const plan = A11y.planLargeTextToggle(on, probe.currentFonts, probe.savedFonts);
             if (plan.action === "noop") {
                 service.busy = false;
                 return;
@@ -413,13 +489,22 @@ Item {
                 }
             }
             const fontKeys = ["font", "menuFont", "toolBarFont"];
+            const deleteKeys = plan.deleteKeys || [];
+            let wroteFonts = false;
             for (let i = 0; i < fontKeys.length; ++i) {
                 const k = fontKeys[i];
-                if (plan.write[k]) {
+                if (deleteKeys.indexOf(k) >= 0) {
+                    cmds.push(ConfigWrite.command([
+                        "--file", "kdeglobals", "--group", "General",
+                        "--key", k, "--delete"
+                    ]));
+                    wroteFonts = true;
+                } else if (plan.write[k]) {
                     cmds.push(ConfigWrite.command([
                         "--file", "kdeglobals", "--group", "General",
                         "--key", k, plan.write[k]
                     ]));
+                    wroteFonts = true;
                 }
             }
             if (plan.clearSaved) {
@@ -440,9 +525,13 @@ Item {
                 service.busy = false;
                 return;
             }
+            if (wroteFonts) {
+                cmds.push(service.refreshFontsCommand);
+            }
             const writeStarted = service.run(cmds.join(" && "), writeCode => {
                 service.busy = false;
                 if (writeCode === 0) {
+                    ++service._refreshGen;
                     service.largeTextActive = on;
                     console.info("quicksettings: large text " + (on ? "on" : "off"));
                 } else {

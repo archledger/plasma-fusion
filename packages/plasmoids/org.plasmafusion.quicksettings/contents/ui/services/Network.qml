@@ -168,20 +168,56 @@ Item {
     function scan() {
         handler.requestScan();
     }
-    signal vpnActivated(string connectionPath)
+    signal vpnActivated(string connectionUuid)
 
     function activate(connectionPath: string, devicePath: string, specificPath: string) {
         connectionError = "";
         handler.activateConnection(connectionPath, devicePath, specificPath);
     }
+    function vpnUuidForConnectionPath(connectionPath: string): string {
+        if (connectionPath === "") {
+            return "";
+        }
+        const count = appletModel.rowCount();
+        for (let row = 0; row < count; ++row) {
+            const index = appletModel.index(row, 0);
+            if (!isVpnIndex(appletModel, index)) {
+                continue;
+            }
+            if (String(appletModel.data(index, connectionPathRole) || "") === connectionPath) {
+                return String(appletModel.data(index, uuidRole) || "");
+            }
+        }
+        return "";
+    }
     function activateVpn(connectionPath: string, devicePath: string, specificPath: string): void {
-        if (connectionPath !== "") {
-            vpnActivated(connectionPath);
+        const uuid = vpnUuidForConnectionPath(connectionPath);
+        if (uuid !== "") {
+            vpnActivated(uuid);
         }
         activate(connectionPath, devicePath, specificPath);
     }
-    function quickToggleVpn(preferredPath: string): bool {
-        let active = null;
+    function disconnectActiveVpn(): bool {
+        const count = appletModel.rowCount();
+        for (let row = 0; row < count; ++row) {
+            const index = appletModel.index(row, 0);
+            if (!isVpnIndex(appletModel, index)) {
+                continue;
+            }
+            const state = appletModel.data(index, stateRole);
+            if (state === PlasmaNM.Enums.Activated || state === PlasmaNM.Enums.Activating) {
+                const connPath = String(appletModel.data(index, connectionPathRole) || "");
+                const devPath = String(appletModel.data(index, devicePathRole) || "");
+                deactivate(connPath, devPath);
+                return true;
+            }
+        }
+        return false;
+    }
+    function quickToggleVpn(preferredUuid: string): bool {
+        if (disconnectActiveVpn()) {
+            return true;
+        }
         let preferred = null;
         let fallback = null;
         const count = appletModel.rowCount();
@@ -194,22 +230,16 @@ Item {
             const connPath = String(appletModel.data(index, connectionPathRole) || "");
             const devPath = String(appletModel.data(index, devicePathRole) || "");
             const specPath = String(appletModel.data(index, specificPathRole) || "");
+            const uuid = String(appletModel.data(index, uuidRole) || "");
             const entry = { connectionPath: connPath, devicePath: devPath, specificPath: specPath };
-            if ((state === PlasmaNM.Enums.Activated || state === PlasmaNM.Enums.Activating) && !active) {
-                active = entry;
-            }
             if (state !== PlasmaNM.Enums.Deactivating) {
-                if (preferredPath !== "" && connPath === preferredPath && !preferred) {
+                if (preferredUuid !== "" && uuid !== "" && uuid === preferredUuid && !preferred) {
                     preferred = entry;
                 }
                 if (!fallback) {
                     fallback = entry;
                 }
             }
-        }
-        if (active) {
-            deactivate(active.connectionPath, active.devicePath);
-            return true;
         }
         const target = preferred || fallback;
         if (target) {
@@ -350,6 +380,7 @@ Item {
     readonly property int connectionPathRole: appletModel.KItemModels.KRoleNames.role("ConnectionPath")
     readonly property int devicePathRole: appletModel.KItemModels.KRoleNames.role("DevicePath")
     readonly property int specificPathRole: appletModel.KItemModels.KRoleNames.role("SpecificPath")
+    readonly property int uuidRole: appletModel.KItemModels.KRoleNames.role("Uuid")
 
     // Verified NetworkManager DeviceType per active Wired-typed DevicePath (1 = Ethernet).
     property var deviceTypeCache: ({})

@@ -102,7 +102,7 @@
       <default></default>
     </entry>
     <entry name="lastVpnConnection" type="String">
-      <label>NetworkManager connection path of the last VPN or WireGuard profile activated from Quick Settings, used by the VPN tile quick-toggle. Shared across every quick settings widget.</label>
+      <label>NetworkManager connection UUID of the last VPN or WireGuard profile activated from Quick Settings, used by the VPN tile quick-toggle. Shared across every quick settings widget.</label>
       <default></default>
     </entry>
     <entry name="clipboardSnippets" type="String">

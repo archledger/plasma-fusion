@@ -38,9 +38,9 @@ Item {
     // Bluetooth MAC addresses locked to A2DP (JSON array, contents/code/bluetooth-audio.js).
     property string lockedA2dpDevices: ""
     signal lockedA2dpDevicesRequested(string json)
-    // Connection path of the last VPN/WireGuard activated from Quick Settings.
+    // Connection UUID of the last VPN/WireGuard activated from Quick Settings.
     property string lastVpnConnection: ""
-    signal lastVpnConnectionRequested(string path)
+    signal lastVpnConnectionRequested(string uuid)
     // Local clipboard snippets stored as JSON (contents/code/snippets.js; the widget's settings).
     property string clipboardSnippets: ""
     signal clipboardSnippetsRequested(string json)
@@ -105,8 +105,8 @@ Item {
     Loader { id: netLoader; asynchronous: true; source: "services/Network.qml" }
     Connections {
         target: netLoader.item
-        function onVpnActivated(connectionPath: string) {
-            backend.lastVpnConnectionRequested(connectionPath);
+        function onVpnActivated(connectionUuid: string) {
+            backend.lastVpnConnectionRequested(connectionUuid);
         }
     }
     Loader { id: audioLoader; asynchronous: true; source: "services/Audio.qml" }
@@ -180,6 +180,9 @@ Item {
         asynchronous: true
         source: "services/Exec.qml"
         onStatusChanged: {
+            if (status === Loader.Error) {
+                backend.accessibility.pendingToggles = 0;
+            }
             if (backend.pendingStripFormatting && status !== Loader.Loading) {
                 backend.pendingStripFormatting = false;
                 Qt.callLater(() => backend.clipboard.stripFormatting());
@@ -646,6 +649,9 @@ Item {
             if (s) {
                 s.activateVpn(connectionPath, devicePath, specificPath);
             }
+        }
+        function disconnectActiveVpn(): bool {
+            return s ? s.disconnectActiveVpn() : false;
         }
         function quickToggleVpn(): bool {
             return s ? s.quickToggleVpn(backend.lastVpnConnection) : false;
@@ -1594,6 +1600,8 @@ Item {
     readonly property var accessibility: QtObject {
         readonly property var s: a11yLoader.item
         readonly property bool available: !!s
+        readonly property bool ready: s ? (s.ready !== undefined ? Boolean(s.ready) : true) : false
+        readonly property bool initialized: s ? (s.initialized !== undefined ? Boolean(s.initialized) : true) : false
         readonly property bool grayscaleSupported: s ? s.grayscaleSupported : false
         readonly property bool grayscaleActive: s ? s.grayscaleActive : false
         readonly property bool highContrastActive: s ? s.highContrastActive : false
@@ -1624,22 +1632,35 @@ Item {
             return i18nc("@info:status Accessibility", "Off");
         }
         property int pendingToggles: 0
-        onSChanged: {
-            if (s && pendingToggles > 0) {
-                const count = pendingToggles;
-                pendingToggles = 0;
-                for (let i = 0; i < count; ++i) {
-                    s.toggleGrayscale();
+        function _drainPendingToggles(): void {
+            while (s && initialized && pendingToggles > 0 && !s.busy) {
+                if (s.grayscaleSupported === false && !s.grayscaleActive) {
+                    pendingToggles = 0;
+                    return;
                 }
+                pendingToggles -= 1;
+                s.toggleGrayscale();
+            }
+        }
+        onSChanged: _drainPendingToggles()
+        onInitializedChanged: _drainPendingToggles()
+        onBusyChanged: {
+            if (!busy) {
+                _drainPendingToggles();
             }
         }
         function toggle(): void {
             toggleGrayscale();
         }
         function toggleGrayscale(): void {
-            if (s) {
-                s.toggleGrayscale();
-            } else if (a11yLoader.active && a11yLoader.status !== Loader.Error) {
+            if (s && initialized) {
+                if (s.busy) {
+                    pendingToggles += 1;
+                } else {
+                    s.toggleGrayscale();
+                }
+            } else if (a11yLoader.active && a11yLoader.status !== Loader.Error
+                       && execLoader.status !== Loader.Error) {
                 pendingToggles += 1;
             }
         }
@@ -1656,6 +1677,7 @@ Item {
     // ------------------------------------------------------------------ on-screen keyboard
     readonly property var osk: QtObject {
         readonly property var s: tabletLoader.item
+        readonly property bool ready: s ? (s.oskReady !== undefined ? Boolean(s.oskReady) : true) : false
         readonly property bool available: s ? s.oskCanToggle : false
         readonly property bool visible: s ? s.oskVisible : false
         readonly property bool pending: s ? s.oskPendingActivate : false
@@ -1672,17 +1694,23 @@ Item {
             return i18nc("@info:status On-screen keyboard", "Off");
         }
         property int pendingToggles: 0
-        onSChanged: {
-            if (s && pendingToggles > 0) {
-                const count = pendingToggles;
-                pendingToggles = 0;
-                for (let i = 0; i < count; ++i) {
-                    s.toggleOsk();
-                }
+        function _drainPendingToggles(): void {
+            if (!s || !ready || pendingToggles <= 0) {
+                return;
+            }
+            const count = pendingToggles;
+            pendingToggles = 0;
+            if (s.oskCanToggle === false) {
+                return;
+            }
+            for (let i = 0; i < count; ++i) {
+                s.toggleOsk();
             }
         }
+        onSChanged: _drainPendingToggles()
+        onReadyChanged: _drainPendingToggles()
         function toggle(): void {
-            if (s) {
+            if (s && ready) {
                 s.toggleOsk();
             } else if (tabletLoader.active && tabletLoader.status !== Loader.Error) {
                 pendingToggles += 1;

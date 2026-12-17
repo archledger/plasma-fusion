@@ -19,9 +19,12 @@ var DEFAULT_LIGHT_SCHEME = "PlasmaFusionLight";
 var LARGE_TEXT_DELTA_PT = 3.0;
 var MIN_FONT_PT = 6.0;
 var MAX_FONT_PT = 24.0;
-var LARGE_TEXT_THRESHOLD_PT = 12.0;
 var DEFAULT_BASE_FONT_PT = 9.75;
 var DEFAULT_UI_FONT = "Manrope,9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0";
+// Sentinel stored in plasmafusionrc [Accessibility] PreviousFont when General/font was absent
+// (inherited from the Plasma default) before Large text enlarged it, so disabling deletes the
+// override instead of pinning an explicit font.
+var INHERITED_FONT_SENTINEL = "__inherited__";
 
 var SAFE_SCHEME_RE = /^[A-Za-z0-9._-]+$/;
 var NUMBER_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
@@ -237,10 +240,14 @@ function isLargeTextActive(currentFont, savedFont) {
     if (curPt <= 0) {
         return false;
     }
-    if (curPt >= LARGE_TEXT_THRESHOLD_PT) {
-        return true;
+    const saved = typeof savedFont === "string" ? savedFont.trim() : "";
+    if (saved === "") {
+        return false;
     }
-    const savedPt = parseFontPointSize(savedFont);
+    if (saved === INHERITED_FONT_SENTINEL) {
+        return curPt >= DEFAULT_BASE_FONT_PT + 1.0;
+    }
+    const savedPt = parseFontPointSize(saved);
     return savedPt > 0 && curPt >= savedPt + 1.0;
 }
 
@@ -251,21 +258,25 @@ function planLargeTextToggle(enable, currentFonts, savedFonts) {
 
     if (enable) {
         const write = { font: "", menuFont: "", toolBarFont: "" };
-        for (let i = 0; i < keys.length; ++i) {
-            const k = keys[i];
-            write[k] = scaleFontString(cur[k], LARGE_TEXT_DELTA_PT);
-        }
+        const rawFont = typeof cur.font === "string" ? cur.font.trim() : "";
+        const fontWasInherited = rawFont === "";
+        const fontBase = fontWasInherited ? DEFAULT_UI_FONT : rawFont;
+        write.font = scaleFontString(fontBase, LARGE_TEXT_DELTA_PT);
+        write.menuFont = scaleFontString(cur.menuFont, LARGE_TEXT_DELTA_PT);
+        write.toolBarFont = scaleFontString(cur.toolBarFont, LARGE_TEXT_DELTA_PT);
         if (write.font === "") {
             return {
                 action: "noop",
                 save: null,
                 write: write,
+                deleteKeys: [],
                 clearSaved: false,
             };
         }
-        const hasSaved = typeof sav.font === "string" && sav.font.trim().length > 0;
+        const savedFontRaw = typeof sav.font === "string" ? sav.font.trim() : "";
+        const hasSaved = savedFontRaw === INHERITED_FONT_SENTINEL || parseFontPointSize(savedFontRaw) > 0;
         const save = hasSaved ? null : {
-            font: typeof cur.font === "string" ? cur.font.trim() : "",
+            font: fontWasInherited ? INHERITED_FONT_SENTINEL : rawFont,
             menuFont: typeof cur.menuFont === "string" ? cur.menuFont.trim() : "",
             toolBarFont: typeof cur.toolBarFont === "string" ? cur.toolBarFont.trim() : "",
         };
@@ -273,16 +284,24 @@ function planLargeTextToggle(enable, currentFonts, savedFonts) {
             action: "enable",
             save: save,
             write: write,
+            deleteKeys: [],
             clearSaved: false,
         };
     }
 
-    const hasSaved = typeof sav.font === "string" && parseFontPointSize(sav.font) > 0;
+    const savedFontRaw = typeof sav.font === "string" ? sav.font.trim() : "";
+    const hasSaved = savedFontRaw === INHERITED_FONT_SENTINEL || parseFontPointSize(savedFontRaw) > 0;
     const write = { font: "", menuFont: "", toolBarFont: "" };
+    const deleteKeys = [];
     for (let i = 0; i < keys.length; ++i) {
         const k = keys[i];
         if (hasSaved) {
-            write[k] = typeof sav[k] === "string" && parseFontPointSize(sav[k]) > 0 ? sav[k].trim() : "";
+            const sv = typeof sav[k] === "string" ? sav[k].trim() : "";
+            if (sv === INHERITED_FONT_SENTINEL) {
+                deleteKeys.push(k);
+            } else if (parseFontPointSize(sv) > 0) {
+                write[k] = sv;
+            }
         } else {
             write[k] = scaleFontWithBounds(cur[k], -LARGE_TEXT_DELTA_PT, DEFAULT_BASE_FONT_PT, MAX_FONT_PT);
         }
@@ -291,6 +310,7 @@ function planLargeTextToggle(enable, currentFonts, savedFonts) {
         action: "disable",
         save: null,
         write: write,
+        deleteKeys: deleteKeys,
         clearSaved: true,
     };
 }
@@ -307,6 +327,27 @@ function parsePositiveFactor(raw) {
     return isFinite(n) && n > 0 ? n : -1;
 }
 
+// Formats a validated positive AnimationDurationFactor without rounding away small decimals
+// (e.g. "0.004" stays "0.004", ".250" -> "0.25", "1.0" -> "1").
+function formatPositiveFactor(raw) {
+    const n = parsePositiveFactor(raw);
+    if (n <= 0) {
+        return "";
+    }
+    const text = String(raw).trim().replace(/^\+/, "");
+    let normalized = text;
+    if (normalized.indexOf(".") >= 0) {
+        if (normalized.charAt(0) === ".") {
+            normalized = "0" + normalized;
+        }
+        normalized = normalized.replace(/^0+(?=\d)/, "");
+        normalized = normalized.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
+    } else {
+        normalized = normalized.replace(/^0+(?=\d)/, "");
+    }
+    return parsePositiveFactor(normalized) > 0 ? normalized : String(n);
+}
+
 function isReduceMotionActive(factorRaw) {
     if (factorRaw === null || factorRaw === undefined) {
         return false;
@@ -321,13 +362,13 @@ function isReduceMotionActive(factorRaw) {
 
 function planReduceMotionToggle(enable, currentFactor, savedFactor) {
     if (enable) {
-        const curPos = parsePositiveFactor(currentFactor);
-        const savedPos = parsePositiveFactor(savedFactor);
+        const curText = formatPositiveFactor(currentFactor);
+        const savedText = formatPositiveFactor(savedFactor);
         let prevText = "1";
-        if (curPos > 0) {
-            prevText = formatCleanNumber(curPos);
-        } else if (isReduceMotionActive(currentFactor) && savedPos > 0) {
-            prevText = formatCleanNumber(savedPos);
+        if (curText !== "") {
+            prevText = curText;
+        } else if (isReduceMotionActive(currentFactor) && savedText !== "") {
+            prevText = savedText;
         }
         return {
             action: "enable",
@@ -338,11 +379,11 @@ function planReduceMotionToggle(enable, currentFactor, savedFactor) {
         };
     }
 
-    const savedPos = parsePositiveFactor(savedFactor);
-    if (savedPos > 0) {
+    const savedText = formatPositiveFactor(savedFactor);
+    if (savedText !== "") {
         return {
             action: "disable",
-            factor: formatCleanNumber(savedPos),
+            factor: savedText,
             deleteFactor: false,
             savePrevious: null,
             clearPrevious: true,

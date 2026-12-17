@@ -1027,7 +1027,11 @@ ColumnLayout {
             toolTip: checked ? i18nc("@info:tooltip", "Click to disconnect VPN")
                              : i18nc("@info:tooltip", "Click to connect last VPN or open VPN options")
             onToggled: {
-                if (page.backend.net.vpnCount > 0 && typeof page.backend.net.quickToggleVpn === "function") {
+                if (typeof page.backend.net.disconnectActiveVpn === "function") {
+                    if (page.backend.net.disconnectActiveVpn()) {
+                        return;
+                    }
+                } else if (page.backend.net.vpnActive && typeof page.backend.net.quickToggleVpn === "function") {
                     if (page.backend.net.quickToggleVpn()) {
                         return;
                     }
@@ -1035,6 +1039,11 @@ ColumnLayout {
                 if (page.backend.tailscale && page.backend.tailscale.activeExitNodeId !== "") {
                     page.backend.tailscale.selectExitNode("");
                     return;
+                }
+                if (page.backend.net.vpnCount > 0 && typeof page.backend.net.quickToggleVpn === "function") {
+                    if (page.backend.net.quickToggleVpn()) {
+                        return;
+                    }
                 }
                 page.openPage("vpn", vpnTile.mainButton);
             }

@@ -13,7 +13,7 @@ const file = path.join(__dirname, "..", "contents", "code", "tiles.js");
 const code = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (line) => " ".repeat(line.length));
 vm.runInThisContext(code, { filename: pathToFileURL(file).href });
 const {
-    DEFAULT_ORDER, DEFAULT_HIDDEN, list, same, known, merge, isHidden, shown, addable,
+    DEFAULT_ORDER, DEFAULT_HIDDEN, DYNAMIC_DEFAULT_HIDDEN, list, same, known, merge, isHidden, shown, addable,
     arrange, rebase, moveTo, moveBy, slotAt, setHidden, setTileVisibility, isDefault
 } = globalThis;
 
@@ -96,6 +96,23 @@ const afterHideNight = setTileVisibility([], [], "nightlight", false, DEFAULT_HI
 assert.deepStrictEqual(afterHideNight, { hidden: ["nightlight"], added: [] }, "hiding a normal tile adds to hiddenTiles");
 const afterShowNight = setTileVisibility(afterHideNight.hidden, afterHideNight.added, "nightlight", true, DEFAULT_HIDDEN);
 assert.deepStrictEqual(afterShowNight, { hidden: [], added: [] }, "restoring a normal tile removes it from hiddenTiles");
+
+// Dynamic default-hidden tile (tabletmode on non-convertibles): preserve explicit show/hide across policy changes.
+assert.deepStrictEqual(DYNAMIC_DEFAULT_HIDDEN, ["tabletmode"], "tabletmode is classified as dynamic default-hidden");
+const autoDefaultHidden = ["accessibility", "osk", "tabletmode"];
+const forcedDefaultHidden = DEFAULT_HIDDEN;
+const tmAdded = setTileVisibility([], [], "tabletmode", true, autoDefaultHidden);
+assert.deepStrictEqual(tmAdded, { hidden: [], added: ["tabletmode"] }, "adding tabletmode in Automatic records added");
+const tmRemovedForced = setTileVisibility(tmAdded.hidden, tmAdded.added, "tabletmode", false, forcedDefaultHidden);
+assert.deepStrictEqual(tmRemovedForced, { hidden: ["tabletmode"], added: [] }, "removing tabletmode in Forced records hidden");
+const tmRestoredForced = setTileVisibility(tmRemovedForced.hidden, tmRemovedForced.added, "tabletmode", true, forcedDefaultHidden);
+assert.deepStrictEqual(tmRestoredForced, { hidden: [], added: ["tabletmode"] }, "restoring tabletmode in Forced records added so Automatic keeps it shown");
+assert.strictEqual(isHidden("tabletmode", tmRestoredForced.hidden, tmRestoredForced.added, autoDefaultHidden), false,
+                   "tabletmode stays visible when returning to Automatic after restore in Forced mode");
+const tmRemovedAuto = setTileVisibility(tmAdded.hidden, tmAdded.added, "tabletmode", false, autoDefaultHidden);
+assert.deepStrictEqual(tmRemovedAuto, { hidden: ["tabletmode"], added: [] }, "removing tabletmode in Automatic records hidden so Forced keeps it hidden");
+assert.strictEqual(isHidden("tabletmode", tmRemovedAuto.hidden, tmRemovedAuto.added, forcedDefaultHidden), true,
+                   "tabletmode stays hidden when switching to Forced mode after explicit removal in Automatic");
 
 // ---- Reordering the shown tiles keeps the others' places
 const before = shown(DEFAULT_ORDER, ["nightlight"], conditions, [], DEFAULT_HIDDEN);
