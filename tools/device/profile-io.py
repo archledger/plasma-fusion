@@ -1494,7 +1494,14 @@ def _fnv1a_32(text):
 
 def _utf16_len(text):
     """Count UTF-16 code units (matching QString::size() and JavaScript String.length)."""
-    return len(text.encode("utf-16-le")) // 2
+    return sum(2 if ord(ch) > 0xFFFF else 1 for ch in text)
+
+
+def _sanitize_surrogates(text):
+    """Replace any lone UTF-16 surrogates (U+D800..U+DFFF) with U+FFFD for valid UTF-8 JSON."""
+    if not any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
+        return text
+    return "".join("\uFFFD" if 0xD800 <= ord(ch) <= 0xDFFF else ch for ch in text)
 
 
 def _utf16_slice(text, max_units):
@@ -1552,11 +1559,11 @@ def normalize_snippets_for_export(raw_json):
             break
         if not isinstance(entry, dict) or not isinstance(entry.get("body"), str):
             continue
-        body = _utf16_slice(entry["body"], SNIPPET_MAX_BODY)
+        body = _sanitize_surrogates(_utf16_slice(entry["body"], SNIPPET_MAX_BODY))
         if not body.strip():
             continue
         raw_title = entry.get("title")
-        title = _utf16_slice(re.sub(r"\s+", " ", raw_title).strip(), SNIPPET_MAX_TITLE).strip() if isinstance(raw_title, str) else ""
+        title = _sanitize_surrogates(_utf16_slice(re.sub(r"\s+", " ", raw_title).strip(), SNIPPET_MAX_TITLE).strip()) if isinstance(raw_title, str) else ""
         if not title:
             title = _snippet_fallback_title(body)
         raw_tags = entry.get("tags")
@@ -1568,13 +1575,13 @@ def normalize_snippets_for_export(raw_json):
             for t in raw_tags[:128]:
                 if len(tags) >= SNIPPET_MAX_TAGS or not isinstance(t, str):
                     continue
-                tag = _utf16_slice(re.sub(r"\s+", " ", t).strip(), SNIPPET_MAX_TAG_LENGTH).strip()
+                tag = _sanitize_surrogates(_utf16_slice(re.sub(r"\s+", " ", t).strip(), SNIPPET_MAX_TAG_LENGTH).strip())
                 if not tag or tag.lower() in seen_tags:
                     continue
                 seen_tags.add(tag.lower())
                 tags.append(tag)
         raw_id = entry.get("id")
-        clean_id = _utf16_slice(raw_id.strip(), SNIPPET_MAX_ID_LENGTH) if isinstance(raw_id, str) else ""
+        clean_id = _sanitize_surrogates(_utf16_slice(raw_id.strip(), SNIPPET_MAX_ID_LENGTH)) if isinstance(raw_id, str) else ""
         base_id = clean_id if clean_id else f"s-{_fnv1a_32(title + chr(0) + body)}"
         out.append({"id": _snippet_unique_id(base_id, used), "title": title, "tags": tags, "body": body})
     return out
@@ -1600,12 +1607,14 @@ def validate_and_normalize_snippets(value):
             raise ValueError(f"snippets[{idx}].body must be a non-empty string")
         if _utf16_len(body) > SNIPPET_MAX_BODY:
             raise ValueError(f"snippets[{idx}].body exceeds {SNIPPET_MAX_BODY} UTF-16 code units")
+        body = _sanitize_surrogates(body)
         raw_title = entry.get("title", "")
         if not isinstance(raw_title, str):
             raise ValueError(f"snippets[{idx}].title must be a string")
         title = re.sub(r"\s+", " ", raw_title).strip()
         if _utf16_len(title) > SNIPPET_MAX_TITLE:
             raise ValueError(f"snippets[{idx}].title exceeds {SNIPPET_MAX_TITLE} UTF-16 code units")
+        title = _sanitize_surrogates(title)
         if not title:
             title = _snippet_fallback_title(body)
         raw_tags = entry.get("tags", [])
@@ -1623,6 +1632,7 @@ def validate_and_normalize_snippets(value):
                 raise ValueError(f"snippets[{idx}].tags[{tidx}] cannot be empty")
             if _utf16_len(tag) > SNIPPET_MAX_TAG_LENGTH:
                 raise ValueError(f"snippets[{idx}].tags[{tidx}] exceeds {SNIPPET_MAX_TAG_LENGTH} UTF-16 code units")
+            tag = _sanitize_surrogates(tag)
             if tag.lower() not in seen_tags:
                 seen_tags.add(tag.lower())
                 tags.append(tag)
@@ -1632,6 +1642,7 @@ def validate_and_normalize_snippets(value):
         clean_id = raw_id.strip()
         if _utf16_len(clean_id) > SNIPPET_MAX_ID_LENGTH:
             raise ValueError(f"snippets[{idx}].id exceeds {SNIPPET_MAX_ID_LENGTH} UTF-16 code units")
+        clean_id = _sanitize_surrogates(clean_id)
         base_id = clean_id if clean_id else f"s-{_fnv1a_32(title + chr(0) + body)}"
         out.append({"id": _snippet_unique_id(base_id, used), "title": title, "tags": tags, "body": body})
     return out
@@ -3199,10 +3210,12 @@ def import_settings_section(settings, dry_run=False, online=None):
     prev_globals = read_kconfig_file("kdeglobals")
     prev_auto = parse_bool(prev_globals.get(("KDE", "AutomaticLookAndFeel")), False)
     prev_lnf = (prev_globals.get(("KDE", "LookAndFeelPackage")) or "").strip()
+    prev_hc = (prev_globals.get(("General", "ColorScheme")) or "").strip() == HIGH_CONTRAST_SCHEME
 
     skipped_count = 0
     kwin_reconfig = False
     overview_reconfig = False
+    style_changed = False
     if "style" in valid:
         config_write("kdeglobals", ["KDE"], "DefaultLightLookAndFeel", LIGHT_LNF)
         config_write("kdeglobals", ["KDE"], "DefaultDarkLookAndFeel", DARK_LNF)
@@ -3211,8 +3224,9 @@ def import_settings_section(settings, dry_run=False, online=None):
         else:
             lnf = LIGHT_LNF if valid["style"] == 0 else DARK_LNF
             config_write("kdeglobals", ["KDE"], "AutomaticLookAndFeel", "false", val_type="bool")
+            style_changed = prev_auto or prev_lnf != lnf
             if online:
-                if prev_auto or prev_lnf != lnf:
+                if style_changed:
                     tool = shutil.which("plasma-apply-lookandfeel")
                     if not tool:
                         notes.append(f"plasma-apply-lookandfeel was not found; Global Theme {lnf} was not applied")
@@ -3230,35 +3244,38 @@ def import_settings_section(settings, dry_run=False, online=None):
                                 skipped_count += 1
             else:
                 config_write("kdeglobals", ["KDE"], "LookAndFeelPackage", lnf)
-                if prev_auto or prev_lnf != lnf:
+                if style_changed:
                     notes.append(
                         f"offline import recorded Global Theme {lnf}; apply it in a Plasma session with plasma-apply-lookandfeel --apply {lnf}"
                     )
     if "highContrast" in valid:
-        cur_lnf = (read_kconfig_file("kdeglobals").get(("KDE", "LookAndFeelPackage")) or "").strip()
-        is_light = cur_lnf == LIGHT_LNF
-        scheme = HIGH_CONTRAST_SCHEME if valid["highContrast"] else (LIGHT_SCHEME if is_light else DARK_SCHEME)
-        cs_tool = shutil.which("plasma-apply-colorscheme") if online else None
-        if cs_tool:
-            try:
-                proc = subprocess.run([cs_tool, scheme], capture_output=True, text=True, timeout=30, check=False)
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                notes.append(f"plasma-apply-colorscheme {scheme} failed: {exc}")
-                skipped_count += 1
-            else:
-                if proc.returncode != 0:
-                    detail = (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
-                    notes.append(f"plasma-apply-colorscheme {scheme} failed: {detail}")
+        want_hc = bool(valid["highContrast"])
+        need_scheme = (want_hc != prev_hc) or (want_hc and style_changed) or (not online and style_changed)
+        if need_scheme:
+            cur_lnf = (read_kconfig_file("kdeglobals").get(("KDE", "LookAndFeelPackage")) or "").strip()
+            is_light = cur_lnf == LIGHT_LNF
+            scheme = HIGH_CONTRAST_SCHEME if want_hc else (LIGHT_SCHEME if is_light else DARK_SCHEME)
+            cs_tool = shutil.which("plasma-apply-colorscheme") if online else None
+            if cs_tool:
+                try:
+                    proc = subprocess.run([cs_tool, scheme], capture_output=True, text=True, timeout=30, check=False)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    notes.append(f"plasma-apply-colorscheme {scheme} failed: {exc}")
                     skipped_count += 1
-                elif shutil.which("gsettings"):
-                    subprocess.run(
-                        ["gsettings", "set", "org.gnome.desktop.a11y.interface", "high-contrast", "true" if valid["highContrast"] else "false"],
-                        capture_output=True,
-                        timeout=10,
-                        check=False,
-                    )
-        else:
-            config_write("kdeglobals", ["General"], "ColorScheme", scheme)
+                else:
+                    if proc.returncode != 0:
+                        detail = (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
+                        notes.append(f"plasma-apply-colorscheme {scheme} failed: {detail}")
+                        skipped_count += 1
+                    elif shutil.which("gsettings"):
+                        subprocess.run(
+                            ["gsettings", "set", "org.gnome.desktop.a11y.interface", "high-contrast", "true" if want_hc else "false"],
+                            capture_output=True,
+                            timeout=10,
+                            check=False,
+                        )
+            else:
+                config_write("kdeglobals", ["General"], "ColorScheme", scheme)
     if "accentMode" in valid:
         am = valid["accentMode"]
         accent_arg = ""

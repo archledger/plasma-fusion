@@ -767,6 +767,34 @@ class OfflineProfileIoTests(unittest.TestCase):
         with open(big_rc_out, encoding="utf-8") as f:
             self.assertEqual(len(json.load(f)["snippets"]), 180)
 
+        # 11. Stored snippet ending with a lone UTF-16 high surrogate exports cleanly as valid UTF-8.
+        with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Containments][1]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][1][Applets][1]\nplugin=org.plasmafusion.quicksettings\n\n"
+                "[Containments][1][Applets][1][Configuration][General]\n"
+                "sharedRevision=5\n"
+                'clipboardSnippets=[{"id":"sur","title":"Sur","tags":[],"body":"' + ("a" * 16383) + '\\ud83d"}]\n'
+            )
+        sur_out = os.path.join(self.tmp, "sur-export.json")
+        res = _run_cli(self.pkg, self.env, "export", sur_out, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(sur_out, encoding="utf-8") as f:
+            sur_doc = json.load(f)
+        self.assertEqual(len(sur_doc["snippets"]), 1)
+        self.assertTrue(sur_doc["snippets"][0]["body"].endswith("\uFFFD"))
+
+        # 12. highContrast=false preserves a non-Fusion, non-high-contrast ColorScheme (e.g. BreezeLight).
+        with open(os.path.join(cfg, "kdeglobals"), "w", encoding="utf-8") as f:
+            f.write("[KDE]\nLookAndFeelPackage=org.kde.breeze.desktop\n\n[General]\nColorScheme=BreezeLight\n")
+        hc_false_out = os.path.join(self.tmp, "breeze-export.json")
+        res = _run_cli(self.pkg, self.env, "export", hc_false_out, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        res = _run_cli(self.pkg, self.env, "import", hc_false_out, "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(os.path.join(cfg, "kdeglobals"), encoding="utf-8") as f:
+            self.assertIn("ColorScheme=BreezeLight", f.read())
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),
