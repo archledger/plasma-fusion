@@ -1001,8 +1001,11 @@ bool validPairDesktopId(const QString &value)
     return pairFileRe.match(value).hasMatch();
 }
 
-QJsonArray exportAppPairsSection()
+QJsonArray exportAppPairsSection(bool *tooMany = nullptr)
 {
+    if (tooMany) {
+        *tooMany = false;
+    }
     QJsonArray out;
     const QString appsDirPath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/applications"_s;
     const QDir appsDir(appsDirPath);
@@ -1011,9 +1014,6 @@ QJsonArray exportAppPairsSection()
     }
     const QStringList entries = appsDir.entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
     for (const QString &name : entries) {
-        if (out.size() >= s_appPairsMax) {
-            break;
-        }
         if (!validPairDesktopId(name)) {
             continue;
         }
@@ -1032,6 +1032,12 @@ QJsonArray exportAppPairsSection()
         double share = 0.5;
         if (!snapPairShare(QJsonValue(okDouble || rawShare.isEmpty() ? parsed : 0.5), &share)) {
             continue;
+        }
+        if (out.size() >= s_appPairsMax) {
+            if (tooMany) {
+                *tooMany = true;
+            }
+            break;
         }
         out.append(QJsonObject{{u"id"_s, name}, {u"left"_s, left}, {u"right"_s, right}, {u"share"_s, share}});
     }
@@ -2137,6 +2143,14 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
     stripNonPortableQuickSettingsFromLayout(&layout);
 
     // What is applied (m_saved), as the panels are, plus schema v2 portable sections.
+    bool tooManyAppPairs = false;
+    const QJsonArray appPairs = exportAppPairsSection(&tooManyAppPairs);
+    if (tooManyAppPairs) {
+        addError(i18nc("@info %1 limit",
+                       "The settings were not exported: more than %1 saved app pairs were found. Remove unused app pairs and try again.",
+                       s_appPairsMax));
+        return false;
+    }
     bool shortcutsIncomplete = false;
     QJsonObject root{
         {u"format"_s, s_format},
@@ -2144,7 +2158,7 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
         {u"settings"_s, settingsToFile(m_saved)},
         {u"layout"_s, layout},
         {u"shortcuts"_s, exportShortcutsSection(&shortcutsIncomplete)},
-        {u"appPairs"_s, exportAppPairsSection()},
+        {u"appPairs"_s, appPairs},
     };
     QJsonObject quickSettings;
     QJsonArray snippets;

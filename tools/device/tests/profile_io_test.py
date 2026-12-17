@@ -1435,6 +1435,39 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertTrue(any("multi-chord binding kept" in n for n in rb_notes), rb_notes)
         self.assertEqual(rb_calls, [("Overview", [code_b]), ("Overview", [])])
 
+        # 16. Exporting more than APP_PAIRS_MAX (64) valid app pairs fails explicitly instead of truncating.
+        many_data = os.path.join(self.tmp, "many-pairs-data")
+        many_apps = os.path.join(many_data, "applications")
+        os.makedirs(many_apps, exist_ok=True)
+        for i in range(64):
+            with open(os.path.join(many_apps, f"org.plasmafusion.pair-{i:012d}.desktop"), "w", encoding="utf-8") as f:
+                f.write(
+                    "[Desktop Entry]\nType=Application\nName=Pair\n"
+                    f"X-PlasmaFusion-PairLeft=org.kde.app{i}.desktop\n"
+                    "X-PlasmaFusion-PairRight=org.kde.dolphin.desktop\n"
+                    "X-PlasmaFusion-PairShare=0.5\n"
+                )
+        # 64 valid + 1 invalid/non-pair file succeeds cleanly.
+        with open(os.path.join(many_apps, "org.plasmafusion.pair-invalid00001.desktop"), "w", encoding="utf-8") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=Incomplete\n")
+        many_env = dict(env_patch, XDG_DATA_HOME=many_data)
+        with mock.patch.dict(os.environ, many_env, clear=True):
+            self.assertEqual(len(mod.export_app_pairs()), 64)
+        # Adding a 65th valid pair triggers an explicit export error.
+        with open(os.path.join(many_apps, "org.plasmafusion.pair-000000000064.desktop"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Desktop Entry]\nType=Application\nName=Pair65\n"
+                "X-PlasmaFusion-PairLeft=org.kde.app64.desktop\n"
+                "X-PlasmaFusion-PairRight=org.kde.dolphin.desktop\n"
+                "X-PlasmaFusion-PairShare=0.5\n"
+            )
+        with mock.patch.dict(os.environ, many_env, clear=True):
+            with self.assertRaises(ValueError):
+                mod.export_app_pairs()
+        res = _run_cli(self.pkg, many_env, "export", os.path.join(self.tmp, "too-many.json"), "--no-layout")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("more than 64 saved app pairs", res.stderr.decode())
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),

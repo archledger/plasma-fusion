@@ -1798,8 +1798,6 @@ def export_app_pairs():
         return []
     pairs = []
     for name in sorted(os.listdir(apps_dir)):
-        if len(pairs) >= APP_PAIRS_MAX:
-            break
         if not PAIR_FILE_RE.fullmatch(name):
             continue
         full = os.path.join(apps_dir, name)
@@ -1816,6 +1814,8 @@ def export_app_pairs():
             share = 0.5
         if share is None:
             continue
+        if len(pairs) >= APP_PAIRS_MAX:
+            raise ValueError(f"more than {APP_PAIRS_MAX} saved app pairs found; remove unused app pairs before exporting")
         pairs.append({"id": name, "left": left, "right": right, "share": share})
     return pairs
 
@@ -4609,7 +4609,11 @@ def cmd_export(argv):
     if "shortcuts" in selected:
         doc["shortcuts"] = export_shortcuts(online=kga_up, warnings=export_warnings)
     if "appPairs" in selected:
-        doc["appPairs"] = export_app_pairs()
+        try:
+            doc["appPairs"] = export_app_pairs()
+        except ValueError as exc:
+            print(f"plasma-fusion export: {exc}", file=sys.stderr)
+            return 1
     if "quickSettings" in selected or "snippets" in selected:
         try:
             qs, snippets = export_quick_settings_and_snippets(online=shell_up)
