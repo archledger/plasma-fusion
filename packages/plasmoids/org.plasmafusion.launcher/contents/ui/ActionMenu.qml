@@ -8,8 +8,11 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import org.kde.plasma.extras as PlasmaExtras
 
-// Context menu for tiles, recent files and search results: pin/unpin plus the model's own
-// actions (jump list, "Open Containing Folder", "Edit Application…", "Hide Application"…).
+import "../code/context-actions.js" as ContextActions
+
+// Context menu for tiles, recent files and search results: pin/unpin, Copy Path, hybrid-GPU
+// launch fallback, and the model's own actions (jump list, "Open Containing Folder", "Edit
+// Application…", "Hide Application"…).
 Item {
     id: actionMenu
 
@@ -57,13 +60,22 @@ Item {
     }
 
     function openFor(model, index, entry, item, x, y) {
-        const favorites = launcher.favoritesModel;
+        const favorites = launcher ? launcher.favoritesModel : null;
         const id = entry && entry.favoriteId ? String(entry.favoriteId) : "";
+        const entryUrl = entry && entry.url ? String(entry.url) : "";
+        const rawUrl = entryUrl !== "" ? entryUrl : id;
+        const localPath = ContextActions.localPathFromUrl(rawUrl);
+        const appId = ContextActions.desktopAppId(id, rawUrl);
+        const extra = (entry && entry.hasActionList && entry.actionList)
+            ? ContextActions.toSequence(entry.actionList)
+            : [];
         const actions = [];
 
         // Split (SPLIT.md item 2; Android: long press > Split), tablet posture: the dock opens the
         // app in that half and moves the app under the sheet to the other one.
-        const splitId = launcher.tablet && entry && entry.favoriteId ? launcher.splitAppId(String(entry.favoriteId)) : "";
+        const splitId = launcher && launcher.tablet && entry && entry.favoriteId
+            ? launcher.splitAppId(String(entry.favoriteId))
+            : "";
         if (splitId !== "") {
             actions.push({ text: i18nc("@action:inmenu open the app in the left half", "Split Left"), icon: "view-split-left-right",
                            actionId: "_fusion_split_left", actionArgument: splitId });
@@ -83,7 +95,7 @@ Item {
 
         // "Keep in Dock" (the stock "Pin to Task Manager", which Kicker only offers for the stock
         // task managers): the Plasma Fusion dock in this panel pins or unpins the app.
-        const dock = launcher.dockApplet();
+        const dock = launcher && typeof launcher["dockApplet"] === "function" ? launcher["dockApplet"]() : null;
         if (dock && typeof dock["isAppPinned"] === "function" && /\.desktop$/.test(id)) {
             actions.push({
                 text: i18nc("@action:inmenu", "Keep in Dock"),
@@ -95,21 +107,40 @@ Item {
             });
         }
 
-        if (entry && entry.hasActionList && entry.actionList) {
-            const extra = Array.from(entry.actionList);
-            if (extra.length > 0) {
-                if (actions.length > 0) {
-                    actions.push({ type: "separator" });
-                }
-                for (const a of extra) {
-                    // Recent files (BACKLOG M8): "Hide" and "Clear" instead of Kicker's "Forget".
-                    if (a.actionId === "forget") {
-                        actions.push(Object.assign({}, a, { "text": i18nc("@action:inmenu recent file", "Hide from Recent Files") }));
-                    } else if (a.actionId === "forgetAll") {
-                        actions.push(Object.assign({}, a, { "text": i18nc("@action:inmenu recent files", "Clear Recent Files") }));
-                    } else {
-                        actions.push(a);
-                    }
+        // Hybrid-GPU fallback when Kicker itself did not provide a discrete GPU launch action.
+        const multiGpu = !!(launcher && launcher["hasDiscreteGpu"]);
+        if (ContextActions.shouldShowDedicatedGpu(multiGpu, appId, extra)) {
+            actions.push({
+                text: i18nc("@action:inmenu", "Launch on Dedicated GPU"),
+                icon: "video-display",
+                actionId: "_fusion_dgpu",
+                actionArgument: appId,
+            });
+        }
+
+        // Files and folders get Copy Path; .desktop app entries are excluded via appId === "".
+        if (localPath !== "" && appId === "") {
+            actions.push({
+                text: i18nc("@action:inmenu", "Copy Path"),
+                icon: "edit-copy",
+                actionId: "_fusion_copy_path",
+                actionArgument: localPath,
+            });
+        }
+
+        const validExtra = extra.filter(a => a && typeof a === "object");
+        if (validExtra.length > 0) {
+            if (actions.length > 0 && actions[actions.length - 1].type !== "separator") {
+                actions.push({ type: "separator" });
+            }
+            for (const a of validExtra) {
+                // Recent files (BACKLOG M8): "Hide" and "Clear" instead of Kicker's "Forget".
+                if (a.actionId === "forget") {
+                    actions.push(Object.assign({}, a, { "text": i18nc("@action:inmenu recent file", "Hide from Recent Files") }));
+                } else if (a.actionId === "forgetAll") {
+                    actions.push(Object.assign({}, a, { "text": i18nc("@action:inmenu recent files", "Clear Recent Files") }));
+                } else {
+                    actions.push(a);
                 }
             }
         }
@@ -127,7 +158,7 @@ Item {
     }
 
     function trigger(action) {
-        const favorites = launcher.favoritesModel;
+        const favorites = launcher ? launcher.favoritesModel : null;
         const actionId = String(action.actionId || "");
 
         if (actionId === "_fusion_split_left" || actionId === "_fusion_split_right") {
@@ -143,19 +174,41 @@ Item {
             }
             return;
         }
+        if (actionId === "_fusion_copy_path") {
+            if (launcher && typeof launcher["copyPath"] === "function") {
+                launcher["copyPath"](String(action.actionArgument || ""));
+                if (typeof launcher["close"] === "function") {
+                    launcher["close"]();
+                }
+            }
+            return;
+        }
+        if (actionId === "_fusion_dgpu") {
+            if (launcher && typeof launcher["launchOnDiscreteGpu"] === "function") {
+                launcher["launchOnDiscreteGpu"](String(action.actionArgument || ""));
+                if (typeof launcher["close"] === "function") {
+                    launcher["close"]();
+                }
+            }
+            return;
+        }
         if (actionId === "_fusion_pin") {
-            favorites.addFavorite(favoriteId);
+            if (favorites) {
+                favorites.addFavorite(favoriteId);
+            }
             return;
         }
         if (actionId === "_fusion_unpin") {
-            favorites.removeFavorite(favoriteId);
+            if (favorites) {
+                favorites.removeFavorite(favoriteId);
+            }
             return;
         }
         if (actionId.indexOf("_kicker_favorite_") === 0) {
             const arg = action.actionArgument || {};
-            if (actionId === "_kicker_favorite_remove") {
+            if (favorites && actionId === "_kicker_favorite_remove") {
                 favorites.removeFavorite(arg.favoriteId);
-            } else if (actionId === "_kicker_favorite_add") {
+            } else if (favorites && actionId === "_kicker_favorite_add") {
                 favorites.addFavorite(arg.favoriteId);
             }
             return;
