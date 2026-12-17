@@ -229,6 +229,10 @@ for (const [fav, url] of [
     [Object.create(null), Object.create(null)],
     ["", "file:///home/user/notes.txt"],
     ["file:///home/user/notes.txt", "file:///home/user/notes.txt"],
+    ["file:///home/user/Downloads/example.desktop", "file:///home/user/Downloads/example.desktop"],
+    ["file:///usr/share/applications/org.kde.dolphin.desktop", "file:///usr/share/applications/org.kde.dolphin.desktop"],
+    ["", "file:///home/user/Downloads/example.desktop"],
+    ["", "file:///home/user/Desktop/custom.desktop"],
     ["", "file:///home/user/Documents"],
     ["kcm_displayconfiguration", "systemsettings://kcm_displayconfiguration"],
     ["", "trash:/"],
@@ -248,6 +252,14 @@ for (const [fav, url] of [
 ]) {
     assert.strictEqual(desktopAppId(fav, url), "", `rejects (${JSON.stringify(fav)}, ${JSON.stringify(url)})`);
 }
+// Document action list (e.g. Baloo file match under /applications/) is never classified as an app.
+assert.strictEqual(
+    desktopAppId("", "file:///usr/share/applications/org.kde.dolphin.desktop", [
+        { actionId: "openParentFolder", text: "Open Containing Folder" },
+    ]),
+    "",
+    "rejects .desktop URL when actionList marks it as a file/document item"
+);
 
 // shouldShowDedicatedGpu(): strict boolean multi-GPU + valid appId + no existing GPU action.
 assert.strictEqual(shouldShowDedicatedGpu(true, "org.kde.dolphin.desktop", []), true,
@@ -275,19 +287,52 @@ assert.strictEqual(shouldShowDedicatedGpu(true, "org.kde.dolphin.desktop", {
     length: 1,
 }), false, "suppressed when QVariantList-like actionList already provides GPU action");
 
-// dedicatedGpuCommand(): safe shell-free launch command with switcherooctl/NVIDIA/Mesa fallback.
+// dedicatedGpuCommand(): constant zero-interpolation helper lookup (bypasses kstart --application
+// D-Bus activation via plasma-fusion-gpu-launch).
+const { execFileSync } = require("child_process");
+const os = require("os");
+
 const cmdWithSwitcheroo = dedicatedGpuCommand("org.kde.dolphin.desktop", true);
-assert.ok(cmdWithSwitcheroo.includes("switcherooctl launch kstart --application org.kde.dolphin"),
-    "uses switcherooctl when available");
-assert.ok(cmdWithSwitcheroo.includes("/dev/nvidiactl") && cmdWithSwitcheroo.includes("DRI_PRIME=1"),
-    "falls back to NVIDIA offload or Mesa DRI_PRIME=1");
-assert.ok(!cmdWithSwitcheroo.includes(".desktop"), "passes service basename to kstart --application");
+assert.ok(cmdWithSwitcheroo.includes("plasma-fusion-gpu-launch"),
+    "invokes plasma-fusion-gpu-launch helper");
+assert.ok(!cmdWithSwitcheroo.includes("kstart --application"),
+    "does not use kstart --application which drops GPU env vars for DBusActivatable apps");
+assert.ok(cmdWithSwitcheroo.includes("--switcheroo") && cmdWithSwitcheroo.includes("org.kde.dolphin.desktop"),
+    "passes --switcheroo and full validated .desktop id");
+assert.ok(cmdWithSwitcheroo.includes("/run/current-system/sw/libexec/plasma-fusion"),
+    "searches all standard plasma-fusion libexec directories including NixOS");
 
 const cmdWithoutSwitcheroo = dedicatedGpuCommand("com.valvesoftware.Steam.desktop", false);
-assert.ok(!cmdWithoutSwitcheroo.includes("switcherooctl"), "skips switcherooctl when disabled");
-assert.ok(cmdWithoutSwitcheroo.includes("kstart --application com.valvesoftware.Steam"),
-    "launches validated service basename");
-assert.ok(cmdWithoutSwitcheroo.includes("/dev/nvidiactl"), "checks NVIDIA control node before GLX vendor override");
+assert.ok(cmdWithoutSwitcheroo.includes("plasma-fusion-gpu-launch"),
+    "invokes plasma-fusion-gpu-launch helper without switcheroo");
+assert.ok(cmdWithoutSwitcheroo.includes("--no-switcheroo")
+    && cmdWithoutSwitcheroo.includes("com.valvesoftware.Steam.desktop"),
+    "passes --no-switcheroo and full validated .desktop id");
+assert.ok(!cmdWithoutSwitcheroo.includes(" --switcheroo "),
+    "does not pass --switcheroo when disabled");
+
+// Execute the generated command under sh -c with a fake helper to verify exact argument forwarding.
+const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "pf-ctx-gpu-"));
+try {
+    const helperDir = path.join(tmpHome, ".local", "libexec", "plasma-fusion");
+    fs.mkdirSync(helperDir, { recursive: true });
+    const helperPath = path.join(helperDir, "plasma-fusion-gpu-launch");
+    fs.writeFileSync(helperPath, "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\"\n", { mode: 0o755 });
+    const out1 = execFileSync("sh", ["-c", cmdWithSwitcheroo], {
+        env: { PATH: process.env.PATH, HOME: tmpHome },
+        encoding: "utf8",
+    }).trim();
+    assert.strictEqual(out1, "--switcheroo|org.kde.dolphin.desktop",
+        "sh -c forwards --switcheroo and appId cleanly");
+    const out2 = execFileSync("sh", ["-c", cmdWithoutSwitcheroo], {
+        env: { PATH: process.env.PATH, HOME: tmpHome },
+        encoding: "utf8",
+    }).trim();
+    assert.strictEqual(out2, "--no-switcheroo|com.valvesoftware.Steam.desktop",
+        "sh -c forwards --no-switcheroo and appId cleanly");
+} finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+}
 
 for (const badId of [
     "", null, undefined, "org.kde.dolphin", "../evil.desktop", "a;id.desktop",

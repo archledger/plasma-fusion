@@ -515,4 +515,57 @@ assert.strictEqual(broad[0].isQuickKey, true, "exact quick key stays index 0 eve
 const broadNoQk = matchCommands("en", "all", []);
 assert.strictEqual(broadNoQk.length, 6, "matchCommands caps built-in matches at 6");
 
+// 7. Localized built-in action titles/descriptions and user-defined Quick Key label preservation.
+const deActions = {
+    "toggle-darkstyle": {
+        title: "Dunkelmodus umschalten",
+        description: "Zwischen dunklem und hellem Design wechseln",
+    },
+    "open-clipboard": {
+        title: "Zwischenablage & Snippets öffnen",
+        description: "Zwischenablage-Verlauf und gespeicherte Snippets durchsuchen",
+    },
+};
+
+const deQuery = matchCommands("dunkelmodus", "all", [], deActions);
+assert.strictEqual(deQuery.length, 1, "localized query matches translated built-in action");
+assert.strictEqual(deQuery[0].id, "toggle-darkstyle");
+assert.strictEqual(deQuery[0].title, "Dunkelmodus umschalten", "returns translated built-in action title");
+assert.strictEqual(deQuery[0].description, "Zwischen dunklem und hellem Design wechseln",
+    "returns translated built-in action description");
+
+const enFallbackWithLocale = matchCommands("dark mode", "all", [], deActions);
+assert.strictEqual(enFallbackWithLocale[0].id, "toggle-darkstyle",
+    "English fallback keywords still match when locale overrides are supplied");
+assert.strictEqual(enFallbackWithLocale[0].title, "Dunkelmodus umschalten",
+    "English query still returns translated title for display");
+
+// Quick Key with default auto-derived label translates both title and description.
+const defaultActionQk = parseQuickKeys(JSON.stringify([
+    { key: "cc", target: "action:open-clipboard", label: "" },
+    { key: "myclip", target: "action:open-clipboard", label: "Meine Ablage" },
+]));
+const locDefaultQk = matchCommands("cc", "all", defaultActionQk, deActions);
+assert.strictEqual(locDefaultQk[0].isQuickKey, true);
+assert.strictEqual(locDefaultQk[0].title, "Zwischenablage & Snippets öffnen",
+    "auto-derived built-in action Quick Key label is translated");
+assert.strictEqual(locDefaultQk[0].description,
+    "Zwischenablage-Verlauf und gespeicherte Snippets durchsuchen",
+    "Quick Key targeting built-in action translates its description");
+
+// Quick Key with explicit user-defined label preserves that label verbatim.
+const locCustomQk = matchCommands("myclip", "all", defaultActionQk, deActions);
+assert.strictEqual(locCustomQk[0].isQuickKey, true);
+assert.strictEqual(locCustomQk[0].title, "Meine Ablage",
+    "user-defined Quick Key label is preserved verbatim");
+assert.strictEqual(locCustomQk[0].description,
+    "Zwischenablage-Verlauf und gespeicherte Snippets durchsuchen",
+    "user-defined Quick Key still gets translated action description");
+
+// matchQuickKey() also honors localizedActions while ignoring prototype-polluted lookup objects.
+const mqDefault = matchQuickKey("cc", defaultActionQk, deActions);
+assert.strictEqual(mqDefault.title, "Zwischenablage & Snippets öffnen");
+const mqCustom = matchQuickKey("myclip", defaultActionQk, deActions);
+assert.strictEqual(mqCustom.title, "Meine Ablage");
+
 console.log("commands: all checks passed");

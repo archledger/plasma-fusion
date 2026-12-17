@@ -85,6 +85,9 @@ jobs:
       - name: Live Wayland plain-text clipboard reader (ext/zwlr data-control protocol)
         run: python3 packages/clipboard-plain/tests/clipboard_plain_test.py
 
+      - name: Discrete-GPU launcher helper (desktop Exec parsing and DBusActivatable bypass)
+        run: python3 packages/gpu-launch/tests/gpu_launch_test.py
+
   rpm:
     name: "plasma-fusion RPM (Fedora 44)"
     runs-on: ubuntu-24.04

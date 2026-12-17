@@ -57,8 +57,12 @@ FocusScope {
     property string searchScope: "all"
     readonly property var searchScopes: Commands.SEARCH_SCOPES
     readonly property bool searching: search.text.length > 0
+    BuiltinActionText {
+        id: actionText
+    }
     readonly property var commandMatches: searching
-        ? Commands.matchCommands(search.text, searchScope, launcher ? launcher.parsedQuickKeys : [])
+        ? Commands.matchCommands(
+            search.text, searchScope, launcher ? launcher.parsedQuickKeys : [], actionText.localizedMap)
         : []
     readonly property real pillY: topBar + 24
     readonly property real gridY: pillY + 48 + 52

@@ -63,13 +63,17 @@ KCMUtils.SimpleKCM {
     property bool cfg_searchBrowserTabsDefault
     property string cfg_quickKeysDefault
 
+    BuiltinActionText {
+        id: actionText
+    }
+
     readonly property var quickKeyEntries: Commands.parseQuickKeys(cfg_quickKeys)
     property string quickKeyError: ""
     readonly property var quickKeyTargetOptions: {
         const opts = [];
         for (let i = 0; i < Commands.BUILTIN_ACTIONS.length; ++i) {
             const act = Commands.BUILTIN_ACTIONS[i];
-            opts.push({ text: act.title, value: "action:" + act.id });
+            opts.push({ text: actionText.titleFor(act.id, act.title), value: "action:" + act.id });
         }
         opts.push({ text: i18nc("@item:inlistbox", "App (.desktop id)…"), value: "custom:app" });
         opts.push({ text: i18nc("@item:inlistbox", "Search query…"), value: "custom:query" });
@@ -111,7 +115,11 @@ KCMUtils.SimpleKCM {
         const target = String(entry.target || "");
         if (target.indexOf("action:") === 0) {
             const act = Commands.builtinActionById(target.slice(7));
-            return entry.label || (act ? act.title : target);
+            if (act) {
+                const label = String(entry.label || "");
+                return (label.length > 0 && label !== act.title) ? label : actionText.titleFor(act.id, act.title);
+            }
+            return entry.label || target;
         }
         if (target.indexOf("app:") === 0) {
             return i18nc("@info %1 desktop id", "App: %1", target.slice(4));

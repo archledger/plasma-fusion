@@ -124,27 +124,80 @@ function hasDedicatedGpuAction(actionList) {
     return false;
 }
 
+var FILE_ONLY_ACTION_IDS = {
+    "openParentFolder": true,
+    "_kicker_fileItem_properties": true,
+    "_kicker_fileItem_openWith": true,
+};
+var INSTALLED_APP_PATH_RE = /(?:^|\/)applications\/(.+)$/;
+
+function hasFileItemAction(actionList) {
+    var items = toSequence(actionList, MAX_ACTION_SCAN);
+    for (var i = 0; i < items.length; ++i) {
+        var item = items[i];
+        if (!item || typeof item !== "object") {
+            continue;
+        }
+        if (typeof item.actionId === "string"
+            && Object.prototype.hasOwnProperty.call(FILE_ONLY_ACTION_IDS, item.actionId)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Extracts a safe .desktop application ID from favoriteId (stripping an optional applications:
-// prefix) or from a local file://.../*.desktop URL basename. Returns "" for non-app entries.
-function desktopAppId(favoriteId, url) {
+// prefix) or, only when favoriteId is empty or preferred:// and the entry is not marked as a
+// file/document item, from a local file://.../applications/<id>.desktop URL. Local .desktop
+// documents (for example in Recent Files with a file:// favoriteId, or outside /applications/)
+// return "" so they keep Copy Path and never receive Launch on Dedicated GPU.
+function desktopAppId(favoriteId, url, existingActions) {
+    var rawFav = "";
     if (favoriteId !== null && favoriteId !== undefined) {
-        var rawFav;
         try {
             rawFav = String(favoriteId);
         } catch (e) {
             rawFav = "";
         }
+    }
+    if (rawFav.length > 0) {
         var stripped = rawFav.replace(/^applications:/, "");
         if (isSafeDesktopId(stripped)) {
             return stripped;
         }
+        // Any non-empty favoriteId other than preferred:// (such as file://... from Recent Files,
+        // kcm_..., or trash:/) identifies a non-app entry and must not fall back to the URL.
+        if (rawFav.indexOf("preferred://") !== 0) {
+            return "";
+        }
+    }
+    if (hasFileItemAction(existingActions)) {
+        return "";
     }
     var path = localPathFromUrl(url);
     if (path !== "") {
-        var slash = path.lastIndexOf("/");
-        var base = slash >= 0 ? path.slice(slash + 1) : path;
-        if (isSafeDesktopId(base)) {
-            return base;
+        var match = INSTALLED_APP_PATH_RE.exec(path);
+        if (match && match[1]) {
+            var rel = match[1];
+            if (rel.indexOf("/") < 0 && isSafeDesktopId(rel)) {
+                return rel;
+            }
+            if (rel.indexOf("/") >= 0) {
+                var segments = rel.split("/");
+                var valid = true;
+                for (var s = 0; s < segments.length; ++s) {
+                    if (segments[s].length === 0 || segments[s] === "." || segments[s] === "..") {
+                        valid = false;
+                        break;
+                    }
+                }
+                if (valid) {
+                    var vendorId = segments.join("-");
+                    if (isSafeDesktopId(vendorId)) {
+                        return vendorId;
+                    }
+                }
+            }
         }
     }
     return "";
@@ -156,21 +209,20 @@ function shouldShowDedicatedGpu(hasMultipleGpus, appId, existingActions) {
     return hasMultipleGpus === true && isSafeDesktopId(appId) && !hasDedicatedGpuAction(existingActions);
 }
 
-// Builds a safe sh -c command that launches a validated .desktop application on the discrete GPU.
-// Uses switcherooctl when available on the system bus, otherwise NVIDIA PRIME offload when
-// /dev/nvidiactl is present or Mesa DRI_PRIME=1 on AMD/Intel dual-GPU laptops.
+var GPU_LAUNCH_HELPER = "plasma-fusion-gpu-launch";
+
+// Constant zero-interpolation shell lookup for plasma-fusion-gpu-launch (CWE-78). The helper
+// resolves the validated .desktop entry and launches its Exec= directly via `kstart --` (never
+// `kstart --application`, which uses D-Bus activation and drops GPU offload vars for
+// DBusActivatable=true apps) under switcherooctl or NVIDIA/Mesa offload environment variables.
 function dedicatedGpuCommand(appId, useSwitcheroo) {
     if (!isSafeDesktopId(appId)) {
         return "";
     }
-    var service = appId.slice(0, -8);
-    var fallback = "if [ -e /dev/nvidiactl ]; then "
-        + "DRI_PRIME=1 __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only "
-        + "kstart --application " + service + "; "
-        + "else DRI_PRIME=1 kstart --application " + service + "; fi";
-    if (useSwitcheroo === true) {
-        return "if command -v switcherooctl >/dev/null 2>&1 && switcherooctl launch kstart --application " + service + "; then "
-            + "exit 0; fi; " + fallback;
-    }
-    return fallback;
+    var flag = useSwitcheroo === true ? "--switcheroo" : "--no-switcheroo";
+    return "sh -c 'for d in \"$HOME/.local/libexec/plasma-fusion\" /usr/local/libexec/plasma-fusion "
+        + "/usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do "
+        + "if [ -x \"$d/" + GPU_LAUNCH_HELPER + "\" ]; then exec \"$d/" + GPU_LAUNCH_HELPER
+        + "\" \"$1\" \"$2\"; fi; done; exit 127' "
+        + GPU_LAUNCH_HELPER + " " + flag + " " + appId;
 }

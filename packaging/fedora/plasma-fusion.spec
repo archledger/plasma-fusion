@@ -532,7 +532,7 @@ test -s %{buildroot}%{_datadir}/sddm/themes/plasmafusion/metadata.desktop
 # templates, the login check, the top-bar script of the Global Themes, the font fallback.
 test -s %{buildroot}%{_datadir}/plasma-fusion/powerfx/plasma-fusion-powerfx.service
 test -s %{buildroot}%{_datadir}/plasma-fusion/appicons/plasma-fusion-app-icons.service
-for h in powerfx libreoffice charge-limit keyboard-keys app-icons copytext app-pair config-write portal-login clipboard-plain; do
+for h in powerfx libreoffice charge-limit keyboard-keys app-icons copytext app-pair config-write portal-login clipboard-plain gpu-launch; do
   test -x %{buildroot}%{_libexecdir}/plasma-fusion/plasma-fusion-$h
 done
 grep -qF '%{_libexecdir}/plasma-fusion/plasma-fusion-charge-limit</annotate>' \
@@ -687,6 +687,7 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %{_libexecdir}/plasma-fusion/plasma-fusion-config-write
 %{_libexecdir}/plasma-fusion/plasma-fusion-portal-login
 %{_libexecdir}/plasma-fusion/plasma-fusion-clipboard-plain
+%{_libexecdir}/plasma-fusion/plasma-fusion-gpu-launch
 %{_datadir}/polkit-1/actions/org.plasmafusion.charge-limit.policy
 
 %if %{with compiled}

@@ -121,6 +121,15 @@ PlasmoidItem {
         runners: root.activeSearchRunners
         favoritesModel: root.favoritesModel
         query: root.searchText
+        // RunnerModel::setRunners() updates allowed runners without restarting the active query,
+        // and ResultsModel::setQueryString() ignores an unchanged query string unless cleared.
+        onRunnersChanged: {
+            if (root.searchText.length > 0) {
+                clear();
+                query = "";
+                query = Qt.binding(() => root.searchText);
+            }
+        }
     }
 
     readonly property Kicker.RecentUsageModel recentDocsModel: Kicker.RecentUsageModel {

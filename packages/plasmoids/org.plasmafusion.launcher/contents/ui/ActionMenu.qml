@@ -65,10 +65,12 @@ Item {
         const entryUrl = entry && entry.url ? String(entry.url) : "";
         const rawUrl = entryUrl !== "" ? entryUrl : id;
         const localPath = ContextActions.localPathFromUrl(rawUrl);
-        const appId = ContextActions.desktopAppId(id, rawUrl);
         const extra = (entry && entry.hasActionList && entry.actionList)
             ? ContextActions.toSequence(entry.actionList)
             : [];
+        const isDocModel = !!launcher && (model === launcher.recentDocsModel
+            || model === launcher.recentFoldersModel || model === launcher.placesModel);
+        const appId = isDocModel ? "" : ContextActions.desktopAppId(id, rawUrl, extra);
         const actions = [];
 
         // Split (SPLIT.md item 2; Android: long press > Split), tablet posture: the dock opens the

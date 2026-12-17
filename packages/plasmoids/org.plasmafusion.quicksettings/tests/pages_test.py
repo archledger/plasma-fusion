@@ -906,6 +906,56 @@ for prop in {toggle_targets!r}:
         bctx, backend, f"typeof backend.{{prop}} === 'object' && typeof backend.{{prop}}.toggle === 'function'"
     ).evaluate()
     assert not undef and val is True, f"Backend.qml missing callable {{prop}}.toggle() before popup open"
+
+# Verify direct toggles queued while notifLoader / keepAwakeLoader are still loading execute once
+# when the service loads, and execute immediately once ready.
+from PySide6.QtTest import QTest
+notif_loader = backend.findChild(QObject, "notifLoader")
+ka_loader = backend.findChild(QObject, "keepAwakeLoader")
+assert notif_loader is not None and ka_loader is not None
+notif_loader.setProperty("source", "")
+ka_loader.setProperty("source", "")
+QTest.qWait(20)
+assert notif_loader.property("item") is None and ka_loader.property("item") is None
+
+dnd_stub = QQmlComponent(engine)
+dnd_stub.setData(
+    b"import QtQuick\\nQtObject {{ property int count: 0; function toggleDnd() {{ count += 1; }} }}",
+    QUrl(),
+)
+ka_stub = QQmlComponent(engine)
+ka_stub.setData(
+    b"import QtQuick\\nQtObject {{ property int count: 0; property string lastReason: ''; "
+    b"function toggle(r) {{ count += 1; lastReason = r; }} }}",
+    QUrl(),
+)
+
+# Queue toggles before async loader items exist.
+QQmlExpression(bctx, backend, "backend.dnd.toggle()").evaluate()
+QQmlExpression(bctx, backend, "backend.keepAwake.toggle()").evaluate()
+dnd_p, _ = QQmlExpression(bctx, backend, "backend.dnd.pendingToggles").evaluate()
+ka_p, _ = QQmlExpression(bctx, backend, "backend.keepAwake.pendingToggles").evaluate()
+assert dnd_p == 1 and ka_p == 1, f"expected pendingToggles==1 while loading, got dnd={{dnd_p}} ka={{ka_p}}"
+
+notif_loader.setProperty("sourceComponent", dnd_stub)
+ka_loader.setProperty("sourceComponent", ka_stub)
+for _ in range(40):
+    QTest.qWait(25)
+    if notif_loader.property("item") is not None and ka_loader.property("item") is not None:
+        break
+assert notif_loader.property("item") is not None and ka_loader.property("item") is not None
+assert notif_loader.property("item").property("count") == 1, "queued DND toggle must run once on load"
+assert ka_loader.property("item").property("count") == 1, "queued KeepAwake toggle must run once on load"
+assert ka_loader.property("item").property("lastReason") != "", "queued KeepAwake toggle passes reason"
+dnd_p2, _ = QQmlExpression(bctx, backend, "backend.dnd.pendingToggles").evaluate()
+ka_p2, _ = QQmlExpression(bctx, backend, "backend.keepAwake.pendingToggles").evaluate()
+assert dnd_p2 == 0 and ka_p2 == 0, "pendingToggles cleared after flush"
+
+# Subsequent toggle while loaded runs immediately.
+QQmlExpression(bctx, backend, "backend.dnd.toggle()").evaluate()
+QQmlExpression(bctx, backend, "backend.keepAwake.toggle()").evaluate()
+assert notif_loader.property("item").property("count") == 2, "ready DND toggle runs immediately"
+assert ka_loader.property("item").property("count") == 2, "ready KeepAwake toggle runs immediately"
 print("BACKEND_TOGGLES_OK")
 """,
         ],

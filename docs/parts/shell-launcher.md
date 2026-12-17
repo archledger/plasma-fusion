@@ -24,7 +24,8 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
 | `.../contents/ui/FusionColors.qml` | dark and light tints of the boards |
 | `.../contents/ui/FusionText.qml` | text in CSS px and CSS weight (see "Manrope weights") |
 | `.../contents/ui/Glyph.qml`, `FusionLogo.qml`, `code/launcher.js` | the boards' stroke glyphs and logo, category/file-type/design-name tables, and local KRunner groups |
-| `.../contents/code/commands.js`, `code/context-actions.js` | search scopes (`All`, `Apps`, `Files`, `Actions`, `Windows`), 12 built-in offline OS Quick Actions, bounded Quick Keys (`quickKeys`), safe `file://` decoding, and multi-GPU action deduplication/launch commands |
+| `.../contents/ui/BuiltinActionText.qml`, `code/commands.js`, `code/context-actions.js` | localized built-in Quick Action titles/descriptions (`i18nc`), search scopes (`All`, `Apps`, `Files`, `Actions`, `Windows`), 12 built-in offline OS Quick Actions, bounded Quick Keys (`quickKeys`), safe `file://` decoding, and multi-GPU action deduplication/launch lookup |
+| `packages/gpu-launch/plasma-fusion-gpu-launch`, `tools/build.d/66-gpu-launch.sh` | resolves validated `.desktop` entries and launches `Exec=` directly under `switcherooctl launch` or NVIDIA/Mesa GPU offload vars via `kstart --` (preserving GPU selection for `DBusActivatable=true` apps) |
 | `.../contents/icons/fusion-logo.svg` | the three-circle logo (24 x 24), usable by other parts |
 | `tools/build.d/72-launcher.sh` | copies the package to `$STAGE/.local/share/plasma/plasmoids/org.plasmafusion.launcher` |
 
@@ -549,10 +550,13 @@ packages or background daemons:
   with a `"Path copied"` OSD); on multi-GPU systems (`net.hadess.SwitcherooControl` `HasDualGpu`
   with `/dev/dri/renderD*` fallback), valid `.desktop` apps gain **Launch on Dedicated GPU** only
   when Kicker did not already supply a discrete-GPU entry (deduplicated via
-  `ContextActions.shouldShowDedicatedGpu()`, launching via `switcherooctl launch kstart` when
-  available, NVIDIA PRIME offload if `/dev/nvidiactl` exists, or `DRI_PRIME=1`).
+  `ContextActions.shouldShowDedicatedGpu()`, launching via `plasma-fusion-gpu-launch`, which
+  resolves the `.desktop` entry's `Exec=` and `Path=` and runs it via `kstart --` under
+  `switcherooctl launch` or NVIDIA/Mesa offload vars so `DBusActivatable=true` apps do not lose GPU
+  selection over D-Bus activation).
 - **Verification:** `tests/commands.test.js` and `tests/context-actions.test.js` (Node, run in
-  `tools/build.d/72-launcher.sh`), `tests/views_test.py` (75 offscreen Qt6 checks covering scope
-  chips, `Ctrl+1`–`Ctrl+5`, bare-digit typing, opt-in `browsertabs`, built-in Quick Actions, Quick
-  Keys, unified keyboard navigation, and settings), `tests/opening_test.py` (30 checks), and
-  `quicksettings/tests/pages_test.py` (85 checks verifying direct OS toggle hooks while closed).
+  `tools/build.d/72-launcher.sh`), `packages/gpu-launch/tests/gpu_launch_test.py`,
+  `tests/views_test.py` (offscreen Qt6 checks covering scope chips, `Ctrl+1`–`Ctrl+5`, bare-digit
+  typing, opt-in `browsertabs`, built-in Quick Actions + i18n, Quick Keys, unified keyboard
+  navigation, and settings), `tests/opening_test.py`, and
+  `quicksettings/tests/pages_test.py` (verifying direct OS toggle hooks while closed).

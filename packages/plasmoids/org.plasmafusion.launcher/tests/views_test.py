@@ -726,6 +726,13 @@ Window {
                 browserTabs: mock.showSearchBrowserTabs
             })
             query: mock.searchText
+            onRunnersChanged: {
+                if (mock.searchText.length > 0) {
+                    clear();
+                    query = "";
+                    query = Qt.binding(() => mock.searchText);
+                }
+            }
         }
         property string krunnerQuery: ""
         function searchInKRunner(query) { krunnerQuery = query; close(); }
@@ -1227,6 +1234,31 @@ try:
           "Ctrl+2 switches search scope even while ResultsList holds focus")
     call(win, "setQuickKeys", "[]")
 
+    # Switching scope without editing searchText re-runs the active query against the new runners:
+    # start in Files scope for "alpha" (0 app rows), switch to Apps via Ctrl+2 (Alpha Test appears),
+    # then switch back to Files via Ctrl+3 (stale app result disappears).
+    call(win, "openMode", "home")
+    QTest.qWait(100)
+    type_text(win, "alpha")
+    QTest.qWait(100)
+    QTest.keyClick(win, Qt.Key_3, Qt.ControlModifier)
+    QTest.qWait(600)
+    r_files_alpha = json.loads(call(win, "results"))
+    check(r_files_alpha["count"] == 0,
+          "Files scope for 'alpha' has 0 application result rows (%s)" % r_files_alpha)
+    QTest.keyClick(win, Qt.Key_2, Qt.ControlModifier)
+    wait_for(lambda: json.loads(call(win, "results"))["count"] > 0
+             and not json.loads(call(win, "results"))["querying"],
+             "switching Files -> Apps without editing 'alpha' did not populate application matches")
+    r_apps_alpha = json.loads(call(win, "results"))
+    check(r_apps_alpha["count"] > 0 and json.loads(call(win, "scopeState"))["searchText"] == "alpha",
+          "switching Files -> Apps without editing 'alpha' returns live application matches (%s)" % r_apps_alpha)
+    QTest.keyClick(win, Qt.Key_3, Qt.ControlModifier)
+    QTest.qWait(600)
+    r_files_again = json.loads(call(win, "results"))
+    check(r_files_again["count"] == 0,
+          "switching Apps -> Files without editing 'alpha' clears stale application matches (%s)" % r_files_again)
+
     # The settings page: the hidden apps by name, one shown again, then all.
     SETTINGS = b"""
 import QtQuick
@@ -1274,6 +1306,144 @@ Window {
     check(json.loads(call(settings, "hidden")) == ["pf-test-alpha.desktop", "pf-test-gamma.desktop"],
           "apps hidden in the launcher after that Apply stay hidden at the next Apply")
 
+    # Built-in action i18n: a non-English catalog translates built-in action titles and descriptions
+    # in both ConfigGeneral (Quick Key selector + default summary) and LauncherCard search results,
+    # while preserving user-defined Quick Key labels verbatim.
+    class FakeDeI18n(I18n):
+        _MAP = {
+            "Toggle Dark Mode": "Dunkelmodus umschalten",
+            "Switch between Dark and Light theme": "Zwischen dunklem und hellem Design wechseln",
+            "Open Clipboard & Snippets": "Zwischenablage & Snippets öffnen",
+            "Search clipboard history and saved snippets": "Zwischenablage-Verlauf durchsuchen",
+        }
+
+        @Slot(str, str, result=str)
+        @Slot(str, str, "QVariant", result=str)
+        @Slot(str, str, "QVariant", "QVariant", result=str)
+        def i18nc(self, context, text, *args):
+            return subst(self._MAP.get(text, text), args)
+
+    de_engine = QQmlEngine()
+    de_engine.rootContext().setContextObject(FakeDeI18n(de_engine))
+    DE_HARNESS = b"""
+import QtQuick
+import QtQuick.Window
+import "../code/commands.js" as Commands
+Window {
+    width: 640
+    height: 480
+    visible: false
+    ConfigGeneral {
+        id: page
+        anchors.fill: parent
+        cfg_hiddenApplications: []
+        cfg_quickKeys: JSON.stringify([
+            {"key": "cc", "target": "action:open-clipboard", "label": ""},
+            {"key": "myclip", "target": "action:open-clipboard", "label": "Meine Ablage"}
+        ])
+    }
+    BuiltinActionText {
+        id: actionText
+    }
+    function probe() {
+        const darkOpt = page.quickKeyTargetOptions.find(o => o.value === "action:toggle-darkstyle");
+        const summaries = page.quickKeyEntries.map(e => page.quickKeySummary(e));
+        const matches = Commands.matchCommands("dunkelmodus", "all", [], actionText.localizedMap);
+        const qkDefault = Commands.matchCommands("cc", "all", page.quickKeyEntries, actionText.localizedMap);
+        const qkCustom = Commands.matchCommands("myclip", "all", page.quickKeyEntries, actionText.localizedMap);
+        return JSON.stringify({
+            darkOptText: darkOpt ? darkOpt.text : "",
+            summaries: summaries,
+            deMatchTitle: matches.length ? matches[0].title : "",
+            deMatchDesc: matches.length ? matches[0].description : "",
+            qkDefaultTitle: qkDefault.length ? qkDefault[0].title : "",
+            qkDefaultDesc: qkDefault.length ? qkDefault[0].description : "",
+            qkCustomTitle: qkCustom.length ? qkCustom[0].title : "",
+            qkCustomDesc: qkCustom.length ? qkCustom[0].description : "",
+        });
+    }
+}
+"""
+    de_comp = QQmlComponent(de_engine)
+    de_comp.setData(DE_HARNESS, QUrl.fromLocalFile(str(stage / "contents/ui/DeI18nHarness.qml")))
+    de_win = de_comp.create()
+    if de_win is None:
+        raise AssertionError("i18n harness did not load: " + "; ".join(e.toString() for e in de_comp.errors()))
+    de_probe = json.loads(call(de_win, "probe"))
+    check(
+        de_probe["darkOptText"] == "Dunkelmodus umschalten"
+        and de_probe["summaries"] == ["Zwischenablage & Snippets öffnen", "Meine Ablage"]
+        and de_probe["deMatchTitle"] == "Dunkelmodus umschalten"
+        and de_probe["deMatchDesc"] == "Zwischen dunklem und hellem Design wechseln"
+        and de_probe["qkDefaultTitle"] == "Zwischenablage & Snippets öffnen"
+        and de_probe["qkDefaultDesc"] == "Zwischenablage-Verlauf durchsuchen"
+        and de_probe["qkCustomTitle"] == "Meine Ablage"
+        and de_probe["qkCustomDesc"] == "Zwischenablage-Verlauf durchsuchen",
+        "built-in action i18n translates titles/descriptions and preserves custom Quick Key labels (%s)" % de_probe,
+    )
+
+    # ActionMenu.qml: local .desktop document in Recent Files keeps Copy Path and never offers
+    # Launch on Dedicated GPU, while an installed application row gets Launch on Dedicated GPU.
+    MENU_HARNESS = b"""
+import QtQuick
+import QtQuick.Window
+Window {
+    width: 320
+    height: 240
+    visible: false
+    Item { id: anchor; width: 40; height: 40 }
+    ListModel { id: docsModel }
+    ListModel { id: appsModel }
+    QtObject {
+        id: menuLauncher
+        property bool hasDiscreteGpu: true
+        property bool tablet: false
+        property var favoritesModel: null
+        property var recentDocsModel: docsModel
+        property var recentFoldersModel: null
+        property var placesModel: null
+        function dockApplet() { return null }
+        function splitAppId() { return "" }
+    }
+    ActionMenu {
+        id: am
+        launcher: menuLauncher
+    }
+    function inspect(isDoc, fav, url) {
+        am.openFor(isDoc ? docsModel : appsModel, 0, {
+            favoriteId: fav,
+            url: url,
+            hasActionList: false,
+            actionList: []
+        }, anchor, 0, 0);
+        const ids = (am.actionList || []).map(a => String(a.actionId || ""));
+        am.menu.close();
+        return JSON.stringify(ids);
+    }
+}
+"""
+    menu_comp = QQmlComponent(engine)
+    menu_comp.setData(MENU_HARNESS, QUrl.fromLocalFile(str(stage / "contents/ui/ActionMenuHarness.qml")))
+    menu_win = menu_comp.create()
+    if menu_win is None:
+        raise AssertionError("ActionMenu harness did not load: " + "; ".join(e.toString() for e in menu_comp.errors()))
+    doc_ids = json.loads(call(menu_win, "inspect", True,
+                              "file:///home/user/Downloads/example.desktop",
+                              "file:///home/user/Downloads/example.desktop"))
+    doc_sys_ids = json.loads(call(menu_win, "inspect", True,
+                                  "file:///usr/share/applications/org.kde.dolphin.desktop",
+                                  "file:///usr/share/applications/org.kde.dolphin.desktop"))
+    app_ids = json.loads(call(menu_win, "inspect", False,
+                              "applications:org.kde.dolphin.desktop",
+                              "file:///usr/share/applications/org.kde.dolphin.desktop"))
+    check(
+        "_fusion_copy_path" in doc_ids and "_fusion_dgpu" not in doc_ids
+        and "_fusion_copy_path" in doc_sys_ids and "_fusion_dgpu" not in doc_sys_ids
+        and "_fusion_dgpu" in app_ids and "_fusion_copy_path" not in app_ids,
+        "ActionMenu keeps Copy Path (no GPU action) for local .desktop documents and GPU action for apps "
+        "(doc=%s, sysDoc=%s, app=%s)" % (doc_ids, doc_sys_ids, app_ids),
+    )
+
     # Kicker reads hiddenApplications (and offers Hide Application) through
     # `appletInterface.configuration`, which a Plasma 6 PlasmoidItem does not have: main.qml must
     # declare it. Here a stand-in configuration hides Alpha.
@@ -1282,8 +1452,9 @@ Window {
           "main.qml gives Kicker the applet's configuration (appletInterface.configuration)")
     check("Commands.runnersForScope(" in main_qml and "function runCommand(" in main_qml
           and "function copyPath(" in main_qml and "function launchOnDiscreteGpu(" in main_qml
-          and "property bool hasDiscreteGpu" in main_qml,
-          "main.qml wires dynamic scope runners, runCommand, copyPath, and hybrid-GPU fallback")
+          and "property bool hasDiscreteGpu" in main_qml
+          and "onRunnersChanged:" in main_qml and "Qt.binding(() => root.searchText)" in main_qml,
+          "main.qml wires dynamic scope runners, query restart on runner change, runCommand, copyPath, and hybrid-GPU fallback")
     tablet_qml = (package / "contents/ui/TabletSheet.qml").read_text()
     check("searchScope" in tablet_qml and "commandMatches" in tablet_qml and "tabletSearchScopeChips" in tablet_qml,
           "TabletSheet.qml wires search scope chips and commandMatches")

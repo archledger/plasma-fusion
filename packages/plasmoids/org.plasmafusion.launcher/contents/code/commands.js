@@ -496,7 +496,23 @@ function quickKeysFromInput(quickKeys) {
     return cleanQuickKeySequence(seq, MAX_SEQUENCE_SCAN);
 }
 
-function buildQuickKeyResult(entry) {
+function resolveLocalizedAction(action, localizedActions) {
+    if (localizedActions && typeof localizedActions === "object"
+        && Object.prototype.hasOwnProperty.call(localizedActions, action.id)) {
+        var override = localizedActions[action.id];
+        if (override && typeof override === "object") {
+            return {
+                title: (typeof override.title === "string" && override.title.length > 0)
+                    ? override.title : action.title,
+                description: (typeof override.description === "string" && override.description.length > 0)
+                    ? override.description : action.description,
+            };
+        }
+    }
+    return { title: action.title, description: action.description };
+}
+
+function buildQuickKeyResult(entry, localizedActions) {
     var targetCheck = validateQuickKeyTarget(entry.target);
     if (targetCheck.error !== "") {
         return null;
@@ -506,11 +522,15 @@ function buildQuickKeyResult(entry) {
         if (!action) {
             return null;
         }
+        var loc = resolveLocalizedAction(action, localizedActions);
+        var hasCustomLabel = typeof entry.label === "string"
+            && entry.label.length > 0
+            && entry.label !== action.title;
         return {
             id: "qk:" + entry.key,
             quickKey: entry.key,
-            title: entry.label,
-            description: action.description,
+            title: hasCustomLabel ? entry.label : loc.title,
+            description: loc.description,
             icon: action.icon,
             target: entry.target,
             dispatch: { kind: action.dispatch.kind, value: action.dispatch.value },
@@ -546,7 +566,7 @@ function buildQuickKeyResult(entry) {
 
 // Finds an exact trimmed lowercase Quick Key match in `quickKeys` (JSON string, Array, or
 // QVariantList), returning the resolved command item or null.
-function matchQuickKey(query, quickKeys) {
+function matchQuickKey(query, quickKeys, localizedActions) {
     var qLower = typeof query === "string" ? query.trim().toLowerCase() : "";
     if (qLower.length === 0) {
         return null;
@@ -557,30 +577,33 @@ function matchQuickKey(query, quickKeys) {
         byKey[list[i].key] = list[i];
     }
     var hit = byKey[qLower];
-    return hit ? buildQuickKeyResult(hit) : null;
+    return hit ? buildQuickKeyResult(hit, localizedActions) : null;
 }
 
-function scoreBuiltinAction(action, qFold, words) {
+function scoreBuiltinAction(action, qFold, words, loc) {
     var titleFold = fold(action.title);
+    var locTitleFold = fold(loc.title);
     var idFold = fold(action.id);
     var descFold = fold(action.description);
+    var locDescFold = fold(loc.description);
     var kwFolds = [];
     for (var k = 0; k < action.keywords.length; ++k) {
         kwFolds.push(fold(action.keywords[k]));
     }
-    var haystack = titleFold + " " + idFold + " " + descFold + " " + kwFolds.join(" ");
+    var haystack = locTitleFold + " " + locDescFold + " " + titleFold + " " + idFold + " "
+        + descFold + " " + kwFolds.join(" ");
     for (var i = 0; i < words.length; ++i) {
         if (haystack.indexOf(words[i]) === -1) {
             return 0;
         }
     }
-    if (titleFold === qFold || idFold === qFold) {
+    if (locTitleFold === qFold || titleFold === qFold || idFold === qFold) {
         return 400;
     }
-    if (titleFold.indexOf(qFold) === 0 || idFold.indexOf(qFold) === 0) {
+    if (locTitleFold.indexOf(qFold) === 0 || titleFold.indexOf(qFold) === 0 || idFold.indexOf(qFold) === 0) {
         return 300;
     }
-    if (titleFold.indexOf(qFold) >= 0) {
+    if (locTitleFold.indexOf(qFold) >= 0 || titleFold.indexOf(qFold) >= 0) {
         return 220;
     }
     for (var j = 0; j < kwFolds.length; ++j) {
@@ -588,7 +611,7 @@ function scoreBuiltinAction(action, qFold, words) {
             return 200;
         }
     }
-    var titleTokens = titleFold.split(/[\s&-]+/).concat(kwFolds);
+    var titleTokens = locTitleFold.split(/[\s&-]+/).concat(titleFold.split(/[\s&-]+/)).concat(kwFolds);
     var allPrefix = true;
     for (var w = 0; w < words.length; ++w) {
         var foundPrefix = false;
@@ -609,7 +632,8 @@ function scoreBuiltinAction(action, qFold, words) {
 // Matches user Quick Keys (exact trimmed lowercase, >= 1 char) and built-in OS Quick Actions
 // (multi-word case- & accent-insensitive, >= 2 chars), only in "all" and "actions" scopes.
 // Caps returned results at MAX_COMMAND_RESULTS (6), with exact Quick Key pinned first.
-function matchCommands(query, scope, quickKeys) {
+// Optional `localizedActions` maps action id -> { title, description } from QML i18nc().
+function matchCommands(query, scope, quickKeys, localizedActions) {
     var normScope;
     if (scope === undefined || scope === null) {
         normScope = "all";
@@ -631,7 +655,7 @@ function matchCommands(query, scope, quickKeys) {
 
     var results = [];
     var pinnedActionId = "";
-    var qkMatch = matchQuickKey(rawQuery, quickKeys);
+    var qkMatch = matchQuickKey(rawQuery, quickKeys, localizedActions);
     if (qkMatch) {
         results.push(qkMatch);
         if (qkMatch.target.indexOf("action:") === 0) {
@@ -655,9 +679,10 @@ function matchCommands(query, scope, quickKeys) {
         if (pinnedActionId.length > 0 && action.id === pinnedActionId) {
             continue;
         }
-        var score = scoreBuiltinAction(action, qFold, words);
+        var loc = resolveLocalizedAction(action, localizedActions);
+        var score = scoreBuiltinAction(action, qFold, words, loc);
         if (score > 0) {
-            scored.push({ score: score, order: i, action: action });
+            scored.push({ score: score, order: i, action: action, loc: loc });
         }
     }
     scored.sort(function (a, b) {
@@ -666,11 +691,12 @@ function matchCommands(query, scope, quickKeys) {
 
     for (var s = 0; s < scored.length && results.length < MAX_COMMAND_RESULTS; ++s) {
         var act = scored[s].action;
+        var actLoc = scored[s].loc;
         results.push({
             id: act.id,
             quickKey: "",
-            title: act.title,
-            description: act.description,
+            title: actLoc.title,
+            description: actLoc.description,
             icon: act.icon,
             target: "action:" + act.id,
             dispatch: { kind: act.dispatch.kind, value: act.dispatch.value },
