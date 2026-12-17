@@ -18,7 +18,7 @@ rm -rf "${BASE:?}" && mkdir -p "$BASE/bin" "$BASE/root/usr/share/plasma-fusion/b
   "$BASE/matching/usr/share/plasma-fusion/built-against"
 REC=$BASE/root/usr/share/plasma-fusion/built-against
 # Records that match every upgraded version of the "everything upgraded" case.
-printf 'kdecoration=6.8.5\n' >"$BASE/matching/usr/share/plasma-fusion/built-against/decoration"
+printf 'kdecoration=6.8.5\nqt=6.11.3\n' >"$BASE/matching/usr/share/plasma-fusion/built-against/decoration"
 printf 'kwin=6.8.5\n' >"$BASE/matching/usr/share/plasma-fusion/built-against/navigation"
 printf 'kf=6.33.0\nqt=6.11.3\n' >"$BASE/matching/usr/share/plasma-fusion/built-against/style"
 
@@ -49,7 +49,7 @@ versions() { # KWIN KDECORATION QT KCONFIG
   printf '%s\n' "kwin 1:$1-2" "kdecoration $2-1" "qt6-base $3-1" "kconfig $4-1" \
     >"$BASE/bin/versions"
 }
-records() { # what CMake writes: decoration and navigation also record Qt, which the hook ignores
+records() { # what CMake writes: decoration checks kdecoration and qt, navigation checks kwin only
   printf 'kdecoration=6.8.4\nqt=6.11.2\n' >"$REC/decoration"
   printf 'kwin=6.8.4\nqt=6.11.2\n' >"$REC/navigation"
   printf 'kf=6.32.0\nqt=6.11.2\n' >"$REC/style"
@@ -88,25 +88,73 @@ for shell in "${shells[@]}"; do
   check "$shell: kwin upgrade: rebuild the navigation package" grep -qF \
     'rebuild it (for example yay -S --rebuild plasma-fusion-navigation)' <<<"$out"
 
+  versions 6.8.4 6.8.5 6.11.2 6.32.0
+  out=$(run)
+  check "$shell: kdecoration upgrade: names the window decoration" \
+    grep -qx 'plasma-fusion-decoration was built against kdecoration 6.8.4, 6.8.5 is installed:' <<<"$out"
+  check "$shell: kdecoration upgrade: nothing else" [ "$(grep -c 'was built against' <<<"$out")" = 1 ]
+  check "$shell: kdecoration upgrade: rebuild the decoration package" grep -qF \
+    'rebuild it (for example yay -S --rebuild plasma-fusion-decoration); until then the' <<<"$out"
+  check "$shell: kdecoration upgrade: what the login check does meanwhile" grep -qx \
+    '  Plasma Fusion login check uses the Aurorae (or Breeze) title bars' <<<"$out"
+
   versions 6.8.5 6.8.5 6.11.2 6.32.0
   out=$(run)
   check "$shell: kwin and kdecoration: rebuild the navigation package" grep -qxF \
     '  rebuild it (for example yay -S --rebuild plasma-fusion-navigation)' <<<"$out"
-  check "$shell: kwin and kdecoration: rebuild the decoration package" grep -qxF \
-    '  rebuild it (for example yay -S --rebuild plasma-fusion-decoration)' <<<"$out"
+  check "$shell: kwin and kdecoration: rebuild the decoration package" grep -qF \
+    'rebuild it (for example yay -S --rebuild plasma-fusion-decoration)' <<<"$out"
+  check "$shell: kwin and kdecoration: decoration notes login check fallback" grep -qx \
+    '  Plasma Fusion login check uses the Aurorae (or Breeze) title bars' <<<"$out"
   check "$shell: kwin and kdecoration: no claim that the login check holds both off" \
     [ "${out#*keeps the parts}" = "$out" ]
 
   versions 6.8.4 6.8.4 6.11.3 6.32.0
   out=$(run)
+  check "$shell: Qt upgrade: names the window decoration" \
+    grep -qx 'plasma-fusion-decoration was built against qt6-base 6.11.2, 6.11.3 is installed:' <<<"$out"
+  check "$shell: Qt upgrade: rebuild the decoration package" grep -qF \
+    'rebuild it (for example yay -S --rebuild plasma-fusion-decoration); until then the' <<<"$out"
+  check "$shell: Qt upgrade: what the login check does for decoration meanwhile" \
+    grep -qx '  Plasma Fusion login check uses the Aurorae (or Breeze) title bars' <<<"$out"
   check "$shell: Qt upgrade: names the widget style" \
     grep -qx 'plasma-fusion-style was built against qt6-base 6.11.2, 6.11.3 is installed:' <<<"$out"
   check "$shell: Qt upgrade: the rebuild of the style's package, as the login notice names it" \
     grep -qF 'rebuild it (for example yay -S --rebuild plasma-fusion-style)' <<<"$out"
   check "$shell: Qt upgrade: what the login check does meanwhile" \
     grep -qx '  Plasma Fusion login check keeps the widget style on Breeze' <<<"$out"
-  check "$shell: Qt upgrade: decoration and navigation (Qt in their records too) not named" \
-    [ "$(grep -c 'was built against' <<<"$out")" = 1 ]
+  check "$shell: Qt upgrade: decoration and style named, navigation not named" \
+    [ "$(grep -c 'was built against' <<<"$out")" = 2 ]
+  check "$shell: Qt upgrade: navigation not named" [ "${out#*plasma-fusion-navigation}" = "$out" ]
+
+  # Both kdecoration and qt6-base upgraded together: decoration is named only once.
+  versions 6.8.4 6.8.5 6.11.3 6.32.0
+  out=$(run)
+  check "$shell: kdecoration and Qt upgrade: decoration named once" \
+    [ "$(grep -c '^plasma-fusion-decoration ' <<<"$out")" = 1 ]
+
+  # Non-plain kdecoration or Qt snapshot: login check needs plain releases, no decoration rebuild.
+  versions 6.8.4 6.8.5.r12.gabc123 6.11.2 6.32.0
+  out=$(run)
+  check "$shell: kdecoration snapshot: names decoration" grep -qx \
+    'plasma-fusion-decoration was built against kdecoration 6.8.4, 6.8.5.r12.gabc123 is installed:' \
+    <<<"$out"
+  check "$shell: kdecoration snapshot: login check needs plain releases" grep -qF \
+    'the login check accepts only plain release numbers for KDecoration and Qt' <<<"$out"
+  check "$shell: kdecoration snapshot: no rebuild advice" [ "${out#*rebuild}" = "$out" ]
+  versions 6.8.4 6.8.5 6.11.3.r12.gabc123 6.32.0
+  out=$(run)
+  check "$shell: Qt snapshot with kdecoration upgrade: decoration needs plain releases" grep -qF \
+    'the login check accepts only plain release numbers for KDecoration and Qt' <<<"$out"
+  check "$shell: Qt snapshot with kdecoration upgrade: no rebuild advice" \
+    [ "${out#*rebuild}" = "$out" ]
+  printf 'kdecoration=6.8.4\nqt=6.11.2.r12.gabc\n' >"$REC/decoration"
+  versions 6.8.4 6.8.5 6.11.2.r12.gabc 6.32.0
+  out=$(run)
+  check "$shell: kdecoration upgrade with matching Qt snapshot: needs plain releases" grep -qF \
+    'the login check accepts only plain release numbers for KDecoration and Qt' <<<"$out"
+  check "$shell: matching Qt snapshot: no decoration rebuild" [ "${out#*rebuild}" = "$out" ]
+  records
 
   # KDE Frameworks keep binary compatibility within a major version (#300): a newer KConfig runs
   # the style; an older one, or another major version, does not.
@@ -172,7 +220,8 @@ for shell in "${shells[@]}"; do
   check "$shell: Qt snapshot: no rebuild even with an older KConfig" [ "${out#*rebuild}" = "$out" ]
 
   # A matching snapshot does not trigger the notice, but still prevents a useful rebuild
-  # when the other dependency changes.
+  # when the other dependency changes (style in isolation).
+  rm -f "$REC/decoration"
   printf 'kf=6.34.0.r12.gabc\nqt=6.11.2\n' >"$REC/style"
   versions 6.8.4 6.8.4 6.11.2 6.34.0.r12.gabc
   check "$shell: identical KConfig snapshot alone: silent" [ -z "$(run)" ]
@@ -199,6 +248,7 @@ for shell in "${shells[@]}"; do
   versions 6.8.4 6.8.4 6.11.3 6.32.0
   check "$shell: Qt upgrade, no recorded KConfig: silent" [ -z "$(run)" ]
   records
+  rm -f "$REC/decoration"
   printf 'qt6-base 6.11.3-1\n' >"$BASE/bin/versions"
   check "$shell: Qt upgrade, no installed KConfig: silent" [ -z "$(run)" ]
   printf 'kconfig 6.32.0-1\n' >>"$BASE/bin/versions"
@@ -239,8 +289,11 @@ for shell in "${shells[@]}"; do
   for kf in 5.116.0 7.0.0 6.34.0.r12.gabc123; do
     versions 6.8.4 6.8.4 6.11.3 "$kf"
     out=$(run)
-    check "$shell: a Qt upgrade cannot hide KConfig $kf" grep -qF "kconfig 6.32.0, $kf" <<<"$out"
-    check "$shell: no rebuild for Qt with KConfig $kf" [ "${out#*rebuild}" = "$out" ]
+    style_out=$(awk '/^plasma-fusion-style / { on = 1 } on { print }' <<<"$out")
+    check "$shell: a Qt upgrade cannot hide KConfig $kf" grep -qF "kconfig 6.32.0, $kf" <<<"$style_out"
+    check "$shell: no style rebuild for Qt with KConfig $kf" [ "${style_out#*rebuild}" = "$style_out" ]
+    check "$shell: decoration still rebuilt for Qt with KConfig $kf" \
+      grep -qF 'yay -S --rebuild plasma-fusion-decoration' <<<"$out"
   done
 
   versions 6.8.4 6.8.4 6.11.3 6.31.0
@@ -272,7 +325,12 @@ for shell in "${shells[@]}"; do
 
   rm -f "$REC/style"
   versions 6.8.4 6.8.4 6.11.3 6.33.0
-  check "$shell: no style installed: silent" [ -z "$(run)" ]
+  out=$(run)
+  check "$shell: no style installed: no style notice" [ "${out#*plasma-fusion-style}" = "$out" ]
+  check "$shell: no style installed: Qt upgrade still names decoration" \
+    grep -q '^plasma-fusion-decoration was built against qt6-base 6.11.2, 6.11.3 is installed:' <<<"$out"
+  rm -f "$REC/decoration"
+  check "$shell: neither style nor decoration installed: silent" [ -z "$(run)" ]
   : >"$BASE/bin/versions"
   records
   check "$shell: pacman knows none of them: silent" [ -z "$(run)" ]

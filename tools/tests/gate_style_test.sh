@@ -640,6 +640,7 @@ mkdir -p "$G_HOME/.config/kdedefaults" "$G_HOME/.local/state/plasma-fusion" \
 : >"$G_PLUG/styles/plasmafusionstyle.so"
 : >"$G_PLUG/org.kde.kdecoration3/org.plasmafusion.decoration.so"
 printf 'kf=6.32.0\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/style"
+printf 'kdecoration=6.7.5\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/decoration"
 kwriteconfig6 --file "$G_HOME/.config/kdeglobals" --group KDE --key LookAndFeelPackage org.plasmafusion.dark.desktop
 kwriteconfig6 --file "$G_HOME/.config/kdedefaults/kdeglobals" --group KDE --key widgetStyle PlasmaFusion
 kwriteconfig6 --file "$G_HOME/.config/kdedefaults/kwinrc" --group org.kde.kdecoration2 --key library org.plasmafusion.decoration
@@ -699,6 +700,7 @@ check "gate: KF ABI mismatch falls back widgetStyle to Breeze independently of d
   test "$ws_g2" = Breeze -a "$deco_g2" = org.plasmafusion.decoration
 
 printf 'kf=6.32.0\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/style"
+printf 'kdecoration=6.7.5\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/decoration"
 run_gate deploy >"$BASE/gate-deploy2.log" 2>&1
 ws_g3=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
 check "gate: deploy once KF ABI matches restores PlasmaFusion widgetStyle" [ "$ws_g3" = PlasmaFusion ]
@@ -750,6 +752,7 @@ check "gate: missing built-against/style falls back to Breeze as missing" \
   bash -c '[ "$1" = Breeze ] && grep -q "missing" "$2"' _ "$ws_g4_miss" "$G_HOME/.local/state/plasma-fusion/gate.log"
 
 printf 'kf=6.32.0\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/style"
+printf 'kdecoration=6.7.5\nqt=6.12.1\n' >"$G_DATA/plasma-fusion/built-against/decoration"
 run_gate deploy >"$BASE/gate-deploy-restore.log" 2>&1
 ws_g4_ok=$(XDG_CONFIG_HOME="$G_HOME/.config" XDG_CONFIG_DIRS="$G_HOME/.config/kdedefaults" kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)
 check "gate: restoring complete built-against/style restores PlasmaFusion" [ "$ws_g4_ok" = PlasmaFusion ]

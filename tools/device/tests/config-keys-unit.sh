@@ -43,6 +43,7 @@ LIB=$BASE/lib.sh
   echo "HELPER_DIRS=() HERE=$(printf %q "$(cd "$HERE/.." && pwd)")"
   extract note helper_path config_write read_key show set_key managed_key upgrade_log \
     keyboard_policy_touch migrate_lock_notifications install_config make_backup \
+    cpp_decoration_installed aurorae_installed decoration_held decoration_gate_ok apply_decoration_after_lnf \
     cpp_style_installed style_record style_pkg_version kf_at_least style_abi_ok apply_widget_style
   echo 'BACKUP_FILES=(kdeglobals kwinrc) BACKUP_DIRS=(kdedefaults) BACKUP_HOME=()'
   echo 'UPGRADE_LOG=()'
@@ -935,6 +936,83 @@ if [ "$got" = Fusion ]; then
 else
   FAIL=$((FAIL + 1)); echo "FAIL make_backup widgetStyle record: $got"
 fi
+
+# Window decoration ABI guard before section 4 KWin reconfigure and section 8 deploy handoff (#305).
+deco_case() { # DESC ABI_OK WAS_HELD HAS_AURORAE WANT_LIB WANT_DEFER
+  local desc=$1 abi=$2 held=$3 aur=$4 want_lib=$5 want_defer=$6 home got lib defer
+  home=$BASE/deco-$((PASS + FAIL))
+  mkdir -p "$home/kdedefaults" "$home/state/gate" "$home/data" "$home/plugins/org.kde.kdecoration3"
+  : >"$home/plugins/org.kde.kdecoration3/org.plasmafusion.decoration.so"
+  [ "$aur" = 0 ] || { mkdir -p "$home/data/aurorae/themes/PlasmaFusionDark"; : >"$home/data/aurorae/themes/PlasmaFusionDark/metadata.json"; }
+  [ "$held" = 0 ] || printf 'decoration\tupdate\tkey\tkwinrc\torg.kde.kdecoration2\tlibrary\t-\t=org.kde.kwin.aurorae.v2\t=org.plasmafusion.decoration\n' >"$home/state/gate/off"
+  kwriteconfig6 --file "$home/kdedefaults/kwinrc" --group org.kde.kdecoration2 --key library org.plasmafusion.decoration
+  kwriteconfig6 --file "$home/kdedefaults/kwinrc" --group org.kde.kdecoration2 --key theme ""
+  got=$(env -i PATH="$PATH" LC_ALL=C.UTF-8 HOME="$home" XDG_CONFIG_HOME="$home" XDG_CONFIG_DIRS="$home/kdedefaults" \
+    XDG_DATA_DIRS="$home/data" QT_PLUGIN_PATH="$home/plugins" bash -c '
+    set -euo pipefail
+    . "$1"
+    CONFIG=$HOME DATA=$HOME/data STATE=$HOME/state INSTALL= VARIANT=dark DRY=0 CHANGES=0
+    DECO_WAS_HELD=0 DEFER_DECO_HOLD=0 DECO_FALLBACK_LIB="" DECO_FALLBACK_THEME=""
+    decoration_held && DECO_WAS_HELD=1
+    apply_decoration_after_lnf "$2" "$2" >/dev/null
+    eff=$(kreadconfig6 --file kwinrc --group org.kde.kdecoration2 --key library --default unset)
+    printf "%s %s\n" "$eff" "$DEFER_DECO_HOLD"
+    ' _ "$LIB" "$abi" 2>&1) || got="(error:$?):$got"
+  lib=${got%% *} defer=${got#* }
+  if [ "$lib" = "$want_lib" ] && [ "$defer" = "$want_defer" ]; then
+    PASS=$((PASS + 1)); echo "PASS $desc"
+  else
+    FAIL=$((FAIL + 1)); echo "FAIL $desc: got '$got', want '$want_lib $want_defer'"
+  fi
+}
+deco_case "decoration guard: matching ABI keeps compiled decoration" 1 0 1 org.plasmafusion.decoration 0
+deco_case "decoration guard: stale ABI (unheld) writes Aurorae before reconfigure and defers hold" 0 0 1 org.kde.kwin.aurorae.v2 1
+deco_case "decoration guard: stale ABI (already held) restores Aurorae without deferring hold" 0 1 1 org.kde.kwin.aurorae.v2 0
+deco_case "decoration guard: stale ABI without Aurorae falls back to Breeze" 0 0 0 org.kde.breeze 1
+
+# Section 8 DEFER_DECO_HOLD handoff: removes temporary override before deploy so gate deploy sees
+# org.plasmafusion.decoration and records the hold; if deploy fails without writing, restores fallback.
+for deco_s8 in hold fail; do
+  home=$BASE/deco-s8-$deco_s8
+  mkdir -p "$home/gate" "$home/data" "$home/kdedefaults"
+  kwriteconfig6 --file "$home/kdedefaults/kwinrc" --group org.kde.kdecoration2 --key library org.plasmafusion.decoration
+  kwriteconfig6 --file "$home/kwinrc" --group org.kde.kdecoration2 --key library org.kde.kwin.aurorae.v2
+  kwriteconfig6 --file "$home/kwinrc" --group org.kde.kdecoration2 --key theme __aurorae__svg__PlasmaFusionDark
+  cat >"$home/gate/plasma-fusion-gate.sh" <<'EOF'
+set -euo pipefail
+seen=$(kreadconfig6 --file kwinrc --group org.kde.kdecoration2 --key library --default unset)
+printf '%s\n' "$seen" >"$HOME/seen"
+if [ "$SCENARIO" = fail ]; then
+  exit 1
+fi
+kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key library org.kde.kwin.aurorae.v2
+kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme __aurorae__svg__PlasmaFusionDark
+printf 'decoration\tupdate\tkey\n' >"$HOME/gate/off"
+EOF
+  env -i PATH="$PATH" LC_ALL=C.UTF-8 HOME="$home" XDG_CONFIG_HOME="$home" XDG_CONFIG_DIRS="$home/kdedefaults" \
+    XDG_DATA_DIRS="$home/data" SCENARIO="$deco_s8" bash -c '
+    set -euo pipefail
+    . "$1"
+    HERE=$HOME STATE=$HOME CONFIG=$HOME DATA=$HOME/data INSTALL= HELPER_DIRS=("$HOME")
+    DRY=0 CHANGES=0 PREV_VERSION=1 CONFIG_VERSION=2 NAV_EFFECT=0
+    DEFER_DECO_HOLD=1
+    DECO_FALLBACK_LIB=org.kde.kwin.aurorae.v2
+    DECO_FALLBACK_THEME=__aurorae__svg__PlasmaFusionDark
+    systemctl() { :; }
+    bus() { :; }
+    system_data_path() { return 1; }
+    . "$2" >/dev/null
+    ' _ "$LIB" "$NAV_STEP" >/dev/null 2>&1 || true
+  seen=$(cat "$home/seen" 2>/dev/null || echo missing)
+  eff=$(LC_ALL=C.UTF-8 XDG_CONFIG_HOME="$home" XDG_CONFIG_DIRS="$home/kdedefaults" \
+    kreadconfig6 --file kwinrc --group org.kde.kdecoration2 --key library --default unset)
+  if [ "$seen" = org.plasmafusion.decoration ] && [ "$eff" = org.kde.kwin.aurorae.v2 ] &&
+     { [ "$deco_s8" = fail ] || grep -q '^decoration' "$home/gate/off" 2>/dev/null; }; then
+    PASS=$((PASS + 1)); echo "PASS decoration guard section 8 ($deco_s8): deploy saw compiled decoration and kept fallback"
+  else
+    FAIL=$((FAIL + 1)); echo "FAIL decoration guard section 8 ($deco_s8): seen=$seen eff=$eff"
+  fi
+done
 
 echo "config-keys-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

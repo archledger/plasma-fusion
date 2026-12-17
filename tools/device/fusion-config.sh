@@ -712,6 +712,60 @@ cpp_decoration_installed() {
   done
   return 1
 }
+aurorae_installed() {
+  local d dirs=()
+  IFS=: read -r -a dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  for d in "$DATA" ${INSTALL:+"$INSTALL/.local/share"} "${dirs[@]}"; do
+    [ -n "$d" ] && [ -f "$d/aurorae/themes/$1/metadata.json" ] && return 0
+  done
+  return 1
+}
+decoration_held() {
+  local status=0
+  [ -e "$STATE/gate/off" ] || return 1
+  grep -q '^decoration[[:space:]]' "$STATE/gate/off" || status=$?
+  [ "$status" != 1 ] # An unreadable record cannot rule out a hold.
+}
+decoration_gate_ok() {
+  local gate=$HERE/gate/plasma-fusion-gate.sh tested='' f
+  [ -f "$gate" ] || return 0
+  for f in "$HERE/../../tested-plasma.txt" "$HERE/../../packaging/tested-plasma.txt"; do
+    [ -f "$f" ] && { tested=$(cd "$(dirname "$f")" && pwd)/tested-plasma.txt; break; }
+  done
+  PF_GATE_TESTED=$tested bash "$gate" decoration-ok >/dev/null 2>&1
+}
+apply_decoration_after_lnf() {
+  local keep=$1 abi_ok=$2 v left='' why='ABI does not match'
+  if [ "$keep" = 1 ]; then
+    note "title bars: the compiled Plasma Fusion decoration stays chosen"
+    set_key kwinrc org.kde.kdecoration2 library org.plasmafusion.decoration
+    set_key kwinrc org.kde.kdecoration2 theme ""
+    return 0
+  fi
+  # A Global Theme apply removes user kwinrc [org.kde.kdecoration2] library/theme and exposes
+  # kdedefaults (org.plasmafusion.decoration). When the compiled plugin is missing or does not
+  # match the installed KDecoration/Qt ABI, write the safe fallback before section 4's KWin
+  # reconfigure so KWin never loads an incompatible .so. When not already held, section 8 removes
+  # this temporary override right before gate deploy so deploy records the hold in gate/off.
+  read_key kwinrc org.kde.kdecoration2 library
+  [ "$REPLY" = org.plasmafusion.decoration ] && [ "$abi_ok" = 0 ] || return 0
+  cpp_decoration_installed || why='is not installed'
+  [ "$VARIANT" = light ] && v=Light || v=Dark
+  read_key plasmafusionrc Decoration ButtonStyle
+  [ "$REPLY" = LeftCircles ] && left=-Left
+  if aurorae_installed "PlasmaFusion$v$left"; then
+    DECO_FALLBACK_LIB=org.kde.kwin.aurorae.v2
+    DECO_FALLBACK_THEME=__aurorae__svg__PlasmaFusion$v$left
+    note "title bars: compiled decoration ($why); using Aurorae ($DECO_FALLBACK_THEME)"
+  else
+    DECO_FALLBACK_LIB=org.kde.breeze
+    DECO_FALLBACK_THEME=Breeze
+    note "title bars: compiled decoration ($why); using Breeze"
+  fi
+  set_key kwinrc org.kde.kdecoration2 library "$DECO_FALLBACK_LIB"
+  set_key kwinrc org.kde.kdecoration2 theme "$DECO_FALLBACK_THEME"
+  [ "${DECO_WAS_HELD:-0}" = 1 ] || DEFER_DECO_HOLD=1
+}
 cpp_style_installed() {
   local d dirs=() sys=()
   IFS=: read -r -a dirs <<<"${QT_PLUGIN_PATH:-}" || true
@@ -2632,12 +2686,20 @@ has_name org.kde.plasmashell && shell_running=1
 keep_auto=()
 [ "$AUTO" = 1 ] && keep_auto=(-k)
 
-# The compiled title bars, when the user (or DEPLOY-1) chose them: a Global Theme apply removes the
-# user's own kwinrc [org.kde.kdecoration2] library and theme (the theme's Aurorae value comes back
-# through kdedefaults), so they are chosen again after it.
+# The compiled title bars, when the user (or DEPLOY-1) chose them and the installed build passes
+# the login check's KDecoration/Qt ABI check: a Global Theme apply removes the user's own kwinrc
+# [org.kde.kdecoration2] library and theme, so they are kept only when verified and held on a safe
+# fallback before section 4's KWin reconfigure otherwise.
 keep_cpp_deco=0
+DECO_WAS_HELD=0
+DEFER_DECO_HOLD=0
+DECO_FALLBACK_LIB=''
+DECO_FALLBACK_THEME=''
+decoration_held && DECO_WAS_HELD=1
+deco_abi_ok=0
+cpp_decoration_installed && decoration_gate_ok && deco_abi_ok=1
 read_key kwinrc org.kde.kdecoration2 library
-[ "$REPLY" = org.plasmafusion.decoration ] && cpp_decoration_installed && keep_cpp_deco=1
+[ "$REPLY" = org.plasmafusion.decoration ] && [ "$deco_abi_ok" = 1 ] && keep_cpp_deco=1
 
 say "Global Theme"
 note "${current_lnf:-<default>} -> $LNF; layout: $([ "$reset" = 1 ] && echo rebuilt || echo kept)"
@@ -2676,11 +2738,7 @@ else
   fi
   note "note: run this again once plasmashell runs, for the top bar's floating pop-ups and the quick-settings shortcut"
 fi
-if [ "$keep_cpp_deco" = 1 ]; then
-  note "title bars: the compiled Plasma Fusion decoration stays chosen"
-  set_key kwinrc org.kde.kdecoration2 library org.plasmafusion.decoration
-  set_key kwinrc org.kde.kdecoration2 theme ""
-fi
+apply_decoration_after_lnf "$keep_cpp_deco" "$deco_abi_ok"
 apply_widget_style
 # Written before the (last) restart, which is what applies it.
 if has_name org.kde.plasmashell && fusion_layout_present; then
@@ -3435,11 +3493,27 @@ else
   gate_tool=$(gate_tool_command)
   if [ "$DRY" = 1 ]; then
     PF_GATE_TOOL=$gate_tool PF_GATE_TESTED=$GATE_TESTED bash "$GATE_SRC" deploy --dry-run || note "warning: the login check could not read the installed versions"
-  elif PF_GATE_TOOL=$gate_tool PF_GATE_TESTED=$GATE_TESTED bash "$GATE_ENGINE" deploy; then
-    bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
-    if [ "$NAV_EFFECT" = 1 ]; then apply_navigation; fi
   else
-    note "warning: setup could not complete the login check"
+    if [ "${DEFER_DECO_HOLD:-0}" = 1 ]; then
+      # Expose org.plasmafusion.decoration right before gate deploy so deploy sees it, records
+      # the hold in gate/off, and writes the real fallback before KWin reconfigures below
+      # (kwriteconfig6 --delete would write [$d] and hide kdedefaults).
+      kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key library org.plasmafusion.decoration
+      kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme ""
+    fi
+    if PF_GATE_TOOL=$gate_tool PF_GATE_TESTED=$GATE_TESTED bash "$GATE_ENGINE" deploy; then
+      bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
+      if [ "$NAV_EFFECT" = 1 ]; then apply_navigation; fi
+    else
+      if [ "${DEFER_DECO_HOLD:-0}" = 1 ]; then
+        read_key kwinrc org.kde.kdecoration2 library
+        if [ "$REPLY" = org.plasmafusion.decoration ]; then
+          kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key library "${DECO_FALLBACK_LIB:-org.kde.breeze}"
+          kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme "${DECO_FALLBACK_THEME:-Breeze}"
+        fi
+      fi
+      note "warning: setup could not complete the login check"
+    fi
   fi
 fi
 

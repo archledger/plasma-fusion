@@ -151,47 +151,96 @@ cat >"$BIN/getconf" <<EOF
 exec "$REAL_GETCONF" "\$@"
 EOF
 # The package databases the login check reads (plasma-fusion-gate.sh, DB_PACKAGES, in its order:
-# rpm, pacman, dpkg, nix). $T/kdecoration-<db> is the version that database reports for
-# kdecoration; without it the database is there and does not know the package, as rpm, pacman and
-# nix-store do for a package that is not installed (dpkg-query just lists nothing).
+# rpm, pacman, dpkg, nix). $T/kdecoration-<db> and $T/qt-<db> are the versions that database
+# reports for kdecoration and Qt; without a file the database does not know that package, as rpm,
+# pacman and nix-store do for a package that is not installed (dpkg-query just lists nothing).
 cat >"$BIN/rpm" <<'EOF'
 #!/bin/bash
 [ ! -e "$T/hang-rpm" ] || sleep 30
-v=$(cat "$T/kdecoration-rpm" 2>/dev/null) || exit 1
-[ -n "$v" ] || exit 1
-echo "$v"
+qf=$3
+shift 3
+rc=0
+for p in "$@"; do
+  f=''
+  case $p in
+    kdecoration) f=$T/kdecoration-rpm ;;
+    qt6-qtbase) f=$T/qt-rpm ;;
+  esac
+  if [ -n "$f" ] && v=$(cat "$f" 2>/dev/null) && [ -n "$v" ]; then
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      case $qf in
+        *'%{NAME}='*) echo "$p=$line" ;;
+        *) echo "$line" ;;
+      esac
+    done <<<"$v"
+  else
+    rc=$((rc + 1))
+  fi
+done
+exit $rc
 EOF
 cat >"$BIN/pacman" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >>"$T/pacman.calls"
-case $* in
-  '-Q kwin')
-    if [ -e "$T/kwin-pacman" ]; then
-      cat "$T/kwin-pacman"
-      exit 0
-    fi
-    exit 1 ;;
-  '-Q kdecoration')
-    v=$(cat "$T/kdecoration-pacman" 2>/dev/null) || exit 1
-    [ -n "$v" ] || exit 1
-    echo "kdecoration $v" ;;
-  *) exit 1 ;;
-esac
+[ "$1" = -Q ] || exit 1
+shift
+rc=0
+for p in "$@"; do
+  case $p in
+    kwin)
+      if [ -e "$T/kwin-pacman" ]; then
+        cat "$T/kwin-pacman"
+      else
+        rc=1
+      fi ;;
+    kdecoration)
+      if v=$(cat "$T/kdecoration-pacman" 2>/dev/null) && [ -n "$v" ]; then
+        echo "kdecoration $v"
+      else
+        rc=1
+      fi ;;
+    qt6-base)
+      if v=$(cat "$T/qt-pacman" 2>/dev/null) && [ -n "$v" ]; then
+        echo "qt6-base $v"
+      else
+        rc=1
+      fi ;;
+    *) rc=1 ;;
+  esac
+done
+exit $rc
 EOF
 cat >"$BIN/dpkg-query" <<'EOF'
 #!/bin/bash
-# Every line of the file is an installed binary of the source package: a partial upgrade can leave
+# Every line of each file is an installed binary of the source package: a partial upgrade can leave
 # two at different versions.
 while IFS= read -r v; do
   [ -n "$v" ] && printf 'installed kdecoration=%s\n' "$v"
 done <"$T/kdecoration-dpkg" 2>/dev/null
+while IFS= read -r v; do
+  [ -n "$v" ] && printf 'installed qt6-base=%s\n' "$v"
+done <"$T/qt-dpkg" 2>/dev/null
 exit 0
 EOF
 cat >"$BIN/nix-store" <<'EOF'
 #!/bin/bash
-v=$(cat "$T/kdecoration-nix" 2>/dev/null) || exit 1
-[ -n "$v" ] || exit 1
-printf '/nix/store/00000000000000000000000000000000-kdecoration-%s\n' "$v"
+found=0
+if [ -s "$T/kdecoration-nix" ]; then
+  while IFS= read -r v; do
+    [ -n "$v" ] || continue
+    printf '/nix/store/00000000000000000000000000000000-kdecoration-%s\n' "$v"
+    found=1
+  done <"$T/kdecoration-nix"
+fi
+if [ -s "$T/qt-nix" ]; then
+  while IFS= read -r v; do
+    [ -n "$v" ] || continue
+    printf '/nix/store/11111111111111111111111111111111-qtbase-%s\n' "$v"
+    found=1
+  done <"$T/qt-nix"
+fi
+[ "$found" = 1 ]
 EOF
 chmod +x "$BIN/kwin_wayland" "$BIN/journalctl" "$BIN/busctl" "$BIN/getconf" "$BIN/rpm" \
   "$BIN/pacman" "$BIN/dpkg-query" "$BIN/nix-store"
@@ -365,8 +414,8 @@ record none
 run fork
 hasnot "6c nor the stock profile" "Remove plasma-fusion-full"
 
-# 6d. On an Arch full-profile machine: status's only pacman query is pacman -Q kdecoration
-# (never kwin), kwin-fusion providing kwin does not affect the kdecoration check, and compiled-part
+# 6d. On an Arch full-profile machine: status's only pacman query is pacman -Q kdecoration qt6-base
+# (never kwin), kwin-fusion providing kwin does not affect the decoration check, and compiled-part
 # mismatch notes point to the full profile's repository instead of "rebuild that package".
 REPO_ADVICE="the full profile's repository rebuilds the parts (update with sudo pacman -Syu once a matching set is published)"
 record 6.8.4.pf1-157 v6.8.4-pf1
@@ -377,10 +426,10 @@ echo '6.8.4-1' >"$T/kdecoration-pacman"
 built decoration kdecoration=6.8.3 qt=6.12.1
 built navigation kwin=6.8.3 qt=6.12.1
 run fork 6.8.4
-if [ "$(cat "$T/pacman.calls" 2>/dev/null)" = "-Q kdecoration" ]; then
-  ok "6d status's only pacman query is pacman -Q kdecoration"
+if [ "$(cat "$T/pacman.calls" 2>/dev/null)" = "-Q kdecoration qt6-base" ]; then
+  ok "6d status's only pacman query is pacman -Q kdecoration qt6-base"
 else
-  bad "6d status's only pacman query is pacman -Q kdecoration (got: $(paste -sd';' "$T/pacman.calls" 2>/dev/null))"
+  bad "6d status's only pacman query is pacman -Q kdecoration qt6-base (got: $(paste -sd';' "$T/pacman.calls" 2>/dev/null))"
 fi
 has "6d decoration mismatch names repository rebuild" \
   "  note: the decoration part was built against 6.8.3, the installed KDecoration is 6.8.4: $REPO_ADVICE"
@@ -391,10 +440,10 @@ hasnot "6d no AUR helper hint on Arch full profile" "yay"
 built decoration kdecoration=6.8.4 qt=6.12.1
 built navigation kwin=6.8.4 qt=6.12.1
 run fork 6.8.4
-if [ "$(cat "$T/pacman.calls" 2>/dev/null)" = "-Q kdecoration" ]; then
-  ok "6d matching kdecoration still queries only pacman -Q kdecoration"
+if [ "$(cat "$T/pacman.calls" 2>/dev/null)" = "-Q kdecoration qt6-base" ]; then
+  ok "6d matching kdecoration still queries only pacman -Q kdecoration qt6-base"
 else
-  bad "6d matching kdecoration still queries only pacman -Q kdecoration"
+  bad "6d matching kdecoration still queries only pacman -Q kdecoration qt6-base"
 fi
 hasnot "6d kwin-fusion providing kwin leaves matching kdecoration quiet" \
   "the decoration part was built against"
@@ -628,12 +677,26 @@ rm -rf "$T/nixsw"
 
 # 23. a database that does not answer in time: a locked or wedged one leaves the version unknown
 # after the bounded query, and status finishes (the login check bounds its own the same way)
-rm -f "$T"/kdecoration-*
+rm -f "$T"/kdecoration-* "$T"/qt-*
 dbev rpm
 cat >"$BIN/nix-store" <<'EOF'
 #!/bin/bash
-v=$(cat "$T/kdecoration-nix" 2>/dev/null) || exit 1
-printf '/nix/store/00000000000000000000000000000000-kdecoration-%s\n' "$v"
+found=0
+if [ -s "$T/kdecoration-nix" ]; then
+  while IFS= read -r v; do
+    [ -n "$v" ] || continue
+    printf '/nix/store/00000000000000000000000000000000-kdecoration-%s\n' "$v"
+    found=1
+  done <"$T/kdecoration-nix"
+fi
+if [ -s "$T/qt-nix" ]; then
+  while IFS= read -r v; do
+    [ -n "$v" ] || continue
+    printf '/nix/store/11111111111111111111111111111111-qtbase-%s\n' "$v"
+    found=1
+  done <"$T/qt-nix"
+fi
+[ "$found" = 1 ]
 EOF
 chmod +x "$BIN/nix-store"
 echo 6.8.3 >"$T/kdecoration-rpm"
@@ -697,6 +760,71 @@ has "27 without built-against/style status reports style as not installed" "  st
 built style kf=6.32.0 qt=6.11.2
 run absent 6.8.3
 has "27 style build record is reported" "  style: installed, built against kf=6.32.0 qt=6.11.2"
+
+# 28. the decoration part's qt= check across rpm, pacman (stock & full profile), dpkg (+dfsg,
+# +really, multi-version) and Nix (ignoring Qt 5)
+nobuilt
+rm -f "$T"/kdecoration-* "$T"/qt-*
+record none
+dbev rpm
+built decoration kdecoration=6.8.3 qt=6.11.2
+echo 6.8.3 >"$T/kdecoration-rpm"
+echo 6.11.2 >"$T/qt-rpm"
+run absent 6.8.3
+hasnot "28 rpm: matching KDecoration and Qt produce no decoration note" "the decoration part was built against"
+echo 6.11.3 >"$T/qt-rpm"
+run absent 6.8.3
+has "28 rpm: Qt mismatch notes both Qt versions" \
+  "  note: the decoration part was built against Qt 6.11.2, the installed Qt is 6.11.3: update or rebuild that package"
+hasnot "28 rpm: matching KDecoration is not flagged on Qt-only mismatch" "the installed KDecoration is"
+
+rm -f "$T"/kdecoration-* "$T"/qt-*
+dbev pacman
+echo '6.8.3-1' >"$T/kdecoration-pacman"
+echo '6.11.2-2' >"$T/qt-pacman"
+run absent 6.8.3
+hasnot "28 pacman: pkgrel does not trigger Qt mismatch" "the decoration part was built against"
+echo '6.11.3-1' >"$T/qt-pacman"
+run absent 6.8.3
+has "28 pacman stock: Qt mismatch gives default rebuild advice" \
+  "  note: the decoration part was built against Qt 6.11.2, the installed Qt is 6.11.3: update or rebuild that package"
+record 6.8.4.pf1-157 v6.8.4-pf1
+run absent 6.8.4
+has "28 pacman Arch full: Qt mismatch names full-profile repository" \
+  "  note: the decoration part was built against Qt 6.11.2, the installed Qt is 6.11.3: $REPO_ADVICE"
+hasnot "28 pacman Arch full: no 'rebuild that package'" "rebuild that package"
+
+record none
+rm -f "$T"/kdecoration-* "$T"/qt-*
+dbev dpkg
+echo '4:6.8.3-1' >"$T/kdecoration-dpkg"
+echo '6.11.2+dfsg-5' >"$T/qt-dpkg"
+run absent 6.8.3
+hasnot "28 dpkg: +dfsg matches upstream Qt 6.11.2" "the decoration part was built against"
+echo '6.11.3+dfsg-1' >"$T/qt-dpkg"
+run absent 6.8.3
+has "28 dpkg: +dfsg mismatch names upstream Qt 6.11.3" \
+  "  note: the decoration part was built against Qt 6.11.2, the installed Qt is 6.11.3: update or rebuild that package"
+echo '6.11.2+really6.11.1+dfsg-1' >"$T/qt-dpkg"
+run absent 6.8.3
+has "28 dpkg: +really is not stripped to 6.11.2" \
+  "  note: the decoration part was built against Qt 6.11.2, the installed Qt is 6.11.2+really6.11.1: update or rebuild that package"
+printf '6.11.2+dfsg-5\n6.11.3+dfsg-1\n' >"$T/qt-dpkg"
+run absent 6.8.3
+hasnot "28 dpkg: two installed Qt versions produce no false single-version note" "the decoration part was built against"
+
+rm -f "$T"/kdecoration-* "$T"/qt-*
+dbev nix
+mkdir -p "$T/nixsw"
+echo 6.8.3 >"$T/kdecoration-nix"
+printf '5.15.19\n6.11.2\n' >"$T/qt-nix"
+PF_NIX_SW=$T/nixsw run absent 6.8.3
+hasnot "28 nix: Qt 5 ignored alongside matching Qt 6" "the decoration part was built against"
+printf '5.15.19\n6.12.0\n' >"$T/qt-nix"
+PF_NIX_SW=$T/nixsw run absent 6.8.3
+has "28 nix: Qt 6 mismatch is reported" \
+  "  note: the decoration part was built against Qt 6.11.2, the installed Qt is 6.12.0: update or rebuild that package"
+rm -rf "$T/nixsw"
 
 echo "status-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

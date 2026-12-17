@@ -20,7 +20,7 @@ Covers ADAPTIVE.md fixes 9 and 10, GAPS.md G14 and G15, test matrix M27 (the ada
 
 | Path (repository) | Installed as | What |
 |---|---|---|
-| `tools/device/gate/plasma-fusion-gate.sh` | `~/.local/share/plasma-fusion/gate/plasma-fusion-gate.sh` | the check: `login`, `check`, `deploy [--dry-run]`, `navigation-version`, `notify`, `status`, `theme`, `-h`/`--help` (prints subcommands to stdout and exits 0 without enabling `set -e`) |
+| `tools/device/gate/plasma-fusion-gate.sh` | `~/.local/share/plasma-fusion/gate/plasma-fusion-gate.sh` | the check: `login`, `check`, `deploy [--dry-run]`, `navigation-version`, `decoration-ok`, `notify`, `status`, `theme`, `-h`/`--help` (prints subcommands to stdout and exits 0 without enabling `set -e`) |
 | (written by `fusion-config.sh`, section 8) | `~/.config/plasma-workspace/env/plasma-fusion-gate.sh` | env stub startplasma sources at login |
 | (same) | `~/.config/systemd/user/plasma-fusion-gate-notify.service` + `xdg-desktop-autostart.target.wants/` link | shows the queued notification once the desktop is up |
 | `tools/device/previous-theme.py` | `~/.local/share/plasma/look-and-feel/org.plasmafusion.previous.desktop/` | "My previous desktop" generator |
@@ -84,7 +84,7 @@ parts before the stub's 4 s timeout (`tests/gate-unit.sh`, `r9`).
 | Part | "On" when | Needs |
 |---|---|---|
 | lock screen | `~/.config/systemd/user/plasma-kwin_wayland.service.d/plasma-fusion-lockscreen.conf` exists | Fusion theme, tested versions, tested lock-screen files |
-| decoration | effective `kwinrc [org.kde.kdecoration2] library=org.plasmafusion.decoration` (user file or kdedefaults) | tested versions, `org.plasmafusion.decoration.so` installed |
+| decoration | effective `kwinrc [org.kde.kdecoration2] library=org.plasmafusion.decoration` (user file or kdedefaults) | tested versions, `org.plasmafusion.decoration.so` installed, one `built-against/decoration` in system `XDG_DATA_DIRS` matching installed `kdecoration` and `qt` exactly (never `kwin`, #194) |
 | style | effective `kdeglobals [KDE] widgetStyle=PlasmaFusion` (user file or kdedefaults) | tested versions, `styles/plasmafusionstyle.so` installed, `built-against/style` usable: exactly its `qt`, and its `kf` release or a later one of the same major version (`docs/parts/style-cpp.md`, "Version rule") |
 | navigation (TABLET2 N1) | installed effect and `kwinrc [Plugins] plasmafusion_navigationEnabled` enabled according to KConfig (see "Navigation effect") | Fusion theme, tested versions, one `kwin` in `built-against/navigation` matching installed KWin exactly |
 | desktop (TABLET2 H1) | a top-level `[Containments][N]` group of the user's `plasma-org.kde.plasma.desktop-appletsrc` has `plugin=org.plasmafusion.desktop` (the Folder View fork, `docs/parts/desktop.md`) | Fusion theme, tested versions, the package installed |
@@ -117,7 +117,7 @@ Switching off (recorded first in `gate/off`, then written):
 | Part | Change |
 |---|---|
 | lock screen | drop-in moved to `gate/saved/` (as `lockscreen-disable.sh` removes it), empty directory removed |
-| decoration | when `~/.config/kdedefaults` (the Global Theme) names `org.kde.kwin.aurorae.v2` with `__aurorae__svg__PlasmaFusion{Dark,Light}`: the user's `library` and `theme` keys are removed, so the title bars follow a light/dark switch startplasma makes after the check (with Follow sunset it writes only kdedefaults). Otherwise user `kwinrc` `library=org.kde.kwin.aurorae.v2`, `theme=__aurorae__svg__PlasmaFusion{Dark,Light}` (variant from the Global Theme, else the colour scheme's name or window colour); with `plasmafusionrc [Decoration] ButtonStyle=LeftCircles` the `-Left` theme and `ButtonsOnLeft=XIA`, `ButtonsOnRight=_` as the settings module does; Breeze if the Aurorae themes are missing |
+| decoration | when `~/.config/kdedefaults` (the Global Theme) names `org.kde.kwin.aurorae.v2` with `__aurorae__svg__PlasmaFusion{Dark,Light}`: the user's `library` and `theme` keys are removed, so the title bars follow a light/dark switch startplasma makes after the check (with Follow sunset it writes only kdedefaults). Otherwise user `kwinrc` `library=org.kde.kwin.aurorae.v2`, `theme=__aurorae__svg__PlasmaFusion{Dark,Light}` (variant from the Global Theme, else the colour scheme's name or window colour); with `plasmafusionrc [Decoration] ButtonStyle=LeftCircles` the `-Left` theme and `ButtonsOnLeft=XIA`, `ButtonsOnRight=_` as the settings module does; Breeze if the Aurorae themes are missing. A missing `.so` falls back quietly without a notification; an unusable `built-against/decoration` or a KDecoration/Qt mismatch holds it across logins and `deploy` and queues channel-aware recovery advice naming "the Aurorae title bars" (or "the Breeze title bars" when Aurorae is missing; see "A window decoration built for another KDecoration or Qt" below) |
 | style | writes `kdeglobals [KDE] widgetStyle=Breeze` (or drops the user override when kdedefaults already sets `Breeze` under another theme). A missing `styles/plasmafusionstyle.so` falls back quietly without a notification; an unusable `built-against/style` or a Plasma/Qt update queues one notification naming "the Breeze widget style". The notice explains which Qt build or compatible KDE Frameworks release the style needs ("A widget style built for another Qt" below) |
 | snap, attach, placement, workspaces | the `[Plugins]` key removed (the scripts are `EnabledByDefault: false`) |
 | outline | `[Outline] QmlPath` removed (KWin's own outline) |
@@ -153,26 +153,32 @@ records it with the reason `missing` and queues no notification. The record stay
 is missing; at the first login after it is installed again the compiled decoration comes back (the
 user's keys are removed when kdedefaults names it). Unit test `p` in `tests/gate-unit.sh`.
 
-The compiled widget style (`style`, `PlasmaFusion`, `docs/parts/style-cpp.md`) uses the same
-independent guard: missing `styles/plasmafusionstyle.so` or an unusable `built-against/style`
-(another `qt`; a `kf` newer than the installed KDE Frameworks, or of another major version)
-switches only `style` to `Breeze` without turning off `decoration`, and vice versa when only
-the decoration plugin is absent. Both `login` and `deploy` restore each verified component
-independently when its plugin and ABI match, while keeping any custom `widgetStyle` (such as
-`Fusion`) the user chose during safe mode (`tests/gate-unit.sh` cases `s1`..`s5`, plus
-`tools/tests/gate_style_test.sh`, which CI runs in the Fedora RPM job). The record holds upstream
-versions (CMake's `6.11.2`); on Debian and Ubuntu dpkg's upstream version of a repacked tarball is
-`6.11.2+dfsg`, so the check drops a repack suffix (`+dfsg`, `+ds` or `+repack`, with a number or
-not) from the installed Qt version and nothing else: `6.11.2+really6.11.1` (a downgrade) and a list
-of two installed Qt versions still never match (case `s9`). KDE Frameworks are a minimum, not an
-exact match (#300): KDE keeps their binary compatibility within a major version, and the style
-links only their public libraries, so a later release runs it (`kf_at_least`; cases `s10` and
-`s15`; the reasons in `docs/parts/style-cpp.md`, "Version rule"). Before comparing, the login
-check verifies that every decimal part of the recorded and installed KDE Frameworks versions
-fits the shell's integer range. An out-of-range number keeps Breeze and the notice says why.
-`fusion-config.sh` (`config-keys-unit.sh`, `gate_style_test.sh`) and `greeter-apply.sh` use
-the same release comparison for setup and plasma-login-manager. Their dpkg probes also keep
-every installed version, so Qt's binaries at two versions mid-upgrade keep Breeze there too.
+The compiled widget style (`style`, `PlasmaFusion`, `docs/parts/style-cpp.md`) and compiled
+window decoration (`decoration`, `org.plasmafusion.decoration`, `docs/parts/decoration-cpp.md`)
+each have their own independent ABI guard: missing `styles/plasmafusionstyle.so` or an unusable
+`built-against/style` (another `qt`; a `kf` newer than the installed KDE Frameworks, or of another
+major version) switches only `style` to `Breeze` without turning off `decoration`, and a missing
+`org.plasmafusion.decoration.so` or unusable `built-against/decoration` (another `kdecoration` or
+`qt`, or a missing/unreadable/conflicting system record) switches only `decoration` to Aurorae
+(or Breeze when Aurorae is missing) without turning off `style`. Both `login` and `deploy` restore
+each verified component independently when its plugin and ABI match, while keeping any custom
+`widgetStyle` (such as `Fusion`) or custom decoration (such as `Breeze`) the user chose during
+safe mode (`tests/gate-unit.sh` cases `s1`..`s5` and `d1`..`d10`, plus `tools/tests/gate_style_test.sh`,
+which CI runs in the Fedora RPM job). The records hold upstream versions (CMake's `6.11.2`); on
+Debian and Ubuntu dpkg's upstream version of a repacked tarball is `6.11.2+dfsg`, so the check
+drops a repack suffix (`+dfsg`, `+ds` or `+repack`, with a number or not) from the installed Qt
+version and nothing else: `6.11.2+really6.11.1` (a downgrade) and a list of two installed Qt
+versions still never match (cases `s9` and `d5`). KDE Frameworks are a minimum, not an exact match
+(#300): KDE keeps their binary compatibility within a major version, and the style links only
+their public libraries, so a later release runs it (`kf_at_least`; cases `s10` and `s15`; the
+reasons in `docs/parts/style-cpp.md`, "Version rule"). Before comparing, the login check verifies
+that every decimal part of the recorded and installed KDE Frameworks versions fits the shell's
+integer range. An out-of-range number keeps Breeze and the notice says why. `fusion-config.sh`
+(`config-keys-unit.sh`, `gate_style_test.sh`) and `greeter-apply.sh` use the same style release
+comparison for setup and plasma-login-manager, and `fusion-config.sh` calls `decoration-ok` before
+section 4's KWin reconfigure so KWin never transiently loads an incompatible decoration. Their
+dpkg probes also keep every installed version, so Qt's binaries at two versions mid-upgrade keep
+the fallback there too.
 
 A part switched off because of the Global Theme is switched off once: if the user turns it on
 again under that theme (for example snap layouts under Breeze), it stays on. Parts held off because
@@ -295,10 +301,61 @@ runs the installed hook against Arch's own database.
 The dpkg and Nix KConfig caches from the earlier single-digit major filter can omit versions.
 The check refreshes those lists once, then reuses them until the database stamp changes.
 
+### A window decoration built for another KDecoration or Qt
+
+The compiled window decoration (`plasma-fusion-decoration`, `docs/parts/decoration-cpp.md`) links
+KDecoration3 and Qt 6 directly, so the login check runs it only when its system
+`built-against/decoration` record matches both the installed KDecoration and the installed Qt
+upstream versions exactly (#305). The record is read strictly from absolute system data
+directories in `XDG_DATA_DIRS`: `$XDG_DATA_HOME` (`~/.local/share`), symlink aliases of it,
+relative entries, conflicting system records, NUL bytes, duplicate or unknown keys, missing keys,
+and non-plain version strings are rejected. The check never compares the decoration against `kwin`
+because on the full profile pinned `kwin-fusion` and distro `kdecoration` intentionally diverge
+(#194). Both `kdecoration` and `qt` are already read by the existing package query and cache, so
+this guard adds zero extra package-manager queries at login.
+
+On Debian and Ubuntu, `+(dfsg|ds|repack)[0-9]*` repack suffixes are stripped from each installed
+Qt version before comparing; `+really` downgrades and multi-version lists (for either KDecoration
+or Qt) never match. After a KDecoration or Qt update, running `fusion-config.sh` (`plasma-fusion
+update`) records the new tested set and restores other eligible parts, while keeping the
+decoration held on Aurorae (or Breeze if the Aurorae themes are missing) until a matching
+`plasma-fusion-decoration` build is installed. Repeating `deploy` does not repeat a delivered
+notice for the same mismatch.
+
+What brings it back depends on the channel (matching the widget style's channel detection, with
+an untested Plasma series overriding standalone rebuild advice):
+
+| Database | The notice says the title bars stay Aurorae (or Breeze) until | Because |
+|---|---|---|
+| pacman (Arch) | "plasma-fusion-decoration is rebuilt for KDecoration 6.8.0 (for example yay -S --rebuild plasma-fusion-decoration)" | The AUR builds on this machine; names the split package because an AUR helper may install only the packages it is given |
+| pacman, full profile (`kwin-fusion` with `pkgrel >= 101`) | "the full profile's repository has plasma-fusion-decoration built for KDecoration 6.8.0 (update with sudo pacman -Syu)" | The full profile's repository builds the parts and carries no AUR rebuild hook (`docs/full-profile.md`) |
+| rpm | "a Plasma Fusion update built for KDecoration 6.8.0" | Copr rebuilds the packages after KDecoration or Qt updates (`ci.md`) |
+| dpkg; Nix | "Plasma Fusion is built for KDecoration 6.8.0" | PPA/Debian builds follow releases; NixOS builds from the system's `pkgs` on `nixos-rebuild` |
+
+- When both KDecoration and Qt mismatch, the notice names both (`KDecoration 6.8.0 and Qt 6.11.3`).
+- With two installed versions at once (for example mid-upgrade `dpkg` binaries), the notice names
+  both and waits until one version is installed and Plasma Fusion is built for it.
+- For a non-plain installed release (such as Debian's `6.11.2+really6.11.1`), the notice explains
+  that the login check accepts only plain release numbers and waits until a compatible release can
+  be verified.
+- With a missing, unreadable or conflicting system record, the notice gives the reason and keeps
+  the recovery tool command.
+- When the Plasma Fusion Aurorae themes are missing and the check fell back to `org.kde.breeze`,
+  the notice names "the Breeze title bars" rather than Aurorae.
+
+The read-only `decoration-ok` subcommand exits 0 only when `org.plasmafusion.decoration.so` is
+installed, package versions are readable, the Plasma series is tested, and
+`built-against/decoration` matches live KDecoration and Qt. `fusion-config.sh` calls it before
+section 4's KWin reconfigure so KWin never transiently loads an incompatible decoration during
+setup, while letting section 8's `deploy` record the hold in `gate/off`. Once a matching build is
+installed, the next login or `deploy` restores `org.plasmafusion.decoration` automatically unless
+the user explicitly chose another decoration (such as Breeze) while held. Unit tests:
+`tools/device/tests/gate-unit.sh` cases `d1`..`d10` and `tools/device/tests/config-keys-unit.sh`.
+
 A change to how the check compares a part's built-against record, such as #301's KDE Frameworks
-minimum for the style, changes that part's row of `packaging/arch/full-repo/records.tsv` (the full
-profile's Arch repository rebuilds from it, system.md) in the same pull request; the decoration's
-row follows the design, since the check does not read that record (#305).
+minimum for the style or #305's exact KDecoration and Qt check for the decoration, changes that
+part's row of `packaging/arch/full-repo/records.tsv` (the full profile's Arch repository rebuilds
+from it, system.md) in the same pull request.
 
 ### Package updates with new settings
 
@@ -319,8 +376,10 @@ update notice follows at the next login. Unit tests: case `v`.
 - section 8, "Login check": copies the check to `~/.local/share/plasma-fusion/gate/`, writes the
   stub and the unit (absolute paths), links the unit into `xdg-desktop-autostart.target.wants`,
   `systemctl --user daemon-reload` when the unit changed, then `plasma-fusion-gate.sh deploy`:
-  records the installed versions and lock-screen hash, restores eligible parts, checks navigation
-  even before the first login after an upgrade, clears a queued notification, and KWin reconfigures;
+  records the installed versions and lock-screen hash, restores eligible parts, checks decoration,
+  style and navigation even before the first login after an upgrade, clears a queued notification,
+  and KWin reconfigures (section 1 also calls `decoration-ok` so section 4's KWin reconfigure
+  never transiently loads an incompatible decoration);
 - the stub, the unit and the link are in the backup list, so a restore of a later backup puts them
   back as they were. A second run reports them unchanged (0 changes from this section).
 
@@ -447,7 +506,8 @@ plasma-apply-lookandfeel -a org.plasmafusion.previous.desktop    # My previous d
 
 Test hooks (never set in a real session): `PF_GATE_FAKE_VERSIONS="kwin=6.8.0 kscreenlocker=6.8.0"`
 replaces installed versions in memory (never cached); `PF_GATE_RPM` names the rpm program;
-`PF_GATE_ROOT` is put in front of the package databases' paths and the Nix system profile.
+`PF_GATE_ROOT` is put in front of the package databases' paths and the Nix system profile;
+`PF_GATE_DECORATION_RECORD` overrides the `built-against/decoration` path in unit tests.
 `fusion-config.sh` passes `PF_GATE_TOOL` (`plasma-fusion update` when run from a package or via
 `plasma-fusion`, else its own absolute path) to `deploy`, which stores it in the record for the
 notification. When no record exists yet, `status` advises `plasma-fusion update` on packaged
@@ -649,7 +709,8 @@ line. The check ignores relative data directories. The user's data directory and
 can supply the effect but not its build record. The recorded version must equal the single
 installed upstream version. A missing or malformed record, mixed versions, an unavailable
 database or an untested series keeps navigation off. The `qt` line does not add a second
-version rule. The decoration's KDecoration record is advisory.
+version rule. The decoration enforces its own `built-against/decoration` record independently
+(see "A window decoration built for another KDecoration or Qt").
 
 Before writing `false`, the check saves the previous key in `gate/off`. A stale build alone
 gives `versions=changed` and `held=navigation`. Setup records the new versions but cannot rebuild

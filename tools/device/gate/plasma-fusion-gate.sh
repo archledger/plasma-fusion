@@ -14,6 +14,7 @@
 #   plasma-fusion-gate.sh status              print the record, the switched-off parts, the log tail
 #   plasma-fusion-gate.sh theme               exit 0 for the effective Fusion theme, 1 otherwise
 #   plasma-fusion-gate.sh navigation-version  print the admitted installed KWin version for setup
+#   plasma-fusion-gate.sh decoration-ok       exit 0 if the compiled decoration matches installed ABI
 #
 # Installed by tools/device/fusion-config.sh as ~/.local/share/plasma-fusion/gate/plasma-fusion-gate.sh
 # with the stub ~/.config/plasma-workspace/env/plasma-fusion-gate.sh, which startplasma sources
@@ -36,7 +37,8 @@
 #    notification
 #    is queued for after the desktop is up. The next login with matching versions, or the next
 #    fusion-config.sh run, turns them back on only with compatible builds. Navigation needs the
-#    exact KWin it was built for, even after deploy records a new tested set.
+#    exact KWin it was built for, and decoration needs the exact KDecoration and Qt it was built
+#    for, even after deploy records a new tested set.
 # 2. Switching back. While the Global Theme (kdeglobals [KDE] LookAndFeelPackage) is not Plasma
 #    Fusion Dark or Light, the lock-screen drop-in, the plasmafusion-snap, plasmafusion-attach,
 #    plasmafusion-placement, plasmafusion-workspaces and plasmafusion-tablet KWin scripts, the
@@ -134,6 +136,7 @@ usage() {
   plasma-fusion-gate.sh status              print the record, the switched-off parts, the log tail
   plasma-fusion-gate.sh theme               exit 0 for the effective Fusion theme, 1 otherwise
   plasma-fusion-gate.sh navigation-version  print the admitted installed KWin version for setup
+  plasma-fusion-gate.sh decoration-ok       exit 0 if the compiled decoration matches installed ABI
   plasma-fusion-gate.sh -h | --help         print this help and exit
 EOF
 }
@@ -142,11 +145,11 @@ MODE=${1:-login}
 DRY=0
 case $MODE in
   -h | --help) usage; exit 0 ;;
-  check | navigation-version) DRY=1 ;;
+  check | navigation-version | decoration-ok) DRY=1 ;;
 esac
 [ "${2:-}" = --dry-run ] && DRY=1
 if [ -z "${HOME:-}" ]; then
-  [ "$MODE" != navigation-version ] && [ "$MODE" != theme ]
+  [ "$MODE" != navigation-version ] && [ "$MODE" != decoration-ok ] && [ "$MODE" != theme ]
   exit $?
 fi
 
@@ -610,6 +613,143 @@ cpp_deco_installed() {
   done
   return 1
 }
+DECO_ABI_WHY=''
+DECO_OK=1
+DECO_ABI_NAME='' DECO_ABI_BUILT='' DECO_ABI_LIVE=''
+DECO_FALLBACK=''
+decoration_record() {
+  local d file rec=''
+  REPLY=
+  if [ "${PF_GATE_DECORATION_RECORD+set}" = set ]; then
+    [ -n "$PF_GATE_DECORATION_RECORD" ] && [ -f "$PF_GATE_DECORATION_RECORD" ] && [ -r "$PF_GATE_DECORATION_RECORD" ] || return 1
+    REPLY=$PF_GATE_DECORATION_RECORD
+    return 0
+  fi
+  for d in "${SYSTEM_DATA[@]}"; do
+    # Build evidence must come from an absolute system data directory, never $DATA or an alias.
+    [[ $d == /* && ! $d -ef $DATA ]] || continue
+    file=$d/plasma-fusion/built-against/decoration
+    [ -f "$file" ] || continue
+    [ -z "$rec" ] || [ "$rec" -ef "$file" ] || return 2
+    rec=$file
+  done
+  [ -n "$rec" ] && [ -r "$rec" ] || return 1
+  REPLY=$rec
+  return 0
+}
+# The compiled decoration links KDecoration3 and Qt 6 directly (never KWin: on the full profile
+# pinned KWin and distro KDecoration intentionally diverge, #194). Both versions are already in
+# CUR[], so checking built-against/decoration needs zero extra package-manager queries at login.
+decoration_abi_ok() {
+  local rec rc=0 text='' line saw_kdec=0 saw_qt=0 built_kdec='' built_qt=''
+  local live_kdec='' live_qt='' qv stripped='' kdec_bad=0 qt_bad=0
+  local ver_re='^[0-9]+(\.[0-9]+){2,3}$'
+  local list_re='^[0-9]+(\.[0-9]+)*(,[0-9]+(\.[0-9]+)*)*$'
+  local -a qvs=()
+  DECO_ABI_WHY='' DECO_ABI_NAME='' DECO_ABI_BUILT='' DECO_ABI_LIVE=''
+  decoration_record || rc=$?
+  if [ "$rc" = 2 ]; then
+    DECO_ABI_WHY="conflicting built-against/decoration records"
+    return 1
+  elif [ "$rc" != 0 ]; then
+    DECO_ABI_WHY="built-against/decoration record is missing"
+    return 1
+  fi
+  rec=$REPLY
+  # The package writes two short lines. Stop at a NUL or the size limit rather than accepting
+  # a prefix or silently dropping a NUL inside a version.
+  IFS= read -r -d '' -n 4096 text <"$rec" 2>/dev/null && {
+    DECO_ABI_WHY="built-against/decoration record is unreadable"
+    return 1
+  }
+  while IFS= read -r line; do
+    case $line in
+      kdecoration=*)
+        if [ "$saw_kdec" = 1 ] || ! [[ ${line#kdecoration=} =~ $ver_re ]]; then
+          DECO_ABI_WHY="built-against/decoration record is unreadable"
+          return 1
+        fi
+        saw_kdec=1 built_kdec=${line#kdecoration=} ;;
+      qt=*)
+        if [ "$saw_qt" = 1 ] || ! [[ ${line#qt=} =~ $ver_re ]]; then
+          DECO_ABI_WHY="built-against/decoration record is unreadable"
+          return 1
+        fi
+        saw_qt=1 built_qt=${line#qt=} ;;
+      '') ;;
+      *)
+        DECO_ABI_WHY="built-against/decoration record is unreadable"
+        return 1 ;;
+    esac
+  done <<<"$text"
+  if [ "$saw_kdec" = 0 ] || [ "$saw_qt" = 0 ]; then
+    DECO_ABI_WHY="built-against/decoration record is unreadable"
+    return 1
+  fi
+  if [ "$VERS_STATE" != ok ]; then
+    DECO_ABI_WHY="installed KDecoration and Qt versions could not be determined"
+    return 1
+  fi
+  live_kdec=${CUR[kdecoration]-}
+  if [ -z "$live_kdec" ] || [ "$live_kdec" = absent ]; then
+    DECO_ABI_WHY="installed KDecoration version could not be determined"
+    return 1
+  fi
+  live_qt=${PF_GATE_QT_VERSION:-${CUR[qt6-qtbase]:-${CUR[qt6-base]:-${CUR[qtbase]:-}}}}
+  if [ -z "$live_qt" ] || [ "$live_qt" = absent ]; then
+    DECO_ABI_WHY="installed Qt version could not be determined"
+    return 1
+  fi
+  # Debian and Ubuntu number a repacked upstream Qt tarball 6.11.2+dfsg (also +ds or +repack,
+  # with a number or not): strip only that repack suffix from each entry, never +really.
+  IFS=, read -r -a qvs <<<"$live_qt"
+  for qv in "${qvs[@]}"; do
+    [[ ! $qv =~ ^(.+)\+(dfsg|ds|repack)[0-9]*$ ]] || qv=${BASH_REMATCH[1]}
+    stripped+=${stripped:+,}$qv
+  done
+  live_qt=$stripped
+  [ "$built_kdec" = "$live_kdec" ] || kdec_bad=1
+  [ "$built_qt" = "$live_qt" ] || qt_bad=1
+  if [ "$kdec_bad" = 0 ] && [ "$qt_bad" = 0 ]; then
+    return 0
+  fi
+  # Prefer reporting non-plain or multi-version blockers before plain single-version rebuilds.
+  if [ "$kdec_bad" = 1 ] && ! [[ $live_kdec =~ $list_re ]]; then
+    DECO_ABI_WHY="decoration built against KDecoration $built_kdec, installed KDecoration is $live_kdec"
+    DECO_ABI_NAME=KDecoration DECO_ABI_BUILT=$built_kdec
+    return 1
+  fi
+  if [ "$qt_bad" = 1 ] && ! [[ $live_qt =~ $list_re ]]; then
+    DECO_ABI_WHY="decoration built against Qt $built_qt, installed Qt is $live_qt"
+    DECO_ABI_NAME=Qt DECO_ABI_BUILT=$built_qt
+    return 1
+  fi
+  if [ "$kdec_bad" = 1 ] && [[ $live_kdec == *,* ]]; then
+    DECO_ABI_WHY="decoration built against KDecoration $built_kdec, installed KDecoration is $live_kdec"
+    DECO_ABI_NAME=KDecoration DECO_ABI_BUILT=$built_kdec DECO_ABI_LIVE=$live_kdec
+    return 1
+  fi
+  if [ "$qt_bad" = 1 ] && [[ $live_qt == *,* ]]; then
+    DECO_ABI_WHY="decoration built against Qt $built_qt, installed Qt is $live_qt"
+    DECO_ABI_NAME=Qt DECO_ABI_BUILT=$built_qt DECO_ABI_LIVE=$live_qt
+    return 1
+  fi
+  if [ "$kdec_bad" = 1 ] && [ "$qt_bad" = 1 ]; then
+    DECO_ABI_WHY="decoration built against KDecoration $built_kdec and Qt $built_qt, installed KDecoration is $live_kdec and Qt is $live_qt"
+    DECO_ABI_NAME=both
+    DECO_ABI_BUILT="KDecoration $built_kdec and Qt $built_qt"
+    DECO_ABI_LIVE="KDecoration $live_kdec and Qt $live_qt"
+    return 1
+  fi
+  if [ "$kdec_bad" = 1 ]; then
+    DECO_ABI_WHY="decoration built against KDecoration $built_kdec, installed KDecoration is $live_kdec"
+    DECO_ABI_NAME=KDecoration DECO_ABI_BUILT=$built_kdec DECO_ABI_LIVE=$live_kdec
+    return 1
+  fi
+  DECO_ABI_WHY="decoration built against Qt $built_qt, installed Qt is $live_qt"
+  DECO_ABI_NAME=Qt DECO_ABI_BUILT=$built_qt DECO_ABI_LIVE=$live_qt
+  return 1
+}
 cpp_style_installed() {
   local d dirs sys
   IFS=: read -r -a dirs <<<"${QT_PLUGIN_PATH:-}"
@@ -974,6 +1114,18 @@ off_lockscreen() { # REASON
   FILEOPS+=(dropin-off)
   DID+=("lock screen: Plasma's own (drop-in and log-out greeter override moved to $GATE/saved/)")
 }
+deco_fallback_label() {
+  if [ -n "$DECO_FALLBACK" ]; then
+    REPLY=$DECO_FALLBACK
+    return 0
+  fi
+  eff kwinrc org.kde.kdecoration2 library
+  if [ "$REPLY" = "$BREEZE_DECO" ]; then
+    REPLY="the Breeze title bars"
+  else
+    REPLY="the Aurorae title bars"
+  fi
+}
 off_decoration() {
   local v left='' lib theme before_lib before_theme deflib='' deftheme=''
   variant; v=$REPLY
@@ -989,6 +1141,11 @@ off_decoration() {
     lib=$AURORAE theme=__aurorae__svg__PlasmaFusion$v$left
   else
     lib=$BREEZE_DECO theme=Breeze left=
+  fi
+  if [ "$lib" = "$BREEZE_DECO" ]; then
+    DECO_FALLBACK="the Breeze title bars"
+  else
+    DECO_FALLBACK="the Aurorae title bars"
   fi
   eff kwinrc org.kde.kdecoration2 library && before_lib="=$REPLY" || before_lib=-
   eff kwinrc org.kde.kdecoration2 theme && before_theme="=$REPLY" || before_theme=-
@@ -1097,6 +1254,10 @@ restore_keys() { # PART [relaxed]
       say "  decoration: left as $lib ${theme:+($theme)}, changed since it was switched"
     elif ! cpp_deco_installed; then
       say "  decoration: $CPP_DECO is not installed; the title bars stay $theme"
+      return 0
+    elif ! decoration_abi_ok; then
+      deco_fallback_label
+      say "  decoration: $CPP_DECO (${DECO_ABI_WHY:-ABI mismatch}); $REPLY stay"
       return 0
     fi
   elif [ "${2:-}" = relaxed ] && [ "$1" = style ]; then
@@ -1710,6 +1871,39 @@ style_way() {
     REPLY="${one}Plasma Fusion is built for $target"
   fi
 }
+# REPLY = what brings back a compiled decoration built for another KDecoration or Qt.
+# An untested Plasma series holds it until an update supports that series. On pacman, the AUR
+# builds on this machine (name plasma-fusion-decoration, since an AUR helper may install only
+# the split packages it is given); a full-profile machine (kwin-fusion with pkgrel >= 101) gets
+# its build from the full profile's repository. Copr rebuilds after KDecoration/Qt updates; other
+# channels say only what is needed. Two installed versions at once never match a single build.
+deco_way() {
+  local target one=''
+  if [ "$DECO_ABI_NAME" = both ]; then
+    target=$DECO_ABI_LIVE
+  elif [[ $DECO_ABI_LIVE == *,* ]]; then
+    target=it one="one $DECO_ABI_NAME version is installed and "
+  else
+    target="$DECO_ABI_NAME $DECO_ABI_LIVE"
+  fi
+  if [ -n "$UNTESTED" ]; then
+    REPLY="a Plasma Fusion update that supports Plasma $UNTESTED"
+  elif [ -z "$DECO_ABI_LIVE" ]; then
+    REPLY="the login check can verify a compatible $DECO_ABI_NAME release"
+  elif [ "$DB" = pacman ]; then
+    if [ "$KWIN_FUSION" = 1 ]; then
+      REPLY="${one}the full profile's repository has plasma-fusion-decoration built for $target"
+      REPLY+=" (update with sudo pacman -Syu)"
+    else
+      REPLY="${one}plasma-fusion-decoration is rebuilt for $target"
+      REPLY+=" (for example yay -S --rebuild plasma-fusion-decoration)"
+    fi
+  elif [ "$DB" = rpm ] && [ -z "$one" ]; then
+    REPLY="a Plasma Fusion update built for $target"
+  else
+    REPLY="${one}Plasma Fusion is built for $target"
+  fi
+}
 navigation_advice() {
   if [ -n "$UNTESTED" ]; then
     REPLY="Wait for a Plasma Fusion update that supports Plasma $UNTESTED"
@@ -1738,11 +1932,19 @@ default_tool() {
 }
 
 queue_notification() {
-  local body='' what=() d j how style=0 live=() navigation=0
+  local body='' what=() d j how deco=0 deco_fb='' style=0 live=() navigation=0 has_action=0
   for d in "${UPD_OFF[@]}"; do
     case $d in
       lockscreen) what+=("Plasma's own lock screen") ;;
-      decoration) what+=("the Aurorae title bars") ;;
+      # Recording the new versions cannot fix a decoration ABI mismatch. Give it its own advice.
+      decoration)
+        deco_fallback_label
+        deco_fb=$REPLY
+        if [ "$DECO_OK" = 0 ] && [ -n "$DECO_ABI_BUILT" ]; then
+          deco=1
+        else
+          what+=("$deco_fb")
+        fi ;;
       # Recording the new versions cannot fix a style mismatch. Give it its own advice below.
       style)
         if [ "$STYLE_OK" = 0 ] && [ -n "$STYLE_ABI_BUILT" ]; then
@@ -1756,7 +1958,7 @@ queue_notification() {
       desktop) what+=("Folder View instead of the tablet home screen") ;;
     esac
   done
-  [ ${#what[@]} -gt 0 ] || [ "$style" = 1 ] || return 1
+  [ ${#what[@]} -gt 0 ] || [ "$deco" = 1 ] || [ "$style" = 1 ] || return 1
   if [ ${#DIFFS[@]} -gt 0 ]; then
     printf -v j '%s, ' "${DIFFS[@]}"
     body="Plasma changed since Plasma Fusion was checked: ${j%, }. "
@@ -1765,6 +1967,24 @@ queue_notification() {
   [ -z "$UNTESTED" ] || body+="This Plasma Fusion version was not tested with Plasma $UNTESTED. "
   [ -z "$LOCKWHY" ] || body+="${LOCKWHY^}. "
   [ "$navigation" = 0 ] || body+="$NAVIGATION_WHY. "
+  if [ "$deco" = 1 ] && [ -z "$DECO_ABI_LIVE" ]; then
+    body+="For the window decoration, the login check accepts only plain release numbers for "
+    body+="$DECO_ABI_NAME. "
+  elif [ "$deco" = 1 ] && [ "$DECO_ABI_NAME" = both ]; then
+    body+="The Plasma Fusion window decoration was built for $DECO_ABI_BUILT, and "
+    body+="$DECO_ABI_LIVE are installed. "
+  elif [ "$deco" = 1 ]; then
+    IFS=, read -r -a live <<<"$DECO_ABI_LIVE"
+    join_and "${live[@]}"
+    if [ ${#live[@]} -gt 1 ]; then
+      j="$DECO_ABI_NAME $REPLY are installed at once"
+    else
+      j="$DECO_ABI_NAME $REPLY is installed"
+    fi
+    body+="The Plasma Fusion window decoration was built for $DECO_ABI_NAME $DECO_ABI_BUILT, and $j. "
+  elif [ -n "$deco_fb" ] && [ "$DECO_OK" = 0 ] && [ -n "$DECO_ABI_WHY" ]; then
+    body+="The Plasma Fusion window decoration could not be verified ($DECO_ABI_WHY). "
+  fi
   if [ "$style" = 1 ] && [ "$STYLE_ABI_RANGE" = 1 ]; then
     body+="A KDE Frameworks version number is out of range. "
   elif [ "$style" = 1 ] && [ -z "$STYLE_ABI_LIVE" ]; then
@@ -1801,10 +2021,20 @@ queue_notification() {
     else
       body+="This session uses $j. To check and switch back, run $how."
     fi
+    has_action=1
+  fi
+  if [ "$deco" = 1 ]; then
+    deco_way
+    if [ "$has_action" = 1 ]; then
+      body+=" ${deco_fb^} stay until $REPLY."
+    else
+      body+="This session uses $deco_fb until $REPLY."
+    fi
+    has_action=1
   fi
   if [ "$style" = 1 ]; then
     style_way
-    if [ ${#what[@]} -gt 0 ]; then
+    if [ "$has_action" = 1 ]; then
       body+=" The Breeze widget style stays until $REPLY."
     else
       body+="This session uses the Breeze widget style until $REPLY."
@@ -1848,6 +2078,8 @@ hold_part() {
 
 evaluate() { # [protect]: only independent fallbacks, never a theme change or a restore
   local p need_upd need_theme missing risky=0 navigation=0 deploying=0
+  DECO_OK=1
+  DECO_ABI_WHY='' DECO_ABI_NAME='' DECO_ABI_BUILT='' DECO_ABI_LIVE='' DECO_FALLBACK=''
   STYLE_OK=1
   STYLE_ABI_WHY=''
   read_theme
@@ -1877,12 +2109,16 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
     esac
     # Count earlier holds under each part's own update rule, without probing inactive styles.
     if [ "${1:-}" = protect ] && [ "$p" != navigation ] && ! part_on "$p"; then
-      [ "$need_upd" = 1 ] && rec_has "$p" || continue
+      if [ "$p" = decoration ]; then
+        rec_has decoration || continue
+      else
+        [ "$need_upd" = 1 ] && rec_has "$p" || continue
+      fi
     fi
-    # A failed or untested deploy cannot lift update holds. Check the style and navigation
-    # builds now, but keep the usual login timing for the other fallbacks.
+    # A failed or untested deploy cannot lift update holds. Check the decoration, style and
+    # navigation builds now, but keep the usual login timing for the other fallbacks.
     if [ "$deploying" = 1 ] && [ "$need_upd" = 1 ]; then
-      case $p in lockscreen | decoration | desktop) continue ;; esac
+      case $p in lockscreen | desktop) continue ;; esac
     fi
     [ "$p" != decoration ] && [ "$p" != style ] && [ "$FUSION" = 0 ] && need_theme=1
     # The compiled decoration named (by the user or by the Global Theme's defaults) but not
@@ -1891,12 +2127,38 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
     # compiled title bars come back at the first login after it is installed again.
     # The same for the compiled widget style and the desktop package.
     missing=0
-    if [ "$p" = decoration ] && [ "$need_upd" = 0 ] && ! cpp_deco_installed; then
-      if part_on decoration; then
-        missing=1
-      elif rec_has decoration; then
-        say "  decoration: $CPP_DECO is still not installed; the title bars stay Aurorae"
-        continue
+    if [ "$p" = decoration ] && [ "$need_upd" = 0 ] && { part_on decoration || rec_has decoration; }; then
+      if ! cpp_deco_installed; then
+        if part_on decoration; then
+          missing=1
+        elif rec_has decoration; then
+          say "  decoration: $CPP_DECO is still not installed; the title bars stay Aurorae"
+          continue
+        fi
+      elif ! decoration_abi_ok; then
+        DECO_OK=0
+        [ -z "$DECO_ABI_WHY" ] || WHY+=("$DECO_ABI_WHY")
+        need_upd=1
+        if [ "$MODE" = deploy ]; then
+          if [ -n "$DECO_ABI_BUILT" ]; then
+            deco_way
+            say "  $DECO_ABI_WHY; stays off until $REPLY"
+          elif [ -n "$DECO_ABI_WHY" ]; then
+            say "  $DECO_ABI_WHY"
+          fi
+        fi
+      fi
+    elif [ "$p" = decoration ] && [ "$need_upd" = 1 ] && { part_on decoration || rec_has decoration; } &&
+      cpp_deco_installed && ! decoration_abi_ok &&
+      { [ -n "$DECO_ABI_BUILT" ] || [ "$MODE" = deploy ]; }; then
+      # Held for the update anyway. A decoration built for another KDecoration or Qt stays off
+      # after fusion-config.sh records the new versions, and the notification says so. Both
+      # versions are already read, so this costs no package query at login.
+      DECO_OK=0
+      [ -z "$DECO_ABI_WHY" ] || WHY+=("$DECO_ABI_WHY")
+      if [ "$MODE" = deploy ] && [ -n "$DECO_ABI_BUILT" ]; then
+        deco_way
+        say "  $DECO_ABI_WHY; stays off until $REPLY"
       fi
     elif [ "$p" = style ] && [ "$need_upd" = 0 ] && { part_on style || rec_has style; }; then
       if ! cpp_style_installed; then
@@ -1963,6 +2225,10 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
       elif rec_has "$p"; then
         # Held off from an earlier login: still worth one notification per change.
         { [ "$p" = decoration ] || [ "$p" = style ] || [ "$FUSION" = 1 ]; } && UPD_OFF+=("$p")
+        if [ "$p" = decoration ] && [ "$DECO_OK" = 0 ]; then
+          deco_fallback_label
+          say "  decoration: $CPP_DECO (${DECO_ABI_WHY:-ABI mismatch}); $REPLY stay"
+        fi
         [ "$p" = style ] && [ "$STYLE_OK" = 0 ] && say "  style: $CPP_STYLE (${STYLE_ABI_WHY:-ABI mismatch}); widget style stays $BREEZE_STYLE"
       fi
     elif [ "${1:-}" = protect ]; then
@@ -2001,7 +2267,7 @@ finish_log() {
 
 versions_ok() {
   [ "${UPDATE_OK:-1}" = 1 ] && [ "${LOCK_OK:-1}" = 1 ] &&
-    [ "${STYLE_OK:-1}" = 1 ] && [ -z "$NAVIGATION_WHY" ]
+    [ "${DECO_OK:-1}" = 1 ] && [ "${STYLE_OK:-1}" = 1 ] && [ -z "$NAVIGATION_WHY" ]
 }
 
 # ~/.local/state/plasma-fusion/gate/status for other parts (the settings module): which parts are
@@ -2092,7 +2358,7 @@ run_check() {
   update_notice
   local vers=not-needed lock='' j
   [ -z "$UPDATE_OK" ] || { [ "$UPDATE_OK" = 1 ] && vers=tested || vers=changed; }
-  [ "${STYLE_OK:-1}" = 1 ] && [ -z "$NAVIGATION_WHY" ] || vers=changed
+  [ "${DECO_OK:-1}" = 1 ] && [ "${STYLE_OK:-1}" = 1 ] && [ -z "$NAVIGATION_WHY" ] || vers=changed
   [ -z "$LOCK_OK" ] || { [ "$LOCK_OK" = 1 ] && lock=" lock=tested" || lock=" lock=changed"; }
   [ "$VERS_FAKED" = 0 ] || vers+=" (fake versions)"
   if [ ${#DID[@]} -gt 0 ]; then
@@ -2199,7 +2465,7 @@ run_deploy() {
   fi
   if [ "$DRY" = 0 ]; then
     # Refresh pending advice at login, but remember a delivered, still-current build warning.
-    if [ -z "$NAVIGATION_WHY" ] || [ -e "$GATE/notify" ]; then
+    if { [ -z "$NAVIGATION_WHY" ] && [ "${DECO_OK:-1}" = 1 ]; } || [ -e "$GATE/notify" ]; then
       rm -f "$GATE/notify" "$GATE/notified" 2>/dev/null
     fi
   fi
@@ -2268,8 +2534,12 @@ case $MODE in
     check_versions
     [ "$UPDATE_OK" = 1 ] && navigation_abi_ok || exit 1
     printf '%s\n' "${CUR[kwin]}" ;;
+  decoration-ok)
+    cpp_deco_installed || exit 1
+    current_versions
+    [ "$VERS_STATE" = ok ] && [ -z "$(untested_series)" ] && decoration_abi_ok || exit 1 ;;
   notify) run_notify; exit 0 ;;
   status) run_status; exit 0 ;;
   theme) load_ini kdeglobals || exit 1; read_theme; [ "$FUSION" = 1 ]; exit $? ;;
-  *) echo "usage: plasma-fusion-gate.sh [login|check|deploy [--dry-run]|notify|status|theme|navigation-version|-h|--help]" >&2; exit 2 ;;
+  *) echo "usage: plasma-fusion-gate.sh [login|check|deploy [--dry-run]|notify|status|theme|navigation-version|decoration-ok|-h|--help]" >&2; exit 2 ;;
 esac

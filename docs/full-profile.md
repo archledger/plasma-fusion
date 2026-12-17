@@ -129,8 +129,9 @@ before publishing the GitHub release.
   - A Plasma bugfix needs no new KWin (the series pin). A part whose built-against record names a
     changed library (the decoration's KDecoration, `records.tsv`'s `exact` rows) is rebuilt from
     unchanged source through the lane, built ahead against Arch's testing repositories when
-    possible. While that rebuild waits, the login check holds the decoration off only until the
-    new versions are recorded as tested, because it does not read the decoration's record (#305).
+    possible. While that rebuild waits, the login check holds the decoration on Aurorae (or
+    Breeze) across `plasma-fusion update` as well as login until the full profile's repository
+    publishes the rebuilt `plasma-fusion-decoration` and `sudo pacman -Syu` installs it (#305).
   - A new Plasma series is held until a release that passed the lanes supports it.
   - Any other move, a library's new soname among them, is a rebuild through the lane.
 - **The lag.** The pins keep out the next series, not the lag within one. The tag-day pipeline

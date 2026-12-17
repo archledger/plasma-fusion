@@ -96,6 +96,7 @@ gate() { # MODE... in the current HOME $H
     PF_GATE_SYSTEM_PLUGINS= PF_GATE_ROOT="$ROOT" \
     ${FAKE:+PF_GATE_FAKE_VERSIONS="$FAKE"} ${TOOL:+PF_GATE_TOOL="$TOOL"} ${TESTED:+PF_GATE_TESTED="$TESTED"} \
     ${PF_GATE_KF_VERSION:+PF_GATE_KF_VERSION="$PF_GATE_KF_VERSION"} \
+    ${PF_GATE_DECORATION_RECORD:+PF_GATE_DECORATION_RECORD="$PF_GATE_DECORATION_RECORD"} \
     "${outer_timeout[@]}" bash "$ENGINE" "$@"
 }
 kw() { # FILE GROUP KEY VALUE|--delete, user file of $H
@@ -122,10 +123,13 @@ kread() { kreadconfig6 --file "$H/.config/$1" --group "$2" --key "$3"; } # KConf
 keff() { XDG_CONFIG_HOME="$H/.config" XDG_CONFIG_DIRS="$H/.config/kdedefaults:$BASE/xdg-config" kreadconfig6 --file "$1" --group "$2" --key "$3"; }
 
 NAV_RECORD=$BASE/xdg-data/plasma-fusion/built-against/navigation
+DECO_RECORD=$BASE/xdg-data/plasma-fusion/built-against/decoration
 NAV_EFFECT=$BASE/xdg-data/kwin/effects/plasmafusion_navigation/metadata.json
 mkdir -p "${NAV_RECORD%/*}" "${NAV_EFFECT%/*}"
 printf '{"KPlugin":{"Id":"plasmafusion_navigation"}}\n' >"$NAV_EFFECT"
 navigation_build() { printf 'kwin=%s\nqt=6.11.2\n' "$1" >"$NAV_RECORD"; }
+decoration_build() { printf 'kdecoration=%s\nqt=%s\n' "$1" "${2:-6.11.2}" >"$DECO_RECORD"; }
+decoration_ok() { gate decoration-ok >/dev/null 2>&1; }
 navigation_enabled() {
   env -i HOME="$H" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$BASE/run" \
     XDG_CONFIG_DIRS="$H/.config/kdedefaults:$BASE/xdg-config" KDE_SKIP_KDERC=1 \
@@ -175,6 +179,7 @@ make_home() {
   kw kwinrc Plugins plasmafusion-workspacesEnabled true
   kw kwinrc Plugins sheetEnabled true
   navigation_build 6.7.5
+  decoration_build 6.7.5 6.11.2
   kw kwinrc Plugins plasmafusion_navigationEnabled true
   kw kwinrc Outline QmlPath kwin/scripts/plasmafusion-snap/contents/outline/outline.qml
   for g in TabBox TabBoxAlternative; do
@@ -954,6 +959,7 @@ for db in dpkg nix; do
   if [ "$db" = dpkg ]; then
     FAKEBIN=$FB/dpkg
     dpkg_status 6.7.5
+    decoration_build 6.7.4
     old_list+=' qt6-base qt6-declarative dpkg'
   else
     FAKEBIN=''
@@ -1962,6 +1968,7 @@ pacman_versions 6.8.0
 # of a removed package ignored.
 make_home "$BASE/v2"
 navigation_build 6.7.4
+decoration_build 6.7.4
 S=$H/.local/state/plasma-fusion/gate
 RPM='' FAKEBIN=$FB/dpkg ROOT=$BASE/root-dpkg
 dpkg_status 6.7.4
@@ -2001,6 +2008,7 @@ dpkg_status 6.7.4
 # from the system profile when it is not in PATH.
 make_home "$BASE/v3"
 navigation_build 6.6.6
+decoration_build 6.6.6
 S=$H/.local/state/plasma-fusion/gate
 RPM='' FAKEBIN='' ROOT=$BASE/root-nix
 nix_system 1 6.6.6
@@ -2025,6 +2033,7 @@ check "v3: Nix: rollback: the lock screen is back" [ -f "$H/.config/$DROPIN_REL"
 # in an order that changes between generations: only Qt 6 counts.
 make_home "$BASE/v3b"
 navigation_build 6.6.6
+decoration_build 6.6.6
 S=$H/.local/state/plasma-fusion/gate
 RPM='' FAKEBIN='' ROOT=$BASE/root-nix-qt
 qt6=(qtbase-6.11.2 qtdeclarative-6.11.2 qtbase-6.11.2-only-plugins-qml)
@@ -2287,6 +2296,7 @@ XDGDATA=$BASE/style-data:$BASE/xdg-data
 export PF_GATE_KF_VERSION=6.31.0
 FAKE="qt6-qtbase=6.11.3"
 navigation_build 6.7.4
+decoration_build 6.7.5 6.11.3
 gate deploy >/dev/null 2>&1
 gate login
 check "n5: independent simultaneous holds" grep -qxF 'held=style navigation' "$S/status"
@@ -2424,6 +2434,7 @@ RPM=$BASE/fake-rpm
 # s7: NixOS closure with kconfig-5.116.0 before kconfig-6.32.0 selects KF6 6.32.0 without env overrides.
 make_home "$BASE/s7"
 navigation_build 6.6.6
+decoration_build 6.6.6 6.12.1
 kwd kdeglobals KDE widgetStyle PlasmaFusion
 mkdir -p "$BASE/s7-data/plasma-fusion/built-against"
 printf 'kf=6.32.0\nqt=6.12.1\n' >"$BASE/s7-data/plasma-fusion/built-against/style"
@@ -2478,23 +2489,32 @@ check "s10: deploy on the style's own Qt keeps PlasmaFusion" \
   [ "$(keff kdeglobals KDE widgetStyle)" = PlasmaFusion ]
 FAKE="qt6-qtbase=6.11.3 qt6-qtdeclarative=6.11.3"
 gate login
+why_deco='The Plasma Fusion window decoration was built for Qt 6.11.2, and Qt 6.11.3 is installed.'
 why_qt='The Plasma Fusion widget style was built for Qt 6.11.2, and Qt 6.11.3 is installed.'
-others="This session uses Plasma's own lock screen, the Aurorae title bars, KWin's own edges"
+others="This session uses Plasma's own lock screen, KWin's own edges"
 others+=" instead of the tablet gestures and Folder View instead of the tablet home screen."
 others+=" To check and switch back, run ~/deploy/tools/device/fusion-config.sh."
 check "s10: Qt update: style Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
 check "s10: Qt update: the notice names the changed versions" grep -qF \
   'checked: qt6-qtbase 6.11.2 → 6.11.3, qt6-qtdeclarative 6.11.2 → 6.11.3. ' "$N"
+check "s10: Qt update: the notice says why the decoration is off" grep -qF "$why_deco " "$N"
 check "s10: Qt update: the notice says why the style is off" grep -qF "$why_qt " "$N"
 check "s10: Qt update: fusion-config.sh named for the other parts only" grep -qF "$others " "$N"
-check "s10: Qt update: an update built for the installed Qt brings the style back" grep -qF \
-  "$others The Breeze widget style stays until a Plasma Fusion update built for Qt 6.11.3." "$N"
+check "s10: Qt update: an update built for the installed Qt brings both back" grep -qF \
+  "$others The Aurorae title bars stay until a Plasma Fusion update built for Qt 6.11.3. The Breeze widget style stays until a Plasma Fusion update built for Qt 6.11.3." "$N"
 # plasma-fusion update: fusion-config.sh records the new versions (still faked) as tested.
+# Before the decoration is rebuilt for Qt 6.11.3, deploy keeps it held on Aurorae too.
 gate deploy >/dev/null 2>&1
-check "s10: deploy brings the compiled decoration back" \
-  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.plasmafusion.decoration ]
+check "s10: deploy keeps stale decoration on Aurorae" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.kwin.aurorae.v2 ]
 check "s10: deploy brings the lock screen back" [ -f "$H/.config/$DROPIN_REL" ]
 check "s10: deploy keeps the style Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
+# Once decoration is rebuilt for Qt 6.11.3, deploy brings it back while keeping style held.
+decoration_build 6.7.5 6.11.3
+gate deploy >/dev/null 2>&1
+check "s10: deploy brings the rebuilt compiled decoration back" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.plasmafusion.decoration ]
+check "s10: deploy still keeps the style Breeze" [ "$(keff kdeglobals KDE widgetStyle)" = Breeze ]
 gate login
 check "s10: next login: only the style is held" \
   grep -qx 'held=style' "$H/.local/state/plasma-fusion/gate/status"
@@ -2593,6 +2613,8 @@ XDGDATA=
 # s13: the Qt-first path cannot tell which KDE Frameworks release is installed. A rebuild
 # requires a compatible release even when both packages changed at once.
 make_home "$BASE/s13"
+kw kwinrc org.kde.kdecoration2 library --delete
+kw kwinrc org.kde.kdecoration2 theme --delete
 kwd kdeglobals KDE widgetStyle PlasmaFusion
 N=$H/.local/state/plasma-fusion/gate/notify
 REC=$BASE/s13-data/plasma-fusion/built-against/style
@@ -2666,6 +2688,8 @@ XDGDATA=
 # update instead of an AUR rebuild, also at a login that reads the cache. A cache from before the
 # provider was kept is read again.
 make_home "$BASE/s13b"
+kw kwinrc org.kde.kdecoration2 library --delete
+kw kwinrc org.kde.kdecoration2 theme --delete
 kwd kdeglobals KDE widgetStyle PlasmaFusion
 S=$H/.local/state/plasma-fusion/gate
 N=$S/notify
@@ -2838,7 +2862,10 @@ EOF
 chmod +x "$BASE/s16-rpm"
 s16_home() { # NAME: a fresh home with the style on
   make_home "$BASE/s16-$1"
-  case $1 in dpkg*) navigation_build 6.7.4 ;; nix*) navigation_build 6.6.6 ;; esac
+  case $1 in
+    dpkg*) navigation_build 6.7.4; decoration_build 6.7.4 ;;
+    nix*) navigation_build 6.6.6; decoration_build 6.6.6 ;;
+  esac
   kwd kdeglobals KDE widgetStyle PlasmaFusion
 }
 RPM=$BASE/s16-rpm
@@ -2922,7 +2949,7 @@ XDGDATA=
 # as s10 shows it for rpm: the same words on every channel.
 s17() { # NAME: deploy, then the login's notice for kf=6.32.0 with KConfig 6.31.0 installed
   make_home "$BASE/s17-$1"
-  [ "$1" != dpkg ] || navigation_build 6.7.4
+  if [ "$1" = dpkg ]; then navigation_build 6.7.4; decoration_build 6.7.4; fi
   kwd kdeglobals KDE widgetStyle PlasmaFusion
   gate deploy >/dev/null 2>&1
   gate login
@@ -2965,7 +2992,10 @@ XDGDATA=
 # s9: Debian (dpkg): Qt's upstream version there is 6.11.2+dfsg (a repacked tarball), which is the
 # Qt 6.11.2 the style was built against: the style stays on. A record of another Qt still refuses.
 make_home "$BASE/s9"
+kw kwinrc org.kde.kdecoration2 library --delete
+kw kwinrc org.kde.kdecoration2 theme --delete
 navigation_build 6.7.4
+decoration_build 6.7.4
 kwd kdeglobals KDE widgetStyle PlasmaFusion
 mkdir -p "$BASE/s9-data/plasma-fusion/built-against"
 printf 'kf=6.32.0\nqt=6.11.2\n' >"$BASE/s9-data/plasma-fusion/built-against/style"
@@ -3016,6 +3046,382 @@ check "s9: dpkg: two Qt versions, only the style held" grep -qxF \
   "$two_qt This session uses the Breeze widget style $way" "$N"
 RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
 XDGDATA=
+
+# ---------- (d) PlasmaFusion window decoration ABI guard (#305) ----------
+
+# d1: missing system built-against/decoration record holds decoration across login and deploy.
+make_home "$BASE/d1"
+S=$H/.local/state/plasma-fusion/gate
+N=$S/notify
+gate deploy >/dev/null 2>&1
+rm -f "$DECO_RECORD" "$S/cache"
+check "d1: missing record fails decoration-ok" not decoration_ok
+check "d1: decoration-ok does not create cache" [ ! -e "$S/cache" ]
+gate check >"$BASE/d1.check"
+check "d1: check reports versions=changed on missing record" grep -q 'versions=changed' "$BASE/d1.check"
+gate login
+check "d1: missing record switches decoration to Aurorae" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.kwin.aurorae.v2 ]
+check "d1: missing record holds decoration" grep -qxF 'held=decoration' "$S/status"
+check "d1: missing record marks status versions=changed" grep -qxF 'versions=changed' "$S/status"
+check "d1: notice names missing decoration record" grep -qF 'built-against/decoration record is missing' "$N"
+check "d1: notice keeps recovery tool advice" grep -qF 'To check and switch back, run' "$N"
+gate deploy >/dev/null 2>&1
+check "d1: deploy keeps decoration held without system record" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.kwin.aurorae.v2 ]
+decoration_build 6.7.5 6.11.2
+check "d1: restored record passes decoration-ok" decoration_ok
+gate login
+check "d1: restored record brings compiled decoration back" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.plasmafusion.decoration ]
+check "d1: hold cleared once restored" [ ! -e "$S/off" ]
+
+# d2: user-dir record ignored (including symlink alias and relative path), conflicting system
+# records rejected, and malformed/duplicate/NUL records rejected.
+make_home "$BASE/d2"
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+share=$H/.local/share
+mkdir -p "$share/plasma-fusion/built-against"
+cp "$DECO_RECORD" "$share/plasma-fusion/built-against/decoration"
+ln -s "$share" "$H/alias"
+for XDGDATA in "$share" "$H/alias" "$share/./"; do
+  check "d2: user decoration record in XDG_DATA_DIRS rejected: $XDGDATA" not decoration_ok
+done
+XDGDATA=relative
+ln -s "$BASE/xdg-data" "$H/relative"
+relative_deco() (cd "$H" && not decoration_ok)
+check "d2: relative system path rejected" relative_deco
+XDGDATA=$H/alias
+gate login
+check "d2: user-only record holds decoration" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.kwin.aurorae.v2 ]
+decoration_build 6.7.4 6.11.2
+XDGDATA=$share:$BASE/xdg-data
+check "d2: user record cannot mask stale system record" not decoration_ok
+decoration_build 6.7.5 6.11.2
+check "d2: user entry ignored beside matching system record" decoration_ok
+mkdir -p "$BASE/d2-conflict/plasma-fusion/built-against"
+cp "$DECO_RECORD" "$BASE/d2-conflict/plasma-fusion/built-against/decoration"
+XDGDATA=$BASE/d2-conflict:$BASE/xdg-data
+check "d2: conflicting system records rejected by decoration-ok" not decoration_ok
+gate login
+check "d2: conflicting system records keep decoration held" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.kwin.aurorae.v2 ]
+XDGDATA=
+for record in 'qt=6.11.2' 'kdecoration=6.7.5' 'kdecoration=6.7\nqt=6.11.2' \
+    'kdecoration=6.7.5.pf1\nqt=6.11.2' 'kdecoration=6.7.5,6.7.4\nqt=6.11.2' \
+    'kdecoration=6.7.5\nkdecoration=6.7.5\nqt=6.11.2' 'kdecoration=\nkdecoration=6.7.5\nqt=6.11.2' \
+    'kdecoration=6.7.5\nqt=6.11.2\nqt=6.11.2' 'kdecoration=6.7.5\nqt=6.11.2\0' \
+    'kdecoration=6.7.5\nqt=6.11.2\nextra=1'; do
+  printf '%b\n' "$record" >"$DECO_RECORD"
+  check "d2: refuse malformed record $record" not decoration_ok
+  gate login
+  check "d2: malformed record $record keeps decoration held" \
+    [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.kwin.aurorae.v2 ]
+done
+decoration_build 6.7.5 6.11.2
+gate login
+check "d2: valid system record restores compiled decoration" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.plasmafusion.decoration ]
+
+# d3: stale kdecoration full lifecycle on rpm (zero extra queries, deploy keeps hold, rebuild restores).
+make_home "$BASE/d3"
+S=$H/.local/state/plasma-fusion/gate
+N=$S/notify
+TOOL=$H/deploy/tools/device/fusion-config.sh
+mkdir -p "${TOOL%/*}" && : >"$TOOL"
+gate deploy >/dev/null 2>&1
+orig=$(sums)
+FAKE="kdecoration=6.8.0"
+check "d3: stale kdecoration fails decoration-ok" not decoration_ok
+n=$(wc -l <"$BASE/rpm-calls")
+gate login
+check "d3: stale kdecoration switches decoration to Aurorae" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.kwin.aurorae.v2 ]
+check "d3: stale kdecoration runs zero extra rpm queries (cached)" \
+  [ "$(wc -l <"$BASE/rpm-calls")" -le "$((n + 1))" ]
+why_kdec='The Plasma Fusion window decoration was built for KDecoration 6.7.5, and KDecoration 6.8.0 is installed.'
+check "d3: first login notice names changed kdecoration and decoration mismatch" \
+  grep -qF "$why_kdec" "$N"
+check "d3: first login notice gives Fedora recovery advice for decoration" \
+  grep -qF 'The Aurorae title bars stay until a Plasma Fusion update built for KDecoration 6.8.0.' "$N"
+gate deploy >"$BASE/d3.deploy" 2>&1
+check "d3: deploy records kdecoration=6.8.0 as tested" grep -qxF 'pkg kdecoration=6.8.0' "$S/tested"
+check "d3: deploy restores lockscreen but keeps stale decoration on Aurorae" \
+  bash -c '[ -f "$1" ] && [ "$2" = org.kde.kwin.aurorae.v2 ]' _ \
+  "$H/.config/$DROPIN_REL" "$(keff kwinrc org.kde.kdecoration2 library)"
+check "d3: deploy output explains decoration recovery" \
+  grep -qF 'a Plasma Fusion update built for KDecoration 6.8.0' "$BASE/d3.deploy"
+check "d3: status holds only decoration" grep -qxF 'held=decoration' "$S/status"
+check "d3: status marks versions=changed" grep -qxF 'versions=changed' "$S/status"
+gate login
+want_d3="$why_kdec This session uses the Aurorae title bars until a Plasma Fusion update built for KDecoration 6.8.0."
+check "d3: post-deploy login shows decoration-only notice without fusion-config.sh" grep -qxF "$want_d3" "$N"
+check "d3: post-deploy notice omits fusion-config.sh" not grep -qF 'fusion-config.sh' "$N"
+rm -f "$N"
+gate deploy >/dev/null 2>&1
+gate login
+check "d3: repeated deploy does not repeat delivered notice" [ ! -e "$N" ]
+decoration_build 6.8.0 6.11.2
+check "d3: matching rebuild passes decoration-ok" decoration_ok
+gate login
+check "d3: matching rebuild restores compiled decoration" [ "$(sums)" = "$orig" ]
+check "d3: matching rebuild clears off and notified" \
+  bash -c '[ ! -e "$1/off" ] && [ ! -e "$1/notified" ]' _ "$S"
+check "d3: status is tested again" grep -qxF 'versions=tested' "$S/status"
+FAKE='' TOOL=''
+
+# d4: stale qt, simultaneous kdecoration+qt mismatch, and full-profile kwin!=kdecoration (#194).
+make_home "$BASE/d4"
+S=$H/.local/state/plasma-fusion/gate
+N=$S/notify
+gate deploy >/dev/null 2>&1
+FAKE="qt6-qtbase=6.11.3"
+check "d4: stale qt fails decoration-ok" not decoration_ok
+gate deploy >/dev/null 2>&1
+check "d4: deploy keeps decoration held on Qt mismatch" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.kwin.aurorae.v2 ]
+gate login
+check "d4: Qt-only mismatch notice names both Qt versions" grep -qxF \
+  'The Plasma Fusion window decoration was built for Qt 6.11.2, and Qt 6.11.3 is installed. This session uses the Aurorae title bars until a Plasma Fusion update built for Qt 6.11.3.' "$N"
+FAKE="kdecoration=6.8.0 qt6-qtbase=6.11.3"
+gate deploy >/dev/null 2>&1
+gate login
+check "d4: combined kdecoration+qt mismatch names both dependencies" grep -qxF \
+  'The Plasma Fusion window decoration was built for KDecoration 6.7.5 and Qt 6.11.2, and KDecoration 6.8.0 and Qt 6.11.3 are installed. This session uses the Aurorae title bars until a Plasma Fusion update built for KDecoration 6.8.0 and Qt 6.11.3.' "$N"
+decoration_build 6.8.0 6.11.3
+gate login
+check "d4: matching kdecoration+qt rebuild restores compiled decoration" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.plasmafusion.decoration ]
+# Full-profile divergence (#194): kwin=6.8.2 pinned while distro kdecoration=6.8.4.
+FAKE="kwin=6.8.2 kdecoration=6.8.4"
+navigation_build 6.8.2
+decoration_build 6.8.4 6.11.2
+check "d4: full-profile kwin!=kdecoration still passes decoration-ok" decoration_ok
+gate deploy >/dev/null 2>&1
+check "d4: full-profile kwin!=kdecoration keeps compiled decoration active" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.plasmafusion.decoration ]
+FAKE=''
+
+# d5: Debian/Ubuntu (dpkg): +dfsg/+ds/+repack accepted, +really rejected, multi-version lists rejected.
+make_home "$BASE/d5"
+S=$H/.local/state/plasma-fusion/gate
+N=$S/notify
+navigation_build 6.7.4
+decoration_build 6.7.4 6.11.2
+RPM='' FAKEBIN=$FB/dpkg ROOT=$BASE/root-dpkg-deco
+dpkg_status 6.7.4
+gate deploy >/dev/null 2>&1
+check "d5: dpkg +dfsg matches qt=6.11.2" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.plasmafusion.decoration ]
+for suffix in ds1 repack2; do
+  dpkg_status 6.7.4
+  sed -i "s/^installed qt6-base=.*/installed qt6-base=6.11.2+$suffix-1/" "$FB/dpkg/lines"
+  check "d5: dpkg +$suffix passes decoration-ok" decoration_ok
+done
+dpkg_status 6.7.4
+sed -i 's/^installed qt6-base=.*/installed qt6-base=6.11.2+really6.11.1+dfsg-1/' "$FB/dpkg/lines"
+check "d5: dpkg +really fails decoration-ok" not decoration_ok
+gate deploy >/dev/null 2>&1
+gate login
+check "d5: dpkg +really holds decoration on Aurorae" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.kwin.aurorae.v2 ]
+check "d5: dpkg +really explains plain release rule for Qt" grep -qF \
+  'For the window decoration, the login check accepts only plain release numbers for Qt.' "$N"
+check "d5: dpkg +really advises compatible Qt release, not rebuild" grep -qF \
+  'until the login check can verify a compatible Qt release.' "$N"
+# Multi-version kdecoration list on dpkg.
+dpkg_status 6.7.4
+echo 'installed kdecoration=4:6.7.5-1' >>"$FB/dpkg/lines"
+check "d5: multi-version kdecoration fails decoration-ok" not decoration_ok
+gate deploy >/dev/null 2>&1
+gate login
+check "d5: multi-version kdecoration notice names both versions" grep -qxF \
+  'The Plasma Fusion window decoration was built for KDecoration 6.7.4, and KDecoration 6.7.4 and 6.7.5 are installed at once. This session uses the Aurorae title bars until one KDecoration version is installed and Plasma Fusion is built for it.' "$N"
+# Multi-version qt list on dpkg.
+dpkg_status 6.7.4
+echo 'installed qt6-base=6.11.3+dfsg-1' >>"$FB/dpkg/lines"
+check "d5: multi-version qt fails decoration-ok" not decoration_ok
+gate deploy >/dev/null 2>&1
+gate login
+check "d5: multi-version qt notice names both versions" grep -qxF \
+  'The Plasma Fusion window decoration was built for Qt 6.11.2, and Qt 6.11.2 and 6.11.3 are installed at once. This session uses the Aurorae title bars until one Qt version is installed and Plasma Fusion is built for it.' "$N"
+# Single mismatch on dpkg.
+dpkg_status 6.7.4
+sed -i 's/^installed kdecoration=.*/installed kdecoration=4:6.7.5-1/' "$FB/dpkg/lines"
+gate deploy >/dev/null 2>&1
+gate login
+check "d5: single kdecoration mismatch on dpkg gives channel wording" grep -qxF \
+  'The Plasma Fusion window decoration was built for KDecoration 6.7.4, and KDecoration 6.7.5 is installed. This session uses the Aurorae title bars until Plasma Fusion is built for KDecoration 6.7.5.' "$N"
+RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
+
+# d6: channel-aware deco_way on Arch AUR, Arch full profile (including cached login), non-full
+# kwin-fusion, NixOS, and untested Plasma series.
+make_home "$BASE/d6-aur"
+S=$H/.local/state/plasma-fusion/gate
+N=$S/notify
+RPM='' FAKEBIN=$FB/pacman ROOT=$BASE/root-pacman-deco
+mkdir -p "$ROOT/var/lib/pacman/local/kdecoration-6.7.5-1"
+pacman_versions 6.7.5
+gate deploy >/dev/null 2>&1
+sed -i 's/^kdecoration .*/kdecoration 6.8.0-1/' "$FB/pacman/versions"
+touch -d "@$((EPOCHSECONDS + 60))" "$ROOT/var/lib/pacman/local"
+gate deploy >/dev/null 2>&1
+gate login
+check "d6: Arch AUR advises yay rebuild of plasma-fusion-decoration" grep -qxF \
+  'The Plasma Fusion window decoration was built for KDecoration 6.7.5, and KDecoration 6.8.0 is installed. This session uses the Aurorae title bars until plasma-fusion-decoration is rebuilt for KDecoration 6.8.0 (for example yay -S --rebuild plasma-fusion-decoration).' "$N"
+
+make_home "$BASE/d6-full"
+S=$H/.local/state/plasma-fusion/gate
+N=$S/notify
+pacman_versions 6.7.5
+sed -i -e 's/^kwin .*/kwin-fusion 6.7.5.pf1-157/' -e 's/^kdecoration .*/kdecoration 6.8.0-1/' "$FB/pacman/versions"
+touch -d "@$((EPOCHSECONDS + 120))" "$ROOT/var/lib/pacman/local"
+gate deploy >/dev/null 2>&1
+: >"$FB/pacman/calls"
+gate login
+check "d6: Arch full profile advises full-profile repository update" grep -qxF \
+  "The Plasma Fusion window decoration was built for KDecoration 6.7.5, and KDecoration 6.8.0 is installed. This session uses the Aurorae title bars until the full profile's repository has plasma-fusion-decoration built for KDecoration 6.8.0 (update with sudo pacman -Syu)." "$N"
+check "d6: Arch full profile omits yay rebuild" not grep -qF 'yay -S --rebuild' "$N"
+check "d6: Arch full profile cached login asks pacman nothing" [ ! -s "$FB/pacman/calls" ]
+# Non-full kwin-fusion (pkgrel < 101) keeps AUR rebuild wording.
+sed -i 's/^kwin-fusion .*/kwin-fusion 6.7.5.pf1-1/' "$FB/pacman/versions"
+touch -d "@$((EPOCHSECONDS + 180))" "$ROOT/var/lib/pacman/local"
+rm -f "$N"
+gate login
+check "d6: non-full kwin-fusion keeps AUR rebuild advice" \
+  grep -qF 'yay -S --rebuild plasma-fusion-decoration' "$N"
+
+make_home "$BASE/d6-nix"
+S=$H/.local/state/plasma-fusion/gate
+N=$S/notify
+navigation_build 6.6.6
+decoration_build 6.6.5 6.11.2
+RPM='' FAKEBIN='' ROOT=$BASE/root-nix-deco
+nix_system 1 6.6.6
+gate deploy >/dev/null 2>&1
+gate login
+check "d6: NixOS gives generic Plasma Fusion build advice" grep -qxF \
+  'The Plasma Fusion window decoration was built for KDecoration 6.6.5, and KDecoration 6.6.6 is installed. This session uses the Aurorae title bars until Plasma Fusion is built for KDecoration 6.6.6.' "$N"
+RPM=$BASE/fake-rpm FAKEBIN='' ROOT=$BASE/root
+
+# Untested Plasma series overrides KDecoration rebuild advice and fails decoration-ok.
+make_home "$BASE/d6-untested"
+S=$H/.local/state/plasma-fusion/gate
+N=$S/notify
+TESTED=$BASE/d6-tested.txt
+printf '6.7\n' >"$TESTED"
+FAKE="kwin=6.8.0 kscreenlocker=6.8.0 kdecoration=6.8.0"
+navigation_build 6.8.0
+decoration_build 6.8.0 6.11.2
+check "d6: untested series fails decoration-ok even with matching build" not decoration_ok
+decoration_build 6.7.5 6.11.2
+gate deploy >/dev/null 2>&1
+gate login
+check "d6: untested series decoration waits for Plasma 6.8 update" grep -qF \
+  'The Aurorae title bars stay until a Plasma Fusion update that supports Plasma 6.8.' "$N"
+check "d6: untested series omits standalone KDecoration build advice" \
+  not grep -qF 'built for KDecoration 6.8.0' "$N"
+TESTED='' FAKE=''
+
+# d7: user explicitly switched to Breeze during ABI hold -> preserved on rebuild.
+make_home "$BASE/d7"
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+FAKE="kdecoration=6.8.0"
+gate login
+check "d7: stale kdecoration switches to Aurorae" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.kwin.aurorae.v2 ]
+kw kwinrc org.kde.kdecoration2 library org.kde.breeze
+kw kwinrc org.kde.kdecoration2 theme Breeze
+decoration_build 6.8.0 6.11.2
+gate deploy >/dev/null 2>&1
+check "d7: explicit Breeze choice survives matching rebuild" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.breeze ]
+check "d7: decoration hold cleared after explicit user choice" \
+  bash -c '! grep -q "^decoration" "$1" 2>/dev/null' _ "$S/off"
+FAKE=''
+
+# d8: independent simultaneous holds with style and navigation, plus inactive un-held decoration.
+make_home "$BASE/d8"
+S=$H/.local/state/plasma-fusion/gate
+N=$S/notify
+kwd kdeglobals KDE widgetStyle PlasmaFusion
+mkdir -p "$BASE/d8-data/plasma-fusion/built-against"
+printf 'kf=6.31.0\nqt=6.11.2\n' >"$BASE/d8-data/plasma-fusion/built-against/style"
+XDGDATA=$BASE/d8-data:$BASE/xdg-data
+export PF_GATE_KF_VERSION=6.31.0
+FAKE="kdecoration=6.8.0 qt6-qtbase=6.11.3"
+navigation_build 6.7.4
+gate deploy >/dev/null 2>&1
+gate login
+check "d8: all three compiled parts held simultaneously" \
+  grep -qxF 'held=decoration style navigation' "$S/status"
+check "d8: notice explains decoration, style and navigation recovery" \
+  bash -c 'grep -qF "KDecoration 6.8.0 and Qt 6.11.3" "$1" && grep -qF "built for Qt 6.11.3" "$1" && grep -qi "rebuild.*navigation.*6.7.5" "$1"' _ "$N"
+decoration_build 6.8.0 6.11.3
+gate login
+check "d8: rebuilding decoration restores only decoration" \
+  bash -c '[ "$1" = org.plasmafusion.decoration ] && grep -qxF "held=style navigation" "$2"' _ \
+  "$(keff kwinrc org.kde.kdecoration2 library)" "$S/status"
+navigation_build 6.7.5
+gate login
+check "d8: rebuilding navigation restores only navigation" \
+  bash -c '[ "$1" = true ] && grep -qxF "held=style" "$2"' _ \
+  "$(get kwinrc Plugins plasmafusion_navigationEnabled)" "$S/status"
+printf 'kf=6.31.0\nqt=6.11.3\n' >"$BASE/d8-data/plasma-fusion/built-against/style"
+gate login
+check "d8: rebuilding style clears all holds" \
+  bash -c '[ "$1" = PlasmaFusion ] && [ ! -e "$2/off" ] && grep -qxF "versions=tested" "$2/status"' _ \
+  "$(keff kdeglobals KDE widgetStyle)" "$S"
+# Inactive un-held decoration with stale record does not set versions=changed.
+kw kwinrc org.kde.kdecoration2 library org.kde.breeze
+kw kwinrc org.kde.kdecoration2 theme Breeze
+decoration_build 6.7.4 6.11.2
+gate check >"$BASE/d8.inactive.check"
+gate login
+check "d8: inactive un-held decoration keeps Breeze" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.breeze ]
+check "d8: inactive un-held decoration avoids versions=changed" \
+  bash -c '! grep -q "versions=changed" "$1" && { [ ! -e "$2" ] || ! grep -q "^versions=changed" "$2"; }' _ \
+  "$BASE/d8.inactive.check" "$S/status"
+FAKE='' XDGDATA=''
+unset PF_GATE_KF_VERSION
+
+# d9: Aurorae missing -> org.kde.breeze fallback + accurate notice ("the Breeze title bars") + restore.
+make_home "$BASE/d9"
+S=$H/.local/state/plasma-fusion/gate
+N=$S/notify
+rm -rf "$H/.local/share/aurorae/themes"
+gate deploy >/dev/null 2>&1
+FAKE="kdecoration=6.8.0"
+gate deploy >/dev/null 2>&1
+gate login
+check "d9: missing Aurorae falls back to org.kde.breeze" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.kde.breeze ]
+check "d9: notice names the Breeze title bars (not Aurorae)" \
+  bash -c 'grep -qF "This session uses the Breeze title bars until a Plasma Fusion update built for KDecoration 6.8.0." "$1" && ! grep -qF "Aurorae" "$1"' _ "$N"
+decoration_build 6.8.0 6.11.2
+gate login
+check "d9: matching rebuild restores compiled decoration from Breeze fallback" \
+  [ "$(keff kwinrc org.kde.kdecoration2 library)" = org.plasmafusion.decoration ]
+check "d9: hold cleared after Breeze fallback restore" [ ! -e "$S/off" ]
+FAKE=''
+
+# d10: PF_GATE_DECORATION_RECORD hook and decoration-ok empty HOME behavior.
+make_home "$BASE/d10"
+mkdir -p "$BASE/d10-rec"
+printf 'kdecoration=6.7.5\nqt=6.11.2\n' >"$BASE/d10-rec/good"
+printf 'kdecoration=6.7.4\nqt=6.11.2\n' >"$BASE/d10-rec/stale"
+PF_GATE_DECORATION_RECORD=$BASE/d10-rec/good
+check "d10: PF_GATE_DECORATION_RECORD good passes decoration-ok" decoration_ok
+PF_GATE_DECORATION_RECORD=$BASE/d10-rec/stale
+check "d10: PF_GATE_DECORATION_RECORD stale fails decoration-ok" not decoration_ok
+PF_GATE_DECORATION_RECORD=
+check "d10: decoration-ok fails with empty HOME" \
+  not env -i HOME="" PATH="$SYSBIN" bash "$ENGINE" decoration-ok
+decoration_build 6.7.5 6.11.2
 
 t=${EPOCHREALTIME/[.,]/}
 gate login

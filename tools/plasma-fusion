@@ -403,15 +403,22 @@ package_database() {
   fi
 }
 
-# The installed KDecoration's upstream version, from that database: the decoration is compiled
-# against KDecoration, not KWin, so this is the version its record is compared with
-# (docs/parts/decoration-cpp.md; issue #194: on the full profile the pinned KWin and the
-# distribution's KDecoration move apart, and a comparison with KWin would never agree again).
-# Prints nothing when that database does not answer in time, does not know the package, or answers
-# with two versions: a missing note is better than a wrong one, and another database's answer would
-# be about another installation.
-installed_kdecoration() {
-  local db out prog nosw
+# Debian and Ubuntu number a repacked upstream Qt tarball 6.11.2+dfsg (also +ds or +repack, with a
+# number or not): strip only that repack suffix, keeping +really downgrades intact.
+strip_qt_repack() {
+  local v=$1
+  [[ ! $v =~ ^(.+)\+(dfsg|ds|repack)[0-9]*$ ]] || v=${BASH_REMATCH[1]}
+  printf '%s\n' "$v"
+}
+
+# The installed KDecoration and Qt 6 upstream versions, from the system's package database in one
+# bounded query: the decoration is compiled against KDecoration and Qt, never KWin, so these are
+# the versions its record is compared with (docs/parts/decoration-cpp.md; issue #194: on the full
+# profile the pinned KWin and the distribution's KDecoration move apart, and a comparison with KWin
+# would never agree again). Prints "kdecoration=<ver>" and/or "qt=<ver>"; omits any package that
+# the database does not report unambiguously or in time.
+installed_decoration_deps() {
+  local db out prog nosw rc kdec='' qt=''
   local -a tmo=()
   # NixOS need not put nix-store on a user's PATH; the system profile's own binary answers there,
   # as it does for the login check (PF_NIX_SW names the profile in the tests).
@@ -423,30 +430,39 @@ installed_kdecoration() {
   case $db in
     rpm)
       command -v rpm >/dev/null 2>&1 || return 1
-      out=$(LC_ALL=C "${tmo[@]}" rpm -q --qf '%{VERSION}\n' kdecoration 2>/dev/null) || return 1 ;;
+      rc=0
+      out=$(LC_ALL=C "${tmo[@]}" rpm -q --qf '%{NAME}=%{VERSION}\n' kdecoration qt6-qtbase 2>/dev/null) || rc=$?
+      case $rc in 124 | 125 | 126 | 127 | 137) return 1 ;; esac
+      kdec=$(printf '%s\n' "$out" | sed -n 's/^kdecoration=//p' | upstream_versions) || kdec=
+      qt=$(printf '%s\n' "$out" | sed -n 's/^qt6-qtbase=//p' | upstream_versions) || qt= ;;
     pacman)
       command -v pacman >/dev/null 2>&1 || return 1
-      out=$(LC_ALL=C "${tmo[@]}" pacman -Q kdecoration 2>/dev/null) || return 1
-      out=${out#kdecoration } ;;
+      rc=0
+      out=$(LC_ALL=C "${tmo[@]}" pacman -Q kdecoration qt6-base 2>/dev/null) || rc=$?
+      case $rc in 124 | 125 | 126 | 127 | 137) return 1 ;; esac
+      kdec=$(printf '%s\n' "$out" | sed -n 's/^kdecoration //p' | upstream_versions) || kdec=
+      qt=$(printf '%s\n' "$out" | sed -n 's/^qt6-base //p' | upstream_versions) || qt= ;;
     dpkg)
       # The source package (Debian's binary names change between releases), every installed binary
       # of it: two of them can be at different versions mid-upgrade.
       command -v dpkg-query >/dev/null 2>&1 || return 1
       out=$(LC_ALL=C "${tmo[@]}" dpkg-query -W -f '${db:Status-Status} ${source:Package}=${source:Version}\n' 2>/dev/null) || return 1
-      out=$(printf '%s\n' "$out" | sed -n 's/^installed kdecoration=//p') ;;
+      kdec=$(printf '%s\n' "$out" | sed -n 's/^installed kdecoration=//p' | upstream_versions) || kdec=
+      qt=$(printf '%s\n' "$out" | sed -n 's/^installed qt6-\(qt\)\{0,1\}base=//p' | upstream_versions) || qt= ;;
     nix)
       prog=$(command -v nix-store 2>/dev/null) || prog=$nosw/bin/nix-store
       [ -x "$prog" ] || return 1
       out=$(LC_ALL=C "${tmo[@]}" "$prog" --query --requisites "$nosw" 2>/dev/null) || return 1
-      out=$(printf '%s\n' "$out" | sed -n 's|.*-kdecoration-\([0-9][^-]*\).*|\1|p') ;;
+      kdec=$(printf '%s\n' "$out" | sed -n 's|^/nix/store/[^/-]*-kdecoration-\([0-9][^-]*\).*|\1|p' | upstream_versions) || kdec=
+      qt=$(printf '%s\n' "$out" | sed -n 's|^/nix/store/[^/-]*-qtbase-\(6\.[0-9][^-]*\).*|\1|p' | upstream_versions) || qt= ;;
   esac
-  out=$(printf '%s\n' "$out" | upstream_versions) || return 1
-  [ -n "$out" ] || return 1
-  printf '%s\n' "$out"
+  [ -z "$kdec" ] || printf 'kdecoration=%s\n' "$kdec"
+  [ -z "$qt" ] || printf 'qt=%s\n' "$qt"
+  [ -n "$kdec" ] || [ -n "$qt" ]
 }
 
 status() {
-  local p f series kwin built installed full=no rebuild_advice
+  local p f series kwin built built_qt deps installed installed_qt full=no rebuild_advice
   echo "Plasma Fusion $VERSION ($PF)"
   for p in decoration settings navigation quicklook copytext style; do
     if f=$(built_record "$p"); then
@@ -468,19 +484,30 @@ status() {
   ! full_profile >/dev/null || full=yes
   capability_lines "$full"
   # A compiled part built against another version of what it is compiled into is due for a rebuild:
-  # the decoration against KDecoration, the navigation effect against KWin. The decoration's record
-  # holds KDecoration's version, never KWin's, and the two move apart on the full profile (#194).
-  # On Arch's full profile the repository rebuilds the parts, so do not advise a local AUR rebuild.
+  # the decoration against KDecoration and Qt, the navigation effect against KWin. The decoration's
+  # record holds KDecoration's and Qt's versions, never KWin's, and KDecoration and KWin move apart
+  # on the full profile (#194). On Arch's full profile the repository rebuilds the parts, so do not
+  # advise a local AUR rebuild.
   rebuild_advice="update or rebuild that package"
   if is_arch_full_profile; then
     rebuild_advice="the full profile's repository rebuilds the parts (update with sudo pacman -Syu once a matching set is published)"
   fi
   if f=$(built_record decoration); then
     built=$(sed -n 's/^kdecoration=//p' "$f" | head -1)
-    installed=
-    [ -z "$built" ] || installed=$(installed_kdecoration) || installed=
+    built_qt=$(sed -n 's/^qt=//p' "$f" | head -1)
+    deps='' installed='' installed_qt=''
+    if [ -n "$built" ] || [ -n "$built_qt" ]; then
+      deps=$(installed_decoration_deps) || deps=
+      installed=$(printf '%s\n' "$deps" | sed -n 's/^kdecoration=//p' | head -1)
+      installed_qt=$(printf '%s\n' "$deps" | sed -n 's/^qt=//p' | head -1)
+    fi
     [ -z "$built" ] || [ -z "$installed" ] || [ "$built" = "$installed" ] ||
       echo "  note: the decoration part was built against $built, the installed KDecoration is $installed: $rebuild_advice"
+    if [ -n "$built_qt" ] && [ -n "$installed_qt" ]; then
+      installed_qt=$(strip_qt_repack "$installed_qt")
+      [ "$built_qt" = "$installed_qt" ] ||
+        echo "  note: the decoration part was built against Qt $built_qt, the installed Qt is $installed_qt: $rebuild_advice"
+    fi
   fi
   if f=$(built_record navigation) && [ -n "$kwin" ]; then
     built=$(sed -n 's/^kwin=//p' "$f" | head -1)
