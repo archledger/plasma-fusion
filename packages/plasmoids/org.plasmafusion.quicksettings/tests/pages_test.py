@@ -11,8 +11,11 @@ blocks the build copies into contents/ui/components.)
 import gc
 import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 # The backend loads Plasma's clipboard module, whose Klipper code asks the offscreen platform for
 # X11 and crashes on the missing connection (clipboard_sheet_test.py does the same).
@@ -680,5 +683,252 @@ QTest.qWait(50)
 check(not row.property("expanded") and field.property("text") == "",
       "a profile saved elsewhere clears the old password attempt")
 view.close()
+
+# ---- openRequest OS toggle hooks: main.qml performRequest + real Backend.qml facade contract
+main_qml_text = (UI / "main.qml").read_text(encoding="utf-8")
+open_req_block = main_qml_text.split("    // ---- openRequest:", 1)[1].split("    // ---- Testing hook", 1)[0]
+open_req_logic = (
+    ("    // ---- openRequest:" + open_req_block)
+    .replace("Plasmoid.configuration", "root.config")
+    .replace("DBus.SessionBus", "bus")
+    .replace("%", "%%")
+)
+
+OPEN_REQUESTS = """
+import QtQuick
+import "%(ui)s/../code/requests.js" as Requests
+
+Item {
+    id: root
+    width: 320
+    height: 120
+    property string calls: ""
+    property string screenName: "eDP-1"
+    property bool screenSettled: true
+    property bool leader: true
+    property bool popupOpen: false
+    property bool clipboardShown: false
+    property string requestedPage: ""
+    property int popupOpenCalls: 0
+    property int notificationCentreCalls: 0
+    property QtObject config: QtObject {
+        property string openRequest: ""
+    }
+    QtObject {
+        id: bus
+        property string nextOutput: "eDP-1"
+        property bool failNext: false
+        property int calls: 0
+        function asyncCall(msg, ok, err) {
+            calls += 1;
+            if (failNext) {
+                err();
+            } else {
+                ok({ value: nextOutput });
+            }
+        }
+    }
+    QtObject {
+        id: backend
+        property bool showEmptyNotifications: false
+        property QtObject night: QtObject {
+            function toggle() { root.log("night.toggle"); }
+        }
+        property QtObject dnd: QtObject {
+            function toggle() { root.log("dnd.toggle"); }
+        }
+        property QtObject darkStyle: QtObject {
+            function toggle() { root.log("darkStyle.toggle"); }
+        }
+        property QtObject keepAwake: QtObject {
+            function toggle() { root.log("keepAwake.toggle"); }
+        }
+        property QtObject clipboard: QtObject {
+            function stripFormatting() { root.log("clipboard.stripFormatting"); }
+        }
+    }
+    function log(text: string) {
+        calls += (calls ? "; " : "") + text;
+    }
+    function setPopupOpen(open: bool) {
+        if (open) {
+            popupOpenCalls += 1;
+        }
+        popupOpen = open;
+        log("setPopupOpen:" + open);
+    }
+    function togglePopup() {
+        setPopupOpen(!popupOpen);
+    }
+    function showClipboard(open: bool) {
+        clipboardShown = open;
+        if (open) {
+            popupOpenCalls += 1;
+        }
+        log("showClipboard:" + open);
+    }
+    function openNotificationCentre(): bool {
+        notificationCentreCalls += 1;
+        log("openNotificationCentre");
+        return true;
+    }
+    function sendRequest(value: string) {
+        config.openRequest = value;
+    }
+    function resetState() {
+        calls = "";
+        popupOpen = false;
+        clipboardShown = false;
+        requestedPage = "";
+        popupOpenCalls = 0;
+        notificationCentreCalls = 0;
+        bus.calls = 0;
+    }
+    // PRODUCTION_OPEN_REQUEST
+}
+""".replace("    // PRODUCTION_OPEN_REQUEST", open_req_logic)
+
+view, root = load(OPEN_REQUESTS)
+toggle_cases = [
+    ("toggle-nightlight", "night.toggle"),
+    ("toggle-dnd", "dnd.toggle"),
+    ("toggle-darkstyle", "darkStyle.toggle"),
+    ("toggle-keepawake", "keepAwake.toggle"),
+]
+nonce = 1
+for mode, expected_call in toggle_cases:
+    QMetaObject.invokeMethod(root, "resetState")
+    QMetaObject.invokeMethod(root, "sendRequest", Q_ARG(str, f"{mode}:{nonce}:eDP-1"))
+    nonce += 1
+    QTest.qWait(20)
+    check(
+        root.property("calls") == expected_call
+        and root.property("popupOpen") is False
+        and root.property("popupOpenCalls") == 0
+        and root.property("notificationCentreCalls") == 0
+        and root.property("requestedPage") == "",
+        f"openRequest {mode} with matching output calls {expected_call} without opening popup "
+        f"(got calls={root.property('calls')!r}, popupOpen={root.property('popupOpen')})",
+    )
+
+# Without output: queries activeOutputName and runs only on the active screen (or leader fallback).
+for mode, expected_call in toggle_cases:
+    QMetaObject.invokeMethod(root, "resetState")
+    QMetaObject.invokeMethod(root, "sendRequest", Q_ARG(str, f"{mode}:{nonce}"))
+    nonce += 1
+    QTest.qWait(20)
+    check(
+        root.property("calls") == expected_call
+        and root.property("popupOpen") is False
+        and root.property("popupOpenCalls") == 0,
+        f"openRequest {mode} without output calls {expected_call} on active output without opening popup",
+    )
+
+# Mismatched output skips toggle and keeps popup closed.
+QMetaObject.invokeMethod(root, "resetState")
+QMetaObject.invokeMethod(root, "sendRequest", Q_ARG(str, f"toggle-nightlight:{nonce}:DP-1"))
+nonce += 1
+QTest.qWait(20)
+check(
+    root.property("calls") == "" and root.property("popupOpen") is False and root.property("popupOpenCalls") == 0,
+    "openRequest toggle-nightlight for another output is skipped without side effects",
+)
+
+# Existing modes remain intact (plain does not open popup; sheet and keepawake open popup).
+QMetaObject.invokeMethod(root, "resetState")
+QMetaObject.invokeMethod(root, "sendRequest", Q_ARG(str, f"plain:{nonce}:eDP-1"))
+nonce += 1
+QTest.qWait(20)
+check(
+    root.property("calls") == "clipboard.stripFormatting" and root.property("popupOpenCalls") == 0,
+    "openRequest plain continues to strip formatting without opening popup",
+)
+QMetaObject.invokeMethod(root, "resetState")
+QMetaObject.invokeMethod(root, "sendRequest", Q_ARG(str, f"sheet:{nonce}:eDP-1"))
+nonce += 1
+QTest.qWait(20)
+check(
+    root.property("popupOpen") is True and root.property("popupOpenCalls") == 1,
+    "openRequest sheet continues to open the popup",
+)
+view.close()
+
+# Verify the real staged Backend.qml exposes callable toggle() on every toggle target called by
+# performRequest(), immediately with popupOpen === false (before any popup is ever created).
+perform_body = main_qml_text.split("function performRequest(", 1)[1].split("    // ---- Testing hook", 1)[0]
+toggle_targets = sorted(set(re.findall(r"backend\.([A-Za-z0-9_]+)\.toggle\(\)", perform_body)))
+check(
+    toggle_targets == ["darkStyle", "dnd", "keepAwake", "night"],
+    f"main.qml performRequest targets Backend.qml toggle facades {toggle_targets!r}",
+)
+with tempfile.TemporaryDirectory(prefix="pf-qs-backend-probe-") as probe_home:
+    probe_env = dict(
+        os.environ,
+        HOME=probe_home,
+        XDG_CONFIG_HOME=str(Path(probe_home) / ".config"),
+        XDG_DATA_HOME=str(Path(probe_home) / ".local/share"),
+        QT_QPA_PLATFORM="offscreen",
+        QT_QPA_OFFSCREEN_NO_GLX="1",
+        QT_QUICK_BACKEND="software",
+    )
+    backend_probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"""
+import sys
+from PySide6.QtCore import QObject, QUrl, Slot
+from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlExpression, qmlContext
+from PySide6.QtWidgets import QApplication
+
+class Ctx(QObject):
+    @Slot(str, result=str)
+    def i18n(self, t): return t
+    @Slot(str, str, result=str)
+    def i18nc(self, c, t): return t
+    @Slot(str, str, str, int, result=str)
+    def i18ncp(self, c, s, p, n): return s if n == 1 else p
+
+app = QApplication(sys.argv[:1])
+engine = QQmlEngine()
+ctx = Ctx()
+engine.rootContext().setContextObject(ctx)
+comp = QQmlComponent(engine, QUrl.fromLocalFile({str(UI / "Backend.qml")!r}))
+backend = comp.create()
+assert backend is not None, [e.toString() for e in comp.errors()]
+loader = backend.findChild(QObject, "clipboardLoader")
+if loader is not None:
+    loader.setProperty("active", False)
+assert backend.property("popupOpen") is False
+bctx = qmlContext(backend)
+for prop in {toggle_targets!r}:
+    val, undef = QQmlExpression(
+        bctx, backend, f"typeof backend.{{prop}} === 'object' && typeof backend.{{prop}}.toggle === 'function'"
+    ).evaluate()
+    assert not undef and val is True, f"Backend.qml missing callable {{prop}}.toggle() before popup open"
+print("BACKEND_TOGGLES_OK")
+""",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=probe_env,
+    )
+check(
+    backend_probe.returncode == 0 and "BACKEND_TOGGLES_OK" in backend_probe.stdout,
+    f"real Backend.qml exposes callable toggle() for all four toggle hooks before popup open "
+    f"(rc={backend_probe.returncode}, stderr={backend_probe.stderr.strip()[-240:]!r})",
+)
+
+# Verify main.xml documents the four openRequest toggle modes.
+main_xml_root = ET.parse(UI.parent / "config/main.xml").getroot()
+open_req_label = ""
+for entry in main_xml_root.iter():
+    if entry.tag.endswith("entry") and entry.attrib.get("name") == "openRequest":
+        for child in entry:
+            if child.tag.endswith("label") and child.text:
+                open_req_label = child.text
+for mode, _ in toggle_cases:
+    check(mode in open_req_label, f"main.xml openRequest label documents {mode}")
 
 print(f"Quick settings pages: {checks} checks, 0 failures")

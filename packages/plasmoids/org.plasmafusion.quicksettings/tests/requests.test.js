@@ -18,6 +18,11 @@ assert.deepStrictEqual(parse("sheet:1760000000000:eDP-1"), { mode: "sheet", outp
 assert.deepStrictEqual(parse("clipboard:1760000000000"), { mode: "clipboard", output: "" });
 assert.deepStrictEqual(parse("notifications 1760000000000"), { mode: "notifications", output: "" });
 assert.deepStrictEqual(parse("sheet:1:DP-1:2"), { mode: "sheet", output: "DP-1:2" }, "an output name with a colon");
+for (const mode of ["toggle-nightlight", "toggle-dnd", "toggle-darkstyle", "toggle-keepawake"]) {
+    assert.deepStrictEqual(parse(mode + ":1760000000000"), { mode: mode, output: "" }, mode + " without output");
+    assert.deepStrictEqual(parse(mode + ":1760000000000:eDP-1"), { mode: mode, output: "eDP-1" }, mode + " with output");
+    assert.deepStrictEqual(parse(mode + " 1760000000000"), { mode: mode, output: "" }, mode + " space-delimited");
+}
 assert.strictEqual(parse("").mode, "", "no request");
 assert.strictEqual(parse(undefined).mode, "");
 
