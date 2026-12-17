@@ -234,9 +234,19 @@ assert.strictEqual(
     "upper clamp at MAX_FONT_PT (24)",
 );
 assert.strictEqual(
+    scaleFontString("Manrope,26,-1,5,400,0,0,0,0,0", 3.0),
+    "Manrope,26,-1,5,400,0,0,0,0,0",
+    "positive delta preserves font already above MAX_FONT_PT instead of shrinking it",
+);
+assert.strictEqual(
     scaleFontString("Manrope,7.5,-1,5,400,0,0,0,0,0", -3.0),
     "Manrope,6,-1,5,400,0,0,0,0,0",
     "lower clamp at MIN_FONT_PT (6)",
+);
+assert.strictEqual(
+    scaleFontString("Manrope,5,-1,5,400,0,0,0,0,0", -3.0),
+    "Manrope,5,-1,5,400,0,0,0,0,0",
+    "negative delta preserves font already below MIN_FONT_PT instead of enlarging it",
 );
 assert.strictEqual(scaleFontString(MANROPE_975, NaN), "", "NaN delta returns empty");
 assert.strictEqual(scaleFontString(MANROPE_975, Infinity), "", "Infinity delta returns empty");
@@ -341,6 +351,37 @@ assert.strictEqual(isLargeTextActive(MANROPE_1275, MANROPE_975), true);
 assert.strictEqual(isLargeTextActive("Manrope,11.5,-1,5,400,0,0,0,0,0", "Manrope,8.5,-1,5,400,0,0,0,0,0"), true);
 assert.strictEqual(isLargeTextActive("Manrope,8.5,-1,5,400,0,0,0,0,0", "Manrope,8.5,-1,5,400,0,0,0,0,0"), false);
 assert.strictEqual(isLargeTextActive(MANROPE_975, INHERITED_FONT_SENTINEL), false, "manually shrunk font with sentinel is OFF");
+{
+    // Fonts already at or above MAX_FONT_PT (24 pt) are preserved as a noop (never shrunk).
+    const font26 = "Manrope,26,-1,5,400,0,0,0,0,0";
+    const font24 = "Manrope,24,-1,5,400,0,0,0,0,0";
+    const plan26 = planLargeTextToggle(true, { font: font26, menuFont: font26, toolBarFont: "" }, {});
+    assert.strictEqual(plan26.action, "noop", "26 pt font above ceiling must not be shrunk");
+    assert.strictEqual(plan26.save, null);
+    assert.deepStrictEqual(plan26.write, { font: "", menuFont: "", toolBarFont: "" });
+    const plan24 = planLargeTextToggle(true, { font: font24, menuFont: "", toolBarFont: "" }, {});
+    assert.strictEqual(plan24.action, "noop", "24 pt font already at ceiling is a noop");
+    assert.strictEqual(isLargeTextActive(font24, font26), false);
+
+    // Capped increase (< 1.0 pt gain, e.g. 23.5 pt -> 24 pt) reports active on fresh probe and restores cleanly.
+    const font235 = "Manrope,23.5,-1,5,400,0,0,0,0,0";
+    const capEn = planLargeTextToggle(true, { font: font235, menuFont: font26, toolBarFont: "" }, {});
+    assert.strictEqual(capEn.action, "enable");
+    assert.strictEqual(capEn.write.font, font24, "23.5 pt clamps to 24 pt");
+    assert.strictEqual(capEn.write.menuFont, "", "26 pt menuFont above ceiling is left untouched");
+    assert.strictEqual(capEn.save.font, font235);
+    assert.strictEqual(capEn.save.menuFont, "", "untouched 26 pt menuFont is not saved for overwrite");
+    assert.strictEqual(
+        isLargeTextActive(capEn.write.font, capEn.save.font),
+        true,
+        "capped +0.5 pt increase (23.5 -> 24 pt) reports Large text active on fresh probe",
+    );
+    assert.strictEqual(isLargeTextActive(font235, font235), false, "un-enlarged 23.5 pt baseline reports inactive");
+    const capDis = planLargeTextToggle(false, { font: font24, menuFont: font26, toolBarFont: "" }, capEn.save);
+    assert.strictEqual(capDis.write.font, font235, "disable restores 23.5 pt baseline");
+    assert.strictEqual(capDis.write.menuFont, "", "disable leaves untouched 26 pt menuFont alone");
+    assert.strictEqual(isLargeTextActive(capDis.write.font, ""), false);
+}
 
 // 6. planReduceMotionToggle & isReduceMotionActive
 assert.deepStrictEqual(

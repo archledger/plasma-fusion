@@ -226,7 +226,9 @@ function scaleFontWithBounds(fontSpec, deltaPt, minPt, maxPt) {
         return "";
     }
     const parts = fontSpec.trim().split(",");
-    const next = Math.max(minPt, Math.min(maxPt, pt + deltaPt));
+    const effectiveMin = deltaPt < 0 ? Math.min(minPt, pt) : minPt;
+    const effectiveMax = Math.max(maxPt, pt);
+    const next = Math.max(effectiveMin, Math.min(effectiveMax, pt + deltaPt));
     parts[1] = formatCleanNumber(next);
     return parts.join(",");
 }
@@ -244,11 +246,13 @@ function isLargeTextActive(currentFont, savedFont) {
     if (saved === "") {
         return false;
     }
-    if (saved === INHERITED_FONT_SENTINEL) {
-        return curPt >= DEFAULT_BASE_FONT_PT + 1.0;
+    const basePt = saved === INHERITED_FONT_SENTINEL ? DEFAULT_BASE_FONT_PT : parseFontPointSize(saved);
+    if (basePt <= 0) {
+        return false;
     }
-    const savedPt = parseFontPointSize(saved);
-    return savedPt > 0 && curPt >= savedPt + 1.0;
+    const targetPt = Math.min(MAX_FONT_PT, basePt + LARGE_TEXT_DELTA_PT);
+    const minGain = Math.min(1.0, targetPt - basePt);
+    return minGain > 0 && curPt >= basePt + minGain - 0.005;
 }
 
 function planLargeTextToggle(enable, currentFonts, savedFonts) {
@@ -261,10 +265,10 @@ function planLargeTextToggle(enable, currentFonts, savedFonts) {
         const rawFont = typeof cur.font === "string" ? cur.font.trim() : "";
         const fontWasInherited = rawFont === "";
         const fontBase = fontWasInherited ? DEFAULT_UI_FONT : rawFont;
-        write.font = scaleFontString(fontBase, LARGE_TEXT_DELTA_PT);
-        write.menuFont = scaleFontString(cur.menuFont, LARGE_TEXT_DELTA_PT);
-        write.toolBarFont = scaleFontString(cur.toolBarFont, LARGE_TEXT_DELTA_PT);
-        if (write.font === "") {
+        const baseFontPt = parseFontPointSize(fontBase);
+        const scaledFont = scaleFontString(fontBase, LARGE_TEXT_DELTA_PT);
+        const scaledFontPt = parseFontPointSize(scaledFont);
+        if (scaledFont === "" || scaledFontPt <= baseFontPt) {
             return {
                 action: "noop",
                 save: null,
@@ -273,12 +277,23 @@ function planLargeTextToggle(enable, currentFonts, savedFonts) {
                 clearSaved: false,
             };
         }
+        write.font = scaledFont;
+        const scaleOptional = (raw) => {
+            const pt = parseFontPointSize(raw);
+            if (pt <= 0) {
+                return "";
+            }
+            const scaled = scaleFontString(raw, LARGE_TEXT_DELTA_PT);
+            return parseFontPointSize(scaled) > pt ? scaled : "";
+        };
+        write.menuFont = scaleOptional(cur.menuFont);
+        write.toolBarFont = scaleOptional(cur.toolBarFont);
         const savedFontRaw = typeof sav.font === "string" ? sav.font.trim() : "";
         const hasSaved = savedFontRaw === INHERITED_FONT_SENTINEL || parseFontPointSize(savedFontRaw) > 0;
         const save = hasSaved ? null : {
             font: fontWasInherited ? INHERITED_FONT_SENTINEL : rawFont,
-            menuFont: typeof cur.menuFont === "string" ? cur.menuFont.trim() : "",
-            toolBarFont: typeof cur.toolBarFont === "string" ? cur.toolBarFont.trim() : "",
+            menuFont: write.menuFont !== "" && typeof cur.menuFont === "string" ? cur.menuFont.trim() : "",
+            toolBarFont: write.toolBarFont !== "" && typeof cur.toolBarFont === "string" ? cur.toolBarFont.trim() : "",
         };
         return {
             action: "enable",
