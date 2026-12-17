@@ -34,17 +34,19 @@
 set -euo pipefail
 export LC_ALL=C
 # Runs as root via pkexec/systemd: pin PATH to trusted system directories so caller-supplied entries
-# cannot shadow cat/chmod/grep/head/id/install/mktemp/mv/rm/stat/systemctl/tlp. Under a NixOS store
-# wrapper keep only immutable /nix/store/*/bin entries and /run/current-system/sw/bin (where /usr/bin
-# holds only env).
-if [[ ${BASH_SOURCE[0]:-$0} == /nix/store/* ]]; then
+# cannot shadow cat/chmod/grep/head/id/install/mktemp/mv/rm/stat/systemctl/tlp. Under NixOS (either
+# a /nix/store wrapper or a Nix build environment where /usr/bin/id and /bin/id do not exist) keep
+# only immutable top-level /nix/store/<drv>/bin entries and /run/current-system/sw/bin.
+if [[ ${BASH_SOURCE[0]:-$0} == /nix/store/* ]] || { [ ! -x /usr/bin/id ] && [ ! -x /bin/id ] && [ -d /nix/store ]; }; then
   _nix_path=
   IFS=: read -r -a _path_parts <<<"${PATH:-}" || true
   for _p in ${_path_parts[@]+"${_path_parts[@]}"}; do
     case $_p in
       *..*) continue ;;
-      /nix/store/*/bin | /run/current-system/sw/bin) _nix_path=${_nix_path:+$_nix_path:}$_p ;;
     esac
+    if [[ $_p == /run/current-system/sw/bin || $_p =~ ^/nix/store/[^/]+/bin$ ]]; then
+      _nix_path=${_nix_path:+$_nix_path:}$_p
+    fi
   done
   export PATH=${_nix_path:+$_nix_path:}/usr/sbin:/usr/bin:/sbin:/bin
   unset _nix_path _path_parts _p

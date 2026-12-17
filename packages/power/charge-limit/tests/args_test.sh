@@ -77,12 +77,13 @@ exit 0
 EOF
 chmod +x "$tmp/bin/id" "$tmp/bin/head"
 mark=$tmp/poison.log
-PATH="$tmp/bin:$PATH" POISON_MARK="$mark" bash "$helper" get >/dev/null 2>&1 || true
+poison_path="$tmp/bin:/nix/store/fake/../../..$tmp/bin:$PATH"
+PATH="$poison_path" POISON_MARK="$mark" bash "$helper" get >/dev/null 2>&1 || true
 if [ "$root" = 0 ]; then
   for cmd in "set 80" "clear" "apply"; do
     rc=0
     # shellcheck disable=SC2086
-    PATH="$tmp/bin:$PATH" POISON_MARK="$mark" bash "$helper" $cmd >/dev/null 2>&1 || rc=$?
+    PATH="$poison_path" POISON_MARK="$mark" bash "$helper" $cmd >/dev/null 2>&1 || rc=$?
     if [ "$rc" != 77 ]; then
       echo "args_test: poisoned PATH '$cmd' exited $rc, expected 77" >&2
       fail=1
@@ -92,6 +93,65 @@ fi
 if [ -e "$mark" ]; then
   echo "args_test: helper invoked poisoned PATH command(s): $(tr '\n' ' ' <"$mark")" >&2
   fail=1
+fi
+
+# 2b. Nix store & non-FHS Nix sandbox PATH guard regression coverage:
+# Execute the helper's exact PATH-pinning block under simulated invocation paths and FHS/non-FHS
+# filesystem predicates so regressions in Nix sandbox preservation or nested-store rejection fail.
+path_guard=$(awk '/^if \[\[ \$\{BASH_SOURCE\[0\]/{p=1} p{print} /^fi$/ && p{exit}' "$helper")
+if [ -z "$path_guard" ]; then
+  echo "args_test: could not locate PATH guard block in $helper" >&2
+  fail=1
+else
+  nix_probe_path="/tmp/evil:/nix/store/abc123-coreutils-9.5/bin:/nix/store/abc123/nested/bin:/nix/store/abc123/../evil/bin:/run/current-system/sw/bin:/home/user/bin"
+  want_nix_path="/nix/store/abc123-coreutils-9.5/bin:/run/current-system/sw/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  want_fhs_path="/usr/sbin:/usr/bin:/sbin:/bin"
+
+  # (a) Invoked from /nix/store/*: keep top-level /nix/store/<drv>/bin + /run/current-system/sw/bin;
+  #     reject nested /nix/store/a/b/bin, traversal paths, and untrusted caller directories.
+  got_store=$(PATH="$nix_probe_path" "$BASH" -c '
+    set -euo pipefail
+    eval "$1"
+    printf "%s\n" "$PATH"
+  ' /nix/store/fake-plasma-fusion/libexec/plasma-fusion-charge-limit "$path_guard") || got_store=""
+  if [ "$got_store" != "$want_nix_path" ]; then
+    echo "args_test: /nix/store invocation PATH mismatch: got '$got_store', expected '$want_nix_path'" >&2
+    fail=1
+  fi
+
+  # (b) Invoked outside /nix/store/* in a non-FHS Nix build sandbox (! -x /usr/bin/id && ! -x /bin/id && -d /nix/store).
+  got_sandbox=$(PATH="$nix_probe_path" "$BASH" -c '
+    set -euo pipefail
+    [() {
+      case "$*" in
+        "! -x /usr/bin/id ]"|"! -x /bin/id ]"|"-d /nix/store ]") return 0 ;;
+      esac
+      builtin [ "$@"
+    }
+    eval "$1"
+    printf "%s\n" "$PATH"
+  ' /build/source/packages/power/charge-limit/plasma-fusion-charge-limit "$path_guard") || got_sandbox=""
+  if [ "$got_sandbox" != "$want_nix_path" ]; then
+    echo "args_test: Nix sandbox PATH mismatch: got '$got_sandbox', expected '$want_nix_path'" >&2
+    fail=1
+  fi
+
+  # (c) Invoked outside /nix/store/* on a standard FHS host (-x /usr/bin/id): strip all Nix PATH entries.
+  got_fhs=$(PATH="$nix_probe_path" "$BASH" -c '
+    set -euo pipefail
+    [() {
+      case "$*" in
+        "! -x /usr/bin/id ]") return 1 ;;
+      esac
+      builtin [ "$@"
+    }
+    eval "$1"
+    printf "%s\n" "$PATH"
+  ' /usr/libexec/plasma-fusion/plasma-fusion-charge-limit "$path_guard") || got_fhs=""
+  if [ "$got_fhs" != "$want_fhs_path" ]; then
+    echo "args_test: FHS PATH mismatch: got '$got_fhs', expected '$want_fhs_path'" >&2
+    fail=1
+  fi
 fi
 
 # 3. Functional & security persistence suite using PF_CHARGE_LIMIT_ROOT (must run non-root).

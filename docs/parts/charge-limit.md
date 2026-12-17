@@ -57,8 +57,8 @@ The tile runs `set` with `pkexec`. PowerDevil's own setter needs an administrato
 (`auth_admin_keep`); the Plasma Fusion action allows the user at the computer (active local session)
 without one, like a phone's or a laptop vendor's battery setting, and only for this helper. A remote
 or inactive session is refused. Because the helper runs as root, it pins `PATH` to
-`/usr/sbin:/usr/bin:/sbin:/bin` at startup (preserving only immutable `/nix/store/*/bin` and
-`/run/current-system/sw/bin` entries when run from a NixOS store wrapper) before invoking any
+`/usr/sbin:/usr/bin:/sbin:/bin` at startup (preserving only immutable top-level `/nix/store/<drv>/bin`
+and `/run/current-system/sw/bin` entries on NixOS or in Nix build environments) before invoking any
 external command. `PF_CHARGE_LIMIT_ROOT` lets offline tests target a temporary tree and is
 unconditionally refused (exit 77) whenever the helper runs as root.
 
