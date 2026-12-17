@@ -21,7 +21,7 @@ tarball/`.deb` checks, and Arch full-profile key verification live in
 [`docs/security/VERIFY.md`](../security/VERIFY.md)):
 
 ```sh
-v=v0.10.0
+v=v0.11.0
 fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
 work=$(mktemp -d)
 export GNUPGHOME="$work/gnupg"

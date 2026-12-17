@@ -28,9 +28,10 @@ without requiring a full Plasma Fusion release; the pin still never moves silent
 users (`install.sh update` upgrades the pinned set in one transaction), and a new Plasma series
 still ships with a Plasma Fusion release (`packaging/tested-plasma.txt`). 0.8.0 pinned
 `6.8.2-3.fc44.pf5` (fork tag `v6.8.2-pf5`); 0.8.1 pinned `6.8.3-1.fc44.pf1` (fork tag `v6.8.3-pf1`,
-the fork's candidate pipeline: KDE's tag plus the fork's commits, archledger/kwin#34); 0.9.0
-through 0.10.0 pin `6.8.4-1.fc44.pf1` (fork tag `v6.8.4-pf1`: KDE's `v6.8.4` and the fork's commits,
-the window layout API of archledger/kwin#40-#52 included). The metapackage builds only when three
+the fork's candidate pipeline: KDE's tag plus the fork's commits, archledger/kwin#34); 0.9.0 and
+0.10.0 pinned `6.8.4-1.fc44.pf1` (fork tag `v6.8.4-pf1`: KDE's `v6.8.4` and the fork's commits,
+the window layout API of archledger/kwin#40-#52 included); 0.11.0 pins `6.8.4-3.fc44.pf2` (fork tag
+`v6.8.4-pf2`). The metapackage builds only when three
 conditions meet: the full profile's own project builds the spec `--with full`, the target is the
 Fedora release the pin carries, and the pin is set — so the stock repository's builds never emit it,
 even with the pin present in the spec.

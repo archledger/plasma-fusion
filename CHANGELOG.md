@@ -7,6 +7,78 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Newest first. Each release lists the Plasma series it was tested with and the systems it supports.
 
+## 0.11.0 (2026-12-17)
+
+Tested with Plasma 6.7 and 6.8: Fedora 44's Plasma 6.8.4 (KDE Frameworks 6.33, Qt 6.11.3) in the
+release tests, whose matrix covers Arch (Plasma 6.8.4, KDE Frameworks 6.33, Qt 6.12.1), Ubuntu 26.10
+(6.7.5), Debian testing (6.7.4), KDE neon (6.8.4) and NixOS as well. Packaged as before for Fedora
+44 and 45 (Copr), Arch (AUR), Ubuntu 26.10 (PPA), Debian testing and KDE neon (.deb) and NixOS
+(flake), as seven packages (plus the optional eighth notification applet on Fedora 44 and later);
+the supported and refused systems are unchanged. The opt-in full profile on Fedora 44 and Arch
+Linux now pins the KWin fork's `v6.8.4-pf2` (`6.8.4-3.fc44.pf2` on Fedora 44, matching Arch's
+`kwin-fusion 6.8.4.pf2`). Thanks to @jmber for the configurable Quick Settings pop-up width request
+(#331).
+
+- **Clipboard & Snippets 2.0 (#342):**
+  - Added a local Snippets tab inside the clipboard sheet with safe offline date/time tokens, a
+    one-action *Save as snippet* flow from clipboard history, and a *Plain text* formatting strip
+    available both per row and via `Ctrl+Meta+Alt+V` (keeping the zero-privilege Wayland OSD
+    boundary without synthetic input injection).
+  - Added `Alt+1`–`Alt+9` quick-pick shortcuts with `Alt`-hold row badges.
+- **Launcher 2.0 (#343):**
+  - Added keyboard-addressable category tabs, user-toggleable local KRunner providers (including
+    open browser tabs via `plasma-browser-integration`), user-defined Quick Keys and aliases,
+    direct OS setting toggles, and contextual result actions including launching applications on a
+    dedicated GPU (`plasma-fusion-gpu-launch`).
+- **Quick Settings daily ergonomics, battery telemetry, persistent charge limits & popup width
+  (#331, #332, #344, #345):**
+  - Made the Quick Settings desktop pop-up width configurable (`356–560 px`) in both the widget
+    configuration and System Settings (`kcm_plasmafusion`), fixing 356 px overflow while preserving
+    multi-panel sync.
+  - Added Bluetooth A2DP profile lock with an inline codec badge; an interactive VPN, WireGuard,
+    and Tailscale exit-node tile and drawer; an Airplane Mode tile; a Force Tablet Mode override
+    and manual on-demand on-screen keyboard toggle in laptop posture; an Accessibility and Bedside
+    Grayscale quick drawer; and `DEFAULT_HIDDEN` + edit-mode persistence for newly added tiles.
+  - Added UPower live wattage, battery health, and cycle-count readouts (with zero background
+    polling while the sheet is closed) paired with reboot- and resume-persistent battery charge
+    limit enforcement across all six packaging channels (`plasma-fusion-charge-limit` static
+    systemd service, udev rule, and `system-sleep` hook, TLP-safe).
+- **Capture and preview extensions on existing compiled helpers (#346, #347):**
+  - **Quick Look (`plasma-fusion-quicklook`):** added off-GUI streaming `libarchive` archive
+    listings (explicit format/filter allowlist, zero disk extraction, traversal warning badges,
+    ZIP-backed office/package exclusion, FIFO/non-regular file guard), hardened offline
+    GitHub-flavored Markdown rendering (`QTextDocument::MarkdownNoHTML`, image placeholders,
+    process-wide deny-all `OfflineNetworkAccessManagerFactory`, `Rendered`/`Source` toggle), and
+    BOM-aware RFC 4180 CSV/TSV tables with frozen headers and delimiter auto-detection.
+  - **CopyText (`plasma-fusion-copytext-overlay` and `plasma-fusion-copytext`):** added a unified
+    pure-QtQuick mode strip (`StartMode(ocr|pin|color|qr)` while preserving `Start()`), floating
+    `LayerShellQt::LayerTop` Pin-to-Screen screenshot windows (drag, zoom, opacity, copy, atomic
+    PNG save, bounded count/memory), a freeze-zoom `15x15` OKLCH/HEX/RGB color picker with arrow
+    nudging, in-process `ZXing` (with `zbarimg` fallback) QR/barcode decoding that never auto-opens
+    URLs, and an async OCR language selector persisted to `spectaclerc` (`--lang` / `--mode` CLI).
+- **Profile portability, decoration safe-mode gate & guided tiling presets (#305, #348, #349):**
+  - Extended the login safe-mode gate (`plasma-fusion-gate.sh`, `fusion-config.sh`, `plasma-fusion
+    status`, and Arch rebuild hooks) to cover `plasma-fusion-decoration` against its
+    `built-against/decoration` (`kdecoration=` and `qt=`) record with zero extra login queries,
+    falling back safely to Aurorae or Breeze on mismatch and restoring automatically once a
+    matching build is installed (#305).
+  - Added `plasma-fusion export` and `import` CLI commands sharing an expanded v2 JSON profile
+    schema with `kcm_plasmafusion` (`settings`, optional `layout`, allowlisted `shortcuts`,
+    pinned `appPairs`, `quickSettings`, and `snippets`; backward-compatible with v1; 8 MiB,
+    symlink/non-regular, and `0600` atomic write hardening).
+  - Added guided zero-collision shortcut presets (`off`, `vim`, `arrows`) for the unbound
+    dynamic-tiling actions in both `kcm_plasmafusion` and `plasma-fusion tiling-shortcuts`.
+- **Full-profile KWin pin advance (`v6.8.4-pf2`):**
+  - Advanced Fedora 44's `%global kwin_full_pin` from `6.8.4-1.fc44.pf1` to `6.8.4-3.fc44.pf2`
+    (`archledger/kwin` `v6.8.4-pf2`), aligning Fedora 44 with the Arch `[plasma-fusion-full]`
+    repository.
+- **Documentation, CLI ergonomics, licensing, and security hardening (#335, #336, #337, #338,
+  #339, #340, #341):**
+  - Added a role-based user handbook (`docs/user/`), `docs-lint.py` width and link checks,
+    overhauled README visuals and verified install flows, fixed CLI `--help` and packaged recovery
+    commands, tightened licensing metadata and Debian/Nix full-profile packaging, and hardened
+    `portal-login` fuzzing, installer C helpers, user units, and helper path checks.
+
 ## 0.10.0 (2026-12-16)
 
 Tested with Plasma 6.7 and 6.8: Fedora 44's Plasma 6.8.4 (KDE Frameworks 6.33, Qt 6.11.3) in the

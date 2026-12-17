@@ -1,7 +1,7 @@
 # Roadmap, October 2026 to October 2027
 
 This is the maintainer's plan for the year from October 2026, written on 2026-10-02 and updated on
-2026-12-16 after 0.10.0. It is a plan, not a promise: priorities can change, and when they do this
+2026-12-17 for 0.11.0. It is a plan, not a promise: priorities can change, and when they do this
 file changes with them. Ideas and requests are welcome in GitHub Discussions; the way decisions are
 made is in [`GOVERNANCE.md`](../GOVERNANCE.md).
 
@@ -11,7 +11,7 @@ made is in [`GOVERNANCE.md`](../GOVERNANCE.md).
   Qt 6.11.3, on a convertible (ThinkPad X13 Yoga Gen 4) and a laptop (ASUS Zenbook), and each
   release is verified in virtual machines of Fedora 44, Arch Linux, Ubuntu 26.10, Debian testing,
   KDE neon, and NixOS ([`parts/release-tests.md`](parts/release-tests.md)).
-- Released from 0.2.0 (2026-10-03) through **0.10.0** (2026-12-16), shipping the stock profile on
+- Released from 0.2.0 (2026-10-03) through **0.11.0** (2026-12-17), shipping the stock profile on
   all six channels and the opt-in full profile (pinned `archledger/kwin` fork and dynamic tiling)
   on **Fedora 44** (since 0.8.0) and **Arch Linux** (since 0.10.0)
   ([`CHANGELOG.md`](../CHANGELOG.md), [`full-profile.md`](full-profile.md),
@@ -21,41 +21,7 @@ made is in [`GOVERNANCE.md`](../GOVERNANCE.md).
 
 ## Planned
 
-### Next (0.11.0 — stock Plasma daily ergonomics)
-
-Stock Plasma across all six distributions, with zero new packages: these additions extend the
-existing QML applets, KCM, CLI, and compiled helpers.
-
-1. **Clipboard & Snippets 2.0 (on `main`).** A local Snippets tab in the clipboard sheet
-   ([`parts/shell-quicksettings.md`](parts/shell-quicksettings.md)) with safe offline date/time
-   tokens, a one-action *"Save as snippet"* flow from clipboard history, a *"Plain text"*
-   formatting strip as both a row action and a `Ctrl+Meta+Alt+V` shortcut (keeping the
-   zero-privilege Wayland OSD boundary rather than injecting synthetic input), and `Alt+1`–`Alt+9`
-   quick-pick with `Alt`-hold row badges.
-2. **Launcher 2.0 (on `main`).** Keyboard-addressable category tabs, user-toggleable local KRunner providers
-   (including open browser tabs via `plasma-browser-integration`), user-defined Quick Keys and
-   aliases, direct OS setting toggles, and contextual result actions including launch on dedicated
-   GPU ([`parts/shell-launcher.md`](parts/shell-launcher.md)).
-3. **Quick Settings daily ergonomics (on `main`).** Bluetooth A2DP profile lock with an inline codec badge; an
-   interactive VPN, WireGuard, and Tailscale exit-node tile; UPower live wattage, battery health,
-   and cycle-count readouts paired with reboot-persistent battery charge limit enforcement
-   ([`parts/charge-limit.md`](parts/charge-limit.md)); an Airplane Mode tile; a Force Tablet Mode
-   override and manual on-demand on-screen keyboard toggle; an Accessibility and Bedside Grayscale
-   quick drawer; and a KCM mirror for Quick Settings desktop popup width
-   ([`parts/shell-quicksettings.md`](parts/shell-quicksettings.md),
-   [`parts/kcm-cpp.md`](parts/kcm-cpp.md)).
-4. **Capture and preview extensions on existing compiled helpers (on `main`).** On `copytext-cpp`
-   ([`parts/copytext-cpp.md`](parts/copytext-cpp.md)): Pin-to-Screen floating screenshots, an OKLCH
-   freeze-zoom color picker, QR/barcode decoding, and an OCR language selector. On `quicklook-cpp`
-   ([`parts/quicklook-cpp.md`](parts/quicklook-cpp.md)): archive listing and rendered Markdown and
-   CSV tables.
-5. **Profile portability and onboarding (on `main`).** `plasma-fusion export` and `import` CLI commands over
-   an expanded JSON profile schema covering shortcuts, App Pairs, tile layout, and snippets
-   ([`parts/kcm-cpp.md`](parts/kcm-cpp.md)), login safe-mode coverage for
-   `plasma-fusion-decoration` ([`parts/decoration-cpp.md`](parts/decoration-cpp.md)), and guided
-   shortcut presets for the unbound dynamic-tiling shortcuts.
-
-### Following (0.12.0 — Wayland shell exclusives on stock Plasma)
+### Next (0.12.0 — Wayland shell exclusives on stock Plasma)
 
 Stock Plasma features built on Plasma Fusion's own shell surfaces and KWin scripts across all six
 distributions.
@@ -110,7 +76,7 @@ integer `plasmaFusion<Capability>Version` property and keeps a tested stock Plas
    beta packages (`compiled` workflow and 6.7.91 container runs,
    [`docs/parts/containers.md`](parts/containers.md)), shipped for 6.8.0 in 0.6.0 (2026-10-18),
    qualified across 6.8.2 and 6.8.3, and is tested on Plasma **6.8.4** (KDE Frameworks 6.33,
-   Qt 6.11.3) in 0.9.0 and 0.10.0
+   Qt 6.11.3) in 0.9.0, 0.10.0, and 0.11.0
    ([`packaging/tested-versions.txt`](../packaging/tested-versions.txt),
    [`packaging/tested-plasma.txt`](../packaging/tested-plasma.txt)).
 2. **Split screen in tablet posture.** A split pair shown as one card in the app switcher (in
@@ -139,6 +105,19 @@ integer `plasmaFusion<Capability>Version` property and keeps a tested stock Plas
    installer for dracut beyond Fedora (Debian testing and Ubuntu 26.10 build with it now),
    mkinitcpio and initramfs-tools (2026-10-21, as root in containers of each system), and the
    splash on real boots of all five release VMs (2026-10-21, `splashtest.sh`).
+6. **Stock Plasma daily ergonomics (shipped in 0.11.0, 2026-12-17).** Delivered across five slices
+   on all six distributions: Clipboard & Snippets 2.0
+   ([`parts/shell-quicksettings.md`](parts/shell-quicksettings.md)), Launcher 2.0
+   ([`parts/shell-launcher.md`](parts/shell-launcher.md)), Quick Settings daily ergonomics with
+   Bluetooth A2DP lock, VPN/WireGuard/Tailscale, Airplane Mode, Accessibility/Grayscale, Force
+   Tablet Mode, UPower battery telemetry, persistent charge limits
+   ([`parts/charge-limit.md`](parts/charge-limit.md)), and configurable popup width, Quick Look
+   archive/Markdown/CSV previews ([`parts/quicklook-cpp.md`](parts/quicklook-cpp.md)) and CopyText
+   Pin-to-Screen/OKLCH/QR/OCR-language capture ([`parts/copytext-cpp.md`](parts/copytext-cpp.md)),
+   login safe-mode coverage for `plasma-fusion-decoration`
+   ([`parts/decoration-cpp.md`](parts/decoration-cpp.md)), v2 JSON profile export/import CLI and
+   KCM support ([`parts/kcm-cpp.md`](parts/kcm-cpp.md)), and guided dynamic-tiling shortcut
+   presets.
 
 ## Not decided yet
 

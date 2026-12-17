@@ -19,11 +19,11 @@ never modified.
 
 ## 1. Verify and inspect `install.sh` before running it
 
-Replace `v0.10.0` with the release tag you are verifying.
+Replace `v0.11.0` with the release tag you are verifying.
 
 ```bash
 set -euo pipefail
-VERSION=v0.10.0
+VERSION=v0.11.0
 EXPECTED_FP=F35053398E3C80FE20891B82C10B8492BD7F30C6
 BASE="https://github.com/archledger/plasma-fusion/releases/download/$VERSION"
 RAW="https://raw.githubusercontent.com/archledger/plasma-fusion/$VERSION"
@@ -69,12 +69,12 @@ sh "$WORK/install.sh" --dry-run
 ## 2. Verify release tarballs and `.deb` packages
 
 Using the same verified `WORK` directory from step 1, verify the source tarball
-(`plasma-fusion-0.10.0.tar.gz`) or the `.deb` set for Debian testing (`~testing1`), KDE neon
+(`plasma-fusion-0.11.0.tar.gz`) or the `.deb` set for Debian testing (`~testing1`), KDE neon
 (`~neon1`), or the shared package (`_all.deb`):
 
 ```bash
 # Example: verify the source tarball
-TARGET="plasma-fusion-0.10.0.tar.gz"
+TARGET="plasma-fusion-0.11.0.tar.gz"
 curl -fsSL "$BASE/$TARGET" -o "$WORK/$TARGET"
 (
   cd "$WORK"
@@ -99,7 +99,7 @@ From a local clone of `https://github.com/archledger/plasma-fusion.git` (run in 
 ```bash
 (
   set -euo pipefail
-  TAG=v0.10.0
+  TAG=v0.11.0
   EXPECTED_FP=F35053398E3C80FE20891B82C10B8492BD7F30C6
 
   gpg_tmp=$(mktemp -d)
@@ -135,7 +135,7 @@ byte (run in a subshell so temporary state and cleanup remain isolated):
   mkdir -p -m 700 "$gpg_tmp"
   trap 'rm -rf "$work"' EXIT
 
-  curl -fsSL "https://raw.githubusercontent.com/archledger/plasma-fusion/v0.10.0/.github/arch-repo-signing-key.asc" \
+  curl -fsSL "https://raw.githubusercontent.com/archledger/plasma-fusion/v0.11.0/.github/arch-repo-signing-key.asc" \
     -o "$work/pf-key.asc"
   curl -fsSL "https://raw.githubusercontent.com/archledger/plasma-fusion-full-arch/main/keys/plasma-fusion-full-arch.asc" \
     -o "$work/repo-key.asc"
@@ -168,7 +168,7 @@ repository above `[core]`/`[extra]` with `pacman-key --lsign-key` in
 | **Arch Full Repo** (`[plasma-fusion-full]`) | GitHub build-provenance attestations are verified before the set is signed with `1F324F69214A9DCCCDD8B33857056F29967C6E0E`; `pacman` enforces `PackageRequired` signatures. | Step 4 above + inspect `releases/latest/download/set.json` |
 | **Ubuntu PPA** (`ppa:archledger/plasma-fusion`) | Source packages are signed with `debsign -k F35053398E3C80FE20891B82C10B8492BD7F30C6` before upload; Launchpad builds and signs the APT repository. | `apt-cache policy plasma-fusion` |
 | **Debian testing / KDE neon `.deb`s** | Built per target and published as GitHub release assets covered by `SHA256SUMS.asc`; `install.sh` verifies `SHA256SUMS.asc` and every `.deb` digest before calling `apt-get`. | Step 2 above |
-| **NixOS** (`flake.nix` / `packaging/nix/`) | Built from source via a pinned flake tag (`github:archledger/plasma-fusion/v0.10.0`, whose revision and `narHash` are locked in your consumer flake's `flake.lock`) or a non-flake `builtins.fetchGit` commit `rev`. | Step 3 on a local clone, then compare your consumer `flake.lock` `rev` (flakes) or configured `fetchGit` `rev` (non-flake) against the signed tag's commit |
+| **NixOS** (`flake.nix` / `packaging/nix/`) | Built from source via a pinned flake tag (`github:archledger/plasma-fusion/v0.11.0`, whose revision and `narHash` are locked in your consumer flake's `flake.lock`) or a non-flake `builtins.fetchGit` commit `rev`. | Step 3 on a local clone, then compare your consumer `flake.lock` `rev` (flakes) or configured `fetchGit` `rev` (non-flake) against the signed tag's commit |
 
 ## What is NOT signed
 
