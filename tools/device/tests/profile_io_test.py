@@ -1468,6 +1468,70 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("more than 64 saved app pairs", res.stderr.decode())
 
+        # 17. Online layout snapshot failure aborts ordinary export without overwriting existing backup,
+        #     while offline omission and explicit --no-layout continue to work as intended.
+        import contextlib
+        import io
+
+        existing_backup = os.path.join(self.tmp, "existing-backup.json")
+        sentinel = '{"sentinel": "preserve-existing-backup"}\n'
+        with open(existing_backup, "w", encoding="utf-8") as f:
+            f.write(sentinel)
+        err_buf = io.StringIO()
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "plasmashell_available", return_value=True), \
+                mock.patch.object(mod, "kga_available", return_value=False), \
+                mock.patch.object(mod, "export_settings", return_value={"style": 1}), \
+                mock.patch.object(mod, "export_layout", return_value=(None, "panels could not be read: dbus timeout")), \
+                mock.patch.object(mod, "export_quick_settings_and_snippets", return_value=(None, None)), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(err_buf):
+            rc_fail = mod.cmd_export([existing_backup])
+        self.assertEqual(rc_fail, 1)
+        self.assertIn("cannot export layout: panels could not be read: dbus timeout", err_buf.getvalue())
+        with open(existing_backup, encoding="utf-8") as f:
+            self.assertEqual(f.read(), sentinel)
+
+        no_layout_out = os.path.join(self.tmp, "online-no-layout.json")
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "plasmashell_available", return_value=True), \
+                mock.patch.object(mod, "kga_available", return_value=False), \
+                mock.patch.object(mod, "export_settings", return_value={"style": 1}), \
+                mock.patch.object(mod, "export_layout", side_effect=AssertionError("should not be called")), \
+                mock.patch.object(mod, "export_quick_settings_and_snippets", return_value=(None, None)), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            rc_nl = mod.cmd_export([no_layout_out, "--no-layout"])
+        self.assertEqual(rc_nl, 0)
+        with open(no_layout_out, encoding="utf-8") as f:
+            nl_doc = json.load(f)
+        self.assertNotIn("layout", nl_doc)
+
+        offline_out = os.path.join(self.tmp, "offline-default.json")
+        offline_err = io.StringIO()
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "plasmashell_available", return_value=False), \
+                mock.patch.object(mod, "kga_available", return_value=False), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(offline_err):
+            rc_off = mod.cmd_export([offline_out])
+        self.assertEqual(rc_off, 0)
+        self.assertIn("panel layout omitted", offline_err.getvalue())
+        with open(offline_out, encoding="utf-8") as f:
+            off_doc = json.load(f)
+        self.assertNotIn("layout", off_doc)
+        self.assertIn("settings", off_doc)
+
+        offline_lay_out = os.path.join(self.tmp, "offline-layout-explicit.json")
+        offline_lay_err = io.StringIO()
+        with mock.patch.dict(os.environ, env_patch, clear=True), \
+                mock.patch.object(mod, "plasmashell_available", return_value=False), \
+                mock.patch.object(mod, "kga_available", return_value=False), \
+                contextlib.redirect_stderr(offline_lay_err):
+            rc_off_lay = mod.cmd_export([offline_lay_out, "--section", "layout"])
+        self.assertEqual(rc_off_lay, 1)
+        self.assertFalse(os.path.exists(offline_lay_out))
+
 
 @unittest.skipUnless(
     all(shutil.which(cmd) for cmd in ("dbus-run-session", "busctl", "node")),

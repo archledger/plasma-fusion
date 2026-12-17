@@ -4591,6 +4591,7 @@ def cmd_export(argv):
     shell_up = plasmashell_available()
     kga_up = kga_available()
     doc = {"format": PROFILE_FORMAT, "version": PROFILE_VERSION}
+    export_warnings = []
 
     if "settings" in selected:
         doc["settings"] = export_settings(online=shell_up)
@@ -4602,10 +4603,11 @@ def cmd_export(argv):
             return 1
         if layout is not None:
             doc["layout"] = layout
-        elif explicit_sections:
+        elif shell_up or explicit_sections:
             print(f"plasma-fusion export: cannot export layout: {reason}", file=sys.stderr)
             return 1
-    export_warnings = []
+        else:
+            export_warnings.append(f"panel layout omitted: {reason}")
     if "shortcuts" in selected:
         doc["shortcuts"] = export_shortcuts(online=kga_up, warnings=export_warnings)
     if "appPairs" in selected:
@@ -4633,7 +4635,7 @@ def cmd_export(argv):
                 print("plasma-fusion export: cannot export snippets: no Quick Settings widget found", file=sys.stderr)
                 return 1
             else:
-                export_warnings.append("Quick Settings widget could not be read; quickSettings and snippets were omitted")
+                export_warnings.append("no Quick Settings widget found; quickSettings and snippets were omitted")
 
     for warn in export_warnings:
         print(f"plasma-fusion export: warning: {warn}", file=sys.stderr)
