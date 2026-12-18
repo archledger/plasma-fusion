@@ -387,6 +387,8 @@ try:
           "clearing Unity override restores KIO TransferJobs ring alone (%s)" % t)
 
     if launcherentry_qml_dir:
+        check(bool(bus.name_has_owner("com.canonical.Unity")),
+              "LauncherEntries.qml advertises com.canonical.Unity on the session bus")
         # Live end-to-end signal over the private bus through LauncherEntries.qml onto TaskItem.
         sig = dbus.lowlevel.SignalMessage("/com/canonical/unity/launcherentry/4242",
                                           "com.canonical.Unity.LauncherEntry", "Update")

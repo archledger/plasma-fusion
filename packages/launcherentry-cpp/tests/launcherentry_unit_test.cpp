@@ -6,7 +6,11 @@
 #include "launcherentrymonitor.h"
 
 #include <QDBusVariant>
+#include <QDir>
+#include <QProcess>
 #include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryFile>
 #include <QTest>
 
 #include <cmath>
@@ -35,6 +39,7 @@ private Q_SLOTS:
     void clampingAndInvalidPropertyTypes();
     void multiSenderLifecycleAndCleanup();
     void boundedSendersAndApps();
+    void deniedUnityServiceMarksMonitorInactive();
 };
 
 void LauncherEntryUnitTest::normalizeAppId_data()
@@ -281,6 +286,70 @@ void LauncherEntryUnitTest::boundedSendersAndApps()
         monitor.applyUpdate(QStringLiteral(":1.%1").arg(i), QStringLiteral("application://sender-app-%1.desktop").arg(i), {{QStringLiteral("urgent"), true}});
     }
     QCOMPARE(monitor.entries().size(), LauncherEntryMonitor::kMaxSenders);
+}
+
+void LauncherEntryUnitTest::deniedUnityServiceMarksMonitorInactive()
+{
+    const QString dbusDaemon = QStandardPaths::findExecutable(QStringLiteral("dbus-daemon"));
+    if (dbusDaemon.isEmpty()) {
+        QSKIP("dbus-daemon not available");
+    }
+
+    QTemporaryFile conf(QDir::tempPath() + QStringLiteral("/pf-deny-unity-XXXXXX.conf"));
+    QVERIFY(conf.open());
+    const QByteArray tmpDirXml = QDir::tempPath().toUtf8();
+    const QByteArray configXml = QByteArrayLiteral(
+                                     "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\"\n"
+                                     " \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n"
+                                     "<busconfig>\n"
+                                     "  <type>session</type>\n"
+                                     "  <keep_umask/>\n"
+                                     "  <listen>unix:tmpdir=")
+        + tmpDirXml
+        + QByteArrayLiteral("</listen>\n"
+                            "  <auth>EXTERNAL</auth>\n"
+                            "  <policy context=\"default\">\n"
+                            "    <allow send_destination=\"*\" eavesdrop=\"true\"/>\n"
+                            "    <allow eavesdrop=\"true\"/>\n"
+                            "    <allow own=\"*\"/>\n"
+                            "    <deny own=\"com.canonical.Unity\"/>\n"
+                            "  </policy>\n"
+                            "</busconfig>\n");
+    QCOMPARE(conf.write(configXml), configXml.size());
+    conf.flush();
+
+    QProcess daemon;
+    daemon.start(dbusDaemon, {QStringLiteral("--nofork"), QStringLiteral("--print-address=1"), QStringLiteral("--config-file=") + conf.fileName()});
+    QVERIFY2(daemon.waitForStarted(5000), qPrintable(daemon.errorString()));
+
+    struct DaemonGuard {
+        QProcess *proc;
+        ~DaemonGuard()
+        {
+            if (proc->state() != QProcess::NotRunning) {
+                proc->terminate();
+                if (!proc->waitForFinished(3000)) {
+                    proc->kill();
+                    proc->waitForFinished(2000);
+                }
+            }
+        }
+    } guard{&daemon};
+
+    QVERIFY(daemon.waitForReadyRead(5000));
+    const QString address = QString::fromUtf8(daemon.readLine()).trimmed();
+    QVERIFY(!address.isEmpty());
+
+    const QString connName = QStringLiteral("pf-test-denied-unity");
+    {
+        QDBusConnection restricted = QDBusConnection::connectToBus(address, connName);
+        QVERIFY(restricted.isConnected());
+
+        LauncherEntryMonitor monitor(restricted);
+        QCOMPARE(monitor.isActive(), false);
+        QCOMPARE(restricted.objectRegisteredAt(QStringLiteral("/Unity")), nullptr);
+    }
+    QDBusConnection::disconnectFromBus(connName);
 }
 
 QTEST_GUILESS_MAIN(LauncherEntryUnitTest)

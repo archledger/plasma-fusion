@@ -419,9 +419,13 @@ Work package DOCK-2 of the one-pass plan (TABLET 4.4 and 5, BACKLOG M3, GAPS G17
   stock task manager's applet plugin. `packages/launcherentry-cpp/` provides a minimal compiled Qt 6
   QML module (`org.plasmafusion.launcherentry 1.0`, linking only public `Qt6::Core`, `Qt6::DBus` and
   `Qt6::Qml` with zero private Plasma or KWin headers) packaged as `plasma-fusion-launcherentry`.
-  Its `LauncherEntryMonitor` connects on the session bus with empty service and path just as stock
-  SmartLauncher does (`QDBusConnection::connect({}, {}, "com.canonical.Unity.LauncherEntry",
-  "Update", ...)`), normalizes `application://...desktop` and bare desktop IDs while preserving
+  Its `LauncherEntryMonitor` registers `/Unity` and queues/claims `com.canonical.Unity` via a
+  ref-counted per-connection guard (so Chromium/libunity detect Unity availability even without the
+  stock task manager, multiple dock instances on multi-monitor setups coexist until the last closes,
+  pre-existing external or in-process owners stay undisturbed, and `active` reflects actual bus
+  ownership), connects on the session bus with empty service and path just as stock SmartLauncher
+  does (`QDBusConnection::connect({}, {}, "com.canonical.Unity.LauncherEntry", "Update", ...)`),
+  normalizes `application://...desktop` and bare desktop IDs while preserving
   case (`chrome-<id>-Default`, `com.slack.Slack`, stripping a single trailing `.desktop`), merges
   partial updates per `(sender, appId)` so progress updates never wipe unread counts, clamps untrusted
   counts (`0..999999`) and progress (`0.0..1.0`, ignoring `NaN`/infinity/wrong types), bounds tracked

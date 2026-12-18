@@ -5,11 +5,15 @@
 
 #include "launcherentrymonitor.h"
 
+#include <QDBusConnectionInterface>
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDBusReply>
 #include <QDBusVariant>
+#include <QList>
 #include <QMetaType>
+#include <QPointer>
 #include <QUrl>
 
 #include <algorithm>
@@ -26,6 +30,8 @@ constexpr int kMaxAppIdLength = 256;
 constexpr QLatin1StringView kApplicationScheme("application://");
 constexpr QLatin1StringView kDesktopSuffix(".desktop");
 constexpr QLatin1StringView kNotificationManagerJobsPath("/org/kde/notificationmanager/jobs");
+constexpr QLatin1StringView kUnityServiceName("com.canonical.Unity");
+constexpr QLatin1StringView kUnityObjectPath("/Unity");
 
 bool isHexDigit(QChar ch)
 {
@@ -52,6 +58,248 @@ bool isReservedJsKey(const QString &id)
 }
 
 } // namespace
+
+// Ref-counted per-QDBusConnection registration of /Unity and com.canonical.Unity.
+// Matches Plasma's SmartLauncherBackend availability handshake while safely sharing a single
+// registration across multiple LauncherEntryMonitor instances (e.g. multi-monitor docks) and
+// preserving any pre-existing external or in-process owner (such as stock SmartLauncherBackend).
+class UnityBusRegistration : public QObject
+{
+public:
+    static UnityBusRegistration *acquire(const QDBusConnection &bus, LauncherEntryMonitor *monitor)
+    {
+        const QString key = bus.name();
+        auto &registry = activeRegistrations();
+        UnityBusRegistration *reg = registry.value(key, nullptr);
+        if (!reg) {
+            reg = new UnityBusRegistration(bus);
+            registry.insert(key, reg);
+        }
+        reg->attach(monitor);
+        return reg;
+    }
+
+    static void release(UnityBusRegistration *reg, LauncherEntryMonitor *monitor)
+    {
+        if (!reg) {
+            return;
+        }
+        reg->detach(monitor);
+    }
+
+    bool isAvailable() const
+    {
+        return m_available;
+    }
+
+private:
+    static QHash<QString, UnityBusRegistration *> &activeRegistrations()
+    {
+        static QHash<QString, UnityBusRegistration *> registrations;
+        return registrations;
+    }
+
+    explicit UnityBusRegistration(const QDBusConnection &bus)
+        : m_busName(bus.name())
+        , m_bus(bus)
+    {
+        m_ownerWatcher = new QDBusServiceWatcher(QString(kUnityServiceName), m_bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+        connect(m_ownerWatcher,
+                &QDBusServiceWatcher::serviceOwnerChanged,
+                this,
+                [this](const QString &service, const QString &oldOwner, const QString &newOwner) {
+                    Q_UNUSED(oldOwner)
+                    if (service == kUnityServiceName) {
+                        onUnityOwnerChanged(newOwner);
+                    }
+                });
+        ensureRegistered();
+    }
+
+    ~UnityBusRegistration() override
+    {
+        teardown();
+    }
+
+    void attach(LauncherEntryMonitor *monitor)
+    {
+        if (!m_monitors.contains(monitor)) {
+            m_monitors.append(monitor);
+        }
+        if (!m_available) {
+            ensureRegistered();
+        }
+    }
+
+    void detach(LauncherEntryMonitor *monitor)
+    {
+        m_monitors.removeAll(monitor);
+        if (!m_monitors.isEmpty()) {
+            return;
+        }
+
+        if (activeRegistrations().value(m_busName, nullptr) == this) {
+            activeRegistrations().remove(m_busName);
+        }
+        teardown();
+        if (m_notifying) {
+            deleteLater();
+        } else {
+            delete this;
+        }
+    }
+
+    void ensureRegistered()
+    {
+        if (!m_bus.isConnected()) {
+            m_available = false;
+            return;
+        }
+
+        QDBusConnectionInterface *iface = m_bus.interface();
+        if (!iface) {
+            m_available = false;
+            return;
+        }
+
+        const QString unityService(kUnityServiceName);
+        const QString unityPath(kUnityObjectPath);
+        const QString selfService = m_bus.baseService();
+
+        const QDBusReply<QString> ownerReply = iface->serviceOwner(unityService);
+        const QString currentOwner = ownerReply.isValid() ? ownerReply.value() : QString();
+
+        // If our own connection already owns com.canonical.Unity (either from our own earlier
+        // request or from another in-process component like Plasma's stock SmartLauncherBackend),
+        // keep that registration intact and confirm /Unity is exported on this connection.
+        if (!currentOwner.isEmpty() && currentOwner == selfService) {
+            if (!m_registeredObject && m_bus.objectRegisteredAt(unityPath) == nullptr) {
+                if (!m_unityObject) {
+                    m_unityObject = new QObject(this);
+                }
+                m_registeredObject = m_bus.registerObject(unityPath, m_unityObject);
+            }
+            m_available = (m_bus.objectRegisteredAt(unityPath) != nullptr);
+            return;
+        }
+
+        // Export /Unity on this connection before requesting com.canonical.Unity so that once we
+        // own (or are promoted from the queue to own) the name, /Unity is immediately reachable.
+        if (!m_registeredObject && m_bus.objectRegisteredAt(unityPath) == nullptr) {
+            if (!m_unityObject) {
+                m_unityObject = new QObject(this);
+            }
+            m_registeredObject = m_bus.registerObject(unityPath, m_unityObject);
+        }
+
+        const bool hasLocalUnityObject = (m_bus.objectRegisteredAt(unityPath) != nullptr);
+        if (hasLocalUnityObject && !m_requestedService) {
+            const QDBusReply<QDBusConnectionInterface::RegisterServiceReply> reply =
+                iface->registerService(unityService, QDBusConnectionInterface::QueueService, QDBusConnectionInterface::DontAllowReplacement);
+            if (reply.isValid() && (reply.value() == QDBusConnectionInterface::ServiceRegistered || reply.value() == QDBusConnectionInterface::ServiceQueued)) {
+                m_requestedService = true;
+                m_available = true;
+                return;
+            }
+            if (m_registeredObject) {
+                m_bus.unregisterObject(unityPath);
+                m_registeredObject = false;
+            }
+        }
+
+        // Registration was denied or skipped; Unity is still available iff another owner holds
+        // com.canonical.Unity on this bus.
+        const QDBusReply<bool> hasOwner = iface->isServiceRegistered(unityService);
+        m_available = hasOwner.isValid() && hasOwner.value();
+    }
+
+    void onUnityOwnerChanged(const QString &newOwner)
+    {
+        if (m_tornDown) {
+            return;
+        }
+
+        const bool prevAvailable = m_available;
+        const QString selfService = m_bus.baseService();
+
+        if (newOwner.isEmpty()) {
+            // The previous owner (external or same-process) released com.canonical.Unity.
+            // Re-claim /Unity and com.canonical.Unity while at least one monitor is attached.
+            m_requestedService = false;
+            ensureRegistered();
+        } else if (newOwner == selfService) {
+            if (!m_registeredObject && m_bus.objectRegisteredAt(QString(kUnityObjectPath)) == nullptr) {
+                if (!m_unityObject) {
+                    m_unityObject = new QObject(this);
+                }
+                m_registeredObject = m_bus.registerObject(QString(kUnityObjectPath), m_unityObject);
+            }
+            m_available = (m_bus.objectRegisteredAt(QString(kUnityObjectPath)) != nullptr);
+        } else {
+            // Another bus connection owns com.canonical.Unity; queue ourselves if possible so we
+            // take over seamlessly if that owner exits later.
+            if (!m_requestedService) {
+                ensureRegistered();
+            } else {
+                m_available = true;
+            }
+        }
+
+        if (m_available != prevAvailable) {
+            notifyMonitors();
+        }
+    }
+
+    void notifyMonitors()
+    {
+        const bool prevNotifying = m_notifying;
+        m_notifying = true;
+        const QList<QPointer<LauncherEntryMonitor>> snapshot = m_monitors;
+        for (const QPointer<LauncherEntryMonitor> &monitor : snapshot) {
+            if (monitor) {
+                monitor->updateActiveState();
+            }
+        }
+        m_notifying = prevNotifying;
+    }
+
+    void teardown()
+    {
+        if (m_tornDown) {
+            return;
+        }
+        m_tornDown = true;
+
+        if (m_ownerWatcher) {
+            delete m_ownerWatcher;
+            m_ownerWatcher = nullptr;
+        }
+        if (m_bus.isConnected()) {
+            if (m_requestedService) {
+                if (QDBusConnectionInterface *iface = m_bus.interface()) {
+                    iface->unregisterService(QString(kUnityServiceName));
+                }
+                m_requestedService = false;
+            }
+            if (m_registeredObject) {
+                m_bus.unregisterObject(QString(kUnityObjectPath));
+                m_registeredObject = false;
+            }
+        }
+        m_available = false;
+    }
+
+    QString m_busName;
+    QDBusConnection m_bus;
+    QDBusServiceWatcher *m_ownerWatcher = nullptr;
+    QObject *m_unityObject = nullptr;
+    QList<QPointer<LauncherEntryMonitor>> m_monitors;
+    bool m_registeredObject = false;
+    bool m_requestedService = false;
+    bool m_available = false;
+    bool m_notifying = false;
+    bool m_tornDown = false;
+};
 
 LauncherEntryMonitor::LauncherEntryMonitor(QObject *parent)
     : LauncherEntryMonitor(QDBusConnection::sessionBus(), parent)
@@ -155,8 +403,9 @@ void LauncherEntryMonitor::connectToBus(const QDBusConnection &connection)
                                          this,
                                          SLOT(onLauncherEntryUpdate(QString, QVariantMap, QDBusMessage)));
     if (connected) {
-        m_active = true;
-        Q_EMIT activeChanged();
+        m_signalConnected = true;
+        m_unityRegistration = UnityBusRegistration::acquire(m_bus, this);
+        updateActiveState();
     } else {
         delete m_watcher;
         m_watcher = nullptr;
@@ -165,7 +414,7 @@ void LauncherEntryMonitor::connectToBus(const QDBusConnection &connection)
 
 void LauncherEntryMonitor::disconnectFromBus()
 {
-    if (m_active && m_bus.isConnected()) {
+    if (m_signalConnected && m_bus.isConnected()) {
         m_bus.disconnect(QString(),
                          QString(),
                          QStringLiteral("com.canonical.Unity.LauncherEntry"),
@@ -173,12 +422,24 @@ void LauncherEntryMonitor::disconnectFromBus()
                          this,
                          SLOT(onLauncherEntryUpdate(QString, QVariantMap, QDBusMessage)));
     }
+    m_signalConnected = false;
+    if (m_unityRegistration) {
+        UnityBusRegistration *reg = m_unityRegistration;
+        m_unityRegistration = nullptr;
+        UnityBusRegistration::release(reg, this);
+    }
     if (m_watcher) {
         delete m_watcher;
         m_watcher = nullptr;
     }
-    if (m_active) {
-        m_active = false;
+    updateActiveState();
+}
+
+void LauncherEntryMonitor::updateActiveState()
+{
+    const bool nextActive = m_signalConnected && m_unityRegistration && m_unityRegistration->isAvailable();
+    if (m_active != nextActive) {
+        m_active = nextActive;
         Q_EMIT activeChanged();
     }
 }

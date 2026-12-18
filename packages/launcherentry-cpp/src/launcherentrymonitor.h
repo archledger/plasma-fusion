@@ -17,10 +17,14 @@
 namespace PlasmaFusion
 {
 
+class UnityBusRegistration;
+
 // Listens on the session D-Bus for com.canonical.Unity.LauncherEntry.Update(s uri, a{sv} props)
-// signals from any sender and any object path, matching Plasma's SmartLauncher. Exposes sanitized
-// per-desktop-id state ({count, countVisible, progress, progressVisible, urgent}) to the Plasma
-// Fusion dock, and clears stale state automatically when a sending application leaves the bus.
+// signals from any sender and any object path, matching Plasma's SmartLauncher. Advertises Unity
+// launcher availability (/Unity + com.canonical.Unity) via a ref-counted per-bus registration so
+// browsers such as Chromium publish download progress, exposes sanitized per-desktop-id state
+// ({count, countVisible, progress, progressVisible, urgent}) to the Plasma Fusion dock, and clears
+// stale state automatically when a sending application leaves the bus.
 class LauncherEntryMonitor : public QObject
 {
     Q_OBJECT
@@ -60,6 +64,8 @@ private Q_SLOTS:
     void onLauncherEntryUpdate(const QString &appUri, const QVariantMap &properties, const QDBusMessage &message);
 
 private:
+    friend class UnityBusRegistration;
+
     struct EntryState {
         qint64 count = 0;
         bool countVisible = false;
@@ -72,6 +78,7 @@ private:
 
     void connectToBus(const QDBusConnection &connection);
     void disconnectFromBus();
+    void updateActiveState();
     bool recomputeAppEntry(const QString &appId);
     static bool parseCount(const QVariant &value, qint64 &out);
     static bool parseProgress(const QVariant &value, double &out);
@@ -80,6 +87,8 @@ private:
 
     QDBusConnection m_bus;
     QDBusServiceWatcher *m_watcher = nullptr;
+    UnityBusRegistration *m_unityRegistration = nullptr;
+    bool m_signalConnected = false;
     bool m_active = false;
     quint64 m_seq = 0;
     // sender unique name -> (normalized appId -> per-sender merged state)

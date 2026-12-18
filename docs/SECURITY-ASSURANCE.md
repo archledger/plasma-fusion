@@ -404,8 +404,10 @@ Each boundary, what crosses it, and how it is guarded.
   - **RFC 4180 CSV/TSV parser (`csv.cpp`):** bounds input at 512 KiB, 2,000 rows, 100 columns, and
     4,096 chars per cell.
 - **`packages/launcherentry-cpp` (`org.plasmafusion.launcherentry`):** Loaded optionally by
-  `org.plasmafusion.dock` inside `plasmashell` via `LauncherEntries.qml` to receive
-  `com.canonical.Unity.LauncherEntry.Update` D-Bus signals from browsers and Electron apps. Links
+  `org.plasmafusion.dock` inside `plasmashell` via `LauncherEntries.qml` to advertise Unity
+  launcher availability (`/Unity` and `com.canonical.Unity` via a ref-counted per-connection
+  registration that tolerates existing owners) and receive `com.canonical.Unity.LauncherEntry.Update`
+  D-Bus signals from browsers and Electron apps. Links
   only public `Qt6::Core`, `Qt6::DBus`, and `Qt6::Qml` (zero private Plasma/KWin headers, zero
   elevated privileges, zero network or filesystem access). Untrusted D-Bus payloads are sanitized
   before reaching QML: URIs reject non-`application://` schemes, path separators, traversal

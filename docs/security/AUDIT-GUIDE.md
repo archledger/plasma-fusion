@@ -26,7 +26,7 @@ sources, excluding `tests/`). For the full threat model and known gaps, see
 | Plymouth boot splash install / uninstall | `tools/system/plymouth-install.sh`<br>`tools/system/plymouth-uninstall.sh` | 504<br>304 | `root` (install time); Plymouth early boot |
 | Arch AUR pacman rebuild-notice hook | `packaging/arch/plasma-fusion-rebuild` | 129 | `root` (`libalpm` post-transaction, read-only print) |
 
-### Tier 2 — Compositor, greeter, restricted D-Bus, and in-process C++ (45,114 lines)
+### Tier 2 — Compositor, greeter, restricted D-Bus, and in-process C++ (45,384 lines)
 
 | Component | Path | C/C++ | QML/JS | Other | Context |
 |---|---|---|---|---|---|
@@ -34,7 +34,7 @@ sources, excluding `tests/`). For the full threat model and known gaps, see
 | KDecoration3 window decoration | `packages/decoration-cpp/src/` | 2,818 | 0 | — | In-process inside `kwin_wayland` (`#305` exact `kdecoration`+`qt` ABI gate) |
 | Tablet navigation KWin effect | `packages/navigation-cpp/src/` | 2,635 | 1,971 | — | In-process inside `kwin_wayland` |
 | Qt 6 widget style plugin (`PlasmaFusion`) | `packages/style-cpp/src/` | 4,298 | 0 | — | In-process inside **every Qt 6 app** |
-| Unity LauncherEntry QML module (`org.plasmafusion.launcherentry`) | `packages/launcherentry-cpp/src/` | 548 | 0 | — | Optional in-process `plasmashell` dock QML module; public `Qt6::{Core,DBus,Qml}` only; sanitized session-bus `Update` signals with `256`/`64` caps |
+| Unity LauncherEntry QML module (`org.plasmafusion.launcherentry`) | `packages/launcherentry-cpp/src/` | 818 | 0 | — | Optional in-process `plasmashell` dock QML module; public `Qt6::{Core,DBus,Qml}` only; ref-counted `/Unity` + `com.canonical.Unity` registration and sanitized session-bus `Update` signals (`256`/`64` caps) |
 | System Settings KCM (`kcm_plasmafusion`) | `packages/kcm-cpp/src/` | 8,198 | 2,747 | — | In-process inside `systemsettings` |
 | Quick Look file viewer | `packages/quicklook-cpp/src/` | 3,063 | 1,335 | — | Standalone user Qt/QML viewer (`libarchive` allowlist, `MarkdownNoHTML` + deny-all `OfflineNetworkAccessManagerFactory`, RFC 4180 CSV) |
 | Optional notification applet + gate/watcher (Fedora 44+) | `packages/notifications-cpp/src/`<br>`packages/notifications-cpp/gate/` | 1,695 | 4,905 | 504 (sh/Py) | Private-path `plasmashell` plugin + `pidfd`/`SIGUSR2` watcher |

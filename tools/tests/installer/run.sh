@@ -2186,6 +2186,47 @@ EOF
   fi
   rm -rf "$CASE/root/usr/share/plasma-fusion" "$CASE/root/var/lib/pacman/local"
 
+  # Stage 2: interrupted Step 5 retry for legacy 7-package restore (pre-launcherentry) succeeds,
+  # while uninstall still refuses exit 3 and partial 7-of-8 sets missing another package fail.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  mkdir -p "$CASE/root/usr/share/plasma-fusion/built-against"
+  printf 'kwin=6.9.0\n' >"$CASE/root/usr/share/plasma-fusion/built-against/navigation"
+  plant_arch_local_descs 0.11.0-1 "" plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
+  ARCHSTOCK_LEGACY7="plasma-workspace=6.8.4 kwin=6.9.0 plasma-fusion=+0.11.0-1 plasma-fusion-decoration=+0.11.0-1 plasma-fusion-settings=+0.11.0-1 plasma-fusion-navigation=+0.11.0-1 plasma-fusion-quicklook=+0.11.0-1 plasma-fusion-copytext=+0.11.0-1 plasma-fusion-style=+0.11.0-1"
+  SESSION='' VERSIONS=$ARCHSTOCK_LEGACY7 run "$sh" $AUR -- uninstall --yes
+  expect "legacy 7-package pending --full-restore record under uninstall refuses exit 3" [ "$RC" = 3 ]
+  expect "  instructing user to finish --full-restore first" has_out "install.sh --full-restore"
+  expect "  without running pacman -Rns" bash -c '! grep -q -- "-Rns" <<<"$0"' "$LOG"
+  expect "  keeping full-restore.txt and [plasma-fusion-full] intact" \
+    bash -c '[ -s "$0" ] && grep -q "^\[plasma-fusion-full\]" "$1"' "$ARCHREC" "$ARCHCONF"
+
+  rm -rf "$ARCH_GPG" && mkdir -p "$ARCH_GPG" && chmod 700 "$ARCH_GPG"
+  gpg --homedir "$ARCH_GPG" --batch --import "$BASE/test-key.asc" >/dev/null 2>&1
+  SESSION='' VERSIONS=$ARCHSTOCK_LEGACY7 EXTRA_ENV="FAKE_GPGDIR=$ARCH_GPG" \
+    run "$sh" $AUR -- --full-restore --yes
+  expect "interrupted Step 5 retry for legacy 7-package restore finishes and exits 0" [ "$RC" = 0 ]
+  expect "  removing [plasma-fusion-full] from pacman.conf" bash -c '! grep -q "^\[plasma-fusion-full\]" "$0"' "$ARCHCONF"
+  expect "  deleting recorded repository key from keyring" bash -c '! gpg --homedir "$0" --batch --list-keys "$1" >/dev/null 2>&1' "$ARCH_GPG" "$TEST_FP"
+  expect "  deleting full-restore.txt and backup last" bash -c '[ ! -e "$0" ] && [ ! -e "$1" ]' "$ARCHREC" "$CASE/root/var/lib/plasma-fusion/pacman.conf.bak"
+
+  # Partial 7-of-8 set missing a non-legacy package (plasma-fusion-style) must still fail exit 1.
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  plant_arch_local_descs 0.11.0-1 "" plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-launcherentry
+  ARCHSTOCK_BAD7="plasma-workspace=6.8.4 kwin=6.9.0 plasma-fusion=+0.11.0-1 plasma-fusion-decoration=+0.11.0-1 plasma-fusion-settings=+0.11.0-1 plasma-fusion-navigation=+0.11.0-1 plasma-fusion-quicklook=+0.11.0-1 plasma-fusion-copytext=+0.11.0-1 plasma-fusion-launcherentry=+0.11.0-1"
+  SESSION='' VERSIONS=$ARCHSTOCK_BAD7 run "$sh" $AUR -- --full-restore --yes
+  expect "partial 7-of-8 pending record missing plasma-fusion-style still stops exit 1" \
+    bash -c '[ "$1" = 1 ] && grep -qF "NOT in a clean stock state" <<<"$0" && [ -s "$2" ] && grep -q "^\[plasma-fusion-full\]" "$3"' "$OUT" "$RC" "$ARCHREC" "$ARCHCONF"
+
+  # Legacy 7-package set where one package is still a full build (pkgrel > 99) must still fail exit 1.
+  plant_arch_local_descs 0.11.0-101 "set=101" plasma-fusion-style
+  ARCHSTOCK_LEGACY7_FULL="plasma-workspace=6.8.4 kwin=6.9.0 plasma-fusion=+0.11.0-1 plasma-fusion-decoration=+0.11.0-1 plasma-fusion-settings=+0.11.0-1 plasma-fusion-navigation=+0.11.0-1 plasma-fusion-quicklook=+0.11.0-1 plasma-fusion-copytext=+0.11.0-1 plasma-fusion-style=+0.11.0-101"
+  SESSION='' VERSIONS=$ARCHSTOCK_LEGACY7_FULL run "$sh" $AUR -- --full-restore --yes
+  expect "legacy 7-package pending record with a full build still stops exit 1" \
+    bash -c '[ "$1" = 1 ] && grep -qF "is still a full build" <<<"$0" && [ -s "$2" ] && grep -q "^\[plasma-fusion-full\]" "$3"' "$OUT" "$RC" "$ARCHREC" "$ARCHCONF"
+  rm -rf "$CASE/root/usr/share/plasma-fusion" "$CASE/root/var/lib/pacman/local"
+
   # Stage 2: interrupted Step 5 retry keeps recorded section_name when already removed even if another full section exists.
   plant_arch_conf plasma-fusion-full
   plant_arch_rec plasma-fusion-full-candidates "$TEST_FP"
