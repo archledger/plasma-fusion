@@ -3393,7 +3393,8 @@ PY
 
 # Remove specific filesystems= tokens from a Flatpak global override file, dropping an emptied
 # [Context] section and deleting the file when no non-blank content remains. Prints "removed-file"
-# or "updated" and exits 0 on change, exits 2 when unchanged/absent, or exits 1 on I/O error.
+# or "updated" on line 1 followed by the tokens actually removed and exits 0 on change, exits 2
+# when unchanged/absent, or exits 1 on I/O error.
 flatpak_remove_entries() { # FILE DRY ENTRY...
   python3 - "$@" <<'PY'
 import os
@@ -3426,7 +3427,7 @@ for line in lines:
         cur_body.append(line)
 sections.append((cur_header, cur_body))
 
-changed = False
+removed_tokens = []
 new_sections = []
 for header, body in sections:
     if header is not None and header.strip() == "[Context]":
@@ -3437,9 +3438,14 @@ for header, body in sections:
                 key, val = line.split("=", 1)
                 if key.strip() == "filesystems":
                     toks = [t.strip() for t in val.strip().split(";") if t.strip()]
-                    kept = [t for t in toks if t not in remove_set]
+                    kept = []
+                    for tok in toks:
+                        if tok in remove_set:
+                            if tok not in removed_tokens:
+                                removed_tokens.append(tok)
+                        else:
+                            kept.append(tok)
                     if len(kept) != len(toks):
-                        changed = True
                         if kept:
                             new_body.append("filesystems=" + ";".join(kept) + ";\n")
                         continue
@@ -3450,7 +3456,7 @@ for header, body in sections:
     else:
         new_sections.append((header, body))
 
-if not changed:
+if not removed_tokens:
     sys.exit(2)
 
 out = []
@@ -3472,6 +3478,8 @@ if not any(line.strip() for line in out):
             print(f"flatpak overrides error: {exc}", file=sys.stderr)
             sys.exit(1)
     print("removed-file")
+    for tok in removed_tokens:
+        print(tok)
     sys.exit(0)
 
 if not dry:
@@ -3493,6 +3501,8 @@ if not dry:
         print(f"flatpak overrides error: {exc}", file=sys.stderr)
         sys.exit(1)
 print("updated")
+for tok in removed_tokens:
+    print(tok)
 sys.exit(0)
 PY
 }
@@ -3531,8 +3541,8 @@ flatpak_state_update() { # add|remove ENTRY...
 ensure_flatpak_overrides() {
   [ -n "${FLATPAK:-}" ] || return 0
   local global=$DATA/flatpak/overrides/global state_file=$STATE/flatpak-overrides
-  local -a missing=() args=() owned=()
-  local entry rc=0 res='' existed=0
+  local -a missing=() args=() owned=() removed_actual=()
+  local entry rc=0 res='' status='' existed=0
   if [ "$FLATPAK" = enable ]; then
     if ! command -v flatpak >/dev/null 2>&1; then
       note "Flatpak is not installed; skipping Flatpak overrides"
@@ -3582,7 +3592,12 @@ ensure_flatpak_overrides() {
     if [ "$DRY" = 1 ]; then
       res=$(flatpak_remove_entries "$global" 1 "${owned[@]}") || rc=$?
       if [ "$rc" = 0 ]; then
-        note "Flatpak overrides: would remove ${#owned[@]} Plasma Fusion entry/entries from $global ($res)"
+        status=${res%%$'\n'*}
+        removed_actual=()
+        if [[ $res == *$'\n'* ]]; then
+          mapfile -t removed_actual <<<"${res#*$'\n'}"
+        fi
+        note "Flatpak overrides: would remove ${#removed_actual[@]} Plasma Fusion entry/entries from $global ($status)"
         CHANGES=$((CHANGES + 1))
       elif [ "$rc" = 2 ]; then
         note "Flatpak overrides: $global has no remaining Plasma Fusion entries (would clear state)"
@@ -3598,10 +3613,15 @@ ensure_flatpak_overrides() {
     fi
     res=$(flatpak_remove_entries "$global" 0 "${owned[@]}") || rc=$?
     if [ "$rc" = 0 ]; then
+      status=${res%%$'\n'*}
+      removed_actual=()
+      if [[ $res == *$'\n'* ]]; then
+        mapfile -t removed_actual <<<"${res#*$'\n'}"
+      fi
       flatpak_state_update remove "${owned[@]}"
       CHANGES=$((CHANGES + 1))
-      note "Flatpak overrides: removed ${#owned[@]} Plasma Fusion entry/entries from $global ($res)"
-      if [ "$res" = removed-file ]; then
+      note "Flatpak overrides: removed ${#removed_actual[@]} Plasma Fusion entry/entries from $global ($status)"
+      if [ "$status" = removed-file ]; then
         rmdir --ignore-fail-on-non-empty "$DATA/flatpak/overrides" "$DATA/flatpak" 2>/dev/null || true
       fi
       if [ -n "${BACKUP:-}" ]; then
@@ -3609,7 +3629,7 @@ ensure_flatpak_overrides() {
           printf 'action=disable\n'
           printf 'existed=%s\n' "$existed"
           [ -f "$global" ] || printf 'after_absent=1\n'
-          for entry in "${owned[@]}"; do
+          for entry in "${removed_actual[@]}"; do
             printf 'removed=%s\n' "$entry"
           done
         } >"$BACKUP/flatpak-overrides"

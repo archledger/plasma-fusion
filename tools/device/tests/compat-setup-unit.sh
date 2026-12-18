@@ -633,6 +633,40 @@ else
   bad "2i retry after I/O error: out=$out"
 fi
 
+# 2j. --no-flatpak records only grants actually removed; surgical restore never resurrects a user-deleted grant.
+C=$BASE/fp-disable-predeleted
+make_fake_flatpak "$C/bin" "$C/fp.log"
+GLOBAL=$C/home/.local/share/flatpak/overrides/global
+STATE_FILE=$C/home/.local/state/plasma-fusion/flatpak-overrides
+run_flatpak_step "$C" enable 0 "$C/bk1" "$C/bin" >/dev/null
+# User deletes xdg-config/gtk-3.0:ro via Flatseal before running --no-flatpak.
+printf '[Context]\nfilesystems=xdg-config/gtk-4.0:ro;xdg-config/fontconfig:ro;xdg-data/icons:ro;\n' >"$GLOBAL"
+run_flatpak_step "$C" disable 0 "$C/bk2" "$C/bin" >/dev/null
+if [ ! -e "$GLOBAL" ] && [ ! -e "$STATE_FILE" ] && [ -f "$C/bk2/flatpak-overrides" ] &&
+  ! grep -qF 'removed=xdg-config/gtk-3.0:ro' "$C/bk2/flatpak-overrides" &&
+  grep -qF 'removed=xdg-config/gtk-4.0:ro' "$C/bk2/flatpak-overrides" &&
+  grep -qF 'removed=xdg-config/fontconfig:ro' "$C/bk2/flatpak-overrides" &&
+  grep -qF 'removed=xdg-data/icons:ro' "$C/bk2/flatpak-overrides"; then
+  ok "2j --no-flatpak records only the 3 grants actually removed (omitting user-deleted gtk-3.0:ro)"
+else
+  bad "2j disable record: $(cat "$C/bk2/flatpak-overrides" 2>&1 || true)"
+fi
+# User adds an unrelated env var via Flatseal, then restores bk2.
+mkdir -p "$(dirname "$GLOBAL")"
+printf '[Environment]\nFLATSEAL_VAR=keep\n' >"$GLOBAL"
+run_flatpak_restore "$C" 0 "$C/bk2" >/dev/null
+if grep -q 'FLATSEAL_VAR=keep' "$GLOBAL" &&
+  ! grep -q 'xdg-config/gtk-3.0:ro' "$GLOBAL" &&
+  grep -q 'xdg-config/gtk-4.0:ro' "$GLOBAL" &&
+  grep -q 'xdg-config/fontconfig:ro' "$GLOBAL" &&
+  grep -q 'xdg-data/icons:ro' "$GLOBAL" &&
+  [ -f "$STATE_FILE" ] && [ "$(wc -l <"$STATE_FILE")" -eq 3 ] &&
+  ! grep -qxF 'xdg-config/gtk-3.0:ro' "$STATE_FILE"; then
+  ok "2j surgical restore restores only the 3 actually-removed grants without resurrecting gtk-3.0:ro"
+else
+  bad "2j surgical restore: global=$(cat "$GLOBAL" 2>&1 || true) state=$(cat "$STATE_FILE" 2>&1 || true)"
+fi
+
 # ---------- 3. Opt-in reversible Electron 28-37 Wayland toggle ----------
 
 ELECTRON_LIB=$BASE/electron-lib.sh
