@@ -135,8 +135,10 @@ Item {
         const occupied = Workspaces.occupancy(ids, views);
         // Opting in to tiling keeps an empty desktop even after the user switches away.
         layoutSettings.sync();
+        const names = desktops.map(d => String(d.name));
         const wanted = Workspaces.plan(ids, occupied, currentIds(), keepFirst(),
-                                       id => layoutSettings.value(id, "floating"));
+                                       id => layoutSettings.value(id, "floating"),
+                                       names);
         const now = Date.now();
         const decision = Workspaces.decide(wanted, {
             now: now,

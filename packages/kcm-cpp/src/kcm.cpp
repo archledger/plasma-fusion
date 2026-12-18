@@ -134,11 +134,12 @@ bool PlasmaFusionKcm::State::operator==(const State &other) const
         && tabletMode == other.tabletMode && tabletApps == other.tabletApps && tabletDock == other.tabletDock && edgeLeft == other.edgeLeft
         && edgeRight == other.edgeRight && magnifiedSize == other.magnifiedSize && dockSize == other.dockSize && dockPosition == other.dockPosition
         && groupWindows == other.groupWindows && solidTopBar == other.solidTopBar && topBarAutoHide == other.topBarAutoHide
-        && systemMeters == other.systemMeters && desktopIcons == other.desktopIcons && iconSize == other.iconSize && keyboardPolicy == other.keyboardPolicy
-        && quickSettingsWidth == other.quickSettingsWidth && homeIndicator == other.homeIndicator && launcherRecentFiles == other.launcherRecentFiles
-        && launcherRecentApps == other.launcherRecentApps && launcherPlaces == other.launcherPlaces && gestureSwipeUp == other.gestureSwipeUp
-        && gestureSwipeDown == other.gestureSwipeDown && gestureSwipeLeft == other.gestureSwipeLeft && gestureSwipeRight == other.gestureSwipeRight
-        && gesturePinchIn == other.gesturePinchIn && gesturePinchOut == other.gesturePinchOut && desktopsInOneRow == other.desktopsInOneRow;
+        && alwaysShowIsland == other.alwaysShowIsland && systemMeters == other.systemMeters && desktopIcons == other.desktopIcons && iconSize == other.iconSize
+        && keyboardPolicy == other.keyboardPolicy && quickSettingsWidth == other.quickSettingsWidth && homeIndicator == other.homeIndicator
+        && launcherRecentFiles == other.launcherRecentFiles && launcherRecentApps == other.launcherRecentApps && launcherPlaces == other.launcherPlaces
+        && gestureSwipeUp == other.gestureSwipeUp && gestureSwipeDown == other.gestureSwipeDown && gestureSwipeLeft == other.gestureSwipeLeft
+        && gestureSwipeRight == other.gestureSwipeRight && gesturePinchIn == other.gesturePinchIn && gesturePinchOut == other.gesturePinchOut
+        && desktopsInOneRow == other.desktopsInOneRow;
 }
 
 PlasmaFusionKcm::PlasmaFusionKcm(QObject *parent, const KPluginMetaData &metaData)
@@ -207,6 +208,7 @@ PlasmaFusionKcm::PlasmaFusionKcm(QObject *parent, const KPluginMetaData &metaDat
         m_dockAvailable = false;
         m_topBarAvailable = false;
         m_topBarHidingAvailable = false;
+        m_liveChipsAvailable = false;
         m_metersAvailable = false;
         m_quickSettingsAvailable = false;
         m_launcherAvailable = false;
@@ -373,6 +375,11 @@ bool PlasmaFusionKcm::topBarAvailable() const
 bool PlasmaFusionKcm::topBarHidingAvailable() const
 {
     return m_topBarHidingAvailable;
+}
+
+bool PlasmaFusionKcm::liveChipsAvailable() const
+{
+    return m_liveChipsAvailable;
 }
 
 bool PlasmaFusionKcm::metersAvailable() const
@@ -609,6 +616,16 @@ bool PlasmaFusionKcm::topBarAutoHide() const
 void PlasmaFusionKcm::setTopBarAutoHide(bool value)
 {
     setField(&State::topBarAutoHide, value);
+}
+
+bool PlasmaFusionKcm::alwaysShowIsland() const
+{
+    return m_current.alwaysShowIsland;
+}
+
+void PlasmaFusionKcm::setAlwaysShowIsland(bool value)
+{
+    setField(&State::alwaysShowIsland, value);
 }
 
 bool PlasmaFusionKcm::systemMeters() const
@@ -1550,6 +1567,9 @@ PlasmaFusionKcm::State PlasmaFusionKcm::defaultState() const
     if (!m_topBarHidingAvailable) {
         defaults.topBarAutoHide = m_current.topBarAutoHide;
     }
+    if (!m_liveChipsAvailable) {
+        defaults.alwaysShowIsland = m_current.alwaysShowIsland;
+    }
     if (!m_topBarAvailable || !m_metersAvailable) {
         defaults.systemMeters = m_current.systemMeters;
     }
@@ -1718,6 +1738,18 @@ void PlasmaFusionKcm::save()
             applyTopBarAutoHide(after.topBarAutoHide);
         } else {
             m_current.topBarAutoHide = before.topBarAutoHide;
+        }
+    }
+    if (after.alwaysShowIsland != before.alwaysShowIsland) {
+        if (m_liveChipsAvailable) {
+            if (!applyWidgetKey(u"org.plasmafusion.livechips"_s,
+                                u"alwaysShowIsland"_s,
+                                after.alwaysShowIsland ? u"true"_s : u"false"_s,
+                                i18nc("@info", "The Live Activity pill setting could not be changed."))) {
+                m_current.alwaysShowIsland = before.alwaysShowIsland;
+            }
+        } else {
+            m_current.alwaysShowIsland = before.alwaysShowIsland;
         }
     }
     if (after.groupWindows != before.groupWindows) {

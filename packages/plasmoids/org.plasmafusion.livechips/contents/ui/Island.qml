@@ -29,6 +29,10 @@ PlasmaCore.Dialog {
     required property bool dark
     // The top bar of this screen is hidden ([General] barHidden, from the tablet KWin script).
     required property bool barHidden
+    // Opt-in always-available Live Activity pill ([General] alwaysShowIsland).
+    property bool alwaysShow: false
+    // Top bar inset on this screen in pixels (from containment.availableScreenRect); 0 if unknown.
+    property real screenTopInset: 0
     required property rect screenGeometry
     // Chips.island(): { mode, items, dots, notice }
     required property var content
@@ -40,23 +44,38 @@ PlasmaCore.Dialog {
     required property var keepAwakeLeft
     // sources/Media.qml while its module is there, else null
     required property var media
+    // Paired phone batteries: [{ name, percent, charging, source }]
+    property var phoneBatteries: []
+    // Session id currently awaiting a second click to confirm SSH disconnect, or "".
+    property string pendingDisconnectId: ""
 
     signal stopRecording()
     signal openKeepAwake()
     signal rowAction(var row)
+    signal focusCamera(var row)
+    signal closeCamera(var row)
+    signal cancelDisconnect()
 
     // Plasma's notice the island shows (Chips.notice()), or null.
     readonly property var notice: content.notice || null
 
-    // The opened item ("privacy", "recording" or "music"), or "" while compact.
+    // The opened item ("privacy", "recording", "music" or "phone"), or "" while compact.
     property string opened: ""
     // The pointer on the full-screen dots: the compact island shows.
     property bool peek: false
 
-    readonly property bool wanted: barHidden && content.mode !== "none"
+    readonly property bool islandEnabled: barHidden || alwaysShow
+    readonly property bool wanted: islandEnabled && content.mode !== "none"
     readonly property string mode: content.mode === "dots" && !peek && opened === "" ? "dots" : opened !== "" ? "opened" : "compact"
     readonly property var items: content.mode === "dots" ? ["privacy"] : content.items
     readonly property bool bubbleShown: mode === "compact" && items.length > 1
+    // Vertical offset from the screen's top edge: byte-identical 4 px while the top bar is hidden
+    // or in full-screen dots mode (including peek/opened states); offset below the top bar and
+    // Clock Pill when alwaysShow is on over a visible bar.
+    readonly property real topOffset: (barHidden || content.mode === "dots")
+        ? 4
+        : (screenTopInset > 0 ? Math.max(4, Math.round(screenTopInset + metrics.px(6)))
+                              : Math.max(4, Math.round(metrics.px(40))))
 
     function open(item: string): void {
         if (item === "keepawake") {
@@ -68,6 +87,9 @@ PlasmaCore.Dialog {
     function close(): void {
         opened = "";
         peek = false;
+        if (pendingDisconnectId !== "") {
+            cancelDisconnect();
+        }
     }
     // The pointer's peek at the dots ends with the dots (else a later full screen kept it).
     readonly property string contentMode: content.mode
@@ -84,9 +106,9 @@ PlasmaCore.Dialog {
     // ---- sizes (board: compact 32 px high, at least 132 wide, 6 px margins; the bubble 32 px, 6
     // px beside it; opened 400 px wide, radius 28, 14 px margins; full screen 14 px, 6 px dots)
     readonly property real compactHeight: metrics.px(32)
-    // The opened island stays on the screen (4 px from its top, 24 px above its bottom); its rows
+    // The opened island stays on the screen (topOffset from its top, 24 px above its bottom); its rows
     // scroll inside (IslandOpened.qml).
-    readonly property real maxHeight: Math.max(metrics.px(120), screenGeometry.height - 4 - metrics.px(24))
+    readonly property real maxHeight: Math.max(metrics.px(120), screenGeometry.height - topOffset - metrics.px(24))
     // Opened: 400 px wide, at most the screen's width less 8 px on each side.
     readonly property real openedWidth: Math.max(metrics.px(200), Math.min(metrics.px(400), screenGeometry.width - metrics.px(16)))
     readonly property real gap: metrics.px(6)
@@ -143,7 +165,7 @@ PlasmaCore.Dialog {
     flags: focusWanted ? 0 : Qt.WindowDoesNotAcceptFocus
     visible: wanted || shown > 0
     x: screenGeometry.x + Math.round((screenGeometry.width - frame.width) / 2)
-    y: screenGeometry.y + 4
+    y: screenGeometry.y + topOffset
     // The frame's size and the window's place, bound again when the focus changes: the Dialog sizes
     // its main item to the window whenever the window is resized from outside (a change of flags
     // can give the window the platform's last size back), and in Qt 6 that resize ends the main
@@ -152,7 +174,7 @@ PlasmaCore.Dialog {
         frame.width = Qt.binding(() => island.frameWidth + 2 * island.side);
         frame.height = Qt.binding(() => island.frameHeight);
         x = Qt.binding(() => screenGeometry.x + Math.round((screenGeometry.width - frame.width) / 2));
-        y = Qt.binding(() => screenGeometry.y + 4);
+        y = Qt.binding(() => screenGeometry.y + island.topOffset);
     }
 
     property bool wasActive: false
@@ -193,6 +215,11 @@ PlasmaCore.Dialog {
     readonly property color keyLine: {
         if (items[0] === "notice") {
             return "transparent";
+        }
+        if (items[0] === "phone") {
+            const p = phoneBatteries && phoneBatteries.length > 0 ? phoneBatteries[0] : null;
+            const pc = Qt.color(p && p.charging ? "#7fd99c" : (p && p.percent <= 15 ? "#ff8a8f" : "#ffffff"));
+            return Qt.rgba(pc.r, pc.g, pc.b, p && (p.charging || p.percent <= 15) ? 0.45 : 0.18);
         }
         const kind = items[0] === "privacy" ? (content.dots[0] || "") : items[0] === "recording" ? "recording" : "";
         const c = items[0] === "music" ? Qt.color("#f2a65a") : Qt.color(kind !== "" ? glyphColor(kind) : "#ffffff");
@@ -436,6 +463,7 @@ PlasmaCore.Dialog {
             Accessible.role: Accessible.Button
             Accessible.name: island.items[1] === "keepawake" ? i18nc("@action:button", "Keep awake")
                 : island.items[1] === "music" ? i18nc("@action:button the music playing", "Music")
+                : island.items[1] === "phone" ? i18nc("@action:button", "Phone battery")
                 : i18nc("@action:button", "Recording")
             Accessible.onPressAction: island.open(island.items[1] || "")
 

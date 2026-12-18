@@ -37,6 +37,7 @@ ADDED=(
   .local/share/kwin/scripts/plasmafusion-attach .local/share/kwin/scripts/plasmafusion-tablet
   .local/share/kwin/scripts/plasmafusion-placement .config/plasmafusion-placementrc
   .local/share/kwin/scripts/plasmafusion-workspaces .local/share/kwin/scripts/plasmafusion-scratchpad
+  .local/share/kwin/scripts/plasmafusion-presentation
   .local/share/fonts/plasma-fusion .local/share/plasma-fusion
   .local/share/kglobalaccel/org.plasmafusion.notifications.desktop
   .local/share/kglobalaccel/org.plasmafusion.copytext.desktop
@@ -61,6 +62,59 @@ NOTIFICATIONS_FILES=(
 run() { if [ "$DRY" = --dry-run ]; then echo "would: $*"; else "$@"; fi; }
 
 cd "$HOME"
+# Unwind Presentation Privacy Curtain before stopping plasmashell or restoring files so an active
+# presentation snapshot cannot linger after restoration or overwrite restored DND settings later.
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+presentation_state=$config/plasmafusion-presentation-state.json
+presentation_lock=$config/plasmafusion-presentation.lock
+if [ -e "$presentation_state" ] || [ -L "$presentation_state" ]; then
+  if [ "$DRY" = --dry-run ]; then
+    echo "would: exit Presentation Privacy Curtain and remove $presentation_state"
+  else
+    pres_helper=
+    for d in "$HOME/.local/libexec/plasma-fusion" /usr/local/libexec/plasma-fusion \
+        /usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do
+      if [ -x "$d/plasma-fusion-presentation" ]; then
+        pres_helper=$d/plasma-fusion-presentation
+        break
+      fi
+    done
+    if [ -n "$pres_helper" ]; then
+      if ! "$pres_helper" exit >/dev/null 2>&1; then
+        echo "restore-profile.sh: failed to exit Presentation Privacy Curtain; aborting restore to preserve $presentation_state for retry" >&2
+        exit 1
+      fi
+      if [ -e "$presentation_state" ] || [ -L "$presentation_state" ]; then
+        echo "restore-profile.sh: Presentation Privacy Curtain state still exists after exit; aborting restore to preserve $presentation_state" >&2
+        exit 1
+      fi
+    fi
+    rm -f -- "$presentation_state" "$presentation_lock"
+  fi
+fi
+# Unwind software camera kill switch before removing .local/libexec/plasma-fusion so cameras do
+# not stay disabled after restoring a pre-Fusion snapshot.
+camera_policy=$config/wireplumber/wireplumber.conf.d/99-plasmafusion-camera-kill.conf
+camera_lock=$config/plasmafusion-camera-kill.lock
+if [ -e "$camera_policy" ] || [ -L "$camera_policy" ]; then
+  if [ "$DRY" = --dry-run ]; then
+    echo "would: disable camera kill switch and remove $camera_policy"
+  else
+    for d in "$HOME/.local/libexec/plasma-fusion" /usr/local/libexec/plasma-fusion \
+        /usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do
+      if [ -x "$d/plasma-fusion-camera-kill" ]; then
+        "$d/plasma-fusion-camera-kill" disable >/dev/null 2>&1 || true
+        break
+      fi
+    done
+    if [ -f "$camera_policy" ] && [ ! -L "$camera_policy" ] \
+        && grep -qF "# Managed by plasma-fusion-camera-kill" "$camera_policy" 2>/dev/null; then
+      rm -f -- "$camera_policy"
+      systemctl --user try-restart wireplumber.service >/dev/null 2>&1 || true
+    fi
+    rm -f -- "$camera_lock"
+  fi
+fi
 # Stop plasmashell first: it writes its layout file when it quits.
 SHELL_UNIT=plasma-plasmashell.service
 if [ "$DRY" != --dry-run ]; then
@@ -82,7 +136,7 @@ fi
 # at the end).
 # The scratchpad script hides its assigned window from the taskbar and switcher while tucked away;
 # unloading it first lets its teardown restore any assigned window before the package is removed.
-for script in plasmafusion-placement plasmafusion-workspaces plasmafusion-scratchpad; do
+for script in plasmafusion-placement plasmafusion-workspaces plasmafusion-scratchpad plasmafusion-presentation; do
   if [ "$DRY" = --dry-run ]; then
     echo "would: unload the KWin script $script"
   else

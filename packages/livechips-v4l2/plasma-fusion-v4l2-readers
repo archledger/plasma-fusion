@@ -1,0 +1,385 @@
+#!/usr/bin/python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""List user-space processes holding open V4L2 /dev/video* descriptors.
+
+Reads /proc/<pid>/fd/* symlinks strictly via os.readlink() and never opens any
+/dev/video* device node (avoiding LED/hardware wakeups). Emits pure ASCII JSON:
+
+    [{"pid": 1234, "app": "ffmpeg", "appId": "", "device": "/dev/video4", "camera": "USB Camera"}]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import unicodedata
+
+VIDEO_DEV_RE = re.compile(r"^/dev/video([0-9]+)$")
+SYS_VIDEO_RE = re.compile(r"^video([0-9]+)$")
+SYSTEMD_HEX_RE = re.compile(r"\\x([0-9a-fA-F]{2})")
+MAX_TEXT_LEN = 128
+
+# PipeWire/WirePlumber and portal daemons legitimately hold V4L2 descriptors while
+# brokering streams for clients (which are already tracked through PipeWire/portal).
+SKIP_DAEMONS = frozenset({
+    "pipewire",
+    "wireplumber",
+    "pipewire-media-session",
+    "xdg-desktop-portal",
+    "xdg-desktop-portal-kde",
+})
+# Linux /proc/<pid>/comm is capped at TASK_COMM_LEN - 1 (15 bytes); keep truncated forms
+# as a fallback only when cmdline and exe are both unreadable.
+SKIP_DAEMONS_COMM15 = frozenset(name[:15] for name in SKIP_DAEMONS)
+
+# Terminal emulators whose systemd app-*.scope must not be attributed to CLI children
+# such as ffmpeg or mpv (preventing Focus/Close from targeting the user's terminal).
+TERMINAL_NAMES = frozenset({
+    "alacritty",
+    "foot",
+    "ghostty",
+    "gnome-terminal",
+    "kgx",
+    "kitty",
+    "konsole",
+    "lxterminal",
+    "mate-terminal",
+    "ptyxis",
+    "rxvt",
+    "st",
+    "terminator",
+    "tilix",
+    "urxvt",
+    "uxterm",
+    "wezterm",
+    "xfce4-terminal",
+    "xterm",
+    "yakuake",
+})
+
+TERMINAL_IDS = frozenset({
+    "com.mitchellh.ghostty",
+    "org.gnome.console",
+    "org.gnome.ptyxis",
+    "org.gnome.terminal",
+    "org.kde.konsole",
+    "org.kde.yakuake",
+    "org.wezfurlong.wezterm",
+})
+
+# Thread/worker/sandbox names that carry no user-recognizable application identity.
+GENERIC_COMMS = frozenset({
+    "bwrap",
+    "chrome_iothread",
+    "compositor",
+    "isolated web co",
+    "mainthread",
+    "rdd process",
+    "threadpoolforeg",
+    "utility process",
+    "web content",
+    "webextensions",
+})
+
+INTERPRETERS = frozenset({
+    "bash",
+    "dash",
+    "electron",
+    "node",
+    "python",
+    "python3",
+    "sh",
+    "zsh",
+})
+
+
+def sanitize_text(value: str) -> str:
+    """Strip C0/C1 control and Unicode BiDi/format characters and normalize spaces."""
+    if not value:
+        return ""
+    out: list[str] = []
+    for ch in value:
+        if ch in ("\t", "\n", "\r", "\u2028", "\u2029"):
+            out.append(" ")
+            continue
+        cat = unicodedata.category(ch)
+        if cat in ("Cc", "Cf"):
+            continue
+        out.append(ch)
+    cleaned = re.sub(r"\s+", " ", "".join(out)).strip()
+    if len(cleaned) > MAX_TEXT_LEN:
+        cleaned = cleaned[:MAX_TEXT_LEN].rstrip()
+    return cleaned
+
+
+def _read_text(path: Path, limit: int = 4096) -> str:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read(limit)
+    except OSError:
+        return ""
+
+
+def _read_cmdline(pdir: Path) -> list[str]:
+    try:
+        with open(pdir / "cmdline", "rb") as fh:
+            raw = fh.read(8192)
+    except OSError:
+        return []
+    if not raw:
+        return []
+    parts = [part.decode("utf-8", errors="replace") for part in raw.split(b"\x00")]
+    return [p for p in parts if p]
+
+
+def _read_exe_base(pdir: Path) -> str:
+    try:
+        target = os.readlink(pdir / "exe")
+    except OSError:
+        return ""
+    if target.endswith(" (deleted)"):
+        target = target[:-10]
+    return os.path.basename(target)
+
+
+def _unescape_systemd_unit(name: str) -> str:
+    def repl(match: re.Match[str]) -> str:
+        code = int(match.group(1), 16)
+        return chr(code) if 32 <= code <= 126 else ""
+
+    return SYSTEMD_HEX_RE.sub(repl, name)
+
+
+def _parse_cgroup_app_id(cgroup_text: str) -> tuple[str, bool]:
+    """Return (app_id, is_flatpak) from a systemd app-*.scope or app-*@.service unit."""
+    for line in cgroup_text.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            continue
+        cgroup_path = parts[2]
+        for segment in reversed(cgroup_path.split("/")):
+            if not segment.startswith("app-"):
+                continue
+            unit = segment
+            if unit.endswith(".scope"):
+                stem = unit[4:-6]
+                # Scope units end with -<random/pid> (e.g. app-org.mozilla.firefox-1234.scope).
+                if "-" in stem:
+                    stem = stem.rsplit("-", 1)[0]
+            elif unit.endswith(".service"):
+                stem = unit[4:-8]
+                if "@" in stem:
+                    stem = stem.split("@", 1)[0]
+            else:
+                continue
+            is_flatpak = False
+            if stem.startswith("flatpak-"):
+                is_flatpak = True
+                stem = stem[len("flatpak-"):]
+            else:
+                for prefix in ("gnome-", "kde-"):
+                    if stem.startswith(prefix) and len(stem) > len(prefix):
+                        stem = stem[len(prefix):]
+                        break
+            stem = _unescape_systemd_unit(stem)
+            if stem.endswith(".desktop"):
+                stem = stem[:-8]
+            app_id = sanitize_text(stem)
+            if app_id:
+                return app_id, is_flatpak
+    return "", False
+
+
+def _read_flatpak_id(pdir: Path) -> str:
+    text = _read_text(pdir / "root" / ".flatpak-info", limit=4096)
+    if not text:
+        return ""
+    in_app = False
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_app = line[1:-1].strip() == "Application"
+            continue
+        if in_app and "=" in line:
+            key, val = line.split("=", 1)
+            if key.strip() == "name":
+                return sanitize_text(val.strip())
+    return ""
+
+
+def _is_terminal_id(app_id: str) -> bool:
+    low = app_id.strip().lower()
+    if not low:
+        return False
+    if low in TERMINAL_IDS or low in TERMINAL_NAMES:
+        return True
+    tail = low.rsplit(".", 1)[-1]
+    return tail in TERMINAL_NAMES
+
+
+def _is_skipped_daemon(comm: str, argv0_base: str, exe_base: str) -> bool:
+    names = {n.lower() for n in (comm, argv0_base, exe_base) if n}
+    if names & SKIP_DAEMONS:
+        return True
+    if not argv0_base and not exe_base and comm.lower() in SKIP_DAEMONS_COMM15:
+        return True
+    return False
+
+
+def _script_name(argv: list[str]) -> str:
+    for arg in argv[1:]:
+        if not arg or arg.startswith("-"):
+            continue
+        base = sanitize_text(os.path.basename(arg))
+        if base:
+            return base
+    return ""
+
+
+def _resolve_app(pdir: Path, pid: int) -> tuple[str, str] | None:
+    """Return (app_name, app_id), or None if the process is a skipped media/portal daemon."""
+    comm = sanitize_text(_read_text(pdir / "comm", limit=256))
+    argv = _read_cmdline(pdir)
+    argv0_base = sanitize_text(os.path.basename(argv[0])) if argv else ""
+    exe_base = sanitize_text(_read_exe_base(pdir))
+
+    if _is_skipped_daemon(comm, argv0_base, exe_base):
+        return None
+
+    flatpak_id = _read_flatpak_id(pdir)
+    scope_id, scope_flatpak = _parse_cgroup_app_id(_read_text(pdir / "cgroup", limit=4096))
+    if not flatpak_id and scope_flatpak:
+        flatpak_id = scope_id
+
+    app_id = ""
+    if flatpak_id and not _is_terminal_id(flatpak_id):
+        app_id = flatpak_id
+    elif scope_id:
+        if _is_terminal_id(scope_id):
+            tail = scope_id.rsplit(".", 1)[-1].lower()
+            if comm.lower() == tail or argv0_base.lower() == tail:
+                app_id = scope_id
+        else:
+            app_id = scope_id
+
+    comm_low = comm.lower()
+    argv0_low = argv0_base.lower()
+
+    app = ""
+    if comm and len(comm) == 15 and argv0_base and argv0_low.startswith(comm_low) and len(argv0_base) > len(comm):
+        # Recover full executable name when Linux truncated /proc/<pid>/comm at 15 chars.
+        app = argv0_base
+    elif comm and comm_low not in GENERIC_COMMS and comm_low not in INTERPRETERS:
+        app = comm
+    elif argv0_base and argv0_low not in GENERIC_COMMS and argv0_low not in INTERPRETERS:
+        app = argv0_base
+    elif argv0_low in INTERPRETERS or comm_low in INTERPRETERS:
+        script = _script_name(argv)
+        app = script or app_id or argv0_base or comm
+    elif app_id:
+        app = app_id
+    elif exe_base and exe_base.lower() not in GENERIC_COMMS:
+        app = exe_base
+    else:
+        app = comm or argv0_base or f"PID {pid}"
+
+    return sanitize_text(app), sanitize_text(app_id)
+
+
+def _list_sys_videos(sys_root: Path) -> set[int]:
+    v4l_dir = sys_root / "class" / "video4linux"
+    found: set[int] = set()
+    try:
+        with os.scandir(v4l_dir) as entries:
+            for entry in entries:
+                match = SYS_VIDEO_RE.match(entry.name)
+                if match:
+                    found.add(int(match.group(1)))
+    except OSError:
+        return set()
+    return found
+
+
+def _camera_name(sys_root: Path, video_num: int, cache: dict[int, str]) -> str:
+    if video_num not in cache:
+        raw = _read_text(sys_root / "class" / "video4linux" / f"video{video_num}" / "name", limit=256)
+        cache[video_num] = sanitize_text(raw)
+    return cache[video_num]
+
+
+def scan_v4l2_readers(proc_root: Path, sys_root: Path) -> list[dict[str, object]]:
+    """Scan proc_root/<pid>/fd/* for /dev/video* symlinks without opening any device."""
+    if not _list_sys_videos(sys_root):
+        return []
+
+    own_pid = os.getpid() if proc_root == Path("/proc") else -1
+    camera_cache: dict[int, str] = {}
+    results: list[dict[str, object]] = []
+
+    try:
+        proc_entries = list(os.scandir(proc_root))
+    except OSError:
+        return []
+
+    pids = sorted(int(e.name) for e in proc_entries if e.name.isdigit())
+    for pid in pids:
+        if pid == own_pid:
+            continue
+        pdir = proc_root / str(pid)
+        fddir = pdir / "fd"
+        video_nums: set[int] = set()
+        try:
+            with os.scandir(fddir) as fds:
+                for fd_entry in fds:
+                    try:
+                        target = os.readlink(fd_entry.path)
+                    except OSError:
+                        continue
+                    match = VIDEO_DEV_RE.match(target)
+                    if match:
+                        video_nums.add(int(match.group(1)))
+        except OSError:
+            continue
+
+        if not video_nums:
+            continue
+
+        resolved = _resolve_app(pdir, pid)
+        if resolved is None:
+            continue
+        app, app_id = resolved
+        for num in sorted(video_nums):
+            results.append({
+                "pid": pid,
+                "app": app,
+                "appId": app_id,
+                "device": f"/dev/video{num}",
+                "camera": _camera_name(sys_root, num, camera_cache),
+            })
+
+    return results
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="plasma-fusion-v4l2-readers",
+        description="Emit ASCII JSON describing processes holding open /dev/video* file descriptors.",
+    )
+    parser.add_argument("--proc-root", default="/proc", help="Override /proc root (testing)")
+    parser.add_argument("--sys-root", default="/sys", help="Override /sys root (testing)")
+    args = parser.parse_args(argv)
+
+    readers = scan_v4l2_readers(Path(args.proc_root), Path(args.sys_root))
+    sys.stdout.write(json.dumps(readers, ensure_ascii=True, separators=(",", ":")) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

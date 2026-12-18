@@ -45,17 +45,20 @@ sources, excluding `tests/`). For the full threat model and known gaps, see
 applet tracked in `packages/notifications-cpp/UPSTREAM-FILES`; the Plasma Fusion delta is the
 banner keyboard triage, version gate, and `gate/` wrapper.)*
 
-### Tier 3 — Network, login gate, user services, parsers, and shell callers (14,764 lines + 13 QML files)
+### Tier 3 — Network, login gate, user services, parsers, and shell callers (17,307 lines + 13 QML files)
 
 | Component | Path | Lines | Exposure |
 |---|---|---|---|
 | Captive-portal sign-in resolver | `packages/portal-login/plasma-fusion-portal-login` | 1,115 | Hostile Wi-Fi DHCP/HTTP/HTML/JS/JSON/gzip (click-initiated only; ClusterFuzzLite fuzzed) |
-| Pre-desktop login compatibility gate | `tools/device/gate/plasma-fusion-gate.sh` | 2,549 | Runs before KWin/plasmashell on every login (`timeout -k 1 4`, always exits 0) |
-| Profile portability & tiling-shortcut CLI | `tools/device/profile-io.py` | 5,451 | Untrusted v1/v2 JSON profile import (8 MiB cap, `O_NOFOLLOW` symlink/FIFO refusal, shortcut allowlist, atomic `0600` writes) |
+| Pre-desktop login compatibility gate | `tools/device/gate/plasma-fusion-gate.sh` | 2,553 | Runs before KWin/plasmashell on every login (`timeout -k 1 4`, always exits 0) |
+| Profile portability & tiling-shortcut CLI | `tools/device/profile-io.py` | 5,508 | Untrusted v1/v2 JSON profile import (8 MiB cap, `O_NOFOLLOW` symlink/FIFO refusal, shortcut allowlist, atomic `0600` writes) |
 | Named Workspace Sets helper | `packages/workspacesets/plasma-fusion-workspace-set` | 1,430 | Local-only `.desktop` parsing, strict `SET_ID_RE`/`DESKTOP_ID_RE` validation, `O_NOFOLLOW` + `0600` atomic JSON/IPC writes (1 MiB / 32 sets / 1..12 apps), zero `shell=True`, zero network |
 | Discrete-GPU `.desktop` launcher helper | `packages/gpu-launch/plasma-fusion-gpu-launch` | 550 | Parses third-party `.desktop` `Exec=`/`Path=` without shell evaluation (strict `DESKTOP_ID_RE`, spawns via `kstart --`) |
 | Wayland plain-text clipboard reader | `packages/clipboard-plain/plasma-fusion-clipboard-plain` | 482 | Raw Wayland `ext_data_control_v1`/`zwlr_data_control_v1` wire reader (honors `x-kde-passwordManagerHint=secret`, 1 MiB / 64 KiB frame caps) |
 | Wayland Drag Shelf helper | `packages/dragshelf/plasma-fusion-dragshelf` | 1,876 | Parses local file URIs & XDG `kio/servicemenus/*.desktop` (`O_NOFOLLOW`, 256 KiB cap, shell-free `Exec=` expansion), builds bounded `dir_fd` symlink-refusing private `0600` no-clobber ZIPs, queries `busctl NameHasOwner` without activating `kdeconnectd`, and runs user-initiated KDE Connect / `localsend-cli` sends |
+| Direct V4L2 camera reader detector | `packages/livechips-v4l2/plasma-fusion-v4l2-readers` | 385 | Read-only `/proc/<pid>/fd/*` `readlink` scanner (never opens `/dev/video*`; control/BiDi sanitization, pure ASCII JSON) |
+| Software camera kill switch helper | `packages/privacy-killswitch/plasma-fusion-camera-kill` | 608 | User WirePlumber drop-in (`O_NOFOLLOW`, `0600` atomic write, marker check before unlink) + bounded `pw-dump`/`pw-link`/`systemctl --user` calls |
+| Presentation Privacy Curtain orchestrator | `packages/presentation/plasma-fusion-presentation` | 1,489 | Atomic `0600` (`O_NOFOLLOW`) crash-safe state persistence, strict `--excluded-apps` token validation, `plasma-fusion-config-write` and `busctl` D-Bus calls |
 | Familiar app icons daemon | `packages/appicons/plasma-fusion-app-icons` | 705 | Reads third-party `.desktop` files and renders untrusted SVGs |
 | Power tiers daemon | `packages/powerfx/plasma-fusion-powerfx` | 606 | Listens to UPower / power-profiles-daemon D-Bus signals |
 | Weather card | `packages/plasmoids/org.plasmafusion.weathercard/` | — | Opt-in Plasma `weather` data engine (`>= 10 min` polling, `isSafeSource`) |
@@ -150,8 +153,8 @@ Start with the code that actually runs as `root` on a user's machine.
    - Fuzz coverage: exercised by `fuzz/portal_login_fuzzer.py` (with `fuzz/portal_login_fuzzer.dict`
      and `fuzz/corpus/portal_login_fuzzer/`, wired into `.github/workflows/cflite-pr.yml` and
      replayed in `packages/portal-login/tests/portal_login_test.py`).
-10. **Profile portability, workspace sets, discrete-GPU launch, and Wayland clipboard helpers:**
-    - `tools/device/profile-io.py` (5,451 L): verify `read_regular_bounded` (`O_NOFOLLOW` / `O_NONBLOCK`,
+10. **Profile portability, workspace sets, discrete-GPU launch, Wayland clipboard, drag shelf, and privacy helpers:**
+    - `tools/device/profile-io.py` (5,508 L): verify `read_regular_bounded` (`O_NOFOLLOW | O_NONBLOCK`,
       8 MiB portable profile cap), strict shortcut allowlist, snippet bounds (`200` items / `16 KiB`
       body), `Exec` injection refusal on App Pairs, `workspaceSets` bounds (`32` sets / `1..12` apps),
       and `0600` atomic writes.
@@ -170,7 +173,14 @@ Start with the code that actually runs as `root` on a user's machine.
       parsing (`256 KiB` / `256` files, raw `Exec=` never returned to QML, shell-free expansion on
       `run-action`), `dir_fd` symlink-refusing private `0600` no-clobber ZIP caps (`4,096` entries /
       `512 MiB`), and `NameHasOwner` query avoiding unsolicited `kdeconnectd` activation.
-11. **Login gate (`tools/device/gate/plasma-fusion-gate.sh`, 2,549 L) and user services:**
+    - `packages/livechips-v4l2/plasma-fusion-v4l2-readers` (385 L): verify strictly `os.readlink`
+      scanning of `/proc/<pid>/fd/*` (never opening `/dev/video*`), control/BiDi text sanitization,
+      and daemon/terminal-scope filtering.
+    - `packages/privacy-killswitch/plasma-fusion-camera-kill` (608 L) and
+      `packages/presentation/plasma-fusion-presentation` (1,489 L): verify `O_NOFOLLOW` + atomic
+      `0600` state/drop-in writes, marker-checked unlinks, strict `--excluded-apps` token regex,
+      and `shell=False` bounded subprocess calls.
+11. **Login gate (`tools/device/gate/plasma-fusion-gate.sh`, 2,553 L) and user services:**
     - Confirm `plasma-fusion-gate.sh` never calls GUI/D-Bus/systemd during `login`, uses atomic
       same-directory renames, and always exits 0 under its 4 s timeout wrapper.
     - Audit `packages/appicons/plasma-fusion-app-icons` (705 L) for path traversal (`/` stripping),

@@ -377,6 +377,10 @@ Item {
                             return vpnComponent;
                         case "accessibility":
                             return accessibilityComponent;
+                        case "presentation":
+                            return presentationComponent;
+                        case "precall":
+                            return precallComponent;
                         default:
                             return null;
                         }
@@ -550,6 +554,34 @@ Item {
             metrics: content.metrics
             tablet: content.tablet
             pageWidth: content.width - content.innerLeft - content.innerRight
+            onBack: content.closePage(false)
+        }
+    }
+    Component {
+        id: presentationComponent
+        PresentationPage {
+            backend: content.backend
+            pal: content.pal
+            metrics: content.metrics
+            tablet: content.tablet
+            pageWidth: content.width - content.innerLeft - content.innerRight
+            onPresentationStateChanged: active => {
+                if (content.backend.presentation) {
+                    content.backend.presentation.syncActive(active);
+                }
+            }
+            onBack: content.closePage(false)
+        }
+    }
+    Component {
+        id: precallComponent
+        PreCallPage {
+            backend: content.backend
+            pal: content.pal
+            metrics: content.metrics
+            tablet: content.tablet
+            pageWidth: content.width - content.innerLeft - content.innerRight
+            pageActive: content.backend.popupOpen && content.backend.page === "precall"
             onBack: content.closePage(false)
         }
     }

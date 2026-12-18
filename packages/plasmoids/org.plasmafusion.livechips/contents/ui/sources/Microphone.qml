@@ -4,23 +4,51 @@
 import QtQuick
 import org.kde.plasma.private.volume
 
-// The apps recording from a microphone, by plasma-pa's own rule (its MicrophoneIndicator): every
-// source output that is not a virtual stream, while a microphone exists. main.qml loads this file
+import "../../code/chips.js" as Chips
+
+// The apps recording from a real microphone: every SourceOutput in SourceOutputModel that is not
+// virtual, whose DeviceIndex belongs to a real (non-monitor) source in SourceModel, and whose
+// PipeWire/PulseAudio properties do not mark it as a sink monitor or DSP/test loopback (catching
+// cava, OBS desktop audio, EasyEffects output monitors, and pw-loopback). main.qml loads this file
 // with a Loader, so a system without plasma-pa's QML module has no microphone chip.
 Item {
     id: microphone
 
-    // One entry per recording stream: { name, muted, setMuted(bool) } (the stream's own mute: the
-    // app stops hearing the microphone, other apps do not).
+    // One entry per real microphone stream: { name, muted, setMuted(bool) }.
     property var apps: []
     readonly property bool inUse: apps.length > 0
 
+    function realSourceIndices(): var {
+        const out = [];
+        const indexRole = sources.role("Index");
+        const nameRole = sources.role("Name");
+        if (indexRole < 0) {
+            return out;
+        }
+        const count = sources.rowCount();
+        for (let i = 0; i < count; ++i) {
+            const idx = sources.index(i, 0);
+            if (nameRole >= 0) {
+                const sname = String(sources.data(idx, nameRole) || "").trim().toLowerCase();
+                if (sname.length >= 8 && sname.slice(-8) === ".monitor") {
+                    continue;
+                }
+            }
+            const devIndex = Number(sources.data(idx, indexRole));
+            if (isFinite(devIndex) && devIndex >= 0) {
+                out.push(devIndex);
+            }
+        }
+        return out;
+    }
+
     function refresh(): void {
+        const realSources = realSourceIndices();
         const list = [];
-        if (sources.rowCount() > 0) {
+        if (realSources.length > 0) {
             for (let i = 0; i < rows.count; ++i) {
                 const row = rows.objectAt(i);
-                if (row && !row.virtualStream) {
+                if (row && Chips.isRealMicStream(row, realSources)) {
                     list.push(row);
                 }
             }
@@ -36,6 +64,7 @@ Item {
         function onRowsInserted() { Qt.callLater(microphone.refresh); }
         function onRowsRemoved() { Qt.callLater(microphone.refresh); }
         function onModelReset() { Qt.callLater(microphone.refresh); }
+        function onDataChanged() { Qt.callLater(microphone.refresh); }
     }
 
     Instantiator {
@@ -44,6 +73,9 @@ Item {
         delegate: QtObject {
             required property var model
             readonly property bool virtualStream: model.VirtualStream === true
+            readonly property real deviceIndex: model.DeviceIndex !== undefined && model.DeviceIndex !== null
+                ? Number(model.DeviceIndex) : -1
+            readonly property var properties: model.Properties || ({})
             // The app's name as plasma-pa's own list shows it.
             readonly property string name: {
                 const client = model.Client;
@@ -57,10 +89,14 @@ Item {
                 model.Muted = value;
             }
             onVirtualStreamChanged: Qt.callLater(microphone.refresh)
+            onDeviceIndexChanged: Qt.callLater(microphone.refresh)
+            onPropertiesChanged: Qt.callLater(microphone.refresh)
             onNameChanged: Qt.callLater(microphone.refresh)
             onMutedChanged: Qt.callLater(microphone.refresh)
         }
         onObjectAdded: Qt.callLater(microphone.refresh)
         onObjectRemoved: Qt.callLater(microphone.refresh)
     }
+
+    Component.onCompleted: Qt.callLater(refresh)
 }

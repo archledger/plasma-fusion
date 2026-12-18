@@ -14,17 +14,18 @@
 
 // Every tile of this release, in the default order: the core always-on tiles, Airplane mode
 // (filling slot 8 when a radio exists), conditional tiles (VPN, Disks & Devices, Wi-Fi hotspot,
-// Charge limit, Tablet mode), and default-hidden opt-in tiles (Accessibility, On-screen keyboard).
-// A new tile goes into this list where it belongs by default; for a user with an own order,
-// merge() places it after the tile it follows here.
+// Charge limit, Tablet mode), and default-hidden opt-in tiles (Accessibility, On-screen keyboard,
+// Presentation, Pre-call check). A new tile goes into this list where it belongs by default; for
+// a user with an own order, merge() places it after the tile it follows here.
 var DEFAULT_ORDER = [
     "wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "keepawake", "airplane",
-    "vpn", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk"
+    "vpn", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk",
+    "presentation", "precall"
 ];
 
 // Tiles hidden by default until the user adds them in Edit Mode (stored in addedTiles so empty
 // hiddenTiles stays unambiguous when all opt-in tiles are shown, and upgrades never bloat grids).
-var DEFAULT_HIDDEN = ["accessibility", "osk"];
+var DEFAULT_HIDDEN = ["accessibility", "osk", "presentation", "precall"];
 
 // Tiles whose default-hidden classification can change at runtime (for example, Tablet mode on
 // non-convertibles switches between default-hidden in Automatic and default-shown when forced).

@@ -674,9 +674,9 @@ test("import-layout: the file's panels take the place of the ones there are, and
 test("export-layout: while the power service holds a key the user's value is taken, the power tier not at all", () => {
     const f = rc();
     f.plasmafusionrc.Power = { UserWidgetValues: "42/magnify=true,42/glass=full" };
-    const s = shell({ screens: TWO, files: f, panels: [dockPanel({ magnify: false, glass: "solid", powerTier: 2 })] });
+    const s = shell({ screens: TWO, files: f, panels: [dockPanel({ magnify: false, glass: "solid", powerTier: 2, presentationHideIcons: true })] });
     const keys = exported(s).panels[0].widgets[1].config.find((g) => g.group.join("/") === "General").keys;
-    assert.deepStrictEqual([keys.magnify, keys.glass, keys.powerTier], ["true", "full", undefined]);
+    assert.deepStrictEqual([keys.magnify, keys.glass, keys.powerTier, keys.presentationHideIcons], ["true", "full", undefined, undefined]);
 });
 test("export-layout: with the main dock on a monitor that is unplugged, the lowest copy is taken as the dock", () => {
     const gone = dockPanel();

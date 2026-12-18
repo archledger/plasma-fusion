@@ -51,6 +51,34 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
     Copy Paths (Klipper), bounded local ZIP creation, XDG `kio/servicemenus/*.desktop` action
     discovery and shell-free execution, and strictly user-initiated KDE Connect / LocalSend sending
     with zero background polling or unsolicited `kdeconnectd` activation.
+- **Live Chips 2.0 (`org.plasmafusion.livechips`, `plasma-fusion-v4l2-readers`):**
+  - Added an opt-in **Always show the Live Activity pill** toggle (`alwaysShowIsland`) in both
+    widget settings, System Settings (`kcm_plasmafusion`), and v2 exported profiles, keeping the
+    floating island visible below the top bar whenever privacy indicators, recordings, Keep awake,
+    music, or paired-phone battery are active without requiring top-bar auto-hide.
+  - Filtered `.monitor` desktop-audio loopback streams out of the microphone indicator to eliminate
+    false microphone-in-use alerts during screen recording or audio visualization.
+  - Added direct `/dev/video*` camera reader detection via the pure-Python `readlink`-only
+    `plasma-fusion-v4l2-readers` helper (never opening device nodes), interactive Camera **Focus** /
+    confirmation-gated **Close** actions, expandable **SSH** session details with **Disconnect**,
+    and a passive paired-phone battery chip (`Solid`/UPower + `DBusServiceWatcher` on
+    `org.kde.kdeconnect` with zero `kdeconnectd` activation).
+- **Global Mic & Camera Kill Switch & Pre-Call Check (`org.plasmafusion.quicksettings`, `plasma-fusion-camera-kill`):**
+  - Added an opt-in *Mic & Camera* (`precall`) Quick Settings tile, `PreCallPage` popover with live
+    microphone peak meter (`VolumeMonitor` bound only while visible) and strictly opt-in
+    `Loader`-gated camera preview (never auto-started on open or hover), and a zero-root software
+    camera kill switch (`plasma-fusion-camera-kill`) backed by a user WirePlumber 0.5 drop-in plus
+    active PipeWire link disconnection.
+  - Registered an unbound global KWin shortcut (`Plasma Fusion: Toggle Mic and Camera Kill Switch`,
+    carried in v2 exported profiles).
+- **One-Click Presentation Privacy Curtain (`plasma-fusion-presentation`, `plasmafusion-presentation`):**
+  - Added an opt-in *Presentation* (`presentation`) Quick Settings tile, `PresentationPage` controls,
+    an unbound global KWin shortcut (`Plasma Fusion: Toggle Presentation Mode`), and the atomic
+    crash-safe `plasma-fusion-presentation` orchestrator coordinating strict Do Not Disturb,
+    zero-position-loss desktop icon hiding (`org.plasmafusion.desktop` `presentationHideIcons`),
+    app-class screencast exclusion (`plasmafusion-presentation` KWin script), temporary
+    *Presentation* virtual desktop + ScreenCast portal probe, and Reduced-Motion-aware pointer
+    spotlight/click ripples.
 
 ## 0.11.0 (2026-12-17)
 

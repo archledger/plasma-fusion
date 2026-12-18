@@ -860,6 +860,8 @@ Item {
         property QtObject clipboard: QtObject {
             function stripFormatting() { root.log("clipboard.stripFormatting"); }
         }
+        function togglePresentation() { root.log("togglePresentation"); }
+        function toggleKillSwitch() { root.log("toggleKillSwitch"); }
     }
     function log(text: string) {
         calls += (calls ? "; " : "") + text;
@@ -910,6 +912,8 @@ toggle_cases = [
     ("toggle-keepawake", "keepAwake.toggle"),
     ("toggle-grayscale", "accessibility.toggle"),
     ("toggle-osk", "osk.toggle"),
+    ("toggle-presentation", "togglePresentation"),
+    ("toggle-killswitch", "toggleKillSwitch"),
 ]
 nonce = 1
 for mode, expected_call in toggle_cases:
@@ -967,7 +971,7 @@ check(
     root.property("popupOpen") is True and root.property("popupOpenCalls") == 1,
     "openRequest sheet continues to open the popup",
 )
-for page_mode in ("vpn", "accessibility"):
+for page_mode in ("vpn", "accessibility", "presentation", "precall"):
     QMetaObject.invokeMethod(root, "resetState")
     QMetaObject.invokeMethod(root, "sendRequest", Q_ARG(str, f"{page_mode}:{nonce}:eDP-1"))
     nonce += 1
@@ -1031,6 +1035,10 @@ for prop in {toggle_targets!r}:
         bctx, backend, f"typeof backend.{{prop}} === 'object' && typeof backend.{{prop}}.toggle === 'function'"
     ).evaluate()
     assert not undef and val is True, f"Backend.qml missing callable {{prop}}.toggle() before popup open"
+for fn in ("togglePresentation", "toggleKillSwitch"):
+    val, undef = QQmlExpression(bctx, backend, f"typeof backend.{{fn}} === 'function'").evaluate()
+    assert not undef and val is True, f"Backend.qml missing callable {{fn}}() before popup open"
+assert backend.findChild(QObject, "precallLoader") is not None, "Backend.qml missing precallLoader"
 
 # Verify direct toggles queued while notifLoader / keepAwakeLoader / a11yLoader / tabletLoader
 # are still loading execute once when the service loads, and execute immediately once ready.

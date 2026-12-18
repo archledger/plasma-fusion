@@ -103,33 +103,182 @@ ColumnLayout {
             spacing: opened.island.metrics.px(8)
             Repeater {
                 model: opened.item === "privacy" ? opened.island.rows : []
-                delegate: RowLayout {
+                delegate: ColumnLayout {
                     id: row
                     required property var modelData
+                    readonly property bool hasCameraActions: row.modelData.canFocus === true || row.modelData.canClose === true
+                    readonly property bool inlineCameraActions: hasCameraActions && row.modelData.action === ""
                     Layout.fillWidth: true
-                    Layout.minimumHeight: opened.island.metrics.px(56)
-                    spacing: opened.island.metrics.px(12)
+                    spacing: opened.island.metrics.px(6)
 
-                    Item {
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumHeight: opened.island.metrics.px(56)
+                        spacing: opened.island.metrics.px(12)
+
+                        Item {
+                            Layout.preferredWidth: opened.unit
+                            Layout.preferredHeight: opened.unit
+                            Kirigami.Icon {
+                                id: rowIcon
+                                anchors.fill: parent
+                                visible: row.modelData.login === "" && valid
+                                source: row.modelData.login === "" ? Chips.iconGuess(row.modelData.app) : ""
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                visible: !rowIcon.visible
+                                radius: width / 2
+                                color: Qt.rgba(1, 1, 1, 0.12)
+                                LineIcon {
+                                    anchors.centerIn: parent
+                                    path: Chips.GLYPHS[row.modelData.kinds[0]] || ""
+                                    color: opened.island.glyphColor(row.modelData.kinds[0])
+                                    size: opened.island.metrics.px(18)
+                                }
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: opened.island.metrics.px(3)
+                            Text {
+                                Layout.fillWidth: true
+                                // Names from other apps and from logins: plain text.
+                                textFormat: Text.PlainText
+                                text: row.modelData.app || i18nc("@info an unnamed app", "An app")
+                                elide: Text.ElideRight
+                                color: "#ffffff"
+                                font.family: opened.island.metrics.family
+                                font.weight: Font.ExtraBold
+                                font.pixelSize: opened.island.metrics.font(14)
+                                font.features: { "tnum": 1 }
+                            }
+                            RowLayout {
+                                spacing: opened.island.metrics.px(6)
+                                Repeater {
+                                    model: row.modelData.kinds
+                                    delegate: Rectangle {
+                                        required property string modelData
+                                        Layout.preferredWidth: opened.island.metrics.px(6)
+                                        Layout.preferredHeight: opened.island.metrics.px(6)
+                                        radius: width / 2
+                                        color: opened.island.glyphColor(modelData)
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    text: {
+                                        const base = opened.island.kindsText(row.modelData.kinds);
+                                        if (row.modelData.login !== "" && row.modelData.detail) {
+                                            return base + " · " + row.modelData.detail;
+                                        }
+                                        if (row.modelData.camera && row.modelData.camera !== row.modelData.app) {
+                                            return base + " · " + row.modelData.camera;
+                                        }
+                                        return base;
+                                    }
+                                    elide: Text.ElideRight
+                                    color: opened.sub
+                                    font.family: opened.island.metrics.family
+                                    font.pixelSize: opened.island.metrics.font(12)
+                                    font.features: { "tnum": 1 }
+                                }
+                            }
+                        }
+                        IslandButton {
+                            visible: row.modelData.action !== ""
+                            readonly property bool confirmingDisconnect: row.modelData.action === "disconnect"
+                                && row.modelData.login !== ""
+                                && opened.island.pendingDisconnectId === row.modelData.login
+                            text: confirmingDisconnect ? i18nc("@action:button", "Confirm?")
+                                : row.modelData.action === "mute" ? i18nc("@action:button", "Mute")
+                                : row.modelData.action === "unmute" ? i18nc("@action:button", "Unmute")
+                                : row.modelData.action === "stop" ? i18nc("@action:button", "Stop sharing")
+                                : row.modelData.action === "disconnect" ? i18nc("@action:button", "Disconnect")
+                                : i18nc("@action:button", "End")
+                            onClicked: opened.island.rowAction(row.modelData)
+                        }
+                        IslandButton {
+                            visible: row.modelData.action === "disconnect"
+                                && row.modelData.login !== ""
+                                && opened.island.pendingDisconnectId === row.modelData.login
+                            text: i18nc("@action:button", "Cancel")
+                            onClicked: opened.island.cancelDisconnect()
+                        }
+                        IslandButton {
+                            visible: row.inlineCameraActions && row.modelData.canFocus === true
+                            text: i18nc("@action:button", "Focus")
+                            onClicked: opened.island.focusCamera(row.modelData)
+                        }
+                        IslandButton {
+                            visible: row.inlineCameraActions && row.modelData.canClose === true
+                            text: i18nc("@action:button", "Close")
+                            onClicked: opened.island.closeCamera(row.modelData)
+                        }
+                    }
+
+                    RowLayout {
+                        visible: row.hasCameraActions && !row.inlineCameraActions
+                        Layout.fillWidth: true
+                        Layout.leftMargin: opened.unit + opened.island.metrics.px(12)
+                        spacing: opened.island.metrics.px(8)
+                        IslandButton {
+                            visible: row.modelData.canFocus === true
+                            text: i18nc("@action:button", "Focus")
+                            onClicked: opened.island.focusCamera(row.modelData)
+                        }
+                        IslandButton {
+                            visible: row.modelData.canClose === true
+                            text: i18nc("@action:button", "Close")
+                            onClicked: opened.island.closeCamera(row.modelData)
+                        }
+                        Item {
+                            Layout.fillWidth: true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- paired phones: device name (plain text), charging state, and tabular %
+    Flickable {
+        id: phoneView
+        visible: opened.item === "phone"
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(phoneColumn.implicitHeight, opened.island.maxHeight - 2 * opened.island.metrics.px(14))
+        contentHeight: phoneColumn.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
+        ColumnLayout {
+            id: phoneColumn
+            width: phoneView.width
+            spacing: opened.island.metrics.px(8)
+            Repeater {
+                model: opened.item === "phone" ? (opened.island.phoneBatteries || []) : []
+                delegate: RowLayout {
+                    id: phoneRow
+                    required property var modelData
+                    readonly property bool charging: phoneRow.modelData.charging === true
+                    readonly property bool low: !charging && phoneRow.modelData.percent <= 15
+                    readonly property color accent: charging ? "#7fd99c" : (low ? "#ff8a8f" : "#ffffff")
+                    Layout.fillWidth: true
+                    Layout.minimumHeight: opened.island.metrics.px(52)
+                    spacing: opened.island.metrics.px(12)
+                    Rectangle {
                         Layout.preferredWidth: opened.unit
                         Layout.preferredHeight: opened.unit
-                        Kirigami.Icon {
-                            id: rowIcon
-                            anchors.fill: parent
-                            visible: row.modelData.login === "" && valid
-                            source: row.modelData.login === "" ? Chips.iconGuess(row.modelData.app) : ""
-                        }
-                        Rectangle {
-                            anchors.fill: parent
-                            visible: !rowIcon.visible
-                            radius: width / 2
-                            color: Qt.rgba(1, 1, 1, 0.12)
-                            LineIcon {
-                                anchors.centerIn: parent
-                                path: Chips.GLYPHS[row.modelData.kinds[0]] || ""
-                                color: opened.island.glyphColor(row.modelData.kinds[0])
-                                size: opened.island.metrics.px(18)
-                            }
+                        radius: width / 2
+                        color: phoneRow.charging ? Qt.rgba(58 / 255, 166 / 255, 91 / 255, 0.30)
+                             : phoneRow.low ? Qt.rgba(217 / 255, 67 / 255, 75 / 255, 0.30)
+                             : Qt.rgba(1, 1, 1, 0.12)
+                        LineIcon {
+                            anchors.centerIn: parent
+                            path: Chips.GLYPHS.phone
+                            color: phoneRow.accent
+                            size: opened.island.metrics.px(18)
                         }
                     }
                     ColumnLayout {
@@ -137,45 +286,41 @@ ColumnLayout {
                         spacing: opened.island.metrics.px(3)
                         Text {
                             Layout.fillWidth: true
-                            // Names from other apps and from logins: plain text.
                             textFormat: Text.PlainText
-                            text: row.modelData.app || i18nc("@info an unnamed app", "An app")
+                            text: phoneRow.modelData.name || i18nc("@info a paired phone", "Phone")
                             elide: Text.ElideRight
                             color: "#ffffff"
                             font.family: opened.island.metrics.family
                             font.weight: Font.ExtraBold
                             font.pixelSize: opened.island.metrics.font(14)
-                            font.features: { "tnum": 1 }
                         }
-                        RowLayout {
-                            spacing: opened.island.metrics.px(6)
-                            Repeater {
-                                model: row.modelData.kinds
-                                delegate: Rectangle {
-                                    required property string modelData
-                                    Layout.preferredWidth: opened.island.metrics.px(6)
-                                    Layout.preferredHeight: opened.island.metrics.px(6)
-                                    radius: width / 2
-                                    color: opened.island.glyphColor(modelData)
-                                }
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: opened.island.kindsText(row.modelData.kinds)
-                                elide: Text.ElideRight
-                                color: opened.sub
-                                font.family: opened.island.metrics.family
-                                font.pixelSize: opened.island.metrics.font(12)
-                            }
+                        Text {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: phoneRow.charging ? i18nc("@info phone battery", "Charging")
+                                                    : i18nc("@info phone battery", "Phone battery")
+                            color: opened.sub
+                            font.family: opened.island.metrics.family
+                            font.pixelSize: opened.island.metrics.font(12)
                         }
                     }
-                    IslandButton {
-                        visible: row.modelData.action !== ""
-                        text: row.modelData.action === "mute" ? i18nc("@action:button", "Mute")
-                            : row.modelData.action === "unmute" ? i18nc("@action:button", "Unmute")
-                            : row.modelData.action === "stop" ? i18nc("@action:button", "Stop sharing")
-                            : i18nc("@action:button", "End")
-                        onClicked: opened.island.rowAction(row.modelData)
+                    RowLayout {
+                        spacing: opened.island.metrics.px(4)
+                        LineIcon {
+                            visible: phoneRow.charging
+                            path: Chips.GLYPHS.bolt
+                            color: phoneRow.accent
+                            size: opened.island.metrics.px(13)
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            text: phoneRow.modelData.percent + "%"
+                            color: phoneRow.accent
+                            font.family: opened.island.metrics.displayFamily
+                            font.weight: Font.DemiBold
+                            font.pixelSize: opened.island.metrics.font(14)
+                            font.features: { "tnum": 1 }
+                        }
                     }
                 }
             }

@@ -14,13 +14,16 @@ Item {
     id: part
 
     required property Island island
-    // "privacy", "recording", "keepawake", "music" or "notice"
+    // "privacy", "recording", "keepawake", "music", "phone" or "notice"
     required property string item
     required property bool leading
 
     readonly property real unit: island.metrics.px(20)
     readonly property var firstRow: island.rows.length > 0 ? island.rows[0] : null
     readonly property var media: island.media
+    readonly property var primaryPhone: island.phoneBatteries && island.phoneBatteries.length > 0 ? island.phoneBatteries[0] : null
+    readonly property color phoneAccent: primaryPhone && primaryPhone.charging ? "#7fd99c"
+                                       : (primaryPhone && primaryPhone.percent <= 15 ? "#ff8a8f" : "#ffffff")
     // Plasma's notice (Chips.notice()) while the item is one.
     readonly property var notice: item === "notice" ? island.notice : null
     readonly property color noticeColour: notice ? Chips.NOTICE_COLOURS[notice.tone] || "#ffffff" : "#ffffff"
@@ -72,6 +75,13 @@ Item {
             visible: part.leading && part.item === "keepawake"
             path: Chips.GLYPHS.keepawake
             color: "#ffffff"
+            size: part.island.metrics.px(16)
+        }
+        LineIcon {
+            anchors.centerIn: parent
+            visible: part.leading && part.item === "phone"
+            path: Chips.GLYPHS.phone
+            color: part.phoneAccent
             size: part.island.metrics.px(16)
         }
         // Plasma's notice: the board's glyph for Plasma's icon, else Plasma's icon itself (a
@@ -131,6 +141,24 @@ Item {
                 text: part.item === "recording" ? (part.island.recording ? part.island.recording.time : "")
                     : part.island.leftText(part.island.keepAwakeLeft)
                 color: part.item === "recording" ? part.island.glyphColor("recording") : "#ffffff"
+                font.family: part.island.metrics.displayFamily
+                font.weight: Font.DemiBold
+                font.pixelSize: part.island.metrics.font(13)
+                font.features: { "tnum": 1 }
+            }
+            LineIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: !part.leading && part.item === "phone" && part.primaryPhone !== null && part.primaryPhone.charging === true
+                path: Chips.GLYPHS.bolt
+                color: part.phoneAccent
+                size: part.island.metrics.px(12)
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: !part.leading && part.item === "phone" && part.primaryPhone !== null
+                textFormat: Text.PlainText
+                text: part.primaryPhone ? (part.primaryPhone.percent + "%") : ""
+                color: part.phoneAccent
                 font.family: part.island.metrics.displayFamily
                 font.weight: Font.DemiBold
                 font.pixelSize: part.island.metrics.font(13)

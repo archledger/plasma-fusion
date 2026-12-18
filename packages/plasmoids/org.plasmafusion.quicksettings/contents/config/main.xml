@@ -58,7 +58,7 @@
       <default>tablet</default>
     </entry>
     <entry name="openRequest" type="String">
-      <label>Written by other shell parts through desktop scripting: "MODE:NONCE" or "MODE:NONCE:OUTPUT" with MODE sheet (quick settings), notifications (the list, as the bell), clipboard (the clipboard sheet), plain (strip formatting from the clipboard to plain text without opening the sheet), keepawake (the Keep awake page; the live chips widget), vpn (the VPN and Tailscale exit-node page), accessibility (the Accessibility and Bedside grayscale page), toggle-nightlight (toggle Night Light without opening the sheet), toggle-dnd (toggle Do Not Disturb without opening the sheet), toggle-darkstyle (toggle Dark style without opening the sheet), toggle-keepawake (toggle Keep awake without opening the sheet), toggle-grayscale (toggle Bedside grayscale without opening the sheet), toggle-osk (toggle the on-screen keyboard without opening the sheet), toggle or close. Without OUTPUT only the widget on KWin's active screen acts. "MODE NONCE" is accepted too.</label>
+      <label>Written by other shell parts through desktop scripting: "MODE:NONCE" or "MODE:NONCE:OUTPUT" with MODE sheet (quick settings), notifications (the list, as the bell), clipboard (the clipboard sheet), plain (strip formatting from the clipboard to plain text without opening the sheet), keepawake (the Keep awake page; the live chips widget), vpn (the VPN and Tailscale exit-node page), accessibility (the Accessibility and Bedside grayscale page), presentation (the Presentation Privacy Curtain page), precall (the Pre-Call Check and Kill Switch page), toggle-nightlight (toggle Night Light without opening the sheet), toggle-dnd (toggle Do Not Disturb without opening the sheet), toggle-darkstyle (toggle Dark style without opening the sheet), toggle-keepawake (toggle Keep awake without opening the sheet), toggle-grayscale (toggle Bedside grayscale without opening the sheet), toggle-osk (toggle the on-screen keyboard without opening the sheet), toggle-presentation (toggle Presentation Privacy Curtain without opening the sheet), toggle-killswitch (toggle the global mic and camera kill switch without opening the sheet), toggle or close. Without OUTPUT only the widget on KWin's active screen acts. "MODE NONCE" is accepted too.</label>
       <default></default>
     </entry>
     <entry name="tabletNotifications" type="String">
@@ -94,7 +94,7 @@
       <default></default>
     </entry>
     <entry name="addedTiles" type="StringList">
-      <label>Default-hidden opt-in tiles (Accessibility, On-screen keyboard, or Tablet mode on non-convertibles) that the user explicitly added to the grid in Edit Mode. Shared across every quick settings widget.</label>
+      <label>Default-hidden opt-in tiles (Accessibility, On-screen keyboard, Presentation, Pre-call check, or Tablet mode on non-convertibles) that the user explicitly added to the grid in Edit Mode. Shared across every quick settings widget.</label>
       <default></default>
     </entry>
     <entry name="lockedA2dpDevices" type="String">

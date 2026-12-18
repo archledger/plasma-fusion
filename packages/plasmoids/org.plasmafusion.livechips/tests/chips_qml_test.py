@@ -794,6 +794,9 @@ def main():
 
         # ---- Stage 1 Task 6 luxury motion curves, tabular numerals, and rims across livechips, clockpill, meters, appname, pen
         shell_luxury_checks(stage, root, i18n)
+
+        # ---- Live Chips 2.0 (alwaysShowIsland, mic monitor filter, V4L2 camera, Focus/Close, SSH disconnect, PhoneBattery)
+        livechips_2_checks(stage, root, work, i18n)
         del app
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -1709,6 +1712,646 @@ def shell_luxury_checks(stage, root, i18n):
                 check=False,
             )
             check(proc.returncode == 0, "Island and WorkspaceDots snap synchronously at AnimationDurationFactor=0")
+
+
+FAKE_KDECONNECT_PY = r"""
+import os, sys, dbus, dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+PROPS = "org.freedesktop.DBus.Properties"
+DAEMON = "org.kde.kdeconnect.daemon"
+DEV = "org.kde.kdeconnect.device"
+BAT = "org.kde.kdeconnect.device.battery"
+
+class Daemon(dbus.service.Object):
+    def __init__(self, bus):
+        dbus.service.Object.__init__(self, bus, "/modules/kdeconnect")
+    @dbus.service.method(DAEMON, in_signature="bb", out_signature="as")
+    def devices(self, only_reachable, only_paired):
+        return dbus.Array(["dev_pixel", "dev_work", "dev_desktop"], signature="s")
+
+class Device(dbus.service.Object):
+    def __init__(self, bus, dev_id, name, dev_type):
+        self.props = {"name": dbus.String(name), "type": dbus.String(dev_type)}
+        dbus.service.Object.__init__(self, bus, "/modules/kdeconnect/devices/" + dev_id)
+    @dbus.service.method(PROPS, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, iface):
+        return dbus.Dictionary(self.props if iface == DEV else {}, signature="sv")
+
+class Battery(dbus.service.Object):
+    def __init__(self, bus, dev_id, charge, charging):
+        self.props = {"charge": dbus.Int32(charge), "isCharging": dbus.Boolean(charging)}
+        dbus.service.Object.__init__(self, bus, "/modules/kdeconnect/devices/" + dev_id + "/battery")
+    @dbus.service.method(PROPS, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, iface):
+        return dbus.Dictionary(self.props if iface == BAT else {}, signature="sv")
+
+DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+name = dbus.service.BusName("org.kde.kdeconnect", bus)
+daemon = Daemon(bus)
+objs = [
+    Device(bus, "dev_pixel", "Pixel 8", "phone"),
+    Battery(bus, "dev_pixel", 83, False),
+    Device(bus, "dev_work", "<b>Work Phone</b>", "phone"),
+    Battery(bus, "dev_work", 52, False),
+    Device(bus, "dev_desktop", "Desktop PC", "desktop"),
+    Battery(bus, "dev_desktop", 100, True),
+]
+loop = GLib.MainLoop()
+def on_stdin(fd, cond):
+    if not os.read(fd, 64):
+        loop.quit()
+        return False
+    return True
+GLib.io_add_watch(sys.stdin.fileno(), GLib.IO_IN | GLib.IO_HUP, on_stdin)
+print("ready", flush=True)
+loop.run()
+"""
+
+
+def livechips_2_checks(stage, root, work, i18n):
+    pkg_base = REPO_ROOT / "packages/plasmoids/org.plasmafusion.livechips"
+
+    # 1. alwaysShowIsland gating & zero-collision topOffset in Island.qml + main.qml + config_page_keys_test.py
+    main_src = (pkg_base / "contents/ui/main.qml").read_text(encoding="utf-8")
+    check("readonly property bool islandEnabled: Plasmoid.configuration.barHidden || Plasmoid.configuration.alwaysShowIsland" in main_src,
+          "main.qml defines islandEnabled from barHidden || alwaysShowIsland")
+    check('id: osdSource\n        active: Plasmoid.configuration.barHidden' in main_src,
+          "main.qml keeps osdSource gated strictly on barHidden (no double OSD)")
+    cfg_check = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "packages/common/tests/config_page_keys_test.py"), str(pkg_base)],
+        capture_output=True, text=True, check=False,
+    )
+    check(cfg_check.returncode == 0, "ConfigGeneral.qml passes config_page_keys_test.py (%s)" % cfg_check.stderr.strip())
+
+    always_island_qml = """import QtQuick
+import QtQuick.Window
+import "../code/chips.js" as Chips
+Window {
+    id: host
+    width: 240; height: 80; visible: true
+    property bool barHidden: false
+    property bool alwaysShow: false
+    property real screenTopInset: 34
+    property var content: ({ mode: "compact", items: ["privacy"], dots: ["camera"] })
+    property var rows: [
+        { app: "Firefox", kinds: ["camera"], action: "", microphones: [], session: "", login: "", detail: "",
+          pid: 2048, appId: "org.mozilla.firefox", camera: "USB Camera", canFocus: true, canClose: true },
+        { app: "alice@10.0.0.5", kinds: ["ssh"], action: "disconnect", microphones: [], session: "", login: "41",
+          detail: "sshd · pts/2 · PID 4123", pid: 0, appId: "", camera: "", canFocus: false, canClose: false }
+    ]
+    property var phoneBatteries: [{ name: "<b>Pixel 8</b>", percent: 84, charging: true, source: "solid" }]
+    property var events: []
+    readonly property var window: island
+    FusionMetrics { id: m }
+    Island {
+        id: island
+        metrics: m
+        dark: true
+        barHidden: host.barHidden
+        alwaysShow: host.alwaysShow
+        screenTopInset: host.screenTopInset
+        screenGeometry: Qt.rect(0, 0, 1440, 900)
+        content: host.content
+        rows: host.rows
+        recording: null
+        keepAwakeLeft: null
+        media: null
+        phoneBatteries: host.phoneBatteries
+        onFocusCamera: row => host.events = host.events.concat(["focus:" + row.app])
+        onCloseCamera: row => host.events = host.events.concat(["close:" + row.app])
+        onRowAction: row => host.events = host.events.concat([row.action + ":" + row.login])
+    }
+    function find(item, test) {
+        if (test(item)) return item;
+        for (const child of item.children) {
+            const f = find(child, test);
+            if (f) return f;
+        }
+        return null;
+    }
+    function info() {
+        const frame = island.mainItem, body = frame.children[0];
+        return JSON.stringify({
+            visible: island.visible, mode: island.mode, y: island.y, topOffset: island.topOffset,
+            maxHeight: island.maxHeight, bodyY: island.y + body.y,
+            px6: m.px(6), px40: m.px(40), px24: m.px(24),
+            events: host.events
+        });
+    }
+    function openKind(k) { island.open(k); }
+    function closeIt() { island.close(); }
+    function buttonPos(labelText) {
+        const label = find(island.mainItem, i => i.text === labelText && i.visible && i.width > 0);
+        if (!label) return "";
+        const c = label.mapToItem(island.mainItem, label.width / 2, label.height / 2);
+        return JSON.stringify([Math.round(c.x), Math.round(c.y)]);
+    }
+    function visibleTexts() {
+        const out = [];
+        const walk = it => {
+            if (it && it.text !== undefined && it.visible && String(it.text) !== "") {
+                out.push({ text: String(it.text), plain: it.textFormat === Text.PlainText,
+                           tnum: !!(it.font && it.font.features && it.font.features["tnum"] === 1) });
+            }
+            for (const c of (it && it.children ? it.children : [])) walk(c);
+        };
+        walk(island.mainItem);
+        return JSON.stringify(out);
+    }
+}
+"""
+    p_ai = Path(root) / "contents/ui/always_island_harness.qml"
+    p_ai.write_text(always_island_qml, encoding="utf-8")
+    eng_ai = QQmlApplicationEngine()
+    eng_ai.rootContext().setContextObject(i18n)
+    eng_ai.load(QUrl.fromLocalFile(str(p_ai)))
+    check(bool(eng_ai.rootObjects()), "alwaysShowIsland harness loaded")
+    if eng_ai.rootObjects():
+        ha = eng_ai.rootObjects()[0]
+        def ainfo():
+            return json.loads(QMetaObject.invokeMethod(ha, "info", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        wait(200)
+        st0 = ainfo()
+        check(not st0["visible"], "bar visible and alwaysShow=false: island hidden (%s)" % st0)
+
+        ha.setProperty("alwaysShow", True)
+        wait(500)
+        st1 = ainfo()
+        expected_y = max(4, round(34 + st1["px6"]))
+        check(st1["visible"] and st1["y"] == expected_y and st1["bodyY"] == expected_y,
+              "alwaysShow=true with 34 px top bar inset offsets below bar without collision (%s vs %s)" % (st1["y"], expected_y))
+        check(abs(st1["maxHeight"] - (900 - expected_y - st1["px24"])) <= 1,
+              "maxHeight respects topOffset (%s)" % st1["maxHeight"])
+
+        ha.setProperty("screenTopInset", 0)
+        wait(200)
+        st2 = ainfo()
+        expected_fallback = max(4, round(st2["px40"]))
+        check(st2["y"] == expected_fallback,
+              "alwaysShow=true without inset falls back cleanly to px(40) (%s vs %s)" % (st2["y"], expected_fallback))
+
+        ha.setProperty("content", {"mode": "dots", "items": [], "dots": ["camera"]})
+        wait(300)
+        st3 = ainfo()
+        check(st3["mode"] == "dots" and st3["y"] == 4, "alwaysShow=true in full-screen dots stays at y=4 (%s)" % st3)
+
+        # Interactive Camera Focus/Close & SSH details/Disconnect inside IslandOpened
+        ha.setProperty("screenTopInset", 34)
+        ha.setProperty("content", {"mode": "compact", "items": ["privacy"], "dots": ["camera", "ssh"]})
+        call(ha, "openKind", "privacy")
+        wait(700)
+        win = ha.property("window")
+        texts = json.loads(QMetaObject.invokeMethod(ha, "visibleTexts", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        check(any("sshd · pts/2 · PID 4123" in t["text"] and t["plain"] and t["tnum"] for t in texts),
+              "IslandOpened displays rich SSH detail as plain text with tnum (%s)" % texts)
+        for lbl in ("Focus", "Close", "Disconnect"):
+            pos = QMetaObject.invokeMethod(ha, "buttonPos", Qt.DirectConnection, Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", lbl))
+            check(bool(pos), "IslandOpened shows %s button (%s)" % (lbl, pos))
+            if pos:
+                QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, QPoint(*json.loads(pos)))
+                wait(80)
+        ev = ainfo()["events"]
+        check(ev == ["focus:Firefox", "close:Firefox", "disconnect:41"],
+              "IslandOpened Focus, Close, and Disconnect trigger the right actions (%s)" % ev)
+
+        # Phone battery in Island compact + opened (plain text device name + tnum %)
+        call(ha, "closeIt")
+        wait(300)
+        ha.setProperty("content", {"mode": "compact", "items": ["phone"], "dots": []})
+        wait(400)
+        ctexts = json.loads(QMetaObject.invokeMethod(ha, "visibleTexts", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        check(any(t["text"] == "84%" and t["tnum"] and t["plain"] for t in ctexts),
+              "Island compact phone battery renders tabular 84%% (%s)" % ctexts)
+        call(ha, "openKind", "phone")
+        wait(600)
+        otexts = json.loads(QMetaObject.invokeMethod(ha, "visibleTexts", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        check(any(t["text"] == "<b>Pixel 8</b>" and t["plain"] for t in otexts),
+              "Island opened phone view renders device name as plain text (%s)" % otexts)
+        ha.close()
+        ha.deleteLater()
+        wait(50)
+
+    # 2. Monitor-sink / visualizer mic filter (sources/Microphone.qml with stub plasma-pa models)
+    vol_stubs = Path(work) / "vol_stubs"
+    vol_dir = vol_stubs / "org/kde/plasma/private/volume"
+    vol_dir.mkdir(parents=True, exist_ok=True)
+    (vol_dir / "qmldir").write_text(
+        "module org.kde.plasma.private.volume\n"
+        "singleton VolProbe 1.0 VolProbe.qml\n"
+        "SourceModel 1.0 SourceModel.qml\n"
+        "SourceOutputModel 1.0 SourceOutputModel.qml\n",
+        encoding="utf-8",
+    )
+    (vol_dir / "VolProbe.qml").write_text(
+        "pragma Singleton\nimport QtQuick\nQtObject { property var sources: null; property var outputs: null }\n",
+        encoding="utf-8",
+    )
+    (vol_dir / "SourceModel.qml").write_text(
+        "import QtQuick\nListModel {\n"
+        "    function role(name) { return name === 'Index' ? 1 : name === 'Name' ? 2 : -1; }\n"
+        "    function data(idx, r) {\n"
+        "        const item = get(idx.row);\n"
+        "        if (!item) return undefined;\n"
+        "        return r === 1 ? item.Index : r === 2 ? item.Name : undefined;\n"
+        "    }\n"
+        "    Component.onCompleted: VolProbe.sources = this\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (vol_dir / "SourceOutputModel.qml").write_text(
+        "import QtQuick\nListModel {\n"
+        "    Component.onCompleted: VolProbe.outputs = this\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    mic_harness = """import QtQuick
+import org.kde.plasma.private.volume
+import "contents/ui/sources"
+Item {
+    readonly property string names: JSON.stringify(mic.apps.map(a => a.name))
+    Microphone { id: mic }
+    function seed() {
+        VolProbe.sources.append({ Index: 53, Name: "alsa_input.pci-mic" });
+        VolProbe.outputs.append({ Name: "Zoom", Client: null, VirtualStream: false, DeviceIndex: 53,
+                                  Properties: ({ "media.role": "Communication" }), Muted: false });
+        VolProbe.outputs.append({ Name: "cava", Client: null, VirtualStream: false, DeviceIndex: 52,
+                                  Properties: ({}), Muted: false });
+        VolProbe.outputs.append({ Name: "OBS Desktop", Client: null, VirtualStream: false, DeviceIndex: 53,
+                                  Properties: ({ "stream.capture.sink": "true" }), Muted: false });
+        VolProbe.outputs.append({ Name: "EasyEffects", Client: null, VirtualStream: false, DeviceIndex: 53,
+                                  Properties: ({ "media.role": "DSP" }), Muted: false });
+        VolProbe.outputs.append({ Name: "PeakMeter", Client: null, VirtualStream: true, DeviceIndex: 53,
+                                  Properties: ({}), Muted: false });
+    }
+    function dropSources() { VolProbe.sources.clear(); }
+}
+"""
+    p_mic = Path(root) / "mic_harness.qml"
+    p_mic.write_text(mic_harness, encoding="utf-8")
+    eng_mic = QQmlEngine()
+    eng_mic.addImportPath(str(vol_stubs))
+    c_mic = QQmlComponent(eng_mic, QUrl.fromLocalFile(str(p_mic)))
+    h_mic = c_mic.create()
+    check(h_mic is not None, "Microphone.qml stub harness loaded: %s" % [e.toString() for e in c_mic.errors()])
+    if h_mic is not None:
+        call(h_mic, "seed")
+        wait(100)
+        got = json.loads(h_mic.property("names"))
+        check(got == ["Zoom"], "Microphone.qml filters monitor-sink/cava/DSP/virtual streams and keeps only Zoom (%s)" % got)
+        call(h_mic, "dropSources")
+        wait(100)
+        got2 = json.loads(h_mic.property("names"))
+        check(got2 == [], "Microphone.qml clears apps when SourceModel has no real mics (%s)" % got2)
+        h_mic.deleteLater()
+
+    # 3. V4L2 camera detection + merge + 127 auto-disable (Camera.qml) & SSH Disconnect validation (RemoteLogins.qml)
+    v4l2_work = Path(work) / "pkg_v4l2"
+    shutil.copytree(Path(stage) / PACKAGE, v4l2_work)
+    smart_exec = """import QtQuick
+import org.kde.pipewire.monitor as Monitor
+Item {
+    property int pwRuns: 0
+    property int v4l2Runs: 0
+    property string pwOut: "[]"
+    property string v4l2Out: "[]"
+    property int v4l2Code: 0
+    property var commands: []
+    function run(command, handler) {
+        commands = commands.concat([command]);
+        if (command.indexOf("plasma-fusion-v4l2-readers") >= 0) {
+            v4l2Runs += 1;
+            if (handler) handler(v4l2Code, v4l2Out);
+        } else if (command.indexOf("pw-dump") >= 0) {
+            pwRuns += 1;
+            if (handler) handler(0, pwOut);
+        } else {
+            if (handler) handler(0, "");
+        }
+    }
+    Component.onCompleted: Monitor.Probe.exec = this
+}
+"""
+    (v4l2_work / "contents/ui/sources/Exec.qml").write_text(smart_exec, encoding="utf-8")
+    v4l2_harness = """import QtQuick
+import org.kde.pipewire.monitor as Monitor
+import "contents/ui/sources"
+Item {
+    readonly property bool inUse: cam.inUse
+    readonly property bool v4l2Available: cam.v4l2Available
+    readonly property string apps: JSON.stringify(cam.apps)
+    readonly property string cameras: JSON.stringify(cam.cameras)
+    readonly property string readers: JSON.stringify(cam.readers)
+    readonly property int v4l2Runs: Monitor.Probe.exec ? Monitor.Probe.exec.v4l2Runs : -1
+    Camera { id: cam; refreshInterval: 500; v4l2Interval: 80 }
+    function setV4l2(code, jsonStr) {
+        Monitor.Probe.exec.v4l2Code = code;
+        Monitor.Probe.exec.v4l2Out = jsonStr;
+    }
+    function startPipeWire() {
+        Monitor.Probe.exec.pwOut = JSON.stringify([
+            { id: 30, type: "PipeWire:Interface:Node",
+              info: { props: { "media.class": "Video/Source", "media.role": "Camera", "node.nick": "Integrated Camera" } } },
+            { id: 50, type: "PipeWire:Interface:Node",
+              info: { props: { "media.class": "Stream/Input/Video", "application.name": "Firefox",
+                               "application.process.id": "2048", "pipewire.access.portal.app_id": "org.mozilla.firefox" } } },
+            { id: 60, type: "PipeWire:Interface:Link", info: { "output-node-id": 30, "input-node-id": 50 } }
+        ]);
+        Monitor.Probe.monitor.append({ display: "Integrated Camera", state: Monitor.NodeState.Running });
+        Monitor.Probe.monitor.runningCount = 1;
+    }
+}
+"""
+    p_v4l2 = v4l2_work / "v4l2_harness.qml"
+    p_v4l2.write_text(v4l2_harness, encoding="utf-8")
+    eng_v4 = QQmlEngine()
+    eng_v4.addImportPath(os.path.join(work, "stubs"))
+    c_v4 = QQmlComponent(eng_v4, QUrl.fromLocalFile(str(p_v4l2)))
+    h_v4 = c_v4.create()
+    check(h_v4 is not None, "Camera.qml V4L2 harness loaded: %s" % [e.toString() for e in c_v4.errors()])
+    if h_v4 is not None:
+        call(h_v4, "setV4l2", 0, json.dumps([
+            {"pid": 4242, "app": "ffmpeg", "appId": "", "device": "/dev/video4", "camera": "USB Camera"}
+        ]))
+        wait(200)
+        check(h_v4.property("inUse") and json.loads(h_v4.property("apps")) == ["ffmpeg"]
+              and json.loads(h_v4.property("cameras")) == ["USB Camera"],
+              "Camera.qml detects direct V4L2 reader when PipeWire monitor is idle (%s, %s)" % (h_v4.property("apps"), h_v4.property("cameras")))
+        # Now PipeWire + V4L2 both see Firefox (PID 2048): must deduplicate cleanly
+        call(h_v4, "setV4l2", 0, json.dumps([
+            {"pid": 2048, "app": "firefox", "appId": "org.mozilla.firefox", "device": "/dev/video0", "camera": "Integrated Camera"},
+            {"pid": 4242, "app": "ffmpeg", "appId": "", "device": "/dev/video4", "camera": "USB Camera"},
+        ]))
+        call(h_v4, "startPipeWire")
+        wait(250)
+        check(json.loads(h_v4.property("apps")) == ["Firefox", "ffmpeg"],
+              "Camera.qml merges and deduplicates PipeWire + V4L2 readers (%s)" % h_v4.property("apps"))
+        # Helper returns 127 (not installed): disables V4L2 polling cleanly
+        call(h_v4, "setV4l2", 127, "")
+        wait(200)
+        runs_after_127 = h_v4.property("v4l2Runs")
+        wait(250)
+        check(not h_v4.property("v4l2Available") and h_v4.property("v4l2Runs") == runs_after_127,
+              "Camera.qml disables V4L2 polling on exit code 127 (available=%s, runs=%s->%s)"
+              % (h_v4.property("v4l2Available"), runs_after_127, h_v4.property("v4l2Runs")))
+        h_v4.deleteLater()
+
+    # RemoteLogins.qml disconnectSession validation & loginctl command
+    rl_harness = """import QtQuick
+import org.kde.pipewire.monitor as Monitor
+import "contents/ui/sources"
+Item {
+    RemoteLogins { id: rl }
+    function tryDisconnect(id) { return rl.disconnectSession(id); }
+    function commands() { return JSON.stringify(Monitor.Probe.exec ? Monitor.Probe.exec.commands : []); }
+}
+"""
+    p_rl = v4l2_work / "rl_harness.qml"
+    p_rl.write_text(rl_harness, encoding="utf-8")
+    eng_rl = QQmlEngine()
+    eng_rl.addImportPath(os.path.join(work, "stubs"))
+    c_rl = QQmlComponent(eng_rl, QUrl.fromLocalFile(str(p_rl)))
+    h_rl = c_rl.create()
+    check(h_rl is not None, "RemoteLogins.qml harness loaded: %s" % [e.toString() for e in c_rl.errors()])
+    if h_rl is not None:
+        ok_valid = QMetaObject.invokeMethod(h_rl, "tryDisconnect", Qt.DirectConnection, Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", "41"))
+        ok_bad = QMetaObject.invokeMethod(h_rl, "tryDisconnect", Qt.DirectConnection, Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", "41; rm -rf /"))
+        ok_empty = QMetaObject.invokeMethod(h_rl, "tryDisconnect", Qt.DirectConnection, Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", ""))
+        cmds = json.loads(QMetaObject.invokeMethod(h_rl, "commands", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        check(ok_valid is True and ok_bad is False and ok_empty is False and cmds == ["loginctl terminate-session -- 41"],
+              "RemoteLogins.disconnectSession validates ID strictly and runs loginctl terminate-session -- <id> (%s)" % cmds)
+        h_rl.deleteLater()
+
+    # 4. InUsePanel interactive Focus/Close, SSH rich detail/Disconnect, and PhoneBattery chip/panel plain text
+    panel_ui_harness = """import QtQuick
+import QtQuick.Layouts
+import QtQuick.Window
+Window {
+    id: host
+    width: 720; height: 500; visible: true
+    property var events: []
+    property var phones: [{ name: "<b>Pixel 8</b>", percent: 84, charging: true, source: "solid" }]
+    FusionMetrics { id: m }
+    RowLayout {
+        InUsePanel {
+            id: panel
+            metrics: m; dark: true
+            microphoneApps: []
+            cameraApps: [
+                { name: "Firefox", pid: 2048, appId: "org.mozilla.firefox", camera: "USB Camera", source: "v4l2", canFocus: true, canClose: true },
+                { name: "ffmpeg", pid: 4242, appId: "", camera: "USB Camera", source: "v4l2", canFocus: false, canClose: false }
+            ]
+            cameraNames: []; cameraInUse: true
+            portalSessions: []
+            logins: [
+                { id: "41", user: "alice", host: "10.0.0.5", service: "sshd", tty: "pts/2", type: "tty", leader: 4123, ssh: true, since: 1700000000000 },
+                { id: "bad;id", user: "mallory", host: "10.0.0.9", service: "sshd", tty: "", type: "", leader: 0, ssh: true, since: 1700000000000 }
+            ]
+            phoneBatteries: host.phones
+            onFocusCamera: r => host.events = host.events.concat(["focus:" + r.name])
+            onCloseCamera: r => host.events = host.events.concat(["close:" + r.name])
+            onDisconnectSession: id => host.events = host.events.concat(["disconnect:" + id])
+        }
+        ChipRow {
+            id: chips
+            metrics: m; dark: true
+            capsule: ({ kinds: [], tintKind: "" })
+            recording: null
+            keepAwakeOn: false
+            keepAwakeLeft: ({ hours: 0, minutes: 0, total: 0 })
+            phoneBatteries: host.phones
+            panelOpen: false
+            onPhoneClicked: host.events = host.events.concat(["phoneClick"])
+        }
+    }
+    function find(item, test) {
+        if (test(item)) return item;
+        for (const c of item.children) {
+            const f = find(c, test);
+            if (f) return f;
+        }
+        return null;
+    }
+    function clickButton(labelText) {
+        const lbl = find(panel, i => i.text === labelText && i.visible && i.width > 0);
+        if (!lbl) return "";
+        const pt = lbl.mapToItem(host.contentItem, lbl.width / 2, lbl.height / 2);
+        return JSON.stringify([Math.round(pt.x), Math.round(pt.y)]);
+    }
+    function phoneChipInfo() {
+        const t = find(chips.phoneItem, i => i.text === "84%" && i.visible);
+        return JSON.stringify({
+            visible: chips.phoneItem.visible,
+            hasPct: t !== null,
+            tnum: !!(t && t.font && t.font.features && t.font.features["tnum"] === 1),
+            a11y: chips.phoneItem.Accessible.name
+        });
+    }
+    function panelTexts() {
+        const out = [];
+        const walk = it => {
+            if (it && it.text !== undefined && it.visible && String(it.text) !== "") {
+                out.push({ text: String(it.text), plain: it.textFormat === Text.PlainText,
+                           tnum: !!(it.font && it.font.features && it.font.features["tnum"] === 1) });
+            }
+            for (const c of (it && it.children ? it.children : [])) walk(c);
+        };
+        walk(panel);
+        return JSON.stringify(out);
+    }
+    function buttonCount(labelText) {
+        let count = 0;
+        const walk = it => {
+            if (it && it.text === labelText && it.visible && it.width > 0) count += 1;
+            for (const c of (it && it.children ? it.children : [])) walk(c);
+        };
+        walk(panel);
+        return count;
+    }
+    function getEvents() { return JSON.stringify(host.events); }
+}
+"""
+    p_panel = Path(root) / "contents/ui/panel_2_harness.qml"
+    p_panel.write_text(panel_ui_harness, encoding="utf-8")
+    eng_pu = QQmlApplicationEngine()
+    eng_pu.rootContext().setContextObject(i18n)
+    eng_pu.load(QUrl.fromLocalFile(str(p_panel)))
+    check(bool(eng_pu.rootObjects()), "InUsePanel + ChipRow Live Chips 2.0 harness loaded")
+    if eng_pu.rootObjects():
+        hp = eng_pu.rootObjects()[0]
+        wait(150)
+        pinfo = json.loads(QMetaObject.invokeMethod(hp, "phoneChipInfo", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        check(pinfo["visible"] and pinfo["hasPct"] and pinfo["tnum"],
+              "ChipRow renders phone battery chip with tabular 84%% (%s)" % pinfo)
+        ptexts = json.loads(QMetaObject.invokeMethod(hp, "panelTexts", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        check(any(t["text"] == "<b>Pixel 8</b>" and t["plain"] for t in ptexts),
+              "InUsePanel renders paired phone name as plain text (%s)" % ptexts)
+        check(any("sshd · pts/2 · PID 4123" in t["text"] and t["plain"] and t["tnum"] for t in ptexts),
+              "InUsePanel renders SSH detail as plain text with tabular numerals (%s)" % ptexts)
+        check(QMetaObject.invokeMethod(hp, "buttonCount", Qt.DirectConnection, Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", "Focus")) == 1
+              and QMetaObject.invokeMethod(hp, "buttonCount", Qt.DirectConnection, Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", "Close")) == 1
+              and QMetaObject.invokeMethod(hp, "buttonCount", Qt.DirectConnection, Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", "Disconnect")) == 1,
+              "InUsePanel shows Focus/Close only on windowed camera app and Disconnect only on valid SSH session ID")
+        for lbl in ("Focus", "Close", "Disconnect"):
+            pos = QMetaObject.invokeMethod(hp, "clickButton", Qt.DirectConnection, Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", lbl))
+            if pos:
+                QTest.mouseClick(hp, Qt.LeftButton, Qt.NoModifier, QPoint(*json.loads(pos)))
+                wait(50)
+        evs = json.loads(QMetaObject.invokeMethod(hp, "getEvents", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        check(evs == ["focus:Firefox", "close:Firefox", "disconnect:41"],
+              "InUsePanel Focus, Close, and Disconnect signals fire accurately (%s)" % evs)
+        hp.setProperty("phones", [])
+        wait(100)
+        pinfo_empty = json.loads(QMetaObject.invokeMethod(hp, "phoneChipInfo", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
+        check(not pinfo_empty["visible"], "ChipRow hides phone chip cleanly when no paired phone reports battery")
+        hp.close()
+        hp.deleteLater()
+        wait(50)
+
+    # 5. PhoneBattery.qml: ZERO kdeconnectd activation + BatteryControlModel primary + passive KDE Connect fallback & dedup
+    bat_stubs = Path(work) / "bat_stubs"
+    bat_dir = bat_stubs / "org/kde/plasma/private/battery"
+    bat_dir.mkdir(parents=True, exist_ok=True)
+    (bat_dir / "qmldir").write_text(
+        "module org.kde.plasma.private.battery\n"
+        "singleton BatProbe 1.0 BatProbe.qml\n"
+        "BatteryControlModel 1.0 BatteryControlModel.qml\n",
+        encoding="utf-8",
+    )
+    (bat_dir / "BatProbe.qml").write_text(
+        "pragma Singleton\nimport QtQuick\nQtObject { property var model: null }\n",
+        encoding="utf-8",
+    )
+    (bat_dir / "BatteryControlModel.qml").write_text(
+        "import QtQuick\nListModel {\n"
+        "    enum BatteryRoles {\n"
+        "        PrettyName = 0,\n"
+        "        Percent = 257,\n"
+        "        IsPowerSupply = 261,\n"
+        "        ChargeState = 262,\n"
+        "        Type = 263\n"
+        "    }\n"
+        "    enum ChargeStateEnum {\n"
+        "        NoCharge = 0,\n"
+        "        Charging = 1,\n"
+        "        Discharging = 2,\n"
+        "        FullyCharged = 3\n"
+        "    }\n"
+        "    function data(idx, r) {\n"
+        "        const item = get(idx.row);\n"
+        "        if (!item) return undefined;\n"
+        "        if (r === 0) return item.PrettyName;\n"
+        "        if (r === 257) return item.Percent;\n"
+        "        if (r === 261) return item.IsPowerSupply;\n"
+        "        if (r === 262) return item.ChargeState;\n"
+        "        if (r === 263) return item.Type;\n"
+        "        return undefined;\n"
+        "    }\n"
+        "    Component.onCompleted: BatProbe.model = this\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    pb_harness = """import QtQuick
+import org.kde.plasma.private.battery
+import "contents/ui/sources"
+Item {
+    readonly property string devices: JSON.stringify(pb.devices)
+    readonly property bool kcRegistered: pb.kdeConnectRegistered
+    readonly property int kcCalls: pb.kdeConnectCallCount
+    PhoneBattery { id: pb }
+    function addNonPhone() {
+        BatProbe.model.append({ PrettyName: "Internal Battery", Percent: 90, IsPowerSupply: true, ChargeState: 2, Type: "Battery" });
+        BatProbe.model.append({ PrettyName: "MX Master", Percent: 60, IsPowerSupply: false, ChargeState: 2, Type: "Mouse" });
+    }
+    function addSolidPhone() {
+        BatProbe.model.append({ PrettyName: "Pixel 8", Percent: 84, IsPowerSupply: false, ChargeState: 1, Type: "Phone" });
+    }
+}
+"""
+    p_pb = Path(root) / "phone_battery_harness.qml"
+    p_pb.write_text(pb_harness, encoding="utf-8")
+    eng_pb = QQmlEngine()
+    eng_pb.addImportPath(str(bat_stubs))
+    c_pb = QQmlComponent(eng_pb, QUrl.fromLocalFile(str(p_pb)))
+    h_pb = c_pb.create()
+    check(h_pb is not None, "PhoneBattery.qml harness loaded: %s" % [e.toString() for e in c_pb.errors()])
+    if h_pb is not None:
+        call(h_pb, "addNonPhone")
+        wait(200)
+        check(json.loads(h_pb.property("devices")) == [] and not h_pb.property("kcRegistered") and h_pb.property("kcCalls") == 0,
+              "PhoneBattery ignores laptop/mouse batteries and makes ZERO kdeconnectd D-Bus calls when unregistered (calls=%s)"
+              % h_pb.property("kcCalls"))
+        call(h_pb, "addSolidPhone")
+        wait(150)
+        devs_solid = json.loads(h_pb.property("devices"))
+        check(devs_solid == [{"name": "Pixel 8", "percent": 84, "charging": True, "source": "solid"}]
+              and h_pb.property("kcCalls") == 0,
+              "PhoneBattery reads Solid Phone battery with zero kdeconnectd activation (%s)" % devs_solid)
+
+        # Register fake org.kde.kdeconnect on private session bus: passive fallback kicks in and deduplicates Pixel 8!
+        kc_proc = subprocess.Popen(
+            [sys.executable, "-c", FAKE_KDECONNECT_PY],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+        )
+        try:
+            ready_line = kc_proc.stdout.readline().strip()
+            check(ready_line == "ready", "fake org.kde.kdeconnect started on private bus (%r)" % ready_line)
+            check(until(lambda: len(json.loads(h_pb.property("devices"))) == 2, ms=3000),
+                  "PhoneBattery passively discovers KDE Connect phone when registered (%s)" % h_pb.property("devices"))
+            devs_merged = json.loads(h_pb.property("devices"))
+            check(devs_merged == [
+                {"name": "Pixel 8", "percent": 84, "charging": True, "source": "solid"},
+                {"name": "<b>Work Phone</b>", "percent": 52, "charging": False, "source": "kdeconnect"},
+            ], "PhoneBattery deduplicates Pixel 8 (Solid wins), includes Work Phone, excludes Desktop PC (%s)" % devs_merged)
+        finally:
+            kc_proc.stdin.close()
+            kc_proc.wait(timeout=5)
+        check(until(lambda: json.loads(h_pb.property("devices")) == [
+            {"name": "Pixel 8", "percent": 84, "charging": True, "source": "solid"}
+        ], ms=3000), "PhoneBattery clears KDE Connect devices when org.kde.kdeconnect unregisters (%s)" % h_pb.property("devices"))
+        h_pb.deleteLater()
 
 
 if __name__ == "__main__":

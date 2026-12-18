@@ -276,6 +276,8 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/ui/BluetoothPage.qml     Bluetooth drill-down (with inline codec badge and A2DP profile lock)
   contents/ui/VpnPage.qml           VPN, WireGuard and Tailscale exit-node drill-down
   contents/ui/AccessibilityPage.qml Accessibility and Bedside grayscale drill-down
+  contents/ui/PreCallPage.qml       Pre-Call Check and Global Mic & Camera Kill Switch drill-down
+  contents/ui/PresentationPage.qml  Presentation Privacy Curtain master toggle and subsystem controls
   contents/ui/AudioPage.qml         output and input device chooser, each device's ports and profiles menu
   contents/ui/DisplayPage.qml       brightness of every display and the keyboard backlight
   contents/ui/NotificationEntry.qml one row of the history: an app's group header or a card,
@@ -296,6 +298,8 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/code/battery.js          UPower system-battery filtering, live wattage, design-weighted health and charge cycles (tests/battery.test.js)
   contents/code/tailscale.js        Tailscale local status JSON parsing and exit-node validation (tests/tailscale.test.js)
   contents/code/accessibility.js    KWin Bedside grayscale, High contrast, Reduce motion and Large text planners (tests/accessibility.test.js)
+  contents/code/precall.js          Pre-Call Check device filtering, peak-meter scaling and kill-switch state (tests/precall.test.js)
+  contents/code/presentation.js     Presentation Privacy Curtain helper argv/JSON parsing and subsystem summaries (tests/presentation.test.js)
   contents/ui/NotificationCard.qml  one notification
   contents/ui/NotificationThumbnail.qml, NotificationPreview.qml
                                     a linked file's preview (KIO's, through the stock applet's
@@ -317,6 +321,8 @@ packages/plasmoids/org.plasmafusion.quicksettings/
                                     BluetoothAudio (PipeWire/PulseAudio A2DP lock and codec readout),
                                     Tailscale (local tailscale status --json exit-node selector),
                                     Accessibility (Bedside grayscale, High contrast, Reduce motion, Large text),
+                                    PreCallSources (plasma-pa VolumeMonitor, kpipewire camera list, camera kill-switch bridge),
+                                    PreCallCameraPreview (explicit opt-in PipeWireSourceItem camera preview, Loader-gated),
                                     Session, Exec,
                                     Clipboard (Plasma's clipboard module: Klipper's history),
                                     TabletPolicy (keyboard policy, on-screen keyboard, rotation lock,
@@ -429,13 +435,13 @@ Widget options (`[General]` of the widget, `contents/config/main.xml`, also in i
 | `popupWidth` | 356 | desktop pop-up width in px (356–560, scaled with text and capped to the screen width; tablet posture keeps 400 px landscape / `min(W - 32, 560)` portrait; shared across all screens' bars; `contents/code/sheet.js`, `tests/sheet.test.js`) |
 | `startPage` | main | page shown on open: `main`, `wifi`, `bluetooth`, `audio` (settings page: "Page shown when opened") |
 | `keyboardPolicy` | tablet | on-screen keyboard (kwinrc `[Wayland] InputMethod`): `tablet` (tablet posture only; the process stops on the laptop), `touch` (always, KWin shows it on a touch), `never` (settings page: "On-screen keyboard") |
-| `tileOrder` | (empty) | StringList: the tiles in the user's order (ids in `contents/code/tiles.js`: `wifi`, `bluetooth`, `nightlight`, `dnd`, `power`, `darkstyle`, `keepawake`, `airplane`, `vpn`, `devices`, `hotspot`, `chargelimit`, `tabletmode`, `accessibility`, `osk`); empty: the default order (section "Editable tiles") |
+| `tileOrder` | (empty) | StringList: the tiles in the user's order (ids in `contents/code/tiles.js`: `wifi`, `bluetooth`, `nightlight`, `dnd`, `power`, `darkstyle`, `keepawake`, `airplane`, `vpn`, `devices`, `hotspot`, `chargelimit`, `tabletmode`, `accessibility`, `osk`, `presentation`, `precall`); empty: the default order (section "Editable tiles") |
 | `hiddenTiles` | (empty) | StringList: the tiles taken out of the grid; a conditional tile listed here never shows |
 | `addedTiles` | (empty) | StringList: default-hidden opt-in tiles (`accessibility`, `osk`, or `tabletmode` on non-convertibles) explicitly added by the user in Edit Mode (shared across every bar) |
 | `lockedA2dpDevices` | "" | JSON array of up to 32 normalized Bluetooth MAC addresses locked to high-quality A2DP audio output (`contents/code/bluetooth-audio.js`, shared across every bar) |
 | `lastVpnConnection` | "" | NetworkManager connection path of the last VPN or WireGuard profile activated from Quick Settings, used by the VPN tile quick-toggle (shared across every bar) |
 | `clipboardSnippets` | "" | local reusable clipboard snippets as bounded JSON (`contents/code/snippets.js`, max 200 items; shared across every screen's bar via `sharedKeys` and preserved by `ConfigGeneral.qml`) |
-| `openRequest` | "" | written by other shell parts: `MODE:NONCE[:OUTPUT]` with `sheet`, `notifications`, `toggle`, `close`, `clipboard` (the clipboard sheet, or closed when it is open: Meta+V), `plain` (strip formatting from the active Wayland clipboard via `plasma-fusion-clipboard-plain` and Klipper `setClipboardContents` without opening the sheet), `keepawake` (the Keep awake page, opened on its own: the live chips' Keep awake chip, with this widget's output), `vpn` (the VPN and Tailscale exit-node page), `accessibility` (the Accessibility and Bedside grayscale page), `toggle-nightlight` (`Backend.night.toggle()`), `toggle-dnd` (`Backend.dnd.toggle()`), `toggle-darkstyle` (`Backend.darkStyle.toggle()`), `toggle-keepawake` (`Backend.keepAwake.toggle()`), `toggle-grayscale` (`Backend.accessibility.toggle()`) and `toggle-osk` (`Backend.osk.toggle()`) (direct OS toggles that act without opening the sheet, usable before the sheet has been opened because `Backend.qml` creates those facades unconditionally); without OUTPUT only the widget on KWin's active screen acts, and only the leader when KWin does not answer or names no output (0.5.0; before, every widget did: the sheet opened on every screen); a widget that does not know its bar's output from the bar's screen geometry yet (its name is then the window's guess, which can name another screen) keeps a request that names an output until it does, 2 s at most, and then decides on the guess, where it decided at once and the request was lost (`MODE NONCE` accepted too; `contents/code/requests.js`, `tests/requests.test.js`, `tests/pages_test.py`) |
+| `openRequest` | "" | written by other shell parts: `MODE:NONCE[:OUTPUT]` with `sheet`, `notifications`, `toggle`, `close`, `clipboard` (the clipboard sheet, or closed when it is open: Meta+V), `plain` (strip formatting from the active Wayland clipboard via `plasma-fusion-clipboard-plain` and Klipper `setClipboardContents` without opening the sheet), `keepawake` (the Keep awake page, opened on its own: the live chips' Keep awake chip, with this widget's output), `vpn` (the VPN and Tailscale exit-node page), `accessibility` (the Accessibility and Bedside grayscale page), `presentation` (the Presentation Privacy Curtain page), `precall` (the Pre-Call Check and Mic & Camera Kill Switch page), `toggle-nightlight` (`Backend.night.toggle()`), `toggle-dnd` (`Backend.dnd.toggle()`), `toggle-darkstyle` (`Backend.darkStyle.toggle()`), `toggle-keepawake` (`Backend.keepAwake.toggle()`), `toggle-grayscale` (`Backend.accessibility.toggle()`), `toggle-osk` (`Backend.osk.toggle()`), `toggle-presentation` (`Backend.togglePresentation()`), and `toggle-killswitch` (`Backend.toggleKillSwitch()`) (direct OS toggles that act without opening the sheet, usable before the sheet has been opened because `Backend.qml` creates those facades unconditionally); without OUTPUT only the widget on KWin's active screen acts, and only the leader when KWin does not answer or names no output (0.5.0; before, every widget did: the sheet opened on every screen); a widget that does not know its bar's output from the bar's screen geometry yet (its name is then the window's guess, which can name another screen) keeps a request that names an output until it does, 2 s at most, and then decides on the guess, where it decided at once and the request was lost (`MODE NONCE` accepted too; `contents/code/requests.js`, `tests/requests.test.js`, `tests/pages_test.py`) |
 | `glass` | `full` | written by the settings module and the power service (`full`, `reduced`, `solid`); `solid` draws only the tint behind the Notification Centre (no wallpaper picture) |
 | `debugAction` | "" | testing only: `dump:TAG` logs the sheet geometry and scrolling, every visible target with its centre and size, the history's count and unread count, the output (with "(guess)" while it is not known from the bar's geometry), the tablet policy state, the sheet's window against its content (`frame`: window, padding, the content's place, size and wanted size) and, on the clipboard sheet, its mode, entries shown, stars, current row and search; `keepawake:SECONDS` starts a timed Keep awake that ends after SECONDS (the sheet offers hours) |
 | `lightLookAndFeel` / `darkLookAndFeel` | `org.plasmafusion.light.desktop` / `org.plasmafusion.dark.desktop` | Dark style fallback targets |
@@ -1825,3 +1831,59 @@ reduced motion synchronous:
 Verification: `tests/luxury_motion_test.py` (120 Factor=1 checks and 115 Factor=0 checks, 0
 warnings) and extended `tests/pages_test.py` (57 checks, including `DisplayPage` touch targets and
 tabular numerals).
+
+## Global Mic & Camera Kill Switch, Pre-Call Check, and Presentation Privacy Curtain
+
+Two opt-in privacy tiles—**`precall`** (*Mic & Camera*) and **`presentation`** (*Presentation*)—sit
+in `DEFAULT_HIDDEN` (`contents/code/tiles.js`, preserving the default `356 px` Quick Settings popup
+height) so users can enable them in Edit Mode, open their drill-down pages directly via `openRequest`
+(`precall` / `presentation`), or bind the unbound KWin global shortcuts registered in
+`plasmafusion-snap` (`Plasma Fusion: Toggle Mic and Camera Kill Switch` and
+`Plasma Fusion: Toggle Presentation Mode` -> `toggle-killswitch` / `toggle-presentation`). Neither
+adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execService`.
+
+### Global Mic & Camera Kill Switch and Pre-Call Check (`PreCallPage.qml`, `plasma-fusion-camera-kill`)
+
+- **Live Pre-Call Check (`services/PreCallSources.qml`, `services/PreCallCameraPreview.qml`):**
+  lists non-monitor microphones (with default-source switching and a live peak meter that binds
+  `plasma-pa`'s `VolumeMonitor` strictly while `PreCallPage` is visible) and detected PipeWire
+  cameras (`kpipewire`). The camera preview **never auto-starts** on page open or hover: it sits
+  inside an opt-in `Loader` gated by an explicit **Test camera** button and immediately resets and
+  unloads when the page closes or whenever the camera kill switch activates.
+- **Zero-root kill switch (`packages/privacy-killswitch/plasma-fusion-camera-kill`):** muting
+  microphones remembers which sources were previously unmuted so disabling the switch restores only
+  those microphones; disabling cameras writes an atomic `0600` WirePlumber 0.5 user drop-in at
+  `${XDG_CONFIG_HOME:-~/.config}/wireplumber/wireplumber.conf.d/99-plasmafusion-camera-kill.conf`
+  (`O_NOFOLLOW`, marker-verified before removal) setting `node.disabled = true` on `~v4l2_input.*`
+  and `~libcamera_input.*`, disconnects active PipeWire camera links via `pw-link -d`, and restarts
+  the user `wireplumber` service.
+- **Honest privacy scope:** this is a zero-root software kill switch covering PipeWire/WirePlumber
+  and XDG portal camera streams. It does **not** unload kernel UVC modules, block processes that open
+  `/dev/video*` directly outside PipeWire, or override a laptop's hardware privacy shutter or LED;
+  physical shutters and hardware camera LEDs remain authoritative.
+
+### Presentation Privacy Curtain (`PresentationPage.qml`, `plasma-fusion-presentation`)
+
+- **Five reversible privacy controls (`packages/presentation/plasma-fusion-presentation`):**
+  persists an atomic `0600` (`O_NOFOLLOW`) restoration snapshot to
+  `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-presentation-state.json` before mutating any session
+  setting so exit cleanly restores state even after a crash or shell restart:
+  1. **Strict Do Not Disturb** (`plasmanotifyrc` `CriticalInDndMode=false` + `DoNotDisturb Until`).
+  2. **Zero-position-loss desktop icon hiding** (`org.plasmafusion.desktop`
+     `[General] presentationHideIcons`, transient and excluded from layout exports via `SKIP` /
+     `LAYOUT_SKIP` / `reservedKeys`): hides icons, disables drop/selection/rename interaction, and
+     leaves `folderViewLayer.active` and `Plasmoid.configuration.positions` completely untouched.
+  3. **Persistent app-class screencast exclusion** (`plasmafusion-presentation` KWin script):
+     enables `kwinrc [Plugins] plasmafusion-presentationEnabled=true` and
+     `[Script-plasmafusion-presentation] Active=true`, calls `org.kde.KWin.reconfigure()` (verifying
+     `isScriptLoaded` and restoring the prior `[Plugins]` key + `Active` on exit), marks windows
+     matching configured app classes with `excludeFromCapture = true`, and restores only
+     script-owned windows on exit or unload.
+  4. **Temporary `Presentation` virtual desktop** and ScreenCast portal virtual-screen probe
+     (`AvailableSourceTypes` bit 4).
+  5. **Pointer spotlight & click ripples** (`trackmouse` / `mouseclick`), automatically skipped when
+     Reduced Motion (`kdeglobals [KDE] AnimationDurationFactor == 0`) is enabled.
+- **Honest capture-exclusion caveat:** on stock KWin 6.8.4, `excludeFromCapture` hides matching
+  windows from full-screen, region, and screenshot captures; single-window screencasting of an
+  explicitly selected window still depends on compositor enforcement in the opt-in full profile's
+  `archledger/kwin` `v6.8.4-pf2`.

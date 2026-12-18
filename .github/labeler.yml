@@ -25,7 +25,7 @@ boot:
       - any-glob-to-any-file: ["generators/plymouth/**", "packages/plymouth/**", "tools/system/plymouth-*"]
 system:
   - changed-files:
-      - any-glob-to-any-file: ["tools/system/**", "tools/device/**", "tools/plasma-fusion/**", "tools/pen/**", "tools/build.sh", "tools/build.d/**", "tools/build-lib/**", "packages/power/**", "packages/powerfx/**", "packages/keyboard/**", "packages/compat/**", "packages/config-write/**", "packages/portal-login/**", "packages/clipboard-plain/**", "packages/gpu-launch/**", "packages/dragshelf/**"]
+      - any-glob-to-any-file: ["tools/system/**", "tools/device/**", "tools/plasma-fusion/**", "tools/pen/**", "tools/build.sh", "tools/build.d/**", "tools/build-lib/**", "packages/power/**", "packages/powerfx/**", "packages/keyboard/**", "packages/compat/**", "packages/config-write/**", "packages/portal-login/**", "packages/clipboard-plain/**", "packages/gpu-launch/**", "packages/dragshelf/**", "packages/livechips-v4l2/**", "packages/privacy-killswitch/**", "packages/presentation/**"]
 packaging:
   - changed-files:
       - any-glob-to-any-file: ["packaging/**", "**/*.spec", "scripts/**", "flake.nix", "flake.lock", ".packit.yaml", "VERSION"]

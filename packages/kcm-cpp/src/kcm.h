@@ -63,6 +63,7 @@ class QProcess;
       Top bar         panel opacity adaptive (solid next to windows) or translucent, kept in
                       plasmafusionrc [TopBar] SolidNextToWindows for opaque (Reduced) bars;
                       [TopBar] EveryScreen with a top bar on every screen (ensure-topbars.js);
+                      the live-chips widgets' [General] alwaysShowIsland (Live Activity pill);
                       the quick-settings widgets' [General] popupWidth (356–560 px in desktop
                       posture, with sharedRevision bumped across every top bar).
       Dock            plasmafusionrc [Dock] EveryScreen: a dock on every screen (ensure-topbars.js
@@ -116,6 +117,7 @@ class PlasmaFusionKcm : public KQuickManagedConfigModule
     Q_PROPERTY(bool topBarAvailable READ topBarAvailable NOTIFY shellStateChanged)
     // A Fusion top bar the auto-hide applies to: the app name, the clock pill or quick settings.
     Q_PROPERTY(bool topBarHidingAvailable READ topBarHidingAvailable NOTIFY shellStateChanged)
+    Q_PROPERTY(bool liveChipsAvailable READ liveChipsAvailable NOTIFY shellStateChanged)
     Q_PROPERTY(bool quickSettingsAvailable READ quickSettingsAvailable NOTIFY shellStateChanged)
     // A Plasma Fusion launcher widget is in a panel (it is hidden next to the Fusion dock).
     Q_PROPERTY(bool launcherAvailable READ launcherAvailable NOTIFY shellStateChanged)
@@ -146,6 +148,7 @@ class PlasmaFusionKcm : public KQuickManagedConfigModule
     Q_PROPERTY(bool groupWindows READ groupWindows WRITE setGroupWindows NOTIFY stateChanged)
     Q_PROPERTY(bool solidTopBar READ solidTopBar WRITE setSolidTopBar NOTIFY stateChanged)
     Q_PROPERTY(bool topBarAutoHide READ topBarAutoHide WRITE setTopBarAutoHide NOTIFY stateChanged)
+    Q_PROPERTY(bool alwaysShowIsland READ alwaysShowIsland WRITE setAlwaysShowIsland NOTIFY stateChanged)
     Q_PROPERTY(bool systemMeters READ systemMeters WRITE setSystemMeters NOTIFY stateChanged)
     Q_PROPERTY(bool everyScreen READ everyScreen WRITE setEveryScreen NOTIFY stateChanged)
     Q_PROPERTY(bool everyDock READ everyDock WRITE setEveryDock NOTIFY stateChanged)
@@ -286,6 +289,7 @@ public:
     bool dockAvailable() const;
     bool topBarAvailable() const;
     bool topBarHidingAvailable() const;
+    bool liveChipsAvailable() const;
     bool metersAvailable() const;
     bool quickSettingsAvailable() const;
     bool launcherAvailable() const;
@@ -326,6 +330,8 @@ public:
     void setSolidTopBar(bool value);
     bool topBarAutoHide() const;
     void setTopBarAutoHide(bool value);
+    bool alwaysShowIsland() const;
+    void setAlwaysShowIsland(bool value);
     bool systemMeters() const;
     void setSystemMeters(bool value);
     bool everyScreen() const;
@@ -494,6 +500,8 @@ private:
         bool solidTopBar = true;
         // The top bars hide until the pointer touches the top of the screen (board Island.dc.html).
         bool topBarAutoHide = false;
+        // Opt-in Live Activity pill centered below the visible top bar (org.plasmafusion.livechips).
+        bool alwaysShowIsland = false;
         // Off by default: the meters are in no layout.
         bool systemMeters = false;
         bool desktopIcons = true;
@@ -638,6 +646,7 @@ private:
     bool m_dockAvailable = false;
     bool m_topBarAvailable = false;
     bool m_topBarHidingAvailable = false;
+    bool m_liveChipsAvailable = false;
     bool m_metersAvailable = false;
     bool m_quickSettingsAvailable = false;
     bool m_launcherAvailable = false;

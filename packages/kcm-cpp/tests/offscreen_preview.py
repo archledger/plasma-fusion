@@ -119,13 +119,14 @@ def main():
     state = {"style": 1, "accentMode": 0, "accentColor": "#00000000", "buttonStyle": 0,
              "systemMeters": False, "metersAvailable": True,
              "magnify": True, "globalMenu": True, "hotCorner": False, "shellLoading": False, "shellRunning": True,
-             "dockAvailable": True, "topBarAvailable": True, "topBarHidingAvailable": True, "decorationInstalled": False,
+             "dockAvailable": True, "topBarAvailable": True, "topBarHidingAvailable": True, "liveChipsAvailable": True, "decorationInstalled": False,
              "fusionDecoration": False,
              "errorText": "", "infoText": "",
              "snapTrigger": 0, "keepAboveBorder": True, "tilingShortcutPreset": 0, "dynamicTilingAvailable": True, "tilingShortcutNote": "",
              "glass": 0, "highContrast": False, "reduceMotion": False, "magnifiedSize": 62, "dockSize": 1,
              "dockPosition": 0, "groupWindows": True,
-             "solidTopBar": True, "topBarAutoHide": False, "everyScreen": True, "everyDock": False, "desktopIcons": True, "iconSize": 2, "dndBehavior": 0,
+             "solidTopBar": True, "topBarAutoHide": False, "alwaysShowIsland": False, "everyScreen": True,
+             "everyDock": False, "desktopIcons": True, "iconSize": 2, "dndBehavior": 0,
              "lighterOnCritical": True, "tabletMode": 0, "tabletApps": 0, "tabletDock": 0, "keyboardPolicy": 0,
              "quickSettingsWidth": 356,
              "edgeLeft": False, "edgeRight": False, "homeIndicator": True,
@@ -177,6 +178,7 @@ def main():
         dockAvailable = Property(bool, _get("dockAvailable"), notify=changed)
         topBarAvailable = Property(bool, _get("topBarAvailable"), notify=changed)
         topBarHidingAvailable = Property(bool, _get("topBarHidingAvailable"), notify=changed)
+        liveChipsAvailable = Property(bool, _get("liveChipsAvailable"), notify=changed)
         decorationInstalled = Property(bool, _get("decorationInstalled"), notify=changed)
         fusionDecoration = Property(bool, _get("fusionDecoration"), notify=changed)
         errorText = Property(str, _get("errorText"), notify=changed)
@@ -199,6 +201,7 @@ def main():
         groupWindows = Property(bool, _get("groupWindows"), _set("groupWindows"), notify=changed)
         solidTopBar = Property(bool, _get("solidTopBar"), _set("solidTopBar"), notify=changed)
         topBarAutoHide = Property(bool, _get("topBarAutoHide"), _set("topBarAutoHide"), notify=changed)
+        alwaysShowIsland = Property(bool, _get("alwaysShowIsland"), _set("alwaysShowIsland"), notify=changed)
         everyScreen = Property(bool, _get("everyScreen"), _set("everyScreen"), notify=changed)
         everyDock = Property(bool, _get("everyDock"), _set("everyDock"), notify=changed)
         desktopIcons = Property(bool, _get("desktopIcons"), _set("desktopIcons"), notify=changed)
@@ -616,6 +619,19 @@ QQC2.ApplicationWindow {
                         bw = float(spin.property("buttonWidth"))
                         local_x = spin.width() - bw / 2.0 if index == "+" else bw / 2.0
                         pt = spin.mapToScene(QPointF(local_x, spin.height() / 2.0))
+                        vp_top = float(page_evaluate("flickable.mapToItem(null, 0, 0).y"))
+                        vp_height = float(page_evaluate("flickable.height"))
+                        if pt.y() <= vp_top + 4 or pt.y() >= vp_top + vp_height - 4:
+                            delta = pt.y() - (vp_top + vp_height / 2.0)
+                            page_evaluate(
+                                "(function() {"
+                                " const v = flickable;"
+                                " const lo = v.originY - v.topMargin;"
+                                " const hi = Math.max(lo, v.originY + v.contentHeight - v.height + v.bottomMargin);"
+                                " v.contentY = Math.max(lo, Math.min(v.contentY + (%f), hi));"
+                                "})()" % delta
+                            )
+                            pt = spin.mapToScene(QPointF(local_x, spin.height() / 2.0))
                         QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, QPoint(round(pt.x()), round(pt.y())))
                     else:
                         QQmlExpression(QQmlEngine.contextForObject(row), row, "valueModified(%d)" % int(index)).evaluate()
@@ -651,7 +667,10 @@ QQC2.ApplicationWindow {
                 entry["labels"] = list(model.toVariant()) if hasattr(model, "toVariant") else list(model or [])
                 entry["index"] = row.property("currentIndex")
             out.append(entry)
-        names = ("dockSize", "dockPosition", "groupWindows", "magnifiedSize", "topBarAutoHide", "quickSettingsWidth", "tilingShortcutPreset")
+        names = (
+            "dockSize", "dockPosition", "groupWindows", "magnifiedSize",
+            "topBarAutoHide", "alwaysShowIsland", "quickSettingsWidth", "tilingShortcutPreset",
+        )
         print("REPORT_ROWS " + json.dumps({"rows": out, "kcm": {n: kcm.s[n] for n in names}}))
 
     if args.act:

@@ -313,6 +313,26 @@ Item {
         onFailed: console.info("plasmafusion-snap: plasmashell did not take the dock entry request")
     }
 
+    // Unbound privacy & presentation toggles routed through Quick Settings' openRequest handler.
+    ShortcutHandler {
+        name: "Plasma Fusion: Toggle Mic and Camera Kill Switch"
+        text: i18nd("plasmafusion", "Plasma Fusion: Toggle Mic and Camera Kill Switch")
+        sequence: ""
+        onActivated: {
+            quickSettingsCall.arguments = [Gestures.quickSettingsScript("toggle-killswitch", Date.now())];
+            quickSettingsCall.call();
+        }
+    }
+    ShortcutHandler {
+        name: "Plasma Fusion: Toggle Presentation Mode"
+        text: i18nd("plasmafusion", "Plasma Fusion: Toggle Presentation Mode")
+        sequence: ""
+        onActivated: {
+            quickSettingsCall.arguments = [Gestures.quickSettingsScript("toggle-presentation", Date.now())];
+            quickSettingsCall.call();
+        }
+    }
+
     // ---------------------------------------------------------------- Meta+Z flyout
 
     ShortcutHandler {

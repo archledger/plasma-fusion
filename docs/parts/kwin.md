@@ -17,6 +17,7 @@ they differ. Last edited 2026-11-22.
 | `plasmafusion-placement` | KWin/Script (declarative) | window placement memory: each app's window is remembered where and as big as it was left and given back on the next open (bug 15329, the most-duplicated open Plasma wish); a spot on a screen that is gone is left to KWin's placement; also coordinates Named Workspace Sets (3+ apps) capture and apply placement ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) |
 | `plasmafusion-workspaces` | KWin/Script (declarative) | dynamic workspaces, **off until the user turns them on** (System Settings > Window Management > KWin Scripts): workspaces come and go as windows need them, as in GNOME - always one empty workspace at the end, an empty one removed once nothing shows it (bug 446448) |
 | `plasmafusion-scratchpad` | KWin/Script (declarative) | drop-down or centered overlay scratchpad slot (one assigned window toggled on demand over any desktop) plus a paired Always-on-Top sticky-floating toggle for any normal window, with three unbound KWin shortcuts |
+| `plasmafusion-presentation` | KWin/Script (declarative) | Presentation Privacy Curtain screencast exclusion, **off until activated by `plasma-fusion-presentation`**: marks windows matching `[Script-plasmafusion-presentation] ExcludedApps` with `excludeFromCapture = true` and restores only script-owned exclusions on deactivation or unload |
 
 No compiled code. Everything uses the KWin 6.7.5 QML/JS script API (verified against the v6.7.5
 sources) plus `org.kde.plasma.core` (Dialog), Kirigami (theme colours, icons) and QtQuick.Effects.
@@ -57,7 +58,11 @@ sources) plus `org.kde.plasma.core` (Dialog), Kirigami (theme colours, icons) an
 | `.../contents/ui/main.qml` | the script: three unbound `ShortcutHandler` actions, scratchpad slot lifecycle, sticky-floating toggle, live config reload on `Options.configChanged`, safe unload restoration |
 | `.../contents/ui/Scratchpad.js` | the pure rules (`alive()`, eligibility, target geometry for top drop-down or centered overlay, state transitions); node-tested |
 | `.../contents/config/main.xml`, `contents/ui/config.ui` | `WidthPercent`, `HeightPercent`, `Position`, `AutoHideOnBlur` (flat keys in `kwinrc [Script-plasmafusion-scratchpad]`) |
-| `tools/build.d/80-kwin.sh` | checks metadata ids/structures and XML, copies the six packages into the stage, runs the placement rules', workspace sets', tiling, dwindle, snap groups', snap cycle's, `Panels.js`'s, touchpad gestures', dynamic workspaces', scratchpad's and attached dialogs' node suites when node is installed, generates `ensureTopBars.js`, compiles the preview shader with `qsb` when it is installed (else the committed `.qsb` file is used) |
+| `packages/kwin/scripts/plasmafusion-presentation/metadata.json` | KPackage metadata (KWin/Script, declarativescript, `EnabledByDefault: false`) |
+| `.../contents/ui/main.qml` | the script: watches `Workspace.windowAdded` / `desktopFileNameChanged` and `Options.configChanged`, applies `excludeFromCapture = true` to matching apps while `Active=true`, and restores only script-owned windows on exit or unload without reading `KWin.readConfig` during teardown |
+| `.../contents/ui/Presentation.js` | pure app-class matching and window-ownership tracking (`tests/presentation.test.js`) |
+| `.../contents/config/main.xml` | `Active` (bool, default `false`) and `ExcludedApps` (default password managers, mail, and chat clients) |
+| `tools/build.d/80-kwin.sh` | checks metadata ids/structures and XML, copies the seven packages into the stage, runs the placement rules', workspace sets', tiling, dwindle, snap groups', snap cycle's, `Panels.js`'s, touchpad gestures', dynamic workspaces', scratchpad's, attached dialogs' and presentation exclusion node suites when node is installed, generates `ensureTopBars.js`, compiles the preview shader with `qsb` when it is installed (else the committed `.qsb` file is used) |
 | `packages/kwin/tests/` | test tooling only, not installed (see Verification) |
 
 ## Build and install
@@ -156,6 +161,11 @@ Script settings (System Settings > KWin Scripts > configure, or kwinrc):
 | `[Script-plasmafusion-scratchpad] HeightPercent` | 62 | scratchpad height as a percentage of the current screen's work area (`25`–`95`), reloaded live via `Options.configChanged` |
 | `[Script-plasmafusion-scratchpad] Position` | `top` | overlay placement: `top` (drop down from the work area's top edge) or `center` (centered on the work area) |
 | `[Script-plasmafusion-scratchpad] AutoHideOnBlur` | `false` | automatically hide the shown scratchpad when focus moves to another window |
+| `[Plugins] plasmafusion-presentationEnabled` | false (unset) | enables or disables loading of the `plasmafusion-presentation` script on `org.kde.KWin.reconfigure()` (saved and restored by `plasma-fusion-presentation`) |
+| `[Script-plasmafusion-presentation] Active` | false | toggles app-class screencast exclusion on or off (managed by `plasma-fusion-presentation`) |
+| `[Script-plasmafusion-presentation] ExcludedApps` | `keepassxc,1password,bitwarden,thunderbird,signal,element,polychromatic,org.gnome.seahorse.Application` | comma-separated app IDs / window classes excluded from screen capture while Presentation Privacy Curtain is active |
+
+`plasmafusion-snap` also registers two unbound (`sequence: ""`) KWin global shortcuts—**`Plasma Fusion: Toggle Mic and Camera Kill Switch`** and **`Plasma Fusion: Toggle Presentation Mode`**—which dispatch Quick Settings `openRequest` `toggle-killswitch:<nonce>` and `toggle-presentation:<nonce>` over `org.kde.PlasmaShell.evaluateScript`, so users can bind either action in System Settings > Keyboard > Shortcuts and carry those bindings in v2 exported profiles.
 
 ## Behaviour
 

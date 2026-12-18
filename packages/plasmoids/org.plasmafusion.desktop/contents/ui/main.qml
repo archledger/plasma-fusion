@@ -62,11 +62,20 @@ ContainmentItem {
     // of one package apart by name)
     property bool isFolder: (Plasmoid.pluginName === "org.kde.plasma.folder" || Plasmoid.pluginName === "org.plasmafusion.desktop")
     property bool isContainment: Plasmoid.isContainment
-    // Plasma Fusion: file drops go to the Folder View while it is loaded; on the tablet home screen
-    // (no Folder View) they go to the widgets on page 1, as on a desktop without folders, and are
-    // refused on the app pages.
-    readonly property bool folderDrops: isFolder && folderViewLayer.view !== null
+    // Plasma Fusion: Presentation privacy curtain hides desktop icons visually without unloading
+    // folderViewLayer so Folder.Positioner and Plasmoid.configuration.positions stay untouched.
+    readonly property bool iconsHidden: isContainment && Boolean(Plasmoid.configuration.presentationHideIcons)
+    // Plasma Fusion: file drops go to the Folder View while it is loaded and visible; on the tablet
+    // home screen (no Folder View) or while presentation mode hides icons they do not land on icons.
+    readonly property bool folderDrops: isFolder && !iconsHidden && folderViewLayer.view !== null
     readonly property bool widgetDrops: !tabletHome || appletsLayout.visible
+
+    onIconsHiddenChanged: {
+        if (iconsHidden && fullRepresentationItem && folderViewLayer) {
+            folderViewLayer.model?.clearSelection();
+            (folderViewLayer.item as FolderViewLayer)?.cancelRename();
+        }
+    }
 
     // Plasma Fusion: the home screen in tablet posture.
     FusionTablet {
@@ -325,7 +334,7 @@ ContainmentItem {
     }
 
     onFocusChanged: {
-        if (focus && isFolder) {
+        if (focus && isFolder && !iconsHidden) {
             (folderViewLayer.item as Item)?.forceActiveFocus();
         }
     }
@@ -536,7 +545,7 @@ ContainmentItem {
             defaultItemWidth: cellWidth * 6
             defaultItemHeight: cellHeight * 6
 
-            eventManagerToFilter: (folderViewLayer.item as FolderViewLayer)?.view.view ?? null
+            eventManagerToFilter: root.iconsHidden ? null : ((folderViewLayer.item as FolderViewLayer)?.view.view ?? null)
 
             appletContainerComponent: ContainmentLayoutManager.BasicAppletContainer {
                 id: appletContainer
@@ -661,7 +670,21 @@ ContainmentItem {
 
                 anchors.fill: parent
 
-                focus: true
+                focus: !root.iconsHidden
+
+                // Plasma Fusion: Presentation privacy curtain hides desktop icons visually and
+                // disables interaction while keeping active unchanged so Folder.Positioner and
+                // Plasmoid.configuration.positions stay untouched.
+                opacity: root.iconsHidden ? 0 : 1
+                visible: opacity > 0
+                enabled: !root.iconsHidden
+                Behavior on opacity {
+                    enabled: motion.animate
+                    NumberAnimation {
+                        duration: motion.toggle
+                        easing.type: motion.standardEasing
+                    }
+                }
 
                 // Do not set this active by default for desktop, and disable it when folderMode is not used
                 active: {
@@ -707,7 +730,9 @@ ContainmentItem {
 
                     // `FolderViewDropArea` is not a FocusScope. We need to forward manually.
                     function onPressed() {
-                        folderViewLayer.forceActiveFocus();
+                        if (!root.iconsHidden) {
+                            folderViewLayer.forceActiveFocus();
+                        }
                     }
                 }
             }

@@ -429,7 +429,7 @@ PlasmoidItem {
             placeAnchor();
             const start = String(Plasmoid.configuration.startPage || "main");
             backend.page = requestedPage !== "" ? requestedPage
-                         : ["main", "wifi", "bluetooth", "audio", "power", "vpn", "accessibility"].indexOf(start) !== -1 ? start : "main";
+                         : ["main", "wifi", "bluetooth", "audio", "power", "vpn", "accessibility", "presentation", "precall"].indexOf(start) !== -1 ? start : "main";
             backend.pageDirect = requestedPage !== "";
             requestedPage = "";
             // The settings are read again after the sheet's first frame (policyRefresh).
@@ -511,27 +511,36 @@ PlasmoidItem {
     }
     function runRequest(mode: string, output: string) {
         switch (Requests.decide(output, root.screenName, root.screenSettled, root.leader, false)) {
-        case "wait":
-            // Kept until the bar's output is known (2 s at most, then the guess decides): the
-            // request is written once, and Meta+N, Meta+V or the edge swipe did nothing.
-            waitingRequest = { "mode": mode, "output": output };
+        case "wait": {
+            // Kept until the bar's output is known (2 s at most, then the guess decides): queue
+            // requests so back-to-back shortcut toggles while settling do not overwrite each other.
+            const next = waitingRequests.slice();
+            if (next.length >= 16) {
+                next.shift();
+            }
+            next.push({ "mode": mode, "output": output });
+            waitingRequests = next;
             requestWait.restart();
             return;
+        }
         case "skip":
             return;
         }
         performRequest(mode, output);
     }
-    property var waitingRequest: null
+    property var waitingRequests: []
     function runWaitingRequest(final: bool): void {
-        const request = waitingRequest;
-        if (!request || (!final && !screenSettled)) {
+        if (waitingRequests.length === 0 || (!final && !screenSettled)) {
             return;
         }
-        waitingRequest = null;
+        const queue = waitingRequests;
+        waitingRequests = [];
         requestWait.stop();
-        if (Requests.decide(request.output, screenName, screenSettled, leader, true) === "act") {
-            performRequest(request.mode, request.output);
+        for (let i = 0; i < queue.length; ++i) {
+            const request = queue[i];
+            if (Requests.decide(request.output, screenName, screenSettled, leader, true) === "act") {
+                performRequest(request.mode, request.output);
+            }
         }
     }
     onScreenSettledChanged: runWaitingRequest(false)
@@ -577,6 +586,14 @@ PlasmoidItem {
             requestedPage = "accessibility";
             setPopupOpen(true);
             break;
+        case "presentation":
+            requestedPage = "presentation";
+            setPopupOpen(true);
+            break;
+        case "precall":
+            requestedPage = "precall";
+            setPopupOpen(true);
+            break;
         case "toggle-nightlight":
             backend.night.toggle();
             break;
@@ -594,6 +611,12 @@ PlasmoidItem {
             break;
         case "toggle-osk":
             backend.osk.toggle();
+            break;
+        case "toggle-presentation":
+            backend.togglePresentation();
+            break;
+        case "toggle-killswitch":
+            backend.toggleKillSwitch();
             break;
         case "close":
             if (popupOpen) {

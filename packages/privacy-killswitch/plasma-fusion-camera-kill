@@ -1,0 +1,608 @@
+#!/usr/bin/python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Zero-root software camera kill switch helper for WirePlumber 0.5 / PipeWire.
+
+    plasma-fusion-camera-kill status [--dry-run]
+    plasma-fusion-camera-kill enable [--no-restart] [--dry-run]
+    plasma-fusion-camera-kill disable [--no-restart] [--dry-run]
+    plasma-fusion-camera-kill toggle [--no-restart] [--dry-run]
+
+Manages a user WirePlumber drop-in at
+${XDG_CONFIG_HOME:-~/.config}/wireplumber/wireplumber.conf.d/99-plasmafusion-camera-kill.conf
+that disables PipeWire V4L2 and libcamera video capture nodes (`node.disabled = true`),
+disconnects active PipeWire camera links via `pw-link -d`, and restarts the user
+`wireplumber` service unless `--no-restart` or `--dry-run` is given.
+
+Outputs a single ASCII JSON object on stdout:
+    {"status":"ok","cameraKilled":bool,"configPath":"...","activeCameraLinks":int,...}
+    {"status":"error","code":"...","message":"...","configPath":"..."}
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import errno
+import fcntl
+import json
+import os
+import secrets
+import stat
+import subprocess
+import sys
+
+
+CONFIG_FILENAME = "99-plasmafusion-camera-kill.conf"
+LOCK_FILENAME = "plasmafusion-camera-kill.lock"
+MARKER_LINE = "# Managed by plasma-fusion-camera-kill"
+MAX_CONFIG_BYTES = 65536
+PW_DUMP_TIMEOUT_S = 3.0
+PW_LINK_TIMEOUT_S = 2.0
+SYSTEMCTL_TIMEOUT_S = 5.0
+
+DROPIN_CONTENT = (
+    f"{MARKER_LINE}\n"
+    "# Disables PipeWire V4L2 and libcamera video capture nodes while the software camera kill switch is active.\n"
+    "\n"
+    "monitor.v4l2.rules = [\n"
+    "  {\n"
+    "    matches = [\n"
+    "      {\n"
+    '        node.name = "~v4l2_input.*"\n'
+    "      }\n"
+    "    ]\n"
+    "    actions = {\n"
+    "      update-props = {\n"
+    "        node.disabled = true\n"
+    "      }\n"
+    "    }\n"
+    "  }\n"
+    "]\n"
+    "\n"
+    "monitor.libcamera.rules = [\n"
+    "  {\n"
+    "    matches = [\n"
+    "      {\n"
+    '        node.name = "~libcamera_input.*"\n'
+    "      }\n"
+    "    ]\n"
+    "    actions = {\n"
+    "      update-props = {\n"
+    "        node.disabled = true\n"
+    "      }\n"
+    "    }\n"
+    "  }\n"
+    "]\n"
+)
+
+
+class KillSwitchError(RuntimeError):
+    """Structured error surfaced as ASCII JSON on stdout."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _emit_json(payload: dict[str, object]) -> None:
+    sys.stdout.write(json.dumps(payload, ensure_ascii=True, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def resolve_config_home() -> str:
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    if xdg and os.path.isabs(xdg):
+        return os.path.normpath(xdg)
+    return os.path.normpath(os.path.join(os.path.expanduser("~"), ".config"))
+
+
+def resolve_config_path() -> tuple[str, str]:
+    config_home = resolve_config_home()
+    full_path = os.path.join(config_home, "wireplumber", "wireplumber.conf.d", CONFIG_FILENAME)
+    return config_home, full_path
+
+
+def _open_dir_nofollow(name: str, *, dir_fd: int | None = None, create: bool = False) -> int | None:
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    try:
+        return os.open(name, flags, dir_fd=dir_fd)
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            if not create:
+                return None
+            try:
+                os.mkdir(name, 0o700, dir_fd=dir_fd)
+            except FileExistsError:
+                pass
+            except OSError as mk_exc:
+                raise KillSwitchError("io_error", f"Could not create directory {name}: {mk_exc.strerror or mk_exc}") from mk_exc
+            try:
+                return os.open(name, flags, dir_fd=dir_fd)
+            except OSError as reopen_exc:
+                exc = reopen_exc
+        if exc.errno == errno.ELOOP:
+            raise KillSwitchError("symlink_refused", f"Refusing symlink directory: {name}") from exc
+        if exc.errno == errno.ENOTDIR:
+            try:
+                st = os.lstat(name, dir_fd=dir_fd)
+                if stat.S_ISLNK(st.st_mode):
+                    raise KillSwitchError("symlink_refused", f"Refusing symlink directory: {name}") from exc
+            except OSError:
+                pass
+            raise KillSwitchError("not_a_directory", f"Expected directory at {name}") from exc
+        raise KillSwitchError("io_error", f"Could not open directory {name}: {exc.strerror or exc}") from exc
+
+
+def _open_dropin_dir(config_home: str, *, create: bool = False) -> int | None:
+    cfg_fd: int | None = None
+    wp_fd: int | None = None
+    try:
+        cfg_fd = _open_dir_nofollow(config_home, create=create)
+        if cfg_fd is None:
+            return None
+        wp_fd = _open_dir_nofollow("wireplumber", dir_fd=cfg_fd, create=create)
+        if wp_fd is None:
+            return None
+        return _open_dir_nofollow("wireplumber.conf.d", dir_fd=wp_fd, create=create)
+    finally:
+        if wp_fd is not None:
+            os.close(wp_fd)
+        if cfg_fd is not None:
+            os.close(cfg_fd)
+
+
+@contextlib.contextmanager
+def _camera_kill_lock(config_home: str):
+    """Serialize policy mutations and WirePlumber restarts across helper processes."""
+    cfg_fd = _open_dir_nofollow(config_home, create=True)
+    assert cfg_fd is not None
+    lock_flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+    if hasattr(os, "O_CLOEXEC"):
+        lock_flags |= os.O_CLOEXEC
+    try:
+        try:
+            lock_fd = os.open(LOCK_FILENAME, lock_flags, 0o600, dir_fd=cfg_fd)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise KillSwitchError("symlink_refused", f"Refusing symlink lock file: {LOCK_FILENAME}") from exc
+            raise KillSwitchError(
+                "io_error", f"Could not open lock file {LOCK_FILENAME}: {exc.strerror or exc}"
+            ) from exc
+    finally:
+        os.close(cfg_fd)
+    try:
+        st = os.fstat(lock_fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise KillSwitchError("not_regular_file", f"Refusing non-regular lock file: {LOCK_FILENAME}")
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        os.close(lock_fd)
+
+
+def _inspect_config_file(dir_fd: int) -> tuple[bool, bool]:
+    """Return (exists, has_marker) for CONFIG_FILENAME in dir_fd, refusing symlinks."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    try:
+        fd = os.open(CONFIG_FILENAME, flags, dir_fd=dir_fd)
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return False, False
+        if exc.errno == errno.ELOOP:
+            raise KillSwitchError("symlink_refused", f"Refusing symlink config file: {CONFIG_FILENAME}") from exc
+        raise KillSwitchError("io_error", f"Could not inspect {CONFIG_FILENAME}: {exc.strerror or exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise KillSwitchError("invalid_file_type", f"Refusing non-regular file: {CONFIG_FILENAME}")
+        raw = os.read(fd, MAX_CONFIG_BYTES)
+    finally:
+        os.close(fd)
+    text = raw.decode("utf-8", errors="replace")
+    first_line = text.splitlines()[0] if text else ""
+    return True, first_line == MARKER_LINE
+
+
+def _write_config_atomic(dir_fd: int, content: str) -> None:
+    """Atomically write CONFIG_FILENAME with mode 0600 inside dir_fd."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    tmp_name = f".{CONFIG_FILENAME}.{secrets.token_hex(8)}.tmp"
+    payload = content.encode("utf-8")
+    fd = -1
+    try:
+        fd = os.open(tmp_name, flags, 0o600, dir_fd=dir_fd)
+        os.fchmod(fd, 0o600)
+        view = memoryview(payload)
+        written = 0
+        while written < len(payload):
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                raise KillSwitchError("io_error", "Short write while saving camera kill switch config")
+            written += n
+        os.fsync(fd)
+        os.close(fd)
+        fd = -1
+        os.replace(tmp_name, CONFIG_FILENAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except KillSwitchError:
+        raise
+    except OSError as exc:
+        raise KillSwitchError("io_error", f"Could not write {CONFIG_FILENAME}: {exc.strerror or exc}") from exc
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            os.unlink(tmp_name, dir_fd=dir_fd)
+        except OSError:
+            pass
+
+
+def _is_nonneg_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_camera_node(props: dict[str, object]) -> bool:
+    if props.get("media.class") != "Video/Source":
+        return False
+    role = props.get("media.role")
+    api = str(props.get("device.api") or "")
+    name = str(props.get("node.name") or "")
+    return (
+        role == "Camera"
+        or api in ("v4l2", "libcamera")
+        or name.startswith("v4l2_input.")
+        or name.startswith("libcamera_input.")
+    )
+
+
+def find_active_camera_links(objects: object) -> list[tuple[int, int, int | None]]:
+    """Parse pw-dump objects and return [(out_port_id, in_port_id, link_id), ...] for camera links."""
+    if not isinstance(objects, list):
+        return []
+    camera_node_ids: set[int] = set()
+    raw_links: list[dict[str, object]] = []
+    for obj in objects:
+        if not isinstance(obj, dict):
+            continue
+        obj_type = obj.get("type")
+        info = obj.get("info")
+        if not isinstance(info, dict):
+            continue
+        if obj_type == "PipeWire:Interface:Node":
+            node_id = obj.get("id")
+            props = info.get("props")
+            if _is_nonneg_int(node_id) and isinstance(props, dict) and _is_camera_node(props):
+                camera_node_ids.add(node_id)
+        elif obj_type == "PipeWire:Interface:Link":
+            raw_links.append(obj)
+
+    results: list[tuple[int, int, int | None]] = []
+    seen: set[tuple[int, int]] = set()
+    for link in raw_links:
+        info = link.get("info")
+        if not isinstance(info, dict):
+            continue
+        if str(info.get("state") or "") == "error":
+            continue
+        out_node = info.get("output-node-id")
+        if not _is_nonneg_int(out_node) or out_node not in camera_node_ids:
+            continue
+        out_port = info.get("output-port-id")
+        in_port = info.get("input-port-id")
+        link_id = link.get("id") if _is_nonneg_int(link.get("id")) else None
+        if _is_nonneg_int(out_port) and _is_nonneg_int(in_port):
+            pair = (out_port, in_port)
+            if pair not in seen:
+                seen.add(pair)
+                results.append((out_port, in_port, link_id))
+        elif link_id is not None:
+            pair = (link_id, -1)
+            if pair not in seen:
+                seen.add(pair)
+                results.append((link_id, -1, link_id))
+    return results
+
+
+def query_camera_links() -> tuple[list[tuple[int, int, int | None]], bool]:
+    """Run pw-dump with a bounded timeout and return (links, pw_dump_available)."""
+    try:
+        proc = subprocess.run(
+            ["pw-dump"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=PW_DUMP_TIMEOUT_S,
+        )
+    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
+        return [], False
+    if proc.returncode != 0:
+        return [], False
+    try:
+        parsed = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return [], False
+    return find_active_camera_links(parsed), True
+
+
+def disconnect_camera_links(links: list[tuple[int, int, int | None]]) -> int:
+    """Disconnect active camera links via pw-link -d <out_id> <in_id> using direct argv exec."""
+    disconnected = 0
+    for out_id, in_id, link_id in links:
+        if in_id >= 0:
+            argv = ["pw-link", "-d", str(out_id), str(in_id)]
+        elif link_id is not None:
+            argv = ["pw-link", "-d", str(link_id)]
+        else:
+            continue
+        try:
+            proc = subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=PW_LINK_TIMEOUT_S,
+            )
+        except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode == 0:
+            disconnected += 1
+    return disconnected
+
+
+def restart_wireplumber() -> tuple[bool, str]:
+    """Restart the user wireplumber service with a bounded timeout."""
+    try:
+        proc = subprocess.run(
+            ["systemctl", "--user", "restart", "wireplumber"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=SYSTEMCTL_TIMEOUT_S,
+        )
+    except FileNotFoundError:
+        return False, "systemctl is unavailable; restart WirePlumber manually to apply camera changes."
+    except subprocess.TimeoutExpired:
+        return False, "Timed out restarting WirePlumber; active streams may take a moment to refresh."
+    except OSError as exc:
+        return False, f"Could not restart WirePlumber: {exc.strerror or exc}."
+    if proc.returncode != 0:
+        detail = (proc.stderr or "").strip().splitlines()
+        suffix = f" ({detail[0]})" if detail else ""
+        return False, f"WirePlumber restart returned status {proc.returncode}{suffix}."
+    return True, "WirePlumber restarted; audio and video graphs briefly refresh."
+
+
+def cmd_status(config_home: str, config_path: str) -> dict[str, object]:
+    dir_fd = _open_dropin_dir(config_home, create=False)
+    camera_killed = False
+    if dir_fd is not None:
+        try:
+            exists, managed = _inspect_config_file(dir_fd)
+            camera_killed = exists and managed
+        finally:
+            os.close(dir_fd)
+    links, _ = query_camera_links()
+    return {
+        "status": "ok",
+        "cameraKilled": camera_killed,
+        "configPath": config_path,
+        "activeCameraLinks": len(links),
+    }
+
+
+def cmd_enable(config_home: str, config_path: str, *, no_restart: bool, dry_run: bool) -> dict[str, object]:
+    links, _ = query_camera_links()
+    if dry_run:
+        dir_fd = _open_dropin_dir(config_home, create=False)
+        already = False
+        if dir_fd is not None:
+            try:
+                exists, managed = _inspect_config_file(dir_fd)
+                if exists and not managed:
+                    raise KillSwitchError("unmanaged_file", f"Refusing to overwrite unmanaged file: {config_path}")
+                already = exists and managed
+            finally:
+                os.close(dir_fd)
+        return {
+            "status": "ok",
+            "action": "enable",
+            "cameraKilled": True,
+            "configPath": config_path,
+            "changed": not already,
+            "disconnectedLinks": len(links),
+            "activeCameraLinks": len(links),
+            "restarted": False,
+            "dryRun": True,
+            "note": "Dry run: no files written, links disconnected, or services restarted.",
+        }
+
+    dir_fd = _open_dropin_dir(config_home, create=True)
+    assert dir_fd is not None
+    try:
+        exists, managed = _inspect_config_file(dir_fd)
+        if exists and not managed:
+            raise KillSwitchError("unmanaged_file", f"Refusing to overwrite unmanaged file: {config_path}")
+        _write_config_atomic(dir_fd, DROPIN_CONTENT)
+        changed = not exists
+    finally:
+        os.close(dir_fd)
+
+    disconnected = disconnect_camera_links(links)
+    if no_restart:
+        restarted = False
+        pending_restart = True
+        note = "WirePlumber restart skipped (--no-restart); policy applies after WirePlumber restarts."
+    else:
+        restarted, note = restart_wireplumber()
+        pending_restart = False
+        if not restarted:
+            # Do not report an active camera block if running WirePlumber did not load the new
+            # drop-in. Roll back a newly written file so disk state matches the running service.
+            if changed:
+                rb_fd = _open_dropin_dir(config_home, create=False)
+                if rb_fd is not None:
+                    try:
+                        rb_exists, rb_managed = _inspect_config_file(rb_fd)
+                        if rb_exists and rb_managed:
+                            os.unlink(CONFIG_FILENAME, dir_fd=rb_fd)
+                    except OSError:
+                        pass
+                    finally:
+                        os.close(rb_fd)
+            raise KillSwitchError("restart_failed", f"WirePlumber restart failed; camera block not applied ({note})")
+    remaining_links, _ = query_camera_links() if not no_restart and restarted else (links[disconnected:], True)
+    return {
+        "status": "ok",
+        "action": "enable",
+        "cameraKilled": True,
+        "configPath": config_path,
+        "changed": changed,
+        "disconnectedLinks": disconnected,
+        "activeCameraLinks": len(remaining_links),
+        "restarted": restarted,
+        "pendingRestart": pending_restart,
+        "dryRun": False,
+        "note": note,
+    }
+
+
+def cmd_disable(config_home: str, config_path: str, *, no_restart: bool, dry_run: bool) -> dict[str, object]:
+    dir_fd = _open_dropin_dir(config_home, create=False)
+    exists = False
+    if dir_fd is not None:
+        try:
+            exists, managed = _inspect_config_file(dir_fd)
+            if exists and not managed:
+                raise KillSwitchError("unmanaged_file", f"Refusing to remove unmanaged file: {config_path}")
+            if exists and not dry_run:
+                try:
+                    os.unlink(CONFIG_FILENAME, dir_fd=dir_fd)
+                except OSError as exc:
+                    raise KillSwitchError("io_error", f"Could not remove {CONFIG_FILENAME}: {exc.strerror or exc}") from exc
+        finally:
+            os.close(dir_fd)
+
+    if dry_run:
+        links, _ = query_camera_links()
+        return {
+            "status": "ok",
+            "action": "disable",
+            "cameraKilled": False,
+            "configPath": config_path,
+            "changed": exists,
+            "activeCameraLinks": len(links),
+            "restarted": False,
+            "dryRun": True,
+            "note": "Dry run: no files removed or services restarted.",
+        }
+
+    pending_restart = False
+    if not exists:
+        restarted = False
+        note = "Camera kill switch was already inactive."
+    elif no_restart:
+        restarted = False
+        pending_restart = True
+        note = "WirePlumber restart skipped (--no-restart); policy applies after WirePlumber restarts."
+    else:
+        restarted, note = restart_wireplumber()
+        if not restarted:
+            # Restore the managed drop-in so disk state reflects that running WirePlumber still
+            # holds the block and a subsequent disable call retries the restart cleanly.
+            rb_fd = _open_dropin_dir(config_home, create=True)
+            if rb_fd is not None:
+                try:
+                    _write_config_atomic(rb_fd, DROPIN_CONTENT)
+                except (KillSwitchError, OSError):
+                    pass
+                finally:
+                    os.close(rb_fd)
+            raise KillSwitchError(
+                "restart_failed",
+                f"WirePlumber restart failed; camera block remains active until retry ({note})",
+            )
+
+    links, _ = query_camera_links()
+    return {
+        "status": "ok",
+        "action": "disable",
+        "cameraKilled": False,
+        "configPath": config_path,
+        "changed": exists,
+        "activeCameraLinks": len(links),
+        "restarted": restarted,
+        "pendingRestart": pending_restart,
+        "dryRun": False,
+        "note": note,
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="plasma-fusion-camera-kill",
+        description="Manage Plasma Fusion's WirePlumber software camera kill switch.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_status = sub.add_parser("status", help="Report current camera kill switch state as ASCII JSON.")
+    p_status.add_argument("--dry-run", action="store_true", help="Inspect state without modifying anything.")
+
+    for name, help_text in (
+        ("enable", "Enable the software camera kill switch (block V4L2 and libcamera nodes)."),
+        ("disable", "Disable the software camera kill switch and restore camera nodes."),
+        ("toggle", "Toggle the software camera kill switch based on current status."),
+    ):
+        sp = sub.add_parser(name, help=help_text)
+        sp.add_argument("--no-restart", action="store_true", help="Do not restart the user wireplumber service.")
+        sp.add_argument("--dry-run", action="store_true", help="Report planned action without writing files or running commands.")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    config_home, config_path = resolve_config_path()
+
+    def _dispatch() -> dict[str, object]:
+        if args.command == "status":
+            return cmd_status(config_home, config_path)
+        if args.command == "enable":
+            return cmd_enable(config_home, config_path, no_restart=bool(args.no_restart), dry_run=bool(args.dry_run))
+        if args.command == "disable":
+            return cmd_disable(config_home, config_path, no_restart=bool(args.no_restart), dry_run=bool(args.dry_run))
+        if args.command == "toggle":
+            current = cmd_status(config_home, config_path)
+            if current["cameraKilled"]:
+                return cmd_disable(config_home, config_path, no_restart=bool(args.no_restart), dry_run=bool(args.dry_run))
+            return cmd_enable(config_home, config_path, no_restart=bool(args.no_restart), dry_run=bool(args.dry_run))
+        raise KillSwitchError("unknown_command", f"Unsupported command: {args.command}")
+
+    try:
+        if args.command == "status" or bool(args.dry_run):
+            result = _dispatch()
+        else:
+            with _camera_kill_lock(config_home):
+                result = _dispatch()
+    except KillSwitchError as exc:
+        _emit_json({"status": "error", "code": exc.code, "message": exc.message, "configPath": config_path})
+        return 1
+    _emit_json(result)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

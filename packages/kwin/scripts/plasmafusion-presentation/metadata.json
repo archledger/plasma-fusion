@@ -1,0 +1,22 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "archledger236@gmail.com",
+                "Name": "Wisbendji Fimerlus"
+            }
+        ],
+        "Category": "Window Management",
+        "Description": "Excludes configured sensitive apps from screencasts and screenshots while the Presentation Privacy Curtain is active",
+        "EnabledByDefault": false,
+        "Icon": "view-private",
+        "Id": "plasmafusion-presentation",
+        "License": "GPL-2.0-or-later",
+        "Name": "Plasma Fusion Presentation Privacy Curtain",
+        "Version": "1.0"
+    },
+    "X-KDE-ConfigModule": "kwin/effects/configs/kcm_kwin4_genericscripted",
+    "X-Plasma-API": "declarativescript",
+    "X-Plasma-MainScript": "ui/main.qml"
+}
