@@ -44,6 +44,13 @@ class QProcess;
       Snap layouts    plasmafusionrc [Decoration] SnapLayoutsOnHover (false: hold, true: hover).
       Keep above      plasmafusionrc [Decoration] KeepAboveBorder (default true): draws a colored
                       focus highlight border around non-maximized Always-on-Top windows.
+      Active border   plasmafusionrc [Decoration] ActiveWindowBorder (default false): draws a subtle
+                      2 px accent highlight border around the active non-maximized window.
+      Tiling          kwinrc [Script-plasmafusion-placement] StackGap (0..32 px, default 8),
+                      MasterFraction (0.35..0.75, default 0.55; exposed as 35..75 %),
+                      SmartGaps (bool, default false), DefaultWorkspaceLayout ("floating",
+                      "master-stack", or "dwindle"), and AutoFloatApps (comma-separated app IDs or
+                      window classes kept floating on tiled desktops), followed by KWin reconfigure.
       Dock            the org.plasmafusion.dock widgets' [General] magnify, magnifiedSize,
                       dockSize and groupWindows keys, and for the size the dock panels' height;
                       the dock panels' edge, Dock position (desktop scripting).
@@ -134,6 +141,12 @@ class PlasmaFusionKcm : public KQuickManagedConfigModule
     // The switches below all notify through stateChanged.
     Q_PROPERTY(int snapTrigger READ snapTrigger WRITE setSnapTrigger NOTIFY stateChanged)
     Q_PROPERTY(bool keepAboveBorder READ keepAboveBorder WRITE setKeepAboveBorder NOTIFY stateChanged)
+    Q_PROPERTY(bool activeWindowBorder READ activeWindowBorder WRITE setActiveWindowBorder NOTIFY stateChanged)
+    Q_PROPERTY(int tilingGap READ tilingGap WRITE setTilingGap NOTIFY stateChanged)
+    Q_PROPERTY(int tilingMasterFraction READ tilingMasterFraction WRITE setTilingMasterFraction NOTIFY stateChanged)
+    Q_PROPERTY(bool tilingSmartGaps READ tilingSmartGaps WRITE setTilingSmartGaps NOTIFY stateChanged)
+    Q_PROPERTY(QString tilingDefaultLayout READ tilingDefaultLayout WRITE setTilingDefaultLayout NOTIFY stateChanged)
+    Q_PROPERTY(QString tilingAutoFloatApps READ tilingAutoFloatApps WRITE setTilingAutoFloatApps NOTIFY stateChanged)
     Q_PROPERTY(int tilingShortcutPreset READ tilingShortcutPreset WRITE setTilingShortcutPreset NOTIFY stateChanged)
     Q_PROPERTY(QString tilingShortcutNote READ tilingShortcutNote NOTIFY stateChanged)
     Q_PROPERTY(int glass READ glass WRITE setGlass NOTIFY stateChanged)
@@ -303,6 +316,18 @@ public:
     void setSnapTrigger(int value);
     bool keepAboveBorder() const;
     void setKeepAboveBorder(bool value);
+    bool activeWindowBorder() const;
+    void setActiveWindowBorder(bool value);
+    int tilingGap() const;
+    void setTilingGap(int value);
+    int tilingMasterFraction() const;
+    void setTilingMasterFraction(int value);
+    bool tilingSmartGaps() const;
+    void setTilingSmartGaps(bool value);
+    QString tilingDefaultLayout() const;
+    void setTilingDefaultLayout(const QString &value);
+    QString tilingAutoFloatApps() const;
+    void setTilingAutoFloatApps(const QString &value);
     int tilingShortcutPreset() const;
     void setTilingShortcutPreset(int value);
     QString tilingShortcutNote() const;
@@ -474,6 +499,12 @@ private:
         // Configuration files
         int snapTrigger = SnapHold;
         bool keepAboveBorder = true;
+        bool activeWindowBorder = false;
+        int tilingGap = 8;
+        int tilingMasterFraction = 55;
+        bool tilingSmartGaps = false;
+        QString tilingDefaultLayout = QStringLiteral("floating");
+        QString tilingAutoFloatApps;
         int tilingShortcutPreset = TilingPresetOff;
         int glass = GlassFull;
         bool highContrast = false;
@@ -558,6 +589,8 @@ private:
     bool applyDecoration(int buttonStyle, bool preserveLeftBackup = false);
     void applySnapTrigger(int trigger);
     void applyKeepAboveBorder(bool on);
+    void applyActiveWindowBorder(bool on);
+    bool applyTilingSettings(const State &before, const State &after);
     bool applyTilingShortcutPreset(int preset);
     void applyHotCorner(bool on);
     void reconfigureKWin(bool overviewEffect);
@@ -618,11 +651,12 @@ private:
     void finishResetLayout(const QJsonObject &before, bool imported, const QString &outcome);
     void pollResetLayout(const QJsonObject &before, int attempt);
 
-    // The settings a settings file holds: the property (above) and its field, a number or a flag.
+    // The settings a settings file holds: the property (above) and its field, a number, flag or text.
     struct FileSetting {
         const char *name;
         int State::*number;
         bool State::*flag;
+        QString State::*text = nullptr;
     };
     static const QList<FileSetting> &fileSettings();
     QJsonObject settingsToFile(const State &state) const;

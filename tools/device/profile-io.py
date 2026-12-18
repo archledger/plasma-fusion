@@ -9,7 +9,7 @@ Subcommands (invoked via `plasma-fusion` or directly):
   tiling-shortcuts [status|check <vim|arrows>|apply <vim|arrows> [--dry-run] [--force]|clear [--all] [--dry-run]]
 
 Implements shared JSON profile schema v2 ("format": "plasma-fusion-settings", "version": 2) with
-full backward compatibility for v1 files, plus guided zero-collision presets for the 8 unbound
+full backward compatibility for v1 files, plus guided zero-collision presets for the 17 unbound
 dynamic-tiling KWin actions.
 """
 import errno
@@ -46,9 +46,25 @@ AURORAE_LIBRARY = "org.kde.kwin.aurorae.v2"
 AURORAE_PREFIX = "__aurorae__svg__"
 KWIN_DECO_GROUP = "org.kde.kdecoration2"
 SNAP_SCRIPT_GROUP = "Script-plasmafusion-snap"
+PLACEMENT_SCRIPT_GROUP = "Script-plasmafusion-placement"
 TABLET_SCRIPT_GROUP = "Script-plasmafusion-tablet"
 TABLET_SHORTCUT = "Plasma Fusion: Tablet Window Mode"
 HIDE_ALL_PATTERN = "/"
+
+TILING_GAP_DEFAULT = 8
+TILING_GAP_MIN = 0
+TILING_GAP_MAX = 32
+TILING_MASTER_FRACTION_DEFAULT = 55
+TILING_MASTER_FRACTION_MIN = 35
+TILING_MASTER_FRACTION_MAX = 75
+TILING_DEFAULT_LAYOUTS = ("floating", "master-stack", "dwindle")
+TILING_DEFAULT_LAYOUT_SET = frozenset(TILING_DEFAULT_LAYOUTS)
+TILING_AUTO_FLOAT_MAX_LENGTH = 2048
+TILING_AUTO_FLOAT_MAX_ENTRIES = 64
+TILING_AUTO_FLOAT_MAX_ENTRY_LENGTH = 128
+DESKTOP_LAYOUTS_MAX = 64
+DESKTOP_LAYOUTS_STORE_MAX_BYTES = 1024 * 1024
+DESKTOP_LAYOUT_ID_RE = re.compile(r"^[A-Za-z0-9{}_-]{1,64}$")
 
 BUTTON_STYLES = ("RightGlyphs", "LeftCircles", "ShowOnHover")
 GLASS_NAMES = ("Full", "Reduced", "Solid")
@@ -74,7 +90,7 @@ KEYBOARD_POLICIES = ("tablet", "touch", "never")
 TILING_PRESET_NAMES = ("off", "vim", "arrows")
 DEFAULT_SYSTEM_CONFIG_DIRS = "/etc/xdg"
 
-# Exact 8 unbound dynamic-tiling KWin actions and zero-collision presets (vim / arrows).
+# Exact 17 unbound dynamic-tiling KWin actions and zero-collision presets (vim / arrows).
 TILING_PRESET_SPECS = (
     ("Plasma Fusion: Tile Workspace", "Meta+Shift+Space", "Meta+Alt+T"),
     ("Plasma Fusion: Use Master/Stack Layout", "Meta+Shift+M", "Meta+Alt+M"),
@@ -84,6 +100,15 @@ TILING_PRESET_SPECS = (
     ("Plasma Fusion: Tile Focus Master", "Meta+Shift+H", "Ctrl+Meta+Alt+Left"),
     ("Plasma Fusion: Tile Focus Next", "Meta+Shift+J", "Ctrl+Meta+Alt+Down"),
     ("Plasma Fusion: Tile Focus Previous", "Meta+Shift+K", "Ctrl+Meta+Alt+Up"),
+    ("Plasma Fusion: Toggle Window Floating", "Meta+Shift+F", "Meta+Alt+F"),
+    ("Plasma Fusion: Tile Focus Left", "Meta+Alt+H", "Meta+Alt+Shift+Left"),
+    ("Plasma Fusion: Tile Focus Down", "Meta+Alt+J", "Meta+Alt+Shift+Down"),
+    ("Plasma Fusion: Tile Focus Up", "Meta+Alt+K", "Meta+Alt+Shift+Up"),
+    ("Plasma Fusion: Tile Focus Right", "Meta+Alt+L", "Meta+Alt+Shift+Right"),
+    ("Plasma Fusion: Tile Swap Left", "Meta+Alt+Shift+H", "Ctrl+Meta+Alt+Shift+Left"),
+    ("Plasma Fusion: Tile Swap Down", "Meta+Alt+Shift+J", "Ctrl+Meta+Alt+Shift+Down"),
+    ("Plasma Fusion: Tile Swap Up", "Meta+Alt+Shift+K", "Ctrl+Meta+Alt+Shift+Up"),
+    ("Plasma Fusion: Tile Swap Right", "Meta+Alt+Shift+L", "Ctrl+Meta+Alt+Shift+Right"),
 )
 TILING_ACTION_NAMES = tuple(spec[0] for spec in TILING_PRESET_SPECS)
 
@@ -124,6 +149,15 @@ MANAGED_SHORTCUTS = (
     ("kwin", "Plasma Fusion: Tile Focus Master"),
     ("kwin", "Plasma Fusion: Tile Focus Next"),
     ("kwin", "Plasma Fusion: Tile Focus Previous"),
+    ("kwin", "Plasma Fusion: Toggle Window Floating"),
+    ("kwin", "Plasma Fusion: Tile Focus Left"),
+    ("kwin", "Plasma Fusion: Tile Focus Down"),
+    ("kwin", "Plasma Fusion: Tile Focus Up"),
+    ("kwin", "Plasma Fusion: Tile Focus Right"),
+    ("kwin", "Plasma Fusion: Tile Swap Left"),
+    ("kwin", "Plasma Fusion: Tile Swap Down"),
+    ("kwin", "Plasma Fusion: Tile Swap Up"),
+    ("kwin", "Plasma Fusion: Tile Swap Right"),
     ("kwin", "Plasma Fusion: Toggle Scratchpad"),
     ("kwin", "Plasma Fusion: Assign Window to Scratchpad"),
     ("kwin", "Plasma Fusion: Toggle Sticky Floating Window"),
@@ -225,12 +259,15 @@ SECTION_ALIASES = {
     "workspace-sets": "workspaceSets",
     "workspacesets": "workspaceSets",
     "workspaceSets": "workspaceSets",
+    "desktop-layouts": "desktopLayouts",
+    "desktoplayouts": "desktopLayouts",
+    "desktopLayouts": "desktopLayouts",
     "quick-settings": "quickSettings",
     "quicksettings": "quickSettings",
     "quickSettings": "quickSettings",
     "snippets": "snippets",
 }
-ALL_SECTIONS = ("settings", "layout", "shortcuts", "appPairs", "workspaceSets", "quickSettings", "snippets")
+ALL_SECTIONS = ("settings", "layout", "shortcuts", "appPairs", "workspaceSets", "desktopLayouts", "quickSettings", "snippets")
 
 # Qt 6 keyboard modifiers and key codes (matching QKeySequence::PortableText).
 QT_MOD_MASK = 0xFE000000
@@ -2235,6 +2272,121 @@ def import_workspace_sets(sets_in, dry_run=False):
     return len(normalized), notes
 
 
+def is_valid_auto_float_apps(value):
+    if not isinstance(value, str) or len(value) > TILING_AUTO_FLOAT_MAX_LENGTH:
+        return False
+    for ch in value:
+        code = ord(ch)
+        if code < 0x20 or code == 0x7F or code in (0x2028, 0x2029):
+            return False
+    count = 0
+    for part in value.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        if len(item) > TILING_AUTO_FLOAT_MAX_ENTRY_LENGTH:
+            return False
+        count += 1
+        if count > TILING_AUTO_FLOAT_MAX_ENTRIES:
+            return False
+    return True
+
+
+def normalize_auto_float_apps(value):
+    items = []
+    seen = set()
+    for part in value.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        low = item.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        items.append(item)
+        if len(items) >= TILING_AUTO_FLOAT_MAX_ENTRIES:
+            break
+    return ", ".join(items)
+
+
+def _desktop_layouts_path():
+    return os.path.join(xdg_config_home(), "plasmafusion-layouts.ini")
+
+
+def validate_desktop_layouts(value):
+    if not isinstance(value, dict):
+        raise ValueError("desktopLayouts must be an object")
+    if len(value) > DESKTOP_LAYOUTS_MAX:
+        raise ValueError(f"too many desktop layouts (max {DESKTOP_LAYOUTS_MAX})")
+    normalized = {}
+    for desk_id, mode in value.items():
+        if not isinstance(desk_id, str) or not DESKTOP_LAYOUT_ID_RE.fullmatch(desk_id):
+            raise ValueError(f"desktopLayouts entry has invalid desktop id: {desk_id!r}")
+        if not isinstance(mode, str) or mode not in TILING_DEFAULT_LAYOUT_SET:
+            raise ValueError(f"desktopLayouts[{desk_id!r}] has invalid layout mode: {mode!r}")
+        normalized[desk_id] = mode
+    return normalized
+
+
+def export_desktop_layouts():
+    path = _desktop_layouts_path()
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return {}
+    raw = read_regular_bounded(path, max_bytes=DESKTOP_LAYOUTS_STORE_MAX_BYTES)
+    try:
+        text = raw.decode("utf-8", errors="replace")
+    except ValueError as exc:
+        raise ValueError(f"desktop layouts file is not valid UTF-8: {exc}") from exc
+    out = {}
+    current_group = ""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current_group = line[1:-1].strip()
+            continue
+        if current_group != "DesktopLayouts":
+            continue
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        mode = val.strip().lower()
+        if DESKTOP_LAYOUT_ID_RE.fullmatch(key) and mode in TILING_DEFAULT_LAYOUT_SET:
+            if key not in out and len(out) >= DESKTOP_LAYOUTS_MAX:
+                continue
+            out[key] = mode
+    return out
+
+
+def import_desktop_layouts(layouts_in, dry_run=False):
+    normalized = validate_desktop_layouts(layouts_in)
+    if not normalized:
+        return 0, []
+    notes = []
+    path = _desktop_layouts_path()
+    check_target_not_symlink_or_special(path)
+    existing = export_desktop_layouts()
+    merged = dict(existing)
+    for desk_id, mode in normalized.items():
+        if desk_id not in merged and len(merged) >= DESKTOP_LAYOUTS_MAX:
+            raise ValueError(f"merging desktopLayouts would exceed maximum of {DESKTOP_LAYOUTS_MAX} entries")
+        merged[desk_id] = mode
+    if dry_run:
+        return len(normalized), notes
+    lines = ["[DesktopLayouts]"]
+    for desk_id in sorted(merged):
+        lines.append(f"{desk_id}={merged[desk_id]}")
+    content = ("\n".join(lines) + "\n").encode("utf-8")
+    atomic_write_bytes(path, content, mode=0o600)
+    if kwin_available():
+        run_busctl(["call", "org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure"])
+    return len(normalized), notes
+
+
 def remap_layout_app_pair_ids(layout, id_remap):
     """Return a copy of layout with dock launcher references updated per id_remap."""
     if not id_remap or not isinstance(layout, dict):
@@ -3649,6 +3801,30 @@ def export_settings(online=None):
 
     settings["snapTrigger"] = 1 if parse_bool(fusion.get(("Decoration", "SnapLayoutsOnHover")), False) else 0
     settings["keepAboveBorder"] = parse_bool(fusion.get(("Decoration", "KeepAboveBorder")), True)
+    settings["activeWindowBorder"] = parse_bool(fusion.get(("Decoration", "ActiveWindowBorder")), False)
+    settings["tilingGap"] = max(
+        TILING_GAP_MIN,
+        min(TILING_GAP_MAX, parse_int(kwin.get((PLACEMENT_SCRIPT_GROUP, "StackGap")), TILING_GAP_DEFAULT)),
+    )
+    raw_mf = kwin.get((PLACEMENT_SCRIPT_GROUP, "MasterFraction"))
+    master_pct = TILING_MASTER_FRACTION_DEFAULT
+    if raw_mf not in (None, ""):
+        try:
+            mf_val = float(raw_mf)
+        except ValueError:
+            mf_val = None
+        if mf_val is not None and math.isfinite(mf_val):
+            clamped_mf = max(TILING_MASTER_FRACTION_MIN / 100.0, min(TILING_MASTER_FRACTION_MAX / 100.0, mf_val))
+            master_pct = max(
+                TILING_MASTER_FRACTION_MIN,
+                min(TILING_MASTER_FRACTION_MAX, int(math.floor(clamped_mf * 100.0 + 0.5))),
+            )
+    settings["tilingMasterFraction"] = master_pct
+    settings["tilingSmartGaps"] = parse_bool(kwin.get((PLACEMENT_SCRIPT_GROUP, "SmartGaps")), False)
+    raw_def_layout = (kwin.get((PLACEMENT_SCRIPT_GROUP, "DefaultWorkspaceLayout")) or "").strip().lower()
+    settings["tilingDefaultLayout"] = raw_def_layout if raw_def_layout in TILING_DEFAULT_LAYOUT_SET else "floating"
+    raw_auto_float = kwin.get((PLACEMENT_SCRIPT_GROUP, "AutoFloatApps")) or ""
+    settings["tilingAutoFloatApps"] = normalize_auto_float_apps(raw_auto_float) if is_valid_auto_float_apps(raw_auto_float) else ""
     borders_raw = kwin.get(("Effect-overview", "BorderActivate"))
     if borders_raw in (None, ""):
         settings["hotCorner"] = True
@@ -3760,10 +3936,13 @@ _INT_RANGES = {
     "gestureSwipeRight": (0, 8),
     "gesturePinchIn": (0, 8),
     "gesturePinchOut": (0, 8),
+    "tilingGap": (TILING_GAP_MIN, TILING_GAP_MAX),
+    "tilingMasterFraction": (TILING_MASTER_FRACTION_MIN, TILING_MASTER_FRACTION_MAX),
     "tilingShortcutPreset": (0, 2),
 }
 _BOOL_SETTINGS = frozenset({
-    "magnify", "globalMenu", "hotCorner", "keepAboveBorder", "highContrast", "lockNotifications",
+    "magnify", "globalMenu", "hotCorner", "keepAboveBorder", "activeWindowBorder", "tilingSmartGaps",
+    "highContrast", "lockNotifications",
     "lockNotificationSummaries", "reduceMotion", "groupWindows", "solidTopBar",
     "topBarAutoHide", "alwaysShowIsland", "systemMeters", "everyScreen", "everyDock", "desktopIcons",
     "lighterOnCritical", "fileContentIndexing", "edgeLeft", "edgeRight",
@@ -3862,6 +4041,18 @@ def import_settings_section(settings, dry_run=False, online=None):
         val = settings[key]
         if isinstance(val, bool):
             valid[key] = val
+        else:
+            not_taken += 1
+    if "tilingDefaultLayout" in settings:
+        val = settings["tilingDefaultLayout"]
+        if isinstance(val, str) and val in TILING_DEFAULT_LAYOUT_SET:
+            valid["tilingDefaultLayout"] = val
+        else:
+            not_taken += 1
+    if "tilingAutoFloatApps" in settings:
+        val = settings["tilingAutoFloatApps"]
+        if isinstance(val, str) and is_valid_auto_float_apps(val):
+            valid["tilingAutoFloatApps"] = normalize_auto_float_apps(val)
         else:
             not_taken += 1
     if "accentMode" in settings:
@@ -4214,6 +4405,27 @@ def import_settings_section(settings, dry_run=False, online=None):
         kwin_reconfig = True
     if "keepAboveBorder" in valid:
         config_write("plasmafusionrc", ["Decoration"], "KeepAboveBorder", "true" if valid["keepAboveBorder"] else "false", val_type="bool")
+        kwin_reconfig = True
+    if "activeWindowBorder" in valid:
+        config_write("plasmafusionrc", ["Decoration"], "ActiveWindowBorder", "true" if valid["activeWindowBorder"] else "false", val_type="bool")
+        kwin_reconfig = True
+    if "tilingGap" in valid:
+        config_write("kwinrc", [PLACEMENT_SCRIPT_GROUP], "StackGap", str(valid["tilingGap"]))
+        kwin_reconfig = True
+    if "tilingMasterFraction" in valid:
+        config_write("kwinrc", [PLACEMENT_SCRIPT_GROUP], "MasterFraction", f"{valid['tilingMasterFraction'] / 100.0:.2f}")
+        kwin_reconfig = True
+    if "tilingSmartGaps" in valid:
+        config_write("kwinrc", [PLACEMENT_SCRIPT_GROUP], "SmartGaps", "true" if valid["tilingSmartGaps"] else "false", val_type="bool")
+        kwin_reconfig = True
+    if "tilingDefaultLayout" in valid:
+        config_write("kwinrc", [PLACEMENT_SCRIPT_GROUP], "DefaultWorkspaceLayout", valid["tilingDefaultLayout"])
+        kwin_reconfig = True
+    if "tilingAutoFloatApps" in valid:
+        if valid["tilingAutoFloatApps"]:
+            config_write("kwinrc", [PLACEMENT_SCRIPT_GROUP], "AutoFloatApps", valid["tilingAutoFloatApps"])
+        else:
+            config_write("kwinrc", [PLACEMENT_SCRIPT_GROUP], "AutoFloatApps", delete=True)
         kwin_reconfig = True
     if "hotCorner" in valid:
         # Preserve other screen edges set for Overview (matches KCM applyHotCorner).
@@ -5094,6 +5306,8 @@ def parse_and_validate_profile(raw_bytes):
         validated["appPairs"] = validate_app_pairs(doc["appPairs"])
     if "workspaceSets" in doc:
         validated["workspaceSets"] = validate_workspace_sets(doc["workspaceSets"])
+    if "desktopLayouts" in doc:
+        validated["desktopLayouts"] = validate_desktop_layouts(doc["desktopLayouts"])
     if "quickSettings" in doc:
         validated["quickSettings"] = validate_quick_settings(doc["quickSettings"])
     if "snippets" in doc:
@@ -5115,7 +5329,7 @@ def parse_sections_arg(raw_list):
             canon = SECTION_ALIASES.get(key) or SECTION_ALIASES.get(key.lower())
             if not canon:
                 raise ValueError(
-                    f"unknown section '{key}' (valid: settings, layout, shortcuts, app-pairs, workspace-sets, quick-settings, snippets)"
+                    f"unknown section '{key}' (valid: settings, layout, shortcuts, app-pairs, workspace-sets, desktop-layouts, quick-settings, snippets)"
                 )
             if canon not in chosen:
                 chosen.append(canon)
@@ -5129,13 +5343,15 @@ def export_usage():
         "  plasma-fusion export [FILE] [--section S ...] [--no-layout]\n"
         "\n"
         "  Export a Plasma Fusion v2 JSON profile (settings, panel layout, allowlisted\n"
-        "  shortcuts, App Pairs, Workspace Sets, Quick Settings tile layout/width, and clipboard snippets).\n"
+        "  shortcuts, App Pairs, Workspace Sets, per-workspace Desktop Layouts, Quick Settings\n"
+        "  tile layout/width, and clipboard snippets).\n"
         "  Writes JSON to stdout when FILE is omitted or '-', otherwise writes FILE\n"
         "  atomically with mode 0600 (refusing symlinks and files over 8 MiB).\n"
         "\n"
         "  Options:\n"
         "    --section S   export only the named section (repeatable: settings, layout,\n"
-        "                  shortcuts, app-pairs, workspace-sets, quick-settings, snippets)\n"
+        "                  shortcuts, app-pairs, workspace-sets, desktop-layouts,\n"
+        "                  quick-settings, snippets)\n"
         "    --no-layout   omit the panel layout (works offline without plasmashell)\n"
         "    -h, --help    show this help and exit\n"
     )
@@ -5152,7 +5368,8 @@ def import_usage():
         "  Options:\n"
         "    --dry-run     validate and preview changes without writing anything\n"
         "    --section S   import only the named section (repeatable: settings, layout,\n"
-        "                  shortcuts, app-pairs, workspace-sets, quick-settings, snippets)\n"
+        "                  shortcuts, app-pairs, workspace-sets, desktop-layouts,\n"
+        "                  quick-settings, snippets)\n"
         "    -h, --help    show this help and exit\n"
     )
 
@@ -5161,7 +5378,7 @@ def tiling_usage():
     return (
         "  plasma-fusion tiling-shortcuts [ACTION]\n"
         "\n"
-        "  Manage guided zero-collision shortcut presets for the 8 dynamic-tiling KWin actions.\n"
+        "  Manage guided zero-collision shortcut presets for the 17 dynamic-tiling KWin actions.\n"
         "  Never steals keys held by other actions and preserves user-customized bindings.\n"
         "\n"
         "  Actions:\n"
@@ -5169,7 +5386,7 @@ def tiling_usage():
         "    check <vim|arrows>           check conflicts for a preset (exit 0 clean, 1 conflict)\n"
         "    apply <vim|arrows> [--dry-run] [--force]\n"
         "                                 apply a preset (--force overwrites custom tiling keys)\n"
-        "    clear [--all] [--dry-run]    clear preset-owned keys (--all clears all 8 actions)\n"
+        "    clear [--all] [--dry-run]    clear preset-owned keys (--all clears all 17 actions)\n"
         "    -h, --help                   show this help and exit\n"
     )
 
@@ -5252,6 +5469,12 @@ def cmd_export(argv):
     if "workspaceSets" in selected:
         try:
             doc["workspaceSets"] = export_workspace_sets()
+        except ValueError as exc:
+            print(f"plasma-fusion export: {exc}", file=sys.stderr)
+            return 1
+    if "desktopLayouts" in selected:
+        try:
+            doc["desktopLayouts"] = export_desktop_layouts()
         except ValueError as exc:
             print(f"plasma-fusion export: {exc}", file=sys.stderr)
             return 1
@@ -5379,6 +5602,15 @@ def cmd_import(argv):
             return 1
         all_notes.extend(ws_notes)
         print(f"{prefix}workspaceSets: {ws_count} set(s) {'would write' if dry_run else 'written'}")
+
+    if "desktopLayouts" in selected and "desktopLayouts" in doc:
+        try:
+            dl_count, dl_notes = import_desktop_layouts(doc["desktopLayouts"], dry_run=dry_run)
+        except ValueError as exc:
+            print(f"plasma-fusion import: cannot import desktopLayouts: {exc}", file=sys.stderr)
+            return 1
+        all_notes.extend(dl_notes)
+        print(f"{prefix}desktopLayouts: {dl_count} layout(s) {'would write' if dry_run else 'written'}")
 
     will_import_shortcuts = "shortcuts" in selected and "shortcuts" in doc
     pending_widget_keys = []

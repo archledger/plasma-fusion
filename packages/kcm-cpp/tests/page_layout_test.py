@@ -184,6 +184,47 @@ def main():
     tiling_note = by.get("Dynamic tiling shortcuts")
     check(tiling_note is not None and "kwin / Other" in tiling_note["note"],
           "  displays conflict note from tilingShortcutNote (%s)" % tiling_note)
+
+    by, k = rows("--section", "2")
+    def_layout = by.get("Default workspace layout")
+    check(def_layout is not None and def_layout["objectName"] == "tilingDefaultLayoutRow"
+          and def_layout["labels"] == ["Floating", "Master/Stack", "Dwindle"] and def_layout["index"] == 0,
+          "tiling: Default workspace layout shows labels and default Floating (%s)" % def_layout)
+    gap_row = by.get("Inner gap")
+    check(gap_row is not None and gap_row["objectName"] == "tilingGapRow" and gap_row["value"] == 8
+          and gap_row["from"] == 0 and gap_row["to"] == 32 and gap_row["stepSize"] == 1 and gap_row["suffix"] == " px",
+          "tiling: Inner gap spin row shows default 8 px and range 0..32 (%s)" % gap_row)
+    master_row = by.get("Master width")
+    check(master_row is not None and master_row["objectName"] == "tilingMasterFractionRow" and master_row["value"] == 55
+          and master_row["from"] == 35 and master_row["to"] == 75 and master_row["stepSize"] == 5 and master_row["suffix"] == "%",
+          "tiling: Master width spin row shows default 55%% and range 35..75 (%s)" % master_row)
+    smart_row = by.get("Smart gaps")
+    check(smart_row is not None and smart_row["objectName"] == "tilingSmartGapsRow" and smart_row["checked"] is False,
+          "tiling: Smart gaps switch defaults off (%s)" % smart_row)
+    border_row = by.get("Active window accent border")
+    check(border_row is not None and border_row["objectName"] == "activeWindowBorderRow"
+          and border_row["checked"] is False and "Plasma Fusion title bars" in border_row["note"],
+          "tiling: Active window accent border switch defaults off with titlebar note (%s)" % border_row)
+    float_row = by.get("Auto-float apps")
+    check(float_row is not None and float_row["objectName"] == "tilingAutoFloatAppsRow" and float_row["value"] == "",
+          "tiling: Auto-float apps text row defaults empty (%s)" % float_row)
+
+    by, k = rows("--section", "2", "--act", "Default workspace layout=2", "--act", "Inner gap=+",
+                 "--act", "Master width=+", "--act", "Smart gaps", "--act", "Active window accent border",
+                 "--act", "Auto-float apps=kcalc, org.kde.spectacle")
+    check(k["tilingDefaultLayout"] == "dwindle" and by["Default workspace layout"]["index"] == 2
+          and k["tilingGap"] == 9 and by["Inner gap"]["value"] == 9
+          and k["tilingMasterFraction"] == 60 and by["Master width"]["value"] == 60
+          and k["tilingSmartGaps"] is True and by["Smart gaps"]["checked"] is True
+          and k["activeWindowBorder"] is True and by["Active window accent border"]["checked"] is True
+          and k["tilingAutoFloatApps"] == "kcalc, org.kde.spectacle"
+          and by["Auto-float apps"]["value"] == "kcalc, org.kde.spectacle",
+          "tiling: interacting with all tiling controls updates module properties (%s)" % k)
+    by, k = rows("--section", "2", "--state", "tabletModeActive=true", "fusionDecoration=true")
+    check(by["Inner gap"]["height"] >= 44 and by["Master width"]["height"] >= 44
+          and by["Auto-float apps"]["height"] >= 44
+          and "Needs the Plasma Fusion title bars" not in by["Active window accent border"]["note"],
+          "tiling: tablet mode keeps row heights >= 44 px and hides titlebar note when Fusion deco active")
     print("page_layout_test: %s" % ("all passed" if not failed else "%d failed" % failed))
     return 1 if failed else 0
 

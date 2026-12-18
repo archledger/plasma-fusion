@@ -133,6 +133,12 @@ write_config() {
   entry GestureSwipeUp3 overview none Grid teleport ''
   entry GestureSwipeLeft3 windows snaplayouts quicksettings
   entry GesturePinchIn4 launcher notifications desktop
+  group 'Script-plasmafusion-placement'
+  entry StackGap 0 8 16 32 -5 999
+  entry MasterFraction 0.35 0.5 0.55 0.75 1.5 -1 nan 1e308
+  entry SmartGaps true false
+  entry DefaultWorkspaceLayout floating master-stack dwindle spiral ''
+  entry AutoFloatApps '' kcalc 'kcalc, org.kde.spectacle'
   group 'Desktops'
   entry Number 1 2 4 9 0
   entry Rows 1 2 3 0 99
@@ -145,6 +151,7 @@ write_config() {
   entry ButtonStyle RightGlyphs LeftCircles ShowOnHover
   entry SnapLayoutsOnHover true false
   entry KeepAboveBorder true false
+  entry ActiveWindowBorder true false
   group 'Effects'
   entry Glass Full Reduced Solid solid
   group 'TopBar'
@@ -197,7 +204,7 @@ json_value() {
 }
 # The settings file importSettings reads (settingsfile.cpp): whole, cut short, or not there.
 write_settings_file() {
-  local f=$work/settings.json format version glass corner accent color gesture row qsw lv screen location height mode config type key s
+  local f=$work/settings.json format version glass corner accent color gesture row qsw tgap tmf tsg tdl taf awb dl lv screen location height mode config type key s
   json_value '"plasma-fusion-settings"'; format=$REPLY
   json_value 1 2; version=$REPLY
   json_value 0 1 2; glass=$REPLY
@@ -207,6 +214,13 @@ write_settings_file() {
   json_value 0 4 8 9; gesture=$REPLY
   json_value true false; row=$REPLY
   json_value 355 356 440 560 561; qsw=$REPLY
+  json_value -1 0 8 16 32 33; tgap=$REPLY
+  json_value 34 35 55 75 76; tmf=$REPLY
+  json_value true false; tsg=$REPLY
+  json_value '"floating"' '"master-stack"' '"dwindle"' '"spiral"'; tdl=$REPLY
+  json_value '""' '"kcalc, org.kde.spectacle"' '"bad\n[Group]"'; taf=$REPLY
+  json_value true false; awb=$REPLY
+  json_value '{}' '{"desk-1": "dwindle"}' '{"../bad": "dwindle"}' '{"desk-1": "invalid"}'; dl=$REPLY
   json_value 1; lv=$REPLY
   json_value 0 1 5; screen=$REPLY
   json_value '"top"' '"bottom"' '"left"'; location=$REPLY
@@ -216,7 +230,9 @@ write_settings_file() {
   json_value '"org.plasmafusion.dock"' '""'; type=$REPLY
   json_value '"Meta+A"' '""' '"Not a key"'; key=$REPLY
   s="{\"format\": $format, \"version\": $version, \"settings\": {\"glass\": $glass, \"hotCorner\": $corner, \"accentMode\": $accent,"
-  s+=" \"accentColor\": $color, \"gesturePinchIn\": $gesture, \"desktopsInOneRow\": $row, \"quickSettingsWidth\": $qsw},"
+  s+=" \"accentColor\": $color, \"gesturePinchIn\": $gesture, \"desktopsInOneRow\": $row, \"quickSettingsWidth\": $qsw,"
+  s+=" \"activeWindowBorder\": $awb, \"tilingGap\": $tgap, \"tilingMasterFraction\": $tmf, \"tilingSmartGaps\": $tsg,"
+  s+=" \"tilingDefaultLayout\": $tdl, \"tilingAutoFloatApps\": $taf}, \"desktopLayouts\": $dl,"
   s+=" \"layout\": {\"version\": $lv, \"panels\": [{\"screen\": $screen, \"location\": $location,"
   s+=" \"height\": $height, \"floating\": false, \"lengthMode\": $mode, \"alignment\": \"center\", \"hiding\": \"none\","
   s+=" \"opacity\": \"adaptive\", \"config\": $config, \"widgets\": [{\"type\": $type, \"shortcut\": $key, \"config\": $config}]}]}}"
@@ -227,11 +243,12 @@ write_settings_file() {
   esac
 }
 
-ints=(style buttonStyle snapTrigger tilingShortcutPreset glass magnifiedSize dockSize dockPosition iconSize dndBehavior tabletMode tabletApps tabletDock keyboardPolicy
+ints=(style buttonStyle snapTrigger tilingGap tilingMasterFraction tilingShortcutPreset glass magnifiedSize dockSize dockPosition iconSize dndBehavior tabletMode tabletApps tabletDock keyboardPolicy
   quickSettingsWidth gestureSwipeUp gestureSwipeDown gestureSwipeLeft gestureSwipeRight gesturePinchIn gesturePinchOut)
-bools=(magnify globalMenu hotCorner keepAboveBorder highContrast reduceMotion solidTopBar everyScreen everyDock desktopIcons lighterOnCritical
+bools=(magnify globalMenu hotCorner keepAboveBorder activeWindowBorder tilingSmartGaps highContrast reduceMotion solidTopBar everyScreen everyDock desktopIcons lighterOnCritical
   fileContentIndexing edgeLeft edgeRight homeIndicator systemMeters launcherRecentFiles launcherRecentApps launcherPlaces desktopsInOneRow groupWindows
   topBarAutoHide alwaysShowIsland)
+texts=(tilingDefaultLayout tilingAutoFloatApps)
 reads=(accentMode accentColor wallpaperColor shellRunning dockAvailable launcherAvailable liveChipsAvailable metersAvailable fusionDecoration errorText infoText
   highContrastAvailable previousDesktopAvailable powerCritical fusionLookAndFeel busy dynamicTilingAvailable tilingShortcutNote noSuchProperty)
 methods=(setSchemeAccent setWallpaperAccent useFusionDecoration restorePreviousDesktop resetLayout noSuchMethod
@@ -246,12 +263,12 @@ write_commands() {
   fi
   n=$((RANDOM % 12 + 1))
   for ((i = 0; i < n; i++)); do
-    case $((RANDOM % 9)) in
+    case $((RANDOM % 10)) in
       0) echo dump ;;
       1 | 2)
         pick "${ints[@]}"
         local name=$REPLY
-        pick -1 0 1 2 3 7 47 48 62 72 73 355 356 440 560 561 2147483647 -2147483648 9999999999 abc ''
+        pick -1 0 1 2 3 7 8 16 32 33 34 35 47 48 55 62 72 73 75 76 355 356 440 560 561 2147483647 -2147483648 9999999999 abc ''
         echo "set $name $REPLY"
         ;;
       3)
@@ -261,7 +278,7 @@ write_commands() {
         echo "set $name $REPLY"
         ;;
       4)
-        pick "${ints[@]}" "${bools[@]}" "${reads[@]}"
+        pick "${ints[@]}" "${bools[@]}" "${texts[@]}" "${reads[@]}"
         echo "get $REPLY"
         ;;
       5 | 6)
@@ -274,16 +291,22 @@ write_commands() {
         echo waitidle
         ;;
       8) echo "wait $((RANDOM % 100))" ;;
+      9)
+        pick "${texts[@]}"
+        local name=$REPLY
+        pick '' floating master-stack dwindle spiral kcalc 'kcalc, org.kde.spectacle'
+        echo "set $name $REPLY"
+        ;;
     esac
   done
   echo dump
 }
 
 # The range of every integer property (kcm.h).
-declare -A low=([style]=-1 [accentMode]=0 [buttonStyle]=0 [snapTrigger]=0 [tilingShortcutPreset]=0 [glass]=0 [magnifiedSize]=48 [dockSize]=0 [dockPosition]=0 [iconSize]=0
+declare -A low=([style]=-1 [accentMode]=0 [buttonStyle]=0 [snapTrigger]=0 [tilingGap]=0 [tilingMasterFraction]=35 [tilingShortcutPreset]=0 [glass]=0 [magnifiedSize]=48 [dockSize]=0 [dockPosition]=0 [iconSize]=0
   [dndBehavior]=0 [tabletMode]=0 [tabletApps]=0 [tabletDock]=0 [keyboardPolicy]=0 [quickSettingsWidth]=356
   [gestureSwipeUp]=0 [gestureSwipeDown]=0 [gestureSwipeLeft]=0 [gestureSwipeRight]=0 [gesturePinchIn]=0 [gesturePinchOut]=0)
-declare -A high=([style]=2 [accentMode]=2 [buttonStyle]=2 [snapTrigger]=1 [tilingShortcutPreset]=2 [glass]=2 [magnifiedSize]=72 [dockSize]=2 [dockPosition]=2 [iconSize]=6
+declare -A high=([style]=2 [accentMode]=2 [buttonStyle]=2 [snapTrigger]=1 [tilingGap]=32 [tilingMasterFraction]=75 [tilingShortcutPreset]=2 [glass]=2 [magnifiedSize]=72 [dockSize]=2 [dockPosition]=2 [iconSize]=6
   [dndBehavior]=1 [tabletMode]=2 [tabletApps]=1 [tabletDock]=1 [keyboardPolicy]=2 [quickSettingsWidth]=560
   [gestureSwipeUp]=8 [gestureSwipeDown]=8 [gestureSwipeLeft]=8 [gestureSwipeRight]=8 [gesturePinchIn]=8 [gesturePinchOut]=8)
 
