@@ -42,6 +42,13 @@ def strip_nix_comments(text: str) -> str:
     return "\n".join(lines)
 
 
+def nix_path_expr(path: Path) -> str:
+    """Return a Nix path expression that handles spaces and special characters."""
+    absolute = os.path.abspath(str(path))
+    escaped = absolute.replace("\\", "\\\\").replace('"', '\\"').replace("${", "\\${")
+    return f'(/. + "{escaped}")'
+
+
 def parse_spec_main_tags(spec_text: str) -> tuple[set[str], set[str]]:
     """Return (recommends, suggests) from the main plasma-fusion RPM header."""
     recommends: set[str] = set()
@@ -222,13 +229,13 @@ class ToolkitDepsTest(unittest.TestCase):
                   breeze-gtk = "breeze-gtk";
                 }};
               }};
-              mod = import {module_path};
+              mod = import {nix_path_expr(module_path)};
               res = mod {{
                 inherit lib pkgs;
                 config = {{
                   programs.plasma-fusion = {{
                     enable = true;
-                    src = {self.root};
+                    src = {nix_path_expr(self.root)};
                     compiledParts = false;
                     plymouth = false;
                     sddm = false;
@@ -253,6 +260,13 @@ class ToolkitDepsTest(unittest.TestCase):
             self.assertIn("kde-gtk-config", data["extraSystemPkgs"])
             self.assertIn("breeze-gtk", data["extraSystemPkgs"])
             self.assertIn("xdg-desktop-portal-gtk", data["extraPortals"])
+
+    def test_nix_path_expr_escapes_spaces_and_interpolations(self):
+        path = Path('/work/pf checkout "a"\\b/${x}/module.nix')
+        self.assertEqual(
+            nix_path_expr(path),
+            '(/. + "/work/pf checkout \\"a\\"\\\\b/\\${x}/module.nix")',
+        )
 
 
 if __name__ == "__main__":

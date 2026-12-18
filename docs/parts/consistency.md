@@ -28,7 +28,7 @@ app-side work; this page holds the map, honest boundaries, and the values to giv
 | GTK 4 / libadwaita (and Ghostty) | the portal keys (`Adw.StyleManager`), `kde-gtk-config`, and user CSS | yes, by default | yes (`@theme_selected_bg_color_breeze` + portal `accent-color`) | the Global Theme keeps the portal keys current and `fusion-config.sh` installs `packages/gtk/gtk-4.0/plasma-fusion.css` (libadwaita `--window-radius: 14px`, structural shade/semantic variables, layered Light-mode surface tiers, subtle circular `windowcontrols` hover/active polish, dynamic accent and WCAG AAA destructive `10 px` sculpted controls, `14 px` floating pop-overs, `2 px solid` focus rings, `LeftCircles` button order, and `100 ms`/`150 ms` `cubic-bezier(0.22, 1, 0.36, 1)` transitions) |
 | GTK 2 (GIMP 2.10, Ardour, HexChat, Claws Mail, Lazarus/LCL GTK 2) | `~/.gtkrc-2.0` (`Breeze` / `Breeze-Dark`, font, cursor) synced by `kde-gtk-config` | yes when a GTK 2 Breeze theme is installed | no | `kde-gtk-config` syncs `~/.gtkrc-2.0` and `fusion-config.sh` backs it up; GTK 2 does not read GTK 3 CSS (`plasma-fusion.css`), and distro GTK 2 theme packages are increasingly optional or retired (Fedora 44 still ships `breeze-gtk-gtk2` optionally while stock KDE installs `breeze-gtk-gtk3`/`breeze-gtk-gtk4`) |
 | Google Chrome / Chromium / Brave / Edge / Vivaldi | native Wayland default (Chromium 140+); **Use Qt** loads `plasmafusionstyle.so` in-process (`[Colors:Header]` via `CC_TitleBar`) when the compiled `plasma-fusion-style` package is installed (NixOS `compiledParts = true`, default; else Breeze), **Use GTK** uses `breeze-gtk` + `plasma-fusion.css`, or Classic | yes (Use Qt, Use GTK, and Follow Sunset) | yes in Use Qt; yes via `colors.css` in Use GTK | native `PlasmaFusion` Qt 6 style (`CC_TitleBar`, with compiled parts installed), `plasma-fusion.css`, `LeftCircles` button-side sync (`gtk-decoration-layout`), `GTK_USE_PORTAL=1` KDE file picker; see section below |
-| Electron | Chromium native theme (GTK settings + portal); native Wayland default in Electron 38+; `nativeTheme.themeSource`; app CSS for the rest | yes when the app uses `nativeTheme` (apps reading `prefers-color-scheme` directly misbehave) | no (app CSS) | `LeftCircles` button-side sync, `GTK_USE_PORTAL=1` file picker, optional legacy Electron 28–37 `--electron-wayland` toggle, and the reference kits below |
+| Electron | Chromium native theme (GTK settings + portal); native Wayland default in Electron 38.2+; `nativeTheme.themeSource`; app CSS for the rest | yes when the app uses `nativeTheme` (apps reading `prefers-color-scheme` directly misbehave) | no (app CSS) | `LeftCircles` button-side sync, `GTK_USE_PORTAL=1` file picker, optional legacy Electron 28–38.1 `--electron-wayland` toggle, and the reference kits below |
 | Tauri, Wails, Neutralinojs (WebKitGTK) | WebKitGTK webview + GTK 3/4 shell + app CSS | unreliable in Tauri (upstream issue 9427: `tauri://theme-changed` always light on Linux); shell follows GTK | no (app CSS) | GTK CSS, `GTK_USE_PORTAL=1`, fontconfig, cursors, and `fusion-{dark,light}.css` for webviews |
 | Flutter (GTK embedder) | GTK 3 embedder for the shell, app-rendered Material for the content | only where the app maps `platformBrightness` | no | GTK 3 shell + `GTK_USE_PORTAL=1`, and WCAG-checked `flutter_fusion.dart` |
 | Rust native GPU / Wayland (GPUI/Zed, Iced/libcosmic, Slint, egui/eframe, Floem/Lapce, Xilem/Vello/Blitz) | KWin SSD (`xdg-decoration-v1`), `wp_cursor_shape_v1`, `fontconfig`, XDG Settings Portal; CSD apps reading GSettings `button-layout` (Zed, libcosmic); Slint Qt backend | yes where the toolkit reads portal `color-scheme` | yes where the toolkit reads portal `accent-color` | `org.plasmafusion.decoration` SSD, portal `color-scheme`/`accent-color`/`contrast`/file dialogs, `LeftCircles` GSettings sync (`kde-gtk-config`), and `plasmafusionstyle.so` for Slint's Qt backend |
@@ -115,12 +115,13 @@ Chromium-based browsers (Google Chrome, Chromium, Brave, Edge, Vivaldi) and Elec
 integrate through standard Wayland, Qt, GTK, and XDG portal channels without modifying browser
 profiles or binaries:
 
-- **Native Wayland default:** Chromium 140+ and Electron 38+ default to native Wayland (with
-  fractional scaling via `wp_fractional_scale_v1` and scalable cursors via
-  `wp_cursor_shape_manager_v1`), so no browser flags are required. For older pinned Electron 28–37
-  apps that still fall back to XWayland, `fusion-config.sh --electron-wayland` offers an opt-in,
-  reversible session toggle (`ELECTRON_OZONE_PLATFORM_HINT=auto`), kept off by default because
-  some Electron 28–32 builds regress on Wayland.
+- **Native Wayland default:** Chromium 140+ and Electron 38.2+ (after the 38.2.0
+  `XDG_SESSION_TYPE` fix) default to native Wayland (with fractional scaling via
+  `wp_fractional_scale_v1` and scalable cursors via `wp_cursor_shape_manager_v1`), so no browser
+  flags are required. For older pinned Electron 28–38.1 apps that still fall back to XWayland,
+  `fusion-config.sh --electron-wayland` offers an opt-in, reversible session toggle
+  (`ELECTRON_OZONE_PLATFORM_HINT=auto`), kept off by default because some Electron 28–32 builds
+  regress on Wayland.
 - **"Use Qt" vs "Use GTK" theme modes:** In **"Use Qt"** mode (recommended on Plasma), Chromium's
   Qt 6 shim loads `plasmafusionstyle.so` in-process when the compiled `plasma-fusion-style` package
   is installed (on NixOS, `compiledParts = true`, the default; otherwise setup falls back to Breeze)
