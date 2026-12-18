@@ -178,11 +178,12 @@ Recommends:     tesseract
 Recommends:     qt6-qtmultimedia
 Recommends:     /usr/bin/ffmpeg
 Recommends:     /usr/bin/ffprobe
-# GTK 3/4 colour, font and window-button sync (kde-gtk-config), the Breeze GTK base theme that
-# plasma-fusion.css layers over, and the GTK portal backend serving org.freedesktop.appearance
-# contrast (High Contrast).
+# GTK 3/4 colour, font and window-button sync (kde-gtk-config), the Breeze GTK 3/4 base themes
+# that plasma-fusion.css layers over (not the breeze-gtk metapackage, which pulls EOL GTK 2),
+# and the GTK portal backend serving org.freedesktop.appearance contrast (High Contrast).
 Recommends:     kde-gtk-config
-Recommends:     breeze-gtk
+Recommends:     breeze-gtk-gtk3
+Recommends:     breeze-gtk-gtk4
 Recommends:     xdg-desktop-portal-gtk
 # The compiled parts of the same build: the window decoration, the settings page, Quick Look,
 # copy text's selection overlay, the widget style and dock LauncherEntry support by default, the
