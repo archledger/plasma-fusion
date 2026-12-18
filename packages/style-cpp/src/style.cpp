@@ -21,9 +21,11 @@
 #include <QLineEdit>
 #include <QStyleFactory>
 #include <QStyleOptionMenuItem>
+#include <QStyleOptionSlider>
 #include <QTabBar>
 #include <QWidget>
 
+#include <algorithm>
 #include <utility>
 
 namespace PlasmaFusion
@@ -289,6 +291,8 @@ int Style::pixelMetric(PixelMetric metric, const QStyleOption *option, const QWi
             return 6;
         }
         return QProxyStyle::pixelMetric(metric, option, widget);
+    case PM_ScrollBarExtent:
+        return 12;
     case PM_IndicatorWidth:
     case PM_IndicatorHeight:
     case PM_ExclusiveIndicatorWidth:
@@ -337,6 +341,101 @@ QSize Style::sizeFromContents(ContentsType ct, const QStyleOption *opt, const QS
         }
     }
     return QProxyStyle::sizeFromContents(ct, opt, contentsSize, widget);
+}
+
+QRect Style::subControlRect(ComplexControl cc, const QStyleOptionComplex *opt, SubControl sc, const QWidget *widget) const
+{
+    if (cc == CC_ScrollBar) {
+        const auto *sb = qstyleoption_cast<const QStyleOptionSlider *>(opt);
+        if (!sb) {
+            return QProxyStyle::subControlRect(cc, opt, sc, widget);
+        }
+        // Scrollbar arrow buttons are intentionally omitted; return empty arrow rects and span the
+        // full groove/slider/page geometry across sb->rect regardless of breezerc arrow settings.
+        switch (sc) {
+        case SC_ScrollBarAddLine:
+        case SC_ScrollBarSubLine:
+        case SC_ScrollBarFirst:
+        case SC_ScrollBarLast:
+            return QRect();
+        case SC_ScrollBarGroove:
+            return sb->rect;
+        case SC_ScrollBarSlider:
+        case SC_ScrollBarSubPage:
+        case SC_ScrollBarAddPage: {
+            const QRect groove = sb->rect;
+            const bool horizontal = sb->orientation == Qt::Horizontal;
+            const int maxlen = horizontal ? groove.width() : groove.height();
+            if (maxlen <= 0) {
+                return QRect();
+            }
+            const int sliderMin = std::max(1, pixelMetric(PM_ScrollBarSliderMin, sb, widget));
+            const qint64 range = qint64(sb->maximum) - qint64(sb->minimum);
+            int sliderLen = maxlen;
+            if (range > 0) {
+                const qint64 page = std::max<qint64>(1, sb->pageStep);
+                const qint64 computed = (page * qint64(maxlen)) / (range + page);
+                sliderLen = int(std::clamp<qint64>(computed, std::min(sliderMin, maxlen), maxlen));
+            }
+            const int avail = std::max(0, maxlen - sliderLen);
+            const int sliderStart = sliderPositionFromValue(sb->minimum, sb->maximum, sb->sliderPosition, avail, sb->upsideDown);
+
+            QRect ret;
+            if (sc == SC_ScrollBarSlider) {
+                if (horizontal) {
+                    ret.setRect(groove.x() + sliderStart, groove.y(), sliderLen, groove.height());
+                } else {
+                    ret.setRect(groove.x(), groove.y() + sliderStart, groove.width(), sliderLen);
+                }
+            } else if (sc == SC_ScrollBarSubPage) {
+                if (horizontal) {
+                    if (sb->upsideDown) {
+                        ret.setRect(groove.x() + sliderStart + sliderLen, groove.y(), std::max(0, maxlen - sliderStart - sliderLen), groove.height());
+                    } else {
+                        ret.setRect(groove.x(), groove.y(), sliderStart, groove.height());
+                    }
+                } else {
+                    if (sb->upsideDown) {
+                        ret.setRect(groove.x(), groove.y() + sliderStart + sliderLen, groove.width(), std::max(0, maxlen - sliderStart - sliderLen));
+                    } else {
+                        ret.setRect(groove.x(), groove.y(), groove.width(), sliderStart);
+                    }
+                }
+            } else {
+                if (horizontal) {
+                    if (sb->upsideDown) {
+                        ret.setRect(groove.x(), groove.y(), sliderStart, groove.height());
+                    } else {
+                        ret.setRect(groove.x() + sliderStart + sliderLen, groove.y(), std::max(0, maxlen - sliderStart - sliderLen), groove.height());
+                    }
+                } else {
+                    if (sb->upsideDown) {
+                        ret.setRect(groove.x(), groove.y(), groove.width(), sliderStart);
+                    } else {
+                        ret.setRect(groove.x(), groove.y() + sliderStart + sliderLen, groove.width(), std::max(0, maxlen - sliderStart - sliderLen));
+                    }
+                }
+            }
+            return visualRect(sb->direction, groove, ret);
+        }
+        default:
+            return QRect();
+        }
+    }
+    return QProxyStyle::subControlRect(cc, opt, sc, widget);
+}
+
+QStyle::SubControl Style::hitTestComplexControl(ComplexControl cc, const QStyleOptionComplex *opt, const QPoint &pt, const QWidget *widget) const
+{
+    if (cc == CC_ScrollBar && opt) {
+        for (const SubControl sc : {SC_ScrollBarSlider, SC_ScrollBarSubPage, SC_ScrollBarAddPage, SC_ScrollBarGroove}) {
+            if (opt->subControls.testFlag(sc) && subControlRect(cc, opt, sc, widget).contains(pt)) {
+                return sc;
+            }
+        }
+        return SC_None;
+    }
+    return QProxyStyle::hitTestComplexControl(cc, opt, pt, widget);
 }
 
 void Style::drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const

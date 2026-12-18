@@ -106,6 +106,7 @@ private Q_SLOTS:
     void testAllSculptedPrimitivesAndFallback();
     void testMutedTextSecondaryHierarchy();
     void testTitleBarHeaderColorsAndMdiSubWindow();
+    void testScrollBarArrowlessFullSpanAndHitTest();
     void testReviewRegressionCases();
     void testTransitionRegistryAndMidAnimationDelete();
     void testKirigamiQqc2DesktopStyleRendersThroughPlasmaFusion();
@@ -763,6 +764,104 @@ void ControlsRenderTest::testTitleBarHeaderColorsAndMdiSubWindow()
     mdi.hide();
 
     clearGlobals();
+}
+
+void ControlsRenderTest::testScrollBarArrowlessFullSpanAndHitTest()
+{
+    // Enable scrollbar arrow buttons in breezerc to prove PlasmaFusion overrides Breeze/Fusion
+    // arrow geometry and never leaves clickable dead zones at scrollbar ends.
+    const KSharedConfig::Ptr breezeRc = KSharedConfig::openConfig(QStringLiteral("breezerc"), KConfig::NoGlobals);
+    KConfigGroup breezeStyle(breezeRc, QStringLiteral("Style"));
+    breezeStyle.writeEntry("ScrollBarAddLineButtons", 1);
+    breezeStyle.writeEntry("ScrollBarSubLineButtons", 1);
+    breezeRc->sync();
+
+    PlasmaFusion::Style defaultStyle;
+    PlasmaFusion::Style fusionStyle(QStringLiteral("Fusion"));
+
+    for (QStyle *st : {static_cast<QStyle *>(&defaultStyle), static_cast<QStyle *>(&fusionStyle)}) {
+        QCOMPARE(st->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, nullptr), 12);
+
+        // Vertical scrollbar
+        {
+            QScrollBar sb(Qt::Vertical);
+            sb.setRange(0, 100);
+            sb.setPageStep(25);
+            sb.resize(12, 120);
+
+            auto makeOpt = [&](int pos) {
+                QStyleOptionSlider opt;
+                opt.initFrom(&sb);
+                opt.rect = QRect(0, 0, 12, 120);
+                opt.orientation = Qt::Vertical;
+                opt.minimum = 0;
+                opt.maximum = 100;
+                opt.pageStep = 25;
+                opt.sliderPosition = pos;
+                opt.sliderValue = pos;
+                opt.subControls = QStyle::SC_All;
+                return opt;
+            };
+
+            const QStyleOptionSlider topOpt = makeOpt(0);
+            QVERIFY(st->subControlRect(QStyle::CC_ScrollBar, &topOpt, QStyle::SC_ScrollBarAddLine, &sb).isEmpty());
+            QVERIFY(st->subControlRect(QStyle::CC_ScrollBar, &topOpt, QStyle::SC_ScrollBarSubLine, &sb).isEmpty());
+            QCOMPARE(st->subControlRect(QStyle::CC_ScrollBar, &topOpt, QStyle::SC_ScrollBarGroove, &sb), topOpt.rect);
+            const QRect topSlider = st->subControlRect(QStyle::CC_ScrollBar, &topOpt, QStyle::SC_ScrollBarSlider, &sb);
+            QCOMPARE(topSlider.top(), 0);
+            QVERIFY(st->subControlRect(QStyle::CC_ScrollBar, &topOpt, QStyle::SC_ScrollBarSubPage, &sb).isEmpty());
+            QCOMPARE(st->hitTestComplexControl(QStyle::CC_ScrollBar, &topOpt, QPoint(6, 1), &sb), QStyle::SC_ScrollBarSlider);
+
+            const QStyleOptionSlider botOpt = makeOpt(100);
+            const QRect botSlider = st->subControlRect(QStyle::CC_ScrollBar, &botOpt, QStyle::SC_ScrollBarSlider, &sb);
+            QCOMPARE(botSlider.bottom(), 119);
+            QVERIFY(st->subControlRect(QStyle::CC_ScrollBar, &botOpt, QStyle::SC_ScrollBarAddPage, &sb).isEmpty());
+            QCOMPARE(st->hitTestComplexControl(QStyle::CC_ScrollBar, &botOpt, QPoint(6, 118), &sb), QStyle::SC_ScrollBarSlider);
+
+            const QStyleOptionSlider midOpt = makeOpt(50);
+            const QRect subPage = st->subControlRect(QStyle::CC_ScrollBar, &midOpt, QStyle::SC_ScrollBarSubPage, &sb);
+            const QRect midSlider = st->subControlRect(QStyle::CC_ScrollBar, &midOpt, QStyle::SC_ScrollBarSlider, &sb);
+            const QRect addPage = st->subControlRect(QStyle::CC_ScrollBar, &midOpt, QStyle::SC_ScrollBarAddPage, &sb);
+            QCOMPARE(subPage.top(), 0);
+            QCOMPARE(subPage.height() + midSlider.height() + addPage.height(), 120);
+            QCOMPARE(addPage.bottom(), 119);
+            QCOMPARE(st->hitTestComplexControl(QStyle::CC_ScrollBar, &midOpt, QPoint(6, 1), &sb), QStyle::SC_ScrollBarSubPage);
+            QCOMPARE(st->hitTestComplexControl(QStyle::CC_ScrollBar, &midOpt, QPoint(6, 118), &sb), QStyle::SC_ScrollBarAddPage);
+        }
+
+        // Horizontal scrollbar (LTR and RTL)
+        {
+            QScrollBar hsb(Qt::Horizontal);
+            hsb.setRange(0, 100);
+            hsb.setPageStep(25);
+            hsb.resize(120, 12);
+
+            QStyleOptionSlider opt;
+            opt.initFrom(&hsb);
+            opt.rect = QRect(0, 0, 120, 12);
+            opt.orientation = Qt::Horizontal;
+            opt.minimum = 0;
+            opt.maximum = 100;
+            opt.pageStep = 25;
+            opt.sliderPosition = 0;
+            opt.sliderValue = 0;
+            opt.subControls = QStyle::SC_All;
+
+            QVERIFY(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarAddLine, &hsb).isEmpty());
+            QVERIFY(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSubLine, &hsb).isEmpty());
+            QCOMPARE(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarGroove, &hsb), opt.rect);
+            QCOMPARE(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, &hsb).left(), 0);
+
+            opt.direction = Qt::RightToLeft;
+            QCOMPARE(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, &hsb).right(), 119);
+            opt.sliderPosition = 100;
+            opt.sliderValue = 100;
+            QCOMPARE(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, &hsb).left(), 0);
+        }
+    }
+
+    breezeRc->deleteGroup(QStringLiteral("Style"));
+    breezeRc->sync();
 }
 
 void ControlsRenderTest::testReviewRegressionCases()
