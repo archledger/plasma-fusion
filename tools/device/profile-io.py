@@ -2182,47 +2182,47 @@ def import_workspace_sets(sets_in, dry_run=False):
         _merge_workspace_sets_payload(path, normalized)
         return len(normalized), notes
 
+    sycoca_dirty = False
+    skipped_desktop_entries = False
     with _ws_store_lock():
         payload = _merge_workspace_sets_payload(path, normalized)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         atomic_write_bytes(path, payload, mode=0o600)
 
-    helper = find_helper("plasma-fusion-workspace-set")
-    helper_ok = bool(helper and _safe_exec_helper_path(helper))
-    apps_dir = os.path.join(xdg_data_home(), "applications")
-    sycoca_dirty = False
-    skipped_desktop_entries = False
-    for item in normalized:
-        dest = os.path.join(apps_dir, f"org.plasmafusion.workspaceset-{item['id']}.desktop")
-        if item["desktopEntry"]:
-            if not helper_ok:
-                skipped_desktop_entries = True
-                continue
-            os.makedirs(apps_dir, exist_ok=True)
-            count = len(item["apps"])
-            app_word = "app" if count == 1 else "apps"
-            escaped_name = item["name"].replace("\\", "\\\\")
-            content = (
-                "[Desktop Entry]\n"
-                "Type=Application\n"
-                f"Name={escaped_name}\n"
-                f"Comment=Workspace set: opens {count} {app_word} in their saved layout\n"
-                "Icon=preferences-desktop-virtualdesktops\n"
-                f'Exec="{os.path.abspath(helper)}" open {item["id"]}\n'
-                "StartupNotify=false\n"
-                "NoDisplay=false\n"
-                f"X-PlasmaFusion-WorkspaceSet={item['id']}\n"
-            )
-            atomic_write_bytes(dest, content.encode("utf-8"), mode=0o644)
-            sycoca_dirty = True
-        else:
-            try:
-                st = os.lstat(dest)
-                if not stat.S_ISLNK(st.st_mode) and stat.S_ISREG(st.st_mode):
-                    os.unlink(dest)
-                    sycoca_dirty = True
-            except FileNotFoundError:
-                pass
+        helper = find_helper("plasma-fusion-workspace-set")
+        helper_ok = bool(helper and _safe_exec_helper_path(helper))
+        apps_dir = os.path.join(xdg_data_home(), "applications")
+        for item in normalized:
+            dest = os.path.join(apps_dir, f"org.plasmafusion.workspaceset-{item['id']}.desktop")
+            if item["desktopEntry"]:
+                if not helper_ok:
+                    skipped_desktop_entries = True
+                    continue
+                os.makedirs(apps_dir, exist_ok=True)
+                count = len(item["apps"])
+                app_word = "app" if count == 1 else "apps"
+                escaped_name = item["name"].replace("\\", "\\\\")
+                content = (
+                    "[Desktop Entry]\n"
+                    "Type=Application\n"
+                    f"Name={escaped_name}\n"
+                    f"Comment=Workspace set: opens {count} {app_word} in their saved layout\n"
+                    "Icon=preferences-desktop-virtualdesktops\n"
+                    f'Exec="{os.path.abspath(helper)}" open {item["id"]}\n'
+                    "StartupNotify=false\n"
+                    "NoDisplay=false\n"
+                    f"X-PlasmaFusion-WorkspaceSet={item['id']}\n"
+                )
+                atomic_write_bytes(dest, content.encode("utf-8"), mode=0o644)
+                sycoca_dirty = True
+            else:
+                try:
+                    st = os.lstat(dest)
+                    if not stat.S_ISLNK(st.st_mode) and stat.S_ISREG(st.st_mode):
+                        os.unlink(dest)
+                        sycoca_dirty = True
+                except FileNotFoundError:
+                    pass
     if skipped_desktop_entries:
         notes.append("plasma-fusion-workspace-set helper not found; workspace set desktop entries were skipped")
     if sycoca_dirty and shutil.which("kbuildsycoca6"):

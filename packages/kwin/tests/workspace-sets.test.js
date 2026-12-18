@@ -28,6 +28,7 @@ const {
     matchRule,
     slotRect,
     isOnActivity,
+    resolveDesktopForPlan,
     captureWindows,
 } = globalThis;
 
@@ -341,5 +342,55 @@ const actFiltered = captureWindows(
     "act-work"
 );
 assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.desktop", "org.kde.dolphin.desktop"], "captureWindows excludes windows restricted to other activities");
+
+// ---- 5. resolveDesktopForPlan retains stable desktop ids across dynamic-workspaces pruning
+{
+    const plan = parsePlan({
+        nonce: "nonce-dyn-prune",
+        id: "dyn",
+        expiresAtMs: 9000000,
+        apps: [
+            { desktopId: "org.kde.konsole.desktop", desktop: 6, screen: "", x: 0, y: 0, width: 0.5, height: 1 },
+            { desktopId: "org.kde.kate.desktop", desktop: 6, screen: "", x: 0.5, y: 0, width: 0.5, height: 1 },
+            { desktopId: "org.kde.dolphin.desktop", desktop: 5, screen: "", x: 0, y: 0, width: 1, height: 1 },
+        ],
+    });
+    assert.ok(plan);
+    let nextId = 6;
+    let liveDesktops = [
+        { id: "d1" },
+        { id: "d2" },
+        { id: "d3" },
+        { id: "d4" },
+        { id: "d5" },
+    ];
+    const ensureCount = (target) => {
+        while (liveDesktops.length < target && liveDesktops.length < 25) {
+            liveDesktops.push({ id: "d" + nextId });
+            nextId += 1;
+        }
+    };
+    const first = resolveDesktopForPlan(plan, 6, () => liveDesktops, ensureCount);
+    assert.strictEqual(first.id, "d6", "first app targeting desktop 6 creates and pins d6");
+    assert.strictEqual(liveDesktops.length, 6);
+
+    // Dynamic workspaces prunes empty desktop 5 (d5) and appends a trailing empty desktop (d7).
+    liveDesktops = [
+        { id: "d1" },
+        { id: "d2" },
+        { id: "d3" },
+        { id: "d4" },
+        { id: "d6" },
+        { id: "d7" },
+    ];
+    const second = resolveDesktopForPlan(plan, 6, () => liveDesktops, ensureCount);
+    assert.strictEqual(second.id, "d6", "second app targeting desktop 6 still lands on d6 despite pruning");
+
+    // An app targeting saved desktop 5 must not collide onto d6 (already pinned to desktop 6).
+    const third = resolveDesktopForPlan(plan, 5, () => liveDesktops, ensureCount);
+    assert.strictEqual(third.id, "d7", "distinct saved desktop avoids desktop already pinned to another saved desktop");
+    const thirdAgain = resolveDesktopForPlan(plan, 5, () => liveDesktops, ensureCount);
+    assert.strictEqual(thirdAgain.id, "d7", "subsequent app targeting desktop 5 reuses pinned d7");
+}
 
 console.log("workspace-sets.test.js: all checks passed");

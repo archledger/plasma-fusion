@@ -114,26 +114,28 @@ Item {
     // Armed Named Workspace Set placement plans awaiting newly opened windows.
     property var pendingWorkspaceSets: []
 
-    function wsEnsureDesktop(oneBasedIndex) {
+    function wsEnsureDesktop(oneBasedIndex, plan) {
         if (going) {
             return null;
         }
-        const target = Math.max(1, Math.min(25, Math.floor(Number(oneBasedIndex) || 1)));
-        while (Workspace.desktops.length < target && Workspace.desktops.length < 25) {
-            if (typeof Workspace.createDesktop !== "function") {
-                break;
+        const resolved = WorkspaceSets.resolveDesktopForPlan(
+            plan,
+            oneBasedIndex,
+            () => Workspace.desktops,
+            target => {
+                while (Workspace.desktops.length < target && Workspace.desktops.length < 25) {
+                    if (typeof Workspace.createDesktop !== "function") {
+                        break;
+                    }
+                    const nextPos = Workspace.desktops.length;
+                    Workspace.createDesktop(nextPos, "Desktop " + (nextPos + 1));
+                    if (Workspace.desktops.length <= nextPos) {
+                        break;
+                    }
+                }
             }
-            const nextPos = Workspace.desktops.length;
-            Workspace.createDesktop(nextPos, "Desktop " + (nextPos + 1));
-            if (Workspace.desktops.length <= nextPos) {
-                break;
-            }
-        }
-        const liveDesktops = Workspace.desktops;
-        if (liveDesktops.length === 0) {
-            return Workspace.currentDesktop;
-        }
-        return liveDesktops[Math.min(target, liveDesktops.length) - 1] || Workspace.currentDesktop;
+        );
+        return resolved || Workspace.currentDesktop;
     }
 
     function wsResolveScreen(screenName, fallbackOutput) {
@@ -171,11 +173,11 @@ Item {
         return 1;
     }
 
-    function wsApplyRuleToWindow(w, rule, entry) {
+    function wsApplyRuleToWindow(w, rule, entry, plan) {
         if (going || !Tiling.alive(w) || !rule) {
             return false;
         }
-        const targetDesktop = wsEnsureDesktop(rule.desktop);
+        const targetDesktop = wsEnsureDesktop(rule.desktop, plan);
         const targetOutput = wsResolveScreen(rule.screen, w.output);
         const area = targetOutput && targetDesktop
             ? Workspace.clientArea(Workspace.MaximizeArea, targetOutput, targetDesktop)
@@ -249,7 +251,7 @@ Item {
         if (!res.rule) {
             return false;
         }
-        if (!wsApplyRuleToWindow(w, res.rule, entry)) {
+        if (!wsApplyRuleToWindow(w, res.rule, entry, res.plan)) {
             res.rule.matched = false;
             res.rule.windowId = "";
             if (res.plan && res.plan.matchedIds) {
@@ -288,7 +290,7 @@ Item {
                 const ids = WorkspaceSets.windowIdentities(String(w.resourceClass || ""), String(w.desktopFileName || ""));
                 const rule = WorkspaceSets.matchRule(plan, ids, winKey);
                 if (rule) {
-                    if (wsApplyRuleToWindow(w, rule, watched[winKey] || null)) {
+                    if (wsApplyRuleToWindow(w, rule, watched[winKey] || null, plan)) {
                         matchedIndices.push(rule.index);
                     } else {
                         rule.matched = false;

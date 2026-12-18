@@ -2871,6 +2871,35 @@ class WorkspaceSetsPortabilityTest(unittest.TestCase):
                 self.mod.import_workspace_sets([set_b], dry_run=False)
             os.unlink(lock_path)
 
+            # Store lock stays held through desktop-entry synchronization so an overlapping
+            # save or remove cannot interleave between JSON store commit and .desktop updates.
+            lock_held_at_helper = []
+            real_find_helper = self.mod.find_helper
+
+            def probing_find_helper(name):
+                probe_fd = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW)
+                try:
+                    try:
+                        fcntl.flock(probe_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        fcntl.flock(probe_fd, fcntl.LOCK_UN)
+                        lock_held_at_helper.append(False)
+                    except BlockingIOError:
+                        lock_held_at_helper.append(True)
+                finally:
+                    os.close(probe_fd)
+                return real_find_helper(name)
+
+            set_sync = self._sample_set(set_id="set-sync", name="Set Sync", desktop_entry=True)
+            with mock.patch.object(self.mod, "find_helper", side_effect=probing_find_helper):
+                self.mod.import_workspace_sets([set_sync], dry_run=False)
+            self.assertEqual(lock_held_at_helper, [True], "store lock must remain held during desktop-entry sync")
+            probe_fd = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW)
+            try:
+                fcntl.flock(probe_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(probe_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(probe_fd)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

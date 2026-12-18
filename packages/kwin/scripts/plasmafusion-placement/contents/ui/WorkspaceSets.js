@@ -188,6 +188,7 @@ function parsePlan(raw) {
         reuse: reuse,
         rules: rules,
         matchedIds: Object.create(null),
+        desktopIds: Object.create(null),
     };
 }
 
@@ -426,6 +427,73 @@ function isOnActivity(activities, currentActivity) {
         }
     }
     return false;
+}
+
+// Resolves the target KWin VirtualDesktop for `oneBasedIndex` within `plan`, caching each saved
+// desktop number's live desktop id so dynamic-workspaces pruning between arriving windows keeps
+// apps assigned to the same saved desktop together without colliding across distinct saved desktops.
+function resolveDesktopForPlan(plan, oneBasedIndex, getLiveDesktops, ensureDesktopCount) {
+    const target = Math.max(MIN_DESKTOP, Math.min(MAX_DESKTOP, Math.floor(Number(oneBasedIndex) || MIN_DESKTOP)));
+    const key = String(target);
+    const desktopMap = plan && plan.desktopIds ? plan.desktopIds : null;
+    const readLive = function() {
+        return typeof getLiveDesktops === "function" ? (getLiveDesktops() || []) : (getLiveDesktops || []);
+    };
+    const initial = readLive();
+    if (desktopMap && desktopMap[key]) {
+        const pinnedId = desktopMap[key];
+        for (let i = 0; i < initial.length; ++i) {
+            const d = initial[i];
+            if (d && String(d.id || "") === pinnedId) {
+                return d;
+            }
+        }
+    }
+    if (initial.length < target && typeof ensureDesktopCount === "function") {
+        ensureDesktopCount(target);
+    }
+    let live = readLive();
+    if (!live || live.length === 0) {
+        return null;
+    }
+    const claimedByOther = Object.create(null);
+    if (desktopMap) {
+        for (const k in desktopMap) {
+            if (k !== key && desktopMap[k]) {
+                claimedByOther[desktopMap[k]] = true;
+            }
+        }
+    }
+    const baseIdx = Math.min(target, live.length) - 1;
+    let resolved = live[baseIdx] || null;
+    if (resolved && desktopMap && claimedByOther[String(resolved.id || "")]) {
+        let alt = null;
+        for (let i = baseIdx + 1; i < live.length; ++i) {
+            const cand = live[i];
+            if (cand && !claimedByOther[String(cand.id || "")]) {
+                alt = cand;
+                break;
+            }
+        }
+        if (!alt && live.length < MAX_DESKTOP && typeof ensureDesktopCount === "function") {
+            const prevLen = live.length;
+            ensureDesktopCount(prevLen + 1);
+            live = readLive();
+            if (live.length > prevLen && live[prevLen] && !claimedByOther[String(live[prevLen].id || "")]) {
+                alt = live[prevLen];
+            }
+        }
+        if (alt) {
+            resolved = alt;
+        }
+    }
+    if (resolved && desktopMap && resolved.id !== undefined && resolved.id !== null) {
+        const rid = String(resolved.id);
+        if (rid !== "") {
+            desktopMap[key] = rid;
+        }
+    }
+    return resolved;
 }
 
 // Captures eligible normal windows as fractional workspace set entries (max 12), excluding

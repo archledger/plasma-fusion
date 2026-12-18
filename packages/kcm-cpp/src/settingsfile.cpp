@@ -1681,6 +1681,9 @@ void importWorkspaceSetsSection(const QJsonArray &setsIn, QStringList *notes, in
         return;
     }
     const QString storePath = workspaceSetStorePath();
+    bool sycocaDirty = false;
+    bool skippedDesktopEntries = false;
+    QStringList failedDesktopEntries;
     {
         WorkspaceSetStoreLock storeLock;
         const QString lockErr = storeLock.lock(workspaceSetStoreLockPath());
@@ -1745,59 +1748,56 @@ void importWorkspaceSetsSection(const QJsonArray &setsIn, QStringList *notes, in
             notes->append(i18nc("@info %1 reason", "Workspace sets could not be written: %1.", out.errorString()));
             return;
         }
-    }
-    if (writtenOut) {
-        *writtenOut = normalized.size();
-    }
+        if (writtenOut) {
+            *writtenOut = normalized.size();
+        }
 
-    const QString helper = resolveWorkspaceSetHelper();
-    const QString appsDirPath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/applications"_s;
-    bool sycocaDirty = false;
-    bool skippedDesktopEntries = false;
-    QStringList failedDesktopEntries;
-    for (const QJsonValue &val : normalized) {
-        const QJsonObject obj = val.toObject();
-        const QString id = obj.value(u"id"_s).toString();
-        const QString name = obj.value(u"name"_s).toString();
-        const bool wantDesktop = obj.value(u"desktopEntry"_s).toBool();
-        const QString dest = appsDirPath + u"/org.plasmafusion.workspaceset-"_s + id + u".desktop"_s;
-        if (wantDesktop) {
-            if (helper.isEmpty()) {
-                skippedDesktopEntries = true;
-                continue;
-            }
-            if (!QDir().mkpath(appsDirPath) || !checkWritableTarget(dest).isEmpty()) {
-                failedDesktopEntries.append(id);
-                continue;
-            }
-            const int appCount = obj.value(u"apps"_s).toArray().size();
-            const QString appWord = appCount == 1 ? u"app"_s : u"apps"_s;
-            QString escapedName = name;
-            escapedName.replace(u'\\', u"\\\\"_s);
-            const QString content =
-                u"[Desktop Entry]\n"
-                "Type=Application\n"
-                "Name=%1\n"
-                "Comment=Workspace set: opens %2 %3 in their saved layout\n"
-                "Icon=preferences-desktop-virtualdesktops\n"
-                "Exec=\"%4\" open %5\n"
-                "StartupNotify=false\n"
-                "NoDisplay=false\n"
-                "X-PlasmaFusion-WorkspaceSet=%5\n"_s.arg(escapedName, QString::number(appCount), appWord, helper, id);
-            QSaveFile deOut(dest);
-            if (deOut.open(QIODevice::WriteOnly) && deOut.write(content.toUtf8()) >= 0 && checkWritableTarget(dest).isEmpty() && deOut.commit()) {
-                sycocaDirty = true;
-            } else {
-                deOut.cancelWriting();
-                failedDesktopEntries.append(id);
-            }
-        } else {
-            struct stat destSt{};
-            if (::lstat(QFile::encodeName(dest).constData(), &destSt) == 0) {
-                if (S_ISREG(destSt.st_mode) && QFile::remove(dest)) {
+        const QString helper = resolveWorkspaceSetHelper();
+        const QString appsDirPath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/applications"_s;
+        for (const QJsonValue &val : normalized) {
+            const QJsonObject obj = val.toObject();
+            const QString id = obj.value(u"id"_s).toString();
+            const QString name = obj.value(u"name"_s).toString();
+            const bool wantDesktop = obj.value(u"desktopEntry"_s).toBool();
+            const QString dest = appsDirPath + u"/org.plasmafusion.workspaceset-"_s + id + u".desktop"_s;
+            if (wantDesktop) {
+                if (helper.isEmpty()) {
+                    skippedDesktopEntries = true;
+                    continue;
+                }
+                if (!QDir().mkpath(appsDirPath) || !checkWritableTarget(dest).isEmpty()) {
+                    failedDesktopEntries.append(id);
+                    continue;
+                }
+                const int appCount = obj.value(u"apps"_s).toArray().size();
+                const QString appWord = appCount == 1 ? u"app"_s : u"apps"_s;
+                QString escapedName = name;
+                escapedName.replace(u'\\', u"\\\\"_s);
+                const QString content =
+                    u"[Desktop Entry]\n"
+                    "Type=Application\n"
+                    "Name=%1\n"
+                    "Comment=Workspace set: opens %2 %3 in their saved layout\n"
+                    "Icon=preferences-desktop-virtualdesktops\n"
+                    "Exec=\"%4\" open %5\n"
+                    "StartupNotify=false\n"
+                    "NoDisplay=false\n"
+                    "X-PlasmaFusion-WorkspaceSet=%5\n"_s.arg(escapedName, QString::number(appCount), appWord, helper, id);
+                QSaveFile deOut(dest);
+                if (deOut.open(QIODevice::WriteOnly) && deOut.write(content.toUtf8()) >= 0 && checkWritableTarget(dest).isEmpty() && deOut.commit()) {
                     sycocaDirty = true;
                 } else {
+                    deOut.cancelWriting();
                     failedDesktopEntries.append(id);
+                }
+            } else {
+                struct stat destSt{};
+                if (::lstat(QFile::encodeName(dest).constData(), &destSt) == 0) {
+                    if (S_ISREG(destSt.st_mode) && QFile::remove(dest)) {
+                        sycocaDirty = true;
+                    } else {
+                        failedDesktopEntries.append(id);
+                    }
                 }
             }
         }
