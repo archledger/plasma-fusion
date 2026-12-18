@@ -791,6 +791,28 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertEqual(len(self.fake.desktops), count_before_retry, "retry must not create a duplicate desktop")
         self.assertEqual(self._run_cli(["exit"])[0], 0)
 
+        # 3. Failed isEffectLoaded probe must NOT claim ownership or unload pre-existing user effects on exit.
+        self.fake.effects_loaded["mouseclick"] = True
+
+        def fail_mc_probe(argv, timeout=5.0):
+            if "isEffectLoaded" in argv and "mouseclick" in argv:
+                return subprocess.CompletedProcess(argv, 1, "", "probe timeout")
+            return orig_run(argv, timeout=timeout)
+
+        self.fake.run = fail_mc_probe
+        code_ef, ent_ef = self._run_cli(["enter"])
+        self.assertEqual(code_ef, 0)
+        self.assertTrue(any("mouseclick" in w for w in ent_ef.get("warnings", [])), ent_ef)
+        saved_ef = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertFalse(saved_ef["applied"].get("loadedMouseclickByUs"))
+        self.fake.run = orig_run
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+        self.assertTrue(
+            self.fake.effects_loaded["mouseclick"],
+            "exit must not unload pre-existing effect when probe failed",
+        )
+        self.fake.effects_loaded["mouseclick"] = False
+
         # Process-wide flock serializes overlapping mutations and refuses symlink locks.
         lock_path = self.cfg_dir / "plasmafusion-presentation.lock"
         fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)

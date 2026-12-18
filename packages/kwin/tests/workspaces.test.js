@@ -250,4 +250,16 @@ assert.deepStrictEqual(renames(ws, numbered, { d1: "Workspace 5" }), [], "rename
 assert.deepStrictEqual(renames(ws, numbered, { d1: "Workspace 3" }), [{ id: "d1", name: "Workspace 2" }], "still the script's name");
 assert.deepStrictEqual(renames(named("Work", "Workspace 3"), numbered, { gone: "Workspace 3" }), [], "ownership is per id: another desktop's name is not enough");
 
+// Presentation Privacy Curtain desktop is protected from dynamic-workspace pruning even when empty and non-current.
+assert.deepStrictEqual(
+    plan(["d0", "d1", "d2"], [true, false, false], ["d0"], 0, null, ["Work", "Workspace 2", "Presentation"]),
+    { append: false, remove: [] },
+    "empty appended Presentation desktop is not pruned while switching to it"
+);
+assert.deepStrictEqual(
+    plan(["d0", "d1", "d2"], [true, false, false], ["d0"], 0, null, ["Work", "Workspace 2", "Workspace 3"]),
+    { append: false, remove: ["d2"] },
+    "ordinary trailing extra empty workspace is still pruned"
+);
+
 console.log("workspaces.test.js: ok");

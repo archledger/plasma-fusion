@@ -501,7 +501,7 @@ class SessionBridge:
             count = len(desktops)
         return current or "", count, desktops
 
-    def probe_effect_loaded(self, name):
+    def probe_effect_loaded_checked(self, name):
         res = self.busctl(
             "call",
             "org.kde.KWin",
@@ -512,8 +512,15 @@ class SessionBridge:
             name,
         )
         if res.returncode != 0:
-            return False
-        return _parse_busctl_bool(res.stdout) is True
+            return False, False
+        parsed = _parse_busctl_bool(res.stdout)
+        if parsed is None:
+            return False, False
+        return True, parsed
+
+    def probe_effect_loaded(self, name):
+        _, loaded = self.probe_effect_loaded_checked(name)
+        return loaded
 
     def probe_active_effects_checked(self):
         res = self.busctl(
@@ -1008,14 +1015,18 @@ def cmd_enter(args, state_path, bridge):
         str(entry[1]) for entry in prev_desktops if isinstance(entry, list) and len(entry) >= 2
     }
 
+    ok_mc = False
+    ok_tm = False
+    ok_af = False
     prev_mc_loaded = False
     prev_tm_loaded = False
     prev_mc_active = False
     prev_tm_active = False
     if options["cursorFx"] and not reduced_motion:
-        prev_mc_loaded = bridge.probe_effect_loaded("mouseclick")
-        prev_tm_loaded = bridge.probe_effect_loaded("trackmouse")
-        active_fx = set(bridge.probe_active_effects())
+        ok_mc, prev_mc_loaded = bridge.probe_effect_loaded_checked("mouseclick")
+        ok_tm, prev_tm_loaded = bridge.probe_effect_loaded_checked("trackmouse")
+        ok_af, active_fx_list = bridge.probe_active_effects_checked()
+        active_fx = set(active_fx_list) if ok_af else set()
         prev_mc_active = "mouseclick" in active_fx
         prev_tm_active = "trackmouse" in active_fx
 
@@ -1127,7 +1138,9 @@ def cmd_enter(args, state_path, bridge):
     # For mouseclick, only load and toggle when not previously loaded (KWin's MouseClickEffect
     # isActive() is only true mid-ripple, so toggling an already-loaded instance could invert it).
     if options["cursorFx"] and not reduced_motion:
-        if not prev_mc_loaded:
+        if not ok_mc:
+            bridge.warnings.append("could not probe mouseclick effect state; skipping click ripples")
+        elif not prev_mc_loaded:
             if bridge.load_effect("mouseclick"):
                 state["applied"]["loadedMouseclickByUs"] = True
                 save_state_atomic(state_path, state)
@@ -1135,14 +1148,19 @@ def cmd_enter(args, state_path, bridge):
                     state["applied"]["toggledMouseclickByUs"] = True
                     save_state_atomic(state_path, state)
 
-        if not prev_tm_loaded:
-            if bridge.load_effect("trackmouse"):
-                state["applied"]["loadedTrackmouseByUs"] = True
-                save_state_atomic(state_path, state)
-        if not prev_tm_active:
-            if bridge.invoke_kwin_shortcut("TrackMouse"):
-                state["applied"]["toggledTrackmouseByUs"] = True
-                save_state_atomic(state_path, state)
+        if not ok_tm:
+            bridge.warnings.append("could not probe trackmouse effect state; skipping cursor spotlight")
+        else:
+            if not prev_tm_loaded:
+                if bridge.load_effect("trackmouse"):
+                    state["applied"]["loadedTrackmouseByUs"] = True
+                    save_state_atomic(state_path, state)
+            if not ok_af:
+                bridge.warnings.append("could not probe active KWin effects; skipping cursor spotlight toggle")
+            elif not prev_tm_active:
+                if bridge.invoke_kwin_shortcut("TrackMouse"):
+                    state["applied"]["toggledTrackmouseByUs"] = True
+                    save_state_atomic(state_path, state)
 
     state["applied"]["failedEnterSteps"] = failed_enter
     # Final atomic state checkpoint with created desktop ID, ownership, and any failed enter steps.
