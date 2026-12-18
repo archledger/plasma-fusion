@@ -262,6 +262,7 @@ grep -q '^ensure_flatpak_overrides() {' "$FLATPAK_LIB" ||
 FLATPAK_RESTORE_LIB=$BASE/flatpak-restore.sh
 {
   awk '/^flatpak_remove_entries\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$RESTORE"
+  awk '/^flatpak_add_entries\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$RESTORE"
   awk '/^restore_flatpak_overrides\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$RESTORE"
   awk '/# Directories these runs created and the restore emptied\./ { on = 1 } on { print } on && /^  done$/ { exit }' "$RESTORE"
 } >"$FLATPAK_RESTORE_LIB"
@@ -535,6 +536,101 @@ if real_fp=$(command -v flatpak 2>/dev/null); then
   else
     bad "2g real flatpak apply failed: $(cat "$GLOBAL" 2>&1 || true)"
   fi
+fi
+
+# 2h. Surgical rollback of action=disable when user made unrelated Flatseal edits afterwards.
+C=$BASE/fp-disable-surgical
+make_fake_flatpak "$C/bin" "$C/fp.log"
+GLOBAL=$C/home/.local/share/flatpak/overrides/global
+STATE_FILE=$C/home/.local/state/plasma-fusion/flatpak-overrides
+run_flatpak_step "$C" enable 0 "$C/bk1" "$C/bin" >/dev/null
+run_flatpak_step "$C" disable 0 "$C/bk2" "$C/bin" >/dev/null
+mkdir -p "$(dirname "$GLOBAL")"
+printf '[Environment]\nFLATSEAL_VAR=keep\n' >"$GLOBAL"
+run_flatpak_restore "$C" 1 "$C/bk2" >/dev/null
+if ! grep -q 'xdg-config/gtk-3.0:ro' "$GLOBAL" && [ ! -e "$STATE_FILE" ]; then
+  ok "2h surgical disable restore --dry-run modifies neither global nor ownership state"
+else
+  bad "2h surgical disable restore --dry-run mutated files"
+fi
+run_flatpak_restore "$C" 0 "$C/bk2" >/dev/null
+if grep -q 'FLATSEAL_VAR=keep' "$GLOBAL" &&
+  grep -q 'xdg-config/gtk-3.0:ro' "$GLOBAL" &&
+  grep -q 'xdg-config/gtk-4.0:ro' "$GLOBAL" &&
+  grep -q 'xdg-config/fontconfig:ro' "$GLOBAL" &&
+  grep -q 'xdg-data/icons:ro' "$GLOBAL" &&
+  [ -f "$STATE_FILE" ] && [ "$(wc -l <"$STATE_FILE")" -eq 4 ]; then
+  ok "2h surgical disable restore re-applies all 4 grants, keeps Flatseal edits, and restores ownership state"
+else
+  bad "2h surgical disable restore failed: global=$(cat "$GLOBAL" 2>&1 || true) state=$(cat "$STATE_FILE" 2>&1 || true)"
+fi
+
+# 2h2. Surgical disable rollback preserves user rw overrides added after --no-flatpak and records only re-added entries.
+C=$BASE/fp-disable-surgical-rw
+make_fake_flatpak "$C/bin" "$C/fp.log"
+GLOBAL=$C/home/.local/share/flatpak/overrides/global
+STATE_FILE=$C/home/.local/state/plasma-fusion/flatpak-overrides
+run_flatpak_step "$C" enable 0 "$C/bk1" "$C/bin" >/dev/null
+run_flatpak_step "$C" disable 0 "$C/bk2" "$C/bin" >/dev/null
+mkdir -p "$(dirname "$GLOBAL")"
+printf '[Context]\nfilesystems=home;xdg-config/gtk-3.0;\n\n[Environment]\nFLATSEAL_VAR=keep\n' >"$GLOBAL"
+run_flatpak_restore "$C" 0 "$C/bk2" >/dev/null
+if grep -q 'home;' "$GLOBAL" &&
+  grep -q 'xdg-config/gtk-3.0;' "$GLOBAL" &&
+  ! grep -q 'xdg-config/gtk-3.0:ro' "$GLOBAL" &&
+  grep -q 'xdg-config/gtk-4.0:ro' "$GLOBAL" &&
+  grep -q 'xdg-config/fontconfig:ro' "$GLOBAL" &&
+  grep -q 'xdg-data/icons:ro' "$GLOBAL" &&
+  grep -q 'FLATSEAL_VAR=keep' "$GLOBAL" &&
+  [ -f "$STATE_FILE" ] && [ "$(wc -l <"$STATE_FILE")" -eq 3 ] &&
+  ! grep -qxF 'xdg-config/gtk-3.0:ro' "$STATE_FILE"; then
+  ok "2h2 surgical disable restore preserves later user rw rule and records only re-added grants"
+else
+  bad "2h2 surgical disable rw restore: global=$(cat "$GLOBAL" 2>&1 || true) state=$(cat "$STATE_FILE" 2>&1 || true)"
+fi
+
+# 2h3. Surgical disable rollback failure (read-only overrides dir) does not falsely restore ownership state.
+C=$BASE/fp-disable-surgical-fail
+make_fake_flatpak "$C/bin" "$C/fp.log"
+GLOBAL=$C/home/.local/share/flatpak/overrides/global
+STATE_FILE=$C/home/.local/state/plasma-fusion/flatpak-overrides
+run_flatpak_step "$C" enable 0 "$C/bk1" "$C/bin" >/dev/null
+run_flatpak_step "$C" disable 0 "$C/bk2" "$C/bin" >/dev/null
+mkdir -p "$(dirname "$GLOBAL")"
+printf '[Environment]\nFLATSEAL_VAR=keep\n' >"$GLOBAL"
+chmod 0555 "$(dirname "$GLOBAL")"
+out=$(run_flatpak_restore "$C" 0 "$C/bk2" 2>&1 || true)
+chmod 0755 "$(dirname "$GLOBAL")"
+if [ ! -e "$STATE_FILE" ] && ! grep -q 'xdg-config/gtk-3.0:ro' "$GLOBAL" && grep -q 'warning:' <<<"$out"; then
+  ok "2h3 surgical disable rollback failure warns and does not write stale ownership state"
+else
+  bad "2h3 surgical disable rollback failure: out=$out state=$(cat "$STATE_FILE" 2>&1 || true)"
+fi
+
+# 2i. --no-flatpak retains ownership records on I/O removal failure and succeeds on retry.
+C=$BASE/fp-disable-iofail
+make_fake_flatpak "$C/bin" "$C/fp.log"
+GLOBAL=$C/home/.local/share/flatpak/overrides/global
+STATE_FILE=$C/home/.local/state/plasma-fusion/flatpak-overrides
+run_flatpak_step "$C" enable 0 "$C/bk1" "$C/bin" >/dev/null
+chmod 0555 "$(dirname "$GLOBAL")"
+rc=0
+out=$(run_flatpak_step "$C" disable 0 "$C/bk2" "$C/bin" 2>&1) || rc=$?
+chmod 0755 "$(dirname "$GLOBAL")"
+if [ "$rc" != 0 ] &&
+  [ -f "$GLOBAL" ] &&
+  [ -f "$STATE_FILE" ] && [ "$(wc -l <"$STATE_FILE")" -eq 4 ] &&
+  [ ! -e "$C/bk2/flatpak-overrides" ] &&
+  grep -q 'warning:' <<<"$out"; then
+  ok "2i --no-flatpak returns non-zero, warns, and retains ownership state on I/O error"
+else
+  bad "2i --no-flatpak I/O error: rc=$rc state=$(wc -l <"$STATE_FILE" 2>&1 || echo missing) out=$out"
+fi
+out=$(run_flatpak_step "$C" disable 0 "$C/bk3" "$C/bin")
+if [ ! -e "$GLOBAL" ] && [ ! -e "$STATE_FILE" ] && [ -f "$C/bk3/flatpak-overrides" ] && grep -q 'changes=1' <<<"$out"; then
+  ok "2i retrying --no-flatpak after permissions recover cleanly removes overrides and state"
+else
+  bad "2i retry after I/O error: out=$out"
 fi
 
 # ---------- 3. Opt-in reversible Electron 28-37 Wayland toggle ----------

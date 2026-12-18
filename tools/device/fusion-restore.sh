@@ -488,11 +488,15 @@ import tempfile
 path = sys.argv[1]
 dry = sys.argv[2] == "1"
 remove_set = set(sys.argv[3:])
-if not remove_set or not os.path.isfile(path):
+if not remove_set or not os.path.exists(path):
     sys.exit(2)
 
-with open(path, encoding="utf-8", errors="replace") as fh:
-    lines = fh.readlines()
+try:
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        lines = fh.readlines()
+except OSError as exc:
+    print(f"flatpak overrides error: {exc}", file=sys.stderr)
+    sys.exit(1)
 
 sections = []
 cur_header = None
@@ -547,33 +551,156 @@ while len(out) >= 2 and not out[-1].strip() and not out[-2].strip():
 
 if not any(line.strip() for line in out):
     if not dry:
-        os.remove(path)
+        try:
+            os.remove(path)
+        except OSError as exc:
+            print(f"flatpak overrides error: {exc}", file=sys.stderr)
+            sys.exit(1)
     print("removed-file")
     sys.exit(0)
 
 if not dry:
-    mode = os.stat(path).st_mode & 0o7777
-    fd, tmp = tempfile.mkstemp(prefix=".global.", dir=os.path.dirname(path) or ".")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.writelines(out)
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    except Exception:
+        mode = os.stat(path).st_mode & 0o7777
+        fd, tmp = tempfile.mkstemp(prefix=".global.", dir=os.path.dirname(path) or ".")
         try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.writelines(out)
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        print(f"flatpak overrides error: {exc}", file=sys.stderr)
+        sys.exit(1)
 print("updated")
+sys.exit(0)
+PY
+}
+
+# Surgically re-add specific filesystems= tokens into a Flatpak global override file while keeping
+# unrelated edits and never overwriting existing user rw/ro/create or negated "!" rules for the
+# same base path. Prints status ("created" or "updated") on line 1 followed by the added entries
+# and exits 0 on change, exits 2 when every base path is already covered, or exits 1 on I/O error.
+flatpak_add_entries() { # FILE DRY ENTRY...
+  python3 - "$@" <<'PY'
+import os
+import sys
+import tempfile
+
+path = sys.argv[1]
+dry = sys.argv[2] == "1"
+want = [a for a in sys.argv[3:] if a]
+if not want:
+    sys.exit(2)
+
+
+def base_path(entry):
+    e = entry[1:] if entry.startswith("!") else entry
+    for suffix in (":ro", ":rw", ":create"):
+        if e.endswith(suffix):
+            e = e[: -len(suffix)]
+            break
+    return e
+
+
+existed = os.path.exists(path)
+if existed:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+    except OSError as exc:
+        print(f"flatpak overrides error: {exc}", file=sys.stderr)
+        sys.exit(1)
+else:
+    lines = []
+
+existing = []
+in_context = False
+for raw in lines:
+    s = raw.strip()
+    if s.startswith("[") and s.endswith("]"):
+        in_context = s == "[Context]"
+        continue
+    if in_context and not s.startswith("#") and "=" in raw:
+        key, val = raw.split("=", 1)
+        if key.strip() == "filesystems":
+            existing.extend(t.strip() for t in val.strip().split(";") if t.strip())
+
+covered = {base_path(tok) for tok in existing}
+to_add = [entry for entry in want if base_path(entry) not in covered]
+if not to_add:
+    sys.exit(2)
+
+out = []
+in_context = False
+found_context = False
+found_fs = False
+for line in lines:
+    s = line.strip()
+    if s.startswith("[") and s.endswith("]"):
+        if in_context and not found_fs:
+            out.append("filesystems=" + ";".join(to_add) + ";\n")
+            found_fs = True
+        in_context = s == "[Context]"
+        if in_context:
+            found_context = True
+        out.append(line)
+        continue
+    if in_context and not s.startswith("#") and "=" in line:
+        key, val = line.split("=", 1)
+        if key.strip() == "filesystems" and not found_fs:
+            toks = [t.strip() for t in val.strip().split(";") if t.strip()]
+            toks.extend(to_add)
+            out.append("filesystems=" + ";".join(toks) + ";\n")
+            found_fs = True
+            continue
+    out.append(line)
+
+if in_context and not found_fs:
+    out.append("filesystems=" + ";".join(to_add) + ";\n")
+elif not found_context:
+    if out and out[-1].strip():
+        out.append("\n")
+    out.append("[Context]\n")
+    out.append("filesystems=" + ";".join(to_add) + ";\n")
+
+if not dry:
+    try:
+        parent = os.path.dirname(path) or "."
+        os.makedirs(parent, exist_ok=True)
+        mode = (os.stat(path).st_mode & 0o7777) if existed else 0o644
+        fd, tmp = tempfile.mkstemp(prefix=".global.", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.writelines(out)
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        print(f"flatpak overrides error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+print("updated" if existed else "created")
+for entry in to_add:
+    print(entry)
 sys.exit(0)
 PY
 }
 
 restore_flatpak_overrides() {
   local b global=$DATA/flatpak/overrides/global state_file=$STATE/flatpak-overrides
-  local action existed after_absent rc res entry
-  local -a added removed cur next
+  local action existed after_absent rc res status entry rollback_ok
+  local -a added removed readded cur next
   for b in "${LATER[@]}" "$BACKUP"; do
     [ -f "$b/flatpak-overrides" ] || continue
     action=$(sed -n 's/^action=//p' "$b/flatpak-overrides" | head -n 1)
@@ -581,28 +708,68 @@ restore_flatpak_overrides() {
     after_absent=$(sed -n 's/^after_absent=//p' "$b/flatpak-overrides" | head -n 1)
     mapfile -t added < <(sed -n 's/^added=//p' "$b/flatpak-overrides")
     mapfile -t removed < <(sed -n 's/^removed=//p' "$b/flatpak-overrides")
+    rollback_ok=0
+    readded=()
     if { [ -f "$b/flatpak-global.after" ] && [ -f "$global" ] && cmp -s "$b/flatpak-global.after" "$global"; } ||
       { [ "$after_absent" = 1 ] && [ ! -e "$global" ]; }; then
       if [ "$existed" = 1 ] && [ -f "$b/flatpak-global.before" ]; then
         note "restore $global"
-        run mkdir -p "$(dirname "$global")"
-        run cp -a "$b/flatpak-global.before" "$global"
+        if run mkdir -p "$(dirname "$global")" && run cp -a "$b/flatpak-global.before" "$global"; then
+          rollback_ok=1
+          readded=("${removed[@]}")
+        else
+          note "warning: could not restore $global (Flatpak ownership state unchanged)"
+        fi
       elif [ "$existed" = 0 ] && [ -e "$global" ]; then
         note "remove $global (it did not exist before --flatpak)"
-        run rm -f "$global"
-      fi
-    elif [ "$action" = enable ] && [ ${#added[@]} -gt 0 ] && [ -f "$global" ]; then
-      rc=0
-      res=$(flatpak_remove_entries "$global" "$DRY" "${added[@]}") || rc=$?
-      if [ "$rc" = 0 ]; then
-        if [ "$DRY" = 1 ]; then
-          note "would remove Plasma Fusion Flatpak overrides from $global ($res)"
+        if run rm -f "$global"; then
+          rollback_ok=1
         else
-          note "removed Plasma Fusion Flatpak overrides from $global ($res)"
+          note "warning: could not remove $global (Flatpak ownership state retained)"
+        fi
+      else
+        rollback_ok=1
+      fi
+    elif [ "$action" = enable ] && [ ${#added[@]} -gt 0 ]; then
+      if [ ! -e "$global" ]; then
+        rollback_ok=1
+      else
+        rc=0
+        res=$(flatpak_remove_entries "$global" "$DRY" "${added[@]}") || rc=$?
+        if [ "$rc" = 0 ]; then
+          rollback_ok=1
+          if [ "$DRY" = 1 ]; then
+            note "would remove Plasma Fusion Flatpak overrides from $global ($res)"
+          else
+            note "removed Plasma Fusion Flatpak overrides from $global ($res)"
+          fi
+        elif [ "$rc" = 2 ]; then
+          rollback_ok=1
+        else
+          note "warning: could not remove Plasma Fusion Flatpak overrides from $global (exit $rc; ownership state retained)"
         fi
       fi
+    elif [ "$action" = disable ] && [ ${#removed[@]} -gt 0 ]; then
+      rc=0
+      res=$(flatpak_add_entries "$global" "$DRY" "${removed[@]}") || rc=$?
+      if [ "$rc" = 0 ]; then
+        rollback_ok=1
+        status=${res%%$'\n'*}
+        if [[ $res == *$'\n'* ]]; then
+          mapfile -t readded <<<"${res#*$'\n'}"
+        fi
+        if [ "$DRY" = 1 ]; then
+          note "would restore Plasma Fusion Flatpak overrides in $global ($status)"
+        else
+          note "restored Plasma Fusion Flatpak overrides in $global ($status)"
+        fi
+      elif [ "$rc" = 2 ]; then
+        rollback_ok=1
+      else
+        note "warning: could not restore Plasma Fusion Flatpak overrides in $global (exit $rc; ownership state unchanged)"
+      fi
     fi
-    if [ "$DRY" = 0 ]; then
+    if [ "$DRY" = 0 ] && [ "$rollback_ok" = 1 ]; then
       if [ "$action" = enable ] && [ ${#added[@]} -gt 0 ] && [ -f "$state_file" ]; then
         mapfile -t cur <"$state_file"
         next=()
@@ -619,11 +786,11 @@ restore_flatpak_overrides() {
         else
           printf '%s\n' "${next[@]}" >"$state_file"
         fi
-      elif [ "$action" = disable ] && [ ${#removed[@]} -gt 0 ]; then
+      elif [ "$action" = disable ] && [ ${#readded[@]} -gt 0 ]; then
         cur=()
         [ ! -f "$state_file" ] || mapfile -t cur <"$state_file"
         next=()
-        for entry in "${cur[@]}" "${removed[@]}"; do
+        for entry in "${cur[@]}" "${readded[@]}"; do
           [ -n "$entry" ] || continue
           case " ${next[*]} " in *" $entry "*) ;; *) next+=("$entry") ;; esac
         done

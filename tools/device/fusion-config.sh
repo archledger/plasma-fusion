@@ -3393,7 +3393,7 @@ PY
 
 # Remove specific filesystems= tokens from a Flatpak global override file, dropping an emptied
 # [Context] section and deleting the file when no non-blank content remains. Prints "removed-file"
-# or "updated" and exits 0 on change, or exits 2 when unchanged.
+# or "updated" and exits 0 on change, exits 2 when unchanged/absent, or exits 1 on I/O error.
 flatpak_remove_entries() { # FILE DRY ENTRY...
   python3 - "$@" <<'PY'
 import os
@@ -3403,11 +3403,15 @@ import tempfile
 path = sys.argv[1]
 dry = sys.argv[2] == "1"
 remove_set = set(sys.argv[3:])
-if not remove_set or not os.path.isfile(path):
+if not remove_set or not os.path.exists(path):
     sys.exit(2)
 
-with open(path, encoding="utf-8", errors="replace") as fh:
-    lines = fh.readlines()
+try:
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        lines = fh.readlines()
+except OSError as exc:
+    print(f"flatpak overrides error: {exc}", file=sys.stderr)
+    sys.exit(1)
 
 sections = []
 cur_header = None
@@ -3462,24 +3466,32 @@ while len(out) >= 2 and not out[-1].strip() and not out[-2].strip():
 
 if not any(line.strip() for line in out):
     if not dry:
-        os.remove(path)
+        try:
+            os.remove(path)
+        except OSError as exc:
+            print(f"flatpak overrides error: {exc}", file=sys.stderr)
+            sys.exit(1)
     print("removed-file")
     sys.exit(0)
 
 if not dry:
-    mode = os.stat(path).st_mode & 0o7777
-    fd, tmp = tempfile.mkstemp(prefix=".global.", dir=os.path.dirname(path) or ".")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.writelines(out)
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    except Exception:
+        mode = os.stat(path).st_mode & 0o7777
+        fd, tmp = tempfile.mkstemp(prefix=".global.", dir=os.path.dirname(path) or ".")
         try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.writelines(out)
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        print(f"flatpak overrides error: {exc}", file=sys.stderr)
+        sys.exit(1)
 print("updated")
 sys.exit(0)
 PY
@@ -3572,8 +3584,11 @@ ensure_flatpak_overrides() {
       if [ "$rc" = 0 ]; then
         note "Flatpak overrides: would remove ${#owned[@]} Plasma Fusion entry/entries from $global ($res)"
         CHANGES=$((CHANGES + 1))
-      else
+      elif [ "$rc" = 2 ]; then
         note "Flatpak overrides: $global has no remaining Plasma Fusion entries (would clear state)"
+      else
+        note "warning: could not read $global (exit $rc); Flatpak ownership state retained"
+        return 1
       fi
       return 0
     fi
@@ -3582,8 +3597,8 @@ ensure_flatpak_overrides() {
       [ -z "${BACKUP:-}" ] || cp -a "$global" "$BACKUP/flatpak-global.before"
     fi
     res=$(flatpak_remove_entries "$global" 0 "${owned[@]}") || rc=$?
-    flatpak_state_update remove "${owned[@]}"
     if [ "$rc" = 0 ]; then
+      flatpak_state_update remove "${owned[@]}"
       CHANGES=$((CHANGES + 1))
       note "Flatpak overrides: removed ${#owned[@]} Plasma Fusion entry/entries from $global ($res)"
       if [ "$res" = removed-file ]; then
@@ -3600,15 +3615,20 @@ ensure_flatpak_overrides() {
         } >"$BACKUP/flatpak-overrides"
         [ ! -f "$global" ] || cp -a "$global" "$BACKUP/flatpak-global.after"
       fi
-    else
+    elif [ "$rc" = 2 ]; then
+      flatpak_state_update remove "${owned[@]}"
       note "Flatpak overrides: none remaining in $global (cleared state)"
+    else
+      [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/flatpak-global.before"
+      note "warning: failed to update $global (exit $rc); Flatpak ownership state retained so --no-flatpak can be retried"
+      return 1
     fi
   fi
 }
 
 if [ -n "$FLATPAK" ]; then
   say "Flatpak overrides"
-  ensure_flatpak_overrides
+  ensure_flatpak_overrides || true
 fi
 
 # ---------- 7d3. Quick Look in Dolphin ----------
