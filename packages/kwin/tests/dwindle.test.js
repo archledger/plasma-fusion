@@ -232,19 +232,41 @@ console.log(`Dwindle admission stress: ${accepted} accepted, ${rejected} rejecte
         `expected balanced proportional removal split, got c=${cCell.rect.width}, d=${dCell.rect.width}`);
     assert.equal(cCell.rect.width + gap + dCell.rect.width, screen.width);
 
-    // Proportional scaling still respects minimumFor clamping when one sibling has a large minSize
-    // (mirrors live T3: 1440x866 with KWrite 508px minWidth on bottom-left of right subtree).
+    // Temporary minSize clamping in a cramped 4th cell must NOT skew the split once space opens up
+    // (mirrors live T3: 1440x866 with KWrite 508px minWidth on bottom-left of right subtree:
+    // clamped 508/200 in 716px, then recovers balanced 716/716 when expanding to 1440px).
     const wideMin = id => id === "c" ? { width: 508, height: 100 } : { width: 100, height: 100 };
     const fourMin = planEntry(["a", "b", "c", "d"], "a", screen, gap, wideMin);
     assert.ok(fourMin);
+    const cCramped = fourMin.cells.find(cell => cell.id === "c");
+    const dCramped = fourMin.cells.find(cell => cell.id === "d");
+    assert.equal(cCramped.rect.width, 508, "c is temporarily minSize-clamped to 508px while cramped");
+    assert.equal(dCramped.rect.width, 200, "d takes remaining 200px while cramped");
     const threeMin = planRemoval(fourMin.tree, fourMin.cells, "a", screen, gap, wideMin);
     assert.ok(threeMin);
     const cMin = threeMin.cells.find(cell => cell.id === "c");
     const dMin = threeMin.cells.find(cell => cell.id === "d");
-    assert.ok(cMin.rect.width >= 508 && dMin.rect.width >= 100);
-    assert.equal(cMin.rect.width + gap + dMin.rect.width, screen.width);
-    assert.ok(cMin.rect.width > dMin.rect.width,
-        `c had larger initial share due to minSize and must expand proportionally, got c=${cMin.rect.width}, d=${dMin.rect.width}`);
+    assert.equal(cMin.rect.width, 716, `expected unclamped 50/50 recovery (716px), got c=${cMin.rect.width}, d=${dMin.rect.width}`);
+    assert.equal(dMin.rect.width, 716, `expected unclamped 50/50 recovery (716px), got c=${cMin.rect.width}, d=${dMin.rect.width}`);
+
+    // Minimum clamping still holds when a window's minWidth exceeds half of the expanded area (900px > 716px).
+    const hugeMin = id => id === "c" ? { width: 900, height: 100 } : { width: 100, height: 100 };
+    const threeHuge = planRemoval(fourMin.tree, fourMin.cells, "a", screen, gap, hugeMin);
+    assert.ok(threeHuge);
+    const cHuge = threeHuge.cells.find(cell => cell.id === "c");
+    const dHuge = threeHuge.cells.find(cell => cell.id === "d");
+    assert.equal(cHuge.rect.width, 900);
+    assert.equal(cHuge.rect.width + gap + dHuge.rect.width, screen.width);
+
+    // Explicit non-0.5 user split ratio stored on a node IS preserved across expansion.
+    const customTree = JSON.parse(JSON.stringify(four.tree));
+    customTree.second.second.ratio = 0.65;
+    const threeCustom = planRemoval(customTree, four.cells, "a", screen, gap, smallMin);
+    assert.ok(threeCustom);
+    const cCustom = threeCustom.cells.find(cell => cell.id === "c");
+    const dCustom = threeCustom.cells.find(cell => cell.id === "d");
+    assert.equal(cCustom.rect.width, Math.floor((screen.width - gap) * 0.65));
+    assert.equal(cCustom.rect.width + gap + dCustom.rect.width, screen.width);
 }
 
 // P1: swapIds swaps two leaves without mutating input tree; siblingIds returns immediate sibling leaves.

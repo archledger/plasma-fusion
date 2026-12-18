@@ -926,6 +926,12 @@ Item {
     }
 
     Timer {
+        id: autotileSettleRetry
+        interval: 200
+        onTriggered: tiler.retryUnsettledAutotile()
+    }
+
+    Timer {
         id: preferredWidthRetry
         property var owner: null
         onTriggered: {
@@ -1214,7 +1220,10 @@ Item {
         if (awaitingFloat && tiler.canResizeWidth
                 && Placement.settled(requestedRect(entry.w), frameRect(entry.w))) {
             entry.autotileOnSettle = false;
-            Qt.callLater(tiler.reconcilePreferred);
+            const target = entry.autotileTarget || null;
+            entry.autotileTarget = null;
+            entry.autotileSettleTries = 0;
+            Qt.callLater(tiler.reconcilePreferred, target);
         }
         if (!loaded || entry.wsPlaced || Date.now() < entry.quietUntil) {
             return;
@@ -1368,6 +1377,9 @@ Item {
                         && Math.abs(curFrame.width - startFrame.width) <= 2
                         && Math.abs(curFrame.height - startFrame.height) <= 2;
                     if (!noOpDrag) {
+                        entry.autotileOnSettle = false;
+                        entry.autotileTarget = null;
+                        entry.autotileSettleTries = 0;
                         delete tiler.workspaceFloatingBaselines[key];
                         delete tiler.pendingWorkspaceAdds[key];
                         delete tiler.manualTiles[key];
@@ -2004,6 +2016,7 @@ Item {
             settleRetry.stop();
             admitRetry.stop();
             workspaceAddRetry.stop();
+            autotileSettleRetry.stop();
             pruneLayoutsTimer.stop();
             preferredWidthRetry.stop();
             preferredWidthRetry.owner = null;
@@ -2961,6 +2974,9 @@ Item {
                         && root.desktopLayout(String(destDesktop.id)) !== "floating") {
                     const destKey = workspaceDwindleKey(destDesktop, activity, w.output);
                     if (!workspaceDwindleViews[destKey]?.windows[id]) {
+                        if (!Placement.settled(root.requestedRect(w), root.frameRect(w))) {
+                            markAwaitingSettle(w, w.output, destDesktop);
+                        }
                         Qt.callLater(reconcilePreferred, { output: w.output, desktop: destDesktop });
                     }
                 }
@@ -3249,6 +3265,76 @@ Item {
                 view.smartGaps = prevSmartGaps;
             }
             return true;
+        }
+
+        function markAwaitingSettle(w: var, output: var, desktop: var): void {
+            if (root.going || !Tiling.alive(w) || !output || !desktop) {
+                return;
+            }
+            const watch = root.watched[String(w.internalId)];
+            if (!watch) {
+                return;
+            }
+            watch.autotileOnSettle = true;
+            watch.autotileTarget = { output: output, desktop: desktop };
+            watch.autotileSettleTries = 0;
+            autotileSettleRetry.restart();
+        }
+
+        function retryUnsettledAutotile(): void {
+            if (root.going || !canPlaceWorkspaceDwindle || workspaceDwindleDispatch) {
+                return;
+            }
+            const activity = String(Workspace.currentActivity);
+            let needMore = false;
+            for (const key of Object.keys(root.watched)) {
+                const entry = root.watched[key];
+                if (!entry || !entry.autotileOnSettle || !entry.autotileTarget) {
+                    continue;
+                }
+                const w = entry.w;
+                if (!Tiling.alive(w) || workspaceDwindleOwns(w)) {
+                    entry.autotileOnSettle = false;
+                    entry.autotileTarget = null;
+                    entry.autotileSettleTries = 0;
+                    continue;
+                }
+                const desktop = resolveLiveDesktop(entry.autotileTarget.desktop);
+                const output = entry.autotileTarget.output;
+                if (!desktop || !output || !Workspace.screens.includes(output)
+                        || root.desktopLayout(String(desktop.id)) === "floating"
+                        || !eligibleForWorkspaceTiling(w, String(desktop.id))
+                        || manualFloats[key] === String(desktop.id)) {
+                    entry.autotileOnSettle = false;
+                    entry.autotileTarget = null;
+                    entry.autotileSettleTries = 0;
+                    continue;
+                }
+                if (Placement.settled(root.requestedRect(w), root.frameRect(w))) {
+                    entry.autotileOnSettle = false;
+                    entry.autotileTarget = null;
+                    entry.autotileSettleTries = 0;
+                    reconcilePreferred({ output: output, desktop: desktop });
+                } else if (workspaceBaselineMatches(workspaceFloatingBaselines[key], String(desktop.id), activity)) {
+                    // A client whose size-hint rounding keeps frameGeometry slightly off
+                    // requestedGeometry already has its true pre-tiling baseline preserved.
+                    entry.autotileOnSettle = false;
+                    entry.autotileTarget = null;
+                    entry.autotileSettleTries = 0;
+                    workspaceFloatingBaselines[key].fromRestore = true;
+                    addWorkspaceDwindleWindow(w, null, false);
+                } else if ((entry.autotileSettleTries || 0) < 4) {
+                    entry.autotileSettleTries = (entry.autotileSettleTries || 0) + 1;
+                    needMore = true;
+                } else {
+                    entry.autotileOnSettle = false;
+                    entry.autotileTarget = null;
+                    entry.autotileSettleTries = 0;
+                }
+            }
+            if (needMore) {
+                autotileSettleRetry.restart();
+            }
         }
 
         function scheduleWorkspaceAddRetry(w: var, remembered: var, allowOverflow: bool): bool {
@@ -4476,6 +4562,9 @@ Item {
                 const frame = root.frameRect(w);
                 if (!Placement.settled(root.requestedRect(w), frame)
                         && !(validBaseline && validBaseline.fromRestore)) {
+                    if (root.desktopLayout(desktopId) !== "floating") {
+                        markAwaitingSettle(w, output, desktop);
+                    }
                     return { ok: false, reason: "layout-busy" };
                 }
                 if (validBaseline) {
@@ -4965,13 +5054,21 @@ Item {
                                          mode: policy, window: focused, scope: "reconcile" }, () => {});
                     return;
                 }
-                const newcomers = Tiling.stackCandidates(Workspace.stackingOrder, null, desktop, activity, output)
+                const eligibleNewcomers = Tiling.stackCandidates(Workspace.stackingOrder, null, desktop, activity, output)
                     .filter(c => !existing.windows[String(c.internalId)]
                         && eligibleForWorkspaceTiling(c, desktopId)
                         && manualFloats[String(c.internalId)] !== desktopId
                         && !holds(c) && !nativeKeeps(c)
-                        && !isWorkspaceDeclined(c, desktop, output)
-                        && Placement.settled(root.requestedRect(c), root.frameRect(c)));
+                        && !isWorkspaceDeclined(c, desktop, output));
+                const newcomers = [];
+                for (let i = 0; i < eligibleNewcomers.length; ++i) {
+                    const candidate = eligibleNewcomers[i];
+                    if (Placement.settled(root.requestedRect(candidate), root.frameRect(candidate))) {
+                        newcomers.push(candidate);
+                    } else {
+                        markAwaitingSettle(candidate, output, desktop);
+                    }
+                }
                 for (let i = 0; i < newcomers.length; ++i) {
                     if (workspaceDwindleViews[key] !== existing) {
                         break;

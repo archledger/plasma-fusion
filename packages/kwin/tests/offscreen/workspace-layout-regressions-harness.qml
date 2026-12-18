@@ -1067,12 +1067,70 @@ Item {
         let wRev4a = null;
         let wRev4b = null;
         let rev4Checked = false;
+        let be8AsyncTick = 0;
         let destroyedOldScript = false;
         startSteps([
             {
                 name: "BE-8: skipTaskbarChanged re-enrolls unassigned scratchpad window",
+                until: () => w8b.frameGeometry.width === 716 && w8a.frameGeometry.width === 716
+                    && script.settling.length === 0,
+                run: () => {
+                    // BE-8b: Real async kwin_wayland scratchpad unassign race (past the 1s settle
+                    // timer, as in a real session!): restoreScratchpadWindow writes w8b.frameGeometry
+                    // (updating requestedGeometry while frameGeometry stays at the scratchpad overlay
+                    // until the client commits), then clears skipTaskbar/skipSwitcher/keepAbove.
+                    // reconcilePreferred() first runs while !Placement.settled; once frameGeometryChanged
+                    // commits later, w8b must cleanly rejoin the tile tree immediately instead of
+                    // staying stranded overlapping w8a!
+                    w8b.skipTaskbar = true;
+                    w8b.skipSwitcher = true;
+                    w8b.keepAbove = true;
+                    w8b.frameGeometry = Qt.rect(200, 34, 1036, 536);
+                    expect(sameRect(w8a.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+                        "BE-8b setup: scratchpad overlay detaches w8b and expands w8a");
+                    // Async Wayland configure in flight: requestedGeometry updated to saved rect,
+                    // frameGeometry still at scratchpad overlay!
+                    w8b._holdRequested = true;
+                    w8b.requestedGeometry = Qt.rect(580, 80, 480, 360);
+                    w8b.skipTaskbar = false;
+                    w8b.skipSwitcher = false;
+                    w8b.keepAbove = false;
+                    be8AsyncTick = Date.now();
+                }
+            },
+            {
+                name: "BE-8b: Wayland configure commits after initial unsettled reconcilePreferred",
+                until: () => Date.now() - be8AsyncTick >= 40,
+                run: () => {
+                    // Initial Qt.callLater(reconcilePreferred) ran while unsettled; now client commits!
+                    w8b._holdRequested = false;
+                    w8b.frameGeometry = Qt.rect(580, 80, 480, 360);
+                }
+            },
+            {
+                name: "BE-8b: committed scratchpad unassign cleanly rejoins active tile tree",
                 until: () => w8b.frameGeometry.width === 716 && w8a.frameGeometry.width === 716,
                 run: () => {
+                    // BE-8c: Size-hint-rounded Wayland client (e.g. KCalc committing 4px taller
+                    // than requestedGeometry after scratchpad unassign): baseline-backed fallback
+                    // timer must still cleanly re-enroll w8b without stranding it!
+                    w8b.skipTaskbar = true;
+                    w8b.skipSwitcher = true;
+                    w8b.keepAbove = true;
+                    w8b.frameGeometry = Qt.rect(200, 34, 1036, 536);
+                    w8b._holdRequested = true;
+                    w8b.requestedGeometry = Qt.rect(580, 80, 480, 360);
+                    w8b.frameGeometry = Qt.rect(580, 80, 480, 364);
+                    w8b.skipTaskbar = false;
+                    w8b.skipSwitcher = false;
+                    w8b.keepAbove = false;
+                }
+            },
+            {
+                name: "BE-8c: size-hint-rounded scratchpad unassign rejoins via baseline fallback",
+                until: () => w8b.frameGeometry.width === 716 && w8a.frameGeometry.width === 716,
+                run: () => {
+                    w8b._holdRequested = false;
                     facade.forceNextWorkspaceBusy = true;
                     wBusy = addWin("be9-busy", "org.kde.kate", Qt.rect(240, 200, 420, 320), d1, out1);
                     expect(notifyCalls().length === noticesBeforeBusy,

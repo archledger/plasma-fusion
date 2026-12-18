@@ -18,7 +18,14 @@ function replaceLeaf(tree, id, replacement) {
     if (!first || !second) {
         return first || second;
     }
-    return first === tree.first && second === tree.second ? tree : { first: first, second: second };
+    if (first === tree.first && second === tree.second) {
+        return tree;
+    }
+    const next = { first: first, second: second };
+    if (typeof tree.ratio === "number" && Number.isFinite(tree.ratio) && tree.ratio > 0 && tree.ratio < 1) {
+        next.ratio = tree.ratio;
+    }
+    return next;
 }
 
 function insert(tree, focusedId, newId) {
@@ -28,7 +35,7 @@ function insert(tree, focusedId, newId) {
     if (!contains(tree, focusedId) || contains(tree, newId)) {
         return null;
     }
-    return replaceLeaf(tree, focusedId, { first: { id: focusedId }, second: { id: newId } });
+    return replaceLeaf(tree, focusedId, { first: { id: focusedId }, second: { id: newId }, ratio: 0.5 });
 }
 
 function remove(tree, id) {
@@ -105,12 +112,20 @@ function placeFitted(node, rect, gap, cells, scaleCut = false) {
         cells.push({ id: node.id, rect: rect });
         return;
     }
+    const avail = span(rect, node.wide) - gap;
     const low = span(node.first.minimum, node.wide);
-    const high = span(rect, node.wide) - gap - span(node.second.minimum, node.wide);
-    const oldAvail = scaleCut && node.rect ? span(node.rect, node.wide) - gap : 0;
-    const preferred = scaleCut && oldAvail > 0
-        ? Math.floor(node.preferred * (span(rect, node.wide) - gap) / oldAvail)
-        : node.preferred;
+    const high = avail - span(node.second.minimum, node.wide);
+    let preferred = node.preferred;
+    if (scaleCut) {
+        if (typeof node.ratio === "number" && Number.isFinite(node.ratio) && node.ratio > 0 && node.ratio < 1) {
+            preferred = Math.floor(avail * node.ratio);
+        } else {
+            const oldAvail = node.rect ? span(node.rect, node.wide) - gap : 0;
+            if (oldAvail > 0) {
+                preferred = Math.floor(node.preferred * avail / oldAvail);
+            }
+        }
+    }
     const cut = Math.max(low, Math.min(preferred, high));
     const [first, second] = splitRects(rect, node.wide, cut, gap);
     placeFitted(node.first, first, gap, cells, scaleCut);
@@ -150,6 +165,9 @@ function describeRoute(tree, currentCells, focusedId, area, gap, minimumFor) {
         const b = second.rect;
         const wide = b.x > a.x;
         const split = plannedSplit(first, second, wide, span(a, wide), gap);
+        if (typeof node.ratio === "number" && Number.isFinite(node.ratio) && node.ratio > 0 && node.ratio < 1) {
+            split.ratio = node.ratio;
+        }
         split.rect = wide
             ? { x: a.x, y: a.y, width: a.width + gap + b.width, height: a.height }
             : { x: a.x, y: a.y, width: a.width, height: a.height + gap + b.height };
@@ -268,9 +286,13 @@ function resizeCells(tree, currentCells, oldArea, area, gap, minimumFor) {
                 continue;
             }
             const oldAvail = span(node.rect, wide) - gap;
-            const baseCut = wide === node.wide && oldAvail > 0
-                ? Math.floor(node.preferred * avail / oldAvail)
-                : halfCut(rect, wide, gap);
+            const hasRatio = typeof node.ratio === "number" && Number.isFinite(node.ratio)
+                && node.ratio > 0 && node.ratio < 1;
+            const baseCut = wide === node.wide && hasRatio
+                ? Math.floor(avail * node.ratio)
+                : wide === node.wide && oldAvail > 0
+                    ? Math.floor(node.preferred * avail / oldAvail)
+                    : halfCut(rect, wide, gap);
             const low = span(node.first.minimum, wide);
             const high = avail - span(node.second.minimum, wide);
             const cuts = [];
@@ -345,7 +367,11 @@ function swapIds(tree, idA, idB) {
             }
             return node;
         }
-        return { first: swap(node.first), second: swap(node.second) };
+        const next = { first: swap(node.first), second: swap(node.second) };
+        if (typeof node.ratio === "number" && Number.isFinite(node.ratio) && node.ratio > 0 && node.ratio < 1) {
+            next.ratio = node.ratio;
+        }
+        return next;
     }
     return swap(tree);
 }
