@@ -69,6 +69,7 @@ private:
         Hold,
     } m_snapMode = SnapMode::None;
     bool m_snapFiredOnHold = false;
+    bool m_standalone = false;
 };
 
 } // namespace PlasmaFusion
