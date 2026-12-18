@@ -56,6 +56,9 @@ FocusScope {
     readonly property real rowHeight: m.px(touch ? 44 : 32)
     // The rows' padding, and the gap before the check: the same on each board (10, touch 12).
     readonly property real inset: m.px(touch ? 12 : 10)
+    // Leading mode glyph size and gap to the label (14 + 8 desktop, 16 + 10 touch).
+    readonly property real glyphSize: m.px(touch ? 16 : 14)
+    readonly property real glyphGap: m.px(touch ? 10 : 8)
     // Between the rows and the status line: the board menu's padding.
     readonly property real statusGap: m.px(6)
     readonly property bool statusAbove: location === PlasmaCore.Types.BottomEdge
@@ -89,7 +92,8 @@ FocusScope {
     LayoutMirroring.childrenInherit: true
 
     Accessible.role: Accessible.Pane
-    Accessible.name: i18nc("@title accessible name of the layout menu", "Dynamic tiling")
+    Accessible.name: desktopLayouts ? i18nc("@title accessible name of the layout menu", "Workspace layout")
+                                    : i18nc("@title accessible name of the layout menu", "Dynamic tiling")
 
     // The text scale, pixel grid and accent of the pop-up's own window.
     FusionMetrics {
@@ -211,8 +215,9 @@ FocusScope {
         text: menu.status
     }
 
-    // A choice: a radio row, checked on the confirmed mode, with no glyph, as next to the check a
-    // Floating glyph would read as an empty checkbox.
+    // A choice: a radio row checked on the confirmed mode, with its mode's symbolic glyph leading
+    // the label (the overlapping-panes Floating glyph avoids any empty-checkbox ambiguity next to
+    // the trailing check).
     component MenuRow: T.CheckBox {
         id: row
 
@@ -286,12 +291,23 @@ FocusScope {
         }
 
         contentItem: Item {
-            implicitHeight: labelText.implicitHeight
+            implicitHeight: Math.max(rowGlyph.height, labelText.implicitHeight)
+
+            LayoutGlyph {
+                id: rowGlyph
+                objectName: "layoutMenuGlyph-" + row.mode
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                mode: row.mode
+                color: labelText.color
+                size: menu.glyphSize
+            }
 
             FusionText {
                 id: labelText
                 objectName: "layoutMenuLabel-" + row.mode
-                anchors.left: parent.left
+                anchors.left: rowGlyph.right
+                anchors.leftMargin: menu.glyphGap
                 anchors.right: check.visible ? check.left : parent.right
                 anchors.rightMargin: check.visible ? menu.inset : 0
                 anchors.verticalCenter: parent.verticalCenter

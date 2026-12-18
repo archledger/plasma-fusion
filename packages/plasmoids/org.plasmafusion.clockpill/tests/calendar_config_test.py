@@ -28,7 +28,7 @@ import xml.etree.ElementTree as ElementTree
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QMetaObject, QObject, QUrl, Slot  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
-from PySide6.QtQml import QQmlComponent, QQmlEngine  # noqa: E402
+from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlExpression, qmlContext  # noqa: E402
 from PySide6.QtQuick import QQuickItem  # noqa: E402,F401  (registers the QQuickItem* converter)
 
 PACKAGE = Path(os.environ.get("PF_CLOCK_PACKAGE", Path(__file__).resolve().parent.parent))
@@ -189,6 +189,10 @@ config = configuration({"showLayoutControl": False, "layoutRequest": REQUEST[0],
 component, page = open_page("ConfigGeneral.qml", config)
 box = find(page, "Show the dynamic tiling control") if page is not None else None
 check(box is not None and box.property("checked") is False, "General: the dynamic tiling control's checkbox shows the saved choice")
+tip_text, tip_undef = (QQmlExpression(qmlContext(box), box, "QQC2.ToolTip.text").evaluate()
+                       if box is not None and qmlContext(box) is not None else ("", True))
+check(not tip_undef and "Floating, Master/Stack, or Dwindle" in str(tip_text) and "Floating or Tiled" not in str(tip_text),
+      "General: the layout control tooltip names all three workspace layouts (%r)" % (tip_text,))
 if box is not None:
     box.setProperty("checked", True)
     config.setProperty("layoutResponse", ANSWER[1])

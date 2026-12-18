@@ -10,6 +10,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -311,9 +312,15 @@ Item {
     }
 }
 """
-TILED_GLYPH, FLOATING_GLYPH = "M4 5h16v14H4zM12 5v14", "M4 5h16v14H4z"
-TILED_TIP = "The dynamic tiler arranges this workspace's windows"
-FLOATING_TIP = "The dynamic tiler does not arrange this workspace"
+TILED_GLYPH = "M4 5h16v14H4zM12 5v14"
+FLOATING_GLYPH = "M4 9h11v10H4zM9 9V5h11v10h-5"
+MASTER_STACK_GLYPH = "M4 5h16v14H4zM12 5v14M12 12h8"
+DWINDLE_GLYPH = "M4 5h16v14H4zM12 5v14M12 12h8M16 12v7"
+TILED_TIP = "Windows on this workspace are tiled automatically"
+TRANSIENT_TILED_TIP = "Temporary tiling is arranging this workspace's windows"
+MASTER_STACK_TIP = "Windows on this workspace tile in a master column and stack"
+DWINDLE_TIP = "Windows on this workspace tile in a recursive split"
+FLOATING_TIP = "Windows on this workspace float freely"
 control_checks, control_failures = 0, 0
 fixtures = []
 
@@ -416,23 +423,28 @@ expect(evaluated(label, "effectiveHorizontalAlignment === Text.AlignLeft") is Tr
        "the label keeps to the glyph's side of its box")
 expect(prop(label, "color") == QColor("#141827") and prop(glyph, "color") == QColor("#141827"),
        "the glyph and the label take the pill's text colour")
-widest = math.ceil(max(QFontMetricsF(font).horizontalAdvance(text) for text in ("Tiled", "Floating"))) if font else None
+tiled_advance = math.ceil(QFontMetricsF(font).horizontalAdvance("Tiled")) if font else None
+floating_advance = math.ceil(QFontMetricsF(font).horizontalAdvance("Floating")) if font else None
 full = prop(control, "fullWidth")
-expect(widest is not None and glyph_size is not None and full is not None
-       and abs(full - (glyph_size + gap + widest)) < 0.01 and abs(prop(control, "implicitWidth") - full) < 0.01,
-       "its width is the glyph, the gap and the wider of the two labels (%s)" % full)
+expect(tiled_advance is not None and glyph_size is not None and full is not None
+       and abs(full - (glyph_size + gap + tiled_advance)) < 0.01 and abs(prop(control, "implicitWidth") - full) < 0.01,
+       "its width fits the glyph, the gap and the active Tiled label tightly (%s)" % full)
 expect(prop(control, "available") is True, "tiled is a mode the control shows")
 
 if control is not None:
     control.setProperty("mode", "floating")
     QTest.qWait(20)
+floating_full = prop(control, "fullWidth")
 expect(shown(control) and prop(label, "text") == "Floating" and prop(glyph, "path") == FLOATING_GLYPH,
-       "floating, the control shows the frame glyph and the label Floating")
+       "floating, the control shows the overlapping-panes glyph and the label Floating")
 expect(evaluated(control, "Accessible.name") == "Dynamic tiling: Floating"
        and prop(tip, "mainText") == "Floating" and prop(tip, "subText") == FLOATING_TIP,
-       "floating, its accessible name and tooltip say so, and that the tiler does not arrange it")
-expect(full is not None and abs(prop(control, "implicitWidth") - full) < 0.01,
-       "a change of mode does not change its width")
+       "floating, its accessible name and tooltip say windows float freely")
+expect(floating_advance is not None and floating_full is not None
+       and abs(floating_full - (glyph_size + gap + floating_advance)) < 0.01
+       and abs(prop(control, "implicitWidth") - floating_full) < 0.01
+       and full is not None and floating_full > full,
+       "changing mode fits the active label without reserving dead trailing padding (%s -> %s)" % (full, floating_full))
 
 for mode in ("unknown", "unavailable"):
     if control is not None:
@@ -441,7 +453,7 @@ for mode in ("unknown", "unavailable"):
     expect(control is not None and not control.isVisible() and prop(control, "implicitWidth") == 0
            and prop(control, "available") is False,
            "%s, the control shows nothing and takes no room" % mode)
-expect(full is not None and prop(control, "fullWidth") == full and prop(control, "compactWidth") == glyph_size,
+expect(floating_full is not None and prop(control, "fullWidth") == floating_full and prop(control, "compactWidth") == glyph_size,
        "hidden, it still reports its widths for the width budget")
 
 if control is not None:
@@ -934,18 +946,40 @@ OUTCOME_TEXTS = {
                               ("focus-changed", "tiled", True), ("focus-changed", "tiled", False),
                               ("target-departed", "tiled", True), ("view-changed", "floating", False), ("shell-replaced", "tiled", False)],
     "Interrupted, try again": [("interrupted", "tiled", False), ("interrupted", "floating", True)],
-    "Couldn't tile this workspace": [("tree-refused", "tiled", True), ("admission-refused", "tiled", False), ("unavailable", "tiled", True)],
+    "Couldn't tile this workspace": [("tree-refused", "tiled", True), ("admission-refused", "tiled", False),
+                                     ("unavailable", "tiled", True), ("admission-refused", "master-stack", True),
+                                     ("admission-refused", "dwindle", False)],
+    "Some windows don't fit this layout": [("windows-do-not-fit", "master-stack", True), ("windows-do-not-fit", "dwindle", False),
+                                           ("windows-do-not-fit", "", True), ("known-unfit-target", "tiled", True),
+                                           ("known-unfit-target", "tiled", False)],
+    "Windows are still moving; try again": [("layout-busy", "master-stack", True), ("layout-busy", "dwindle", False),
+                                            ("layout-busy", "floating", True)],
+    "Couldn't restore window positions": [("restore-refused", "floating", True), ("restore-refused", "floating", False)],
     "Cancelled": [("cancelled", "tiled", True), ("cancelled", "floating", False)],
     "No answer yet": [("unconfirmed", "", True), ("unconfirmed", "tiled", True)],
     "Not confirmed": [("unconfirmed", "", False), ("unconfirmed", "floating", False)],
     GENERIC: [("unavailable", "", True), ("unavailable", "floating", True), ("tree-refused", "floating", False),
               ("admission-refused", "floating", True), ("not-eligible", "floating", True), ("no-target", "floating", False),
+              ("windows-do-not-fit", "floating", True), ("known-unfit-target", "floating", False),
               ("conflicting-request", "tiled", True), ("stale-request", "floating", False), ("malformed", "", False),
               ("intent", "", True), ("version", "", False), ("output", "", False), ("a-reason-of-tomorrow", "tiled", True)],
 }
 for text, cases in OUTCOME_TEXTS.items():
     wrong = [(case, outcome_text(*case)) for case in cases if outcome_text(*case) != text]
     expect(icontrol is not None and not wrong, "outcomeText() words %s as %r (wrong: %s)" % ([case[:2] for case in cases], text, wrong))
+
+# layout-busy distinguishes active temporary tiling (transientTiled=true) from unsettled windows (false).
+if icontrol is not None:
+    icontrol.setProperty("transientTiled", True)
+transient_busy_cases = [("layout-busy", "master-stack", True), ("layout-busy", "dwindle", False), ("layout-busy", "floating", True)]
+transient_busy_wrong = [(c, outcome_text(*c)) for c in transient_busy_cases if outcome_text(*c) != "Turn off temporary tiling first"]
+expect(icontrol is not None and evaluated(icontrol, "transientTiled") is True and not transient_busy_wrong,
+       "outcomeText() with transientTiled=true words layout-busy as 'Turn off temporary tiling first' (wrong: %s)" % (transient_busy_wrong,))
+if icontrol is not None:
+    icontrol.setProperty("transientTiled", False)
+settled_busy_wrong = [(c, outcome_text(*c)) for c in transient_busy_cases if outcome_text(*c) != "Windows are still moving; try again"]
+expect(icontrol is not None and evaluated(icontrol, "transientTiled") is False and not settled_busy_wrong,
+       "outcomeText() with transientTiled=false words layout-busy as 'Windows are still moving; try again' (wrong: %s)" % (settled_busy_wrong,))
 
 notice_timer = icontrol.findChild(QObject, "layoutNotice") if icontrol is not None else None
 evaluated(icontrol, 'notify("busy", "tiled")')
@@ -1089,11 +1123,19 @@ expect(soft is not None and prop(fills["floating"], "color") == soft and transpa
        and evaluated(checks["floating"], "color") == prop(labels["floating"], "color"),
        "the confirmed row is drawn in the accent's soft fill at weight 700, its check in its text colour; the other row in neither")
 row_height, label_font = in_menu(menu, "m.px(32)"), prop(labels["tiled"], "font")
+glyph_size_menu, glyph_gap_menu = in_menu(menu, "m.px(14)"), in_menu(menu, "m.px(8)")
+menu_glyphs = {mode: child(menu, "layoutMenuGlyph-" + mode) for mode in ("floating", "tiled")}
 expect(row_height is not None and label_font is not None and all(near(row.height(), row_height) for row in rows.values())
        and prop(fills["tiled"], "radius") == 8 and near(row_at["tiled"].y() - row_at["floating"].y() - rows["floating"].height(), 1)
-       and at(labels["tiled"], rows["tiled"]) is not None and near(at(labels["tiled"], rows["tiled"]).x(), inset)
+       and all(shown(g) and near(g.width(), glyph_size_menu) for g in menu_glyphs.values())
+       and prop(menu_glyphs["floating"], "path") == FLOATING_GLYPH and prop(menu_glyphs["tiled"], "path") == TILED_GLYPH
+       and at(menu_glyphs["tiled"], rows["tiled"]) is not None and near(at(menu_glyphs["tiled"], rows["tiled"]).x(), inset)
+       and at(labels["tiled"], rows["tiled"]) is not None
+       and near(at(labels["tiled"], rows["tiled"]).x(), inset + glyph_size_menu + glyph_gap_menu)
+       and prop(menu_glyphs["floating"], "color") == prop(labels["floating"], "color")
        and near(label_font.pixelSize(), round(in_menu(menu, "m.font(13)"))) and label_font.family() == in_menu(menu, "m.family"),
-       "its rows are the Controls board's menu rows: 32 px, radius 8, 1 px apart, the label 10 px in, Manrope 13 px, through the metrics")
+       "its rows are the Controls board's menu rows with leading symbolic glyphs: 32 px, radius 8, 1 px apart, "
+       "glyph 10 px in, label after an 8 px gap, Manrope 13 px, through the metrics")
 menu_width, text_scale = in_menu(menu, "m.px(236)"), in_menu(menu, "m.ts")
 expect(menu is not None and menu_width is not None and abs(menu.width() - menu_width) < 0.01
        and abs(prop(menu, "implicitWidth") - menu_width) < 0.01,
@@ -1334,12 +1376,18 @@ expect(long_menu is not None and row_height is not None and near(long_menu.width
 _, touch_menu = menu_fixture("floating", touch=True)
 (trows, tlabels, _, _, _), _ = parts(touch_menu)
 touch_font = prop(tlabels["tiled"], "font")
+touch_glyph = child(touch_menu, "layoutMenuGlyph-tiled")
+touch_inset, touch_glyph_sz, touch_glyph_gap = (in_menu(touch_menu, "m.px(12)"),
+                                                in_menu(touch_menu, "m.px(16)"), in_menu(touch_menu, "m.px(10)"))
 expect(touch_menu is not None and touch_font is not None and near(touch_menu.width(), in_menu(touch_menu, "m.px(250)"))
        and all(near(row.height(), in_menu(touch_menu, "m.px(44)")) for row in trows.values())
-       and at(tlabels["tiled"], trows["tiled"]) is not None and near(at(tlabels["tiled"], trows["tiled"]).x(), in_menu(touch_menu, "m.px(12)"))
+       and shown(touch_glyph) and near(touch_glyph.width(), touch_glyph_sz)
+       and at(touch_glyph, trows["tiled"]) is not None and near(at(touch_glyph, trows["tiled"]).x(), touch_inset)
+       and at(tlabels["tiled"], trows["tiled"]) is not None
+       and near(at(tlabels["tiled"], trows["tiled"]).x(), touch_inset + touch_glyph_sz + touch_glyph_gap)
        and near(touch_font.pixelSize(), round(in_menu(touch_menu, "m.font(14.5)") or 0)) and weight(touch_font) == 600
        and weight(prop(tlabels["floating"], "font")) == 700,
-       "touch rows are the touch menu's: 44 px, the label 12 px in, 14.5 px at weight 600 (700 confirmed), and 250 px wide")
+       "touch rows are the touch menu's: 44 px, 16 px glyph 12 px in, label after 10 px gap, 14.5 px at weight 600 (700 confirmed), and 250 px wide")
 
 QGuiApplication.setLayoutDirection(Qt.RightToLeft)
 _, rtl_menu = menu_fixture("floating")
@@ -1347,21 +1395,33 @@ _, rtl_menu = menu_fixture("floating")
 if rtl_menu is not None:
     rtl_menu.setProperty("status", "Busy, try again")
 QTest.qWait(10)
+rglyph = child(rtl_menu, "layoutMenuGlyph-floating")
 rcheck_at, rlabel_at = at(rchecks["floating"], rrows["floating"]), at(rlabels["floating"], rrows["floating"])
-expect(rcheck_at is not None and rlabel_at is not None and near(rcheck_at.x(), in_menu(rtl_menu, "m.px(10)"))
+rglyph_at = at(rglyph, rrows["floating"])
+expect(rcheck_at is not None and rlabel_at is not None and rglyph_at is not None
+       and near(rcheck_at.x(), in_menu(rtl_menu, "m.px(10)"))
        and rcheck_at.x() + rchecks["floating"].width() <= rlabel_at.x()
+       and rlabel_at.x() + rlabels["floating"].width() < rglyph_at.x()
        and evaluated(rlabels["floating"], "effectiveHorizontalAlignment === Text.AlignRight") is True
        and evaluated(rstatus, "effectiveHorizontalAlignment === Text.AlignRight") is True,
-       "right to left, the check leads on the left, and the labels and the status line keep to the right")
+       "right to left, the check sits on the left, the glyph leads on the right, and labels/status keep right")
 QGuiApplication.setLayoutDirection(Qt.LeftToRight)
 named_fixture, named_menu = menu_fixture("master-stack", named=True)
 named_modes = ("floating", "master-stack", "dwindle")
 named_rows = {mode: child(named_menu, "layoutMenu-" + mode) for mode in named_modes}
+named_glyphs = {mode: child(named_menu, "layoutMenuGlyph-" + mode) for mode in named_modes}
 evaluated(named_menu, "focusConfirmed(true)")
 QTest.qWait(10)
+expect(evaluated(named_menu, "Accessible.name") == "Workspace layout",
+       "with desktop layouts, the menu pane is named Workspace layout")
 expect(all(shown(row) for row in named_rows.values()) and focused(named_menu, named_rows) == "master-stack"
        and [mode for mode, row in named_rows.items() if evaluated(row, "Accessible.checked")] == ["master-stack"],
        "the three desktop choices are visible with only the confirmed choice focused and checked")
+named_paths = {mode: prop(g, "path") for mode, g in named_glyphs.items()}
+expect(all(shown(g) for g in named_glyphs.values())
+       and named_paths == {"floating": FLOATING_GLYPH, "master-stack": MASTER_STACK_GLYPH, "dwindle": DWINDLE_GLYPH}
+       and len(set(named_paths.values())) == 3,
+       "each desktop layout menu row displays its own distinct symbolic glyph (%s)" % named_paths)
 QTest.keyClick(menu_view, Qt.Key_End)
 QTest.keyClick(menu_view, Qt.Key_Return)
 expect(focused(named_menu, named_rows) == "dwindle" and listed(named_fixture, "choices") == ["dwindle"]
@@ -1371,7 +1431,60 @@ for mode in named_modes:
     QTest.mouseClick(menu_view, Qt.LeftButton, Qt.NoModifier, centre(named_rows[mode]))
 expect(listed(named_fixture, "choices") == ["dwindle", *named_modes],
        "each desktop layout row submits its own mode on click")
+
+# BE-4 UI honesty in LayoutMenu: when transient tiling is active on a Floating desktop (mode="tiled"
+# with desktopLayouts=true), Floating is NOT shown checked, remains enabled & focused first, and
+# clicking it submits "floating" to exit temporary tiling.
+transient_fixture, transient_menu = menu_fixture("tiled", named=True)
+transient_rows = {mode: child(transient_menu, "layoutMenu-" + mode) for mode in named_modes}
+transient_checks = {mode: child(transient_menu, "layoutMenuCheck-" + mode) for mode in named_modes}
+evaluated(transient_menu, "focusConfirmed(true)")
+QTest.qWait(10)
+expect(all(shown(row) and prop(row, "enabled") is True for row in transient_rows.values())
+       and not any(evaluated(row, "Accessible.checked") for row in transient_rows.values())
+       and not any(shown(chk) for chk in transient_checks.values())
+       and focused(transient_menu, transient_rows) == "floating",
+       "transient tiling leaves Floating unchecked and selectable in the desktop layout menu instead of showing Floating checked")
+QTest.mouseClick(menu_view, Qt.LeftButton, Qt.NoModifier, centre(transient_rows["floating"]))
+expect(listed(transient_fixture, "choices") == ["floating"],
+       "clicking Floating during transient tiling submits floating to exit temporary tiling")
 print(f"Layout menu: {control_checks - interactive_checks} checks, {control_failures - interactive_failures} failures")
+
+# Distinct glyphs, tooltips, and tight active widths (FE-2, FE-3, FE-6, BE-4) across all desktop modes.
+_, modes_control = control_fixture("floating", named=True)
+mode_specs = (
+    ("floating", "Floating", FLOATING_GLYPH, FLOATING_TIP, "Workspace layout: Floating"),
+    ("master-stack", "Master/Stack", MASTER_STACK_GLYPH, MASTER_STACK_TIP, "Workspace layout: Master/Stack"),
+    ("dwindle", "Dwindle", DWINDLE_GLYPH, DWINDLE_TIP, "Workspace layout: Dwindle"),
+    ("tiled", "Tiled", TILED_GLYPH, TRANSIENT_TILED_TIP, "Workspace layout: Tiled"),
+)
+seen_paths, seen_widths = {}, {}
+if modes_control is not None:
+    m_glyph, m_label, m_tip = child(modes_control, "layoutGlyph"), child(modes_control, "layoutLabel"), child(modes_control, "layoutTip")
+    for m_name, m_text, m_path, m_sub, m_a11y in mode_specs:
+        modes_control.setProperty("mode", m_name)
+        QTest.qWait(15)
+        seen_paths[m_name] = prop(m_glyph, "path")
+        seen_widths[m_name] = modes_control.width()
+        expect(prop(m_label, "text") == m_text and prop(m_glyph, "path") == m_path
+               and prop(m_tip, "subText") == m_sub and evaluated(modes_control, "Accessible.description") == m_sub
+               and evaluated(modes_control, "Accessible.name") == m_a11y and drawn(modes_control, False, 0),
+               f"desktop mode {m_name} renders its own glyph, tight width, tooltip and accessible name "
+               f"(text={prop(m_label, 'text')!r}, sub={prop(m_tip, 'subText')!r})")
+    expect(len(set(seen_paths.values())) == 4, "all four modes have distinct symbolic glyphs (%s)" % seen_paths)
+    expect(seen_widths["floating"] < seen_widths["master-stack"] and seen_widths["dwindle"] < seen_widths["master-stack"],
+           f"Floating and Dwindle fit tightly without Master/Stack trailing dead gap ({seen_widths})")
+    modes_control.setProperty("level", 1)
+    QTest.qWait(10)
+    compact_paths = {}
+    for m_name in ("floating", "master-stack", "dwindle"):
+        modes_control.setProperty("mode", m_name)
+        QTest.qWait(10)
+        compact_paths[m_name] = prop(m_glyph, "path")
+    expect(compact_paths == {"floating": FLOATING_GLYPH, "master-stack": MASTER_STACK_GLYPH, "dwindle": DWINDLE_GLYPH},
+           "compact glyph-only mode keeps distinct symbolic glyphs for Floating, Master/Stack and Dwindle")
+else:
+    expect(False, "desktop modes control fixture loads")
 
 long_master = "Master column and vertical window stack"
 translations["Master/Stack"] = long_master
@@ -1380,7 +1493,7 @@ translations.clear()
 if named_control is not None:
     named_label = child(named_control, "layoutLabel")
     QTest.qWait(10)
-    full_width = named_control.width()
+    master_width = named_control.width()
     measured = prop(named_label, "text")
     glyph = child(named_control, "layoutGlyph")
     sizes = [(named_control.width(), span(glyph, named_control), span(named_label, named_control))]
@@ -1389,19 +1502,120 @@ if named_control is not None:
         named_control.setProperty("mode", mode)
         QTest.qWait(10)
         sizes.append((named_control.width(), span(glyph, named_control), span(named_label, named_control)))
-        labels_fit = labels_fit and near(named_control.width(), full_width) and drawn(named_control, True, 0)
+        labels_fit = labels_fit and named_control.width() < master_width and drawn(named_control, True, 0)
     named_control.setProperty("level", 1)
     QTest.qWait(10)
     accessible_name = evaluated(named_control, "Accessible.name")
     compact = drawn(named_control, True, 1)
     expect(labels_fit and accessible_name == "Workspace layout: Dwindle" and compact,
-           f"desktop labels reserve the longest translation and name Dwindle in compact mode "
+           f"RTL desktop labels fit each active translation tightly without trailing gap and name Dwindle in compact mode "
            f"(label={measured!r}, sizes={sizes}, fit={labels_fit}, name={accessible_name!r}, compact={compact})")
 else:
     expect(False, "the desktop layout control loads")
 
+# FE-2 Motion width transition & reduced-motion safety + steady targetWidth for WidthBudget.
+MOTION_CONTROL_FIXTURE = """import QtQuick
+Item {
+    width: 480; height: 48
+    property Item control: control
+    FusionMetrics { id: metrics }
+    Motion { id: realMotion }
+    LayoutControl {
+        id: control
+        mode: "floating"
+        desktopLayouts: true
+        metrics: metrics
+        motion: realMotion
+        color: "#141827"
+    }
+}
+"""
+m_ctrl_fixture = window_fixture(control_view, MOTION_CONTROL_FIXTURE, "LayoutControlMotionFixture.qml")
+m_ctrl = prop(m_ctrl_fixture, "control") if m_ctrl_fixture is not None else None
+if m_ctrl is not None:
+    QTest.qWait(30)
+    w_float = m_ctrl.width()
+    m_label = child(m_ctrl, "layoutLabel")
+    m_ctrl.setProperty("mode", "master-stack")
+    # targetWidth updates immediately for WidthBudget so the budget sees the final width on frame 0.
+    w_target = prop(m_ctrl, "targetWidth")
+    w_full = prop(m_ctrl, "fullWidth")
+    expect(near(w_target, w_full) and w_target > w_float,
+           f"targetWidth updates immediately to fullWidth for WidthBudget ({w_float} -> target {w_target}, full {w_full})")
+    if evaluated(m_ctrl, "motion.animate") is True and (evaluated(m_ctrl, "motion.toggle") or 0) >= 100:
+        QTest.qWait(25)
+        mid_w, mid_clip = m_ctrl.width(), prop(m_label, "clip")
+        expect(w_float <= mid_w < w_full and mid_clip is True,
+               f"Motion width transition animates smoothly with label clipping active mid-flight ({mid_w} in [{w_float}, {w_full}), clip={mid_clip})")
+    # Allow the Motion transition to finish; verify it settles cleanly with zero clipping at rest.
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline and (prop(m_label, "clip") is True or not near(m_ctrl.width(), w_full)):
+        QTest.qWait(15)
+    expect(near(m_ctrl.width(), w_full) and prop(m_label, "clip") is False and drawn(m_ctrl, False, 0),
+           f"Motion width transition settles cleanly at Master/Stack fullWidth with clip off ({m_ctrl.width()} vs {w_full})")
+    # Compact (level 1) and hidden (level 2) transitions snap immediately without animation lag.
+    m_ctrl.setProperty("level", 1)
+    expect(near(m_ctrl.width(), prop(m_ctrl, "compactWidth")),
+           f"level 0 -> 1 snaps immediately to compactWidth ({m_ctrl.width()} vs {prop(m_ctrl, 'compactWidth')})")
+    m_ctrl.setProperty("level", 2)
+    expect(near(m_ctrl.width(), 0), f"level 1 -> 2 snaps immediately to 0 ({m_ctrl.width()})")
+    m_ctrl.setProperty("level", 0)
+    expect(near(m_ctrl.width(), w_full), f"level 2 -> 0 snaps immediately back to fullWidth ({m_ctrl.width()} vs {w_full})")
+    # With motion unset (reduced/instant path), switching back to Dwindle snaps immediately.
+    m_ctrl.setProperty("motion", None)
+    m_ctrl.setProperty("mode", "dwindle")
+    expect(near(m_ctrl.width(), prop(m_ctrl, "fullWidth")) and m_ctrl.width() < w_full,
+           f"without motion / reduced motion, mode width snaps immediately to Dwindle ({m_ctrl.width()})")
+    # Also verify no FrameAnimation exists in LayoutControl.qml.
+    lc_src = staged_source("LayoutControl.qml") or ""
+    expect("FrameAnimation" not in lc_src and "motion.animate" in lc_src,
+           "LayoutControl.qml uses Motion tokens without FrameAnimation and gates on motion.animate")
+else:
+    expect(False, "Motion LayoutControl fixture loads")
+
+# FE-5: verify main.qml anchors layoutMenuPopup to layoutMenuAnchor (from layoutControl, not pill)
+# and test main.qml's layoutMenuAnchorRect screen-edge clamping helper in real QML.
+main_src = staged_source("main.qml") or ""
+expect("visualParent: layoutMenuAnchor" in main_src and "visualParent: pill" in main_src
+       and main_src.count("visualParent: pill") == 1,
+       "main.qml keeps calendar popup on pill and anchors layoutMenuPopup to layoutMenuAnchor")
+anchor_fn = re.search(r"function layoutMenuAnchorRect\([^\n]+\n(?:    [^\n]*\n)+?    \}", main_src)
+if anchor_fn is not None:
+    ANCHOR_FIXTURE = "import QtQuick\nQtObject {\n    " + anchor_fn.group(0) + "\n}\n"
+    acomp = QQmlComponent(view.engine())
+    acomp.setData(ANCHOR_FIXTURE.encode(), QUrl.fromLocalFile(str(ui / "LayoutMenuAnchorFixture.qml")))
+    aobj = acomp.create()
+    fixtures.append((acomp, aobj))
+    if aobj is not None:
+        # 1. Centered top bar (pill at 600..840, layoutControl at local x=18 w=72 -> center 654; screen 0..1440, menu 260)
+        mid = evaluated(aobj, "layoutMenuAnchorRect(18, 72, 260, 0, 1440, 600, 8)")
+        mid_v = mid.toVariant() if hasattr(mid, "toVariant") else mid
+        # Global center = 600 + mid_v['x'] + mid_v['width']/2 should equal 600 + 18 + 36 = 654 (NOT pill center 720)
+        expect(mid_v is not None and abs((600 + mid_v["x"] + mid_v["width"] / 2) - 654) <= 1,
+               f"layoutMenuAnchorRect centers directly over layoutControl rather than the whole pill ({mid_v})")
+        # 2. Near left edge: control center at global x=46, menu 260 -> would go to -84, clamps to global x=8
+        left = evaluated(aobj, "layoutMenuAnchorRect(10, 72, 260, 0, 1440, 0, 8)")
+        left_v = left.toVariant() if hasattr(left, "toVariant") else left
+        expect(left_v is not None and left_v["x"] == 8 and left_v["width"] == 260,
+               f"layoutMenuAnchorRect clamps near the left screen edge without offscreen overflow ({left_v})")
+        # 3. Near right edge: root at global x=1350, control center at 1396, menu 260 -> clamps right edge to 1440 - 8 = 1432
+        right = evaluated(aobj, "layoutMenuAnchorRect(10, 72, 260, 0, 1440, 1350, 8)")
+        right_v = right.toVariant() if hasattr(right, "toVariant") else right
+        expect(right_v is not None and (1350 + right_v["x"] + right_v["width"]) == 1432,
+               f"layoutMenuAnchorRect clamps near the right screen edge without offscreen overflow ({right_v})")
+        # 4. Very narrow screen (200 px < 260 px menu): clamps cleanly to minLeft without NaN or inversion
+        narrow = evaluated(aobj, "layoutMenuAnchorRect(10, 50, 260, 0, 200, 0, 8)")
+        narrow_v = narrow.toVariant() if hasattr(narrow, "toVariant") else narrow
+        expect(narrow_v is not None and narrow_v["x"] == 8,
+               f"layoutMenuAnchorRect handles screens narrower than the menu cleanly ({narrow_v})")
+    else:
+        expect(False, "layoutMenuAnchorRect fixture loads: " + "; ".join(e.toString() for e in acomp.errors()))
+else:
+    expect(False, "main.qml defines layoutMenuAnchorRect for screen-edge clamping")
+
 for _, item in fixtures:
-    item.deleteLater()
+    if item is not None:
+        item.deleteLater()
 QTest.qWait(20)
 print(f"Layout control: {control_checks} checks, {control_failures} failures")
 if control_failures:

@@ -1148,6 +1148,31 @@ expect(bar.get("mode") == "dwindle" and bar.get("revision") == 1,
        "layout state: a malformed desktop layout cannot replace a confirmed choice")
 bar.done()
 
+# BE-4 UI honesty: if a provider reports transient tiling (tiled=true) on a desktop whose saved
+# layout is "floating", LayoutState reports mode "tiled" (and transientTiled=true) so the pill and
+# menu never falsely claim Floating is active, while Floating stays selectable to exit tiling.
+bar = Bar(tiled=True, desktopLayout="floating")
+expect(bar.get("mode") == "tiled" and bar.get("transientTiled") is True
+       and bar.get("desktopLayouts") is True and bar.get("actionsAvailable") is True,
+       "layout state: transient tiling on a floating desktop reports mode tiled and transientTiled=true (%r, %r)"
+       % (bar.get("mode"), bar.get("transientTiled")))
+reached = bar.to_preparing("floating")
+taken = reached and bar.take(bar.frame(1, tiled=True, desktopLayout="floating", **ready(target=False)),
+                             lambda: bar.state() == "setting")
+sent = bar.last()
+done_frame = bar.frame(2, tiled=False, desktopLayout="floating", completion={"intent": "set", "result": "done"})
+exited = taken and bar.take(done_frame, lambda: bar.get("mode") == "floating")
+expect(taken and sent.get("intent") == "set" and sent.get("scope") == "desktop" and sent.get("mode") == "floating"
+       and exited and bar.get("transientTiled") is False,
+       "layout action: choosing Floating during transient tiling sends desktop-scoped floating and clears transientTiled (%s)" % sent)
+bar.done()
+
+for active_mode in ("master-stack", "dwindle"):
+    bar = Bar(tiled=True, desktopLayout=active_mode)
+    expect(bar.get("mode") == active_mode and bar.get("transientTiled") is False,
+           f"layout state: {active_mode} with tiled=true keeps mode {active_mode} and transientTiled=false")
+    bar.done()
+
 # T8, T9: with no choice queued the action is prepared with the prepare's handle and target;
 # Tiled is blocked, and the prepare's reason presented, only with no target on a floating view. A
 # queued Tiled that is blocked is dropped.
@@ -2532,6 +2557,12 @@ expect(busy and prop(menu, "announcements") == ["busy||true"],
 expect('visible: root.layoutMenuShown && layoutMenuLoader.status === Loader.Ready' in source
        and 'root.layoutMenuHidden()' in source,
        "the clock's wiring: the menu's pop-up shows while the action is open and the control shows, and its hide ends the action")
+expect('visualParent: layoutMenuAnchor' in source and 'layoutControl.mapToItem(root, 0, 0)' in source,
+       "the clock's wiring: the layout menu popup anchors to layoutControl via layoutMenuAnchor instead of the whole pill")
+expect('motion: motion' in source and 'layoutControl.targetWidth' in source,
+       "the clock's wiring: the pill passes motion to LayoutControl and keeps WidthBudget on targetWidth")
+expect('transientTiled: layoutState.transientTiled' in source,
+       "the clock's wiring: LayoutControl binds transientTiled from layoutState")
 expect('interactive: layoutState.actionsAvailable' in source
        and 'menuOpen: root.layoutMenuRecent' in source
        and 'pending: layoutState.actionPending && !layoutState.actionOpen' in source,

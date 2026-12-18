@@ -40,6 +40,9 @@ Item {
     readonly property var view: d.answer !== null ? d.answer.view : null
     readonly property bool tiled: d.answer !== null && d.answer.tiled
     readonly property bool desktopLayouts: d.answer !== null && d.answer.desktopLayout !== undefined
+    // Transient tiling session active on a desktop whose saved layout is Floating: surface active
+    // tiling honestly instead of reporting Floating.
+    readonly property bool transientTiled: desktopLayouts && tiled && d.answer.desktopLayout === "floating"
     readonly property string refusal: d.refusal
     readonly property string epoch: d.bound !== null ? d.bound.epoch : ""
     readonly property int revision: d.revision
@@ -49,7 +52,9 @@ Item {
     // deadline, so the mode stays on screen while the menu waits for the provider.
     readonly property string mode: d.answer === null ? "unknown"
         : !capable || view === null ? "unavailable"
-        : desktopLayouts ? d.answer.desktopLayout : tiled ? "tiled" : "floating"
+        : transientTiled ? "tiled"
+        : desktopLayouts ? d.answer.desktopLayout
+        : tiled ? "tiled" : "floating"
 
     // The layout action. It is available while a mode shows and the answering lifetime has not
     // refused the intents as the bar sends them, which it would do to every further choice too.
