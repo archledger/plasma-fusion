@@ -106,12 +106,13 @@ rather than forcing a frame.
 - **Sculpted controls and dynamic accents:** `10 px` corners on buttons, entries, dropdowns, and spin
   buttons (keeping `.circular`, `.pill`, `.flat`, `.osd`, `.linked` inner seams and Breeze
   `border-style` rules, flat `headerbar` buttons, `windowcontrols button`, `menubutton` variants,
-  `spinbutton` step buttons, and `button:link`/`.link` intact), vertical gradient shading with `1 px`
-  top inner specular highlight (`inset 0 1px 0`) and contact shadows on secondary, dynamic accent
-  primary (`@theme_selected_bg_color_breeze` to `shade(..., 0.92)` with
-  `@theme_selected_fg_color_breeze`, propagating custom/wallpaper accents and achieving WCAG AAA on
-  `PlasmaFusionHighContrast.colors`), and WCAG AAA destructive (`#ac1e26 -> #96171f` on `#ffffff`)
-  buttons plus checked switch tracks, and `inset 0 1px 3px` depression when pressed.
+  `spinbutton` step buttons, and `button:link`/`.link` intact), vertical gradient shading on
+  secondary and WCAG AAA destructive (`#ac1e26 -> #96171f` on `#ffffff`) buttons, contrast-preserving
+  dynamic accent fills (`@theme_selected_bg_color_breeze` with `@theme_selected_fg_color_breeze`,
+  foreground-aware `mix(...)` borders, and top/bottom inset bevel rims so both light-text and
+  near-threshold dark-text custom accents keep full WCAG AA/AAA contrast across rest, hover, active,
+  and checked states) on `suggested-action` buttons and checked switch tracks, and `inset 0 1px 3px`
+  depression when pressed.
 - **CSD window frames and Light surface tiers:** GTK 3 floating `window.csd > decoration` (excluding
   `.maximized`, `.tiled*`, `.fullscreen`, `.solid-csd`, `.popup`, `.tooltip`) and top `headerbar.titlebar`
   corners use `14 px` radius with Fusion's dual ambient+contact shadow (also picked up by Chrome's

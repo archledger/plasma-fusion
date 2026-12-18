@@ -97,6 +97,47 @@ check "ShowOnHover -> RightGlyphs preserves custom ButtonsOnLeft=MS" \
 check "ShowOnHover -> RightGlyphs preserves custom ButtonsOnRight=HIAX" \
   test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnRight)" = "HIAX"
 
+# ---- 3b. Partial user override (ButtonsOnLeft=MS, ButtonsOnRight absent/inherited) restores
+#          inheritance cleanly without writing an explicit empty ButtonsOnRight= or [$d].
+export XDG_CONFIG_HOME=$work/cfg-partial
+mkdir -p "$XDG_CONFIG_HOME"
+printf '[KDE]\nLookAndFeelPackage=org.plasmafusion.dark.desktop\n' >"$XDG_CONFIG_HOME/kdeglobals"
+printf '[General]\nColorScheme=PlasmaFusionDark\n' >>"$XDG_CONFIG_HOME/kdeglobals"
+printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\nButtonsOnLeft=MS\n' >"$XDG_CONFIG_HOME/kwinrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+
+run_kcm partial-to-left "set buttonStyle 1" save
+check "partial -> LeftCircles writes ButtonsOnLeft=XIA" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "XIA"
+check "partial -> LeftCircles writes ButtonsOnRight=_" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnRight)" = "_"
+check "partial -> LeftCircles saves PreviousButtonsOnLeft=MS" \
+  test "$(kget plasmafusionrc Decoration PreviousButtonsOnLeft)" = "MS"
+check "partial -> LeftCircles omits PreviousButtonsOnRight for absent key" \
+  bash -c '! grep -q "^PreviousButtonsOnRight=" "$1"' _ "$XDG_CONFIG_HOME/plasmafusionrc"
+
+run_kcm partial-to-right "set buttonStyle 0" save
+check "partial -> RightGlyphs restores ButtonsOnLeft=MS" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "MS"
+check "partial -> RightGlyphs removes ButtonsOnRight override without writing empty or [\$d]" \
+  bash -c '! grep -q "^ButtonsOnRight" "$1"' _ "$XDG_CONFIG_HOME/kwinrc"
+
+# ---- 3c. Inherited kdedefaults ButtonsOnRight=HIAX with user ButtonsOnLeft=MS restores inheritance.
+mkdir -p "$XDG_CONFIG_HOME/kdedefaults"
+printf '[org.kde.kdecoration2]\nButtonsOnLeft=M\nButtonsOnRight=HIAX\n' >"$XDG_CONFIG_HOME/kdedefaults/kwinrc"
+printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\nButtonsOnLeft=MS\n' >"$XDG_CONFIG_HOME/kwinrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+export XDG_CONFIG_DIRS="$XDG_CONFIG_HOME/kdedefaults"
+run_kcm inherited-to-left "set buttonStyle 1" save
+run_kcm inherited-to-right "set buttonStyle 0" save
+check "inherited kdedefaults -> RightGlyphs restores ButtonsOnLeft=MS" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "MS"
+check "inherited kdedefaults -> RightGlyphs leaves ButtonsOnRight absent in user kwinrc" \
+  bash -c '! grep -q "^ButtonsOnRight" "$1"' _ "$XDG_CONFIG_HOME/kwinrc"
+check "inherited kdedefaults -> effective ButtonsOnRight inherits HIAX" \
+  test "$(kreadconfig6 --file kwinrc --group org.kde.kdecoration2 --key ButtonsOnRight)" = "HIAX"
+unset XDG_CONFIG_DIRS
+
 # ---- 4. Switching style to Light, Dark, or Follow sunset clears stale portal high-contrast.
 export XDG_CONFIG_HOME=$work/cfg-portal
 mkdir -p "$XDG_CONFIG_HOME"

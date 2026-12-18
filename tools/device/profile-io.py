@@ -4011,39 +4011,97 @@ def import_settings_section(settings, dry_run=False, online=None):
                 else:
                     detail = (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
                     notes.append(f"plasma-apply-colorscheme --accent-color {accent_arg} failed: {detail}")
+    def _read_kconfig_inherited(filename, group, key, default):
+        dirs = []
+        kd = os.path.join(xdg_config_home(), "kdedefaults")
+        raw_dirs = os.environ.get("XDG_CONFIG_DIRS", "")
+        for d in raw_dirs.split(":"):
+            if d and os.path.isabs(d):
+                dirs.append(d)
+        if kd not in dirs:
+            dirs.insert(0, kd)
+        for d in dirs:
+            path = os.path.join(d, filename)
+            try:
+                data = read_regular_bounded(path, max_bytes=MAX_KCONFIG_FILE_SIZE)
+            except ValueError:
+                continue
+            parsed = parse_kconfig_text(data.decode("utf-8", errors="replace"))
+            if (group, key) in parsed:
+                return parsed[(group, key)]
+        return default
+
+    def _revert_kwin_deco_key(key):
+        # Remove the user override from ~/.config/kwinrc without writing a KConfig [$d] deletion
+        # marker so inheritance from kdedefaults/kwinrc or KWin's built-in default is preserved.
+        path = os.path.join(xdg_config_home(), "kwinrc")
+        _edit_ini_offline(path, KWIN_DECO_GROUP, key, "", delete=True)
+        if online:
+            raw_key = key.encode("utf-8")
+            run_busctl([
+                "--", "emit", "/kwinrc", "org.kde.kconfig.notify", "ConfigChanged",
+                "a{saay}", "1", KWIN_DECO_GROUP, "1", str(len(raw_key)),
+                *(str(b) for b in raw_key),
+            ])
+
     def _sync_decoration_button_layout(left_mode, prev_was_left, cpp_installed):
         # Match kcm-cpp applyDecoration: sync kwinrc ButtonsOnLeft/ButtonsOnRight even when
         # org.plasmafusion.decoration is installed so kde-gtk-config updates CSD apps, while
-        # saving and restoring any customized non-default order across LeftCircles toggles.
+        # saving user key presence and restoring any customized non-default or inherited order
+        # cleanly across LeftCircles toggles.
         kwin_cfg = read_kconfig_file("kwinrc")
-        lbtn = kwin_cfg.get((KWIN_DECO_GROUP, "ButtonsOnLeft")) or ""
-        rbtn = kwin_cfg.get((KWIN_DECO_GROUP, "ButtonsOnRight")) or ""
-        left_written = lbtn == "XIA" and rbtn == "_"
+        has_user_left = (KWIN_DECO_GROUP, "ButtonsOnLeft") in kwin_cfg
+        has_user_right = (KWIN_DECO_GROUP, "ButtonsOnRight") in kwin_cfg
+        user_left = kwin_cfg[(KWIN_DECO_GROUP, "ButtonsOnLeft")] if has_user_left else None
+        user_right = kwin_cfg[(KWIN_DECO_GROUP, "ButtonsOnRight")] if has_user_right else None
+        eff_left = user_left if has_user_left else _read_kconfig_inherited("kwinrc", KWIN_DECO_GROUP, "ButtonsOnLeft", "M")
+        eff_right = user_right if has_user_right else _read_kconfig_inherited("kwinrc", KWIN_DECO_GROUP, "ButtonsOnRight", "IAX")
+        left_written = eff_left == "XIA" and eff_right == "_"
         if left_mode:
             if not left_written:
-                has_custom = bool(lbtn or rbtn) and not (lbtn == "M" and rbtn == "IAX")
+                has_custom = eff_left != "M" or eff_right != "IAX"
                 if has_custom:
-                    config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnLeft", lbtn)
-                    config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnRight", rbtn)
+                    if has_user_left:
+                        config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnLeft", user_left)
+                    else:
+                        config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnLeft", delete=True)
+                    if has_user_right:
+                        config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnRight", user_right)
+                    else:
+                        config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnRight", delete=True)
+                    if not has_user_left and not has_user_right:
+                        config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsSaved", "true", val_type="bool")
+                    else:
+                        config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsSaved", delete=True)
                 elif not prev_was_left:
                     config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnLeft", delete=True)
                     config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnRight", delete=True)
+                    config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsSaved", delete=True)
             config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnLeft", "XIA")
             config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnRight", "_")
         else:
             fusion_cfg = read_kconfig_file("plasmafusionrc")
-            has_prev = (
-                ("Decoration", "PreviousButtonsOnLeft") in fusion_cfg
-                or ("Decoration", "PreviousButtonsOnRight") in fusion_cfg
-            )
+            has_prev_left = ("Decoration", "PreviousButtonsOnLeft") in fusion_cfg
+            has_prev_right = ("Decoration", "PreviousButtonsOnRight") in fusion_cfg
+            has_prev_saved = parse_bool(fusion_cfg.get(("Decoration", "PreviousButtonsSaved")), False)
+            has_prev = has_prev_left or has_prev_right or has_prev_saved
             if (not cpp_installed) or left_written:
-                restore_left = (fusion_cfg.get(("Decoration", "PreviousButtonsOnLeft")) or "") if has_prev else "M"
-                restore_right = (fusion_cfg.get(("Decoration", "PreviousButtonsOnRight")) or "") if has_prev else "IAX"
-                config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnLeft", restore_left)
-                config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnRight", restore_right)
+                if has_prev:
+                    if has_prev_left:
+                        config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnLeft", fusion_cfg[("Decoration", "PreviousButtonsOnLeft")])
+                    else:
+                        _revert_kwin_deco_key("ButtonsOnLeft")
+                    if has_prev_right:
+                        config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnRight", fusion_cfg[("Decoration", "PreviousButtonsOnRight")])
+                    else:
+                        _revert_kwin_deco_key("ButtonsOnRight")
+                else:
+                    config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnLeft", "M")
+                    config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnRight", "IAX")
             if has_prev:
                 config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnLeft", delete=True)
                 config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnRight", delete=True)
+                config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsSaved", delete=True)
 
     prev_btn_style = (read_kconfig_file("plasmafusionrc").get(("Decoration", "ButtonStyle")) or "").strip()
     prev_was_left = prev_btn_style == "LeftCircles"

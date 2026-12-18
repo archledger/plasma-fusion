@@ -20,7 +20,7 @@ ENTRY_CSS = os.path.join(GTK_DIR, 'gtk.css')
 BREEZE_GTK3_CSS = '/usr/share/themes/Breeze/gtk-3.0/gtk.css'
 
 BEZIER = 'cubic-bezier(0.22, 1, 0.36, 1)'
-PRIMARY_STOPS = ('@theme_selected_bg_color_breeze', 'shade(@theme_selected_bg_color_breeze, 0.92)')
+PRIMARY_BG = '@theme_selected_bg_color_breeze'
 PRIMARY_FG = '@theme_selected_fg_color_breeze'
 DESTRUCTIVE_STOPS = ('#ac1e26', '#96171f')
 DESTRUCTIVE_FG = '#ffffff'
@@ -722,10 +722,16 @@ def assert_is_sculpted_secondary(rules, path, ctx):
 
 
 def assert_is_sculpted_primary_or_destructive(rules, path, stops, expected_fg, ctx):
-    """Verify widget path resolves to primary or destructive sculpted stops across states."""
+    """Verify widget path resolves to primary (contrast-preserving) or destructive sculpted styling across states."""
     rest, _ = resolve_widget(rules, path)
-    assert_contains_all(rest.get('background-image', ''), ('linear-gradient', *stops), '%s rest stops' % ctx)
-    assert_contains_all(rest.get('box-shadow', ''), ('inset 0 1px 0',), '%s rest rim' % ctx)
+    if stops is None:
+        if rest.get('background-color') != PRIMARY_BG or rest.get('background-image') != 'none':
+            raise AssertionError('%s rest must use contrast-preserving %s fill with background-image: none (got %r)' % (ctx, PRIMARY_BG, rest))
+        assert_contains_all(rest.get('border-color', ''), (PRIMARY_BG, PRIMARY_FG), '%s rest foreground-aware border' % ctx)
+        assert_contains_all(rest.get('box-shadow', ''), ('inset 0 1px 0', 'inset 0 -1px 0'), '%s rest bevel rims' % ctx)
+    else:
+        assert_contains_all(rest.get('background-image', ''), ('linear-gradient', *stops), '%s rest stops' % ctx)
+        assert_contains_all(rest.get('box-shadow', ''), ('inset 0 1px 0',), '%s rest rim' % ctx)
     if rest.get('color', '').lower() != expected_fg.lower():
         raise AssertionError('%s: expected %s foreground, got %r' % (ctx, expected_fg, rest.get('color')))
     if rest.get('font-weight') != '800':
@@ -734,11 +740,21 @@ def assert_is_sculpted_primary_or_destructive(rules, path, stops, expected_fg, c
     last = path[-1]
     hov_path = [*path[:-1], CssNode(last.tag, last.classes, last.states | {':hover'}, last.node_id)]
     hov, _ = resolve_widget(rules, hov_path)
-    assert_contains_all(hov.get('background-image', ''), ('linear-gradient', *stops), '%s hover stops' % ctx)
+    if stops is None:
+        if hov.get('background-color') != PRIMARY_BG or hov.get('background-image') != 'none':
+            raise AssertionError('%s hover must preserve %s fill without contrast-eroding shade (got %r)' % (ctx, PRIMARY_BG, hov))
+    else:
+        assert_contains_all(hov.get('background-image', ''), ('linear-gradient', *stops), '%s hover stops' % ctx)
 
-    act_path = [*path[:-1], CssNode(last.tag, last.classes, last.states | {':hover', ':active'}, last.node_id)]
-    act, _ = resolve_widget(rules, act_path)
-    assert_contains_all(act.get('box-shadow', ''), ('inset 0 1px 3px',), '%s active depression' % ctx)
+    for st_name, st_flags in (('active', {':hover', ':active'}), ('checked', {':checked'})):
+        st_path = [*path[:-1], CssNode(last.tag, last.classes, last.states | st_flags, last.node_id)]
+        st_props, _ = resolve_widget(rules, st_path)
+        assert_contains_all(st_props.get('box-shadow', ''), ('inset 0 1px 3px',), '%s %s depression' % (ctx, st_name))
+        if stops is None:
+            if st_props.get('background-color') != PRIMARY_BG or st_props.get('background-image') != 'none':
+                raise AssertionError('%s %s must preserve %s fill without darkening (got %r)' % (ctx, st_name, PRIMARY_BG, st_props))
+            assert_contains_all(st_props.get('border-color', ''), (PRIMARY_BG, PRIMARY_FG), '%s %s foreground-aware border' % (ctx, st_name))
+            assert_contains_all(st_props.get('box-shadow', ''), ('inset 0 0 0 1px', PRIMARY_FG), '%s %s inner ring' % (ctx, st_name))
 
 
 def assert_not_sculpted_and_not_10px(rules, path, ctx):
@@ -809,7 +825,7 @@ def verify_cascade_contracts(label, rules, is_gtk4):
         if p_rest.get('border-radius') != '10px':
             raise AssertionError('%s regular button.%s: expected 10px radius, got %r' % (label, '.'.join(cls_set), p_rest.get('border-radius')))
 
-    for kind, stops, fg in (('suggested-action', PRIMARY_STOPS, PRIMARY_FG), ('destructive-action', DESTRUCTIVE_STOPS, DESTRUCTIVE_FG)):
+    for kind, stops, fg in (('suggested-action', None, PRIMARY_FG), ('destructive-action', DESTRUCTIVE_STOPS, DESTRUCTIVE_FG)):
         path = [CssNode('window'), CssNode('box'), CssNode('button', ('text-button', kind))]
         assert_is_sculpted_primary_or_destructive(rules, path, stops, fg, '%s button.%s' % (label, kind))
 
@@ -853,7 +869,7 @@ def verify_cascade_contracts(label, rules, is_gtk4):
     assert_is_sculpted_primary_or_destructive(
         rules,
         [CssNode('window'), CssNode('headerbar'), CssNode('button', ('text-button', 'suggested-action'))],
-        PRIMARY_STOPS,
+        None,
         PRIMARY_FG,
         '%s headerbar button.suggested-action' % label,
     )
@@ -874,7 +890,7 @@ def verify_cascade_contracts(label, rules, is_gtk4):
         assert_is_sculpted_primary_or_destructive(
             rules,
             [CssNode('window'), CssNode('headerbar'), CssNode('menubutton', ('suggested-action',)), CssNode('button', ('toggle', 'image-button'))],
-            PRIMARY_STOPS,
+            None,
             PRIMARY_FG,
             '%s headerbar menubutton.suggested-action > button' % label,
         )
@@ -908,7 +924,7 @@ def verify_cascade_contracts(label, rules, is_gtk4):
         assert_is_sculpted_primary_or_destructive(
             rules,
             [CssNode('window'), CssNode('box'), CssNode('menubutton', ('suggested-action',)), CssNode('button', ('toggle', 'image-button'))],
-            PRIMARY_STOPS,
+            None,
             PRIMARY_FG,
             '%s menubutton.suggested-action > button.toggle.image-button' % label,
         )
@@ -950,7 +966,7 @@ def verify_cascade_contracts(label, rules, is_gtk4):
             mb_pri_shape = [
                 CssNode('window'), CssNode('box'), CssNode('menubutton', (shape_cls, 'suggested-action')), CssNode('button', ('toggle',)),
             ]
-            assert_is_sculpted_primary_or_destructive(rules, mb_pri_shape, PRIMARY_STOPS, PRIMARY_FG, '%s menubutton.%s.suggested-action' % (label, shape_cls))
+            assert_is_sculpted_primary_or_destructive(rules, mb_pri_shape, None, PRIMARY_FG, '%s menubutton.%s.suggested-action' % (label, shape_cls))
             mb_ps_props, _ = resolve_widget(rules, mb_pri_shape)
             if mb_ps_props.get('border-radius') != '9999px':
                 raise AssertionError('%s menubutton.%s.suggested-action must keep 9999px radius' % (label, shape_cls))
@@ -1157,11 +1173,12 @@ def verify_common_contracts(label, raw_css, defines, rules, is_gtk4):
         pop_csd, _ = resolve_widget(rules, [CssNode('window', ('csd', 'popup')), CssNode('decoration')])
         assert_contains_all(pop_csd.get('box-shadow', ''), ('0 18px 44px', '0 3px 10px'), '%s .csd.popup decoration' % label)
 
-    # Active switch track shading + specular rim + white knob shadow
+    # Active switch track (contrast-preserving accent) + specular/bevel rims + white knob shadow
     sw_checked, _ = resolve_widget(rules, [CssNode('window'), CssNode('switch', states=(':checked',))])
-    sw_bg = sw_checked.get('background-image', sw_checked.get('background', ''))
-    assert_contains_all(sw_bg, ('linear-gradient', *PRIMARY_STOPS), '%s checked switch' % label)
-    assert_contains_all(sw_checked.get('box-shadow', ''), ('inset 0 1px 0',), '%s checked switch rim' % label)
+    if sw_checked.get('background-color') != PRIMARY_BG or sw_checked.get('background-image') != 'none':
+        raise AssertionError('%s checked switch must use contrast-preserving %s fill with background-image: none (got %r)' % (label, PRIMARY_BG, sw_checked))
+    assert_contains_all(sw_checked.get('border-color', ''), (PRIMARY_BG, PRIMARY_FG), '%s checked switch foreground-aware border' % label)
+    assert_contains_all(sw_checked.get('box-shadow', ''), ('inset 0 1px 0', 'inset 0 -1px 0'), '%s checked switch rims' % label)
 
     sw_slider, _ = resolve_widget(rules, [CssNode('window'), CssNode('switch'), CssNode('slider')])
     if sw_slider.get('background-color', '').lower() != '#ffffff' or '0 1px 3px' not in sw_slider.get('box-shadow', ''):
@@ -1299,7 +1316,7 @@ def verify_contrast(label, defines, rules, is_gtk4):
         for role_name, base_path in button_targets:
             base_props, _ = resolve_widget(rules, base_path)
             role_min = 4.5 if role_name == 'menubutton-osd' else min_text_cr
-            for st_name, extra in (('rest', ()), ('hover', (':hover',)), ('active', (':hover', ':active'))):
+            for st_name, extra in (('rest', ()), ('hover', (':hover',)), ('active', (':hover', ':active')), ('checked', (':checked',))):
                 last = base_path[-1]
                 cur_path = [*base_path[:-1], CssNode(last.tag, last.classes, last.states | set(extra))]
                 st_props, _ = resolve_widget(rules, cur_path)
@@ -1383,23 +1400,33 @@ def verify_contrast(label, defines, rules, is_gtk4):
         ('Violet', (122, 75, 214, 1.0), (255, 255, 255, 1.0)),
         ('Pink', (194, 59, 122, 1.0), (255, 255, 255, 1.0)),
         ('Amber', (229, 160, 13, 1.0), (0, 0, 0, 1.0)),
+        ('GrayDarkText', (128, 128, 128, 1.0), (0, 0, 0, 1.0)),
+        ('NearThresholdDarkText', (120, 120, 120, 1.0), (0, 0, 0, 1.0)),
+        ('NearThresholdLightText', (118, 118, 118, 1.0), (255, 255, 255, 1.0)),
     )
     for aname, bg_rgba, fg_rgba in custom_accents:
         aenv = dict(dark_base)
         aenv['theme_selected_bg_color_breeze'] = bg_rgba
         aenv['theme_selected_fg_color_breeze'] = fg_rgba
-        base_path = [CssNode('window'), CssNode('button', ('text-button', 'suggested-action'))]
-        base_props, _ = resolve_widget(rules, base_path)
-        for st_name, extra in (('rest', ()), ('hover', (':hover',)), ('active', (':hover', ':active'))):
-            cur_path = [CssNode('window'), CssNode('button', ('text-button', 'suggested-action'), extra)]
-            st_props, _ = resolve_widget(rules, cur_path)
-            st_fg = eval_css_color(st_props.get('color', base_props['color']), aenv, defines)
-            stops = extract_gradient_stops(st_props['background-image'])
-            assert_stops_contrast(st_fg, stops, aenv, defines, '%s (custom %s) primary %s' % (label, aname, st_name))
-            if st_name == 'rest' and eval_css_color(stops[0], aenv, defines)[:3] != bg_rgba[:3]:
-                raise AssertionError('%s (custom %s): suggested-action did not propagate custom accent' % (label, aname))
+        targets = [('primary', [CssNode('window'), CssNode('button', ('text-button', 'suggested-action'))])]
+        if is_gtk4:
+            targets.append(('menubutton-primary', [CssNode('window'), CssNode('menubutton', ('suggested-action',)), CssNode('button', ('toggle', 'image-button'))]))
+        for tname, base_path in targets:
+            base_props, _ = resolve_widget(rules, base_path)
+            for st_name, extra in (('rest', ()), ('hover', (':hover',)), ('active', (':hover', ':active')), ('checked', (':checked',))):
+                last = base_path[-1]
+                cur_path = [*base_path[:-1], CssNode(last.tag, last.classes, last.states | set(extra))]
+                st_props, _ = resolve_widget(rules, cur_path)
+                st_fg = eval_css_color(st_props.get('color', base_props['color']), aenv, defines)
+                bimg = st_props.get('background-image', 'none')
+                stops = extract_gradient_stops(bimg) if bimg != 'none' else [st_props['background-color']]
+                assert_stops_contrast(st_fg, stops, aenv, defines, '%s (custom %s) %s %s' % (label, aname, tname, st_name))
+                if st_name == 'rest' and eval_css_color(stops[0], aenv, defines)[:3] != bg_rgba[:3]:
+                    raise AssertionError('%s (custom %s): %s did not propagate custom accent' % (label, aname, tname))
         sw_props, _ = resolve_widget(rules, [CssNode('window'), CssNode('switch', states=(':checked',))])
-        sw_stops = extract_gradient_stops(sw_props['background-image'])
+        sw_bimg = sw_props.get('background-image', 'none')
+        sw_stops = extract_gradient_stops(sw_bimg) if sw_bimg != 'none' else [sw_props['background-color']]
+        assert_stops_contrast(fg_rgba, sw_stops, aenv, defines, '%s (custom %s) switch:checked' % (label, aname))
         if eval_css_color(sw_stops[0], aenv, defines)[:3] != bg_rgba[:3]:
             raise AssertionError('%s (custom %s): switch:checked did not propagate custom accent' % (label, aname))
 
@@ -1531,6 +1558,22 @@ def verify_gtk3_live_style_context():
     teal_bg = teal_ctx.get_property('background-color', Gtk.StateFlags.NORMAL)
     if abs(teal_bg.red * 255 - 29) > 1 or abs(teal_bg.green * 255 - 132) > 1 or abs(teal_bg.blue * 255 - 124) > 1:
         raise AssertionError('GTK 3 live StyleContext: custom Teal accent did not propagate, got %s' % teal_bg.to_string())
+
+    # Near-threshold dark-text accent (#808080 on #000000) must preserve exact fill across active and checked
+    gray_env = dict(env)
+    gray_env['theme_selected_bg_color_breeze'] = (128, 128, 128, 1.0)
+    gray_env['theme_selected_fg_color_breeze'] = (0, 0, 0, 1.0)
+    p_gray = Gtk.CssProvider()
+    p_gray.load_from_data(
+        '\n'.join('@define-color %s rgb(%d, %d, %d);' % (k, int(v[0]), int(v[1]), int(v[2])) for k, v in sorted(gray_env.items())).encode('utf-8')
+    )
+    for st_label, st_flag in (('active', Gtk.StateFlags.ACTIVE), ('checked', Gtk.StateFlags.CHECKED)):
+        gray_ctx = eval_gtk3_ctx([('window', ()), ('button', ('text-button', 'suggested-action'))], state=st_flag, colors_provider=p_gray)
+        gray_bg = gray_ctx.get_property('background-color', st_flag)
+        if abs(gray_bg.red * 255 - 128) > 1 or abs(gray_bg.green * 255 - 128) > 1 or abs(gray_bg.blue * 255 - 128) > 1:
+            raise AssertionError(
+                'GTK 3 live StyleContext: #808080 dark-text suggested-action:%s darkened fill, got %s' % (st_label, gray_bg.to_string())
+            )
 
     for pop_nodes in (
         [('window', ()), ('popover', ('menu',)), ('modelbutton', ())],

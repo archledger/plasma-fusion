@@ -2207,35 +2207,71 @@ bool PlasmaFusionKcm::applyDecoration(int buttonStyle)
     // gtk-decoration-layout for Chrome, Electron, Firefox, and GTK 3/4 CSD windows from kwinrc)
     // require ButtonsOnLeft=XIA and ButtonsOnRight=_ for LeftCircles. The compiled decoration
     // ignores ButtonsOnLeft/ButtonsOnRight in LeftCircles mode, so syncing them keeps CSD apps
-    // and KWin scripts aligned without changing SSD rendering. Save any customized non-default
-    // order before switching to LeftCircles so switching away restores it cleanly.
-    const QString leftButtons = decoration.readEntry("ButtonsOnLeft", QString());
-    const QString rightButtons = decoration.readEntry("ButtonsOnRight", QString());
-    const bool leftLayoutWritten = leftButtons == u"XIA" && rightButtons == u"_";
+    // and KWin scripts aligned without changing SSD rendering. Save explicit user overrides
+    // (preserving absent/inherited keys via revertToDefault on restore) before switching to
+    // LeftCircles so switching away restores custom or inherited orders cleanly.
+    const KConfig kwinUser(u"kwinrc"_s, KConfig::SimpleConfig);
+    const KConfigGroup userDecoration(&kwinUser, s_kwinDecorationGroup);
+    const bool userHasLeft = userDecoration.hasKey("ButtonsOnLeft");
+    const bool userHasRight = userDecoration.hasKey("ButtonsOnRight");
+    const QString userLeft = userHasLeft ? userDecoration.readEntry("ButtonsOnLeft", QString()) : QString();
+    const QString userRight = userHasRight ? userDecoration.readEntry("ButtonsOnRight", QString()) : QString();
+    const QString effLeft = decoration.hasKey("ButtonsOnLeft") ? decoration.readEntry("ButtonsOnLeft", QString()) : u"M"_s;
+    const QString effRight = decoration.hasKey("ButtonsOnRight") ? decoration.readEntry("ButtonsOnRight", QString()) : u"IAX"_s;
+    const bool leftLayoutWritten = effLeft == u"XIA" && effRight == u"_";
     if (left) {
         if (!leftLayoutWritten) {
-            const bool hasCustomOrder = (!leftButtons.isEmpty() || !rightButtons.isEmpty()) && !(leftButtons == u"M" && rightButtons == u"IAX");
+            const bool hasCustomOrder = effLeft != u"M" || effRight != u"IAX";
             if (hasCustomOrder) {
-                fusionDecoration.writeEntry("PreviousButtonsOnLeft", leftButtons);
-                fusionDecoration.writeEntry("PreviousButtonsOnRight", rightButtons);
+                if (userHasLeft) {
+                    fusionDecoration.writeEntry("PreviousButtonsOnLeft", userLeft);
+                } else {
+                    fusionDecoration.deleteEntry("PreviousButtonsOnLeft");
+                }
+                if (userHasRight) {
+                    fusionDecoration.writeEntry("PreviousButtonsOnRight", userRight);
+                } else {
+                    fusionDecoration.deleteEntry("PreviousButtonsOnRight");
+                }
+                if (!userHasLeft && !userHasRight) {
+                    fusionDecoration.writeEntry("PreviousButtonsSaved", true);
+                } else {
+                    fusionDecoration.deleteEntry("PreviousButtonsSaved");
+                }
             } else if (!wasLeft) {
                 fusionDecoration.deleteEntry("PreviousButtonsOnLeft");
                 fusionDecoration.deleteEntry("PreviousButtonsOnRight");
+                fusionDecoration.deleteEntry("PreviousButtonsSaved");
             }
         }
         decoration.writeEntry("ButtonsOnLeft", u"XIA"_s, KConfig::Notify);
         decoration.writeEntry("ButtonsOnRight", u"_"_s, KConfig::Notify);
     } else {
-        const bool hasPrevious = fusionDecoration.hasKey("PreviousButtonsOnLeft") || fusionDecoration.hasKey("PreviousButtonsOnRight");
+        const bool hasPrevLeft = fusionDecoration.hasKey("PreviousButtonsOnLeft");
+        const bool hasPrevRight = fusionDecoration.hasKey("PreviousButtonsOnRight");
+        const bool hasPrevSaved = fusionDecoration.readEntry("PreviousButtonsSaved", false);
+        const bool hasPrevious = hasPrevLeft || hasPrevRight || hasPrevSaved;
         if (!m_decorationInstalled || leftLayoutWritten) {
-            const QString restoreLeft = hasPrevious ? fusionDecoration.readEntry("PreviousButtonsOnLeft", QString()) : u"M"_s;
-            const QString restoreRight = hasPrevious ? fusionDecoration.readEntry("PreviousButtonsOnRight", QString()) : u"IAX"_s;
-            decoration.writeEntry("ButtonsOnLeft", restoreLeft, KConfig::Notify);
-            decoration.writeEntry("ButtonsOnRight", restoreRight, KConfig::Notify);
+            if (hasPrevious) {
+                if (hasPrevLeft) {
+                    decoration.writeEntry("ButtonsOnLeft", fusionDecoration.readEntry("PreviousButtonsOnLeft", QString()), KConfig::Notify);
+                } else {
+                    decoration.revertToDefault("ButtonsOnLeft", KConfig::Notify);
+                }
+                if (hasPrevRight) {
+                    decoration.writeEntry("ButtonsOnRight", fusionDecoration.readEntry("PreviousButtonsOnRight", QString()), KConfig::Notify);
+                } else {
+                    decoration.revertToDefault("ButtonsOnRight", KConfig::Notify);
+                }
+            } else {
+                decoration.writeEntry("ButtonsOnLeft", u"M"_s, KConfig::Notify);
+                decoration.writeEntry("ButtonsOnRight", u"IAX"_s, KConfig::Notify);
+            }
         }
         if (hasPrevious) {
             fusionDecoration.deleteEntry("PreviousButtonsOnLeft");
             fusionDecoration.deleteEntry("PreviousButtonsOnRight");
+            fusionDecoration.deleteEntry("PreviousButtonsSaved");
         }
     }
     kwin->sync();

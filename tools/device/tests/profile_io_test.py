@@ -676,6 +676,38 @@ class OfflineProfileIoTests(unittest.TestCase):
             self.assertEqual(kwin_keep_custom.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "MS")
             self.assertEqual(kwin_keep_custom.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "HIAX")
 
+            # Partial user override (ButtonsOnLeft=MS, ButtonsOnRight absent/inherited) must not
+            # turn the absent key into an explicit empty ButtonsOnRight= on restoration.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=MS\n")
+            with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+                f.write("[Decoration]\nButtonStyle=RightGlyphs\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            kwin_partial_lc = mod.read_kconfig_file("kwinrc")
+            fusion_partial_lc = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_partial_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "XIA")
+            self.assertEqual(kwin_partial_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "_")
+            self.assertEqual(fusion_partial_lc.get(("Decoration", "PreviousButtonsOnLeft")), "MS")
+            self.assertNotIn(("Decoration", "PreviousButtonsOnRight"), fusion_partial_lc)
+
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+            kwin_partial_back = mod.read_kconfig_file("kwinrc")
+            fusion_partial_back = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_partial_back.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "MS")
+            self.assertNotIn((mod.KWIN_DECO_GROUP, "ButtonsOnRight"), kwin_partial_back)
+            self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_partial_back)
+            self.assertNotIn(("Decoration", "PreviousButtonsOnRight"), fusion_partial_back)
+
+            # Explicit empty ButtonsOnLeft= with absent ButtonsOnRight preserves both exact states.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+            kwin_empty_left = mod.read_kconfig_file("kwinrc")
+            self.assertIn((mod.KWIN_DECO_GROUP, "ButtonsOnLeft"), kwin_empty_left)
+            self.assertEqual(kwin_empty_left[(mod.KWIN_DECO_GROUP, "ButtonsOnLeft")], "")
+            self.assertNotIn((mod.KWIN_DECO_GROUP, "ButtonsOnRight"), kwin_empty_left)
+
         # 2. hotCorner preserves unrelated Overview screen edges (e.g. 7,3 -> 3 -> 7,3).
         with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
             f.write("[Effect-overview]\nBorderActivate=7,3\n")

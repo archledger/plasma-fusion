@@ -1057,41 +1057,81 @@ osk_policy_value() { # VALUE
   done
   return 1
 }
-# Check whether a GTK gtk.css file has an active or gate-commented import of plasma-fusion.css.
-# Regular readable files only (refuses FIFOs and directories).
-gtkcss_match() { # FILE active|held
-  local css=$1 mode=$2
-  [ -f "$css" ] && [ -r "$css" ] || return 1
-  LC_ALL=C awk -v mode="$mode" '
-  {
-    line = $0; sub(/\r$/, "", line)
-    if (mode == "active" && line ~ /^[ \t]*@import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*;[ \t]*$/) { found = 1; exit 0 }
-    if (mode == "held" && line ~ /^[ \t]*\/\* plasma-fusion-gate: @import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*; \*\/[ \t]*$/) { found = 1; exit 0 }
+# Shared CSS lexical scanner for GTK gtk.css: tracks multiline /* ... */ comments and quoted
+# string literals so @import lines inside existing comments are never matched or nested-commented.
+GTKCSS_AWK='
+function advance_css(s,   i, n, c, c2, cont) {
+  n = length(s)
+  cont = 0
+  i = 1
+  while (i <= n) {
+    c = substr(s, i, 1)
+    c2 = substr(s, i, 2)
+    if (in_comment) {
+      if (c2 == "*/") { in_comment = 0; i += 2; continue }
+      i++
+    } else if (quote != "") {
+      if (c == "\\") {
+        if (i == n) { cont = 1; break }
+        i += 2; continue
+      }
+      if (c == quote) { quote = "" }
+      i++
+    } else {
+      if (c2 == "/*") { in_comment = 1; i += 2; continue }
+      if (c == "\"" || c == "\047") { quote = c; i++; continue }
+      i++
+    }
   }
-  END { exit(found ? 0 : 1) }' "$css" 2>/dev/null
+  if (!cont) quote = ""
 }
-# Comment out (off) or restore (on) only the plasma-fusion.css @import line, keeping every other
-# line (colors.css import, custom user CSS rules, comments) byte-for-byte intact.
-gtkcss_edit() { # FILE off|on
-  local css=$1 mode=$2
-  [ -L "$css" ] && css=$(readlink -f "$css")
-  [ -f "$css" ] && [ -r "$css" ] || return 1
-  LC_ALL=C awk -v mode="$mode" '
-  {
-    cr = ""; line = $0
-    if (sub(/\r$/, "", line)) cr = "\r"
-    if (mode == "off" && line ~ /^[ \t]*@import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*;[ \t]*$/) {
+BEGIN { in_comment = 0; quote = ""; found = 0 }
+{
+  cr = ""; line = $0
+  if (sub(/\r$/, "", line)) cr = "\r"
+  is_active = (!in_comment && quote == "" && line ~ /^[ \t]*@import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*;[ \t]*$/)
+  is_held = (!in_comment && quote == "" && line ~ /^[ \t]*\/\* plasma-fusion-gate: @import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*; \*\/[ \t]*$/)
+  if (mode == "active") {
+    if (is_active) { found = 1; exit 0 }
+    advance_css(line)
+  } else if (mode == "held") {
+    if (is_held) { found = 1; exit 0 }
+    advance_css(line)
+  } else if (mode == "off") {
+    if (is_active) {
       trimmed = line; sub(/^[ \t]+/, "", trimmed); sub(/[ \t]+$/, "", trimmed)
       printf "/* plasma-fusion-gate: %s */%s\n", trimmed, cr
-    } else if (mode == "on" && line ~ /^[ \t]*\/\* plasma-fusion-gate: @import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*; \*\/[ \t]*$/) {
+    } else {
+      printf "%s%s\n", line, cr
+      advance_css(line)
+    }
+  } else if (mode == "on") {
+    if (is_held) {
       restored = line
       sub(/^[ \t]*\/\* plasma-fusion-gate: /, "", restored)
       sub(/ \*\/[ \t]*$/, "", restored)
       printf "%s%s\n", restored, cr
     } else {
       printf "%s%s\n", line, cr
+      advance_css(line)
     }
-  }' "$css" >"$css.pf-gate.tmp" 2>/dev/null || { rm -f "$css.pf-gate.tmp" 2>/dev/null; return 1; }
+  }
+}
+END { if (mode == "active" || mode == "held") exit(found ? 0 : 1) }'
+# Check whether a GTK gtk.css file has an active or gate-commented import of plasma-fusion.css.
+# Regular readable files only (refuses FIFOs and directories).
+gtkcss_match() { # FILE active|held
+  local css=$1 mode=$2
+  [ -f "$css" ] && [ -r "$css" ] || return 1
+  LC_ALL=C awk -v mode="$mode" "$GTKCSS_AWK" "$css" 2>/dev/null
+}
+# Comment out (off) or restore (on) only the active plasma-fusion.css @import line, keeping every
+# other line (colors.css import, custom user CSS rules, comments) byte-for-byte intact.
+gtkcss_edit() { # FILE off|on
+  local css=$1 mode=$2
+  [ -L "$css" ] && css=$(readlink -f "$css")
+  [ -f "$css" ] && [ -r "$css" ] || return 1
+  LC_ALL=C awk -v mode="$mode" "$GTKCSS_AWK" "$css" >"$css.pf-gate.tmp" 2>/dev/null || { rm -f "$css.pf-gate.tmp" 2>/dev/null; return 1; }
   chmod --reference="$css" "$css.pf-gate.tmp" 2>/dev/null
   mv -f "$css.pf-gate.tmp" "$css"
 }

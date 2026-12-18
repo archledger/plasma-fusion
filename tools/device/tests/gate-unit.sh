@@ -3550,6 +3550,43 @@ printf 'gtkcss\ttheme\tgtkcss\tevil.css\t-\t-\t=active\t=commented\t-\n' >"$S/of
 gate login
 check "g5: tampered gtkcss path is never edited" grep -qxF "/* plasma-fusion-gate: @import 'plasma-fusion.css'; */" "$H/.config/evil.css"
 
+# g6: @import inside an existing multiline CSS /* ... */ comment is untouched, while a real
+# active @import after a closed comment or string containing "/*" is still gated and restored.
+make_home "$BASE/g6"
+S=$H/.local/state/plasma-fusion/gate
+mkdir -p "$H/.config/gtk-3.0" "$H/.config/gtk-4.0"
+cat >"$H/.config/gtk-3.0/gtk.css" <<'EOF'
+@import 'colors.css';
+/* disabled by user:
+@import 'plasma-fusion.css';
+window { background: red; }
+*/
+EOF
+cat >"$H/.config/gtk-4.0/gtk.css" <<'EOF'
+@import 'colors.css';
+/* user note:
+@import 'plasma-fusion.css';
+still commented
+*/
+window { content: "/* not a comment"; }
+@import 'plasma-fusion.css';
+EOF
+cp "$H/.config/gtk-3.0/gtk.css" "$BASE/g6.gtk3.orig"
+cp "$H/.config/gtk-4.0/gtk.css" "$BASE/g6.gtk4.orig"
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "g6: commented-out gtk-3.0 import is left byte-for-byte untouched" cmp -s "$H/.config/gtk-3.0/gtk.css" "$BASE/g6.gtk3.orig"
+check "g6: commented-out gtk-3.0 import creates no gtk-3.0 record" bash -c '! grep -q "gtk-3\.0/gtk\.css" "$1" 2>/dev/null' _ "$S/off"
+check "g6: gtk-4.0 inner commented import stays untouched" \
+  bash -c 'awk "NR==3 && \$0 == \"@import '\''plasma-fusion.css'\'';\" { ok=1 } END { exit(ok ? 0 : 1) }" "$1"' _ "$H/.config/gtk-4.0/gtk.css"
+check "g6: gtk-4.0 active import after string with /* is commented out" \
+  grep -qxF "/* plasma-fusion-gate: @import 'plasma-fusion.css'; */" "$H/.config/gtk-4.0/gtk.css"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "g6: back to Fusion keeps gtk-3.0 byte-for-byte untouched" cmp -s "$H/.config/gtk-3.0/gtk.css" "$BASE/g6.gtk3.orig"
+check "g6: back to Fusion restores gtk-4.0 byte-for-byte" cmp -s "$H/.config/gtk-4.0/gtk.css" "$BASE/g6.gtk4.orig"
+
 t=${EPOCHREALTIME/[.,]/}
 gate login
 echo "timing (first login after an rpm transaction, cache rebuilt): $(((${EPOCHREALTIME/[.,]/} - t) / 1000)) ms"
