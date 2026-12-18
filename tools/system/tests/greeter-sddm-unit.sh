@@ -591,6 +591,125 @@ apply
 apply --greeter sddm
 [ "$RC" = 0 ] && has "plasmalogin.service is enabled; SDDM shows this once" && ok "--greeter sddm still prepares SDDM, with a note" || bad "explicit sddm" "$OUT"
 
+# --- SDDM HiDPI drop-in (plasma-fusion-hidpi.conf): apply, check, dry-run, restore & edits
+HIDPI=etc/sddm.conf.d/plasma-fusion-hidpi.conf
+fresh k
+apply --dry-run
+[ "$RC" = 0 ] && has "EnableHiDPI=true" && [ ! -e "$R/$HIDPI" ] &&
+  ok "HiDPI: dry run previews plasma-fusion-hidpi.conf without writing it" || bad "hidpi dry run" "$OUT"
+apply
+[ "$RC" = 0 ] && [ "$(val "$R/$HIDPI" X11 EnableHiDPI)" = true ] &&
+  [ "$(val "$R/$HIDPI" Wayland EnableHiDPI)" = true ] && [ "$(stat -c %a "$R/$HIDPI")" = 644 ] &&
+  ok "HiDPI: apply writes [X11] and [Wayland] EnableHiDPI=true (0644)" || bad "hidpi apply" "$OUT"
+check
+[ "$RC" = 0 ] && has "X11=true (/etc/sddm.conf.d/plasma-fusion-hidpi.conf)" &&
+  has "Wayland=true (/etc/sddm.conf.d/plasma-fusion-hidpi.conf)" &&
+  ok "HiDPI: check reports effective EnableHiDPI=true for X11 and Wayland" || bad "hidpi check" "$OUT"
+restore --dry-run
+[ "$RC" = 0 ] && has "remove /etc/sddm.conf.d/plasma-fusion-hidpi.conf (there was none)" &&
+  [ -e "$R/$HIDPI" ] && ok "HiDPI: restore --dry-run previews removal" || bad "hidpi restore dry-run" "$OUT"
+restore
+[ "$RC" = 0 ] && [ ! -e "$R/$HIDPI" ] && diff -r --no-dereference "$R/etc" "$WORK/k.etc-before" >/dev/null &&
+  ok "HiDPI: restore removes plasma-fusion-hidpi.conf when absent before" || bad "hidpi restore" "$OUT"
+
+# Pre-existing plasma-fusion-hidpi.conf and post-apply admin edit
+fresh k2
+printf '[X11]\nEnableHiDPI=false\n' >"$R/$HIDPI"
+cp -p "$R/$HIDPI" "$WORK/k2.hidpi"
+apply
+[ "$RC" = 0 ] && [ "$(val "$R/$HIDPI" X11 EnableHiDPI)" = true ] && [ "$(val "$R/$HIDPI" Wayland EnableHiDPI)" = true ] &&
+  ok "HiDPI: apply updates pre-existing plasma-fusion-hidpi.conf" || bad "hidpi pre-existing" "$OUT"
+restore
+[ "$RC" = 0 ] && cmp -s "$R/$HIDPI" "$WORK/k2.hidpi" &&
+  ok "HiDPI: restore puts pre-existing plasma-fusion-hidpi.conf back byte for byte" || bad "hidpi restore pre-existing" "$OUT"
+rm -f "$R/$HIDPI"
+rm -rf "$R/var/lib/plasma-fusion"
+apply
+kwriteconfig6 --file "$R/$HIDPI" --group X11 --key EnableHiDPI false
+restore
+[ "$RC" = 0 ] && [ "$(val "$R/$HIDPI" X11 EnableHiDPI)" = false ] && [ -z "$(val "$R/$HIDPI" Wayland EnableHiDPI)" ] &&
+  ok "HiDPI: key-wise restore keeps later X11=false edit while removing untouched Wayland=true" || bad "hidpi keywise" "$OUT"
+ln -sf /etc/sddm.conf "$R/$HIDPI"
+rm -rf "$R/var/lib/plasma-fusion"
+apply
+[ "$RC" = 1 ] && has "plasma-fusion-hidpi.conf is a link" &&
+  ok "HiDPI: symlink at plasma-fusion-hidpi.conf is refused" || bad "hidpi link" "$OUT"
+fresh k3
+apply --no-display-sync
+[ "$RC" = 1 ] && has "--no-display-sync is for plasma-login-manager" &&
+  ok "--no-display-sync on SDDM: refused" || bad "no-display-sync on sddm" "$OUT"
+
+# --- plasma-login-manager auto-display-sync and --no-display-sync (--output mode, offline)
+PL_DATA=$WORK/pl-data
+PL_BIN=$WORK/pl-bin
+PL_HOME=$WORK/pl-home
+rm -rf "$PL_DATA" "$PL_BIN" "$PL_HOME"
+mkdir -p "$PL_DATA/plasma/look-and-feel" "$PL_DATA/plasma-fusion/backgrounds" \
+  "$PL_DATA/icons/PlasmaFusion-Dark" "$PL_DATA/icons/PlasmaFusion-cursors" "$PL_DATA/fonts/plasma-fusion" \
+  "$PL_DATA/plasma/desktoptheme/plasma-fusion-dark" "$PL_DATA/color-schemes" \
+  "$PL_BIN" "$PL_HOME/.config"
+cp -a "$TOP/packages/look-and-feel/org.plasmafusion.dark.desktop" "$PL_DATA/plasma/look-and-feel/"
+: >"$PL_DATA/icons/PlasmaFusion-Dark/index.theme"
+: >"$PL_DATA/icons/PlasmaFusion-cursors/index.theme"
+: >"$PL_DATA/plasma-fusion/backgrounds/dusk-ridge-dark-login.png"
+: >"$PL_DATA/fonts/plasma-fusion/Manrope-Regular.ttf"
+printf '{"KPlugin":{"Id":"plasma-fusion-dark"}}\n' >"$PL_DATA/plasma/desktoptheme/plasma-fusion-dark/metadata.json"
+printf '[General]\nColorScheme=PlasmaFusionDark\n\n[Colors:Window]\nBackgroundNormal=26,28,34\n' \
+  >"$PL_DATA/color-schemes/PlasmaFusionDark.colors"
+cat >"$PL_BIN/plasma-apply-colorscheme" <<'EOF'
+#!/bin/bash
+kwriteconfig6 --file kdeglobals --group Colors:Window --key BackgroundNormal 26,28,34
+EOF
+chmod +x "$PL_BIN/plasma-apply-colorscheme"
+
+pl_apply() {
+  local out_dir=$1; shift
+  OUT=$(env -i PATH="$PL_BIN:/usr/bin:/bin" HOME="$PL_HOME" XDG_CONFIG_HOME="$PL_HOME/.config" \
+    XDG_DATA_DIRS="$PL_DATA" QT_QPA_PLATFORM=offscreen LC_ALL=C.UTF-8 PF_GREETER_SYSTEM_PLUGINS="" \
+    bash "$APPLY" --greeter plasmalogin --output "$out_dir" --data-dir "$PL_DATA" "$@" 2>&1)
+  RC=$?
+}
+
+# Scaled user display (1.5x) auto-syncs kwinoutputconfig.json
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.5}]}]\n' >"$PL_HOME/.config/kwinoutputconfig.json"
+pl_apply "$WORK/pl-out-scaled"
+[ "$RC" = 0 ] && [ -f "$WORK/pl-out-scaled/config/kwinoutputconfig.json" ] &&
+  has "display configuration auto-synced" && has "eDP-1 x1.5" &&
+  cmp -s "$PL_HOME/.config/kwinoutputconfig.json" "$WORK/pl-out-scaled/config/kwinoutputconfig.json" &&
+  ok "plasmalogin: auto-syncs scaled (1.5x) kwinoutputconfig.json" || bad "pl auto-sync" "$OUT"
+
+# --no-display-sync opts out even when user has scaled output
+pl_apply "$WORK/pl-out-nosync" --no-display-sync
+[ "$RC" = 0 ] && [ ! -e "$WORK/pl-out-nosync/config/kwinoutputconfig.json" ] &&
+  ! has "auto-synced" && ok "plasmalogin: --no-display-sync skips auto-sync" || bad "pl no-display-sync" "$OUT"
+
+# --display-from + --no-display-sync together rejected with exit 2
+pl_apply "$WORK/pl-out-both" --display-from "$PL_HOME/.config/kwinoutputconfig.json" --no-display-sync
+[ "$RC" = 2 ] && has "cannot be combined" &&
+  ok "plasmalogin: --display-from and --no-display-sync cannot be combined (exit 2)" || bad "pl both" "$OUT"
+
+# Unscaled (1.0x) user display does NOT auto-sync
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.0}]}]\n' >"$PL_HOME/.config/kwinoutputconfig.json"
+pl_apply "$WORK/pl-out-1x"
+[ "$RC" = 0 ] && [ ! -e "$WORK/pl-out-1x/config/kwinoutputconfig.json" ] &&
+  ok "plasmalogin: unscaled (1.0x) kwinoutputconfig.json is not auto-synced" || bad "pl 1x" "$OUT"
+
+# Symlink at ~/.config/kwinoutputconfig.json is ignored by auto-sync
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.5}]}]\n' >"$WORK/pl-real.json"
+ln -sf "$WORK/pl-real.json" "$PL_HOME/.config/kwinoutputconfig.json"
+pl_apply "$WORK/pl-out-link"
+[ "$RC" = 0 ] && [ ! -e "$WORK/pl-out-link/config/kwinoutputconfig.json" ] &&
+  ok "plasmalogin: symlink kwinoutputconfig.json is never followed by auto-sync" || bad "pl symlink" "$OUT"
+rm -f "$PL_HOME/.config/kwinoutputconfig.json"
+
+# Existing scaled greeter config in output dir is preserved (not overwritten by auto-sync)
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":2.0}]}]\n' >"$PL_HOME/.config/kwinoutputconfig.json"
+mkdir -p "$WORK/pl-out-existing/config"
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.5}]}]\n' >"$WORK/pl-out-existing/config/kwinoutputconfig.json"
+pl_apply "$WORK/pl-out-existing"
+[ "$RC" = 0 ] && grep -q '"scale":1.5' "$WORK/pl-out-existing/config/kwinoutputconfig.json" &&
+  ! has "auto-synced" && ok "plasmalogin: existing scaled greeter display config is kept" || bad "pl existing" "$OUT"
+
 # --- plasma-fusion status: the login screen row (readable without root)
 fresh j
 status

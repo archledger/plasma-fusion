@@ -25,6 +25,10 @@ Item {
     // second screen cannot start a competing authentication against the shared daemon.
     property bool allowInput: true
     property real heightBudget: Number.POSITIVE_INFINITY
+    readonly property real dpr: Palette.effectiveDpr(
+        Window.window ? Window.window.devicePixelRatio : 0,
+        Screen.devicePixelRatio)
+    readonly property real hairline: Palette.hairline(dpr)
     // Measure only the non-message pieces; the message budget must not depend on its own height.
     readonly property real baseHeight: avatarFrame.height + column.spacing + passwordRow.height
         + (personLabel.visible ? personLabel.height + column.spacing : 0)
@@ -134,7 +138,7 @@ Item {
                 radius: 24
                 color: Palette.fillField
                 border.color: nameInput.activeFocus ? Palette.accent : Palette.stroke
-                border.width: nameInput.activeFocus ? 1.5 : 1
+                border.width: nameInput.activeFocus ? 1.5 : card.hairline
 
                 Rectangle {
                     visible: nameInput.activeFocus
@@ -183,7 +187,7 @@ Item {
                 radius: 24
                 color: Palette.fillField
                 border.color: password.activeFocus ? Palette.accent : Palette.stroke
-                border.width: password.activeFocus ? 1.5 : 1
+                border.width: password.activeFocus ? 1.5 : card.hairline
 
                 Rectangle {
                     visible: password.activeFocus
@@ -392,6 +396,8 @@ Item {
                         width: 14
                         height: 14
                         anchors.verticalCenter: parent.verticalCenter
+                        property real dpr: card.dpr
+                        onDprChanged: requestPaint()
                         onPaint: {
                             const ctx = getContext("2d");
                             ctx.clearRect(0, 0, width, height);

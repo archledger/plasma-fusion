@@ -25,6 +25,10 @@ Item {
     // proxy already carries the submitted index. Keep the label and resync once the request ends.
     property bool resyncPending: false
     readonly property bool valid: !resetting && index >= 0 && index < choices.count
+    readonly property real dpr: Palette.effectiveDpr(
+        Window.window ? Window.window.devicePixelRatio : 0,
+        Screen.devicePixelRatio)
+    readonly property real hairline: Palette.hairline(dpr)
 
     function syncSelection() {
         if (resetting) {
@@ -145,7 +149,7 @@ Item {
         radius: 20
         color: Palette.fill
         border.color: activeFocus ? Palette.accent : Palette.stroke
-        border.width: activeFocus ? 2 : 1
+        border.width: activeFocus ? 2 : session.hairline
         width: Math.min(sessionLabel.implicitWidth + mark.width + chevron.implicitWidth + row.spacing * 2 + 26,
                         240, session.maximumWidth)
         Accessible.name: qsTr("Session: %1", "the chosen session's name").arg(session.selectedName)
@@ -216,7 +220,7 @@ Item {
         radius: 12
         color: "#f2141a2e"
         border.color: Palette.stroke
-        border.width: 1
+        border.width: session.hairline
 
         Flickable {
             id: viewport

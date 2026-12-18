@@ -24,3 +24,17 @@ var dashed = "#59ffffff"       // rgba(255,255,255,0.35)
 
 var clockFont = "Space Grotesk"
 var bodyFont = "Manrope"
+
+// Effective device pixel ratio: prefer the window's own ratio over Screen.devicePixelRatio
+// (Wayland fractional scales report whole-number buffer scale on Screen), falling back to 1.
+function effectiveDpr(windowDpr, screenDpr) {
+    var r = windowDpr > 0 ? windowDpr : screenDpr;
+    return r > 0 ? r : 1;
+}
+
+// Design 1 px hairline snapped to device pixels: 1 dpx up to 1.5x, 2 dpx from 1.75x
+// (matches FusionMetrics.hairline).
+function hairline(dpr) {
+    var r = dpr > 0 ? dpr : 1;
+    return Math.max(1, Math.floor(r + 0.25)) / r;
+}
