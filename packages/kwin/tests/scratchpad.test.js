@@ -438,6 +438,22 @@ assert.strictEqual(computeScratchpadRect({ x: 0, y: 0, width: 0.4, height: 800 }
     assert.strictEqual(shouldAutoHideOnBlur(true, sp, destroyed), false, "activated window is destroyed");
     assert.strictEqual(shouldAutoHideOnBlur(true, sp, sp), false, "scratchpad itself was activated");
     assert.strictEqual(shouldAutoHideOnBlur(true, sp, other), true, "focus moved to another alive window");
+
+    // Dialogs transient for the scratchpad (direct or nested) stay in the same window family.
+    const directDialog = mkWin({ internalId: "dlg-1", modal: true, transientFor: sp });
+    const nestedDialog = mkWin({ internalId: "dlg-2", modal: true, transientFor: directDialog });
+    const otherDialog = mkWin({ internalId: "dlg-other", modal: true, transientFor: other });
+    const cycleA = mkWin({ internalId: "cyc-a" });
+    const cycleB = mkWin({ internalId: "cyc-b", transientFor: cycleA });
+    cycleA.transientFor = cycleB;
+    assert.strictEqual(shouldAutoHideOnBlur(true, sp, directDialog), false,
+        "direct transient dialog of scratchpad must not trigger auto-hide");
+    assert.strictEqual(shouldAutoHideOnBlur(true, sp, nestedDialog), false,
+        "nested transient dialog of scratchpad must not trigger auto-hide");
+    assert.strictEqual(shouldAutoHideOnBlur(true, sp, otherDialog), true,
+        "dialog transient for another window still triggers auto-hide");
+    assert.strictEqual(shouldAutoHideOnBlur(true, sp, cycleA), true,
+        "cyclic transientFor chain terminates cleanly and triggers auto-hide");
 }
 
 console.log("scratchpad.test.js: all checks passed");

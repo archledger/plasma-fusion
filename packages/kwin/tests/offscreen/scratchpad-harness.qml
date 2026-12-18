@@ -90,9 +90,34 @@ Item {
             property int maximizeMode: 0
             property var desktops: []
             property var output: null
+            property var transientFor: null
+            property var mutationLog: []
             signal closed()
 
+            onFrameGeometryChanged: {
+                mutationLog = mutationLog.concat([{
+                    kind: "geometry",
+                    skipTaskbar: skipTaskbar,
+                    skipSwitcher: skipSwitcher,
+                    skipPager: skipPager
+                }]);
+            }
+            onTileChanged: {
+                mutationLog = mutationLog.concat([{
+                    kind: "tile",
+                    skipTaskbar: skipTaskbar,
+                    skipSwitcher: skipSwitcher,
+                    skipPager: skipPager
+                }]);
+            }
+
             function setMaximize(vertical, horizontal) {
+                mutationLog = mutationLog.concat([{
+                    kind: "maximize",
+                    skipTaskbar: skipTaskbar,
+                    skipSwitcher: skipSwitcher,
+                    skipPager: skipPager
+                }]);
                 maximizeMode = (vertical ? 1 : 0) | (horizontal ? 2 : 0);
             }
         }
@@ -222,9 +247,13 @@ Item {
         }
 
         // 4. Assign eligible tiled + maximized window as scratchpad.
+        term.mutationLog = [];
         KWinStubs.Workspace.activeWindow = term;
         assignSc.activated();
         expect(script.scratchpadId === "win-term", "term assigned as scratchpad");
+        expect(term.mutationLog.length >= 3
+            && term.mutationLog.every(e => e.skipTaskbar && e.skipSwitcher && e.skipPager),
+            "exclusion flags set before untile/unmaximize/geometry writes: " + JSON.stringify(term.mutationLog));
         expect(term.tile === null, "assigned scratchpad untiled");
         expect(term.maximizeMode === 0, "assigned scratchpad unmaximized");
         expect(term.minimized === false, "assigned scratchpad visible");
@@ -284,6 +313,26 @@ Item {
         KWinStubs.Options.configChanged();
         KWinStubs.Workspace.windowActivated(null);
         expect(term.minimized === false, "AutoHideOnBlur ignores null activation");
+        const spDialog = mkWin({
+            internalId: "win-sp-dialog",
+            modal: true,
+            transientFor: term,
+            desktops: [env.d1],
+            output: env.out1
+        });
+        const spNestedDialog = mkWin({
+            internalId: "win-sp-nested",
+            modal: true,
+            transientFor: spDialog,
+            desktops: [env.d1],
+            output: env.out1
+        });
+        KWinStubs.Workspace.activeWindow = spDialog;
+        KWinStubs.Workspace.windowActivated(spDialog);
+        expect(term.minimized === false, "AutoHideOnBlur keeps scratchpad visible when its own dialog activates");
+        KWinStubs.Workspace.activeWindow = spNestedDialog;
+        KWinStubs.Workspace.windowActivated(spNestedDialog);
+        expect(term.minimized === false, "AutoHideOnBlur keeps scratchpad visible when a nested dialog activates");
         KWinStubs.Workspace.activeWindow = browser;
         KWinStubs.Workspace.windowActivated(browser);
         expect(term.minimized === true, "AutoHideOnBlur minimizes scratchpad on focus loss");

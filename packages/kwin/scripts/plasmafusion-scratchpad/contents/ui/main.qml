@@ -220,6 +220,13 @@ Item {
         if (!Scratchpad.alive(w) || !targetOutput) {
             return;
         }
+        // Set exclusion flags before any untile, unmaximize, output move, or geometry write
+        // so placement memory never records the scratchpad's overlay geometry.
+        w.skipTaskbar = true;
+        w.skipSwitcher = true;
+        w.skipPager = true;
+        w.keepAbove = true;
+        w.onAllDesktops = true;
         if (w.tile !== null && w.tile !== undefined) {
             w.tile = null;
         }
@@ -239,11 +246,6 @@ Item {
         if (rect && w.moveable && w.resizeable) {
             w.frameGeometry = Qt.rect(rect.x, rect.y, rect.width, rect.height);
         }
-        w.keepAbove = true;
-        w.onAllDesktops = true;
-        w.skipTaskbar = true;
-        w.skipSwitcher = true;
-        w.skipPager = true;
         Workspace.raiseWindow(w);
         Workspace.activeWindow = w;
     }
@@ -251,20 +253,6 @@ Item {
     function restoreScratchpadWindow(w, saved) {
         if (!Scratchpad.alive(w) || !saved) {
             return;
-        }
-        w.keepAbove = saved.keepAbove;
-        w.onAllDesktops = saved.onAllDesktops;
-        w.skipTaskbar = saved.skipTaskbar;
-        w.skipSwitcher = saved.skipSwitcher;
-        w.skipPager = saved.skipPager;
-        if (!saved.onAllDesktops) {
-            const out = liveOutputFor(w);
-            const fallbackDesktop = liveDesktopForOutput(out);
-            const liveDesktops = Scratchpad.resolveLiveDesktops(
-                Workspace.desktops, saved.desktopIds, fallbackDesktop);
-            if (liveDesktops.length > 0) {
-                w.desktops = liveDesktops;
-            }
         }
         if (w.minimized) {
             w.minimized = false;
@@ -280,6 +268,20 @@ Item {
                     saved.frameGeometry.width,
                     saved.frameGeometry.height
                 );
+            }
+        }
+        w.keepAbove = saved.keepAbove;
+        w.onAllDesktops = saved.onAllDesktops;
+        w.skipTaskbar = saved.skipTaskbar;
+        w.skipSwitcher = saved.skipSwitcher;
+        w.skipPager = saved.skipPager;
+        if (!saved.onAllDesktops) {
+            const out = liveOutputFor(w);
+            const fallbackDesktop = liveDesktopForOutput(out);
+            const liveDesktops = Scratchpad.resolveLiveDesktops(
+                Workspace.desktops, saved.desktopIds, fallbackDesktop);
+            if (liveDesktops.length > 0) {
+                w.desktops = liveDesktops;
             }
         }
     }

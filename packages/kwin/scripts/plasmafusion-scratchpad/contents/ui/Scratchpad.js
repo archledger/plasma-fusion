@@ -370,6 +370,33 @@ function stickyToggleAction(activeWin, scratchpadId) {
     return { action: "on" };
 }
 
+// Returns true when `win` is `targetId` itself or a transient child/descendant (e.g., a
+// settings, confirmation, or file dialog) whose `transientFor` ancestry reaches `targetId`.
+function belongsToWindow(win, targetId) {
+    if (!alive(win) || !targetId) {
+        return false;
+    }
+    const needle = String(targetId);
+    const seen = {};
+    let cur = win;
+    for (let depth = 0; depth < 16 && alive(cur); ++depth) {
+        const id = String(cur.internalId);
+        if (id === needle) {
+            return true;
+        }
+        if (seen[id]) {
+            break;
+        }
+        seen[id] = true;
+        try {
+            cur = cur.transientFor || null;
+        } catch (_) {
+            break;
+        }
+    }
+    return false;
+}
+
 function shouldAutoHideOnBlur(autoHideOnBlur, scratchpadWin, activatedWin) {
     if (autoHideOnBlur !== true) {
         return false;
@@ -380,5 +407,5 @@ function shouldAutoHideOnBlur(autoHideOnBlur, scratchpadWin, activatedWin) {
     if (!alive(activatedWin)) {
         return false;
     }
-    return String(activatedWin.internalId) !== String(scratchpadWin.internalId);
+    return !belongsToWindow(activatedWin, scratchpadWin.internalId);
 }
