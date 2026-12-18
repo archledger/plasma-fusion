@@ -36,7 +36,7 @@ ADDED=(
   .local/share/kwin/tabbox/org.plasmafusion.switcher .local/share/kwin/scripts/plasmafusion-snap
   .local/share/kwin/scripts/plasmafusion-attach .local/share/kwin/scripts/plasmafusion-tablet
   .local/share/kwin/scripts/plasmafusion-placement .config/plasmafusion-placementrc
-  .local/share/kwin/scripts/plasmafusion-workspaces
+  .local/share/kwin/scripts/plasmafusion-workspaces .local/share/kwin/scripts/plasmafusion-scratchpad
   .local/share/fonts/plasma-fusion .local/share/plasma-fusion
   .local/share/kglobalaccel/org.plasmafusion.notifications.desktop
   .local/share/kglobalaccel/org.plasmafusion.copytext.desktop
@@ -80,7 +80,9 @@ fi
 # [Desktops] group to kwinrc at every change: a running instance could write over the restored
 # desktops. Unloaded as well, and kept from loading again in this session (see the reconfigure
 # at the end).
-for script in plasmafusion-placement plasmafusion-workspaces; do
+# The scratchpad script hides its assigned window from the taskbar and switcher while tucked away;
+# unloading it first lets its teardown restore any assigned window before the package is removed.
+for script in plasmafusion-placement plasmafusion-workspaces plasmafusion-scratchpad; do
   if [ "$DRY" = --dry-run ]; then
     echo "would: unload the KWin script $script"
   else

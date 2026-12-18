@@ -561,6 +561,7 @@ Item {
             property bool fullScreen: false
             property var tile: null
             property int maximizeMode: 0
+            property bool keepAbove: false
             property bool onAllDesktops: false
             property var desktops: []
             property var activities: []
@@ -3116,7 +3117,26 @@ Item {
                 minWin.deleted = true;
                 ws.windows = ws.windows.filter(window => window !== minWin);
                 ws.windowRemoved(minWin);
-                // 6. Overflow vacancy check ignores windows on other outputs or other activities.
+                // 5b. Toggling Always-on-Top (keepAboveChanged) detaches a tiled window cleanly.
+                const pinWin = mk({ internalId: "workspace-dwindle-keepabove",
+                                    frameGeometry: Qt.rect(120, 120, 320, 240),
+                                    requestedGeometry: Qt.rect(120, 120, 320, 240) });
+                pinWin.desktops = [firstDesktop];
+                pinWin.output = ws.activeScreen;
+                ws.windows = ws.windows.concat([pinWin]);
+                ws.windowAdded(pinWin);
+                if (d2.frameGeometry.width !== 716 || pinWin.frameGeometry.width !== 716) {
+                    fail("new window must tile alongside d2 before keepAbove toggle");
+                }
+                pinWin.keepAbove = true;
+                if (!facade.same(d2.frameGeometry, ws.maximizeArea)) {
+                    fail("setting keepAbove must detach the pinned window and expand the survivor");
+                }
+                pinWin.deleted = true;
+                ws.windows = ws.windows.filter(window => window !== pinWin);
+                ws.windowRemoved(pinWin);
+                // 6. Overflow vacancy check ignores windows on other outputs/activities, sticky-floating,
+                //    keepAbove, and scratchpad (skipTaskbar/skipSwitcher) windows.
                 foreground.deleted = true;
                 ws.windows = ws.windows.filter(window => window !== foreground);
                 ws.windowRemoved(foreground);
@@ -3131,7 +3151,24 @@ Item {
                                          requestedGeometry: Qt.rect(120, 120, 320, 240) });
                 otherActWin.desktops = [otherDesktop];
                 otherActWin.output = ws.activeScreen;
-                ws.windows = ws.windows.concat([otherOutWin, otherActWin]);
+                const stickyWin = mk({ internalId: "workspace-dwindle-sticky",
+                                       onAllDesktops: true, keepAbove: true,
+                                       frameGeometry: Qt.rect(160, 160, 320, 240),
+                                       requestedGeometry: Qt.rect(160, 160, 320, 240) });
+                stickyWin.output = ws.activeScreen;
+                const scratchWin = mk({ internalId: "workspace-dwindle-scratchpad",
+                                        onAllDesktops: true, keepAbove: true,
+                                        skipTaskbar: true, skipSwitcher: true,
+                                        frameGeometry: Qt.rect(200, 100, 640, 400),
+                                        requestedGeometry: Qt.rect(200, 100, 640, 400) });
+                scratchWin.output = ws.activeScreen;
+                const pinnedOtherWin = mk({ internalId: "workspace-dwindle-pinned-other",
+                                            keepAbove: true,
+                                            frameGeometry: Qt.rect(180, 180, 320, 240),
+                                            requestedGeometry: Qt.rect(180, 180, 320, 240) });
+                pinnedOtherWin.desktops = [otherDesktop];
+                pinnedOtherWin.output = ws.activeScreen;
+                ws.windows = ws.windows.concat([otherOutWin, otherActWin, stickyWin, scratchWin, pinnedOtherWin]);
                 d2.minSize = { width: 1000, height: 600 };
                 const scopedOverflow = mk({ internalId: "workspace-dwindle-scoped-overflow",
                                             minSize: { width: 600, height: 600 },
@@ -3143,10 +3180,10 @@ Item {
                 ws.windowAdded(scopedOverflow);
                 if (scopedOverflow.desktops[0] !== otherDesktop
                         || !facade.same(scopedOverflow.frameGeometry, ws.maximizeArea)) {
-                    fail("overflow must ignore occupants on other outputs or activities: desk="
+                    fail("overflow must ignore occupants on other outputs/activities and sticky/pinned/scratchpad windows: desk="
                          + scopedOverflow.desktops[0]?.id + " geom=" + scopedOverflow.frameGeometry);
                 }
-                for (const tmp of [scopedOverflow, otherOutWin, otherActWin]) {
+                for (const tmp of [scopedOverflow, otherOutWin, otherActWin, stickyWin, scratchWin, pinnedOtherWin]) {
                     tmp.deleted = true;
                     ws.windows = ws.windows.filter(window => window !== tmp);
                     ws.windowRemoved(tmp);

@@ -21,6 +21,9 @@ struct FusionConfig {
     // [Decoration] SnapLayoutsOnHover (default false, owner decision 4 "hold"): true adds the
     // hover trigger (resting 600 ms on maximize opens the snap layouts) to the hold trigger.
     bool snapLayoutsOnHover = false;
+    // [Decoration] KeepAboveBorder (default true): draws a thicker focus-coloured outer border on
+    // non-maximized windows pinned Always on Top.
+    bool keepAboveBorderEnabled = true;
     // kwinrc [Plugins] plasmafusion-snapEnabled: without the script there is no flyout, so the
     // maximize button keeps its plain behaviour.
     bool snapScriptEnabled = false;
@@ -37,6 +40,11 @@ struct FusionConfig {
     bool snapHover() const
     {
         return snapLayoutsOnHover && snapScriptEnabled;
+    }
+    // Whether non-maximized Always-on-Top windows show the focus-coloured highlight border.
+    bool keepAboveBorder() const
+    {
+        return keepAboveBorderEnabled;
     }
 
     // The current settings. reload() re-reads the files (every decoration calls it on KWin's

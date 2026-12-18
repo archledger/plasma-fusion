@@ -26,7 +26,7 @@ private-session records remain below.
 | Installed at | `/usr/lib64/qt6/plugins/org.kde.kdecoration3/org.plasmafusion.decoration.so` (RPM); metadata (generated from `src/plasmafusion.json.in`) is embedded in the .so |
 | Package | `plasma-fusion-decoration` (x86_64), GPL-2.0-or-later, licence text in `/usr/share/licenses/plasma-fusion-decoration/` |
 | kwinrc | `[org.kde.kdecoration2] library=org.plasmafusion.decoration`, `theme=` (empty) |
-| Options | `~/.config/plasmafusionrc [Decoration]`: `ButtonStyle`, `SnapLayoutsOnHover` (contract below) |
+| Options | `~/.config/plasmafusionrc [Decoration]`: `ButtonStyle`, `SnapLayoutsOnHover`, `KeepAboveBorder` (contract below) |
 | Reads (never writes) | KWin's tablet mode (`org.kde.KWin.TabletModeManager.tabletMode` on `org.kde.KWin /org/kde/KWin`), the window's screen height (`window.output.geometry`), `kwinrc [Plugins] plasmafusion-snapEnabled`, `kdeglobals [KDE] AnimationDurationFactor` |
 
 It replaces the phase 1 Aurorae themes where the board needs code: 14 px corners on all four sides
@@ -119,6 +119,7 @@ package while it is selected makes KWin fall back to its default decoration (see
 | | `LeftCircles` | close, minimize, maximize as 13 px circles on the left (fixed order, KWin's lists ignored, no app icon), title centred |
 | | `ShowOnHover` | as RightGlyphs, buttons fade in while the pointer is over the title bar |
 | `SnapLayoutsOnHover` | `false` (default since 1.0-3, owner decision 4 "hold") / `true` | **Hold:** holding the maximize button of the active window pressed for 600 ms (mouse, pen or a finger's long press) invokes the KWin global shortcut `Plasma Fusion: Snap Layouts` (`org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut`, asynchronous, never waited for); after the hold the release does not toggle maximize, and a click maximizes on the first click. **`true` adds hover:** resting 600 ms on maximize opens the snap layouts too (laptop mode only, never in tablet mode; see the deviation on the first click after it) |
+| `KeepAboveBorder` | `true` (default) / `false` | Draws a thicker focus-coloured outer `BorderOutline` around non-maximized windows pinned Always on Top (in both `Style::Titled` and `Style::Shadow` decorations) using the window's matching `[Colors:Window] DecorationFocus` token (fallback: the window's own accent when a per-window colour scheme differs or leaves `FocusColor` unset; active alpha 245 / 255 High Contrast, inactive alpha 165 / 210 High Contrast). The highlight thickness snaps to whole device pixels (`>= 2` device px) without changing `setBorders()`, so toggling Always on Top causes zero client or frame geometry shift, while `updateShadow()` expands the shadow outside the thicker outline and the internal top specular hairline stays 1 px. Maximized windows clear the outline and shadow; updates live on `keepAboveChanged`, reconfigure, activation, scale and palette changes. Pure client-side decorated windows that receive no KWin decoration plugin (neither titled nor shadow-only) do not draw this outline |
 
 Both triggers are active only when `kwinrc [Plugins] plasmafusion-snapEnabled=true` (without the
 script there is no flyout, and holding maximize must still maximize) and only for the active,

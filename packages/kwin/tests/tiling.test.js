@@ -17,7 +17,7 @@ const { pathToFileURL } = require("url");
 const file = path.join(__dirname, "..", "scripts", "plasmafusion-placement", "contents", "ui", "Tiling.js");
 vm.runInThisContext(fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (l) => " ".repeat(l.length)), { filename: pathToFileURL(file).href });
 const { masterFraction, masterTileRect, stackRects, feasibleInCell, createSession,
-        eligibleForMaster, stackCandidates, dormantCandidates, eligibleDormant, layoutStack, layoutDwindle,
+        eligibleForMaster, eligibleForStack, stackCandidates, dormantCandidates, eligibleDormant, layoutStack, layoutDwindle,
         layoutForSession, setSessionPolicy, minimumFrameSize,
         focusOrder, nextInCycle, previousInCycle, saveFloats, onWorkspace, desktopMatches,
         sameView, floatRestores, isOwnCell, cellSlack, onMasterTile, tileFitShort, settleAgain,
@@ -27,7 +27,7 @@ const rect = (x, y, width, height) => ({ x, y, width, height });
 const windowWith = (over) => Object.assign({
     deleted: false, normalWindow: true, transient: false, modal: false,
     moveable: true, resizeable: true, fullScreen: false, tile: null,
-    minimized: false, maximizeMode: 0, onAllDesktops: false,
+    minimized: false, maximizeMode: 0, keepAbove: false, onAllDesktops: false,
     desktops: ["1"], activities: [], minSize: { width: 1, height: 1 }
 }, over);
 
@@ -115,6 +115,8 @@ assert.ok(!eligibleForMaster(windowWith({ tile: { some: "tile" } })), "tiled ref
 assert.ok(!eligibleForMaster(windowWith({ resizeable: false })), "not resizable refused");
 assert.ok(!eligibleForMaster(windowWith({ skipTaskbar: true })), "a window out of the taskbar is not the user's to tile");
 assert.ok(!eligibleForMaster(windowWith({ skipSwitcher: true })), "nor one out of the window switcher");
+assert.ok(!eligibleForMaster(windowWith({ keepAbove: true })), "an always-on-top window stays floating and is not tiled as master");
+assert.ok(!eligibleForStack(windowWith({ keepAbove: true })), "an always-on-top window stays floating and is not tiled in the stack");
 // The layout provider leans on these (LayoutProvider.qml, P5): a shell surface - an applet popup,
 // a dock, the desktop - is no normal window, so it is never the app a bar's menu acts on, and a
 // remembered app that closed, or none at all, is no target either.
@@ -127,10 +129,12 @@ assert.ok(!eligibleForMaster(null), "no window refused");
     const master = windowWith({});
     const dolphin = windowWith({});
     const bridge = windowWith({ skipTaskbar: true, skipSwitcher: true });
-    assert.deepStrictEqual(stackCandidates([bridge, dolphin, master], master, "1", ""), [dolphin],
-        "the bridge is not a stack candidate");
+    const pinned = windowWith({ keepAbove: true });
+    assert.deepStrictEqual(stackCandidates([pinned, bridge, dolphin, master], master, "1", ""), [dolphin],
+        "neither the bridge nor an always-on-top window is a stack candidate");
     const minimizedBridge = windowWith({ skipTaskbar: true, skipSwitcher: true, minimized: true });
-    assert.deepStrictEqual(dormantCandidates([minimizedBridge, master], master, "1", ""), [],
+    const minimizedPinned = windowWith({ keepAbove: true, minimized: true });
+    assert.deepStrictEqual(dormantCandidates([minimizedPinned, minimizedBridge, master], master, "1", ""), [],
         "nor a member-to-be when minimized");
 }
 
@@ -433,6 +437,8 @@ assert.deepStrictEqual(focusOrder({ master: "M", stack: ["S1", "S2"] }), ["M", "
         "not resizable: no cell could hold it");
     assert.ok(!eligibleDormant(windowWith({ minimized: true, deleted: true })),
         "a deleted window is not admitted");
+    assert.ok(!eligibleDormant(windowWith({ minimized: true, keepAbove: true })),
+        "a minimized always-on-top window is not admitted as dormant");
     // the toggle-on scan and the live add read one rule: with the workspace matched, the
     // scan admits a window exactly when the predicate says member-to-be (the workspace
     // filter itself is the scan's own, on top of the shared rule)

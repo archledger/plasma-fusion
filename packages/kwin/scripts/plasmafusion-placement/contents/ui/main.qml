@@ -507,7 +507,9 @@ Item {
             maximizeMode: w.maximizeMode,
             maximizeRequested: entry ? entry.maximizeRequested : undefined,
             movable: w.moveable,
-            resizable: w.resizeable
+            resizable: w.resizeable,
+            skipTaskbar: Boolean(w.skipTaskbar),
+            skipSwitcher: Boolean(w.skipSwitcher)
         };
     }
 
@@ -793,6 +795,10 @@ Item {
                 entry.onDesktops = () => tiler.workspaceWindowContextChanged(w);
                 w.desktopsChanged.connect(entry.onDesktops);
             }
+            if (w.keepAboveChanged) {
+                entry.onKeepAbove = () => tiler.workspaceWindowContextChanged(w);
+                w.keepAboveChanged.connect(entry.onKeepAbove);
+            }
             if (w.activitiesChanged) {
                 entry.onActivities = () => tiler.workspaceWindowContextChanged(w);
                 w.activitiesChanged.connect(entry.onActivities);
@@ -941,6 +947,9 @@ Item {
         }
         if (entry.onDesktops) {
             w.desktopsChanged.disconnect(entry.onDesktops);
+        }
+        if (entry.onKeepAbove) {
+            w.keepAboveChanged.disconnect(entry.onKeepAbove);
         }
         if (entry.onActivities) {
             w.activitiesChanged.disconnect(entry.onActivities);
@@ -2156,7 +2165,7 @@ Item {
                 }
             }
             let changed = false;
-            const excludedState = w.fullScreen || w.maximizeMode !== 0 || !!w.tile;
+            const excludedState = w.fullScreen || w.maximizeMode !== 0 || !!w.tile || Boolean(w.keepAbove);
             for (const key of workspaceDwindleMemberViews(id)) {
                 const view = workspaceDwindleViews[key];
                 if (!view) {
@@ -2513,10 +2522,10 @@ Item {
             const min = workspaceMinimum(w);
             const empty = desktop => !Workspace.stackingOrder.some(other => other !== w && Tiling.alive(other)
                 && other.normalWindow && !other.transient && other.output === output
+                && Tiling.userWindow(other) && !other.onAllDesktops && !other.keepAbove
                 && (!(other.activities || []).length || source.activity === ""
                     || (other.activities || []).includes(source.activity))
-                && (other.onAllDesktops
-                    || (other.desktops || []).some(candidate => Tiling.desktopMatches(candidate, desktop))));
+                && (other.desktops || []).some(candidate => Tiling.desktopMatches(candidate, desktop)));
             const desktops = Workspace.desktops;
             const selected = Dwindle.overflowDesktop(desktops.map(desktop => ({
                 id: String(desktop.id), mode: root.desktopLayout(String(desktop.id)), output: String(output.name),
@@ -4692,14 +4701,14 @@ Item {
                     return;
                 }
                 if (session.stack.indexOf(w) >= 0) {
-                    if (!managesDesktop(w)) {
+                    if (!managesDesktop(w) || Boolean(w.keepAbove)) {
                         detachWindow(w, false);
                         relayout();
                         log("tiling: a member left the workspace");
                     }
                     return;
                 }
-                if (session.savedFloats[String(w.internalId)] !== undefined && !managesDesktop(w)) {
+                if (session.savedFloats[String(w.internalId)] !== undefined && (!managesDesktop(w) || Boolean(w.keepAbove))) {
                     delete session.savedFloats[String(w.internalId)];
                     unwatchMinimize(w);
                 }
@@ -4708,6 +4717,9 @@ Item {
             w.minimizedChanged.connect(handler);
             if (w.desktopsChanged) {
                 w.desktopsChanged.connect(workspaceLeft);
+            }
+            if (w.keepAboveChanged) {
+                w.keepAboveChanged.connect(workspaceLeft);
             }
             if (w.activitiesChanged) {
                 w.activitiesChanged.connect(workspaceLeft);
@@ -4727,6 +4739,9 @@ Item {
                 if (entry.onWorkspace) {
                     if (entry.w.desktopsChanged) {
                         entry.w.desktopsChanged.disconnect(entry.onWorkspace);
+                    }
+                    if (entry.w.keepAboveChanged) {
+                        entry.w.keepAboveChanged.disconnect(entry.onWorkspace);
                     }
                     if (entry.w.activitiesChanged) {
                         entry.w.activitiesChanged.disconnect(entry.onWorkspace);

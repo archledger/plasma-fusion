@@ -413,6 +413,16 @@ KCM.SimpleKCM {
                                : i18nc("@info", "Resting the pointer on maximize opens the picker. While it is open, a click on maximize only closes it."))
                             + (kcm.fusionDecoration ? "" : " " + i18nc("@info", "Needs the Plasma Fusion title bars."))
                     }
+                    ToggleRow {
+                        objectName: "keepAboveBorderRow"
+                        Layout.fillWidth: true
+                        pal: fusionPalette
+                        text: i18nc("@option:check", "Highlight Always-on-Top windows")
+                        checked: kcm.keepAboveBorder
+                        onToggleRequested: kcm.keepAboveBorder = !kcm.keepAboveBorder
+                        note: i18nc("@info", "Draws a colored focus border around non-maximized windows pinned Always on Top with Plasma Fusion window borders.")
+                            + (kcm.fusionDecoration ? "" : " " + i18nc("@info", "Needs the Plasma Fusion title bars."))
+                    }
                     ChoiceRow {
                         objectName: "tilingShortcutPresetRow"
                         Layout.fillWidth: true

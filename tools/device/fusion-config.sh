@@ -89,7 +89,9 @@
 #   Blur               kwinrc [Effect-blur] BlurStrength 13, NoiseStrength 0, Saturation 140
 #   Title bar          kwinrc [org.kde.kdecoration2] BorderSizeAuto false (theme border size)
 #   KWin scripts       kwinrc [Plugins] plasmafusion-snapEnabled, plasmafusion-attachEnabled,
-#                      plasmafusion-placementEnabled (window placement memory), sheetEnabled;
+#                      plasmafusion-placementEnabled (window placement memory),
+#                      plasmafusion-scratchpadEnabled (drop-down scratchpad and sticky floating),
+#                      sheetEnabled;
 #                      [Outline] QmlPath (snap-zone preview of plasmafusion-snap)
 #   Lock screen        tools/device/lockscreen-enable.sh (org.plasmafusion.lockshell);
 #                      kscreenlockerrc [Greeter] wallpaper PlasmaFusion
@@ -146,7 +148,7 @@ set -euo pipefail
 DARK=org.plasmafusion.dark.desktop
 LIGHT=org.plasmafusion.light.desktop
 SWITCHER=org.plasmafusion.switcher
-KWIN_SCRIPTS=(plasmafusion-snap plasmafusion-attach plasmafusion-tablet plasmafusion-placement)
+KWIN_SCRIPTS=(plasmafusion-snap plasmafusion-attach plasmafusion-tablet plasmafusion-placement plasmafusion-scratchpad)
 DESKTOP_NAMES=(Work Design Media Chat)
 TILE_PADDING=6
 BLUR_STRENGTH=13

@@ -269,6 +269,11 @@ bool Decoration::init()
         updateShadow();
         layoutButtons();
     });
+    connect(w, &KDecoration3::DecoratedWindow::keepAboveChanged, this, [this] {
+        updateState();
+        updateShadow();
+        update();
+    });
     connect(w, &KDecoration3::DecoratedWindow::widthChanged, this, [this] {
         updateState();
         layoutButtons();
@@ -391,6 +396,11 @@ bool Decoration::isMaximizedFully() const
     return window()->isMaximized();
 }
 
+bool Decoration::hasKeepAboveBorder() const
+{
+    return FusionConfig::self().keepAboveBorder() && window()->isKeepAbove() && !isMaximizedFully();
+}
+
 bool Decoration::tiledEdges(Qt::Edges *edges) const
 {
     const auto *w = window();
@@ -503,7 +513,10 @@ void Decoration::computeMetrics()
     // 1.75. Rounding 1 px to the grid gave 2 device px at 1.5 (an edge a third heavier than the
     // shell's hairlines, and an outline outer radius of 14.67 instead of 14).
     const qreal scale = window()->nextScale();
-    m.outline = scale > 0 ? std::max(1.0, std::floor(scale + 0.25)) / scale : 1.0;
+    m.hairline = scale > 0 ? std::max(1.0, std::floor(scale + 0.25)) / scale : 1.0;
+    // Always-on-Top highlight border: snapped to whole device pixels (>= 2 dpx) so fractional
+    // scales stay crisp and updateShadow() expands the shadow cleanly outside the thicker border.
+    m.outline = hasKeepAboveBorder() ? std::max(snap(2.0), 2.0 * devicePixel()) : m.hairline;
     m_metrics = m;
 }
 
@@ -537,9 +550,10 @@ void Decoration::updateState()
     if (maximized) {
         setBorderOutline(KDecoration3::BorderOutline());
     } else {
-        // spec 5: the 1 px light edge, drawn by KWin just outside the window
-        setBorderOutline(
-            KDecoration3::BorderOutline(m.outline, m_colors.edge(w->isActive()), KDecoration3::BorderRadius(tl ? r : 0, tr ? r : 0, br ? r : 0, bl ? r : 0)));
+        const QColor outlineColor =
+            hasKeepAboveBorder() ? (w->isActive() ? m_colors.keepAboveOutlineActive : m_colors.keepAboveOutlineInactive) : m_colors.edge(w->isActive());
+        // spec 5: the 1 px light edge (or thicker focus highlight when Always on Top), drawn by KWin just outside the window
+        setBorderOutline(KDecoration3::BorderOutline(m.outline, outlineColor, KDecoration3::BorderRadius(tl ? r : 0, tr ? r : 0, br ? r : 0, bl ? r : 0)));
     }
     setTitleBar(QRectF(0, 0, w->width(), m.titleHeight));
     setOpaque(maximized);
@@ -875,7 +889,7 @@ void Decoration::paint(QPainter *painter, const QRectF &repaintArea)
         const qreal rimAlpha = m_colors.topRimOpacity * m_activeProgress;
         if (tl && tr && rimAlpha > 0.001) {
             const qreal rEff = std::max<qreal>(0, std::min(m_metrics.radius, std::min(bar.width(), bar.height()) / 2));
-            const qreal rim = std::min(m_metrics.outline, bar.height() - rEff);
+            const qreal rim = std::min(m_metrics.hairline, bar.height() - rEff);
             if (rim > 0) {
                 painter->setClipPath(barPath, Qt::IntersectClip);
                 QColor rimColor = Qt::white;

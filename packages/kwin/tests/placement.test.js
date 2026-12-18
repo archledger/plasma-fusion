@@ -64,6 +64,9 @@ assert.ok(!eligible({ ...desktop(), normal: false }));
 assert.ok(!eligible({ ...desktop(), transient: true }));
 assert.ok(!eligible({ ...desktop(), modal: true }));
 assert.ok(!eligible({ ...desktop(), maximizeMode: 3 }));
+assert.ok(!eligible({ ...desktop(), skipTaskbar: true }), "a window hidden from the taskbar (scratchpad/helper) is not remembered");
+assert.ok(!eligible({ ...desktop(), skipSwitcher: true }), "a window hidden from the switcher is not remembered");
+assert.ok(eligible({ ...desktop(), skipTaskbar: false, skipSwitcher: false }), "explicit false skip flags stay eligible");
 
 // ---- a maximize KWin asked for counts until the window has taken it (issue #128: the commit that
 // answers the request moves the frame before the mode)
@@ -149,6 +152,8 @@ assert.strictEqual(restoreFor("konsole", { ...desktop(), maximizeMode: 3 }, save
 assert.strictEqual(restoreFor("konsole", { ...desktop(), transient: true }, saved, screens, [], "", true, current), null, "a dialog keeps its parent placement");
 assert.strictEqual(restoreFor("", desktop(), saved, screens, [], "", true, current), null, "no identity, no memory");
 assert.strictEqual(restoreFor("konsole", { ...desktop(), movable: false }, saved, screens, [], "", true, current), null, "a window rule holds the position");
+assert.strictEqual(restoreFor("konsole", { ...desktop(), skipTaskbar: true }, saved, screens, [], "", true, current), null, "a scratchpad/skip-taskbar window is not restored onto normal app memory");
+assert.strictEqual(restoreFor("konsole", { ...desktop(), skipSwitcher: true }, saved, screens, [], "", true, current), null, "a skip-switcher window is not restored onto normal app memory");
 assert.deepStrictEqual(restoreFor("konsole", { ...desktop(), resizable: false }, saved, screens, [], "", true, current), rect(100, 100, 800, 600), "a fixed size: the spot, the window's own size");
 // RememberSize off: the rectangle handed back is position + current size, and THAT rectangle must
 // still be usable: a wide saved window whose centre was on-screen can leave a narrow new one off

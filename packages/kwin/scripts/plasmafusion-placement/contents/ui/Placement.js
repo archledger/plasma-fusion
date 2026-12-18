@@ -136,9 +136,11 @@ function settled(requested, frame) {
 // The windows the memory touches at all: ordinary app windows that float; dialogs, transient and
 // modal windows keep their own placement (KWin places them against their parent). A window KWin
 // holds in place (`movable` false: a window rule that forces its position, or moving switched off)
-// is left to KWin - the script's geometry write would bypass the rule.
+// or one hidden from the taskbar or switcher (scratchpad windows, invisible helpers) is left to
+// KWin - the script's geometry write would bypass the rule or overwrite normal app memory.
 function eligible(state) {
-    return state.normal && !state.transient && !state.modal && state.movable !== false && floating(state);
+    return state.normal && !state.transient && !state.modal && state.movable !== false
+        && !state.skipTaskbar && !state.skipSwitcher && floating(state);
 }
 
 // IgnoreApps: exact app id, or the entry as the last dot-separated part (`konsole` matches

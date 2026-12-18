@@ -29,6 +29,8 @@ struct Colors {
     QColor accent; // [Colors:Selection] BackgroundNormal: hovered buttons
     QColor accentTop, accentBottom; // contrast-locked vertical gradient stops for hovered buttons
     QColor accentRing; // 3 px ring around a hovered button: DecorationHover (#5b9dff) at 30 %
+    // Always-on-Top highlight border: [Colors:Window] DecorationFocus (fallback: accent).
+    QColor keepAboveOutlineActive, keepAboveOutlineInactive;
     QColor glyphActive, glyphInactive;
     QColor dot; // left layout: plain circles at rest
     qreal dotInactiveOpacity = 0.4;

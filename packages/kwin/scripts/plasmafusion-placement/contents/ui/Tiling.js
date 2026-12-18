@@ -145,7 +145,7 @@ function userWindow(w) {
 function eligibleForMaster(w) {
     return alive(w) && w.normalWindow && !w.transient && !w.modal
         && w.moveable && w.resizeable && !w.fullScreen && !w.tile
-        && !w.minimized && w.maximizeMode === 0 && userWindow(w);
+        && !w.minimized && w.maximizeMode === 0 && !w.keepAbove && userWindow(w);
 }
 
 function eligibleForStack(w) {
@@ -228,7 +228,7 @@ function sameView(session, desktop, activity, output) {
 // restore, and a relayout must never overwrite it, so those are strangers too.
 function eligibleDormant(w) {
     return alive(w) && w.normalWindow && !w.transient && !w.modal && w.moveable
-        && w.resizeable && w.minimized && !w.fullScreen && !w.tile && userWindow(w);
+        && w.resizeable && w.minimized && !w.fullScreen && !w.tile && !w.keepAbove && userWindow(w);
 }
 
 // The workspace's minimized windows at session start: not stack candidates (they are out of

@@ -140,14 +140,14 @@ mkdir -p "$XDG_CONFIG_HOME"
 # Another decoration than Plasma Fusion's (an Aurorae theme of this HOME), with its button order.
 printf '[org.kde.kdecoration2]\nButtonsOnLeft=XIA\nButtonsOnRight=_\nlibrary=org.kde.kwin.aurorae.v2\ntheme=__aurorae__svg__TestTheme\n' >"$XDG_CONFIG_HOME/kwinrc"
 mkdir -p "$XDG_DATA_HOME/aurorae/themes/TestTheme"
-session export "set glass 1" "set hotCorner false" "set reduceMotion true" "set iconsMode 0" "set quickSettingsWidth 440" save "set magnifiedSize 70" "set quickSettingsWidth 500" \
+session export "set glass 1" "set hotCorner false" "set keepAboveBorder false" "set reduceMotion true" "set iconsMode 0" "set quickSettingsWidth 440" save "set magnifiedSize 70" "set quickSettingsWidth 500" \
   "call exportSettings $work/export.json"
 check "export: the file is written" test -s "$work/export.json"
 check "  with mode 0600" test "$(stat -c %a "$work/export.json")" = "600"
 check "  as a Plasma Fusion settings file of version 2" test "$(json "$work/export.json" 'f["format"], f["version"]')" = "('plasma-fusion-settings', 2)"
 check "  with v2 sections (shortcuts, appPairs, quickSettings, snippets) and tilingShortcutPreset" \
   test "$(json "$work/export.json" 'all(k in f for k in ("shortcuts", "appPairs", "quickSettings", "snippets")) and "tilingShortcutPreset" in f["settings"]')" = True
-check "  with the applied settings" test "$(json "$work/export.json" '[f["settings"][k] for k in ("glass", "hotCorner", "reduceMotion", "iconsMode", "quickSettingsWidth")]')" = "[1, False, True, 0, 440]"
+check "  with the applied settings" test "$(json "$work/export.json" '[f["settings"][k] for k in ("glass", "hotCorner", "keepAboveBorder", "reduceMotion", "iconsMode", "quickSettingsWidth")]')" = "[1, False, False, True, 0, 440]"
 check "  and not the changes still pending (magnifiedSize, quickSettingsWidth)" test "$(json "$work/export.json" '[f["settings"]["magnifiedSize"], f["settings"]["quickSettingsWidth"]]')" = "[62, 440]"
 check "  and the accent and decoration" test "$(json "$work/export.json" '"accentMode" in f["settings"] and "fusionDecoration" in f["settings"]')" = True
 check "  and the dock's size, position and grouping" test "$(json "$work/export.json" '[f["settings"][k] for k in ("dockSize", "dockPosition", "groupWindows")]')" = "[1, 0, True]"
@@ -213,10 +213,11 @@ export XDG_CONFIG_HOME=$work/config-b
 mkdir -p "$XDG_CONFIG_HOME"
 printf '[org.kde.kdecoration2]\nButtonsOnLeft=M\nButtonsOnRight=IAX\nlibrary=org.plasmafusion.decoration\ntheme=\n' >"$XDG_CONFIG_HOME/kwinrc"
 echo 'print("top bars: stand-in ran");' >"$work/data/plasma/look-and-feel/org.plasmafusion.dark.desktop/contents/layouts/ensure-topbars.js"
-session import "call importSettings file://$work/export.json" "get glass" "get hotCorner" "get iconsMode" "get quickSettingsWidth"
-check "import: the settings are on the page" bash -c "grep -q '^kcmctl: glass=1' '$work/import.log' && grep -q '^kcmctl: hotCorner=false' '$work/import.log' && grep -q '^kcmctl: iconsMode=0' '$work/import.log' && grep -q '^kcmctl: quickSettingsWidth=440' '$work/import.log'"
+session import "call importSettings file://$work/export.json" "get glass" "get hotCorner" "get keepAboveBorder" "get iconsMode" "get quickSettingsWidth"
+check "import: the settings are on the page" bash -c "grep -q '^kcmctl: glass=1' '$work/import.log' && grep -q '^kcmctl: hotCorner=false' '$work/import.log' && grep -q '^kcmctl: keepAboveBorder=false' '$work/import.log' && grep -q '^kcmctl: iconsMode=0' '$work/import.log' && grep -q '^kcmctl: quickSettingsWidth=440' '$work/import.log'"
 check "  and applied (plasmafusionrc, kwinrc, kdeglobals)" bash -c "
   grep -q '^Glass=Reduced' '$XDG_CONFIG_HOME/plasmafusionrc' && grep -q '^AppIcons=designs' '$XDG_CONFIG_HOME/plasmafusionrc' &&
+  grep -q '^KeepAboveBorder=false' '$XDG_CONFIG_HOME/plasmafusionrc' &&
   grep -q '^BorderActivate=9' '$XDG_CONFIG_HOME/kwinrc' && grep -q '^AnimationDurationFactor=0' '$XDG_CONFIG_HOME/kdeglobals'"
 check "  import-layout.js got the file's layout" import_got "$work/export.json"
 check "  in two steps: the panels there are removed first, then the file's added" bash -c "
@@ -340,6 +341,9 @@ cat >"$work/kga-v2-src.json" <<'JSON'
   "kwin": {
     "Plasma Fusion: Tile Workspace": [[301989920, 0, 0, 0]],
     "Plasma Fusion: Snap Left": [[285212690, 0, 0, 0]],
+    "Plasma Fusion: Toggle Scratchpad": [[402653255, 0, 0, 0]],
+    "Plasma Fusion: Assign Window to Scratchpad": [[402653256, 0, 0, 0]],
+    "Plasma Fusion: Toggle Sticky Floating Window": [[402653264, 0, 0, 0]],
     "Plasma Fusion: Tablet Window Mode": [[268435540, 0, 0, 0]]
   },
   "org.plasmafusion.notifications.desktop": {
@@ -357,8 +361,12 @@ f = json.load(open(sys.argv[1]))
 pairs = {(s["component"], s["action"]): s["keys"] for s in f["shortcuts"]}
 assert ("kwin", "Plasma Fusion: Tile Workspace") in pairs
 assert ("kwin", "Plasma Fusion: Snap Left") in pairs
+assert ("kwin", "Plasma Fusion: Toggle Scratchpad") in pairs
+assert ("kwin", "Plasma Fusion: Assign Window to Scratchpad") in pairs
+assert ("kwin", "Plasma Fusion: Toggle Sticky Floating Window") in pairs
 assert ("org.plasmafusion.notifications.desktop", "_launch") in pairs
 assert ("kwin", "Plasma Fusion: Tablet Window Mode") not in pairs
+assert f["settings"]["keepAboveBorder"] is True
 assert f["settings"]["tilingShortcutPreset"] == 1
 assert f["appPairs"] == [{"id": "org.plasmafusion.pair-abc123def456.desktop", "left": "org.kde.dolphin.desktop", "right": "org.kde.konsole.desktop", "share": 0.6667}]
 assert f["quickSettings"] == {"tileOrder": ["wifi", "bluetooth", "vpn"], "hiddenTiles": ["hotspot"], "addedTiles": ["chargelimit"], "popupWidth": 420}
@@ -379,7 +387,10 @@ cat >"$work/kga-v2-dst.json" <<'JSON'
 {"components": {
   "kwin": {
     "Plasma Fusion: Tile Workspace": [],
-    "Plasma Fusion: Snap Left": []
+    "Plasma Fusion: Snap Left": [],
+    "Plasma Fusion: Toggle Scratchpad": [],
+    "Plasma Fusion: Assign Window to Scratchpad": [],
+    "Plasma Fusion: Toggle Sticky Floating Window": []
   },
   "org.plasmafusion.notifications.desktop": {
     "_launch": []
@@ -413,6 +424,9 @@ check "  v2 import restored allowlisted shortcuts via 4-int KGlobalAccel" bash -
 import json, sys
 s = json.load(open(sys.argv[1]))
 assert s["components"]["kwin"]["Plasma Fusion: Snap Left"] == [[285212690, 0, 0, 0]], s
+assert s["components"]["kwin"]["Plasma Fusion: Toggle Scratchpad"] == [[402653255, 0, 0, 0]], s
+assert s["components"]["kwin"]["Plasma Fusion: Assign Window to Scratchpad"] == [[402653256, 0, 0, 0]], s
+assert s["components"]["kwin"]["Plasma Fusion: Toggle Sticky Floating Window"] == [[402653264, 0, 0, 0]], s
 assert s["components"]["org.plasmafusion.notifications.desktop"]["_launch"] == [[268435534, 0, 0, 0]], s
 PY' "$work/kga-v2-dst.json"
 

@@ -41,7 +41,8 @@
 #    for, even after deploy records a new tested set.
 # 2. Switching back. While the Global Theme (kdeglobals [KDE] LookAndFeelPackage) is not Plasma
 #    Fusion Dark or Light, the lock-screen drop-in, the plasmafusion-snap, plasmafusion-attach,
-#    plasmafusion-placement, plasmafusion-workspaces and plasmafusion-tablet KWin scripts, the
+#    plasmafusion-placement, plasmafusion-workspaces, plasmafusion-scratchpad and
+#    plasmafusion-tablet KWin scripts, the
 #    navigation effect, kwinrc [Outline] QmlPath, the Fusion
 #    window switcher, the
 #    on-screen keyboard policy's kwinrc [Wayland] InputMethod value (so Fedora's default keyboard
@@ -114,7 +115,7 @@ KWIN_SWITCHER=thumbnail_grid
 DESKTOP=org.plasmafusion.desktop
 FOLDER=org.kde.plasma.folder
 APPLETSRC=plasma-org.kde.plasma.desktop-appletsrc
-PARTS=(lockscreen decoration style navigation desktop snap attach placement workspaces outline switcher tablet inputmethod powerfx pengarage)
+PARTS=(lockscreen decoration style navigation desktop snap attach placement workspaces scratchpad outline switcher tablet inputmethod powerfx pengarage)
 # The on-screen keyboard values the Fusion keyboard policy writes (quick settings, fusion-config.sh):
 # empty (keyboard off in laptop posture) and plasma-keyboard's desktop file in a system data
 # directory (/usr/share/applications on Fedora). Any other input method is the user's.
@@ -195,6 +196,7 @@ Plugins|plasmafusion-snapEnabled
 Plugins|plasmafusion-attachEnabled
 Plugins|plasmafusion-placementEnabled
 Plugins|plasmafusion-workspacesEnabled
+Plugins|plasmafusion-scratchpadEnabled
 Plugins|plasmafusion-tabletEnabled
 Plugins|plasmafusion_navigationEnabled
 Wayland|InputMethod
@@ -459,7 +461,7 @@ RECS=() RESTORING=()
 declare -A RETRY=() PENDING=()
 RECS_CHANGED=0 SAVED_PENDING='' NAV_UNWRITTEN=0
 valid_part() {
-  case $1 in lockscreen | decoration | style | navigation | desktop | snap | attach | placement | workspaces | outline | switcher | tablet | inputmethod | powerfx | pengarage) return 0 ;; esac
+  case $1 in lockscreen | decoration | style | navigation | desktop | snap | attach | placement | workspaces | scratchpad | outline | switcher | tablet | inputmethod | powerfx | pengarage) return 0 ;; esac
   return 1
 }
 read_pending() {
@@ -1052,6 +1054,7 @@ part_on() {
     attach) eff kwinrc Plugins plasmafusion-attachEnabled && [ "$REPLY" = true ] ;;
     placement) eff kwinrc Plugins plasmafusion-placementEnabled && [ "$REPLY" = true ] ;;
     workspaces) eff kwinrc Plugins plasmafusion-workspacesEnabled && [ "$REPLY" = true ] ;;
+    scratchpad) eff kwinrc Plugins plasmafusion-scratchpadEnabled && [ "$REPLY" = true ] ;;
     outline) eff kwinrc Outline QmlPath && [[ $REPLY == *plasmafusion* ]] ;;
     switcher)
       { eff kwinrc TabBox LayoutName && [ "$REPLY" = "$SWITCHER" ]; } ||
@@ -1211,6 +1214,7 @@ off_snap() { set_rec snap "$1" kwinrc Plugins plasmafusion-snapEnabled -; DID+=(
 off_attach() { set_rec attach "$1" kwinrc Plugins plasmafusion-attachEnabled -; DID+=("KWin script plasmafusion-attach off"); }
 off_placement() { set_rec placement "$1" kwinrc Plugins plasmafusion-placementEnabled -; DID+=("KWin script plasmafusion-placement off"); }
 off_workspaces() { set_rec workspaces "$1" kwinrc Plugins plasmafusion-workspacesEnabled -; DID+=("KWin script plasmafusion-workspaces off"); }
+off_scratchpad() { set_rec scratchpad "$1" kwinrc Plugins plasmafusion-scratchpadEnabled -; DID+=("KWin script plasmafusion-scratchpad off"); }
 off_outline() { set_rec outline "$1" kwinrc Outline QmlPath -; DID+=("snap-zone outline: KWin's own"); }
 off_switcher() {
   local g

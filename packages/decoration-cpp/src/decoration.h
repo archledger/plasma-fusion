@@ -41,7 +41,8 @@ struct Metrics {
     qreal dotMargin = 12;
     qreal dotGlyph = 9;
     qreal radius = 13; // frame corner radius; the 1 px outline makes it 14 outside (spec 4)
-    qreal outline = 1;
+    qreal hairline = 1; // 1 px hairline (outer edge when unpinned, active top specular rim)
+    qreal outline = 1; // outer KWin BorderOutline thickness (hairline, or >= 2 dpx when pinned)
     qreal minHit = 0; // smallest hit-area width of any button (tablet mode: 44)
     qreal fontScale = 1; // title font relative to the system window-title font (tablet: 15 / 14)
 };
@@ -139,6 +140,7 @@ private:
     void updateButtonsVisibility(bool animate);
     void logLayout();
     bool isMaximizedFully() const;
+    bool hasKeepAboveBorder() const;
     bool tiledEdges(Qt::Edges *edges) const; // tiled or maximized in one direction; edges on the screen border
     void cornerFlags(bool &tl, bool &tr, bool &br, bool &bl) const;
     void computeMetrics();

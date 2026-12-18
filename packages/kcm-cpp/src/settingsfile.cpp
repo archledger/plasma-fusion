@@ -1933,6 +1933,7 @@ const QList<PlasmaFusionKcm::FileSetting> &PlasmaFusionKcm::fileSettings()
         {"globalMenu", nullptr, &State::globalMenu},
         {"hotCorner", nullptr, &State::hotCorner},
         {"snapTrigger", &State::snapTrigger, nullptr},
+        {"keepAboveBorder", nullptr, &State::keepAboveBorder},
         {"tilingShortcutPreset", &State::tilingShortcutPreset, nullptr},
         {"highContrast", nullptr, &State::highContrast},
         {"glass", &State::glass, nullptr},

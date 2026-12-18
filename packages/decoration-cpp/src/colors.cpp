@@ -95,6 +95,23 @@ QColor hoverColor(const QColor &accent)
     accent.getHslF(&h, &s, &l, &a);
     return QColor::fromHslF(h < 0 ? 0 : h, qMin(1.0f, s * 1.35f), qMin(0.85f, l + 0.15f));
 }
+
+// Focus highlight for Always-on-Top windows: DecorationFocus from the matching Window colour
+// scheme (#8ab8ff dark, #2f6fdf light, #ffd23f high contrast, or the session's wallpaper accent),
+// falling back to the window's own accent when it uses a different per-window scheme or the scheme
+// leaves FocusColor unset or transparent.
+QColor keepAboveFocusColor(const QColor &windowActive, const QColor &accent)
+{
+    const KColorScheme windowScheme(QPalette::Active, KColorScheme::Window);
+    const KColorScheme selectionScheme(QPalette::Active, KColorScheme::Selection);
+    if (windowScheme.background().color().rgb() == windowActive.rgb() && selectionScheme.background().color().rgb() == accent.rgb()) {
+        const QColor focus = windowScheme.decoration(KColorScheme::FocusColor).color();
+        if (focus.isValid() && focus.alpha() > 0) {
+            return focus;
+        }
+    }
+    return accent;
+}
 } // namespace
 
 QColor mix(const QColor &a, const QColor &b, qreal t)
@@ -143,6 +160,10 @@ Colors Colors::fromWindow(const KDecoration3::DecoratedWindow *window)
 
     c.dark = qGray(c.titleActive.rgb()) < 128;
     c.accentRing = withAlpha(hoverColor(c.accent), 0.30);
+    const QColor keepAboveFocus = keepAboveFocusColor(c.windowActive, c.accent);
+    const bool highContrast = c.windowActive.rgb() == QColor(Qt::black).rgb() && c.textActive.rgb() == QColor(Qt::white).rgb();
+    c.keepAboveOutlineActive = QColor(keepAboveFocus.red(), keepAboveFocus.green(), keepAboveFocus.blue(), highContrast ? 255 : 245);
+    c.keepAboveOutlineInactive = QColor(keepAboveFocus.red(), keepAboveFocus.green(), keepAboveFocus.blue(), highContrast ? 210 : 165);
     c.glyphActive = c.textActive;
     if (c.dark) {
         // Main.dc.html:94-96, 145-147; Windows.dc.html:120, spec 5 & 6

@@ -7,6 +7,29 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Newest first. Each release lists the Plasma series it was tested with and the systems it supports.
 
+## [Unreleased]
+
+- **Drop-down scratchpad & sticky-floating KWin script (`plasmafusion-scratchpad`):**
+  - Added the `plasmafusion-scratchpad` declarative KWin script providing a configurable top
+    drop-down or centered overlay scratchpad slot (`WidthPercent`, `HeightPercent`, `Position`,
+    `AutoHideOnBlur`) and a paired Always-on-Top sticky-floating toggle, registering three unbound
+    KWin shortcuts (`Plasma Fusion: Toggle Scratchpad`, `Plasma Fusion: Assign Window to
+    Scratchpad`, and `Plasma Fusion: Toggle Sticky Floating Window`) across build, packaging,
+    setup, profile restore, login safe-mode gate, and v2 settings/CLI shortcut portability.
+- **Always-on-Top highlight border (`plasma-fusion-decoration` & `kcm_plasmafusion`):**
+  - Added a pixel-snapped outer focus highlight border (`plasmafusionrc [Decoration]
+    KeepAboveBorder`, default `true`) around non-maximized windows pinned Always on Top using the
+    matching `[Colors:Window] DecorationFocus` token with zero geometry shift (for windows using
+    Plasma Fusion's server-side or shadow-only decoration).
+  - Exposed **Highlight Always-on-Top windows** (`keepAboveBorder`) in `kcm_plasmafusion` (Windows
+    & Input > Windows) and v2 profile export/import (`kcm_plasmafusion` and `plasma-fusion export` /
+    `import`).
+- **Placement & dynamic-tiling ergonomics (`plasmafusion-placement`):**
+  - Excluded Always-on-Top windows from dynamic tiling (`eligibleForMaster`, `eligibleForStack`,
+    `eligibleDormant`), connected `keepAboveChanged` to detach pinned windows cleanly from tiled
+    layouts, excluded `skipTaskbar`/`skipSwitcher` windows from placement memory, and ignored
+    sticky-floating, pinned, and scratchpad windows in dwindle overflow vacancy checks.
+
 ## 0.11.0 (2026-12-17)
 
 Tested with Plasma 6.7 and 6.8: Fedora 44's Plasma 6.8.4 (KDE Frameworks 6.33, Qt 6.11.3) in the
