@@ -402,6 +402,8 @@ void LauncherEntryDbusTest::wireSanitizationAndMultiSenderFallback()
                        QStringLiteral("/com/canonical/unity/launcherentry/101"),
                        QStringLiteral("application://brave-browser.desktop"),
                        {{QStringLiteral("count"), qint64(1500000)}, {QStringLiteral("count-visible"), true}});
+    // Wait for s1's count before emitting on s2 because cross-connection delivery is unordered.
+    QTRY_VERIFY(host->property("entries").toMap().value(QStringLiteral("brave-browser")).toMap().value(QStringLiteral("countVisible")).toBool());
     emitLauncherUpdate(s2,
                        QStringLiteral("/com/canonical/unity/launcherentry/202"),
                        QStringLiteral("application://brave-browser.desktop"),

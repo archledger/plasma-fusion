@@ -86,11 +86,20 @@ fi
 hook=/usr/share/libalpm/hooks/plasma-fusion-rebuild.hook
 script=/usr/share/libalpm/scripts/plasma-fusion-rebuild
 rebuild_files() { guest find /usr/share/libalpm -path "$hook" -o -path "$script"; }
-eight=(plasma-fusion plasma-fusion-{decoration,settings,navigation,quicklook,copytext,style,launcherentry})
+seven=(plasma-fusion plasma-fusion-{decoration,settings,navigation,quicklook,copytext,style})
+eight=("${seven[@]}" plasma-fusion-launcherentry)
 check_fusion() {
-  local rel=$1 name version
+  local rel=$1 allow_legacy=0 name version
   shift
-  for name in "${eight[@]}" "$@"; do
+  if [[ ${1:-} == --allow-legacy ]]; then
+    allow_legacy=1
+    shift
+  fi
+  local -a required=("${eight[@]}")
+  if (( allow_legacy )); then
+    required=("${seven[@]}")
+  fi
+  for name in "${required[@]}" "$@"; do
     grep -Fxq "$name 0.9.1-$rel" "$tmp/packages" || fail "expected $name 0.9.1-$rel"
   done
   while read -r name version; do
@@ -100,14 +109,15 @@ check_fusion() {
   done <"$tmp/packages"
 }
 check_full() {
-  local rel=$1 provider stock fork
+  local rel=$1 allow_legacy='' provider stock fork
+  if [[ ${2:-} == --allow-legacy ]]; then allow_legacy=--allow-legacy; fi
   provider=$(guest pacman -Qq kwin)
   [[ $provider == kwin-fusion ]] || fail "pacman -Qq kwin: $provider"
   stock=$(guest "find /var/lib/pacman/local/ -maxdepth 1 -type d -name 'kwin-[0-9]*'")
   [[ -z $stock ]] || fail "stock kwin remains: $stock"
   fork=$(guest pacman -Q kwin-fusion)
   [[ $fork == "kwin-fusion 6.8.4.pf1-$rel" ]] || fail "expected kwin-fusion 6.8.4.pf1-$rel"
-  check_fusion "$rel" plasma-fusion-full
+  check_fusion "$rel" ${allow_legacy:+"$allow_legacy"} plasma-fusion-full
 }
 
 snapshot() {
@@ -170,7 +180,7 @@ rel=${old##*-}
 if [[ $mode == install ]]; then
   [[ $rel =~ ^[1-9][0-9]?$ ]] || fail "install needs stock Plasma Fusion"
   grep -Fxq kwin "$tmp/before" || fail "install needs stock kwin"
-  check_fusion "$rel"
+  check_fusion "$rel" --allow-legacy
   files=$(rebuild_files)
   for file in "$hook" "$script"; do
     grep -Fxq "$file" <<<"$files" || fail "stock build lacks $file"
@@ -180,7 +190,7 @@ else
   [[ $rel =~ ^[1-9][0-9]{2,}$ && $rel != 100 &&
      ( ${#rel} -lt ${#target} || ( ${#rel} -eq ${#target} && $rel < $target ) ) ]] ||
     fail "update needs an earlier full set, found $old"
-  check_full "$rel"
+  check_full "$rel" --allow-legacy
 fi
 
 check_policy

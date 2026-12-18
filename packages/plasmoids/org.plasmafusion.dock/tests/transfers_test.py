@@ -134,7 +134,7 @@ Item {
                   IsStartup: false, IsActive: false, IsDemandingAttention: false })
         pal: palette
         motion: motion
-        entry: dockEntries["org.kde.dolphin"] ?? null
+        entry: Jobs.entryFor(dockEntries, tile.model.AppId)
         notificationCount: unread
     }
     // The dock's tablet tile at its boundary (main.qml: minTaskTile is 44 in tablet posture when

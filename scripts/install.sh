@@ -1764,6 +1764,14 @@ arch_build_stock_chroot() {
   arch_check_staged_pkgver "$ARCH_BUILD_MANIFEST"
 }
 
+arch_restore_src_supports_pkgs() {
+  _rs_file=$1
+  [ -r "$_rs_file" ] || return 1
+  for _rs_pkg in $PKGS; do
+    grep -Fq "\"$_rs_pkg\"" "$_rs_file" || return 1
+  done
+}
+
 arch_compile_restore_helper() {
   if [ -n "$DEV_ARCH_RESTORE_HELPER" ]; then
     [ -x "$DEV_ARCH_RESTORE_HELPER" ] ||
@@ -1777,11 +1785,13 @@ arch_compile_restore_helper() {
     [ -r "$DEV_ARCH_RESTORE_SRC" ] ||
       die "PLASMA_FUSION_DEV_ARCH_RESTORE_SRC is not readable: $DEV_ARCH_RESTORE_SRC"
     _src=$DEV_ARCH_RESTORE_SRC
-  elif [ -r "$TEST_ROOT$SYS_TOOLS/arch-full-restore.c" ]; then
+  elif arch_restore_src_supports_pkgs "$TEST_ROOT$SYS_TOOLS/arch-full-restore.c"; then
     _src=$TEST_ROOT$SYS_TOOLS/arch-full-restore.c
   else
     fetch_sums
     _src=$(fetch_asset arch-full-restore.c) || exit 1
+    arch_restore_src_supports_pkgs "$_src" ||
+      die "release arch-full-restore.c does not match the release package set ($PKGS)."
   fi
 
   mkdir -p "$TMP/restore"

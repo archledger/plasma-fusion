@@ -1910,6 +1910,58 @@ sys.stdout.buffer.write(raw[4:])
         self.assertIn("failed=[", res_to.stderr)
         self.assertIn(t2, res_to.stderr)
 
+    def test_verify_legacy_starting_set_for_update_lane(self):
+        manifest = make_manifest(set_num=102, kind="rebuild", built_from="tag", target="extra")
+        legacy = json.loads(json.dumps(manifest))
+        del legacy["records"]["launcherentry"]
+        legacy["packages"] = [
+            p for p in legacy["packages"] if p["name"] != "plasma-fusion-launcherentry"
+        ]
+        self._populate_live("live-legacy", legacy)
+        url = f"{self.base_url}/live-legacy"
+
+        # Strict verification (target sets) rejects legacy 9-package sets without --allow-legacy.
+        strict_res = self._run(
+            "verify-live", "--server", url, "--db", "plasma-fusion-full",
+            "--repo-root", str(self.checkout), "--allow-local-url",
+            "--out", str(self.root / "out-legacy-strict"),
+        )
+        self._assert_rejected(strict_res, code=1, hint="launcherentry")
+
+        # Mixed legacy records + 10-package list is rejected even with --allow-legacy.
+        mixed = json.loads(json.dumps(manifest))
+        del mixed["records"]["launcherentry"]
+        self._populate_live("live-mixed", mixed)
+        mixed_res = self._run(
+            "verify-live", "--server", f"{self.base_url}/live-mixed", "--db", "plasma-fusion-full",
+            "--repo-root", str(self.checkout), "--allow-local-url", "--allow-legacy",
+            "--out", str(self.root / "out-legacy-mixed"),
+        )
+        self._assert_rejected(mixed_res, code=1, hint="plasma-fusion-launcherentry")
+
+        # With --allow-legacy, starting-set verify-live and verify-installed both pass on 9 packages.
+        out_legacy = self.root / "out-legacy-ok"
+        live_ok = self._run(
+            "verify-live", "--server", url, "--db", "plasma-fusion-full",
+            "--repo-root", str(self.checkout), "--allow-local-url", "--allow-legacy",
+            "--out", str(out_legacy),
+        )
+        self.assertEqual(live_ok.returncode, 0, live_ok.stdout + live_ok.stderr)
+
+        gdir, plog, bpkgs = self._make_guest_dir(legacy, "plasma-fusion-full", url)
+        inst_strict = self._run(
+            "verify-installed", "--verified", str(out_legacy / "verified.json"),
+            "--guest-dir", str(gdir), "--pacman-log", str(plog), "--before-pkgs", str(bpkgs),
+        )
+        self._assert_rejected(inst_strict, code=1, hint="launcherentry")
+
+        inst_ok = self._run(
+            "verify-installed", "--verified", str(out_legacy / "verified.json"),
+            "--guest-dir", str(gdir), "--pacman-log", str(plog), "--before-pkgs", str(bpkgs),
+            "--allow-legacy",
+        )
+        self.assertEqual(inst_ok.returncode, 0, inst_ok.stdout + inst_ok.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

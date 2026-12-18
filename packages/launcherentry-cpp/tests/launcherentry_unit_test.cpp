@@ -271,6 +271,23 @@ void LauncherEntryUnitTest::boundedSendersAndApps()
 {
     LauncherEntryMonitor monitor(offlineConnection());
 
+    // Updates with only unknown or invalid fields must not consume per-sender app slots or sender slots.
+    for (int i = 0; i < LauncherEntryMonitor::kMaxAppsPerSender + 10; ++i) {
+        monitor.applyUpdate(QStringLiteral(":1.noisy"),
+                            QStringLiteral("application://noise-%1.desktop").arg(i),
+                            {{QStringLiteral("unknown-prop"), 42}, {QStringLiteral("count"), QStringLiteral("bad")}});
+    }
+    monitor.applyUpdate(QStringLiteral(":1.noisy"), QStringLiteral("application://real-app.desktop"), {{QStringLiteral("count"), 7}});
+    QVERIFY(monitor.entries().isEmpty());
+    monitor.applyUpdate(QStringLiteral(":1.noisy"), QStringLiteral("application://real-app.desktop"), {{QStringLiteral("count-visible"), true}});
+    QCOMPARE(monitor.entries().value(QStringLiteral("real-app")).toMap().value(QStringLiteral("count")).toLongLong(), 7);
+    monitor.handleServiceUnregistered(QStringLiteral(":1.noisy"));
+    QVERIFY(monitor.entries().isEmpty());
+
+    for (int i = 0; i < LauncherEntryMonitor::kMaxSenders + 10; ++i) {
+        monitor.applyUpdate(QStringLiteral(":1.noop-%1").arg(i), QStringLiteral("application://noop.desktop"), {{QStringLiteral("unknown-prop"), true}});
+    }
+
     // One sender cannot register more than kMaxAppsPerSender apps.
     for (int i = 0; i < LauncherEntryMonitor::kMaxAppsPerSender + 10; ++i) {
         monitor.applyUpdate(QStringLiteral(":1.flood"),
@@ -297,7 +314,7 @@ void LauncherEntryUnitTest::deniedUnityServiceMarksMonitorInactive()
 
     QTemporaryFile conf(QDir::tempPath() + QStringLiteral("/pf-deny-unity-XXXXXX.conf"));
     QVERIFY(conf.open());
-    const QByteArray tmpDirXml = QDir::tempPath().toUtf8();
+    const QByteArray tmpDirXml = QDir::tempPath().toHtmlEscaped().toUtf8();
     const QByteArray configXml = QByteArrayLiteral(
                                      "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\"\n"
                                      " \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n"

@@ -287,6 +287,7 @@ run_verify_meta() {
     [ "$req_reb" != 1 ] || args+=(--require-rebuild)
   fi
   [ -z "$v_set" ] || args+=(--set "$v_set")
+  [ "$prefix" != START ] || args+=(--allow-legacy)
   [ "${PF_ALLOW_LOCAL_URL:-0}" != 1 ] || args+=(--allow-local-url)
 
   python3 "$HERE/full-lane-tool.py" "${args[@]}" \
@@ -493,12 +494,14 @@ PY
 
 verify_installed_set() {
   local verified_json=$1 snap_dir=$2 plog=$3 bpkgs=$4 out_log=$5
+  shift 5
   local vi_rc=0 line
   python3 "$HERE/full-lane-tool.py" verify-installed \
     --verified "$OUT/$verified_json" \
     --guest-dir "$OUT/$snap_dir" \
     --pacman-log "$OUT/$plog" \
     --before-pkgs "$OUT/$bpkgs" \
+    "$@" \
     >"$OUT/$out_log" 2>&1 || vi_rc=$?
   while IFS= read -r line; do
     log "$line"
@@ -896,7 +899,7 @@ case $mode in
     check_policy_repo_order 06-snap/policy.json "$START_DB" "$START_GUEST_TARGET" "$start_server"
     phase "starting repository configuration"
     verify_installed_set verified-start/verified.json 06-snap 06-pacman.log 05-before-pkgs.txt \
-      06-verify-installed.log
+      06-verify-installed.log --allow-legacy
 
     relogin
     shot 06-start-full

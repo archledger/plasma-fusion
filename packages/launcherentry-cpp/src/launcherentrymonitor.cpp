@@ -127,7 +127,11 @@ private:
             m_monitors.append(monitor);
         }
         if (!m_available) {
+            const bool prevAvailable = m_available;
             ensureRegistered();
+            if (m_available != prevAvailable) {
+                notifyMonitors();
+            }
         }
     }
 
@@ -557,6 +561,39 @@ void LauncherEntryMonitor::applyUpdate(const QString &sender, const QString &app
         return;
     }
 
+    // Parse recognized properties before allocating a sender or app slot so unknown or malformed
+    // updates cannot exhaust the per-sender or global tracking bounds. Valid hidden values (e.g.
+    // count sent before count-visible) are retained so subsequent partial updates still work.
+    bool hasCount = false;
+    qint64 parsedCount = 0;
+    if (const auto it = properties.constFind(QStringLiteral("count")); it != properties.constEnd()) {
+        hasCount = parseCount(it.value(), parsedCount);
+    }
+    bool hasCountVisible = false;
+    bool parsedCountVisible = false;
+    if (const auto it = properties.constFind(QStringLiteral("count-visible")); it != properties.constEnd()) {
+        hasCountVisible = parseBool(it.value(), parsedCountVisible);
+    }
+    bool hasProgress = false;
+    double parsedProgress = 0.0;
+    if (const auto it = properties.constFind(QStringLiteral("progress")); it != properties.constEnd()) {
+        hasProgress = parseProgress(it.value(), parsedProgress);
+    }
+    bool hasProgressVisible = false;
+    bool parsedProgressVisible = false;
+    if (const auto it = properties.constFind(QStringLiteral("progress-visible")); it != properties.constEnd()) {
+        hasProgressVisible = parseBool(it.value(), parsedProgressVisible);
+    }
+    bool hasUrgent = false;
+    bool parsedUrgent = false;
+    if (const auto it = properties.constFind(QStringLiteral("urgent")); it != properties.constEnd()) {
+        hasUrgent = parseBool(it.value(), parsedUrgent);
+    }
+
+    if (!hasCount && !hasCountVisible && !hasProgress && !hasProgressVisible && !hasUrgent) {
+        return;
+    }
+
     auto senderIt = m_senderEntries.find(sender);
     const bool newSender = (senderIt == m_senderEntries.end());
     if (newSender) {
@@ -597,39 +634,24 @@ void LauncherEntryMonitor::applyUpdate(const QString &sender, const QString &app
     }
 
     EntryState &state = appIt.value();
-    if (const auto it = properties.constFind(QStringLiteral("count")); it != properties.constEnd()) {
-        qint64 parsed = 0;
-        if (parseCount(it.value(), parsed)) {
-            state.count = parsed;
-            state.countSeq = ++m_seq;
-        }
+    if (hasCount) {
+        state.count = parsedCount;
+        state.countSeq = ++m_seq;
     }
-    if (const auto it = properties.constFind(QStringLiteral("count-visible")); it != properties.constEnd()) {
-        bool parsed = false;
-        if (parseBool(it.value(), parsed)) {
-            state.countVisible = parsed;
-            state.countSeq = ++m_seq;
-        }
+    if (hasCountVisible) {
+        state.countVisible = parsedCountVisible;
+        state.countSeq = ++m_seq;
     }
-    if (const auto it = properties.constFind(QStringLiteral("progress")); it != properties.constEnd()) {
-        double parsed = 0.0;
-        if (parseProgress(it.value(), parsed)) {
-            state.progress = parsed;
-            state.progressSeq = ++m_seq;
-        }
+    if (hasProgress) {
+        state.progress = parsedProgress;
+        state.progressSeq = ++m_seq;
     }
-    if (const auto it = properties.constFind(QStringLiteral("progress-visible")); it != properties.constEnd()) {
-        bool parsed = false;
-        if (parseBool(it.value(), parsed)) {
-            state.progressVisible = parsed;
-            state.progressSeq = ++m_seq;
-        }
+    if (hasProgressVisible) {
+        state.progressVisible = parsedProgressVisible;
+        state.progressSeq = ++m_seq;
     }
-    if (const auto it = properties.constFind(QStringLiteral("urgent")); it != properties.constEnd()) {
-        bool parsed = false;
-        if (parseBool(it.value(), parsed)) {
-            state.urgent = parsed;
-        }
+    if (hasUrgent) {
+        state.urgent = parsedUrgent;
     }
 
     if (recomputeAppEntry(appId)) {

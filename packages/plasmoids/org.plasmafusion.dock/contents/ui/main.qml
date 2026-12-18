@@ -958,8 +958,10 @@ PlasmoidItem {
         case "add-desktop": if (item && launcherPath(row) !== "") addToDesktop(launcherPath(row)); break;
         case "badge": if (item) {
             const next = Object.assign({}, launcherEntries);
-            next[item.iconName] = { count: parseInt(parts[2] || "0"), countVisible: parseInt(parts[2] || "0") > 0,
-                                    progress: parseFloat(parts[3] || "-1"), progressVisible: parseFloat(parts[3] || "-1") >= 0, urgent: false };
+            const rawId = String(item.model.AppId ?? "");
+            const key = rawId !== "" && Object.prototype.hasOwnProperty.call(liveLauncherEntries, rawId) ? rawId : item.iconName;
+            next[key] = { count: parseInt(parts[2] || "0"), countVisible: parseInt(parts[2] || "0") > 0,
+                          progress: parseFloat(parts[3] || "-1"), progressVisible: parseFloat(parts[3] || "-1") >= 0, urgent: false };
             launcherEntries = next;
         } break;
         case "configure": {
@@ -2445,7 +2447,7 @@ PlasmoidItem {
                 wideIndicators: root.wideIndicators
                 pulseCycles: root.pulseCycles
                 gap: root.gap
-                entry: root.dockEntries[taskItem.iconName] ?? null
+                entry: Jobs.entryFor(root.dockEntries, taskItem.model.AppId)
                 // (read again when apps are installed or removed: libtaskmanager then re-sends
                 // every launcher's AppId, KSycoca's databaseChanged, and the delegate's AppId
                 // notifies)

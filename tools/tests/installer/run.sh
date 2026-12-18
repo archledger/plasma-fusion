@@ -1801,6 +1801,70 @@ EOF
     bash -c 'grep -qE "^unshare .* /usr/bin/gcc .*/in/ns-chroot\.c" <<<"$0"' "$LOG"
   expect "  passing all hardening flags to chroot unshare gcc for ns-chroot.c" has_hardening_flags "$LOG"
 
+  # An older installed 7-package arch-full-restore.c (lacking plasma-fusion-launcherentry) must
+  # not be compiled for the expanded 8-package set; install.sh must fetch and compile the
+  # authenticated release-matched arch-full-restore.c instead, and refuse before stopping Plasma
+  # if no compatible helper exists.
+  _rel_restore=$BASE/rel-arch-restore-helper
+  rm -rf "$_rel_restore" && mkdir -p "$_rel_restore"
+  cat >"$_rel_restore/arch-full-restore.c" <<'EOF'
+static const char *pkgs[] = {
+  "plasma-fusion", "plasma-fusion-decoration", "plasma-fusion-settings",
+  "plasma-fusion-navigation", "plasma-fusion-quicklook", "plasma-fusion-copytext",
+  "plasma-fusion-style", "plasma-fusion-launcherentry"
+};
+int main(void) { return 0; }
+EOF
+  (cd "$_rel_restore" && sha256sum arch-full-restore.c >SHA256SUMS)
+  gpg --batch --yes --armor --local-user "$TEST_FP" --detach-sign -o "$_rel_restore/SHA256SUMS.asc" "$_rel_restore/SHA256SUMS"
+  mkdir -p "$CASE/root/usr/share/plasma-fusion/tools/system"
+  cat >"$CASE/root/usr/share/plasma-fusion/tools/system/arch-full-restore.c" <<'EOF'
+static const char *pkgs[] = {
+  "plasma-fusion", "plasma-fusion-decoration", "plasma-fusion-settings",
+  "plasma-fusion-navigation", "plasma-fusion-quicklook", "plasma-fusion-copytext",
+  "plasma-fusion-style"
+};
+int main(void) { return 0; }
+EOF
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    RELEASE="$_rel_restore" EXTRA_ENV="FAKE_GCC_RC=1" \
+    run "$sh" $AUR gcc -- uninstall --package-only --yes
+  expect "old installed 7-pkg arch-full-restore.c is skipped for release-matched helper" \
+    bash -c '! grep -qF "/usr/share/plasma-fusion/tools/system/arch-full-restore.c" <<<"$0" && grep -qE "^gcc .*arch-full-restore\.c" <<<"$0"' "$LOG"
+
+  cp "$_rel_restore/arch-full-restore.c" "$CASE/root/usr/share/plasma-fusion/tools/system/arch-full-restore.c"
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    EXTRA_ENV="FAKE_GCC_RC=1" \
+    run "$sh" $AUR gcc -- uninstall --package-only --yes
+  expect "compatible installed 8-pkg arch-full-restore.c is reused locally" \
+    bash -c 'grep -qE "^gcc .*/usr/share/plasma-fusion/tools/system/arch-full-restore\.c" <<<"$0"' "$LOG"
+
+  _rel_stale=$BASE/rel-arch-restore-stale
+  rm -rf "$_rel_stale" && mkdir -p "$_rel_stale"
+  cat >"$_rel_stale/arch-full-restore.c" <<'EOF'
+static const char *pkgs[] = {
+  "plasma-fusion", "plasma-fusion-decoration", "plasma-fusion-settings",
+  "plasma-fusion-navigation", "plasma-fusion-quicklook", "plasma-fusion-copytext",
+  "plasma-fusion-style"
+};
+int main(void) { return 0; }
+EOF
+  (cd "$_rel_stale" && sha256sum arch-full-restore.c >SHA256SUMS)
+  gpg --batch --yes --armor --local-user "$TEST_FP" --detach-sign -o "$_rel_stale/SHA256SUMS.asc" "$_rel_stale/SHA256SUMS"
+  cp "$_rel_stale/arch-full-restore.c" "$CASE/root/usr/share/plasma-fusion/tools/system/arch-full-restore.c"
+  plant_arch_conf plasma-fusion-full
+  plant_arch_rec plasma-fusion-full "$TEST_FP"
+  SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL2 \
+    RELEASE="$_rel_stale" EXTRA_ENV="FAKE_ACTIVE_DMS=sddm.service" \
+    run "$sh" $AUR gcc systemctl -- uninstall --package-only --yes
+  expect "incompatible release arch-full-restore.c aborts before stopping Plasma" \
+    bash -c '[ "$1" = 1 ] && ! grep -q "^systemctl stop" <<<"$0"' "$LOG" "$RC"
+  rm -rf "$CASE/root/usr/share/plasma-fusion/tools/system/arch-full-restore.c" "$_rel_restore" "$_rel_stale"
+
   rm -rf "$CASE/aur-cache-test" "$CASE/dummy-restore.c"
 
   # Stage 2 security: --full-restore authenticates PKGBUILD from the GPG-signed release tarball

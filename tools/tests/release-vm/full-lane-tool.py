@@ -39,16 +39,18 @@ DEFAULT_LIVE_SERVER = (
 KWIN_REPO = "archledger/kwin"
 PF_REPO = "archledger/plasma-fusion"
 
-PARTS = (
+LEGACY_PARTS = (
     "decoration",
     "settings",
     "navigation",
     "quicklook",
     "copytext",
     "style",
-    "launcherentry",
 )
+PARTS = (*LEGACY_PARTS, "launcherentry")
+LEGACY_SEVEN = ("plasma-fusion", *(f"plasma-fusion-{part}" for part in LEGACY_PARTS))
 SEVEN = ("plasma-fusion", *(f"plasma-fusion-{part}" for part in PARTS))
+LEGACY_SET_NAMES = ("kwin-fusion", *LEGACY_SEVEN, "plasma-fusion-full")
 SET_NAMES = ("kwin-fusion", *SEVEN, "plasma-fusion-full")
 COMPILED_SET_NAMES = ("kwin-fusion", *(f"plasma-fusion-{part}" for part in PARTS))
 
@@ -515,11 +517,16 @@ def _parse_pins(value: object) -> dict:
     return p
 
 
-def _parse_records(value: object) -> dict[str, dict[str, str]]:
+def _parse_records(value: object, *, allow_legacy: bool = False) -> dict[str, dict[str, str]]:
     if not isinstance(value, dict):
         _fail("records", "not a map of parts to their records")
-    missing = [part for part in PARTS if part not in value]
-    others = [part for part in value if part not in PARTS]
+    expected_parts = (
+        LEGACY_PARTS
+        if allow_legacy and "launcherentry" not in value
+        else PARTS
+    )
+    missing = [part for part in expected_parts if part not in value]
+    others = [part for part in value if part not in expected_parts]
     if missing or others:
         _fail("records", f"missing {missing}, not parts {others}")
     for part, record in value.items():
@@ -531,7 +538,9 @@ def _parse_records(value: object) -> dict[str, dict[str, str]]:
     return value
 
 
-def _parse_packages(value: object, r: int) -> list[Package]:
+def _parse_packages(
+    value: object, r: int, *, expected_names: tuple[str, ...] = SET_NAMES
+) -> list[Package]:
     if not isinstance(value, list):
         _fail("packages", "not a list")
     assert isinstance(value, list)
@@ -552,8 +561,8 @@ def _parse_packages(value: object, r: int) -> list[Package]:
         out.append(Package(**p))
     names = [p.name for p in out]
     twice = sorted({n for n in names if names.count(n) > 1})
-    missing = [n for n in SET_NAMES if n not in names]
-    others = [n for n in names if n not in SET_NAMES]
+    missing = [n for n in expected_names if n not in names]
+    others = [n for n in names if n not in expected_names]
     if twice or missing or others:
         _fail(
             "packages",
@@ -588,7 +597,7 @@ def _parse_approval(value: object) -> list[Approval]:
     return out
 
 
-def load_manifest(text: str) -> Manifest:
+def load_manifest(text: str, *, allow_legacy: bool = False) -> Manifest:
     """Validate and decode a schema-1 set.json manifest."""
     d = _keys(load_json_strict(text, "set.json"), MANIFEST_KEYS, "")
     if type(d["schema"]) is not int or d["schema"] != 1:
@@ -629,10 +638,11 @@ def load_manifest(text: str) -> Manifest:
             f"missing {sorted(pinned - set(built_against))}, "
             f"unexpected {sorted(set(built_against) - pinned)}",
         )
-    records = _parse_records(d["records"])
+    records = _parse_records(d["records"], allow_legacy=allow_legacy)
     linked = _versions(d["linked"], "linked")
     image = _match(d["image"], _IMAGE, "image", "an image digest")
-    packages = _parse_packages(d["packages"], r)
+    expected_names = SET_NAMES if "launcherentry" in records else LEGACY_SET_NAMES
+    packages = _parse_packages(d["packages"], r, expected_names=expected_names)
     run_url = _match(d["run_url"], _RUN_URL, "run_url", "a GitHub Actions run URL")
     built_at = _time(d["built_at"], "built_at")
     approval = _parse_approval(d["approval"])
@@ -995,6 +1005,16 @@ def verify_db_matches_manifest(
             )
 
 
+def _manifest_set_names(manifest: Manifest) -> tuple[str, ...]:
+    return tuple(p.name for p in manifest.packages)
+
+
+def _manifest_pf_names(manifest: Manifest) -> tuple[str, ...]:
+    return tuple(
+        p.name for p in manifest.packages if p.name not in ("kwin-fusion", "plasma-fusion-full")
+    )
+
+
 def _check_manifest_tags(manifest: Manifest) -> None:
     packages = {p.name: p for p in manifest.packages}
     kwin_tag = manifest.sources.kwin.tag
@@ -1014,7 +1034,7 @@ def _check_manifest_tags(manifest: Manifest) -> None:
     if not pf_tag.startswith("v"):
         raise VerificationError(f"sources.plasma_fusion.tag {pf_tag!r} must start with v")
     want_pf = f"{pf_tag[1:]}-{manifest.set}"
-    for name in SEVEN:
+    for name in _manifest_pf_names(manifest):
         if packages[name].version != want_pf:
             raise VerificationError(
                 f"{name} version {packages[name].version} does not match tag {pf_tag} "
@@ -1225,7 +1245,7 @@ def cmd_verify_candidate(args: argparse.Namespace) -> int:
                 r,
             )
             set_text = downloaded[f"set-{r}.json"].decode("utf-8")
-            manifest = load_manifest(set_text)
+            manifest = load_manifest(set_text, allow_legacy=getattr(args, "allow_legacy", False))
             if manifest.set != r:
                 raise VerificationError(f"set-{r}.json describes set {manifest.set}, not {r}")
             if manifest.signing != "repo":
@@ -1312,7 +1332,7 @@ def cmd_verify_live(args: argparse.Namespace) -> int:
             )
             entries = database_entries(out_dir / f"{args.db}.db")
             set_text = downloaded["set.json"].decode("utf-8")
-            manifest = load_manifest(set_text)
+            manifest = load_manifest(set_text, allow_legacy=getattr(args, "allow_legacy", False))
             if manifest.signing != "repo":
                 raise VerificationError(
                     f"live set {manifest.set} signing is {manifest.signing!r}, expected 'repo'"
@@ -1458,8 +1478,9 @@ def _parse_pacman_log(
     if incomplete_carrying:
         return False, f"incomplete/aborted pacman transaction carrying {incomplete_carrying}"
     set_txs = [tx for tx in complete_txs if any(p in expected_pkgs for p in tx)]
+    n_expected = len(expected_pkgs)
     if len(set_txs) != 1:
-        return False, f"expected 1 transaction for the 9-package set, found {len(set_txs)}"
+        return False, f"expected 1 transaction for the {n_expected}-package set, found {len(set_txs)}"
     tx = set_txs[0]
     mismatches = [
         f"{name} (got {tx.get(name)!r}, want {ver!r})"
@@ -1468,10 +1489,10 @@ def _parse_pacman_log(
     ]
     if mismatches:
         return False, (
-            f"transaction did not install/upgrade all {len(SET_NAMES)} packages: "
+            f"transaction did not install/upgrade all {n_expected} packages: "
             f"{', '.join(mismatches)}"
         )
-    return True, f"single pacman transaction installed/upgraded all {len(SET_NAMES)} packages"
+    return True, f"single pacman transaction installed/upgraded all {n_expected} packages"
 
 
 def _check_xdata_binding(xdata_text: str, manifest: Manifest) -> tuple[bool, str, bool]:
@@ -1481,9 +1502,10 @@ def _check_xdata_binding(xdata_text: str, manifest: Manifest) -> tuple[bool, str
         raise VerificationError("xdata.json is not a JSON object")
     r = manifest.set
     sources = manifest.sources
+    set_names = _manifest_set_names(manifest)
     bad_xdata: list[str] = []
     set_mismatch = False
-    for pkg_name in SET_NAMES:
+    for pkg_name in set_names:
         entries = xdata.get(pkg_name)
         if not isinstance(entries, list) or not all(isinstance(x, str) for x in entries):
             bad_xdata.append(f"{pkg_name}: missing/invalid %XDATA%")
@@ -1506,7 +1528,7 @@ def _check_xdata_binding(xdata_text: str, manifest: Manifest) -> tuple[bool, str
             if vals != [f"{key}={want_val}"]:
                 bad_xdata.append(f"{pkg_name}: {key}={vals!r} != {want_val!r}")
     detail = (
-        f"all {len(SET_NAMES)} packages bind set={r}" if not bad_xdata else "; ".join(bad_xdata)
+        f"all {len(set_names)} packages bind set={r}" if not bad_xdata else "; ".join(bad_xdata)
     )
     return not bad_xdata, detail, set_mismatch
 
@@ -1551,15 +1573,16 @@ def _parse_qi_blocks(
             return {}, False, f"duplicate entry for {pkg_name}", True
         qi_by_name[pkg_name] = block
 
-    missing_qi = [n for n in SET_NAMES if n not in qi_by_name]
+    expected_names = tuple(expected_pkgs)
+    missing_qi = [n for n in expected_names if n not in qi_by_name]
     wrong_ver_qi = [
         f"{n}: {qi_by_name[n].get('Version')!r}"
-        for n in SET_NAMES
+        for n in expected_names
         if n in qi_by_name and qi_by_name[n].get("Version") != expected_pkgs[n]
     ]
     if missing_qi or wrong_ver_qi:
         return qi_by_name, False, f"missing {missing_qi}, wrong version {wrong_ver_qi}", False
-    return qi_by_name, True, f"all {len(SET_NAMES)} packages present", False
+    return qi_by_name, True, f"all {len(expected_names)} packages present", False
 
 
 def _check_qt_pins(
@@ -1584,7 +1607,7 @@ def _check_qt_pins(
 
     pinned_mods: dict[str, str] = {}
     want_qt_base = built_against["qt6-base"]
-    for pkg_name in SET_NAMES:
+    for pkg_name in _manifest_set_names(manifest):
         block = qi_by_name.get(pkg_name)
         if not block:
             continue
@@ -1746,7 +1769,10 @@ def cmd_verify_installed(args: argparse.Namespace) -> int:
         manifest_raw = verified.get("manifest")
         if not isinstance(manifest_raw, dict):
             raise VerificationError("verified.json lacks manifest object")
-        manifest = load_manifest(json.dumps(manifest_raw))
+        manifest = load_manifest(
+            json.dumps(manifest_raw),
+            allow_legacy=getattr(args, "allow_legacy", False),
+        )
         expected_db = str(verified["db"])
         expected_server = str(verified["server"])
         expected_kwin_ver = str(verified["kwin_version"])
@@ -1798,7 +1824,7 @@ def cmd_verify_installed(args: argparse.Namespace) -> int:
                 and n != "plasma-fusion-debug"
             ]
             ok = bool(installed_pkgs) and not bad_pkgs and not stray_pf
-            detail = f"9 set packages at set {r}"
+            detail = f"{len(expected_pkgs)} set packages at set {r}"
             if not ok:
                 detail = "; ".join(
                     p for p in (
@@ -2097,6 +2123,7 @@ def build_parser() -> argparse.ArgumentParser:
     vc.add_argument("--key-file", type=Path, default=None)
     vc.add_argument("--key-fp", default=None)
     vc.add_argument("--allow-local-url", action="store_true")
+    vc.add_argument("--allow-legacy", action="store_true")
     vc.add_argument("--out", required=True)
     vc.set_defaults(func=cmd_verify_candidate)
 
@@ -2109,6 +2136,7 @@ def build_parser() -> argparse.ArgumentParser:
     vl.add_argument("--key-file", type=Path, default=None)
     vl.add_argument("--key-fp", default=None)
     vl.add_argument("--allow-local-url", action="store_true")
+    vl.add_argument("--allow-legacy", action="store_true")
     vl.add_argument("--out", required=True)
     vl.set_defaults(func=cmd_verify_live)
 
@@ -2117,6 +2145,7 @@ def build_parser() -> argparse.ArgumentParser:
     vi.add_argument("--guest-dir", required=True)
     vi.add_argument("--pacman-log", default=None)
     vi.add_argument("--before-pkgs", default=None)
+    vi.add_argument("--allow-legacy", action="store_true")
     vi.set_defaults(func=cmd_verify_installed)
 
     cf = sub.add_parser("check-fedora-commits", help="Cross-check Fedora RPM versions on GitHub")
