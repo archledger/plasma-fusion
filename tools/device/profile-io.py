@@ -4639,19 +4639,25 @@ def _apply_shell_settings_from_profile(valid, online=False, power_critical=False
                 f"var val = {val_js};\n"
                 r"""
 var ps = panels();
+var updated = 0;
 for (var i = 0; i < ps.length; ++i) {
     var ws = ps[i].widgets("org.plasmafusion.livechips");
     for (var j = 0; j < ws.length; ++j) {
         ws[j].currentConfigGroup = ["General"];
         ws[j].writeConfig("alwaysShowIsland", val);
+        updated += 1;
     }
 }
-print(1);
+print(updated);
 """
             )
             ok_lc, out_lc = plasmashell_eval(script)
             if not ok_lc:
+                skipped += 1
                 notes.append(f"alwaysShowIsland could not be applied to running panels: {out_lc}")
+            elif parse_int(out_lc, 0) < 1:
+                skipped += 1
+                notes.append("alwaysShowIsland skipped: no Live Chips widget on running panels")
         if has_global_menu:
             want_menu = bool(valid["globalMenu"])
             ok, out = plasmashell_eval(_GLOBAL_MENU_SCRIPT % ("true" if want_menu else "false"))
@@ -4801,6 +4807,7 @@ print(1);
     resized_dock_panels = set()
     updated_topbar_panels = set()
     updated_opacity_panels = set()
+    matched_livechips = 0
     for (group, key), val in list(cfg.items()):
         if key != "plugin":
             continue
@@ -4888,6 +4895,7 @@ print(1);
             for lk, lv in launcher_keys.items():
                 config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, lk, "true" if lv else "false", val_type="bool")
         elif val == "org.plasmafusion.livechips" and has_livechips:
+            matched_livechips += 1
             config_write(
                 "plasma-org.kde.plasma.desktop-appletsrc",
                 groups,
@@ -4895,6 +4903,9 @@ print(1);
                 "true" if valid["alwaysShowIsland"] else "false",
                 val_type="bool",
             )
+    if has_livechips and matched_livechips == 0:
+        skipped += 1
+        notes.append("alwaysShowIsland skipped: no Live Chips widget in panel configuration")
     if qs_updates:
         _write_appletsrc_quicksettings(qs_updates)
     return skipped, notes

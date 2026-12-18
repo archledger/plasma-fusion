@@ -50,6 +50,8 @@ class FakeSystem:
         }
         self.script_loaded = False
         self.simulate_script_load_failure = False
+        self.delayed_script_probes = 0
+        self._pending_script_loaded = None
         self.reconfigure_count = 0
         self.desktops = [
             [0, "uuid-work", "Work"],
@@ -70,6 +72,7 @@ class FakeSystem:
         groups = []
         key = ""
         delete = False
+        default_val = None
         positional = []
         i = 0
         while i < len(args):
@@ -86,6 +89,7 @@ class FakeSystem:
             elif a == "--type":
                 i += 2
             elif a == "--default":
+                default_val = args[i + 1]
                 i += 2
             elif a == "--delete":
                 delete = True
@@ -98,7 +102,7 @@ class FakeSystem:
                 i += 1
         if not groups:
             groups = ["KDE"]
-        return file_name, tuple(groups), key, delete, positional
+        return file_name, tuple(groups), key, delete, default_val, positional
 
     def run(self, argv, timeout=5.0):
         self.calls.append(list(argv))
@@ -107,12 +111,16 @@ class FakeSystem:
 
         prog = os.path.basename(argv[0])
         if prog == "kreadconfig6":
-            f, g, k, _, _ = self._parse_kconfig_args(argv[1:])
+            f, g, k, _, default_val, _ = self._parse_kconfig_args(argv[1:])
             val = self.kconfig.get((f, g, k))
-            return subprocess.CompletedProcess(argv, 0, "" if val is None else f"{val}\n", "")
+            if val is None:
+                out = "" if default_val is None else f"{default_val}\n"
+            else:
+                out = f"{val}\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
 
         if prog == "plasma-fusion-config-write":
-            f, g, k, delete, pos = self._parse_kconfig_args(argv[1:])
+            f, g, k, delete, _, pos = self._parse_kconfig_args(argv[1:])
             if delete:
                 self.kconfig[(f, g, k)] = None
             else:
@@ -146,6 +154,12 @@ class FakeSystem:
                 return subprocess.CompletedProcess(argv, 0, f's "{self.plasma_desktop_count}\\n"\n', "")
             if dest == "org.kde.KWin" and path == "/Scripting":
                 if member == "isScriptLoaded":
+                    if self._pending_script_loaded is not None:
+                        if self.delayed_script_probes > 0:
+                            self.delayed_script_probes -= 1
+                        else:
+                            self.script_loaded = self._pending_script_loaded
+                            self._pending_script_loaded = None
                     val = "true" if self.script_loaded else "false"
                     return subprocess.CompletedProcess(argv, 0, f"b {val}\n", "")
                 if member == "loadDeclarativeScript":
@@ -163,7 +177,11 @@ class FakeSystem:
             if dest == "org.kde.KWin" and path == "/KWin" and member == "reconfigure":
                 self.reconfigure_count += 1
                 enabled = self.kconfig.get(("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")) == "true"
-                self.script_loaded = (not self.simulate_script_load_failure) and enabled
+                target = (not self.simulate_script_load_failure) and enabled
+                if self.delayed_script_probes > 0:
+                    self._pending_script_loaded = target
+                else:
+                    self.script_loaded = target
                 return subprocess.CompletedProcess(argv, 0, "", "")
             if dest == "org.kde.KWin" and path == "/VirtualDesktopManager":
                 if member == "createDesktop":
@@ -568,6 +586,114 @@ class PresentationHelperTests(unittest.TestCase):
             any("plasmafusion-presentation" in w for w in ent["warnings"]),
             f"expected warning when KWin script fails to load, got {ent['warnings']!r}",
         )
+
+    def test_async_kwin_reconfigure_polls_until_script_transitions(self):
+        # Mirror live KWin 6.8.4 (~200 ms async reconfigureTimer): first 2 probes see stale state.
+        self.fake.delayed_script_probes = 2
+        code, ent = self._run_cli(["enter"])
+        self.assertEqual(code, 0)
+        self.assertTrue(ent["kwinScriptLoaded"], "enter must poll until KWin script loads")
+        self.assertEqual(ent["warnings"], [], "delayed async reconfigure must not emit spurious warning")
+
+        self.fake.delayed_script_probes = 2
+        code_ex, ex = self._run_cli(["exit"])
+        self.assertEqual(code_ex, 0)
+        self.assertFalse(ex["kwinScriptLoaded"], "exit must poll until KWin script unloads")
+        self.assertEqual(ex["warnings"], [])
+
+    def test_kread_failure_aborts_before_mutating_and_status_warns_if_unloaded(self):
+        orig_run = self.fake.run
+        self.fake.kconfig[("plasmanotifyrc", ("Notifications",), "CriticalInDndMode")] = "true"
+
+        def fail_kread(argv, timeout=5.0):
+            if os.path.basename(argv[0]) == "kreadconfig6":
+                return subprocess.CompletedProcess(argv, 127, "", "kreadconfig6 not found")
+            return orig_run(argv, timeout=timeout)
+
+        self.fake.run = fail_kread
+        code, err = self._run_cli(["enter"])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(err.get("error"), "kread_failed")
+        self.assertEqual(self.fake.kconfig[("plasmanotifyrc", ("Notifications",), "CriticalInDndMode")], "true")
+
+        # Restore kread, enter cleanly, then simulate login gate unloading script while state stays active.
+        self.fake.run = orig_run
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        self.fake.script_loaded = False
+        code_st, st = self._run_cli(["status"])
+        self.assertEqual(code_st, 0)
+        self.assertTrue(st["active"])
+        self.assertFalse(st["kwinScriptLoaded"])
+        self.assertTrue(any("plasmafusion-presentation" in w for w in st["warnings"]))
+
+    def test_update_apps_empty_list_and_flock_serialization(self):
+        import fcntl
+        import threading
+
+        # update-apps writes empty list cleanly without activating Presentation mode.
+        code, upd = self._run_cli(["update-apps", "--excluded-apps", ""])
+        self.assertEqual(code, 0)
+        self.assertFalse(upd["active"])
+        self.assertEqual(upd["excludedApps"], "", "explicit empty ExcludedApps must not snap back to default")
+        self.assertEqual(self.fake.kconfig[("kwinrc", ("Script-plasmafusion-presentation",), "ExcludedApps")], "")
+
+        # Status also preserves explicit empty ExcludedApps.
+        code_st, st = self._run_cli(["status"])
+        self.assertEqual(code_st, 0)
+        self.assertEqual(st["excludedApps"], "")
+
+        # Partial activation failure (e.g. plasmashell unavailable) retries on next enter.
+        orig_run = self.fake.run
+
+        def fail_icons(argv, timeout=5.0):
+            if "evaluateScript" in argv:
+                return subprocess.CompletedProcess(argv, 1, "", "plasmashell unavailable")
+            return orig_run(argv, timeout=timeout)
+
+        self.fake.run = fail_icons
+        code_p, ent_p = self._run_cli(["enter"])
+        self.assertEqual(code_p, 0)
+        self.assertTrue(ent_p.get("partial"))
+        self.assertIn("hideIcons", ent_p.get("failedEnterSteps", []))
+        self.assertFalse(self.fake.desktop_icons_hidden)
+
+        self.fake.run = orig_run
+        code_r, ent_r = self._run_cli(["enter"])
+        self.assertEqual(code_r, 0)
+        self.assertFalse(ent_r.get("partial", False))
+        self.assertTrue(self.fake.desktop_icons_hidden, "subsequent enter must retry failed hideIcons step")
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+
+        # Process-wide flock serializes overlapping mutations and refuses symlink locks.
+        lock_path = self.cfg_dir / "plasmafusion-presentation.lock"
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        result_box = []
+
+        def run_enter():
+            result_box.append(self._run_cli(["enter"]))
+
+        th = threading.Thread(target=run_enter)
+        th.start()
+        import time as _time
+        _time.sleep(0.1)
+        self.assertTrue(th.is_alive(), "enter must block while presentation lock is held")
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+        th.join(timeout=5.0)
+        self.assertFalse(th.is_alive())
+        self.assertEqual(result_box[0][0], 0)
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+
+        # Symlink lock file refused cleanly.
+        lock_path.unlink()
+        decoy = Path(self.tmp.name) / "decoy.lock"
+        decoy.write_text("", encoding="utf-8")
+        lock_path.symlink_to(decoy)
+        code_sym, err_sym = self._run_cli(["enter"])
+        self.assertNotEqual(code_sym, 0)
+        self.assertEqual(err_sym.get("error"), "symlink_refused")
+        lock_path.unlink()
 
     def test_cli_help_entrypoint(self):
         res = subprocess.run(

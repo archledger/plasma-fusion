@@ -405,9 +405,26 @@ def cmd_enable(config_home: str, config_path: str, *, no_restart: bool, dry_run:
     disconnected = disconnect_camera_links(links)
     if no_restart:
         restarted = False
-        note = "WirePlumber restart skipped (--no-restart)."
+        pending_restart = True
+        note = "WirePlumber restart skipped (--no-restart); policy applies after WirePlumber restarts."
     else:
         restarted, note = restart_wireplumber()
+        pending_restart = False
+        if not restarted:
+            # Do not report an active camera block if running WirePlumber did not load the new
+            # drop-in. Roll back a newly written file so disk state matches the running service.
+            if changed:
+                rb_fd = _open_dropin_dir(config_home, create=False)
+                if rb_fd is not None:
+                    try:
+                        rb_exists, rb_managed = _inspect_config_file(rb_fd)
+                        if rb_exists and rb_managed:
+                            os.unlink(CONFIG_FILENAME, dir_fd=rb_fd)
+                    except OSError:
+                        pass
+                    finally:
+                        os.close(rb_fd)
+            raise KillSwitchError("restart_failed", f"WirePlumber restart failed; camera block not applied ({note})")
     remaining_links, _ = query_camera_links() if not no_restart and restarted else (links[disconnected:], True)
     return {
         "status": "ok",
@@ -418,6 +435,7 @@ def cmd_enable(config_home: str, config_path: str, *, no_restart: bool, dry_run:
         "disconnectedLinks": disconnected,
         "activeCameraLinks": len(remaining_links),
         "restarted": restarted,
+        "pendingRestart": pending_restart,
         "dryRun": False,
         "note": note,
     }
@@ -453,14 +471,31 @@ def cmd_disable(config_home: str, config_path: str, *, no_restart: bool, dry_run
             "note": "Dry run: no files removed or services restarted.",
         }
 
+    pending_restart = False
     if not exists:
         restarted = False
         note = "Camera kill switch was already inactive."
     elif no_restart:
         restarted = False
-        note = "WirePlumber restart skipped (--no-restart)."
+        pending_restart = True
+        note = "WirePlumber restart skipped (--no-restart); policy applies after WirePlumber restarts."
     else:
         restarted, note = restart_wireplumber()
+        if not restarted:
+            # Restore the managed drop-in so disk state reflects that running WirePlumber still
+            # holds the block and a subsequent disable call retries the restart cleanly.
+            rb_fd = _open_dropin_dir(config_home, create=True)
+            if rb_fd is not None:
+                try:
+                    _write_config_atomic(rb_fd, DROPIN_CONTENT)
+                except (KillSwitchError, OSError):
+                    pass
+                finally:
+                    os.close(rb_fd)
+            raise KillSwitchError(
+                "restart_failed",
+                f"WirePlumber restart failed; camera block remains active until retry ({note})",
+            )
 
     links, _ = query_camera_links()
     return {
@@ -471,6 +506,7 @@ def cmd_disable(config_home: str, config_path: str, *, no_restart: bool, dry_run
         "changed": exists,
         "activeCameraLinks": len(links),
         "restarted": restarted,
+        "pendingRestart": pending_restart,
         "dryRun": False,
         "note": note,
     }

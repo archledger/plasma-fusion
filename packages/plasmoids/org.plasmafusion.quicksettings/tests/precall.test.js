@@ -34,6 +34,11 @@ const {
     resolveSelectedCamera,
     shouldLoadCameraPreview,
     nextPreviewWanted,
+    getSharedCameraState,
+    subscribeCameraState,
+    unsubscribeCameraState,
+    publishCameraState,
+    resetSharedCameraState,
 } = globalThis;
 
 // 1. Helper metadata and 5-path HELPER_DIRS lookup order (matching tools/device/fusion-config.sh).
@@ -204,5 +209,24 @@ assert.strictEqual(nextPreviewWanted(false, true, false), false);
 // 8. Board camera icon paths present.
 assert.ok(typeof CAMERA_ICON === "string" && CAMERA_ICON.length > 0);
 assert.ok(typeof CAMERA_OFF_ICON === "string" && CAMERA_OFF_ICON.includes(CAMERA_ICON));
+
+// 9. Shared multi-bar camera state pub/sub.
+{
+    resetSharedCameraState();
+    assert.strictEqual(getSharedCameraState(), null);
+    const seen = [];
+    const cb = (st) => seen.push(st);
+    subscribeCameraState(cb);
+    publishCameraState({ loaded: true, helperAvailable: true, cameraKilled: true, activeCameraLinks: 2, cameraNote: "ok" });
+    assert.strictEqual(seen.length, 1);
+    assert.strictEqual(seen[0].cameraKilled, true);
+    assert.strictEqual(seen[0].activeCameraLinks, 2);
+    assert.strictEqual(getSharedCameraState().loaded, true);
+    unsubscribeCameraState(cb);
+    publishCameraState({ loaded: true, helperAvailable: true, cameraKilled: false, activeCameraLinks: 0, cameraNote: "" });
+    assert.strictEqual(seen.length, 1, "unsubscribed listener is not called again");
+    assert.strictEqual(getSharedCameraState().cameraKilled, false);
+    resetSharedCameraState();
+}
 
 console.log("precall.test.js: all checks passed");

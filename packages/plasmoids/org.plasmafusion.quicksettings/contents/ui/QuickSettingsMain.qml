@@ -1309,13 +1309,13 @@ ColumnLayout {
             available: !page.backend.presentation || (page.backend.presentation.available && !page.backend.presentation.busy)
             hasDetails: true
             detailsText: i18nc("@action:button", "Show presentation privacy options")
-            toolTip: checked
-                ? i18nc("@info:tooltip", "Click to exit Presentation Privacy Curtain")
-                : i18nc("@info:tooltip", "Click to silence alerts, hide desktop icons, and exclude sensitive apps")
+            toolTip: (page.backend.presentation && page.backend.presentation.errorMessage)
+                ? page.backend.presentation.errorMessage
+                : (checked
+                    ? i18nc("@info:tooltip", "Click to exit Presentation Privacy Curtain")
+                    : i18nc("@info:tooltip", "Click to silence alerts, hide desktop icons, and exclude sensitive apps"))
             onToggled: {
-                if (typeof page.backend.togglePresentation === "function") {
-                    page.backend.togglePresentation();
-                } else {
+                if (typeof page.backend.togglePresentation !== "function" || !page.backend.togglePresentation()) {
                     page.openPage("presentation", presentationTile.mainButton);
                 }
             }
@@ -1353,7 +1353,7 @@ ColumnLayout {
             }
             iconPath: (page.backend.precall && (page.backend.precall.killSwitchActive || page.backend.precall.cameraKilled))
                 ? Icons.cameraOff : Icons.camera
-            checked: Boolean(page.backend.precall && (page.backend.precall.killSwitchActive || page.backend.precall.killSwitchPartial))
+            checked: Boolean(page.backend.precall && page.backend.precall.killSwitchActive)
             available: !page.backend.precall || !page.backend.precall.cameraBusy
             hasDetails: true
             detailsText: i18nc("@action:button", "Open pre-call mic and camera check")
@@ -1361,9 +1361,7 @@ ColumnLayout {
                 ? i18nc("@info:tooltip", "Click to re-enable microphone and camera, or use chevron for pre-call check")
                 : i18nc("@info:tooltip", "Click to mute all microphones and block PipeWire cameras, or use chevron for pre-call check")
             onToggled: {
-                if (typeof page.backend.toggleKillSwitch === "function") {
-                    page.backend.toggleKillSwitch();
-                } else {
+                if (typeof page.backend.toggleKillSwitch !== "function" || !page.backend.toggleKillSwitch()) {
                     page.openPage("precall", precallTile.mainButton);
                 }
             }

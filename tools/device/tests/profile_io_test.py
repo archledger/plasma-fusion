@@ -2685,6 +2685,48 @@ bash "{cli_bin}" import "{imp2}" --section settings
         self.assertIn("kglobalaccel invokeShortcut kwin Plasma Fusion: Tablet Window Mode", calls)
         self.assertIn("ensure-topbars: ok", calls)
 
+    def test_always_show_island_counts_skipped_when_no_livechips_or_eval_fails(self):
+        # Offline import with no org.plasmafusion.livechips applet increments skipped count.
+        cfg_dir = os.path.join(self.tmp, "config-no-lc")
+        os.makedirs(cfg_dir, exist_ok=True)
+        with open(os.path.join(cfg_dir, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write("[Containments][2][Applets][10]\nplugin=org.plasmafusion.quicksettings\n")
+        env = _base_env(self.tmp, self.pkg, bus_addr=None)
+        env["XDG_CONFIG_HOME"] = cfg_dir
+        prof = os.path.join(self.tmp, "only-island.json")
+        with open(prof, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"alwaysShowIsland": True}}, f)
+        cli_bin = os.path.join(self.pkg, "bin", "plasma-fusion")
+        res = subprocess.run(
+            ["bash", cli_bin, "import", prof, "--section", "settings"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+        self.assertIn("0 value(s) applied", res.stdout)
+        self.assertIn("no Live Chips widget", res.stdout)
+
+        # Online import when running panels contain no Live Chips widget also increments skipped count.
+        layout = {
+            "desktops": [{"id": 1, "type": "org.kde.plasma.folder", "config": {"General": {}}}],
+            "panels": [
+                {
+                    "id": 2,
+                    "location": "top",
+                    "height": 34,
+                    "hiding": "none",
+                    "widgets": [{"id": 10, "type": "org.plasmafusion.quicksettings", "config": {"General": {}}}],
+                }
+            ],
+        }
+        body = f'bash "{cli_bin}" import "{prof}" --section settings\n'
+        proc, _lp, _kp, _cp = self._run_on_private_bus(layout, {}, body)
+        self.assertEqual(proc.returncode, 0, proc.stdout + "\n" + proc.stderr)
+        self.assertIn("0 value(s) applied", proc.stdout)
+        self.assertIn("no Live Chips widget on running panels", proc.stdout)
+
 
 class WorkspaceSetsPortabilityTest(unittest.TestCase):
     def setUp(self):

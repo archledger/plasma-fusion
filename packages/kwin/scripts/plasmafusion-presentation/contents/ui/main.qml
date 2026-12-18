@@ -71,7 +71,7 @@ Item {
             return;
         }
         const onIdentity = function () {
-            root.handleWindow(w);
+            root.reconcileWindow(w);
         };
         let hooked = false;
         try {
@@ -137,6 +137,27 @@ Item {
         if (decision.exclude && Presentation.alive(w) && w.excludeFromCapture === false) {
             w.excludeFromCapture = true;
             owned[view.id] = true;
+        }
+    }
+
+    function reconcileWindow(w) {
+        if (going || !Presentation.alive(w)) {
+            return;
+        }
+        const view = windowView(w);
+        if (!view || view.id === "") {
+            return;
+        }
+        const decision = Presentation.planWindowReconcile(view, owned, isActive(), excludedApps());
+        if (decision.exclude && Presentation.alive(w) && w.excludeFromCapture === false) {
+            w.excludeFromCapture = true;
+        } else if (decision.restore && Presentation.alive(w)) {
+            w.excludeFromCapture = false;
+        }
+        if (decision.own) {
+            owned[view.id] = true;
+        } else {
+            delete owned[view.id];
         }
     }
 

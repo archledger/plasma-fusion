@@ -192,7 +192,7 @@ Item {
             if (status === Loader.Error) {
                 backend.accessibility.pendingToggles = 0;
                 backend.presentation.pendingToggles = 0;
-                backend._drainPendingKillSwitch();
+                backend._pendingKillSwitchToggles = 0;
             }
             if (backend.pendingStripFormatting && status !== Loader.Loading) {
                 backend.pendingStripFormatting = false;
@@ -350,6 +350,15 @@ Item {
         target: precallLoader.item
         function onCameraBusyChanged() {
             if (precallLoader.item && !precallLoader.item.cameraBusy) {
+                if (precallLoader.item.cameraError !== "") {
+                    backend._pendingKillSwitchToggles = 0;
+                } else {
+                    backend._drainPendingKillSwitch();
+                }
+            }
+        }
+        function onStatusLoadedChanged() {
+            if (precallLoader.item && precallLoader.item.statusLoaded) {
                 backend._drainPendingKillSwitch();
             }
         }
@@ -388,7 +397,8 @@ Item {
     Component.onDestruction: {
         stripLife.alive = false;
         ++stripGeneration;
-        ++presentation._gen;
+        ++presentation._opGen;
+        ++presentation._statusGen;
     }
     Binding {
         target: clipboardLoader.item
@@ -1325,6 +1335,9 @@ Item {
         if (popupOpen) {
             keepAwake.refresh();
             presentation.refresh();
+            if (precallLoader.item) {
+                precallLoader.item.refreshCameraStatus();
+            }
         }
     }
     // "45 min", "1 h", "1 h 30 min": the hours and the minutes each with their plural form (Polish,
@@ -1822,11 +1835,19 @@ Item {
     readonly property bool precallAvailable: precallLoader.item !== null
     property int _pendingKillSwitchToggles: 0
     function _drainPendingKillSwitch(): void {
-        const s = precallLoader.item;
-        if (!s || _pendingKillSwitchToggles <= 0) {
+        if (_pendingKillSwitchToggles <= 0) {
             return;
         }
-        if (execLoader.status === Loader.Loading && !backend.execService) {
+        if (execLoader.status === Loader.Error || precallLoader.status === Loader.Error) {
+            _pendingKillSwitchToggles = 0;
+            return;
+        }
+        const s = precallLoader.item;
+        if (!s || !backend.execService) {
+            return;
+        }
+        if (!s.statusLoaded) {
+            s.refreshCameraStatus();
             return;
         }
         if (s.cameraBusy) {
@@ -1836,15 +1857,24 @@ Item {
         s.toggleKillSwitch();
     }
     function toggleKillSwitch(): bool {
+        if (execLoader.status === Loader.Error || precallLoader.status === Loader.Error) {
+            return false;
+        }
         const s = precallLoader.item;
-        if (s && (backend.execService || execLoader.status !== Loader.Loading)) {
+        if (s && backend.execService) {
+            if (!s.statusLoaded) {
+                _pendingKillSwitchToggles += 1;
+                s.refreshCameraStatus();
+                return true;
+            }
             if (s.cameraBusy) {
                 _pendingKillSwitchToggles += 1;
                 return true;
             }
             return s.toggleKillSwitch();
         }
-        if (precallLoader.active && precallLoader.status !== Loader.Error) {
+        if ((precallLoader.active && precallLoader.status !== Loader.Error)
+                || (execLoader.active && execLoader.status !== Loader.Error)) {
             _pendingKillSwitchToggles += 1;
             return true;
         }
@@ -1856,19 +1886,28 @@ Item {
         property bool active: false
         property bool busy: false
         property bool available: true
+        property string errorMessage: ""
         property int pendingToggles: 0
-        property int _gen: 0
+        property int _opGen: 0
+        property int _statusGen: 0
         property bool _statusRefreshing: false
         readonly property string subtitle: {
             if (busy) {
                 return i18nc("@info:status Presentation", "Updating…");
             }
+            if (errorMessage.length > 0) {
+                return active ? i18nc("@info:status Presentation", "Active · update failed")
+                              : i18nc("@info:status Presentation", "Off · update failed");
+            }
             return active ? i18nc("@info:status Presentation", "Active")
                           : i18nc("@info:status Presentation", "Off");
         }
         function syncActive(on: bool): void {
+            _statusGen += 1;
+            _statusRefreshing = false;
             active = Boolean(on);
             available = true;
+            errorMessage = "";
         }
         function _drainPendingToggles(): void {
             if (pendingToggles <= 0 || busy || !backend.execService || !backend.stripLife.alive) {
@@ -1885,11 +1924,12 @@ Item {
             if (cmd === "") {
                 return;
             }
-            const gen = ++_gen;
+            const sGen = ++_statusGen;
+            const oGen = _opGen;
             const token = backend.stripLife;
             _statusRefreshing = true;
             backend.execService.run(cmd, (exitCode, stdout) => {
-                if (!token.alive || gen !== backend.presentation._gen) {
+                if (!token.alive || sGen !== backend.presentation._statusGen || oGen !== backend.presentation._opGen) {
                     return;
                 }
                 backend.presentation._statusRefreshing = false;
@@ -1897,8 +1937,14 @@ Item {
                 if (parsed.ok) {
                     backend.presentation.available = true;
                     backend.presentation.active = parsed.state.active;
-                } else if (parsed.missingHelper) {
-                    backend.presentation.available = false;
+                    backend.presentation.errorMessage = "";
+                } else {
+                    if (parsed.missingHelper) {
+                        backend.presentation.available = false;
+                    }
+                    backend.presentation.errorMessage = parsed.message.length > 0
+                        ? parsed.message
+                        : i18nc("@info:status", "Could not read Presentation Privacy Curtain status.");
                 }
             });
         }
@@ -1921,12 +1967,14 @@ Item {
             if (cmd === "") {
                 return false;
             }
-            const gen = ++_gen;
+            const oGen = ++_opGen;
+            _statusGen += 1;
             const token = backend.stripLife;
             _statusRefreshing = false;
+            errorMessage = "";
             busy = true;
             backend.execService.run(cmd, (exitCode, stdout) => {
-                if (!token.alive || gen !== backend.presentation._gen) {
+                if (!token.alive || oGen !== backend.presentation._opGen) {
                     return;
                 }
                 backend.presentation.busy = false;
@@ -1934,10 +1982,18 @@ Item {
                 if (parsed.ok) {
                     backend.presentation.available = true;
                     backend.presentation.active = parsed.state.active;
-                } else if (parsed.missingHelper) {
-                    backend.presentation.available = false;
+                    backend.presentation.errorMessage = "";
+                    backend.presentation._drainPendingToggles();
+                } else {
+                    if (parsed.missingHelper) {
+                        backend.presentation.available = false;
+                    }
+                    backend.presentation.errorMessage = parsed.message.length > 0
+                        ? parsed.message
+                        : i18nc("@info:status", "Could not update Presentation Privacy Curtain.");
+                    backend.presentation.pendingToggles = 0;
+                    console.warn("quicksettings: presentation toggle failed: " + backend.presentation.errorMessage);
                 }
-                backend.presentation._drainPendingToggles();
             });
             return true;
         }

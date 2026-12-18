@@ -46,12 +46,15 @@ PlasmaCore.Dialog {
     required property var media
     // Paired phone batteries: [{ name, percent, charging, source }]
     property var phoneBatteries: []
+    // Session id currently awaiting a second click to confirm SSH disconnect, or "".
+    property string pendingDisconnectId: ""
 
     signal stopRecording()
     signal openKeepAwake()
     signal rowAction(var row)
     signal focusCamera(var row)
     signal closeCamera(var row)
+    signal cancelDisconnect()
 
     // Plasma's notice the island shows (Chips.notice()), or null.
     readonly property var notice: content.notice || null
@@ -67,8 +70,9 @@ PlasmaCore.Dialog {
     readonly property var items: content.mode === "dots" ? ["privacy"] : content.items
     readonly property bool bubbleShown: mode === "compact" && items.length > 1
     // Vertical offset from the screen's top edge: byte-identical 4 px while the top bar is hidden
-    // or in full-screen dots mode; offset below the top bar and Clock Pill when alwaysShow is on.
-    readonly property real topOffset: (barHidden || mode === "dots")
+    // or in full-screen dots mode (including peek/opened states); offset below the top bar and
+    // Clock Pill when alwaysShow is on over a visible bar.
+    readonly property real topOffset: (barHidden || content.mode === "dots")
         ? 4
         : (screenTopInset > 0 ? Math.max(4, Math.round(screenTopInset + metrics.px(6)))
                               : Math.max(4, Math.round(metrics.px(40))))
@@ -83,6 +87,9 @@ PlasmaCore.Dialog {
     function close(): void {
         opened = "";
         peek = false;
+        if (pendingDisconnectId !== "") {
+            cancelDisconnect();
+        }
     }
     // The pointer's peek at the dots ends with the dots (else a later full screen kept it).
     readonly property string contentMode: content.mode

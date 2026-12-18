@@ -386,7 +386,7 @@ function mergeCameraReaders(pipewireReaders, v4l2List) {
 
 // Match a camera reader against open task-manager windows [{ row, appId, appName, pid, closable, isWindow }]
 // by exact AppPid, then normalized AppId, then case-insensitive AppName / iconGuess.
-function matchCameraWindow(reader, windows) {
+function matchCameraWindow(reader, windows, strictPid) {
     if (!reader || !Array.isArray(windows) || windows.length === 0) {
         return null;
     }
@@ -398,17 +398,29 @@ function matchCameraWindow(reader, windows) {
         }
     }
     var pid = Number(r.pid || 0);
-    if (isFinite(pid) && pid > 0) {
+    var hasReaderPid = isFinite(pid) && pid > 0;
+    if (hasReaderPid) {
         for (var p = 0; p < real.length; ++p) {
             if (Number(real[p].pid || 0) === pid) {
                 return real[p];
             }
         }
     }
+    function pidCompatible(win) {
+        if (strictPid !== true || !hasReaderPid) {
+            return true;
+        }
+        var wPid = Number(win.pid || 0);
+        // Never allow destructive close fallback to target a different known process.
+        return !(isFinite(wPid) && wPid > 0 && wPid !== pid);
+    }
     var rId = normalizeAppId(r.appId);
     if (rId !== "") {
         var rTail = rId.indexOf(".") >= 0 ? rId.split(".").pop() : "";
         for (var a = 0; a < real.length; ++a) {
+            if (!pidCompatible(real[a])) {
+                continue;
+            }
             var wId = normalizeAppId(real[a].appId);
             if (wId === "") {
                 continue;
@@ -422,6 +434,9 @@ function matchCameraWindow(reader, windows) {
     if (rName !== "") {
         var guessed = iconGuess(rName);
         for (var n = 0; n < real.length; ++n) {
+            if (!pidCompatible(real[n])) {
+                continue;
+            }
             var wName = String(real[n].appName || "").trim().toLowerCase();
             var wAppId = normalizeAppId(real[n].appId);
             var wTail = wAppId.indexOf(".") >= 0 ? wAppId.split(".").pop() : "";
@@ -437,7 +452,7 @@ function matchCameraWindow(reader, windows) {
 // D-Bus fallback, filtering invalid charges and deduplicating by device name (Solid wins).
 function mergePhoneBatteries(solidPhones, kdeConnectPhones) {
     var out = [];
-    var seen = {};
+    var seen = Object.create(null);
     function take(list, fallbackSource) {
         if (!Array.isArray(list)) {
             return;
@@ -472,19 +487,14 @@ function mergePhoneBatteries(solidPhones, kdeConnectPhones) {
     return out;
 }
 
-// Top bar inset in screen-local pixels from containment.availableScreenRect & screenGeometry.
-// Plasma's ContainmentItem.availableScreenRect is screen-local (0..height), while global rect
-// callers pass screenGeometry.y + inset; both are handled cleanly.
+// Top bar inset in screen-local pixels from Plasma's ContainmentItem.availableScreenRect
+// (always relative to the containment/screen, 0..screenGeometry.height).
 function screenTopInset(availRect, screenGeom) {
     if (!availRect || !screenGeom || availRect.height <= 0 || screenGeom.height <= 0) {
         return 0;
     }
     var ay = Number(availRect.y) || 0;
-    var sy = Number(screenGeom.y) || 0;
     var sh = Number(screenGeom.height) || 0;
-    if (sy !== 0 && ay >= sy && ay < sy + sh && (sy > 0 || ay < 0)) {
-        return Math.max(0, ay - sy);
-    }
     if (ay > 0 && ay < sh) {
         return ay;
     }

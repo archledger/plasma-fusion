@@ -132,7 +132,7 @@ PlasmoidItem {
         }
     }
     function closeCameraReader(reader: var): void {
-        const match = Chips.matchCameraWindow(reader, snapshotCameraWindows());
+        const match = Chips.matchCameraWindow(reader, snapshotCameraWindows(), true);
         if (!match) {
             return;
         }
@@ -157,7 +157,8 @@ PlasmoidItem {
         }
         const windows = snapshotCameraWindows();
         return raw.map(r => {
-            const match = Chips.matchCameraWindow(r, windows);
+            const focusMatch = Chips.matchCameraWindow(r, windows, false);
+            const closeMatch = Chips.matchCameraWindow(r, windows, true);
             return {
                 name: r.name,
                 pid: r.pid,
@@ -165,8 +166,8 @@ PlasmoidItem {
                 camera: r.camera,
                 device: r.device,
                 source: r.source,
-                canFocus: match !== null,
-                canClose: match !== null && match.closable === true
+                canFocus: focusMatch !== null,
+                canClose: closeMatch !== null && closeMatch.closable === true
             };
         });
     }
@@ -221,10 +222,12 @@ PlasmoidItem {
         keepAwakeLeft: keepAwake.inUse ? keepAwake.remaining : null
         media: root.media
         phoneBatteries: root.phoneBatteries
+        pendingDisconnectId: remoteLogins.pendingDisconnectId
         onStopRecording: statusItems.stopRecording()
         onOpenKeepAwake: keepAwake.open()
         onFocusCamera: row => root.focusCameraReader({ name: row.app, pid: row.pid, appId: row.appId })
         onCloseCamera: row => root.closeCameraReader({ name: row.app, pid: row.pid, appId: row.appId })
+        onCancelDisconnect: remoteLogins.cancelDisconnect()
         onRowAction: row => {
             if (row.action === "mute" || row.action === "unmute") {
                 // the app's streams together: Mute while any of them records, Unmute them all
@@ -236,7 +239,7 @@ PlasmoidItem {
             } else if (row.action === "stop" || row.action === "end") {
                 statusItems.endSession(row.session);
             } else if (row.action === "disconnect") {
-                remoteLogins.disconnectSession(row.login);
+                remoteLogins.requestDisconnect(row.login);
             }
         }
     }
@@ -353,10 +356,12 @@ PlasmoidItem {
                 portalSessions: statusItems.portal
                 logins: remoteLogins.sessions
                 phoneBatteries: root.phoneBatteries
+                pendingDisconnectId: remoteLogins.pendingDisconnectId
                 onEndSession: key => statusItems.endSession(key)
                 onFocusCamera: reader => root.focusCameraReader(reader)
                 onCloseCamera: reader => root.closeCameraReader(reader)
-                onDisconnectSession: id => remoteLogins.disconnectSession(id)
+                onDisconnectSession: id => remoteLogins.requestDisconnect(id)
+                onCancelDisconnect: remoteLogins.cancelDisconnect()
             }
         }
         // Paired-phone chip hover tooltip showing plain-text device name and battery details.
@@ -380,10 +385,12 @@ PlasmoidItem {
                 portalSessions: statusItems.portal
                 logins: remoteLogins.sessions
                 phoneBatteries: root.phoneBatteries
+                pendingDisconnectId: remoteLogins.pendingDisconnectId
                 onEndSession: key => statusItems.endSession(key)
                 onFocusCamera: reader => root.focusCameraReader(reader)
                 onCloseCamera: reader => root.closeCameraReader(reader)
-                onDisconnectSession: id => remoteLogins.disconnectSession(id)
+                onDisconnectSession: id => remoteLogins.requestDisconnect(id)
+                onCancelDisconnect: remoteLogins.cancelDisconnect()
             }
         }
     }
@@ -398,10 +405,12 @@ PlasmoidItem {
         portalSessions: statusItems.portal
         logins: remoteLogins.sessions
         phoneBatteries: root.phoneBatteries
+        pendingDisconnectId: remoteLogins.pendingDisconnectId
         onEndSession: key => statusItems.endSession(key)
         onFocusCamera: reader => root.focusCameraReader(reader)
         onCloseCamera: reader => root.closeCameraReader(reader)
-        onDisconnectSession: id => remoteLogins.disconnectSession(id)
+        onDisconnectSession: id => remoteLogins.requestDisconnect(id)
+        onCancelDisconnect: remoteLogins.cancelDisconnect()
         onCloseRequested: root.expanded = false
     }
 }

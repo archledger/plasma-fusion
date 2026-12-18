@@ -17,8 +17,10 @@ before mutating any system setting so exit restores cleanly even after crashes o
 """
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
+import fcntl
 import json
 import math
 import os
@@ -29,6 +31,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 
 DEFAULT_EXCLUDED_APPS = (
     "keepassxc,1password,bitwarden,thunderbird,signal,element,"
@@ -37,6 +40,8 @@ DEFAULT_EXCLUDED_APPS = (
 KWIN_SCRIPT_NAME = "plasmafusion-presentation"
 KWIN_PLUGIN_KEY = f"{KWIN_SCRIPT_NAME}Enabled"
 STATE_FILENAME = "plasmafusion-presentation-state.json"
+LOCK_FILENAME = "plasmafusion-presentation.lock"
+_UNSET_SENTINEL = "__PF_UNSET__"
 MAX_STATE_BYTES = 65536
 MAX_EXCLUDED_APPS_LENGTH = 512
 
@@ -88,6 +93,38 @@ def _config_home(env):
 
 def state_file_path(env):
     return _config_home(env) / STATE_FILENAME
+
+
+def lock_file_path(env):
+    return _config_home(env) / LOCK_FILENAME
+
+
+@contextmanager
+def _presentation_lock(lock_path):
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    _refuse_if_symlink(lock_path)
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise PresentationError(
+                "symlink_refused",
+                f"Refusing to follow symlink at lock path {lock_path}",
+                exit_code=1,
+            ) from exc
+        raise PresentationError("lock_failed", f"Could not open lock file: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PresentationError("invalid_lock_path", f"Lock path is not a regular file: {lock_path}")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 def _refuse_if_symlink(path):
@@ -346,16 +383,23 @@ class SessionBridge:
         self.kwin_script_path = kwin_script_path
         self.warnings = warnings
 
-    def kread(self, file_name, group, key):
-        res = self.runner([
+    def kread_checked(self, file_name, group, key, *, default=None):
+        argv = [
             "kreadconfig6",
             "--file", file_name,
             "--group", group,
             "--key", key,
-        ])
+        ]
+        if default is not None:
+            argv.extend(["--default", str(default)])
+        res = self.runner(argv)
         if res.returncode != 0:
-            return ""
-        return res.stdout.rstrip("\r\n")
+            return False, ""
+        return True, res.stdout.rstrip("\r\n")
+
+    def kread(self, file_name, group, key, *, default=None):
+        ok, val = self.kread_checked(file_name, group, key, default=default)
+        return val if ok else ""
 
     def kwrite(self, file_name, group, key, value=None, *, delete=False, value_type=None):
         args = ["--file", file_name, "--group", group, "--key", key]
@@ -546,6 +590,7 @@ class SessionBridge:
         )
         if res_start.returncode != 0:
             self.warnings.append("KWin /Scripting start failed")
+            return False
         return True
 
     def unload_kwin_script(self):
@@ -678,13 +723,38 @@ class SessionBridge:
         return res.returncode == 0
 
 
+def wait_for_kwin_script_loaded(bridge, expected, *, timeout_s=1.0, interval_s=0.05):
+    """Poll probe_kwin_script_loaded() until it matches `expected` or timeout expires.
+
+    Checks once immediately so synchronous mocks and already-converged sessions return in 0 ms.
+    """
+    want = bool(expected)
+    if bridge.probe_kwin_script_loaded() is want:
+        return True
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    step = max(0.005, float(interval_s))
+    while time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(step, remaining))
+        if bridge.probe_kwin_script_loaded() is want:
+            return True
+    return False
+
+
 def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_info=None, planned=None):
     active = bool(state and state.get("active"))
     reduced_motion = bridge.probe_reduced_motion()
     source_types = bridge.probe_screencast_source_types()
     virtual_screen_supported = bool(source_types is not None and (source_types & 4) != 0)
-    excluded_raw = bridge.kread("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps")
-    excluded_apps = excluded_raw if excluded_raw else DEFAULT_EXCLUDED_APPS
+    excluded_ok, excluded_raw = bridge.kread_checked(
+        "kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", default=_UNSET_SENTINEL
+    )
+    if not excluded_ok or excluded_raw == _UNSET_SENTINEL:
+        excluded_apps = DEFAULT_EXCLUDED_APPS
+    else:
+        excluded_apps = excluded_raw
     kwin_active_raw = bridge.kread("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active")
     kwin_script_active = kwin_active_raw.lower() == "true"
     kwin_script_loaded = bridge.probe_kwin_script_loaded()
@@ -704,6 +774,14 @@ def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_i
                 opts[k] = bool(state["options"][k])
 
     applied = state.get("applied", {}) if isinstance(state, dict) else {}
+    warnings = list(bridge.warnings)
+    if active and applied.get("excludeApps") and not kwin_script_loaded:
+        not_loaded_msg = (
+            f"Presentation mode is active, but KWin script {KWIN_SCRIPT_NAME} is not loaded; "
+            "exit and re-enter to restore app exclusions."
+        )
+        if not any(KWIN_SCRIPT_NAME in w for w in warnings):
+            warnings.append(not_loaded_msg)
     vs_info = virtual_screen_info
     if vs_info is None:
         if isinstance(applied.get("virtualScreen"), dict):
@@ -730,7 +808,7 @@ def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_i
         "options": opts,
         "virtualDesktopId": str(applied.get("createdDesktopId", "")),
         "virtualScreen": vs_info,
-        "warnings": list(bridge.warnings),
+        "warnings": warnings,
     }
     if planned is not None:
         payload["plannedActions"] = planned
@@ -821,18 +899,59 @@ def cmd_enter(args, state_path, bridge):
     # Preserve original pre-presentation snapshot if enter is called while already active!
     if already_active and isinstance(existing.get("previous"), dict):
         state = existing
-        # Allow live-updating ExcludedApps even when already active.
+        applied = state.setdefault("applied", {})
+        prev_ex = state.get("previous", {}).get("excludeApps", {})
+        prev_plugin_enabled = str(prev_ex.get("pluginEnabledRaw", ""))
+        pending_retry = list(applied.get("failedEnterSteps") or [])
+        still_failed = []
         if custom_excluded is not None and options["excludeApps"]:
-            bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", custom_excluded)
-            if bridge.probe_kwin_script_loaded():
+            if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", custom_excluded):
+                still_failed.append("excludeApps")
+            elif bridge.probe_kwin_script_loaded():
                 bridge.kwin_reconfigure()
-        return _build_status_payload("enter", state, bridge)
+        for step in pending_retry:
+            if step == "dnd" and applied.get("dnd"):
+                ok1 = bridge.kwrite("plasmanotifyrc", "Notifications", "CriticalInDndMode", "false", value_type="bool")
+                ok2 = bridge.kwrite("plasmanotifyrc", "DoNotDisturb", "Until", format_kconfig_datetime_one_year_ahead())
+                if not (ok1 and ok2):
+                    still_failed.append("dnd")
+            elif step == "hideIcons" and applied.get("hideIcons"):
+                if not bridge.set_desktop_icons_hidden(True):
+                    still_failed.append("hideIcons")
+            elif step == "excludeApps" and applied.get("excludeApps"):
+                ok_act = bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", "true", value_type="bool")
+                ok_plug = True
+                if prev_plugin_enabled.lower() != "true" and not applied.get("enabledPluginByUs"):
+                    ok_plug = bridge.kwrite("kwinrc", "Plugins", KWIN_PLUGIN_KEY, "true", value_type="bool")
+                    if ok_plug:
+                        applied["enabledPluginByUs"] = True
+                ok_rec = bridge.kwin_reconfigure()
+                loaded = wait_for_kwin_script_loaded(bridge, True) if ok_rec else False
+                if not loaded:
+                    bridge.warnings.append(f"KWin script {KWIN_SCRIPT_NAME} did not load after reconfigure")
+                if not (ok_act and ok_plug and ok_rec and loaded) and "excludeApps" not in still_failed:
+                    still_failed.append("excludeApps")
+        if pending_retry or still_failed:
+            applied["failedEnterSteps"] = still_failed
+            save_state_atomic(state_path, state)
+        payload = _build_status_payload("enter", state, bridge)
+        if still_failed:
+            payload["partial"] = True
+            payload["failedEnterSteps"] = still_failed
+        return payload
 
-    # 1. Read ALL pre-existing state before mutating anything.
-    prev_crit = bridge.kread("plasmanotifyrc", "Notifications", "CriticalInDndMode")
-    prev_until = bridge.kread("plasmanotifyrc", "DoNotDisturb", "Until")
-    prev_kwin_active = bridge.kread("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active")
-    prev_plugin_enabled = bridge.kread("kwinrc", "Plugins", KWIN_PLUGIN_KEY)
+    # 1. Read ALL pre-existing state before mutating anything; abort on kreadconfig6 failure
+    # so we never snapshot empty values and delete the user's real settings on exit.
+    ok_crit, prev_crit = bridge.kread_checked("plasmanotifyrc", "Notifications", "CriticalInDndMode")
+    ok_until, prev_until = bridge.kread_checked("plasmanotifyrc", "DoNotDisturb", "Until")
+    ok_active, prev_kwin_active = bridge.kread_checked("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active")
+    ok_plugin, prev_plugin_enabled = bridge.kread_checked("kwinrc", "Plugins", KWIN_PLUGIN_KEY)
+    if not (ok_crit and ok_until and ok_active and ok_plugin):
+        raise PresentationError(
+            "kread_failed",
+            "Could not read existing KDE configuration via kreadconfig6; settings left unchanged.",
+            exit_code=1,
+        )
     prev_script_loaded = bridge.probe_kwin_script_loaded()
     prev_desktop_id, prev_desktop_count, prev_desktops = bridge.probe_virtual_desktops()
     prev_desktop_ids = {
@@ -890,36 +1009,49 @@ def cmd_enter(args, state_path, bridge):
             "toggledMouseclickByUs": False,
             "loadedTrackmouseByUs": False,
             "toggledTrackmouseByUs": False,
+            "failedEnterSteps": [],
         },
     }
 
     # 2. Persist state BEFORE mutating any system setting so crashes stay recoverable.
     save_state_atomic(state_path, state)
+    failed_enter = []
 
     # 3. Subsystem 1: Strict Do Not Disturb.
     if options["dnd"]:
-        bridge.kwrite("plasmanotifyrc", "Notifications", "CriticalInDndMode", "false", value_type="bool")
-        bridge.kwrite("plasmanotifyrc", "DoNotDisturb", "Until", format_kconfig_datetime_one_year_ahead())
+        ok_c = bridge.kwrite("plasmanotifyrc", "Notifications", "CriticalInDndMode", "false", value_type="bool")
+        ok_u = bridge.kwrite("plasmanotifyrc", "DoNotDisturb", "Until", format_kconfig_datetime_one_year_ahead())
+        if not (ok_c and ok_u):
+            failed_enter.append("dnd")
 
     # 4. Subsystem 2: Zero-position-loss desktop icon hiding.
     if options["hideIcons"]:
-        bridge.set_desktop_icons_hidden(True)
+        if not bridge.set_desktop_icons_hidden(True):
+            failed_enter.append("hideIcons")
 
     # 5. Subsystem 3: Persistent app-class screencast exclusion KWin script.
     # KWin 6 reconciles loaded scripts against kwinrc [Plugins] <script>Enabled on reconfigure()
     # (Scripting.loadDeclarativeScript + start unloads scripts without that key), so enable the
-    # plugin key when needed, reconfigure KWin, and verify the script actually loaded.
+    # plugin key when needed, reconfigure KWin, and wait for KWin's async reconfigureTimer to load.
     if options["excludeApps"]:
+        ok_ex = True
         if custom_excluded is not None:
-            bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", custom_excluded)
-        bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", "true", value_type="bool")
+            if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", custom_excluded):
+                ok_ex = False
+        if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", "true", value_type="bool"):
+            ok_ex = False
         if prev_plugin_enabled.lower() != "true":
             if bridge.kwrite("kwinrc", "Plugins", KWIN_PLUGIN_KEY, "true", value_type="bool"):
                 state["applied"]["enabledPluginByUs"] = True
                 save_state_atomic(state_path, state)
-        bridge.kwin_reconfigure()
-        if not bridge.probe_kwin_script_loaded():
+            else:
+                ok_ex = False
+        ok_rec = bridge.kwin_reconfigure()
+        loaded = wait_for_kwin_script_loaded(bridge, True) if ok_rec else False
+        if not loaded:
             bridge.warnings.append(f"KWin script {KWIN_SCRIPT_NAME} did not load after reconfigure")
+        if not (ok_ex and ok_rec and loaded):
+            failed_enter.append("excludeApps")
 
     # 6. Subsystem 4: Temporary clean "Presentation" virtual desktop.
     if options["virtualDesktop"]:
@@ -927,6 +1059,8 @@ def cmd_enter(args, state_path, bridge):
         state["applied"]["createdDesktopId"] = created_id
         if created_id:
             save_state_atomic(state_path, state)
+        else:
+            failed_enter.append("virtualDesktop")
 
     # 7. Subsystem 5: Cursor spotlight (trackmouse) & click ripples (mouseclick), Reduced-Motion-aware.
     # For mouseclick, only load and toggle when not previously loaded (KWin's MouseClickEffect
@@ -949,9 +1083,14 @@ def cmd_enter(args, state_path, bridge):
                 state["applied"]["toggledTrackmouseByUs"] = True
                 save_state_atomic(state_path, state)
 
-    # Final atomic state checkpoint with created desktop ID and loaded effect/script ownership.
+    state["applied"]["failedEnterSteps"] = failed_enter
+    # Final atomic state checkpoint with created desktop ID, ownership, and any failed enter steps.
     save_state_atomic(state_path, state)
-    return _build_status_payload("enter", state, bridge, virtual_screen_info=vs_info)
+    payload = _build_status_payload("enter", state, bridge, virtual_screen_info=vs_info)
+    if failed_enter:
+        payload["partial"] = True
+        payload["failedEnterSteps"] = failed_enter
+    return payload
 
 
 def cmd_exit(args, state_path, bridge):
@@ -1051,6 +1190,7 @@ def cmd_exit(args, state_path, bridge):
         if not ex_ok:
             failures.append("kwin_exclude_apps_config")
 
+        disabled_plugin = False
         if applied.get("enabledPluginByUs"):
             prev_plugin_raw = str(prev_ex.get("pluginEnabledRaw", ""))
             if prev_plugin_raw.lower() in ("true", "false"):
@@ -1061,6 +1201,8 @@ def cmd_exit(args, state_path, bridge):
                 plugin_ok = bridge.kwrite("kwinrc", "Plugins", KWIN_PLUGIN_KEY, delete=True)
             if plugin_ok:
                 applied["enabledPluginByUs"] = False
+                if prev_plugin_raw.lower() != "true":
+                    disabled_plugin = True
             else:
                 ex_ok = False
                 failures.append("kwin_exclude_apps_plugin_config")
@@ -1068,6 +1210,7 @@ def cmd_exit(args, state_path, bridge):
         if applied.get("loadedScriptByUs"):
             if bridge.unload_kwin_script():
                 applied["loadedScriptByUs"] = False
+                disabled_plugin = True
             else:
                 ex_ok = False
                 failures.append("kwin_exclude_apps_unload")
@@ -1075,6 +1218,8 @@ def cmd_exit(args, state_path, bridge):
         if not bridge.kwin_reconfigure():
             ex_ok = False
             failures.append("kwin_exclude_apps_reconfigure")
+        elif disabled_plugin:
+            wait_for_kwin_script_loaded(bridge, False)
         if ex_ok:
             applied["excludeApps"] = False
 
@@ -1125,6 +1270,23 @@ def cmd_exit(args, state_path, bridge):
     return _build_status_payload("exit", None, bridge)
 
 
+def cmd_update_apps(args, state_path, bridge):
+    """Update ExcludedApps without activating Presentation mode if inactive."""
+    cleaned = validate_excluded_apps(args.excluded_apps)
+    state = load_state(state_path)
+    if args.dry_run:
+        return _build_status_payload("update-apps", state, bridge, dry_run=True, planned=["kwin_exclude_apps_update"])
+    if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", cleaned):
+        raise PresentationError(
+            "config_write_failed",
+            "Could not save excluded apps configuration.",
+            exit_code=1,
+        )
+    if state and state.get("active") and bridge.probe_kwin_script_loaded():
+        bridge.kwin_reconfigure()
+    return _build_status_payload("update-apps", state, bridge)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="plasma-fusion-presentation",
@@ -1153,6 +1315,10 @@ def build_parser():
     toggle_p = sub.add_parser("toggle", help="Toggle the Presentation Privacy Curtain on or off.")
     add_enter_flags(toggle_p)
 
+    upd_p = sub.add_parser("update-apps", help="Update ExcludedApps without entering Presentation mode.")
+    upd_p.add_argument("--excluded-apps", required=True, help="Comma-separated app classes or desktop ids to exclude.")
+    upd_p.add_argument("--dry-run", action="store_true", help="Validate without mutating configuration.")
+
     return parser
 
 
@@ -1180,22 +1346,31 @@ def main(
     ks_path = find_kwin_script(eff_env, kwin_script_path)
     bridge = SessionBridge(eff_runner, eff_env, cw_path, ks_path, warnings)
     st_path = state_file_path(eff_env)
+    lk_path = lock_file_path(eff_env)
+    is_dry_run = bool(getattr(args, "dry_run", False))
 
-    try:
+    def _dispatch():
         if args.command == "status":
-            payload = cmd_status(st_path, bridge)
-        elif args.command == "enter":
-            payload = cmd_enter(args, st_path, bridge)
-        elif args.command == "exit":
-            payload = cmd_exit(args, st_path, bridge)
-        elif args.command == "toggle":
+            return cmd_status(st_path, bridge)
+        if args.command == "enter":
+            return cmd_enter(args, st_path, bridge)
+        if args.command == "exit":
+            return cmd_exit(args, st_path, bridge)
+        if args.command == "toggle":
             cur = load_state(st_path)
             if cur and cur.get("active"):
-                payload = cmd_exit(args, st_path, bridge)
-            else:
-                payload = cmd_enter(args, st_path, bridge)
+                return cmd_exit(args, st_path, bridge)
+            return cmd_enter(args, st_path, bridge)
+        if args.command == "update-apps":
+            return cmd_update_apps(args, st_path, bridge)
+        raise PresentationError("unknown_command", f"Unknown command: {args.command}", exit_code=2)
+
+    try:
+        if args.command == "status" or is_dry_run:
+            payload = _dispatch()
         else:
-            raise PresentationError("unknown_command", f"Unknown command: {args.command}", exit_code=2)
+            with _presentation_lock(lk_path):
+                payload = _dispatch()
     except PresentationError as exc:
         err_payload = {
             "active": False,

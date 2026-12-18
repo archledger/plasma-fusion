@@ -24,7 +24,7 @@ Item {
     property bool monitorActive: active
     // Optional test overrides (null / empty / negative in production).
     property string helperCommandOverride: ""
-    property int watchdogTimeoutMs: 8000
+    property int watchdogTimeoutMs: 20000
     property bool allowGlobalService: true
     property var sourcesOverride: null
     property var camerasOverride: null
@@ -33,10 +33,14 @@ Item {
     // Camera kill switch state populated by plasma-fusion-camera-kill.
     property bool cameraKilled: false
     property bool cameraBusy: false
+    property bool statusLoaded: false
     property bool helperAvailable: true
     property int activeCameraLinks: 0
     property string cameraNote: ""
     property string cameraError: ""
+
+    readonly property bool hasRunner: typeof runExec === "function"
+        || (execService !== null && execService !== undefined && typeof execService.run === "function")
 
     // Internal snapshots and lifecycle guards.
     property var _liveSources: []
@@ -47,6 +51,8 @@ Item {
     property bool _ready: false
     property bool _initialProbeStarted: false
     property bool _statusRefreshing: false
+    property bool _cameraTimedOut: false
+    property var _sharedListener: null
 
     QtObject {
         id: life
@@ -259,6 +265,8 @@ Item {
             return i18nc("@info:status", "Refused to modify a symlinked WirePlumber configuration path.");
         case "unmanaged_file":
             return i18nc("@info:status", "Existing camera kill switch config is unmanaged; left untouched.");
+        case "restart_failed":
+            return i18nc("@info:status", "WirePlumber could not be restarted; camera state unchanged.");
         case "timeout":
             return i18nc("@info:status", "Timed out updating the camera kill switch.");
         default:
@@ -268,11 +276,37 @@ Item {
         }
     }
 
+    function _applySharedState(shared): void {
+        if (!life.alive || !shared || helperCommandOverride.length > 0 || cameraBusy) {
+            return;
+        }
+        helperAvailable = shared.helperAvailable;
+        cameraKilled = shared.cameraKilled;
+        activeCameraLinks = shared.activeCameraLinks;
+        cameraNote = shared.cameraNote;
+        if (shared.loaded && !statusLoaded) {
+            statusLoaded = true;
+        }
+    }
+
+    function _publishSharedState(): void {
+        if (helperCommandOverride.length > 0) {
+            return;
+        }
+        PreCall.publishCameraState({
+            loaded: statusLoaded,
+            helperAvailable: helperAvailable,
+            cameraKilled: cameraKilled,
+            activeCameraLinks: activeCameraLinks,
+            cameraNote: cameraNote
+        });
+    }
+
     function _maybeInitialProbe(): void {
         if (!_ready || _initialProbeStarted || !life.alive) {
             return;
         }
-        if (typeof runExec !== "function" && (!execService || typeof execService.run !== "function")) {
+        if (!hasRunner) {
             return;
         }
         _initialProbeStarted = true;
@@ -297,6 +331,8 @@ Item {
                 sources.cameraKilled = parsed.cameraKilled;
                 sources.activeCameraLinks = parsed.activeCameraLinks;
                 sources.cameraError = "";
+                sources.statusLoaded = true;
+                sources._publishSharedState();
             } else {
                 if (parsed.code === "missing_helper") {
                     sources.helperAvailable = false;
@@ -319,14 +355,21 @@ Item {
             : (killed ? PreCall.enableCommand() : PreCall.disableCommand());
         const gen = ++_cameraGen;
         _statusRefreshing = false;
+        _cameraTimedOut = false;
         cameraBusy = true;
         cameraError = "";
         cameraWatchdog.restart();
         const started = _runCommand(cmd, (exitCode, stdout) => {
             if (gen !== sources._cameraGen) {
+                // Reconcile if a timed-out helper settled after a newer operation ran.
+                if (sources._cameraTimedOut && !sources.cameraBusy) {
+                    sources._cameraTimedOut = false;
+                    Qt.callLater(sources.refreshCameraStatus);
+                }
                 return;
             }
             cameraWatchdog.stop();
+            sources._cameraTimedOut = false;
             const parsed = PreCall.parseHelperResult(exitCode, stdout);
             if (parsed.ok) {
                 sources.helperAvailable = true;
@@ -334,6 +377,8 @@ Item {
                 sources.activeCameraLinks = parsed.activeCameraLinks;
                 sources.cameraNote = parsed.note;
                 sources.cameraError = "";
+                sources.statusLoaded = true;
+                sources._publishSharedState();
             } else {
                 if (parsed.code === "missing_helper") {
                     sources.helperAvailable = false;
@@ -433,6 +478,13 @@ Item {
     }
 
     function setKillSwitch(on: bool): bool {
+        if (!life.alive || cameraBusy) {
+            return false;
+        }
+        if (!hasRunner) {
+            cameraError = i18nc("@info:status", "Camera kill switch runner is unavailable.");
+            return false;
+        }
         const want = Boolean(on);
         setGlobalMicMuted(want);
         return setCameraKilled(want);
@@ -453,6 +505,14 @@ Item {
     Component.onCompleted: {
         refreshSources();
         refreshCameras();
+        if (helperCommandOverride.length === 0) {
+            _sharedListener = shared => sources._applySharedState(shared);
+            PreCall.subscribeCameraState(_sharedListener);
+            const existing = PreCall.getSharedCameraState();
+            if (existing) {
+                _applySharedState(existing);
+            }
+        }
         // Defer initial exec probe past sibling Component.onCompleted so Exec.qml's
         // P5Support.DataSource has already applied its connectedSources: [] binding.
         Qt.callLater(() => {
@@ -466,6 +526,10 @@ Item {
 
     Component.onDestruction: {
         cameraWatchdog.stop();
+        if (_sharedListener) {
+            PreCall.unsubscribeCameraState(_sharedListener);
+            _sharedListener = null;
+        }
         life.alive = false;
         ++_cameraGen;
     }
@@ -478,7 +542,9 @@ Item {
             if (!life.alive || !sources.cameraBusy) {
                 return;
             }
-            ++sources._cameraGen;
+            // Keep _cameraGen intact so the still-running helper reconciles cameraKilled
+            // when it finishes instead of discarding authoritative state.
+            sources._cameraTimedOut = true;
             sources.cameraError = sources._errorMessageForCode("timeout", "");
             sources.cameraBusy = false;
         }

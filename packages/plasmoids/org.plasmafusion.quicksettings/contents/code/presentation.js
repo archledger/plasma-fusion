@@ -24,6 +24,7 @@ var ALLOWED_ACTIONS = {
     "enter": true,
     "exit": true,
     "toggle": true,
+    "update-apps": true,
 };
 var SAFE_APP_TOKEN_RE = /^[A-Za-z0-9._-]+$/;
 
@@ -138,6 +139,18 @@ function buildHelperArgs(action, options) {
         if (opts.dryRun === true) {
             args.push("--dry-run");
         }
+    } else if (act === "update-apps") {
+        if (opts.excludedApps === undefined || opts.excludedApps === null) {
+            return null;
+        }
+        const checked = validateExcludedApps(opts.excludedApps);
+        if (!checked.valid) {
+            return null;
+        }
+        args.push("--excluded-apps", checked.cleaned);
+        if (opts.dryRun === true) {
+            args.push("--dry-run");
+        }
     } else if (act === "exit") {
         if (opts.dryRun === true) {
             args.push("--dry-run");
@@ -178,6 +191,14 @@ function exitCommand(options) {
 
 function toggleCommand(options) {
     return helperCommand("toggle", options);
+}
+
+function updateAppsCommand(excludedApps, options) {
+    const opts = options && typeof options === "object" ? options : {};
+    return helperCommand("update-apps", {
+        excludedApps: excludedApps,
+        dryRun: opts.dryRun === true,
+    });
 }
 
 function parseHelperResult(exitCode, stdout) {

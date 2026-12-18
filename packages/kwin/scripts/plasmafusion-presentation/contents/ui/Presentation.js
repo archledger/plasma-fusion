@@ -110,6 +110,34 @@ function planWindowAdded(windowView, owned, active, excludedList) {
     return { exclude: matchesExcluded(ids, excludedList) };
 }
 
+// Reconcile a single window after an identity change (desktopFileNameChanged / windowClassChanged).
+// Restores script-owned exclusions when a window changes to an unmatched identity while preserving
+// manual exclusions untouched.
+function planWindowReconcile(windowView, owned, active, excludedList) {
+    if (!windowView || windowView.alive !== true) {
+        return { exclude: false, restore: false, own: false };
+    }
+    const id = String(windowView.id || "");
+    if (id === "") {
+        return { exclude: false, restore: false, own: false };
+    }
+    const wasOwned = Boolean(owned && owned[id] === true);
+    if (!active) {
+        return { exclude: false, restore: wasOwned, own: false };
+    }
+    const matched = matchesExcluded(identities(windowView.resourceClass, windowView.desktopFileName), excludedList);
+    if (matched) {
+        if (wasOwned) {
+            return { exclude: windowView.excludeFromCapture === false, restore: false, own: true };
+        }
+        if (windowView.excludeFromCapture === false) {
+            return { exclude: true, restore: false, own: true };
+        }
+        return { exclude: false, restore: false, own: false };
+    }
+    return { exclude: false, restore: wasOwned, own: false };
+}
+
 // Plan a full reconciliation pass across all windows.
 // Returns { exclude: [id...], restore: [id...], nextOwned: { id: true } }.
 // Never touches windows that were already manually excluded (`excludeFromCapture === true` and not

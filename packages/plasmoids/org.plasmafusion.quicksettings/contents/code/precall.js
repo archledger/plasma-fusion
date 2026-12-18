@@ -244,6 +244,57 @@ function normalizeMicLevel(volume, muted) {
     return v > 1 ? 1 : v;
 }
 
+// Session-wide shared camera kill-switch state across Quick Settings instances in plasmashell
+// (.pragma library singleton) so multi-bar setups never diverge after a toggle on another output.
+var _sharedCameraState = null;
+var _sharedCameraListeners = [];
+
+function getSharedCameraState() {
+    return _sharedCameraState;
+}
+
+function subscribeCameraState(listener) {
+    if (typeof listener !== "function") {
+        return;
+    }
+    if (_sharedCameraListeners.indexOf(listener) < 0) {
+        _sharedCameraListeners.push(listener);
+    }
+}
+
+function unsubscribeCameraState(listener) {
+    var idx = _sharedCameraListeners.indexOf(listener);
+    if (idx >= 0) {
+        _sharedCameraListeners.splice(idx, 1);
+    }
+}
+
+function publishCameraState(state) {
+    if (!state || typeof state !== "object") {
+        return;
+    }
+    _sharedCameraState = {
+        loaded: Boolean(state.loaded),
+        helperAvailable: state.helperAvailable !== false,
+        cameraKilled: Boolean(state.cameraKilled),
+        activeCameraLinks: Number.isFinite(Number(state.activeCameraLinks))
+            ? Math.max(0, Math.floor(Number(state.activeCameraLinks))) : 0,
+        cameraNote: typeof state.cameraNote === "string" ? state.cameraNote : ""
+    };
+    var snap = _sharedCameraListeners.slice();
+    for (var i = 0; i < snap.length; ++i) {
+        try {
+            snap[i](_sharedCameraState);
+        } catch (_e) {
+        }
+    }
+}
+
+function resetSharedCameraState() {
+    _sharedCameraState = null;
+    _sharedCameraListeners = [];
+}
+
 // Keep the currently selected camera serial when still present; otherwise pick the first valid one.
 function resolveSelectedCamera(cameras, currentSerial) {
     if (!Array.isArray(cameras) || cameras.length === 0) {

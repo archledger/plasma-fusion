@@ -371,6 +371,30 @@ check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceInd
         { name: "Pixel 8", percent: 84, charging: true, source: "solid" },
         { name: "Work Phone", percent: 42, charging: false, source: "kdeconnect" }
     ], "mergePhoneBatteries filters invalid charges and deduplicates by name preferring Solid"));
+    const protoNames = mergePhoneBatteries(
+        [{ name: "constructor", percent: 75, charging: false, source: "solid" }],
+        [{ name: "__proto__", percent: 50, charging: true, source: "kdeconnect" },
+         { name: "toString", percent: 60, charging: false, source: "kdeconnect" }]
+    );
+    check(() => assert.strictEqual(protoNames.length, 3, "mergePhoneBatteries handles Object.prototype key names cleanly"));
+    check(() => assert.strictEqual(
+        matchCameraWindow({ pid: 111, appId: "org.mozilla.firefox", name: "Firefox" },
+                          [{ pid: 222, appId: "org.mozilla.firefox", name: "Firefox" }], true),
+        null,
+        "strictPid camera match refuses conflicting positive PIDs for destructive close"
+    ));
+    check(() => assert.strictEqual(
+        matchCameraWindow({ pid: 111, appId: "org.mozilla.firefox", name: "Firefox" },
+                          [{ pid: 222, appId: "org.mozilla.firefox", name: "Firefox" }], false).pid,
+        222,
+        "non-strict camera match allows appId fallback for focus"
+    ));
+    check(() => assert.strictEqual(
+        matchCameraWindow({ pid: 111, appId: "org.mozilla.firefox", name: "Firefox" },
+                          [{ pid: 0, appId: "org.mozilla.firefox", name: "Firefox" }], true).appId,
+        "org.mozilla.firefox",
+        "strictPid camera match allows appId fallback when window PID is unavailable"
+    ));
     check(() => assert.ok(GLYPHS.phone && /^M/.test(GLYPHS.phone) && GLYPHS.bolt && /^M/.test(GLYPHS.bolt), "phone and bolt glyphs defined"));
     check(() => assert.ok(tint("phoneCharging", true) && tint("phoneCharging", false), "phoneCharging dark and light tints defined"));
     check(() => assert.strictEqual(layoutKey([], null, false, false), layoutKey([], null, false), "layoutKey backward-compatible without phone"));
@@ -380,11 +404,11 @@ check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceInd
     check(() => assert.deepStrictEqual(island({ privacy: [], phoneBattery: true, fullScreen: true }).mode, "none", "phone battery hidden in full screen"));
 }
 
-// Screen top inset calculation for alwaysShowIsland top-bar clearance.
+// Screen top inset calculation for alwaysShowIsland top-bar clearance (screen-local coords).
 check(() => assert.strictEqual(screenTopInset({ y: 34, height: 866 }, { y: 0, height: 900 }), 34, "standard screen-local availableScreenRect"));
 check(() => assert.strictEqual(screenTopInset({ y: 0, height: 900 }, { y: 0, height: 900 }), 0, "no top bar inset"));
 check(() => assert.strictEqual(screenTopInset({ y: 34, height: 1046 }, { y: 1080, height: 1080 }), 34, "stacked lower monitor with screen-local availableScreenRect"));
-check(() => assert.strictEqual(screenTopInset({ y: 1114, height: 1046 }, { y: 1080, height: 1080 }), 34, "stacked lower monitor with global availableScreenRect"));
+check(() => assert.strictEqual(screenTopInset({ y: 34, height: 866 }, { y: 20, height: 900 }), 34, "offset screen geometry does not get subtracted from screen-local y"));
 check(() => assert.strictEqual(screenTopInset(null, { y: 0, height: 900 }), 0, "null availableScreenRect returns 0"));
 
 console.log("chips.test.js: " + checks + " checks passed");

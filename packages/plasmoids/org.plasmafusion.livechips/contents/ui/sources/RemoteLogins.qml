@@ -133,6 +133,38 @@ Item {
         }
     }
 
+    property string pendingDisconnectId: ""
+
+    Timer {
+        id: confirmTimer
+        interval: 5000
+        repeat: false
+        onTriggered: logins.pendingDisconnectId = ""
+    }
+
+    function cancelDisconnect(): void {
+        pendingDisconnectId = "";
+        confirmTimer.stop();
+    }
+
+    // Two-step confirmation gate shared by both the panel and Dynamic Island: the first click arms
+    // confirmation (5 s timeout), and only a second click for the same validated session ID runs
+    // `loginctl terminate-session -- <id>`.
+    function requestDisconnect(id: string): bool {
+        if (!Chips.isValidSessionId(id)) {
+            console.warn(log, "livechips: refusing to terminate invalid session id: " + JSON.stringify(str(id)));
+            cancelDisconnect();
+            return false;
+        }
+        if (pendingDisconnectId !== id) {
+            pendingDisconnectId = id;
+            confirmTimer.restart();
+            return false;
+        }
+        cancelDisconnect();
+        return disconnectSession(id);
+    }
+
     function disconnectSession(id: string): bool {
         if (!Chips.isValidSessionId(id)) {
             console.warn(log, "livechips: refusing to terminate invalid session id: " + JSON.stringify(str(id)));

@@ -233,7 +233,12 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="v012-3b-qml-") as home_str:
         home_dir = Path(home_str)
+        runtime_dir = home_dir / "runtime"
+        runtime_dir.mkdir(mode=0o700)
         os.environ["HOME"] = str(home_dir)
+        os.environ["XDG_RUNTIME_DIR"] = str(runtime_dir)
+        os.environ["PULSE_SERVER"] = str(runtime_dir / "nonexistent-pulse")
+        os.environ["PIPEWIRE_RUNTIME_DIR"] = str(runtime_dir)
         state_file = home_dir / "state.json"
         log_file = home_dir / "invocations.log"
         state_file.write_text(json.dumps({"cameraKilled": False, "activeCameraLinks": 1}), encoding="utf-8")

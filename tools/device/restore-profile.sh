@@ -62,6 +62,25 @@ NOTIFICATIONS_FILES=(
 run() { if [ "$DRY" = --dry-run ]; then echo "would: $*"; else "$@"; fi; }
 
 cd "$HOME"
+# Unwind Presentation Privacy Curtain before stopping plasmashell or restoring files so an active
+# presentation snapshot cannot linger after restoration or overwrite restored DND settings later.
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+presentation_state=$config/plasmafusion-presentation-state.json
+presentation_lock=$config/plasmafusion-presentation.lock
+if [ -e "$presentation_state" ] || [ -L "$presentation_state" ]; then
+  if [ "$DRY" = --dry-run ]; then
+    echo "would: exit Presentation Privacy Curtain and remove $presentation_state"
+  else
+    for d in "$HOME/.local/libexec/plasma-fusion" /usr/local/libexec/plasma-fusion \
+        /usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do
+      if [ -x "$d/plasma-fusion-presentation" ]; then
+        "$d/plasma-fusion-presentation" exit >/dev/null 2>&1 || true
+        break
+      fi
+    done
+    rm -f -- "$presentation_state" "$presentation_lock"
+  fi
+fi
 # Stop plasmashell first: it writes its layout file when it quits.
 SHELL_UNIT=plasma-plasmashell.service
 if [ "$DRY" != --dry-run ]; then

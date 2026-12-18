@@ -581,6 +581,7 @@ Item {
             metrics: content.metrics
             tablet: content.tablet
             pageWidth: content.width - content.innerLeft - content.innerRight
+            pageActive: content.backend.popupOpen && content.backend.page === "precall"
             onBack: content.closePage(false)
         }
     }

@@ -27,6 +27,7 @@ const {
     enterCommand,
     exitCommand,
     toggleCommand,
+    updateAppsCommand,
     parseHelperResult,
 } = globalThis;
 
@@ -202,6 +203,25 @@ assert.ok(toggleCommand({ virtualDesktop: true }).includes("'toggle' '--virtual-
     assert.strictEqual(def.options.cursorFx, true);
     assert.strictEqual(def.options.virtualDesktop, false);
     assert.strictEqual(def.options.virtualScreen, false);
+}
+
+// 5. updateAppsCommand builds safe update-apps args including explicit empty list.
+{
+    assert.deepStrictEqual(
+        buildHelperArgs("update-apps", { excludedApps: "keepassxc, signal" }),
+        ["update-apps", "--excluded-apps", "keepassxc,signal"]
+    );
+    assert.deepStrictEqual(
+        buildHelperArgs("update-apps", { excludedApps: "" }),
+        ["update-apps", "--excluded-apps", ""]
+    );
+    assert.strictEqual(buildHelperArgs("update-apps", { excludedApps: "bad;cmd" }), null);
+    const cmd = updateAppsCommand("keepassxc,signal");
+    assert.ok(cmd.includes("'update-apps' '--excluded-apps' 'keepassxc,signal'"));
+    assert.strictEqual(updateAppsCommand("bad;cmd"), "");
+    const emptyParsed = parseHelperResult(0, JSON.stringify({ active: true, excludedApps: "" }));
+    assert.strictEqual(emptyParsed.ok, true);
+    assert.strictEqual(emptyParsed.state.excludedApps, "", "explicit empty excludedApps preserved");
 }
 
 console.log("presentation.test.js: ok");

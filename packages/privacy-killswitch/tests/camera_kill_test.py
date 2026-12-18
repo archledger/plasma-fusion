@@ -430,15 +430,44 @@ class CameraKillTest(unittest.TestCase):
         self.assertEqual(data["status"], "ok")
         self.assertIn("cfg-\u00e9-\u2603", data["configPath"])
 
-    def test_graceful_note_when_systemctl_fails(self) -> None:
+    def test_systemctl_failure_rolls_back_enable_and_keeps_disable_retryable(self) -> None:
+        # 1. Failed WirePlumber restart during enable rolls back newly written drop-in and reports error.
         self._install_shims(systemctl_rc=1)
         res = self._run("enable")
-        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotEqual(res.returncode, 0)
         data = json.loads(res.stdout)
-        self.assertEqual(data["status"], "ok")
-        self.assertIs(data["cameraKilled"], True)
-        self.assertIs(data["restarted"], False)
-        self.assertTrue(data["note"])
+        self.assertEqual(data["status"], "error")
+        self.assertEqual(data["code"], "restart_failed")
+        self.assertFalse(self.conf_path.exists(), "failed initial enable must roll back drop-in")
+        self.assertIs(json.loads(self._run("status").stdout)["cameraKilled"], False)
+
+        # 2. Enable cleanly, then fail WirePlumber restart during disable: drop-in is restored so
+        # status remains blocked and a subsequent disable retries the restart cleanly!
+        self._install_shims(systemctl_rc=0)
+        self.assertEqual(self._run("enable").returncode, 0)
+        self.assertTrue(self.conf_path.exists())
+
+        self._install_shims(systemctl_rc=1)
+        self.log_file.unlink(missing_ok=True)
+        dis_fail = self._run("disable")
+        self.assertNotEqual(dis_fail.returncode, 0)
+        dis_fail_data = json.loads(dis_fail.stdout)
+        self.assertEqual(dis_fail_data["status"], "error")
+        self.assertEqual(dis_fail_data["code"], "restart_failed")
+        self.assertTrue(self.conf_path.exists(), "failed disable must restore drop-in for retry")
+        self.assertIs(json.loads(self._run("status").stdout)["cameraKilled"], True)
+
+        # Retry disable after WirePlumber recovers: MUST issue restart and remove drop-in.
+        self._install_shims(systemctl_rc=0)
+        self.log_file.unlink(missing_ok=True)
+        dis_retry = self._run("disable")
+        self.assertEqual(dis_retry.returncode, 0, dis_retry.stderr)
+        dis_retry_data = json.loads(dis_retry.stdout)
+        self.assertEqual(dis_retry_data["status"], "ok")
+        self.assertIs(dis_retry_data["cameraKilled"], False)
+        self.assertIs(dis_retry_data["restarted"], True)
+        self.assertIn("systemctl --user restart wireplumber", self._logged_commands())
+        self.assertFalse(self.conf_path.exists())
 
     def test_no_shell_true_in_helper_source(self) -> None:
         source = HELPER_PATH.read_text(encoding="utf-8")

@@ -185,7 +185,7 @@ ColumnLayout {
         return false;
     }
 
-    function _applyResult(exitCode: int, stdout: string, isStatus: bool): void {
+    function _applyResult(exitCode: int, stdout: string, isStatus: bool, clearEditedApps: bool): void {
         busy = false;
         const parsed = Presentation.parseHelperResult(exitCode, stdout);
         if (!parsed.ok) {
@@ -221,6 +221,9 @@ ColumnLayout {
             optVirtualDesktop = st.options.virtualDesktop;
             optVirtualScreen = st.options.virtualScreen;
         }
+        if (clearEditedApps) {
+            _userEditedApps = false;
+        }
         if (!_userEditedApps) {
             excludedAppsText = st.excludedApps;
         }
@@ -242,7 +245,7 @@ ColumnLayout {
         }
         busy = true;
         const cmd = Presentation.statusCommand();
-        if (!_runCommand(cmd, (code, out) => page._applyResult(code, out, true))) {
+        if (!_runCommand(cmd, (code, out) => page._applyResult(code, out, true, false))) {
             busy = false;
         }
     }
@@ -277,8 +280,7 @@ ColumnLayout {
                 return;
             }
             busy = true;
-            _userEditedApps = false;
-            if (!_runCommand(cmd, (code, out) => page._applyResult(code, out, false))) {
+            if (!_runCommand(cmd, (code, out) => page._applyResult(code, out, false, true))) {
                 busy = false;
             }
             return;
@@ -290,7 +292,7 @@ ColumnLayout {
             return;
         }
         busy = true;
-        if (!_runCommand(exitCmd, (code, out) => page._applyResult(code, out, false))) {
+        if (!_runCommand(exitCmd, (code, out) => page._applyResult(code, out, false, false))) {
             busy = false;
         }
     }
@@ -305,14 +307,27 @@ ColumnLayout {
         }
         validationError = "";
         excludedAppsText = check.cleaned;
-        _userEditedApps = false;
         if (active && canExecute && !busy) {
-            const cmd = Presentation.enterCommand(_currentOptions());
+            // Use update-apps (never enter) so applying app edits cannot re-enter Presentation
+            // if a global shortcut exited it right beforehand.
+            const cmd = Presentation.updateAppsCommand(check.cleaned);
             if (cmd !== "") {
                 busy = true;
-                if (!_runCommand(cmd, (code, out) => page._applyResult(code, out, false))) {
+                if (!_runCommand(cmd, (code, out) => page._applyResult(code, out, false, true))) {
                     busy = false;
                 }
+            }
+        } else if (!active) {
+            _userEditedApps = false;
+        }
+    }
+
+    Connections {
+        target: page.backend && page.backend.presentation ? page.backend.presentation : null
+        function onActiveChanged() {
+            if (!page.busy && page.canExecute && page.backend && page.backend.presentation
+                    && page.active !== page.backend.presentation.active) {
+                page.refreshStatus();
             }
         }
     }
@@ -370,9 +385,18 @@ ColumnLayout {
             pal: page.pal
             metrics: page.metrics
             title: i18nc("@option:check", "Presentation Privacy Curtain")
-            subtitle: page.active
-                ? i18nc("@info:status", "Active — alerts silenced and sensitive content shielded")
-                : i18nc("@info", "Silence alerts, hide desktop icons, and exclude sensitive apps")
+            subtitle: {
+                if (!page.active) {
+                    return i18nc("@info", "Silence alerts, hide desktop icons, and exclude sensitive apps");
+                }
+                if (page.infoMessage.length > 0) {
+                    return i18nc("@info:status", "Presentation active — check notice below");
+                }
+                if (page.optDnd && page.optExcludeApps) {
+                    return i18nc("@info:status", "Active — alerts silenced and sensitive content shielded");
+                }
+                return i18nc("@info:status", "Presentation active");
+            }
             checked: page.active
             switchEnabled: page.canExecute && !page.busy && !page.missingHelper
             switchObjectName: "presentation-master-switch"

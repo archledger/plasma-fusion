@@ -511,27 +511,36 @@ PlasmoidItem {
     }
     function runRequest(mode: string, output: string) {
         switch (Requests.decide(output, root.screenName, root.screenSettled, root.leader, false)) {
-        case "wait":
-            // Kept until the bar's output is known (2 s at most, then the guess decides): the
-            // request is written once, and Meta+N, Meta+V or the edge swipe did nothing.
-            waitingRequest = { "mode": mode, "output": output };
+        case "wait": {
+            // Kept until the bar's output is known (2 s at most, then the guess decides): queue
+            // requests so back-to-back shortcut toggles while settling do not overwrite each other.
+            const next = waitingRequests.slice();
+            if (next.length >= 16) {
+                next.shift();
+            }
+            next.push({ "mode": mode, "output": output });
+            waitingRequests = next;
             requestWait.restart();
             return;
+        }
         case "skip":
             return;
         }
         performRequest(mode, output);
     }
-    property var waitingRequest: null
+    property var waitingRequests: []
     function runWaitingRequest(final: bool): void {
-        const request = waitingRequest;
-        if (!request || (!final && !screenSettled)) {
+        if (waitingRequests.length === 0 || (!final && !screenSettled)) {
             return;
         }
-        waitingRequest = null;
+        const queue = waitingRequests;
+        waitingRequests = [];
         requestWait.stop();
-        if (Requests.decide(request.output, screenName, screenSettled, leader, true) === "act") {
-            performRequest(request.mode, request.output);
+        for (let i = 0; i < queue.length; ++i) {
+            const request = queue[i];
+            if (Requests.decide(request.output, screenName, screenSettled, leader, true) === "act") {
+                performRequest(request.mode, request.output);
+            }
         }
     }
     onScreenSettledChanged: runWaitingRequest(false)

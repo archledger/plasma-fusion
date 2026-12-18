@@ -45,20 +45,20 @@ sources, excluding `tests/`). For the full threat model and known gaps, see
 applet tracked in `packages/notifications-cpp/UPSTREAM-FILES`; the Plasma Fusion delta is the
 banner keyboard triage, version gate, and `gate/` wrapper.)*
 
-### Tier 3 — Network, login gate, user services, parsers, and shell callers (16,890 lines + 13 QML files)
+### Tier 3 — Network, login gate, user services, parsers, and shell callers (17,162 lines + 13 QML files)
 
 | Component | Path | Lines | Exposure |
 |---|---|---|---|
 | Captive-portal sign-in resolver | `packages/portal-login/plasma-fusion-portal-login` | 1,115 | Hostile Wi-Fi DHCP/HTTP/HTML/JS/JSON/gzip (click-initiated only; ClusterFuzzLite fuzzed) |
-| Pre-desktop login compatibility gate | `tools/device/gate/plasma-fusion-gate.sh` | 2,549 | Runs before KWin/plasmashell on every login (`timeout -k 1 4`, always exits 0) |
-| Profile portability & tiling-shortcut CLI | `tools/device/profile-io.py` | 5,451 | Untrusted v1/v2 JSON profile import (8 MiB cap, `O_NOFOLLOW` symlink/FIFO refusal, shortcut allowlist, atomic `0600` writes) |
+| Pre-desktop login compatibility gate | `tools/device/gate/plasma-fusion-gate.sh` | 2,553 | Runs before KWin/plasmashell on every login (`timeout -k 1 4`, always exits 0) |
+| Profile portability & tiling-shortcut CLI | `tools/device/profile-io.py` | 5,508 | Untrusted v1/v2 JSON profile import (8 MiB cap, `O_NOFOLLOW` symlink/FIFO refusal, shortcut allowlist, atomic `0600` writes) |
 | Named Workspace Sets helper | `packages/workspacesets/plasma-fusion-workspace-set` | 1,430 | Local-only `.desktop` parsing, strict `SET_ID_RE`/`DESKTOP_ID_RE` validation, `O_NOFOLLOW` + `0600` atomic JSON/IPC writes (1 MiB / 32 sets / 1..12 apps), zero `shell=True`, zero network |
 | Discrete-GPU `.desktop` launcher helper | `packages/gpu-launch/plasma-fusion-gpu-launch` | 550 | Parses third-party `.desktop` `Exec=`/`Path=` without shell evaluation (strict `DESKTOP_ID_RE`, spawns via `kstart --`) |
 | Wayland plain-text clipboard reader | `packages/clipboard-plain/plasma-fusion-clipboard-plain` | 482 | Raw Wayland `ext_data_control_v1`/`zwlr_data_control_v1` wire reader (honors `x-kde-passwordManagerHint=secret`, 1 MiB / 64 KiB frame caps) |
 | Wayland Drag Shelf helper | `packages/dragshelf/plasma-fusion-dragshelf` | 1,876 | Parses local file URIs & XDG `kio/servicemenus/*.desktop` (`O_NOFOLLOW`, 256 KiB cap, shell-free `Exec=` expansion), builds bounded `dir_fd` symlink-refusing private `0600` no-clobber ZIPs, queries `busctl NameHasOwner` without activating `kdeconnectd`, and runs user-initiated KDE Connect / `localsend-cli` sends |
 | Direct V4L2 camera reader detector | `packages/livechips-v4l2/plasma-fusion-v4l2-readers` | 385 | Read-only `/proc/<pid>/fd/*` `readlink` scanner (never opens `/dev/video*`; control/BiDi sanitization, pure ASCII JSON) |
-| Software camera kill switch helper | `packages/privacy-killswitch/plasma-fusion-camera-kill` | 528 | User WirePlumber drop-in (`O_NOFOLLOW`, `0600` atomic write, marker check before unlink) + bounded `pw-dump`/`pw-link`/`systemctl --user` calls |
-| Presentation Privacy Curtain orchestrator | `packages/presentation/plasma-fusion-presentation` | 1,213 | Atomic `0600` (`O_NOFOLLOW`) crash-safe state persistence, strict `--excluded-apps` token validation, `plasma-fusion-config-write` and `busctl` D-Bus calls |
+| Software camera kill switch helper | `packages/privacy-killswitch/plasma-fusion-camera-kill` | 564 | User WirePlumber drop-in (`O_NOFOLLOW`, `0600` atomic write, marker check before unlink) + bounded `pw-dump`/`pw-link`/`systemctl --user` calls |
+| Presentation Privacy Curtain orchestrator | `packages/presentation/plasma-fusion-presentation` | 1,388 | Atomic `0600` (`O_NOFOLLOW`) crash-safe state persistence, strict `--excluded-apps` token validation, `plasma-fusion-config-write` and `busctl` D-Bus calls |
 | Familiar app icons daemon | `packages/appicons/plasma-fusion-app-icons` | 705 | Reads third-party `.desktop` files and renders untrusted SVGs |
 | Power tiers daemon | `packages/powerfx/plasma-fusion-powerfx` | 606 | Listens to UPower / power-profiles-daemon D-Bus signals |
 | Weather card | `packages/plasmoids/org.plasmafusion.weathercard/` | — | Opt-in Plasma `weather` data engine (`>= 10 min` polling, `isSafeSource`) |
@@ -176,8 +176,8 @@ Start with the code that actually runs as `root` on a user's machine.
     - `packages/livechips-v4l2/plasma-fusion-v4l2-readers` (385 L): verify strictly `os.readlink`
       scanning of `/proc/<pid>/fd/*` (never opening `/dev/video*`), control/BiDi text sanitization,
       and daemon/terminal-scope filtering.
-    - `packages/privacy-killswitch/plasma-fusion-camera-kill` (528 L) and
-      `packages/presentation/plasma-fusion-presentation` (1,213 L): verify `O_NOFOLLOW` + atomic
+    - `packages/privacy-killswitch/plasma-fusion-camera-kill` (564 L) and
+      `packages/presentation/plasma-fusion-presentation` (1,388 L): verify `O_NOFOLLOW` + atomic
       `0600` state/drop-in writes, marker-checked unlinks, strict `--excluded-apps` token regex,
       and `shell=False` bounded subprocess calls.
 11. **Login gate (`tools/device/gate/plasma-fusion-gate.sh`, 2,549 L) and user services:**

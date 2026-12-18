@@ -23,6 +23,8 @@ ColumnLayout {
     required property FusionMetrics metrics
     property bool tablet: pal.tablet
     property real pageWidth: 0
+    // Logical active gate from PopupContent (false immediately on Escape/back before exit slide ends).
+    property bool pageActive: true
     // Optional injections (null in normal Quick Settings usage, where Backend provides precall/execService).
     property var sourcesService: null
     property var execService: null
@@ -38,6 +40,7 @@ ColumnLayout {
 
     readonly property Item firstFocusItem: header.backButton
     readonly property bool touchMode: page.pal.touch || page.tablet
+    readonly property bool logicalActive: page.visible && page.pageActive
     readonly property var effectiveExecService: execService !== null
         ? execService
         : (backend && backend.execService ? backend.execService : null)
@@ -77,22 +80,32 @@ ColumnLayout {
             return i18nc("@info:status", "Mic and camera available");
         }
     }
-    readonly property bool cameraPreviewActive: cameraPreviewLoader.active
+    readonly property bool cameraPreviewActive: Boolean(
+        cameraPreviewLoader.active
+        && cameraPreviewLoader.item
+        && cameraPreviewLoader.item.streaming === true
+    )
 
     function syncSelectedCamera(): void {
-        selectedCameraSerial = PreCall.resolveSelectedCamera(cameras, selectedCameraSerial);
+        const prev = selectedCameraSerial;
+        const next = PreCall.resolveSelectedCamera(cameras, prev);
+        selectedCameraSerial = next;
+        // Never keep streaming if the consented camera vanished or auto-switched to a different one.
+        if (cameraPreviewWanted && (next <= 0 || (prev > 0 && next !== prev))) {
+            cameraPreviewWanted = false;
+        }
     }
 
     function syncMonitorVisibility(): void {
         if (sources && sources !== fallbackSourcesLoader.item
                 && sources.monitorActive === undefined
                 && typeof sources.setMonitorActive === "function") {
-            sources.setMonitorActive(page.visible);
+            sources.setMonitorActive(page.logicalActive);
         }
     }
 
     function toggleCameraPreview(): void {
-        if (cameraKilled || selectedCameraSerial <= 0 || !visible) {
+        if (cameraKilled || selectedCameraSerial <= 0 || !logicalActive) {
             cameraPreviewWanted = false;
             return;
         }
@@ -104,8 +117,8 @@ ColumnLayout {
         syncSelectedCamera();
         syncMonitorVisibility();
     }
-    onVisibleChanged: {
-        if (!visible) {
+    onLogicalActiveChanged: {
+        if (!logicalActive) {
             cameraPreviewWanted = false;
         }
         syncMonitorVisibility();
@@ -140,16 +153,16 @@ ColumnLayout {
         onLoaded: {
             item.execService = Qt.binding(() => page.effectiveExecService);
             item.runExec = Qt.binding(() => page.runExec);
-            item.active = Qt.binding(() => page.visible);
-            item.monitorActive = Qt.binding(() => page.visible);
+            item.active = Qt.binding(() => page.logicalActive);
+            item.monitorActive = Qt.binding(() => page.logicalActive);
         }
     }
 
-    // Keep an externally provided PreCallSources.monitorActive strictly tied to page visibility.
+    // Keep an externally provided PreCallSources.monitorActive strictly tied to logical page activity.
     Binding {
         target: page.sources
         property: "monitorActive"
-        value: page.visible
+        value: page.logicalActive
         when: page.sources !== null
             && page.sources !== fallbackSourcesLoader.item
             && page.sources.monitorActive !== undefined
@@ -550,6 +563,11 @@ ColumnLayout {
                             if (page.cameraPreviewActive) {
                                 return i18nc("@info:status", "Preview active");
                             }
+                            if (cameraPreviewLoader.active) {
+                                return cameraPreviewLoader.status === Loader.Error
+                                    ? i18nc("@info:status", "Preview unavailable")
+                                    : i18nc("@info:status", "Connecting preview…");
+                            }
                             return i18ncp("@info:status", "%1 camera ready", "%1 cameras ready", page.cameraCount);
                         }
                     }
@@ -562,7 +580,7 @@ ColumnLayout {
                     pal: page.pal
                     metrics: page.metrics
                     primary: !page.cameraPreviewWanted
-                    enabled: !page.cameraKilled && page.selectedCameraSerial > 0 && page.visible
+                    enabled: !page.cameraKilled && page.selectedCameraSerial > 0 && page.logicalActive
                     text: page.cameraPreviewWanted
                         ? i18nc("@action:button", "Stop preview")
                         : i18nc("@action:button", "Test camera")
@@ -623,7 +641,7 @@ ColumnLayout {
                     objectName: "precall-camera-preview-loader"
                     anchors.fill: parent
                     active: PreCall.shouldLoadCameraPreview(
-                        page.visible,
+                        page.logicalActive,
                         page.cameraPreviewWanted,
                         page.cameraKilled,
                         page.selectedCameraSerial

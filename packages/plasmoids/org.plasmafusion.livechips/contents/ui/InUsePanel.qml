@@ -39,6 +39,8 @@ Item {
     required property var logins
     // paired-phone batteries, [{ name, percent, charging, source }]
     property var phoneBatteries: []
+    // Session id currently awaiting a second click to confirm SSH disconnect, or "".
+    property string pendingDisconnectId: ""
 
     // Shown as the capsule's tooltip on hover (main.qml), not as its pop-up.
     property bool hover: false
@@ -47,12 +49,19 @@ Item {
     signal focusCamera(var reader)
     signal closeCamera(var reader)
     signal disconnectSession(string sessionId)
+    signal cancelDisconnect()
     signal closeRequested()
 
     // Test hook: the rows and their buttons on the screen, once the panel's window shows and has
     // settled (a pop-up learns its place after it is first shown).
     readonly property bool shown: Window.window !== null && Window.window.visible
-    onShownChanged: if (shown) panelReport.restart()
+    onShownChanged: {
+        if (shown) {
+            panelReport.restart();
+        } else if (panel.pendingDisconnectId !== "") {
+            panel.cancelDisconnect();
+        }
+    }
     onRowsChanged: if (shown) panelReport.restart()
     onHeightChanged: if (shown) panelReport.restart()
     Connections {
@@ -174,13 +183,16 @@ Item {
             const subtitle = detail !== "" ? i18nc("@info %1 login summary, %2 session details", "%1 · %2", baseSub, detail) : baseSub;
             const sessionId = String(l.id || "");
             const canDisconnect = Chips.isValidSessionId(sessionId);
+            const confirming = canDisconnect && panel.pendingDisconnectId === sessionId;
             out.push({
                 kind: "ssh", tintKind: "ssh", glyphTone: "ssh",
                 title: l.host !== "" ? i18nc("@info %1 user, %2 host", "%1 from %2", l.user, l.host) : l.user,
                 subtitle: subtitle,
-                action: canDisconnect ? i18nc("@action:button", "Disconnect") : "",
+                action: confirming ? i18nc("@action:button", "Confirm?")
+                      : (canDisconnect ? i18nc("@action:button", "Disconnect") : ""),
                 run: canDisconnect ? () => panel.disconnectSession(sessionId) : null,
-                secondaryAction: "", secondaryRun: null
+                secondaryAction: confirming ? i18nc("@action:button", "Cancel") : "",
+                secondaryRun: confirming ? () => panel.cancelDisconnect() : null
             });
         }
         for (const p of (phoneBatteries || [])) {

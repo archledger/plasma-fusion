@@ -148,4 +148,25 @@ assert.ok(!matchesExcluded(["keepassxc"], ""), "empty exclusion list never match
     assert.deepStrictEqual(planWindowAdded(nonMatch, {}, true, DEFAULT_EXCLUDED_APPS), { exclude: false }, "non-matching window");
 }
 
+// 7. planWindowReconcile: identity changes (matched -> unmatched restores script-owned only).
+{
+    const changedToUnmatched = { id: "20", alive: true, resourceClass: "kate", desktopFileName: "org.kde.kate", excludeFromCapture: true };
+    const changedToMatched = { id: "21", alive: true, resourceClass: "keepassxc", desktopFileName: "org.keepassxc.KeePassXC", excludeFromCapture: false };
+    assert.deepStrictEqual(
+        planWindowReconcile(changedToUnmatched, { "20": true }, true, DEFAULT_EXCLUDED_APPS),
+        { exclude: false, restore: true, own: false },
+        "owned window changing to unmatched identity restores exclusion"
+    );
+    assert.deepStrictEqual(
+        planWindowReconcile(changedToUnmatched, {}, true, DEFAULT_EXCLUDED_APPS),
+        { exclude: false, restore: false, own: false },
+        "manually excluded window changing identity is left untouched"
+    );
+    assert.deepStrictEqual(
+        planWindowReconcile(changedToMatched, {}, true, DEFAULT_EXCLUDED_APPS),
+        { exclude: true, restore: false, own: true },
+        "unowned window changing to matched identity becomes excluded and owned"
+    );
+}
+
 console.log("presentation.test.js: ok");
