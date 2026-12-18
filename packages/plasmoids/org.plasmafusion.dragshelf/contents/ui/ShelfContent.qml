@@ -43,6 +43,54 @@ FocusScope {
     property bool statusError: false
     property bool dragHovering: false
     property bool autoClearOnDragOut: false
+
+    // Persistent outgoing Drag.Automatic source kept outside filesRepeater so mid-drag shelf
+    // updates (e.g. an in-flight inspect or ZIP finishing) can never destroy the active QQuickDrag
+    // owner when Qt replaces Repeater delegates.
+    Item {
+        id: outgoingDragSource
+        objectName: "outgoingDragSource"
+        width: 0
+        height: 0
+
+        property var pendingPaths: []
+        property var pendingUrls: []
+
+        function prepareBatch(paths, urls): void {
+            pendingPaths = Array.isArray(paths) ? paths.slice() : [];
+            pendingUrls = Array.isArray(urls) ? urls.slice() : [];
+        }
+
+        function startBatch(paths, urls): void {
+            prepareBatch(paths, urls);
+            if (pendingUrls.length === 0) {
+                return;
+            }
+            content.draggingOut = true;
+            outgoingDragSource.Drag.active = true;
+        }
+
+        Drag.dragType: Drag.Automatic
+        Drag.active: false
+        Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
+        Drag.proposedAction: Qt.CopyAction
+        Drag.mimeData: ({
+            "text/uri-list": Shelf.formatUriList(
+                outgoingDragSource.pendingUrls.length > 0
+                    ? outgoingDragSource.pendingUrls
+                    : Shelf.urlsOf(content.items)
+            )
+        })
+        Drag.onDragFinished: dropAction => {
+            const dragged = outgoingDragSource.pendingPaths.length > 0
+                ? outgoingDragSource.pendingPaths.slice()
+                : Shelf.pathsOf(content.items);
+            outgoingDragSource.pendingPaths = [];
+            outgoingDragSource.pendingUrls = [];
+            outgoingDragSource.Drag.active = false;
+            content.finishDragOut(dragged, dropAction);
+        }
+    }
     property real maxHeight: 540
     property bool showCloseButton: true
 
@@ -472,37 +520,6 @@ FocusScope {
                 ColorAnimation { duration: content.motion.hover }
             }
 
-            // Snapshot the outgoing batch when Drag All starts so items appended mid-drag
-            // (e.g. from an in-flight inspect or ZIP) are never cleared by autoClearOnDragOut.
-            property var pendingDragPaths: []
-            property var pendingDragUrls: []
-
-            function snapshotBatch(): void {
-                pendingDragPaths = Shelf.pathsOf(content.items);
-                pendingDragUrls = Shelf.urlsOf(content.items);
-            }
-
-            Drag.dragType: Drag.Automatic
-            Drag.active: false
-            Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
-            Drag.proposedAction: Qt.CopyAction
-            Drag.mimeData: ({
-                "text/uri-list": Shelf.formatUriList(
-                    dragAllHandle.pendingDragUrls.length > 0
-                        ? dragAllHandle.pendingDragUrls
-                        : Shelf.urlsOf(content.items)
-                )
-            })
-            Drag.onDragFinished: dropAction => {
-                const dragged = dragAllHandle.pendingDragPaths.length > 0
-                    ? dragAllHandle.pendingDragPaths.slice()
-                    : Shelf.pathsOf(content.items);
-                dragAllHandle.pendingDragPaths = [];
-                dragAllHandle.pendingDragUrls = [];
-                dragAllHandle.Drag.active = false;
-                content.finishDragOut(dragged, dropAction);
-            }
-
             FusionSpecularRim {
                 anchors.fill: parent
                 radius: parent.radius
@@ -547,9 +564,7 @@ FocusScope {
                     if (!dragTriggered && (mouse.buttons & Qt.LeftButton)
                             && Math.hypot(mouse.x - pressPoint.x, mouse.y - pressPoint.y) >= Qt.styleHints.startDragDistance) {
                         dragTriggered = true;
-                        dragAllHandle.snapshotBatch();
-                        content.draggingOut = true;
-                        dragAllHandle.Drag.active = true;
+                        outgoingDragSource.startBatch(Shelf.pathsOf(content.items), Shelf.urlsOf(content.items));
                     }
                 }
                 onReleased: dragTriggered = false
@@ -596,16 +611,6 @@ FocusScope {
                         Behavior on color {
                             enabled: content.motion.animate
                             ColorAnimation { duration: content.motion.hover }
-                        }
-
-                        Drag.dragType: Drag.Automatic
-                        Drag.active: false
-                        Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
-                        Drag.proposedAction: Qt.CopyAction
-                        Drag.mimeData: ({ "text/uri-list": Shelf.formatUriList([fileRow.modelData.url]) })
-                        Drag.onDragFinished: dropAction => {
-                            fileRow.Drag.active = false;
-                            content.finishDragOut([fileRow.modelData.path], dropAction);
                         }
 
                         RowLayout {
@@ -697,8 +702,7 @@ FocusScope {
                                         if (!dragTriggered && (mouse.buttons & Qt.LeftButton)
                                                 && Math.hypot(mouse.x - pressPoint.x, mouse.y - pressPoint.y) >= Qt.styleHints.startDragDistance) {
                                             dragTriggered = true;
-                                            content.draggingOut = true;
-                                            fileRow.Drag.active = true;
+                                            outgoingDragSource.startBatch([fileRow.modelData.path], [fileRow.modelData.url]);
                                         }
                                     }
                                     onReleased: dragTriggered = false

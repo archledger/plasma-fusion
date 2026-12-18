@@ -465,16 +465,32 @@ Window {
     }
 
     function dragHandlesReport(): string {
-        const dragAll = findAll(shelf, i => i.objectName === "dragAllHandle", [])[0];
+        const src = findAll(shelf, i => i.objectName === "outgoingDragSource", [])[0];
         const rows = findAll(shelf, i => i.objectName === "stagedFileRow", []);
+        const row0 = rows.length > 0 ? rows[0] : null;
+        if (src && typeof src.prepareBatch === "function") {
+            src.prepareBatch(
+                win.items.map(it => it.path),
+                win.items.map(it => it.url)
+            );
+        }
+        const dragAllMime = src && src.Drag.mimeData ? src.Drag.mimeData["text/uri-list"] : "";
+        if (src && row0 && typeof src.prepareBatch === "function") {
+            src.prepareBatch([row0.modelData.path], [row0.modelData.url]);
+        }
+        const row0Mime = src && src.Drag.mimeData ? src.Drag.mimeData["text/uri-list"] : "";
+        if (src && typeof src.prepareBatch === "function") {
+            src.prepareBatch([], []);
+        }
         return JSON.stringify({
-            dragAllType: dragAll ? dragAll.Drag.dragType : -1,
+            dragAllType: src ? src.Drag.dragType : -1,
             autoType: Drag.Automatic,
-            dragAllActions: dragAll ? Number(dragAll.Drag.supportedActions) : -1,
+            dragAllActions: src ? Number(src.Drag.supportedActions) : -1,
             expectedActions: Number(Qt.CopyAction | Qt.MoveAction),
-            dragAllMime: dragAll && dragAll.Drag.mimeData ? dragAll.Drag.mimeData["text/uri-list"] : "",
-            row0Type: rows.length > 0 ? rows[0].Drag.dragType : -1,
-            row0Mime: rows.length > 0 && rows[0].Drag.mimeData ? rows[0].Drag.mimeData["text/uri-list"] : ""
+            dragAllMime: dragAllMime,
+            row0Type: src ? src.Drag.dragType : -1,
+            row0Mime: row0Mime,
+            sourceOutsideRepeater: !!src && rows.indexOf(src) < 0
         });
     }
 
@@ -496,15 +512,25 @@ Window {
         win.events = [];
     }
     function snapshotDragAll(): void {
-        const dragAll = findAll(shelf, i => i.objectName === "dragAllHandle", [])[0];
-        if (dragAll && typeof dragAll.snapshotBatch === "function") {
-            dragAll.snapshotBatch();
+        const src = findAll(shelf, i => i.objectName === "outgoingDragSource", [])[0];
+        if (src && typeof src.prepareBatch === "function") {
+            src.prepareBatch(
+                win.items.map(it => it.path),
+                win.items.map(it => it.url)
+            );
+        }
+    }
+    function snapshotRow0Drag(): void {
+        const src = findAll(shelf, i => i.objectName === "outgoingDragSource", [])[0];
+        const rows = findAll(shelf, i => i.objectName === "stagedFileRow", []);
+        if (src && rows.length > 0 && typeof src.prepareBatch === "function") {
+            src.prepareBatch([rows[0].modelData.path], [rows[0].modelData.url]);
         }
     }
     function finishDragAll(action: int): void {
-        const dragAll = findAll(shelf, i => i.objectName === "dragAllHandle", [])[0];
-        if (dragAll) {
-            dragAll.Drag.dragFinished(action);
+        const src = findAll(shelf, i => i.objectName === "outgoingDragSource", [])[0];
+        if (src) {
+            src.Drag.dragFinished(action);
         }
     }
     function setItemsJson(raw: string): void {
@@ -706,6 +732,8 @@ def test_content(ui_dir, i18n):
               f"Drag All MIME data is RFC 2483 CRLF-terminated text/uri-list ({drag['dragAllMime']!r})")
         check(drag["row0Type"] == drag["autoType"] and drag["row0Mime"] == "file:///tmp/%3Cb%3Eevil%3C/b%3E.png\r\n",
               f"Single-row drag handle carries RFC 2483 text/uri-list ({drag['row0Mime']!r})")
+        check(drag["sourceOutsideRepeater"] is True,
+              f"Persistent outgoingDragSource lives outside filesRepeater ({drag})")
 
         # autoClearOnDragOut behavior.
         h.resetEvents()
@@ -744,6 +772,26 @@ def test_content(ui_dir, i18n):
             and evs_snap[1][1] == ["/tmp/<b>evil</b>.png", "/tmp/notes.txt"],
             f"Drag All autoClear removes only the snapshotted batch, not late-staged items ({evs_snap})",
         )
+
+        # Single-file drag source survives complete Repeater model replacement mid-drag.
+        h.resetEvents()
+        h.setProperty("autoClear", True)
+        h.snapshotRow0Drag()
+        h.setItemsJson(json.dumps([
+            {"path": "/tmp/replaced-only.txt", "url": "file:///tmp/replaced-only.txt",
+             "name": "replaced-only.txt", "mime": "text/plain", "icon": "text-plain", "size": 64, "isDir": False},
+        ]))
+        QTest.qWait(40)
+        h.finishDragAll(Qt.CopyAction.value)
+        evs_row = json.loads(h.getEvents())
+        check(
+            [e[0] for e in evs_row] == ["dragOut", "removeItems"]
+            and evs_row[1][1] == ["/tmp/<b>evil</b>.png"],
+            f"Single-file drag survives Repeater delegate replacement cleanly ({evs_row})",
+        )
+        # Restore original 2 items before button checks below.
+        h.setItemsJson(json.dumps(appended[:2]))
+        QTest.qWait(40)
 
         # Action buttons emit their signals cleanly.
         h.resetEvents()

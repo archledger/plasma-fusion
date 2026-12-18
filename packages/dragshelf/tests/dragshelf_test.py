@@ -893,6 +893,65 @@ class BuiltinZipTest(BaseDragshelfTest):
         leftovers = [p.name for p in self.files_dir.iterdir() if p.name.startswith(".plasma-fusion-dragshelf-")]
         self.assertEqual(leftovers, [])
 
+    def test_single_quoted_exec_arguments_and_concurrent_zip_no_clobber(self) -> None:
+        mod = load_helper()
+        # KShell-compatible single-quoted Exec= tokenization preserves spaces and literal backslashes.
+        self.assertEqual(
+            mod._tokenize_exec("sh -c 'printf hello' %f"),
+            [("sh", False), ("-c", False), ("printf hello", True), ("%f", False)],
+        )
+        self.assertEqual(
+            mod._tokenize_exec(r"tool 'keep\slash' 'a b'"),
+            [("tool", False), (r"keep\slash", True), ("a b", True)],
+        )
+        with self.assertRaises(ValueError):
+            mod._tokenize_exec("sh -c 'unterminated")
+
+        # Concurrent ZIP creation in the same directory with the same base stem never clobbers.
+        import threading
+
+        f_txt = self.files_dir / "report.txt"
+        f_md = self.files_dir / "report.md"
+        f_txt.write_text("txt-body\n", encoding="utf-8")
+        f_md.write_text("md-body\n", encoding="utf-8")
+
+        barrier = threading.Barrier(2)
+        real_publish = mod._publish_archive_no_clobber
+
+        def synced_publish(tmp_path: Path, parent: Path, base_stem: str) -> Path:
+            barrier.wait(timeout=5.0)
+            return real_publish(tmp_path, parent, base_stem)
+
+        results: list[dict[str, object]] = []
+        errors: list[BaseException] = []
+        orig_publish = mod._publish_archive_no_clobber
+        mod._publish_archive_no_clobber = synced_publish
+        try:
+            def worker(target: Path) -> None:
+                try:
+                    results.append(mod.create_zip_archive([str(target)]))
+                except BaseException as exc:  # pragma: no cover
+                    errors.append(exc)
+
+            t1 = threading.Thread(target=worker, args=(f_txt,))
+            t2 = threading.Thread(target=worker, args=(f_md,))
+            t1.start()
+            t2.start()
+            t1.join(timeout=10.0)
+            t2.join(timeout=10.0)
+        finally:
+            mod._publish_archive_no_clobber = orig_publish
+
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 2)
+        names = sorted(r["archive"]["name"] for r in results)
+        self.assertEqual(names, ["report-2.zip", "report.zip"])
+        archived_members = set()
+        for r in results:
+            with zipfile.ZipFile(r["archive"]["path"], "r") as zf:
+                archived_members.update(zf.namelist())
+        self.assertEqual(archived_members, {"report.txt", "report.md"})
+
 
 class SendTest(BaseDragshelfTest):
     def test_send_targets_never_activates_kdeconnect_or_runs_localsend(self) -> None:

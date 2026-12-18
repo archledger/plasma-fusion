@@ -800,15 +800,23 @@ def _tokenize_exec(exec_line: str) -> list[tuple[str, bool]]:
     buf: list[str] = []
     in_token = False
     was_quoted = False
-    in_quote = False
+    quote_char: str | None = None
     i = 0
     n = len(exec_line)
 
     while i < n:
         ch = exec_line[i]
-        if in_quote:
+        if quote_char == "'":
+            if ch == "'":
+                quote_char = None
+                i += 1
+                continue
+            buf.append(ch)
+            i += 1
+            continue
+        if quote_char == '"':
             if ch == '"':
-                in_quote = False
+                quote_char = None
                 i += 1
                 continue
             if ch == "\\" and i + 1 < n and exec_line[i + 1] in EXEC_QUOTE_ESCAPES:
@@ -827,8 +835,8 @@ def _tokenize_exec(exec_line: str) -> list[tuple[str, bool]]:
                 was_quoted = False
             i += 1
             continue
-        if ch == '"':
-            in_quote = True
+        if ch in ('"', "'"):
+            quote_char = ch
             in_token = True
             was_quoted = True
             i += 1
@@ -842,7 +850,7 @@ def _tokenize_exec(exec_line: str) -> list[tuple[str, bool]]:
         in_token = True
         i += 1
 
-    if in_quote:
+    if quote_char is not None:
         raise ValueError("unterminated quote in Exec=")
     if in_token:
         tokens.append(("".join(buf), was_quoted))
@@ -1191,17 +1199,52 @@ def _unique_top_arcname(name: str, is_dir: bool, used: set[str]) -> str:
         idx += 1
 
 
-def _pick_archive_destination(parent: Path, base_stem: str) -> Path:
+def _archive_destination_candidates(parent: Path, base_stem: str) -> list[Path]:
     safe_stem = sanitize_display_text(base_stem).replace("/", "_").strip()
     if not safe_stem or safe_stem in (".", ".."):
         safe_stem = "staged-files"
-    first = parent / f"{safe_stem}.zip"
-    if not os.path.lexists(first):
-        return first
-    for idx in range(2, MAX_COLLISION_INDEX + 1):
-        cand = parent / f"{safe_stem}-{idx}.zip"
-        if not os.path.lexists(cand):
-            return cand
+    candidates = [parent / f"{safe_stem}.zip"]
+    candidates.extend(parent / f"{safe_stem}-{idx}.zip" for idx in range(2, MAX_COLLISION_INDEX + 1))
+    return candidates
+
+
+def _publish_archive_no_clobber(tmp_path: Path, parent: Path, base_stem: str) -> Path:
+    """Atomically publish `tmp_path` to an unused `.zip` path without overwriting concurrent outputs."""
+    for cand in _archive_destination_candidates(parent, base_stem):
+        try:
+            os.link(tmp_path, cand)
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            if exc.errno in (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV):
+                try:
+                    dest_fd = os.open(
+                        cand,
+                        os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                        0o644,
+                    )
+                except FileExistsError:
+                    continue
+                try:
+                    with os.fdopen(dest_fd, "wb") as dst_fh, open(tmp_path, "rb") as src_fh:
+                        shutil.copyfileobj(src_fh, dst_fh)
+                except Exception:
+                    try:
+                        os.unlink(cand)
+                    except OSError:
+                        pass
+                    raise
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+                return cand
+            raise DragshelfError("io_error", f"cannot publish archive {cand}: {exc.strerror}", 1) from exc
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        return cand
     raise DragshelfError("collision_limit", "unable to find an unused archive filename", 1)
 
 
@@ -1362,8 +1405,7 @@ def create_zip_archive(
                         _add_regular_file(zf, fpath, f"{arc_dir}/{fname}")
 
         os.chmod(tmp_path, 0o644)
-        dest_path = _pick_archive_destination(parent_dir, base_stem)
-        os.replace(tmp_path, dest_path)
+        dest_path = _publish_archive_no_clobber(tmp_path, parent_dir, base_stem)
     except Exception:
         try:
             os.unlink(tmp_path)
