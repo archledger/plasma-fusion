@@ -1,0 +1,1296 @@
+/*
+    SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+    SPDX-License-Identifier: GPL-2.0-or-later
+
+    Offscreen QML regression harness for per-workspace layout stabilization (BE-1..BE-16) and
+    P1 backend tiling ergonomics (SmartGaps, DefaultWorkspaceLayout, AutoFloatApps/PiP,
+    Toggle Window Floating, Spatial Directional Focus/Swap, Focus-on-Close sibling preference).
+*/
+
+import QtQuick
+import QtCore
+import org.kde.kwin as KWinStubs
+import org.kde.plasma.workspace.dbus as DBusStubs
+
+Item {
+    id: harness
+
+    property string scenario: "desktop-layout-regressions"
+    property bool done: false
+    property var problems: []
+    property int checks: 0
+    property var script: null
+    property var provider: null
+    property var steps: []
+    property int stepIndex: 0
+    property double stepSince: 0
+
+    function fail(message) {
+        problems = problems.concat([message]);
+    }
+
+    function expect(condition, message) {
+        checks += 1;
+        if (!condition) {
+            fail(message);
+        }
+    }
+
+    function sameRect(a, b, tol) {
+        const eps = tol === undefined ? 1e-3 : tol;
+        return !!a && !!b
+            && Math.abs(a.x - b.x) <= eps
+            && Math.abs(a.y - b.y) <= eps
+            && Math.abs(a.width - b.width) <= eps
+            && Math.abs(a.height - b.height) <= eps;
+    }
+
+    function shortcutNamed(targetScript, name) {
+        const s = targetScript || script;
+        if (!s) {
+            return null;
+        }
+        for (let i = 0; i < s.data.length; ++i) {
+            const child = s.data[i]?.item || s.data[i];
+            if (child && child.name === name) {
+                return child;
+            }
+        }
+        return null;
+    }
+
+    Component {
+        id: fakeDesktop
+        QtObject {
+            property string id: ""
+            property string name: ""
+            property bool _destroyed: false
+        }
+    }
+
+    Component {
+        id: fakeOutput
+        QtObject {
+            property string name: ""
+            property rect geometry: Qt.rect(0, 0, 1440, 900)
+            property real devicePixelRatio: 1
+        }
+    }
+
+    Component {
+        id: fakeWindow
+        QtObject {
+            property string internalId: ""
+            property rect frameGeometry: Qt.rect(80, 100, 500, 400)
+            property var requestedGeometry: null
+            property bool _holdRequested: false
+            onFrameGeometryChanged: {
+                if (!_holdRequested) {
+                    requestedGeometry = frameGeometry;
+                }
+            }
+            property bool deleted: false
+            property bool normalWindow: true
+            property bool hidden: false
+            property bool modal: false
+            property bool specialWindow: false
+            property bool moveable: true
+            property bool resizeable: true
+            property bool minimized: false
+            property bool fullScreen: false
+            property var tile: null
+            property int maximizeMode: 0
+            property bool keepAbove: false
+            property bool onAllDesktops: false
+            property var desktops: []
+            property var activities: []
+            property var output: null
+            property string resourceClass: ""
+            property string desktopFileName: ""
+            property string caption: ""
+            property string captionNormal: ""
+            property string windowRole: ""
+            property bool x11Client: false
+            property var minSize: ({ width: 1, height: 1 })
+            property var maxSize: ({ width: 2147483647, height: 2147483647 })
+            property var clientGeometry: null
+            property bool move: false
+            property bool resize: false
+            property int pid: 0
+            property bool appletPopup: false
+            property bool dock: false
+            property bool desktopWindow: false
+            property bool skipTaskbar: false
+            property bool skipSwitcher: false
+            signal interactiveMoveResizeStarted()
+            signal interactiveMoveResizeFinished()
+            signal transientRestorationCompleted(rect restoredFrame)
+            signal maximizedAboutToChange(int mode)
+            signal maximizedChanged()
+        }
+    }
+
+    component X11Window: QtObject {
+        property string internalId: ""
+        property rect frameGeometry: Qt.rect(620, 100, 500, 400)
+        property var requestedGeometry: null
+        property bool _holdRequested: false
+        onFrameGeometryChanged: {
+            if (!_holdRequested) {
+                requestedGeometry = frameGeometry;
+            }
+        }
+        property bool deleted: false
+        property bool normalWindow: true
+        property bool hidden: false
+        property bool modal: false
+        property bool specialWindow: false
+        property bool moveable: true
+        property bool resizeable: true
+        property bool minimized: false
+        property bool fullScreen: false
+        property var tile: null
+        property int maximizeMode: 0
+        property bool keepAbove: false
+        property bool onAllDesktops: false
+        property var desktops: []
+        property var activities: []
+        property var output: null
+        property string resourceClass: "steam"
+        property string desktopFileName: "steam"
+        property string caption: "Steam"
+        property string captionNormal: "Steam"
+        property string windowRole: ""
+        property var minSize: ({ width: 1, height: 1 })
+        property var maxSize: ({ width: 2147483647, height: 2147483647 })
+        property var clientGeometry: null
+        property bool move: false
+        property bool resize: false
+        property int pid: 0
+        property bool appletPopup: false
+        property bool dock: false
+        property bool desktopWindow: false
+        property bool skipTaskbar: false
+        property bool skipSwitcher: false
+        signal interactiveMoveResizeStarted()
+        signal interactiveMoveResizeFinished()
+        signal transientRestorationCompleted(rect restoredFrame)
+        signal maximizedAboutToChange(int mode)
+        signal maximizedChanged()
+    }
+
+    Component {
+        id: fakeX11Window
+        X11Window {}
+    }
+
+    QtObject {
+        id: facade
+        readonly property string grantedToken: "{a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d}"
+        property var entries: ({})
+        property var tracked: ({})
+        property bool treeAlive: false
+        property int nextGeneration: 0
+        property var owned: null
+        property rect masterRect: Qt.rect(0, 34, 720, 866)
+        property var floatings: ({})
+        property int nextWorkspaceRevision: 0
+        property var workspaceLayoutStatuses: ({})
+        property var workspaceBatchLog: []
+        property bool forceNextWorkspaceBusy: false
+        property bool simulateFractionalScaleSnap: false
+        property bool forceNextSuperseded: false
+        property bool deferNextWorkspaceCommit: false
+        property int deferredWorkspaceRevision: 0
+        readonly property var leaf: ({ transient: true })
+
+        signal treeChanged()
+        signal workspaceLayoutMismatch(var revision, var frame)
+        signal workspaceLayoutSettled(var revision)
+
+        function plain(r) {
+            return { x: r.x, y: r.y, width: r.width, height: r.height };
+        }
+        function registerProvider(item) {
+            return grantedToken;
+        }
+        function trackWindow(w, key) {
+            if (tracked[String(w.internalId)] !== undefined) {
+                return false;
+            }
+            tracked[String(w.internalId)] = key;
+            return true;
+        }
+        function windowBinding(w) {
+            return tracked[String(w.internalId)] || "";
+        }
+        function record(token, rev, w, rect, seq, origin) {
+            const key = tracked[String(w.internalId)];
+            if (key !== undefined) {
+                entries[key] = plain(rect);
+            }
+            return 0;
+        }
+        function snapshot() {
+            return { entries: entries };
+        }
+        function hasTree() {
+            return treeAlive;
+        }
+        function masterWindowRect() {
+            return masterRect;
+        }
+        function floatingFrame(w) {
+            const f = floatings[String(w.internalId)];
+            return f ? Qt.rect(f.x, f.y, f.width, f.height) : Qt.rect(0, 0, 0, 0);
+        }
+        function settleWindow(w, token) {
+            return 1;
+        }
+        function createTile(output, desktop, rect) {
+            nextGeneration += 1;
+            treeAlive = true;
+            return { result: 0, generation: nextGeneration };
+        }
+        function admitTile(gen, w, key, token) {
+            floatings[String(w.internalId)] = plain(w.frameGeometry);
+            owned = w;
+            w.tile = leaf;
+            w.requestedGeometry = masterRect;
+            w.frameGeometry = masterRect;
+            return 0;
+        }
+        function releaseTile(gen) {
+            const prev = owned;
+            owned = null;
+            if (prev) {
+                prev.tile = null;
+            }
+            treeAlive = false;
+            treeChanged();
+            return 0;
+        }
+        function restoreWindow(w) {
+            const back = floatings[String(w.internalId)];
+            delete floatings[String(w.internalId)];
+            if (owned === w) {
+                owned = null;
+                w.tile = null;
+            }
+            if (back) {
+                const frame = Qt.rect(back.x, back.y, back.width, back.height);
+                w.requestedGeometry = frame;
+                w.frameGeometry = frame;
+            }
+            KWinStubs.Workspace.activeWindow = w;
+        }
+        function resizeMasterWidth(gen, w, fraction, token) {
+            return { result: 0, target: masterRect };
+        }
+        function placeStackWindow(gen, w, cell, token) {
+            w.requestedGeometry = cell;
+            w.frameGeometry = cell;
+            return 0;
+        }
+        function enableLayoutTransitions(gen, token) {
+            return true;
+        }
+        function restoreLayoutMasterWindow(gen, w, token) {
+            restoreWindow(w);
+            return true;
+        }
+        function restoreLayoutStackWindow(gen, w, frame, token) {
+            w.requestedGeometry = frame;
+            w.frameGeometry = frame;
+            return true;
+        }
+        function workspaceLayoutMinimum(w) {
+            return { width: w.minSize.width, height: w.minSize.height };
+        }
+        function announceWorkspaceOverflow(w, output, desktop, token) {
+            return true;
+        }
+        function applyWorkspaceLayout(output, desktop, cells, restoring, token) {
+            const ids = cells.map(c => c.id);
+            workspaceBatchLog = workspaceBatchLog.concat([{ output: output.name, desktop: String(desktop.id), ids: ids, restoring: restoring }]);
+            if (token !== grantedToken) {
+                return 8;
+            }
+            if (!restoring && forceNextWorkspaceBusy) {
+                forceNextWorkspaceBusy = false;
+                return 3; // Busy
+            }
+            const ws = KWinStubs.Workspace;
+            if (!restoring) {
+                for (let i = 0; i < cells.length; ++i) {
+                    const cell = cells[i];
+                    const w = ws.windows.find(item => String(item.internalId) === cell.id);
+                    // Real KWin rejects minimized, X11, and unfit windows in workspace batches.
+                    if (!w || w.deleted || w.minimized || w.x11Client === true
+                            || String(w).indexOf("X11Window") >= 0
+                            || w.output !== output
+                            || !(w.desktops || []).some(d => String(d.id) === String(desktop.id))
+                            || cell.frame.width < w.minSize.width || cell.frame.height < w.minSize.height) {
+                        return 2;
+                    }
+                }
+            }
+            const scale = output.devicePixelRatio || 1;
+            for (let i = 0; i < cells.length; ++i) {
+                const cell = cells[i];
+                const w = ws.windows.find(item => String(item.internalId) === cell.id);
+                if (!w) {
+                    continue;
+                }
+                let frame = cell.frame;
+                if (!restoring && simulateFractionalScaleSnap && scale !== 1) {
+                    const snap = v => Math.floor(v * scale) / scale;
+                    frame = Qt.rect(cell.frame.x, cell.frame.y, snap(cell.frame.width - 0.1), snap(cell.frame.height - 0.1));
+                }
+                w._holdRequested = true;
+                w.requestedGeometry = cell.frame;
+                w.frameGeometry = frame;
+                w._holdRequested = false;
+            }
+            return 0;
+        }
+        function applyWorkspaceLayoutDetailed(output, desktop, cells, restoring, token) {
+            const result = applyWorkspaceLayout(output, desktop, cells, restoring, token);
+            if (result !== 0) {
+                return { result: result, revision: 0 };
+            }
+            const revision = ++nextWorkspaceRevision;
+            if (forceNextSuperseded) {
+                forceNextSuperseded = false;
+                workspaceLayoutStatuses[String(revision)] = 3;
+            } else if (deferNextWorkspaceCommit && !restoring) {
+                deferNextWorkspaceCommit = false;
+                deferredWorkspaceRevision = revision;
+                workspaceLayoutStatuses[String(revision)] = 0;
+            } else {
+                workspaceLayoutStatuses[String(revision)] = 1;
+            }
+            return { result: 0, revision: revision };
+        }
+        function workspaceLayoutStatus(revision) {
+            return workspaceLayoutStatuses[String(revision)] || 0;
+        }
+    }
+
+    function addWin(id, appId, rect, desktop, output, extra) {
+        const ws = KWinStubs.Workspace;
+        const props = Object.assign({
+            internalId: id,
+            desktopFileName: appId,
+            resourceClass: appId,
+            caption: appId,
+            frameGeometry: rect,
+            requestedGeometry: rect
+        }, extra || {});
+        delete props._useX11Type;
+        const w = (extra && extra._useX11Type ? fakeX11Window : fakeWindow).createObject(harness, props);
+        w.desktops = [desktop];
+        w.output = output;
+        ws.windows = ws.windows.concat([w]);
+        ws.windowAdded(w);
+        return w;
+    }
+
+    function closeWin(w) {
+        const ws = KWinStubs.Workspace;
+        w.deleted = true;
+        ws.windows = ws.windows.filter(item => item !== w);
+        ws.windowRemoved(w);
+    }
+
+    function focusWin(w) {
+        const ws = KWinStubs.Workspace;
+        ws.activeWindow = w;
+        ws.windowActivated(w);
+    }
+
+    function notifyCalls() {
+        return DBusStubs.SessionBus.calls.filter(
+            call => call.message.service === "org.freedesktop.Notifications"
+                && call.message.member === "Notify");
+    }
+
+    function loadPlacementScript() {
+        const url = "file://" + packagesRoot + "/scripts/plasmafusion-placement/contents/ui/main.qml";
+        const comp = Qt.createComponent(url);
+        if (comp.status !== Component.Ready) {
+            fail("placement main.qml failed to load: " + comp.errorString());
+            return null;
+        }
+        const obj = comp.createObject(harness);
+        if (!obj) {
+            fail("placement main.qml createObject returned null");
+        }
+        return obj;
+    }
+
+    function findChildByName(parentObj, name) {
+        if (!parentObj) {
+            return null;
+        }
+        for (let i = 0; i < parentObj.data.length; ++i) {
+            const c = parentObj.data[i];
+            if (c && c.objectName === name) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    function runProviderQuery(p, outputName, reqNum) {
+        const rows = [{ id: 101, consumer: "test-bar", request: reqNum, version: 1, intent: "query", outputName: outputName }];
+        p.replyOwner = ":1.99";
+        p.reader.service = ":1.99";
+        p.reading = true;
+        p.readFinished(JSON.stringify({ start: Date.now(), rows: rows, widgets: [101], empty: [], truncated: false }));
+        const row = p.requests.find(r => r.id === 101);
+        return row ? p.frameFor(row) : null;
+    }
+
+    Timer {
+        id: stepper
+        interval: 20
+        repeat: true
+        onTriggered: harness.advanceStep()
+    }
+
+    function startSteps(list) {
+        steps = list;
+        stepIndex = 0;
+        stepSince = Date.now();
+        stepper.start();
+    }
+
+    function advanceStep() {
+        if (stepIndex >= steps.length) {
+            stepper.stop();
+            done = true;
+            return;
+        }
+        const step = steps[stepIndex];
+        let ready = false;
+        try {
+            ready = step.until();
+        } catch (e) {
+            fail("step '" + step.name + "' condition threw: " + e);
+            stepper.stop();
+            done = true;
+            return;
+        }
+        if (ready) {
+            stepIndex += 1;
+            stepSince = Date.now();
+            try {
+                step.run();
+            } catch (e) {
+                fail("step '" + step.name + "' threw: " + e);
+                stepper.stop();
+                done = true;
+            }
+            if (stepIndex >= steps.length) {
+                stepper.stop();
+                done = true;
+            }
+            return;
+        }
+        if (Date.now() - stepSince > 4000) {
+            fail("step timed out: " + step.name);
+            stepper.stop();
+            done = true;
+        }
+    }
+
+    Component.onCompleted: {
+        try {
+            runAll();
+        } catch (e) {
+            fail("harness threw: " + e);
+            done = true;
+        }
+    }
+
+    function runAll() {
+        const ws = KWinStubs.Workspace;
+        const out1 = fakeOutput.createObject(harness, { name: "Virtual-1", geometry: Qt.rect(0, 0, 1440, 900), devicePixelRatio: 1 });
+        const out2 = fakeOutput.createObject(harness, { name: "Virtual-2", geometry: Qt.rect(1440, 0, 1440, 900), devicePixelRatio: 1 });
+        const d1 = fakeDesktop.createObject(harness, { id: "desk-1", name: "Work" });
+        const d2 = fakeDesktop.createObject(harness, { id: "desk-2", name: "Design" });
+
+        ws.screens = [out1];
+        ws.activeScreen = out1;
+        ws.desktops = [d1, d2];
+        ws.currentDesktop = d1;
+        ws.maximizeArea = Qt.rect(0, 34, 1440, 866);
+        ws.outputAreas = ({});
+        ws.outputDesktops = ({});
+        ws.windows = [];
+        ws.activeWindow = null;
+        ws.currentActivity = "act-1";
+        ws.activities = ["act-1", "act-2"];
+        ws.transientTilingImpl = () => facade;
+
+        KWin.writeConfig("MasterFraction", 0.5);
+        KWin.writeConfig("StackGap", 8);
+        KWin.writeConfig("SmartGaps", false);
+        KWin.writeConfig("DefaultWorkspaceLayout", "floating");
+        KWin.writeConfig("AutoFloatApps", "");
+        KWin.writeConfig("IgnoreApps", "");
+
+        script = loadPlacementScript();
+        if (!script) {
+            done = true;
+            return;
+        }
+        provider = findChildByName(script, "layoutProvider");
+        expect(provider !== null, "layoutProvider child found");
+
+        const scTileWs = shortcutNamed(script, "Plasma Fusion: Tile Workspace");
+        const scUseMs = shortcutNamed(script, "Plasma Fusion: Use Master/Stack Layout");
+        const scUseDw = shortcutNamed(script, "Plasma Fusion: Use Dwindle Layout");
+        const scFocusMaster = shortcutNamed(script, "Plasma Fusion: Tile Focus Master");
+        const scFocusNext = shortcutNamed(script, "Plasma Fusion: Tile Focus Next");
+        const scFocusPrev = shortcutNamed(script, "Plasma Fusion: Tile Focus Previous");
+        const scPromote = shortcutNamed(script, "Plasma Fusion: Promote Window to Master");
+        const scWidth = shortcutNamed(script, "Plasma Fusion: Toggle Master Column Width");
+        const scToggleFloat = shortcutNamed(script, "Plasma Fusion: Toggle Window Floating");
+        const scFocusLeft = shortcutNamed(script, "Plasma Fusion: Tile Focus Left");
+        const scFocusRight = shortcutNamed(script, "Plasma Fusion: Tile Focus Right");
+        const scFocusUp = shortcutNamed(script, "Plasma Fusion: Tile Focus Up");
+        const scFocusDown = shortcutNamed(script, "Plasma Fusion: Tile Focus Down");
+        const scSwapLeft = shortcutNamed(script, "Plasma Fusion: Tile Swap Left");
+        const scSwapRight = shortcutNamed(script, "Plasma Fusion: Tile Swap Right");
+        const scSwapUp = shortcutNamed(script, "Plasma Fusion: Tile Swap Up");
+        const scSwapDown = shortcutNamed(script, "Plasma Fusion: Tile Swap Down");
+
+        expect(scToggleFloat !== null && scToggleFloat.sequence === "", "P1: Toggle Window Floating shortcut registered unbound");
+        expect(scFocusLeft !== null && scFocusRight !== null && scFocusUp !== null && scFocusDown !== null,
+            "P1: Spatial focus shortcuts registered");
+        expect(scSwapLeft !== null && scSwapRight !== null && scSwapUp !== null && scSwapDown !== null,
+            "P1: Spatial swap shortcuts registered");
+
+        // =====================================================================
+        // BE-1 + BE-4: Per-workspace shortcuts (selectPolicy, focus*, toggle) & icon
+        // =====================================================================
+        const w1 = addWin("be1-a", "org.kde.konsole", Qt.rect(80, 100, 500, 400), d1, out1);
+        const w2 = addWin("be1-b", "org.kde.dolphin", Qt.rect(180, 140, 500, 400), d1, out1);
+        const w3 = addWin("be1-c", "org.kde.kwrite", Qt.rect(280, 180, 500, 400), d1, out1);
+        focusWin(w1);
+
+        // Use Master/Stack shortcut switches per-workspace desktop layout (persisted + provider updated).
+        scUseMs.activated();
+        expect(script.desktopLayout("desk-1") === "master-stack", "BE-1: Use Master/Stack sets per-workspace layout");
+        expect(!facade.treeAlive, "BE-1: Use Master/Stack does not spawn legacy transient tree");
+        expect(sameRect(w1.frameGeometry, Qt.rect(0, 34, 716, 866)), "BE-1: w1 placed in master cell");
+
+        // Focus Next / Previous / Master follow KWin stacking order (top-most first: w1 -> w3 -> w2).
+        scFocusNext.activated();
+        expect(ws.activeWindow === w3, "BE-1: Tile Focus Next moves from master w1 to top stack w3");
+        scFocusNext.activated();
+        expect(ws.activeWindow === w2, "BE-1: Tile Focus Next moves from w3 to second stack w2");
+        scFocusPrev.activated();
+        expect(ws.activeWindow === w3, "BE-1: Tile Focus Previous moves from w2 to w3");
+        scFocusMaster.activated();
+        expect(ws.activeWindow === w1, "BE-1: Tile Focus Master returns to w1");
+
+        // Use Dwindle shortcut switches per-workspace desktop to Dwindle.
+        scUseDw.activated();
+        expect(script.desktopLayout("desk-1") === "dwindle", "BE-1: Use Dwindle switches per-workspace layout");
+        expect(!facade.treeAlive, "BE-1: Use Dwindle creates no transient tree");
+
+        // Tile Workspace toggles cleanly between Dwindle -> Floating -> Dwindle (remembering last tiled mode!).
+        scTileWs.activated();
+        expect(script.desktopLayout("desk-1") === "floating", "BE-1/BE-4: Tile Workspace toggles tiled desktop to Floating");
+        expect(!facade.treeAlive, "BE-1/BE-4: Tile Workspace never creates conflicting transient tree");
+        expect(sameRect(w1.frameGeometry, Qt.rect(80, 100, 500, 400)), "BE-1: Floating toggle restores w1 baseline");
+
+        scTileWs.activated();
+        expect(script.desktopLayout("desk-1") === "dwindle", "BE-1: Tile Workspace re-toggle restores remembered Dwindle mode");
+        expect(!facade.treeAlive, "BE-1/BE-4: Tile Workspace re-toggle uses workspace layout, not transient tree");
+
+        // BE-4 defense-in-depth: if a legacy transient session IS active when selectPolicy/setDesktopLayout runs,
+        // it tears down cleanly instead of deadlocking with layout-busy.
+        scTileWs.activated(); // back to floating
+        expect(script.desktopLayout("desk-1") === "floating", "BE-4 setup: desktop floating");
+        const tilerObj = findChildByName(script, "tiler");
+        expect(!!tilerObj, "tiler child accessible for legacy transient setup");
+        if (tilerObj) {
+            tilerObj.start({ window: w1, desktop: d1, activity: "act-1", output: out1 });
+            expect(facade.treeAlive && tilerObj.session.active, "BE-4 setup: legacy transient session active");
+            scUseDw.activated();
+            expect(!tilerObj.session.active && !facade.treeAlive && script.desktopLayout("desk-1") === "dwindle",
+                "BE-4: switching desktop layout tears down active transient session cleanly instead of layout-busy");
+        }
+
+        // BE-1 notification icon check: trigger a refusal notification and check icon != preferences-system-windows.
+        DBusStubs.SessionBus.calls = [];
+        w3.minSize = { width: 1500, height: 100 };
+        scUseMs.activated();
+        const notices = notifyCalls();
+        expect(notices.length >= 1, "BE-1: refusal emits workspace layout notification");
+        if (notices.length >= 1) {
+            const iconArg = String(notices[0].message.arguments[2] || "");
+            expect(iconArg === "view-grid" || iconArg === "window-duplicate",
+                "BE-1: refusal notification uses symbolic icon name, got: " + iconArg);
+        }
+        w3.minSize = { width: 1, height: 1 };
+
+        // =====================================================================
+        // BE-2: Minimize Dead Hole + Batch Poison + Baseline Preservation
+        // =====================================================================
+        scUseMs.activated();
+        expect(script.desktopLayout("desk-1") === "master-stack", "BE-2 setup: Master/Stack with 3 windows");
+        // Minimize master w1: peers w3 (top stack -> promoted master) and w2 immediately reflow to 100% coverage!
+        w1.minimized = true;
+        expect(w3.frameGeometry.x === 0 && w3.frameGeometry.width === 716
+            && w2.frameGeometry.x === 724 && w2.frameGeometry.width === 716 && w2.frameGeometry.height === 866,
+            "BE-2: minimizing master immediately reflows w3/w2 to fill screen (w3=" + w3.frameGeometry + ", w2=" + w2.frameGeometry + ")");
+        // Open 4th window w4 while w1 is minimized: batch must NOT include minimized w1!
+        facade.workspaceBatchLog = [];
+        const w4 = addWin("be2-d", "org.kde.kate", Qt.rect(300, 220, 480, 360), d1, out1);
+        const batchHadMinimized = facade.workspaceBatchLog.some(b => b.ids.includes("be1-a"));
+        expect(!batchHadMinimized, "BE-2: minimized window must not be passed in subsequent admission batches");
+        expect(w4.frameGeometry.x === 724 && w4.frameGeometry.width === 716,
+            "BE-2: newcomer w4 tiles cleanly while w1 is minimized, got " + w4.frameGeometry);
+        closeWin(w4);
+        // Unminimize w1: must re-insert cleanly AND preserve original float [80, 100, 500, 400] on Floating!
+        w1.minimized = false;
+        expect(w1.frameGeometry.x === 724 && w1.frameGeometry.width === 716,
+            "BE-2: unminimizing w1 re-inserts it into active layout, got " + w1.frameGeometry);
+        scTileWs.activated(); // to floating
+        expect(sameRect(w1.frameGeometry, Qt.rect(80, 100, 500, 400)),
+            "BE-2: unminimized window preserves its original floating baseline, got " + w1.frameGeometry);
+        closeWin(w1);
+        closeWin(w2);
+        closeWin(w3);
+
+        // =====================================================================
+        // BE-3: Fractional-Scale Zero-Displacement Click False Detach
+        // =====================================================================
+        out1.devicePixelRatio = 1.25;
+        facade.simulateFractionalScaleSnap = true;
+        const wf1 = addWin("be3-a", "org.kde.konsole", Qt.rect(50, 80, 500, 400), d1, out1);
+        const wf2 = addWin("be3-b", "org.kde.dolphin", Qt.rect(600, 80, 500, 400), d1, out1);
+        focusWin(wf1);
+        scUseDw.activated();
+        const wf2WidthBeforeClick = wf2.frameGeometry.width;
+        wf1.interactiveMoveResizeStarted();
+        wf1.interactiveMoveResizeFinished();
+        expect(Math.abs(wf2.frameGeometry.width - wf2WidthBeforeClick) <= 1,
+            "BE-3: zero-displacement titlebar click at 1.25x scale must not detach wf1 (wf2 width " + wf2WidthBeforeClick + " -> " + wf2.frameGeometry.width + ")");
+        // Tiny 1px wiggle within <=2px threshold also treated as no-op click.
+        wf1.interactiveMoveResizeStarted();
+        wf1.frameGeometry = Qt.rect(wf1.frameGeometry.x + 1, wf1.frameGeometry.y + 1, wf1.frameGeometry.width, wf1.frameGeometry.height);
+        wf1.interactiveMoveResizeFinished();
+        expect(Math.abs(wf2.frameGeometry.width - wf2WidthBeforeClick) <= 1,
+            "BE-3: <=2px click wiggle must not detach wf1");
+        // Genuine drag still detaches cleanly!
+        wf1.interactiveMoveResizeStarted();
+        wf1.frameGeometry = Qt.rect(220, 180, 500, 400);
+        wf1.requestedGeometry = wf1.frameGeometry;
+        wf1.interactiveMoveResizeFinished();
+        expect(wf2.frameGeometry.width >= 1438,
+            "BE-3: real user drag still detaches wf1 and expands wf2, got wf2=" + wf2.frameGeometry);
+        facade.simulateFractionalScaleSnap = false;
+        out1.devicePixelRatio = 1;
+        scTileWs.activated(); // floating
+        closeWin(wf1);
+        closeWin(wf2);
+
+        // =====================================================================
+        // BE-5: Live QML Dwindle 4->3 removal proportional scaling
+        // =====================================================================
+        const wd1 = addWin("be5-a", "org.kde.konsole", Qt.rect(40, 60, 400, 300), d1, out1);
+        const wd2 = addWin("be5-b", "org.kde.dolphin", Qt.rect(60, 80, 400, 300), d1, out1);
+        const wd3 = addWin("be5-c", "org.kde.kwrite", Qt.rect(80, 100, 400, 300), d1, out1);
+        const wd4 = addWin("be5-d", "org.kde.kate", Qt.rect(100, 120, 400, 300), d1, out1);
+        focusWin(wd1);
+        scUseDw.activated();
+        closeWin(wd1);
+        // Stacking order top-first puts wd4 top-right (expands to full top 1440px), wd3 and wd2 in
+        // the bottom inner split (must stay balanced ~716px each, not 1.82x-8.03x skewed!).
+        expect(Math.abs(wd3.frameGeometry.width - wd2.frameGeometry.width) <= 2 && wd3.frameGeometry.width >= 714,
+            "BE-5: closing outer Dwindle tile keeps inner split balanced, got wd3=" + wd3.frameGeometry.width + " wd2=" + wd2.frameGeometry.width);
+        scTileWs.activated(); // floating
+        closeWin(wd2);
+        closeWin(wd3);
+        closeWin(wd4);
+
+        // =====================================================================
+        // BE-6: XWayland / X11 window does not poison desktop tiling
+        // =====================================================================
+        const wx1 = addWin("be6-wl1", "org.kde.konsole", Qt.rect(40, 80, 480, 360), d1, out1);
+        const wx2 = addWin("be6-wl2", "org.kde.dolphin", Qt.rect(560, 80, 480, 360), d1, out1);
+        const wxX11Flag = addWin("be6-x11-flag", "org.kde.kcalc", Qt.rect(200, 200, 360, 300), d1, out1, { x11Client: true });
+        const wxX11Class = addWin("be6-x11-cls", "steam", Qt.rect(620, 200, 420, 320), d1, out1, { _useX11Type: true });
+        focusWin(wx1);
+        scUseDw.activated();
+        expect(script.desktopLayout("desk-1") === "dwindle", "BE-6: desktop enters Dwindle despite X11 windows present");
+        expect(sameRect(wx1.frameGeometry, Qt.rect(0, 34, 716, 866)) && sameRect(wx2.frameGeometry, Qt.rect(724, 34, 716, 866)),
+            "BE-6: Wayland windows tile 50/50 while X11 windows stay floating");
+        expect(sameRect(wxX11Flag.frameGeometry, Qt.rect(200, 200, 360, 300))
+            && sameRect(wxX11Class.frameGeometry, Qt.rect(620, 200, 420, 320)),
+            "BE-6: X11 windows remain untouched at their floating rects");
+        // Opening a new X11 window on an active tiled desktop must not emit 'does not fit'.
+        const noticesBeforeX11 = notifyCalls().length;
+        const wxX11Late = addWin("be6-x11-late", "legacy-x11", Qt.rect(300, 300, 360, 280), d1, out1, { _useX11Type: true });
+        expect(notifyCalls().length === noticesBeforeX11 && sameRect(wxX11Late.frameGeometry, Qt.rect(300, 300, 360, 280)),
+            "BE-6: late X11 window floats silently without poisoning view or notifying");
+        scTileWs.activated(); // floating
+        closeWin(wx1);
+        closeWin(wx2);
+        closeWin(wxX11Flag);
+        closeWin(wxX11Class);
+        closeWin(wxX11Late);
+
+        // =====================================================================
+        // BE-7: WorkspaceSets on tiled desktop transitions desktop to Floating
+        // =====================================================================
+        const ws1 = addWin("be7-a", "org.kde.konsole", Qt.rect(80, 100, 500, 400), d1, out1);
+        const ws2 = addWin("be7-b", "org.kde.dolphin", Qt.rect(620, 100, 500, 400), d1, out1);
+        focusWin(ws1);
+        scUseMs.activated();
+        expect(script.desktopLayout("desk-1") === "master-stack", "BE-7 setup: Master/Stack active");
+        script.wsApplyRuleToWindow(ws1, { desktopId: "org.kde.konsole", desktop: 1, screen: "Virtual-1", x: 0, y: 0, width: 0.5, height: 1 }, null, null);
+        expect(script.desktopLayout("desk-1") === "floating",
+            "BE-7: applying Workspace Set custom geometry transitions tiled desktop to Floating");
+        const ws3 = addWin("be7-c", "org.kde.elisa", Qt.rect(300, 240, 400, 320), d1, out1);
+        expect(sameRect(ws3.frameGeometry, Qt.rect(300, 240, 400, 320)),
+            "BE-7: next launched app after Workspace Set does not tile full-screen over set, got " + ws3.frameGeometry);
+        // Transient master case: wsApplyRuleToWindow ends transient session cleanly if w === session.master.
+        if (tilerObj) {
+            tilerObj.start({ window: ws1, desktop: d1, activity: "act-1", output: out1 });
+            expect(tilerObj.session.active && tilerObj.session.master === ws1, "BE-7b setup: transient master active");
+            script.wsApplyRuleToWindow(ws1, { desktopId: "org.kde.konsole", desktop: 1, screen: "Virtual-1", x: 0.1, y: 0.1, width: 0.4, height: 0.5 }, null, null);
+            expect(!tilerObj.session.active && !facade.treeAlive, "BE-7b: wsApplyRuleToWindow ends transient session for master");
+        }
+        closeWin(ws1);
+        closeWin(ws2);
+        closeWin(ws3);
+
+        // =====================================================================
+        // BE-10: Master/Stack flexes MasterFraction for System Settings (907x634) on 1440x866
+        // =====================================================================
+        KWin.writeConfig("MasterFraction", 0.55);
+        KWinStubs.Options.configChanged();
+        const ss = addWin("be10-ss", "systemsettings", Qt.rect(100, 80, 920, 650), d1, out1, { minSize: { width: 907, height: 634 } });
+        const ssPeer = addWin("be10-kw", "org.kde.kwrite", Qt.rect(200, 120, 520, 400), d1, out1, { minSize: { width: 508, height: 200 } });
+        focusWin(ss);
+        scUseMs.activated();
+        expect(script.desktopLayout("desk-1") === "master-stack", "BE-10: Master/Stack accepts System Settings 907px on 1440x866");
+        expect(ss.frameGeometry.width >= 907 && ssPeer.frameGeometry.width >= 508
+            && ss.frameGeometry.width + 8 + ssPeer.frameGeometry.width === 1440,
+            "BE-10: Master/Stack flexed column widths cleanly: ss=" + ss.frameGeometry + " peer=" + ssPeer.frameGeometry);
+        scTileWs.activated(); // floating
+        closeWin(ss);
+        closeWin(ssPeer);
+        KWin.writeConfig("MasterFraction", 0.5);
+        KWinStubs.Options.configChanged();
+
+        // =====================================================================
+        // BE-11: Live Options.configChanged refits StackGap, MasterFraction, SmartGaps
+        // =====================================================================
+        const wc1 = addWin("be11-a", "org.kde.konsole", Qt.rect(60, 80, 480, 360), d1, out1);
+        const wc2 = addWin("be11-b", "org.kde.dolphin", Qt.rect(580, 80, 480, 360), d1, out1);
+        focusWin(wc1);
+        scUseMs.activated();
+        expect(wc2.frameGeometry.x - (wc1.frameGeometry.x + wc1.frameGeometry.width) === 8, "BE-11 setup: initial gap 8px");
+        KWin.writeConfig("StackGap", 24);
+        KWin.writeConfig("MasterFraction", 0.6);
+        KWinStubs.Options.configChanged();
+        const gapAfterCfg = wc2.frameGeometry.x - (wc1.frameGeometry.x + wc1.frameGeometry.width);
+        expect(gapAfterCfg === 24 && wc1.frameGeometry.width === 852,
+            "BE-11: Options.configChanged live-refits gap=24 and fraction=0.6 (gap=" + gapAfterCfg + ", w1=" + wc1.frameGeometry.width + ")");
+        KWin.writeConfig("StackGap", 8);
+        KWin.writeConfig("MasterFraction", 0.5);
+        KWinStubs.Options.configChanged();
+
+        // =====================================================================
+        // BE-13: promoteWorkspaceMaster & toggleWorkspaceMasterWidth refresh view.area & view.gap
+        // =====================================================================
+        ws.maximizeArea = Qt.rect(0, 34, 1400, 866);
+        focusWin(wc2);
+        scPromote.activated();
+        const viewAfterPromote = tilerObj ? tilerObj.activeWorkspaceView() : null;
+        expect(viewAfterPromote && viewAfterPromote.area.width === 1400 && viewAfterPromote.gap === 8,
+            "BE-13: promoteWorkspaceMaster refreshes view.area and view.gap");
+        ws.maximizeArea = Qt.rect(0, 34, 1440, 866);
+        scWidth.activated();
+        const viewAfterWidth = tilerObj ? tilerObj.activeWorkspaceView() : null;
+        expect(viewAfterWidth && viewAfterWidth.area.width === 1440 && viewAfterWidth.gap === 8,
+            "BE-13: toggleWorkspaceMasterWidth refreshes view.area and view.gap");
+        scTileWs.activated(); // floating
+
+        // =====================================================================
+        // BE-15: Explicit isSettled flag (superseded batch st=3 does not snapshot) & multi-monitor tiled
+        // =====================================================================
+        scUseDw.activated(); // settled dwindle on d1/out1
+        const viewBeforeSup = tilerObj ? tilerObj.activeWorkspaceView() : null;
+        expect(viewBeforeSup && viewBeforeSup.isSettled === true, "BE-15: confirmed st=1 view marks isSettled=true");
+        facade.forceNextSuperseded = true;
+        scUseMs.activated(); // superseded st=3 during switch
+        // After superseded switch, settled snapshot must not be overwritten with an unsettled layout.
+        if (tilerObj) {
+            const viewNow = tilerObj.activeWorkspaceView();
+            if (viewNow) {
+                expect(viewNow.settled === null || viewNow.settled.mode === "dwindle",
+                    "BE-15: superseded batch does not pollute settled snapshot");
+            }
+        }
+        // Multi-monitor: secondary output tiled reports tiled=true for its own bar even when focus is on out1!
+        ws.screens = [out1, out2];
+        ws.outputAreas = { "Virtual-1": Qt.rect(0, 34, 1440, 866), "Virtual-2": Qt.rect(1440, 34, 1440, 866) };
+        ws.outputDesktops = { "Virtual-1": d1, "Virtual-2": d2 };
+        ws.screensChanged();
+        const wOut2 = addWin("be15-out2", "org.kde.kate", Qt.rect(1500, 100, 480, 360), d2, out2);
+        focusWin(wOut2);
+        scUseDw.activated(); // tiles d2 on out2
+        focusWin(wc1); // focus back on out1 (which is floating or d1)
+        const frameOut2 = runProviderQuery(provider, "Virtual-2", 1);
+        expect(frameOut2 && frameOut2.tiled === true && frameOut2.desktopLayout === "dwindle",
+            "BE-15: multi-monitor LayoutProvider reports tiled=true for secondary output even when primary holds focus, got " + JSON.stringify(frameOut2));
+        focusWin(wOut2);
+        scTileWs.activated(); // d2 back to floating
+        closeWin(wOut2);
+        ws.screens = [out1];
+        ws.outputAreas = ({});
+        ws.outputDesktops = ({});
+        ws.screensChanged();
+        focusWin(wc1);
+        if (script.desktopLayout("desk-1") !== "floating") {
+            scTileWs.activated();
+        }
+        closeWin(wc1);
+        closeWin(wc2);
+
+        // =====================================================================
+        // BE-16: Third-snap external frameGeometry write detaches from workspaceDwindleViews cleanly
+        // =====================================================================
+        const wSnap1 = addWin("be16-a", "org.kde.konsole", Qt.rect(40, 80, 480, 360), d1, out1);
+        const wSnap2 = addWin("be16-b", "org.kde.dolphin", Qt.rect(560, 80, 480, 360), d1, out1);
+        focusWin(wSnap1);
+        scUseMs.activated();
+        expect(wSnap1.frameGeometry.width === 716 && wSnap2.frameGeometry.width === 716, "BE-16 setup: 50/50 Master/Stack");
+        // Simulate plasmafusion-snap placeByGeometry snapping wSnap1 to left 1/3 [0, 34, 475, 866].
+        const third = Qt.rect(0, 34, 475, 866);
+        wSnap1.requestedGeometry = third;
+        wSnap1.frameGeometry = third;
+        expect(sameRect(wSnap2.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "BE-16: third-snap on tiled window detaches it and reflows surviving peer, got wSnap2=" + wSnap2.frameGeometry);
+        expect(sameRect(wSnap1.frameGeometry, third),
+            "BE-16: third-snapped window keeps its snapped third geometry, got " + wSnap1.frameGeometry);
+        scTileWs.activated(); // floating
+        closeWin(wSnap1);
+        closeWin(wSnap2);
+
+        // =====================================================================
+        // P1: SmartGaps, DefaultWorkspaceLayout, AutoFloatApps + PiP
+        // =====================================================================
+        KWin.writeConfig("SmartGaps", true);
+        KWin.writeConfig("StackGap", 16);
+        KWinStubs.Options.configChanged();
+        const wsg1 = addWin("p1-sg1", "org.kde.konsole", Qt.rect(60, 80, 480, 360), d1, out1);
+        focusWin(wsg1);
+        scUseDw.activated();
+        const sgView1 = tilerObj ? tilerObj.activeWorkspaceView() : null;
+        expect(sgView1 && sgView1.gap === 0 && sameRect(wsg1.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P1 SmartGaps: single tiled window has effective gap 0");
+        const wsg2 = addWin("p1-sg2", "org.kde.dolphin", Qt.rect(580, 80, 480, 360), d1, out1);
+        const sgGap2 = wsg2.frameGeometry.x - (wsg1.frameGeometry.x + wsg1.frameGeometry.width);
+        expect(sgGap2 === 16, "P1 SmartGaps: second tiled window restores configured 16px gap, got " + sgGap2);
+        closeWin(wsg2);
+        const sgViewBack = tilerObj ? tilerObj.activeWorkspaceView() : null;
+        expect(sgViewBack && sgViewBack.gap === 0, "P1 SmartGaps: returning to 1 window drops effective gap back to 0");
+        scTileWs.activated(); // floating
+        closeWin(wsg1);
+        KWin.writeConfig("SmartGaps", false);
+        KWin.writeConfig("StackGap", 8);
+
+        // P1: AutoFloatApps + Picture-in-Picture
+        KWin.writeConfig("AutoFloatApps", "kcalc, org.kde.spectacle");
+        KWinStubs.Options.configChanged();
+        const wafNormal = addWin("p1-af-norm", "org.mozilla.firefox", Qt.rect(40, 80, 500, 400), d1, out1,
+            { caption: "CSS Picture-in-Picture Guide — Mozilla Firefox" });
+        const wafPeer = addWin("p1-af-peer", "org.kde.konsole", Qt.rect(580, 80, 500, 400), d1, out1);
+        const wafCalc = addWin("p1-af-calc", "org.kde.spectacle", Qt.rect(200, 200, 320, 300), d1, out1);
+        const wafPip = addWin("p1-af-pip", "org.mozilla.firefox", Qt.rect(900, 500, 400, 225), d1, out1,
+            { caption: "Picture-in-Picture", captionNormal: "Picture-in-Picture" });
+        focusWin(wafNormal);
+        scUseDw.activated();
+        expect(sameRect(wafNormal.frameGeometry, Qt.rect(0, 34, 716, 866))
+            && sameRect(wafPeer.frameGeometry, Qt.rect(724, 34, 716, 866)),
+            "P1 AutoFloat: normal browser mentioning PiP and peer tile 50/50");
+        expect(sameRect(wafCalc.frameGeometry, Qt.rect(200, 200, 320, 300)),
+            "P1 AutoFloat: AutoFloatApps entry (org.kde.spectacle) stays floating");
+        expect(sameRect(wafPip.frameGeometry, Qt.rect(900, 500, 400, 225)),
+            "P1 AutoFloat: Picture-in-Picture overlay stays floating");
+
+        // P1: Toggle Window Floating (float tiled window -> reflows peer & restores baseline -> rejoin tile tree!)
+        focusWin(wafNormal);
+        scToggleFloat.activated();
+        expect(sameRect(wafNormal.frameGeometry, Qt.rect(40, 80, 500, 400)),
+            "P1 ToggleFloat: floating active tile restores its saved floating baseline, got " + wafNormal.frameGeometry);
+        expect(sameRect(wafPeer.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P1 ToggleFloat: remaining tiled peer immediately expands to 100%");
+        scToggleFloat.activated();
+        expect(wafNormal.frameGeometry.width === 716 && wafPeer.frameGeometry.width === 716,
+            "P1 ToggleFloat: re-toggling floating window cleanly rejoins tile tree");
+        // Explicitly toggling float on an AutoFloatApps window lets user opt it into tiling!
+        focusWin(wafCalc);
+        scToggleFloat.activated();
+        expect(wafCalc.frameGeometry.width !== 320 || wafCalc.frameGeometry.height !== 300,
+            "P1 ToggleFloat: user can explicitly tile an AutoFloatApps window via Toggle Floating");
+        scTileWs.activated(); // floating
+        closeWin(wafNormal);
+        closeWin(wafPeer);
+        closeWin(wafCalc);
+        closeWin(wafPip);
+        KWin.writeConfig("AutoFloatApps", "");
+        KWinStubs.Options.configChanged();
+
+        // =====================================================================
+        // P1: Spatial Directional Focus & Swap + Focus-on-Close sibling preference
+        // =====================================================================
+        const wspA = addWin("p1-sp-a", "org.kde.konsole", Qt.rect(40, 60, 400, 300), d1, out1);
+        const wspB = addWin("p1-sp-b", "org.kde.dolphin", Qt.rect(60, 80, 400, 300), d1, out1);
+        const wspC = addWin("p1-sp-c", "org.kde.kwrite", Qt.rect(80, 100, 400, 300), d1, out1);
+        focusWin(wspA);
+        scUseDw.activated();
+        // Top-first stacking order: wspA left [0,34,716,866], wspC top-right [724,34,716,429],
+        // wspB bottom-right [724,471,716,429].
+        scFocusRight.activated();
+        expect(ws.activeWindow === wspC, "P1 Spatial Focus: Right from left pane focuses top-right wspC");
+        scFocusDown.activated();
+        expect(ws.activeWindow === wspB, "P1 Spatial Focus: Down from wspC focuses bottom-right wspB");
+        scFocusLeft.activated();
+        expect(ws.activeWindow === wspA, "P1 Spatial Focus: Left from wspB focuses left wspA");
+        scFocusRight.activated();
+        scFocusDown.activated(); // active is wspB (bottom-right)
+        // Swap wspB up with wspC!
+        const rectCBeforeSwap = Qt.rect(wspC.frameGeometry.x, wspC.frameGeometry.y, wspC.frameGeometry.width, wspC.frameGeometry.height);
+        const rectBBeforeSwap = Qt.rect(wspB.frameGeometry.x, wspB.frameGeometry.y, wspB.frameGeometry.width, wspB.frameGeometry.height);
+        scSwapUp.activated();
+        expect(sameRect(wspB.frameGeometry, rectCBeforeSwap) && sameRect(wspC.frameGeometry, rectBBeforeSwap),
+            "P1 Spatial Swap: Swap Up exchanges wspB and wspC slots in Dwindle");
+        expect(ws.activeWindow === wspB, "P1 Spatial Swap: keeps active focus on moved window");
+        // Focus-on-close sibling preference: wspB (top-right) and wspC (bottom-right) are direct siblings!
+        // Closing active wspB must activate its immediate sibling wspC (not jump to wspA or null).
+        closeWin(wspB);
+        expect(ws.activeWindow === wspC,
+            "P1 Focus-on-Close: closing active Dwindle leaf activates its immediate sibling wspC");
+        scTileWs.activated(); // floating
+        closeWin(wspA);
+        closeWin(wspC);
+
+        // =====================================================================
+        // Review Regression 1: Async layout cleanup must not clobber rapid Tiled -> Floating -> Tiled
+        // =====================================================================
+        const wPrune = addWin("rev1-a", "org.kde.gwenview", Qt.rect(60, 80, 480, 360), d1, out1);
+        focusWin(wPrune);
+        scUseDw.activated();
+        expect(script.desktopLayout("desk-1") === "dwindle", "Rev1 setup: desk-1 in dwindle");
+        const pruneCall = script.data.find(c => c && c.method === "evaluateScript"
+            && c.callLog && c.callLog.length > 0
+            && String(c.callLog[0][0]).indexOf("plasmafusion-layouts.ini") >= 0);
+        expect(!!pruneCall, "Rev1 setup: layoutPruneCall accessible");
+        scTileWs.activated(); // Tiled -> Floating (queues async cleanup for desk-1)
+        const queuedCleanupScript = pruneCall ? String(pruneCall.callLog[pruneCall.callLog.length - 1][0]) : "";
+        scTileWs.activated(); // Floating -> Tiled immediately before cleanup runs!
+        expect(script.desktopLayout("desk-1") === "dwindle", "Rev1: desk-1 restored to dwindle before async cleanup");
+        if (queuedCleanupScript !== "") {
+            const mockStore = { "desk-1": "dwindle", "desk-stale": "" };
+            const ConfigFile = () => ({
+                readEntry: k => Object.prototype.hasOwnProperty.call(mockStore, k) ? mockStore[k] : "",
+                deleteEntry: k => { delete mockStore[k]; },
+                keyList: () => Object.keys(mockStore)
+            });
+            const runCleanup = new Function("ConfigFile", queuedCleanupScript);
+            runCleanup(ConfigFile);
+            expect(mockStore["desk-1"] === "dwindle",
+                "Rev1: stale async cleanup script must not delete newer tiled desk-1 entry (got " + JSON.stringify(mockStore) + ")");
+        }
+        if (pruneCall) {
+            // Even if disk raced and dropped desk-1 before onFinished, superseded onFinished must
+            // re-assert the authoritative newer tiled layout instead of syncing it back to floating.
+            pruneCall.finished([]);
+            expect(script.desktopLayout("desk-1") === "dwindle",
+                "Rev1: superseded cleanup onFinished preserves newer tiled layout");
+        }
+        scTileWs.activated(); // back to floating
+        closeWin(wPrune);
+
+        // =====================================================================
+        // P1 DefaultWorkspaceLayout + BE-12 Prune & Async steps
+        // =====================================================================
+        KWin.writeConfig("DefaultWorkspaceLayout", "dwindle");
+        KWinStubs.Options.configChanged();
+        const dNew = fakeDesktop.createObject(harness, { id: "desk-new-auto", name: "AutoTiled" });
+        ws.desktops = [d1, d2, dNew];
+        expect(script.desktopLayout("desk-new-auto") === "dwindle",
+            "P1 DefaultWorkspaceLayout: newly created desktop inherits DefaultWorkspaceLayout=dwindle");
+        expect(script.desktopLayout("desk-2") === "floating",
+            "P1 DefaultWorkspaceLayout: existing desktop keeps its own layout");
+        KWin.writeConfig("DefaultWorkspaceLayout", "floating");
+        KWinStubs.Options.configChanged();
+
+        // Remove dNew to trigger BE-12 debounced prune!
+        ws.desktops = [d1, d2];
+        dNew._destroyed = true;
+
+        // Setup BE-8 (skipTaskbarChanged), BE-9 (Busy(3) retry), Review Regressions 2/3/4, and BE-14.
+        const w8a = addWin("be8-a", "org.kde.gwenview", Qt.rect(50, 80, 480, 360), d1, out1);
+        const w8b = addWin("be8-b", "org.kde.okular", Qt.rect(580, 80, 480, 360), d1, out1);
+        focusWin(w8a);
+        scUseDw.activated();
+        // Simulate scratchpad assign (skipTaskbar + keepAbove) -> w8a expands to full screen.
+        w8b.skipTaskbar = true;
+        w8b.skipSwitcher = true;
+        w8b.keepAbove = true;
+        expect(sameRect(w8a.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "BE-8: setting skipTaskbar+keepAbove detaches w8b and expands w8a");
+        // Simulate old buggy unassign order (keepAbove=false while skipTaskbar STILL true, then skipTaskbar=false!)
+        // Even in that order, watching skipTaskbarChanged must re-enroll w8b!
+        w8b.keepAbove = false;
+        w8b.skipTaskbar = false;
+        w8b.skipSwitcher = false;
+
+        // Setup BE-9: Busy(3) during addWorkspaceDwindleWindow must NOT permanently decline or notify!
+        const noticesBeforeBusy = notifyCalls().length;
+        let wBusy = null;
+        let wRev2Auto = null;
+        let wRev3a = null;
+        let wRev3b = null;
+        let wRev4a = null;
+        let wRev4b = null;
+        let rev4Checked = false;
+        let be8AsyncTick = 0;
+        let destroyedOldScript = false;
+        startSteps([
+            {
+                name: "BE-8: skipTaskbarChanged re-enrolls unassigned scratchpad window",
+                until: () => w8b.frameGeometry.width === 716 && w8a.frameGeometry.width === 716
+                    && script.settling.length === 0,
+                run: () => {
+                    // BE-8b: Real async kwin_wayland scratchpad unassign race (past the 1s settle
+                    // timer, as in a real session!): restoreScratchpadWindow writes w8b.frameGeometry
+                    // (updating requestedGeometry while frameGeometry stays at the scratchpad overlay
+                    // until the client commits), then clears skipTaskbar/skipSwitcher/keepAbove.
+                    // reconcilePreferred() first runs while !Placement.settled; once frameGeometryChanged
+                    // commits later, w8b must cleanly rejoin the tile tree immediately instead of
+                    // staying stranded overlapping w8a!
+                    w8b.skipTaskbar = true;
+                    w8b.skipSwitcher = true;
+                    w8b.keepAbove = true;
+                    w8b.frameGeometry = Qt.rect(200, 34, 1036, 536);
+                    expect(sameRect(w8a.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+                        "BE-8b setup: scratchpad overlay detaches w8b and expands w8a");
+                    // Async Wayland configure in flight: requestedGeometry updated to saved rect,
+                    // frameGeometry still at scratchpad overlay!
+                    w8b._holdRequested = true;
+                    w8b.requestedGeometry = Qt.rect(580, 80, 480, 360);
+                    w8b.skipTaskbar = false;
+                    w8b.skipSwitcher = false;
+                    w8b.keepAbove = false;
+                    be8AsyncTick = Date.now();
+                }
+            },
+            {
+                name: "BE-8b: Wayland configure commits after initial unsettled reconcilePreferred",
+                until: () => Date.now() - be8AsyncTick >= 40,
+                run: () => {
+                    // Initial Qt.callLater(reconcilePreferred) ran while unsettled; now client commits!
+                    w8b._holdRequested = false;
+                    w8b.frameGeometry = Qt.rect(580, 80, 480, 360);
+                }
+            },
+            {
+                name: "BE-8b: committed scratchpad unassign cleanly rejoins active tile tree",
+                until: () => w8b.frameGeometry.width === 716 && w8a.frameGeometry.width === 716,
+                run: () => {
+                    // BE-8c: Size-hint-rounded Wayland client (e.g. KCalc committing 4px taller
+                    // than requestedGeometry after scratchpad unassign): baseline-backed fallback
+                    // timer must still cleanly re-enroll w8b without stranding it!
+                    w8b.skipTaskbar = true;
+                    w8b.skipSwitcher = true;
+                    w8b.keepAbove = true;
+                    w8b.frameGeometry = Qt.rect(200, 34, 1036, 536);
+                    w8b._holdRequested = true;
+                    w8b.requestedGeometry = Qt.rect(580, 80, 480, 360);
+                    w8b.frameGeometry = Qt.rect(580, 80, 480, 364);
+                    w8b.skipTaskbar = false;
+                    w8b.skipSwitcher = false;
+                    w8b.keepAbove = false;
+                }
+            },
+            {
+                name: "BE-8c: size-hint-rounded scratchpad unassign rejoins via baseline fallback",
+                until: () => w8b.frameGeometry.width === 716 && w8a.frameGeometry.width === 716,
+                run: () => {
+                    w8b._holdRequested = false;
+                    facade.forceNextWorkspaceBusy = true;
+                    wBusy = addWin("be9-busy", "org.kde.kate", Qt.rect(240, 200, 420, 320), d1, out1);
+                    expect(notifyCalls().length === noticesBeforeBusy,
+                        "BE-9: Busy(3) refusal must not emit misleading 'does not fit' notification");
+                }
+            },
+            {
+                name: "BE-9: bounded retry admits window after transient Busy(3) clears",
+                until: () => !!wBusy && !sameRect(wBusy.frameGeometry, Qt.rect(240, 200, 420, 320)),
+                run: () => {
+                    expect(notifyCalls().length === noticesBeforeBusy,
+                        "BE-9: retried admission succeeds without any false refusal notice");
+                    closeWin(wBusy);
+
+                    // Review Regression 2: AutoFloatApps opt-in via Toggle Window Floating must survive Busy(3) retry.
+                    KWin.writeConfig("AutoFloatApps", "org.kde.spectacle");
+                    KWinStubs.Options.configChanged();
+                    wRev2Auto = addWin("rev2-auto", "org.kde.spectacle", Qt.rect(220, 180, 360, 280), d1, out1);
+                    expect(sameRect(wRev2Auto.frameGeometry, Qt.rect(220, 180, 360, 280)),
+                        "Rev2 setup: AutoFloatApps window starts floating on tiled desktop");
+                    facade.forceNextWorkspaceBusy = true;
+                    focusWin(wRev2Auto);
+                    scToggleFloat.activated();
+                }
+            },
+            {
+                name: "Rev2: AutoFloatApps Toggle Window Floating succeeds on Busy(3) retry",
+                until: () => !!wRev2Auto && !sameRect(wRev2Auto.frameGeometry, Qt.rect(220, 180, 360, 280)),
+                run: () => {
+                    // Terminal refusal clears manualTiles override so later reconcile does not pull it back in.
+                    scToggleFloat.activated(); // back to floating
+                    wRev2Auto.minSize = { width: 1500, height: 100 };
+                    focusWin(wRev2Auto);
+                    scToggleFloat.activated(); // terminal refusal (too wide)
+                    expect(sameRect(wRev2Auto.frameGeometry, Qt.rect(220, 180, 360, 280)),
+                        "Rev2: terminal refusal keeps AutoFloatApps window floating");
+                    wRev2Auto.minSize = { width: 1, height: 1 };
+                    expect(!tilerObj || !tilerObj.manualTiles["rev2-auto"],
+                        "Rev2: terminal refusal clears manualTiles override");
+                    closeWin(wRev2Auto);
+                    KWin.writeConfig("AutoFloatApps", "");
+                    KWinStubs.Options.configChanged();
+
+                    // Review Regression 3: Wayland maximize (frameGeometryChanged BEFORE maximizeMode/maximizedChanged)
+                    // must NOT trigger external-move detach, must preserve floating baseline, and unmaximize must rejoin tiling.
+                    scTileWs.activated(); // floating
+                    wRev3a = addWin("rev3-a", "org.kde.ark", Qt.rect(70, 90, 460, 340), d1, out1);
+                    wRev3b = addWin("rev3-b", "org.kde.filelight", Qt.rect(600, 110, 460, 340), d1, out1);
+                    // Keep w8a/w8b on d2 temporarily so rev3 tests a clean 2-window layout on d1.
+                    w8a.desktops = [d2];
+                    w8b.desktops = [d2];
+                    focusWin(wRev3a);
+                    scUseDw.activated();
+                    expect(wRev3a.frameGeometry.width === 716 && wRev3b.frameGeometry.width === 716,
+                        "Rev3 setup: 2-window settled Dwindle on d1");
+                    // Wayland maximize commit order: maximizedAboutToChange(3) -> frameGeometryChanged -> maximizeMode=3 + maximizedChanged
+                    wRev3a.maximizedAboutToChange(3);
+                    wRev3a.frameGeometry = Qt.rect(0, 34, 1440, 866);
+                    wRev3a.maximizeMode = 3;
+                    wRev3a.maximizedChanged();
+                    expect(sameRect(wRev3b.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+                        "Rev3: maximizing settled tiled window expands surviving peer");
+                    expect(!tilerObj || !tilerObj.manualFloats["rev3-a"],
+                        "Rev3: maximizing must not mark window in manualFloats");
+                    // Unmaximize: must rejoin tiling!
+                    wRev3a.maximizedAboutToChange(0);
+                    wRev3a.frameGeometry = Qt.rect(70, 90, 460, 340);
+                    wRev3a.maximizeMode = 0;
+                    wRev3a.maximizedChanged();
+                }
+            },
+            {
+                name: "Rev3: unmaximizing settled tiled window rejoins tiling and preserves floating baseline",
+                until: () => !!wRev3a && wRev3a.frameGeometry.width === 716 && wRev3b.frameGeometry.width === 716,
+                run: () => {
+                    scTileWs.activated(); // floating -> must restore original [70, 90, 460, 340], NOT maximized frame!
+                    expect(sameRect(wRev3a.frameGeometry, Qt.rect(70, 90, 460, 340)),
+                        "Rev3: Floating after maximize/unmaximize preserves original baseline (got " + wRev3a.frameGeometry + ")");
+                    closeWin(wRev3a);
+                    closeWin(wRev3b);
+
+                    // Review Regression 4: MasterFraction config change while another activity is active
+                    // must apply when switching back to that activity, while preserving toggled width when unchanged.
+                    KWin.writeConfig("MasterFraction", 0.5);
+                    KWinStubs.Options.configChanged();
+                    wRev4a = addWin("rev4-a", "org.kde.ark", Qt.rect(60, 80, 440, 320), d1, out1, { activities: ["act-1"] });
+                    wRev4b = addWin("rev4-b", "org.kde.filelight", Qt.rect(560, 80, 440, 320), d1, out1, { activities: ["act-1"] });
+                    focusWin(wRev4a);
+                    scUseMs.activated();
+                    expect(wRev4a.frameGeometry.width === 716, "Rev4 setup: act-1 Master/Stack at 0.5 (width 716)");
+                    // Switch to act-2, change MasterFraction to 0.6, then switch back to act-1!
+                    ws.currentActivity = "act-2";
+                    KWin.writeConfig("MasterFraction", 0.6);
+                    KWinStubs.Options.configChanged();
+                    ws.currentActivity = "act-1";
+                }
+            },
+            {
+                name: "Rev4: deferred MasterFraction change applies when inactive activity reactivates",
+                until: () => !!wRev4a && wRev4a.frameGeometry.width === 860,
+                run: () => {
+                    // Verify toggled width STILL survives an activity round-trip when config did not change!
+                    focusWin(wRev4a);
+                    scWidth.activated(); // 0.6 -> alternate 0.4 -> width 572
+                    expect(wRev4a.frameGeometry.width === 572,
+                        "Rev4: toggling width on act-1 switches to alternate 0.4 (572px), got " + wRev4a.frameGeometry.width);
+                    ws.currentActivity = "act-2";
+                    ws.currentActivity = "act-1";
+                    rev4Checked = true;
+                }
+            },
+            {
+                name: "Rev4b: toggled width preserved across activity switch when config unchanged",
+                until: () => rev4Checked && wRev4a.frameGeometry.width === 572,
+                run: () => {
+                    scTileWs.activated(); // floating
+                    closeWin(wRev4a);
+                    closeWin(wRev4b);
+                    KWin.writeConfig("MasterFraction", 0.5);
+                    KWinStubs.Options.configChanged();
+                    // Restore w8a/w8b onto d1 in dwindle for BE-14 reload test.
+                    w8a.desktops = [d1];
+                    w8b.desktops = [d1];
+                    w8a.frameGeometry = Qt.rect(50, 80, 480, 360);
+                    w8b.frameGeometry = Qt.rect(580, 80, 480, 360);
+                    focusWin(w8a);
+                    scUseDw.activated();
+                }
+            },
+            {
+                name: "BE-12: removed desktop UUID pruned from layoutSettings",
+                until: () => script.desktopLayout("desk-new-auto") === "floating",
+                run: () => {
+                    // BE-14: destroy active script (deferred Component.onDestruction saves baselines).
+                    script.Component.destruction.connect(() => {
+                        destroyedOldScript = true;
+                    });
+                    script.destroy();
+                    script = null;
+                }
+            },
+            {
+                name: "BE-14: fresh reload after destruction preserves pre-reload floating baselines",
+                until: () => destroyedOldScript,
+                run: () => {
+                    const origA = Qt.rect(50, 80, 480, 360);
+                    const origB = Qt.rect(580, 80, 480, 360);
+                    script = loadPlacementScript();
+                    expect(script !== null, "BE-14: reloaded placement script loaded cleanly");
+                    const scReloadToggle = shortcutNamed(script, "Plasma Fusion: Tile Workspace");
+                    focusWin(w8a);
+                    scReloadToggle.activated(); // switch d1 to floating after reload!
+                    expect(sameRect(w8a.frameGeometry, origA) && sameRect(w8b.frameGeometry, origB),
+                        "BE-14: reloaded script preserved floating baselines (w8a=" + w8a.frameGeometry + ", w8b=" + w8b.frameGeometry + ")");
+                    closeWin(w8a);
+                    closeWin(w8b);
+                    script.destroy();
+                    script = null;
+                }
+            }
+        ]);
+    }
+}

@@ -31,6 +31,12 @@ function isDesktopLayout(mode) {
     return mode === "floating" || mode === "master-stack" || mode === "dwindle";
 }
 
+// Effective inner gap: SmartGaps drops gaps to 0 while at most one window is tiled.
+function effectiveGap(gap, count, smartGaps) {
+    const g = clamp(Number(gap) || 0, 0, 48);
+    return smartGaps && count <= 1 ? 0 : g;
+}
+
 // The stack column's absolute rects (endpoint-rounded, gap between cells, outer flush).
 // area: the work area {x, y, width, height}; dividerX: the absolute divider x;
 // gap: the pixel gap between stack cells; count: the number of stack windows.
@@ -69,10 +75,33 @@ function planWorkspaceMasterStack(ids, focusedId, area, gap, fraction, minimumFo
     if (ordered.length === 1) {
         rects = [{ x: area.x, y: area.y, width: area.width, height: area.height }];
     } else {
+        const masterMin = minimumFor(ordered[0]);
+        if (!masterMin || !Number.isFinite(masterMin.width) || !Number.isFinite(masterMin.height)) {
+            return null;
+        }
+        let stackMaxMinW = 1;
+        for (let i = 1; i < ordered.length; ++i) {
+            const m = minimumFor(ordered[i]);
+            if (!m || !Number.isFinite(m.width) || !Number.isFinite(m.height)) {
+                return null;
+            }
+            if (m.width > stackMaxMinW) {
+                stackMaxMinW = m.width;
+            }
+        }
         const halfGap = Math.ceil(gap / 2);
-        const dividerX = area.x + Math.round(area.width * fraction);
-        const masterWidth = dividerX - area.x - halfGap;
-        const stackX = dividerX + halfGap;
+        const colGap = halfGap * 2;
+        const masterMinW = Math.max(1, Math.ceil(masterMin.width));
+        const stackMinW = Math.max(1, Math.ceil(stackMaxMinW));
+        if (masterMinW + colGap + stackMinW > area.width) {
+            return null;
+        }
+        // Flex masterWidth within [masterMinW, area.width - colGap - stackMinW] so wide-minimum
+        // windows (such as KDE System Settings on 1440x900) fit whenever both columns can fit.
+        const desiredMasterW = Math.round(area.width * fraction) - halfGap;
+        const maxMasterW = area.width - colGap - stackMinW;
+        const masterWidth = Math.max(masterMinW, Math.min(desiredMasterW, maxMasterW));
+        const stackX = area.x + masterWidth + colGap;
         const stackWidth = area.x + area.width - stackX;
         if (masterWidth <= 0 || stackWidth <= 0) {
             return null;
@@ -98,8 +127,10 @@ function planWorkspaceMasterStack(ids, focusedId, area, gap, fraction, minimumFo
         && rect.x + rect.width <= area.x + area.width
         && rect.y + rect.height <= area.y + area.height;
     const cells = ordered.map((id, i) => ({ id: id, rect: rects[i] }));
-    return cells.every(cell => inBounds(cell.rect) && feasibleInCell(minimumFor(cell.id), cell.rect))
-        ? { tree: null, cells: cells } : null;
+    return cells.every(cell => {
+        const min = minimumFor(cell.id);
+        return !!min && inBounds(cell.rect) && feasibleInCell(min, cell.rect);
+    }) ? { tree: null, cells: cells } : null;
 }
 
 // The smallest frame KWin lets a window have: its client minimum (minSize) plus its decoration,
@@ -139,6 +170,58 @@ function createSession() {
 // others had left.
 function userWindow(w) {
     return !w.skipTaskbar && !w.skipSwitcher;
+}
+
+// KWin's workspace-layout admission only accepts native Wayland xdg-shell toplevels (X11/XWayland
+// clients fail isTransientTileTargetFeasible and would otherwise reject the whole desktop batch).
+// KWin 6.8 exposes no Q_PROPERTY for X11 on Window, so we check both an explicit x11Client flag
+// and Qt's QObject class string ("KWin::X11Window(0x...)"), matching SnapGeometry.isQuickRoot.
+function isX11Window(w) {
+    if (!w) {
+        return false;
+    }
+    if (w.x11Client === true) {
+        return true;
+    }
+    try {
+        return String(w).indexOf("X11Window") >= 0;
+    } catch (_) {
+        return false;
+    }
+}
+
+// Browser Picture-in-Picture overlays map as normal windows without transientFor; matching their
+// exact windowRole or exact PiP caption keeps normal browser tabs mentioning PiP unaffected.
+function isPictureInPicture(w) {
+    if (!w) {
+        return false;
+    }
+    const role = String(w.windowRole || "").trim().toLowerCase();
+    if (role === "pictureinpicture" || role === "picture-in-picture") {
+        return true;
+    }
+    const raw = String(w.captionNormal !== undefined && w.captionNormal !== ""
+        ? w.captionNormal : (w.caption || "")).trim().toLowerCase();
+    return raw === "picture-in-picture" || raw === "picture in picture";
+}
+
+// Comma-separated app-id/class matcher (same rule as Placement.ignored).
+function matchesAppList(ids, list) {
+    const names = Array.isArray(ids) ? ids : [ids];
+    const entries = String(list || "").toLowerCase().split(",");
+    for (let i = 0; i < entries.length; ++i) {
+        const entry = entries[i].trim();
+        if (entry === "") {
+            continue;
+        }
+        for (let j = 0; j < names.length; ++j) {
+            const name = String(names[j] || "").toLowerCase();
+            if (name !== "" && (name === entry || name.endsWith("." + entry))) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // Toggle on: the eligibility checks, then the layout.
@@ -546,6 +629,104 @@ function previousInCycle(session, current) {
         return order[order.length - 1];
     }
     return order[idx - 1];
+}
+
+function nextInList(list, current) {
+    if (!list || list.length === 0) {
+        return null;
+    }
+    const idx = list.indexOf(current);
+    if (idx < 0 || idx === list.length - 1) {
+        return list[0];
+    }
+    return list[idx + 1];
+}
+
+function previousInList(list, current) {
+    if (!list || list.length === 0) {
+        return null;
+    }
+    const idx = list.indexOf(current);
+    if (idx <= 0) {
+        return list[list.length - 1];
+    }
+    return list[idx - 1];
+}
+
+// Pure 2D spatial neighbor lookup over non-overlapping tiled cells (or floating frames): picks the
+// nearest neighbor strictly in `direction` ("left" | "right" | "up" | "down") that overlaps on the
+// perpendicular axis, breaking distance ties by perpendicular center distance, then top/left edge.
+function findNeighbor(cells, activeId, direction) {
+    if (!cells || cells.length < 2) {
+        return null;
+    }
+    if (direction !== "left" && direction !== "right" && direction !== "up" && direction !== "down") {
+        return null;
+    }
+    let source = null;
+    for (let i = 0; i < cells.length; ++i) {
+        if (cells[i] && cells[i].id === activeId && cells[i].rect) {
+            source = cells[i].rect;
+            break;
+        }
+    }
+    if (!source) {
+        return null;
+    }
+    const scx = source.x + source.width / 2;
+    const scy = source.y + source.height / 2;
+    const horiz = direction === "left" || direction === "right";
+    let bestId = null;
+    let bestPrimary = Infinity;
+    let bestPerp = Infinity;
+    let bestTie = Infinity;
+    for (let i = 0; i < cells.length; ++i) {
+        const c = cells[i];
+        if (!c || c.id === activeId || !c.rect) {
+            continue;
+        }
+        const r = c.rect;
+        let primary = -1;
+        if (direction === "left") {
+            if (r.x + r.width > source.x + 1) {
+                continue;
+            }
+            primary = Math.max(0, source.x - (r.x + r.width));
+        } else if (direction === "right") {
+            if (r.x < source.x + source.width - 1) {
+                continue;
+            }
+            primary = Math.max(0, r.x - (source.x + source.width));
+        } else if (direction === "up") {
+            if (r.y + r.height > source.y + 1) {
+                continue;
+            }
+            primary = Math.max(0, source.y - (r.y + r.height));
+        } else {
+            if (r.y < source.y + source.height - 1) {
+                continue;
+            }
+            primary = Math.max(0, r.y - (source.y + source.height));
+        }
+        const overlap = horiz
+            ? Math.min(source.y + source.height, r.y + r.height) - Math.max(source.y, r.y)
+            : Math.min(source.x + source.width, r.x + r.width) - Math.max(source.x, r.x);
+        if (overlap <= 0) {
+            continue;
+        }
+        const perp = horiz ? Math.abs((r.y + r.height / 2) - scy) : Math.abs((r.x + r.width / 2) - scx);
+        const tie = horiz ? r.y : r.x;
+        const primaryClose = Math.abs(primary - bestPrimary) <= 1;
+        const perpClose = Math.abs(perp - bestPerp) <= 1;
+        if (primary < bestPrimary - 1
+                || (primaryClose && (perp < bestPerp - 1 || (perpClose && tie < bestTie)))) {
+            bestId = c.id;
+            bestPrimary = primary;
+            bestPerp = perp;
+            bestTie = tie;
+        }
+    }
+    return bestId;
 }
 
 // ---------------------------------------------------------------- the untoggle

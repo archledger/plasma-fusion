@@ -18,7 +18,14 @@ function replaceLeaf(tree, id, replacement) {
     if (!first || !second) {
         return first || second;
     }
-    return first === tree.first && second === tree.second ? tree : { first: first, second: second };
+    if (first === tree.first && second === tree.second) {
+        return tree;
+    }
+    const next = { first: first, second: second };
+    if (typeof tree.ratio === "number" && Number.isFinite(tree.ratio) && tree.ratio > 0 && tree.ratio < 1) {
+        next.ratio = tree.ratio;
+    }
+    return next;
 }
 
 function insert(tree, focusedId, newId) {
@@ -28,7 +35,7 @@ function insert(tree, focusedId, newId) {
     if (!contains(tree, focusedId) || contains(tree, newId)) {
         return null;
     }
-    return replaceLeaf(tree, focusedId, { first: { id: focusedId }, second: { id: newId } });
+    return replaceLeaf(tree, focusedId, { first: { id: focusedId }, second: { id: newId }, ratio: 0.5 });
 }
 
 function remove(tree, id) {
@@ -105,11 +112,20 @@ function placeFitted(node, rect, gap, cells, scaleCut = false) {
         cells.push({ id: node.id, rect: rect });
         return;
     }
+    const avail = span(rect, node.wide) - gap;
     const low = span(node.first.minimum, node.wide);
-    const high = span(rect, node.wide) - gap - span(node.second.minimum, node.wide);
-    const preferred = scaleCut
-        ? Math.floor(node.preferred * (span(rect, node.wide) - gap) / (span(node.rect, node.wide) - gap))
-        : node.preferred;
+    const high = avail - span(node.second.minimum, node.wide);
+    let preferred = node.preferred;
+    if (scaleCut) {
+        if (typeof node.ratio === "number" && Number.isFinite(node.ratio) && node.ratio > 0 && node.ratio < 1) {
+            preferred = Math.floor(avail * node.ratio);
+        } else {
+            const oldAvail = node.rect ? span(node.rect, node.wide) - gap : 0;
+            if (oldAvail > 0) {
+                preferred = Math.floor(node.preferred * avail / oldAvail);
+            }
+        }
+    }
     const cut = Math.max(low, Math.min(preferred, high));
     const [first, second] = splitRects(rect, node.wide, cut, gap);
     placeFitted(node.first, first, gap, cells, scaleCut);
@@ -149,6 +165,9 @@ function describeRoute(tree, currentCells, focusedId, area, gap, minimumFor) {
         const b = second.rect;
         const wide = b.x > a.x;
         const split = plannedSplit(first, second, wide, span(a, wide), gap);
+        if (typeof node.ratio === "number" && Number.isFinite(node.ratio) && node.ratio > 0 && node.ratio < 1) {
+            split.ratio = node.ratio;
+        }
         split.rect = wide
             ? { x: a.x, y: a.y, width: a.width + gap + b.width, height: a.height }
             : { x: a.x, y: a.y, width: a.width, height: a.height + gap + b.height };
@@ -237,7 +256,9 @@ function planRemoval(tree, currentCells, id, area, gap, minimumFor) {
         return null;
     }
     const replacement = [];
-    placeFitted(sibling, node.rect, gap, replacement);
+    // Scale nested split cuts proportionally as the surviving subtree expands into node.rect
+    // so removing an outer window does not pin inner tiles at stale half-screen pixel offsets.
+    placeFitted(sibling, node.rect, gap, replacement, true);
     const cells = currentCells.slice(0, node.start).concat(replacement, currentCells.slice(node.end));
     if (!cells.every(cell => fits(cell.rect, minimumFor(cell.id) ?? { width: Infinity, height: Infinity }))) {
         return null;
@@ -265,9 +286,13 @@ function resizeCells(tree, currentCells, oldArea, area, gap, minimumFor) {
                 continue;
             }
             const oldAvail = span(node.rect, wide) - gap;
-            const baseCut = wide === node.wide && oldAvail > 0
-                ? Math.floor(node.preferred * avail / oldAvail)
-                : halfCut(rect, wide, gap);
+            const hasRatio = typeof node.ratio === "number" && Number.isFinite(node.ratio)
+                && node.ratio > 0 && node.ratio < 1;
+            const baseCut = wide === node.wide && hasRatio
+                ? Math.floor(avail * node.ratio)
+                : wide === node.wide && oldAvail > 0
+                    ? Math.floor(node.preferred * avail / oldAvail)
+                    : halfCut(rect, wide, gap);
             const low = span(node.first.minimum, wide);
             const high = avail - span(node.second.minimum, wide);
             const cuts = [];
@@ -325,4 +350,60 @@ function overflowDesktop(desktops, sourceId, output, minimum) {
         }
     }
     return null;
+}
+
+// Return a new tree with leaves idA and idB swapped, preserving split structure.
+function swapIds(tree, idA, idB) {
+    if (!tree || idA === idB || !contains(tree, idA) || !contains(tree, idB)) {
+        return null;
+    }
+    function swap(node) {
+        if (node.id !== undefined) {
+            if (node.id === idA) {
+                return { id: idB };
+            }
+            if (node.id === idB) {
+                return { id: idA };
+            }
+            return node;
+        }
+        const next = { first: swap(node.first), second: swap(node.second) };
+        if (typeof node.ratio === "number" && Number.isFinite(node.ratio) && node.ratio > 0 && node.ratio < 1) {
+            next.ratio = node.ratio;
+        }
+        return next;
+    }
+    return swap(tree);
+}
+
+// Leaf ids in the immediate sibling subtree of `id`, in tree order (used for focus-on-close).
+function siblingIds(tree, id) {
+    if (!tree || tree.id !== undefined) {
+        return [];
+    }
+    function collect(node, out) {
+        if (!node) {
+            return out;
+        }
+        if (node.id !== undefined) {
+            out.push(node.id);
+            return out;
+        }
+        collect(node.first, out);
+        collect(node.second, out);
+        return out;
+    }
+    function find(node) {
+        if (!node || node.id !== undefined) {
+            return null;
+        }
+        if (node.first && node.first.id === id) {
+            return collect(node.second, []);
+        }
+        if (node.second && node.second.id === id) {
+            return collect(node.first, []);
+        }
+        return find(node.first) || find(node.second);
+    }
+    return find(tree) || [];
 }

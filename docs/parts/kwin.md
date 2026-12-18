@@ -4,7 +4,7 @@ Status: built, checked offline and in private virtual sessions on the ThinkPad (
 1440x900); reviewed and fixed (see "Review" at the end). KWIN-2 (2026-09-30) changed the switcher's
 windows and previews, the flyout's side and layouts, the picker's backdrop, and added the
 screen-change and touchpad handling: see "KWIN-2" at the end, which replaces the older text where
-they differ. Last edited 2026-11-22.
+they differ. Last edited 2026-12-18.
 
 ## What it is
 
@@ -49,7 +49,7 @@ sources) plus `org.kde.plasma.core` (Dialog), Kirigami (theme colours, icons) an
 | `.../contents/ui/main.qml` | the script: window watch, restore and record, the memory file through plasmashell or the fork's native writer facade |
 | `.../contents/ui/Placement.js` | the pure rules (identity, file format, on-screen and stack guard, record, the native-writer registration/binding/sequence/reconciliation rules); node-tested |
 | `.../contents/ui/WorkspaceSets.js` | Named Workspace Sets pure rules (pending plan parsing/expiry, multi-identity 1-to-1 matching, clamped slot rectangles, eligible window capture); node-tested by `packages/kwin/tests/workspace-sets.test.js` ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) |
-| `.../contents/config/main.xml`, `contents/ui/config.ui` | `RememberSize` and `IgnoreApps` (System Settings > Window Management > KWin Scripts) |
+| `.../contents/config/main.xml`, `contents/ui/config.ui` | `RememberSize`, `IgnoreApps`, `MasterFraction`, `StackGap`, `SmartGaps`, `DefaultWorkspaceLayout`, and `AutoFloatApps` (System Settings > Window Management > KWin Scripts) |
 | `packages/kwin/scripts/plasmafusion-workspaces/metadata.json` | KPackage metadata (KWin/Script, declarativescript, config KCM, `EnabledByDefault: false`) |
 | `.../contents/ui/main.qml` | the script: reads the desktops and windows, carries out a pass, watches the windows' desktop moves |
 | `.../contents/ui/Workspaces.js` | the pure rules (which windows hold a workspace and whether a closed one held it, the plan, the timing, the numbered names); node-tested |
@@ -156,6 +156,11 @@ Script settings (System Settings > KWin Scripts > configure, or kwinrc):
 | `[Script-plasmafusion-attach] HideDialogTitleBar` | false | board "sheet" look without a dialog title bar (also drops its shadow, see deviations) |
 | `[Script-plasmafusion-placement] RememberSize` | true | give the remembered size back too (false: only the position, with the size the window opens with) |
 | `[Script-plasmafusion-placement] IgnoreApps` | (empty) | app ids or window classes the memory leaves alone (comma-separated; `konsole` matches `org.kde.konsole`; a window matches by its app id or its class) |
+| `[Script-plasmafusion-placement] MasterFraction` | 0.5 | Master/Stack master column fraction (`0.3`–`0.7`); reloaded live on `Options.configChanged` and flexed automatically within feasible bounds when a wide-minimum window still fits alongside its stack |
+| `[Script-plasmafusion-placement] StackGap` | 8 | logical px between tiled windows (`0`–`32`), reloaded live on `Options.configChanged` |
+| `[Script-plasmafusion-placement] SmartGaps` | false | collapse the effective tiling gap to `0` when only one window is tiled on a desktop/output and restore `StackGap` at two or more windows; reloaded live on `Options.configChanged` |
+| `[Script-plasmafusion-placement] DefaultWorkspaceLayout` | `floating` | layout automatically assigned to newly created virtual desktops (`floating`, `master-stack`, or `dwindle`) |
+| `[Script-plasmafusion-placement] AutoFloatApps` | (empty) | comma-separated app ids or window classes kept floating on tiled desktops (browser Picture-in-Picture overlays also auto-float automatically; users can opt any single window in or out with `Plasma Fusion: Toggle Window Floating`) |
 | `[Script-plasmafusion-workspaces] KeepFirst` | -1 | the first N workspaces always stay, even when empty (0-24; 0 keeps none, as GNOME). The default -1, "Automatic", keeps the workspaces there when the script starts, up to the last one not named by the script, so turning it on keeps the setup's empty Media and Chat; applied at the next reconfigure |
 | `[Script-plasmafusion-scratchpad] WidthPercent` | 72 | scratchpad width as a percentage of the current screen's work area (`30`–`95`), reloaded live via `Options.configChanged` |
 | `[Script-plasmafusion-scratchpad] HeightPercent` | 62 | scratchpad height as a percentage of the current screen's work area (`25`–`95`), reloaded live via `Options.configChanged` |
@@ -671,9 +676,12 @@ Always-on-Top sticky-floating toggle without forcing any default keybindings:
   - `Tiling.eligibleForMaster(w)` (and `eligibleForStack(w)`) and `Tiling.eligibleDormant(w)` require
     `!w.keepAbove`, so Always-on-Top, sticky-floating, and scratchpad windows stay floating and are
     never pulled into tiled layouts.
-  - Watched windows and active tiler members connect `keepAboveChanged` to the workspace context and
-    member-leave rechecks (`workspaceWindowContextChanged` and `workspaceLeft`), detaching a tiled
-    window cleanly and reflowing survivors when pinned Always on Top.
+  - Watched windows and active tiler members connect `keepAboveChanged`, `skipTaskbarChanged`, and
+    `skipSwitcherChanged` to the workspace context and member-leave rechecks
+    (`workspaceWindowContextChanged` and `workspaceLeft`), detaching a tiled window cleanly when
+    pinned or assigned to the scratchpad and re-enrolling it cleanly when unassigned. On unassign,
+    `plasmafusion-scratchpad` clears `skipTaskbar`, `skipSwitcher`, and `skipPager` and restores
+    desktops before clearing `keepAbove` so placement never observes an excluded half-state.
   - `Placement.eligible(state)` excludes `skipTaskbar` and `skipSwitcher` windows (passed from
     `stateOf(w, entry)` in `main.qml`) so scratchpad windows never overwrite normal app placement
     memory.
@@ -689,19 +697,89 @@ Always-on-Top sticky-floating toggle without forcing any default keybindings:
 
 On a backend with `applyWorkspaceLayout`, the placement provider plans all eligible frames
 before applying a desktop layout. Dwindle splits the focused leaf and uses decorated minimums
-to try an unequal split, the alternate axis, and then space from an ancestor. Closing a window
-expands its sibling into the vacated parent when the sibling's decorated minimum fits there,
-while keeping other branches in place. When it does not fit, the survivor keeps its cell until
-a later refit succeeds.
+to try an unequal split, the alternate axis, and then space from an ancestor. Closing or
+detaching a window scales the surviving subtree proportionally into the vacated parent
+(`Dwindle.planRemoval(..., scaleCut = true)`) while clamping to decorated minimums, preserving
+balanced inner splits instead of skewing them toward one side. When it does not fit, the
+survivor keeps its cell until a later refit succeeds.
 Master/Stack keeps one configurable master and equal stack rows; a lone window fills the work
-area. Assign **Plasma Fusion: Promote Window to Master** to swap the focused stack window
-with the master, and **Plasma Fusion: Toggle Master Column Width** to switch the master between
-the configured `MasterFraction` and the alternate (60%, or 40% when the setting is above 50%).
-The shown desktop's layout on the active window's output is the one toggled; on a Dwindle desktop
-the toggle does nothing. Promotion and refits keep the chosen width; settlement recovery returns
-to the settled layout's width with its frames; the width is not kept across logins. A change of
-`MasterFraction` does not resize a desktop already laid out: the next press goes to the new value.
-Switching the desktop to Dwindle and back starts from `MasterFraction` again.
+area. When the master window's minimum width exceeds the nominal `MasterFraction` column but
+both columns still fit within the work area (`masterMinW + colGap + stackMinW <= area.width`),
+`Tiling.planWorkspaceMasterStack` flexes the master column width inside
+`[masterMinW, area.width - colGap - stackMinW]` so wide-minimum windows such as KDE System
+Settings (`907x634`) still tile cleanly on `1440x900`.
+
+### Shortcuts, ergonomics, and live configuration
+
+All tiling shortcuts are sequence-less (`sequence: ""`, assigned in System Settings > Keyboard >
+Shortcuts) and route through the unified per-workspace layout engine on `applyWorkspaceLayout`
+backends (falling back to the legacy transient session only on older backends):
+
+- **Layout selection & toggle:** `Plasma Fusion: Use Master/Stack Layout` and `Plasma Fusion: Use
+  Dwindle Layout` persist the active desktop's layout in `plasmafusion-layouts.ini` and publish
+  via `LayoutProvider`. `Plasma Fusion: Tile Workspace` toggles the active desktop between its
+  active tiled mode and `floating`, remembering the desktop's last tiled mode for re-toggle
+  instead of starting a conflicting legacy transient tree. If a legacy transient session is active
+  on that desktop when a per-workspace layout transition runs, it is torn down cleanly while
+  preserving its pre-tiling floating baselines. Refusal notifications use the symbolic `view-grid`
+  icon name.
+- **Master column & floating control:** `Plasma Fusion: Promote Window to Master` swaps the
+  focused stack window with the master; `Plasma Fusion: Toggle Master Column Width` toggles the
+  master column between the configured `MasterFraction` and the alternate (60%, or 40% when
+  configured above 50%). Both refresh `view.area` and `view.gap` on commit. `Plasma Fusion: Toggle
+  Window Floating` floats the active tiled window (restoring its saved floating baseline and
+  reflowing peers) or re-admits a floating window (including an `AutoFloatApps` window) into the
+  active desktop's tile tree.
+- **Cycle, spatial focus, spatial swap, and focus-on-close:** `Plasma Fusion: Tile Focus Master`,
+  `Tile Focus Next`, and `Tile Focus Previous` cycle live non-minimized cells of the active
+  per-workspace view. `Plasma Fusion: Tile Focus Left/Right/Up/Down` and `Plasma Fusion: Tile Swap
+  Left/Right/Up/Down` use 2D spatial neighbor lookup (`Tiling.findNeighbor`) and slot swaps
+  (`Dwindle.swapIds` or Master/Stack order exchange) while keeping focus on the moved window.
+  Closing the active tiled window prefers activating its immediate Dwindle sibling
+  (`Dwindle.siblingIds`) or adjacent Master/Stack cell.
+- **Live settings & desktop defaults:** `Options.configChanged` reloads `StackGap`,
+  `MasterFraction`, `SmartGaps`, `DefaultWorkspaceLayout`, `AutoFloatApps`, and `IgnoreApps` in
+  place, detaching newly auto-floated windows and refitting active workspace views. `SmartGaps`
+  collapses the effective gap to `0` for single-window views and restores `StackGap` at `>= 2`
+  windows. `DefaultWorkspaceLayout` applies automatically to newly added virtual desktops.
+  `AutoFloatApps` and exact browser Picture-in-Picture overlays (`Tiling.isPictureInPicture`)
+  remain floating by default.
+
+### Stabilization invariants
+
+- **Minimize & exclude reflow:** Minimizing a tiled window (`minimizedChanged`) immediately detaches
+  it from the active workspace view while preserving its original floating baseline in
+  `workspaceFloatingBaselines`, reflowing peers to 100% coverage and keeping minimized windows out
+  of subsequent admission batches. Unminimizing clears any stale decline and cleanly re-inserts the
+  window with its preserved baseline.
+- **Fractional-scale click tolerance:** `detachManualWorkspaceWindow` compares against the
+  frame captured at `interactiveMoveResizeStarted` (displacements `<= 2 px` on all axes are
+  treated as no-op clicks) and uses `Tiling.isOwnCell(cell.rect, frame, landingSlack())` instead
+  of strict equality, preventing titlebar clicks at fractional scale factors (e.g. `1.25x`) from
+  falsely detaching tiled windows.
+- **X11/XWayland pre-filtering:** `Tiling.isX11Window(w)` filters X11/XWayland clients out of
+  per-workspace admission batches so Wayland windows tile normally while X11 clients float cleanly
+  without poisoning the batch.
+- **Named Workspace Sets & third-snap interoperability:** Applying a Named Workspace Set rule
+  (`wsApplyRuleToWindow`) onto a tiled desktop transitions that desktop cleanly to `floating` (and
+  ends any legacy transient session on that desktop) so subsequent launches do not tile over the
+  set. External geometry writes on settled views (such as `plasmafusion-snap` placing a 1/3 snap)
+  detach the moved window and reflow its peers while preserving terminal cell-size rounding and
+  work-area-move refits.
+- **Transient `Busy(3)` retries:** A `Busy(3)` answer from KWin during newcomer admission schedules
+  a bounded retry (`workspaceAddRetry`) without marking the window declined or emitting a
+  "does not fit" notification.
+- **Layout INI hygiene & reload baselines:** `setDesktopLayout(..., "floating")` avoids writing
+  explicit `=floating` defaults and cleans up entries through plasmashell `ConfigFile`, and
+  `Workspace.desktopsChanged` debounces dead desktop UUID pruning. `tiler.teardown()` saves active
+  workspace floating baselines to `$XDG_RUNTIME_DIR/plasmafusion-workspace-baselines.ini` and
+  `restoreRuntimeBaselines()` reloads them once on startup so script reloads never capture tiled
+  cells as floating baselines.
+- **Explicit settlement & multi-monitor provider state:** Each workspace view tracks an explicit
+  `isSettled` flag set only when KWin confirms settlement (`st === 1`, or synchronous non-detailed
+  accept), preventing superseded (`st === 3`) batches from polluting `view.settled`. `LayoutProvider`
+  tracks per-output tiled workspace views (`tiledViewFor` / `setSessionWithViews`) so secondary
+  monitors' top bars report `tiled: true` even when focus rests on another output.
 
 Both layouts share the Floating frames captured on entry. A rejected switch leaves the saved
 policy and existing placements in place. For a new Dwindle window that cannot fit, the provider
@@ -745,10 +823,13 @@ enabling either output leaves the tiles inside one output's work area without ov
 overlapped after each output came back. Another window of the layout may become the master after an
 output goes and comes back (the windows rejoin in the order KWin moves them).
 
-The `dwindle.test.js` planner tests include the measured mixed-minimum case.
-The offscreen lifecycle test covers the desktop policy, switching, exact restoration, focus,
-overflow, and mismatched current commits through the placement provider and top-bar request
-contract.
+The `dwindle.test.js` and `tiling.test.js` planner tests cover proportional removal scaling,
+Master/Stack minimum flexing, X11/PiP/auto-float filtering, `SmartGaps`, and 2D spatial neighbor
+lookup. The offscreen lifecycle suite (`tiling_lifecycle_test.py`, including
+`workspace-layout-regressions-harness.qml`) covers desktop policy persistence and INI pruning,
+unified shortcuts, minimize reflow, fractional-scale click tolerance, X11 filtering, `WorkspaceSets`
+and scratchpad interop, `Busy(3)` retry, live config reload, reload baseline preservation, explicit
+settlement, multi-monitor provider state, third-snap detach, and all P1 tiling ergonomics.
 
 ## Dynamic-tiling feasibility (2026-10-23)
 

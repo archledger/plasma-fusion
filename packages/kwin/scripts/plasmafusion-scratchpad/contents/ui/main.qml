@@ -270,11 +270,11 @@ Item {
                 );
             }
         }
-        w.keepAbove = saved.keepAbove;
+        // Restore geometry while exclusion flags still suppress placement-memory writes, then
+        // restore desktop membership and clear skipTaskbar/skipSwitcher BEFORE clearing keepAbove
+        // so plasmafusion-placement sees an eligible window on keepAboveChanged and re-tiles it
+        // cleanly without overlapping peers.
         w.onAllDesktops = saved.onAllDesktops;
-        w.skipTaskbar = saved.skipTaskbar;
-        w.skipSwitcher = saved.skipSwitcher;
-        w.skipPager = saved.skipPager;
         if (!saved.onAllDesktops) {
             const out = liveOutputFor(w);
             const fallbackDesktop = liveDesktopForOutput(out);
@@ -284,6 +284,10 @@ Item {
                 w.desktops = liveDesktops;
             }
         }
+        w.skipTaskbar = saved.skipTaskbar;
+        w.skipSwitcher = saved.skipSwitcher;
+        w.skipPager = saved.skipPager;
+        w.keepAbove = saved.keepAbove;
     }
 
     function toggleScratchpad() {
@@ -418,12 +422,12 @@ Item {
             return;
         }
         if (decision.action === "off") {
-            active.keepAbove = false;
             active.onAllDesktops = false;
             const liveDesktop = liveDesktopForOutput(liveOutputFor(active));
             if (liveDesktop) {
                 active.desktops = [liveDesktop];
             }
+            active.keepAbove = false;
             delete stickyStates[id];
             if (id !== scratchpadId) {
                 unwatchClosed(id);

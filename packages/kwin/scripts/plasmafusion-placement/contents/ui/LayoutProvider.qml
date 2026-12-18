@@ -28,6 +28,8 @@ QtObject {
     // tiler's facade complete. Anything less never reports ready.
     property bool nativeCapable: false
     property var desktopLayoutFor: null
+    property var tiledViewFor: null
+    property string tiledViewsKey: ""
 
     // Written by start(), setSession(), retire() and a change of the verdict alone.
     // Whether the provider serves its state: from start() until retire().
@@ -421,9 +423,16 @@ QtObject {
     // none is a master/stack session: under enforced signatures the omitted string arrives as
     // "undefined", not undefined (Qt 6.12).
     function setSession(on: bool, desktop: string, activity: string, output: string, policyName: string): void {
+        setSessionWithViews(on, desktop, activity, output, policyName, "");
+    }
+
+    // Atomic session + multi-monitor tiled-views update so active and secondary outputs never
+    // emit duplicate revision bumps or leave secondary bars reporting tiled: false.
+    function setSessionWithViews(on: bool, desktop: string, activity: string, output: string,
+                                 policyName: string, summary: string): void {
         const selected = !on ? "" : (policyName === "dwindle" ? "dwindle" : "master-stack");
         if (!online || (active === on && desktopId === desktop && activityId === activity
-                        && outputName === output && policy === selected)) {
+                        && outputName === output && policy === selected && tiledViewsKey === summary)) {
             return;
         }
         active = on;
@@ -431,6 +440,7 @@ QtObject {
         activityId = activity;
         outputName = output;
         policy = selected;
+        tiledViewsKey = summary;
         revision += 1;
     }
 
@@ -1068,8 +1078,11 @@ QtObject {
         const view = views[row.id] ? views[row.id].view : null;
         frame.capable = capable;
         frame.view = view;
-        frame.tiled = active && view !== null && view.desktopId === desktopId
-            && view.activityId === activityId && view.outputName === outputName;
+        frame.tiled = view !== null && (
+            (active && view.desktopId === desktopId && view.activityId === activityId && view.outputName === outputName)
+            || (typeof tiledViewFor === "function"
+                && Boolean(tiledViewFor(view.desktopId, view.activityId, view.outputName)))
+        );
         if (capable && view !== null && typeof desktopLayoutFor === "function") {
             frame.desktopLayout = desktopLayoutFor(view.desktopId);
         }
@@ -1284,6 +1297,7 @@ QtObject {
         activityId = "";
         outputName = "";
         policy = "";
+        tiledViewsKey = "";
         identityReady = false;
         selfOwner = "";
         // A read or a publication in flight ends here, and its answers reach nothing; the last

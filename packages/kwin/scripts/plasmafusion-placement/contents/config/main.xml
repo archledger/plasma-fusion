@@ -31,5 +31,17 @@
       <min>0</min>
       <max>48</max>
     </entry>
+    <entry name="SmartGaps" type="Bool">
+      <label>Remove gaps when only one window is tiled on a workspace</label>
+      <default>false</default>
+    </entry>
+    <entry name="DefaultWorkspaceLayout" type="String">
+      <label>Default layout applied automatically to newly created virtual desktops</label>
+      <default>floating</default>
+    </entry>
+    <entry name="AutoFloatApps" type="String">
+      <label>Apps kept floating on tiled desktops (window classes or app ids, comma-separated)</label>
+      <default></default>
+    </entry>
   </group>
 </kcfg>

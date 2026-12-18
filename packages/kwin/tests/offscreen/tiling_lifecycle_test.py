@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -28,9 +29,12 @@ from PySide6.QtQml import QQmlComponent, QQmlContext, QQmlEngine
 from render import I18n
 
 _scenario_config_dir = None
-if len(sys.argv) == 3 and sys.argv[2] == "desktop-layout-workspace-dwindle":
+_scenario_runtime_dir = None
+if len(sys.argv) == 3 and sys.argv[2] in ("desktop-layout-workspace-dwindle", "desktop-layout-regressions"):
     _scenario_config_dir = TemporaryDirectory(prefix="fusion-workspace-dwindle-")
     os.environ["XDG_CONFIG_HOME"] = _scenario_config_dir.name
+    _scenario_runtime_dir = TemporaryDirectory(prefix="fusion-workspace-runtime-")
+    os.environ["XDG_RUNTIME_DIR"] = _scenario_runtime_dir.name
 
 
 class ScriptConfig(QObject):
@@ -109,6 +113,19 @@ if sys.argv[2:] == ["desktop-layout"]:
                            env=dict(env, XDG_CONFIG_HOME=str(config_dir / outcome)), timeout=30, check=True)
         subprocess.run([*command, "desktop-layout-workspace-dwindle"],
                        env=dict(env, XDG_CONFIG_HOME=str(config_dir / "workspace-dwindle")), timeout=30, check=True)
+        reg_cfg = config_dir / "regressions"
+        reg_run = config_dir / "regressions-run"
+        reg_cfg.mkdir(parents=True, exist_ok=True)
+        reg_run.mkdir(parents=True, exist_ok=True)
+        subprocess.run([*command, "desktop-layout-regressions"],
+                       env=dict(env, XDG_CONFIG_HOME=str(reg_cfg), XDG_RUNTIME_DIR=str(reg_run)),
+                       timeout=30, check=True)
+        # BE-12: plasmafusion-layouts.ini must never persist "=floating" or dead removed desktop UUIDs.
+        reg_ini = reg_cfg / "plasmafusion-layouts.ini"
+        if reg_ini.exists():
+            ini_text = reg_ini.read_text(encoding="utf-8")
+            assert "=floating" not in ini_text, f"BE-12: plasmafusion-layouts.ini wrote default =floating:\n{ini_text}"
+            assert "desk-new-auto=dwindle" not in ini_text, f"BE-12: dead desktop UUID remained in ini:\n{ini_text}"
     sys.exit(0)
 
 failures = []
@@ -233,6 +250,63 @@ def retire(instance, name):
     thrown = [message for message in messages[before_retire:] if "TypeError" in message]
     check(not thrown, "%s: the script went without a throw, got %s" % (name, thrown))
 
+
+if len(sys.argv) == 3 and sys.argv[2] == "desktop-layout-regressions":
+    before = len(messages)
+    # Verify plasmafusion-placement KConfigXT main.xml & config.ui expose all tiling config keys.
+    pkg_dir = Path(packages_kwin) / "scripts" / "plasmafusion-placement" / "contents"
+    xml_root = ET.parse(pkg_dir / "config" / "main.xml").getroot()
+    entries = {e.attrib["name"]: e for e in xml_root.findall(".//{*}entry")}
+    for required_key, expected_type, expected_default in (
+        ("RememberSize", "Bool", "true"),
+        ("IgnoreApps", "String", ""),
+        ("MasterFraction", "Double", "0.5"),
+        ("StackGap", "Int", "8"),
+        ("SmartGaps", "Bool", "false"),
+        ("DefaultWorkspaceLayout", "String", "floating"),
+        ("AutoFloatApps", "String", ""),
+    ):
+        entry = entries.get(required_key)
+        check(entry is not None, f"main.xml defines {required_key}")
+        if entry is not None:
+            check(entry.attrib.get("type") == expected_type, f"main.xml {required_key} type is {expected_type}")
+            default_el = entry.find("{*}default")
+            actual_default = (default_el.text or "") if default_el is not None else ""
+            check(actual_default == expected_default, f"main.xml {required_key} default is {expected_default!r}, got {actual_default!r}")
+    ui_root = ET.parse(pkg_dir / "ui" / "config.ui").getroot()
+    ui_widgets = {w.attrib.get("name") for w in ui_root.findall(".//widget")}
+    for required_widget in (
+        "kcfg_RememberSize", "kcfg_IgnoreApps", "kcfg_MasterFraction",
+        "kcfg_StackGap", "kcfg_SmartGaps", "kcfg_DefaultWorkspaceLayout", "kcfg_AutoFloatApps",
+    ):
+        check(required_widget in ui_widgets, f"config.ui defines {required_widget}")
+
+    reg_component = QQmlComponent(engine, QUrl.fromLocalFile(os.path.join(here, "workspace-layout-regressions-harness.qml")))
+    if reg_component.status() != QQmlComponent.Ready:
+        sys.exit("FAIL desktop-layout-regressions: harness failed to load: "
+                 + "; ".join(e.toString() for e in reg_component.errors()))
+    instance = reg_component.create()
+    if instance is None:
+        sys.exit("FAIL desktop-layout-regressions: harness create returned None")
+    if not instance.property("done"):
+        QTimer.singleShot(15000, app.quit)
+        instance.doneChanged.connect(app.quit)
+        app.exec()
+    if not instance.property("done"):
+        failures.append("desktop-layout-regressions timed out")
+    for problem in list(instance.property("problems").toVariant() or []):
+        failures.append(str(problem))
+    checks_count = int(instance.property("checks") or 0)
+    check(checks_count >= 30, f"expected >= 30 regression checks, ran {checks_count}")
+    instance.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    thrown = [m for m in messages[before:] if "TypeError" in m or "ReferenceError" in m]
+    check(not thrown, f"desktop-layout-regressions: the script went without a throw, got {thrown}")
+    if failures:
+        sys.exit("\n".join("FAIL: " + f for f in failures))
+    print(f"desktop-layout-regressions: {checks_count} checks ok")
+    sys.exit(0)
 
 if len(sys.argv) == 3 and sys.argv[2].startswith("desktop-layout-"):
     scenario = sys.argv[2]
