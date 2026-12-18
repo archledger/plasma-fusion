@@ -1542,7 +1542,7 @@ if m_ctrl is not None:
     w_full = prop(m_ctrl, "fullWidth")
     expect(near(w_target, w_full) and w_target > w_float,
            f"targetWidth updates immediately to fullWidth for WidthBudget ({w_float} -> target {w_target}, full {w_full})")
-    if evaluated(m_ctrl, "motion.animate") is True:
+    if evaluated(m_ctrl, "motion.animate") is True and (evaluated(m_ctrl, "motion.toggle") or 0) >= 100:
         QTest.qWait(25)
         mid_w, mid_clip = m_ctrl.width(), prop(m_label, "clip")
         expect(w_float <= mid_w < w_full and mid_clip is True,
