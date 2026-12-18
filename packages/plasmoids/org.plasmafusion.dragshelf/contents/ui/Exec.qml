@@ -4,9 +4,10 @@
 import QtQuick
 import org.kde.plasma.plasma5support as P5Support
 
-// Serial-tagged command runner for plasma-fusion-dragshelf with a per-command 12 s watchdog.
-// Each run gets its own source name ("COMMAND #N") so identical concurrent commands never
-// collide inside Plasma's executable engine. All diagnostics use the widget's LoggingCategory.
+// Instance- and serial-tagged command runner for plasma-fusion-dragshelf with per-command
+// monotonic watchdogs. Each run gets its own source name ("COMMAND #<instance>-<N>") so
+// identical concurrent commands across one or multiple shelf instances never collide inside
+// Plasma's shared executable engine. All diagnostics use the widget's LoggingCategory.
 Item {
     id: exec
 
@@ -22,8 +23,11 @@ Item {
     // The command as given to run(), its exit code (-1 on timeout), and stdout.
     signal finished(string command, int exitCode, string stdout)
 
+    // Unique per-instance tag so multiple Drag Shelf instances never collide on shared DataEngine sources.
+    readonly property string instanceTag: Math.floor(Math.random() * 0x100000000).toString(36)
+        + Math.floor(Math.random() * 0x10000).toString(36)
     property int serial: 0
-    // sourceName -> { command, handler, deadline, timeoutMs }
+    // sourceName -> { command, handler, timer, timeoutMs }
     property var pending: ({})
     property bool alive: true
 
@@ -34,44 +38,60 @@ Item {
             return 0;
         }
         const id = ++serial;
-        const name = command + " #" + id;
-        const limit = (typeof timeoutMs === "number" && timeoutMs > 0) ? timeoutMs : watchdogTimeoutMs;
+        const name = command + " #" + instanceTag + "-" + id;
+        const limit = Math.max(50, (typeof timeoutMs === "number" && timeoutMs > 0) ? timeoutMs : watchdogTimeoutMs);
+        const timer = jobTimerComponent.createObject(exec, {
+            "sourceName": name,
+            "interval": limit
+        });
         pending[name] = {
             "command": command,
             "handler": typeof handler === "function" ? handler : null,
-            "deadline": Date.now() + Math.max(50, limit),
-            "timeoutMs": Math.max(50, limit)
+            "timer": timer,
+            "timeoutMs": limit
         };
-        rescheduleWatchdog();
+        if (timer) {
+            timer.start();
+        }
         source.connectSource(name);
         return id;
     }
 
-    function cancelAll(): void {
-        watchdogTimer.stop();
-        const names = Object.keys(pending);
-        pending = ({});
-        for (let i = 0; i < names.length; ++i) {
-            source.disconnectSource(names[i]);
+    function disposeTimer(job): void {
+        if (job && job.timer) {
+            job.timer.stop();
+            job.timer.destroy();
+            job.timer = null;
         }
     }
 
-    function rescheduleWatchdog(): void {
-        const names = Object.keys(pending);
-        if (names.length === 0) {
-            watchdogTimer.stop();
+    function expireJob(sourceName: string): void {
+        const job = pending[sourceName];
+        if (!job) {
             return;
         }
-        const now = Date.now();
-        let earliest = pending[names[0]].deadline;
-        for (let i = 1; i < names.length; ++i) {
-            const d = pending[names[i]].deadline;
-            if (d < earliest) {
-                earliest = d;
-            }
+        delete pending[sourceName];
+        disposeTimer(job);
+        source.disconnectSource(sourceName);
+        if (!alive) {
+            return;
         }
-        watchdogTimer.interval = Math.max(10, earliest - now);
-        watchdogTimer.restart();
+        const payload = JSON.stringify({ "status": "error", "code": "timeout" });
+        console.warn(log, "dragshelf: helper timed out after " + job.timeoutMs + " ms");
+        if (job.handler) {
+            job.handler(-1, payload);
+        }
+        finished(job.command, -1, payload);
+    }
+
+    function cancelAll(): void {
+        const names = Object.keys(pending);
+        const jobs = pending;
+        pending = ({});
+        for (let i = 0; i < names.length; ++i) {
+            disposeTimer(jobs[names[i]]);
+            source.disconnectSource(names[i]);
+        }
     }
 
     Component.onDestruction: {
@@ -79,36 +99,13 @@ Item {
         cancelAll();
     }
 
-    Timer {
-        id: watchdogTimer
-        interval: 12000
-        repeat: false
-        onTriggered: {
-            if (!exec.alive) {
-                return;
-            }
-            const now = Date.now();
-            const names = Object.keys(exec.pending);
-            const expired = [];
-            for (let i = 0; i < names.length; ++i) {
-                const name = names[i];
-                const job = exec.pending[name];
-                if (job && job.deadline <= now + 5) {
-                    expired.push({ "name": name, "job": job });
-                    delete exec.pending[name];
-                }
-            }
-            exec.rescheduleWatchdog();
-            const payload = JSON.stringify({ "status": "error", "code": "timeout" });
-            for (let i = 0; i < expired.length; ++i) {
-                const entry = expired[i];
-                source.disconnectSource(entry.name);
-                console.warn(log, "dragshelf: helper timed out after " + entry.job.timeoutMs + " ms");
-                if (entry.job.handler) {
-                    entry.job.handler(-1, payload);
-                }
-                exec.finished(entry.job.command, -1, payload);
-            }
+    // Per-job relative QTimer (uses Qt's monotonic clock, immune to wall-clock jumps).
+    Component {
+        id: jobTimerComponent
+        Timer {
+            property string sourceName: ""
+            repeat: false
+            onTriggered: exec.expireJob(sourceName)
         }
     }
 
@@ -119,8 +116,8 @@ Item {
         onNewData: (sourceName, data) => {
             const job = exec.pending[sourceName];
             delete exec.pending[sourceName];
+            exec.disposeTimer(job);
             disconnectSource(sourceName);
-            exec.rescheduleWatchdog();
             if (!exec.alive || !job) {
                 console.debug(log, "dragshelf: discarding late reply for inactive command");
                 return;

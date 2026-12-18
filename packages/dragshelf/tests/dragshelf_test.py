@@ -762,7 +762,7 @@ class BuiltinZipTest(BaseDragshelfTest):
         self.assertEqual(d1["archive"]["name"], "report.zip")
         self.assertEqual(d1["archive"]["url"], arch1.as_uri())
         self.assertEqual(d1["archive"]["entries"], 1)
-        self.assertEqual(stat.S_IMODE(arch1.stat().st_mode), 0o644)
+        self.assertEqual(stat.S_IMODE(arch1.stat().st_mode), 0o600)
         with zipfile.ZipFile(arch1) as zf:
             self.assertEqual(zf.namelist(), ["report.txt"])
             self.assertEqual(zf.read("report.txt"), b"hello report\n")
@@ -1111,6 +1111,7 @@ with open({str(log_path)!r}, "a", encoding="utf-8") as fh:
         self.assertEqual(r_real.returncode, 0, r_real.stderr)
         d_real = parse_ascii_json(r_real.stdout)
         self.assertEqual(d_real["sent"], [str(f1), str(f2)])
+        self.assertEqual(d_real["submitted"], [str(f1), str(f2)])
         calls = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(
             calls,
@@ -1119,6 +1120,21 @@ with open({str(log_path)!r}, "a", encoding="utf-8") as fh:
                 ["-d", "dev_1:ok-2.0", "--share", str(f2)],
             ],
         )
+
+        # Unreadable regular file fails preflight cleanly before invoking kdeconnect-cli.
+        if os.geteuid() != 0:
+            unreadable = self.files_dir / "secret.bin"
+            unreadable.write_bytes(b"locked")
+            unreadable.chmod(0o000)
+            try:
+                before_lines = len(log_path.read_text(encoding="utf-8").splitlines())
+                r_perm = run_cli(["send-kdeconnect", "dev_1:ok-2.0", "--", str(unreadable)], env)
+                self.assertNotEqual(r_perm.returncode, 0)
+                self.assertEqual(parse_ascii_json(r_perm.stdout)["code"], "permission_denied")
+                after_lines = len(log_path.read_text(encoding="utf-8").splitlines())
+                self.assertEqual(before_lines, after_lines)
+            finally:
+                unreadable.chmod(0o600)
 
     def test_send_localsend_absent_dry_run_and_detached_launch(self) -> None:
         f1 = self.files_dir / "a.txt"
@@ -1150,17 +1166,18 @@ os.replace({str(record_tmp)!r}, {str(record)!r})
         self.assertEqual(parse_ascii_json(r_no_term.stdout)["code"], "terminal_missing")
 
         # Explicit --to target runs localsend-cli directly without needing a terminal, and validates input.
-        r_bad_to = run_cli(["send-localsend", "--to=--flag", "--", str(f1)], env)
-        self.assertNotEqual(r_bad_to.returncode, 0)
-        self.assertEqual(parse_ascii_json(r_bad_to.stdout)["code"], "invalid_target")
+        for bad_to in ("--flag", "Pixel\t9", "Pixel\n9"):
+            r_bad_to = run_cli(["send-localsend", f"--to={bad_to}", "--", str(f1)], env)
+            self.assertNotEqual(r_bad_to.returncode, 0, f"must reject --to {bad_to!r}")
+            self.assertEqual(parse_ascii_json(r_bad_to.stdout)["code"], "invalid_target")
 
-        r_to_dry = run_cli(["send-localsend", "--dry-run", "--to", "Pixel-9", "--", f1.as_uri(), str(f2)], env)
+        r_to_dry = run_cli(["send-localsend", "--dry-run", "--to", "Pixel 9", "--", f1.as_uri(), str(f2)], env)
         self.assertEqual(r_to_dry.returncode, 0, r_to_dry.stderr)
         d_to_dry = parse_ascii_json(r_to_dry.stdout)
         self.assertFalse(d_to_dry["interactive"])
         self.assertEqual(
             d_to_dry["command"],
-            [str(self.bin_dir / "localsend-cli"), "send", "--to", "Pixel-9", "--", str(f1), str(f2)],
+            [str(self.bin_dir / "localsend-cli"), "send", "--to", "Pixel 9", "--", str(f1), str(f2)],
         )
 
         # Interactive launch opens localsend-cli inside a visible terminal emulator (e.g. konsole -e).
@@ -1205,6 +1222,104 @@ if len(sys.argv) >= 3 and sys.argv[1] == "-e":
             ["-e", str(self.bin_dir / "localsend-cli"), "send", "--", str(f1), str(f2)],
         )
         self.assertEqual(json.loads(record.read_text(encoding="utf-8")), ["send", "--", str(f1), str(f2)])
+
+    def test_hardening_uri_bytes_dotdot_locale_empty_exec_zip_io_and_batch_budget(self) -> None:
+        mod = load_helper()
+
+        # 1. Non-UTF-8 percent-encoded file:// URI bytes round-trip via surrogateescape without corruption.
+        raw_name = os.fsdecode(b"raw\x80byte.txt")
+        raw_path = os.path.join(str(self.files_dir), raw_name)
+        with open(raw_path, "wb") as fh:
+            fh.write(b"raw")
+        uri = "file://" + str(self.files_dir) + "/raw%80byte.txt"
+        self.assertEqual(mod.normalize_local_path(uri), raw_path)
+
+        # 2. '..' after a directory symlink resolves against the target parent, while leaf symlinks stay intact.
+        real_parent = self.root / "real_parent"
+        real_child = real_parent / "child"
+        real_child.mkdir(parents=True)
+        (real_parent / "target.txt").write_text("real\n", encoding="utf-8")
+        dir_link = self.files_dir / "dir_link"
+        dir_link.symlink_to(real_child)
+        self.assertEqual(
+            mod.normalize_local_path(f"{dir_link}/../target.txt"),
+            str((real_parent / "target.txt").resolve()),
+        )
+        leaf_link = self.files_dir / "leaf_link.txt"
+        leaf_link.symlink_to(real_parent / "target.txt")
+        self.assertEqual(mod.normalize_local_path(str(leaf_link)), str(leaf_link))
+
+        # 3. Locale modifier preserved when encoding suffix is stripped (sr_RS.UTF-8@latin -> sr_RS@latin).
+        keys = mod._locale_keys({"LANG": "sr_RS.UTF-8@latin"})
+        self.assertIn("sr_RS@latin", keys)
+        self.assertIn("sr@latin", keys)
+
+        # 4. Actions whose Exec= produces an empty argv are omitted by list-actions.
+        sample = self.files_dir / "sample.txt"
+        sample.write_text("hi\n", encoding="utf-8")
+        menu_dir = self.data_home / "kio/servicemenus"
+        menu_dir.mkdir(parents=True, exist_ok=True)
+        (menu_dir / "empty-exec.desktop").write_text(
+            "[Desktop Entry]\nType=Service\nMimeType=text/plain;\nActions=blank;ok;\n"
+            "[Desktop Action blank]\nName=Blank\nExec=\"\" %F\n"
+            "[Desktop Action ok]\nName=Valid\nExec=true %F\n",
+            encoding="utf-8",
+        )
+        r_list = run_cli(["list-actions", "--", str(sample)], self._base_env())
+        self.assertEqual(r_list.returncode, 0, r_list.stderr)
+        action_ids = [a["actionId"] for a in parse_ascii_json(r_list.stdout)["actions"]]
+        self.assertEqual(action_ids, ["ok"])
+
+        # 5. ZIP publish falls back to renameat2(RENAME_NOREPLACE) when os.link raises EPERM,
+        #    and refuses to overwrite if both atomic primitives are unsupported.
+        tmp_zip = self.files_dir / ".plasma-fusion-dragshelf-fallback.zip"
+        tmp_zip.write_bytes(b"zip-bytes")
+        orig_link = os.link
+        try:
+            def deny_link(_src: object, _dst: object) -> None:
+                raise PermissionError(1, "Operation not permitted")
+
+            os.link = deny_link  # type: ignore[assignment]
+            published = mod._publish_archive_no_clobber(tmp_zip, self.files_dir, "fallback")
+            self.assertEqual(published.name, "fallback.zip")
+            self.assertEqual(published.read_bytes(), b"zip-bytes")
+        finally:
+            os.link = orig_link
+
+        # 6. OSError during ZIP creation becomes structured io_error instead of an unhandled traceback.
+        if os.geteuid() != 0:
+            ro_dir = self.files_dir / "readonly_parent"
+            ro_dir.mkdir()
+            ro_file = ro_dir / "doc.txt"
+            ro_file.write_text("hi\n", encoding="utf-8")
+            ro_dir.chmod(0o555)
+            try:
+                r_io = run_cli(["builtin", "zip", "--", str(ro_file)], self._base_env())
+                self.assertNotEqual(r_io.returncode, 0)
+                self.assertEqual(parse_ascii_json(r_io.stdout)["code"], "io_error")
+            finally:
+                ro_dir.chmod(0o755)
+
+        # 7. cmd_send_kdeconnect enforces monotonic batch timeout across multiple files.
+        f_a = self.files_dir / "budget-a.txt"
+        f_b = self.files_dir / "budget-b.txt"
+        f_a.write_text("a\n", encoding="utf-8")
+        f_b.write_text("b\n", encoding="utf-8")
+        make_executable(
+            self.bin_dir / "kdeconnect-cli",
+            f"""#!{sys.executable}
+import time
+time.sleep(0.25)
+""",
+        )
+        old_budget = mod.KDECONNECT_BATCH_BUDGET_S
+        try:
+            mod.KDECONNECT_BATCH_BUDGET_S = 0.25
+            with self.assertRaises(mod.DragshelfError) as ctx_budget:
+                mod.cmd_send_kdeconnect("dev_1", [str(f_a), str(f_b)], False, self._base_env())
+            self.assertEqual(ctx_budget.exception.code, "timeout")
+        finally:
+            mod.KDECONNECT_BATCH_BUDGET_S = old_budget
 
 
 if __name__ == "__main__":

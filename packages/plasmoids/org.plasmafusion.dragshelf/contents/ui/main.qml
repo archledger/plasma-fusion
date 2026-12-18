@@ -244,7 +244,11 @@ PlasmoidItem {
         if (clean.length === 0) {
             return;
         }
-        const cmd = Shelf.inspectCommand(clean);
+        const batch = clean.length > Shelf.MAX_BATCH_ITEMS
+            ? clean.slice(0, Shelf.MAX_BATCH_ITEMS)
+            : clean;
+        const truncatedDrop = clean.length - batch.length;
+        const cmd = Shelf.inspectCommand(batch);
         if (cmd.length === 0) {
             return;
         }
@@ -265,9 +269,14 @@ PlasmoidItem {
             const maxItems = root.cfgMaxItems;
             const merged = Shelf.mergeItems(root.stagedItems, parsed.items, maxItems);
             root.stagedItems = merged.items;
-            if (merged.cappedCount > 0) {
+            if (merged.cappedCount > 0 || (truncatedDrop > 0 && root.stagedItems.length >= maxItems)) {
                 root.setStatus(
                     i18nc("@info:status %1 max items", "Shelf limit reached (%1 files).", maxItems),
+                    false
+                );
+            } else if (truncatedDrop > 0) {
+                root.setStatus(
+                    i18ncp("@info:status", "Omitted 1 item above the drop limit.", "Omitted %1 items above the drop limit.", truncatedDrop),
                     false
                 );
             } else if (parsed.skipped.length > 0) {
@@ -420,7 +429,7 @@ PlasmoidItem {
                 root.setStatus(root.errorText(parsed.code, parsed.message), true);
                 return;
             }
-            root.setStatus(i18nc("@info:status %1 device name", "Sent to %1", deviceName), false);
+            root.setStatus(i18nc("@info:status %1 device name", "Share requested for %1", deviceName), false);
         }, 60000);
     }
 
@@ -441,7 +450,7 @@ PlasmoidItem {
                 root.setStatus(root.errorText(parsed.code, parsed.message), true);
                 return;
             }
-            root.setStatus(i18nc("@info:status", "Sent to LocalSend"), false);
+            root.setStatus(i18nc("@info:status", "Opened in LocalSend"), false);
         }, 60000);
     }
 

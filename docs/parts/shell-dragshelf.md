@@ -97,16 +97,18 @@ over it, or deliver a stale `wl_data_device.drop` after `dragLeave`:
   Desktop Entry field codes (`%f`/`%F`/`%u`/`%U`/`%d`/`%D`/`%n`/`%N`/`%i`/`%c`/`%k`) into an
   explicit `argv` list without shell evaluation, and launches via `kstart --` (or detached
   `subprocess.Popen` when `kstart` is unavailable).
-- **Local ZIP safety (`builtin zip`):** Writes atomically to a temporary file next to the first
-  staged item (`os.replace`) with collision-safe naming (`name.zip`, `name-2.zip`, ...), refuses
-  symlinks and non-regular/non-directory entries (`lstat` + `O_NOFOLLOW`), and enforces
-  `MAX_ZIP_ENTRIES = 4,096` and `MAX_ZIP_UNCOMPRESSED_BYTES = 512 MiB`.
+- **Local ZIP safety (`builtin zip`):** Writes a private (`0600`) temporary archive next to the first
+  staged item and publishes it without clobbering via atomic hard-link + unlink (with Linux
+  `renameat2(RENAME_NOREPLACE)` fallback) using collision-safe naming (`name.zip`, `name-2.zip`,
+  ...), traverses directories via `dir_fd` + `O_NOFOLLOW` refusing symlinks and non-regular entries,
+  and enforces `MAX_ZIP_ENTRIES = 4,096` and `MAX_ZIP_UNCOMPRESSED_BYTES = 512 MiB`.
 - **Zero unsolicited daemon activation (`send-targets`, `send-kdeconnect`, `send-localsend`):**
   Queries `busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus
   NameHasOwner s org.kde.kdeconnect` so `kdeconnectd` is never D-Bus-activated when inactive.
-  Device IDs are validated against `DEVICE_ID_RE`; `send-kdeconnect` refuses directories and invokes
-  `kdeconnect-cli -d <id> --share <path>`; `send-localsend` invokes `localsend-cli send -- <paths>`.
-  All transfers require an explicit click in the pocket.
+  Device IDs are validated against `DEVICE_ID_RE`; `send-kdeconnect` refuses directories and
+  unreadable files before invoking `kdeconnect-cli -d <id> --share <path>`; `send-localsend` opens
+  `localsend-cli send -- <paths>` inside a visible terminal emulator (or runs directly with an
+  explicit `--to <target>`). All transfers require an explicit click in the pocket.
 - **Plain-text display safety:** Helper display fields strip C0/C1 control and Unicode BiDi override
   characters (`CONTROL_AND_BIDI_RE`), and QML renders all external filenames, submenus, service
   action names, and KDE Connect device names with `textFormat: Text.PlainText`.
@@ -123,7 +125,7 @@ plasma-fusion-dragshelf run-action [--dry-run] <menu-file> <action-id> -- <path_
 plasma-fusion-dragshelf builtin zip -- <path_or_uri>...
 plasma-fusion-dragshelf send-targets
 plasma-fusion-dragshelf send-kdeconnect [--dry-run] <device-id> -- <path_or_uri>...
-plasma-fusion-dragshelf send-localsend [--dry-run] -- <path_or_uri>...
+plasma-fusion-dragshelf send-localsend [--dry-run] [--to <target>] -- <path_or_uri>...
 ```
 
 ## Configuration (`contents/config/main.xml`)
@@ -157,7 +159,7 @@ warnings (helper stderr / watchdog timeouts) are logged.
 
 ## Tests
 
-- `packages/dragshelf/tests/dragshelf_test.py` (CI `build` Arch + Fedora): 22 unit and integration
+- `packages/dragshelf/tests/dragshelf_test.py` (CI `build` Arch + Fedora): 24 unit and integration
   tests covering URI normalization, MIME detection, XDG Service Menu precedence/matching/escaping,
   ZIP bounds and symlink refusal, and `send-targets` / `send-kdeconnect` / `send-localsend`.
 - `packages/plasmoids/org.plasmafusion.dragshelf/tests/shelf.test.js` (node, `76-dragshelf.sh` & CI

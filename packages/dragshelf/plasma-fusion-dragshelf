@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+import ctypes
 from dataclasses import dataclass
 import errno
 import json
@@ -52,7 +53,9 @@ GIO_BATCH_BUDGET_S = 4.0
 DBUS_TIMEOUT_S = 2.0
 KDECONNECT_LIST_TIMEOUT_S = 2.0
 KDECONNECT_SHARE_TIMEOUT_S = 15.0
+KDECONNECT_BATCH_BUDGET_S = 50.0
 KSTART_TIMEOUT_S = 15.0
+RUN_ACTION_BATCH_BUDGET_S = 25.0
 
 SCHEME_RE = re.compile(r"\A[A-Za-z][A-Za-z0-9+.-]*:", re.ASCII)
 DESKTOP_FILE_RE = re.compile(r"\A[A-Za-z0-9._-]+\.desktop\Z", re.ASCII)
@@ -256,6 +259,26 @@ def is_safe_device_id(value: str) -> bool:
     return DEVICE_ID_RE.match(value) is not None
 
 
+def _normalize_path_preserving_symlinks(path_str: str) -> str:
+    """Absolutize and clean a path without collapsing `..` across directory symlinks."""
+    if not os.path.isabs(path_str):
+        path_str = os.path.join(os.getcwd(), path_str)
+    path_str = re.sub(r"^/+", "/", path_str)
+    parts = [p for p in path_str.split("/") if p and p != "."]
+    if ".." in parts:
+        # Resolve parent components via the kernel so `symlink/..` matches OS traversal,
+        # while keeping the final path component unresolved so lstat still detects leaf symlinks.
+        trimmed = path_str.rstrip("/")
+        if not trimmed:
+            return "/"
+        parent_dir, leaf = os.path.split(trimmed)
+        if leaf in ("", ".", ".."):
+            return os.path.realpath(trimmed)
+        resolved_parent = os.path.realpath(parent_dir or "/")
+        return os.path.join(resolved_parent, leaf)
+    return re.sub(r"^//+", "/", os.path.normpath(path_str))
+
+
 def normalize_local_path(raw: str) -> str:
     """Validate and normalize a local filesystem path or file:// URI."""
     if not isinstance(raw, str) or not raw:
@@ -271,16 +294,15 @@ def normalize_local_path(raw: str) -> str:
             raise ValueError(f"non-local file URI host is not supported: {parsed.netloc}")
         if parsed.query or parsed.fragment:
             raise ValueError("file URI must not contain a query string or fragment")
-        decoded = urllib.parse.unquote(parsed.path)
-        if "\x00" in decoded:
+        raw_bytes = urllib.parse.unquote_to_bytes(parsed.path)
+        if b"\x00" in raw_bytes:
             raise ValueError("file URI must not contain NUL bytes")
+        decoded = os.fsdecode(raw_bytes)
         if not decoded.startswith("/"):
             raise ValueError("file URI must contain an absolute path")
-        collapsed = re.sub(r"^/+", "/", decoded)
-        return os.path.normpath(collapsed)
+        return _normalize_path_preserving_symlinks(decoded)
 
-    abspath = os.path.abspath(raw)
-    return re.sub(r"^//+", "/", abspath)
+    return _normalize_path_preserving_symlinks(raw)
 
 
 def normalize_batch(raw_inputs: list[str]) -> list[str]:
@@ -594,13 +616,14 @@ def _unescape_desktop_string(value: str) -> str:
 
 
 def _locale_keys(env: dict[str, str]) -> list[str]:
-    raw = env.get("LC_ALL") or env.get("LC_MESSAGES") or env.get("LANG") or ""
+    raw = (env.get("LC_ALL") or env.get("LC_MESSAGES") or env.get("LANG") or "").strip()
+    modifier = ""
+    if "@" in raw:
+        raw, modifier = raw.split("@", 1)
+        modifier = modifier.strip()
     cleaned = raw.split(".", 1)[0].strip()
     if not cleaned or cleaned in ("C", "POSIX"):
         return []
-    modifier = ""
-    if "@" in cleaned:
-        cleaned, modifier = cleaned.split("@", 1)
     parts = cleaned.split("_", 1)
     lang = parts[0]
     country = parts[1] if len(parts) > 1 else ""
@@ -1052,7 +1075,7 @@ def cmd_list_actions(raw_inputs: list[str], env: dict[str, str]) -> dict[str, An
                 if act.try_exec and not shutil.which(act.try_exec, path=path_env):
                     continue
                 try:
-                    _tokenize_exec(act.exec_raw)
+                    expand_action_commands(menu, act, items)
                 except ValueError:
                     continue
                 # Never return raw Exec= to the caller; run-action re-resolves by (menuFile, actionId).
@@ -1095,6 +1118,7 @@ def cmd_run_action(
     if not is_safe_action_id(action_id):
         raise DragshelfError("invalid_action_id", f"invalid action id: {action_id!r}", 2)
 
+    batch_deadline = time.monotonic() + RUN_ACTION_BATCH_BUDGET_S
     items = _inspect_existing_required(raw_inputs, env)
     menu_path, raw_bytes = _resolve_servicemenu_file(menu_file, env)
     menu = parse_service_menu(menu_path, raw_bytes.decode("utf-8", errors="replace"), env)
@@ -1130,8 +1154,17 @@ def cmd_run_action(
         }
 
     working_dir = menu.working_dir if menu.working_dir and os.path.isdir(menu.working_dir) else None
+    launched = 0
     for argv in commands:
         if kstart_bin:
+            remaining = batch_deadline - time.monotonic()
+            if remaining <= 0.2:
+                raise DragshelfError(
+                    "timeout",
+                    f"service action batch exceeded {int(RUN_ACTION_BATCH_BUDGET_S)} s deadline",
+                    1,
+                    {"launched": launched, "total": len(commands)},
+                )
             try:
                 res = subprocess.run(
                     [kstart_bin, "--", *argv],
@@ -1141,14 +1174,32 @@ def cmd_run_action(
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.PIPE,
                     text=True,
-                    timeout=KSTART_TIMEOUT_S,
+                    timeout=min(KSTART_TIMEOUT_S, remaining),
                     check=False,
                 )
+            except subprocess.TimeoutExpired as exc:
+                raise DragshelfError(
+                    "timeout",
+                    f"kstart timed out: {exc}",
+                    1,
+                    {"launched": launched, "total": len(commands)},
+                ) from exc
             except (OSError, subprocess.SubprocessError) as exc:
-                raise DragshelfError("launch_failed", f"kstart failed: {exc}", 1) from exc
+                raise DragshelfError(
+                    "launch_failed",
+                    f"kstart failed: {exc}",
+                    1,
+                    {"launched": launched, "total": len(commands)},
+                ) from exc
             if res.returncode != 0:
                 detail = (res.stderr or "").strip() or f"kstart exited with status {res.returncode}"
-                raise DragshelfError("launch_failed", detail, 1)
+                raise DragshelfError(
+                    "launch_failed",
+                    detail,
+                    1,
+                    {"launched": launched, "total": len(commands)},
+                )
+            launched += 1
         else:
             try:
                 subprocess.Popen(
@@ -1161,7 +1212,13 @@ def cmd_run_action(
                     start_new_session=True,
                 )
             except OSError as exc:
-                raise DragshelfError("launch_failed", f"failed to launch command: {exc}", 1) from exc
+                raise DragshelfError(
+                    "launch_failed",
+                    f"failed to launch command: {exc}",
+                    1,
+                    {"launched": launched, "total": len(commands)},
+                ) from exc
+            launched += 1
 
     return {
         "status": "ok",
@@ -1208,43 +1265,59 @@ def _archive_destination_candidates(parent: Path, base_stem: str) -> list[Path]:
     return candidates
 
 
+_AT_FDCWD = -100
+_RENAME_NOREPLACE = 1
+
+
+def _rename_noreplace(src: Path, dst: Path) -> None:
+    """Invoke Linux renameat2(RENAME_NOREPLACE) via libc for atomic no-clobber rename."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        fn = libc.renameat2
+    except (OSError, AttributeError) as exc:
+        raise OSError(errno.ENOSYS, "renameat2 unavailable") from exc
+    fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    fn.restype = ctypes.c_int
+    rc = fn(_AT_FDCWD, os.fsencode(src), _AT_FDCWD, os.fsencode(dst), _RENAME_NOREPLACE)
+    if rc != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err), str(dst))
+
+
 def _publish_archive_no_clobber(tmp_path: Path, parent: Path, base_stem: str) -> Path:
     """Atomically publish `tmp_path` to an unused `.zip` path without overwriting concurrent outputs."""
+    use_rename_noreplace = False
     for cand in _archive_destination_candidates(parent, base_stem):
-        try:
-            os.link(tmp_path, cand)
-        except FileExistsError:
-            continue
-        except OSError as exc:
-            if exc.errno in (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV):
-                try:
-                    dest_fd = os.open(
-                        cand,
-                        os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
-                        0o644,
-                    )
-                except FileExistsError:
-                    continue
-                try:
-                    with os.fdopen(dest_fd, "wb") as dst_fh, open(tmp_path, "rb") as src_fh:
-                        shutil.copyfileobj(src_fh, dst_fh)
-                except Exception:
-                    try:
-                        os.unlink(cand)
-                    except OSError:
-                        pass
-                    raise
+        if not use_rename_noreplace:
+            try:
+                os.link(tmp_path, cand)
+            except FileExistsError:
+                continue
+            except OSError as exc:
+                if exc.errno in (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV):
+                    use_rename_noreplace = True
+                else:
+                    raise DragshelfError("io_error", f"cannot publish archive {cand}: {exc.strerror}", 1) from exc
+            else:
                 try:
                     os.unlink(tmp_path)
                 except OSError:
                     pass
                 return cand
-            raise DragshelfError("io_error", f"cannot publish archive {cand}: {exc.strerror}", 1) from exc
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        return cand
+        if use_rename_noreplace:
+            try:
+                _rename_noreplace(tmp_path, cand)
+            except FileExistsError:
+                continue
+            except OSError as exc:
+                if exc.errno in (errno.EINVAL, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV):
+                    raise DragshelfError(
+                        "atomic_publish_unsupported",
+                        "filesystem does not support atomic no-clobber archive publication",
+                        1,
+                    ) from exc
+                raise DragshelfError("io_error", f"cannot publish archive {cand}: {exc.strerror}", 1) from exc
+            return cand
     raise DragshelfError("collision_limit", "unable to find an unused archive filename", 1)
 
 
@@ -1279,6 +1352,7 @@ def create_zip_archive(
         base_stem = "staged-files"
 
     try:
+        # NamedTemporaryFile creates the archive with private mode 0600 (CWE-276 safe in shared dirs).
         tmp_fh = tempfile.NamedTemporaryFile(
             dir=parent_dir,
             prefix=".plasma-fusion-dragshelf-",
@@ -1300,20 +1374,21 @@ def create_zip_archive(
         if entry_count > max_entries:
             raise DragshelfError("zip_limit_exceeded", f"archive exceeds entry limit of {max_entries}", 2)
 
-    def _add_regular_file(zf: zipfile.ZipFile, fpath: str, arcname: str) -> None:
+    def _add_regular_file(zf: zipfile.ZipFile, name: str, arcname: str, *, dir_fd: int | None = None, display_path: str = "") -> None:
         nonlocal total_bytes
+        label = display_path or name
         _check_entry_budget()
         try:
-            fd = os.open(fpath, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
         except OSError as exc:
             if exc.errno == errno.ELOOP:
-                raise DragshelfError("symlink_refused", f"refusing symlink in zip archive: {fpath}", 2) from exc
-            raise DragshelfError("io_error", f"cannot read file {fpath}: {exc.strerror}", 1) from exc
+                raise DragshelfError("symlink_refused", f"refusing symlink in zip archive: {label}", 2) from exc
+            raise DragshelfError("io_error", f"cannot read file {label}: {exc.strerror}", 1) from exc
 
         try:
             fst = os.fstat(fd)
             if not stat.S_ISREG(fst.st_mode):
-                raise DragshelfError("unsupported_file_type", f"unsupported file type in zip archive: {fpath}", 2)
+                raise DragshelfError("unsupported_file_type", f"unsupported file type in zip archive: {label}", 2)
             if total_bytes + fst.st_size > max_bytes:
                 raise DragshelfError("zip_limit_exceeded", f"archive exceeds uncompressed limit of {max_bytes} bytes", 2)
             zinfo = zipfile.ZipInfo(filename=arcname, date_time=_zip_date_time(fst.st_mtime))
@@ -1345,8 +1420,63 @@ def create_zip_archive(
         zinfo.external_attr = ((st.st_mode & 0xFFFF) << 16) | 0x10
         zf.writestr(zinfo, b"")
 
-    def _walk_error(exc: OSError) -> None:
-        raise DragshelfError("io_error", f"error walking directory: {exc}", 1) from exc
+    def _walk_dir_fd(zf: zipfile.ZipFile, dir_fd: int, arc_dir: str, display_dir: str, tmp_id: tuple[int, int]) -> None:
+        # Traverse strictly relative to verified dir_fd handles so ancestor swaps cannot escape the tree (CWE-59),
+        # and enforce the entry budget while scanning so huge directories fail early without unbounded buffering.
+        child_names: list[str] = []
+        remaining_slots = max_entries - entry_count
+        try:
+            with os.scandir(dir_fd) as it:
+                for de in it:
+                    child_names.append(de.name)
+                    # Allow one extra name in case tmp_path itself sits inside this directory.
+                    if len(child_names) > remaining_slots + 1:
+                        raise DragshelfError("zip_limit_exceeded", f"archive exceeds entry limit of {max_entries}", 2)
+        except OSError as exc:
+            raise DragshelfError("io_error", f"error walking directory {display_dir}: {exc.strerror}", 1) from exc
+
+        child_names.sort()
+        sub_dirs: list[tuple[str, str]] = []
+        reg_files: list[tuple[str, str]] = []
+        for cname in child_names:
+            cpath = os.path.join(display_dir, cname)
+            try:
+                clst = os.lstat(cname, dir_fd=dir_fd)
+            except OSError as exc:
+                raise DragshelfError("io_error", f"cannot stat {cpath}: {exc.strerror}", 1) from exc
+            if (clst.st_dev, clst.st_ino) == tmp_id:
+                continue
+            if stat.S_ISLNK(clst.st_mode):
+                raise DragshelfError("symlink_refused", f"refusing symlink in zip archive: {cpath}", 2)
+            if stat.S_ISDIR(clst.st_mode):
+                sub_dirs.append((cname, cpath))
+            elif stat.S_ISREG(clst.st_mode):
+                reg_files.append((cname, cpath))
+            else:
+                raise DragshelfError("unsupported_file_type", f"unsupported file type in zip archive: {cpath}", 2)
+
+        if not sub_dirs and not reg_files:
+            try:
+                dir_st = os.fstat(dir_fd)
+            except OSError as exc:
+                raise DragshelfError("io_error", f"cannot stat {display_dir}: {exc.strerror}", 1) from exc
+            _add_empty_dir(zf, arc_dir, dir_st)
+            return
+
+        for cname, cpath in reg_files:
+            _add_regular_file(zf, cname, f"{arc_dir}/{cname}", dir_fd=dir_fd, display_path=cpath)
+
+        for cname, cpath in sub_dirs:
+            try:
+                child_fd = os.open(cname, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise DragshelfError("symlink_refused", f"refusing symlink in zip archive: {cpath}", 2) from exc
+                raise DragshelfError("io_error", f"cannot open directory {cpath}: {exc.strerror}", 1) from exc
+            try:
+                _walk_dir_fd(zf, child_fd, f"{arc_dir}/{cname}", cpath, tmp_id)
+            finally:
+                os.close(child_fd)
 
     try:
         with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -1356,56 +1486,32 @@ def create_zip_archive(
                 is_dir = stat.S_ISDIR(lst.st_mode)
                 top_arc = _unique_top_arcname(os.path.basename(item_path), is_dir, used_top)
                 if not is_dir:
-                    _add_regular_file(zf, item_path, top_arc)
+                    _add_regular_file(zf, item_path, top_arc, display_path=item_path)
                     continue
+                try:
+                    top_fd = os.open(item_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                except OSError as exc:
+                    if exc.errno == errno.ELOOP:
+                        raise DragshelfError("symlink_refused", f"refusing symlink in zip archive: {item_path}", 2) from exc
+                    raise DragshelfError("io_error", f"cannot open directory {item_path}: {exc.strerror}", 1) from exc
+                try:
+                    _walk_dir_fd(zf, top_fd, top_arc, item_path, tmp_id)
+                finally:
+                    os.close(top_fd)
 
-                for dirpath, dirnames, filenames in os.walk(item_path, topdown=True, onerror=_walk_error, followlinks=False):
-                    dirnames.sort()
-                    filenames.sort()
-                    rel_dir = os.path.relpath(dirpath, item_path)
-                    arc_dir = top_arc if rel_dir == "." else f"{top_arc}/{rel_dir.replace(os.sep, '/')}"
-
-                    # Inspect every directory entry with lstat so symlinked directories are refused
-                    # rather than silently skipped by os.walk(followlinks=False).
-                    for dname in dirnames:
-                        sub_path = os.path.join(dirpath, dname)
-                        try:
-                            sub_lst = os.lstat(sub_path)
-                        except OSError as exc:
-                            raise DragshelfError("io_error", f"cannot stat {sub_path}: {exc.strerror}", 1) from exc
-                        if stat.S_ISLNK(sub_lst.st_mode):
-                            raise DragshelfError("symlink_refused", f"refusing symlink in zip archive: {sub_path}", 2)
-                        if not stat.S_ISDIR(sub_lst.st_mode):
-                            raise DragshelfError("unsupported_file_type", f"unsupported entry in zip archive: {sub_path}", 2)
-
-                    regular_files: list[tuple[str, str]] = []
-                    for fname in filenames:
-                        fpath = os.path.join(dirpath, fname)
-                        try:
-                            flst = os.lstat(fpath)
-                        except OSError as exc:
-                            raise DragshelfError("io_error", f"cannot stat {fpath}: {exc.strerror}", 1) from exc
-                        # Skip the temporary archive itself if the selected tree contains parent_dir.
-                        if (flst.st_dev, flst.st_ino) == tmp_id:
-                            continue
-                        if stat.S_ISLNK(flst.st_mode):
-                            raise DragshelfError("symlink_refused", f"refusing symlink in zip archive: {fpath}", 2)
-                        if not stat.S_ISREG(flst.st_mode):
-                            raise DragshelfError("unsupported_file_type", f"unsupported file type in zip archive: {fpath}", 2)
-                        regular_files.append((fpath, fname))
-
-                    if not dirnames and not regular_files:
-                        try:
-                            dir_lst = os.lstat(dirpath)
-                        except OSError as exc:
-                            raise DragshelfError("io_error", f"cannot stat {dirpath}: {exc.strerror}", 1) from exc
-                        _add_empty_dir(zf, arc_dir, dir_lst)
-
-                    for fpath, fname in regular_files:
-                        _add_regular_file(zf, fpath, f"{arc_dir}/{fname}")
-
-        os.chmod(tmp_path, 0o644)
         dest_path = _publish_archive_no_clobber(tmp_path, parent_dir, base_stem)
+    except DragshelfError:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise DragshelfError("io_error", f"failed to create zip archive: {exc}", 1) from exc
     except Exception:
         try:
             os.unlink(tmp_path)
@@ -1523,7 +1629,7 @@ def _validate_localsend_target(raw: str) -> str:
         or len(cleaned) > MAX_LOCALSEND_TARGET_LEN
         or cleaned.startswith("-")
         or CONTROL_AND_BIDI_RE.search(cleaned)
-        or any(ch.isspace() for ch in cleaned)
+        or any(ch.isspace() and ch != " " for ch in cleaned)
     ):
         raise DragshelfError("invalid_target", "invalid LocalSend destination", 2)
     return cleaned
@@ -1552,6 +1658,7 @@ def cmd_send_kdeconnect(
     if not is_safe_device_id(device_id):
         raise DragshelfError("invalid_device_id", f"invalid KDE Connect device id: {device_id!r}", 2)
 
+    batch_deadline = time.monotonic() + KDECONNECT_BATCH_BUDGET_S
     norm_paths = normalize_batch(raw_inputs)
     for norm in norm_paths:
         if not os.path.exists(norm):
@@ -1568,6 +1675,12 @@ def cmd_send_kdeconnect(
             )
         if not stat.S_ISREG(st.st_mode):
             raise DragshelfError("unsupported_file_type", f"not a regular file: {norm}", 2)
+        try:
+            fd = os.open(norm, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+            os.close(fd)
+        except OSError as exc:
+            code = "permission_denied" if exc.errno == errno.EACCES else "io_error"
+            raise DragshelfError(code, f"cannot read file {norm}: {exc.strerror}", 1) from exc
 
     kc_bin = shutil.which("kdeconnect-cli", path=env.get("PATH"))
     if not kc_bin:
@@ -1582,8 +1695,16 @@ def cmd_send_kdeconnect(
             "commands": commands,
         }
 
-    sent: list[str] = []
+    submitted: list[str] = []
     for p, cmd in zip(norm_paths, commands):
+        remaining = batch_deadline - time.monotonic()
+        if remaining <= 0.2:
+            raise DragshelfError(
+                "timeout",
+                f"KDE Connect batch exceeded {int(KDECONNECT_BATCH_BUDGET_S)} s deadline",
+                1,
+                {"submitted": submitted, "sent": submitted, "failedPath": p},
+            )
         try:
             res = subprocess.run(
                 cmd,
@@ -1592,26 +1713,34 @@ def cmd_send_kdeconnect(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
-                timeout=KDECONNECT_SHARE_TIMEOUT_S,
+                timeout=min(KDECONNECT_SHARE_TIMEOUT_S, remaining),
                 check=False,
             )
+        except subprocess.TimeoutExpired as exc:
+            raise DragshelfError(
+                "timeout",
+                f"kdeconnect-cli timed out for {p}: {exc}",
+                1,
+                {"submitted": submitted, "sent": submitted, "failedPath": p},
+            ) from exc
         except (OSError, subprocess.SubprocessError) as exc:
             raise DragshelfError(
                 "send_failed",
                 f"kdeconnect-cli failed for {p}: {exc}",
                 1,
-                {"sent": sent, "failedPath": p},
+                {"submitted": submitted, "sent": submitted, "failedPath": p},
             ) from exc
         if res.returncode != 0:
             detail = (res.stderr or res.stdout or "").strip() or f"kdeconnect-cli exited with status {res.returncode}"
-            raise DragshelfError("send_failed", detail, 1, {"sent": sent, "failedPath": p})
-        sent.append(p)
+            raise DragshelfError("send_failed", detail, 1, {"submitted": submitted, "sent": submitted, "failedPath": p})
+        submitted.append(p)
 
     return {
         "status": "ok",
         "dryRun": False,
         "deviceId": device_id,
-        "sent": sent,
+        "submitted": submitted,
+        "sent": submitted,
     }
 
 

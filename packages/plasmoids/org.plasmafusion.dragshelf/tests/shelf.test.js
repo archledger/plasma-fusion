@@ -19,6 +19,7 @@ const {
     HELPER,
     HELPER_DIRS,
     DEFAULT_MAX_ITEMS,
+    MAX_BATCH_ITEMS,
     shellQuote,
     helperCommand,
     inspectCommand,
@@ -110,8 +111,14 @@ check(() => {
     // Execute via real /bin/sh with a fake helper in a temporary HOME and serial comment suffix.
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "pf-shelf-sh-"));
     try {
-        // 1. Missing helper emits structured missing_helper JSON cleanly.
-        const missingOut = execFileSync("/bin/sh", ["-c", cmd + " #1"], {
+        // 1. Missing helper emits structured missing_helper JSON cleanly, isolated from any
+        //    system-installed helper under /usr/libexec/plasma-fusion etc.
+        const isolatedCmd = cmd
+            .replace("/usr/local/libexec/plasma-fusion", '"' + path.join(tmpHome, "absent-local") + '"')
+            .replace("/usr/libexec/plasma-fusion", '"' + path.join(tmpHome, "absent-libexec") + '"')
+            .replace("/usr/lib/plasma-fusion", '"' + path.join(tmpHome, "absent-lib") + '"')
+            .replace("/run/current-system/sw/libexec/plasma-fusion", '"' + path.join(tmpHome, "absent-nix") + '"');
+        const missingOut = execFileSync("/bin/sh", ["-c", isolatedCmd + " #1"], {
             env: { HOME: tmpHome, PATH: "/usr/bin:/bin" },
             encoding: "utf8",
         });
@@ -167,6 +174,13 @@ check(() => {
     assert.strictEqual(sendKdeConnectCommand("dev", []), "");
     assert.strictEqual(inspectCommand(["/tmp/bad\0name"]), "");
     assert.strictEqual(helperCommand(["ok", "nul\0byte"]), "");
+
+    // inspectCommand caps > MAX_BATCH_ITEMS (64) to match helper batch limit.
+    assert.strictEqual(MAX_BATCH_ITEMS, 64);
+    const overBatch = Array.from({ length: 70 }, (_, idx) => `/tmp/item-${idx}.txt`);
+    const boundedCmd = inspectCommand(overBatch);
+    assert.ok(boundedCmd.includes("'/tmp/item-63.txt'"), "64th item kept in inspect command");
+    assert.ok(!boundedCmd.includes("'/tmp/item-64.txt'"), "65th item capped before helper invocation");
 });
 
 // ---- Response parsers ----
@@ -222,6 +236,17 @@ check(() => {
     assert.strictEqual(grouped[0].actions.length, 1);
     assert.strictEqual(grouped[1].submenu, "Images");
     assert.strictEqual(grouped[1].actions.length, 1);
+
+    // Object.prototype property names (e.g. "constructor", "toString") work safely as submenu names.
+    const protoGrouped = groupActions([
+        { menuFile: "p.desktop", actionId: "c1", name: "Make", icon: "", submenu: "constructor" },
+        { menuFile: "p.desktop", actionId: "t1", name: "Fmt", icon: "", submenu: "toString" },
+    ]);
+    assert.strictEqual(protoGrouped.length, 2);
+    assert.strictEqual(protoGrouped[0].submenu, "constructor");
+    assert.strictEqual(protoGrouped[0].actions.length, 1);
+    assert.strictEqual(protoGrouped[1].submenu, "toString");
+    assert.strictEqual(protoGrouped[1].actions.length, 1);
 });
 
 check(() => {

@@ -296,10 +296,15 @@ Item {
     property var done: []
     property var answers: []
     property int watchdogMs: 12000
+    readonly property string tag1: exec.instanceTag
+    readonly property string tag2: execOther.instanceTag
     Exec {
         id: exec
         watchdogTimeoutMs: parent.watchdogMs
         onFinished: (command, code, out) => done = done.concat([command + "|" + code + "|" + out.trim()])
+    }
+    Exec {
+        id: execOther
     }
     function runTwice(cmd: string): void {
         exec.run(cmd, (code, out) => answers = answers.concat(["first:" + code + ":" + out.trim()]));
@@ -572,6 +577,11 @@ def test_exec(ui_dir, i18n):
         check(item is not None, "Exec.qml harness loads (%s)" % "; ".join(e.toString() for e in comp.errors()))
         if item is None:
             return
+
+        tag1 = str(js_val(item, "tag1") or "")
+        tag2 = str(js_val(item, "tag2") or "")
+        check(bool(tag1) and bool(tag2) and tag1 != tag2,
+              f"distinct Exec instances get distinct instanceTag prefixes ({tag1!r} vs {tag2!r})")
 
         # Concurrent identical commands run twice with serial tagging.
         cmd = "sh -c 'sleep 0.15; echo ok'"
@@ -1084,11 +1094,19 @@ def test_end_to_end(pkg_dir, i18n):
                 and not root.property("busy"),
                 "send-kdeconnect command invoked and clears busy",
             )
+            check(
+                str(root.property("statusMessage")) == "Share requested for Pixel 9",
+                f"KDE Connect reports share request honestly ({root.property('statusMessage')!r})",
+            )
             root.sendLocalSend(["/tmp/demo.png"])
             wait_for(
                 lambda: ["send-localsend", "--", "/tmp/demo.png"] in invocations()
                 and not root.property("busy"),
                 "send-localsend command invoked and clears busy",
+            )
+            check(
+                str(root.property("statusMessage")) == "Opened in LocalSend",
+                f"LocalSend reports terminal launch honestly ({root.property('statusMessage')!r})",
             )
 
             # 9. autoClearOnDragOut removes dragged item from shelf on non-Ignore drop.
@@ -1141,6 +1159,25 @@ def test_end_to_end(pkg_dir, i18n):
             check(
                 pocket.property("x") >= 1920 and pocket.property("y") >= 132,
                 f"pocket positions on secondary monitor global coordinates (x={pocket.property('x')}, y={pocket.property('y')})",
+            )
+
+            # 13. Dropping > 64 URIs caps the inspect batch at 64 before invoking the helper and reports the limit.
+            root.clearAll()
+            before_65 = len(invocations())
+            uris_65 = [f"file:///tmp/over-{idx:02d}.txt" for idx in range(65)]
+            root.stageUris(uris_65, False)
+            wait_for(
+                lambda: len(js_val(root, "stagedItems") or []) == 32,
+                "65-URI drop caps inspect batch to 64 and stages up to cfgMaxItems (32)",
+            )
+            inspect_calls = [c for c in invocations()[before_65:] if c and c[0] == "inspect"]
+            check(
+                len(inspect_calls) == 1 and len(inspect_calls[0]) == 2 + 64,
+                f"inspect invoked with exactly 64 bounded URIs ({len(inspect_calls[0]) - 2 if inspect_calls else 0})",
+            )
+            check(
+                "Shelf limit reached" in str(root.property("statusMessage")),
+                f"over-limit drop reports shelf limit status ({root.property('statusMessage')!r})",
             )
 
             harness.deleteLater()

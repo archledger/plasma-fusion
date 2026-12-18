@@ -21,7 +21,8 @@ var HELPER_DIRS = [
 var DEFAULT_MAX_ITEMS = 32;
 var MIN_MAX_ITEMS = 1;
 // Matches plasma-fusion-dragshelf MAX_BATCH_ITEMS so staged items never exceed helper limits.
-var MAX_MAX_ITEMS = 64;
+var MAX_BATCH_ITEMS = 64;
+var MAX_MAX_ITEMS = MAX_BATCH_ITEMS;
 var POCKET_EDGES = ["left", "right", "center"];
 
 var IMAGE_MIMES = {
@@ -100,7 +101,8 @@ function inspectCommand(pathsOrUris) {
     if (!clean || clean.length === 0) {
         return "";
     }
-    return helperCommand(["inspect", "--"].concat(clean));
+    const bounded = clean.length > MAX_BATCH_ITEMS ? clean.slice(0, MAX_BATCH_ITEMS) : clean;
+    return helperCommand(["inspect", "--"].concat(bounded));
 }
 
 function listActionsCommand(paths) {
@@ -552,7 +554,7 @@ function groupActions(actions) {
         return [];
     }
     const topLevel = [];
-    const bySubmenu = {};
+    const bySubmenu = Object.create(null);
     const submenuOrder = [];
     for (let i = 0; i < list.length; ++i) {
         const a = list[i];
