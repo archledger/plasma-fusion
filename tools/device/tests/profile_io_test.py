@@ -3402,6 +3402,32 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         with open(os.path.join(dst_cfg, "kwinrc"), encoding="utf-8") as f:
             self.assertNotIn("AutoFloatApps=", f.read())
 
+        # Boundary: 64 distinct 31-char comma-joined IDs (raw 2047, normalized 2110 > 2048) must be
+        # rejected, while an exact 2048-char normalized list imports and re-exports intact.
+        over_af = ",".join(f"app{i:02d}_" + "x" * 25 for i in range(64))
+        self.assertEqual(len(over_af), 2047)
+        exact_af = ",".join(f"app{i:02d}_" + "x" * (25 if i < 2 else 24) for i in range(64))
+        exact_norm = ", ".join(f"app{i:02d}_" + "x" * (25 if i < 2 else 24) for i in range(64))
+        self.assertEqual(len(exact_norm), 2048)
+
+        over_file = os.path.join(dst_tmp, "over-af.json")
+        with open(over_file, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"tilingAutoFloatApps": over_af}}, f)
+        r_over = _run_cli(self.pkg, dst_env, "import", over_file)
+        self.assertEqual(r_over.returncode, 0, r_over.stderr)
+        self.assertIn("1 ignored", r_over.stdout.decode("utf-8"))
+        with open(os.path.join(dst_cfg, "kwinrc"), encoding="utf-8") as f:
+            self.assertNotIn("AutoFloatApps=", f.read())
+
+        exact_file = os.path.join(dst_tmp, "exact-af.json")
+        with open(exact_file, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"tilingAutoFloatApps": exact_af}}, f)
+        r_exact = _run_cli(self.pkg, dst_env, "import", exact_file)
+        self.assertEqual(r_exact.returncode, 0, r_exact.stderr)
+        r_reexp = _run_cli(self.pkg, dst_env, "export", "--no-layout")
+        self.assertEqual(r_reexp.returncode, 0, r_reexp.stderr)
+        self.assertEqual(json.loads(r_reexp.stdout.decode("utf-8"))["settings"]["tilingAutoFloatApps"], exact_norm)
+
         # Symlink plasmafusion-layouts.ini is refused on both export and import.
         decoy = os.path.join(dst_tmp, "decoy.ini")
         with open(decoy, "w", encoding="utf-8") as f:

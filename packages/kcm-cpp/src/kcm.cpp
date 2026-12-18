@@ -139,7 +139,7 @@ bool PlasmaFusion::isValidAutoFloatApps(const QString &value)
             return false;
         }
     }
-    return true;
+    return normalizeAutoFloatApps(value).size() <= s_tilingAutoFloatMaxLength;
 }
 
 QString PlasmaFusion::normalizeAutoFloatApps(const QString &value)

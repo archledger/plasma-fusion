@@ -271,6 +271,27 @@ check "  triggers KWin reconfigure so live placement refits immediately" grep -q
 check "  AutoFloatApps normalized on save without leaving dirty state" \
   test "$(val tiling-tuning tilingAutoFloatApps)" = "kcalc, org.kde.spectacle"
 
+# Normalized length boundary: 64 distinct 31-char comma-joined IDs (raw 2047 <= 2048, normalized
+# 2110 > 2048) must be rejected so reload never drops it, while 2048-char normalized value persists.
+AF_TOO_LONG=$(python3 -c 'print(",".join(f"app{i:02d}_" + "x" * 25 for i in range(64)))')
+AF_EXACT=$(python3 -c 'print(",".join((f"app{i:02d}_" + "x" * (25 if i < 2 else 24)) for i in range(64)))')
+AF_EXACT_NORM=$(python3 -c 'print(", ".join((f"app{i:02d}_" + "x" * (25 if i < 2 else 24)) for i in range(64)))')
+session tiling-autof-overflow "$work/kga-empty.json" \
+  "set tilingAutoFloatApps $AF_TOO_LONG" \
+  save \
+  "get tilingAutoFloatApps"
+check "  AutoFloatApps rejects 2047-char input whose normalized form exceeds 2048 chars" \
+  test "$(val tiling-autof-overflow tilingAutoFloatApps)" = "kcalc, org.kde.spectacle"
+session tiling-autof-exact "$work/kga-empty.json" \
+  "set tilingAutoFloatApps $AF_EXACT" \
+  save \
+  "get tilingAutoFloatApps"
+session tiling-autof-exact-reload "$work/kga-empty.json" "get tilingAutoFloatApps"
+check "  AutoFloatApps accepts exact 2048-char normalized boundary and reloads intact" \
+  test "$(val tiling-autof-exact-reload tilingAutoFloatApps)" = "$AF_EXACT_NORM"
+# Restore short value before watched reload test below.
+session tiling-autof-reset "$work/kga-empty.json" "set tilingAutoFloatApps kcalc, org.kde.spectacle" save
+
 session tiling-reload "$work/kga-empty.json" \
   "sh plasma-fusion-config-write --file kwinrc --group Script-plasmafusion-placement --key StackGap 40" \
   "sh plasma-fusion-config-write --file kwinrc --group Script-plasmafusion-placement --key MasterFraction 0.30" \

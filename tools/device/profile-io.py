@@ -2289,7 +2289,7 @@ def is_valid_auto_float_apps(value):
         count += 1
         if count > TILING_AUTO_FLOAT_MAX_ENTRIES:
             return False
-    return True
+    return len(normalize_auto_float_apps(value)) <= TILING_AUTO_FLOAT_MAX_LENGTH
 
 
 def normalize_auto_float_apps(value):
