@@ -918,7 +918,10 @@ def verify_cascade_contracts(label, rules, is_gtk4):
                 raise AssertionError('%s windowcontrols button.%s expected 9999px radius, got %r' % (label, wc_cls, wc_props.get('border-radius')))
             wc_hov, _ = resolve_widget(rules, [*wc_path[:-1], CssNode('button', ('image-button', wc_cls), (':hover',))])
             if 'alpha(' not in wc_hov.get('background-color', ''):
-                raise AssertionError('%s windowcontrols button.%s:hover expected subtle circular wash, got %r' % (label, wc_cls, wc_hov.get('background-color')))
+                raise AssertionError(
+                    '%s windowcontrols button.%s:hover expected subtle circular wash, got %r'
+                    % (label, wc_cls, wc_hov.get('background-color'))
+                )
 
         # 4. GTK 4 menubutton ancestor classes (.suggested-action, .destructive-action, .flat, .circular, .pill, .osd)
         assert_is_sculpted_primary_or_destructive(
@@ -1410,7 +1413,10 @@ def verify_contrast(label, defines, rules, is_gtk4):
         aenv['theme_selected_fg_color_breeze'] = fg_rgba
         targets = [('primary', [CssNode('window'), CssNode('button', ('text-button', 'suggested-action'))])]
         if is_gtk4:
-            targets.append(('menubutton-primary', [CssNode('window'), CssNode('menubutton', ('suggested-action',)), CssNode('button', ('toggle', 'image-button'))]))
+            targets.append((
+                'menubutton-primary',
+                [CssNode('window'), CssNode('menubutton', ('suggested-action',)), CssNode('button', ('toggle', 'image-button'))],
+            ))
         for tname, base_path in targets:
             base_props, _ = resolve_widget(rules, base_path)
             for st_name, extra in (('rest', ()), ('hover', (':hover',)), ('active', (':hover', ':active')), ('checked', (':checked',))):
