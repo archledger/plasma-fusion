@@ -987,7 +987,44 @@ Item {
         closeWin(wspC);
 
         // =====================================================================
-        // P1 DefaultWorkspaceLayout + BE-12 Prune & Async steps (BE-8 skipTaskbar, BE-9 Busy retry)
+        // Review Regression 1: Async layout cleanup must not clobber rapid Tiled -> Floating -> Tiled
+        // =====================================================================
+        const wPrune = addWin("rev1-a", "org.kde.gwenview", Qt.rect(60, 80, 480, 360), d1, out1);
+        focusWin(wPrune);
+        scUseDw.activated();
+        expect(script.desktopLayout("desk-1") === "dwindle", "Rev1 setup: desk-1 in dwindle");
+        const pruneCall = script.data.find(c => c && c.method === "evaluateScript"
+            && c.callLog && c.callLog.length > 0
+            && String(c.callLog[0][0]).indexOf("plasmafusion-layouts.ini") >= 0);
+        expect(!!pruneCall, "Rev1 setup: layoutPruneCall accessible");
+        scTileWs.activated(); // Tiled -> Floating (queues async cleanup for desk-1)
+        const queuedCleanupScript = pruneCall ? String(pruneCall.callLog[pruneCall.callLog.length - 1][0]) : "";
+        scTileWs.activated(); // Floating -> Tiled immediately before cleanup runs!
+        expect(script.desktopLayout("desk-1") === "dwindle", "Rev1: desk-1 restored to dwindle before async cleanup");
+        if (queuedCleanupScript !== "") {
+            const mockStore = { "desk-1": "dwindle", "desk-stale": "" };
+            const ConfigFile = () => ({
+                readEntry: k => Object.prototype.hasOwnProperty.call(mockStore, k) ? mockStore[k] : "",
+                deleteEntry: k => { delete mockStore[k]; },
+                keyList: () => Object.keys(mockStore)
+            });
+            const runCleanup = new Function("ConfigFile", queuedCleanupScript);
+            runCleanup(ConfigFile);
+            expect(mockStore["desk-1"] === "dwindle",
+                "Rev1: stale async cleanup script must not delete newer tiled desk-1 entry (got " + JSON.stringify(mockStore) + ")");
+        }
+        if (pruneCall) {
+            // Even if disk raced and dropped desk-1 before onFinished, superseded onFinished must
+            // re-assert the authoritative newer tiled layout instead of syncing it back to floating.
+            pruneCall.finished([]);
+            expect(script.desktopLayout("desk-1") === "dwindle",
+                "Rev1: superseded cleanup onFinished preserves newer tiled layout");
+        }
+        scTileWs.activated(); // back to floating
+        closeWin(wPrune);
+
+        // =====================================================================
+        // P1 DefaultWorkspaceLayout + BE-12 Prune & Async steps
         // =====================================================================
         KWin.writeConfig("DefaultWorkspaceLayout", "dwindle");
         KWinStubs.Options.configChanged();
@@ -1004,7 +1041,7 @@ Item {
         ws.desktops = [d1, d2];
         dNew._destroyed = true;
 
-        // Setup BE-8 (skipTaskbarChanged), BE-9 (Busy(3) retry), and BE-14 (reload baselines) async checks.
+        // Setup BE-8 (skipTaskbarChanged), BE-9 (Busy(3) retry), Review Regressions 2/3/4, and BE-14.
         const w8a = addWin("be8-a", "org.kde.gwenview", Qt.rect(50, 80, 480, 360), d1, out1);
         const w8b = addWin("be8-b", "org.kde.okular", Qt.rect(580, 80, 480, 360), d1, out1);
         focusWin(w8a);
@@ -1024,6 +1061,12 @@ Item {
         // Setup BE-9: Busy(3) during addWorkspaceDwindleWindow must NOT permanently decline or notify!
         const noticesBeforeBusy = notifyCalls().length;
         let wBusy = null;
+        let wRev2Auto = null;
+        let wRev3a = null;
+        let wRev3b = null;
+        let wRev4a = null;
+        let wRev4b = null;
+        let rev4Checked = false;
         let destroyedOldScript = false;
         startSteps([
             {
@@ -1043,6 +1086,120 @@ Item {
                     expect(notifyCalls().length === noticesBeforeBusy,
                         "BE-9: retried admission succeeds without any false refusal notice");
                     closeWin(wBusy);
+
+                    // Review Regression 2: AutoFloatApps opt-in via Toggle Window Floating must survive Busy(3) retry.
+                    KWin.writeConfig("AutoFloatApps", "org.kde.spectacle");
+                    KWinStubs.Options.configChanged();
+                    wRev2Auto = addWin("rev2-auto", "org.kde.spectacle", Qt.rect(220, 180, 360, 280), d1, out1);
+                    expect(sameRect(wRev2Auto.frameGeometry, Qt.rect(220, 180, 360, 280)),
+                        "Rev2 setup: AutoFloatApps window starts floating on tiled desktop");
+                    facade.forceNextWorkspaceBusy = true;
+                    focusWin(wRev2Auto);
+                    scToggleFloat.activated();
+                }
+            },
+            {
+                name: "Rev2: AutoFloatApps Toggle Window Floating succeeds on Busy(3) retry",
+                until: () => !!wRev2Auto && !sameRect(wRev2Auto.frameGeometry, Qt.rect(220, 180, 360, 280)),
+                run: () => {
+                    // Terminal refusal clears manualTiles override so later reconcile does not pull it back in.
+                    scToggleFloat.activated(); // back to floating
+                    wRev2Auto.minSize = { width: 1500, height: 100 };
+                    focusWin(wRev2Auto);
+                    scToggleFloat.activated(); // terminal refusal (too wide)
+                    expect(sameRect(wRev2Auto.frameGeometry, Qt.rect(220, 180, 360, 280)),
+                        "Rev2: terminal refusal keeps AutoFloatApps window floating");
+                    wRev2Auto.minSize = { width: 1, height: 1 };
+                    expect(!tilerObj || !tilerObj.manualTiles["rev2-auto"],
+                        "Rev2: terminal refusal clears manualTiles override");
+                    closeWin(wRev2Auto);
+                    KWin.writeConfig("AutoFloatApps", "");
+                    KWinStubs.Options.configChanged();
+
+                    // Review Regression 3: Wayland maximize (frameGeometryChanged BEFORE maximizeMode/maximizedChanged)
+                    // must NOT trigger external-move detach, must preserve floating baseline, and unmaximize must rejoin tiling.
+                    scTileWs.activated(); // floating
+                    wRev3a = addWin("rev3-a", "org.kde.ark", Qt.rect(70, 90, 460, 340), d1, out1);
+                    wRev3b = addWin("rev3-b", "org.kde.filelight", Qt.rect(600, 110, 460, 340), d1, out1);
+                    // Keep w8a/w8b on d2 temporarily so rev3 tests a clean 2-window layout on d1.
+                    w8a.desktops = [d2];
+                    w8b.desktops = [d2];
+                    focusWin(wRev3a);
+                    scUseDw.activated();
+                    expect(wRev3a.frameGeometry.width === 716 && wRev3b.frameGeometry.width === 716,
+                        "Rev3 setup: 2-window settled Dwindle on d1");
+                    // Wayland maximize commit order: maximizedAboutToChange(3) -> frameGeometryChanged -> maximizeMode=3 + maximizedChanged
+                    wRev3a.maximizedAboutToChange(3);
+                    wRev3a.frameGeometry = Qt.rect(0, 34, 1440, 866);
+                    wRev3a.maximizeMode = 3;
+                    wRev3a.maximizedChanged();
+                    expect(sameRect(wRev3b.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+                        "Rev3: maximizing settled tiled window expands surviving peer");
+                    expect(!tilerObj || !tilerObj.manualFloats["rev3-a"],
+                        "Rev3: maximizing must not mark window in manualFloats");
+                    // Unmaximize: must rejoin tiling!
+                    wRev3a.maximizedAboutToChange(0);
+                    wRev3a.frameGeometry = Qt.rect(70, 90, 460, 340);
+                    wRev3a.maximizeMode = 0;
+                    wRev3a.maximizedChanged();
+                }
+            },
+            {
+                name: "Rev3: unmaximizing settled tiled window rejoins tiling and preserves floating baseline",
+                until: () => !!wRev3a && wRev3a.frameGeometry.width === 716 && wRev3b.frameGeometry.width === 716,
+                run: () => {
+                    scTileWs.activated(); // floating -> must restore original [70, 90, 460, 340], NOT maximized frame!
+                    expect(sameRect(wRev3a.frameGeometry, Qt.rect(70, 90, 460, 340)),
+                        "Rev3: Floating after maximize/unmaximize preserves original baseline (got " + wRev3a.frameGeometry + ")");
+                    closeWin(wRev3a);
+                    closeWin(wRev3b);
+
+                    // Review Regression 4: MasterFraction config change while another activity is active
+                    // must apply when switching back to that activity, while preserving toggled width when unchanged.
+                    KWin.writeConfig("MasterFraction", 0.5);
+                    KWinStubs.Options.configChanged();
+                    wRev4a = addWin("rev4-a", "org.kde.ark", Qt.rect(60, 80, 440, 320), d1, out1, { activities: ["act-1"] });
+                    wRev4b = addWin("rev4-b", "org.kde.filelight", Qt.rect(560, 80, 440, 320), d1, out1, { activities: ["act-1"] });
+                    focusWin(wRev4a);
+                    scUseMs.activated();
+                    expect(wRev4a.frameGeometry.width === 716, "Rev4 setup: act-1 Master/Stack at 0.5 (width 716)");
+                    // Switch to act-2, change MasterFraction to 0.6, then switch back to act-1!
+                    ws.currentActivity = "act-2";
+                    KWin.writeConfig("MasterFraction", 0.6);
+                    KWinStubs.Options.configChanged();
+                    ws.currentActivity = "act-1";
+                }
+            },
+            {
+                name: "Rev4: deferred MasterFraction change applies when inactive activity reactivates",
+                until: () => !!wRev4a && wRev4a.frameGeometry.width === 860,
+                run: () => {
+                    // Verify toggled width STILL survives an activity round-trip when config did not change!
+                    focusWin(wRev4a);
+                    scWidth.activated(); // 0.6 -> alternate 0.4 -> width 572
+                    expect(wRev4a.frameGeometry.width === 572,
+                        "Rev4: toggling width on act-1 switches to alternate 0.4 (572px), got " + wRev4a.frameGeometry.width);
+                    ws.currentActivity = "act-2";
+                    ws.currentActivity = "act-1";
+                    rev4Checked = true;
+                }
+            },
+            {
+                name: "Rev4b: toggled width preserved across activity switch when config unchanged",
+                until: () => rev4Checked && wRev4a.frameGeometry.width === 572,
+                run: () => {
+                    scTileWs.activated(); // floating
+                    closeWin(wRev4a);
+                    closeWin(wRev4b);
+                    KWin.writeConfig("MasterFraction", 0.5);
+                    KWinStubs.Options.configChanged();
+                    // Restore w8a/w8b onto d1 in dwindle for BE-14 reload test.
+                    w8a.desktops = [d1];
+                    w8b.desktops = [d1];
+                    w8a.frameGeometry = Qt.rect(50, 80, 480, 360);
+                    w8b.frameGeometry = Qt.rect(580, 80, 480, 360);
+                    focusWin(w8a);
+                    scUseDw.activated();
                 }
             },
             {

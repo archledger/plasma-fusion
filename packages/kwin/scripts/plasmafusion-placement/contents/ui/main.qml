@@ -109,6 +109,8 @@ Item {
     // desktops and pruning removed desktop UUIDs from plasmafusion-layouts.ini).
     property var knownDesktopIds: ({})
     property var writtenLayoutIds: ({})
+    property int layoutWriteRevision: 0
+    property int layoutPruneStartedRevision: 0
 
     Timer {
         id: pruneLayoutsTimer
@@ -118,14 +120,24 @@ Item {
 
     DBusCall {
         id: layoutPruneCall
+        objectName: "layoutPruneCall"
         service: "org.kde.plasmashell"
         path: "/PlasmaShell"
         dbusInterface: "org.kde.PlasmaShell"
         method: "evaluateScript"
         onFinished: {
-            if (!root.going) {
-                layoutSettings.sync();
+            if (root.going) {
+                return;
             }
+            if (root.layoutPruneStartedRevision !== root.layoutWriteRevision) {
+                for (const id of Object.keys(root.writtenLayoutIds)) {
+                    const mode = root.writtenLayoutIds[id];
+                    if (Tiling.isDesktopLayout(mode) && mode !== "floating") {
+                        layoutSettings.setValue(id, mode);
+                    }
+                }
+            }
+            layoutSettings.sync();
         }
         onFailed: {}
     }
@@ -414,7 +426,11 @@ Item {
             + "  var c = ConfigFile('plasmafusion-layouts.ini', 'DesktopLayouts');\n"
             + "  var live = " + JSON.stringify(liveIds || null) + ";\n"
             + "  var del = " + JSON.stringify(deleteKeys || []) + ";\n"
-            + "  for (var i = 0; i < del.length; ++i) { c.deleteEntry(del[i]); }\n"
+            + "  for (var i = 0; i < del.length; ++i) {\n"
+            + "    var dk = String(del[i]);\n"
+            + "    var dv = String(c.readEntry(dk) || '');\n"
+            + "    if (dv === '' || dv === 'floating') { c.deleteEntry(dk); }\n"
+            + "  }\n"
             + "  if (live !== null) {\n"
             + "    var ks = typeof c.keyList === 'function' ? c.keyList() : (c.keyList || []);\n"
             + "    for (var j = 0; j < ks.length; ++j) {\n"
@@ -424,12 +440,14 @@ Item {
             + "    }\n"
             + "  }\n"
             + "} catch (e) {}\n";
+        layoutPruneStartedRevision = layoutWriteRevision;
         layoutPruneCall.arguments = [scriptText];
         layoutPruneCall.call();
     }
 
     function setDesktopLayout(desktopId: string, mode: string): void {
         if (desktopLayout(desktopId) !== mode) {
+            layoutWriteRevision += 1;
             if (mode === "floating") {
                 // Avoid writing explicit "=floating" defaults: clear locally and delete the
                 // entry from plasmafusion-layouts.ini via plasmashell ConfigFile.
@@ -440,7 +458,7 @@ Item {
             } else {
                 layoutSettings.setValue(desktopId, mode);
                 layoutSettings.sync();
-                writtenLayoutIds[desktopId] = true;
+                writtenLayoutIds[desktopId] = mode;
             }
             layoutProvider.revision += 1;
         }
@@ -510,6 +528,7 @@ Item {
             }
         }
         if (deadIds.length > 0) {
+            layoutWriteRevision += 1;
             layoutSettings.sync();
         }
         requestLayoutFileCleanup(liveIds, deadIds);
@@ -1350,6 +1369,8 @@ Item {
                         && Math.abs(curFrame.height - startFrame.height) <= 2;
                     if (!noOpDrag) {
                         delete tiler.workspaceFloatingBaselines[key];
+                        delete tiler.pendingWorkspaceAdds[key];
+                        delete tiler.manualTiles[key];
                     }
                     tiler.detachManualWorkspaceWindow(w, startFrame);
                     if (entry.userMoveSession === tiler.session && !tiler.vacated()) {
@@ -2877,6 +2898,7 @@ Item {
                 const keptTileDesktop = !w.onAllDesktops && (w.desktops || []).some(d => String(d.id) === manualTiles[id]);
                 if (!keptTileDesktop) {
                     delete manualTiles[id];
+                    delete pendingWorkspaceAdds[id];
                 }
             }
             const baseline = workspaceFloatingBaselines[id];
@@ -2894,6 +2916,10 @@ Item {
             const excludedState = w.fullScreen || w.maximizeMode !== 0 || !!w.tile
                 || Boolean(w.keepAbove) || Boolean(w.minimized)
                 || Boolean(w.skipTaskbar) || Boolean(w.skipSwitcher);
+            if (excludedState && pendingWorkspaceAdds[id]) {
+                delete pendingWorkspaceAdds[id];
+                delete manualTiles[id];
+            }
             for (const key of workspaceDwindleMemberViews(id)) {
                 const view = workspaceDwindleViews[key];
                 if (!view) {
@@ -3036,7 +3062,7 @@ Item {
                         }
                     }
                 }
-                refitWorkspaceLayouts(null, true);
+                refitWorkspaceLayouts();
                 if (detachedAny) {
                     reportSession();
                 }
@@ -3047,7 +3073,7 @@ Item {
         }
 
         // `only`: the views to refit (refitMovedWorkAreas()); every view when it is not given.
-        function refitWorkspaceLayouts(only = null, fromConfig = false): void {
+        function refitWorkspaceLayouts(only = null): void {
             if (root.going || workspaceDwindleDispatch) {
                 return;
             }
@@ -3063,7 +3089,7 @@ Item {
                 const area = workspaceArea(view.output, view.desktop);
                 const gap = Tiling.effectiveGap(configuredGap, view.cells.length, smartGaps);
                 const prevBaseFraction = view.baseFraction !== undefined ? view.baseFraction : view.fraction;
-                const fractionChanged = Boolean(fromConfig) && view.mode === "master-stack"
+                const fractionChanged = view.mode === "master-stack"
                     && Math.abs(configuredFraction - prevBaseFraction) >= 0.0001;
                 const nextFraction = fractionChanged ? configuredFraction : view.fraction;
                 const gapChanged = view.gap !== gap
@@ -3206,6 +3232,9 @@ Item {
             const prevSmartGaps = view.smartGaps;
             view.cells = plan.cells;
             view.fraction = next;
+            if (view.baseFraction === undefined) {
+                view.baseFraction = initial;
+            }
             view.area = area;
             view.gap = gap;
             view.configuredGap = configuredGap;
@@ -3257,11 +3286,15 @@ Item {
                 }
                 if (!Tiling.alive(entry.w)) {
                     delete pendingWorkspaceAdds[id];
+                    delete manualTiles[id];
                     continue;
                 }
                 const admitted = addWorkspaceDwindleWindow(entry.w, entry.remembered, entry.allowOverflow);
                 if (admitted || pendingWorkspaceAdds[id] === entry) {
                     delete pendingWorkspaceAdds[id];
+                }
+                if (!admitted && !pendingWorkspaceAdds[id]) {
+                    delete manualTiles[id];
                 }
             }
         }
@@ -3312,11 +3345,15 @@ Item {
             const area = workspaceArea(output, desktop);
             const configuredGap = tilingStackGap();
             const smartGaps = root.tilingSmartGaps();
+            const configuredFraction = Tiling.masterFraction({ masterFraction: tilingMasterFraction() });
             const currentGap = Tiling.effectiveGap(configuredGap, view.cells.length, smartGaps);
             const gapStale = view.gap !== currentGap
                 || (view.configuredGap !== undefined ? view.configuredGap !== configuredGap : false)
                 || Boolean(view.smartGaps) !== smartGaps;
-            if (view.needsRefit || !Tiling.sameRect(area, view.area) || gapStale) {
+            const prevBaseFraction = view.baseFraction !== undefined ? view.baseFraction : view.fraction;
+            const fractionStale = view.mode === "master-stack"
+                && Math.abs(configuredFraction - prevBaseFraction) >= 0.0001;
+            if (view.needsRefit || !Tiling.sameRect(area, view.area) || gapStale || fractionStale) {
                 refitWorkspaceLayouts();
                 const refittedGap = Tiling.effectiveGap(configuredGap, view.cells.length, smartGaps);
                 if (view.needsRefit || !Tiling.sameRect(area, view.area) || view.gap !== refittedGap) {
@@ -3681,6 +3718,14 @@ Item {
             }
             const w = entry.w;
             if (!Tiling.alive(w) || entry.dragging || w.move || w.resize) {
+                return false;
+            }
+            // Skip maximize, fullscreen, tile, minimize, keepAbove, and scratchpad/hidden
+            // transitions (including pending maximizeRequested before maximizeMode updates on
+            // Wayland) so workspaceWindowContextChanged preserves the floating baseline cleanly.
+            const state = root.stateOf(w, entry);
+            if (!Placement.floating(state) || Boolean(w.keepAbove)
+                    || state.skipTaskbar || state.skipSwitcher) {
                 return false;
             }
             const id = String(w.internalId);
@@ -4784,6 +4829,12 @@ Item {
                             delete manualTiles[key];
                         }
                     }
+                    for (const key of Object.keys(pendingWorkspaceAdds)) {
+                        const pw = pendingWorkspaceAdds[key]?.w;
+                        if (!Tiling.alive(pw) || (pw.desktops || []).some(d => String(d.id) === desktopId)) {
+                            delete pendingWorkspaceAdds[key];
+                        }
+                    }
                 }
             }
             if (request.scope === "desktop" && request.mode === "floating" && session.active
@@ -4906,6 +4957,7 @@ Item {
                         applyWorkspaceMode({ desktop: desktop, activity: activity, output: output,
                                              mode: "floating", window: focused, scope: "reconcile" }, () => {});
                     }
+                    refitWorkspaceLayouts();
                     return;
                 }
                 if (!existing || existing.mode !== policy) {
@@ -6029,11 +6081,21 @@ Item {
             if (root.desktopLayout(desktopId) === "floating" || Tiling.isX11Window(w) || !Tiling.eligibleForStack(w)) {
                 return;
             }
+            if (pendingWorkspaceAdds[id]) {
+                delete pendingWorkspaceAdds[id];
+                delete manualTiles[id];
+                manualFloats[id] = desktopId;
+                return;
+            }
             delete manualFloats[id];
             clearWorkspaceDeclinedWindow(id);
             manualTiles[id] = desktopId;
             if (!addWorkspaceDwindleWindow(w, null, false)) {
-                delete manualTiles[id];
+                // Keep manualTiles[id] while a Busy(3) retry is queued; retryWorkspaceAdds()
+                // clears it if admission fails terminally or exhausts retries.
+                if (!pendingWorkspaceAdds[id]) {
+                    delete manualTiles[id];
+                }
             } else if (Tiling.alive(w) && Workspace.activeWindow !== w) {
                 Workspace.activeWindow = w;
             }
