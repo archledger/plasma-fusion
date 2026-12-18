@@ -850,6 +850,28 @@ run_hidpi() { # [EXTRA_ENV...]
   OUT=$(env PF_GREETER_ROOT="$HIDPI_ROOT" "$@" bash "$CLI" status 2>&1) || { bad "30 status exits 0"; OUT=; }
 }
 
+# Permission-denied checks (unreadable SDDM drop-in and root-only /var/lib/plasmalogin): inside
+# root CI containers uid 0 bypasses mode 000 via CAP_DAC_OVERRIDE, so drop to nobody (65534) for
+# these invocations while keeping the parent fixture directories traversable.
+run_hidpi_unpriv() { # [EXTRA_ENV...]
+  rm -f "$T/journal" "$T/busctl.calls" "$T/unloaded" "$T/nonce" "$T/probe.qml" "$T/pacman.calls"
+  echo absent >"$T/mode"
+  echo 6.8.3 >"$T/kwin"
+  if [ "$(id -u)" -eq 0 ]; then
+    local -a drop=()
+    if command -v setpriv >/dev/null 2>&1; then
+      drop=(setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs --)
+    else
+      drop=(chroot --userspec=65534:65534 --skip-chdir /)
+    fi
+    OUT=$("${drop[@]}" env -u DBUS_SESSION_BUS_ADDRESS PF_GREETER_ROOT="$HIDPI_ROOT" "$@" bash "$CLI" status 2>&1) ||
+      { bad "30 status exits 0 (unprivileged)"; OUT=; }
+  else
+    OUT=$(env -u DBUS_SESSION_BUS_ADDRESS PF_GREETER_ROOT="$HIDPI_ROOT" "$@" bash "$CLI" status 2>&1) ||
+      { bad "30 status exits 0 (unprivileged)"; OUT=; }
+  fi
+}
+
 # 30a. Unavailable outputs: clean line, no --electron-wayland spam.
 run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
 has "30a Display / HiDPI header printed" "  Display / HiDPI:"
@@ -915,8 +937,9 @@ has "30g SDDM with X11 only reports partial" "    greeter HiDPI (SDDM): partial"
 printf '[X11]\nEnableHiDPI=true\n\n[Wayland]\nEnableHiDPI=true\n' >"$HIDPI_ROOT/etc/sddm.conf.d/plasma-fusion-hidpi.conf"
 run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
 has "30g SDDM with X11+Wayland EnableHiDPI=true reports synced" "    greeter HiDPI (SDDM): synced (EnableHiDPI=true for X11 and Wayland)"
+[ "$(id -u)" -ne 0 ] || chmod -R a+rX "$BASE"
 chmod 000 "$HIDPI_ROOT/etc/sddm.conf.d/plasma-fusion-hidpi.conf"
-run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+run_hidpi_unpriv PF_CONFIG_HOME="$HIDPI_CFG"
 has "30g unreadable SDDM drop-in degrades cleanly to unknown" "    greeter HiDPI (SDDM): unknown"
 chmod 0644 "$HIDPI_ROOT/etc/sddm.conf.d/plasma-fusion-hidpi.conf"
 
@@ -932,8 +955,9 @@ has "30h plasmalogin at 1.0x reports unscaled" "    greeter HiDPI (plasma-login-
 printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.5}]}]\n' >"$PL_GREET/.config/kwinoutputconfig.json"
 run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
 has "30h plasmalogin at 1.5x reports synced" "    greeter HiDPI (plasma-login-manager): synced (eDP-1 1.5x)"
+[ "$(id -u)" -ne 0 ] || chmod -R a+rX "$HIDPI_ROOT"
 chmod 000 "$PL_GREET"
-run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+run_hidpi_unpriv PF_CONFIG_HOME="$HIDPI_CFG"
 has "30h root-only /var/lib/plasmalogin handled gracefully without error" "    greeter HiDPI (plasma-login-manager): requires root to inspect"
 chmod 0755 "$PL_GREET"
 rm -rf "$HIDPI_CFG" "$HIDPI_ROOT"
