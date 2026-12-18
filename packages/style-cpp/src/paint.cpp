@@ -31,6 +31,7 @@
 #include <QStyleOptionSpinBox>
 #include <QStyleOptionTab>
 #include <QStyleOptionTabBarBase>
+#include <QStyleOptionTitleBar>
 #include <QStyleOptionToolButton>
 #include <QStyleOptionViewItem>
 #include <QTabBar>
@@ -1622,6 +1623,130 @@ bool drawComplexControlElement(const QProxyStyle *style,
             painter->drawEllipse(knob);
             painter->restore();
         }
+        return true;
+    }
+
+    case QStyle::CC_TitleBar: {
+        const auto *tbOpt = qstyleoption_cast<const QStyleOptionTitleBar *>(option);
+        if (!tbOpt || !style) {
+            return false;
+        }
+        const bool active =
+            (tbOpt->titleBarState & QStyle::State_Active) != 0 || (tbOpt->titleBarState & Qt::WindowActive) != 0 || tbOpt->state.testFlag(QStyle::State_Active);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
+        SchemeTokens fallbackScheme;
+        const SchemeTokens &scheme = resolveSchemeTokens(config, fallbackScheme);
+        const bool schemeMatches = schemeMatchesOptionPalette(tbOpt->palette, scheme);
+
+        QColor headerBg;
+        QColor headerFg;
+        if (schemeMatches && scheme.hasHeaderSet) {
+            const ColorSetTokens &hdr = active ? scheme.headerActive : scheme.headerInactive;
+            headerBg = hdr.background;
+            headerFg = hdr.foreground;
+        }
+        if (!headerBg.isValid()) {
+            const QPalette::ColorGroup cg = active ? QPalette::Active : QPalette::Inactive;
+            const QColor winBg = tbOpt->palette.color(cg, QPalette::Window).isValid() ? tbOpt->palette.color(cg, QPalette::Window) : t.windowBg;
+            const QColor btnBg = tbOpt->palette.color(cg, QPalette::Button).isValid() ? tbOpt->palette.color(cg, QPalette::Button) : t.buttonBg;
+            headerBg = active ? mixColors(winBg, btnBg, 0.65) : (t.highContrast ? winBg : mixColors(winBg, btnBg, 0.30));
+        }
+        headerBg.setAlpha(255);
+        if (!headerFg.isValid()) {
+            const bool preferLighter = StyleConfig::relativeLuminance(headerBg) < 0.18;
+            headerFg = ensureContrast(active ? t.text : t.mutedText, headerBg, 4.5, preferLighter);
+        }
+        headerFg.setAlpha(255);
+
+        painter->save();
+        painter->fillRect(tbOpt->rect, headerBg);
+        if (widget && tbOpt->rect.height() >= 4) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(t.border);
+            painter->drawRect(QRectF(tbOpt->rect.left(), tbOpt->rect.bottom(), tbOpt->rect.width(), 1.0));
+        }
+
+        const bool enabled = tbOpt->state.testFlag(QStyle::State_Enabled);
+        if (tbOpt->subControls.testFlag(QStyle::SC_TitleBarSysMenu) && (tbOpt->titleBarFlags & Qt::WindowSystemMenuHint) && !tbOpt->icon.isNull()) {
+            const QRect iconRect = style->subControlRect(QStyle::CC_TitleBar, tbOpt, QStyle::SC_TitleBarSysMenu, widget);
+            if (!iconRect.isEmpty()) {
+                const int extent = std::max(8, std::min(iconRect.width(), iconRect.height()) - 2);
+                const QIcon::Mode mode = !enabled ? QIcon::Disabled : (active ? QIcon::Active : QIcon::Normal);
+                const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
+                const QPixmap pix = tbOpt->icon.pixmap(QSize(extent, extent), dpr, mode);
+                const QSize logical = pix.deviceIndependentSize().toSize();
+                painter->drawPixmap(iconRect.center().x() - logical.width() / 2, iconRect.center().y() - logical.height() / 2, pix);
+            }
+        }
+
+        if (tbOpt->subControls.testFlag(QStyle::SC_TitleBarLabel) && !tbOpt->text.isEmpty()) {
+            QRect labelRect = style->subControlRect(QStyle::CC_TitleBar, tbOpt, QStyle::SC_TitleBarLabel, widget);
+            if (labelRect.isEmpty()) {
+                labelRect = tbOpt->rect.adjusted(6, 0, -6, 0);
+            }
+            const QString elided = tbOpt->fontMetrics.elidedText(tbOpt->text, Qt::ElideRight, std::max(0, labelRect.width()));
+            painter->setPen(enabled ? headerFg : t.disabledText);
+            const Qt::Alignment align = Qt::AlignVCenter | (tbOpt->direction == Qt::RightToLeft ? Qt::AlignRight : Qt::AlignLeft);
+            painter->drawText(labelRect, int(align | Qt::TextSingleLine), elided);
+        }
+
+        if (tbOpt->titleBarFlags != Qt::WindowFlags()) {
+            const bool minimized = (tbOpt->titleBarState & Qt::WindowMinimized) != 0;
+            const bool maximized = (tbOpt->titleBarState & Qt::WindowMaximized) != 0;
+            struct TitleButtonSpec {
+                QStyle::SubControl subControl;
+                QStyle::StandardPixmap pixmap;
+                bool visible;
+            };
+            const TitleButtonSpec buttons[] = {
+                {QStyle::SC_TitleBarCloseButton,
+                 QStyle::SP_TitleBarCloseButton,
+                 (tbOpt->titleBarFlags & (Qt::WindowSystemMenuHint | Qt::WindowCloseButtonHint)) != 0},
+                {QStyle::SC_TitleBarMaxButton, QStyle::SP_TitleBarMaxButton, !maximized && (tbOpt->titleBarFlags & Qt::WindowMaximizeButtonHint) != 0},
+                {QStyle::SC_TitleBarMinButton, QStyle::SP_TitleBarMinButton, !minimized && (tbOpt->titleBarFlags & Qt::WindowMinimizeButtonHint) != 0},
+                {QStyle::SC_TitleBarNormalButton, QStyle::SP_TitleBarNormalButton, minimized || maximized},
+                {QStyle::SC_TitleBarShadeButton, QStyle::SP_TitleBarShadeButton, !minimized && (tbOpt->titleBarFlags & Qt::WindowShadeButtonHint) != 0},
+                {QStyle::SC_TitleBarUnshadeButton, QStyle::SP_TitleBarUnshadeButton, minimized && (tbOpt->titleBarFlags & Qt::WindowShadeButtonHint) != 0},
+                {QStyle::SC_TitleBarContextHelpButton, QStyle::SP_TitleBarContextHelpButton, (tbOpt->titleBarFlags & Qt::WindowContextHelpButtonHint) != 0},
+            };
+
+            QStyleOptionTitleBar iconOpt(*tbOpt);
+            iconOpt.palette.setColor(QPalette::All, QPalette::WindowText, enabled ? headerFg : t.disabledText);
+            iconOpt.palette.setColor(QPalette::All, QPalette::ButtonText, enabled ? headerFg : t.disabledText);
+            const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
+
+            for (const TitleButtonSpec &btn : buttons) {
+                if (!btn.visible || !tbOpt->subControls.testFlag(btn.subControl)) {
+                    continue;
+                }
+                const QRect btnRect = style->subControlRect(QStyle::CC_TitleBar, tbOpt, btn.subControl, widget);
+                if (btnRect.isEmpty()) {
+                    continue;
+                }
+                const bool hot = enabled && tbOpt->activeSubControls.testFlag(btn.subControl);
+                const bool sunken = hot && tbOpt->state.testFlag(QStyle::State_Sunken);
+                const bool hovered = hot && tbOpt->state.testFlag(QStyle::State_MouseOver);
+                if (sunken || hovered) {
+                    painter->save();
+                    painter->setRenderHint(QPainter::Antialiasing, true);
+                    const qreal side = std::min(btnRect.width(), btnRect.height());
+                    const QRectF circle(QRectF(btnRect).center().x() - side * 0.5, QRectF(btnRect).center().y() - side * 0.5, side, side);
+                    painter->setPen(Qt::NoPen);
+                    painter->setBrush(t.dark ? withAlpha(Qt::white, sunken ? 0.18 : 0.10) : withAlpha(s_ink, sunken ? 0.14 : 0.08));
+                    painter->drawEllipse(circle);
+                    painter->restore();
+                }
+                const QIcon icon = style->standardIcon(btn.pixmap, &iconOpt, widget);
+                if (!icon.isNull()) {
+                    const int extent = std::max(8, std::min(btnRect.width(), btnRect.height()) - 4);
+                    const QPixmap pix = icon.pixmap(QSize(extent, extent), dpr, enabled ? QIcon::Normal : QIcon::Disabled);
+                    const QSize logical = pix.deviceIndependentSize().toSize();
+                    painter->drawPixmap(btnRect.center().x() - logical.width() / 2, btnRect.center().y() - logical.height() / 2, pix);
+                }
+            }
+        }
+
+        painter->restore();
         return true;
     }
 

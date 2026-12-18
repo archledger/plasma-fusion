@@ -22,6 +22,8 @@
 #include <QImage>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMdiArea>
+#include <QMdiSubWindow>
 #include <QPainter>
 #include <QPalette>
 #include <QProgressBar>
@@ -43,6 +45,7 @@
 #include <QStyleOptionSlider>
 #include <QStyleOptionSpinBox>
 #include <QStyleOptionTab>
+#include <QStyleOptionTitleBar>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
@@ -102,6 +105,7 @@ private Q_SLOTS:
     void testFocusHaloOutside2pxGapAndBoundedCells();
     void testAllSculptedPrimitivesAndFallback();
     void testMutedTextSecondaryHierarchy();
+    void testTitleBarHeaderColorsAndMdiSubWindow();
     void testReviewRegressionCases();
     void testTransitionRegistryAndMidAnimationDelete();
     void testKirigamiQqc2DesktopStyleRendersThroughPlasmaFusion();
@@ -597,6 +601,168 @@ void ControlsRenderTest::testMutedTextSecondaryHierarchy()
     QVERIFY(customTokens.mutedText != customTokens.text);
     QCOMPARE(customTokens.mutedText.alpha(), 255);
     QVERIFY(PlasmaFusion::StyleConfig::contrastRatio(customTokens.mutedText, customTokens.windowBg) >= 4.5);
+}
+
+void ControlsRenderTest::testTitleBarHeaderColorsAndMdiSubWindow()
+{
+    const KSharedConfig::Ptr globalsRc = KSharedConfig::openConfig(QStringLiteral("kdeglobals"));
+
+    auto installSchemeIntoGlobals = [&](const QString &filename) {
+        const QString path = QStringLiteral(PF_COLOR_SCHEMES_DIR) + QLatin1Char('/') + filename;
+        const KSharedConfig::Ptr srcCfg = KSharedConfig::openConfig(path, KConfig::SimpleConfig);
+        const QStringList groups = {
+            QStringLiteral("ColorEffects:Disabled"),
+            QStringLiteral("ColorEffects:Inactive"),
+            QStringLiteral("Colors:Button"),
+            QStringLiteral("Colors:Header"),
+            QStringLiteral("Colors:Selection"),
+            QStringLiteral("Colors:View"),
+            QStringLiteral("Colors:Window"),
+            QStringLiteral("General"),
+            QStringLiteral("WM"),
+        };
+        for (const QString &groupName : groups) {
+            globalsRc->deleteGroup(groupName, KConfig::Notify);
+            const KConfigGroup src(srcCfg, groupName);
+            KConfigGroup dst(globalsRc, groupName);
+            const QMap<QString, QString> entries = src.entryMap();
+            for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+                dst.writeEntry(it.key(), it.value(), KConfig::Notify);
+            }
+        }
+        const KConfigGroup srcHdrInactive = KConfigGroup(srcCfg, QStringLiteral("Colors:Header")).group(QStringLiteral("Inactive"));
+        KConfigGroup dstHdrInactive = KConfigGroup(globalsRc, QStringLiteral("Colors:Header")).group(QStringLiteral("Inactive"));
+        const QMap<QString, QString> inactiveEntries = srcHdrInactive.entryMap();
+        for (auto it = inactiveEntries.cbegin(); it != inactiveEntries.cend(); ++it) {
+            dstHdrInactive.writeEntry(it.key(), it.value(), KConfig::Notify);
+        }
+        globalsRc->sync();
+    };
+
+    auto clearGlobals = [&]() {
+        const QStringList groups = {
+            QStringLiteral("ColorEffects:Disabled"),
+            QStringLiteral("ColorEffects:Inactive"),
+            QStringLiteral("Colors:Button"),
+            QStringLiteral("Colors:Header"),
+            QStringLiteral("Colors:Selection"),
+            QStringLiteral("Colors:View"),
+            QStringLiteral("Colors:Window"),
+            QStringLiteral("General"),
+            QStringLiteral("WM"),
+        };
+        for (const QString &groupName : groups) {
+            globalsRc->deleteGroup(groupName, KConfig::Notify);
+        }
+        globalsRc->sync();
+    };
+
+    // Exercise both default base (Breeze when available) and Fusion fallback to prove CC_TitleBar
+    // never falls back to Breeze Window color or Fusion's blue gradient.
+    PlasmaFusion::Style fusionFallback(QStringLiteral("Fusion"));
+
+    const struct HeaderCase {
+        const char *file;
+        QColor activeHeader;
+        QColor inactiveHeader;
+    } cases[] = {
+        {"PlasmaFusionDark.colors", QColor(34, 40, 64), QColor(31, 37, 54)},
+        {"PlasmaFusionLight.colors", QColor(236, 239, 246), QColor(241, 243, 248)},
+        {"PlasmaFusionHighContrast.colors", QColor(12, 14, 22), QColor(0, 0, 0)},
+    };
+
+    auto renderChromeHeader = [](QStyle *style, const QPalette &pal, bool active, const QRect &optRect) {
+        QImage img(32, 32, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::magenta);
+        QPainter p(&img);
+        QStyleOptionTitleBar opt;
+        opt.palette = pal;
+        opt.rect = optRect;
+        opt.titleBarState = active ? int(QStyle::State_Active) : 0;
+        style->drawComplexControl(QStyle::CC_TitleBar, &opt, &p, nullptr);
+        return img;
+    };
+
+    for (const auto &c : cases) {
+        installSchemeIntoGlobals(QString::fromLatin1(c.file));
+        fusionFallback.config()->reload();
+        const QPalette pal = KColorScheme::createApplicationPalette(globalsRc);
+        // Wait for the loaded plugin's KConfigWatcher to receive the kdeglobals notification.
+        QTRY_COMPARE_WITH_TIMEOUT(renderChromeHeader(QApplication::style(), pal, true, QRect(0, 0, 32, 32)).pixelColor(16, 16), c.activeHeader, 3000);
+
+        for (QStyle *st : {QApplication::style(), static_cast<QStyle *>(&fusionFallback)}) {
+            // Both Chromium's expanded border rect (-5,-5,42,42) and exact (0,0,32,32) must match [Colors:Header].
+            for (const QRect &r : {QRect(0, 0, 32, 32), QRect(-5, -5, 42, 42)}) {
+                const QImage activeImg = renderChromeHeader(st, pal, true, r);
+                QCOMPARE(activeImg.pixelColor(16, 16), c.activeHeader);
+                QCOMPARE(activeImg.pixelColor(2, 2), c.activeHeader);
+                QCOMPARE(activeImg.pixelColor(29, 29), c.activeHeader);
+
+                const QImage inactiveImg = renderChromeHeader(st, pal, false, r);
+                QCOMPARE(inactiveImg.pixelColor(16, 16), c.inactiveHeader);
+                QCOMPARE(inactiveImg.pixelColor(2, 2), c.inactiveHeader);
+                QCOMPARE(inactiveImg.pixelColor(29, 29), c.inactiveHeader);
+            }
+        }
+    }
+
+    // Custom app palette that does not match kdeglobals must fall back cleanly to the custom palette
+    // (never leaking kdeglobals' HighContrast black/dark header into a custom light/colored palette).
+    QPalette customPal;
+    customPal.setColor(QPalette::All, QPalette::Window, QColor(44, 24, 62));
+    customPal.setColor(QPalette::All, QPalette::Button, QColor(68, 40, 92));
+    customPal.setColor(QPalette::All, QPalette::WindowText, QColor(242, 234, 252));
+    customPal.setColor(QPalette::All, QPalette::Highlight, QColor(156, 98, 230));
+    const QImage customActive = renderChromeHeader(&fusionFallback, customPal, true, QRect(0, 0, 32, 32));
+    const QImage customInactive = renderChromeHeader(&fusionFallback, customPal, false, QRect(0, 0, 32, 32));
+    const QColor actPx = customActive.pixelColor(16, 16);
+    const QColor inactPx = customInactive.pixelColor(16, 16);
+    QCOMPARE(actPx.alpha(), 255);
+    QCOMPARE(inactPx.alpha(), 255);
+    QVERIFY(actPx != QColor(12, 14, 22));
+    QVERIFY(inactPx != QColor(0, 0, 0));
+    QVERIFY(actPx != inactPx);
+    // Custom plum stays within Window..Button channel bounds.
+    QVERIFY(actPx.red() >= 44 && actPx.red() <= 68 && actPx.blue() >= 62 && actPx.blue() <= 92);
+
+    // Real QMdiSubWindow must render cleanly with active header background, title text, and buttons.
+    installSchemeIntoGlobals(QStringLiteral("PlasmaFusionDark.colors"));
+    fusionFallback.config()->reload();
+    const QPalette darkPal = KColorScheme::createApplicationPalette(globalsRc);
+    QMdiArea mdi;
+    mdi.setStyle(&fusionFallback);
+    mdi.setPalette(darkPal);
+    mdi.resize(320, 200);
+    QMdiSubWindow *sub = mdi.addSubWindow(new QWidget());
+    sub->setStyle(&fusionFallback);
+    sub->setPalette(darkPal);
+    sub->setWindowTitle(QStringLiteral("Document"));
+    sub->resize(260, 140);
+    mdi.show();
+    sub->show();
+    mdi.setActiveSubWindow(sub);
+    QApplication::processEvents();
+    const QImage subImg = renderWidgetOnBackground(sub, QColor(27, 32, 49));
+    QVERIFY(!subImg.isNull());
+    // Sample inside MDI titlebar strip (away from text/buttons) -> Dark active Header #222840.
+    bool sawHeaderColor = false;
+    bool sawTitleGlyph = false;
+    for (int y = 4; y < 22 && y < subImg.height(); ++y) {
+        for (int x = 10; x < subImg.width() - 10; ++x) {
+            const QColor px = subImg.pixelColor(x, y);
+            if (colorsNear(px, QColor(34, 40, 64), 2)) {
+                sawHeaderColor = true;
+            }
+            if (qGray(px.rgb()) > 150) {
+                sawTitleGlyph = true;
+            }
+        }
+    }
+    QVERIFY2(sawHeaderColor, "QMdiSubWindow titlebar must paint Plasma Fusion active Header background");
+    QVERIFY2(sawTitleGlyph, "QMdiSubWindow titlebar must render visible title text/buttons");
+    mdi.hide();
+
+    clearGlobals();
 }
 
 void ControlsRenderTest::testReviewRegressionCases()
