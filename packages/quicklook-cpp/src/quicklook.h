@@ -64,6 +64,7 @@ class QuickLookItem : public QObject
     // image://quicklook-thumbnail/... once KIO made one (kind "file"), else empty.
     Q_PROPERTY(QUrl thumbnail READ thumbnail NOTIFY thumbnailChanged)
     Q_PROPERTY(bool thumbnailDone READ thumbnailDone NOTIFY thumbnailChanged)
+    Q_PROPERTY(QSize thumbnailPixelSize READ thumbnailPixelSize NOTIFY thumbnailChanged)
     // The application "Open" starts (the preferred one for the type), empty when there is none.
     Q_PROPERTY(QString openWithName READ openWithName CONSTANT)
 
@@ -103,6 +104,9 @@ public:
     bool csvTruncated() const;
     QUrl thumbnail() const;
     bool thumbnailDone() const;
+    QSize thumbnailPixelSize() const;
+    qreal thumbnailDevicePixelRatio() const;
+    void setThumbnailDevicePixelRatio(qreal dpr);
     QString openWithName() const;
 
     // Fetches what showing the item needs (once).
@@ -162,6 +166,8 @@ private:
     QString m_folderSummary;
     QUrl m_thumbnail;
     QString m_thumbnailId;
+    QSize m_thumbnailPixelSize;
+    qreal m_thumbnailDpr = 0.0;
     bool m_thumbnailDone = false;
     bool m_thumbnailRequested = false;
     bool m_loaded = false;
