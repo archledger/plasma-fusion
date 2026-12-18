@@ -21,7 +21,9 @@ const { masterFraction, masterTileRect, stackRects, feasibleInCell, createSessio
         layoutForSession, setSessionPolicy, minimumFrameSize,
         focusOrder, nextInCycle, previousInCycle, saveFloats, onWorkspace, desktopMatches,
         sameView, floatRestores, isOwnCell, cellSlack, onMasterTile, tileFitShort, settleAgain,
-        admitAgain, touchesScreen, sameRect, alive, staleCellLanding } = globalThis;
+        admitAgain, touchesScreen, sameRect, alive, staleCellLanding,
+        planWorkspaceMasterStack, isX11Window, isPictureInPicture, matchesAppList,
+        effectiveGap, findNeighbor, nextInList, previousInList } = globalThis;
 
 const rect = (x, y, width, height) => ({ x, y, width, height });
 const windowWith = (over) => Object.assign({
@@ -641,6 +643,121 @@ assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, -1].filter(admitAgain), [3, 7
         assert.ok(r.width > 0 && r.height > 0 && r.x >= 10 && r.y >= 34 && r.x + r.width <= 1010 && r.y + r.height <= 634,
             "every planned cell stays strictly inside the work area");
     }
+
+    // BE-10: Master/Stack flexes master width upward when master minWidth exceeds rigid MasterFraction
+    // (e.g. System Settings 907x634 + Konsole/Dolphin/KWrite 508px max stack minWidth on 1440x866).
+    const mins = {
+        settings: { width: 907, height: 634 },
+        konsole: { width: 320, height: 200 },
+        dolphin: { width: 420, height: 200 },
+        kwrite: { width: 508, height: 200 },
+    };
+    const flexed = planWorkspaceMasterStack(["settings", "konsole", "dolphin", "kwrite"], "settings",
+        rect(0, 34, 1440, 866), 8, 0.55, id => mins[id]);
+    assert.ok(flexed && flexed.cells.length === 4, "System Settings must fit Master/Stack on 1440x866 by flexing master width");
+    assert.ok(flexed.cells[0].rect.width >= 907, "master cell honors 907px minimum width");
+    assert.ok(flexed.cells[1].rect.width >= 508, "stack column honors 508px maximum stack minimum width");
+    assert.strictEqual(flexed.cells[0].rect.width + 8 + flexed.cells[1].rect.width, 1440);
+
+    // Master/Stack also flexes master width downward when a stack window requires more width.
+    const wideStack = planWorkspaceMasterStack(["small", "wide"], "small",
+        rect(0, 34, 1440, 866), 8, 0.55, id => id === "wide" ? { width: 900, height: 200 } : { width: 200, height: 200 });
+    assert.ok(wideStack && wideStack.cells.length === 2, "Master/Stack flexes master downward for a wide stack window");
+    assert.ok(wideStack.cells[0].rect.width >= 200 && wideStack.cells[1].rect.width >= 900);
+    assert.strictEqual(wideStack.cells[0].rect.width + 8 + wideStack.cells[1].rect.width, 1440);
+
+    // Still refuses cleanly when masterMinW + gap + stackMaxMinW > area.width.
+    const tooWideTotal = planWorkspaceMasterStack(["settings", "huge"], "settings",
+        rect(0, 34, 1440, 866), 8, 0.55, id => id === "settings" ? { width: 907, height: 200 } : { width: 600, height: 200 });
+    assert.strictEqual(tooWideTotal, null, "refuses cleanly when combined minimums exceed work area width");
+}
+
+// BE-6: X11/XWayland detection supports both explicit x11Client flag and KWin's QObject class string.
+{
+    assert.strictEqual(typeof isX11Window, "function", "Tiling.isX11Window must exist");
+    assert.strictEqual(isX11Window(windowWith({ x11Client: true })), true);
+    assert.strictEqual(isX11Window({ toString: () => "KWin::X11Window(0x55ab1234)" }), true);
+    assert.strictEqual(isX11Window({ toString: () => "KWin::XdgToplevelWindow(0x55ab5678)" }), false);
+    assert.strictEqual(isX11Window(windowWith({})), false);
+    assert.strictEqual(isX11Window(null), false);
+}
+
+// P1: Picture-in-Picture heuristic, AutoFloatApps list matching, and SmartGaps effectiveGap.
+{
+    assert.strictEqual(typeof isPictureInPicture, "function", "Tiling.isPictureInPicture must exist");
+    assert.strictEqual(isPictureInPicture({ caption: "Picture-in-Picture" }), true);
+    assert.strictEqual(isPictureInPicture({ caption: "Picture in picture" }), true);
+    assert.strictEqual(isPictureInPicture({ captionNormal: "Picture-in-Picture", caption: "Picture-in-Picture" }), true);
+    assert.strictEqual(isPictureInPicture({ windowRole: "PictureInPicture", caption: "Video" }), true);
+    assert.strictEqual(isPictureInPicture({ caption: "CSS Picture-in-Picture Guide — Mozilla Firefox" }), false,
+        "normal browser window mentioning PiP in page title must not auto-float");
+    assert.strictEqual(isPictureInPicture({ caption: "Konsole" }), false);
+
+    assert.strictEqual(typeof matchesAppList, "function", "Tiling.matchesAppList must exist");
+    assert.strictEqual(matchesAppList(["org.kde.kcalc", "kcalc"], "kcalc, org.kde.spectacle"), true);
+    assert.strictEqual(matchesAppList(["org.kde.spectacle"], "kcalc, org.kde.spectacle"), true);
+    assert.strictEqual(matchesAppList(["org.kde.konsole"], "kcalc, org.kde.spectacle"), false);
+    assert.strictEqual(matchesAppList(["org.kde.konsole"], ""), false);
+
+    assert.strictEqual(typeof effectiveGap, "function", "Tiling.effectiveGap must exist");
+    assert.strictEqual(effectiveGap(12, 1, true), 0, "SmartGaps removes gap for single window");
+    assert.strictEqual(effectiveGap(12, 0, true), 0, "SmartGaps removes gap for empty view");
+    assert.strictEqual(effectiveGap(12, 2, true), 12, "SmartGaps restores configured gap at 2+ windows");
+    assert.strictEqual(effectiveGap(12, 1, false), 12, "SmartGaps off keeps configured gap");
+    assert.strictEqual(effectiveGap(99, 2, false), 48, "effectiveGap clamps to 48px ceiling");
+    assert.strictEqual(effectiveGap(-4, 2, false), 0, "effectiveGap clamps to 0px floor");
+}
+
+// P1: 2D spatial neighbor lookup and cyclic list helpers.
+{
+    assert.strictEqual(typeof findNeighbor, "function", "Tiling.findNeighbor must exist");
+    assert.strictEqual(typeof nextInList, "function", "Tiling.nextInList must exist");
+    assert.strictEqual(typeof previousInList, "function", "Tiling.previousInList must exist");
+
+    // 4-window Dwindle: A left [0,34,716,866], B top-right [724,34,716,429],
+    // C bottom-mid [724,471,354,429], D bottom-right [1086,471,354,429].
+    const cells = [
+        { id: "a", rect: rect(0, 34, 716, 866) },
+        { id: "b", rect: rect(724, 34, 716, 429) },
+        { id: "c", rect: rect(724, 471, 354, 429) },
+        { id: "d", rect: rect(1086, 471, 354, 429) },
+    ];
+    assert.strictEqual(findNeighbor(cells, "a", "right"), "b", "from full-height left, right picks top-right neighbor");
+    assert.strictEqual(findNeighbor(cells, "a", "left"), null);
+    assert.strictEqual(findNeighbor(cells, "a", "up"), null);
+    assert.strictEqual(findNeighbor(cells, "a", "down"), null);
+    assert.strictEqual(findNeighbor(cells, "b", "left"), "a");
+    assert.strictEqual(findNeighbor(cells, "b", "down"), "c");
+    assert.strictEqual(findNeighbor(cells, "b", "right"), null);
+    assert.strictEqual(findNeighbor(cells, "c", "right"), "d");
+    assert.strictEqual(findNeighbor(cells, "c", "left"), "a");
+    assert.strictEqual(findNeighbor(cells, "c", "up"), "b");
+    assert.strictEqual(findNeighbor(cells, "c", "down"), null);
+    assert.strictEqual(findNeighbor(cells, "d", "left"), "c");
+    assert.strictEqual(findNeighbor(cells, "d", "up"), "b");
+    assert.strictEqual(findNeighbor(cells, "d", "right"), null);
+
+    // Master/Stack 3-row stack: middle stack window left -> master, up -> top, down -> bottom.
+    const msCells = [
+        { id: "m", rect: rect(0, 34, 716, 866) },
+        { id: "s1", rect: rect(724, 34, 716, 283) },
+        { id: "s2", rect: rect(724, 325, 716, 284) },
+        { id: "s3", rect: rect(724, 617, 716, 283) },
+    ];
+    assert.strictEqual(findNeighbor(msCells, "m", "right"), "s2", "center-aligned right picks middle stack cell");
+    assert.strictEqual(findNeighbor(msCells, "s2", "up"), "s1");
+    assert.strictEqual(findNeighbor(msCells, "s2", "down"), "s3");
+    assert.strictEqual(findNeighbor(msCells, "s2", "left"), "m");
+    assert.strictEqual(findNeighbor(msCells, "s3", "left"), "m");
+
+    assert.strictEqual(nextInList(["a", "b", "c"], "a"), "b");
+    assert.strictEqual(nextInList(["a", "b", "c"], "c"), "a");
+    assert.strictEqual(nextInList(["a", "b", "c"], "other"), "a");
+    assert.strictEqual(previousInList(["a", "b", "c"], "a"), "c");
+    assert.strictEqual(previousInList(["a", "b", "c"], "b"), "a");
+    assert.strictEqual(previousInList(["a", "b", "c"], "other"), "c");
+    assert.strictEqual(nextInList([], "a"), null);
+    assert.strictEqual(previousInList([], "a"), null);
 }
 
 console.log("tiling.test.js: ok");

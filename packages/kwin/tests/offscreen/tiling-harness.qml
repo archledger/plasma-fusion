@@ -950,6 +950,7 @@ Item {
         return provider ? { revision: provider.revision, online: provider.online, capable: provider.capable,
                             active: provider.active, desktopId: provider.desktopId,
                             activityId: provider.activityId, outputName: provider.outputName, policy: provider.policy,
+                            tiledViewsKey: provider.tiledViewsKey || "",
                             views: JSON.stringify(provider.views === undefined ? null : provider.views),
                             preparations: JSON.stringify(provider.preparations === undefined ? null
                                                          : provider.preparations),
@@ -2636,7 +2637,6 @@ Item {
                                requestedGeometry: Qt.rect(40.25, 250.5, 300, 260) });
                 c.desktops = [firstDesktop];
                 c.output = ws.activeScreen;
-                a.minimized = true;
                 ws.windows = ws.windows.concat([c]);
                 ws.windowAdded(c);
                 if (!facade.same(b.frameGeometry, Qt.rect(0, 34, 716, 429))
@@ -2651,7 +2651,18 @@ Item {
                         || !facade.same(a.frameGeometry, Qt.rect(724, 34, 716, 866))) {
                     fail("closing the newcomer collapses its split without moving an unrelated tile");
                 }
+                // Minimizing a tiled peer immediately reflows the survivor to 100% coverage and
+                // unminimizing cleanly re-inserts it while preserving its saved floating baseline.
+                a.minimized = true;
+                if (!facade.same(b.frameGeometry, ws.maximizeArea)) {
+                    fail("minimizing a tiled peer must immediately reflow the surviving window: " + b.frameGeometry);
+                }
                 a.minimized = false;
+                if (!facade.same(b.frameGeometry, Qt.rect(0, 34, 716, 866))
+                        || !facade.same(a.frameGeometry, Qt.rect(724, 34, 716, 866))) {
+                    fail("unminimizing a peer must cleanly re-insert it into the tiled view: "
+                         + b.frameGeometry + ", " + a.frameGeometry);
+                }
                 // The original Floating frames have already been recorded. A pending configure
                 // from a tiled mode must not make the next mode capture the displayed frame.
                 b.requestedGeometry = Qt.rect(0, 34, 716, 850);

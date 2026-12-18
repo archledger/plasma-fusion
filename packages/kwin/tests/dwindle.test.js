@@ -10,9 +10,14 @@ const vm = require("node:vm");
 
 const file = path.join(__dirname, "..", "scripts", "plasmafusion-placement", "contents", "ui", "Dwindle.js");
 const source = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, "");
-const { insert, remove, arrange, planInsertion, planEntry, planRemoval, resizeCells, overflowDesktop } = vm.runInThisContext(`(() => {
+const { insert, remove, arrange, planInsertion, planEntry, planRemoval, resizeCells, overflowDesktop,
+        swapIds, siblingIds } = vm.runInThisContext(`(() => {
     ${source}
-    return { insert, remove, arrange, planInsertion, planEntry, planRemoval, resizeCells, overflowDesktop };
+    return {
+        insert, remove, arrange, planInsertion, planEntry, planRemoval, resizeCells, overflowDesktop,
+        swapIds: typeof swapIds === "function" ? swapIds : undefined,
+        siblingIds: typeof siblingIds === "function" ? siblingIds : undefined,
+    };
 })()`, { filename: file });
 
 const rect = (x, y, width, height) => ({ x, y, width, height });
@@ -207,6 +212,56 @@ console.log(`Dwindle admission stress: ${accepted} accepted, ${rejected} rejecte
     assert.ok(resized && resized.length === 2);
     assert.deepEqual(resized.map(c => c.id), ["a", "b"]);
     assert.ok(resized[1].rect.y > resized[0].rect.y, "portrait refit flips to stacked top/bottom");
+}
+
+// BE-5: planRemoval scales nested cuts proportionally instead of pinning raw pixel offsets.
+{
+    const screen = rect(0, 34, 1440, 866);
+    const smallMin = () => ({ width: 100, height: 100 });
+    // Build 4-window Dwindle: a (left half 716x866), right half split into b (top 716x429) and
+    // bottom pair c + d (354x429 each). Removing outer 'a' expands right subtree to 1440 wide;
+    // c and d must scale proportionally (~716 each), not stay skewed 354 vs 1078.
+    const four = planEntry(["a", "b", "c", "d"], "a", screen, gap, smallMin);
+    assert.ok(four && four.cells.length === 4);
+    const three = planRemoval(four.tree, four.cells, "a", screen, gap, smallMin);
+    assert.ok(three && three.cells.length === 3);
+    const cCell = three.cells.find(cell => cell.id === "c");
+    const dCell = three.cells.find(cell => cell.id === "d");
+    assert.ok(cCell && dCell);
+    assert.ok(Math.abs(cCell.rect.width - dCell.rect.width) <= 2,
+        `expected balanced proportional removal split, got c=${cCell.rect.width}, d=${dCell.rect.width}`);
+    assert.equal(cCell.rect.width + gap + dCell.rect.width, screen.width);
+
+    // Proportional scaling still respects minimumFor clamping when one sibling has a large minSize
+    // (mirrors live T3: 1440x866 with KWrite 508px minWidth on bottom-left of right subtree).
+    const wideMin = id => id === "c" ? { width: 508, height: 100 } : { width: 100, height: 100 };
+    const fourMin = planEntry(["a", "b", "c", "d"], "a", screen, gap, wideMin);
+    assert.ok(fourMin);
+    const threeMin = planRemoval(fourMin.tree, fourMin.cells, "a", screen, gap, wideMin);
+    assert.ok(threeMin);
+    const cMin = threeMin.cells.find(cell => cell.id === "c");
+    const dMin = threeMin.cells.find(cell => cell.id === "d");
+    assert.ok(cMin.rect.width >= 508 && dMin.rect.width >= 100);
+    assert.equal(cMin.rect.width + gap + dMin.rect.width, screen.width);
+    assert.ok(cMin.rect.width > dMin.rect.width,
+        `c had larger initial share due to minSize and must expand proportionally, got c=${cMin.rect.width}, d=${dMin.rect.width}`);
+}
+
+// P1: swapIds swaps two leaves without mutating input tree; siblingIds returns immediate sibling leaves.
+{
+    assert.equal(typeof swapIds, "function", "Dwindle.swapIds must be exported");
+    assert.equal(typeof siblingIds, "function", "Dwindle.siblingIds must be exported");
+    const tree4 = insert(insert(insert(insert(null, null, "a"), "a", "b"), "b", "c"), "c", "d");
+    const before = JSON.stringify(tree4);
+    const swapped = swapIds(tree4, "a", "d");
+    assert.equal(JSON.stringify(tree4), before, "swapIds must not mutate its input tree");
+    assert.deepEqual(arrange(swapped, area, gap).map(c => c.id), ["d", "b", "c", "a"]);
+    assert.equal(swapIds(tree4, "a", "a"), null);
+    assert.equal(swapIds(tree4, "a", "missing"), null);
+    assert.deepEqual(siblingIds(tree4, "d"), ["c"], "immediate sibling of leaf d is c");
+    assert.deepEqual(siblingIds(tree4, "c"), ["d"], "immediate sibling of leaf c is d");
+    assert.deepEqual(siblingIds(tree4, "a"), ["b", "c", "d"], "immediate sibling subtree of a");
+    assert.deepEqual(siblingIds(insert(null, null, "only"), "only"), []);
 }
 
 console.log("dwindle.test.js: ok");

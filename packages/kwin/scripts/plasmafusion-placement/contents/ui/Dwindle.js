@@ -107,8 +107,9 @@ function placeFitted(node, rect, gap, cells, scaleCut = false) {
     }
     const low = span(node.first.minimum, node.wide);
     const high = span(rect, node.wide) - gap - span(node.second.minimum, node.wide);
-    const preferred = scaleCut
-        ? Math.floor(node.preferred * (span(rect, node.wide) - gap) / (span(node.rect, node.wide) - gap))
+    const oldAvail = scaleCut && node.rect ? span(node.rect, node.wide) - gap : 0;
+    const preferred = scaleCut && oldAvail > 0
+        ? Math.floor(node.preferred * (span(rect, node.wide) - gap) / oldAvail)
         : node.preferred;
     const cut = Math.max(low, Math.min(preferred, high));
     const [first, second] = splitRects(rect, node.wide, cut, gap);
@@ -237,7 +238,9 @@ function planRemoval(tree, currentCells, id, area, gap, minimumFor) {
         return null;
     }
     const replacement = [];
-    placeFitted(sibling, node.rect, gap, replacement);
+    // Scale nested split cuts proportionally as the surviving subtree expands into node.rect
+    // so removing an outer window does not pin inner tiles at stale half-screen pixel offsets.
+    placeFitted(sibling, node.rect, gap, replacement, true);
     const cells = currentCells.slice(0, node.start).concat(replacement, currentCells.slice(node.end));
     if (!cells.every(cell => fits(cell.rect, minimumFor(cell.id) ?? { width: Infinity, height: Infinity }))) {
         return null;
@@ -325,4 +328,56 @@ function overflowDesktop(desktops, sourceId, output, minimum) {
         }
     }
     return null;
+}
+
+// Return a new tree with leaves idA and idB swapped, preserving split structure.
+function swapIds(tree, idA, idB) {
+    if (!tree || idA === idB || !contains(tree, idA) || !contains(tree, idB)) {
+        return null;
+    }
+    function swap(node) {
+        if (node.id !== undefined) {
+            if (node.id === idA) {
+                return { id: idB };
+            }
+            if (node.id === idB) {
+                return { id: idA };
+            }
+            return node;
+        }
+        return { first: swap(node.first), second: swap(node.second) };
+    }
+    return swap(tree);
+}
+
+// Leaf ids in the immediate sibling subtree of `id`, in tree order (used for focus-on-close).
+function siblingIds(tree, id) {
+    if (!tree || tree.id !== undefined) {
+        return [];
+    }
+    function collect(node, out) {
+        if (!node) {
+            return out;
+        }
+        if (node.id !== undefined) {
+            out.push(node.id);
+            return out;
+        }
+        collect(node.first, out);
+        collect(node.second, out);
+        return out;
+    }
+    function find(node) {
+        if (!node || node.id !== undefined) {
+            return null;
+        }
+        if (node.first && node.first.id === id) {
+            return collect(node.second, []);
+        }
+        if (node.second && node.second.id === id) {
+            return collect(node.first, []);
+        }
+        return find(node.first) || find(node.second);
+    }
+    return find(tree) || [];
 }
