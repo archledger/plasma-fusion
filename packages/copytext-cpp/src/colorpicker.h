@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QPoint>
 #include <QPointF>
+#include <QSizeF>
 #include <QString>
 
 enum class ColorFormat {
@@ -32,11 +33,16 @@ ColorFormat parseColorFormat(const QString &name);
 QString colorFormatId(ColorFormat format);
 QString colorFormatLabel(ColorFormat format);
 
-// Maps logical window coordinates to clamped native pixel coordinates in img.
-QPoint nativePixelForLogical(const QImage &img, const QPointF &logicalPos);
+// Maps logical window coordinates to clamped native pixel coordinates in img. When windowSize is
+// valid, uses exact nativeWidth / windowWidth & nativeHeight / windowHeight ratios matching
+// Overlay.qml instead of img.devicePixelRatio() alone.
+QPoint nativePixelForLogical(const QImage &img, const QPointF &logicalPos, const QSizeF &windowSize = {});
 
-// Samples a native pixel at logical coordinates (accounting for img.devicePixelRatio()).
-QColor samplePixel(const QImage &img, const QPointF &logicalPos);
+// Inverse of nativePixelForLogical: returns the logical window coordinates of a native pixel center.
+QPointF logicalPosForNativePixel(const QImage &img, const QPoint &nativePos, const QSizeF &windowSize = {});
+
+// Samples a native pixel at logical coordinates (using windowSize ratios when provided, else DPR).
+QColor samplePixel(const QImage &img, const QPointF &logicalPos, const QSizeF &windowSize = {});
 
 // Samples a native pixel directly, clamped to img bounds.
 QColor sampleNativePixel(const QImage &img, const QPoint &nativePos);

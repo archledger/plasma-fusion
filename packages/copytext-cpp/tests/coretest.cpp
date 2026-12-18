@@ -127,6 +127,21 @@ private Q_SLOTS:
         QFETCH(QRect, expected);
         QCOMPARE(::nativeArea(box, dpr, QRect(0, 0, 2880, 1800)), expected);
     }
+    void nativeAreaFractionalWindowRatio()
+    {
+        // 2880x1800 @ 1.75x has logical window size 1646x1029 (1646*1.75=2880.5, 1029*1.75=1800.75).
+        const QRect pic2880(0, 0, 2880, 1800);
+        const QSizeF win175(1646.0, 1029.0);
+        QCOMPARE(::nativeArea(QRectF(0, 0, 1646, 1029), 1.75, pic2880, win175), pic2880);
+        // Bottom-most logical row y=[1028, 1029] spans native y=[1798.25, 1800] -> aligned [1798, 1800).
+        // Multiplying by 1.75 instead of 1800/1029 drifted to y=1799 and dropped row 1798.
+        QCOMPARE(::nativeArea(QRectF(0, 1028, 100, 1), 1.75, pic2880, win175), QRect(0, 1798, 175, 2));
+
+        // 3840x2160 @ 1.75x has logical window size 2194x1234 (2194*1.75=3839.5 < 3840).
+        const QRect pic4k(0, 0, 3840, 2160);
+        const QSizeF win4k(2194.0, 1234.0);
+        QCOMPARE(::nativeArea(QRectF(0, 0, 2194, 1234), 1.75, pic4k, win4k), pic4k);
+    }
 };
 
 QTEST_GUILESS_MAIN(CoreTest)

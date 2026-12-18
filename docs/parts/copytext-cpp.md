@@ -118,14 +118,14 @@ earlier capture after a partial refusal, without changing the capture or fallbac
 |---|---|
 | `packages/copytext-cpp/CMakeLists.txt`, `src/CMakeLists.txt` | ECM project: `copytextcore` (static library: KWin's picture, box arithmetic, OKLCH color picker, QR/barcode decoder, OCR language store), `copytextoverlay` (static library: the overlay, PinManager and compiled QML module `org.plasmafusion.copytextoverlay`), both shared with tests; executable, desktop and D-Bus service files, `built-against/copytext` |
 | `src/capture.h`, `src/capture.cpp` | `ScreenCapture` (CaptureScreen, the pipe read off the main thread) and `readRawImage()` |
-| `src/area.h` | `nativeArea()`: the box in native pixels |
-| `src/colorpicker.h`, `src/colorpicker.cpp` | Exact CSS Color 4 sRGB → OKLCH conversion, Hex/RGB formatting, DPR-aware native pixel sampling, and `15×15` loupe patch extraction |
+| `src/area.h` | `nativeArea()`: maps logical selection rectangles to native pixels using exact `picture / windowSize` ratios (falling back to DPR when no window size is supplied) so fractional HiDPI scales like `2880×1800 @ 1.75×` (`1646×1029` logical) have zero coordinate drift |
+| `src/colorpicker.h`, `src/colorpicker.cpp` | Exact CSS Color 4 sRGB → OKLCH conversion, Hex/RGB formatting, exact `nativeWidth / windowWidth` & `nativeHeight / windowHeight` logical↔native pixel mapping (`nativePixelForLogical()`, `logicalPosForNativePixel()`), and `15×15` loupe patch extraction |
 | `src/barcode.h`, `src/barcode.cpp` | In-process `ZXing` (2.2.x & 3.2.x compatible) QR/barcode decoding with `zbarimg` fallback, binary payload guard, ANSI/control/BiDi preview sanitization, and non-opening URL OSD messaging |
 | `src/ocrlang.h`, `src/ocrlang.cpp` | Async `tesseract --list-langs` enumeration, `--lang` spec validation/formatting, and `spectaclerc [General] ocrLanguages` persistence via `KF6::ConfigCore` |
 | `src/pin.h`, `src/pin.cpp` | `PinManager` and `PinImages` (`image://pin/<id>`): `LayerTop` floating screenshots, clamped drag/zoom/opacity, atomic PNG save, 8-pin / 96 MiB bounds, `malloc_trim(0)` |
 | `src/overlay.h`, `src/overlay.cpp` | `Overlay`: `Start()` / `StartMode()`, windows (LayerShellQt), loupe provider, mode dispatch, Klipper/OSD D-Bus calls, hand-over to the helper, Spectacle fallback |
 | `src/main.cpp` | the bus name, the software renderer, `--now [--mode ocr|pin|color|qr]` |
-| `src/qml/Overlay.qml`, `src/qml/PinWindow.qml` | Pure `QtQuick` + `QtQuick.Shapes` + `QtQuick.Window` overlay (mode strip, loupe, OCR language chips) and floating pin window |
+| `src/qml/Overlay.qml`, `src/qml/PinWindow.qml` | Pure `QtQuick` + `QtQuick.Shapes` + `QtQuick.Window` overlay (mode strip, loupe, OCR language chips, DPR-snapped `hairline` borders) and floating pin window (full-bleed `1:1` physical pixel image at `100%` zoom with overlay `hairline` border and zero 1 px inset resampling blur) |
 | `data/org.plasmafusion.copytextoverlay.desktop.in`, `data/org.plasmafusion.CopyTextOverlay.service.in` | KWin's permission; the bus's on-demand start |
 | `tests/coretest.cpp`, `tests/overlaytest.cpp`, `tests/capturetest.cpp`, `tests/flowtest.cpp`, `tests/featurestest.cpp` | `copytext-core`, `copytext-overlay`, `copytext-capture`, `copytext-flow`, `copytext-features` (QTest) |
 | `tests/fakekwin.h`, `tests/fake-helper.sh` | the stand-ins for KWin's ScreenShot2 and for the helper |

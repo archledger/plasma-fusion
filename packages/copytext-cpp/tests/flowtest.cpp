@@ -21,6 +21,7 @@
 #include <QTest>
 
 #include <csignal>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -42,7 +43,7 @@ class FakeOsd : public QObject
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.kde.osdService")
 public:
-    QList<QPair<QString, QString>> shown;
+    QList<std::pair<QString, QString>> shown;
 public Q_SLOTS:
     void showText(const QString &icon, const QString &text)
     {

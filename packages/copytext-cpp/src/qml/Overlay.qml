@@ -49,6 +49,8 @@ Window {
     readonly property bool drawing: mode !== "color" && (box.width > 0 || box.height > 0)
     readonly property color veil: Qt.rgba(8 / 255, 11 / 255, 22 / 255, 0.45)
     readonly property color accent: "#5b9dff"
+    readonly property real dpr: overlay.devicePixelRatio > 0 ? overlay.devicePixelRatio : 1.0
+    readonly property real hairline: Math.max(1, Math.floor(dpr + 0.25)) / dpr
 
     onModeChanged: {
         // Discard any in-flight pointer gesture whenever mode switches (via keyboard, toolbar, or host).
@@ -111,10 +113,14 @@ Window {
         overlay.hasSample = true;
         if (!overlay.managedByHost) {
             const dpr = overlay.captureDpr > 0 ? overlay.captureDpr : 1.0;
-            const maxX = Math.max(0, (overlay.nativeWidth > 0 ? overlay.nativeWidth : Math.round(overlay.width * dpr)) - 1);
-            const maxY = Math.max(0, (overlay.nativeHeight > 0 ? overlay.nativeHeight : Math.round(overlay.height * dpr)) - 1);
-            overlay.sampleNativeX = Math.max(0, Math.min(maxX, Math.floor(lx * dpr)));
-            overlay.sampleNativeY = Math.max(0, Math.min(maxY, Math.floor(ly * dpr)));
+            const natW = overlay.nativeWidth > 0 ? overlay.nativeWidth : Math.round(overlay.width * dpr);
+            const natH = overlay.nativeHeight > 0 ? overlay.nativeHeight : Math.round(overlay.height * dpr);
+            const scaleX = overlay.width > 0 ? (natW / overlay.width) : dpr;
+            const scaleY = overlay.height > 0 ? (natH / overlay.height) : dpr;
+            const maxX = Math.max(0, natW - 1);
+            const maxY = Math.max(0, natH - 1);
+            overlay.sampleNativeX = Math.max(0, Math.min(maxX, Math.floor(lx * scaleX)));
+            overlay.sampleNativeY = Math.max(0, Math.min(maxY, Math.floor(ly * scaleY)));
         }
         overlay.colorSampleRequested(overlay.screenName, lx, ly);
     }
@@ -122,16 +128,20 @@ Window {
     function nudgeSample(dx, dy) {
         if (!overlay.managedByHost) {
             const dpr = overlay.captureDpr > 0 ? overlay.captureDpr : 1.0;
-            const maxX = Math.max(0, (overlay.nativeWidth > 0 ? overlay.nativeWidth : Math.round(overlay.width * dpr)) - 1);
-            const maxY = Math.max(0, (overlay.nativeHeight > 0 ? overlay.nativeHeight : Math.round(overlay.height * dpr)) - 1);
+            const natW = overlay.nativeWidth > 0 ? overlay.nativeWidth : Math.round(overlay.width * dpr);
+            const natH = overlay.nativeHeight > 0 ? overlay.nativeHeight : Math.round(overlay.height * dpr);
+            const scaleX = overlay.width > 0 ? (natW / overlay.width) : dpr;
+            const scaleY = overlay.height > 0 ? (natH / overlay.height) : dpr;
+            const maxX = Math.max(0, natW - 1);
+            const maxY = Math.max(0, natH - 1);
             if (!overlay.hasSample) {
                 overlay.sampleNativeX = Math.floor(maxX / 2);
                 overlay.sampleNativeY = Math.floor(maxY / 2);
             }
             overlay.sampleNativeX = Math.max(0, Math.min(maxX, overlay.sampleNativeX + dx));
             overlay.sampleNativeY = Math.max(0, Math.min(maxY, overlay.sampleNativeY + dy));
-            overlay.pointerX = (overlay.sampleNativeX + 0.5) / dpr;
-            overlay.pointerY = (overlay.sampleNativeY + 0.5) / dpr;
+            overlay.pointerX = (overlay.sampleNativeX + 0.5) / scaleX;
+            overlay.pointerY = (overlay.sampleNativeY + 0.5) / scaleY;
             overlay.hasSample = true;
         }
         overlay.colorNudgeRequested(overlay.screenName, dx, dy);
@@ -418,7 +428,7 @@ Window {
         height: 234
         radius: 12
         color: Qt.rgba(10 / 255, 12 / 255, 18 / 255, 0.94)
-        border.width: 1
+        border.width: overlay.hairline
         border.color: Qt.rgba(1, 1, 1, 0.18)
 
         readonly property real preferredX: (overlay.pointerX + 20 + width > overlay.width - 8)
@@ -439,7 +449,7 @@ Window {
             height: 180
             radius: 6
             color: "#101218"
-            border.width: 1
+            border.width: overlay.hairline
             border.color: Qt.rgba(1, 1, 1, 0.22)
             clip: true
 
@@ -464,7 +474,7 @@ Window {
                     anchors.fill: parent
                     anchors.margins: 2
                     color: "transparent"
-                    border.width: 1
+                    border.width: overlay.hairline
                     border.color: "#000000"
                 }
             }
@@ -485,7 +495,7 @@ Window {
                 radius: 5
                 anchors.verticalCenter: parent.verticalCenter
                 color: overlay.sampledColor
-                border.width: 1
+                border.width: overlay.hairline
                 border.color: Qt.rgba(1, 1, 1, 0.45)
             }
 
@@ -528,7 +538,7 @@ Window {
         width: toolbarRow.implicitWidth + 16
         radius: 17
         color: "#000000"
-        border.width: 1
+        border.width: overlay.hairline
         border.color: Qt.rgba(1, 1, 1, 0.14)
         z: 10
 
@@ -544,7 +554,7 @@ Window {
                 width: ocrBtnRow.implicitWidth + 16
                 radius: 13
                 color: overlay.mode === "ocr" ? overlay.accent : (ocrBtnMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent")
-                border.width: activeFocus ? 1 : 0
+                border.width: activeFocus ? overlay.hairline : 0
                 border.color: "#ffffff"
                 activeFocusOnTab: visible && overlay.mode !== "color"
                 Accessible.role: Accessible.Button
@@ -589,7 +599,7 @@ Window {
                 width: pinBtnRow.implicitWidth + 16
                 radius: 13
                 color: overlay.mode === "pin" ? overlay.accent : (pinBtnMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent")
-                border.width: activeFocus ? 1 : 0
+                border.width: activeFocus ? overlay.hairline : 0
                 border.color: "#ffffff"
                 activeFocusOnTab: visible && overlay.mode !== "color"
                 Accessible.role: Accessible.Button
@@ -634,7 +644,7 @@ Window {
                 width: colorBtnRow.implicitWidth + 16
                 radius: 13
                 color: overlay.mode === "color" ? overlay.accent : (colorBtnMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent")
-                border.width: activeFocus ? 1 : 0
+                border.width: activeFocus ? overlay.hairline : 0
                 border.color: "#ffffff"
                 activeFocusOnTab: visible && overlay.mode !== "color"
                 Accessible.role: Accessible.Button
@@ -679,7 +689,7 @@ Window {
                 width: qrBtnRow.implicitWidth + 16
                 radius: 13
                 color: overlay.mode === "qr" ? overlay.accent : (qrBtnMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent")
-                border.width: activeFocus ? 1 : 0
+                border.width: activeFocus ? overlay.hairline : 0
                 border.color: "#ffffff"
                 activeFocusOnTab: visible && overlay.mode !== "color"
                 Accessible.role: Accessible.Button
@@ -720,7 +730,7 @@ Window {
             // Divider before mode-contextual pill
             Rectangle {
                 visible: (overlay.mode === "ocr" && overlay.availableLanguages.length > 0) || overlay.mode === "color"
-                width: 1
+                width: overlay.hairline
                 height: 16
                 anchors.verticalCenter: parent.verticalCenter
                 color: Qt.rgba(1, 1, 1, 0.22)
@@ -735,7 +745,7 @@ Window {
                 radius: 13
                 color: overlay.languageMenuOpen ? Qt.rgba(91 / 255, 157 / 255, 1, 0.35)
                                                 : (ocrLangMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08))
-                border.width: 1
+                border.width: overlay.hairline
                 border.color: activeFocus ? "#ffffff" : (overlay.languageMenuOpen ? overlay.accent : Qt.rgba(1, 1, 1, 0.18))
                 activeFocusOnTab: visible
                 Accessible.role: Accessible.Button
@@ -780,7 +790,7 @@ Window {
                 width: colorFmtText.implicitWidth + 18
                 radius: 13
                 color: colorFmtMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(1, 1, 1, 0.10)
-                border.width: 1
+                border.width: overlay.hairline
                 border.color: activeFocus ? "#ffffff" : Qt.rgba(1, 1, 1, 0.22)
                 activeFocusOnTab: false
                 Accessible.role: Accessible.Button
@@ -821,7 +831,7 @@ Window {
         height: langMenuCol.implicitHeight + 20
         radius: 14
         color: Qt.rgba(10 / 255, 12 / 255, 18 / 255, 0.95)
-        border.width: 1
+        border.width: overlay.hairline
         border.color: Qt.rgba(1, 1, 1, 0.18)
         clip: true
         z: 20
@@ -860,7 +870,7 @@ Window {
                             width: chipLabel.implicitWidth + 18
                             radius: 13
                             color: active ? overlay.accent : (chipMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08))
-                            border.width: 1
+                            border.width: overlay.hairline
                             border.color: activeFocus ? "#ffffff" : (active ? overlay.accent : Qt.rgba(1, 1, 1, 0.16))
                             activeFocusOnTab: ocrLangMenu.visible
                             Accessible.role: Accessible.Button
