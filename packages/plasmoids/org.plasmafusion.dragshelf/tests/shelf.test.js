@@ -37,6 +37,7 @@ const {
     parseSendKdeConnectResult,
     formatUriList,
     extractDropUris,
+    hasFileUrl,
     extractPaths,
     formatPathsForClipboard,
     formatSize,
@@ -331,6 +332,35 @@ check(() => {
     );
     // A single path containing an embedded newline counts as 1 entry in extractPaths.
     assert.deepStrictEqual(extractPaths(["/tmp/line1\nline2"]), ["/tmp/line1\nline2"]);
+});
+
+check(() => {
+    assert.strictEqual(typeof hasFileUrl, "function", "shelf.js exports hasFileUrl()");
+    assert.strictEqual(typeof filterFileUris, "function", "shelf.js exports filterFileUris()");
+    assert.strictEqual(hasFileUrl(["file:///tmp/a.txt"]), true);
+    assert.strictEqual(hasFileUrl(["file://localhost/tmp/a.txt"]), true, "localhost file authority accepted");
+    assert.strictEqual(hasFileUrl(["FILE://LOCALHOST/tmp/a.txt"]), true, "case-insensitive localhost accepted");
+    assert.strictEqual(hasFileUrl(["https://example.com", "file:///tmp/a.txt"]), true, "mixed drag with a local file is accepted");
+    assert.strictEqual(hasFileUrl({ 0: "file:///tmp/seq.txt", length: 1 }), true, "Qt QList<QUrl>-like sequence");
+    assert.strictEqual(hasFileUrl("https://example.com\r\nfile:///tmp/a.txt\r\n"), true);
+    assert.strictEqual(hasFileUrl(["file://server/share/a.txt"]), false, "remote file:// host rejected");
+    assert.strictEqual(hasFileUrl(["file:///tmp/a.txt?query=1"]), false, "file URI with query rejected");
+    assert.strictEqual(hasFileUrl(["file:///tmp/a.txt#frag"]), false, "file URI with fragment rejected");
+    assert.strictEqual(hasFileUrl(["file:///tmp/%00evil"]), false, "file URI with percent-encoded NUL rejected");
+    assert.strictEqual(hasFileUrl(["file://localhost"]), false, "file URI without path rejected");
+    assert.strictEqual(hasFileUrl(["https://example.com"]), false, "pure https URL rejected");
+    assert.strictEqual(hasFileUrl(["http://example.com/img.png", "chrome://settings", "data:image/png;base64,AAAA"]), false);
+    assert.strictEqual(hasFileUrl({ 0: "https://example.com", length: 1 }), false);
+    assert.strictEqual(hasFileUrl("https://example.com\r\n"), false);
+    assert.strictEqual(hasFileUrl([]), false);
+    assert.strictEqual(hasFileUrl(""), false);
+    assert.strictEqual(hasFileUrl(null), false);
+    assert.strictEqual(hasFileUrl(undefined), false);
+    assert.deepStrictEqual(
+        filterFileUris(["https://example.com", "file://server/share/a.txt", "file:///tmp/a.txt", "file://localhost/tmp/b.txt"]),
+        ["file:///tmp/a.txt", "file://localhost/tmp/b.txt"],
+        "filterFileUris keeps only valid local file URIs"
+    );
 });
 
 // ---- Formatting & state machine ----

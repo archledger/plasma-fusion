@@ -10,8 +10,9 @@
 #                                                                 its user unit, where fusion-config.sh
 #                                                                 looks for it to enable it
 # Checks: python3 compile, the unit's key lines, designed names and backups (designed_test.py), what
-# the tool reads from other programs' files (parse_test.py), and a dry run of the tool's composition
-# on one synthetic icon of each kind when Pillow and rsvg-convert or PySide6 are present.
+# the tool reads from other programs' files (parse_test.py), user hicolor PWA watcher behavior
+# (watch_test.py), and a dry run of the tool's composition on one synthetic icon of each kind when
+# Pillow and rsvg-convert or PySide6 are present.
 set -euo pipefail
 : "${ROOT:?}" "${STAGE:?}"
 
@@ -32,6 +33,7 @@ for line in 'ExecStart=plasma-fusion-app-icons watch' \
 done
 python3 "$SRC/tests/designed_test.py" "$TOOL"
 python3 "$SRC/tests/parse_test.py" "$TOOL"
+python3 "$SRC/tests/watch_test.py" "$TOOL"
 if python3 -c 'import PIL' 2>/dev/null; then
   python3 "$SRC/tests/compose_test.py" "$TOOL"
 fi

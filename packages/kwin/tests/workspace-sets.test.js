@@ -164,6 +164,57 @@ assert.strictEqual(
     "rejects non-string wmClass"
 );
 
+// XWayland Chrome/Vivaldi PWAs (resourceName="crx_<id>", resourceClass="Google-chrome") must
+// match their own PWA rule rather than colliding into the parent browser's slot.
+assert.deepStrictEqual(
+    windowIdentities("Google-chrome", "", "crx_agimnkijcaahngcdmfeangaknmldooml"),
+    ["crx_agimnkijcaahngcdmfeangaknmldooml"]
+);
+assert.deepStrictEqual(
+    windowIdentities("Google-chrome", "/usr/share/applications/google-chrome.desktop", "crx_agimnkijcaahngcdmfeangaknmldooml"),
+    ["crx_agimnkijcaahngcdmfeangaknmldooml"]
+);
+assert.deepStrictEqual(
+    windowIdentities("Vivaldi-stable", "vivaldi-stable", "crx_mpnpojknpmmopombnjdcgaaiekajbnjb"),
+    ["crx_mpnpojknpmmopombnjdcgaaiekajbnjb"]
+);
+assert.deepStrictEqual(
+    windowIdentities("Google-chrome", "chrome-agimnkijcaahngcdmfeangaknmldooml-Default", "crx_agimnkijcaahngcdmfeangaknmldooml"),
+    ["chrome-agimnkijcaahngcdmfeangaknmldooml-default", "crx_agimnkijcaahngcdmfeangaknmldooml"]
+);
+assert.deepStrictEqual(
+    windowIdentities("Google-chrome", "google-chrome", "google-chrome"),
+    ["google-chrome"]
+);
+{
+    const pwaPlan = parsePlan({
+        nonce: "xwayland-pwa",
+        expiresAtMs: 5000000,
+        reuse: true,
+        apps: [
+            { desktopId: "google-chrome.desktop", desktop: 1, screen: "", x: 0, y: 0, width: 0.5, height: 1 },
+            {
+                desktopId: "chrome-agimnkijcaahngcdmfeangaknmldooml-Default.desktop",
+                wmClass: "crx_agimnkijcaahngcdmfeangaknmldooml",
+                desktop: 1, screen: "", x: 0.5, y: 0, width: 0.5, height: 1,
+            },
+        ],
+    });
+    assert.ok(pwaPlan);
+    const hitPwa = matchRule(
+        pwaPlan,
+        windowIdentities("Google-chrome", "google-chrome", "crx_agimnkijcaahngcdmfeangaknmldooml"),
+        "w-pwa"
+    );
+    assert.ok(hitPwa && hitPwa.index === 1, "XWayland Chrome PWA matches its own PWA rule instead of stealing google-chrome");
+    const hitBrowser = matchRule(
+        pwaPlan,
+        windowIdentities("Google-chrome", "google-chrome", "google-chrome"),
+        "w-browser"
+    );
+    assert.ok(hitBrowser && hitBrowser.index === 0, "main Chrome browser matches slot 0");
+}
+
 // ---- 2b. Overlapping plan queue preserves earlier active plans until consumed or expired
 {
     const planA = parsePlan({
@@ -294,6 +345,42 @@ assert.strictEqual(classOnly[0].resourceClass, "Code");
 assert.strictEqual(classOnly[1].desktopId, "");
 assert.strictEqual(classOnly[1].resourceClass, "Visual Studio Code");
 
+// XWayland Chrome PWA capture keeps its distinct crx_<id> identity instead of collapsing to google-chrome.
+const pwaCaptured = captureWindows(
+    [{
+        deleted: false,
+        normalWindow: true,
+        specialWindow: false,
+        modal: false,
+        skipTaskbar: false,
+        skipSwitcher: false,
+        desktopFileName: "google-chrome",
+        resourceClass: "Google-chrome",
+        resourceName: "crx_agimnkijcaahngcdmfeangaknmldooml",
+        output: { name: "DP-1" },
+        frameGeometry: { x: 0, y: 34, width: 720, height: 866 },
+    }, {
+        deleted: false,
+        normalWindow: true,
+        specialWindow: false,
+        modal: false,
+        skipTaskbar: false,
+        skipSwitcher: false,
+        desktopFileName: "google-chrome",
+        resourceClass: "Google-chrome",
+        resourceName: "google-chrome",
+        output: { name: "DP-1" },
+        frameGeometry: { x: 720, y: 34, width: 720, height: 866 },
+    }],
+    () => workArea,
+    () => 1
+);
+assert.strictEqual(pwaCaptured.length, 2);
+assert.strictEqual(pwaCaptured[0].desktopId, "crx_agimnkijcaahngcdmfeangaknmldooml.desktop");
+assert.strictEqual(pwaCaptured[0].resourceClass, "crx_agimnkijcaahngcdmfeangaknmldooml");
+assert.strictEqual(pwaCaptured[1].desktopId, "google-chrome.desktop");
+assert.strictEqual(pwaCaptured[1].resourceClass, undefined);
+
 // Capped at 12 captured windows.
 const manyWindows = Array.from({ length: 16 }, (_, i) => ({
     deleted: false,
@@ -391,6 +478,63 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
     assert.strictEqual(third.id, "d7", "distinct saved desktop avoids desktop already pinned to another saved desktop");
     const thirdAgain = resolveDesktopForPlan(plan, 5, () => liveDesktops, ensureCount);
     assert.strictEqual(thirdAgain.id, "d7", "subsequent app targeting desktop 5 reuses pinned d7");
+}
+
+// Multi-profile PWA rule matching: exact desktopFileName match must beat an earlier rule's shared CRX alias.
+{
+    const plan = parsePlan(JSON.stringify({
+        nonce: "pwa-multi-profile",
+        setId: "profiles",
+        createdAtMs: 1000,
+        expiresAtMs: 60000,
+        apps: [
+            {
+                desktopId: "chrome-agimnkijcaahngcdmfeangaknmldooml-Default.desktop",
+                wmClass: "crx_agimnkijcaahngcdmfeangaknmldooml",
+                desktop: 1,
+                screen: "",
+                x: 0.0,
+                y: 0.0,
+                width: 0.5,
+                height: 1.0,
+            },
+            {
+                desktopId: "chrome-agimnkijcaahngcdmfeangaknmldooml-Profile_1.desktop",
+                wmClass: "crx_agimnkijcaahngcdmfeangaknmldooml",
+                desktop: 2,
+                screen: "",
+                x: 0.5,
+                y: 0.0,
+                width: 0.5,
+                height: 1.0,
+            },
+        ],
+    }), 2000);
+    const pending = plan;
+    const profile1Ids = windowIdentities(
+        "Google-chrome",
+        "chrome-agimnkijcaahngcdmfeangaknmldooml-Profile_1",
+        "crx_agimnkijcaahngcdmfeangaknmldooml"
+    );
+    const mProfile1 = matchRule(pending, profile1Ids, "win-profile-1");
+    assert.ok(mProfile1, "Profile_1 PWA window matched");
+    assert.strictEqual(
+        mProfile1.desktopId,
+        "chrome-agimnkijcaahngcdmfeangaknmldooml-Profile_1.desktop",
+        "exact desktopFileName match wins over earlier Default rule sharing crx_* StartupWMClass"
+    );
+    assert.strictEqual(mProfile1.desktop, 2);
+
+    // XWayland fallback with only crx_* resourceName still matches the remaining Default rule via alias.
+    const defaultAliasIds = windowIdentities(
+        "Google-chrome",
+        "google-chrome",
+        "crx_agimnkijcaahngcdmfeangaknmldooml"
+    );
+    const mDefault = matchRule(pending, defaultAliasIds, "win-default");
+    assert.ok(mDefault, "Default XWayland PWA window matched via crx_* alias fallback");
+    assert.strictEqual(mDefault.desktopId, "chrome-agimnkijcaahngcdmfeangaknmldooml-Default.desktop");
+    assert.strictEqual(mDefault.desktop, 1);
 }
 
 console.log("workspace-sets.test.js: all checks passed");

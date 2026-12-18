@@ -37,6 +37,8 @@ expect fusion.txt "org.kde.kdebugsettings ownTile=true familiar=false foreign=fa
 expect fusion.txt "org.mozilla.firefox ownTile=true familiar=false foreign=false glyph=org.mozilla.firefox"
 expect fusion.txt "org.example.Familiar-App ownTile=false familiar=true foreign=false glyph=plasmafusion_app.org.example.Familiar_App"
 expect fusion.txt "org.example.Nothing ownTile=false familiar=false foreign=true glyph=some-icon"
+expect fusion.txt "chromium-cinhimbnkkaeohfgghhklpknlkffjgod-Default ownTile=false familiar=false foreign=true glyph=chromium-cinhimbnkkaeohfgghhklpknlkffjgod-Default"
+expect fusion.txt "vivaldi-mpnpojknpmmopombnjdcgaaiekajbnjb-Default ownTile=false familiar=false foreign=true glyph=vivaldi-mpnpojknpmmopombnjdcgaaiekajbnjb-Default"
 expect breeze.txt "org.kde.kdebugsettings ownTile=false familiar=false foreign=false glyph=debug-run"
 expect breeze.txt "org.example.Familiar-App ownTile=false familiar=false foreign=true glyph=/opt/example/icon.png"
 echo "icontile: designed ids, familiar tiles and the neutral tile as expected (PlasmaFusion and Breeze)"

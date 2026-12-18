@@ -91,9 +91,16 @@ applies them. No KWin reconfigure is needed.
   un-maximized (KWin puts back their laptop geometry); windows first opened in tablet mode, dialogs
   included, get `setMaximize(false, false, rect)` with 70 % of the work area, centred (on the parent
   for dialogs); tiles get their title bar back; then the options are restored, and windows still
-  maximized get their title bar back as `Workspace::slotReconfigure` does. A window the user
-  un-maximized in tablet mode keeps its size and place and gets its title bar back too (the script
-  removed it in tablet posture). Focus, stacking, desktop, activity and minimized state never change.
+  maximized whose title bar the policy hid (`laptopNoBorder[k] === false`) get their title bar back
+  as `Workspace::slotReconfigure` does. Pre-policy border ownership (`laptopNoBorder`) is snapshotted
+  separately from geometry eligibility (`trackableBorder()`: any live maximizable non-fullscreen
+  window, including minimized windows, resizable dialogs, transients, modals and skip-taskbar
+  windows) on `enter()` and `onWindowAdded()`, so maximized CSD windows (Chrome, Chromium, Brave,
+  Edge, Vivaldi, Electron, Firefox, GTK 4) and user-borderless windows keep `noBorder === true` on
+  `leave()` while SSD windows and SSD maximized dialogs whose border `borderlessMaximizedWindows`
+  hid restore `noBorder = false`. A window the user un-maximized in tablet mode keeps its size and
+  place and gets its title bar back too (the script removed it in tablet posture). Focus, stacking,
+  desktop, activity and minimized state never change.
 - **Windowed by the user** (TOP-2, LEAD-1 resolution 11; no title bar since 2026-10-13): the script
   follows `maximizedChanged` of the windows it follows. When the user un-maximizes one in tablet mode
   (the window card's Full screen switch, a shortcut), one event-loop turn later (a quick tile
@@ -520,6 +527,12 @@ Tests:
   against QRegularExpression. PCRE syntax JavaScript reads otherwise gets KWin's answer; patterns
   it cannot read come back undefined; 6000 random patterns over 11 classes (a fixed seed) never get
   an answer that differs from KWin's (31 checks; 36 685 answers on Qt 6.11.2).
+- `packages/kwin/tests/offscreen/tablet_border_test.py` + `tablet-harness.qml` (PySide6, offscreen,
+  private bus): loads the real `plasmafusion-tablet/contents/ui/main.qml` against the `org.kde.kwin`
+  test stubs and verifies `enter()` -> `leave()` preserves `noBorder === true` on CSD windows
+  (maximized, re-maximized, un-minimized, opened floating or maximized, tiled, and CSD dialogs)
+  while restoring `noBorder = false` on SSD windows and SSD maximized transient/modal/skip-taskbar
+  dialogs whose title bar `borderlessMaximizedWindows` hid (37 checks).
 - `tests/vsession/scenario-tablet-titlebars.sh` (private session on the ThinkPad, 1440 x 900, KWin
   6.7.5; 2026-10-19, tb-9: all 19 checks pass, scenario rc 0):
   - **On the laptop** (check 0), KWin applies the rules as the policy must read them. KCalc and

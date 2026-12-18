@@ -447,7 +447,15 @@ parent).
 Each ordinary window is remembered where and as big as it floated last and, when its app opens it
 again, set back to that rectangle: KWin's `windowAdded` fires after its own placement (Wayland and
 X11), so the assignment wins. The record is per app - its desktop file when it has one (the stable
-name across Wayland and X11), else the window class; a window with neither is left alone. A window
+name across Wayland and X11), else the window class; a window with neither is left alone. For
+XWayland Chromium-family PWAs and `--app=URL` windows, which set `resourceName` to `crx_<id>` with
+`resourceClass` set to the parent browser and an empty or parent-browser `desktopFileName`
+(`google-chrome*`, `chromium*`, `brave-browser*`, `microsoft-edge*`, `vivaldi*`, and their Flatpak
+IDs), `Placement.appId()` resolves to the normalized `crx_<id>` resource name so each PWA keeps its
+own placement slot instead of colliding with the main browser; Wayland PWAs, normal browser windows,
+and XWayland PWAs matched to their own `.desktop` entry keep their existing keys, while
+`Placement.identities()` keeps the browser class and parent desktop ID alongside `crx_<id>` so
+`IgnoreApps` matches either form. A window
 is only touched while it floats (not maximized in any way, not full screen or tiled, not a dialog,
 transient or modal, not minimized); a window opened maximized keeps its last floating record. A
 maximize KWin has asked for counts as maximized until the window has taken it: the commit with which
@@ -565,7 +573,13 @@ Workspace Set` and `Plasma Fusion: Capture Workspace Set` actions and reading/wr
 `plasmafusion-workspacesets-capture.ini` via `QtCore.Settings` to
 capture live windows or position 1–12 apps across virtual desktops and monitors with `wsPlaced` /
 `settleSkip` / `quietUntil`, automatic-tiling exclusion, and one-shot late Wayland configure guards
-([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)).
+([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)). For XWayland Chromium-family PWAs
+(`resourceName = crx_<id>` with an empty or parent-browser `desktopFileName`), `WorkspaceSets.js`
+omits the parent browser identity in `windowIdentities()` so PWAs match their own `StartupWMClass`
+rule without stealing the main browser's slot, and `captureWindows()` records `crx_<id>.desktop` /
+`resourceClass = crx_<id>` for `.desktop` resolution. Tablet-mode window policy lives in
+[`kwin-tablet.md`](kwin-tablet.md) (including preserving CSD `noBorder` on maximized browser and
+Electron windows while restoring policy-hidden SSD frames on `leave()`).
 
 ### Dynamic workspaces
 

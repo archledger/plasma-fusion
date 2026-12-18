@@ -311,7 +311,11 @@ PlasmaCore.Dialog {
                 anchors.fill: parent
                 keys: ["text/uri-list"]
                 onEntered: drag => {
-                    drag.accepted = pocket.handleDragEnter(drag.hasUrls);
+                    if (!drag.hasUrls || !Shelf.hasFileUrl(drag.urls)) {
+                        drag.accepted = false;
+                        return;
+                    }
+                    drag.accepted = pocket.handleDragEnter(true);
                 }
                 onExited: pocket.handleDragLeave()
                 onDropped: drop => {

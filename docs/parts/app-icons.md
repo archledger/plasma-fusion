@@ -73,12 +73,18 @@ of the theme) has replaced a familiar icon since, that file stays and the out-of
 discarded; such a name is built again at the next refresh.
 
 `plasma-fusion-app-icons.service` (user unit, enabled by fusion-config.sh) runs `watch`: a refresh
-at login, then it sleeps on inotify watches of the application directories, the Plasma Fusion
-theme roots (a theme update changes `designed-apps.txt`) and ~/.config (every
-30 s a few stat calls where inotify is unavailable; a directory created later is picked up within
-10 minutes). When an application directory's or plasmafusionrc's time changed (an rpm transaction,
-a Flatpak install, a mode change) it waits 3 s for the burst to settle and runs `refresh` in a child
-process, so the watcher itself stays small (8.3 MiB on the ThinkPad) and wakes only on changes.
+at login, then it sleeps on inotify watches of the application directories, the user `hicolor`
+icon root (`~/.local/share/icons/hicolor`) and its `HICOLOR_DIRS` (`*/apps`) subdirectories (where
+Chromium-family browsers write or update PWA PNGs after creating the `.desktop` entry, without
+watching `PlasmaFusion` or `PlasmaFusion-Dark` output directories), the Plasma Fusion theme roots
+(a theme update changes `designed-apps.txt`) and `~/.config` (every 30 s a few stat calls where
+inotify is unavailable; a directory created later is picked up within 10 minutes). For the user
+`hicolor/*/apps` directories, `signature()` folds an order-independent summary of file count and
+per-file mtimes into the directory stamp so in-place icon overwrites (which do not change the
+directory's own mtime) also trigger regeneration. When a watched directory, user `hicolor` app icon,
+or `plasmafusionrc` changes (an rpm transaction, a Flatpak install, a browser PWA icon write, a mode
+change) it waits 3 s for the burst to settle and runs `refresh` in a child process, so the watcher
+itself stays small (8.3 MiB on the ThinkPad) and wakes only on changes.
 `systemctl --user reload plasma-fusion-app-icons.service` refreshes at once.
 
 Running programs keep the icons they already drew: neither KIconLoader's `iconChanged` (any group)
@@ -113,15 +119,19 @@ removes the familiar icons. fusion-restore.sh stops the service and runs `remove
 `RestrictNamespaces=yes`, `SystemCallArchitectures=native`, `SystemCallFilter=@system-service`,
 `RestrictAddressFamilies=AF_UNIX`, `UMask=0077`), `packages/appicons/tests/designed_test.py`
 (a designed name gets no familiar icon; a file-path icon, a generic Breeze name and a name the theme
-hands back get a per-app tile only; dropping a familiar icon puts the theme's link back, keeps a link that replaced it since, and
-the backup is the newest file; standard library only),
+hands back get a per-app tile only; dropping a familiar icon puts the theme's link back, keeps a link
+that replaced it since, the backup is the newest file, and user `hicolor` PWA icon additions change
+`signature()` while `PlasmaFusion` output writes do not; standard library only),
 `packages/appicons/tests/parse_test.py` (what the tool reads from other programs' files: a desktop
 entry's first value of a key wins, other groups and hidden entries are left out; plasmafusionrc and
 `designed-apps.txt` with bytes that are not UTF-8 are read, not a crash; a desktop id too long for
 a file name gets no per-app tile and stops nothing; standard library only),
 `packages/appicons/tests/compose_test.py`
 (a square and a rounded square become the tile; a one-colour circle gets a light tile in its hue; a
-three-colour logo the neutral tile; a wide shape a plate).
+three-colour logo the neutral tile; a wide shape a plate), and `packages/appicons/tests/watch_test.py`
+(user `hicolor` root and `*/apps` watches, exclusion of `PlasmaFusion`/`PlasmaFusion-Dark` output
+directories, detection of PWA icon creation, in-place overwrite, atomic rename, deletion and new
+size subdirectories, and real `Inotify` wake without self-trigger loops; standard library only).
 
 Measured: laptop (Fedora 44, 87 visible apps) a full build in 4.9 s with QtSvg, 2.5 MiB per theme,
 16 originals became the tile, 71 sit on a tinted tile, none failed; ThinkPad (90 apps) 2.3 s, 20

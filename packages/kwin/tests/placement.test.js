@@ -26,11 +26,72 @@ assert.strictEqual(appId("konsole", "/usr/share/applications/org.kde.konsole.des
 assert.strictEqual(appId("", ""), "");
 assert.strictEqual(appId(null, undefined), "");
 
+// ---- XWayland Chrome / Chromium / Brave / Edge / Vivaldi PWAs and --app=URL windows (crx_<id>)
+assert.strictEqual(
+    appId("Google-chrome", "", "crx_agimnkijcaahngcdmfeangaknmldooml"),
+    "crx_agimnkijcaahngcdmfeangaknmldooml",
+    "XWayland Chrome PWA with empty desktopFileName uses normalized crx_ resourceName"
+);
+assert.strictEqual(
+    appId("Google-chrome", "/usr/share/applications/google-chrome.desktop", "CRX_Agimnkij"),
+    "crx_agimnkij",
+    "XWayland Chrome PWA carrying parent browser desktopFileName uses normalized crx_ resourceName"
+);
+for (const [cls, df, rn] of [
+    ["Chromium", "chromium", "crx_cinhimbnkkaeohfgghhklpknlkffjgod"],
+    ["Chromium-browser", "chromium-browser", "crx_cinhimbnkkaeohfgghhklpknlkffjgod"],
+    ["Chromium", "org.chromium.Chromium", "crx_cinhimbnkkaeohfgghhklpknlkffjgod"],
+    ["Brave-browser", "brave-browser", "crx_fmgjjmmmlfnkbppncabfkddbjimcfncm"],
+    ["Brave-browser", "com.brave.Browser", "crx_fmgjjmmmlfnkbppncabfkddbjimcfncm"],
+    ["Microsoft-edge", "microsoft-edge", "crx_kjbdgfilnfhdoflbpgamdcdgpehopbep"],
+    ["Vivaldi-stable", "vivaldi-stable", "crx_mpnpojknpmmopombnjdcgaaiekajbnjb"],
+    ["Google-chrome", "com.google.Chrome", "crx_agimnkijcaahngcdmfeangaknmldooml"],
+]) {
+    assert.strictEqual(appId(cls, df, rn), rn, `XWayland PWA under ${df} resolves to ${rn}`);
+}
+// Normal browser windows, Wayland PWAs, and PWAs with their own .desktop keep exact existing keys.
+assert.strictEqual(appId("Google-chrome", "google-chrome", "google-chrome"), "google-chrome");
+assert.strictEqual(
+    appId("chrome-agimnkijcaahngcdmfeangaknmldooml-Default", "chrome-agimnkijcaahngcdmfeangaknmldooml-Default", "chrome-agimnkijcaahngcdmfeangaknmldooml-Default"),
+    "chrome-agimnkijcaahngcdmfeangaknmldooml-default"
+);
+assert.strictEqual(
+    appId("Google-chrome", "chrome-agimnkijcaahngcdmfeangaknmldooml-Default", "crx_agimnkijcaahngcdmfeangaknmldooml"),
+    "chrome-agimnkijcaahngcdmfeangaknmldooml-default",
+    "XWayland PWA that matched its own .desktop keeps its desktop id"
+);
+assert.strictEqual(appId("Google-chrome", "google-chrome", "crx_"), "google-chrome", "bare crx_ without id is ignored");
+assert.strictEqual(appId("konsole", "org.kde.konsole", "crx_other"), "org.kde.konsole", "non-browser desktopFileName is never overridden");
+
 // ---- the names IgnoreApps matches: the app id, plus the window class when it differs
 assert.deepStrictEqual(identities("LibreOffice", "libreoffice-writer"), ["libreoffice-writer", "libreoffice"]);
 assert.deepStrictEqual(identities("org.kde.konsole", "org.kde.konsole"), ["org.kde.konsole"], "a Wayland app's class is its id");
 assert.deepStrictEqual(identities("kcalc", ""), ["kcalc"]);
 assert.deepStrictEqual(identities("", ""), [""]);
+assert.deepStrictEqual(
+    identities("Google-chrome", "", "crx_agimnkijcaahngcdmfeangaknmldooml"),
+    ["crx_agimnkijcaahngcdmfeangaknmldooml", "google-chrome"]
+);
+assert.deepStrictEqual(
+    identities("Chromium", "chromium-browser", "crx_cinhimbnkkaeohfgghhklpknlkffjgod"),
+    ["crx_cinhimbnkkaeohfgghhklpknlkffjgod", "chromium-browser", "chromium"]
+);
+assert.ok(ignored(identities("Google-chrome", "google-chrome", "crx_agimnkijcaahngcdmfeangaknmldooml"), "crx_agimnkijcaahngcdmfeangaknmldooml"));
+assert.ok(ignored(identities("Google-chrome", "google-chrome", "crx_agimnkijcaahngcdmfeangaknmldooml"), "google-chrome"));
+
+// Distinct XWayland PWAs and the main Chrome browser hold independent placement memory slots.
+{
+    const pwaMem = {};
+    const mainKey = appId("Google-chrome", "google-chrome", "google-chrome");
+    const pwaA = appId("Google-chrome", "", "crx_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    const pwaB = appId("Google-chrome", "google-chrome", "crx_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    assert.strictEqual(remember(pwaMem, mainKey, rect(10, 40, 900, 700)), true);
+    assert.strictEqual(remember(pwaMem, pwaA, rect(100, 80, 600, 500)), true);
+    assert.strictEqual(remember(pwaMem, pwaB, rect(720, 80, 600, 500)), true);
+    assert.deepStrictEqual(restoreFor(mainKey, desktop(), pwaMem[mainKey], screens, [], "", true, rect(0, 0, 800, 600)), rect(10, 40, 900, 700));
+    assert.deepStrictEqual(restoreFor(pwaA, desktop(), pwaMem[pwaA], screens, [], "", true, rect(0, 0, 800, 600)), rect(100, 80, 600, 500));
+    assert.deepStrictEqual(restoreFor(pwaB, desktop(), pwaMem[pwaB], screens, [], "", true, rect(0, 0, 800, 600)), rect(720, 80, 600, 500));
+}
 
 // ---- a held rectangle: four finite numbers at a sane size, rounded
 assert.deepStrictEqual(valid(rect(1.4, 2.6, 640, 480)), rect(1, 3, 640, 480));

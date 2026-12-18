@@ -40,11 +40,14 @@ it runs zero helper processes, zero D-Bus probes, and zero network traffic.
 ## Architecture and interaction flow
 
 - **Top-bar chip (`main.qml`):** 22 px scaled pill (`FusionMetrics.px(22)`, matching Live Chips)
-  accepting `text/uri-list` drops. Hovering a drag over the chip starts `hoverActivateTimer`
-  (250 ms) and opens `ShelfPocket` without taking keyboard focus so the active Wayland drag is not
-  disrupted. Dropping files directly onto the chip stages them and opens the pocket when `openOnDrop`
-  is enabled. Clicking the chip or invoking the widget's global shortcut (`Plasmoid.activated`)
-  toggles the pocket with keyboard focus (`Escape` closes).
+  accepting local `file://` `text/uri-list` drops (`Shelf.hasFileUrl(drag.urls)` in `DropArea`
+  `onEntered` on both the chip and `ShelfPocket` rejects pure web link, tab, image, `chrome://`, and
+  `data:` drags before highlighting the chip or opening the pocket, while allowing local and mixed
+  drags that include at least one `file://` URI). Hovering a local file drag over the chip starts
+  `hoverActivateTimer` (250 ms) and opens `ShelfPocket` without taking keyboard focus so the active
+  Wayland drag is not disrupted. Dropping files directly onto the chip stages them and opens the
+  pocket when `openOnDrop` is enabled. Clicking the chip or invoking the widget's global shortcut
+  (`Plasmoid.activated`) toggles the pocket with keyboard focus (`Escape` closes).
 - **Floating pocket (`ShelfPocket.qml`):** Uses the same Wayland `PlasmaCore.Dialog` pattern as
   Live Chips' `Island.qml` (`CriticalNotification`, `Floating`, `NoBackground`, no `visualParent` /
   `transientParent`, no `WindowStaysOnTopHint`). Anchors near the `right`, `left`, or `center` top
@@ -167,17 +170,18 @@ warnings (helper stderr / watchdog timeouts) are logged.
   tests covering URI normalization, MIME detection, XDG Service Menu precedence/matching/escaping,
   ZIP bounds and symlink refusal, and `send-targets` / `send-kdeconnect` / `send-localsend`.
 - `packages/plasmoids/org.plasmafusion.dragshelf/tests/shelf.test.js` (node, `76-dragshelf.sh` & CI
-  `build`): 16 checks for command builders, JSON reply parsers, RFC 2483 URI lists, state merging,
-  pocket positioning, and the KWin DnD state machine.
+  `build`): 17 checks for command builders, JSON reply parsers, RFC 2483 URI lists, local `file://`
+  URL detection (`hasFileUrl`), state merging, pocket positioning, and the KWin DnD state machine.
 - `packages/plasmoids/org.plasmafusion.dragshelf/tests/dragshelf_qml_test.py` (offscreen Qt on a
-  private D-Bus bus, CI `build`): 83 checks covering `Exec.qml` (serial tagging, 12 s watchdog,
+  private D-Bus bus, CI `build`): 105 checks covering `Exec.qml` (serial tagging, 12 s watchdog,
   category-only logging), `ShelfPocket.qml` (CriticalNotification/Floating/NoBackground, edge
-  placement, `fit()` recovery, deferred hide, orphaned drop, self-drop), `ShelfContent.qml`
-  (`Text.PlainText` markup immunity, `Drag.Automatic` CRLF MIME data, `autoClearOnDragOut`, action
-  signals), `ConfigGeneral.qml` schema parity, `main.qml` fake-helper end-to-end (including
-  `FileManager1.ShowItems` and Klipper mocks), and **real staged `plasma-fusion-dragshelf`
-  integration** (`inspect` with spaces and skipped broken symlink, scratch XDG `list-actions` +
-  multi-file MIME intersection, real on-disk `builtin zip`, and private-bus `send-targets`).
+  placement, `fit()` recovery, deferred hide, orphaned drop, self-drop, and `DropArea` `file://`
+  filtering), `ShelfContent.qml` (`Text.PlainText` markup immunity, `Drag.Automatic` CRLF MIME data,
+  `autoClearOnDragOut`, action signals), `ConfigGeneral.qml` schema parity, `main.qml` fake-helper
+  end-to-end (including `DropArea` rejection of non-`file://` browser drags, `FileManager1.ShowItems`,
+  and Klipper mocks), and **real staged `plasma-fusion-dragshelf` integration** (`inspect` with
+  spaces and skipped broken symlink, scratch XDG `list-actions` + multi-file MIME intersection, real
+  on-disk `builtin zip`, and private-bus `send-targets`).
 - `packages/look-and-feel/tests/layout.test.js` (node, `60-lookandfeel.sh`): verifies Drag Shelf
   placement right before Live Chips across fresh single/multi-screen layouts, `ensure-topbars.js`,
   and the Add Panel top-bar template.
