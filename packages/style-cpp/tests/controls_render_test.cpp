@@ -26,10 +26,12 @@
 #include <QMdiSubWindow>
 #include <QPainter>
 #include <QPalette>
+#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRadioButton>
@@ -49,6 +51,7 @@
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextEdit>
 #include <QToolButton>
 #include <QWidget>
 
@@ -107,6 +110,8 @@ private Q_SLOTS:
     void testMutedTextSecondaryHierarchy();
     void testTitleBarHeaderColorsAndMdiSubWindow();
     void testScrollBarArrowlessFullSpanAndHitTest();
+    void testTextEditAndPlainTextEditRoundedFrameAndFocusHalo();
+    void testQqc2QuickItemFocusRectHaloAndClipSafety();
     void testReviewRegressionCases();
     void testTransitionRegistryAndMidAnimationDelete();
     void testKirigamiQqc2DesktopStyleRendersThroughPlasmaFusion();
@@ -862,6 +867,189 @@ void ControlsRenderTest::testScrollBarArrowlessFullSpanAndHitTest()
 
     breezeRc->deleteGroup(QStringLiteral("Style"));
     breezeRc->sync();
+}
+
+void ControlsRenderTest::testTextEditAndPlainTextEditRoundedFrameAndFocusHalo()
+{
+    const struct SchemeCase {
+        const char *file;
+        QColor containerBg;
+    } cases[] = {
+        {"PlasmaFusionDark.colors", QColor(23, 28, 51)},
+        {"PlasmaFusionLight.colors", QColor(246, 247, 250)},
+    };
+
+    for (const auto &c : cases) {
+        const QPalette pal = loadSchemePalette(QString::fromLatin1(c.file));
+        QPalette contPal = pal;
+        contPal.setColor(QPalette::Window, c.containerBg);
+
+        QWidget container;
+        container.setPalette(contPal);
+        container.setAutoFillBackground(true);
+        container.resize(260, 220);
+
+        auto *textEdit = new QTextEdit(&container);
+        textEdit->setPalette(contPal);
+        textEdit->setPlainText(QStringLiteral("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8"));
+        textEdit->selectAll();
+        textEdit->setGeometry(20, 20, 200, 76);
+
+        auto *plainEdit = new QPlainTextEdit(&container);
+        plainEdit->setPalette(contPal);
+        plainEdit->setPlainText(QStringLiteral("Plain 1\nPlain 2\nPlain 3\nPlain 4\nPlain 5\nPlain 6\nPlain 7\nPlain 8"));
+        plainEdit->selectAll();
+        plainEdit->setGeometry(20, 120, 200, 76);
+
+        container.show();
+        QApplication::processEvents();
+
+        // 10 px rounded corners on both QTextEdit and QPlainTextEdit even with active selection
+        // and vertical scrollbar: all four outer corners stay containerBg with zero viewport bleed.
+        for (QWidget *ed : {static_cast<QWidget *>(textEdit), static_cast<QWidget *>(plainEdit)}) {
+            const QImage edImg = renderWidgetOnBackground(ed, c.containerBg);
+            const int w = edImg.width();
+            const int h = edImg.height();
+            QVERIFY2(colorsNear(edImg.pixelColor(1, 1), c.containerBg), c.file);
+            QVERIFY2(colorsNear(edImg.pixelColor(2, 2), c.containerBg), c.file);
+            QVERIFY2(colorsNear(edImg.pixelColor(w - 2, 1), c.containerBg), c.file);
+            QVERIFY2(colorsNear(edImg.pixelColor(w - 3, 2), c.containerBg), c.file);
+            QVERIFY2(colorsNear(edImg.pixelColor(1, h - 2), c.containerBg), c.file);
+            QVERIFY2(colorsNear(edImg.pixelColor(w - 2, h - 2), c.containerBg), c.file);
+            QVERIFY2(!colorsNear(edImg.pixelColor(5, 5), c.containerBg, 4), c.file);
+            QVERIFY2(!colorsNear(edImg.pixelColor(16, 2), c.containerBg, 4), c.file);
+        }
+
+        // Focusing QTextEdit attaches QFocusFrame with 2 px gap + 2 px accent halo outside the widget.
+        textEdit->setFocus(Qt::TabFocusReason);
+        QApplication::processEvents();
+        const QImage textFocused = renderWidgetOnBackground(&container, c.containerBg);
+        const int teTop = textEdit->y();
+        QVERIFY2(colorsNear(textFocused.pixelColor(110, teTop - 1), c.containerBg), c.file);
+        QVERIFY2(colorsNear(textFocused.pixelColor(110, teTop - 2), c.containerBg), c.file);
+        QVERIFY2(isAccentBlueDominant(textFocused.pixelColor(110, teTop - 3)), qPrintable(textFocused.pixelColor(110, teTop - 3).name()));
+        QVERIFY2(isAccentBlueDominant(textFocused.pixelColor(110, teTop - 4)), qPrintable(textFocused.pixelColor(110, teTop - 4).name()));
+
+        // Focusing QPlainTextEdit transfers QFocusFrame cleanly with the same 2 px offset halo.
+        plainEdit->setFocus(Qt::TabFocusReason);
+        QApplication::processEvents();
+        const QImage plainFocused = renderWidgetOnBackground(&container, c.containerBg);
+        const int peTop = plainEdit->y();
+        QVERIFY2(colorsNear(plainFocused.pixelColor(110, peTop - 1), c.containerBg), c.file);
+        QVERIFY2(colorsNear(plainFocused.pixelColor(110, peTop - 2), c.containerBg), c.file);
+        QVERIFY2(isAccentBlueDominant(plainFocused.pixelColor(110, peTop - 3)), qPrintable(plainFocused.pixelColor(110, peTop - 3).name()));
+        QVERIFY2(isAccentBlueDominant(plainFocused.pixelColor(110, peTop - 4)), qPrintable(plainFocused.pixelColor(110, peTop - 4).name()));
+
+        container.hide();
+    }
+
+    // NoFrame QPlainTextEdit must keep 0 px frame width and remain borderless.
+    QPlainTextEdit frameless;
+    frameless.setFrameShape(QFrame::NoFrame);
+    QCOMPARE(frameless.frameWidth(), 0);
+}
+
+void ControlsRenderTest::testQqc2QuickItemFocusRectHaloAndClipSafety()
+{
+    const QPalette darkPal = loadSchemePalette(QStringLiteral("PlasmaFusionDark.colors"));
+    QQuickItem quickStub;
+
+    // 1. Padded QQuickItem canvas (paintMargins >= 4, painter translated by (6, 6)):
+    // PE_FrameFocusRect must expand 2 px outside option->rect (halo at -3..-4) without clipping.
+    {
+        QImage padded(152, 48, QImage::Format_ARGB32_Premultiplied);
+        padded.fill(Qt::transparent);
+        {
+            QPainter p(&padded);
+            p.translate(6, 6);
+            QStyleOptionFocusRect opt;
+            opt.palette = darkPal;
+            opt.styleObject = &quickStub;
+            opt.rect = QRect(0, 0, 140, 36);
+            opt.state = QStyle::State_Enabled | QStyle::State_HasFocus | QStyle::State_KeyboardFocusChange;
+            QApplication::style()->drawPrimitive(QStyle::PE_FrameFocusRect, &opt, &p, nullptr);
+        }
+        // 2 px gap outside rect at y=4,5 (relative -2,-1) stays transparent; halo at y=2,3 (relative -4,-3) is accent blue.
+        QCOMPARE(padded.pixelColor(76, 5).alpha(), 0);
+        QCOMPARE(padded.pixelColor(76, 4).alpha(), 0);
+        QVERIFY2(isAccentBlueDominant(padded.pixelColor(76, 3)), qPrintable(padded.pixelColor(76, 3).name(QColor::HexArgb)));
+        QVERIFY2(isAccentBlueDominant(padded.pixelColor(76, 2)), qPrintable(padded.pixelColor(76, 2).name(QColor::HexArgb)));
+    }
+
+    // 2. Tight QQuickItem canvas (paintMargins == 0, QImage == option->rect):
+    // PE_FrameFocusRect must NOT expand outside (which would clip) and must paint a crisp rounded ring inside.
+    {
+        QImage tight(140, 36, QImage::Format_ARGB32_Premultiplied);
+        tight.fill(Qt::transparent);
+        {
+            QPainter p(&tight);
+            QStyleOptionFocusRect opt;
+            opt.palette = darkPal;
+            opt.styleObject = &quickStub;
+            opt.rect = QRect(0, 0, 140, 36);
+            opt.state = QStyle::State_Enabled | QStyle::State_HasFocus | QStyle::State_KeyboardFocusChange;
+            QApplication::style()->drawPrimitive(QStyle::PE_FrameFocusRect, &opt, &p, nullptr);
+        }
+        // Crisp unclipped 2 px stroke along top/bottom/left/right inner edges, with rounded corners transparent at (0,0)/(1,1).
+        QCOMPARE(tight.pixelColor(0, 0).alpha(), 0);
+        QCOMPARE(tight.pixelColor(1, 1).alpha(), 0);
+        QVERIFY2(isAccentBlueDominant(tight.pixelColor(70, 1)), qPrintable(tight.pixelColor(70, 1).name(QColor::HexArgb)));
+        QVERIFY2(isAccentBlueDominant(tight.pixelColor(70, 34)), qPrintable(tight.pixelColor(70, 34).name(QColor::HexArgb)));
+        QVERIFY2(isAccentBlueDominant(tight.pixelColor(1, 18)), qPrintable(tight.pixelColor(1, 18).name(QColor::HexArgb)));
+        QVERIFY2(isAccentBlueDominant(tight.pixelColor(138, 18)), qPrintable(tight.pixelColor(138, 18).name(QColor::HexArgb)));
+    }
+
+    // 3. Live QQC2 Controls.Button with activeFocus under org.kde.desktop must render a crisp unclipped focus ring.
+    {
+        const QPalette savedPalette = QApplication::palette();
+        QApplication::setPalette(darkPal);
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
+
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import QtQuick.Controls as Controls
+
+            Window {
+                width: 240
+                height: 120
+                visible: true
+                color: "#171c33"
+
+                Controls.Button {
+                    id: btn
+                    x: 50
+                    y: 42
+                    width: 140
+                    height: 36
+                    text: "Apply"
+                    focus: true
+                }
+            }
+        )",
+                          QUrl());
+        QVERIFY2(!component.isError(), qPrintable(component.errorString()));
+        std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.create()));
+        QVERIFY(window != nullptr);
+        window->requestActivate();
+        QApplication::processEvents();
+        QTest::qWait(30);
+
+        const QImage frame = window->grabWindow();
+        QVERIFY(!frame.isNull());
+        // Verify a blue focus ring pixel appears cleanly either around (y=38..40) or along the edge (y=42..46) of the secondary button.
+        bool sawFocusBlue = false;
+        for (int y = 37; y <= 46; ++y) {
+            if (isAccentBlueDominant(frame.pixelColor(120, y))) {
+                sawFocusBlue = true;
+                break;
+            }
+        }
+        QVERIFY2(sawFocusBlue, "Focused QQC2 Controls.Button must render an unclipped accent focus ring");
+        QApplication::setPalette(savedPalette);
+    }
 }
 
 void ControlsRenderTest::testReviewRegressionCases()

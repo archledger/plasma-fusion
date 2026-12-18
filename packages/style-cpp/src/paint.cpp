@@ -18,6 +18,7 @@
 #include <QPaintDevice>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPlainTextEdit>
 #include <QProxyStyle>
 #include <QPushButton>
 #include <QRectF>
@@ -35,6 +36,7 @@
 #include <QStyleOptionToolButton>
 #include <QStyleOptionViewItem>
 #include <QTabBar>
+#include <QTextEdit>
 #include <QWidget>
 
 #include <algorithm>
@@ -385,7 +387,7 @@ void drawButtonPanel(QPainter *painter,
     paintSculptedSurface(painter, rect, radius, topFill, botFill, borderColor, 1.0, rimColor, insetShadow);
 }
 
-void drawLineEditSurface(QPainter *painter, const QRect &rawRect, const QStyleOption *option, const ControlTokens &t, bool fillInterior)
+void drawLineEditSurfaceWithFill(QPainter *painter, const QRect &rawRect, const QStyleOption *option, const ControlTokens &t, const QColor &fillColor)
 {
     if (rawRect.width() < 2 || rawRect.height() < 2) {
         return;
@@ -394,17 +396,24 @@ void drawLineEditSurface(QPainter *painter, const QRect &rawRect, const QStyleOp
     const QRectF rect = QRectF(rawRect).adjusted(0.5, 0.5, -0.5, -0.5);
     const qreal radius = std::min(10.0, std::min(rect.width(), rect.height()) * 0.5);
 
-    if (fillInterior) {
-        painter->save();
-        painter->setRenderHint(QPainter::Antialiasing, true);
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(enabled ? t.baseBg : t.disabledFill);
-        painter->drawRoundedRect(rect, radius, radius);
-        if (enabled && !t.highContrast) {
-            drawTopCrescent(painter, rect, radius, t.dark ? QColor(0, 0, 0, 48) : withAlpha(s_ink, 0.06), 1.0);
-        }
-        painter->restore();
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(fillColor);
+    painter->drawRoundedRect(rect, radius, radius);
+    if (enabled && !t.highContrast) {
+        drawTopCrescent(painter, rect, radius, t.dark ? QColor(0, 0, 0, 48) : withAlpha(s_ink, 0.06), 1.0);
     }
+    painter->restore();
+}
+
+void drawLineEditSurface(QPainter *painter, const QRect &rawRect, const QStyleOption *option, const ControlTokens &t, bool fillInterior)
+{
+    if (!fillInterior) {
+        return;
+    }
+    const bool enabled = option->state.testFlag(QStyle::State_Enabled);
+    drawLineEditSurfaceWithFill(painter, rawRect, option, t, enabled ? t.baseBg : t.disabledFill);
 }
 
 void drawLineEditBorder(QPainter *painter,
@@ -459,12 +468,17 @@ void drawFocusRing(QPainter *painter, const QRectF &strokeRect, qreal radius, co
     painter->restore();
 }
 
+bool isQuickStyleObject(const QStyleOption *option, const QWidget *widget)
+{
+    return widget == nullptr && option != nullptr && option->styleObject != nullptr && option->styleObject->inherits("QQuickItem");
+}
+
 bool canExpandOutsideRect(const QPainter *painter, const QRect &rect, int margin)
 {
-    const QRect expanded = rect.adjusted(-margin, -margin, margin, margin);
+    const QRectF expanded = QRectF(rect).adjusted(-margin, -margin, margin, margin);
     if (painter->hasClipping()) {
         const QRectF clip = painter->clipBoundingRect();
-        if (!clip.contains(QRectF(expanded))) {
+        if (!clip.contains(expanded)) {
             return false;
         }
     }
@@ -474,7 +488,7 @@ bool canExpandOutsideRect(const QPainter *painter, const QRect &rect, int margin
     }
     const qreal dpr = dev->devicePixelRatioF() > 0.0 ? dev->devicePixelRatioF() : 1.0;
     const QRectF deviceRect(0.0, 0.0, dev->width() / dpr, dev->height() / dpr);
-    return deviceRect.contains(QRectF(expanded));
+    return deviceRect.contains(painter->transform().mapRect(expanded));
 }
 
 void drawScrollBarThumb(QPainter *painter,
@@ -844,12 +858,14 @@ bool drawPrimitiveElement(const QProxyStyle *style,
             drawFocusRing(painter, r, 8.5, t.focusColor, 2.0);
             return true;
         }
-        if (!option->styleObject && canExpandOutsideRect(painter, option->rect, 4)) {
+        const bool isQuick = isQuickStyleObject(option, widget);
+        if ((!option->styleObject || isQuick) && canExpandOutsideRect(painter, option->rect, 4)) {
             const QRectF r = QRectF(option->rect).adjusted(-3.0, -3.0, 3.0, 3.0);
             drawFocusRing(painter, r, 13.0, t.focusColor, 2.0);
         } else {
             const QRectF r = QRectF(option->rect).adjusted(1.0, 1.0, -1.0, -1.0);
-            drawFocusRing(painter, r, 8.0, t.focusColor, 2.0);
+            const qreal radius = (isQuick && std::min(option->rect.width(), option->rect.height()) >= 28) ? 9.0 : 8.0;
+            drawFocusRing(painter, r, radius, t.focusColor, 2.0);
         }
         return true;
     }
@@ -1104,7 +1120,9 @@ bool drawControlElement(const QProxyStyle *style,
         if (btnOpt->state.testFlag(QStyle::State_HasFocus)) {
             QStyleOptionFocusRect focusOpt;
             focusOpt.QStyleOption::operator=(*btnOpt);
-            if (style) {
+            if (isQuickStyleObject(btnOpt, widget)) {
+                focusOpt.rect = btnOpt->rect;
+            } else if (style) {
                 focusOpt.rect = style->subElementRect(QStyle::SE_PushButtonFocusRect, btnOpt, widget);
             }
             drawPrimitiveElement(style, QStyle::PE_FrameFocusRect, &focusOpt, painter, widget, config, transitions, widgetHasFocusFrame);
@@ -1361,6 +1379,18 @@ bool drawControlElement(const QProxyStyle *style,
         }
         if (PopupHelper::isComboPopupChild(widget)) {
             return true;
+        }
+        if (qobject_cast<const QTextEdit *>(widget) != nullptr || qobject_cast<const QPlainTextEdit *>(widget) != nullptr) {
+            const auto *frameOpt = qstyleoption_cast<const QStyleOptionFrame *>(option);
+            if (frameOpt && frameOpt->frameShape == QFrame::StyledPanel && widget->styleSheet().trimmed().isEmpty()) {
+                const ControlTokens t = resolveControlTokens(option, config, widget);
+                const bool enabled = option->state.testFlag(QStyle::State_Enabled);
+                const QColor disabledBase = option->palette.color(QPalette::Disabled, QPalette::Base);
+                const QColor fillColor = enabled ? t.baseBg : (disabledBase.isValid() ? disabledBase : t.disabledFill);
+                drawLineEditSurfaceWithFill(painter, option->rect, option, t, fillColor);
+                drawLineEditBorder(painter, option->rect, option, widget, t, transitions);
+                return true;
+            }
         }
         return false;
     }

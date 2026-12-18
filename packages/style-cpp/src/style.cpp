@@ -19,10 +19,12 @@
 #include <QFocusFrame>
 #include <QFrame>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QStyleFactory>
 #include <QStyleOptionMenuItem>
 #include <QStyleOptionSlider>
 #include <QTabBar>
+#include <QTextEdit>
 #include <QWidget>
 
 #include <algorithm>
@@ -34,11 +36,25 @@ namespace PlasmaFusion
 namespace
 {
 
+bool isFusionTextEdit(const QWidget *widget)
+{
+    return qobject_cast<const QTextEdit *>(widget) != nullptr || qobject_cast<const QPlainTextEdit *>(widget) != nullptr;
+}
+
+bool isStyledFusionTextEdit(const QWidget *widget)
+{
+    const auto *frame = qobject_cast<const QFrame *>(widget);
+    if (!frame || !isFusionTextEdit(widget)) {
+        return false;
+    }
+    return frame->frameShape() == QFrame::StyledPanel && widget->styleSheet().trimmed().isEmpty();
+}
+
 bool isFusionControlWidget(const QWidget *widget)
 {
     return qobject_cast<const QAbstractButton *>(widget) != nullptr || qobject_cast<const QLineEdit *>(widget) != nullptr
         || qobject_cast<const QComboBox *>(widget) != nullptr || qobject_cast<const QAbstractSpinBox *>(widget) != nullptr
-        || qobject_cast<const QAbstractSlider *>(widget) != nullptr || qobject_cast<const QTabBar *>(widget) != nullptr;
+        || qobject_cast<const QAbstractSlider *>(widget) != nullptr || qobject_cast<const QTabBar *>(widget) != nullptr || isFusionTextEdit(widget);
 }
 
 // Scoped forwarder preserving Breeze::Style's qApp-level event filter for non-popup widgets
@@ -289,6 +305,9 @@ int Style::pixelMetric(PixelMetric metric, const QStyleOption *option, const QWi
     case PM_DefaultFrameWidth:
         if (PopupHelper::isComboPopupContainer(widget) && !PopupHelper::hasCustomStyleSheet(widget)) {
             return 6;
+        }
+        if (isStyledFusionTextEdit(widget)) {
+            return 5;
         }
         return QProxyStyle::pixelMetric(metric, option, widget);
     case PM_ScrollBarExtent:
