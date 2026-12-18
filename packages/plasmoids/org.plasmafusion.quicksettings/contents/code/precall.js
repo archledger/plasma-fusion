@@ -211,9 +211,17 @@ function planGlobalMicMute(sources, muted, rememberedNames, preferredName) {
 }
 
 // Combined Global Mic & Camera Kill Switch status.
-function killSwitchState(micMuted, cameraKilled) {
+// When micControllable is false (no real microphone connected and no Plasma 6.8 global mute API),
+// cameraKilled alone represents the engaged state so users without a mic can still toggle off.
+function killSwitchState(micMuted, cameraKilled, micControllable) {
+    var hasMic = micControllable === undefined ? true : Boolean(micControllable);
     var mic = Boolean(micMuted);
     var cam = Boolean(cameraKilled);
+    if (!hasMic) {
+        return cam
+            ? { mode: "all", active: true, partial: false }
+            : { mode: "off", active: false, partial: false };
+    }
     if (mic && cam) {
         return { mode: "all", active: true, partial: false };
     }
@@ -226,10 +234,11 @@ function killSwitchState(micMuted, cameraKilled) {
     return { mode: "off", active: false, partial: false };
 }
 
-// Privacy-first toggle target: disengage only when both mic and camera are already blocked;
-// from off or any partial state, engage the full kill switch on both.
-function nextKillSwitchTarget(micMuted, cameraKilled) {
-    return !(Boolean(micMuted) && Boolean(cameraKilled));
+// Privacy-first toggle target: disengage only when every controllable sensor is already blocked;
+// from off or any partial state, engage the full kill switch.
+function nextKillSwitchTarget(micMuted, cameraKilled, micControllable) {
+    var hasMic = micControllable === undefined ? true : Boolean(micControllable);
+    return !((hasMic ? Boolean(micMuted) : true) && Boolean(cameraKilled));
 }
 
 // Clamp live VolumeMonitor peak level into [0, 1], forcing 0 whenever muted or non-finite.

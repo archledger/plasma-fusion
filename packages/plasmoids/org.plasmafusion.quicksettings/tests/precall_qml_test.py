@@ -436,6 +436,22 @@ def main() -> int:
         check(ext_cmds == ["status", "disable"], f"authoritative toggle probed status then disabled (got {ext_cmds})")
         check(sources.property("micMuted") is False, "authoritative toggle unmuted mic after detecting both blocked")
 
+        # 6c. Absent microphone (micControllable=false): combined switch reflects cameraKilled and toggles off cleanly.
+        saved_sources = js_val(sources, "sourcesOverride")
+        sources.setProperty("sourcesOverride", [])
+        QTest.qWait(30)
+        check(sources.property("micControllable") is False, "micControllable is false when no mic exists")
+        check(root.toggleKillSwitch() is True, "no-mic first toggle engages camera kill switch")
+        wait_for(lambda: sources.property("cameraBusy") is False and sources.property("cameraKilled") is True,
+                 "no-mic toggle blocked camera")
+        check(page.property("killSwitchActive") is True, "no-mic killSwitchActive reflects active camera block")
+        check(root.toggleKillSwitch() is True, "no-mic second toggle disengages camera kill switch")
+        wait_for(lambda: sources.property("cameraBusy") is False and sources.property("cameraKilled") is False,
+                 "no-mic second toggle released camera block")
+        check(page.property("killSwitchActive") is False, "no-mic killSwitchActive returns false after release")
+        sources.setProperty("sourcesOverride", saved_sources)
+        QTest.qWait(30)
+
         # Re-engage for section 7 helper-error test.
         check(root.toggleKillSwitch() is True, "re-engage kill switch before error test")
         wait_for(lambda: sources.property("cameraBusy") is False and sources.property("cameraKilled") is True,

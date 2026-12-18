@@ -124,12 +124,21 @@ Item {
         return livePreferredSource ? String(livePreferredSource.name || "") : "";
     }
 
+    // True when at least one real microphone can be muted OR Plasma 6.8's globalMuteSources
+    // API can persist global mic mute even while no microphone is connected.
+    readonly property bool micControllable: sourcesOverride !== null
+        ? micSources.length > 0
+        : (micAvailable || globalMuteApiAvailable)
+
     // Honest live state: when real mics exist, claim muted only when every real mic is muted.
     readonly property bool micMuted: {
         const rev = _overrideRev;
         const list = micSources;
         if (rev >= 0 && list.length > 0) {
             return PreCall.allSourcesMuted(list);
+        }
+        if (sourcesOverride !== null) {
+            return false;
         }
         return globalMuteApiAvailable ? Boolean(volumeConfig["globalMuteSources"]) : false;
     }
@@ -155,20 +164,24 @@ Item {
         return count;
     }
 
-    readonly property var killSwitchInfo: PreCall.killSwitchState(micMuted, cameraKilled)
+    readonly property var killSwitchInfo: PreCall.killSwitchState(micMuted, cameraKilled, micControllable)
     readonly property bool killSwitchActive: killSwitchInfo.active
     readonly property bool killSwitchPartial: killSwitchInfo.partial
     readonly property string killSwitchMode: killSwitchInfo.mode
     readonly property string statusSummary: {
         switch (killSwitchMode) {
         case "all":
-            return i18nc("@info:status", "Mic muted · Camera blocked");
+            return micControllable
+                ? i18nc("@info:status", "Mic muted · Camera blocked")
+                : i18nc("@info:status", "Camera blocked");
         case "mic_only":
             return i18nc("@info:status", "Mic muted · Camera available");
         case "camera_only":
             return i18nc("@info:status", "Mic active · Camera blocked");
         default:
-            return i18nc("@info:status", "Mic and camera available");
+            return micControllable
+                ? i18nc("@info:status", "Mic and camera available")
+                : i18nc("@info:status", "Camera available");
         }
     }
     readonly property var rememberedUnmutedSources: _rememberedUnmutedSources
@@ -495,7 +508,7 @@ Item {
     }
 
     function toggleKillSwitch(): bool {
-        return setKillSwitch(PreCall.nextKillSwitchTarget(micMuted, cameraKilled));
+        return setKillSwitch(PreCall.nextKillSwitchTarget(micMuted, cameraKilled, micControllable));
     }
 
     // Authoritative global toggle: probes live on-disk camera kill-switch status first so
@@ -535,7 +548,7 @@ Item {
             sources.activeCameraLinks = parsed.activeCameraLinks;
             sources.statusLoaded = true;
             sources._publishSharedState();
-            const want = PreCall.nextKillSwitchTarget(sources.micMuted, parsed.cameraKilled);
+            const want = PreCall.nextKillSwitchTarget(sources.micMuted, parsed.cameraKilled, sources.micControllable);
             sources.setGlobalMicMuted(want);
             sources._dispatchCameraKill(want);
         });

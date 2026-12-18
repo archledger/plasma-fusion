@@ -177,6 +177,12 @@ assert.strictEqual(nextKillSwitchTarget(true, false), true, "mic only -> engage 
 assert.strictEqual(nextKillSwitchTarget(false, true), true, "camera only -> engage both");
 assert.strictEqual(nextKillSwitchTarget(true, true), false, "both blocked -> release both");
 
+// Absent microphone (Plasma 6.7 with no real input source): cameraKilled alone tracks active & toggles cleanly.
+assert.deepStrictEqual(killSwitchState(false, false, false), { mode: "off", active: false, partial: false });
+assert.deepStrictEqual(killSwitchState(false, true, false), { mode: "all", active: true, partial: false });
+assert.strictEqual(nextKillSwitchTarget(false, false, false), true, "no mic + camera off -> engage camera block");
+assert.strictEqual(nextKillSwitchTarget(false, true, false), false, "no mic + camera blocked -> release camera block");
+
 // 6. Live mic level clamping.
 assert.strictEqual(normalizeMicLevel(0.65, false), 0.65);
 assert.strictEqual(normalizeMicLevel(0.65, true), 0);
