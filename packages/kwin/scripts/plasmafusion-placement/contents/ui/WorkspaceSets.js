@@ -12,6 +12,7 @@ const MAX_PENDING_PLANS = 8;
 const MIN_DESKTOP = 1;
 const MAX_DESKTOP = 25;
 const MAX_SCREEN_LEN = 64;
+const MAX_WM_CLASS_LEN = 128;
 const MAX_NONCE_LEN = 128;
 const MIN_FRACTION = 0.05;
 const FRACTION_EPS = 0.001;
@@ -107,6 +108,16 @@ function validateRule(raw, index) {
     if (screen === null) {
         return null;
     }
+    let wmClass = "";
+    if (raw.wmClass !== undefined && raw.wmClass !== null) {
+        if (typeof raw.wmClass !== "string") {
+            return null;
+        }
+        wmClass = raw.wmClass.replace(CONTROL_AND_BIDI_RE, "").trim();
+        if (Array.from(wmClass).length > MAX_WM_CLASS_LEN) {
+            return null;
+        }
+    }
     if (!validFraction(raw.x, 0, 1, false) || !validFraction(raw.y, 0, 1, false)
             || !validFraction(raw.width, MIN_FRACTION, 1, true)
             || !validFraction(raw.height, MIN_FRACTION, 1, true)) {
@@ -116,11 +127,14 @@ function validateRule(raw, index) {
         return null;
     }
     const stem = normalizeIdentity(raw.desktopId);
+    const wmClassStem = normalizeIdentity(wmClass);
     return {
         index: index,
         desktopId: raw.desktopId,
         stem: stem,
         tail: dotTail(stem),
+        wmClassStem: wmClassStem,
+        wmClassTail: dotTail(wmClassStem),
         desktop: desk,
         screen: screen,
         x: raw.x,
@@ -274,13 +288,13 @@ function matchRule(pending, identities, internalId) {
         return null;
     }
 
-    // Pass 1: exact stem match against any window identity (desktopFileName or resourceClass).
+    // Pass 1: exact stem or StartupWMClass alias match against any window identity.
     for (let i = 0; i < pending.rules.length; ++i) {
         const rule = pending.rules[i];
         if (rule.matched) {
             continue;
         }
-        if (seen[rule.stem]) {
+        if (seen[rule.stem] || (rule.wmClassStem !== "" && seen[rule.wmClassStem])) {
             rule.matched = true;
             rule.windowId = winKey;
             if (winKey !== "" && pending.matchedIds) {
@@ -300,7 +314,11 @@ function matchRule(pending, identities, internalId) {
         let hit = false;
         for (let j = 0; j < norms.length; ++j) {
             const id = norms[j];
-            if ((rule.tail !== "" && rule.tail === id) || dotTail(id) === rule.stem) {
+            const idTail = dotTail(id);
+            if ((rule.tail !== "" && rule.tail === id)
+                    || idTail === rule.stem
+                    || (rule.wmClassTail !== "" && rule.wmClassTail === id)
+                    || (rule.wmClassStem !== "" && idTail === rule.wmClassStem)) {
                 hit = true;
                 break;
             }

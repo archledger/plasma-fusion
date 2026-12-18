@@ -1110,6 +1110,17 @@ def capture_from_kwin(env: dict[str, str] | None = None, timeout_s: float = CAPT
             time.sleep(POLL_INTERVAL_S)
 
 
+def _desktop_startup_wm_class(desktop_id: str, env: dict[str, str]) -> str:
+    path = find_desktop_file(desktop_id, env)
+    if path is None:
+        return ""
+    wm_class, hidden = _read_startup_wm_class_and_hidden(path)
+    if hidden or not wm_class:
+        return ""
+    cleaned = strip_control_and_bidi(wm_class).strip()
+    return cleaned[:128]
+
+
 def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] | None = None) -> tuple[set[int], bool]:
     env_map = dict(os.environ) if env is None else dict(env)
     app_ipc = apply_ipc_path(env_map)
@@ -1117,13 +1128,20 @@ def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] |
     expires_at_ms = int(time.time() * 1000) + PLAN_TTL_MS
     apps = ws["apps"]
     assert isinstance(apps, list)
+    ipc_apps: list[dict[str, object]] = []
+    for app in apps:
+        entry = dict(app)
+        wm_class = _desktop_startup_wm_class(str(app["desktopId"]), env_map)
+        if wm_class:
+            entry["wmClass"] = wm_class
+        ipc_apps.append(entry)
     plan_json = json.dumps(
         {
             "nonce": nonce,
             "id": ws["id"],
             "expiresAtMs": expires_at_ms,
             "reuse": reuse,
-            "apps": apps,
+            "apps": ipc_apps,
         },
         separators=(",", ":"),
         ensure_ascii=True,

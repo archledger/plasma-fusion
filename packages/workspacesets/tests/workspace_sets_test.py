@@ -480,12 +480,19 @@ ini.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
         apps_dir = self.data_home / "applications"
         apps_dir.mkdir(parents=True, exist_ok=True)
         (apps_dir / "org.example.probe.desktop").write_text(
-            f'[Desktop Entry]\nType=Application\nName=Probe App\nExec="{probe_bin}" --tag "$(touch /tmp/nope)" --name %c %U\n',
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Probe App\n"
+            "StartupWMClass=Visual Studio Code\n"
+            f'Exec="{probe_bin}" --tag "$(touch /tmp/nope)" --name %c %U\n',
             encoding="utf-8",
         )
         self.assertEqual(self.run_cli("save", "Fallback", "--id", "fallback", "--app", "org.example.probe.desktop@full").returncode, 0)
         res_fb = self.run_cli("open", "fallback", "--new", env_override={"PATH": str(self.bin_dir)})
         self.assertEqual(res_fb.returncode, 0, res_fb.stderr)
+        apply_sections = load_helper().read_ipc_sections(self.apply_ipc_path)
+        apply_payload = json.loads(load_helper().decode_qsettings_value(apply_sections["Apply"]["Payload"]))
+        self.assertEqual(apply_payload["apps"][0].get("wmClass"), "Visual Studio Code")
         deadline = time.monotonic() + 3.0
         raw_fb = ""
         while time.monotonic() < deadline:

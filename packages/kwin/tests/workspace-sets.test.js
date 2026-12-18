@@ -138,6 +138,30 @@ assert.ok(mChrome && mChrome.index === 0, "Chromium matches via resourceClass");
 const mCode = matchRule(electronPlan, windowIdentities("Code", ""), "w-code");
 assert.ok(mCode && mCode.index === 1, "VSCode/Electron matches via resourceClass");
 
+// StartupWMClass alias (emitted by plasma-fusion-workspace-set in IPC apply payload) matches
+// windows whose resourceClass differs from the .desktop filename stem (e.g. Visual Studio Code).
+const wmClassPlan = parsePlan({
+    nonce: "wm-alias",
+    expiresAtMs: 5000000,
+    reuse: true,
+    apps: [
+        { desktopId: "code.desktop", wmClass: "Visual Studio Code", desktop: 1, screen: "", x: 0, y: 0, width: 0.5, height: 1 },
+    ],
+});
+assert.ok(wmClassPlan, "parses valid wmClass alias");
+const mAlias = matchRule(wmClassPlan, windowIdentities("Visual Studio Code", ""), "w-vscode-alias");
+assert.ok(mAlias && mAlias.index === 0, "StartupWMClass alias matches Visual Studio Code window");
+assert.strictEqual(
+    parsePlan({
+        nonce: "bad-wm",
+        expiresAtMs: 5000000,
+        reuse: true,
+        apps: [{ desktopId: "code.desktop", wmClass: 123, desktop: 1, screen: "", x: 0, y: 0, width: 0.5, height: 1 }],
+    }),
+    null,
+    "rejects non-string wmClass"
+);
+
 // ---- 2b. Overlapping plan queue preserves earlier active plans until consumed or expired
 {
     const planA = parsePlan({
