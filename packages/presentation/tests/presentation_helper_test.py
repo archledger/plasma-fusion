@@ -747,6 +747,23 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertNotIn("pendingExcludedApps", saved_ea2["applied"])
         self.assertEqual(self._run_cli(["exit"])[0], 0)
 
+        # 1b. A successful update-apps supersedes stale pendingExcludedApps so plain retry enter
+        #     cannot overwrite the newer list with the obsolete failed request.
+        self.fake.run = fail_excluded_apps_write
+        self.assertEqual(self._run_cli(["enter", "--excluded-apps", "old-sensitive-app"])[0], 0)
+        self.fake.run = orig_run
+        code_upd, _ = self._run_cli(["update-apps", "--excluded-apps", "new-sensitive-app"])
+        self.assertEqual(code_upd, 0)
+        code_retry_after_upd, ent_after_upd = self._run_cli(["enter"])
+        self.assertEqual(code_retry_after_upd, 0)
+        self.assertFalse(ent_after_upd.get("partial", False))
+        self.assertEqual(
+            self.fake.kconfig.get(("kwinrc", ("Script-plasmafusion-presentation",), "ExcludedApps")),
+            "new-sensitive-app",
+            "update-apps must clear superseded pendingExcludedApps before activation retries",
+        )
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+
         # 2. Failed set_current_desktop keeps createdDesktopId for cleanup, records failedEnterSteps,
         #    and plain retry enter switches to that existing desktop without creating a duplicate.
         def fail_switch_desktop(argv, timeout=5.0):

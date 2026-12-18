@@ -312,6 +312,41 @@ class CameraKillTest(unittest.TestCase):
         self.assertIs(json.loads(second.stdout)["cameraKilled"], False)
         self.assertFalse(self.conf_path.exists())
 
+    def test_flock_serializes_mutations_and_refuses_symlink_lock(self) -> None:
+        import fcntl
+        import os
+        import time
+
+        lock_path = self.xdg_config / "plasmafusion-camera-kill.lock"
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        proc = subprocess.Popen(
+            [sys.executable, "-B", str(HELPER_PATH), "enable", "--no-restart"],
+            env=self._env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            time.sleep(0.15)
+            self.assertIsNone(proc.poll(), "enable must wait while camera-kill lock is held")
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+        stdout, stderr = proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 0, stderr)
+        self.assertIs(json.loads(stdout)["cameraKilled"], True)
+
+        # Symlinked lock file is refused cleanly.
+        lock_path.unlink()
+        decoy = self.root / "decoy.lock"
+        decoy.write_text("", encoding="utf-8")
+        lock_path.symlink_to(decoy)
+        res = self._run("disable", "--no-restart")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(json.loads(res.stdout)["code"], "symlink_refused")
+        lock_path.unlink()
+
     def test_disable_removes_only_managed_file_and_keeps_siblings(self) -> None:
         self.assertEqual(self._run("enable", "--no-restart").returncode, 0)
         sibling = self.conf_path.parent / "50-user-custom.conf"

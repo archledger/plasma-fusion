@@ -22,7 +22,9 @@ Outputs a single ASCII JSON object on stdout:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
+import fcntl
 import json
 import os
 import secrets
@@ -32,6 +34,7 @@ import sys
 
 
 CONFIG_FILENAME = "99-plasmafusion-camera-kill.conf"
+LOCK_FILENAME = "plasmafusion-camera-kill.lock"
 MARKER_LINE = "# Managed by plasma-fusion-camera-kill"
 MAX_CONFIG_BYTES = 65536
 PW_DUMP_TIMEOUT_S = 3.0
@@ -150,6 +153,41 @@ def _open_dropin_dir(config_home: str, *, create: bool = False) -> int | None:
             os.close(wp_fd)
         if cfg_fd is not None:
             os.close(cfg_fd)
+
+
+@contextlib.contextmanager
+def _camera_kill_lock(config_home: str):
+    """Serialize policy mutations and WirePlumber restarts across helper processes."""
+    cfg_fd = _open_dir_nofollow(config_home, create=True)
+    assert cfg_fd is not None
+    lock_flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+    if hasattr(os, "O_CLOEXEC"):
+        lock_flags |= os.O_CLOEXEC
+    try:
+        try:
+            lock_fd = os.open(LOCK_FILENAME, lock_flags, 0o600, dir_fd=cfg_fd)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise KillSwitchError("symlink_refused", f"Refusing symlink lock file: {LOCK_FILENAME}") from exc
+            raise KillSwitchError(
+                "io_error", f"Could not open lock file {LOCK_FILENAME}: {exc.strerror or exc}"
+            ) from exc
+    finally:
+        os.close(cfg_fd)
+    try:
+        st = os.fstat(lock_fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise KillSwitchError("not_regular_file", f"Refusing non-regular lock file: {LOCK_FILENAME}")
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        os.close(lock_fd)
 
 
 def _inspect_config_file(dir_fd: int) -> tuple[bool, bool]:
@@ -538,21 +576,27 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     config_home, config_path = resolve_config_path()
-    try:
+
+    def _dispatch() -> dict[str, object]:
         if args.command == "status":
-            result = cmd_status(config_home, config_path)
-        elif args.command == "enable":
-            result = cmd_enable(config_home, config_path, no_restart=bool(args.no_restart), dry_run=bool(args.dry_run))
-        elif args.command == "disable":
-            result = cmd_disable(config_home, config_path, no_restart=bool(args.no_restart), dry_run=bool(args.dry_run))
-        elif args.command == "toggle":
+            return cmd_status(config_home, config_path)
+        if args.command == "enable":
+            return cmd_enable(config_home, config_path, no_restart=bool(args.no_restart), dry_run=bool(args.dry_run))
+        if args.command == "disable":
+            return cmd_disable(config_home, config_path, no_restart=bool(args.no_restart), dry_run=bool(args.dry_run))
+        if args.command == "toggle":
             current = cmd_status(config_home, config_path)
             if current["cameraKilled"]:
-                result = cmd_disable(config_home, config_path, no_restart=bool(args.no_restart), dry_run=bool(args.dry_run))
-            else:
-                result = cmd_enable(config_home, config_path, no_restart=bool(args.no_restart), dry_run=bool(args.dry_run))
+                return cmd_disable(config_home, config_path, no_restart=bool(args.no_restart), dry_run=bool(args.dry_run))
+            return cmd_enable(config_home, config_path, no_restart=bool(args.no_restart), dry_run=bool(args.dry_run))
+        raise KillSwitchError("unknown_command", f"Unsupported command: {args.command}")
+
+    try:
+        if args.command == "status" or bool(args.dry_run):
+            result = _dispatch()
         else:
-            raise KillSwitchError("unknown_command", f"Unsupported command: {args.command}")
+            with _camera_kill_lock(config_home):
+                result = _dispatch()
     except KillSwitchError as exc:
         _emit_json({"status": "error", "code": exc.code, "message": exc.message, "configPath": config_path})
         return 1

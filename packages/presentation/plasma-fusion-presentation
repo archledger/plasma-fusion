@@ -1343,8 +1343,14 @@ def cmd_update_apps(args, state_path, bridge):
             "Could not save excluded apps configuration.",
             exit_code=1,
         )
-    if state and state.get("active") and bridge.probe_kwin_script_loaded():
-        bridge.kwin_reconfigure()
+    if state and state.get("active"):
+        applied = state.get("applied") if isinstance(state.get("applied"), dict) else {}
+        if "pendingExcludedApps" in applied:
+            applied.pop("pendingExcludedApps", None)
+            state["applied"] = applied
+            save_state_atomic(state_path, state)
+        if bridge.probe_kwin_script_loaded():
+            bridge.kwin_reconfigure()
     return _build_status_payload("update-apps", state, bridge)
 
 

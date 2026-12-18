@@ -209,5 +209,24 @@ restore_custom "$snap_b" >"$BASE/restore-cam-unmanaged.txt" 2>&1
 check "d: real restore preserves unmanaged wireplumber file" grep -Fxq '# user custom rule' "$cam_pol"
 rm -f -- "$cam_pol"
 
+# Failing presentation exit must abort restore before deleting snapshot state or helpers.
+mkdir -p "$D/.local/libexec/plasma-fusion"
+cat >"$D/.local/libexec/plasma-fusion/plasma-fusion-presentation" <<'EOF'
+#!/bin/sh
+echo '{"active":true,"error":"restore_failed"}'
+exit 1
+EOF
+chmod +x "$D/.local/libexec/plasma-fusion/plasma-fusion-presentation"
+pres_state="$xdg/plasmafusion-presentation-state.json"
+printf '{"v":1,"active":true}\n' >"$pres_state"
+set +e
+restore_custom "$snap_b" >"$BASE/restore-pres-fail.txt" 2>&1
+rc_pres_fail=$?
+set -e
+check "d: failing presentation exit aborts restore non-zero" [ "$rc_pres_fail" -ne 0 ]
+check "d: failing presentation exit preserves state snapshot for retry" test -f "$pres_state"
+check "d: failing presentation exit preserves local helper binary" test -x "$D/.local/libexec/plasma-fusion/plasma-fusion-presentation"
+rm -f -- "$pres_state" "$D/.local/libexec/plasma-fusion/plasma-fusion-presentation"
+
 echo "== $passed passed, $failed failed"
 [ "$failed" = 0 ]
