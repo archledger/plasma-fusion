@@ -123,7 +123,7 @@ def main():
              "fusionDecoration": False,
              "errorText": "", "infoText": "",
              "snapTrigger": 0, "keepAboveBorder": True, "activeWindowBorder": False,
-             "tilingGap": 8, "tilingMasterFraction": 55, "tilingSmartGaps": False,
+             "tilingGap": 8, "tilingMasterFraction": 50, "tilingSmartGaps": False,
              "tilingDefaultLayout": "floating", "tilingAutoFloatApps": "",
              "tilingShortcutPreset": 0, "dynamicTilingAvailable": True, "tilingShortcutNote": "",
              "glass": 0, "highContrast": False, "reduceMotion": False, "magnifiedSize": 62, "dockSize": 1,

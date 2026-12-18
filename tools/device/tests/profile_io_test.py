@@ -3264,21 +3264,21 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         s = defaults_doc["settings"]
         self.assertIs(s["activeWindowBorder"], False)
         self.assertEqual(s["tilingGap"], 8)
-        self.assertEqual(s["tilingMasterFraction"], 55)
+        self.assertEqual(s["tilingMasterFraction"], 50)
         self.assertIs(s["tilingSmartGaps"], False)
         self.assertEqual(s["tilingDefaultLayout"], "floating")
         self.assertEqual(s["tilingAutoFloatApps"], "")
         self.assertEqual(defaults_doc["desktopLayouts"], {})
 
-        # Configure non-default values, desktopLayouts, and P1 shortcuts.
+        # Configure non-default values (including extended main.xml bounds 48 px and 0.25), desktopLayouts, and P1 shortcuts.
         cfg = self.env["XDG_CONFIG_HOME"]
         with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
             f.write("[Decoration]\nActiveWindowBorder=true\n")
         with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
             f.write(
                 "[Script-plasmafusion-placement]\n"
-                "StackGap=14\n"
-                "MasterFraction=0.65\n"
+                "StackGap=48\n"
+                "MasterFraction=0.25\n"
                 "SmartGaps=true\n"
                 "DefaultWorkspaceLayout=dwindle\n"
                 "AutoFloatApps=kcalc, , org.kde.spectacle, KCalc\n"
@@ -3303,8 +3303,8 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         with open(exported, encoding="utf-8") as f:
             doc = json.load(f)
         self.assertIs(doc["settings"]["activeWindowBorder"], True)
-        self.assertEqual(doc["settings"]["tilingGap"], 14)
-        self.assertEqual(doc["settings"]["tilingMasterFraction"], 65)
+        self.assertEqual(doc["settings"]["tilingGap"], 48)
+        self.assertEqual(doc["settings"]["tilingMasterFraction"], 25)
         self.assertIs(doc["settings"]["tilingSmartGaps"], True)
         self.assertEqual(doc["settings"]["tilingDefaultLayout"], "dwindle")
         self.assertEqual(doc["settings"]["tilingAutoFloatApps"], "kcalc, org.kde.spectacle")
@@ -3339,8 +3339,8 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
             self.assertIn("ActiveWindowBorder=true", f.read())
         with open(os.path.join(dst_cfg, "kwinrc"), encoding="utf-8") as f:
             kwin_text = f.read()
-        self.assertIn("StackGap=14", kwin_text)
-        self.assertIn("MasterFraction=0.65", kwin_text)
+        self.assertIn("StackGap=48", kwin_text)
+        self.assertIn("MasterFraction=0.25", kwin_text)
         self.assertIn("SmartGaps=true", kwin_text)
         self.assertIn("DefaultWorkspaceLayout=dwindle", kwin_text)
         self.assertIn("AutoFloatApps=kcalc, org.kde.spectacle", kwin_text)
@@ -3360,8 +3360,8 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
                 "version": 2,
                 "settings": {
                     "activeWindowBorder": "yes",
-                    "tilingGap": 99,
-                    "tilingMasterFraction": 20,
+                    "tilingGap": 49,
+                    "tilingMasterFraction": 24,
                     "tilingSmartGaps": 1,
                     "tilingDefaultLayout": "spiral",
                     "tilingAutoFloatApps": "bad\n[Evil]",
@@ -3372,7 +3372,7 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         self.assertIn("6 ignored", r_bad.stdout.decode("utf-8"))
         with open(os.path.join(dst_cfg, "kwinrc"), encoding="utf-8") as f:
             kwin_after = f.read()
-        self.assertIn("StackGap=14", kwin_after)
+        self.assertIn("StackGap=48", kwin_after)
         self.assertIn("AutoFloatApps=kcalc, org.kde.spectacle", kwin_after)
 
         # Backward compatibility: v2 profile without any of these fields leaves them untouched.

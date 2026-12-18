@@ -233,17 +233,20 @@ mkdir -p "$XDG_CONFIG_HOME"
 session tiling-tuning "$work/kga-empty.json" \
   "get activeWindowBorder" "get tilingGap" "get tilingMasterFraction" \
   "get tilingSmartGaps" "get tilingDefaultLayout" "get tilingAutoFloatApps" \
-  "set tilingGap 99" "set tilingMasterFraction 20" "set tilingDefaultLayout spiral" \
-  "set activeWindowBorder true" "set tilingGap 16" "set tilingMasterFraction 65" \
+  "set tilingGap 49" "set tilingMasterFraction 24" "set tilingDefaultLayout spiral" \
+  "set activeWindowBorder true" "set tilingGap 48" "set tilingMasterFraction 25" \
   "set tilingSmartGaps true" "set tilingDefaultLayout dwindle" \
   "set tilingAutoFloatApps kcalc, , org.kde.spectacle, KCalc" \
   save \
   "get activeWindowBorder" "get tilingGap" "get tilingMasterFraction" \
   "get tilingSmartGaps" "get tilingDefaultLayout" "get tilingAutoFloatApps"
+check "tiling tuning: initial clean defaults match main.xml (StackGap=8, MasterFraction=50)" bash -c '
+  [ "$(sed -n "s/^kcmctl: tilingGap=//p" "$0" | head -1)" = 8 ] &&
+  [ "$(sed -n "s/^kcmctl: tilingMasterFraction=//p" "$0" | head -1)" = 50 ]' "$work/tiling-tuning.log"
 check "tiling tuning: writes plasmafusionrc ActiveWindowBorder and kwinrc [Script-plasmafusion-placement]" bash -c '
   [ "$(kreadconfig6 --file plasmafusionrc --group Decoration --key ActiveWindowBorder)" = true ] &&
-  [ "$(kreadconfig6 --file kwinrc --group Script-plasmafusion-placement --key StackGap)" = 16 ] &&
-  [ "$(kreadconfig6 --file kwinrc --group Script-plasmafusion-placement --key MasterFraction)" = 0.65 ] &&
+  [ "$(kreadconfig6 --file kwinrc --group Script-plasmafusion-placement --key StackGap)" = 48 ] &&
+  [ "$(kreadconfig6 --file kwinrc --group Script-plasmafusion-placement --key MasterFraction)" = 0.25 ] &&
   [ "$(kreadconfig6 --file kwinrc --group Script-plasmafusion-placement --key SmartGaps)" = true ] &&
   [ "$(kreadconfig6 --file kwinrc --group Script-plasmafusion-placement --key DefaultWorkspaceLayout)" = dwindle ] &&
   [ "$(kreadconfig6 --file kwinrc --group Script-plasmafusion-placement --key AutoFloatApps)" = "kcalc, org.kde.spectacle" ]'
@@ -252,22 +255,22 @@ check "  AutoFloatApps normalized on save without leaving dirty state" \
   test "$(val tiling-tuning tilingAutoFloatApps)" = "kcalc, org.kde.spectacle"
 
 session tiling-reload "$work/kga-empty.json" \
-  "sh plasma-fusion-config-write --file kwinrc --group Script-plasmafusion-placement --key StackGap 24" \
-  "sh plasma-fusion-config-write --file kwinrc --group Script-plasmafusion-placement --key MasterFraction 0.45" \
+  "sh plasma-fusion-config-write --file kwinrc --group Script-plasmafusion-placement --key StackGap 40" \
+  "sh plasma-fusion-config-write --file kwinrc --group Script-plasmafusion-placement --key MasterFraction 0.30" \
   "sh plasma-fusion-config-write --file kwinrc --group Script-plasmafusion-placement --key DefaultWorkspaceLayout master-stack" \
   "wait 900" \
   "get tilingGap" "get tilingMasterFraction" "get tilingDefaultLayout" \
   defaults \
   "get activeWindowBorder" "get tilingGap" "get tilingMasterFraction" \
   "get tilingSmartGaps" "get tilingDefaultLayout" "get tilingAutoFloatApps"
-check "tiling tuning: watched kwinrc reload picks up StackGap=24, MasterFraction=0.45, master-stack" bash -c '
-  grep -q "^kcmctl: tilingGap=24$" "$0" &&
-  grep -q "^kcmctl: tilingMasterFraction=45$" "$0" &&
+check "tiling tuning: watched kwinrc reload picks up StackGap=40, MasterFraction=0.30, master-stack" bash -c '
+  grep -q "^kcmctl: tilingGap=40$" "$0" &&
+  grep -q "^kcmctl: tilingMasterFraction=30$" "$0" &&
   grep -q "^kcmctl: tilingDefaultLayout=master-stack$" "$0"' "$work/tiling-reload.log"
 check "  defaults resets tiling tuning and ActiveWindowBorder cleanly" bash -c '
   [ "$(sed -n "s/^kcmctl: activeWindowBorder=//p" "$0" | tail -1)" = false ] &&
   [ "$(sed -n "s/^kcmctl: tilingGap=//p" "$0" | tail -1)" = 8 ] &&
-  [ "$(sed -n "s/^kcmctl: tilingMasterFraction=//p" "$0" | tail -1)" = 55 ] &&
+  [ "$(sed -n "s/^kcmctl: tilingMasterFraction=//p" "$0" | tail -1)" = 50 ] &&
   [ "$(sed -n "s/^kcmctl: tilingSmartGaps=//p" "$0" | tail -1)" = false ] &&
   [ "$(sed -n "s/^kcmctl: tilingDefaultLayout=//p" "$0" | tail -1)" = floating ] &&
   [ -z "$(sed -n "s/^kcmctl: tilingAutoFloatApps=//p" "$0" | tail -1)" ]' "$work/tiling-reload.log"

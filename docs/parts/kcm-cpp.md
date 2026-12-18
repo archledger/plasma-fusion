@@ -116,8 +116,8 @@ control is `ChoiceRow`, an action row `ActionRow`). The keys are the plan's regi
 | Windows | Snap layouts on maximize: Hold / Hover | plasmafusionrc `[Decoration] SnapLayoutsOnHover` `false` / `true`, always written (the installed decoration 1.0-2 reads a missing key as hover; 1.0-3 defaults to hold, owner decision 4), then KWin reconfigure. The note under it gives the caveat of Hover (a click on maximize only closes an open picker) and says when the Plasma Fusion title bars are not in use |
 | | Highlight Always-on-Top windows | `plasmafusionrc [Decoration] KeepAboveBorder` (`true` default / `false`, written with `KConfig::Notify`), then KWin reconfigure. Controls the Plasma Fusion decoration's outer focus highlight border on non-maximized Always-on-Top windows (exported and imported as `keepAboveBorder` in both the KCM settings file and `plasma-fusion export` / `import`) |
 | Tiling | Default workspace layout: Floating / Master/Stack / Dwindle | `kwinrc [Script-plasmafusion-placement] DefaultWorkspaceLayout` (`floating` default / `master-stack` / `dwindle`), then KWin reconfigure (refits live via the placement script's `Options.configChanged` listener). Exported and imported as `tilingDefaultLayout` |
-| | Inner gap (0–32 px, default 8) | `kwinrc [Script-plasmafusion-placement] StackGap` (`0`–`32`, default `8`), then KWin reconfigure. Exported and imported as `tilingGap` |
-| | Master width (35%–75%, default 55%) | `kwinrc [Script-plasmafusion-placement] MasterFraction` (`0.35`–`0.75`, default `0.55`; displayed and exported/imported as integer percent `35`–`75` via `tilingMasterFraction`), then KWin reconfigure |
+| | Inner gap (0–48 px, default 8) | `kwinrc [Script-plasmafusion-placement] StackGap` (`0`–`48`, default `8`), then KWin reconfigure. Exported and imported as `tilingGap` |
+| | Master width (25%–75%, default 50%) | `kwinrc [Script-plasmafusion-placement] MasterFraction` (`0.25`–`0.75`, default `0.50`; displayed and exported/imported as integer percent `25`–`75` via `tilingMasterFraction`), then KWin reconfigure |
 | | Smart gaps | `kwinrc [Script-plasmafusion-placement] SmartGaps` (`false` default / `true`; removes tiling gaps when only a single tiled window is open on a desktop), then KWin reconfigure. Exported and imported as `tilingSmartGaps` |
 | | Active window accent border | `plasmafusionrc [Decoration] ActiveWindowBorder` (`false` default / `true`, written with `KConfig::Notify`), then KWin reconfigure. Controls the Plasma Fusion decoration's optional 2 px accent outline on the active non-maximized window (`KeepAboveBorder` keeps precedence when both apply). Exported and imported as `activeWindowBorder` |
 | | Auto-float apps | `kwinrc [Script-plasmafusion-placement] AutoFloatApps` (comma-separated window classes or app IDs kept floating on tiled desktops; trimmed and deduplicated case-insensitively on save, key removed when empty), then KWin reconfigure. Exported and imported as `tilingAutoFloatApps` |
@@ -253,7 +253,7 @@ kwinrc, plasmafusionrc and the shell layout from a fusion-config.sh backup.
   identical). Reset reads everything again; Defaults = Dark, Blue (scheme accent), Right · glyphs,
   the Plasma Fusion decoration when it is installed, magnify on, global menu on, hot corner off;
   1.0.0-4: snap layouts on hold, Highlight Always-on-Top windows on, Active window accent border off,
-  default workspace layout Floating, inner gap 8 px, master width 55 %, smart gaps off, auto-float
+  default workspace layout Floating, inner gap 8 px, master width 50 %, smart gaps off, auto-float
   apps empty, dynamic tiling shortcuts Off, Glass Full, high contrast off, reduce motion off, 62 px, solid top
   bar next to windows, a top bar on every screen, desktop icons on at Medium, file drag Ask,
   lighter at 10 % on, tablet mode Automatic, apps full screen, dock hides over apps, keyboard in

@@ -46,8 +46,8 @@ class QProcess;
                       focus highlight border around non-maximized Always-on-Top windows.
       Active border   plasmafusionrc [Decoration] ActiveWindowBorder (default false): draws a subtle
                       2 px accent highlight border around the active non-maximized window.
-      Tiling          kwinrc [Script-plasmafusion-placement] StackGap (0..32 px, default 8),
-                      MasterFraction (0.35..0.75, default 0.55; exposed as 35..75 %),
+      Tiling          kwinrc [Script-plasmafusion-placement] StackGap (0..48 px, default 8),
+                      MasterFraction (0.25..0.75, default 0.50; exposed as 25..75 %),
                       SmartGaps (bool, default false), DefaultWorkspaceLayout ("floating",
                       "master-stack", or "dwindle"), and AutoFloatApps (comma-separated app IDs or
                       window classes kept floating on tiled desktops), followed by KWin reconfigure.
@@ -501,7 +501,7 @@ private:
         bool keepAboveBorder = true;
         bool activeWindowBorder = false;
         int tilingGap = 8;
-        int tilingMasterFraction = 55;
+        int tilingMasterFraction = 50;
         bool tilingSmartGaps = false;
         QString tilingDefaultLayout = QStringLiteral("floating");
         QString tilingAutoFloatApps;

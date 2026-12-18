@@ -537,8 +537,8 @@ cat >"$work/v2-bad-tiling-vals.json" <<'JSON'
   "version": 2,
   "settings": {
     "activeWindowBorder": "yes",
-    "tilingGap": 99,
-    "tilingMasterFraction": 20,
+    "tilingGap": 49,
+    "tilingMasterFraction": 24,
     "tilingSmartGaps": 1,
     "tilingDefaultLayout": "spiral",
     "tilingAutoFloatApps": "bad\n[Group]"
@@ -551,7 +551,7 @@ check "v2 import ignores invalid tiling tuning values and reports count" bash -c
   grep -q "6 settings in the file have values this version does not take" "$0" &&
   grep -q "^kcmctl: activeWindowBorder=false$" "$0" &&
   grep -q "^kcmctl: tilingGap=8$" "$0" &&
-  grep -q "^kcmctl: tilingMasterFraction=55$" "$0" &&
+  grep -q "^kcmctl: tilingMasterFraction=50$" "$0" &&
   grep -q "^kcmctl: tilingSmartGaps=false$" "$0" &&
   grep -q "^kcmctl: tilingDefaultLayout=floating$" "$0" &&
   grep -q "^kcmctl: tilingAutoFloatApps=$" "$0"' "$work/v2-bad-tiling.log"

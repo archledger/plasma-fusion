@@ -134,8 +134,8 @@ write_config() {
   entry GestureSwipeLeft3 windows snaplayouts quicksettings
   entry GesturePinchIn4 launcher notifications desktop
   group 'Script-plasmafusion-placement'
-  entry StackGap 0 8 16 32 -5 999
-  entry MasterFraction 0.35 0.5 0.55 0.75 1.5 -1 nan 1e308
+  entry StackGap 0 8 16 48 -5 999
+  entry MasterFraction 0.25 0.5 0.75 1.5 -1 nan 1e308
   entry SmartGaps true false
   entry DefaultWorkspaceLayout floating master-stack dwindle spiral ''
   entry AutoFloatApps '' kcalc 'kcalc, org.kde.spectacle'
@@ -214,8 +214,8 @@ write_settings_file() {
   json_value 0 4 8 9; gesture=$REPLY
   json_value true false; row=$REPLY
   json_value 355 356 440 560 561; qsw=$REPLY
-  json_value -1 0 8 16 32 33; tgap=$REPLY
-  json_value 34 35 55 75 76; tmf=$REPLY
+  json_value -1 0 8 16 48 49; tgap=$REPLY
+  json_value 24 25 50 75 76; tmf=$REPLY
   json_value true false; tsg=$REPLY
   json_value '"floating"' '"master-stack"' '"dwindle"' '"spiral"'; tdl=$REPLY
   json_value '""' '"kcalc, org.kde.spectacle"' '"bad\n[Group]"'; taf=$REPLY
@@ -303,10 +303,10 @@ write_commands() {
 }
 
 # The range of every integer property (kcm.h).
-declare -A low=([style]=-1 [accentMode]=0 [buttonStyle]=0 [snapTrigger]=0 [tilingGap]=0 [tilingMasterFraction]=35 [tilingShortcutPreset]=0 [glass]=0 [magnifiedSize]=48 [dockSize]=0 [dockPosition]=0 [iconSize]=0
+declare -A low=([style]=-1 [accentMode]=0 [buttonStyle]=0 [snapTrigger]=0 [tilingGap]=0 [tilingMasterFraction]=25 [tilingShortcutPreset]=0 [glass]=0 [magnifiedSize]=48 [dockSize]=0 [dockPosition]=0 [iconSize]=0
   [dndBehavior]=0 [tabletMode]=0 [tabletApps]=0 [tabletDock]=0 [keyboardPolicy]=0 [quickSettingsWidth]=356
   [gestureSwipeUp]=0 [gestureSwipeDown]=0 [gestureSwipeLeft]=0 [gestureSwipeRight]=0 [gesturePinchIn]=0 [gesturePinchOut]=0)
-declare -A high=([style]=2 [accentMode]=2 [buttonStyle]=2 [snapTrigger]=1 [tilingGap]=32 [tilingMasterFraction]=75 [tilingShortcutPreset]=2 [glass]=2 [magnifiedSize]=72 [dockSize]=2 [dockPosition]=2 [iconSize]=6
+declare -A high=([style]=2 [accentMode]=2 [buttonStyle]=2 [snapTrigger]=1 [tilingGap]=48 [tilingMasterFraction]=75 [tilingShortcutPreset]=2 [glass]=2 [magnifiedSize]=72 [dockSize]=2 [dockPosition]=2 [iconSize]=6
   [dndBehavior]=1 [tabletMode]=2 [tabletApps]=1 [tabletDock]=1 [keyboardPolicy]=2 [quickSettingsWidth]=560
   [gestureSwipeUp]=8 [gestureSwipeDown]=8 [gestureSwipeLeft]=8 [gestureSwipeRight]=8 [gesturePinchIn]=8 [gesturePinchOut]=8)
 

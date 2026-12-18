@@ -467,9 +467,9 @@ KCM.SimpleKCM {
                         Layout.minimumWidth: 0
                         pal: fusionPalette
                         title: i18nc("@label:spinbox", "Inner gap")
-                        subtitle: i18nc("@info", "Space between tiled windows (0–32 px)")
+                        subtitle: i18nc("@info", "Space between tiled windows (0–48 px)")
                         from: 0
-                        to: 32
+                        to: 48
                         stepSize: 1
                         value: kcm.tilingGap
                         suffix: i18nc("@label unit", " px")
@@ -482,8 +482,8 @@ KCM.SimpleKCM {
                         Layout.minimumWidth: 0
                         pal: fusionPalette
                         title: i18nc("@label:spinbox", "Master width")
-                        subtitle: i18nc("@info", "Width share of the master column in Master/Stack (35–75%)")
-                        from: 35
+                        subtitle: i18nc("@info", "Width share of the master column in Master/Stack (25–75%)")
+                        from: 25
                         to: 75
                         stepSize: 5
                         value: kcm.tilingMasterFraction
