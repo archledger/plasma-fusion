@@ -19,6 +19,8 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QMenu>
+#include <QMetaEnum>
+#include <QMetaProperty>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
@@ -216,6 +218,171 @@ bool isSelectorIdentChar(QChar ch)
     return ch.isLetterOrNumber() || ch == QLatin1Char('_') || ch == QLatin1Char('-');
 }
 
+bool containsWhitespaceWord(QStringView text, QStringView target)
+{
+    if (target.isEmpty()) {
+        return false;
+    }
+    qsizetype pos = 0;
+    const qsizetype len = text.size();
+    while (pos < len) {
+        while (pos < len && text.at(pos).isSpace()) {
+            ++pos;
+        }
+        const qsizetype start = pos;
+        while (pos < len && !text.at(pos).isSpace()) {
+            ++pos;
+        }
+        if (pos > start && text.sliced(start, pos - start) == target) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool widgetMatchesAttributeExpr(const QWidget *widget, QStringView rawAttr)
+{
+    if (!widget) {
+        return false;
+    }
+    const QStringView expr = rawAttr.trimmed();
+    if (expr.isEmpty()) {
+        return false;
+    }
+
+    qsizetype pos = 0;
+    const qsizetype len = expr.size();
+    while (pos < len && isSelectorIdentChar(expr.at(pos))) {
+        ++pos;
+    }
+    if (pos == 0) {
+        return false;
+    }
+    const QByteArray propName = expr.sliced(0, pos).toUtf8();
+    while (pos < len && expr.at(pos).isSpace()) {
+        ++pos;
+    }
+
+    const QVariant val = widget->property(propName.constData());
+    if (!val.isValid()) {
+        return false;
+    }
+    if (pos >= len) {
+        return true;
+    }
+
+    enum class AttrOp {
+        Equal,
+        Includes,
+        DashMatch
+    };
+    AttrOp op = AttrOp::Equal;
+    if (expr.at(pos) == QLatin1Char('=')) {
+        op = AttrOp::Equal;
+        ++pos;
+    } else if (expr.at(pos) == QLatin1Char('~') && pos + 1 < len && expr.at(pos + 1) == QLatin1Char('=')) {
+        op = AttrOp::Includes;
+        pos += 2;
+    } else if (expr.at(pos) == QLatin1Char('|') && pos + 1 < len && expr.at(pos + 1) == QLatin1Char('=')) {
+        op = AttrOp::DashMatch;
+        pos += 2;
+    } else {
+        return false;
+    }
+
+    while (pos < len && expr.at(pos).isSpace()) {
+        ++pos;
+    }
+    if (pos >= len) {
+        return false;
+    }
+
+    QString expected;
+    if (expr.at(pos) == QLatin1Char('"') || expr.at(pos) == QLatin1Char('\'')) {
+        const QChar quote = expr.at(pos++);
+        bool closed = false;
+        while (pos < len) {
+            const QChar ch = expr.at(pos++);
+            if (ch == QLatin1Char('\\') && pos < len) {
+                expected.append(expr.at(pos++));
+                continue;
+            }
+            if (ch == quote) {
+                closed = true;
+                break;
+            }
+            expected.append(ch);
+        }
+        if (!closed || !expr.sliced(pos).trimmed().isEmpty()) {
+            return false;
+        }
+    } else {
+        expected = expr.sliced(pos).trimmed().toString();
+    }
+
+    if (val.metaType().id() == QMetaType::QStringList) {
+        const QStringList list = val.toStringList();
+        if (op == AttrOp::Includes) {
+            return !expected.isEmpty() && list.contains(expected);
+        }
+        const QString joined = list.join(QLatin1Char(' '));
+        if (op == AttrOp::Equal) {
+            return joined == expected;
+        }
+        return joined == expected || (joined.size() > expected.size() && joined.startsWith(expected) && joined.at(expected.size()) == QLatin1Char('-'));
+    }
+
+    QStringList candidates;
+    if (const QMetaObject *mo = widget->metaObject()) {
+        const int propIdx = mo->indexOfProperty(propName.constData());
+        if (propIdx >= 0 && mo->property(propIdx).isEnumType()) {
+            const QMetaEnum me = mo->property(propIdx).enumerator();
+            const QByteArray key = me.isFlag() ? me.valueToKeys(val.toInt()) : QByteArray(me.valueToKey(val.toInt()));
+            if (!key.isEmpty()) {
+                candidates.append(QString::fromLatin1(key));
+            }
+        }
+    }
+    const QString strVal = val.toString();
+    if (!strVal.isEmpty() || candidates.isEmpty()) {
+        candidates.append(strVal);
+    }
+
+    for (const QString &actual : candidates) {
+        switch (op) {
+        case AttrOp::Equal:
+            if (actual == expected) {
+                return true;
+            }
+            break;
+        case AttrOp::Includes:
+            if (containsWhitespaceWord(actual, expected)) {
+                return true;
+            }
+            break;
+        case AttrOp::DashMatch:
+            if (actual == expected || (actual.size() > expected.size() && actual.startsWith(expected) && actual.at(expected.size()) == QLatin1Char('-'))) {
+                return true;
+            }
+            break;
+        }
+    }
+    return false;
+}
+
+bool selectorAttributeMatchesPopup(QStringView attrExpr, QStringView typeToken, const QWidget *popup)
+{
+    if (widgetMatchesAttributeExpr(popup, attrExpr)) {
+        return true;
+    }
+    if (PopupHelper::isComboPopupContainer(popup) && (typeToken.isEmpty() || typeToken == QLatin1String("QComboBox"))) {
+        if (const auto *combo = qobject_cast<const QComboBox *>(popup->parentWidget())) {
+            return widgetMatchesAttributeExpr(combo, attrExpr);
+        }
+    }
+    return false;
+}
+
 bool selectorMatchesPopup(QStringView rawSelector, const QWidget *popup)
 {
     const QStringView selector = rawSelector.trimmed();
@@ -292,6 +459,7 @@ bool selectorMatchesPopup(QStringView rawSelector, const QWidget *popup)
     }
 
     QList<QStringView> idTokens;
+    QList<QStringView> attrTokens;
     while (pos < len) {
         const QChar ch = compound.at(pos);
         if (ch == QLatin1Char(':')) {
@@ -311,6 +479,7 @@ bool selectorMatchesPopup(QStringView rawSelector, const QWidget *popup)
         }
         if (ch == QLatin1Char('[')) {
             ++pos;
+            const qsizetype attrStart = pos;
             bool attrSingle = false;
             bool attrDouble = false;
             int depth = 1;
@@ -329,12 +498,16 @@ bool selectorMatchesPopup(QStringView rawSelector, const QWidget *popup)
                 }
                 ++pos;
             }
+            if (depth != 0) {
+                return false;
+            }
+            attrTokens.append(compound.sliced(attrStart, pos - attrStart - 1));
             continue;
         }
         ++pos;
     }
 
-    if (typeToken.isEmpty() && idTokens.isEmpty()) {
+    if (typeToken.isEmpty() && idTokens.isEmpty() && attrTokens.isEmpty()) {
         return false;
     }
     if (!typeToken.isEmpty() && !selectorTypeMatchesPopup(typeToken, popup)) {
@@ -342,6 +515,11 @@ bool selectorMatchesPopup(QStringView rawSelector, const QWidget *popup)
     }
     for (const QStringView id : idTokens) {
         if (!selectorIdMatchesPopup(id, typeToken, popup)) {
+            return false;
+        }
+    }
+    for (const QStringView attr : attrTokens) {
+        if (!selectorAttributeMatchesPopup(attr, typeToken, popup)) {
             return false;
         }
     }

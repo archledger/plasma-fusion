@@ -1213,6 +1213,87 @@ void PopupBlurShadowTest::testQssStyledPopupsBypassPopupHelper()
         unaffectedCombo.hidePopup();
         unaffectedCombo.hide();
 
+        // Attribute-qualified QSS (QMenu[customPopup="true"], ~=, |=, and QComboBox[customCombo="true"])
+        // must bypass only widgets whose properties satisfy every attribute restriction.
+        qApp->setStyleSheet(
+            QStringLiteral("QMenu[customPopup=\"true\"] { background: red; } "
+                           "QMenu[tags~=\"themed\"] { background: red; } "
+                           "QMenu[regionTag|=\"en\"] { background: red; } "
+                           "QComboBox[customCombo=\"true\"] { background: red; }"));
+        QApplication::processEvents();
+
+        QMenu matchingAttrMenu;
+        matchingAttrMenu.setProperty("customPopup", true);
+        matchingAttrMenu.setPalette(darkPal);
+        matchingAttrMenu.addAction(QStringLiteral("Matched"));
+        matchingAttrMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&matchingAttrMenu));
+        QVERIFY(!matchingAttrMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&matchingAttrMenu) == nullptr);
+        matchingAttrMenu.hide();
+
+        QMenu matchingWordAttrMenu;
+        matchingWordAttrMenu.setProperty("tags", QStringLiteral("compact themed"));
+        matchingWordAttrMenu.setPalette(darkPal);
+        matchingWordAttrMenu.addAction(QStringLiteral("Tagged"));
+        matchingWordAttrMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&matchingWordAttrMenu));
+        matchingWordAttrMenu.hide();
+
+        QMenu matchingDashAttrMenu;
+        matchingDashAttrMenu.setProperty("regionTag", QStringLiteral("en-US"));
+        matchingDashAttrMenu.setPalette(darkPal);
+        matchingDashAttrMenu.addAction(QStringLiteral("Locale"));
+        matchingDashAttrMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&matchingDashAttrMenu));
+        matchingDashAttrMenu.hide();
+
+        QMenu unaffectedAttrMenu;
+        unaffectedAttrMenu.setPalette(darkPal);
+        unaffectedAttrMenu.addAction(QStringLiteral("Default"));
+        unaffectedAttrMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&unaffectedAttrMenu));
+        QVERIFY(unaffectedAttrMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&unaffectedAttrMenu) != nullptr);
+        unaffectedAttrMenu.hide();
+
+        QMenu falseAttrMenu;
+        falseAttrMenu.setProperty("customPopup", false);
+        falseAttrMenu.setProperty("tags", QStringLiteral("compact plain"));
+        falseAttrMenu.setProperty("regionTag", QStringLiteral("fr-FR"));
+        falseAttrMenu.setPalette(darkPal);
+        falseAttrMenu.addAction(QStringLiteral("FalseProp"));
+        falseAttrMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&falseAttrMenu));
+        QVERIFY(falseAttrMenu.testAttribute(Qt::WA_TranslucentBackground));
+        falseAttrMenu.hide();
+
+        QComboBox matchingAttrCombo;
+        matchingAttrCombo.setProperty("customCombo", true);
+        matchingAttrCombo.setPalette(darkPal);
+        matchingAttrCombo.addItem(QStringLiteral("A"));
+        matchingAttrCombo.show();
+        matchingAttrCombo.showPopup();
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(matchingAttrCombo.view()->window()));
+        matchingAttrCombo.hidePopup();
+        matchingAttrCombo.hide();
+
+        QComboBox unaffectedAttrCombo;
+        unaffectedAttrCombo.setPalette(darkPal);
+        unaffectedAttrCombo.addItem(QStringLiteral("A"));
+        unaffectedAttrCombo.show();
+        unaffectedAttrCombo.showPopup();
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(unaffectedAttrCombo.view()->window()));
+        unaffectedAttrCombo.hidePopup();
+        unaffectedAttrCombo.hide();
+
         qApp->setStyleSheet(QString());
         QApplication::processEvents();
     }
