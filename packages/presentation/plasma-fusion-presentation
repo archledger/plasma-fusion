@@ -621,7 +621,7 @@ class SessionBridge:
             return False
         return True
 
-    def create_presentation_desktop(self, prior_count, prior_ids):
+    def create_presentation_desktop(self, prior_count, prior_ids, *, on_created=None):
         res = self.busctl(
             "call",
             "org.kde.KWin",
@@ -649,6 +649,8 @@ class SessionBridge:
                     created_id = str(entry[1])
                     break
         if created_id:
+            if on_created is not None:
+                on_created(created_id)
             self.set_current_desktop(created_id)
         return created_id
 
@@ -775,6 +777,16 @@ def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_i
 
     applied = state.get("applied", {}) if isinstance(state, dict) else {}
     warnings = list(bridge.warnings)
+    persisted_failed = [
+        str(s) for s in (applied.get("failedEnterSteps") or []) if isinstance(s, str) and s
+    ]
+    if active and persisted_failed:
+        failed_msg = (
+            f"Presentation subsystem(s) did not apply cleanly ({', '.join(persisted_failed)}); "
+            "re-enter or exit to recover."
+        )
+        if failed_msg not in warnings:
+            warnings.append(failed_msg)
     if active and applied.get("excludeApps") and not kwin_script_loaded:
         not_loaded_msg = (
             f"Presentation mode is active, but KWin script {KWIN_SCRIPT_NAME} is not loaded; "
@@ -810,6 +822,9 @@ def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_i
         "virtualScreen": vs_info,
         "warnings": warnings,
     }
+    if active and persisted_failed:
+        payload["partial"] = True
+        payload["failedEnterSteps"] = persisted_failed
     if planned is not None:
         payload["plannedActions"] = planned
     return payload
@@ -931,6 +946,25 @@ def cmd_enter(args, state_path, bridge):
                     bridge.warnings.append(f"KWin script {KWIN_SCRIPT_NAME} did not load after reconfigure")
                 if not (ok_act and ok_plug and ok_rec and loaded) and "excludeApps" not in still_failed:
                     still_failed.append("excludeApps")
+            elif step == "virtualDesktop" and applied.get("virtualDesktop"):
+                if not applied.get("createdDesktopId"):
+                    _, cur_count, cur_desktops = bridge.probe_virtual_desktops()
+                    cur_ids = {
+                        str(entry[1]) for entry in cur_desktops if isinstance(entry, list) and len(entry) >= 2
+                    }
+
+                    def _checkpoint_retry_desktop(uid):
+                        applied["createdDesktopId"] = uid
+                        save_state_atomic(state_path, state)
+
+                    created_id = bridge.create_presentation_desktop(
+                        cur_count, cur_ids, on_created=_checkpoint_retry_desktop
+                    )
+                    if not created_id and "virtualDesktop" not in still_failed:
+                        still_failed.append("virtualDesktop")
+            elif step not in ("dnd", "hideIcons", "excludeApps", "virtualDesktop"):
+                if step not in still_failed:
+                    still_failed.append(step)
         if pending_retry or still_failed:
             applied["failedEnterSteps"] = still_failed
             save_state_atomic(state_path, state)
@@ -1054,8 +1088,16 @@ def cmd_enter(args, state_path, bridge):
             failed_enter.append("excludeApps")
 
     # 6. Subsystem 4: Temporary clean "Presentation" virtual desktop.
+    # Checkpoint the created desktop ID to disk BEFORE switching desktops so an interruption
+    # during set_current_desktop still leaves the temporary desktop removable on exit.
     if options["virtualDesktop"]:
-        created_id = bridge.create_presentation_desktop(prev_desktop_count, prev_desktop_ids)
+        def _checkpoint_created_desktop(uid):
+            state["applied"]["createdDesktopId"] = uid
+            save_state_atomic(state_path, state)
+
+        created_id = bridge.create_presentation_desktop(
+            prev_desktop_count, prev_desktop_ids, on_created=_checkpoint_created_desktop
+        )
         state["applied"]["createdDesktopId"] = created_id
         if created_id:
             save_state_atomic(state_path, state)

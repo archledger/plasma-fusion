@@ -1846,15 +1846,11 @@ Item {
         if (!s || !backend.execService) {
             return;
         }
-        if (!s.statusLoaded) {
-            s.refreshCameraStatus();
-            return;
-        }
         if (s.cameraBusy) {
             return;
         }
         _pendingKillSwitchToggles -= 1;
-        s.toggleKillSwitch();
+        s.refreshAndToggleKillSwitch();
     }
     function toggleKillSwitch(): bool {
         if (execLoader.status === Loader.Error || precallLoader.status === Loader.Error) {
@@ -1862,16 +1858,11 @@ Item {
         }
         const s = precallLoader.item;
         if (s && backend.execService) {
-            if (!s.statusLoaded) {
-                _pendingKillSwitchToggles += 1;
-                s.refreshCameraStatus();
-                return true;
-            }
             if (s.cameraBusy) {
                 _pendingKillSwitchToggles += 1;
                 return true;
             }
-            return s.toggleKillSwitch();
+            return s.refreshAndToggleKillSwitch();
         }
         if ((precallLoader.active && precallLoader.status !== Loader.Error)
                 || (execLoader.active && execLoader.status !== Loader.Error)) {

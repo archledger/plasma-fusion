@@ -346,10 +346,7 @@ Item {
         return started;
     }
 
-    function setCameraKilled(killed: bool): bool {
-        if (!life.alive || cameraBusy) {
-            return false;
-        }
+    function _dispatchCameraKill(killed: bool): bool {
         const cmd = helperCommandOverride.length > 0
             ? helperCommandOverride
             : (killed ? PreCall.enableCommand() : PreCall.disableCommand());
@@ -396,6 +393,13 @@ Item {
             return false;
         }
         return true;
+    }
+
+    function setCameraKilled(killed: bool): bool {
+        if (!life.alive || cameraBusy) {
+            return false;
+        }
+        return _dispatchCameraKill(killed);
     }
 
     function toggleCameraKill(): bool {
@@ -492,6 +496,56 @@ Item {
 
     function toggleKillSwitch(): bool {
         return setKillSwitch(PreCall.nextKillSwitchTarget(micMuted, cameraKilled));
+    }
+
+    // Authoritative global toggle: probes live on-disk camera kill-switch status first so
+    // multi-bar widgets and external CLI invocations never toggle against stale cached state.
+    function refreshAndToggleKillSwitch(): bool {
+        if (!life.alive || cameraBusy) {
+            return false;
+        }
+        if (!hasRunner) {
+            cameraError = i18nc("@info:status", "Camera kill switch runner is unavailable.");
+            return false;
+        }
+        const statusCmd = helperCommandOverride.length > 0 ? helperCommandOverride : PreCall.statusCommand();
+        const gen = ++_cameraGen;
+        _statusRefreshing = false;
+        _cameraTimedOut = false;
+        cameraBusy = true;
+        cameraError = "";
+        cameraWatchdog.restart();
+        const started = _runCommand(statusCmd, (exitCode, stdout) => {
+            if (gen !== sources._cameraGen) {
+                return;
+            }
+            const parsed = PreCall.parseHelperResult(exitCode, stdout);
+            if (!parsed.ok) {
+                cameraWatchdog.stop();
+                sources._cameraTimedOut = false;
+                if (parsed.code === "missing_helper") {
+                    sources.helperAvailable = false;
+                }
+                sources.cameraError = sources._errorMessageForCode(parsed.code, parsed.message);
+                sources.cameraBusy = false;
+                return;
+            }
+            sources.helperAvailable = true;
+            sources.cameraKilled = parsed.cameraKilled;
+            sources.activeCameraLinks = parsed.activeCameraLinks;
+            sources.statusLoaded = true;
+            sources._publishSharedState();
+            const want = PreCall.nextKillSwitchTarget(sources.micMuted, parsed.cameraKilled);
+            sources.setGlobalMicMuted(want);
+            sources._dispatchCameraKill(want);
+        });
+        if (!started) {
+            cameraWatchdog.stop();
+            cameraError = i18nc("@info:status", "Camera kill switch runner is unavailable.");
+            cameraBusy = false;
+            return false;
+        }
+        return true;
     }
 
     onExecServiceChanged: _maybeInitialProbe()

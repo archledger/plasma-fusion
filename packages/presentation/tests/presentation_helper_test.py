@@ -642,7 +642,8 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertEqual(code_st, 0)
         self.assertEqual(st["excludedApps"], "")
 
-        # Partial activation failure (e.g. plasmashell unavailable) retries on next enter.
+        # Partial activation failure (e.g. plasmashell unavailable) persists warnings in status
+        # until the failed step succeeds on retry or Presentation mode exits.
         orig_run = self.fake.run
 
         def fail_icons(argv, timeout=5.0):
@@ -657,12 +658,68 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertIn("hideIcons", ent_p.get("failedEnterSteps", []))
         self.assertFalse(self.fake.desktop_icons_hidden)
 
+        code_ps, st_p = self._run_cli(["status"])
+        self.assertEqual(code_ps, 0)
+        self.assertTrue(st_p.get("partial"))
+        self.assertIn("hideIcons", st_p.get("failedEnterSteps", []))
+        self.assertTrue(any("hideIcons" in w for w in st_p.get("warnings", [])),
+                        "status must surface persisted failedEnterSteps in warnings")
+
         self.fake.run = orig_run
         code_r, ent_r = self._run_cli(["enter"])
         self.assertEqual(code_r, 0)
         self.assertFalse(ent_r.get("partial", False))
         self.assertTrue(self.fake.desktop_icons_hidden, "subsequent enter must retry failed hideIcons step")
+        code_cs, st_c = self._run_cli(["status"])
+        self.assertEqual(code_cs, 0)
+        self.assertFalse(st_c.get("partial", False))
+        self.assertEqual(st_c.get("warnings"), [])
         self.assertEqual(self._run_cli(["exit"])[0], 0)
+
+        # Failed virtualDesktop creation is retried on re-enter rather than silently cleared.
+        def fail_create_vd(argv, timeout=5.0):
+            if "createDesktop" in argv:
+                return subprocess.CompletedProcess(argv, 1, "", "kwin createDesktop failed")
+            return orig_run(argv, timeout=timeout)
+
+        self.fake.run = fail_create_vd
+        code_vd1, ent_vd1 = self._run_cli(["enter", "--virtual-desktop"])
+        self.assertEqual(code_vd1, 0)
+        self.assertTrue(ent_vd1.get("partial"))
+        self.assertIn("virtualDesktop", ent_vd1.get("failedEnterSteps", []))
+        self.assertEqual(ent_vd1.get("virtualDesktopId"), "")
+        self.fake.run = orig_run
+        code_vd2, ent_vd2 = self._run_cli(["enter", "--virtual-desktop"])
+        self.assertEqual(code_vd2, 0)
+        self.assertFalse(ent_vd2.get("partial", False))
+        self.assertTrue(ent_vd2.get("virtualDesktopId"), "re-enter must retry failed virtualDesktop creation")
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+
+        # Temporary virtual desktop ID is checkpointed to state BEFORE set-property current runs,
+        # so an interruption during desktop switch still lets exit remove the created desktop.
+        state_path = self.cfg_dir / "plasmafusion-presentation-state.json"
+
+        def abort_on_switch(argv, timeout=5.0):
+            if "set-property" in argv and "current" in argv:
+                saved = json.loads(state_path.read_text(encoding="utf-8"))
+                self.assertTrue(
+                    saved["applied"]["createdDesktopId"],
+                    "createdDesktopId must be persisted before switching desktops",
+                )
+                raise RuntimeError("simulated interruption during desktop switch")
+            return orig_run(argv, timeout=timeout)
+
+        self.fake.run = abort_on_switch
+        with self.assertRaises(RuntimeError):
+            self._run_cli(["enter", "--virtual-desktop"])
+        self.fake.run = orig_run
+        created_before_exit = json.loads(state_path.read_text(encoding="utf-8"))["applied"]["createdDesktopId"]
+        self.assertTrue(created_before_exit)
+        self.assertTrue(any(d[1] == created_before_exit for d in self.fake.desktops))
+        code_ex, _ = self._run_cli(["exit"])
+        self.assertEqual(code_ex, 0)
+        self.assertFalse(any(d[1] == created_before_exit for d in self.fake.desktops),
+                         "exit must remove temporary desktop persisted before interrupted switch")
 
         # Process-wide flock serializes overlapping mutations and refuses symlink locks.
         lock_path = self.cfg_dir / "plasmafusion-presentation.lock"

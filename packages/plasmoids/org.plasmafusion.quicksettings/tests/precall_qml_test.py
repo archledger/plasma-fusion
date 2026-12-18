@@ -196,6 +196,7 @@ Item {
     function setPageVisible(v: bool): void { root.pageVisible = v; }
     function togglePreview(): void { page.toggleCameraPreview(); }
     function toggleKillSwitch(): bool { return precallSources.toggleKillSwitch(); }
+    function refreshAndToggleKillSwitch(): bool { return precallSources.refreshAndToggleKillSwitch(); }
     function queueRapidDoubleToggle(): bool {
         const started = precallSources.toggleKillSwitch();
         if (started && precallSources.cameraBusy) {
@@ -418,6 +419,27 @@ def main() -> int:
         QTest.qWait(30)
         check(page.property("cameraPreviewWanted") is False and preview_loader.property("active") is False,
               "togglePreview refuses to load preview while cameraKilled=true")
+
+        # 6b. Authoritative refreshAndToggleKillSwitch reconciles external CLI camera changes
+        # (e.g. another monitor or terminal enabling camera kill while mic is already muted).
+        check(root.toggleKillSwitch() is True, "disengage kill switch before external CLI change test")
+        wait_for(lambda: sources.property("cameraBusy") is False and sources.property("cameraKilled") is False,
+                 "kill switch disengaged cleanly")
+        root.toggleMicMute()
+        QTest.qWait(30)
+        state_file.write_text(json.dumps({"cameraKilled": True, "activeCameraLinks": 0}), encoding="utf-8")
+        before_ext = len(invocations())
+        check(root.refreshAndToggleKillSwitch() is True, "refreshAndToggleKillSwitch starts authoritative probe")
+        wait_for(lambda: sources.property("cameraBusy") is False and sources.property("cameraKilled") is False,
+                 "refreshAndToggleKillSwitch detected external cameraKilled=true and disabled both")
+        ext_cmds = invocations()[before_ext:]
+        check(ext_cmds == ["status", "disable"], f"authoritative toggle probed status then disabled (got {ext_cmds})")
+        check(sources.property("micMuted") is False, "authoritative toggle unmuted mic after detecting both blocked")
+
+        # Re-engage for section 7 helper-error test.
+        check(root.toggleKillSwitch() is True, "re-engage kill switch before error test")
+        wait_for(lambda: sources.property("cameraBusy") is False and sources.property("cameraKilled") is True,
+                 "kill switch re-engaged")
 
         # 7. Helper error (symlink_refused) surfaces cleanly without leaving cameraBusy stuck.
         state_file.write_text(json.dumps({
