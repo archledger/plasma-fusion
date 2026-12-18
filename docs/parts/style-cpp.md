@@ -69,8 +69,13 @@ minimal container or offscreen environments). Key metric and style-hint override
 
 - Sculpted `10 px` rounded surfaces for push/tool buttons, line edits, framed non-QSS
   `QTextEdit`/`QPlainTextEdit` (`CE_ShapedFrame`), combo boxes, and spin boxes with directional top
-  rim highlight and subtle inset shadows; tab shapes (`CE_TabBarTabShape`) draw a `7 px` hover wash,
-  `1 px` baseline hairline, and `3 px` (`1.5 px` radius) active indicator, while `PE_Frame` /
+  rim highlight and subtle inset shadows; `dpx()` / `hairline(dpr)` (`max(1, floor(dpr + 0.25)) /
+  dpr`, matching `FusionMetrics` and `decoration-cpp`) size `1 px` hairlines, borders, spinbox
+  dividers, tab baselines, and top crescents to whole device pixels, and `insetRectForStroke()` /
+  `snapStrokeCenter()` align odd-dpx strokes to physical pixel centers (`N + 0.5`) and even-dpx
+  strokes to integer device pixels (`PE_IndicatorCheckBox` shares the single inset boundary with its
+  fill without double-insetting). Tab shapes (`CE_TabBarTabShape`) draw a `7 px` hover wash,
+  hairline baseline, and `3 px` (`1.5 px` radius) active indicator, while `PE_Frame` /
   `PE_FrameGroupBox` delegate to the base style.
 - `CC_TitleBar` paints active and inactive `[Colors:Header]` backgrounds and foregrounds from the
   cached `StyleConfig::SchemeTokens` (with a safe Window/Button palette mix when a custom
@@ -121,7 +126,12 @@ companion `QFocusFrame` repaints.
   or `14 px` `KWindowShadow` cutouts.
 - **Live Glass blur-behind:** when `Glass != Solid` and not in high-contrast mode, `PopupHelper`
   installs `KWindowEffects::enableBlurBehind(win, true, roundedBlurRegion(...))` on native window
-  expose/resize and disables blur cleanly when `Glass` switches to `Solid` via `StyleConfig::glassChanged`.
+  expose/resize and `QEvent::DevicePixelRatioChange` (also scheduling a popup repaint), and disables
+  blur cleanly when `Glass` switches to `Solid` via `StyleConfig::glassChanged`.
+  `roundedBlurRegion()` evaluates each 1 px horizontal strip at its outer edge (`dy = r - y`) with
+  `ceil` inset so no strip corner protrudes outside radius `r` at any DPR (`1.0×`–`2.5×`). Menu
+  item icons (and `CC_TitleBar` icons) snap their `QPointF` paint origin to the device-pixel grid
+  so fractional-DPR pixmaps blit `1:1` without half-pixel resampling.
 - **Dual-layer KWindowShadow:** generates cached 9-slice `KWindowShadowTile` edges/corners via
   triple box-blur Gaussian matching `packages/decoration-cpp/src/shadow.cpp`, keyed by dark/light
   polarity and radius (`14 px` vs `8 px`), attached to `win` and cleaned up when hidden/unpolished.

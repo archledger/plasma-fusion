@@ -52,6 +52,12 @@ struct ControlTokens {
 ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig *config, const QWidget *widget = nullptr);
 
 bool hasPaint(const QColor &c);
+qreal dpx(const QPainter *painter);
+qreal hairline(qreal dpr);
+qreal snapToDevicePixel(qreal value, qreal dpr);
+qreal snapStrokeCenter(qreal value, qreal dpr, qreal strokeWidth);
+QRectF snapOuterRect(const QRectF &rect, qreal dpr);
+QRectF insetRectForStroke(const QRectF &outerRect, qreal dpr, qreal strokeWidth);
 QColor withAlpha(const QColor &c, qreal alpha);
 QColor mixColors(const QColor &a, const QColor &b, qreal t);
 QColor ensureContrast(const QColor &fg, const QColor &bg, qreal minContrast, bool preferLighter);

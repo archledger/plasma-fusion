@@ -665,8 +665,11 @@ void paintPopupSurfaceImpl(QPainter *painter, const QRect &rawRect, const PopupT
         return;
     }
 
-    const QRectF borderRect = QRectF(rawRect).adjusted(0.5, 0.5, -0.5, -0.5);
-    const qreal r = std::clamp(tokens.radius - 0.5, 0.0, std::min(borderRect.width(), borderRect.height()) * 0.5);
+    const qreal dpr = 1.0 / dpx(painter);
+    const qreal hl = hairline(dpr);
+    const QRectF outerRect = snapOuterRect(QRectF(rawRect), dpr);
+    const QRectF borderRect = insetRectForStroke(outerRect, dpr, hl);
+    const qreal r = std::clamp(tokens.radius - hl * 0.5, 0.0, std::min(borderRect.width(), borderRect.height()) * 0.5);
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
@@ -678,14 +681,14 @@ void paintPopupSurfaceImpl(QPainter *painter, const QRect &rawRect, const PopupT
     }
 
     if (hasPaint(tokens.topRim)) {
-        const QRectF rimRect = QRectF(rawRect).adjusted(1.0, 1.0, -1.0, -1.0);
-        const qreal rimR = std::max<qreal>(0.0, r - 0.5);
-        drawTopCrescent(painter, rimRect, rimR, tokens.topRim, 1.0);
+        const QRectF rimRect = outerRect.adjusted(hl, hl, -hl, -hl);
+        const qreal rimR = std::max<qreal>(0.0, r - hl * 0.5);
+        drawTopCrescent(painter, rimRect, rimR, tokens.topRim, hl);
     }
 
     if (hasPaint(tokens.border)) {
         painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(tokens.border, 1.0));
+        painter->setPen(QPen(tokens.border, hl));
         painter->drawRoundedRect(borderRect, r, r);
     }
 
@@ -863,9 +866,14 @@ QRegion PopupHelper::roundedBlurRegion(const QRect &rect, int radius)
 
     QRegion region;
     for (int y = 0; y < r; ++y) {
-        const qreal dy = r - (y + 0.5);
-        const qreal dx = std::sqrt(std::max(0.0, qreal(r) * r - dy * dy));
-        const int inset = std::clamp(int(std::ceil(r - dx)), 0, rect.width() / 2);
+        // Evaluate at the outer edge of each 1 px strip (dy = r - y) so no strip corner ever
+        // protrudes outside radius r when scaled to any fractional or integer DPR.
+        const int dy = r - y;
+        const qreal dx = std::sqrt(std::max(0.0, qreal(r) * r - qreal(dy) * dy));
+        int inset = std::clamp(int(std::ceil(qreal(r) - dx)), 0, rect.width() / 2);
+        while (inset < r && (r - inset) * (r - inset) + dy * dy > r * r) {
+            ++inset;
+        }
         const int stripW = rect.width() - 2 * inset;
         if (stripW > 0) {
             region += QRect(rect.x() + inset, rect.y() + y, stripW, 1);
@@ -1299,6 +1307,11 @@ bool PopupHelper::eventFilter(QObject *watched, QEvent *event)
             } else if (surfaceEvent->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated) {
                 syncWindowEffects(entry, entry->widget->isVisible());
             }
+        } else if (event->type() == QEvent::DevicePixelRatioChange) {
+            syncWindowEffects(entry, false);
+            if (entry->widget->isVisible()) {
+                entry->widget->update();
+            }
         }
         return QObject::eventFilter(watched, event);
     }
@@ -1326,6 +1339,18 @@ bool PopupHelper::eventFilter(QObject *watched, QEvent *event)
                 widget->clearMask();
             }
             syncWindowEffects(entry, false);
+            break;
+        case QEvent::DevicePixelRatioChange:
+            syncWindowEffects(entry, false);
+            widget->update();
+            if (isComboPopupContainer(widget)) {
+                for (QAbstractItemView *view : widget->findChildren<QAbstractItemView *>()) {
+                    view->update();
+                    if (view->viewport()) {
+                        view->viewport()->update();
+                    }
+                }
+            }
             break;
         case QEvent::PaletteChange:
         case QEvent::StyleChange:
@@ -1591,9 +1616,11 @@ bool drawMenuItem(const QProxyStyle *style, const QStyleOptionMenuItem *option, 
     if (option->menuItemType == QStyleOptionMenuItem::Separator) {
         const QRectF r(option->rect);
         if (option->text.isEmpty() && option->icon.isNull()) {
-            const qreal y = std::floor(r.center().y()) + 0.5;
+            const qreal dpr = 1.0 / dpx(painter);
+            const qreal hl = hairline(dpr);
+            const qreal y = snapStrokeCenter(r.center().y(), dpr, hl);
             painter->save();
-            painter->setPen(QPen(pt.border, 1.0));
+            painter->setPen(QPen(pt.border, hl));
             painter->drawLine(QPointF(r.left() + 8.0, y), QPointF(r.right() - 8.0, y));
             painter->restore();
         } else {
@@ -1666,10 +1693,12 @@ bool drawMenuItem(const QProxyStyle *style, const QStyleOptionMenuItem *option, 
         if (!option->icon.isNull()) {
             const QIcon::Mode mode = !enabled ? QIcon::Disabled : (selected ? QIcon::Active : QIcon::Normal);
             const QIcon::State state = option->checked ? QIcon::On : QIcon::Off;
-            const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
+            const qreal dpr = 1.0 / dpx(painter);
             const QPixmap pix = option->icon.pixmap(QSize(iconExtent, iconExtent), dpr, mode, state);
-            const QSize logicalSize = pix.deviceIndependentSize().toSize();
-            const QPoint topLeft(iconRect.center().x() - logicalSize.width() / 2, iconRect.center().y() - logicalSize.height() / 2);
+            const QSizeF logicalSize = pix.deviceIndependentSize();
+            const QRectF iconRectF(iconRect);
+            const QPointF topLeft(snapToDevicePixel(iconRectF.center().x() - logicalSize.width() * 0.5, dpr),
+                                  snapToDevicePixel(iconRectF.center().y() - logicalSize.height() * 0.5, dpr));
             painter->drawPixmap(topLeft, pix);
         }
         x += iconColW;
@@ -1747,10 +1776,12 @@ bool drawMenuTearoff(QPainter *painter, const QStyleOptionMenuItem *option, cons
         return false;
     }
     const PopupTokens pt = PopupHelper::resolveTokens(option, widget, config, false);
+    const qreal dpr = 1.0 / dpx(painter);
+    const qreal hl = hairline(dpr);
     painter->save();
-    QPen pen(pt.border, 1.0, Qt::DashLine);
+    QPen pen(pt.border, hl, Qt::DashLine);
     painter->setPen(pen);
-    const qreal y = std::floor(QRectF(option->rect).center().y()) + 0.5;
+    const qreal y = snapStrokeCenter(QRectF(option->rect).center().y(), dpr, hl);
     painter->drawLine(QPointF(option->rect.left() + 8.0, y), QPointF(option->rect.right() - 8.0, y));
     painter->restore();
     return true;

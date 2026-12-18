@@ -117,6 +117,7 @@ private Q_SLOTS:
     void testReviewRegressionCases();
     void testTransitionRegistryAndMidAnimationDelete();
     void testKirigamiQqc2DesktopStyleRendersThroughPlasmaFusion();
+    void testHiDpiStrokePrecisionAndCheckBoxInset();
 };
 
 void ControlsRenderTest::initTestCase()
@@ -1590,6 +1591,109 @@ void ControlsRenderTest::testKirigamiQqc2DesktopStyleRendersThroughPlasmaFusion(
     QVERIFY2(!colorsNear(frame.pixelColor(66, 112), windowBg, 6), qPrintable(frame.pixelColor(66, 112).name()));
 
     QApplication::setPalette(savedPalette);
+}
+
+void ControlsRenderTest::testHiDpiStrokePrecisionAndCheckBoxInset()
+{
+    // 0. Verify dpx() and hairline() match FusionMetrics / decoration-cpp across DPR ladder.
+    QCOMPARE(PlasmaFusion::dpx(nullptr), 1.0);
+    QVERIFY(qFuzzyCompare(PlasmaFusion::hairline(1.0), 1.0));
+    QVERIFY(qFuzzyCompare(PlasmaFusion::hairline(1.25), 1.0 / 1.25));
+    QVERIFY(qFuzzyCompare(PlasmaFusion::hairline(1.5), 1.0 / 1.5));
+    QVERIFY(qFuzzyCompare(PlasmaFusion::hairline(1.75), 2.0 / 1.75));
+    QVERIFY(qFuzzyCompare(PlasmaFusion::hairline(2.0), 1.0));
+    QVERIFY(qFuzzyCompare(PlasmaFusion::hairline(2.5), 2.0 / 2.5));
+    QVERIFY(qFuzzyCompare(PlasmaFusion::hairline(3.0), 1.0));
+    {
+        QImage img15(30, 30, QImage::Format_ARGB32_Premultiplied);
+        img15.setDevicePixelRatio(1.5);
+        QPainter p15(&img15);
+        QVERIFY(qFuzzyCompare(PlasmaFusion::dpx(&p15), 1.0 / 1.5));
+    }
+
+    const QPalette hcPal = loadSchemePalette(QStringLiteral("PlasmaFusionHighContrast.colors"));
+
+    // 1. PE_IndicatorCheckBox unchecked at 2.0x: 1.5 logical px border = 3 physical pixels flush
+    // against the outer edge [0..2], with row/col 3 showing pure interior fill (no 0.25 px double-inset).
+    {
+        QImage img(40, 40, QImage::Format_ARGB32_Premultiplied);
+        img.setDevicePixelRatio(2.0);
+        img.fill(Qt::transparent);
+        {
+            QPainter p(&img);
+            QStyleOptionButton opt;
+            opt.palette = hcPal;
+            opt.rect = QRect(0, 0, 20, 20);
+            opt.state = QStyle::State_Enabled | QStyle::State_Off;
+            QApplication::style()->drawPrimitive(QStyle::PE_IndicatorCheckBox, &opt, &p, nullptr);
+        }
+        // Sample middle of left edge (y=20 dpx): x=0,1,2 are border (opaque blue/white), x=3 is pure interior fill.
+        const QColor p0 = img.pixelColor(0, 20);
+        const QColor p1 = img.pixelColor(1, 20);
+        const QColor p2 = img.pixelColor(2, 20);
+        const QColor p3 = img.pixelColor(3, 20);
+        const QColor center = img.pixelColor(20, 20);
+        QVERIFY2(p0.alpha() >= 245, qPrintable(QStringLiteral("CheckBox outer border dpx 0 must be full coverage, got %1").arg(p0.name(QColor::HexArgb))));
+        QVERIFY2(colorsNear(p0, p1, 4) && colorsNear(p1, p2, 4),
+                 qPrintable(QStringLiteral("CheckBox 3-dpx border must be uniform across dpx 0..2: %1 %2 %3")
+                                .arg(p0.name(QColor::HexArgb), p1.name(QColor::HexArgb), p2.name(QColor::HexArgb))));
+        QVERIFY2(colorsNear(p3, center, 4),
+                 qPrintable(QStringLiteral("CheckBox dpx 3 must be pure fill (%1), got %2").arg(center.name(QColor::HexArgb), p3.name(QColor::HexArgb))));
+    }
+
+    // 2. Unfocused PE_FrameLineEdit at 1.5x (1-dpx odd hairline) and 2.0x (2-dpx even hairline):
+    // top border along middle straight span must occupy exact physical pixel rows with zero blur spill.
+    {
+        QImage img15(150, 54, QImage::Format_ARGB32_Premultiplied);
+        img15.setDevicePixelRatio(1.5);
+        img15.fill(Qt::transparent);
+        {
+            QPainter p(&img15);
+            QStyleOptionFrame opt;
+            opt.palette = hcPal;
+            opt.rect = QRect(0, 0, 100, 36);
+            opt.state = QStyle::State_Enabled;
+            QApplication::style()->drawPrimitive(QStyle::PE_FrameLineEdit, &opt, &p, nullptr);
+        }
+        QVERIFY2(img15.pixelColor(75, 0).alpha() >= 150, qPrintable(img15.pixelColor(75, 0).name(QColor::HexArgb)));
+        QCOMPARE(img15.pixelColor(75, 1).alpha(), 0);
+        QVERIFY2(img15.pixelColor(75, 53).alpha() >= 150, qPrintable(img15.pixelColor(75, 53).name(QColor::HexArgb)));
+        QCOMPARE(img15.pixelColor(75, 52).alpha(), 0);
+
+        QImage img20(200, 72, QImage::Format_ARGB32_Premultiplied);
+        img20.setDevicePixelRatio(2.0);
+        img20.fill(Qt::transparent);
+        {
+            QPainter p(&img20);
+            QStyleOptionFrame opt;
+            opt.palette = hcPal;
+            opt.rect = QRect(0, 0, 100, 36);
+            opt.state = QStyle::State_Enabled;
+            QApplication::style()->drawPrimitive(QStyle::PE_FrameLineEdit, &opt, &p, nullptr);
+        }
+        QCOMPARE(img20.pixelColor(100, 0), img20.pixelColor(100, 1));
+        QVERIFY2(img20.pixelColor(100, 0).alpha() >= 150, qPrintable(img20.pixelColor(100, 0).name(QColor::HexArgb)));
+        QCOMPARE(img20.pixelColor(100, 2).alpha(), 0);
+    }
+
+    // 3. Sculpted PE_PanelButtonCommand at 1.5x: crisp 1-dpx top border at y=0, pure fill at y=1.
+    {
+        QImage btn15(150, 54, QImage::Format_ARGB32_Premultiplied);
+        btn15.setDevicePixelRatio(1.5);
+        btn15.fill(Qt::transparent);
+        {
+            QPainter p(&btn15);
+            QStyleOptionButton opt;
+            opt.palette = hcPal;
+            opt.rect = QRect(0, 0, 100, 36);
+            opt.state = QStyle::State_Enabled;
+            QApplication::style()->drawPrimitive(QStyle::PE_PanelButtonCommand, &opt, &p, nullptr);
+        }
+        const QColor fill = btn15.pixelColor(75, 10);
+        QVERIFY2(!colorsNear(btn15.pixelColor(75, 0), fill, 10), qPrintable(btn15.pixelColor(75, 0).name(QColor::HexArgb)));
+        QVERIFY2(colorsNear(btn15.pixelColor(75, 1), fill, 3),
+                 qPrintable(QStringLiteral("Button 1.5x dpx row 1 must be pure fill (%1), got %2").arg(fill.name(), btn15.pixelColor(75, 1).name())));
+    }
 }
 
 int main(int argc, char *argv[])
