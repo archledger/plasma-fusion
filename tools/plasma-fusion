@@ -607,6 +607,244 @@ libreoffice_vcl_status() {
   echo "        install libreoffice-kf6 or libreoffice-qt6 so LibreOffice does not fall back to gtk3 and lose its menu bar"
 }
 
+# Read-only Display / HiDPI diagnostics: active display scales & mixed-DPI detection
+# (kscreen-doctor -j when in a graphical session without PF_CONFIG_HOME override, else
+# kwinoutputconfig.json), kwinrc [Xwayland] Scale if set, greeter HiDPI status (SDDM EnableHiDPI
+# or plasmalogin display scale, handling root-only /var/lib/plasmalogin gracefully), and a
+# scaled-only --electron-wayland hint when ElectronWayland is off.
+display_hidpi_status() {
+  local cfg=${PF_CONFIG_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}}
+  local root=${PF_GREETER_ROOT:-}
+  local sys=$PF/tools/system
+  local ks_json=''
+  local -a tmo=()
+  command -v python3 >/dev/null 2>&1 || return 0
+  if [ -z "${PF_CONFIG_HOME:-}" ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] &&
+     command -v kscreen-doctor >/dev/null 2>&1; then
+    command -v timeout >/dev/null 2>&1 && tmo=(timeout 3)
+    ks_json=$("${tmo[@]}" kscreen-doctor -j 2>/dev/null) || ks_json=''
+  fi
+  PF_KSCREEN_JSON=$ks_json python3 - "$cfg" "$root" "$sys" <<'PY' || true
+import json
+import os
+import sys
+
+cfg_dir, root, sys_tools = sys.argv[1], sys.argv[2], sys.argv[3]
+ks_raw = os.environ.get("PF_KSCREEN_JSON", "")
+
+
+def fmt_scale(val):
+    r = round(float(val), 4)
+    return f"{r:.1f}x" if r == int(r) else f"{r:g}x"
+
+
+def parse_kscreen(raw):
+    if not raw.strip():
+        return []
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return []
+    if not isinstance(data, dict) or not isinstance(data.get("outputs"), list):
+        return []
+    out = []
+    for o in data["outputs"]:
+        if not isinstance(o, dict):
+            continue
+        if o.get("connected") is False or o.get("enabled") is False:
+            continue
+        try:
+            scale = float(o.get("scale", 1.0))
+        except (TypeError, ValueError):
+            scale = 1.0
+        out.append((str(o.get("name") or o.get("connectorName") or "?"), scale))
+    return out
+
+
+def parse_kwin_outputs(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except PermissionError:
+        raise
+    except Exception:
+        return None
+    if not isinstance(data, list):
+        return []
+    raw_outs = []
+    setups = []
+    for sec in data:
+        if not isinstance(sec, dict):
+            continue
+        if sec.get("name") == "outputs" and isinstance(sec.get("data"), list):
+            raw_outs.extend(o for o in sec["data"] if isinstance(o, dict))
+        elif sec.get("name") == "setups" and isinstance(sec.get("data"), list):
+            setups.extend(s for s in sec["data"] if isinstance(s, dict))
+    active = raw_outs
+    if len(setups) == 1 and isinstance(setups[0].get("outputs"), list):
+        s_outs = [o for o in setups[0]["outputs"] if isinstance(o, dict)]
+        enabled_idx = {o["outputIndex"] for o in s_outs if o.get("enabled", True) and isinstance(o.get("outputIndex"), int)}
+        if enabled_idx:
+            matched = [o for i, o in enumerate(raw_outs) if o.get("outputIndex", i) in enabled_idx]
+            if matched:
+                active = matched
+    out = []
+    seen = {}
+    for o in active:
+        if o.get("enabled") is False:
+            continue
+        name = str(o.get("connectorName") or o.get("name") or "?")
+        try:
+            scale = float(o.get("scale", 1.0))
+        except (TypeError, ValueError):
+            scale = 1.0
+        if name in seen:
+            out[seen[name]] = (name, scale)
+        else:
+            seen[name] = len(out)
+            out.append((name, scale))
+    return out
+
+
+def read_ini_key(path, want_section, want_key):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            section = ""
+            val = None
+            for raw in fh:
+                s = raw.strip()
+                if not s or s.startswith("#") or s.startswith(";"):
+                    continue
+                if s.startswith("[") and s.endswith("]"):
+                    section = s[1:-1]
+                elif section == want_section and "=" in s:
+                    k, v = s.split("=", 1)
+                    if k.strip() == want_key:
+                        val = v.strip()
+            return val
+    except OSError:
+        return None
+
+
+def sddm_hidpi_status(sysroot):
+    dirs = [
+        os.path.join(sysroot or "/", "usr/lib/sddm/sddm.conf.d"),
+        os.path.join(sysroot or "/", "etc/sddm.conf.d"),
+    ]
+    files = []
+    for d in dirs:
+        if os.path.isdir(d):
+            try:
+                entries = sorted(e for e in os.listdir(d) if not e.startswith("."))
+            except PermissionError:
+                return "unknown (unreadable SDDM config; run with sudo)"
+            except OSError:
+                continue
+            for e in entries:
+                p = os.path.join(d, e)
+                if os.path.isfile(p):
+                    files.append(p)
+    main_conf = os.path.join(sysroot or "/", "etc/sddm.conf")
+    if os.path.exists(main_conf):
+        files.append(main_conf)
+    vals = {"X11": None, "Wayland": None}
+    for p in files:
+        try:
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                sec = "General"
+                for raw in fh:
+                    line = raw.split("#", 1)[0].strip()
+                    if "=" in line:
+                        k, v = line.split("=", 1)
+                        if sec in vals and k.strip() == "EnableHiDPI":
+                            vals[sec] = v.strip()
+                    elif line.startswith("[") and line.endswith("]"):
+                        sec = line[1:-1]
+        except PermissionError:
+            return "unknown (unreadable SDDM config; run with sudo)"
+        except OSError:
+            continue
+    x11_on = (vals["X11"] or "").lower() in ("true", "1")
+    wl_on = (vals["Wayland"] or "").lower() in ("true", "1")
+    if x11_on and wl_on:
+        return "synced (EnableHiDPI=true for X11 and Wayland)"
+    if x11_on or wl_on:
+        return f"partial (X11={vals['X11'] or 'unset'}, Wayland={vals['Wayland'] or 'unset'})"
+    return "not configured (EnableHiDPI unset/false)"
+
+
+def detect_dm(sysroot):
+    base = sysroot or "/"
+    link = os.path.join(base, "etc/systemd/system/display-manager.service")
+    try:
+        return os.path.basename(os.readlink(link))
+    except OSError:
+        pass
+    if os.path.exists(os.path.join(base, "etc/NIXOS")) and os.path.exists(
+        os.path.join(base, "etc/sddm.conf.d/00-nixos.conf")
+    ):
+        return "sddm.service"
+    return ""
+
+
+outputs = parse_kscreen(ks_raw)
+if not outputs:
+    try:
+        parsed = parse_kwin_outputs(os.path.join(cfg_dir, "kwinoutputconfig.json"))
+        outputs = parsed or []
+    except PermissionError:
+        outputs = []
+
+print("  Display / HiDPI:")
+if outputs:
+    scales = {round(s, 4) for _, s in outputs}
+    mixed = " (mixed-DPI)" if len(scales) > 1 else ""
+    summary = ", ".join(f"{name} {fmt_scale(s)}" for name, s in outputs)
+    print(f"    outputs: {summary}{mixed}")
+else:
+    print("    outputs: unavailable")
+
+xwayland_scale = read_ini_key(os.path.join(cfg_dir, "kwinrc"), "Xwayland", "Scale")
+if xwayland_scale:
+    print(f"    Xwayland scale: {xwayland_scale}")
+
+dm = detect_dm(root)
+if dm == "sddm.service":
+    print(f"    greeter HiDPI (SDDM): {sddm_hidpi_status(root)}")
+elif dm in ("plasmalogin.service", "plasma-login-manager.service"):
+    pl_home = os.environ.get("PF_PLASMALOGIN_HOME") or os.path.join(root or "/", "var/lib/plasmalogin")
+    pl_cfg = os.path.join(pl_home, ".config/kwinoutputconfig.json")
+    try:
+        if not os.path.exists(pl_home):
+            pl_status = "not synced (no /var/lib/plasmalogin)"
+        else:
+            os.listdir(pl_home)
+            if not os.path.exists(pl_cfg):
+                pl_status = "not synced (no kwinoutputconfig.json)"
+            else:
+                pl_outs = parse_kwin_outputs(pl_cfg) or []
+                if any(abs(s - 1.0) > 1e-4 for _, s in pl_outs):
+                    pl_sum = ", ".join(f"{n} {fmt_scale(s)}" for n, s in pl_outs)
+                    pl_status = f"synced ({pl_sum})"
+                elif pl_outs:
+                    pl_sum = ", ".join(f"{n} {fmt_scale(s)}" for n, s in pl_outs)
+                    pl_status = f"unscaled ({pl_sum})"
+                else:
+                    pl_status = "not synced (no outputs in kwinoutputconfig.json)"
+    except PermissionError:
+        pl_status = f"requires root to inspect (/var/lib/plasmalogin; run 'sudo {sys_tools}/greeter-apply.sh --check')"
+    except OSError:
+        pl_status = "unavailable"
+    print(f"    greeter HiDPI (plasma-login-manager): {pl_status}")
+
+any_scaled = any(abs(s - 1.0) > 1e-4 for _, s in outputs)
+ew_val = read_ini_key(os.path.join(cfg_dir, "plasmafusionrc"), "Compat", "ElectronWayland") or ""
+ew_on = ew_val.lower() in ("true", "1", "yes")
+if any_scaled and not ew_on:
+    print("    hint: scaled display with Electron Wayland off; run 'plasma-fusion setup --electron-wayland' if legacy Electron apps blur")
+PY
+}
+
 status() {
   local p f series kwin built built_qt deps installed installed_qt full=no rebuild_advice
   echo "Plasma Fusion $VERSION ($PF)"
@@ -668,6 +906,7 @@ status() {
   fi
   warn_user_copies
   login_screen
+  display_hidpi_status
   flatpak_status_line
   libreoffice_vcl_status
   if [ -x "$DATA/plasma-fusion/gate/plasma-fusion-gate.sh" ]; then
@@ -709,8 +948,8 @@ status_usage() {
 
   Show the installed Plasma Fusion version, compiled parts and build records, tested Plasma
   series, profile (stock or full), running KWin capabilities, account setup state, per-user
-  copies hiding the package, login screen state, Flatpak and LibreOffice compatibility checks
-  and login check status.
+  copies hiding the package, login screen state, Display / HiDPI diagnostics, Flatpak and
+  LibreOffice compatibility checks and login check status.
 EOF
 }
 

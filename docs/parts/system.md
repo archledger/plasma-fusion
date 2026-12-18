@@ -79,6 +79,13 @@ If the database reports two KDecoration versions (Debian binaries mid-upgrade or
 paths), the version is ambiguous and `status` gives no decoration note. On NixOS the system
 profile's own `nix-store` answers when it is not on the PATH. Each database query has a time
 limit (`timeout 3`), so a locked database leaves the version unknown instead of hanging `status`.
+`plasma-fusion status` also prints a read-only `Display / HiDPI:` section reporting active output
+scales and mixed-DPI detection (from `kscreen-doctor -j` in a graphical session or
+`kwinoutputconfig.json`, testable offline via `PF_CONFIG_HOME`), `kwinrc [Xwayland] Scale` when
+present, greeter HiDPI status (SDDM `EnableHiDPI` or `plasma-login-manager` display scale,
+degrading cleanly when `/var/lib/plasmalogin` requires root), and a one-line
+`--electron-wayland` hint only when a display is scaled (`scale != 1`) and `ElectronWayland` is
+off (`tools/tests/status-unit.sh` case 30).
 The CI workflow `packages` builds, lints, installs and checks every channel in a container of
 its system (`tools/tests/packages/`); ci.md.
 
@@ -405,8 +412,8 @@ so both keys must be set.
 ### `tools/system/greeter-apply.sh` (root)
 
 ```
-greeter-apply.sh [--greeter auto|plasmalogin|sddm] [--display-from FILE] [--dry-run] [--check]
-greeter-apply.sh --output DIR [--data-dir DIR] [--display-from FILE]   # no root: write into DIR (tests)
+greeter-apply.sh [--greeter auto|plasmalogin|sddm] [--display-from FILE | --no-display-sync] [--dry-run] [--check]
+greeter-apply.sh --output DIR [--data-dir DIR] [--display-from FILE | --no-display-sync]   # no root: write into DIR (tests)
 ```
 
 `--greeter` (default `auto`): the display manager `display-manager.service` names
@@ -414,13 +421,17 @@ greeter-apply.sh --output DIR [--data-dir DIR] [--display-from FILE]   # no root
 exists, else SDDM; `--output` always writes plasma-login-manager's files. The SDDM mode is described
 in [sddm.md](sddm.md), "Choosing it"; the rest of this section is plasma-login-manager's.
 
-Recommended call (in the user's Plasma session, so `~` is that user's home):
-`sudo /usr/share/plasma-fusion/tools/system/greeter-apply.sh --display-from ~/.config/kwinoutputconfig.json`.
-`--display-from` copies that display configuration to the greeter, as "Apply Plasma Settings…"
-does with `kwinoutputconfig.json`. The file is read by its owner (`setpriv`, never by root; a link
-is refused), must be at most 1 MiB and must parse as KWin's output configuration (a list with an
-`outputs` section). Without it the greeter keeps its own display scale: on the ThinkPad that is 1
-(1920x1200 logical), so the whole greeter is drawn at 3/4 of the size the session uses at 4/3.
+Recommended call (in the user's Plasma session):
+`sudo /usr/share/plasma-fusion/tools/system/greeter-apply.sh` (or with explicit
+`--display-from ~/.config/kwinoutputconfig.json`). When neither `--display-from` nor
+`--no-display-sync` is passed and the greeter does not already have a scaled display configuration,
+`greeter-apply.sh` inspects the invoking user's (`$SUDO_USER` / `$HOME`)
+`~/.config/kwinoutputconfig.json` with the same owner-read (`setpriv`), symlink-refusal, 1 MiB,
+and JSON validation guards and auto-syncs it if it contains a scaled output (`scale != 1`); pass
+`--no-display-sync` to opt out. `--display-from` copies an explicit display configuration to the
+greeter, as "Apply Plasma Settings…" does with `kwinoutputconfig.json`. Without a scaled display
+configuration the greeter keeps its own scale (often 1, making HiDPI panels draw smaller than the
+session).
 
 Values come from the installed Global Theme's `contents/defaults` (one source of truth):
 colour scheme `PlasmaFusionDark`, Plasma style `plasma-fusion-dark`, icons `PlasmaFusion-Dark`,
