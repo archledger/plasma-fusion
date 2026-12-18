@@ -119,6 +119,12 @@ Item {
                 maximizeMode = nextMode;
                 maximizedChanged();
             }
+
+            function exitFullScreen(nextMode) {
+                maximizeMode = nextMode;
+                noBorder = (nextMode === 3 && KWinStubs.Options.borderlessMaximizedWindows) ? true : csd;
+                fullScreen = false;
+            }
         }
     }
 
@@ -513,6 +519,60 @@ Item {
         expect(csdTransientDialog.noBorder === true, "s8: maximized CSD transient dialog keeps noBorder === true after leave()");
         expect(openedSsdDialog.noBorder === false, "s8: SSD dialog opened floating & maximized restores noBorder === false after leave()");
         expect(openedCsdDialog.noBorder === true, "s8: CSD dialog opened floating & maximized keeps noBorder === true after leave()");
+
+        // ---- Scenario 9: Windows fullscreen when tablet mode starts that exit fullscreen
+        // during tablet mode track border ownership and restore SSD title bars on leave()
+        // without adding SSD frames to CSD windows or disturbing still-fullscreen windows.
+        resetWorkspace(false);
+        const ssdFsToMax = mkWin({
+            internalId: "s9-ssd-fs-max",
+            resourceClass: "org.kde.konsole",
+            csd: false,
+            fullScreen: true,
+            noBorder: true,
+            maximizeMode: 3
+        });
+        const ssdFsToFloat = mkWin({
+            internalId: "s9-ssd-fs-float",
+            resourceClass: "org.kde.kwrite",
+            csd: false,
+            fullScreen: true,
+            noBorder: true,
+            maximizeMode: 0
+        });
+        const csdFsToFloat = mkWin({
+            internalId: "s9-csd-fs-float",
+            resourceClass: "google-chrome",
+            csd: true,
+            fullScreen: true,
+            noBorder: true,
+            maximizeMode: 0
+        });
+        const ssdStaysFs = mkWin({
+            internalId: "s9-ssd-stays-fs",
+            resourceClass: "mpv",
+            csd: false,
+            fullScreen: true,
+            noBorder: true,
+            maximizeMode: 3
+        });
+        KWinStubs.Workspace.windows = [ssdFsToMax, ssdFsToFloat, csdFsToFloat, ssdStaysFs];
+
+        script.enter();
+        ssdFsToMax.exitFullScreen(3);
+        expect(ssdFsToMax.noBorder === true, "s9: SSD exiting fullscreen to maximized stays borderless in tablet mode");
+        ssdFsToFloat.exitFullScreen(0);
+        expect(ssdFsToFloat.noBorder === false, "s9: SSD exiting fullscreen to floating shows title bar");
+        ssdFsToFloat.setMaximize(true, true);
+        expect(ssdFsToFloat.noBorder === true, "s9: SSD maximized after fullscreen exit loses title bar in tablet mode");
+        csdFsToFloat.exitFullScreen(0);
+        csdFsToFloat.setMaximize(true, true);
+
+        script.leave();
+        expect(ssdFsToMax.noBorder === false, "s9: SSD exiting fullscreen directly to maximized restores noBorder === false on leave()");
+        expect(ssdFsToFloat.noBorder === false, "s9: SSD exiting fullscreen to floating then maximized restores noBorder === false on leave()");
+        expect(csdFsToFloat.noBorder === true, "s9: CSD exiting fullscreen to floating then maximized keeps noBorder === true on leave()");
+        expect(ssdStaysFs.noBorder === true, "s9: window still fullscreen at leave() keeps noBorder === true");
 
         done = true;
     }

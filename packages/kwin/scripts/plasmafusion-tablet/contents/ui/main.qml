@@ -127,7 +127,8 @@ Item {
     property var borderlessFloating: ({}) // internalId -> true: floating window without a title bar
     property var laptopNoBorder: ({}) // internalId -> true: no title bar before the policy took over
     property var appearedInTablet: ({}) // internalId -> true: appeared while the policy was applied
-    property var tileHandlers: ({}) // internalId -> [window, handler]
+    property var tileHandlers: ({}) // internalId -> [window, onTile, onMaximize, onDecoration]
+    property var fullScreenHandlers: ({}) // internalId -> [window, onFullScreen]
 
     function key(w) {
         return String(w.internalId);
@@ -222,6 +223,14 @@ Item {
                 // A maximized window's missing title bar is the laptop setting's doing while that
                 // setting is on (an un-maximize brings the bar back), not a state the user keeps.
                 laptopNoBorder[key(w)] = w.noBorder && !(w.maximizeMode === 3 && laptopBorderless);
+            } else if (Snap.alive(w) && w.maximizable && w.fullScreen) {
+                // On Wayland, KWin leaves noBorder false for SSD windows even while fullscreen; on
+                // X11 noBorder reports true while fullscreen, so wait for fullscreen exit to
+                // snapshot border ownership and attach follow handlers.
+                if (!w.noBorder) {
+                    laptopNoBorder[key(w)] = false;
+                }
+                followFullScreen(w);
             }
         }
         Options.placement = placementMaximizing;
@@ -335,7 +344,7 @@ Item {
                     continue;
                 }
                 const k = key(w);
-                if (w.maximizeMode === 3 && w.noBorder
+                if (w.maximizeMode === 3 && w.noBorder && !w.fullScreen
                     && !unmaximizedNow[k] && laptopNoBorder[k] === false) {
                     w.noBorder = false;
                 }
@@ -385,6 +394,50 @@ Item {
         w.decorationPolicyChanged.connect(onDecoration);
         tileHandlers[k] = [w, onTile, onMaximize, onDecoration];
     }
+    function followFullScreen(w) {
+        const k = key(w);
+        if (fullScreenHandlers[k] || !w.fullScreenChanged) {
+            return;
+        }
+        const onFullScreen = function () {
+            root.fullScreenExited(w);
+        };
+        w.fullScreenChanged.connect(onFullScreen);
+        fullScreenHandlers[k] = [w, onFullScreen];
+    }
+    function unfollowFullScreen(k) {
+        const entry = fullScreenHandlers[k];
+        if (!entry) {
+            return;
+        }
+        if (Snap.alive(entry[0]) && entry[0].fullScreenChanged) {
+            entry[0].fullScreenChanged.disconnect(entry[1]);
+        }
+        delete fullScreenHandlers[k];
+    }
+    function fullScreenExited(w) {
+        if (!applied || !Snap.alive(w) || w.fullScreen) {
+            return;
+        }
+        const k = key(w);
+        unfollowFullScreen(k);
+        if (!(k in laptopNoBorder)) {
+            if (w.maximizeMode !== 3) {
+                laptopNoBorder[k] = Boolean(w.noBorder);
+            } else {
+                // Exited fullscreen directly into maximized while borderlessMaximizedWindows is
+                // active: unless a window rule keeps it borderless, allow leave() to restore its
+                // title bar (matching pre-policy behavior for SSD windows).
+                laptopNoBorder[k] = Boolean(w.noBorder) && rulesKeepNoTitleBar(w);
+            }
+        }
+        if (eligible(w)) {
+            follow(w);
+            if (w.tile) {
+                tileChanged(w);
+            }
+        }
+    }
     function unfollowAll() {
         for (const k in tileHandlers) {
             const entry = tileHandlers[k];
@@ -395,6 +448,13 @@ Item {
             }
         }
         tileHandlers = ({});
+        for (const k in fullScreenHandlers) {
+            const entry = fullScreenHandlers[k];
+            if (Snap.alive(entry[0]) && entry[0].fullScreenChanged) {
+                entry[0].fullScreenChanged.disconnect(entry[1]);
+            }
+        }
+        fullScreenHandlers = ({});
     }
     // A window that appeared while the policy ran was maximized, and so made borderless by the
     // option, as it appeared: that first no-title-bar state is the policy's, not the user's, though
@@ -603,6 +663,11 @@ Item {
                 } else if (w.noBorder) {
                     root.laptopNoBorder[k] = true;
                 }
+            } else if (Snap.alive(w) && w.maximizable && w.fullScreen) {
+                if (!w.noBorder) {
+                    root.laptopNoBorder[k] = false;
+                }
+                root.followFullScreen(w);
             }
             if (root.eligible(w)) {
                 root.follow(w);
@@ -631,6 +696,7 @@ Item {
             delete root.laptopNoBorder[k];
             delete root.appearedInTablet[k];
             delete root.tileHandlers[k];
+            root.unfollowFullScreen(k);
         }
         function onScreensChanged() {
             // An external monitor switches window policy off (or on again when it goes).
