@@ -4430,6 +4430,7 @@ sections.append((cur_header, cur_body))
 
 existing_order = []
 existing_rules = []
+existing_managed = set()
 other_groups = []
 for header, body in sections:
     if header is None:
@@ -4446,7 +4447,9 @@ for header, body in sections:
                 existing_order.extend(split_csv(val))
             elif k == "rules":
                 existing_rules.extend(split_csv(val))
-    elif name and name not in MANAGED_SET and name not in other_groups:
+    elif name in MANAGED_SET:
+        existing_managed.add(name)
+    elif name and name not in other_groups:
         other_groups.append(name)
 
 base_order = []
@@ -4559,6 +4562,11 @@ if not dry:
         sys.exit(1)
 
 print("updated" if existed else "created")
+for uid in MANAGED_IDS:
+    if uid in existing_managed:
+        print(f"modified={uid}")
+    else:
+        print(f"added={uid}")
 sys.exit(0)
 PY
 }
@@ -4754,11 +4762,11 @@ shadow_csd_state_update() { # add|remove UUID...
 ensure_shadow_csd_rules() {
   [ -n "${SHADOW_CSD:-}" ] || return 0
   local kwinrules=$CONFIG/kwinrulesrc state_file=$STATE/shadow-csd-rules
-  local -a targets=() owned=() removed_actual=()
+  local -a targets=() owned=() removed_actual=() added_actual=() modified_actual=() apply_lines=()
   local entry rc=0 res='' status='' existed=0 lock_fd='' ret=0 rules_changed=0
-  if [ "$SHADOW_CSD" = enable ]; then
+  if [ "${SHADOW_CSD:-}" = enable ]; then
     if ! shadow_csd_capability_check; then
-      note "Shadow-only CSD rules: refused ($SHADOW_CSD_REFUSE_WHY)"
+      note "Shadow-only CSD rules: refused (${SHADOW_CSD_REFUSE_WHY:-unknown reason})"
       return 1
     fi
   fi
@@ -4776,12 +4784,13 @@ ensure_shadow_csd_rules() {
     fi
   fi
   while true; do
-    if [ "$SHADOW_CSD" = enable ]; then
+    if [ "${SHADOW_CSD:-}" = enable ]; then
       if [ "$DRY" = 1 ]; then
         rc=0
         res=$(shadow_csd_apply_rules "$kwinrules" 1) || rc=$?
         if [ "$rc" = 0 ]; then
-          note "Shadow-only CSD rules: would update $kwinrules ($res)"
+          status=${res%%$'\n'*}
+          note "Shadow-only CSD rules: would update $kwinrules ($status)"
           CHANGES=$((CHANGES + 1))
         elif [ "$rc" = 2 ]; then
           note "Shadow-only CSD rules: $kwinrules (unchanged)"
@@ -4811,8 +4820,20 @@ ensure_shadow_csd_rules() {
       res=$(shadow_csd_apply_rules "$kwinrules" 0) || rc=$?
       if [ "$rc" = 0 ]; then
         rules_changed=1
+        status=${res%%$'\n'*}
+        added_actual=()
+        modified_actual=()
+        if [[ $res == *$'\n'* ]]; then
+          mapfile -t apply_lines <<<"${res#*$'\n'}"
+          for entry in "${apply_lines[@]}"; do
+            case $entry in
+              added=*) added_actual+=("${entry#added=}") ;;
+              modified=*) modified_actual+=("${entry#modified=}") ;;
+            esac
+          done
+        fi
         CHANGES=$((CHANGES + 1))
-        note "Shadow-only CSD rules: $kwinrules ($res)"
+        note "Shadow-only CSD rules: $kwinrules ($status)"
       elif [ "$rc" = 2 ]; then
         [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
         note "Shadow-only CSD rules: $kwinrules (unchanged)"
@@ -4827,8 +4848,8 @@ ensure_shadow_csd_rules() {
         if [ "$rules_changed" = 1 ]; then
           if [ "$existed" = 1 ] && [ -n "${BACKUP:-}" ] && [ -f "$BACKUP/kwinrulesrc.before" ]; then
             cp -a "$BACKUP/kwinrulesrc.before" "$kwinrules" 2>/dev/null || true
-          else
-            shadow_csd_remove_rules "$kwinrules" 0 "${SHADOW_CSD_UUIDS[@]}" >/dev/null 2>&1 || true
+          elif [ ${#added_actual[@]} -gt 0 ]; then
+            shadow_csd_remove_rules "$kwinrules" 0 "${added_actual[@]}" >/dev/null 2>&1 || true
           fi
         fi
         [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
@@ -4839,8 +4860,11 @@ ensure_shadow_csd_rules() {
         {
           printf 'action=enable\n'
           printf 'existed=%s\n' "$existed"
-          for entry in "${SHADOW_CSD_UUIDS[@]}"; do
+          for entry in "${added_actual[@]}"; do
             printf 'added=%s\n' "$entry"
+          done
+          for entry in "${modified_actual[@]}"; do
+            printf 'modified=%s\n' "$entry"
           done
         } >"$BACKUP/shadow-csd-rules"
         [ ! -f "$kwinrules" ] || cp -a "$kwinrules" "$BACKUP/kwinrulesrc.after"
@@ -4849,7 +4873,7 @@ ensure_shadow_csd_rules() {
       if [ "$rules_changed" = 1 ]; then
         bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
       fi
-    elif [ "$SHADOW_CSD" = disable ]; then
+    elif [ "${SHADOW_CSD:-}" = disable ]; then
       if [ -L "$state_file" ] || { [ -e "$state_file" ] && [ ! -f "$state_file" ]; }; then
         note "warning: $state_file is not a regular file; shadow-only CSD rules were not updated"
         ret=1
@@ -4953,7 +4977,7 @@ ensure_shadow_csd_rules() {
   return "$ret"
 }
 
-if [ -n "$SHADOW_CSD" ]; then
+if [ -n "${SHADOW_CSD:-}" ]; then
   say "Shadow-only CSD rules"
   ensure_shadow_csd_rules || STEP_FAILED=1
 fi

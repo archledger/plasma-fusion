@@ -378,6 +378,134 @@ check "4b restoring --no-shadow-csd backup surgically re-adds managed UUIDs at E
   test "$(kreadconfig6 --file "$KR" --group General --key Order)" = "user-before,user-after,user-third,$UUID_CHROMIUM,$UUID_STEAM"
 check "4b restoring --no-shadow-csd backup keeps [user-third]" grep -qxF "Description=User third" "$KR"
 
+# 4c. Pre-existing shadow rules updated/reordered, then user adds an unrelated rule -> surgical
+#     restore MUST restore pre-existing groups from kwinrulesrc.before instead of deleting them!
+C=$BASE/case4c-preexisting-both
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+mkdir -p "$C/backup1/config" "$C/home/.local/state/plasma-fusion"
+printf '[Decoration]\nShadowCsd=true\n' >"$C/home/.config/plasmafusionrc"
+cp -a "$C/home/.config/plasmafusionrc" "$C/backup1/config/plasmafusionrc"
+printf '%s\n%s\n' "$UUID_CHROMIUM" "$UUID_STEAM" >"$C/home/.local/state/plasma-fusion/shadow-csd-rules"
+KR=$C/home/.config/kwinrulesrc
+cat >"$KR" <<EOF
+[$UUID_CHROMIUM]
+Description=Plasma Fusion: Drop shadow for Chromium browsers
+Enabled=false
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=chrome-custom
+wmclassmatch=3
+
+[user-before]
+Description=User before
+wmclass=kcalc
+wmclassmatch=1
+
+[$UUID_STEAM]
+Description=Plasma Fusion: Drop shadow for Steam
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=steam
+wmclassmatch=3
+
+[General]
+Order=$UUID_CHROMIUM,user-before,$UUID_STEAM
+EOF
+
+run_shadow_step "$C" enable 0 "$C/backup1" >/dev/null
+check "4c backup records NO added= entries when both shadow rules pre-existed" \
+  bash -c '! grep -q "^added=" "$1"' _ "$C/backup1/shadow-csd-rules"
+check "4c backup records modified= for both pre-existing managed UUIDs" \
+  bash -c 'grep -qxF "modified=$2" "$1" && grep -qxF "modified=$3" "$1"' _ "$C/backup1/shadow-csd-rules" "$UUID_CHROMIUM" "$UUID_STEAM"
+
+# User adds an unrelated rule after --shadow-csd, forcing surgical fallback on restore.
+python3 - "$KR" <<'PY'
+import sys
+p = sys.argv[1]
+txt = open(p, encoding="utf-8").read()
+txt = txt.replace("[General]\n", "[user-later]\nDescription=User later\nwmclass=kate\nwmclassmatch=1\n\n[General]\n")
+txt = txt.replace(
+    "Order=user-before,50467368-6164-4f77-8001-6368726f6d69,50467368-6164-4f77-8002-737465616d63",
+    "Order=user-before,50467368-6164-4f77-8001-6368726f6d69,50467368-6164-4f77-8002-737465616d63,user-later",
+)
+open(p, "w", encoding="utf-8").write(txt)
+PY
+
+run_shadow_restore "$C" "$C/backup1" 0 >/dev/null
+check "4c surgical restore keeps BOTH pre-existing shadow rules instead of deleting them" \
+  bash -c 'grep -qxF "[$2]" "$1" && grep -qxF "[$3]" "$1"' _ "$KR" "$UUID_CHROMIUM" "$UUID_STEAM"
+check "4c surgical restore restores pre-existing Chromium rule body verbatim (Enabled=false)" \
+  test "$(kreadconfig6 --file "$KR" --group "$UUID_CHROMIUM" --key Enabled)" = "false"
+check "4c surgical restore restores pre-existing Chromium custom wmclass" \
+  test "$(kreadconfig6 --file "$KR" --group "$UUID_CHROMIUM" --key wmclass)" = "chrome-custom"
+check "4c surgical restore restores pre-existing Order= anchor while keeping user-later" \
+  test "$(kreadconfig6 --file "$KR" --group General --key Order)" = "$UUID_CHROMIUM,user-before,user-later,$UUID_STEAM"
+check "4c surgical restore preserves [user-later] body" grep -qxF "Description=User later" "$KR"
+check "4c surgical restore keeps managed UUIDs in state file" \
+  bash -c 'grep -qxF "$2" "$1" && grep -qxF "$3" "$1"' _ "$C/home/.local/state/plasma-fusion/shadow-csd-rules" "$UUID_CHROMIUM" "$UUID_STEAM"
+
+# 4d. Mixed pre-existing (only Chromium existed; Steam newly added), then user adds [user-later]:
+#     surgical restore removes ONLY newly added Steam and restores pre-existing Chromium verbatim!
+C=$BASE/case4d-partial-preexisting
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+mkdir -p "$C/backup1/config" "$C/home/.local/state/plasma-fusion"
+printf '[Decoration]\nShadowCsd=false\n' >"$C/home/.config/plasmafusionrc"
+cp -a "$C/home/.config/plasmafusionrc" "$C/backup1/config/plasmafusionrc"
+printf '%s\n' "$UUID_CHROMIUM" >"$C/home/.local/state/plasma-fusion/shadow-csd-rules"
+KR=$C/home/.config/kwinrulesrc
+cat >"$KR" <<EOF
+[$UUID_CHROMIUM]
+Description=Plasma Fusion: Drop shadow for Chromium browsers
+Enabled=false
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=chrome-partial
+wmclassmatch=3
+
+[user-before]
+Description=User before
+wmclass=kcalc
+wmclassmatch=1
+
+[General]
+Order=$UUID_CHROMIUM,user-before
+EOF
+
+run_shadow_step "$C" enable 0 "$C/backup1" >/dev/null
+check "4d backup records modified=Chromium and added=Steam" \
+  bash -c 'grep -qxF "modified=$2" "$1" && grep -qxF "added=$3" "$1" && ! grep -qxF "added=$2" "$1"' _ \
+    "$C/backup1/shadow-csd-rules" "$UUID_CHROMIUM" "$UUID_STEAM"
+
+python3 - "$KR" <<'PY'
+import sys
+p = sys.argv[1]
+txt = open(p, encoding="utf-8").read()
+txt = txt.replace("[General]\n", "[user-later]\nDescription=User later\nwmclass=kate\nwmclassmatch=1\n\n[General]\n")
+txt = txt.replace(
+    "Order=user-before,50467368-6164-4f77-8001-6368726f6d69,50467368-6164-4f77-8002-737465616d63",
+    "Order=user-before,50467368-6164-4f77-8001-6368726f6d69,50467368-6164-4f77-8002-737465616d63,user-later",
+)
+open(p, "w", encoding="utf-8").write(txt)
+PY
+
+cp -a "$KR" "$C/kr-before-dry"
+dry_out=$(run_shadow_restore "$C" "$C/backup1" 1)
+check "4d dry-run leaves kwinrulesrc untouched" cmp -s "$C/kr-before-dry" "$KR"
+check "4d dry-run reports both removal and restoration" \
+  bash -c 'grep -qF "would remove" <<<"$1" && grep -qF "would restore previous" <<<"$1"' _ "$dry_out"
+
+run_shadow_restore "$C" "$C/backup1" 0 >/dev/null
+check "4d surgical restore removes ONLY newly added Steam rule" bash -c '! grep -qF "$2" "$1"' _ "$KR" "$UUID_STEAM"
+check "4d surgical restore keeps and restores pre-existing Chromium rule (Enabled=false)" \
+  test "$(kreadconfig6 --file "$KR" --group "$UUID_CHROMIUM" --key Enabled)" = "false"
+check "4d surgical restore restores pre-existing Chromium wmclass" \
+  test "$(kreadconfig6 --file "$KR" --group "$UUID_CHROMIUM" --key wmclass)" = "chrome-partial"
+check "4d surgical restore restores Order=$UUID_CHROMIUM,user-before,user-later" \
+  test "$(kreadconfig6 --file "$KR" --group General --key Order)" = "$UUID_CHROMIUM,user-before,user-later"
+check "4d surgical restore drops Steam from state file while keeping Chromium" \
+  bash -c 'grep -qxF "$2" "$1" && ! grep -qxF "$3" "$1"' _ "$C/home/.local/state/plasma-fusion/shadow-csd-rules" "$UUID_CHROMIUM" "$UUID_STEAM"
+
 # ---------- 5. Pre-feature backup restore (no backup/shadow-csd-rules file) ----------
 C=$BASE/case5-prefeature
 setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"

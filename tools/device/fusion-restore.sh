@@ -992,9 +992,13 @@ PY
 }
 
 # Surgically re-add specified managed UUIDs to kwinrulesrc at the END of Order= (and existing
-# non-empty legacy rules= if present), preferring verbatim blocks from BEFORE_FILE when available.
-# Exits 0 on change ("created" or "updated" + added UUIDs), 2 when already present, 1 on error.
-shadow_csd_add_rules() { # FILE DRY BEFORE_FILE UUID...
+# Surgically re-add or restore specified managed UUIDs in kwinrulesrc while preserving all user
+# rules. When REPLACE=0 (undoing --no-shadow-csd), appends missing UUIDs to the end of [General]
+# Order= (and non-empty legacy rules= if present), preferring verbatim blocks from BEFORE_FILE.
+# When REPLACE=1 (undoing --shadow-csd updates to pre-existing rules), replaces those groups
+# verbatim from BEFORE_FILE and restores their relative position in Order=/rules=.
+# Exits 0 on change ("created" or "updated" + affected UUIDs), 2 when unchanged, 1 on error.
+shadow_csd_add_rules() { # FILE DRY BEFORE_FILE REPLACE UUID...
   python3 - "$@" <<'PY'
 import os
 import sys
@@ -1003,7 +1007,8 @@ import tempfile
 path = sys.argv[1]
 dry = sys.argv[2] == "1"
 before_path = sys.argv[3]
-want = [u for u in sys.argv[4:] if u]
+replace = sys.argv[4] == "1"
+want = [u for u in sys.argv[5:] if u]
 if not want:
     sys.exit(2)
 
@@ -1077,19 +1082,45 @@ def split_csv(val):
 
 
 before_blocks = {}
+before_order = []
+before_rules = []
+before_section_order = []
 if before_path and os.path.isfile(before_path):
     try:
         with open(before_path, encoding="utf-8", errors="replace") as fh:
             for h, b in parse_sections(fh.readlines()):
-                if h is not None:
-                    nm = section_name(h)
+                if h is None:
+                    continue
+                nm = section_name(h)
+                if nm == "General":
+                    for ln in b:
+                        s = ln.strip()
+                        if s.startswith("#") or "=" not in ln:
+                            continue
+                        key, val = ln.split("=", 1)
+                        k = key.strip()
+                        if k == "Order":
+                            before_order.extend(split_csv(val))
+                        elif k == "rules":
+                            before_rules.extend(split_csv(val))
+                elif nm:
+                    if nm not in before_section_order:
+                        before_section_order.append(nm)
                     if nm in want:
                         trimmed = list(b)
                         while trimmed and not trimmed[-1].strip():
                             trimmed.pop()
-                        before_blocks[nm] = (h, trimmed)
+                        hdr = h if h.endswith("\n") else h + "\n"
+                        before_blocks[nm] = (hdr, trimmed)
     except OSError:
         pass
+
+if replace:
+    target_ids = [u for u in want if u in before_blocks]
+    if not target_ids:
+        sys.exit(2)
+else:
+    target_ids = list(want)
 
 existed = os.path.exists(path)
 if existed:
@@ -1108,6 +1139,7 @@ else:
     sections = []
 
 existing_groups = set()
+current_section_order = []
 existing_order = []
 existing_rules = []
 other_groups = []
@@ -1128,30 +1160,77 @@ for h, b in sections:
                 existing_rules.extend(split_csv(val))
     elif nm:
         existing_groups.add(nm)
-        if nm not in want and nm not in other_groups:
+        if nm not in current_section_order:
+            current_section_order.append(nm)
+        if nm not in target_ids and nm not in other_groups:
             other_groups.append(nm)
 
-to_add = [u for u in want if u not in existing_groups or u not in existing_order]
-if not to_add:
-    sys.exit(2)
+if replace:
+    to_add = list(target_ids)
+else:
+    to_add = [u for u in target_ids if u not in existing_groups or u not in existing_order]
+    if not to_add:
+        sys.exit(2)
 
-want_set = set(want)
-seed = list(existing_order) + [r for r in existing_rules if r not in existing_order] if (existing_order or existing_rules) else other_groups
-base_order = []
-for tok in seed:
-    if tok not in want_set and tok not in base_order:
-        base_order.append(tok)
-new_order = base_order + want
+want_set = set(target_ids)
+
+
+def reinsert_anchored(cur_tokens, targets, ref_order, include_unlisted):
+    tset = set(targets)
+    out = []
+    for tok in cur_tokens:
+        if tok not in tset and tok not in out:
+            out.append(tok)
+    ordered = [u for u in ref_order if u in tset]
+    if include_unlisted:
+        for u in targets:
+            if u not in ordered:
+                ordered.append(u)
+    for uid in ordered:
+        if uid in out:
+            continue
+        placed = False
+        if uid in ref_order:
+            pos = ref_order.index(uid)
+            for nxt in ref_order[pos + 1:]:
+                if nxt in out:
+                    out.insert(out.index(nxt), uid)
+                    placed = True
+                    break
+        if not placed:
+            out.append(uid)
+    return out
+
+
+seed = (
+    list(existing_order) + [r for r in existing_rules if r not in existing_order]
+    if (existing_order or existing_rules)
+    else (current_section_order if replace else other_groups)
+)
+if replace:
+    before_ref = before_order if before_order else (before_rules if before_rules else before_section_order)
+    new_order = reinsert_anchored(seed, target_ids, before_ref, include_unlisted=(not before_ref))
+else:
+    base_order = []
+    for tok in seed:
+        if tok not in want_set and tok not in base_order:
+            base_order.append(tok)
+    new_order = base_order + target_ids
 
 new_legacy_rules = None
 if existing_rules:
-    base_rules = []
-    for tok in existing_rules:
-        if tok not in want_set and tok not in base_rules:
-            base_rules.append(tok)
-    new_legacy_rules = base_rules + want
+    if replace:
+        rules_ref = before_rules if before_rules else before_ref
+        new_legacy_rules = reinsert_anchored(existing_rules, target_ids, rules_ref, include_unlisted=(not rules_ref))
+    else:
+        base_rules = []
+        for tok in existing_rules:
+            if tok not in want_set and tok not in base_rules:
+                base_rules.append(tok)
+        new_legacy_rules = base_rules + target_ids
 
 kept_sections = []
+replaced_in_place = set()
 general_index = None
 for h, b in sections:
     if h is None:
@@ -1159,6 +1238,11 @@ for h, b in sections:
             kept_sections.append((h, b))
         continue
     nm = section_name(h)
+    if replace and nm in before_blocks:
+        if nm not in replaced_in_place:
+            kept_sections.append(before_blocks[nm])
+            replaced_in_place.add(nm)
+        continue
     if nm in want_set and nm not in existing_groups:
         continue
     if nm == "General":
@@ -1194,7 +1278,13 @@ for h, b in sections:
         kept_sections.append((h, b))
 
 add_blocks = []
-for uid in want:
+for uid in target_ids:
+    if replace:
+        if uid in replaced_in_place:
+            continue
+        if uid in before_blocks:
+            add_blocks.append(before_blocks[uid])
+        continue
     if uid in existing_groups:
         continue
     if uid in before_blocks:
@@ -1260,7 +1350,7 @@ PY
 restore_shadow_csd_rules() {
   local b kwinrules=$CONFIG/kwinrulesrc state_file=$STATE/shadow-csd-rules
   local action existed after_absent rc res status entry rollback_ok lock_fd=''
-  local -a added removed readded cur next
+  local -a added modified removed readded cur next
   if [ "$DRY" = 0 ] && command -v flock >/dev/null 2>&1; then
     mkdir -p "$STATE" || { note "warning: could not prepare $STATE; shadow-only CSD rules not restored"; return 0; }
     if exec {lock_fd}>"$STATE/shadow-csd-rules.lock"; then
@@ -1280,6 +1370,7 @@ restore_shadow_csd_rules() {
     existed=$(sed -n 's/^existed=//p' "$b/shadow-csd-rules" | head -n 1)
     after_absent=$(sed -n 's/^after_absent=//p' "$b/shadow-csd-rules" | head -n 1)
     mapfile -t added < <(sed -n 's/^added=//p' "$b/shadow-csd-rules")
+    mapfile -t modified < <(sed -n 's/^modified=//p' "$b/shadow-csd-rules")
     mapfile -t removed < <(sed -n 's/^removed=//p' "$b/shadow-csd-rules")
     rollback_ok=0
     readded=()
@@ -1304,29 +1395,41 @@ restore_shadow_csd_rules() {
       elif [ "$existed" = 0 ]; then
         rollback_ok=1
       fi
-    elif [ "$action" = enable ] && [ ${#added[@]} -gt 0 ]; then
-      if [ ! -e "$kwinrules" ]; then
-        rollback_ok=1
-      else
+    elif [ "$action" = enable ] && { [ ${#added[@]} -gt 0 ] || [ ${#modified[@]} -gt 0 ]; }; then
+      rollback_ok=1
+      if [ ${#added[@]} -gt 0 ] && [ -e "$kwinrules" ]; then
         rc=0
         res=$(shadow_csd_remove_rules "$kwinrules" "$DRY" "${added[@]}") || rc=$?
         if [ "$rc" = 0 ]; then
-          rollback_ok=1
           status=${res%%$'\n'*}
           if [ "$DRY" = 1 ]; then
             note "would remove Plasma Fusion shadow-only CSD rules from $kwinrules ($status)"
           else
             note "removed Plasma Fusion shadow-only CSD rules from $kwinrules ($status)"
           fi
-        elif [ "$rc" = 2 ]; then
-          rollback_ok=1
-        else
+        elif [ "$rc" != 2 ]; then
+          rollback_ok=0
           note "warning: could not remove Plasma Fusion shadow-only CSD rules from $kwinrules (exit $rc)"
+        fi
+      fi
+      if [ ${#modified[@]} -gt 0 ] && [ -f "$b/kwinrulesrc.before" ]; then
+        rc=0
+        res=$(shadow_csd_add_rules "$kwinrules" "$DRY" "$b/kwinrulesrc.before" 1 "${modified[@]}") || rc=$?
+        if [ "$rc" = 0 ]; then
+          status=${res%%$'\n'*}
+          if [ "$DRY" = 1 ]; then
+            note "would restore previous Plasma Fusion shadow-only CSD rules in $kwinrules ($status)"
+          else
+            note "restored previous Plasma Fusion shadow-only CSD rules in $kwinrules ($status)"
+          fi
+        elif [ "$rc" != 2 ]; then
+          rollback_ok=0
+          note "warning: could not restore previous Plasma Fusion shadow-only CSD rules in $kwinrules (exit $rc)"
         fi
       fi
     elif [ "$action" = disable ] && [ ${#removed[@]} -gt 0 ]; then
       rc=0
-      res=$(shadow_csd_add_rules "$kwinrules" "$DRY" "$b/kwinrulesrc.before" "${removed[@]}") || rc=$?
+      res=$(shadow_csd_add_rules "$kwinrules" "$DRY" "$b/kwinrulesrc.before" 0 "${removed[@]}") || rc=$?
       if [ "$rc" = 0 ]; then
         rollback_ok=1
         status=${res%%$'\n'*}
@@ -1378,17 +1481,22 @@ restore_shadow_csd_rules() {
   done
 
   # Pre-feature backups (or rules enabled via KCM / profile import after the backup): when the
-  # restored backup did not record a disable rollback and did not enable ShadowCsd, surgically
+  # restored backup did not record shadow-csd metadata and did not have ShadowCsd=true, surgically
   # strip any remaining managed UUIDs from kwinrulesrc while preserving all user rules.
-  local backup_shadow='' backup_action=''
-  if [ -f "$BACKUP/shadow-csd-rules" ]; then
-    backup_action=$(sed -n 's/^action=//p' "$BACKUP/shadow-csd-rules" | head -n 1)
-  fi
+  local backup_shadow=''
   if [ -f "$BACKUP/config/plasmafusionrc" ]; then
     backup_shadow=$(kreadconfig6 --file "$BACKUP/config/plasmafusionrc" --group Decoration --key ShadowCsd --default false 2>/dev/null || true)
   fi
-  if [ "$backup_action" != disable ] && [ "$backup_shadow" != true ]; then
-    local -a leftover=("${SHADOW_CSD_UUIDS[@]}")
+  if [ ! -f "$BACKUP/shadow-csd-rules" ] && [ "$backup_shadow" != true ]; then
+    local -a leftover=()
+    if [[ -v SHADOW_CSD_UUIDS ]]; then
+      leftover=("${SHADOW_CSD_UUIDS[@]}")
+    else
+      leftover=(
+        "${SHADOW_CSD_UUID_CHROMIUM:-50467368-6164-4f77-8001-6368726f6d69}"
+        "${SHADOW_CSD_UUID_STEAM:-50467368-6164-4f77-8002-737465616d63}"
+      )
+    fi
     if [ -f "$state_file" ]; then
       cur=()
       mapfile -t cur <"$state_file" 2>/dev/null || true

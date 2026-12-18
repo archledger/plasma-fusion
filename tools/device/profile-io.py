@@ -4491,34 +4491,6 @@ def import_settings_section(settings, dry_run=False, online=None):
         else:
             not_taken += 1
 
-    if dry_run:
-        skipped_dry = 0
-        if not online:
-            for live_key in ("globalMenu", "systemMeters"):
-                if live_key in valid:
-                    skipped_dry += 1
-                    notes.append(f"{live_key} requires a running Plasma desktop and would be skipped offline")
-            if valid.get("everyScreen") is False and _appletsrc_has_extra_topbars():
-                skipped_dry += 1
-                notes.append("everyScreen=false requires a running Plasma desktop to remove existing extra top bars; would be skipped offline")
-            if valid.get("everyDock") is False and _appletsrc_has_extra_docks():
-                skipped_dry += 1
-                notes.append(
-                    "everyDock=false requires a running Plasma desktop to remove generated extra docks "
-                    "and restore dock screen filtering; would be skipped offline"
-                )
-        if valid.get("shadowCsd") is True:
-            if valid.get("fusionDecoration") is True:
-                target_fusion = _cpp_decoration_installed()
-            elif valid.get("fusionDecoration") is False:
-                target_fusion = False
-            else:
-                target_fusion = (read_kconfig_file("kwinrc").get((KWIN_DECO_GROUP, "library")) or "").strip() == DECORATION_ID
-            if not _shadow_csd_capable(target_fusion):
-                skipped_dry += 1
-                notes.append("shadowCsd requires Plasma 6.8 and the Plasma Fusion window decoration; would be skipped")
-        return max(0, len(valid) - skipped_dry), not_taken, notes
-
     def _read_kconfig_inherited(filename, group, key, default):
         dirs = []
         kd = os.path.join(xdg_config_home(), "kdedefaults")
@@ -4542,6 +4514,40 @@ def import_settings_section(settings, dry_run=False, online=None):
             if (group, key) in parsed:
                 return parsed[(group, key)]
         return default
+
+    def _effective_kwin_deco_library():
+        kwin_cfg = read_kconfig_file("kwinrc")
+        if (KWIN_DECO_GROUP, "library") in kwin_cfg:
+            return (kwin_cfg[(KWIN_DECO_GROUP, "library")] or "").strip()
+        return (_read_kconfig_inherited("kwinrc", KWIN_DECO_GROUP, "library", "") or "").strip()
+
+    if dry_run:
+        skipped_dry = 0
+        if not online:
+            for live_key in ("globalMenu", "systemMeters"):
+                if live_key in valid:
+                    skipped_dry += 1
+                    notes.append(f"{live_key} requires a running Plasma desktop and would be skipped offline")
+            if valid.get("everyScreen") is False and _appletsrc_has_extra_topbars():
+                skipped_dry += 1
+                notes.append("everyScreen=false requires a running Plasma desktop to remove existing extra top bars; would be skipped offline")
+            if valid.get("everyDock") is False and _appletsrc_has_extra_docks():
+                skipped_dry += 1
+                notes.append(
+                    "everyDock=false requires a running Plasma desktop to remove generated extra docks "
+                    "and restore dock screen filtering; would be skipped offline"
+                )
+        if valid.get("shadowCsd") is True:
+            if valid.get("fusionDecoration") is True:
+                target_fusion = _cpp_decoration_installed()
+            elif valid.get("fusionDecoration") is False:
+                target_fusion = False
+            else:
+                target_fusion = _effective_kwin_deco_library() == DECORATION_ID
+            if not _shadow_csd_capable(target_fusion):
+                skipped_dry += 1
+                notes.append("shadowCsd requires Plasma 6.8 and the Plasma Fusion window decoration; would be skipped")
+        return max(0, len(valid) - skipped_dry), not_taken, notes
 
     def _revert_kwin_deco_key(key):
         # Remove the user override from ~/.config/kwinrc without writing a KConfig [$d] deletion
@@ -4843,7 +4849,7 @@ def import_settings_section(settings, dry_run=False, online=None):
         kwin_reconfig = True
     if "shadowCsd" in valid:
         if valid["shadowCsd"]:
-            cur_lib = (read_kconfig_file("kwinrc").get((KWIN_DECO_GROUP, "library")) or "").strip()
+            cur_lib = _effective_kwin_deco_library()
             if not _shadow_csd_capable(cur_lib == DECORATION_ID):
                 skipped_count += 1
                 notes.append("shadowCsd requires Plasma 6.8 and the Plasma Fusion window decoration; skipped")
