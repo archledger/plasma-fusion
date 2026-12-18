@@ -37,6 +37,13 @@
 #   --shortcuts        apply the Windows-style shortcut set again (normally once per config version)
 #   --keep-shortcuts   do not apply the Windows-style shortcut set (Meta+N stays quick settings,
 #                      Meta+V Klipper's pop-up)
+#   --flatpak          opt-in: share GTK 3/4, fontconfig and icon themes read-only with Flatpak
+#                      apps via per-user global overrides (off by default; reversible)
+#   --no-flatpak       remove the Flatpak read-only overrides that Plasma Fusion added
+#   --electron-wayland opt-in: export ELECTRON_OZONE_PLATFORM_HINT=auto in the session env for
+#                      legacy Electron 28-37 apps (off by default; persisted across updates)
+#   --no-electron-wayland
+#                      turn off ELECTRON_OZONE_PLATFORM_HINT in the session env
 #   -h, --help
 #
 # By default the layout is rebuilt only when the current panels are not the Plasma Fusion
@@ -55,8 +62,11 @@
 #   Fonts, cursor      first run only (plasmafusionrc [Setup] FontsAndCursor): kdeglobals
 #                      [General] font, menuFont, toolBarFont Manrope 9.75, smallestReadableFont
 #                      Manrope 9, [WM] activeFont Manrope SemiBold 10.5; cursor theme
-#                      PlasmaFusion-cursors (plasma-apply-cursortheme). The Global Themes carry
-#                      neither, so light/dark switches keep the user's own fonts and cursor.
+#                      PlasmaFusion-cursors (plasma-apply-cursortheme) and a managed
+#                      ~/.icons/default/index.theme fallback for XWayland/Wine/Java/Steam/Flutter/
+#                      Flatpak apps (only when missing or Plasma Fusion-managed; never sets
+#                      XCURSOR_THEME/XCURSOR_SIZE). The Global Themes carry neither, so
+#                      light/dark switches keep the user's own fonts and cursor.
 #   Global Theme       plasma-apply-lookandfeel -a org.plasmafusion.{dark,light}.desktop
 #                      [--resetLayout]; kdeglobals [KDE] DefaultDarkLookAndFeel,
 #                      DefaultLightLookAndFeel, AutomaticLookAndFeel
@@ -123,13 +133,15 @@
 #   Text rendering     greyscale antialiasing, slight hinting: ~/.config/fontconfig/fonts.conf and
 #                      kdeglobals [General] Xft* as System Settings > Fonts writes them (GTK too)
 #   Session env        ~/.config/plasma-workspace/env/plasma-fusion-session.sh, from the next
-#                      login: GTK_USE_PORTAL=1 (GTK file dialogs through the portal: KDE's) and
-#                      QSG_DISTANCEFIELD_ANTIALIASING=gray (greyscale Qt Quick text)
+#                      login: GTK_USE_PORTAL=1 (GTK file dialogs through the portal: KDE's),
+#                      QSG_DISTANCEFIELD_ANTIALIASING=gray (greyscale Qt Quick text), and
+#                      optionally ELECTRON_OZONE_PLATFORM_HINT=auto (--electron-wayland)
 #   Power tiers        plasma-fusion-powerfx.service installed, enabled and started
 #   App icons          plasma-fusion-app-icons.service installed, enabled and started: every app's
 #                      own icon on a Fusion tile in ~/.local/share/icons/PlasmaFusion{,-Dark}
-#   LibreOffice        ~/.local/bin/libreoffice -> plasma-fusion-libreoffice (XWayland only while a screen
-#                      at 100 % sits next to a scaled one, tdf#141578) and the hidden soffice.desktop
+#   LibreOffice        ~/.local/bin/libreoffice (and ~/.local/bin/soffice when soffice is in PATH)
+#                      -> plasma-fusion-libreoffice (XWayland only while a screen at 100 % sits
+#                      next to a scaled one, tdf#141578) and the hidden soffice.desktop
 #   Terminal, editor   konsolerc default profile "Plasma Fusion"; katerc/kwriterc colour theme
 #                      "Plasma Fusion Dark" (the boards draw a dark terminal and code window in
 #                      both variants)
@@ -166,6 +178,8 @@ UI_FONT=Manrope,9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
 SMALL_FONT=Manrope,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
 TITLE_FONT=Manrope,10.5,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0
 CURSOR_THEME=PlasmaFusion-cursors
+CURSOR_DEFAULT_REL=.icons/default/index.theme
+CURSOR_DEFAULT_MARKER='# Managed by Plasma Fusion (fusion-config.sh); removed by fusion-restore.sh.'
 NOTIFICATION_TIMEOUT=5000
 # Qt key codes (modifiers | key).
 META=$((0x10000000)) CTRL=$((0x04000000)) ALT=$((0x08000000)) SHIFT=$((0x02000000))
@@ -249,9 +263,15 @@ NOTIFICATIONS_FILES=("$NOTIFICATIONS_DROPIN_REL" "$NOTIFICATIONS_NOTIFY_REL" "$N
   "$NOTIFICATIONS_WANTS_REL")
 SESSION_WANTS_REL=systemd/user/graphical-session.target.wants
 SESSION_ENV_REL=plasma-workspace/env/plasma-fusion-session.sh
+FLATPAK_FILESYSTEMS=(
+  xdg-config/gtk-3.0:ro
+  xdg-config/gtk-4.0:ro
+  xdg-config/fontconfig:ro
+  xdg-data/icons:ro
+)
 
 DRY=0 VARIANT='' AUTO='' LAYOUT=auto HOT_CORNER=0 FONTS=0 INSTALL=
-PEN=0 PEN_GARAGE=0 SCREENS=0 SHORTCUTS=auto
+PEN=0 PEN_GARAGE=0 SCREENS=0 SHORTCUTS=auto FLATPAK='' ELECTRON_WAYLAND=''
 HERE=$(cd "$(dirname "$0")" && pwd)
 usage() {
   local text
@@ -282,6 +302,10 @@ while [ $# -gt 0 ]; do
     --screens) SCREENS=1 ;;
     --shortcuts) SHORTCUTS=apply ;;
     --keep-shortcuts) SHORTCUTS=keep ;;
+    --flatpak) FLATPAK=enable ;;
+    --no-flatpak) FLATPAK=disable ;;
+    --electron-wayland) ELECTRON_WAYLAND=1 ;;
+    --no-electron-wayland) ELECTRON_WAYLAND=0 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -335,6 +359,7 @@ config_write() {
 KEYS_TOOL=${HELPER_DIRS[0]}/plasma-fusion-keyboard-keys
 BACKUP=
 CHANGES=0
+STEP_FAILED=0
 
 say() { printf '%s\n' "$*"; }
 note() { printf '  %s\n' "$*"; }
@@ -412,14 +437,23 @@ system_data_path() {
   return 1
 }
 # LibreOffice itself in PATH (/usr/bin on Fedora), not Plasma Fusion's ~/.local/bin guard.
-libreoffice_installed() {
-  local d dirs
+libreoffice_cmd_installed() { # NAME (libreoffice or soffice)
+  local name=$1 d target
+  local -a dirs fallback_dirs
   IFS=: read -r -a dirs <<<"${PATH:-}"
-  for d in "${dirs[@]}" /usr/bin; do
-    [ -n "$d" ] && [ -x "$d/libreoffice" ] || continue
-    [[ $(readlink -f "$d/libreoffice") == */plasma-fusion-libreoffice ]] || return 0
+  IFS=: read -r -a fallback_dirs <<<"${PF_COMPAT_FALLBACK_DIRS-/usr/bin}"
+  for d in "${dirs[@]}" "${fallback_dirs[@]}"; do
+    [ -n "$d" ] && [ -f "$d/$name" ] && [ -x "$d/$name" ] || continue
+    target=$(readlink -f "$d/$name" 2>/dev/null || printf '%s' "$d/$name")
+    case $target in
+      */plasma-fusion-libreoffice | */.plasma-fusion-libreoffice-wrapped) continue ;;
+    esac
+    return 0
   done
   return 1
+}
+libreoffice_installed() {
+  libreoffice_cmd_installed libreoffice || libreoffice_cmd_installed soffice
 }
 # Quick Look (packages/quicklook-cpp, the plasma-fusion-quicklook package): its service menu is
 # in Dolphin's shortcuts (Dolphin 26.04 and later) under this name.
@@ -610,9 +644,10 @@ BACKUP_DATA=("kglobalaccel/$NOTIFY_COMPONENT" "kglobalaccel/$COPYTEXT_COMPONENT"
   "kglobalaccel/$CLIPBOARD_COMPONENT" "kglobalaccel/$PLAIN_CLIPBOARD_COMPONENT")
 # Files below $HOME outside ~/.config and $DATA (restored or removed the same way).
 LO_GUARD_REL=.local/bin/libreoffice
+LO_SOFFICE_REL=.local/bin/soffice
 LO_ENTRY_REL=.local/share/applications/soffice.desktop
 DOLPHIN_UI_REL=.local/share/kxmlgui5/dolphin/dolphinui.rc
-BACKUP_HOME=(.local/libexec/plasma-fusion "$LO_GUARD_REL" "$LO_ENTRY_REL" "$DOLPHIN_UI_REL")
+BACKUP_HOME=(.local/libexec/plasma-fusion "$LO_GUARD_REL" "$LO_SOFFICE_REL" "$LO_ENTRY_REL" "$DOLPHIN_UI_REL" "$CURSOR_DEFAULT_REL")
 # Configuration files the build or the system templates would install are saved as well.
 if [ -n "$CONFIG_SRC" ]; then
   while IFS= read -r -d '' f; do
@@ -2824,6 +2859,26 @@ set_key kdeglobals KDE DefaultDarkLookAndFeel "$DARK"
 set_key kdeglobals KDE DefaultLightLookAndFeel "$LIGHT"
 set_key kdeglobals KDE AutomaticLookAndFeel "$([ "$AUTO" = 1 ] && echo true || echo false)"
 
+# Fallback cursor theme for apps that read libXcursor's "default" theme (XWayland, Wine, Java,
+# Steam, Flutter, Flatpak) rather than kcminputrc. Never exports XCURSOR_THEME or XCURSOR_SIZE in
+# the session env (setting both breaks live KWin cursor switching; docs/parts/cursors.md).
+cursor_default_text() {
+  cat <<EOF
+[Icon Theme]
+$CURSOR_DEFAULT_MARKER
+Inherits=$CURSOR_THEME
+EOF
+}
+ensure_default_cursor_theme() {
+  local target=$HOME/$CURSOR_DEFAULT_REL
+  if { [ -e "$target" ] || [ -L "$target" ]; } &&
+    ! { [ -f "$target" ] && [ ! -L "$target" ] && grep -qF "$CURSOR_DEFAULT_MARKER" "$target" 2>/dev/null; }; then
+    note "$target is not managed by Plasma Fusion (kept as it is)"
+    return 0
+  fi
+  install_text "$target" "$(cursor_default_text)" || true
+}
+
 # ---------- 1b. fonts and cursor ----------
 
 # Set once. The Global Themes carry no fonts and no cursor: every theme apply (the automatic
@@ -2844,6 +2899,7 @@ if [ "$FONTS" = 1 ] || [ "$(kreadconfig6 --file plasmafusionrc --group Setup --k
     note "note: cursor theme $CURSOR_THEME is not installed; the cursor stays ${cur_cursor:-<default>}"
   elif [ "$cur_cursor" = "$CURSOR_THEME" ]; then
     note "kcminputrc [Mouse] cursorTheme = $CURSOR_THEME (unchanged)"
+    ensure_default_cursor_theme
   else
     # plasma-apply-cursortheme writes kcminputrc and switches the running session's cursor.
     note "cursor: ${cur_cursor:-<default>} -> $CURSOR_THEME (plasma-apply-cursortheme)"
@@ -2852,6 +2908,7 @@ if [ "$FONTS" = 1 ] || [ "$(kreadconfig6 --file plasmafusionrc --group Setup --k
       config_write --file kcminputrc --group Mouse --key cursorTheme "$CURSOR_THEME"
       note "note: plasma-apply-cursortheme failed; kcminputrc set, the cursor changes at the next login"
     fi
+    ensure_default_cursor_theme
   fi
   set_key plasmafusionrc Setup FontsAndCursor "done"
   [ "$DRY" = 1 ] || dbus-send --session --type=signal /KDEPlatformTheme org.kde.KDEPlatformTheme.refreshFonts 2>/dev/null || true
@@ -2861,6 +2918,10 @@ if [ "$FONTS" = 1 ] || [ "$(kreadconfig6 --file plasmafusionrc --group Setup --k
   fi
 else
   note "set by an earlier run (plasmafusionrc [Setup] FontsAndCursor=done): the current fonts and cursor stay; --fonts sets them again"
+  cur_cursor=$(kreadconfig6 --file kcminputrc --group Mouse --key cursorTheme)
+  if [ "$cur_cursor" = "$CURSOR_THEME" ] && data_path "icons/$CURSOR_THEME/index.theme" >/dev/null; then
+    ensure_default_cursor_theme
+  fi
 fi
 
 # ---------- 2. virtual desktops ----------
@@ -3196,7 +3257,7 @@ fi
 #   otherwise; fontconfig does not reach that path (qtdeclarative qsgdefaultcontext.cpp). Greyscale,
 #   like fonts.conf gives Qt Widgets, Plasma's native text and GTK (GAPS D9, ADAPTIVE fix 20).
 say "Session environment"
-session_env() {
+session_env() { # $1: 1 to include ELECTRON_OZONE_PLATFORM_HINT=auto, 0 (default) to omit
   cat <<'EOF'
 # Plasma Fusion session environment. Installed by tools/device/fusion-config.sh, removed by
 # tools/device/fusion-restore.sh. startplasma sources it at login; it only sets variables.
@@ -3205,8 +3266,35 @@ export GTK_USE_PORTAL=1
 # Qt Quick text drawn with distance fields uses greyscale antialiasing (no colour fringes).
 export QSG_DISTANCEFIELD_ANTIALIASING=gray
 EOF
+  if [ "${1:-0}" = 1 ]; then
+    cat <<'EOF'
+# Opt-in Wayland Ozone hint for legacy Electron 28-37 apps (--electron-wayland).
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+EOF
+  fi
 }
-install_text "$CONFIG/$SESSION_ENV_REL" "$(session_env)" && note "from the next login" || true
+ensure_session_env() {
+  local want=0 cur
+  if [ "$ELECTRON_WAYLAND" = 1 ]; then
+    set_key plasmafusionrc Compat ElectronWayland true
+    want=1
+  elif [ "$ELECTRON_WAYLAND" = 0 ]; then
+    set_key plasmafusionrc Compat ElectronWayland false
+    want=0
+  else
+    cur=$(kreadconfig6 --file plasmafusionrc --group Compat --key ElectronWayland 2>/dev/null || true)
+    [ "$cur" = true ] && want=1
+  fi
+  local rc=0
+  install_text "$CONFIG/$SESSION_ENV_REL" "$(session_env "$want")" || rc=$?
+  if [ "$rc" = 0 ]; then
+    note "from the next login"
+  elif [ "$rc" -ge 2 ]; then
+    note "warning: failed to update $CONFIG/$SESSION_ENV_REL (exit $rc)"
+    return 1
+  fi
+}
+ensure_session_env || STEP_FAILED=1
 
 # ---------- 7d. power tiers ----------
 
@@ -3223,36 +3311,465 @@ install_user_service plasma-fusion-app-icons.service appicons
 
 # ---------- 7d2. per-app compatibility (HIDPI-1) ----------
 
-# LibreOffice's scale guard: ~/.local/bin/libreoffice, first in the session's PATH, links to
-# plasma-fusion-libreoffice, which starts LibreOffice through XWayland only while a screen at 100 %
-# sits next to a scaled one (LibreOffice's Qt backends draw twice too big there, tdf#141578), and
-# the hidden soffice.desktop names those XWayland windows. Only with LibreOffice installed; a
-# ~/.local/bin/libreoffice that is not Plasma Fusion's is left alone.
-# shellcheck disable=SC2088 # "~/" is printed, not expanded
-if libreoffice_installed; then
+# LibreOffice's scale guard: ~/.local/bin/libreoffice (and ~/.local/bin/soffice when soffice is in
+# PATH), first in the session's PATH, link to plasma-fusion-libreoffice, which starts LibreOffice
+# through XWayland only while a screen at 100 % sits next to a scaled one (LibreOffice's Qt
+# backends draw twice too big there, tdf#141578), and the hidden soffice.desktop names those
+# XWayland windows. Only with LibreOffice installed; any existing ~/.local/bin/{libreoffice,soffice}
+# that is not Plasma Fusion's is left alone.
+is_fusion_lo_link() { # LINK [EXPECTED_GUARD]
+  local link=$1 expected=${2:-} raw resolved d exp_res
+  [ -L "$link" ] || return 1
+  raw=$(readlink "$link" 2>/dev/null || true)
+  [ -n "$raw" ] || return 1
+  resolved=$(readlink -f "$link" 2>/dev/null || printf '%s' "$raw")
+  if [ -n "$expected" ]; then
+    exp_res=$(readlink -f "$expected" 2>/dev/null || printf '%s' "$expected")
+    if [ "$raw" = "$expected" ] || [ "$resolved" = "$exp_res" ]; then
+      return 0
+    fi
+  fi
+  for d in ${HELPER_DIRS[@]+"${HELPER_DIRS[@]}"} "$HOME/.local/libexec/plasma-fusion" \
+    /usr/local/libexec/plasma-fusion /usr/libexec/plasma-fusion \
+    /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do
+    [ -n "$d" ] || continue
+    case $raw in "$d/plasma-fusion-libreoffice" | "$d/.plasma-fusion-libreoffice-wrapped") return 0 ;; esac
+    case $resolved in "$d/plasma-fusion-libreoffice" | "$d/.plasma-fusion-libreoffice-wrapped") return 0 ;; esac
+  done
+  case $resolved in
+    /nix/store/*-plasma-fusion-*/libexec/plasma-fusion/plasma-fusion-libreoffice | \
+    /nix/store/*-plasma-fusion-*/libexec/plasma-fusion/.plasma-fusion-libreoffice-wrapped) return 0 ;;
+  esac
+  return 1
+}
+
+install_lo_guard_link() { # REL GUARD
+  local rel=$1 guard=$2 link=$HOME/$1
+  if { [ -e "$link" ] || [ -L "$link" ]; } && ! is_fusion_lo_link "$link" "$guard"; then
+    note "note: $link is not Plasma Fusion's; the scale guard is left out"
+  elif [ -L "$link" ] && [ "$(readlink "$link" 2>/dev/null)" = "$guard" ]; then
+    note "$link -> $guard (unchanged)"
+  else
+    note "$link -> $guard"
+    CHANGES=$((CHANGES + 1))
+    [ "$DRY" = 1 ] || { mkdir -p "${link%/*}" && ln -sfn "$guard" "$link"; }
+  fi
+}
+
+ensure_libreoffice_guard() {
+  local lo_guard lo_entry
+  libreoffice_installed || return 0
   say "LibreOffice scale guard"
   lo_guard=$(helper_path plasma-fusion-libreoffice) || lo_guard=
-  lo_link=$HOME/$LO_GUARD_REL
   if [ -z "$lo_guard" ]; then
     note "note: plasma-fusion-libreoffice is not installed yet; run this again after installing it"
-  elif [ -e "$lo_link" ] && ! { [ -L "$lo_link" ] && [[ $(readlink "$lo_link") == */plasma-fusion-libreoffice ]]; }; then
-    note "note: ~/$LO_GUARD_REL is not Plasma Fusion's; the scale guard is left out"
-  elif [ "$(readlink "$lo_link" 2>/dev/null)" = "$lo_guard" ]; then
-    note "~/$LO_GUARD_REL -> $lo_guard (unchanged)"
   else
-    note "~/$LO_GUARD_REL -> $lo_guard"
-    CHANGES=$((CHANGES + 1))
-    [ "$DRY" = 1 ] || { mkdir -p "${lo_link%/*}" && ln -sfn "$lo_guard" "$lo_link"; }
+    ! libreoffice_cmd_installed libreoffice || install_lo_guard_link "$LO_GUARD_REL" "$lo_guard"
+    ! libreoffice_cmd_installed soffice || install_lo_guard_link "$LO_SOFFICE_REL" "$lo_guard"
   fi
   if lo_entry=$(data_path plasma-fusion/compat/soffice.desktop); then
     if cmp -s "$lo_entry" "$HOME/$LO_ENTRY_REL"; then
-      note "~/$LO_ENTRY_REL (unchanged)"
+      note "$HOME/$LO_ENTRY_REL (unchanged)"
     else
-      note "~/$LO_ENTRY_REL from $lo_entry"
+      note "$HOME/$LO_ENTRY_REL from $lo_entry"
       CHANGES=$((CHANGES + 1))
       [ "$DRY" = 1 ] || install -D -m 0644 "$lo_entry" "$HOME/$LO_ENTRY_REL"
     fi
   fi
+}
+
+ensure_libreoffice_guard
+
+# ---------- 7d2b. Flatpak user overrides (--flatpak / --no-flatpak) ----------
+
+# Opt-in read-only filesystem overrides for Flatpak apps so GTK 3/4 CSS, fontconfig and per-user
+# icons/cursors reach sandboxed apps. Plain setup/update never mutates Flatpak overrides. Any
+# path already covered in [Context] filesystems= (read-write, read-only, or denied with "!") is
+# preserved untouched and never recorded as Plasma Fusion-managed.
+flatpak_missing_overrides() { # FILE ENTRY...
+  python3 - "$@" <<'PY'
+import os
+import sys
+
+path = sys.argv[1]
+want = sys.argv[2:]
+existing = []
+if os.path.lexists(path):
+    in_context = False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                s = raw.strip()
+                if s.startswith("[") and s.endswith("]"):
+                    in_context = s == "[Context]"
+                    continue
+                if in_context and not s.startswith("#") and "=" in raw:
+                    key, val = raw.split("=", 1)
+                    if key.strip() == "filesystems":
+                        existing.extend(t.strip() for t in val.strip().split(";") if t.strip())
+    except OSError as exc:
+        print(f"flatpak overrides error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+def base_path(entry):
+    e = entry[1:] if entry.startswith("!") else entry
+    for suffix in (":ro", ":rw", ":create"):
+        if e.endswith(suffix):
+            e = e[: -len(suffix)]
+            break
+    return e
+
+
+covered = {base_path(tok) for tok in existing}
+for entry in want:
+    if base_path(entry) not in covered:
+        print(entry)
+PY
+}
+
+# Remove specific filesystems= tokens from a Flatpak global override file, dropping an emptied
+# [Context] section and deleting the file when no non-blank content remains. Prints "removed-file"
+# or "updated" on line 1 followed by the tokens actually removed and exits 0 on change, exits 2
+# when unchanged/absent, or exits 1 on I/O error.
+flatpak_remove_entries() { # FILE DRY ENTRY...
+  python3 - "$@" <<'PY'
+import os
+import sys
+import tempfile
+
+path = sys.argv[1]
+dry = sys.argv[2] == "1"
+remove_set = set(sys.argv[3:])
+if not remove_set or not os.path.exists(path):
+    sys.exit(2)
+
+try:
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        lines = fh.readlines()
+except OSError as exc:
+    print(f"flatpak overrides error: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+sections = []
+cur_header = None
+cur_body = []
+for line in lines:
+    s = line.strip()
+    if s.startswith("[") and s.endswith("]"):
+        sections.append((cur_header, cur_body))
+        cur_header = line
+        cur_body = []
+    else:
+        cur_body.append(line)
+sections.append((cur_header, cur_body))
+
+removed_tokens = []
+new_sections = []
+for header, body in sections:
+    if header is not None and header.strip() == "[Context]":
+        new_body = []
+        for line in body:
+            s = line.strip()
+            if not s.startswith("#") and "=" in line:
+                key, val = line.split("=", 1)
+                if key.strip() == "filesystems":
+                    toks = [t.strip() for t in val.strip().split(";") if t.strip()]
+                    kept = []
+                    for tok in toks:
+                        if tok in remove_set:
+                            if tok not in removed_tokens:
+                                removed_tokens.append(tok)
+                        else:
+                            kept.append(tok)
+                    if len(kept) != len(toks):
+                        if kept:
+                            new_body.append("filesystems=" + ";".join(kept) + ";\n")
+                        continue
+            new_body.append(line)
+        if not any(line.strip() for line in new_body):
+            continue
+        new_sections.append((header, new_body))
+    else:
+        new_sections.append((header, body))
+
+if not removed_tokens:
+    sys.exit(2)
+
+out = []
+for header, body in new_sections:
+    if header is not None:
+        out.append(header)
+    out.extend(body)
+
+while out and not out[0].strip():
+    out.pop(0)
+while len(out) >= 2 and not out[-1].strip() and not out[-2].strip():
+    out.pop()
+
+if not any(line.strip() for line in out):
+    if not dry:
+        try:
+            os.remove(path)
+        except OSError as exc:
+            print(f"flatpak overrides error: {exc}", file=sys.stderr)
+            sys.exit(1)
+    print("removed-file")
+    for tok in removed_tokens:
+        print(tok)
+    sys.exit(0)
+
+if not dry:
+    try:
+        mode = os.stat(path).st_mode & 0o7777
+        fd, tmp = tempfile.mkstemp(prefix=".global.", dir=os.path.dirname(path) or ".")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.writelines(out)
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        print(f"flatpak overrides error: {exc}", file=sys.stderr)
+        sys.exit(1)
+print("updated")
+for tok in removed_tokens:
+    print(tok)
+sys.exit(0)
+PY
+}
+
+flatpak_state_update() { # add|remove ENTRY...
+  local op=$1 state_file=$STATE/flatpak-overrides entry tmp
+  shift
+  local -a cur=() next=()
+  if [ -L "$state_file" ] || { [ -e "$state_file" ] && [ ! -f "$state_file" ]; }; then
+    return 1
+  fi
+  if [ -f "$state_file" ]; then
+    mapfile -t cur <"$state_file" || return 1
+  fi
+  if [ "$op" = add ]; then
+    for entry in "${cur[@]}" "$@"; do
+      [ -n "$entry" ] || continue
+      case " ${next[*]} " in *" $entry "*) ;; *) next+=("$entry") ;; esac
+    done
+  else
+    local drop target
+    for entry in "${cur[@]}"; do
+      [ -n "$entry" ] || continue
+      drop=0
+      for target in "$@"; do
+        [ "$entry" = "$target" ] && { drop=1; break; }
+      done
+      [ "$drop" = 0 ] && next+=("$entry")
+    done
+  fi
+  if [ ${#next[@]} -eq 0 ]; then
+    rm -f "$state_file" && [ ! -e "$state_file" ] && [ ! -L "$state_file" ]
+  else
+    mkdir -p "$STATE" || return 1
+    tmp=$(mktemp "$STATE/.flatpak-overrides.XXXXXXXX") || return 1
+    if printf '%s\n' "${next[@]}" >"$tmp" && mv -fT "$tmp" "$state_file"; then
+      return 0
+    fi
+    rm -f "$tmp" 2>/dev/null || true
+    return 1
+  fi
+}
+
+ensure_flatpak_overrides() {
+  [ -n "${FLATPAK:-}" ] || return 0
+  local global=$DATA/flatpak/overrides/global state_file=$STATE/flatpak-overrides
+  local -a missing=() args=() owned=() removed_actual=()
+  local entry rc=0 res='' status='' existed=0 missing_out='' fp_lock_fd='' ret=0
+  if [ "$DRY" = 0 ] && command -v flock >/dev/null 2>&1; then
+    mkdir -p "$STATE" || { note "warning: could not prepare $STATE; Flatpak overrides were not updated"; return 1; }
+    if exec {fp_lock_fd}>"$STATE/flatpak-overrides.lock"; then
+      if ! flock -x "$fp_lock_fd"; then
+        exec {fp_lock_fd}>&-
+        note "warning: could not lock $STATE/flatpak-overrides.lock; Flatpak overrides were not updated"
+        return 1
+      fi
+    else
+      note "warning: could not open $STATE/flatpak-overrides.lock; Flatpak overrides were not updated"
+      return 1
+    fi
+  fi
+  while true; do
+    if [ "$FLATPAK" = enable ]; then
+      if ! command -v flatpak >/dev/null 2>&1; then
+        note "Flatpak is not installed; skipping Flatpak overrides"
+        break
+      fi
+      rc=0
+      missing_out=$(flatpak_missing_overrides "$global" "${FLATPAK_FILESYSTEMS[@]}") || rc=$?
+      if [ "$rc" != 0 ]; then
+        note "warning: could not read $global (exit $rc); Flatpak overrides were not updated"
+        ret=1
+        break
+      fi
+      if [ -n "$missing_out" ]; then
+        mapfile -t missing <<<"$missing_out"
+      fi
+      if [ ${#missing[@]} -eq 0 ]; then
+        note "Flatpak overrides: $global (unchanged)"
+        break
+      fi
+      for entry in "${missing[@]}"; do
+        note "Flatpak override: --filesystem=$entry"
+        args+=("--filesystem=$entry")
+      done
+      CHANGES=$((CHANGES + 1))
+      [ "$DRY" = 1 ] && break
+      if [ -L "$state_file" ] || { [ -e "$state_file" ] && [ ! -f "$state_file" ]; }; then
+        note "warning: $state_file is not a regular file; refusing to leave Flatpak grants untracked"
+        ret=1
+        break
+      fi
+      if [ -f "$global" ]; then
+        existed=1
+        if [ -n "${BACKUP:-}" ] && ! cp -a "$global" "$BACKUP/flatpak-global.before"; then
+          rm -f "$BACKUP/flatpak-global.before" 2>/dev/null || true
+          note "warning: could not snapshot $global before update; Flatpak overrides were not updated"
+          ret=1
+          break
+        fi
+      fi
+      if ! XDG_DATA_HOME="$DATA" flatpak override --user "${args[@]}"; then
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/flatpak-global.before" 2>/dev/null || true
+        note "warning: flatpak override --user failed; Flatpak overrides were not updated"
+        ret=1
+        break
+      fi
+      if ! flatpak_state_update add "${missing[@]}"; then
+        note "warning: failed to record Flatpak ownership in $state_file; rolling back newly added grants"
+        flatpak_remove_entries "$global" 0 "${missing[@]}" >/dev/null 2>&1 ||
+          note "warning: rollback of newly added Flatpak grants in $global also failed"
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/flatpak-global.before" 2>/dev/null || true
+        ret=1
+        break
+      fi
+      if [ -n "${BACKUP:-}" ]; then
+        {
+          printf 'action=enable\n'
+          printf 'existed=%s\n' "$existed"
+          for entry in "${missing[@]}"; do
+            printf 'added=%s\n' "$entry"
+          done
+        } >"$BACKUP/flatpak-overrides"
+        [ ! -f "$global" ] || cp -a "$global" "$BACKUP/flatpak-global.after"
+      fi
+    elif [ "$FLATPAK" = disable ]; then
+      if [ -L "$state_file" ] || { [ -e "$state_file" ] && [ ! -f "$state_file" ]; }; then
+        note "warning: $state_file is not a regular file; Flatpak overrides were not updated"
+        ret=1
+        break
+      fi
+      if [ ! -f "$state_file" ]; then
+        note "Flatpak overrides: none recorded by Plasma Fusion (unchanged)"
+        break
+      fi
+      if ! mapfile -t owned <"$state_file"; then
+        note "warning: could not read $state_file; Flatpak overrides were not updated"
+        ret=1
+        break
+      fi
+      if [ ${#owned[@]} -eq 0 ]; then
+        if [ "$DRY" = 0 ] && ! rm -f "$state_file"; then
+          note "warning: could not clear empty $state_file"
+          ret=1
+          break
+        fi
+        note "Flatpak overrides: none recorded by Plasma Fusion (unchanged)"
+        break
+      fi
+      if [ "$DRY" = 1 ]; then
+        rc=0
+        res=$(flatpak_remove_entries "$global" 1 "${owned[@]}") || rc=$?
+        if [ "$rc" = 0 ]; then
+          status=${res%%$'\n'*}
+          removed_actual=()
+          if [[ $res == *$'\n'* ]]; then
+            mapfile -t removed_actual <<<"${res#*$'\n'}"
+          fi
+          note "Flatpak overrides: would remove ${#removed_actual[@]} Plasma Fusion entry/entries from $global ($status)"
+          CHANGES=$((CHANGES + 1))
+        elif [ "$rc" = 2 ]; then
+          note "Flatpak overrides: $global has no remaining Plasma Fusion entries (would clear state)"
+        else
+          note "warning: could not read $global (exit $rc); Flatpak ownership state retained"
+          ret=1
+        fi
+        break
+      fi
+      if [ -f "$global" ]; then
+        existed=1
+        if [ -n "${BACKUP:-}" ] && ! cp -a "$global" "$BACKUP/flatpak-global.before"; then
+          rm -f "$BACKUP/flatpak-global.before" 2>/dev/null || true
+          note "warning: could not snapshot $global before removal; Flatpak ownership state retained"
+          ret=1
+          break
+        fi
+      fi
+      rc=0
+      res=$(flatpak_remove_entries "$global" 0 "${owned[@]}") || rc=$?
+      if [ "$rc" = 0 ]; then
+        status=${res%%$'\n'*}
+        removed_actual=()
+        if [[ $res == *$'\n'* ]]; then
+          mapfile -t removed_actual <<<"${res#*$'\n'}"
+        fi
+        CHANGES=$((CHANGES + 1))
+        note "Flatpak overrides: removed ${#removed_actual[@]} Plasma Fusion entry/entries from $global ($status)"
+        if [ "$status" = removed-file ]; then
+          rmdir --ignore-fail-on-non-empty "$DATA/flatpak/overrides" "$DATA/flatpak" 2>/dev/null || true
+        fi
+        if [ -n "${BACKUP:-}" ]; then
+          {
+            printf 'action=disable\n'
+            printf 'existed=%s\n' "$existed"
+            [ -f "$global" ] || printf 'after_absent=1\n'
+            for entry in "${removed_actual[@]}"; do
+              printf 'removed=%s\n' "$entry"
+            done
+          } >"$BACKUP/flatpak-overrides"
+          [ ! -f "$global" ] || cp -a "$global" "$BACKUP/flatpak-global.after"
+        fi
+        if ! flatpak_state_update remove "${owned[@]}"; then
+          note "warning: removed Flatpak grants from $global, but failed to update $state_file"
+          ret=1
+          break
+        fi
+      elif [ "$rc" = 2 ]; then
+        if ! flatpak_state_update remove "${owned[@]}"; then
+          note "warning: could not clear $state_file"
+          ret=1
+          break
+        fi
+        note "Flatpak overrides: none remaining in $global (cleared state)"
+      else
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/flatpak-global.before"
+        note "warning: failed to update $global (exit $rc); Flatpak ownership state retained so --no-flatpak can be retried"
+        ret=1
+      fi
+    fi
+    break
+  done
+  if [ -n "$fp_lock_fd" ]; then
+    exec {fp_lock_fd}>&-
+  fi
+  return "$ret"
+}
+
+if [ -n "$FLATPAK" ]; then
+  say "Flatpak overrides"
+  ensure_flatpak_overrides || STEP_FAILED=1
 fi
 
 # ---------- 7d3. Quick Look in Dolphin ----------
@@ -3770,11 +4287,17 @@ if [ ${#UPGRADE_LOG[@]} -gt 0 ]; then
 fi
 
 if [ "$DRY" = 1 ]; then
+  if [ "$STEP_FAILED" != 0 ]; then
+    die "Dry run finished with errors; check the warnings above."
+  fi
   say "Dry run finished: $CHANGES change(s) would be made."
 else
   echo "$CHANGES" >"$BACKUP/changes"
   # The version these settings came from (plasma-fusion status; the login check's update notice).
   [ -z "$PF_VERSION" ] || { mkdir -p "$STATE" && printf '%s\n' "$PF_VERSION" >"$STATE/setup-version"; }
+  if [ "$STEP_FAILED" != 0 ]; then
+    die "One or more configuration steps failed; check the warnings above. Restore with: $(restore_command "$BACKUP")"
+  fi
   say "Done: $CHANGES change(s). Restore with: $(restore_command "$BACKUP")"
   say "Log out and back in once so the splash screen, fonts and every application pick up the theme."
 fi

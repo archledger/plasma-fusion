@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Plasma Fusion's LibreOffice scale guard (HIDPI-1). fusion-config.sh links it as
-# ~/.local/bin/libreoffice, which comes first in the session's PATH, so every start (menus, the
-# dock, opening a file) passes here and then runs the real libreoffice.
+# ~/.local/bin/libreoffice (and ~/.local/bin/soffice when soffice is in PATH), which comes first
+# in the session's PATH, so every start (menus, the dock, opening a file, or direct soffice calls)
+# passes here and then runs the matching real binary.
 #
 # LibreOffice's Qt backends (kf6, qt6) on Wayland draw a window at twice its size on a screen at
 # exactly 100 % once it has been on a fractionally scaled one (tdf#141578; Plasma Fusion private
@@ -17,19 +18,41 @@
 # the bug (re-run build/hidpi scenario hd5).
 set -u
 
-self=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+COMPAT_LOG_MAX_BYTES=65536
+COMPAT_LOG_KEEP_LINES=200
+
+invoked=$0
+case $(basename -- "$0") in
+  .plasma-fusion-libreoffice-wrapped | plasma-fusion-libreoffice)
+    [ -n "${PF_COMPAT_ARGV0:-}" ] && invoked=$PF_COMPAT_ARGV0 ;;
+esac
+unset PF_COMPAT_ARGV0
+
+prog=$(basename -- "$invoked")
+case $prog in
+  libreoffice | soffice) ;;
+  *) prog=libreoffice ;;
+esac
+
+self=$(readlink -f "$invoked" 2>/dev/null || printf '%s' "$invoked")
+script_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")
 real=
 IFS=: read -r -a dirs <<<"${PATH:-}"
-for d in "${dirs[@]}" /usr/bin; do
-  c=$d/libreoffice
-  [ -n "$d" ] && [ -x "$c" ] || continue
-  [ "$(readlink -f "$c" 2>/dev/null)" = "$self" ] && continue
-  [ "$(readlink -f "$c" 2>/dev/null)" = "$(readlink -f "$0" 2>/dev/null)" ] && continue
+IFS=: read -r -a fallback_dirs <<<"${PF_COMPAT_FALLBACK_DIRS-/usr/bin}"
+for d in "${dirs[@]}" "${fallback_dirs[@]}"; do
+  c=$d/$prog
+  [ -n "$d" ] && [ -f "$c" ] && [ -x "$c" ] || continue
+  target=$(readlink -f "$c" 2>/dev/null || printf '%s' "$c")
+  [ "$target" = "$self" ] && continue
+  [ "$target" = "$script_self" ] && continue
+  case $target in
+    */plasma-fusion-libreoffice | */.plasma-fusion-libreoffice-wrapped) continue ;;
+  esac
   real=$c
   break
 done
 if [ -z "$real" ]; then
-  echo "plasma-fusion: no libreoffice found in PATH" >&2
+  echo "plasma-fusion: no $prog found in PATH" >&2
   exit 127
 fi
 
@@ -51,6 +74,115 @@ print(" ".join("%s=%g" % (o.get("name", "?"), float(o.get("scale", 1))) for o in
   [ "$one" = 1 ] && [ "$other" = 1 ]
 }
 
+# Append one compat.log line under an exclusive best-effort lock and cap the file to both
+# COMPAT_LOG_KEEP_LINES and COMPAT_LOG_MAX_BYTES so concurrent launches never clobber entries
+# and rotated logs never exceed 64 KiB. Lock contention never blocks LibreOffice startup.
+log_compat_line() {
+  local state entry
+  state=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
+  mkdir -p "$state" 2>/dev/null || return 0
+  printf -v entry '%s %s through XWayland (screens: %s)\n' "$(date -Is)" "$prog" "$SCALES"
+  python3 - "$state" "$entry" "$COMPAT_LOG_MAX_BYTES" "$COMPAT_LOG_KEEP_LINES" 2>/dev/null <<'PY' || return 0
+import fcntl
+import os
+import sys
+import tempfile
+import time
+
+state, entry, max_bytes_s, keep_lines_s = sys.argv[1:5]
+max_bytes = int(max_bytes_s)
+keep_lines = int(keep_lines_s)
+lock_path = os.path.join(state, "compat.lock")
+log_path = os.path.join(state, "compat.log")
+
+flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+try:
+    lock_fd = os.open(lock_path, flags, 0o600)
+except OSError:
+    sys.exit(0)
+
+try:
+    locked = False
+    deadline = time.monotonic() + 0.2
+    while True:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        except OSError:
+            break
+    if not locked:
+        sys.exit(0)
+
+    if os.path.islink(log_path):
+        sys.exit(0)
+
+    entry_bytes = entry.encode("utf-8", errors="replace")
+    log_flags = os.O_CREAT | os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(log_path, log_flags, 0o644)
+        try:
+            os.write(fd, entry_bytes)
+        finally:
+            os.close(fd)
+    except OSError:
+        sys.exit(0)
+
+    try:
+        st = os.lstat(log_path)
+    except OSError:
+        sys.exit(0)
+    if st.st_size <= max_bytes:
+        sys.exit(0)
+
+    try:
+        with open(log_path, "rb") as fh:
+            lines = fh.read().splitlines(keepends=True)
+    except OSError:
+        sys.exit(0)
+
+    kept = []
+    total = 0
+    for line in reversed(lines):
+        if len(kept) >= keep_lines:
+            break
+        if total + len(line) > max_bytes:
+            if not kept:
+                kept.append(line[-max_bytes:])
+                total = len(kept[0])
+            break
+        kept.append(line)
+        total += len(line)
+    kept.reverse()
+    payload = b"".join(kept)
+
+    fd, tmp = tempfile.mkstemp(prefix="compat.log.", dir=state)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+        os.chmod(tmp, st.st_mode & 0o7777)
+        os.replace(tmp, log_path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+finally:
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    try:
+        os.close(lock_fd)
+    except OSError:
+        pass
+PY
+}
+
 guard=1
 for a in "$@"; do
   case $a in --headless | --convert-to | --cat | --print-to-file | --terminate_after_init) guard=0 ;; esac
@@ -60,8 +192,6 @@ case ${SAL_USE_VCLPLUGIN:-} in '' | kf6 | qt6 | kf5 | qt5) ;; *) guard=0 ;; esac
 
 if [ "$guard" = 1 ] && mixed_with_unscaled; then
   export QT_QPA_PLATFORM=xcb
-  state=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
-  mkdir -p "$state" 2>/dev/null &&
-    printf '%s libreoffice through XWayland (screens: %s)\n' "$(date -Is)" "$SCALES" >>"$state/compat.log" 2>/dev/null
+  log_compat_line
 fi
 exec "$real" "$@"

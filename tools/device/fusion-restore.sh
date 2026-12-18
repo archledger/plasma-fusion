@@ -346,8 +346,40 @@ while read -r state path; do
     absent-file)
       case $path in /* | *..*) continue ;; esac
       if [ -e "$HOME/$path" ] || [ -L "$HOME/$path" ]; then
-        note "remove ~/$path (it did not exist before)"
-        run rm -rf "${HOME:?}/$path"
+        if [ "$path" = ".icons/default/index.theme" ]; then
+          if [ -f "$HOME/$path" ] && [ ! -L "$HOME/$path" ] &&
+            grep -qF "# Managed by Plasma Fusion (fusion-config.sh)" "$HOME/$path" 2>/dev/null; then
+            note "remove ~/$path (it did not exist before)"
+            run rm -f "${HOME:?}/$path"
+          else
+            note "keep ~/$path (user-owned)"
+          fi
+        elif [ "$path" = ".local/bin/soffice" ] || [ "$path" = ".local/bin/libreoffice" ]; then
+          _lo_raw=$(readlink "$HOME/$path" 2>/dev/null || true)
+          _lo_res=$(readlink -f "$HOME/$path" 2>/dev/null || printf '%s' "$_lo_raw")
+          _lo_owned=0
+          if [ -L "$HOME/$path" ]; then
+            for _lo_d in "$HOME/.local/libexec/plasma-fusion" \
+              /usr/local/libexec/plasma-fusion /usr/libexec/plasma-fusion \
+              /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do
+              case $_lo_raw in "$_lo_d/plasma-fusion-libreoffice" | "$_lo_d/.plasma-fusion-libreoffice-wrapped") _lo_owned=1; break ;; esac
+              case $_lo_res in "$_lo_d/plasma-fusion-libreoffice" | "$_lo_d/.plasma-fusion-libreoffice-wrapped") _lo_owned=1; break ;; esac
+            done
+            case $_lo_res in
+              /nix/store/*-plasma-fusion-*/libexec/plasma-fusion/plasma-fusion-libreoffice | \
+              /nix/store/*-plasma-fusion-*/libexec/plasma-fusion/.plasma-fusion-libreoffice-wrapped) _lo_owned=1 ;;
+            esac
+          fi
+          if [ "$_lo_owned" = 1 ]; then
+            note "remove ~/$path (it did not exist before)"
+            run rm -f "${HOME:?}/$path"
+          else
+            note "keep ~/$path (user-owned)"
+          fi
+        else
+          note "remove ~/$path (it did not exist before)"
+          run rm -rf "${HOME:?}/$path"
+        fi
       fi
       ;;
     present-data)
@@ -475,6 +507,371 @@ if [ "$NOTIFICATIONS_RELOAD" = 1 ]; then
   fi
 fi
 
+# 3d. Compatibility fallbacks (docs/parts/compat.md):
+#     - Remove Fusion-managed ~/.icons/default/index.theme if added after an older backup whose
+#       manifest did not track it.
+#     - Undo opt-in Flatpak user overrides recorded by fusion-config.sh --flatpak / --no-flatpak.
+flatpak_remove_entries() { # FILE DRY ENTRY...
+  python3 - "$@" <<'PY'
+import os
+import sys
+import tempfile
+
+path = sys.argv[1]
+dry = sys.argv[2] == "1"
+remove_set = set(sys.argv[3:])
+if not remove_set or not os.path.exists(path):
+    sys.exit(2)
+
+try:
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        lines = fh.readlines()
+except OSError as exc:
+    print(f"flatpak overrides error: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+sections = []
+cur_header = None
+cur_body = []
+for line in lines:
+    s = line.strip()
+    if s.startswith("[") and s.endswith("]"):
+        sections.append((cur_header, cur_body))
+        cur_header = line
+        cur_body = []
+    else:
+        cur_body.append(line)
+sections.append((cur_header, cur_body))
+
+changed = False
+new_sections = []
+for header, body in sections:
+    if header is not None and header.strip() == "[Context]":
+        new_body = []
+        for line in body:
+            s = line.strip()
+            if not s.startswith("#") and "=" in line:
+                key, val = line.split("=", 1)
+                if key.strip() == "filesystems":
+                    toks = [t.strip() for t in val.strip().split(";") if t.strip()]
+                    kept = [t for t in toks if t not in remove_set]
+                    if len(kept) != len(toks):
+                        changed = True
+                        if kept:
+                            new_body.append("filesystems=" + ";".join(kept) + ";\n")
+                        continue
+            new_body.append(line)
+        if not any(line.strip() for line in new_body):
+            continue
+        new_sections.append((header, new_body))
+    else:
+        new_sections.append((header, body))
+
+if not changed:
+    sys.exit(2)
+
+out = []
+for header, body in new_sections:
+    if header is not None:
+        out.append(header)
+    out.extend(body)
+
+while out and not out[0].strip():
+    out.pop(0)
+while len(out) >= 2 and not out[-1].strip() and not out[-2].strip():
+    out.pop()
+
+if not any(line.strip() for line in out):
+    if not dry:
+        try:
+            os.remove(path)
+        except OSError as exc:
+            print(f"flatpak overrides error: {exc}", file=sys.stderr)
+            sys.exit(1)
+    print("removed-file")
+    sys.exit(0)
+
+if not dry:
+    try:
+        mode = os.stat(path).st_mode & 0o7777
+        fd, tmp = tempfile.mkstemp(prefix=".global.", dir=os.path.dirname(path) or ".")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.writelines(out)
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        print(f"flatpak overrides error: {exc}", file=sys.stderr)
+        sys.exit(1)
+print("updated")
+sys.exit(0)
+PY
+}
+
+# Surgically re-add specific filesystems= tokens into a Flatpak global override file while keeping
+# unrelated edits and never overwriting existing user rw/ro/create or negated "!" rules for the
+# same base path. Prints status ("created" or "updated") on line 1 followed by the added entries
+# and exits 0 on change, exits 2 when every base path is already covered, or exits 1 on I/O error.
+flatpak_add_entries() { # FILE DRY ENTRY...
+  python3 - "$@" <<'PY'
+import os
+import sys
+import tempfile
+
+path = sys.argv[1]
+dry = sys.argv[2] == "1"
+want = [a for a in sys.argv[3:] if a]
+if not want:
+    sys.exit(2)
+
+
+def base_path(entry):
+    e = entry[1:] if entry.startswith("!") else entry
+    for suffix in (":ro", ":rw", ":create"):
+        if e.endswith(suffix):
+            e = e[: -len(suffix)]
+            break
+    return e
+
+
+existed = os.path.exists(path)
+if existed:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+    except OSError as exc:
+        print(f"flatpak overrides error: {exc}", file=sys.stderr)
+        sys.exit(1)
+else:
+    lines = []
+
+existing = []
+in_context = False
+for raw in lines:
+    s = raw.strip()
+    if s.startswith("[") and s.endswith("]"):
+        in_context = s == "[Context]"
+        continue
+    if in_context and not s.startswith("#") and "=" in raw:
+        key, val = raw.split("=", 1)
+        if key.strip() == "filesystems":
+            existing.extend(t.strip() for t in val.strip().split(";") if t.strip())
+
+covered = {base_path(tok) for tok in existing}
+to_add = [entry for entry in want if base_path(entry) not in covered]
+if not to_add:
+    sys.exit(2)
+
+out = []
+in_context = False
+found_context = False
+found_fs = False
+for line in lines:
+    s = line.strip()
+    if s.startswith("[") and s.endswith("]"):
+        if in_context and not found_fs:
+            out.append("filesystems=" + ";".join(to_add) + ";\n")
+            found_fs = True
+        in_context = s == "[Context]"
+        if in_context:
+            found_context = True
+        out.append(line)
+        continue
+    if in_context and not s.startswith("#") and "=" in line:
+        key, val = line.split("=", 1)
+        if key.strip() == "filesystems" and not found_fs:
+            toks = [t.strip() for t in val.strip().split(";") if t.strip()]
+            toks.extend(to_add)
+            out.append("filesystems=" + ";".join(toks) + ";\n")
+            found_fs = True
+            continue
+    out.append(line)
+
+if in_context and not found_fs:
+    if out and not out[-1].endswith("\n"):
+        out[-1] += "\n"
+    out.append("filesystems=" + ";".join(to_add) + ";\n")
+elif not found_context:
+    if out:
+        if not out[-1].endswith("\n"):
+            out[-1] += "\n"
+        if out[-1].strip():
+            out.append("\n")
+    out.append("[Context]\n")
+    out.append("filesystems=" + ";".join(to_add) + ";\n")
+
+if not dry:
+    try:
+        parent = os.path.dirname(path) or "."
+        os.makedirs(parent, exist_ok=True)
+        mode = (os.stat(path).st_mode & 0o7777) if existed else 0o644
+        fd, tmp = tempfile.mkstemp(prefix=".global.", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.writelines(out)
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        print(f"flatpak overrides error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+print("updated" if existed else "created")
+for entry in to_add:
+    print(entry)
+sys.exit(0)
+PY
+}
+
+restore_flatpak_overrides() {
+  local b global=$DATA/flatpak/overrides/global state_file=$STATE/flatpak-overrides
+  local action existed after_absent rc res status entry rollback_ok
+  local -a added removed readded cur next
+  for b in "${LATER[@]}" "$BACKUP"; do
+    [ -f "$b/flatpak-overrides" ] || continue
+    action=$(sed -n 's/^action=//p' "$b/flatpak-overrides" | head -n 1)
+    existed=$(sed -n 's/^existed=//p' "$b/flatpak-overrides" | head -n 1)
+    after_absent=$(sed -n 's/^after_absent=//p' "$b/flatpak-overrides" | head -n 1)
+    mapfile -t added < <(sed -n 's/^added=//p' "$b/flatpak-overrides")
+    mapfile -t removed < <(sed -n 's/^removed=//p' "$b/flatpak-overrides")
+    rollback_ok=0
+    readded=()
+    if { [ "$existed" = 0 ] || [ -f "$b/flatpak-global.before" ]; } &&
+      { { [ -f "$b/flatpak-global.after" ] && [ -f "$global" ] && cmp -s "$b/flatpak-global.after" "$global"; } ||
+        { [ "$after_absent" = 1 ] && [ ! -e "$global" ]; }; }; then
+      if [ "$existed" = 1 ] && [ -f "$b/flatpak-global.before" ]; then
+        note "restore $global"
+        if run mkdir -p "$(dirname "$global")" && run cp -a "$b/flatpak-global.before" "$global"; then
+          rollback_ok=1
+          readded=("${removed[@]}")
+        else
+          note "warning: could not restore $global (Flatpak ownership state unchanged)"
+        fi
+      elif [ "$existed" = 0 ] && [ -e "$global" ]; then
+        note "remove $global (it did not exist before --flatpak)"
+        if run rm -f "$global"; then
+          rollback_ok=1
+        else
+          note "warning: could not remove $global (Flatpak ownership state retained)"
+        fi
+      elif [ "$existed" = 0 ]; then
+        rollback_ok=1
+      fi
+    elif [ "$action" = enable ] && [ ${#added[@]} -gt 0 ]; then
+      if [ ! -e "$global" ]; then
+        rollback_ok=1
+      else
+        rc=0
+        res=$(flatpak_remove_entries "$global" "$DRY" "${added[@]}") || rc=$?
+        if [ "$rc" = 0 ]; then
+          rollback_ok=1
+          if [ "$DRY" = 1 ]; then
+            note "would remove Plasma Fusion Flatpak overrides from $global ($res)"
+          else
+            note "removed Plasma Fusion Flatpak overrides from $global ($res)"
+          fi
+        elif [ "$rc" = 2 ]; then
+          rollback_ok=1
+        else
+          note "warning: could not remove Plasma Fusion Flatpak overrides from $global (exit $rc; ownership state retained)"
+        fi
+      fi
+    elif [ "$action" = disable ] && [ ${#removed[@]} -gt 0 ]; then
+      rc=0
+      res=$(flatpak_add_entries "$global" "$DRY" "${removed[@]}") || rc=$?
+      if [ "$rc" = 0 ]; then
+        rollback_ok=1
+        status=${res%%$'\n'*}
+        if [[ $res == *$'\n'* ]]; then
+          mapfile -t readded <<<"${res#*$'\n'}"
+        fi
+        if [ "$DRY" = 1 ]; then
+          note "would restore Plasma Fusion Flatpak overrides in $global ($status)"
+        else
+          note "restored Plasma Fusion Flatpak overrides in $global ($status)"
+        fi
+      elif [ "$rc" = 2 ]; then
+        rollback_ok=1
+      else
+        note "warning: could not restore Plasma Fusion Flatpak overrides in $global (exit $rc; ownership state unchanged)"
+      fi
+    fi
+    if [ "$DRY" = 0 ] && [ "$rollback_ok" = 1 ]; then
+      if [ "$action" = enable ] && [ ${#added[@]} -gt 0 ] && [ -f "$state_file" ]; then
+        mapfile -t cur <"$state_file"
+        next=()
+        for entry in "${cur[@]}"; do
+          [ -n "$entry" ] || continue
+          local drop=0 target
+          for target in "${added[@]}"; do
+            [ "$entry" = "$target" ] && { drop=1; break; }
+          done
+          [ "$drop" = 0 ] && next+=("$entry")
+        done
+        if [ ${#next[@]} -eq 0 ]; then
+          rm -f "$state_file"
+        else
+          printf '%s\n' "${next[@]}" >"$state_file"
+        fi
+      elif [ "$action" = disable ] && [ ${#readded[@]} -gt 0 ]; then
+        cur=()
+        [ ! -f "$state_file" ] || mapfile -t cur <"$state_file"
+        next=()
+        for entry in "${cur[@]}" "${readded[@]}"; do
+          [ -n "$entry" ] || continue
+          case " ${next[*]} " in *" $entry "*) ;; *) next+=("$entry") ;; esac
+        done
+        if [ ${#next[@]} -gt 0 ]; then
+          mkdir -p "$STATE"
+          printf '%s\n' "${next[@]}" >"$state_file"
+        fi
+      fi
+      rmdir --ignore-fail-on-non-empty "$DATA/flatpak/overrides" "$DATA/flatpak" 2>/dev/null || true
+    fi
+  done
+}
+
+if ! grep -qx "present-file .icons/default/index.theme" "$BACKUP/manifest" &&
+  ! grep -qx "absent-file .icons/default/index.theme" "$BACKUP/manifest" &&
+  [ -f "$HOME/.icons/default/index.theme" ] && [ ! -L "$HOME/.icons/default/index.theme" ] &&
+  grep -qF "# Managed by Plasma Fusion (fusion-config.sh)" "$HOME/.icons/default/index.theme" 2>/dev/null; then
+  note "remove $HOME/.icons/default/index.theme (made after this backup)"
+  run rm -f "$HOME/.icons/default/index.theme"
+fi
+if ! grep -qx "present-file .local/bin/soffice" "$BACKUP/manifest" &&
+  ! grep -qx "absent-file .local/bin/soffice" "$BACKUP/manifest" &&
+  [ -L "$HOME/.local/bin/soffice" ]; then
+  _lo_raw=$(readlink "$HOME/.local/bin/soffice" 2>/dev/null || true)
+  _lo_res=$(readlink -f "$HOME/.local/bin/soffice" 2>/dev/null || printf '%s' "$_lo_raw")
+  _lo_owned=0
+  for _lo_d in "$HOME/.local/libexec/plasma-fusion" \
+    /usr/local/libexec/plasma-fusion /usr/libexec/plasma-fusion \
+    /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do
+    case $_lo_raw in "$_lo_d/plasma-fusion-libreoffice" | "$_lo_d/.plasma-fusion-libreoffice-wrapped") _lo_owned=1; break ;; esac
+    case $_lo_res in "$_lo_d/plasma-fusion-libreoffice" | "$_lo_d/.plasma-fusion-libreoffice-wrapped") _lo_owned=1; break ;; esac
+  done
+  case $_lo_res in
+    /nix/store/*-plasma-fusion-*/libexec/plasma-fusion/plasma-fusion-libreoffice | \
+    /nix/store/*-plasma-fusion-*/libexec/plasma-fusion/.plasma-fusion-libreoffice-wrapped) _lo_owned=1 ;;
+  esac
+  if [ "$_lo_owned" = 1 ]; then
+    note "remove $HOME/.local/bin/soffice (made after this backup)"
+    run rm -f "$HOME/.local/bin/soffice"
+  fi
+fi
+restore_flatpak_overrides
+
 # 4. Reload.
 if [ "$DRY" = 0 ]; then
   if [ "$NOTIFICATIONS_RELOAD" = 1 ] && session_manager; then
@@ -499,7 +896,8 @@ if [ "$DRY" = 0 ]; then
   # Directories these runs created and the restore emptied.
   for d in "$CONFIG/fontconfig" "$CONFIG/plasma-workspace/env" "$CONFIG/plasma-workspace" \
     "$CONFIG/systemd/user/graphical-session.target.wants" "$CONFIG/systemd/user" "$CONFIG/systemd" \
-    "$DATA/kglobalaccel" "$HOME/.local/libexec"; do
+    "$DATA/kglobalaccel" "$DATA/flatpak/overrides" "$DATA/flatpak" \
+    "$HOME/.icons/default" "$HOME/.icons" "$HOME/.local/libexec"; do
     [ -d "$d" ] && rmdir --ignore-fail-on-non-empty "$d" 2>/dev/null || true
   done
   # The power service unloads blur at critical battery; back on unless the restored kwinrc turns it off.
