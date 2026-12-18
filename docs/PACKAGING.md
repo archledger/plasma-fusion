@@ -50,9 +50,9 @@ Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44 a
   QML resources in `-settings`, `-quicklook`, `-copytext` with source-derived `SOURCE_DATE_EPOCH`)
   so Qt's QML cache invalidates reliably across upgrades without breaking build reproducibility.
 
-### The 12 bundled helpers in `plasma-fusion`
+### The 13 bundled helpers in `plasma-fusion`
 
-`packaging/install-tree.sh` installs all 12 helpers staged by `tools/build.sh` into
+`packaging/install-tree.sh` installs all 13 helpers staged by `tools/build.sh` into
 `<LIBEXECDIR>/plasma-fusion/`:
 
 | Helper | Source | Role |
@@ -63,6 +63,7 @@ Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44 a
 | `plasma-fusion-clipboard-plain` | `packages/clipboard-plain/` | Live Wayland clipboard plain-text reader (`ext_data_control_v1` / `zwlr_data_control_v1`) for Quick Settings `Ctrl+Meta+Alt+V` |
 | `plasma-fusion-config-write` | `packages/config-write/` | Writes KDE config keys via `kwriteconfig6` and sends change notifications via `busctl` |
 | `plasma-fusion-copytext` | `packages/copytext/` | Bash helper launching the `copytext-cpp` overlay (`--mode ocr\|pin\|color\|qr`) and running Tesseract OCR (`--image`, `--lang`) or Spectacle fallback |
+| `plasma-fusion-dragshelf` | `packages/dragshelf/` | Local-first Wayland Drag Shelf helper for `org.plasmafusion.dragshelf` (local URI inspect, XDG Dolphin Service Menus, bounded ZIP creation, and user-initiated KDE Connect / LocalSend sends) |
 | `plasma-fusion-gpu-launch` | `packages/gpu-launch/` | Resolves `.desktop` entries and launches `Exec=` directly on the discrete GPU (bypassing `DBusActivatable` env stripping) |
 | `plasma-fusion-keyboard-keys` | `packages/keyboard/` | Adds Esc, Tab, and arrow keys to `plasma-keyboard` layouts |
 | `plasma-fusion-libreoffice` | `packages/compat/` | HiDPI scaling launcher wrapper for LibreOffice (`soffice.desktop`) |

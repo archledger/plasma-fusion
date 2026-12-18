@@ -45,7 +45,7 @@ sources, excluding `tests/`). For the full threat model and known gaps, see
 applet tracked in `packages/notifications-cpp/UPSTREAM-FILES`; the Plasma Fusion delta is the
 banner keyboard triage, version gate, and `gate/` wrapper.)*
 
-### Tier 3 — Network, login gate, user services, parsers, and shell callers (12,888 lines + 12 QML files)
+### Tier 3 — Network, login gate, user services, parsers, and shell callers (14,512 lines + 13 QML files)
 
 | Component | Path | Lines | Exposure |
 |---|---|---|---|
@@ -55,10 +55,11 @@ banner keyboard triage, version gate, and `gate/` wrapper.)*
 | Named Workspace Sets helper | `packages/workspacesets/plasma-fusion-workspace-set` | 1,430 | Local-only `.desktop` parsing, strict `SET_ID_RE`/`DESKTOP_ID_RE` validation, `O_NOFOLLOW` + `0600` atomic JSON/IPC writes (1 MiB / 32 sets / 1..12 apps), zero `shell=True`, zero network |
 | Discrete-GPU `.desktop` launcher helper | `packages/gpu-launch/plasma-fusion-gpu-launch` | 550 | Parses third-party `.desktop` `Exec=`/`Path=` without shell evaluation (strict `DESKTOP_ID_RE`, spawns via `kstart --`) |
 | Wayland plain-text clipboard reader | `packages/clipboard-plain/plasma-fusion-clipboard-plain` | 482 | Raw Wayland `ext_data_control_v1`/`zwlr_data_control_v1` wire reader (honors `x-kde-passwordManagerHint=secret`, 1 MiB / 64 KiB frame caps) |
+| Wayland Drag Shelf helper | `packages/dragshelf/plasma-fusion-dragshelf` | 1,624 | Parses local file URIs & XDG `kio/servicemenus/*.desktop` (`O_NOFOLLOW`, 256 KiB cap, shell-free `Exec=` expansion), builds bounded symlink-refusing local ZIPs, queries `busctl NameHasOwner` without activating `kdeconnectd`, and runs user-initiated KDE Connect / `localsend-cli` sends |
 | Familiar app icons daemon | `packages/appicons/plasma-fusion-app-icons` | 705 | Reads third-party `.desktop` files and renders untrusted SVGs |
 | Power tiers daemon | `packages/powerfx/plasma-fusion-powerfx` | 606 | Listens to UPower / power-profiles-daemon D-Bus signals |
 | Weather card | `packages/plasmoids/org.plasmafusion.weathercard/` | — | Opt-in Plasma `weather` data engine (`>= 10 min` polling, `isSafeSource`) |
-| `plasma5support` `executable` callers | 12 QML files (`dock`, `launcher`, `quicksettings`, `pen`, `meters`, `systemcard`, `livechips`, `desktop`, `plasmafusion-snap`) | — | Shell command lines built from widget state |
+| `plasma5support` `executable` callers | 13 QML files (`dock`, `launcher`, `quicksettings`, `pen`, `meters`, `systemcard`, `livechips`, `dragshelf`, `desktop`, `plasmafusion-snap`) | — | Shell command lines built from widget state |
 
 ---
 
@@ -150,7 +151,7 @@ Start with the code that actually runs as `root` on a user's machine.
      and `fuzz/corpus/portal_login_fuzzer/`, wired into `.github/workflows/cflite-pr.yml` and
      replayed in `packages/portal-login/tests/portal_login_test.py`).
 10. **Profile portability, workspace sets, discrete-GPU launch, and Wayland clipboard helpers:**
-    - `tools/device/profile-io.py` (5,402 L): verify `read_regular_bounded` (`O_NOFOLLOW` / `O_NONBLOCK`,
+    - `tools/device/profile-io.py` (5,451 L): verify `read_regular_bounded` (`O_NOFOLLOW` / `O_NONBLOCK`,
       8 MiB portable profile cap), strict shortcut allowlist, snippet bounds (`200` items / `16 KiB`
       body), `Exec` injection refusal on App Pairs, `workspaceSets` bounds (`32` sets / `1..12` apps),
       and `0600` atomic writes.
@@ -164,7 +165,12 @@ Start with the code that actually runs as `root` on a user's machine.
       shell-free `[Desktop Entry]` `Exec=` parsing, and `kstart --` dispatch without `shell=True`.
     - `packages/clipboard-plain/plasma-fusion-clipboard-plain` (482 L): verify `x-kde-passwordManagerHint=secret`
       skipping and bounded Wayland wire/MIME/payload limits (`1 MiB` default, `64 KiB` frame cap).
-11. **Login gate (`tools/device/gate/plasma-fusion-gate.sh`, 2,545 L) and user services:**
+    - `packages/dragshelf/plasma-fusion-dragshelf` (1,624 L): verify `file://` local-only URI
+      normalization (`MAX_BATCH_ITEMS=64`), `O_NOFOLLOW` bounded `kio/servicemenus/*.desktop`
+      parsing (`256 KiB` / `256` files, raw `Exec=` never returned to QML, shell-free expansion on
+      `run-action`), symlink-refusing local ZIP caps (`4,096` entries / `512 MiB`), and
+      `NameHasOwner` query avoiding unsolicited `kdeconnectd` activation.
+11. **Login gate (`tools/device/gate/plasma-fusion-gate.sh`, 2,549 L) and user services:**
     - Confirm `plasma-fusion-gate.sh` never calls GUI/D-Bus/systemd during `login`, uses atomic
       same-directory renames, and always exits 0 under its 4 s timeout wrapper.
     - Audit `packages/appicons/plasma-fusion-app-icons` (705 L) for path traversal (`/` stripping),
@@ -174,7 +180,8 @@ Start with the code that actually runs as `root` on a user's machine.
     ```bash
     grep -rn 'engine: "executable"' packages/ | grep -v '/tests/'
     ```
-    For each of the 12 files (including `packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml`),
+    For each of the 13 files (including `packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml`
+    and `packages/plasmoids/org.plasmafusion.dragshelf/contents/ui/Exec.qml`),
     verify every non-constant argument is integer-typed, regex-allowlisted, or passed through a
     single-quoting helper (`shellQuote`, `quote`, `q`, or `ContextActions.dedicatedGpuCommand`).
 13. **Inspect CI supply-chain controls and package manifests:**

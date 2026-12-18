@@ -30,11 +30,12 @@ critical-path walkthrough of the privileged and boundary code, see
 | **Tier 2** | `packages/kcm-cpp/`, `packages/quicklook-cpp/` | In-process System Settings KCM / standalone Qt viewer (`plasma-fusion-quicklook`) | KCM uses arg-list `QProcess` with timeouts and 8 MiB import cap; Quick Look enforces `libarchive` format/filter allowlist (no extraction), `MarkdownNoHTML` + deny-all `OfflineNetworkAccessManagerFactory`, and bounded RFC 4180 CSV; both tested under ASan/UBSan (`kcmctl-fuzz`, `quicklook-fuzz`) | [§3.7](#37-shell-widgets-running-commands), [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
 | **Tier 3** (network, login gate, user services, parsers, shell exec) | `packages/portal-login/plasma-fusion-portal-login` (1,115 L) | User helper invoked only on explicit Quick Settings **Sign in** click | Strict `http`/`https` allowlist, HSTS/loopback/credential rejection, 4 s timeout, 64 KiB read cap, `allow_redirects=False`, zero cookies, ClusterFuzzLite Atheris fuzzer | [§6](#6-input-validation-at-each-boundary) |
 | **Tier 3** | `packages/plasmoids/org.plasmafusion.weathercard/` | User inside `plasmashell` (opt-in after picking a location) | Uses Plasma's own `weather` data engine; `isSafeSource` allowlist; polling `>= 10 min` | [§1](#1-what-users-can-and-cannot-expect), [§6](#6-input-validation-at-each-boundary) |
-| **Tier 3** | `tools/device/gate/plasma-fusion-gate.sh` (2,545 L) | Pre-desktop login environment stub (`timeout -k 1 4`) | Always exits 0; no GUI/D-Bus/systemd calls; atomic same-dir rename; fail-safe disable on unknown versions | [§3.3](#33-the-login-check-before-the-desktop-starts) |
-| **Tier 3** | `tools/device/profile-io.py` (5,402 L) | User CLI (`plasma-fusion export` / `import` / `tiling-shortcuts`) | `O_NOFOLLOW` / `O_NONBLOCK` regular-file reads (8 MiB profile cap), strict shortcut allowlist, snippet bounds, App Pair `Exec` injection refusal, Workspace Set bounds (`32` sets / `1..12` apps), atomic `0600` writes | [§6](#6-input-validation-at-each-boundary) |
+| **Tier 3** | `tools/device/gate/plasma-fusion-gate.sh` (2,549 L) | Pre-desktop login environment stub (`timeout -k 1 4`) | Always exits 0; no GUI/D-Bus/systemd calls; atomic same-dir rename; fail-safe disable on unknown versions | [§3.3](#33-the-login-check-before-the-desktop-starts) |
+| **Tier 3** | `tools/device/profile-io.py` (5,451 L) | User CLI (`plasma-fusion export` / `import` / `tiling-shortcuts`) | `O_NOFOLLOW` / `O_NONBLOCK` regular-file reads (8 MiB profile cap), strict shortcut allowlist, snippet bounds, App Pair `Exec` injection refusal, Workspace Set bounds (`32` sets / `1..12` apps), atomic `0600` writes | [§6](#6-input-validation-at-each-boundary) |
 | **Tier 3** | `packages/workspacesets/plasma-fusion-workspace-set` (1,430 L), `packages/gpu-launch/plasma-fusion-gpu-launch` (550 L), `packages/clipboard-plain/plasma-fusion-clipboard-plain` (482 L) | User helpers (Named Workspace Sets; launcher discrete-GPU launch; clipboard plain-text strip) | Local-only `.desktop` parsing, strict `SET_ID_RE`/`DESKTOP_ID_RE` validation, `O_NOFOLLOW` + `0600` atomic JSON/IPC writes, zero `shell=True`, zero network; shell-free `.desktop` `Exec=` dispatch via `kstart --`; Wayland `ext_data_control_v1`/`zwlr_data_control_v1` reader honoring `x-kde-passwordManagerHint=secret` with 1 MiB / 64 KiB caps | [§6](#6-input-validation-at-each-boundary) |
+| **Tier 3** | `packages/dragshelf/plasma-fusion-dragshelf` (1,624 L) | User helper (`org.plasmafusion.dragshelf` staging shelf) | Local-only `file://` allowlist (`MAX_BATCH_ITEMS=64`); `O_NOFOLLOW` bounded XDG `kio/servicemenus/*.desktop` parsing (256 KiB cap, raw `Exec=` never returned, shell-free `run-action`); symlink-refusing local ZIPs (`4,096` entries / `512 MiB`); `NameHasOwner` query without activating `kdeconnectd`; strictly user-initiated local-network KDE Connect / `localsend-cli` sends | [§1](#1-what-users-can-and-cannot-expect), [§6](#6-input-validation-at-each-boundary) |
 | **Tier 3** | `packages/appicons/`, `packages/powerfx/` | User systemd services (`NoNewPrivileges=yes`, `LockPersonality=yes`, `RestrictNamespaces=yes`, `SystemCallFilter=@system-service`, `RestrictAddressFamilies=AF_UNIX`, `UMask=0077`, memory/CPU/IO limits) | Path-traversal & symlink refusal in `app-icons`; child-process timeout; private `0700` state-dir lock fallback in `powerfx`; ClusterFuzzLite on `app-icons` parser | [§3.6](#36-user-services-data-from-other-packages) |
-| **Tier 3** | `plasma5support` `executable` callers (12 QML files) | User inside `plasmashell` and KWin scripts | Typed params, regex allowlists, and explicit single-quoting before shell invocation | [§3.7](#37-shell-widgets-running-commands), [§5](#5-common-weaknesses-countered) |
+| **Tier 3** | `plasma5support` `executable` callers (13 QML files) | User inside `plasmashell` and KWin scripts | Typed params, regex allowlists, and explicit single-quoting before shell invocation | [§3.7](#37-shell-widgets-running-commands), [§5](#5-common-weaknesses-countered) |
 
 ## 1. What users can and cannot expect
 
@@ -72,12 +73,16 @@ network requests, or run before the desktop starts are what this case is about.
   `packages/plymouth/plasma-fusion.script.in`).
 - **Zero unsolicited background network traffic and no telemetry.** Plasma Fusion opens no
   background network connections by default and binds no listening sockets. Network activity occurs
-  only in three explicit user-initiated paths: (1) `scripts/install.sh` when you run it to fetch
+  only in four explicit user-initiated paths: (1) `scripts/install.sh` when you run it to fetch
   verified release assets or configure repositories, (2) `plasma-fusion-portal-login` only when you
-  click **Sign in** on a portal-flagged Wi-Fi connection (`docs/parts/portal-login.md`), and (3) the
-  weather card (`packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml`), which asks
-  Plasma's own `weather` data engine only after you configure a location (polling interval enforced
-  at `>= 10` minutes).
+  click **Sign in** on a portal-flagged Wi-Fi connection ([`parts/portal-login.md`](parts/portal-login.md)),
+  (3) the weather card (`packages/plasmoids/org.plasmafusion.weathercard/contents/ui/main.qml`),
+  which asks Plasma's own `weather` data engine only after you configure a location (polling
+  interval enforced at `>= 10` minutes), and (4) `plasma-fusion-dragshelf`
+  ([`parts/shell-dragshelf.md`](parts/shell-dragshelf.md)), which performs zero background probes
+  while empty or closed, checks `org.freedesktop.DBus.NameHasOwner` so `kdeconnectd` is never
+  unsolicitedly activated, and sends staged files over the local network via KDE Connect or
+  `localsend-cli` only when you click a send target.
 - **After a Plasma or Qt update, version-bound parts step aside.** After an update of Plasma, KWin,
   `kscreenlocker`, `libplasma`, `KDecoration`, or Qt, the login check switches version-bound parts
   off until the new versions are tested or rebuilt: KDE's own lock screen and Folder View desktop
@@ -257,7 +262,8 @@ Each boundary, what crosses it, and how it is guarded.
 
 ### 3.7 Shell widgets running commands
 
-- Twelve QML files across widgets (including `org.plasmafusion.launcher`) and the snap script run
+- Thirteen QML files across widgets (including `org.plasmafusion.launcher` and
+  `org.plasmafusion.dragshelf`) and the snap script run
   KDE tools or bundled helpers through Plasma's `plasma5support` `executable` data engine, which
   passes a command line to a shell. Values that come from outside the widget are typed, allowlisted,
   or single-quoted before they are put in a command (section 6).
@@ -430,14 +436,18 @@ The principles of Saltzer and Schroeder, as the OpenSSF Best Practices criteria 
 | Least privilege | Per-user setup needs no root. The charge-limit polkit action is bound to one helper. User services run with `NoNewPrivileges=yes`. The greeter tool drops to the greeter user and to a file's owner to read it. Arch `--full-restore` builds packages in an unprivileged user/mount namespace (`ns-chroot.c`). CI tokens default to read-only. |
 | Least common mechanism | Plasma Fusion adds no persistent daemon shared between users; per-user state stays in each HOME ([`ARCHITECTURE.md`](ARCHITECTURE.md), "Where state lives"), and the only shared runtime state is the single-line `/var/lib/plasma-fusion/charge-limit.conf` hardware threshold restored by a static oneshot unit. |
 | Psychological acceptability | Safe defaults need no setup; every change can be previewed (`--dry-run`) and undone (`plasma-fusion restore`, `greeter-restore.sh`, `plymouth-uninstall.sh`, `install.sh --full-restore`); the login check explains itself in a notification. |
-| Limited attack surface | Zero unsolicited background network traffic, no listening sockets, no setuid files, and no package install scriptlets. Network activity is restricted to user-invoked `install.sh` downloads, click-initiated `plasma-fusion-portal-login` probes, and opt-in `weathercard` polling (`>= 10 min`) through Plasma's weather engine. |
+| Limited attack surface | Zero unsolicited background network traffic, no listening sockets, no setuid files, and no package install scriptlets. Network activity is restricted to user-invoked `install.sh` downloads, click-initiated `plasma-fusion-portal-login` probes, opt-in `weathercard` polling (`>= 10 min`) through Plasma's weather engine, and click-initiated local-network KDE Connect / `localsend-cli` sends from `plasma-fusion-dragshelf`. |
 | Input validation with allowlists | Section 6. |
 
 ## 5. Common weaknesses countered
 
 | CWE | Weakness | How it is countered |
 |---|---|---|
+<<<<<<< HEAD
 | CWE-78 | OS command injection | Widgets put outside values into commands only typed (`setLimit(value: int)` in `ChargeLimit.qml`; integer device ids in `packages/plasmoids/org.plasmafusion.pen/contents/ui/services/PenDevice.qml`), allowlisted (`isSafeDesktopId` in `packages/plasmoids/org.plasmafusion.launcher/contents/code/context-actions.js`, `WORKSPACE_SET_ID_RE` in `workspaceSetCommand` of `packages/plasmoids/org.plasmafusion.launcher/contents/code/commands.js`), or single-quoted (`shellQuote` in `packages/plasmoids/org.plasmafusion.dock/contents/ui/main.qml`, `quote` in `packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/TabletPolicy.qml`, `q` in `packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml`). Python tools (including `plasma-fusion-workspace-set`, `plasma-fusion-gpu-launch`, and `profile-io.py`) never use `shell=True` or `os.system`; the settings module runs programs with an argument list (`QProcess`). |
+=======
+| CWE-78 | OS command injection | Widgets put outside values into commands only typed (`setLimit(value: int)` in `ChargeLimit.qml`; integer device ids in `packages/plasmoids/org.plasmafusion.pen/contents/ui/services/PenDevice.qml`), allowlisted (`isSafeDesktopId` in `packages/plasmoids/org.plasmafusion.launcher/contents/code/context-actions.js`), or single-quoted (`shellQuote` in `packages/plasmoids/org.plasmafusion.dock/contents/ui/main.qml` and `packages/plasmoids/org.plasmafusion.dragshelf/contents/code/shelf.js`, `quote` in `packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/TabletPolicy.qml`, `q` in `packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml`). Python tools (including `plasma-fusion-gpu-launch`, `plasma-fusion-dragshelf`, and `profile-io.py`) never use `shell=True` or `os.system`; the settings module runs programs with an argument list (`QProcess`). |
+>>>>>>> b18d26dc (dragshelf: wire build, top-bar layout, Step 8 migration, packaging, CI, and docs)
 | CWE-20 | Improper input validation | Allowlists at each boundary (section 6). |
 | CWE-22 | Path traversal | The app icons service skips icon names containing `/` and replaces `/` in desktop ids before using them as file names (`packages/appicons/plasma-fusion-app-icons`). |
 | CWE-59 | Link following | The greeter tool works in the greeter's home as the greeter user, refuses symlinks for `--display-from` and SDDM targets, and never follows symlinks on restore; the charge-limit helper refuses symlinks on `/var/lib/plasma-fusion` and `/var/lib/plasma-fusion/charge-limit.conf` across `set`, `clear`, and `apply`; the app icons service copies without following links. |
@@ -477,7 +487,12 @@ Widget files named here without a path are under
 | Named Workspace Sets helper (`plasma-fusion-workspace-set`) | Workspace set store JSON, KWin IPC INIs, CLI `--app` specs, and local `.desktop` entries | Strict `SET_ID_RE` (`^[a-z0-9][a-z0-9._-]{0,63}$`) and `DESKTOP_ID_RE` (`^[A-Za-z0-9._-]+\.desktop$`, rejecting leading dots / `..` / path separators); control & BiDi stripping on display/screen names; `O_NOFOLLOW` symlink/FIFO refusal and `0600` atomic temp-file renames on `plasmafusion-workspacesets.json` (1 MiB, max 32 sets, 1..12 apps) and separate `plasmafusion-workspacesets-apply.ini` / `plasmafusion-workspacesets-capture.ini` (256 KiB each, `flock`-serialized); local-only `.desktop` parsing with shell-free launch (`kstart --application` or `Exec=` arg-list fallback, zero `shell=True`, zero network) |
 | Launcher discrete-GPU helper (`plasma-fusion-gpu-launch`) | `.desktop` app id and `[Desktop Entry]` `Exec=`/`Path=` | Strict `^[A-Za-z0-9._-]+\.desktop$` id check in both `context-actions.js` and Python; shell-free `Exec=` parsing; dispatched via `kstart --` without `shell=True` |
 | Plain-text clipboard reader (`plasma-fusion-clipboard-plain`) | Live Wayland data-control selection | Honors `x-kde-passwordManagerHint=secret` (skips password-manager entries); enforces 2 s default (10 s max) timeout, 1 MiB payload cap, 64 KiB wire frame cap, 128 offers / 256 MIMEs per offer |
+<<<<<<< HEAD
 | Portable profile CLI (`tools/device/profile-io.py`) | Imported v1/v2 JSON profiles and shortcut presets | `O_NOFOLLOW \| O_NONBLOCK` regular-file read capped at 8 MiB (stdin capped too), strict allowlist of Plasma Fusion shortcuts, snippet count/length caps, App Pair `Exec` injection refusal, Workspace Set schema/bounds validation, atomic `0600` writes |
+=======
+| Wayland Drag Shelf (`plasma-fusion-dragshelf`, `shelf.js`, `Exec.qml`) | Dropped URIs, XDG `kio/servicemenus/*.desktop`, local ZIP targets, and KDE Connect device IDs | Constant `sh -c` lookup with single-quoted positional args; local-only `file://` URI allowlist (`MAX_BATCH_ITEMS=64`, rejects non-local hosts, queries, fragments, NULs); `O_NOFOLLOW` regular-file desktop reads (`256 KiB` / `256` files) validated by `DESKTOP_FILE_RE` / `ACTION_ID_RE`, never returning raw `Exec=` to QML and expanding field codes without shell evaluation; symlink-refusing atomic ZIPs (`4,096` entries / `512 MiB` uncompressed caps); `busctl NameHasOwner` prevents unsolicited `kdeconnectd` activation; `DEVICE_ID_RE` validation; C0/C1/BiDi sanitization + `Text.PlainText` rendering |
+| Portable profile CLI (`tools/device/profile-io.py`) | Imported v1/v2 JSON profiles and shortcut presets | `O_NOFOLLOW \| O_NONBLOCK` regular-file read capped at 8 MiB (stdin capped too), strict allowlist of Plasma Fusion shortcuts, snippet count/length caps, App Pair `Exec` injection refusal, atomic `0600` writes |
+>>>>>>> b18d26dc (dragshelf: wire build, top-bar layout, Step 8 migration, packaging, CI, and docs)
 | Notifications wrapper (`plasma-fusion-notifications-select`) | vendor systemd unit, `built-against/notifications`, `plasmashell` exit status | verifies SHA-256 digest of vendor unit, strict `^[0-9]+\.[0-9]+\.[0-9]+$` match of installed `plasma-workspace` against both recorded versions, exact single-line path match under `lastpipe` + `pipefail`, and `pidfd`-bound `SIGUSR2` fallback watcher |
 | Captive-portal sign-in (`plasma-fusion-portal-login`, `PortalLogin.qml`) | DHCP option 114/103 URI, HTTP redirect / HTML meta-refresh / script target from untrusted network | constant zero-arg shell lookup command; strict `https://`/`http://` allowlist (`https://` only for CAPPORT with default strict TLS), rejects control chars, whitespace, credentials, length > 2048, loopback/unspecified/numeric-shorthand IPs and HSTS probe hosts in both Python and `portal.js`; 4 s timeout, 64 KiB read cap, `allow_redirects=False`, zero cookies; browser opened via `Qt.openUrlExternally` |
 | Arch `--full-restore` build recipe (`scripts/install.sh`) | `PKGBUILD` built in the clean chroot and installed as root via `libalpm` | fetched only from the GPG-signed release tarball (`plasma-fusion-$PF_VERSION.tar.gz`) verified against `SHA256SUMS.asc` with the pinned release key (never an unauthenticated AUR snapshot); single-member extraction of `packaging/arch/PKGBUILD` into a fresh regular file; verifies `pkgbase`, all seven `pkgname` entries, `pkgver == $PF_VERSION`, `validpgpkeys` against the release key, no `install=` / `install+=` scriptlet assignments, and single-file `PKGBUILD` staging |
@@ -551,7 +566,7 @@ Widget files named here without a path are under
 - **Coverage-guided C++ fuzzing:** C++ tests run under ASan/UBSan with generation-based random
   inputs (`pfdeco-fuzz`, `kcmctl-fuzz`, `quicklook-fuzz`), not coverage-guided libFuzzer/AFL++
   harnesses.
-- **Widget shell execution:** Twelve QML files pass command strings through Plasma's `executable`
+- **Widget shell execution:** Thirteen QML files pass command strings through Plasma's `executable`
   data engine; safety relies on the typing, allowlists, and quoting in section 6 rather than an
   argument-list API.
 - **CI artifacts, container tags, and key lifecycle:** CI artifact RPMs (kept 14 days) are unsigned;

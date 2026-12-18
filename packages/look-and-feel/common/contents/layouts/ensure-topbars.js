@@ -88,7 +88,7 @@ function ensureTopBarsLook() {  // identical to the layout script's fusionLook()
 
 (function () {
     var QS = "org.plasmafusion.quicksettings", TRAY = "org.kde.plasma.systemtray", METERS = "org.plasmafusion.meters";
-    var CHIPS = "org.plasmafusion.livechips";
+    var CHIPS = "org.plasmafusion.livechips", DRAGSHELF = "org.plasmafusion.dragshelf";
     // The settings page's Glass level and top-bar choice (the layout script's fusionLook explains
     // them): a new bar and its quick settings follow them as the page's own bars do.
     var look = ensureTopBarsLook();
@@ -157,6 +157,7 @@ function ensureTopBarsLook() {  // identical to the layout script's fusionLook()
     var mainQs = main !== null && has(main, QS);
     var mainMeters = main !== null && has(main, METERS);
     var mainChips = main !== null && has(main, CHIPS);
+    var mainDragShelf = main !== null && has(main, DRAGSHELF);
     // The main bar's hiding (the settings page's "Hide the top bar automatically", board
     // Island.dc.html); in tablet posture the one it goes back to. A bar made here takes it.
     var mainHiding = "none";
@@ -244,6 +245,16 @@ function ensureTopBarsLook() {  // identical to the layout script's fusionLook()
             return 0;
         }
         var founding = main === null;
+        // The drag shelf right before the live chips (or tray), as the main bar has it (a first
+        // bar: when installed); before chips or a tray the bar has already, at that place.
+        if ((founding ? known.indexOf(DRAGSHELF) !== -1 : mainDragShelf && known.indexOf(DRAGSHELF) !== -1) && !has(bar, DRAGSHELF)) {
+            var shelfAnchor = has(bar, CHIPS) ? bar.widgets(CHIPS)[0] : (has(bar, TRAY) ? bar.widgets(TRAY)[0] : null);
+            var dg = shelfAnchor ? shelfAnchor.geometry : null;
+            var shelf = dg ? bar.addWidget(DRAGSHELF, Math.max(0, dg.x - 2), 1, -1, -1) : add(bar, [DRAGSHELF]);
+            if (shelf && typeof shelf === "object" && shelf.type !== undefined) {
+                count++;
+            }
+        }
         // The live chips right before the tray, as the main bar has them (a first bar: when they
         // are installed); before a tray the bar has already, at its place.
         if ((founding ? known.indexOf(CHIPS) !== -1 : mainChips) && !has(bar, CHIPS)) {
@@ -308,6 +319,7 @@ function ensureTopBarsLook() {  // identical to the layout script's fusionLook()
             mainTray = has(bar, TRAY) ? bar.widgets(TRAY)[0] : null;
             mainQs = has(bar, QS);
             mainChips = has(bar, CHIPS);
+            mainDragShelf = has(bar, DRAGSHELF);
         }
         bar.currentConfigGroup = ["PlasmaFusion"];
         bar.writeConfig("statusItems", true);

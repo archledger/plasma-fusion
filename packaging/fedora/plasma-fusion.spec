@@ -516,6 +516,7 @@ for p in plasma/look-and-feel/org.plasmafusion.dark.desktop plasma/look-and-feel
          plasma/plasmoids/org.plasmafusion.appname plasma/plasmoids/org.plasmafusion.clockpill \
          plasma/plasmoids/org.plasmafusion.quicksettings plasma/plasmoids/org.plasmafusion.launcher \
          plasma/plasmoids/org.plasmafusion.dock plasma/plasmoids/org.plasmafusion.pen \
+         plasma/plasmoids/org.plasmafusion.dragshelf \
          plasma/plasmoids/org.plasmafusion.livechips \
          plasma/plasmoids/org.plasmafusion.desktop \
          plasma/plasmoids/org.plasmafusion.calendarcard plasma/plasmoids/org.plasmafusion.weathercard \
@@ -537,7 +538,7 @@ test -s %{buildroot}%{_datadir}/sddm/themes/plasmafusion/metadata.desktop
 # templates, the login check, the top-bar script of the Global Themes, the font fallback.
 test -s %{buildroot}%{_datadir}/plasma-fusion/powerfx/plasma-fusion-powerfx.service
 test -s %{buildroot}%{_datadir}/plasma-fusion/appicons/plasma-fusion-app-icons.service
-for h in powerfx libreoffice charge-limit keyboard-keys app-icons copytext app-pair workspace-set config-write portal-login clipboard-plain gpu-launch; do
+for h in powerfx libreoffice charge-limit keyboard-keys app-icons copytext app-pair workspace-set config-write portal-login clipboard-plain gpu-launch dragshelf; do
   test -x %{buildroot}%{_libexecdir}/plasma-fusion/plasma-fusion-$h
 done
 grep -qF '%{_libexecdir}/plasma-fusion/plasma-fusion-charge-limit</annotate>' \
@@ -703,6 +704,7 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %{_libexecdir}/plasma-fusion/plasma-fusion-portal-login
 %{_libexecdir}/plasma-fusion/plasma-fusion-clipboard-plain
 %{_libexecdir}/plasma-fusion/plasma-fusion-gpu-launch
+%{_libexecdir}/plasma-fusion/plasma-fusion-dragshelf
 %{_datadir}/polkit-1/actions/org.plasmafusion.charge-limit.policy
 %{_prefix}/lib/systemd/system/plasma-fusion-charge-limit.service
 %{_prefix}/lib/udev/rules.d/90-plasma-fusion-charge-limit.rules

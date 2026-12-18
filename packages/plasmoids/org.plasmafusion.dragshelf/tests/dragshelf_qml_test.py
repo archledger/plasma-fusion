@@ -21,6 +21,10 @@ Covers:
   empty/closed or empty/open, hoverActivateTimer pocket open without stealing focus, orphaned
   chip drop ignored, inspect + list-actions + send-targets lifecycle, ShowItems, Copy Paths,
   Create ZIP staging the archive, run-action, send-kdeconnect, send-localsend, and Clear All.
+- main.qml end-to-end against the real staged plasma-fusion-dragshelf helper: inspect (local
+  file with spaces + skipped broken symlink), list-actions (scratch XDG kio/servicemenus .desktop
+  + multi-file MIME intersection), builtin zip (real ZIP created on disk and staged), and
+  send-targets (private bus NameHasOwner without activating kdeconnectd + localsend-cli lookup).
 
 Usage:
   QT_QPA_PLATFORM=offscreen dbus-run-session -- \\
@@ -37,6 +41,7 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 
@@ -58,6 +63,8 @@ from PySide6.QtTest import QTest  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[4]
 PACKAGE_SRC = Path(__file__).resolve().parents[1]
 PACKAGE_REL = ".local/share/plasma/plasmoids/org.plasmafusion.dragshelf"
+HELPER_SRC = REPO_ROOT / "packages/dragshelf/plasma-fusion-dragshelf"
+HELPER_REL = ".local/libexec/plasma-fusion/plasma-fusion-dragshelf"
 
 checks = 0
 failed = 0
@@ -252,14 +259,17 @@ else:
 
 
 def stage_package(stage_arg):
-    """Return (pkg_dir, temp_stage_to_cleanup_or_None)."""
+    """Return (pkg_dir, helper_path, temp_stage_to_cleanup_or_None)."""
     if stage_arg:
         base = Path(stage_arg).resolve()
         candidate = base / PACKAGE_REL
         if (candidate / "contents/ui/main.qml").is_file():
-            return candidate, None
+            helper = base / HELPER_REL
+            if not helper.is_file():
+                raise SystemExit(f"no staged dragshelf helper found at {helper}")
+            return candidate, helper, None
         if (base / "contents/ui/main.qml").is_file():
-            return base, None
+            return base, HELPER_SRC, None
         raise SystemExit(f"no staged dragshelf package found under {base}")
     tmp = Path(tempfile.mkdtemp(prefix="pf-dragshelf-stage-"))
     dest = tmp / PACKAGE_REL
@@ -270,7 +280,11 @@ def stage_package(stage_arg):
         ["bash", str(REPO_ROOT / "tools/build-lib/shared-qml.sh"), "install", str(PACKAGE_SRC), str(dest / "contents/ui")],
         check=True,
     )
-    return dest, tmp
+    helper = tmp / HELPER_REL
+    helper.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(HELPER_SRC, helper)
+    helper.chmod(0o755)
+    return dest, helper, tmp
 
 
 EXEC_HARNESS = b"""
@@ -718,6 +732,81 @@ def test_config(pkg_dir, i18n):
     QCoreApplication.sendPostedEvents(page, QEvent.DeferredDelete)
 
 
+def _build_main_harness(pkg_dir, home_dir):
+    """Stage main.qml with a lightweight org.kde.plasma.plasmoid stub for offscreen tests."""
+    work_pkg = Path(home_dir) / "pkg"
+    shutil.copytree(pkg_dir, work_pkg)
+    main_qml_path = work_pkg / "contents/ui/main.qml"
+    main_src = main_qml_path.read_text(encoding="utf-8")
+    for attached_prop in ("backgroundHints", "status", "icon"):
+        main_src = main_src.replace(f"Plasmoid.{attached_prop}:", f"property var _stub_{attached_prop}:")
+    main_qml_path.write_text(main_src, encoding="utf-8")
+
+    stubs_dir = Path(home_dir) / "stubs"
+    plasmoid_mod = stubs_dir / "org/kde/plasma/plasmoid"
+    plasmoid_mod.mkdir(parents=True, exist_ok=True)
+    (plasmoid_mod / "qmldir").write_text(
+        "module org.kde.plasma.plasmoid\n"
+        "PlasmoidItem 1.0 PlasmoidItem.qml\n"
+        "singleton Plasmoid 1.0 Plasmoid.qml\n",
+        encoding="utf-8",
+    )
+    (plasmoid_mod / "PlasmoidItem.qml").write_text(
+        "import QtQuick\n"
+        "Item {\n"
+        "    property var preferredRepresentation\n"
+        "    property Component compactRepresentation\n"
+        "    property Component fullRepresentation\n"
+        "    property bool activationTogglesExpanded: false\n"
+        "    property string toolTipMainText: ''\n"
+        "    property string toolTipSubText: ''\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (plasmoid_mod / "Plasmoid.qml").write_text(
+        "pragma Singleton\n"
+        "import QtQuick\n"
+        "QtObject {\n"
+        "    property var containment: ({ availableScreenRect: Qt.rect(0, 32, 1440, 868) })\n"
+        "    property var configuration: ({\n"
+        "        maxItems: 32,\n"
+        "        autoClearOnDragOut: true,\n"
+        "        openOnDrop: true,\n"
+        "        pocketEdge: 'right'\n"
+        "    })\n"
+        "    signal activated()\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    harness_path = work_pkg / "contents/ui/MainHarness.qml"
+    harness_path.write_text(
+        "import QtQuick\n"
+        "import QtQuick.Window\n"
+        "import org.kde.plasma.plasmoid\n"
+        "Window {\n"
+        "    width: 300\n"
+        "    height: 40\n"
+        "    visible: true\n"
+        "    readonly property QtObject applet: appletItem\n"
+        "    readonly property QtObject pocketObj: appletItem.pocketDialog\n"
+        "    readonly property QtObject contentObj: appletItem.pocketDialog.content\n"
+        "    readonly property var chip: compactLoader.item ? compactLoader.item.children[0] : null\n"
+        "    MainApplet { id: appletItem }\n"
+        "    Loader {\n"
+        "        id: compactLoader\n"
+        "        anchors.centerIn: parent\n"
+        "        sourceComponent: appletItem.compactRepresentation\n"
+        "    }\n"
+        "    function triggerShortcut(): void { Plasmoid.activated(); }\n"
+        "    function chipHeight(): real { return chip ? chip.height : -1; }\n"
+        "    function expectedChipHeight(): real { return compactLoader.item ? compactLoader.item.chipHeight : -1; }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    shutil.copy2(main_qml_path, work_pkg / "contents/ui/MainApplet.qml")
+    return harness_path, stubs_dir
+
+
 def test_end_to_end(pkg_dir, i18n):
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         raise SystemExit("dragshelf_qml_test.py requires a private session bus (dbus-run-session)")
@@ -739,79 +828,7 @@ def test_end_to_end(pkg_dir, i18n):
         os.environ["HOME"] = home_dir
         os.environ["PF_DRAGSHELF_TEST_LOG"] = str(log_file)
 
-        # Copy staged package into temp workspace with a lightweight org.kde.plasma.plasmoid stub
-        # so real main.qml (including Plasmoid.activated, compactRepresentation, ShelfPocket, Exec,
-        # and D-Bus calls) runs offscreen without a plasmashell C++ containment.
-        work_pkg = Path(home_dir) / "pkg"
-        shutil.copytree(pkg_dir, work_pkg)
-        main_qml_path = work_pkg / "contents/ui/main.qml"
-        main_src = main_qml_path.read_text(encoding="utf-8")
-        for attached_prop in ("backgroundHints", "status", "icon"):
-            main_src = main_src.replace(f"Plasmoid.{attached_prop}:", f"property var _stub_{attached_prop}:")
-        main_qml_path.write_text(main_src, encoding="utf-8")
-
-        stubs_dir = Path(home_dir) / "stubs"
-        plasmoid_mod = stubs_dir / "org/kde/plasma/plasmoid"
-        plasmoid_mod.mkdir(parents=True, exist_ok=True)
-        (plasmoid_mod / "qmldir").write_text(
-            "module org.kde.plasma.plasmoid\n"
-            "PlasmoidItem 1.0 PlasmoidItem.qml\n"
-            "singleton Plasmoid 1.0 Plasmoid.qml\n",
-            encoding="utf-8",
-        )
-        (plasmoid_mod / "PlasmoidItem.qml").write_text(
-            "import QtQuick\n"
-            "Item {\n"
-            "    property var preferredRepresentation\n"
-            "    property Component compactRepresentation\n"
-            "    property Component fullRepresentation\n"
-            "    property bool activationTogglesExpanded: false\n"
-            "    property string toolTipMainText: ''\n"
-            "    property string toolTipSubText: ''\n"
-            "}\n",
-            encoding="utf-8",
-        )
-        (plasmoid_mod / "Plasmoid.qml").write_text(
-            "pragma Singleton\n"
-            "import QtQuick\n"
-            "QtObject {\n"
-            "    property var containment: ({ availableScreenRect: Qt.rect(0, 32, 1440, 868) })\n"
-            "    property var configuration: ({\n"
-            "        maxItems: 32,\n"
-            "        autoClearOnDragOut: true,\n"
-            "        openOnDrop: true,\n"
-            "        pocketEdge: 'right'\n"
-            "    })\n"
-            "    signal activated()\n"
-            "}\n",
-            encoding="utf-8",
-        )
-        harness_path = work_pkg / "contents/ui/MainHarness.qml"
-        harness_path.write_text(
-            "import QtQuick\n"
-            "import QtQuick.Window\n"
-            "import org.kde.plasma.plasmoid\n"
-            "Window {\n"
-            "    width: 300\n"
-            "    height: 40\n"
-            "    visible: true\n"
-            "    readonly property QtObject applet: appletItem\n"
-            "    readonly property QtObject pocketObj: appletItem.pocketDialog\n"
-            "    readonly property QtObject contentObj: appletItem.pocketDialog.content\n"
-            "    readonly property var chip: compactLoader.item ? compactLoader.item.children[0] : null\n"
-            "    MainApplet { id: appletItem }\n"
-            "    Loader {\n"
-            "        id: compactLoader\n"
-            "        anchors.centerIn: parent\n"
-            "        sourceComponent: appletItem.compactRepresentation\n"
-            "    }\n"
-            "    function triggerShortcut(): void { Plasmoid.activated(); }\n"
-            "    function chipHeight(): real { return chip ? chip.height : -1; }\n"
-            "    function expectedChipHeight(): real { return compactLoader.item ? compactLoader.item.chipHeight : -1; }\n"
-            "}\n",
-            encoding="utf-8",
-        )
-        shutil.copy2(main_qml_path, work_pkg / "contents/ui/MainApplet.qml")
+        harness_path, stubs_dir = _build_main_harness(pkg_dir, home_dir)
 
         def invocations():
             if not log_file.exists():
@@ -944,9 +961,197 @@ def test_end_to_end(pkg_dir, i18n):
             dbus_mock.stop()
 
 
+def test_real_helper_integration(pkg_dir, helper_path, i18n):
+    """Run main.qml end-to-end against the real staged plasma-fusion-dragshelf helper."""
+    if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        raise SystemExit("dragshelf_qml_test.py requires a private session bus (dbus-run-session)")
+
+    check(helper_path.is_file() and os.access(helper_path, os.X_OK),
+          f"real staged helper exists and is executable ({helper_path})")
+
+    old_home = os.environ.get("HOME")
+    old_xdg_home = os.environ.get("XDG_DATA_HOME")
+    old_path = os.environ.get("PATH", "")
+
+    with tempfile.TemporaryDirectory(prefix="pf-dragshelf-real-") as home_dir:
+        home_path = Path(home_dir)
+        staged_helper_dir = home_path / ".local/libexec/plasma-fusion"
+        staged_helper_dir.mkdir(parents=True, exist_ok=True)
+        staged_helper = staged_helper_dir / "plasma-fusion-dragshelf"
+        shutil.copy2(helper_path, staged_helper)
+        staged_helper.chmod(0o755)
+
+        # Scratch XDG kio/servicemenus/*.desktop: one matching text/plain and one matching all/allfiles.
+        xdg_home = home_path / ".local/share"
+        menus_dir = xdg_home / "kio/servicemenus"
+        menus_dir.mkdir(parents=True, exist_ok=True)
+        (menus_dir / "dragshelf-e2e.desktop").write_text(
+            "[Desktop Entry]\n"
+            "Type=Service\n"
+            "MimeType=text/plain;\n"
+            "X-KDE-Submenu=E2E Tools\n"
+            "Actions=stamp;\n\n"
+            "[Desktop Action stamp]\n"
+            "Name=Stamp File\n"
+            "Icon=checkmark\n"
+            "Exec=/usr/bin/env true %F\n",
+            encoding="utf-8",
+        )
+        (menus_dir / "dragshelf-all.desktop").write_text(
+            "[Desktop Entry]\n"
+            "Type=Service\n"
+            "MimeType=all/allfiles;\n"
+            "Actions=inspectall;\n\n"
+            "[Desktop Action inspectall]\n"
+            "Name=All Files Action\n"
+            "Icon=document-properties\n"
+            "Exec=/usr/bin/env true %F\n",
+            encoding="utf-8",
+        )
+
+        # Scratch PATH prefix with a deterministic localsend-cli stub while keeping real busctl/gio.
+        bin_dir = home_path / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        ls_stub = bin_dir / "localsend-cli"
+        ls_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        ls_stub.chmod(0o755)
+
+        # Real file with a space in its name (tests %20 URI round-trip + shellQuote) and a broken symlink.
+        files_dir = home_path / "files"
+        files_dir.mkdir(parents=True, exist_ok=True)
+        sample_file = files_dir / "hello world.txt"
+        sample_payload = b"plasma fusion drag shelf e2e\n"
+        sample_file.write_bytes(sample_payload)
+        broken_link = files_dir / "broken-target.txt"
+        broken_link.symlink_to(files_dir / "does-not-exist.txt")
+
+        os.environ["HOME"] = home_dir
+        os.environ["XDG_DATA_HOME"] = str(xdg_home)
+        os.environ["PATH"] = str(bin_dir) + os.pathsep + old_path
+
+        harness_path, stubs_dir = _build_main_harness(pkg_dir, home_dir)
+        try:
+            eng = QQmlApplicationEngine()
+            eng.addImportPath(str(stubs_dir))
+            eng.rootContext().setContextObject(i18n)
+            eng.load(QUrl.fromLocalFile(str(harness_path)))
+            check(bool(eng.rootObjects()), "real-helper main.qml harness loads cleanly")
+            if not eng.rootObjects():
+                return
+            harness = eng.rootObjects()[0]
+            root = harness.property("applet")
+            pocket = harness.property("pocketObj")
+            pocket.setProperty("settleDelayMs", 60)
+            pocket.setProperty("focusDelayMs", 40)
+
+            # 1. Drop real file URI + broken symlink -> real helper inspect -> stages item, skips broken link,
+            #    opens pocket -> real helper list-actions + send-targets.
+            check(root.handleChipDragEnter(True) is True, "real-helper: chip accepts drag enter")
+            check(
+                root.handleChipDrop([sample_file.as_uri(), broken_link.as_uri()]) is True,
+                "real-helper: chip accepts drop of real file + broken symlink",
+            )
+            wait_for(
+                lambda: len(js_val(root, "stagedItems") or []) == 1
+                and pocket.property("actuallyOpen") is True
+                and not root.property("actionsLoading")
+                and not root.property("sendTargetsLoading")
+                and any(a.get("menuFile") == "dragshelf-e2e.desktop" for a in (js_val(root, "serviceActions") or [])),
+                "real-helper: inspect, list-actions, and send-targets complete via real plasma-fusion-dragshelf",
+                seconds=8.0,
+            )
+
+            staged = js_val(root, "stagedItems") or []
+            item0 = staged[0] if staged else {}
+            check(
+                item0.get("path") == str(sample_file)
+                and item0.get("url") == sample_file.as_uri()
+                and item0.get("name") == "hello world.txt"
+                and item0.get("mime") == "text/plain"
+                and item0.get("size") == len(sample_payload)
+                and item0.get("isDir") is False,
+                f"real-helper inspect contract matches main.qml ({item0})",
+            )
+            check(
+                "Skipped 1" in str(root.property("statusMessage") or ""),
+                f"real-helper skipped broken symlink surfaces status ({root.property('statusMessage')!r})",
+            )
+
+            actions = js_val(root, "serviceActions") or []
+            e2e_act = next((a for a in actions if a.get("menuFile") == "dragshelf-e2e.desktop"), None)
+            all_act = next((a for a in actions if a.get("menuFile") == "dragshelf-all.desktop"), None)
+            check(
+                e2e_act == {
+                    "menuFile": "dragshelf-e2e.desktop",
+                    "actionId": "stamp",
+                    "name": "Stamp File",
+                    "icon": "checkmark",
+                    "submenu": "E2E Tools",
+                }
+                and all_act is not None
+                and all_act.get("actionId") == "inspectall",
+                f"real-helper list-actions matches scratch XDG service menus ({actions})",
+            )
+
+            targets = js_val(root, "sendTargets") or {}
+            check(
+                targets.get("kdeConnectRunning") is False
+                and targets.get("kdeConnectDevices") == []
+                and targets.get("localsendAvailable") is True,
+                f"real-helper send-targets reports private bus kdeConnectRunning=false + localsendAvailable=true ({targets})",
+            )
+
+            # 2. Create ZIP via real helper builtin zip -> real .zip written next to file, staged on shelf,
+            #    and list-actions re-filters for [text/plain, application/zip].
+            root.createZip([str(sample_file)])
+            expected_zip = files_dir / "hello world.zip"
+            wait_for(
+                lambda: len(js_val(root, "stagedItems") or []) == 2
+                and not root.property("busy")
+                and not root.property("actionsLoading"),
+                "real-helper: builtin zip creates archive, stages it, and refreshes service actions",
+                seconds=8.0,
+            )
+            staged_after = js_val(root, "stagedItems") or []
+            zip_item = staged_after[1] if len(staged_after) > 1 else {}
+            check(
+                zip_item.get("path") == str(expected_zip)
+                and zip_item.get("url") == expected_zip.as_uri()
+                and zip_item.get("name") == "hello world.zip"
+                and expected_zip.is_file()
+                and zip_item.get("size") == expected_zip.stat().st_size,
+                f"real-helper builtin zip staged real archive ({zip_item})",
+            )
+            if expected_zip.is_file():
+                with zipfile.ZipFile(expected_zip, "r") as zf:
+                    check(
+                        zf.namelist() == ["hello world.txt"] and zf.read("hello world.txt") == sample_payload,
+                        f"real-helper ZIP contains exact staged file payload ({zf.namelist()})",
+                    )
+
+            actions_after = js_val(root, "serviceActions") or []
+            check(
+                all(a.get("menuFile") != "dragshelf-e2e.desktop" for a in actions_after)
+                and any(a.get("menuFile") == "dragshelf-all.desktop" for a in actions_after),
+                f"real-helper multi-file MIME intersection drops text-only menu and keeps all/allfiles ({actions_after})",
+            )
+
+            harness.deleteLater()
+            QCoreApplication.sendPostedEvents(harness, QEvent.DeferredDelete)
+            del eng
+        finally:
+            if old_home is not None:
+                os.environ["HOME"] = old_home
+            if old_xdg_home is None:
+                os.environ.pop("XDG_DATA_HOME", None)
+            else:
+                os.environ["XDG_DATA_HOME"] = old_xdg_home
+            os.environ["PATH"] = old_path
+
+
 def main():
     stage_arg = sys.argv[1] if len(sys.argv) > 1 else ""
-    pkg_dir, tmp_stage = stage_package(stage_arg)
+    pkg_dir, helper_path, tmp_stage = stage_package(stage_arg)
     ui_dir = pkg_dir / "contents/ui"
     try:
         app = QGuiApplication(sys.argv[:1])
@@ -959,6 +1164,7 @@ def main():
         test_content(ui_dir, i18n)
         test_config(pkg_dir, i18n)
         test_end_to_end(pkg_dir, i18n)
+        test_real_helper_integration(pkg_dir, helper_path, i18n)
         del app
     finally:
         if tmp_stage is not None:

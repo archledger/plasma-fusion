@@ -40,6 +40,17 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
     configure protection, Launcher 2.0 `workspace-set:<slug>` Quick Keys and command-palette
     matching, and optional v2 profile `"workspaceSets"` export/import parity across
     `plasma-fusion export`/`import` and System Settings (`kcm_plasmafusion`).
+- **Wayland Drag-and-Drop Staging Shelf (`org.plasmafusion.dragshelf` + `plasma-fusion-dragshelf`):**
+  - Added a local-first Wayland staging shelf to the top bar's right cluster (immediately before
+    Live Chips across fresh layouts, multi-screen `ensure-topbars.js`, Add Panel top-bar templates,
+    and idempotent `fusion-config.sh` migration Step 8 recorded in `plasmafusionrc [Setup] DragShelf`).
+  - Added a 22 px top-bar `DropArea` chip and floating `PlasmaCore.Dialog` pocket (`ShelfPocket`)
+    with KWin 6.8.4 `SeatInterface` DnD survival guards (deferred hide during active drags, no flag
+    flips while hovering, orphaned-drop rejection), outgoing `Drag.Automatic` RFC 2483
+    `text/uri-list` handles (per-file and **Drag all**), Reveal in Dolphin (`FileManager1.ShowItems`),
+    Copy Paths (Klipper), bounded local ZIP creation, XDG `kio/servicemenus/*.desktop` action
+    discovery and shell-free execution, and strictly user-initiated KDE Connect / LocalSend sending
+    with zero background polling or unsolicited `kdeconnectd` activation.
 
 ## 0.11.0 (2026-12-17)
 
