@@ -155,9 +155,16 @@ Item {
         return windowMode() === "fullscreen" && screens.length === 1 && internalOutput(screens[0]);
     }
 
-    function eligible(w) {
-        return Snap.alive(w) && w.normalWindow && w.maximizable && !w.fullScreen && !w.minimized
+    // Windows whose pre-policy border state can be snapshotted (includes minimized windows, which
+    // may be un-minimized while tablet policy runs, but excludes fullscreen windows where X11
+    // reports noBorder === true regardless of SSD/CSD).
+    function trackableBorder(w) {
+        return Snap.alive(w) && w.normalWindow && w.maximizable && !w.fullScreen
             && !w.skipTaskbar && !w.transient && !w.modal && internalOutput(w.output);
+    }
+
+    function eligible(w) {
+        return trackableBorder(w) && !w.minimized;
     }
 
     // Whether the window may grow to the work area (placement "Maximizing" asks the same).
@@ -210,7 +217,7 @@ Item {
         // borderless, so the snapshot cannot wait until the loop below.
         for (let i = 0; i < ws.length; ++i) {
             const w = ws[i];
-            if (eligible(w)) {
+            if (trackableBorder(w)) {
                 // A maximized window's missing title bar is the laptop setting's doing while that
                 // setting is on (an un-maximize brings the bar back), not a state the user keeps.
                 laptopNoBorder[key(w)] = w.noBorder && !(w.maximizeMode === 3 && laptopBorderless);
@@ -315,14 +322,20 @@ Item {
             Options.interactiveWindowMoveEnabled = laptopMoveEnabled;
             moveChanged = false;
         }
-        // Windows still maximized (the user maximized them in tablet mode) get their title bar
-        // back, as Workspace::slotReconfigure does when the option goes off. Not those un-maximized
-        // above: maximizeMode is the mode the client has taken, so they read 3 until it answers.
+        // Windows still maximized whose title bar the policy hid (laptopNoBorder === false) get
+        // their title bar back, as Workspace::slotReconfigure does when the option goes off. Never
+        // force noBorder = false onto windows that were already borderless / CSD (Chrome, Electron,
+        // Firefox, GTK 4) or user-borderless before tablet mode, nor onto windows un-maximized
+        // above (maximizeMode is the mode the client has taken, so they read 3 until it answers).
         if (!laptopBorderless) {
             for (let i = 0; i < ws.length; ++i) {
                 const w = ws[i];
-                if (Snap.alive(w) && w.maximizeMode === 3 && w.noBorder
-                    && !unmaximizedNow[key(w)]) {
+                if (!Snap.alive(w)) {
+                    continue;
+                }
+                const k = key(w);
+                if (w.maximizeMode === 3 && w.noBorder
+                    && !unmaximizedNow[k] && laptopNoBorder[k] === false) {
                     w.noBorder = false;
                 }
             }
@@ -571,12 +584,25 @@ Item {
             if (!root.applied) {
                 return;
             }
+            const k = root.key(w);
             // Placement "Maximizing" opened it maximized (resizable dialogs and transients too,
             // owner decision 2): it has no laptop geometry to go back to.
             if (w.maximizeMode === 3) {
-                root.openedInTablet[root.key(w)] = true;
+                root.openedInTablet[k] = true;
             }
-            root.appearedInTablet[root.key(w)] = true;
+            root.appearedInTablet[k] = true;
+            if (root.trackableBorder(w)) {
+                // Snapshot initial noBorder before maximize/follow: a window that appears
+                // un-maximized already reports its own CSD/SSD state (borderlessMaximizedWindows
+                // has not touched it), and one that already appears borderless while maximized is
+                // recorded so leave() never forces an SSD frame onto a CSD window unless
+                // barShownAgain() proves KWin restores a title bar on un-maximize.
+                if (w.maximizeMode !== 3) {
+                    root.laptopNoBorder[k] = Boolean(w.noBorder);
+                } else if (w.noBorder) {
+                    root.laptopNoBorder[k] = true;
+                }
+            }
             if (root.eligible(w)) {
                 root.follow(w);
                 root.openedWindows.push(w);
@@ -600,6 +626,8 @@ Item {
             delete root.maximizedByUs[k];
             delete root.openedInTablet[k];
             delete root.borderlessTiles[k];
+            delete root.borderlessFloating[k];
+            delete root.laptopNoBorder[k];
             delete root.appearedInTablet[k];
             delete root.tileHandlers[k];
         }

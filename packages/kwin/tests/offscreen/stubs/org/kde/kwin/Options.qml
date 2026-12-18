@@ -6,5 +6,8 @@ pragma Singleton
 import QtQuick
 
 QtObject {
+    property int placement: 0
+    property bool borderlessMaximizedWindows: false
+    property bool interactiveWindowMoveEnabled: true
     signal configChanged()
 }
