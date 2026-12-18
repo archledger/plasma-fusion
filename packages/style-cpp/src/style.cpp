@@ -169,11 +169,21 @@ void Style::polish(QWidget *widget)
         return;
     }
     if (PopupHelper::isManagedPopup(widget)) {
+        if (PopupHelper::hasCustomStyleSheet(widget)) {
+            m_popups->unregisterWidget(widget);
+            return;
+        }
         m_popups->registerWidget(widget);
         return;
     }
     if (PopupHelper::isComboPopupChild(widget)) {
-        if (QWidget *container = PopupHelper::comboPopupContainerFor(widget)) {
+        QWidget *container = PopupHelper::comboPopupContainerFor(widget);
+        if (container && PopupHelper::hasCustomStyleSheet(container)) {
+            m_popups->unregisterWidget(container);
+            m_popups->unregisterWidget(widget);
+            return;
+        }
+        if (container) {
             m_popups->registerWidget(container);
         }
         m_popups->configureComboChild(widget);
@@ -259,14 +269,23 @@ int Style::pixelMetric(PixelMetric metric, const QStyleOption *option, const QWi
     case PM_FocusFrameVMargin:
         return 4;
     case PM_MenuPanelWidth:
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return QProxyStyle::pixelMetric(metric, option, widget);
+        }
         return 0;
     case PM_MenuHMargin:
     case PM_MenuVMargin:
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return QProxyStyle::pixelMetric(metric, option, widget);
+        }
         return 6;
     case PM_ToolTipLabelFrameWidth:
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return QProxyStyle::pixelMetric(metric, option, widget);
+        }
         return 5;
     case PM_DefaultFrameWidth:
-        if (PopupHelper::isComboPopupContainer(widget)) {
+        if (PopupHelper::isComboPopupContainer(widget) && !PopupHelper::hasCustomStyleSheet(widget)) {
             return 6;
         }
         return QProxyStyle::pixelMetric(metric, option, widget);
@@ -291,10 +310,19 @@ int Style::styleHint(StyleHint hint, const QStyleOption *option, const QWidget *
     case SH_Menu_Mask:
     case SH_ToolTip_Mask:
     case SH_ComboBox_Popup:
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return QProxyStyle::styleHint(hint, option, widget, returnData);
+        }
         return 0;
     case SH_ToolTipLabel_Opacity:
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return QProxyStyle::styleHint(hint, option, widget, returnData);
+        }
         return 255;
     case SH_ComboBox_PopupFrameStyle:
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return QProxyStyle::styleHint(hint, option, widget, returnData);
+        }
         return QFrame::StyledPanel | QFrame::Plain;
     default:
         return QProxyStyle::styleHint(hint, option, widget, returnData);

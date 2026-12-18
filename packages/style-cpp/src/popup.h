@@ -66,6 +66,7 @@ public:
     static bool isTooltipPopup(const QWidget *widget);
     static bool isManagedPopup(const QWidget *widget);
     static bool isComboPopupChild(const QWidget *widget);
+    static bool hasCustomStyleSheet(const QWidget *widget);
     static QWidget *comboPopupContainerFor(const QWidget *widget);
     static QRegion roundedBlurRegion(const QRect &rect, int radius);
     static PopupTokens resolveTokens(const QStyleOption *option, const QWidget *widget, const StyleConfig *config, bool isTooltip);

@@ -10,6 +10,9 @@
 
 #include <QAbstractItemView>
 #include <QAbstractSlider>
+#include <QApplication>
+#include <QComboBox>
+#include <QCoreApplication>
 #include <QEvent>
 #include <QFontMetrics>
 #include <QFrame>
@@ -134,6 +137,141 @@ KWindowShadowTile::Ptr makeTile(const QImage &image)
 bool isPopupMenu(const QWidget *widget)
 {
     return widget && qobject_cast<const QMenu *>(widget) != nullptr && !widget->inherits("QTornOffMenu") && widget->windowType() != Qt::Tool;
+}
+
+QString stripStyleSheetComments(const QString &css)
+{
+    QString out;
+    out.reserve(css.size());
+    bool inSingle = false;
+    bool inDouble = false;
+    const qsizetype n = css.size();
+    for (qsizetype i = 0; i < n; ++i) {
+        const QChar ch = css.at(i);
+        if (!inSingle && !inDouble && ch == QLatin1Char('/') && i + 1 < n && css.at(i + 1) == QLatin1Char('*')) {
+            i += 2;
+            while (i + 1 < n && !(css.at(i) == QLatin1Char('*') && css.at(i + 1) == QLatin1Char('/'))) {
+                ++i;
+            }
+            if (i + 1 < n) {
+                ++i;
+            }
+            out.append(QLatin1Char(' '));
+            continue;
+        }
+        if (!inDouble && ch == QLatin1Char('\'') && (i == 0 || css.at(i - 1) != QLatin1Char('\\'))) {
+            inSingle = !inSingle;
+        } else if (!inSingle && ch == QLatin1Char('"') && (i == 0 || css.at(i - 1) != QLatin1Char('\\'))) {
+            inDouble = !inDouble;
+        }
+        out.append(ch);
+    }
+    return out;
+}
+
+bool selectorTokenMatchesPopup(QStringView token, const QWidget *popup)
+{
+    if (token.isEmpty()) {
+        return false;
+    }
+    if (token == QLatin1String("*") || token == QLatin1String("QWidget")) {
+        return true;
+    }
+    const QString objName = popup->objectName();
+    if (!objName.isEmpty() && token.startsWith(QLatin1Char('#')) && token.mid(1) == objName) {
+        return true;
+    }
+    if (isPopupMenu(popup)) {
+        return token == QLatin1String("QMenu");
+    }
+    if (PopupHelper::isComboPopupContainer(popup) || qobject_cast<const QComboBox *>(popup) != nullptr) {
+        return token == QLatin1String("QComboBox") || token == QLatin1String("QComboBoxPrivateContainer") || token == QLatin1String("QAbstractItemView")
+            || token == QLatin1String("QListView") || token == QLatin1String("QFrame") || token == QLatin1String("QAbstractScrollArea");
+    }
+    if (PopupHelper::isTooltipPopup(popup)) {
+        return token == QLatin1String("QToolTip") || token == QLatin1String("QTipLabel") || token == QLatin1String("QLabel")
+            || token == QLatin1String("QFrame");
+    }
+    return false;
+}
+
+bool styleSheetTargetsPopup(const QString &rawCss, const QWidget *popup)
+{
+    const QString css = stripStyleSheetComments(rawCss).trimmed();
+    if (css.isEmpty()) {
+        return false;
+    }
+    if (!css.contains(QLatin1Char('{'))) {
+        return true;
+    }
+
+    int braceDepth = 0;
+    bool inSingle = false;
+    bool inDouble = false;
+    qsizetype tokenStart = -1;
+    const qsizetype n = css.size();
+
+    auto flushToken = [&](qsizetype end) {
+        if (tokenStart >= 0 && end > tokenStart) {
+            if (selectorTokenMatchesPopup(QStringView(css).sliced(tokenStart, end - tokenStart), popup)) {
+                tokenStart = -1;
+                return true;
+            }
+        }
+        tokenStart = -1;
+        return false;
+    };
+
+    for (qsizetype i = 0; i < n; ++i) {
+        const QChar ch = css.at(i);
+        if (!inDouble && ch == QLatin1Char('\'') && (i == 0 || css.at(i - 1) != QLatin1Char('\\'))) {
+            inSingle = !inSingle;
+            continue;
+        }
+        if (!inSingle && ch == QLatin1Char('"') && (i == 0 || css.at(i - 1) != QLatin1Char('\\'))) {
+            inDouble = !inDouble;
+            continue;
+        }
+        if (inSingle || inDouble) {
+            continue;
+        }
+        if (ch == QLatin1Char('{')) {
+            if (braceDepth == 0 && flushToken(i)) {
+                return true;
+            }
+            ++braceDepth;
+            continue;
+        }
+        if (ch == QLatin1Char('}')) {
+            braceDepth = std::max(0, braceDepth - 1);
+            continue;
+        }
+        if (braceDepth > 0) {
+            continue;
+        }
+        if (ch == QLatin1Char('*')) {
+            if (flushToken(i)) {
+                return true;
+            }
+            return true;
+        }
+        if (ch == QLatin1Char('#')) {
+            if (flushToken(i)) {
+                return true;
+            }
+            tokenStart = i;
+            continue;
+        }
+        const bool isTokenChar = ch.isLetterOrNumber() || ch == QLatin1Char('_') || ch == QLatin1Char('-');
+        if (isTokenChar) {
+            if (tokenStart < 0) {
+                tokenStart = i;
+            }
+        } else if (flushToken(i)) {
+            return true;
+        }
+    }
+    return braceDepth == 0 && flushToken(n);
 }
 
 void paintPopupSurfaceImpl(QPainter *painter, const QRect &rawRect, const PopupTokens &tokens, bool fillBackground)
@@ -286,6 +424,48 @@ bool PopupHelper::isComboPopupChild(const QWidget *widget)
     return comboPopupContainerFor(widget->parentWidget()) != nullptr;
 }
 
+bool PopupHelper::hasCustomStyleSheet(const QWidget *widget)
+{
+    if (!widget) {
+        return false;
+    }
+    const QWidget *popup = isComboPopupChild(widget) ? comboPopupContainerFor(widget) : widget;
+    if (!popup) {
+        return false;
+    }
+    if (!popup->styleSheet().trimmed().isEmpty()) {
+        return true;
+    }
+    if (isComboPopupContainer(popup)) {
+        if (const auto *combo = qobject_cast<const QComboBox *>(popup->parentWidget()); combo && !combo->styleSheet().trimmed().isEmpty()) {
+            return true;
+        }
+        const QList<const QAbstractItemView *> views = popup->findChildren<const QAbstractItemView *>();
+        for (const QAbstractItemView *view : views) {
+            if (!view) {
+                continue;
+            }
+            if (!view->styleSheet().trimmed().isEmpty()) {
+                return true;
+            }
+            if (view->viewport() && !view->viewport()->styleSheet().trimmed().isEmpty()) {
+                return true;
+            }
+        }
+    }
+    for (const QWidget *cur = popup->parentWidget(); cur; cur = cur->parentWidget()) {
+        if (!cur->styleSheet().trimmed().isEmpty() && styleSheetTargetsPopup(cur->styleSheet(), popup)) {
+            return true;
+        }
+    }
+    if (const auto *app = qobject_cast<const QApplication *>(QCoreApplication::instance())) {
+        if (!app->styleSheet().trimmed().isEmpty() && styleSheetTargetsPopup(app->styleSheet(), popup)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QRegion PopupHelper::roundedBlurRegion(const QRect &rect, int radius)
 {
     if (rect.width() <= 0 || rect.height() <= 0) {
@@ -317,6 +497,10 @@ PopupTokens PopupHelper::resolveTokens(const QStyleOption *option, const QWidget
 {
     const ControlTokens t = resolveControlTokens(option, config, widget);
     const StyleConfig::GlassTier glass = config ? config->glass() : StyleConfig::GlassTier::Full;
+    // Only apply translucent alpha when painting onto a real widget with WA_TranslucentBackground.
+    // Null-widget callers (Chrome's Qt 6 shim, LibreOffice kf6/qt6, QQC2) and non-translucent
+    // popups receive an opaque surface so alpha never composites over an opaque backing store.
+    const bool canTranslucency = widget != nullptr && widget->testAttribute(Qt::WA_TranslucentBackground);
 
     PopupTokens pt;
     pt.radius = isTooltip ? 8.0 : 14.0;
@@ -337,7 +521,7 @@ PopupTokens PopupHelper::resolveTokens(const QStyleOption *option, const QWidget
         const bool tipDark = qGray(tipBg.rgb()) < 128;
         const bool tipHC = t.highContrast
             || (StyleConfig::contrastRatio(tipBg, tipText) >= 19.0 && (tipBg.rgb() == QColor(Qt::black).rgb() || tipBg.rgb() == QColor(Qt::white).rgb()));
-        const bool solid = (glass == StyleConfig::GlassTier::Solid) || tipHC;
+        const bool solid = (glass == StyleConfig::GlassTier::Solid) || tipHC || !canTranslucency;
 
         pt.dark = tipDark;
         pt.highContrast = tipHC;
@@ -359,7 +543,7 @@ PopupTokens PopupHelper::resolveTokens(const QStyleOption *option, const QWidget
         return pt;
     }
 
-    const bool solid = (glass == StyleConfig::GlassTier::Solid) || t.highContrast;
+    const bool solid = (glass == StyleConfig::GlassTier::Solid) || t.highContrast || !canTranslucency;
     pt.dark = t.dark;
     pt.highContrast = t.highContrast;
     pt.solid = solid;
@@ -525,6 +709,9 @@ void PopupHelper::configureComboChild(QWidget *child)
     if (!child) {
         return;
     }
+    if (QWidget *container = comboPopupContainerFor(child); container && hasCustomStyleSheet(container)) {
+        return;
+    }
     detachBaseFilters(child);
     if (auto *view = qobject_cast<QAbstractItemView *>(child)) {
         saveWidgetState(view);
@@ -581,6 +768,10 @@ void PopupHelper::configureComboChild(QWidget *child)
 void PopupHelper::registerWidget(QWidget *widget)
 {
     if (!widget || !isManagedPopup(widget)) {
+        return;
+    }
+    if (hasCustomStyleSheet(widget)) {
+        unregisterWidget(widget);
         return;
     }
 
@@ -754,6 +945,10 @@ bool PopupHelper::eventFilter(QObject *watched, QEvent *event)
         case QEvent::PaletteChange:
         case QEvent::StyleChange:
             if (!m_updatingPalette) {
+                if (event->type() == QEvent::StyleChange && hasCustomStyleSheet(widget)) {
+                    unregisterWidget(widget);
+                    return QObject::eventFilter(watched, event);
+                }
                 applyPopupAttributes(widget);
                 if (event->type() == QEvent::StyleChange) {
                     detachBaseFilters(widget);
@@ -772,6 +967,10 @@ bool PopupHelper::eventFilter(QObject *watched, QEvent *event)
     } else if (QWidget *container = comboContainerForChild(widget)) {
         if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange || event->type() == QEvent::Show) {
             if (!m_updatingPalette) {
+                if (event->type() == QEvent::StyleChange && hasCustomStyleSheet(container)) {
+                    unregisterWidget(container);
+                    return QObject::eventFilter(watched, event);
+                }
                 configureComboChild(widget);
                 if (PopupEntry *containerEntry = m_entries.value(static_cast<const QObject *>(container), nullptr)) {
                     syncWindowEffects(containerEntry, container->isVisible());

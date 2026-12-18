@@ -148,6 +148,8 @@ private Q_SLOTS:
     void testMenuColumnAlignmentLongLabelAndShortcut();
     void testHiddenPopupDoesNotCreateShadowDuringGlassChange();
     void testCustomToolTipFrameAndWidgetHandling();
+    void testNullWidgetAndNonTranslucentPopupsStayOpaque();
+    void testQssStyledPopupsBypassPopupHelper();
     void testMenuSectionAndShortcutMutedText();
     void testRuntimeStyleSwitchRestoresPopupAndViewportState();
 };
@@ -983,6 +985,200 @@ void PopupBlurShadowTest::testCustomToolTipFrameAndWidgetHandling()
     QVERIFY(!plainTip.testAttribute(Qt::WA_TranslucentBackground));
     QCOMPARE(plainTip.grab().toImage().pixelColor(80, 24).alpha(), 255);
     plainTip.hide();
+}
+
+void PopupBlurShadowTest::testNullWidgetAndNonTranslucentPopupsStayOpaque()
+{
+    setGlassConfig(QString());
+    auto *pfStyle = qobject_cast<PlasmaFusion::Style *>(QApplication::style());
+    QVERIFY(pfStyle != nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(pfStyle->property("glassTier").toInt(), int(PlasmaFusion::StyleConfig::GlassTier::Full), 3000);
+
+    const char *files[] = {"PlasmaFusionDark.colors", "PlasmaFusionLight.colors"};
+    for (const char *file : files) {
+        const QPalette pal = loadSchemePalette(QString::fromLatin1(file));
+        QStyleOption opt;
+        opt.palette = pal;
+
+        // widget == nullptr (Chrome libqt6_shim.so, LibreOffice kf6/qt6, QQC2): must stay opaque 1.0
+        // with blur disabled even when Glass=Full.
+        const PlasmaFusion::PopupTokens nullMenuTokens = PlasmaFusion::PopupHelper::resolveTokens(&opt, nullptr, pfStyle->config(), false);
+        QVERIFY2(nullMenuTokens.solid, file);
+        QVERIFY2(!nullMenuTokens.shouldBlur, file);
+        QCOMPARE(nullMenuTokens.background.alpha(), 255);
+
+        const PlasmaFusion::PopupTokens nullTipTokens = PlasmaFusion::PopupHelper::resolveTokens(&opt, nullptr, pfStyle->config(), true);
+        QVERIFY2(nullTipTokens.solid, file);
+        QVERIFY2(!nullTipTokens.shouldBlur, file);
+        QCOMPARE(nullTipTokens.background.alpha(), 255);
+
+        // Painted PE_PanelMenu and PE_PanelTipLabel with widget == nullptr must have alpha == 255 inside.
+        QImage menuImg(120, 48, QImage::Format_ARGB32_Premultiplied);
+        menuImg.fill(Qt::transparent);
+        {
+            QPainter p(&menuImg);
+            QStyleOptionFrame panelOpt;
+            panelOpt.palette = pal;
+            panelOpt.rect = QRect(0, 0, 120, 48);
+            pfStyle->drawPrimitive(QStyle::PE_PanelMenu, &panelOpt, &p, nullptr);
+        }
+        QCOMPARE(menuImg.pixelColor(60, 24).alpha(), 255);
+
+        QImage tipImg(120, 36, QImage::Format_ARGB32_Premultiplied);
+        tipImg.fill(Qt::transparent);
+        {
+            QPainter p(&tipImg);
+            QStyleOptionFrame tipOpt;
+            tipOpt.palette = pal;
+            tipOpt.rect = QRect(0, 0, 120, 36);
+            pfStyle->drawPrimitive(QStyle::PE_PanelTipLabel, &tipOpt, &p, nullptr);
+        }
+        QCOMPARE(tipImg.pixelColor(60, 18).alpha(), 255);
+
+        // Non-translucent QWidget (WA_TranslucentBackground == false) must also resolve opaque.
+        QWidget opaqueWidget;
+        opaqueWidget.setPalette(pal);
+        QVERIFY(!opaqueWidget.testAttribute(Qt::WA_TranslucentBackground));
+        const PlasmaFusion::PopupTokens opaqueTokens = PlasmaFusion::PopupHelper::resolveTokens(&opt, &opaqueWidget, pfStyle->config(), false);
+        QVERIFY(opaqueTokens.solid);
+        QVERIFY(!opaqueTokens.shouldBlur);
+        QCOMPARE(opaqueTokens.background.alpha(), 255);
+    }
+}
+
+void PopupBlurShadowTest::testQssStyledPopupsBypassPopupHelper()
+{
+    setGlassConfig(QString());
+    auto *pfStyle = qobject_cast<PlasmaFusion::Style *>(QApplication::style());
+    QVERIFY(pfStyle != nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(pfStyle->property("glassTier").toInt(), int(PlasmaFusion::StyleConfig::GlassTier::Full), 3000);
+    const QPalette darkPal = loadSchemePalette(QStringLiteral("PlasmaFusionDark.colors"));
+
+    // 1. Widget-level QSS on QMenu must keep PopupHelper off (no WA_TranslucentBackground, blur, or KWindowShadow).
+    {
+        QMenu qssMenu;
+        qssMenu.setPalette(darkPal);
+        qssMenu.setStyleSheet(QStringLiteral("QMenu { background-color: #262626; border: 1px solid #444; border-radius: 4px; }"));
+        qssMenu.addAction(QStringLiteral("Scene 1"));
+        qssMenu.addAction(QStringLiteral("Scene 2"));
+        qssMenu.popup(QPoint(50, 50));
+        QApplication::processEvents();
+
+        QVERIFY(!pfStyle->popups()->isRegistered(&qssMenu));
+        QVERIFY(!qssMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(!pfStyle->popups()->isBlurEnabled(&qssMenu));
+        QVERIFY(pfStyle->popups()->shadowFor(&qssMenu) == nullptr);
+        if (QWindow *win = qssMenu.windowHandle()) {
+            QCOMPARE(win->findChildren<KWindowShadow *>().size(), 0);
+        }
+        qssMenu.hide();
+    }
+
+    // 2. Widget-level QSS on QComboBox must leave container and viewport completely untouched.
+    {
+        QComboBox qssCombo;
+        qssCombo.setPalette(darkPal);
+        qssCombo.setStyleSheet(QStringLiteral("QComboBox { background-color: #262626; } QComboBox QAbstractItemView { background-color: #202020; }"));
+        qssCombo.addItem(QStringLiteral("NVENC"));
+        qssCombo.addItem(QStringLiteral("x264"));
+        qssCombo.resize(180, 36);
+        qssCombo.show();
+        qssCombo.showPopup();
+        QApplication::processEvents();
+
+        QAbstractItemView *view = qssCombo.view();
+        QVERIFY(view != nullptr);
+        QWidget *container = view->window();
+        QVERIFY(container != nullptr);
+        QVERIFY(!pfStyle->popups()->isRegistered(container));
+        QVERIFY(!pfStyle->popups()->hasSavedState(container));
+        QVERIFY(!container->testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(!pfStyle->popups()->isBlurEnabled(container));
+        QVERIFY(pfStyle->popups()->shadowFor(container) == nullptr);
+        QVERIFY(view->viewport() != nullptr);
+        QVERIFY(!pfStyle->popups()->hasSavedState(view));
+        QVERIFY(!pfStyle->popups()->hasSavedState(view->viewport()));
+        QVERIFY(!view->viewport()->testAttribute(Qt::WA_NoSystemBackground));
+        QCOMPARE(view->viewport()->palette().color(QPalette::Base).alpha(), 255);
+        QCOMPARE(view->viewport()->palette().color(QPalette::Window).alpha(), 255);
+        QCOMPARE(container->grab().toImage().pixelColor(0, 0).alpha(), 255);
+        if (QWindow *win = container->windowHandle()) {
+            QCOMPARE(win->findChildren<KWindowShadow *>().size(), 0);
+        }
+        qssCombo.hidePopup();
+        qssCombo.hide();
+    }
+
+    // 3. Application-wide QSS (like OBS Studio Yami / themed qBittorrent / KeePassXC) targeting
+    // QWidget/QMenu/QComboBox must protect popups, while unrelated qApp QSS (e.g. QStatusBar)
+    // must keep normal KDE popup translucency/blur/shadow intact.
+    {
+        qApp->setStyleSheet(QStringLiteral("QWidget { color: #eee; } QMenu { background: #1e1e1e; } QComboBox { background: #1e1e1e; }"));
+        QApplication::processEvents();
+
+        QMenu appQssMenu;
+        appQssMenu.setPalette(darkPal);
+        appQssMenu.addAction(QStringLiteral("Settings"));
+        appQssMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&appQssMenu));
+        QVERIFY(!appQssMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&appQssMenu) == nullptr);
+        appQssMenu.hide();
+
+        QComboBox appQssCombo;
+        appQssCombo.setPalette(darkPal);
+        appQssCombo.addItem(QStringLiteral("One"));
+        appQssCombo.addItem(QStringLiteral("Two"));
+        appQssCombo.show();
+        appQssCombo.showPopup();
+        QApplication::processEvents();
+        QWidget *appComboContainer = appQssCombo.view()->window();
+        QVERIFY(!pfStyle->popups()->isRegistered(appComboContainer));
+        QVERIFY(!pfStyle->popups()->hasSavedState(appComboContainer));
+        QVERIFY(!pfStyle->popups()->hasSavedState(appQssCombo.view()->viewport()));
+        QVERIFY(!appComboContainer->testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(appQssCombo.view()->viewport()->autoFillBackground());
+        QCOMPARE(appQssCombo.view()->viewport()->palette().color(QPalette::Base).alpha(), 255);
+        appQssCombo.hidePopup();
+        appQssCombo.hide();
+
+        // Unrelated app stylesheet (QStatusBar only) must NOT disable Plasma Fusion popups.
+        qApp->setStyleSheet(QStringLiteral("/* QMenu comment must be ignored */ QStatusBar::item { border: 0px; }"));
+        QApplication::processEvents();
+
+        QMenu normalMenu;
+        normalMenu.setPalette(darkPal);
+        normalMenu.addAction(QStringLiteral("Open"));
+        normalMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&normalMenu));
+        QVERIFY(normalMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&normalMenu) != nullptr);
+        normalMenu.hide();
+
+        qApp->setStyleSheet(QString());
+        QApplication::processEvents();
+    }
+
+    // 4. Applying QSS at runtime to an already-registered QMenu must cleanly unregister and restore it.
+    {
+        QMenu runtimeQssMenu;
+        runtimeQssMenu.setPalette(darkPal);
+        runtimeQssMenu.addAction(QStringLiteral("Runtime QSS"));
+        runtimeQssMenu.popup(QPoint(70, 70));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&runtimeQssMenu));
+        QVERIFY(runtimeQssMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&runtimeQssMenu) != nullptr);
+
+        runtimeQssMenu.setStyleSheet(QStringLiteral("QMenu { background-color: #262626; }"));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&runtimeQssMenu));
+        QVERIFY(!runtimeQssMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&runtimeQssMenu) == nullptr);
+        runtimeQssMenu.hide();
+    }
 }
 
 void PopupBlurShadowTest::testMenuSectionAndShortcutMutedText()

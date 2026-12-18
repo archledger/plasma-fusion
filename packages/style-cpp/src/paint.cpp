@@ -1339,6 +1339,9 @@ bool drawControlElement(const QProxyStyle *style,
     }
 
     case QStyle::CE_ShapedFrame: {
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return false;
+        }
         if (widget && widget->inherits("QTipLabel")) {
             return true;
         }
