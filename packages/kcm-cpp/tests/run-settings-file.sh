@@ -96,7 +96,7 @@ JS
 
 cat >"$work/inner.sh" <<'EOF2'
 set -u
-work=$1 kcmctl=$2 powerfx=$3
+work=$1 kcmctl=$2 powerfx=$3 plugins=$4
 N=0 FAIL=0
 check() { local d=$1; shift; N=$((N + 1)); if "$@"; then echo "ok $N $d"; else FAIL=$((FAIL + 1)); echo "not ok $N $d"; fi; }
 # session NAME COMMAND...: the module runs the commands against the stand-in shell; its output in
@@ -151,7 +151,7 @@ check "export: the file is written" test -s "$work/export.json"
 check "  with mode 0600" test "$(stat -c %a "$work/export.json")" = "600"
 check "  as a Plasma Fusion settings file of version 2" test "$(json "$work/export.json" 'f["format"], f["version"]')" = "('plasma-fusion-settings', 2)"
 check "  with v2 sections (shortcuts, appPairs, workspaceSets, desktopLayouts, quickSettings, snippets) and tilingShortcutPreset" \
-  test "$(json "$work/export.json" 'all(k in f for k in ("shortcuts", "appPairs", "workspaceSets", "desktopLayouts", "quickSettings", "snippets")) and "tilingShortcutPreset" in f["settings"]')" = True
+  test "$(json "$work/export.json" 'all(k in f for k in ("shortcuts", "appPairs", "workspaceSets", "desktopLayouts", "quickSettings", "snippets")) and "tilingShortcutPreset" in f["settings"] and f["settings"].get("shadowCsd") is False')" = True
 check "  with the applied settings" test "$(json "$work/export.json" '[f["settings"][k] for k in ("glass", "hotCorner", "keepAboveBorder", "activeWindowBorder", "tilingGap", "tilingMasterFraction", "tilingSmartGaps", "tilingDefaultLayout", "tilingAutoFloatApps", "reduceMotion", "iconsMode", "quickSettingsWidth")]')" = "[1, False, False, True, 14, 60, True, 'dwindle', 'kcalc, org.kde.spectacle', True, 0, 440]"
 check "  with desktopLayouts exported cleanly" test "$(json "$work/export.json" 'f["desktopLayouts"]')" = "{'818667f1-f0c2-4034-9987-ff9906543d47': 'master-stack', 'c760cb08-1234-5678-9abc-def012345678': 'dwindle'}"
 check "  and not the changes still pending (magnifiedSize, quickSettingsWidth)" test "$(json "$work/export.json" '[f["settings"]["magnifiedSize"], f["settings"]["quickSettingsWidth"]]')" = "[62, 440]"
@@ -789,6 +789,46 @@ check "an export larger than an import takes is refused, and no file is written"
   grep -q 'The settings were not exported: the file would be 9.0 MiB, more than the 8 MiB an import takes.' '$work/toolarge.log' &&
   ! test -e '$work/toolarge.json'"
 
+# ---- Profile v2 shadowCsd: gracefully skipped with informational note when unavailable (Plasma 6.7 / no shadow deco),
+#      and applied cleanly when Plasma 6.8 + shadow-capable Fusion decoration are available.
+python3 - "$work" <<'PY'
+import json, sys
+work = sys.argv[1]
+base = json.load(open(f"{work}/nokeys.json"))
+s = dict(base["settings"])
+s["fusionDecoration"] = True
+s["shadowCsd"] = True
+json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": s}, open(f"{work}/shadow-on.json", "w"))
+PY
+export XDG_CONFIG_HOME=$work/config-shadow-unavail
+mkdir -p "$XDG_CONFIG_HOME"
+printf 'kwin 6.7.5\n' >"$work/kwin-version"
+cat >"$work/bin/kwin_wayland" <<EOF_KWIN_SF
+#!/bin/sh
+cat "$work/kwin-version"
+EOF_KWIN_SF
+chmod +x "$work/bin/kwin_wayland"
+session shadow-unavail "call importSettings $work/shadow-on.json" "get shadowCsd"
+check "shadowCsd import on unavailable system skips gracefully with note and no error" bash -c '
+  grep -q "^kcmctl: shadowCsd=false$" "$1" &&
+  grep -q "Drop shadows for Chromium and Steam require Plasma 6.8" "$1" &&
+  grep -q "^kcmctl: errorText=$" "$1" &&
+  [ ! -e "$2" ]' _ "$work/shadow-unavail.log" "$XDG_CONFIG_HOME/kwinrulesrc"
+
+fakedeco_dir=$(dirname "$plugins")/tests/fake-deco-plugins
+if [ -d "$fakedeco_dir/org.kde.kdecoration3" ]; then
+  export XDG_CONFIG_HOME=$work/config-shadow-ok
+  mkdir -p "$XDG_CONFIG_HOME"
+  printf 'kwin 6.8.4\n' >"$work/kwin-version"
+  QT_PLUGIN_PATH="$plugins:$fakedeco_dir" session shadow-ok "call importSettings $work/shadow-on.json" "get shadowCsd"
+  check "shadowCsd import on Plasma 6.8 with shadow deco enables rules and ShadowCsd=true" bash -c '
+    grep -q "^kcmctl: shadowCsd=true$" "$1" &&
+    grep -q "^kcmctl: errorText=$" "$1" &&
+    [ "$(kreadconfig6 --file "$2" --group General --key Order)" = "50467368-6164-4f77-8001-6368726f6d69,50467368-6164-4f77-8002-737465616d63" ] &&
+    [ "$(kreadconfig6 --file plasmafusionrc --group Decoration --key ShadowCsd)" = true ]' _ "$work/shadow-ok.log" "$XDG_CONFIG_HOME/kwinrulesrc"
+fi
+export XDG_CONFIG_HOME=$work/config-c
+
 # ---- Without the Global Theme's scripts there is nothing to export or import with.
 rm "$work/data/plasma/look-and-feel/org.plasmafusion.dark.desktop/contents/layouts/export-layout.js"
 session noscript "get settingsFileAvailable" "call exportSettings $work/none.json"
@@ -800,7 +840,7 @@ echo "$((N - FAIL)) of $N passed"
 EOF2
 
 status=0
-dbus-run-session --config-file="$here/session-bus.conf" -- bash "$work/inner.sh" "$work" "$kcmctl" "$powerfx" || status=$?
+dbus-run-session --config-file="$here/session-bus.conf" -- bash "$work/inner.sh" "$work" "$kcmctl" "$powerfx" "$plugins" || status=$?
 if [ "$status" != 0 ]; then
   for f in "$work"/*.log; do echo "--- $f"; cat "$f"; done
   echo "FAIL: kcmctl-settingsfile"

@@ -754,7 +754,8 @@ check_setup_args() {
         shift ;;
       --dry-run|--light|--dark|--auto|--no-auto|--reset-layout|--keep-layout|--hot-corner|\
       --fonts|--pen|--pen-garage|--screens|--shortcuts|--keep-shortcuts|\
-      --flatpak|--no-flatpak|--electron-wayland|--no-electron-wayland) ;;
+      --flatpak|--no-flatpak|--electron-wayland|--no-electron-wayland|\
+      --shadow-csd|--no-shadow-csd) ;;
       *)
         echo "plasma-fusion setup: unknown option '$1' (see plasma-fusion setup --help)" >&2
         exit 2 ;;

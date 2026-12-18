@@ -122,7 +122,7 @@ def main():
              "dockAvailable": True, "topBarAvailable": True, "topBarHidingAvailable": True, "liveChipsAvailable": True, "decorationInstalled": False,
              "fusionDecoration": False,
              "errorText": "", "infoText": "",
-             "snapTrigger": 0, "keepAboveBorder": True, "activeWindowBorder": False,
+             "snapTrigger": 0, "keepAboveBorder": True, "shadowCsd": False, "shadowCsdAvailable": True, "activeWindowBorder": False,
              "tilingGap": 8, "tilingMasterFraction": 50, "tilingSmartGaps": False,
              "tilingDefaultLayout": "floating", "tilingAutoFloatApps": "",
              "tilingShortcutPreset": 0, "dynamicTilingAvailable": True, "tilingShortcutNote": "",
@@ -188,6 +188,8 @@ def main():
         infoText = Property(str, _get("infoText"), notify=changed)
         snapTrigger = Property(int, _get("snapTrigger"), _set("snapTrigger"), notify=changed)
         keepAboveBorder = Property(bool, _get("keepAboveBorder"), _set("keepAboveBorder"), notify=changed)
+        shadowCsd = Property(bool, _get("shadowCsd"), _set("shadowCsd"), notify=changed)
+        shadowCsdAvailable = Property(bool, _get("shadowCsdAvailable"), notify=changed)
         activeWindowBorder = Property(bool, _get("activeWindowBorder"), _set("activeWindowBorder"), notify=changed)
         tilingGap = Property(int, _get("tilingGap"), _set("tilingGap"), notify=changed)
         tilingMasterFraction = Property(int, _get("tilingMasterFraction"), _set("tilingMasterFraction"), notify=changed)
@@ -691,7 +693,7 @@ QQC2.ApplicationWindow {
             out.append(entry)
         names = (
             "dockSize", "dockPosition", "groupWindows", "magnifiedSize",
-            "topBarAutoHide", "alwaysShowIsland", "quickSettingsWidth", "activeWindowBorder",
+            "topBarAutoHide", "alwaysShowIsland", "quickSettingsWidth", "shadowCsd", "activeWindowBorder",
             "tilingGap", "tilingMasterFraction", "tilingSmartGaps", "tilingDefaultLayout",
             "tilingAutoFloatApps", "tilingShortcutPreset",
         )

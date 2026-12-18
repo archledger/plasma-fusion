@@ -41,6 +41,11 @@ inline const QString s_auroraeLibrary = u"org.kde.kwin.aurorae.v2"_s;
 inline const QString s_auroraeThemePrefix = u"__aurorae__svg__"_s;
 inline const QString s_kwinDecorationGroup = u"org.kde.kdecoration2"_s;
 
+// Opt-in Plasma 6.8 Style::Shadow (decorationpolicy=shadow) rules for Chromium browsers & Steam.
+inline const QString s_shadowCsdKey = u"ShadowCsd"_s;
+inline const QString s_shadowCsdChromiumUuid = u"50467368-6164-4f77-8001-6368726f6d69"_s;
+inline const QString s_shadowCsdSteamUuid = u"50467368-6164-4f77-8002-737465616d63"_s;
+
 // The KWin script of the tablet lane and its shortcut (TABLET.md 4.2).
 inline const QString s_tabletScriptGroup = u"Script-plasmafusion-tablet"_s;
 inline const QString s_tabletShortcut = u"Plasma Fusion: Tablet Window Mode"_s;

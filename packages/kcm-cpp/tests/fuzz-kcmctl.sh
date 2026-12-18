@@ -151,6 +151,7 @@ write_config() {
   entry ButtonStyle RightGlyphs LeftCircles ShowOnHover
   entry SnapLayoutsOnHover true false
   entry KeepAboveBorder true false
+  entry ShadowCsd true false
   entry ActiveWindowBorder true false
   group 'Effects'
   entry Glass Full Reduced Solid solid
@@ -204,7 +205,7 @@ json_value() {
 }
 # The settings file importSettings reads (settingsfile.cpp): whole, cut short, or not there.
 write_settings_file() {
-  local f=$work/settings.json format version glass corner accent color gesture row qsw tgap tmf tsg tdl taf awb dl lv screen location height mode config type key s
+  local f=$work/settings.json format version glass corner accent color gesture row qsw tgap tmf tsg tdl taf awb scsd dl lv screen location height mode config type key s
   json_value '"plasma-fusion-settings"'; format=$REPLY
   json_value 1 2; version=$REPLY
   json_value 0 1 2; glass=$REPLY
@@ -220,6 +221,7 @@ write_settings_file() {
   json_value '"floating"' '"master-stack"' '"dwindle"' '"spiral"'; tdl=$REPLY
   json_value '""' '"kcalc, org.kde.spectacle"' '"bad\n[Group]"'; taf=$REPLY
   json_value true false; awb=$REPLY
+  json_value true false; scsd=$REPLY
   json_value '{}' '{"desk-1": "dwindle"}' '{"../bad": "dwindle"}' '{"desk-1": "invalid"}'; dl=$REPLY
   json_value 1; lv=$REPLY
   json_value 0 1 5; screen=$REPLY
@@ -231,7 +233,7 @@ write_settings_file() {
   json_value '"Meta+A"' '""' '"Not a key"'; key=$REPLY
   s="{\"format\": $format, \"version\": $version, \"settings\": {\"glass\": $glass, \"hotCorner\": $corner, \"accentMode\": $accent,"
   s+=" \"accentColor\": $color, \"gesturePinchIn\": $gesture, \"desktopsInOneRow\": $row, \"quickSettingsWidth\": $qsw,"
-  s+=" \"activeWindowBorder\": $awb, \"tilingGap\": $tgap, \"tilingMasterFraction\": $tmf, \"tilingSmartGaps\": $tsg,"
+  s+=" \"shadowCsd\": $scsd, \"activeWindowBorder\": $awb, \"tilingGap\": $tgap, \"tilingMasterFraction\": $tmf, \"tilingSmartGaps\": $tsg,"
   s+=" \"tilingDefaultLayout\": $tdl, \"tilingAutoFloatApps\": $taf}, \"desktopLayouts\": $dl,"
   s+=" \"layout\": {\"version\": $lv, \"panels\": [{\"screen\": $screen, \"location\": $location,"
   s+=" \"height\": $height, \"floating\": false, \"lengthMode\": $mode, \"alignment\": \"center\", \"hiding\": \"none\","
@@ -245,12 +247,12 @@ write_settings_file() {
 
 ints=(style buttonStyle snapTrigger tilingGap tilingMasterFraction tilingShortcutPreset glass magnifiedSize dockSize dockPosition iconSize dndBehavior tabletMode tabletApps tabletDock keyboardPolicy
   quickSettingsWidth gestureSwipeUp gestureSwipeDown gestureSwipeLeft gestureSwipeRight gesturePinchIn gesturePinchOut)
-bools=(magnify globalMenu hotCorner keepAboveBorder activeWindowBorder tilingSmartGaps highContrast reduceMotion solidTopBar everyScreen everyDock desktopIcons lighterOnCritical
+bools=(magnify globalMenu hotCorner keepAboveBorder shadowCsd activeWindowBorder tilingSmartGaps highContrast reduceMotion solidTopBar everyScreen everyDock desktopIcons lighterOnCritical
   fileContentIndexing edgeLeft edgeRight homeIndicator systemMeters launcherRecentFiles launcherRecentApps launcherPlaces desktopsInOneRow groupWindows
   topBarAutoHide alwaysShowIsland)
 texts=(tilingDefaultLayout tilingAutoFloatApps)
 reads=(accentMode accentColor wallpaperColor shellRunning dockAvailable launcherAvailable liveChipsAvailable metersAvailable fusionDecoration errorText infoText
-  highContrastAvailable previousDesktopAvailable powerCritical fusionLookAndFeel busy dynamicTilingAvailable tilingShortcutNote noSuchProperty)
+  highContrastAvailable previousDesktopAvailable powerCritical fusionLookAndFeel busy dynamicTilingAvailable shadowCsdAvailable tilingShortcutNote noSuchProperty)
 methods=(setSchemeAccent setWallpaperAccent useFusionDecoration restorePreviousDesktop resetLayout noSuchMethod
   "importSettings $work/settings.json" "importSettings $work/settings.json" "exportSettings $work/export.json")
 

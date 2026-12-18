@@ -51,6 +51,28 @@ TABLET_SCRIPT_GROUP = "Script-plasmafusion-tablet"
 TABLET_SHORTCUT = "Plasma Fusion: Tablet Window Mode"
 HIDE_ALL_PATTERN = "/"
 
+# Opt-in Plasma 6.8 Style::Shadow (decorationpolicy=shadow) KWin rules.
+SHADOW_CSD_UUID_CHROMIUM = "50467368-6164-4f77-8001-6368726f6d69"
+SHADOW_CSD_UUID_STEAM = "50467368-6164-4f77-8002-737465616d63"
+SHADOW_CSD_UUIDS = (SHADOW_CSD_UUID_CHROMIUM, SHADOW_CSD_UUID_STEAM)
+SHADOW_CSD_RULES = (
+    (
+        SHADOW_CSD_UUID_CHROMIUM,
+        "Plasma Fusion: Drop shadow for Chromium browsers",
+        r"^(?i)(google-chrome(-stable|-beta|-unstable|-dev|-canary)?|com\\.google\\.Chrome"
+        r"|chromium(-browser|-freeworld|-beta|-dev)?|org\\.chromium\\.Chromium"
+        r"|brave-browser(-beta|-nightly)?|com\\.brave\\.Browser"
+        r"|microsoft-edge(-stable|-beta|-dev|-canary)?|com\\.microsoft\\.Edge"
+        r"|vivaldi(-stable|-snapshot)?|com\\.vivaldi\\.Vivaldi"
+        r"|(chrome|chromium|chromium-browser|brave|msedge|vivaldi)-[a-p]{32}(-[A-Za-z0-9_.-]+)?)$",
+    ),
+    (
+        SHADOW_CSD_UUID_STEAM,
+        "Plasma Fusion: Drop shadow for Steam",
+        r"^(?i)(steam|steamwebhelper|com\\.valvesoftware\\.Steam)$",
+    ),
+)
+
 TILING_GAP_DEFAULT = 8
 TILING_GAP_MIN = 0
 TILING_GAP_MAX = 48
@@ -3801,6 +3823,7 @@ def export_settings(online=None):
 
     settings["snapTrigger"] = 1 if parse_bool(fusion.get(("Decoration", "SnapLayoutsOnHover")), False) else 0
     settings["keepAboveBorder"] = parse_bool(fusion.get(("Decoration", "KeepAboveBorder")), True)
+    settings["shadowCsd"] = parse_bool(fusion.get(("Decoration", "ShadowCsd")), False)
     settings["activeWindowBorder"] = parse_bool(fusion.get(("Decoration", "ActiveWindowBorder")), False)
     settings["tilingGap"] = max(
         TILING_GAP_MIN,
@@ -3941,7 +3964,7 @@ _INT_RANGES = {
     "tilingShortcutPreset": (0, 2),
 }
 _BOOL_SETTINGS = frozenset({
-    "magnify", "globalMenu", "hotCorner", "keepAboveBorder", "activeWindowBorder", "tilingSmartGaps",
+    "magnify", "globalMenu", "hotCorner", "keepAboveBorder", "shadowCsd", "activeWindowBorder", "tilingSmartGaps",
     "highContrast", "lockNotifications",
     "lockNotificationSummaries", "reduceMotion", "groupWindows", "solidTopBar",
     "topBarAutoHide", "alwaysShowIsland", "systemMeters", "everyScreen", "everyDock", "desktopIcons",
@@ -3967,6 +3990,408 @@ def _kdecoration3_plugin_installed(plugin_id):
 
 def _cpp_decoration_installed():
     return _kdecoration3_plugin_installed(DECORATION_ID)
+
+
+def _shadow_csd_state_dir():
+    v = os.environ.get("XDG_STATE_HOME", "")
+    base = v if os.path.isabs(v) else os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "plasma-fusion")
+
+
+def _shadow_csd_plugin_path():
+    dirs = [d for d in os.environ.get("QT_PLUGIN_PATH", "").split(":") if d]
+    dirs.extend([
+        "/usr/lib64/qt6/plugins",
+        "/usr/lib/qt6/plugins",
+        "/usr/lib/x86_64-linux-gnu/qt6/plugins",
+        "/usr/lib/aarch64-linux-gnu/qt6/plugins",
+        "/run/current-system/sw/lib/qt-6/plugins",
+    ])
+    for d in dirs:
+        cand = os.path.join(d, "org.kde.kdecoration3", f"{DECORATION_ID}.so")
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def _shadow_csd_kwin_ok():
+    kwin_bin = shutil.which("kwin_wayland") or shutil.which("kwin")
+    if not kwin_bin:
+        return False
+    try:
+        proc = subprocess.run([kwin_bin, "--version"], capture_output=True, text=True, timeout=3, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if proc.returncode != 0:
+        return False
+    m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", proc.stdout or "")
+    if not m:
+        return False
+    major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+    return major > 6 or (major == 6 and (minor > 7 or (minor == 7 and patch >= 90)))
+
+
+def _decode_cbor(data, pos):
+    if pos >= len(data):
+        raise ValueError("truncated CBOR")
+    ib = data[pos]
+    pos += 1
+    major, ai = ib >> 5, ib & 0x1F
+
+    def read_len(info, p):
+        if info < 24:
+            return info, p
+        if info == 24:
+            return data[p], p + 1
+        if info == 25:
+            return int.from_bytes(data[p:p + 2], "big"), p + 2
+        if info == 26:
+            return int.from_bytes(data[p:p + 4], "big"), p + 4
+        if info == 27:
+            return int.from_bytes(data[p:p + 8], "big"), p + 8
+        raise ValueError("unsupported CBOR additional info")
+
+    if major == 0:
+        return read_len(ai, pos)
+    if major == 1:
+        v, pos = read_len(ai, pos)
+        return -1 - v, pos
+    if major == 2:
+        n, pos = read_len(ai, pos)
+        return data[pos:pos + n], pos + n
+    if major == 3:
+        n, pos = read_len(ai, pos)
+        return data[pos:pos + n].decode("utf-8", errors="replace"), pos + n
+    if major == 4:
+        if ai == 31:
+            arr = []
+            while data[pos] != 0xFF:
+                v, pos = _decode_cbor(data, pos)
+                arr.append(v)
+            return arr, pos + 1
+        n, pos = read_len(ai, pos)
+        arr = []
+        for _ in range(n):
+            v, pos = _decode_cbor(data, pos)
+            arr.append(v)
+        return arr, pos
+    if major == 5:
+        if ai == 31:
+            mp = {}
+            while data[pos] != 0xFF:
+                k, pos = _decode_cbor(data, pos)
+                v, pos = _decode_cbor(data, pos)
+                mp[k] = v
+            return mp, pos + 1
+        n, pos = read_len(ai, pos)
+        mp = {}
+        for _ in range(n):
+            k, pos = _decode_cbor(data, pos)
+            v, pos = _decode_cbor(data, pos)
+            mp[k] = v
+        return mp, pos
+    if major == 6:
+        _tag, pos = read_len(ai, pos)
+        return _decode_cbor(data, pos)
+    if major == 7:
+        if ai == 20:
+            return False, pos
+        if ai == 21:
+            return True, pos
+        if ai in (22, 23):
+            return None, pos
+        if ai == 25:
+            return 0.0, pos + 2
+        if ai == 26:
+            return 0.0, pos + 4
+        if ai == 27:
+            return 0.0, pos + 8
+        return None, pos
+    raise ValueError("invalid CBOR major")
+
+
+def _metadata_has_shadow(meta):
+    if not isinstance(meta, dict):
+        return False
+    kd = meta.get("org.kde.kdecoration3")
+    if not isinstance(kd, dict):
+        return False
+    styles = kd.get("styles")
+    if not isinstance(styles, list):
+        return False
+    return any(isinstance(s, str) and s.lower() == "shadow" for s in styles)
+
+
+def _shadow_csd_plugin_has_shadow(so_path):
+    if not so_path or not os.path.isfile(so_path):
+        return False
+    qpi = shutil.which("qtplugininfo6")
+    if qpi:
+        try:
+            proc = subprocess.run([qpi, "--full-json", so_path], capture_output=True, text=True, timeout=5, check=False)
+            if proc.returncode == 0:
+                doc = json.loads(proc.stdout)
+                if isinstance(doc, dict):
+                    return _metadata_has_shadow(doc.get("MetaData"))
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            pass
+    try:
+        with open(so_path, "rb") as f:
+            blob = f.read(16 * 1024 * 1024)
+    except OSError:
+        return False
+    # Qt 6.9+ ELF note (.note.qt.metadata): name "qt-project!\x00", type 0x74510001, 4-byte header + CBOR.
+    note_tag = b"qt-project!\x00"
+    start = 0
+    while True:
+        idx = blob.find(note_tag, start)
+        if idx < 0:
+            break
+        start = idx + 1
+        if idx < 12:
+            continue
+        namesz, descsz, ntype = struct.unpack_from("<III", blob, idx - 12)
+        if namesz == 12 and ntype == 0x74510001 and descsz > 4:
+            desc_off = idx + ((namesz + 3) & ~3)
+            desc = blob[desc_off:desc_off + descsz]
+            if len(desc) > 4:
+                try:
+                    top, _ = _decode_cbor(desc, 4)
+                    if isinstance(top, dict):
+                        meta = top.get(4) if 4 in top else top.get("MetaData")
+                        if _metadata_has_shadow(meta):
+                            return True
+                except Exception:
+                    pass
+    # Legacy Qt 6.0-6.8 QTMETADATA ! header + CBOR.
+    legacy_tag = b"QTMETADATA !"
+    start = 0
+    while True:
+        idx = blob.find(legacy_tag, start)
+        if idx < 0:
+            break
+        start = idx + 1
+        cbor_off = idx + 16
+        if cbor_off < len(blob):
+            try:
+                top, _ = _decode_cbor(blob, cbor_off)
+                if isinstance(top, dict):
+                    meta = top.get(4) if 4 in top else top.get("MetaData")
+                    if _metadata_has_shadow(meta):
+                        return True
+            except Exception:
+                pass
+    return False
+
+
+def _shadow_csd_capable(fusion_deco_active):
+    if not fusion_deco_active:
+        return False
+    if not _shadow_csd_kwin_ok():
+        return False
+    so_path = _shadow_csd_plugin_path()
+    return bool(so_path and _shadow_csd_plugin_has_shadow(so_path))
+
+
+@contextmanager
+def _shadow_csd_lock():
+    state_dir = _shadow_csd_state_dir()
+    os.makedirs(state_dir, exist_ok=True)
+    lock_path = os.path.join(state_dir, "shadow-csd-rules.lock")
+    check_target_not_symlink_or_special(lock_path)
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(lock_path, flags, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("shadow-csd lock path is not a regular file")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def _shadow_csd_edit_kwinrulesrc(enable):
+    """Apply or strip Plasma Fusion's 2 Style::Shadow rules in kwinrulesrc under flock.
+
+    Never writes [General] count= and never creates [General] rules= when absent.
+    Always appends managed UUIDs to the END of Order= (and legacy non-empty rules= if present).
+    """
+    rules_path = os.path.join(xdg_config_home(), "kwinrulesrc")
+    state_dir = _shadow_csd_state_dir()
+    state_file = os.path.join(state_dir, "shadow-csd-rules")
+    managed_set = set(SHADOW_CSD_UUIDS)
+
+    def strip_header_flags(hdr):
+        g = hdr.strip()
+        while re.search(r"\[\$[a-zA-Z]*\]$", g):
+            g = re.sub(r"\[\$[a-zA-Z]*\]$", "", g)
+        return g[1:-1] if (g.startswith("[") and g.endswith("]")) else ""
+
+    def split_csv(val):
+        seen = []
+        for item in val.split(","):
+            tok = item.strip()
+            if tok and tok not in seen:
+                seen.append(tok)
+        return seen
+
+    with _shadow_csd_lock():
+        existing_mode = 0o600
+        raw_text = ""
+        if os.path.exists(rules_path):
+            check_target_not_symlink_or_special(rules_path)
+            existing_mode = stat.S_IMODE(os.stat(rules_path).st_mode)
+            raw_text = read_regular_bounded(rules_path, max_bytes=MAX_KCONFIG_FILE_SIZE).decode("utf-8", errors="replace")
+
+        if not enable and not raw_text:
+            try:
+                os.unlink(state_file)
+            except FileNotFoundError:
+                pass
+            return
+
+        preamble = []
+        sections = []  # list of [name, [lines...]]
+        for line in _split_ini_lines(raw_text):
+            st = line.strip()
+            if st.startswith("["):
+                sections.append([strip_header_flags(st), [line]])
+            elif not sections:
+                preamble.append(line)
+            else:
+                sections[-1][1].append(line)
+
+        while preamble and not preamble[-1].strip():
+            preamble.pop()
+        for sec in sections:
+            while len(sec[1]) > 1 and not sec[1][-1].strip():
+                sec[1].pop()
+
+        kept_sections = [s for s in sections if s[0] not in managed_set]
+        gen_idx = next((i for i, s in enumerate(kept_sections) if s[0] == "General"), None)
+        non_gen_names = [s[0] for s in kept_sections if s[0] != "General"]
+
+        if enable:
+            new_blocks = []
+            for uid, desc, wmclass in SHADOW_CSD_RULES:
+                new_blocks.append([
+                    uid,
+                    [
+                        f"[{uid}]",
+                        f"Description={desc}",
+                        "Enabled=true",
+                        "decorationpolicy=shadow",
+                        "decorationpolicyrule=2",
+                        "hastransientparent=false",
+                        "hastransientparentmatch=1",
+                        "types=1",
+                        f"wmclass={wmclass}",
+                        "wmclasscomplete=false",
+                        "wmclassmatch=3",
+                    ],
+                ])
+            if gen_idx is None:
+                order_items = [x for x in non_gen_names if x not in managed_set] + list(SHADOW_CSD_UUIDS)
+                out_sections = kept_sections + new_blocks + [["General", ["[General]", "Order=" + ",".join(order_items)]]]
+            else:
+                gen_lines = kept_sections[gen_idx][1]
+                saw_order = False
+                legacy_rules_val = ""
+                for ln in gen_lines[1:]:
+                    st = ln.strip()
+                    if not st or st.startswith("#") or "=" not in ln:
+                        continue
+                    rk, rv = ln.split("=", 1)
+                    k = rk.strip()
+                    basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
+                    if re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k):
+                        continue
+                    if basek == "Order":
+                        saw_order = True
+                    elif basek == "rules" and rv.strip():
+                        legacy_rules_val = rv.strip()
+                new_gen = [gen_lines[0]]
+                for ln in gen_lines[1:]:
+                    st = ln.strip()
+                    if st and not st.startswith("#") and "=" in ln:
+                        rk, rv = ln.split("=", 1)
+                        k = rk.strip()
+                        basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
+                        if not re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k):
+                            if basek == "Order":
+                                items = [x for x in split_csv(rv) if x not in managed_set] + list(SHADOW_CSD_UUIDS)
+                                new_gen.append(f"{rk}={','.join(items)}")
+                                continue
+                            if basek == "rules" and rv.strip():
+                                items = [x for x in split_csv(rv) if x not in managed_set] + list(SHADOW_CSD_UUIDS)
+                                new_gen.append(f"{rk}={','.join(items)}")
+                                continue
+                    new_gen.append(ln)
+                if not saw_order:
+                    seed = split_csv(legacy_rules_val) if legacy_rules_val else non_gen_names
+                    items = [x for x in seed if x not in managed_set] + list(SHADOW_CSD_UUIDS)
+                    new_gen.append("Order=" + ",".join(items))
+                out_sections = kept_sections[:gen_idx] + new_blocks + [["General", new_gen]] + kept_sections[gen_idx + 1:]
+        else:
+            out_sections = []
+            for name, lines in kept_sections:
+                if name != "General":
+                    out_sections.append([name, lines])
+                    continue
+                new_gen = [lines[0]]
+                body_nonblank = False
+                for ln in lines[1:]:
+                    st = ln.strip()
+                    if st and not st.startswith("#") and "=" in ln:
+                        rk, rv = ln.split("=", 1)
+                        k = rk.strip()
+                        basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
+                        if not re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k) and basek in ("Order", "rules"):
+                            items = [x for x in split_csv(rv) if x not in managed_set]
+                            if not items:
+                                continue
+                            new_gen.append(f"{rk}={','.join(items)}")
+                            body_nonblank = True
+                            continue
+                    new_gen.append(ln)
+                    if st and not st.startswith("#"):
+                        body_nonblank = True
+                while len(new_gen) > 1 and not new_gen[-1].strip():
+                    new_gen.pop()
+                if body_nonblank:
+                    out_sections.append([name, new_gen])
+
+        has_pre = any(ln.strip() for ln in preamble)
+        if not enable and not out_sections and not has_pre:
+            try:
+                os.unlink(rules_path)
+            except FileNotFoundError:
+                pass
+        else:
+            blocks = []
+            if has_pre:
+                blocks.append("\n".join(preamble))
+            for _name, lines in out_sections:
+                blocks.append("\n".join(lines))
+            os.makedirs(os.path.dirname(rules_path), exist_ok=True)
+            atomic_write_bytes(rules_path, ("\n\n".join(blocks) + "\n").encode("utf-8"), mode=existing_mode)
+
+        if enable:
+            atomic_write_bytes(state_file, ("\n".join(SHADOW_CSD_UUIDS) + "\n").encode("utf-8"), mode=0o600)
+        else:
+            try:
+                os.unlink(state_file)
+            except FileNotFoundError:
+                pass
+
+
+def _shadow_csd_apply(enable):
+    _shadow_csd_edit_kwinrulesrc(enable)
+    config_write("plasmafusionrc", ["Decoration"], "ShadowCsd", "true" if enable else "false", val_type="bool")
 
 
 def _aurorae_theme_installed(theme):
@@ -4082,6 +4507,16 @@ def import_settings_section(settings, dry_run=False, online=None):
                     "everyDock=false requires a running Plasma desktop to remove generated extra docks "
                     "and restore dock screen filtering; would be skipped offline"
                 )
+        if valid.get("shadowCsd") is True:
+            if valid.get("fusionDecoration") is True:
+                target_fusion = _cpp_decoration_installed()
+            elif valid.get("fusionDecoration") is False:
+                target_fusion = False
+            else:
+                target_fusion = (read_kconfig_file("kwinrc").get((KWIN_DECO_GROUP, "library")) or "").strip() == DECORATION_ID
+            if not _shadow_csd_capable(target_fusion):
+                skipped_dry += 1
+                notes.append("shadowCsd requires Plasma 6.8 and the Plasma Fusion window decoration; would be skipped")
         return max(0, len(valid) - skipped_dry), not_taken, notes
 
     def _read_kconfig_inherited(filename, group, key, default):
@@ -4406,6 +4841,18 @@ def import_settings_section(settings, dry_run=False, online=None):
     if "keepAboveBorder" in valid:
         config_write("plasmafusionrc", ["Decoration"], "KeepAboveBorder", "true" if valid["keepAboveBorder"] else "false", val_type="bool")
         kwin_reconfig = True
+    if "shadowCsd" in valid:
+        if valid["shadowCsd"]:
+            cur_lib = (read_kconfig_file("kwinrc").get((KWIN_DECO_GROUP, "library")) or "").strip()
+            if not _shadow_csd_capable(cur_lib == DECORATION_ID):
+                skipped_count += 1
+                notes.append("shadowCsd requires Plasma 6.8 and the Plasma Fusion window decoration; skipped")
+            else:
+                _shadow_csd_apply(True)
+                kwin_reconfig = True
+        else:
+            _shadow_csd_apply(False)
+            kwin_reconfig = True
     if "activeWindowBorder" in valid:
         config_write("plasmafusionrc", ["Decoration"], "ActiveWindowBorder", "true" if valid["activeWindowBorder"] else "false", val_type="bool")
         kwin_reconfig = True

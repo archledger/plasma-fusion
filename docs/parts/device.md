@@ -30,7 +30,7 @@ EFFECTS 8.3 (install side). The login check itself is described in `gate.md`; th
 ```
 fusion-config.sh [--install DIR] [--dry-run] [--light|--dark] [--auto|--no-auto]
                  [--reset-layout|--keep-layout] [--hot-corner] [--fonts] [--pen [--pen-garage]]
-                 [--screens] [--shortcuts|--keep-shortcuts]
+                 [--screens] [--shortcuts|--keep-shortcuts] [--shadow-csd|--no-shadow-csd]
 ```
 
 With a package it runs as `plasma-fusion setup [options]`, and `plasma-fusion update` (no options)
@@ -488,6 +488,43 @@ asked to apply its tier to the new widgets
 (`systemctl --user try-reload-or-restart plasma-fusion-powerfx.service`; nothing when it is not
 running). The layout migration keeps the hidden tray items in every Plasma Fusion top bar's tray,
 not only the main one.
+
+### Shadow-only CSD rules (`--shadow-csd`, `--no-shadow-csd`)
+
+Opt-in Plasma 6.8 `Style::Shadow` (`decorationpolicy=shadow`) rules for Chromium-family browsers
+(and PWAs) and Steam, kept off by default (`plasmafusionrc [Decoration] ShadowCsd=false`):
+
+- **Capability gate:** `--shadow-csd` verifies KWin `>= 6.7.90`, `org.plasmafusion.decoration`
+  active in `kwinrc [org.kde.kdecoration2] library` (and not held by the login check), and
+  `"shadow"` present in the plugin's `org.kde.kdecoration3` `styles` metadata (via
+  `qtplugininfo6 --full-json` with an ELF `.note.qt.metadata` / `QTMETADATA !` CBOR fallback). If
+  any requirement is missing, `--shadow-csd` refuses cleanly without touching `kwinrulesrc`.
+  `--no-shadow-csd` is always allowed, even on Plasma 6.7 or with another decoration active.
+- **KWin 6.8 `kwinrulesrc` schema safety:** All edits are serialized with `flock` on
+  `~/.local/state/plasma-fusion/shadow-csd-rules.lock` and tracked in `.../shadow-csd-rules`.
+  Managed rules use two deterministic RFC-4122 UUIDs
+  (`50467368-6164-4f77-8001-6368726f6d69` for Chromium browsers/PWAs and
+  `50467368-6164-4f77-8002-737465616d63` for Steam) appended to the **end** of `[General] Order=`
+  so user window rules always take precedence. Setup never writes `[General] count=` and never
+  creates `[General] rules=` when absent (creating `rules=` in KWin 6.8 triggers a destructive
+  migration); if a legacy non-empty `rules=` key already exists, the two UUIDs are also appended to
+  the end of `rules=`. KWin is reloaded via `busctl --user call org.kde.KWin /KWin org.kde.KWin
+  reconfigure`.
+- **Surgical backup and restore (`fusion-restore.sh`):** `kwinrulesrc` is never copied blindly into
+  `BACKUP_FILES`. Instead, setup snapshots `kwinrulesrc.before`, `kwinrulesrc.after`, and a
+  `shadow-csd-rules` marker in the backup directory. On restore, `fusion-restore.sh` takes a fast
+  path when `kwinrulesrc` is unchanged since setup and otherwise surgically strips (or re-adds on
+  `--no-shadow-csd` rollback) only the two managed UUIDs while preserving any user rules added
+  afterwards — including when restoring an older pre-feature backup.
+- **Profile v2 portability (`profile-io.py`):** Exports and imports `settings.shadowCsd` (default
+  `false`). Importing `shadowCsd: true` runs the same capability gate and skips gracefully with an
+  informational note on Plasma 6.7 or when `org.plasmafusion.decoration` is inactive/lacks
+  `"shadow"` metadata; `shadowCsd: false` always strips managed rules.
+- **Verification:** `tools/device/tests/shadow-csd-unit.sh` (missing file, migrated `Order=`
+  precedence, legacy `rules=` + `count=`, surgical post-enable restore and disable rollback,
+  pre-feature backup restore, capability-gate refusal matrix, and `QRegularExpression` +
+  `kreadconfig6` class/escaping checks including `steam_app_730` negative), plus
+  `tools/device/tests/profile_io_test.py` and `tools/tests/cli-help-test.sh`.
 
 ### Decision 7
 

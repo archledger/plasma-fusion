@@ -162,6 +162,25 @@ def main():
     check(qsw_touch is not None and qsw_touch["height"] >= 44,
           "  touch/tablet mode keeps row height >= 44 px (%s)" % qsw_touch)
     by, k = rows("--section", "2")
+    shadow_row = by.get("Drop shadows for Chromium and Steam")
+    check(shadow_row is not None and shadow_row["objectName"] == "shadowCsdRow"
+          and shadow_row["checked"] is False and shadow_row["enabled"] is True
+          and "Plasma 6.8" in shadow_row["note"] and "reopen" in shadow_row["note"].lower(),
+          "windows: Drop shadows for Chromium and Steam defaults off and enabled when available (%s)" % shadow_row)
+    by, k = rows("--section", "2", "--act", "Drop shadows for Chromium and Steam")
+    check(k["shadowCsd"] is True and by["Drop shadows for Chromium and Steam"]["checked"] is True,
+          "  clicking Drop shadows for Chromium and Steam toggles shadowCsd on (%s)" % k)
+    by, k = rows("--section", "2", "--state", "shadowCsdAvailable=false")
+    shadow_unavail = by.get("Drop shadows for Chromium and Steam")
+    check(shadow_unavail is not None and shadow_unavail["enabled"] is False
+          and "Plasma 6.8" in shadow_unavail["note"] and "Plasma Fusion title bars" in shadow_unavail["note"],
+          "  disabled with Plasma 6.8 + title bars note when unavailable and off (%s)" % shadow_unavail)
+    by, k = rows("--section", "2", "--state", "shadowCsdAvailable=false", "shadowCsd=true")
+    shadow_turnoff = by.get("Drop shadows for Chromium and Steam")
+    check(shadow_turnoff is not None and shadow_turnoff["enabled"] is True and shadow_turnoff["checked"] is True,
+          "  remains enabled to turn off when unavailable while currently on (%s)" % shadow_turnoff)
+
+    by, k = rows("--section", "2")
     tiling = by.get("Dynamic tiling shortcuts")
     check(tiling is not None and tiling["objectName"] == "tilingShortcutPresetRow"
           and tiling["labels"] == ["Off (manual)", "Vim-style", "Arrow-style"]

@@ -418,12 +418,26 @@ KCM.SimpleKCM {
                         objectName: "keepAboveBorderRow"
                         Layout.fillWidth: true
                         pal: fusionPalette
-                        last: true
                         text: i18nc("@option:check", "Highlight Always-on-Top windows")
                         checked: kcm.keepAboveBorder
                         onToggleRequested: kcm.keepAboveBorder = !kcm.keepAboveBorder
                         note: i18nc("@info", "Draws a colored focus border around non-maximized windows pinned Always on Top with Plasma Fusion window borders.")
                             + (kcm.fusionDecoration ? "" : " " + i18nc("@info", "Needs the Plasma Fusion title bars."))
+                    }
+                    ToggleRow {
+                        objectName: "shadowCsdRow"
+                        Layout.fillWidth: true
+                        pal: fusionPalette
+                        last: true
+                        text: i18nc("@option:check", "Drop shadows for Chromium and Steam")
+                        checked: kcm.shadowCsd
+                        enabled: kcm.shadowCsdAvailable || kcm.shadowCsd
+                        onToggleRequested: kcm.shadowCsd = !kcm.shadowCsd
+                        note: !kcm.shadowCsdAvailable && !kcm.shadowCsd
+                            ? i18nc("@info", "Needs Plasma 6.8 and the Plasma Fusion title bars.")
+                            : !kcm.shadowCsdAvailable && kcm.shadowCsd
+                                ? i18nc("@info", "Needs Plasma 6.8 and the Plasma Fusion title bars. Turn off to remove the managed shadow rules.")
+                                : i18nc("@info", "Adds Plasma Fusion drop shadows to Chromium-family browsers and Steam without a title bar (Plasma 6.8). Overrides Chrome's system title bar option while on; reopen windows to remove the shadow after turning this off.")
                     }
                 }
             }

@@ -45,11 +45,17 @@ if [ -n "\$pkg" ] && [ -n "\${XDG_CONFIG_HOME:-}" ]; then
 fi
 EOF_LNF
 chmod +x "$work/bin/plasma-apply-lookandfeel"
+printf 'kwin 6.8.4\n' >"$work/kwin-version"
+cat >"$work/bin/kwin_wayland" <<EOF_KWIN
+#!/bin/sh
+cat "$work/kwin-version"
+EOF_KWIN
+chmod +x "$work/bin/kwin_wayland"
 export PATH=$work/bin:$PATH
 
 cat >"$work/inner.sh" <<'EOF2'
 set -u
-work=$1 kcmctl=$2
+work=$1 kcmctl=$2 plugins=$3 fakedeco=$4
 N=0 FAIL=0
 check() { local d=$1; shift; N=$((N + 1)); if "$@"; then echo "ok $N $d"; else FAIL=$((FAIL + 1)); echo "not ok $N $d"; fi; }
 run_kcm() {
@@ -245,12 +251,86 @@ if [ "$(id -u)" -ne 0 ]; then
     test "$(kget plasmafusionrc Decoration ButtonStyle)" = "LeftCircles"
 fi
 
+# ---- 8. Opt-in Plasma 6.8 Style::Shadow (shadowCsd / shadowCsdAvailable) rules in kwinrulesrc.
+SC_CHR=50467368-6164-4f77-8001-6368726f6d69
+SC_STM=50467368-6164-4f77-8002-737465616d63
+export XDG_CONFIG_HOME=$work/cfg-shadow
+mkdir -p "$XDG_CONFIG_HOME"
+printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\n' >"$XDG_CONFIG_HOME/kwinrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+printf '[user-1]\nDescription=User rule\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=user-1\n' >"$XDG_CONFIG_HOME/kwinrulesrc"
+
+run_kcm shadow-enable "get shadowCsdAvailable" "get shadowCsd" "set shadowCsd true" save "get errorText"
+check "shadowCsdAvailable is true on Plasma 6.8.4 with shadow decoration active" \
+  grep -q '^kcmctl: shadowCsdAvailable=true$' "$work/shadow-enable.log"
+check "shadowCsd defaults false" grep -q '^kcmctl: shadowCsd=false$' "$work/shadow-enable.log"
+check "shadowCsd enable succeeds without error" grep -q '^kcmctl: errorText=$' "$work/shadow-enable.log"
+check "shadowCsd appends managed UUIDs to END of Order= after user-1" \
+  test "$(kget kwinrulesrc General Order)" = "user-1,$SC_CHR,$SC_STM"
+check "shadowCsd never creates rules= or count=" \
+  bash -c '! grep -qE "^(rules|count)=" "$1"' _ "$XDG_CONFIG_HOME/kwinrulesrc"
+check "shadowCsd writes decorationpolicy=shadow and Force (2)" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group "$2" --key decorationpolicy)" = shadow ] && [ "$(kreadconfig6 --file "$1" --group "$2" --key decorationpolicyrule)" = 2 ] && [ "$(kreadconfig6 --file "$1" --group "$2" --key hastransientparent)" = false ] && [ "$(kreadconfig6 --file "$1" --group "$2" --key hastransientparentmatch)" = 1 ]' _ "$XDG_CONFIG_HOME/kwinrulesrc" "$SC_CHR"
+check "shadowCsd escapes dots cleanly so kreadconfig6 reads literal \\." \
+  bash -c 'grep -qF "com\\\\.valvesoftware\\\\.Steam" "$1" && [ "$(kreadconfig6 --file "$1" --group "$2" --key wmclass)" = "^(?i)(steam|steamwebhelper|com\\.valvesoftware\\.Steam)\$" ]' _ "$XDG_CONFIG_HOME/kwinrulesrc" "$SC_STM"
+check "shadowCsd records ShadowCsd=true and state file" \
+  bash -c '[ "$(kreadconfig6 --file plasmafusionrc --group Decoration --key ShadowCsd)" = true ] && grep -qxF "$1" "$2" && grep -qxF "$3" "$2"' _ "$SC_CHR" "$XDG_STATE_HOME/plasma-fusion/shadow-csd-rules" "$SC_STM"
+
+run_kcm shadow-disable "set shadowCsd false" save
+check "shadowCsd disable strips ours and keeps user-1" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = user-1 ] && ! grep -q "$2" "$1" && ! grep -q "$3" "$1" && [ ! -e "$4" ] && [ "$(kreadconfig6 --file plasmafusionrc --group Decoration --key ShadowCsd)" = false ]' _ "$XDG_CONFIG_HOME/kwinrulesrc" "$SC_CHR" "$SC_STM" "$XDG_STATE_HOME/plasma-fusion/shadow-csd-rules"
+
+# Emptied kwinrulesrc is removed on disable when no user rules exist.
+rm -f "$XDG_CONFIG_HOME/kwinrulesrc"
+run_kcm shadow-only-on "set shadowCsd true" save
+check "shadowCsd creates kwinrulesrc with Order= only" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "'"$SC_CHR,$SC_STM"'" ] && ! grep -qE "^(rules|count)=" "$1"' _ "$XDG_CONFIG_HOME/kwinrulesrc"
+run_kcm shadow-only-off "set shadowCsd false" save
+check "shadowCsd disable removes emptied kwinrulesrc" test ! -e "$XDG_CONFIG_HOME/kwinrulesrc"
+
+# Legacy rules= + count= preserved and ours appended at END of both Order= and rules=.
+printf '[1]\nDescription=Legacy\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\ncount=1\nrules=1\n' >"$XDG_CONFIG_HOME/kwinrulesrc"
+run_kcm shadow-legacy-on "set shadowCsd true" save
+check "shadowCsd legacy appends to both Order= and rules= without touching count=1" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "1,'"$SC_CHR,$SC_STM"'" ] && [ "$(kreadconfig6 --file "$1" --group General --key rules)" = "1,'"$SC_CHR,$SC_STM"'" ] && grep -qxF "count=1" "$1"' _ "$XDG_CONFIG_HOME/kwinrulesrc"
+run_kcm shadow-legacy-off "set shadowCsd false" save
+check "shadowCsd legacy disable strips ours from Order= and rules= and keeps count=1" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "1" ] && [ "$(kreadconfig6 --file "$1" --group General --key rules)" = "1" ] && grep -qxF "count=1" "$1"' _ "$XDG_CONFIG_HOME/kwinrulesrc"
+
+# Plasma 6.7.5 refuses enable cleanly, yet still allows turning off.
+rm -f "$XDG_CONFIG_HOME/kwinrulesrc"
+printf 'kwin 6.7.5\n' >"$work/kwin-version"
+run_kcm shadow-67 "get shadowCsdAvailable" "set shadowCsd true" "get shadowCsd" save
+check "Plasma 6.7.5 reports shadowCsdAvailable=false and refuses enable" \
+  bash -c 'grep -q "^kcmctl: shadowCsdAvailable=false$" "$1" && grep -q "^kcmctl: shadowCsd=false$" "$1" && [ ! -e "$2" ]' _ "$work/shadow-67.log" "$XDG_CONFIG_HOME/kwinrulesrc"
+# Seed active rules + ShadowCsd=true, then confirm turning OFF still works on 6.7.5.
+printf '[%s]\nDescription=C\n\n[General]\nOrder=%s\n' "$SC_CHR" "$SC_CHR" >"$XDG_CONFIG_HOME/kwinrulesrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=true\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+run_kcm shadow-67-off "get shadowCsdAvailable" "set shadowCsd false" save
+check "Plasma 6.7.5 still allows disabling shadowCsd" \
+  bash -c '[ ! -e "$1" ] && [ "$(kreadconfig6 --file plasmafusionrc --group Decoration --key ShadowCsd)" = false ]' _ "$XDG_CONFIG_HOME/kwinrulesrc"
+printf 'kwin 6.8.4\n' >"$work/kwin-version"
+
+# Decoration plugin installed without "shadow" in org.kde.kdecoration3.styles -> unavailable.
+mkdir -p "$work/fake-noshadow/org.kde.kdecoration3"
+cp "$plugins/plasma/kcms/systemsettings/kcm_plasmafusion.so" "$work/fake-noshadow/org.kde.kdecoration3/org.plasmafusion.decoration.so"
+QT_PLUGIN_PATH="$plugins:$work/fake-noshadow" run_kcm shadow-noshadow "get decorationInstalled" "get shadowCsdAvailable" "set shadowCsd true" "get shadowCsd" save
+check "decoration plugin lacking shadow metadata reports decorationInstalled=true and shadowCsdAvailable=false" \
+  bash -c 'grep -q "^kcmctl: decorationInstalled=true$" "$1" && grep -q "^kcmctl: shadowCsdAvailable=false$" "$1" && grep -q "^kcmctl: shadowCsd=false$" "$1" && [ ! -e "$2" ]' _ "$work/shadow-noshadow.log" "$XDG_CONFIG_HOME/kwinrulesrc"
+
+# Breeze active -> unavailable until useFusionDecoration is called, then both apply together.
+printf '[org.kde.kdecoration2]\nlibrary=org.kde.breeze\ntheme=\n' >"$XDG_CONFIG_HOME/kwinrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=false\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+run_kcm shadow-breeze-then-fusion "get shadowCsdAvailable" "call useFusionDecoration" "get shadowCsdAvailable" "set shadowCsd true" save "get errorText"
+check "Breeze decoration starts unavailable and becomes available after useFusionDecoration" \
+  bash -c 'grep -q "^kcmctl: shadowCsdAvailable=false$" "$1" && grep -q "^kcmctl: shadowCsdAvailable=true$" "$1" && grep -q "^kcmctl: errorText=$" "$1" && [ "$(kreadconfig6 --file "$2" --group General --key Order)" = "'"$SC_CHR,$SC_STM"'" ]' _ "$work/shadow-breeze-then-fusion.log" "$XDG_CONFIG_HOME/kwinrulesrc"
+
 echo "$((N - FAIL)) of $N passed"
 [ "$FAIL" = 0 ]
 EOF2
 
 status=0
-dbus-run-session --config-file="$here/session-bus.conf" -- bash "$work/inner.sh" "$work" "$kcmctl" || status=$?
+dbus-run-session --config-file="$here/session-bus.conf" -- bash "$work/inner.sh" "$work" "$kcmctl" "$plugins" "$fakedeco" || status=$?
 if [ "$status" != 0 ]; then
   for f in "$work"/*.log; do echo "--- $f"; cat "$f"; done
   echo "FAIL: kcmctl-decoration"

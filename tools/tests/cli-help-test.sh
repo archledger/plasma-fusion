@@ -182,10 +182,12 @@ check "setup --help documents --flatpak" grep -qF -- '--flatpak' "$STDOUT"
 check "setup --help documents --no-flatpak" grep -qF -- '--no-flatpak' "$STDOUT"
 check "setup --help documents --electron-wayland" grep -qF -- '--electron-wayland' "$STDOUT"
 check "setup --help documents --no-electron-wayland" grep -qF -- '--no-electron-wayland' "$STDOUT"
+check "setup --help documents --shadow-csd" grep -qF -- '--shadow-csd' "$STDOUT"
+check "setup --help documents --no-shadow-csd" grep -qF -- '--no-shadow-csd' "$STDOUT"
 check "setup --help has empty stderr" test ! -s "$STDERR"
 run_cli setup --light --help
 check "setup --light --help exits 0 outside session" test "$RC" = 0
-for opt in --flatpak --no-flatpak --electron-wayland --no-electron-wayland; do
+for opt in --flatpak --no-flatpak --electron-wayland --no-electron-wayland --shadow-csd --no-shadow-csd; do
   run_cli setup "$opt" --help
   check "setup $opt --help exits 0 outside session" test "$RC" = 0
 done

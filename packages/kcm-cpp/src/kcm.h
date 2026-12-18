@@ -44,6 +44,8 @@ class QProcess;
       Snap layouts    plasmafusionrc [Decoration] SnapLayoutsOnHover (false: hold, true: hover).
       Keep above      plasmafusionrc [Decoration] KeepAboveBorder (default true): draws a colored
                       focus highlight border around non-maximized Always-on-Top windows.
+      Shadow-only CSD plasmafusionrc [Decoration] ShadowCsd (default false): opt-in Plasma 6.8
+                      kwinrulesrc decorationpolicy=shadow rules for Chromium browsers and Steam.
       Active border   plasmafusionrc [Decoration] ActiveWindowBorder (default false): draws a subtle
                       2 px accent highlight border around the active non-maximized window.
       Tiling          kwinrc [Script-plasmafusion-placement] StackGap (0..48 px, default 8),
@@ -141,6 +143,7 @@ class PlasmaFusionKcm : public KQuickManagedConfigModule
     // The switches below all notify through stateChanged.
     Q_PROPERTY(int snapTrigger READ snapTrigger WRITE setSnapTrigger NOTIFY stateChanged)
     Q_PROPERTY(bool keepAboveBorder READ keepAboveBorder WRITE setKeepAboveBorder NOTIFY stateChanged)
+    Q_PROPERTY(bool shadowCsd READ shadowCsd WRITE setShadowCsd NOTIFY stateChanged)
     Q_PROPERTY(bool activeWindowBorder READ activeWindowBorder WRITE setActiveWindowBorder NOTIFY stateChanged)
     Q_PROPERTY(int tilingGap READ tilingGap WRITE setTilingGap NOTIFY stateChanged)
     Q_PROPERTY(int tilingMasterFraction READ tilingMasterFraction WRITE setTilingMasterFraction NOTIFY stateChanged)
@@ -215,6 +218,8 @@ class PlasmaFusionKcm : public KQuickManagedConfigModule
     Q_PROPERTY(bool snapScriptOn READ snapScriptOn NOTIFY environmentChanged)
     // Dynamic tiling is available (full-profile marker present or KWin advertises Tile Workspace).
     Q_PROPERTY(bool dynamicTilingAvailable READ dynamicTilingAvailable NOTIFY environmentChanged)
+    // Plasma 6.8+ (KWin >= 6.7.90), Fusion decoration active, and its plugin advertises "shadow".
+    Q_PROPERTY(bool shadowCsdAvailable READ shadowCsdAvailable NOTIFY environmentChanged)
     // A Global Theme of Plasma Fusion is in use (the layout reset needs one).
     Q_PROPERTY(bool fusionLookAndFeel READ fusionLookAndFeel NOTIFY styleChanged)
     // An action (restore, layout reset) is running.
@@ -316,6 +321,8 @@ public:
     void setSnapTrigger(int value);
     bool keepAboveBorder() const;
     void setKeepAboveBorder(bool value);
+    bool shadowCsd() const;
+    void setShadowCsd(bool value);
     bool activeWindowBorder() const;
     void setActiveWindowBorder(bool value);
     int tilingGap() const;
@@ -424,6 +431,7 @@ public:
     bool powerCritical() const;
     bool snapScriptOn() const;
     bool dynamicTilingAvailable() const;
+    bool shadowCsdAvailable() const;
     bool fusionLookAndFeel() const;
     bool busy() const;
 
@@ -499,6 +507,7 @@ private:
         // Configuration files
         int snapTrigger = SnapHold;
         bool keepAboveBorder = true;
+        bool shadowCsd = false;
         bool activeWindowBorder = false;
         int tilingGap = 8;
         int tilingMasterFraction = 50;
@@ -589,6 +598,7 @@ private:
     bool applyDecoration(int buttonStyle, bool preserveLeftBackup = false);
     void applySnapTrigger(int trigger);
     void applyKeepAboveBorder(bool on);
+    bool applyShadowCsd(bool on);
     void applyActiveWindowBorder(bool on);
     bool applyTilingSettings(const State &before, const State &after);
     bool applyTilingShortcutPreset(int preset);
@@ -690,6 +700,12 @@ private:
     QSet<QString> m_launcherMixedSet;
     bool m_folderAvailable = false;
     bool m_decorationInstalled = false;
+    bool m_decorationSupportsShadow = false;
+    bool m_kwinSupportsShadowStyle = false;
+    QString m_kwinBinaryPath;
+    QString m_kwinBinaryCanonical;
+    qint64 m_kwinBinaryMtimeMs = -1;
+    qint64 m_kwinBinarySize = -1;
     bool m_highContrastAvailable = false;
     bool m_previousDesktopAvailable = false;
     bool m_tabletModeAvailable = false;

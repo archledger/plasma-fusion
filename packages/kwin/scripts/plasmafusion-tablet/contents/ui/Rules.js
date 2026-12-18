@@ -51,7 +51,8 @@ function readRules(read) {
         const v = read(k);
         return v === undefined || v === null ? read(k + "[$i]") : v;
     };
-    let groups = value("rules");
+    // KWin 6.8 migrates [General] rules= to [General] Order=; read Order first and fall back to rules.
+    let groups = value("Order") || value("rules");
     if (groups === undefined || groups === null || groups === "") {
         groups = [];
     } else if (!Array.isArray(groups) && typeof groups !== "object") {

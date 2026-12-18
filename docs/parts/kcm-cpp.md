@@ -115,6 +115,7 @@ control is `ChoiceRow`, an action row `ActionRow`). The keys are the plan's regi
 |---|---|---|
 | Windows | Snap layouts on maximize: Hold / Hover | plasmafusionrc `[Decoration] SnapLayoutsOnHover` `false` / `true`, always written (the installed decoration 1.0-2 reads a missing key as hover; 1.0-3 defaults to hold, owner decision 4), then KWin reconfigure. The note under it gives the caveat of Hover (a click on maximize only closes an open picker) and says when the Plasma Fusion title bars are not in use |
 | | Highlight Always-on-Top windows | `plasmafusionrc [Decoration] KeepAboveBorder` (`true` default / `false`, written with `KConfig::Notify`), then KWin reconfigure. Controls the Plasma Fusion decoration's outer focus highlight border on non-maximized Always-on-Top windows (exported and imported as `keepAboveBorder` in both the KCM settings file and `plasma-fusion export` / `import`) |
+| | Drop shadows for Chromium and Steam | `plasmafusionrc [Decoration] ShadowCsd` (`false` default / `true`, written with `KConfig::Notify`) plus two deterministic KWin 6.8 `decorationpolicy=shadow` rules in `kwinrulesrc` (edited via `KConfig::SimpleConfig` under `flock` on `~/.local/state/plasma-fusion/shadow-csd-rules.lock`, appending to the end of `[General] Order=` without writing `count=` or creating `rules=` when absent), then KWin reconfigure. Enabled (`shadowCsdAvailable`) only when KWin `>= 6.7.90`, `org.plasmafusion.decoration` is active, and its plugin metadata lists `"shadow"` in `org.kde.kdecoration3` `styles` (turning it off is always allowed). The row note documents the Chrome SSD override caveat and that turning it off removes shadows after reopening windows. Exported and imported in v2 settings files as `shadowCsd` (gracefully skipped with an informational note on Plasma 6.7 or unavailable setups) |
 | Tiling | Default workspace layout: Floating / Master/Stack / Dwindle | `kwinrc [Script-plasmafusion-placement] DefaultWorkspaceLayout` (`floating` default / `master-stack` / `dwindle`), then KWin reconfigure (refits live via the placement script's `Options.configChanged` listener). Exported and imported as `tilingDefaultLayout` |
 | | Inner gap (0–48 px, default 8) | `kwinrc [Script-plasmafusion-placement] StackGap` (`0`–`48`, default `8`), then KWin reconfigure. Exported and imported as `tilingGap` |
 | | Master width (25%–75%, default 50%) | `kwinrc [Script-plasmafusion-placement] MasterFraction` (`0.25`–`0.75`, default `0.50`; displayed and exported/imported as integer percent `25`–`75` via `tilingMasterFraction`), then KWin reconfigure |
@@ -252,7 +253,8 @@ kwinrc, plasmafusionrc and the shell layout from a fusion-config.sh backup.
 - Nothing is written until Apply (checked: the state files before and after a pending change are
   identical). Reset reads everything again; Defaults = Dark, Blue (scheme accent), Right · glyphs,
   the Plasma Fusion decoration when it is installed, magnify on, global menu on, hot corner off;
-  1.0.0-4: snap layouts on hold, Highlight Always-on-Top windows on, Active window accent border off,
+  1.0.0-4: snap layouts on hold, Highlight Always-on-Top windows on, Drop shadows for Chromium and
+  Steam off, Active window accent border off,
   default workspace layout Floating, inner gap 8 px, master width 50 %, smart gaps off, auto-float
   apps empty, dynamic tiling shortcuts Off, Glass Full, high contrast off, reduce motion off, 62 px, solid top
   bar next to windows, a top bar on every screen, desktop icons on at Medium, file drag Ask,
@@ -263,7 +265,8 @@ kwinrc, plasmafusionrc and the shell layout from a fusion-config.sh backup.
   app's windows grouped, at the bottom (2026-10-16).
   Apply writes only what changed, in this
   order: Style, colour scheme (high contrast), accent (on top of the scheme just applied), window
-  buttons, snap layouts, Highlight Always-on-Top windows, Active window accent border, tiling tuning
+  buttons, snap layouts, Highlight Always-on-Top windows, Drop shadows for Chromium and Steam,
+  Active window accent border, tiling tuning
   (`Script-plasmafusion-placement`), hot corner and touchpad gestures (one KWin reconfigure), the desktops'
   rows, glass (plasmafusionrc and blur),
   motion, file drag, battery, tablet keys (then the tablet script's shortcut), then the shell:

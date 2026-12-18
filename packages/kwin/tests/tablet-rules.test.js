@@ -208,4 +208,42 @@ const ordered = (list) => reader("[6]\nnoborder=false\nnoborderrule=3\nwmclass=f
     + "[7]\nnoborder=true\nnoborderrule=3\nwmclass=filelight\nwmclassmatch=2\n[General]\nrules=" + list);
 assert.ok(!keepsFl(readRules(ordered("6,7"))));
 assert.ok(keepsFl(readRules(ordered("7,6"))));
+// KWin 6.8 migrated kwinrulesrc: [General] Order= replaces legacy rules=/count=.
+const migrated68 = reader(
+    "[50467368-6164-4f77-8001-6368726f6d69]\n"
+    + "Description=Plasma Fusion: Drop shadow for Chromium browsers\n"
+    + "Enabled=true\n"
+    + "decorationpolicy=shadow\n"
+    + "decorationpolicyrule=2\n"
+    + "hastransientparent=false\n"
+    + "hastransientparentmatch=1\n"
+    + "types=1\n"
+    + "wmclass=^(google-chrome|chromium)$\n"
+    + "wmclasscomplete=false\n"
+    + "wmclassmatch=3\n"
+    + "\n[50467368-6164-4f77-8002-737465616d63]\n"
+    + "Description=Plasma Fusion: Drop shadow for Steam\n"
+    + "Enabled=true\n"
+    + "decorationpolicy=shadow\n"
+    + "decorationpolicyrule=2\n"
+    + "wmclass=steam\n"
+    + "wmclassmatch=1\n"
+    + "\n[General]\n"
+    + "Order=50467368-6164-4f77-8001-6368726f6d69,50467368-6164-4f77-8002-737465616d63"
+);
+const rules68 = readRules(migrated68);
+assert.strictEqual(rules68.length, 2);
+assert.ok(keepsNoTitleBar(rules68, "google-chrome", "google-chrome", jsMatch));
+assert.ok(keepsNoTitleBar(rules68, "steam", "steam", jsMatch));
+assert.ok(!keepsNoTitleBar(rules68, "org.kde.dolphin", "dolphin", jsMatch));
+// Single UUID in [General] Order=, immutable Order[$i], Order precedence over rules=, and empty Order=.
+const single68 = readRules(reader("[50467368-6164-4f77-8002-737465616d63]\ndecorationpolicy=shadow\ndecorationpolicyrule=2\nwmclass=steam\nwmclassmatch=1\n[General]\nOrder=50467368-6164-4f77-8002-737465616d63"));
+assert.strictEqual(single68.length, 1);
+assert.ok(keepsNoTitleBar(single68, "steam", "steam"));
+const locked68 = readRules(reader("[u1]\ndecorationpolicy[$i]=shadow\ndecorationpolicyrule[$i]=2\nwmclass=steam\nwmclassmatch=1\n[General]\nOrder[$i]=u1"));
+assert.ok(keepsNoTitleBar(locked68, "steam", "steam"));
+const bothOrderAndRules = reader("[6]\nnoborder=false\nnoborderrule=3\nwmclass=filelight\nwmclassmatch=2\n"
+    + "[7]\nnoborder=true\nnoborderrule=3\nwmclass=filelight\nwmclassmatch=2\n[General]\nOrder=6,7\nrules=7,6");
+assert.ok(!keepsFl(readRules(bothOrderAndRules)));
+assert.deepStrictEqual(readRules(reader("[General]\nOrder=")), []);
 console.log("tablet-rules.test.js: ok");

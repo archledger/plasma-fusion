@@ -3439,6 +3439,133 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         r_sym_imp = _run_cli(self.pkg, dst_env, "import", exported, "--section", "desktop-layouts")
         self.assertNotEqual(r_sym_imp.returncode, 0)
 
+    def test_shadow_csd_export_import_and_capability_gate(self):
+        sc_chr = "50467368-6164-4f77-8001-6368726f6d69"
+        sc_stm = "50467368-6164-4f77-8002-737465616d63"
+        cfg = self.env["XDG_CONFIG_HOME"]
+
+        # Default export reports shadowCsd=False.
+        r0 = _run_cli(self.pkg, self.env, "export", "--no-layout")
+        self.assertEqual(r0.returncode, 0, r0.stderr)
+        self.assertIs(json.loads(r0.stdout.decode("utf-8"))["settings"]["shadowCsd"], False)
+
+        # With ShadowCsd=true, export reports shadowCsd=True.
+        with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+            f.write("[Decoration]\nShadowCsd=true\n")
+        with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+            f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\n")
+        exported = os.path.join(self.tmp, "shadow-profile.json")
+        r1 = _run_cli(self.pkg, self.env, "export", exported, "--no-layout")
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        with open(exported, encoding="utf-8") as f:
+            doc = json.load(f)
+        self.assertIs(doc["settings"]["shadowCsd"], True)
+
+        # Build isolated fake bins (kwin_wayland + qtplugininfo6) and fake decoration plugin.
+        def make_env(tag, kwin_ver, styles_json):
+            d = tempfile.mkdtemp(prefix=f"pf-sc-{tag}-")
+            self.addCleanup(lambda p=d: shutil.rmtree(p, ignore_errors=True))
+            env = _base_env(d, self.pkg)
+            fbin = os.path.join(d, "fbin")
+            fplug = os.path.join(d, "fplug")
+            os.makedirs(fbin, exist_ok=True)
+            os.makedirs(os.path.join(fplug, "org.kde.kdecoration3"), exist_ok=True)
+            with open(os.path.join(fplug, "org.kde.kdecoration3", "org.plasmafusion.decoration.so"), "wb") as f:
+                f.write(b"\x7fELFstub")
+            kw = os.path.join(fbin, "kwin_wayland")
+            with open(kw, "w", encoding="utf-8") as f:
+                f.write(f"#!/bin/sh\necho 'kwin {kwin_ver}'\n")
+            os.chmod(kw, 0o755)
+            qpi = os.path.join(fbin, "qtplugininfo6")
+            with open(qpi, "w", encoding="utf-8") as f:
+                f.write(f"#!/bin/sh\necho '{{\"MetaData\":{{\"org.kde.kdecoration3\":{{\"styles\":{styles_json}}}}}}}'\n")
+            os.chmod(qpi, 0o755)
+            env["PATH"] = f"{fbin}:{env['PATH']}"
+            env["QT_PLUGIN_PATH"] = fplug
+            return d, env
+
+        prof_on = os.path.join(self.tmp, "on.json")
+        with open(prof_on, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"fusionDecoration": True, "shadowCsd": True}}, f)
+        prof_off = os.path.join(self.tmp, "off.json")
+        with open(prof_off, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"shadowCsd": False}}, f)
+        prof_breeze = os.path.join(self.tmp, "breeze.json")
+        with open(prof_breeze, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {"fusionDecoration": False, "decoration": {"library": "org.kde.breeze"}, "shadowCsd": True},
+            }, f)
+
+        # 1. Capable Plasma 6.8.4 system with existing user rule -> appends ours at END of Order=, no rules=/count=.
+        _d68, env68 = make_env("68", "6.8.4", '["titled","shadow"]')
+        kr68 = os.path.join(env68["XDG_CONFIG_HOME"], "kwinrulesrc")
+        with open(kr68, "w", encoding="utf-8") as f:
+            f.write("[user-1]\nDescription=User\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=user-1\n")
+        r_dry = _run_cli(self.pkg, env68, "import", prof_on, "--dry-run")
+        self.assertEqual(r_dry.returncode, 0, r_dry.stderr)
+        self.assertNotIn("shadowCsd requires Plasma 6.8", r_dry.stdout.decode("utf-8"))
+        r_ok = _run_cli(self.pkg, env68, "import", prof_on)
+        self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+        with open(kr68, encoding="utf-8") as f:
+            kr_text = f.read()
+        self.assertIn(f"Order=user-1,{sc_chr},{sc_stm}", kr_text)
+        self.assertNotIn("rules=", kr_text)
+        self.assertNotIn("count=", kr_text)
+        self.assertIn(r"com\\.google\\.Chrome", kr_text)
+        self.assertIn(r"com\\.valvesoftware\\.Steam", kr_text)
+        state_file = os.path.join(env68["XDG_STATE_HOME"], "plasma-fusion", "shadow-csd-rules")
+        with open(state_file, encoding="utf-8") as f:
+            self.assertEqual(f.read().splitlines(), [sc_chr, sc_stm])
+        with open(os.path.join(env68["XDG_CONFIG_HOME"], "plasmafusionrc"), encoding="utf-8") as f:
+            self.assertIn("ShadowCsd=true", f.read())
+
+        # Legacy rules= + count= preserved and ours appended at END of both Order= and rules=.
+        with open(kr68, "w", encoding="utf-8") as f:
+            f.write("[1]\nDescription=Legacy\nwmclass=kcalc\n\n[General]\ncount=1\nrules=1\n")
+        r_leg = _run_cli(self.pkg, env68, "import", prof_on)
+        self.assertEqual(r_leg.returncode, 0, r_leg.stderr)
+        with open(kr68, encoding="utf-8") as f:
+            leg_text = f.read()
+        self.assertIn(f"Order=1,{sc_chr},{sc_stm}", leg_text)
+        self.assertIn(f"rules=1,{sc_chr},{sc_stm}", leg_text)
+        self.assertIn("count=1", leg_text)
+
+        # 2. Plasma 6.7.5 skips shadowCsd: true with informational note without touching kwinrulesrc.
+        _d67, env67 = make_env("67", "6.7.5", '["titled","shadow"]')
+        kr67 = os.path.join(env67["XDG_CONFIG_HOME"], "kwinrulesrc")
+        r67_dry = _run_cli(self.pkg, env67, "import", prof_on, "--dry-run")
+        self.assertEqual(r67_dry.returncode, 0, r67_dry.stderr)
+        self.assertIn("shadowCsd requires Plasma 6.8", r67_dry.stdout.decode("utf-8"))
+        r67 = _run_cli(self.pkg, env67, "import", prof_on)
+        self.assertEqual(r67.returncode, 0, r67.stderr)
+        self.assertIn("shadowCsd requires Plasma 6.8", r67.stdout.decode("utf-8"))
+        self.assertFalse(os.path.exists(kr67))
+
+        # 3. shadowCsd: false ALWAYS works even on Plasma 6.7.5, removing emptied kwinrulesrc & state file.
+        with open(kr67, "w", encoding="utf-8") as f:
+            f.write(f"[{sc_chr}]\nDescription=C\n\n[General]\nOrder={sc_chr}\n")
+        r67_off = _run_cli(self.pkg, env67, "import", prof_off)
+        self.assertEqual(r67_off.returncode, 0, r67_off.stderr)
+        self.assertFalse(os.path.exists(kr67))
+        with open(os.path.join(env67["XDG_CONFIG_HOME"], "plasmafusionrc"), encoding="utf-8") as f:
+            self.assertIn("ShadowCsd=false", f.read())
+
+        # 4. Plugin lacking "shadow" metadata skips shadowCsd: true with note.
+        _dns, env_ns = make_env("ns", "6.8.4", '["titled"]')
+        r_ns = _run_cli(self.pkg, env_ns, "import", prof_on)
+        self.assertEqual(r_ns.returncode, 0, r_ns.stderr)
+        self.assertIn("shadowCsd requires Plasma 6.8", r_ns.stdout.decode("utf-8"))
+        self.assertFalse(os.path.exists(os.path.join(env_ns["XDG_CONFIG_HOME"], "kwinrulesrc")))
+
+        # 5. Profile selecting Breeze decoration skips shadowCsd: true with note.
+        _dbr, env_br = make_env("br", "6.8.4", '["titled","shadow"]')
+        r_br = _run_cli(self.pkg, env_br, "import", prof_breeze)
+        self.assertEqual(r_br.returncode, 0, r_br.stderr)
+        self.assertIn("shadowCsd requires Plasma 6.8", r_br.stdout.decode("utf-8"))
+        self.assertFalse(os.path.exists(os.path.join(env_br["XDG_CONFIG_HOME"], "kwinrulesrc")))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
