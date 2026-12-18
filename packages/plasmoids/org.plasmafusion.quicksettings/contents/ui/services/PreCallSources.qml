@@ -327,7 +327,6 @@ Item {
                 return;
             }
             cameraWatchdog.stop();
-            sources.cameraBusy = false;
             const parsed = PreCall.parseHelperResult(exitCode, stdout);
             if (parsed.ok) {
                 sources.helperAvailable = true;
@@ -341,11 +340,14 @@ Item {
                 }
                 sources.cameraError = sources._errorMessageForCode(parsed.code, parsed.message);
             }
+            // Publish updated cameraKilled/cameraError before clearing cameraBusy so synchronous
+            // onCameraBusyChanged drains (e.g. queued kill-switch toggles) read the completed state.
+            sources.cameraBusy = false;
         });
         if (!started) {
             cameraWatchdog.stop();
-            cameraBusy = false;
             cameraError = i18nc("@info:status", "Camera kill switch runner is unavailable.");
+            cameraBusy = false;
             return false;
         }
         return true;
@@ -477,8 +479,8 @@ Item {
                 return;
             }
             ++sources._cameraGen;
-            sources.cameraBusy = false;
             sources.cameraError = sources._errorMessageForCode("timeout", "");
+            sources.cameraBusy = false;
         }
     }
 

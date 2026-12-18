@@ -470,7 +470,7 @@ class SessionBridge:
             return False
         return _parse_busctl_bool(res.stdout) is True
 
-    def probe_active_effects(self):
+    def probe_active_effects_checked(self):
         res = self.busctl(
             "get-property",
             "org.kde.KWin",
@@ -480,9 +480,15 @@ class SessionBridge:
             json_short=True,
         )
         if res.returncode != 0:
-            return []
+            return False, []
         data = _parse_busctl_json_data(res.stdout)
-        return [str(item) for item in data] if isinstance(data, list) else []
+        if not isinstance(data, list):
+            return False, []
+        return True, [str(item) for item in data]
+
+    def probe_active_effects(self):
+        _, effects = self.probe_active_effects_checked()
+        return effects
 
     # ---- Mutations ----
 
@@ -903,6 +909,7 @@ def cmd_enter(args, state_path, bridge):
         if not prev_script_loaded:
             if bridge.load_kwin_script():
                 state["applied"]["loadedScriptByUs"] = True
+                save_state_atomic(state_path, state)
         else:
             bridge.kwin_reconfigure()
 
@@ -920,15 +927,19 @@ def cmd_enter(args, state_path, bridge):
         if not prev_mc_loaded:
             if bridge.load_effect("mouseclick"):
                 state["applied"]["loadedMouseclickByUs"] = True
+                save_state_atomic(state_path, state)
                 if bridge.invoke_kwin_shortcut("ToggleMouseClick"):
                     state["applied"]["toggledMouseclickByUs"] = True
+                    save_state_atomic(state_path, state)
 
         if not prev_tm_loaded:
             if bridge.load_effect("trackmouse"):
                 state["applied"]["loadedTrackmouseByUs"] = True
+                save_state_atomic(state_path, state)
         if not prev_tm_active:
             if bridge.invoke_kwin_shortcut("TrackMouse"):
                 state["applied"]["toggledTrackmouseByUs"] = True
+                save_state_atomic(state_path, state)
 
     # Final atomic state checkpoint with created desktop ID and loaded effect/script ownership.
     save_state_atomic(state_path, state)
@@ -957,15 +968,38 @@ def cmd_exit(args, state_path, bridge):
             planned.append("dnd_restore")
         return _build_status_payload("exit", state, bridge, dry_run=True, planned=planned)
 
+    failures = []
+
     # 1. Restore cursor effects (only unload effects we loaded; never unload pre-loaded ones).
     if applied.get("cursorFx") and not applied.get("cursorFxSkippedReducedMotion"):
-        cur_active = set(bridge.probe_active_effects())
-        if applied.get("toggledTrackmouseByUs") and "trackmouse" in cur_active:
-            bridge.invoke_kwin_shortcut("TrackMouse")
+        if applied.get("toggledTrackmouseByUs"):
+            probe_ok, active_list = bridge.probe_active_effects_checked()
+            if not probe_ok:
+                failures.append("cursor_fx_trackmouse_probe")
+            elif "trackmouse" in set(active_list):
+                if bridge.invoke_kwin_shortcut("TrackMouse"):
+                    applied["toggledTrackmouseByUs"] = False
+                else:
+                    failures.append("cursor_fx_trackmouse_toggle")
+            else:
+                applied["toggledTrackmouseByUs"] = False
         if applied.get("loadedTrackmouseByUs"):
-            bridge.unload_effect("trackmouse")
+            if bridge.unload_effect("trackmouse"):
+                applied["loadedTrackmouseByUs"] = False
+            else:
+                failures.append("cursor_fx_trackmouse_unload")
         if applied.get("loadedMouseclickByUs"):
-            bridge.unload_effect("mouseclick")
+            if bridge.unload_effect("mouseclick"):
+                applied["loadedMouseclickByUs"] = False
+                applied["toggledMouseclickByUs"] = False
+            else:
+                failures.append("cursor_fx_mouseclick_unload")
+        if not (
+            applied.get("toggledTrackmouseByUs")
+            or applied.get("loadedTrackmouseByUs")
+            or applied.get("loadedMouseclickByUs")
+        ):
+            applied["cursorFx"] = False
 
     # 2. Restore virtual desktop and remove temporary "Presentation" desktop only if still present.
     if applied.get("virtualDesktop"):
@@ -976,28 +1010,58 @@ def cmd_exit(args, state_path, bridge):
         live_ids = {
             str(entry[1]) for entry in current_desktops if isinstance(entry, list) and len(entry) >= 2
         }
-        if prev_id and prev_id in live_ids:
-            bridge.set_current_desktop(prev_id)
-        if created_id and created_id in live_ids and len(live_ids) > 1:
-            bridge.remove_desktop(created_id)
+        vd_ok = True
+        if (prev_id or created_id) and not live_ids:
+            vd_ok = False
+            failures.append("virtual_desktop_probe")
+        else:
+            if prev_id and prev_id in live_ids:
+                if not bridge.set_current_desktop(prev_id):
+                    vd_ok = False
+                    failures.append("virtual_desktop_switch")
+            if created_id and created_id in live_ids and len(live_ids) > 1:
+                if bridge.remove_desktop(created_id):
+                    applied["createdDesktopId"] = ""
+                else:
+                    vd_ok = False
+                    failures.append("virtual_desktop_remove")
+            elif created_id and created_id not in live_ids:
+                applied["createdDesktopId"] = ""
+        if vd_ok:
+            applied["virtualDesktop"] = False
 
     # 3. Restore app-class screencast exclusion KWin script.
     if applied.get("excludeApps"):
         prev_ex = previous.get("excludeApps", {})
         prev_active_raw = str(prev_ex.get("activeRaw", ""))
         if prev_active_raw.lower() in ("true", "false"):
-            bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", prev_active_raw.lower(), value_type="bool")
+            ex_ok = bridge.kwrite(
+                "kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", prev_active_raw.lower(), value_type="bool"
+            )
         else:
-            bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", delete=True)
+            ex_ok = bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", delete=True)
+        if not ex_ok:
+            failures.append("kwin_exclude_apps_config")
 
         if applied.get("loadedScriptByUs"):
-            bridge.unload_kwin_script()
+            if bridge.unload_kwin_script():
+                applied["loadedScriptByUs"] = False
+            else:
+                ex_ok = False
+                failures.append("kwin_exclude_apps_unload")
         elif bridge.probe_kwin_script_loaded():
-            bridge.kwin_reconfigure()
+            if not bridge.kwin_reconfigure():
+                ex_ok = False
+                failures.append("kwin_exclude_apps_reconfigure")
+        if ex_ok:
+            applied["excludeApps"] = False
 
     # 4. Restore desktop icons visibility.
     if applied.get("hideIcons"):
-        bridge.set_desktop_icons_hidden(False)
+        if bridge.set_desktop_icons_hidden(False):
+            applied["hideIcons"] = False
+        else:
+            failures.append("desktop_show_icons")
 
     # 5. Restore Strict Do Not Disturb settings to exact prior values (or delete if previously absent).
     if applied.get("dnd"):
@@ -1006,16 +1070,34 @@ def cmd_exit(args, state_path, bridge):
         prev_until = str(prev_dnd.get("untilRaw", ""))
         if prev_crit:
             if prev_crit.lower() in ("true", "false"):
-                bridge.kwrite("plasmanotifyrc", "Notifications", "CriticalInDndMode", prev_crit.lower(), value_type="bool")
+                crit_ok = bridge.kwrite(
+                    "plasmanotifyrc", "Notifications", "CriticalInDndMode", prev_crit.lower(), value_type="bool"
+                )
             else:
-                bridge.kwrite("plasmanotifyrc", "Notifications", "CriticalInDndMode", prev_crit)
+                crit_ok = bridge.kwrite("plasmanotifyrc", "Notifications", "CriticalInDndMode", prev_crit)
         else:
-            bridge.kwrite("plasmanotifyrc", "Notifications", "CriticalInDndMode", delete=True)
+            crit_ok = bridge.kwrite("plasmanotifyrc", "Notifications", "CriticalInDndMode", delete=True)
 
         if prev_until:
-            bridge.kwrite("plasmanotifyrc", "DoNotDisturb", "Until", prev_until)
+            until_ok = bridge.kwrite("plasmanotifyrc", "DoNotDisturb", "Until", prev_until)
         else:
-            bridge.kwrite("plasmanotifyrc", "DoNotDisturb", "Until", delete=True)
+            until_ok = bridge.kwrite("plasmanotifyrc", "DoNotDisturb", "Until", delete=True)
+
+        if crit_ok and until_ok:
+            applied["dnd"] = False
+        else:
+            failures.append("dnd_restore")
+
+    if failures:
+        state["applied"] = applied
+        save_state_atomic(state_path, state)
+        payload = _build_status_payload("exit", state, bridge)
+        payload["error"] = "restore_failed"
+        payload["message"] = (
+            f"Failed to restore presentation state ({', '.join(failures)}); saved snapshot retained for retry."
+        )
+        payload["failedSteps"] = failures
+        return payload
 
     remove_state_safe(state_path)
     return _build_status_payload("exit", None, bridge)
@@ -1102,7 +1184,7 @@ def main(
         return exc.exit_code
 
     out.write(json.dumps(payload, ensure_ascii=True, sort_keys=True) + "\n")
-    return 0
+    return 1 if payload.get("error") else 0
 
 
 if __name__ == "__main__":

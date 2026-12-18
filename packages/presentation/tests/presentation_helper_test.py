@@ -467,6 +467,59 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertTrue(self.fake.effects_loaded["trackmouse"])
         self.assertIn("trackmouse", self.fake.active_effects)
 
+    def test_enter_crash_after_mouseclick_persists_ownership_for_exit_recovery(self):
+        # Interrupt enter at loadEffect trackmouse after mouseclick was already loaded & toggled.
+        self.fake.fail_on_call = lambda argv: "loadEffect" in argv and "trackmouse" in argv
+        with self.assertRaises(RuntimeError):
+            self._run_cli(["enter"])
+        self.assertTrue(self.fake.effects_loaded["mouseclick"])
+        self.assertFalse(self.fake.effects_loaded["trackmouse"])
+
+        # Recovery through exit must unload mouseclick because ownership was persisted immediately.
+        self.fake.fail_on_call = None
+        code, ex = self._run_cli(["exit"])
+        self.assertEqual(code, 0)
+        self.assertFalse(ex["active"])
+        self.assertFalse(self.fake.effects_loaded["mouseclick"], "recovery exit must unload mouseclick")
+        self.assertFalse(self.fake.effects_loaded["trackmouse"])
+
+    def test_exit_failure_retains_state_and_allows_idempotent_retry(self):
+        code, ent = self._run_cli(["enter"])
+        self.assertEqual(code, 0)
+        self.assertTrue(ent["active"])
+        self.assertIsNotNone(self.fake.kconfig[("plasmanotifyrc", ("DoNotDisturb",), "Until")])
+
+        # Inject config-write failure for plasmanotifyrc during exit (returns rc=1 instead of crashing).
+        orig_run = self.fake.run
+
+        def fail_dnd_write(argv, timeout=5.0):
+            if os.path.basename(argv[0]) == "plasma-fusion-config-write" and "plasmanotifyrc" in argv:
+                self.fake.calls.append(list(argv))
+                return subprocess.CompletedProcess(argv, 1, "", "disk full")
+            return orig_run(argv, timeout=timeout)
+
+        self.fake.run = fail_dnd_write
+        code_fail, ex_fail = self._run_cli(["exit"])
+        self.assertNotEqual(code_fail, 0, "exit must return nonzero when restoration fails")
+        self.assertTrue(ex_fail["active"], "active must remain true while restoration is incomplete")
+        self.assertEqual(ex_fail.get("error"), "restore_failed")
+        self.assertIn("dnd_restore", ex_fail.get("failedSteps", []))
+        state_file = self.mod.state_file_path({"XDG_CONFIG_HOME": str(self.cfg_dir), "HOME": self.tmp.name})
+        self.assertTrue(state_file.is_file(), "state snapshot must be retained for retry")
+        retained = json.loads(state_file.read_text(encoding="utf-8"))
+        self.assertTrue(retained["applied"]["dnd"])
+        self.assertFalse(retained["applied"]["hideIcons"], "already-restored subsystems should not repeat")
+        self.assertFalse(retained["applied"]["cursorFx"])
+
+        # Restore runner and retry exit: DND restores cleanly and state snapshot is removed.
+        self.fake.run = orig_run
+        code_ok, ex_ok = self._run_cli(["exit"])
+        self.assertEqual(code_ok, 0)
+        self.assertFalse(ex_ok["active"])
+        self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("DoNotDisturb",), "Until")])
+        self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("Notifications",), "CriticalInDndMode")])
+        self.assertFalse(state_file.exists(), "state snapshot must be removed once restoration succeeds")
+
     def test_cli_help_entrypoint(self):
         res = subprocess.run(
             [sys.executable, "-B", str(HELPER_PATH), "--help"],

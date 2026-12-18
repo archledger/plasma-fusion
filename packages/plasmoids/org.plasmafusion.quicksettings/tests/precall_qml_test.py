@@ -182,9 +182,27 @@ Item {
         onBack: root.backCount += 1
     }
 
+    property int pendingQueuedToggles: 0
+    Connections {
+        target: precallSources
+        function onCameraBusyChanged() {
+            if (!precallSources.cameraBusy && root.pendingQueuedToggles > 0) {
+                root.pendingQueuedToggles -= 1;
+                precallSources.toggleKillSwitch();
+            }
+        }
+    }
+
     function setPageVisible(v: bool): void { root.pageVisible = v; }
     function togglePreview(): void { page.toggleCameraPreview(); }
     function toggleKillSwitch(): bool { return precallSources.toggleKillSwitch(); }
+    function queueRapidDoubleToggle(): bool {
+        const started = precallSources.toggleKillSwitch();
+        if (started && precallSources.cameraBusy) {
+            root.pendingQueuedToggles += 1;
+        }
+        return started;
+    }
     function toggleMicMute(): void { precallSources.toggleGlobalMicMute(); }
     function setCameraKilled(on: bool): bool { return precallSources.setCameraKilled(on); }
     function micState(name: string): bool {
@@ -359,6 +377,22 @@ def main() -> int:
         check(root.micState("mic_builtin") is False, "previously unmuted mic_builtin restored")
         check(root.micState("mic_headset") is True, "previously muted mic_headset kept muted")
         check(page.property("killSwitchActive") is False, "killSwitchActive is false after release")
+
+        # 5b. Rapid double kill-switch press (queued toggle drained synchronously on onCameraBusyChanged)
+        # must see the updated cameraKilled state and run enable -> disable rather than enable -> enable!
+        before_double = len(invocations())
+        check(root.queueRapidDoubleToggle() is True, "rapid double kill-switch starts first toggle and queues second")
+        wait_for(
+            lambda: int(root.property("pendingQueuedToggles")) == 0
+            and sources.property("cameraBusy") is False
+            and len(invocations()) >= before_double + 2,
+            "queued second kill-switch toggle drained and completed",
+        )
+        double_cmds = invocations()[before_double:]
+        check(double_cmds == ["enable", "disable"], f"rapid double toggle ran enable then disable (got {double_cmds})")
+        check(sources.property("cameraKilled") is False, "cameraKilled is false after rapid enable+disable")
+        check(sources.property("micMuted") is False, "micMuted is false after rapid enable+disable")
+        check(page.property("killSwitchActive") is False, "killSwitchActive is false after rapid enable+disable")
 
         # 6. Partial state (mic muted independently) -> status reflects partial, toggleKillSwitch engages BOTH.
         root.toggleMicMute()
