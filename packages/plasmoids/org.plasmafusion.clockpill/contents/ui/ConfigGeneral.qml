@@ -99,7 +99,7 @@ KCM.SimpleKCM {
             id: showLayoutControl
             text: i18nc("@option:check", "Show the dynamic tiling control")
             QQC2.ToolTip.visible: hovered
-            QQC2.ToolTip.text: i18nc("@info:tooltip", "Floating or Tiled for the current workspace, shown only where dynamic tiling is available. The tiling shortcut works either way.")
+            QQC2.ToolTip.text: i18nc("@info:tooltip", "Floating, Master/Stack, or Dwindle for the current workspace, shown only where workspace layouts are available. Tiling shortcuts work either way.")
         }
 
         Item {

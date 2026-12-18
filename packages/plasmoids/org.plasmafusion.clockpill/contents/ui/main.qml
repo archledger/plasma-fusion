@@ -68,7 +68,7 @@ PlasmoidItem {
     property int budgetLevel: 0
     readonly property int compactLevel: budgetLevel >= 5 ? 2 : budgetLevel >= 4 ? 1 : 0
     readonly property bool hideDots: budgetLevel >= 7 || tabletState.tablet
-    readonly property real pillWidth: pill.width
+    readonly property real pillWidth: pill.width - layoutControl.width + layoutControl.targetWidth
     readonly property Item pillItem: pill
     // Board padding and gap of the pill (12; 16 in tablet posture), scaled with the text.
     readonly property real pillPadding: m.px(tabletState.tablet ? 16 : 12)
@@ -201,6 +201,9 @@ PlasmoidItem {
             x = root.Window.window.width / 2 - origin.x - pill.width / 2;
         }
         pill.x = Math.round(Math.max(0, Math.min(width - pill.width, x)));
+        if (layoutMenuShown) {
+            placeLayoutMenuAnchor();
+        }
     }
 
     onWidthChanged: placePill()
@@ -713,6 +716,7 @@ PlasmoidItem {
                 level: root.layoutLevel
                 desktopLayouts: layoutState.desktopLayouts
                 metrics: m
+                motion: motion
                 color: root.textColor
                 location: Plasmoid.location
                 cellHeight: pill.height
@@ -722,6 +726,8 @@ PlasmoidItem {
                 menuOpen: root.layoutMenuRecent
                 pending: layoutState.actionPending && !layoutState.actionOpen
                 accent: accent
+                onWidthChanged: if (root.layoutMenuShown) root.placeLayoutMenuAnchor()
+                onXChanged: if (root.layoutMenuShown) root.placeLayoutMenuAnchor()
                 onMenuRequested: by => root.openLayoutMenu(by)
                 onMenuDismissed: layoutState.close(true)
             }
@@ -939,13 +945,57 @@ PlasmoidItem {
     }
 
     // ---- Layout menu pop-up
+    // Invisible anchor placed over layoutControl and clamped horizontally to the screen edges so
+    // the layout menu opens directly beneath the control without overflowing offscreen.
+    Item {
+        id: layoutMenuAnchor
+        width: Math.max(1, layoutControl.width)
+        height: Math.max(1, layoutControl.height)
+    }
+    function layoutMenuAnchorRect(controlLeft: real, controlWidth: real, menuOuterWidth: real,
+                                  screenLeft: real, screenWidth: real, rootGlobalX: real,
+                                  edgeMargin: real): var {
+        if (screenWidth <= 0 || menuOuterWidth <= 0) {
+            return { x: controlLeft, width: controlWidth };
+        }
+        const desiredGlobalLeft = rootGlobalX + controlLeft + controlWidth / 2 - menuOuterWidth / 2;
+        const minLeft = screenLeft + edgeMargin;
+        const maxLeft = Math.max(minLeft, screenLeft + screenWidth - edgeMargin - menuOuterWidth);
+        const clampedGlobalLeft = Math.max(minLeft, Math.min(maxLeft, desiredGlobalLeft));
+        return { x: Math.round(clampedGlobalLeft - rootGlobalX), width: menuOuterWidth };
+    }
+    function placeLayoutMenuAnchor(): void {
+        const controlPos = layoutControl.mapToItem(root, 0, 0);
+        const horizontal = Plasmoid.location !== PlasmaCore.Types.LeftEdge
+            && Plasmoid.location !== PlasmaCore.Types.RightEdge;
+        const screen = Plasmoid.containment ? Plasmoid.containment.screenGeometry : null;
+        const menu = layoutMenuLoader.item as Item;
+        const menuWidth = menu ? menu.implicitWidth : m.px(m.touch ? 250 : 236);
+        const framePad = layoutMenuPopup.leftPadding + layoutMenuPopup.rightPadding;
+        const outerWidth = layoutMenuPopup.width > 0 ? layoutMenuPopup.width : menuWidth + framePad;
+        const edgeMargin = Math.max(Plasmoid.configuration.popupGap, m.px(8));
+        const placed = horizontal && screen && screen.width > 0
+            ? layoutMenuAnchorRect(controlPos.x, layoutControl.width, outerWidth,
+                                   screen.x, screen.width, root.mapToGlobal(0, 0).x, edgeMargin)
+            : { x: controlPos.x, width: layoutControl.width };
+        layoutMenuAnchor.x = placed.x;
+        layoutMenuAnchor.y = controlPos.y;
+        layoutMenuAnchor.width = Math.max(1, placed.width);
+        layoutMenuAnchor.height = Math.max(1, layoutControl.height);
+    }
+    onLayoutMenuShownChanged: {
+        if (layoutMenuShown) {
+            placeLayoutMenuAnchor();
+        }
+    }
+
     // The menu the layout control opens (P6): an applet pop-up of its own, as the provider accepts
     // a prepare only while a focused shell applet pop-up holds the focus, and a Qt menu would be a
     // pop-up surface that never does.
     PlasmaCore.AppletPopup {
         id: layoutMenuPopup
 
-        visualParent: pill
+        visualParent: layoutMenuAnchor
         popupDirection: {
             switch (Plasmoid.location) {
             case PlasmaCore.Types.BottomEdge:
@@ -966,6 +1016,7 @@ PlasmoidItem {
 
         onVisibleChanged: {
             if (visible) {
+                root.placeLayoutMenuAnchor();
                 requestActivate();
                 const menu = layoutMenuLoader.item;
                 if (menu) {
@@ -991,6 +1042,7 @@ PlasmoidItem {
             active: root.layoutMenuShown
             asynchronous: false
             focus: true
+            onLoaded: root.placeLayoutMenuAnchor()
             sourceComponent: LayoutMenu {
                 mode: layoutState.mode
                 desktopLayouts: layoutState.desktopLayouts

@@ -6,7 +6,7 @@ name, and the centred pill with workspace dots, date and time. The global menu b
 the stock `org.kde.plasma.appmenu` widget. Plasma 6 applets, QML only, GPL-2.0-or-later.
 
 Status: built, checked offline and in private virtual sessions on the ThinkPad, dark and light.
-Last edited 2026-11-22.
+Last edited 2026-12-18.
 
 ## Files
 
@@ -27,7 +27,8 @@ Last edited 2026-11-22.
 | `.../org.plasmafusion.clockpill/contents/ui/CalendarView.qml` | month view of the pop-up |
 | `.../org.plasmafusion.clockpill/contents/ui/LayoutState.qml` | the bar's workspace layout state, the clock's side of the layout transport, and the layout menu's action |
 | `.../org.plasmafusion.clockpill/contents/ui/LayoutControl.qml` | the workspace layout control in the pill, read only unless its owner makes it interactive |
-| `.../org.plasmafusion.clockpill/contents/ui/LayoutMenu.qml` | the layout menu the control opens: the Floating and Tiled choices and a status line |
+| `.../org.plasmafusion.clockpill/contents/ui/LayoutGlyph.qml` | distinct 24-unit symbolic line glyphs shared by the pill control and layout menu rows |
+| `.../org.plasmafusion.clockpill/contents/ui/LayoutMenu.qml` | the layout menu the control opens: Floating, Master/Stack and Dwindle (or legacy Floating/Tiled) rows with symbolic glyphs and a status line |
 | `.../org.plasmafusion.clockpill/contents/ui/Chevron.qml`, `FusionText.qml` | 16 px stroke chevron, text helper |
 | `.../org.plasmafusion.clockpill/contents/code/formats.js` | locale-aware date and time formats |
 | `tools/build.d/70-topbar.sh` | checks the metadata and config XML, copies both packages to `$STAGE/.local/share/plasma/plasmoids/` |
@@ -63,7 +64,7 @@ No configuration is needed; the defaults are the board values.
 |---|---|---|
 | `showWorkspaces` | true | dots; hidden anyway while there is only one workspace |
 | `wheelSwitchesWorkspaces` | true | scrolling over the pill switches workspaces (wraps when KWin's navigation wraps); a page scroll still turning as the pointer passes over the pill is ignored (`FusionWheelGuard`, shared-blocks.md) |
-| `showLayoutControl` | true | the dynamic tiling control (Floating or Tiled for the current workspace), which appears only once the placement script confirms that tiling is available there; the tiling shortcut works either way. Off, the bar's layout state stays idle, with no request and no wake, and its saved request is withdrawn. Settings: "Workspaces: Show the dynamic tiling control" |
+| `showLayoutControl` | true | the workspace layout control (Floating, Master/Stack, or Dwindle for the current workspace, or legacy Floating/Tiled), which appears only once the placement script confirms that workspace layouts or tiling are available there; tiling shortcuts work either way. Off, the bar's layout state stays idle, with no request and no wake, and its saved request is withdrawn. Settings: "Workspaces: Show the dynamic tiling control" |
 | `showDate` | true | date before the time |
 | `dateFormat` | `auto` | `auto`: weekday, day, month in the order of the region's long date, without year and commas (en_GB "Mon 28 Sept", en_US "Mon Sep 28", de_DE "Mo. 28. Sept.", es_ES "lun 28 de sept", ja_JP "9月28日 (月)"); `custom` uses `customDateFormat` |
 | `customDateFormat` | `ddd d MMM` | QLocale format |
@@ -289,10 +290,15 @@ provider (`wake()`). The clock's `main.qml` owns it:
   asking again is always safe. Each lookup gives the plugin its signature, so no introspection
   round trip comes first.
 - The component reports `outcome` - idle, pending, unconfirmed, answered, or refused with `refusal`
-  its reason - apart from the state an answer gives: `capable`, `view`, `tiled`, `epoch` and
-  `revision`. `mode` follows the answer held: unknown until an answer is accepted, unavailable when
-  the provider cannot tile or KWin has no such output, and otherwise floating or tiled. For a query
-  it agrees with `outcome`, as a query drops the answer it replaces. A saved answer alone is never
+  its reason - apart from the state an answer gives: `capable`, `view`, `tiled`, `desktopLayouts`,
+  `transientTiled`, `epoch` and `revision`. `mode` follows the answer held: unknown until an answer
+  is accepted, unavailable when the provider cannot tile or KWin has no such output, and otherwise
+  the confirmed desktop layout (`floating`, `master-stack`, `dwindle`) or legacy `floating`/`tiled`.
+  If a provider with `desktopLayout` reports `tiled: true` while `desktopLayout` is `"floating"`
+  (an active temporary tiling session on a floating desktop), `transientTiled` holds and `mode`
+  reports `"tiled"` honestly rather than `"floating"`, so the pill indicates active tiling and the
+  menu leaves `Floating` unchecked and selectable to exit temporary tiling. For a query `mode`
+  agrees with `outcome`, as a query drops the answer it replaces. A saved answer alone is never
   state: an earlier instance's answer names that instance's consumer.
 - Each request has a deadline, `deadlineMs`: 100 to 10000 ms, and 10000 for any other value,
   which starts as the request is made. A request keeps the deadline it was made with, and a change
@@ -604,45 +610,57 @@ without actions, in the cases that leave one, and nothing else.
 
 ### Workspace layout control (`LayoutControl.qml`)
 
-With desktop layouts available, the pill labels the confirmed choice and measures the widest
-of the three translated labels. In compact mode its accessible name and tooltip still name
-the choice. A pending request keeps the last confirmed label until the provider answers.
+With desktop layouts available, the pill labels the confirmed choice and fits tightly around the
+active label instead of reserving the widest mode's width, animating label-width changes smoothly
+with `Motion` at level 0 (instant under reduced motion and on width-budget collapses). In compact
+mode its distinct symbolic glyph, accessible name and tooltip still name the choice. A pending
+request keeps the last confirmed label until the provider answers.
 
 The control that shows the bar's workspace layout state and, once its owner makes it interactive,
 opens the layout menu ("The layout menu" below). Its owner passes in the state's `mode`, the window's
-metrics and the pill's text colour, and sets `level`:
+metrics, optional `motion` tokens and the pill's text colour, and sets `level`:
 
-- It shows only a mode an answer confirmed: tiled, a glyph of the window frame and its divider with
-  the label "Tiled"; floating, the frame alone with "Floating". Unknown and unavailable show nothing
-  and take no room, at every level. A query pending, past its deadline or refused, a provider that
-  cannot tile and an output KWin does not have look alike, as nothing that looks as if it worked
-  may appear without the placement script's word (the specification's items 7 and 8).
-- `level` 0 shows the glyph and its label, 1 the glyph alone, whose accessible name still says the
-  mode, and 2 nothing. For the width budget, `fullWidth` and `compactWidth` are the widths at 0 and
-  1 whatever the mode and level, and `available` says whether a mode shows. The label's box is as
-  wide as the wider of the two labels, so a change of mode never changes the pill's width, as with
-  the time's box.
+- It shows only a mode an answer confirmed, each with its own symbolic glyph (`LayoutGlyph.qml`):
+  `floating` (overlapping panes) with "Floating", `master-stack` (master column plus stacked right
+  cells) with "Master/Stack", `dwindle` (recursive split with a bottom-right subdivision) with
+  "Dwindle", and `tiled` (two-column split, for legacy or temporary tiling sessions) with "Tiled".
+  Unknown and unavailable show nothing and take no room, at every level. A query pending, past its
+  deadline or refused, a provider that cannot tile and an output KWin does not have look alike, as
+  nothing that looks as if it worked may appear without the placement script's word (the
+  specification's items 7 and 8).
+- `level` 0 shows the glyph and its label, 1 the glyph alone (whose distinct glyph and accessible
+  name still distinguish Floating, Master/Stack and Dwindle), and 2 nothing. For the width budget,
+  `fullWidth`, `compactWidth` and `targetWidth` report the steady-state widths whatever the mode,
+  level or in-flight label-width animation, and `available` says whether a mode shows. `labelWidth`
+  fits the active label tightly so shorter modes such as Floating and Dwindle carry no blank
+  trailing gap inside the pill or its open-menu capsule. When `motion` is passed and `motion.animate`
+  holds, `shownLabelWidth` animates between mode labels at level 0 (`motion.toggle`, `bezierEasing`,
+  `standardCurve`, clipping the label only while the transition runs), while level and visibility
+  transitions complete and snap immediately so `WidthBudget` never lags or jitters.
 - No board draws it, and its values are the boards': the glyph 14 px (the LiveChips board's glyph
-  size) on the 24-unit grid of the boards' line glyphs, stroked 1.8 with round caps and joins as the
-  shell boards' line icons; 6 px to the label (a LiveChips chip's own gap after its glyph); the
-  label in Manrope 13 px 600 (the pill's text size, and the weight of the TabletSnap board's
-  window-card rows); glyph and label in the pill's text colour. The glyphs are the Icons board's
-  Snap symbol without its last stroke. Text goes through the metrics' `font()` and sizes through
-  `px()`, so large text scales them. The label's alignment is set, so that a mirrored layout keeps
-  it against its glyph: one left unset follows the text's own direction. The presentation awaits the
-  owner's review of the screenshots at the read-only checkpoint.
+  size) on the 24-unit grid of the boards' line glyphs (`LayoutGlyph.qml`), stroked 1.8 with round
+  caps and joins as the shell boards' line icons; 6 px to the label (a LiveChips chip's own gap after
+  its glyph); the label in Manrope 13 px 600 (the pill's text size, and the weight of the TabletSnap
+  board's window-card rows); glyph and label in the pill's text colour. Anchoring the glyph and
+  label inside the content item mirrors cleanly in right-to-left layouts on the same pass without
+  stale row positioning. Text goes through the metrics' `font()` and sizes through `px()`, so large
+  text scales them. The label's alignment is set, so that a mirrored layout keeps it against its
+  glyph: one left unset follows the text's own direction.
 - It is read only unless its owner sets `interactive`, which the clock pill binds directly to
   `layoutState.actionsAvailable` (`packages/plasmoids/org.plasmafusion.clockpill/contents/ui/main.qml`,
   "The layout action" above): when the layout provider supports intents (full profile), the control
   is interactive; when the provider refuses intents or is unavailable, it stays read only and never
-  takes focus or clicks with nothing behind them. Read only, it offers no action. It
-  takes no keyboard focus and no click, and a wheel turned over it reaches the pill, which switches
-  workspaces. Its accessible role is static text, named "Dynamic tiling: Tiled" or "Dynamic tiling:
-  Floating", with no press action for assistive technology; its tooltip and accessible description
-  say whether the dynamic tiler arranges the workspace's windows. It draws without animation. Turned
-  read only again, it gives up the keyboard focus it held. Its press action is connected only while
-  it is interactive: Qt goes on offering a press action once one has been connected, so after that
-  it stays listed, doing nothing.
+  takes focus or clicks with nothing behind them. Read only, it offers no action. It takes no
+  keyboard focus and no click, and a wheel turned over it reaches the pill, which switches
+  workspaces. Its accessible role is static text, named "Workspace layout: %1" when desktop layouts
+  are available or "Dynamic tiling: Tiled" / "Dynamic tiling: Floating" otherwise, with no press
+  action for assistive technology; its tooltip and accessible description describe the active
+  workspace layout ("Windows on this workspace float freely", "Windows on this workspace tile in a
+  master column and stack", "Windows on this workspace tile in a recursive split", "Temporary tiling
+  is arranging this workspace's windows", or legacy "Windows on this workspace are tiled
+  automatically"). Turned read only again, it gives up the keyboard focus it held. Its press action
+  is connected only while it is interactive: Qt goes on offering a press action once one has been
+  connected, so after that it stays listed, doing nothing.
 - Interactive, it is a drop-down button, as every opener in the bar (`Accessible.ButtonDropDown`,
   with the same name), and a Tab stop while it shows a mode, between the dots and the date. It asks
   its owner for the menu with `menuRequested(by)`, saying how: `pointer` for a left press then
@@ -669,17 +687,16 @@ metrics and the pill's text colour, and sets `level`:
   line and the pill say the same; `mode` is the mode the outcome concerns, empty for a prepare with
   no choice queued, and `inMenu` words an unconfirmed outcome for the open menu or for the pill.
   "No app window to tile": `no-target` with no choice or Tiled (a prepare done without an app to
-  tile, or a Tiled set), `not-eligible` with Tiled. "Focus an app window first": `focus-changed`
-  with no choice or Tiled, a prepare that found no app to hand off. "Busy, try again": `busy`. "The
-  workspace changed": `stale-context`, `target-departed`, `view-changed`, `shell-replaced`, and
-  `focus-changed` with Floating. "Interrupted, try again": `interrupted`. "Couldn't tile this
-  workspace": `tree-refused`, `admission-refused` and `unavailable` with Tiled. "Cancelled":
-  `cancelled`. "No answer yet" in the menu and "Not confirmed" in the pill: `unconfirmed`. "Couldn't
-  change the layout": anything else, Floating's `unavailable`, the frame-level refusals and
-  `malformed` among them. An outcome carries no intent, so with Tiled a prepare and a set that share
-  a reason share its text: `focus-changed` reads as a prepare's, the case the menu shows after a
-  Tiled choice made first (a Tiled set refused so is one read as the menu closes), and `unavailable`
-  as a Tiled set's, which a prepare refused so with Tiled queued reads too.
+  tile, or a Tiled set), `not-eligible` with a tiled choice. "Focus an app window first":
+  `focus-needed`. "Busy, try again": `busy`. "The workspace changed": `stale-context`,
+  `focus-changed`, `target-departed`, `view-changed` and `shell-replaced`. "Interrupted, try again":
+  `interrupted`. "Couldn't tile this workspace": `tree-refused`, `admission-refused` and
+  `unavailable` with a tiled choice (`tiled`, `master-stack` or `dwindle`). "Some windows don't fit
+  this layout": `windows-do-not-fit` and `known-unfit-target` (except with `floating`). "Turn off
+  temporary tiling first": `layout-busy`. "Couldn't restore window positions": `restore-refused`.
+  "Cancelled": `cancelled`. "No answer yet" in the menu and "Not confirmed" in the pill:
+  `unconfirmed`. "Couldn't change the layout": anything else, Floating's `unavailable`, the
+  frame-level refusals and `malformed` among them.
 - `notify(reason, mode)` shows an outcome, worded so, in its tooltip and accessible description for
   5 s, quick settings' refused-state time; an empty reason, a done set's, clears it at once. A
   choice awaited takes precedence. Neither the control nor the menu announces anything: the clock's
@@ -704,17 +721,19 @@ metrics and the pill's text colour, and sets `level`:
   bar down until its answer comes, then back up, as below step 7.
 
 Tests: `tests/calendar_view_test.py`, run on a stage as in the calendar's regression checks above,
-loads the staged control beside the shared `FusionMetrics`. It checks both modes' glyph, label,
-accessible name and tooltip; unknown and unavailable showing nothing and taking no room; the
-compact and hidden levels; the width, which a change of mode keeps; sizes and text through the
-metrics, and the label not in the display family; the colour; the layout as drawn in either
-direction - the gap between glyph and label, the label's box, the two filling the control, and the
-label's alignment toward its glyph; a wheel and a click reaching what is behind it, and nothing of
-it handling a click itself; and nothing taking focus. Its control checks go on after a failure, so
-that one run shows them all. A stand-in bar around the staged `WidthBudget.qml` checks that the
-budget evaluates again when a saving changes while the pill keeps its width: the control showing
-no mode at step 7, and a saving that only the steps below give up. Those read-only checks run on
-the read-only control unchanged; a read-only control also offers no press action.
+loads the staged control beside the shared `FusionMetrics` and `Motion`. It checks all four modes'
+distinct glyphs, labels, accessible names and tooltips; unknown and unavailable showing nothing and
+taking no room; the compact and hidden levels (including distinct glyphs in compact mode); tight
+active label widths with zero trailing dead gap on Floating and Dwindle, Motion-driven width
+transitions at level 0 with label clipping only mid-flight, instant snaps on compact/hidden level
+changes and reduced motion, and immediate `targetWidth` updates for `WidthBudget`; sizes and text
+through the metrics, and the label not in the display family; the colour; the layout as drawn in
+either direction (including long RTL translations); a wheel and a click reaching what is behind it,
+and nothing of it handling a click itself; and nothing taking focus. Its control checks go on after
+a failure, so that one run shows them all. A stand-in bar around the staged `WidthBudget.qml` checks
+that the budget evaluates again when a saving changes while the pill keeps its width: the control
+showing no mode at step 7, and a saving that only the steps below give up. Those read-only checks
+run on the read-only control unchanged; a read-only control also offers no press action.
 
 The interactive control and the menu run in windows of their own, as the menu has its pop-up, with
 the window made active before its keys and the pointer moved off the control after each press:
@@ -735,26 +754,31 @@ again, P4's in every check, its focus gone and its pending look, opener's look a
 
 ### The layout menu (`LayoutMenu.qml`)
 
-The desktop layout menu uses the same radio-row design with Floating, Master/Stack and
-Dwindle. The provider's confirmed choice keeps the check while a new choice is pending.
+The desktop layout menu uses the same radio-row design with Floating, Master/Stack and Dwindle in a
+pane named "Workspace layout", each row led by its distinct symbolic glyph (`LayoutGlyph.qml`). The
+provider's confirmed choice keeps the check while a new choice is pending; during temporary tiling
+on a floating desktop (`mode === "tiled"` with `desktopLayouts`), none of the three desktop rows is
+checked so `Floating` stays clearly selectable to exit temporary tiling.
 
-The menu the layout control opens (P6), the Floating and Tiled choices for the bar's view and a
-status line for their outcome. `main.qml` shows it in an applet pop-up of its own, as the provider
-accepts a prepare only while a focused shell applet pop-up holds the focus, and a Qt menu would be a
-pop-up surface that never does. The menu decides nothing: its owner binds
-`mode`, `tiledBlocked`, `choice` (the layout state's `actionChoice`), `pending` (`actionPending`),
-`status` (the outcome, worded by the control's `outcomeText()`), `touch` and `location`, and
-forwards what it reports.
+The menu the layout control opens (P6), the Floating, Master/Stack and Dwindle (or legacy Floating
+and Tiled) choices for the bar's view and a status line for their outcome. `main.qml` shows it in
+an applet pop-up of its own anchored to `layoutControl` via `layoutMenuAnchor` (with horizontal
+screen-edge clamping), as the provider accepts a prepare only while a focused shell applet pop-up
+holds the focus, and a Qt menu would be a pop-up surface that never does. The menu decides nothing:
+its owner binds `mode`, `desktopLayouts`, `tiledBlocked`, `choice` (the layout state's
+`actionChoice`), `pending` (`actionPending`), `status` (the outcome, worded by the control's
+`outcomeText()`), `touch` and `location`, and forwards what it reports.
 
-- Two radio rows, Floating then Tiled (`Accessible.RadioButton`, checkable, the confirmed mode's
-  checked), in a pane named "Dynamic tiling", as the window card's root. The control and its
-  accessibility state share the provider's confirmed check, including when accessibility starts
-  while the menu is open. Activating a row only requests its mode.
-  `focusConfirmed(byKeyboard)` gives the confirmed row the focus as the menu opens, so that a screen
-  reader names the mode shown first and one arrow reaches the other choice: with a keyboard focus
-  reason, which shows its ring, when the menu was opened by keys or the accessible press action,
-  and with a mouse reason for the pointer. The row's focus is taken first, as a row focused already
-  would keep the reason it had.
+- Radio rows, Floating, Master/Stack and Dwindle when `desktopLayouts` holds (or Floating then Tiled
+  otherwise; `Accessible.RadioButton`, checkable, the confirmed mode's checked), in a pane named
+  "Workspace layout" (or "Dynamic tiling" in legacy mode), as the window card's root. The control
+  and its accessibility state share the provider's confirmed check, including when accessibility
+  starts while the menu is open. Activating a row only requests its mode.
+  `focusConfirmed(byKeyboard)` gives the confirmed row the focus as the menu opens (falling back to
+  `Floating` when temporary tiling is active), so that a screen reader names the mode shown first
+  and one arrow reaches the next choice: with a keyboard focus reason, which shows its ring, when
+  the menu was opened by keys or the accessible press action, and with a mouse reason for the
+  pointer. The row's focus is taken first, as a row focused already would keep the reason it had.
 - Up and Down move between the rows and wrap, and Home and End go to the first and the last, over
   the menu's own two rows rather than the window's focus chain; Tab and Backtab go through Qt's Tab
   chain, which in the pop-up's window holds the rows alone, and wrap there. A disabled row is
@@ -789,12 +813,15 @@ forwards what it reports.
   colour, as the settings module's drop-down draws its chosen option. Hover is the ink at 7 %, as on
   the window card's rows, so that it does not read as the confirmed row. Keyboard focus is a 2 px
   ring in the focus colour on the row's own edge, as the window card's, since a ring outside a row
-  would cover its neighbour; it leaves out the Controls board's 2 px gap. Disabled text is text3. No
-  row has a glyph, as next to the check a Floating glyph would read as an empty checkbox. The width
-  is the board menu's 236 px (touch 250) through the metrics, fixed: large text widens it, but "…"
-  and a reason never do, and long texts wrap, a row growing by its label's extra lines. It mirrors
-  right to left. It has its own `FusionMetrics` and `FusionAccent`, as the pop-up is a window of its
-  own, and the pop-up's dialog frame stands for the board menu's frame and padding.
+  would cover its neighbour; it leaves out the Controls board's 2 px gap. Disabled text is text3.
+  Each row leads with its mode's symbolic glyph (`LayoutGlyph.qml`, 14 px with an 8 px gap to the
+  label; 16 px with a 10 px gap in touch mode) tinted in the label's colour; the overlapping-panes
+  Floating glyph reads unmistakably as floating windows rather than an empty checkbox beside the
+  trailing check. The width is the board menu's 236 px (touch 250) through the metrics, fixed: large
+  text widens it, but "…" and a reason never do, and long texts wrap, a row growing by its label's
+  extra lines. It mirrors right to left (glyph leading on the right, check on the left). It has its
+  own `FusionMetrics` and `FusionAccent`, as the pop-up is a window of its own, and the pop-up's
+  dialog frame stands for the board menu's frame and padding.
 
 Tests: `tests/calendar_view_test.py`, as above, loads the staged menu in a window of its own and
 checks the named pane; the two radio rows in order, their names and the confirmed one checked, for
@@ -843,19 +870,24 @@ block, so that the backend test's fixture runs it with a stand-in pop-up and con
   target because focus changed says "Focus an app window first"; a set refused on focus change
   says "The workspace changed" unless the menu closed before the set was read (T25).
 
-Outside the block: the menu's `AppletPopup` (`visible: layoutMenuShown && the loader is ready`; on
-show, `requestActivate()` and the menu's `focusConfirmed(byKeyboard)` with `by` not `pointer`; on
-hide, `layoutMenuHidden()`), its synchronous `Loader` and the menu's bindings (`mode`,
-`tiledBlocked`, `choice`, `pending`, `status` worded by the control's `outcomeText()`, `touch` and
-`location`), and its signals (the input to `layoutState.input()`, the choice to
-`layoutState.choose()`, Escape to `layoutState.close(true)`). The pop-up's activation resets the
-row's focus reason to the window's, so `onActiveChanged` applies `focusConfirmed(byKeyboard)` again
-once it is active: a keyboard opening keeps its ring (D12, checked natively). A `Connections` on the
-pop-up's `onFrameSwapped` logs the first open's time once, as the calendar's (D20). The control is
-`interactive` only while `layoutState.actionsAvailable` (D19), takes `menuOpen` and `pending`, and
-forwards `menuRequested(by)` and `menuDismissed()`. `Plasmoid.status` is raised while either pop-up
-is open (D17). The testing hooks `dump-layout:TAG` and `dump-layout-menu:TAG` log the action's
-public fields and the menu's rows' positions, its status and the status line's side.
+Outside the block: the menu's anchor (`layoutMenuAnchor`, placed by `placeLayoutMenuAnchor()` and
+`layoutMenuAnchorRect()` directly over `layoutControl` and clamped to the horizontal screen edges
+with `max(popupGap, 8 px)` margin so the pop-up never overflows offscreen), the menu's `AppletPopup`
+(`visualParent: layoutMenuAnchor`, `visible: layoutMenuShown && the loader is ready`; on show,
+`placeLayoutMenuAnchor()`, `requestActivate()` and the menu's `focusConfirmed(byKeyboard)` with
+`by` not `pointer`; on hide, `layoutMenuHidden()`), its synchronous `Loader` and the menu's bindings
+(`mode`, `desktopLayouts`, `tiledBlocked`, `choice`, `pending`, `status` worded by the control's
+`outcomeText()`, `touch` and `location`), and its signals (the input to `layoutState.input()`, the
+choice to `layoutState.choose()`, Escape to `layoutState.close(true)`). The pop-up's activation
+resets the row's focus reason to the window's, so `onActiveChanged` applies
+`focusConfirmed(byKeyboard)` again once it is active: a keyboard opening keeps its ring (D12,
+checked natively). A `Connections` on the pop-up's `onFrameSwapped` logs the first open's time
+once, as the calendar's (D20). The control is `interactive` only while `layoutState.actionsAvailable`
+(D19), takes `motion`, `menuOpen` and `pending`, and forwards `menuRequested(by)` and
+`menuDismissed()`; `pillWidth` substitutes `layoutControl.targetWidth` for `layoutControl.width` so
+`WidthBudget` never sees intermediate animation widths. `Plasmoid.status` is raised while either
+pop-up is open (D17). The testing hooks `dump-layout:TAG` and `dump-layout-menu:TAG` log the
+action's public fields and the menu's rows' positions, its status and the status line's side.
 
 ## Global menu (stock `org.kde.plasma.appmenu`)
 

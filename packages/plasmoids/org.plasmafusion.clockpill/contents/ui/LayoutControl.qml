@@ -6,14 +6,13 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Shapes
 import org.kde.plasma.core as PlasmaCore
 
-// The workspace layout control of the top bar pill: the dynamic tiler's mode for this bar's view,
+// The workspace layout control of the top bar pill: the confirmed layout mode for this bar's view,
 // as the bar's layout state has it (LayoutState.qml, `mode`). It shows only a mode an answer
-// confirmed, tiled or floating. Unknown - no answer taken yet, or the bar asking again - and
-// unavailable - the provider cannot tile, or KWin has no such output - show nothing, so nothing
-// that looks as if it worked appears without the placement script's word.
+// confirmed (Floating, Master/Stack, Dwindle, or Tiled). Unknown - no answer taken yet, or the bar
+// asking again - and unavailable - the provider cannot tile, or KWin has no such output - show
+// nothing, so nothing that looks as if it worked appears without the placement script's word.
 //
 // It is read only unless its owner makes it `interactive`, which the owner does only while the
 // layout actions are available: until then, and whenever a provider refuses them, it takes no
@@ -23,10 +22,10 @@ import org.kde.plasma.core as PlasmaCore
 //
 // No board draws it; every value is a board's (docs/parts/shell-topbar.md, "Workspace layout
 // control"): a 14 px line glyph (the LiveChips board's glyph size, stroked 1.8 as the shell boards'
-// line icons), 6 px to its label (a LiveChips chip's own gap after its glyph) and the label in
-// Manrope 13 px 600 (the pill's text size, the weight of the TabletSnap board's window-card rows),
-// in the pill's text colour. The glyphs are the Icons board's Snap symbol without its last stroke:
-// tiled, the window frame and its divider; floating, the frame alone.
+// line icons via LayoutGlyph.qml), 6 px to its label (a LiveChips chip's own gap after its glyph)
+// and the label in Manrope 13 px 600 (the pill's text size, the weight of the TabletSnap board's
+// window-card rows), in the pill's text colour. Each mode uses a distinct symbolic glyph and fits
+// tightly around its active label so shorter modes never carry blank trailing padding.
 Item {
     id: control
 
@@ -52,6 +51,9 @@ Item {
     // The window's accent (FusionAccent, one per window, passed down): the focus ring and the
     // opener's look. Unset, neither shows.
     property FusionAccent accent: null
+    // The window's motion tokens (Motion, one per window, passed down): smooth width transitions
+    // when the active mode label changes at full width. Unset or reduced motion changes at once.
+    property Motion motion: null
     // The layout menu is open, or closed a moment ago: a press then is the user's close, so that
     // the click after it does not open the menu again.
     property bool menuOpen: false
@@ -64,19 +66,37 @@ Item {
     // A press on the control while its menu is open: the user's close.
     signal menuDismissed()
 
+    Motion {
+        id: defaultMotion
+    }
+    readonly property Motion activeMotion: motion ? motion : defaultMotion
+
     readonly property bool available: tiled || mode === "floating"
     readonly property bool tiled: mode === "tiled" || mode === "master-stack" || mode === "dwindle"
     readonly property string modeText: mode === "master-stack" ? masterStackText : mode === "dwindle" ? dwindleText
         : tiled ? tiledText : floatingText
     readonly property real glyphSize: metrics.px(14)
     readonly property real gap: metrics.px(6)
-    // The label's box fits the widest available label, so a change of mode never
-    // changes the pill's width (as the time's box, BACKLOG M8).
-    readonly property real labelWidth: Math.ceil(Math.max(floatingMetrics.advanceWidth,
-        desktopLayouts ? Math.max(masterStackMetrics.advanceWidth, dwindleMetrics.advanceWidth) : tiledMetrics.advanceWidth))
+    // Fit the active label tightly rather than reserving the widest mode's width, avoiding blank
+    // trailing space beside shorter labels such as Floating or Dwindle.
+    readonly property real labelWidth: Math.ceil(labelMetrics.advanceWidth)
+    // Animates smoothly between mode labels while already visible at level 0; jumps immediately
+    // on compact/hidden width-budget transitions or under reduced motion.
+    property real shownLabelWidth: labelWidth
+    Behavior on shownLabelWidth {
+        enabled: control.motion !== null && control.motion.animate && d.steadyShown
+        NumberAnimation {
+            id: widthAnimation
+            duration: control.activeMotion.toggle
+            easing.type: control.activeMotion.bezierEasing
+            easing.bezierCurve: control.activeMotion.standardCurve
+        }
+    }
     // The widths at levels 0 and 1, whatever the mode and level: the width budget's measures.
     readonly property real fullWidth: glyphSize + gap + labelWidth
     readonly property real compactWidth: glyphSize
+    // Steady-state target width for WidthBudget (independent of in-flight label-width animation).
+    readonly property real targetWidth: !available || level >= 2 ? 0 : level === 1 ? compactWidth : fullWidth
     // How far the opener's look reaches past each side: half the pill's padding (the Main board's
     // padding 0 12; the control shows only outside tablet posture), as the focus ring reaches
     // outside the control, so that the pill keeps its width.
@@ -95,7 +115,7 @@ Item {
     // The keys that open the menu, as on the date.
     readonly property var openingKeys: [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_Select]
 
-    implicitWidth: !available || level >= 2 ? 0 : level === 1 ? compactWidth : fullWidth
+    implicitWidth: !available || level >= 2 ? 0 : level === 1 ? compactWidth : glyphSize + gap + shownLabelWidth
     implicitHeight: cellHeight
     visible: available && level < 2
     activeFocusOnTab: interactive && visible
@@ -174,9 +194,20 @@ Item {
         case "tree-refused":
         case "admission-refused":
         case "unavailable":
-            return tiledChoice ? i18nc("@info:status layout control, the dynamic tiler refused this workspace",
+            return tiledChoice ? i18nc("@info:status layout control, the workspace could not be tiled",
                                        "Couldn't tile this workspace")
                                : genericText;
+        case "windows-do-not-fit":
+        case "known-unfit-target":
+            return mode === "floating" ? genericText
+                : i18nc("@info:status layout control, one or more windows are too large for the chosen layout",
+                        "Some windows don't fit this layout");
+        case "layout-busy":
+            return i18nc("@info:status layout control, temporary tiling is active on this workspace",
+                         "Turn off temporary tiling first");
+        case "restore-refused":
+            return i18nc("@info:status layout control, window positions could not be restored",
+                         "Couldn't restore window positions");
         default:
             return genericText;
         }
@@ -194,9 +225,31 @@ Item {
         }
     }
 
+    function syncSteadyShown(): void {
+        if (!control.visible || control.level !== 0) {
+            d.steadyShown = false;
+            if (widthAnimation.running) {
+                widthAnimation.complete();
+            }
+            return;
+        }
+        Qt.callLater(() => {
+            d.steadyShown = control.visible && control.level === 0;
+        });
+    }
+    onVisibleChanged: syncSteadyShown()
+    onLevelChanged: syncSteadyShown()
+    onMotionChanged: {
+        if ((!motion || !motion.animate) && widthAnimation.running) {
+            widthAnimation.complete();
+        }
+    }
+    Component.onCompleted: syncSteadyShown()
+
     QtObject {
         id: d
         property string notice: ""
+        property bool steadyShown: false
     }
     Timer {
         id: noticeTimer
@@ -206,24 +259,9 @@ Item {
     }
 
     TextMetrics {
-        id: tiledMetrics
+        id: labelMetrics
         font: label.font
-        text: control.tiledText
-    }
-    TextMetrics {
-        id: masterStackMetrics
-        font: label.font
-        text: control.masterStackText
-    }
-    TextMetrics {
-        id: dwindleMetrics
-        font: label.font
-        text: control.dwindleText
-    }
-    TextMetrics {
-        id: floatingMetrics
-        font: label.font
-        text: control.floatingText
+        text: control.modeText
     }
 
     // While its menu is open, the control alone takes the opener's look, which the pill takes
@@ -254,8 +292,15 @@ Item {
         mainText: control.modeText
         subText: control.interactive && control.pending ? control.waitingText
                : control.interactive && d.notice !== "" ? d.notice
-               : control.tiled ? i18nc("@info:tooltip layout control", "The dynamic tiler arranges this workspace's windows")
-               : i18nc("@info:tooltip layout control", "The dynamic tiler does not arrange this workspace")
+               : control.mode === "master-stack"
+                   ? i18nc("@info:tooltip layout control", "Windows on this workspace tile in a master column and stack")
+               : control.mode === "dwindle"
+                   ? i18nc("@info:tooltip layout control", "Windows on this workspace tile in a recursive split")
+               : control.tiled
+                   ? (control.desktopLayouts
+                       ? i18nc("@info:tooltip layout control", "Temporary tiling is arranging this workspace's windows")
+                       : i18nc("@info:tooltip layout control", "Windows on this workspace are tiled automatically"))
+               : i18nc("@info:tooltip layout control", "Windows on this workspace float freely")
 
         // The pointer's way in, only while interactive: the read-only control handles no click.
         // Inside the tooltip area, as the date's: a hover item on top would take the hover from it.
@@ -302,51 +347,34 @@ Item {
         border.color: control.accent ? control.accent.focusRing : "transparent"
     }
 
-    Row {
+    Item {
         objectName: "layoutContent"
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: control.gap
+        anchors.fill: parent
         // A choice awaited with the menu closed: drawn at 0.7 until the outcome, as quick settings
         // dims a busy row's status, with no animation and no change of width.
         opacity: control.interactive && control.pending ? 0.7 : 1
 
-        // A line glyph of the boards: an SVG path on a 24 x 24 grid, stroked 1.8 (the pen
-        // widget's LineIcon).
-        Item {
+        LayoutGlyph {
             id: glyph
             objectName: "layoutGlyph"
-
-            readonly property string path: control.tiled ? "M4 5h16v14H4zM12 5v14" : "M4 5h16v14H4z"
-            readonly property color color: control.color
-
+            anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            width: control.glyphSize
-            height: control.glyphSize
-
-            Shape {
-                width: 24
-                height: 24
-                scale: control.glyphSize / 24
-                transformOrigin: Item.TopLeft
-                preferredRendererType: Shape.CurveRenderer
-
-                ShapePath {
-                    strokeColor: glyph.color
-                    strokeWidth: 1.8
-                    fillColor: "transparent"
-                    capStyle: ShapePath.RoundCap
-                    joinStyle: ShapePath.RoundJoin
-                    PathSvg { path: glyph.path }
-                }
-            }
+            mode: control.mode
+            color: control.color
+            size: control.glyphSize
         }
 
         FusionText {
             id: label
             objectName: "layoutLabel"
+            anchors.left: glyph.right
+            anchors.leftMargin: control.gap
             anchors.verticalCenter: parent.verticalCenter
             visible: control.level === 0
-            width: control.labelWidth
+            width: control.shownLabelWidth
+            // Clip only while the label box animates between modes so growing labels reveal
+            // smoothly without overflowing neighbours while keeping rest-state text unclipped.
+            clip: widthAnimation.running
             // Set, so that a mirrored layout mirrors it and the label keeps to its glyph's side of
             // the box: an alignment left unset follows the text's own direction.
             horizontalAlignment: Text.AlignLeft
