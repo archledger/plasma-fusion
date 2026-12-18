@@ -97,11 +97,19 @@ def wait_for(predicate, message, seconds=5.0):
     return False
 
 
+def _make_drag_event(cls, point, mime):
+    # Qt 6.12 accepts QPointF (deprecating QPoint on QDragEnterEvent), while Qt 6.11 accepts QPoint only.
+    try:
+        return cls(point, Qt.CopyAction | Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
+    except TypeError:
+        return cls(point.toPoint(), Qt.CopyAction | Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
+
+
 def send_drag_enter(window, point, urls):
     mime = QMimeData()
     mime.setUrls([QUrl(u) for u in urls])
     mime.setData("text/uri-list", ("\r\n".join(urls) + "\r\n").encode("utf-8"))
-    ev = QDragEnterEvent(point, Qt.CopyAction | Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
+    ev = _make_drag_event(QDragEnterEvent, point, mime)
     QCoreApplication.sendEvent(window, ev)
     return ev.isAccepted()
 
@@ -114,7 +122,7 @@ def send_drop(window, point, urls):
     mime = QMimeData()
     mime.setUrls([QUrl(u) for u in urls])
     mime.setData("text/uri-list", ("\r\n".join(urls) + "\r\n").encode("utf-8"))
-    ev = QDropEvent(point, Qt.CopyAction | Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
+    ev = _make_drag_event(QDropEvent, point, mime)
     QCoreApplication.sendEvent(window, ev)
     return ev.isAccepted()
 
