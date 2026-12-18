@@ -15,16 +15,16 @@ subsystem under [`parts/`](parts/system.md).
 | Who you are | Read these first |
 |---|---|
 | **New Linux / KDE user** | [`user/SETUP.md`](user/SETUP.md), [`user/FIRST-5-MINUTES.md`](user/FIRST-5-MINUTES.md), [`user/FAQ.md`](user/FAQ.md) |
-| **Power user / convertible owner** | [`user/SHORTCUTS.md`](user/SHORTCUTS.md), [`user/CONVERTIBLE-AND-PEN.md`](user/CONVERTIBLE-AND-PEN.md), [`full-profile.md`](full-profile.md), [`user/TROUBLESHOOTING.md`](user/TROUBLESHOOTING.md) |
+| **Power user / convertible owner** | [`user/SHORTCUTS.md`](user/SHORTCUTS.md), [`user/CONVERTIBLE-AND-PEN.md`](user/CONVERTIBLE-AND-PEN.md), [`user/FULL-PROFILE.md`](user/FULL-PROFILE.md), [`user/TROUBLESHOOTING.md`](user/TROUBLESHOOTING.md) |
 | **Security auditor or skeptical engineer** | [`security/AUDIT-GUIDE.md`](security/AUDIT-GUIDE.md), [`SECURITY-ASSURANCE.md`](SECURITY-ASSURANCE.md), [`security/VERIFY.md`](security/VERIFY.md), [`../SECURITY.md`](../SECURITY.md) |
 | **Distro packager** | [`PACKAGING.md`](PACKAGING.md), [`parts/system.md`](parts/system.md), [`parts/nixos.md`](parts/nixos.md), [`RELEASING.md`](RELEASING.md) |
 | **Contributor or translator** | [`../CONTRIBUTING.md`](../CONTRIBUTING.md), [`ARCHITECTURE.md`](ARCHITECTURE.md), [`../po/README.md`](../po/README.md), [`parts/ci.md`](parts/ci.md), [`parts/testing.md`](parts/testing.md) |
 
 ## Start here
 
-- [Project overview (`README.md`)](../README.md) — real desktop screenshots, status, quick install, and licence summary.
+- [Project overview (`README.md`)](../README.md) — live `v0.11.0` desktop showcase ([`assets/screenshots/`](assets/screenshots/)), install commands, and licence summary.
 - [Installation & setup](user/SETUP.md) — system requirements, supported distributions, Stock vs Full profile, and optional greeter/Plymouth setup.
-- [First 5 minutes](user/FIRST-5-MINUTES.md) — visual tour of the desktop surfaces and where each setting lives.
+- [First 5 minutes](user/FIRST-5-MINUTES.md) — visual tour of the desktop surfaces, built-in `v0.11.0` tools, and where each setting lives.
 - [Design boards (`design/README.md`)](../design/README.md) — the visual reference for every colour, size, and drawing.
 - [Build plan (`PLAN.md`)](PLAN.md) & [Roadmap (`ROADMAP.md`)](ROADMAP.md) — design decisions, milestones, and explicit non-goals.
 
@@ -33,11 +33,12 @@ subsystem under [`parts/`](parts/system.md).
 | Guide | What it covers |
 |---|---|
 | [`user/SETUP.md`](user/SETUP.md) | Requirements, native distro channels, verified `install.sh`, Stock vs Full profile, login greeter and Plymouth |
-| [`user/FIRST-5-MINUTES.md`](user/FIRST-5-MINUTES.md) | Top Bar, Live Chips & Dynamic Island, Dock, Launcher, Quick Settings, Quick Look, Copy Text, Desktop Cards, and settings map |
+| [`user/FIRST-5-MINUTES.md`](user/FIRST-5-MINUTES.md) | Visual tour of Top Bar, Live Chips & Dynamic Island, Dock, Launcher 2.0, Quick Settings, Quick Look, Clipboard & Snippets, Copy Text, Desktop Cards, and settings map |
 | [`user/SHORTCUTS.md`](user/SHORTCUTS.md) | Default shortcuts, `--keep-shortcuts`, Quick Settings edit keys, 8 unbound tiling actions, and 3 split-screen presets |
 | [`user/CONVERTIBLE-AND-PEN.md`](user/CONVERTIBLE-AND-PEN.md) | Tablet posture rules, Home screen, split screen & App Pairs, swipe gestures, keyboard keys, and stylus/pen setup |
+| [`user/FULL-PROFILE.md`](user/FULL-PROFILE.md) | User guide to the optional KWin fork on Fedora 44 & Arch: what Stock already includes, what `--full` adds, trade-offs, and switching back |
 | [`user/FAQ.md`](user/FAQ.md) | Honest answers on Plasma compatibility, undo safety, updates, the KWin fork, network calls, multi-monitor, and translations |
-| [`full-profile.md`](full-profile.md) | Full-profile metapackage, pinned KWin fork on Fedora 44 and Arch, update cadence, and qualification gates |
+| [`full-profile.md`](full-profile.md) | Maintainer & packaging reference for `plasma-fusion-full`, KWin pins, Arch repository sets, and qualification gates |
 
 ## Troubleshooting & recovery
 

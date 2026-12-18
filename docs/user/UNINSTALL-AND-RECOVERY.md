@@ -8,6 +8,15 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 Choose the level of undo you actually need—you do not have to uninstall
 packages just to revert your desktop look or return from the KWin fork.
 
+> [!TIP]
+> **Fastest exits (no uninstall needed):**
+> - **One-click visual undo (Tier 1):** Open **System Settings > Appearance &
+>   Style > Plasma Fusion > Backup & Reset** and click **Restore my previous
+>   desktop…**.
+> - **One-command full account undo (Tier 2):** Run `plasma-fusion restore` in
+>   your Plasma terminal to put back your pre-Fusion panels, widgets,
+>   shortcuts, and fonts, then log out and back in.
+
 ## 4-tier rollback decision table
 
 | Tier | Action | What it undoes | What stays | Where to run |
@@ -19,11 +28,13 @@ packages just to revert your desktop look or return from the KWin fork.
 
 ## Tier 1: Restore appearance only (KCM)
 
+![Plasma Fusion Settings Backup & Reset tab showing Export my settings, Import settings, Restore my previous desktop, and Reset Fusion layout](../assets/screenshots/kcm-backup-restore.webp)
+
 Open **System Settings > Appearance & Style > Plasma Fusion > Backup & Reset**
-and click **Restore my previous desktop…**. This applies the snapshot Global
-Theme saved before your first setup and turns automatic light/dark switching
-off. At the next login, the login check switches off Fusion's lock screen,
-title bars, and KWin scripts automatically.
+and click **Restore…** next to **Restore my previous desktop**. This applies
+the snapshot Global Theme saved before your first setup and turns automatic
+light/dark switching off. At the next login, the login check switches off
+Fusion's lock screen, title bars, and KWin scripts automatically.
 
 ## Tier 2: Full account undo (`plasma-fusion restore`)
 

@@ -17,7 +17,22 @@ plasma-fusion gate check
 `plasma-fusion gate check` is read-only and previews exactly what the next
 login check would keep or turn off.
 
+## Quick symptom jump list
+
+- [Desktop switched to Breeze / Login Safe Mode](#login-safe-mode)
+- [Window management changes did not take effect after an update](#window-management-changes-did-not-take-effect-after-an-update)
+- [Package update did not appear (old home copy hides package)](#package-update-did-not-appear-old-per-user-copy-hides-package)
+- [Login screen is too small on a HiDPI display](#login-screen-is-too-small-on-a-hidpi-display)
+- [LibreOffice is twice too big on an external 100 % monitor](#libreoffice-is-twice-too-big-on-an-external-100--monitor)
+- [Battery Charge Limit tile is dimmed (TLP)](#battery-charge-limit-tile-is-dimmed-tlp-stops-at-)
+- [Captive portal login hits HSTS error](#captive-portal-login-hits-hsts--err_address_unreachable)
+- [Copy Text opens Spectacle / missing OCR languages](#copy-text-opens-spectacle-instead-of-copying-or-reports-no-ocr-languages)
+- [Arch full profile: `pacman -Syu` asks to remove `plasma-fusion-full`](#arch-full-profile-pacman--syu-asks-to-remove-plasma-fusion-full)
+- [Collecting a clean bug report](#collecting-a-clean-bug-report)
+
 ## Desktop switched to Breeze / "Safe mode after a Plasma change"
+
+### Login Safe Mode
 
 **Why it happened:** Plasma Fusion's login check detected a new Plasma, KWin,
 KDecoration, or Qt version (or modified lock-screen files) and switched
