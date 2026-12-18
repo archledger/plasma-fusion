@@ -13,11 +13,14 @@ are the schemes' own; tests/check-kits.py catches a kit that stops matching them
 A scheme's accent is its Colors:Selection BackgroundNormal (the value the XDG settings portal
 reports as accent-color); the schemes carry no separate AccentColor key.
 """
+import argparse
 import configparser
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
 OUT = ROOT / "reference-kits"
+MIN_CONTRAST = 4.5
 SCHEMES = (("PlasmaFusionDark.colors", "dark", "Brightness.dark", "ApplyFusionDark"),
            ("PlasmaFusionLight.colors", "light", "Brightness.light", "ApplyFusionLight"))
 
@@ -50,6 +53,39 @@ def imvec(color, alpha=1.0):
 
 def dart(color):
     return "Color(0xFF%02X%02X%02X)" % color
+
+
+def _linear(channel):
+    v = channel / 255.0
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+
+def contrast_ratio(a, b):
+    la = 0.2126 * _linear(a[0]) + 0.7152 * _linear(a[1]) + 0.0722 * _linear(a[2])
+    lb = 0.2126 * _linear(b[0]) + 0.7152 * _linear(b[1]) + 0.0722 * _linear(b[2])
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def on_color(rgb, bg, minimum=MIN_CONTRAST):
+    """Pick a WCAG-accessible scheme foreground for a filled surface.
+
+    Prefers Colors:Selection ForegroundNormal when it meets WCAG AA; for light fills in the dark
+    scheme (secondary #8ab8ff, error #ff8a8f), falls back to the scheme's highest-contrast ink
+    (Colors:Window BackgroundNormal #1b2031, >= 7:1).
+    """
+    default = rgb("Colors:Selection", "ForegroundNormal")
+    if contrast_ratio(default, bg) >= minimum:
+        return default
+    candidates = (
+        rgb("Colors:Window", "BackgroundNormal"),
+        rgb("Colors:View", "ForegroundNormal"),
+        default,
+    )
+    best = max(candidates, key=lambda fg: contrast_ratio(fg, bg))
+    if contrast_ratio(best, bg) < minimum:
+        raise ValueError(f"no scheme ink reaches {minimum:.1f}:1 on {hexv(bg)}")
+    return best
 
 
 # CSS custom properties, group.key of the scheme.
@@ -95,16 +131,16 @@ IMGUI_MAP = (
     ("TextSelectedBg", "Colors:Selection", "BackgroundNormal", 0.35),
 )
 
-# Flutter ColorScheme, constructor name -> (group, key).
+# Flutter ColorScheme, constructor name -> (group, key) or ("on", target_role) for WCAG-checked ink.
 DART_MAP = (
     ("primary", "Colors:Selection", "BackgroundNormal"),
-    ("onPrimary", "Colors:Selection", "ForegroundNormal"),
+    ("onPrimary", "on", "primary"),
     ("secondary", "Colors:View", "ForegroundLink"),
-    ("onSecondary", "Colors:Selection", "ForegroundNormal"),
+    ("onSecondary", "on", "secondary"),
     ("surface", "Colors:Window", "BackgroundNormal"),
     ("onSurface", "Colors:View", "ForegroundNormal"),
     ("error", "Colors:View", "ForegroundNegative"),
-    ("onError", "Colors:Selection", "ForegroundNormal"),
+    ("onError", "on", "error"),
     ("outline", "Colors:View", "ForegroundInactive"),
 )
 
@@ -160,8 +196,11 @@ def dart_kit(dark, light):
                                              (light, "light", "Brightness.light", None)):
         lines.append(f"const ColorScheme fusion{variant.capitalize()} = ColorScheme(")
         lines.append(f"  brightness: {brightness},")
+        resolved = {}
         for name, group, key in DART_MAP:
-            lines.append(f"  {name}: {dart(rgb(group, key))},")
+            color = on_color(rgb, resolved[key]) if group == "on" else rgb(group, key)
+            resolved[name] = color
+            lines.append(f"  {name}: {dart(color)},")
         lines.append(");")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
@@ -182,18 +221,43 @@ def wx_kit(dark, light):
     return "\n".join(lines)
 
 
-def main():
+def render_kits():
+    rgbs = {variant: load(name) for name, variant, _, _ in SCHEMES}
+    return {
+        "fusion-dark.css": css_kit(rgbs["dark"], "dark", "PlasmaFusionDark.colors"),
+        "fusion-light.css": css_kit(rgbs["light"], "light", "PlasmaFusionLight.colors"),
+        "imgui_fusion.cpp": imgui_kit(rgbs["dark"], rgbs["light"]),
+        "flutter_fusion.dart": dart_kit(rgbs["dark"], rgbs["light"]),
+        "wx_fusion.md": wx_kit(rgbs["dark"], rgbs["light"]),
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Generate or verify reference palette kits.")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify committed reference-kits/ files match generated output without writing.",
+    )
+    args = parser.parse_args(argv)
+    rendered = render_kits()
+    if args.check:
+        stale = []
+        for name, content in rendered.items():
+            path = OUT / name
+            if not path.is_file() or path.read_text(encoding="utf-8") != content:
+                stale.append(name)
+        if stale:
+            print(f"export-kits: stale or missing files: {', '.join(stale)}", file=sys.stderr)
+            return 1
+        print(f"export-kits: {len(rendered)} files up to date")
+        return 0
     OUT.mkdir(exist_ok=True)
-    rgbs = {}
-    for name, variant, _, _ in SCHEMES:
-        rgbs[variant] = load(name)
-    (OUT / "fusion-dark.css").write_text(css_kit(rgbs["dark"], "dark", "PlasmaFusionDark.colors"), encoding="utf-8")
-    (OUT / "fusion-light.css").write_text(css_kit(rgbs["light"], "light", "PlasmaFusionLight.colors"), encoding="utf-8")
-    (OUT / "imgui_fusion.cpp").write_text(imgui_kit(rgbs["dark"], rgbs["light"]), encoding="utf-8")
-    (OUT / "flutter_fusion.dart").write_text(dart_kit(rgbs["dark"], rgbs["light"]), encoding="utf-8")
-    (OUT / "wx_fusion.md").write_text(wx_kit(rgbs["dark"], rgbs["light"]), encoding="utf-8")
-    print(f"export-kits: wrote 5 files to {OUT}")
+    for name, content in rendered.items():
+        (OUT / name).write_text(content, encoding="utf-8")
+    print(f"export-kits: wrote {len(rendered)} files to {OUT}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

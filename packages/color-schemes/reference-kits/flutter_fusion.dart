@@ -9,11 +9,11 @@ const ColorScheme fusionDark = ColorScheme(
   primary: Color(0xFF2F6FDF),
   onPrimary: Color(0xFFFFFFFF),
   secondary: Color(0xFF8AB8FF),
-  onSecondary: Color(0xFFFFFFFF),
+  onSecondary: Color(0xFF1B2031),
   surface: Color(0xFF1B2031),
   onSurface: Color(0xFFE8EBF4),
   error: Color(0xFFFF8A8F),
-  onError: Color(0xFFFFFFFF),
+  onError: Color(0xFF1B2031),
   outline: Color(0xFFA3ABC2),
 );
 
