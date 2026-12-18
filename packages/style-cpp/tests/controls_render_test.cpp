@@ -1717,14 +1717,15 @@ void ControlsRenderTest::testHiDpiStrokePrecisionAndCheckBoxInset()
             opt.state = QStyle::State_Enabled;
             QApplication::style()->drawPrimitive(QStyle::PE_FrameLineEdit, &opt, &p, nullptr);
         }
-        // Top border snaps from device y=1.5 -> [2..3), so row 2 has full coverage while rows 1 and 3 are transparent.
-        QCOMPARE(img15.pixelColor(75, 1).alpha(), 0);
+        // Top border snaps from device y=1.5 -> [2..3), bottom border from 55.5 -> [55..56).
+        // Allow <= 4/255 for Qt 6.11's 26.6 fixed-point rounded-rect stroker ULP quantization
+        // (an unsnapped half-pixel stroke splits ~50/50 with adjacent alpha >= 80).
+        QVERIFY2(img15.pixelColor(75, 1).alpha() <= 4, qPrintable(img15.pixelColor(75, 1).name(QColor::HexArgb)));
         QVERIFY2(img15.pixelColor(75, 2).alpha() >= 150, qPrintable(img15.pixelColor(75, 2).name(QColor::HexArgb)));
-        QCOMPARE(img15.pixelColor(75, 3).alpha(), 0);
-        // Bottom border snaps from device y=55.5 -> [55..56), so row 55 has full coverage while rows 54 and 56 are transparent.
-        QCOMPARE(img15.pixelColor(75, 54).alpha(), 0);
+        QVERIFY2(img15.pixelColor(75, 3).alpha() <= 4, qPrintable(img15.pixelColor(75, 3).name(QColor::HexArgb)));
+        QVERIFY2(img15.pixelColor(75, 54).alpha() <= 4, qPrintable(img15.pixelColor(75, 54).name(QColor::HexArgb)));
         QVERIFY2(img15.pixelColor(75, 55).alpha() >= 150, qPrintable(img15.pixelColor(75, 55).name(QColor::HexArgb)));
-        QCOMPARE(img15.pixelColor(75, 56).alpha(), 0);
+        QVERIFY2(img15.pixelColor(75, 56).alpha() <= 4, qPrintable(img15.pixelColor(75, 56).name(QColor::HexArgb)));
     }
 }
 
