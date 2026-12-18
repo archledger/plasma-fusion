@@ -28,6 +28,7 @@ FusionConfig readConfig()
     c.buttonStyle = FusionConfig::parseStyle(deco.readEntry("ButtonStyle", QStringLiteral("RightGlyphs")));
     c.snapLayoutsOnHover = deco.readEntry("SnapLayoutsOnHover", false);
     c.keepAboveBorderEnabled = deco.readEntry("KeepAboveBorder", true);
+    c.activeWindowBorderEnabled = deco.readEntry("ActiveWindowBorder", false);
 
     KConfig kwinrc(QStringLiteral("kwinrc"), KConfig::NoGlobals);
     const KConfigGroup plugins(&kwinrc, QStringLiteral("Plugins"));

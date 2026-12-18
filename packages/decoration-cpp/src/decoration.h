@@ -141,6 +141,7 @@ private:
     void logLayout();
     bool isMaximizedFully() const;
     bool hasKeepAboveBorder() const;
+    bool hasActiveWindowBorder() const;
     bool tiledEdges(Qt::Edges *edges) const; // tiled or maximized in one direction; edges on the screen border
     void cornerFlags(bool &tl, bool &tr, bool &br, bool &bl) const;
     void computeMetrics();

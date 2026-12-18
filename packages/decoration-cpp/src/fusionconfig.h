@@ -24,6 +24,9 @@ struct FusionConfig {
     // [Decoration] KeepAboveBorder (default true): draws a thicker focus-coloured outer border on
     // non-maximized windows pinned Always on Top.
     bool keepAboveBorderEnabled = true;
+    // [Decoration] ActiveWindowBorder (default false): draws a subtle 2 px accent highlight border
+    // on the active non-maximized window with zero client or frame geometry shift.
+    bool activeWindowBorderEnabled = false;
     // kwinrc [Plugins] plasmafusion-snapEnabled: without the script there is no flyout, so the
     // maximize button keeps its plain behaviour.
     bool snapScriptEnabled = false;
@@ -45,6 +48,11 @@ struct FusionConfig {
     bool keepAboveBorder() const
     {
         return keepAboveBorderEnabled;
+    }
+    // Whether the active non-maximized window shows the subtle 2 px accent highlight border.
+    bool activeWindowBorder() const
+    {
+        return activeWindowBorderEnabled;
     }
 
     // The current settings. reload() re-reads the files (every decoration calls it on KWin's

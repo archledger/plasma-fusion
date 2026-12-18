@@ -31,6 +31,8 @@ struct Colors {
     QColor accentRing; // 3 px ring around a hovered button: DecorationHover (#5b9dff) at 30 %
     // Always-on-Top highlight border: [Colors:Window] DecorationFocus (fallback: accent).
     QColor keepAboveOutlineActive, keepAboveOutlineInactive;
+    // Active-window highlight border: [Colors:Selection] BackgroundNormal (subtle accent ring).
+    QColor activeWindowOutline;
     QColor glyphActive, glyphInactive;
     QColor dot; // left layout: plain circles at rest
     qreal dotInactiveOpacity = 0.4;

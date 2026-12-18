@@ -3178,5 +3178,267 @@ class WorkspaceSetsPortabilityTest(unittest.TestCase):
                 os.close(probe_fd)
 
 
+class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
+    """Profile v2 parity for ActiveWindowBorder, tiling tuning keys, desktopLayouts, and P1 shortcuts."""
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pf_profile_io_tiling", PROFILE_IO)
+        assert spec is not None and spec.loader is not None
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+        self.tmp = tempfile.mkdtemp(prefix="pf-tiling-prof-test-")
+        self.pkg = _build_fake_pkg(self.tmp)
+        self.env = _base_env(self.tmp, self.pkg)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_tiling_preset_specs_17_actions_zero_collision_and_allowlisted(self):
+        self.assertEqual(len(self.mod.TILING_PRESET_SPECS), 17)
+        vim_codes = {}
+        arrow_codes = {}
+        for action, vim_key, arrow_key in self.mod.TILING_PRESET_SPECS:
+            self.assertIn(("kwin", action), self.mod.MANAGED_SHORTCUT_SET)
+            vc = self.mod.parse_key_sequence(vim_key)
+            ac = self.mod.parse_key_sequence(arrow_key)
+            self.assertIsNotNone(vc, f"invalid vim key {vim_key!r} for {action}")
+            self.assertIsNotNone(ac, f"invalid arrows key {arrow_key!r} for {action}")
+            self.assertNotIn(vc, vim_codes, f"duplicate vim key {vim_key!r}")
+            self.assertNotIn(ac, arrow_codes, f"duplicate arrows key {arrow_key!r}")
+            vim_codes[vc] = action
+            arrow_codes[ac] = action
+        # Vim and Arrow presets must stay disjoint so switching presets never self-conflicts.
+        self.assertEqual(set(vim_codes).intersection(arrow_codes), set())
+        # Neither preset may collide with stock Plasma KDE Keyboard Layout Switcher defaults
+        # (Meta+Alt+K / Meta+Alt+L) or Plasma Fusion scratchpad/sticky defaults (Meta+Alt+G/H/P).
+        reserved = {
+            self.mod.parse_key_sequence(k): k
+            for k in ("Meta+Alt+K", "Meta+Alt+L", "Meta+Alt+G", "Meta+Alt+H", "Meta+Alt+P")
+        }
+        for code, key_str in reserved.items():
+            self.assertNotIn(code, vim_codes, f"vim preset collides with reserved {key_str}")
+            self.assertNotIn(code, arrow_codes, f"arrows preset collides with reserved {key_str}")
+        for p1_action in (
+            "Plasma Fusion: Toggle Window Floating",
+            "Plasma Fusion: Tile Focus Left",
+            "Plasma Fusion: Tile Focus Down",
+            "Plasma Fusion: Tile Focus Up",
+            "Plasma Fusion: Tile Focus Right",
+            "Plasma Fusion: Tile Swap Left",
+            "Plasma Fusion: Tile Swap Down",
+            "Plasma Fusion: Tile Swap Up",
+            "Plasma Fusion: Tile Swap Right",
+        ):
+            self.assertIn(p1_action, self.mod.TILING_ACTION_NAMES)
+
+    def test_section_aliases_and_validate_desktop_layouts(self):
+        self.assertIn("desktopLayouts", self.mod.ALL_SECTIONS)
+        for alias in ("desktop-layouts", "desktoplayouts", "desktopLayouts"):
+            self.assertEqual(self.mod.parse_sections_arg([alias]), ["desktopLayouts"])
+        valid_dl = self.mod.validate_desktop_layouts({
+            "c760cb08-1234-5678-9abc-def012345678": "dwindle",
+            "818667f1-f0c2-4034-9987-ff9906543d47": "master-stack",
+            "12": "floating",
+        })
+        self.assertEqual(valid_dl["12"], "floating")
+        # v2 profile with only desktopLayouts is valid.
+        parsed = self.mod.parse_and_validate_profile(json.dumps({
+            "format": "plasma-fusion-settings",
+            "version": 2,
+            "desktopLayouts": valid_dl,
+        }).encode("utf-8"))
+        self.assertEqual(parsed["desktopLayouts"], valid_dl)
+
+        for bad in (
+            ["dwindle"],
+            {"": "dwindle"},
+            {"../evil": "dwindle"},
+            {"desk=evil": "dwindle"},
+            {"desk\n[Evil]": "dwindle"},
+            {"desk-1": "spiral"},
+            {"desk-1": 1},
+            {f"desk-{i}": "dwindle" for i in range(65)},
+        ):
+            with self.assertRaises(ValueError, msg=f"expected rejection for {bad!r}"):
+                self.mod.validate_desktop_layouts(bad)
+
+    def test_tiling_tuning_active_border_and_desktop_layouts_roundtrip(self):
+        # Defaults on clean HOME.
+        default_out = os.path.join(self.tmp, "defaults.json")
+        r = _run_cli(self.pkg, self.env, "export", default_out, "--no-layout")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(default_out, encoding="utf-8") as f:
+            defaults_doc = json.load(f)
+        s = defaults_doc["settings"]
+        self.assertIs(s["activeWindowBorder"], False)
+        self.assertEqual(s["tilingGap"], 8)
+        self.assertEqual(s["tilingMasterFraction"], 50)
+        self.assertIs(s["tilingSmartGaps"], False)
+        self.assertEqual(s["tilingDefaultLayout"], "floating")
+        self.assertEqual(s["tilingAutoFloatApps"], "")
+        self.assertEqual(defaults_doc["desktopLayouts"], {})
+
+        # Configure non-default values (including extended main.xml bounds 48 px and 0.25), desktopLayouts, and P1 shortcuts.
+        cfg = self.env["XDG_CONFIG_HOME"]
+        with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+            f.write("[Decoration]\nActiveWindowBorder=true\n")
+        with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[Script-plasmafusion-placement]\n"
+                "StackGap=48\n"
+                "MasterFraction=0.25\n"
+                "SmartGaps=true\n"
+                "DefaultWorkspaceLayout=dwindle\n"
+                "AutoFloatApps=kcalc, , org.kde.spectacle, KCalc\n"
+            )
+        with open(os.path.join(cfg, "plasmafusion-layouts.ini"), "w", encoding="utf-8") as f:
+            f.write(
+                "[DesktopLayouts]\n"
+                "c760cb08-1234-5678-9abc-def012345678=dwindle\n"
+                "818667f1-f0c2-4034-9987-ff9906543d47=master-stack\n"
+            )
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[kwin]\n"
+                "Plasma Fusion: Toggle Window Floating=Meta+Shift+F,none,Toggle Window Floating\n"
+                "Plasma Fusion: Tile Focus Left=Ctrl+Meta+H,none,Tile Focus Left\n"
+                "Plasma Fusion: Tile Swap Right=Ctrl+Meta+Shift+L,none,Tile Swap Right\n"
+            )
+
+        exported = os.path.join(self.tmp, "exported.json")
+        r = _run_cli(self.pkg, self.env, "export", exported, "--no-layout")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(exported, encoding="utf-8") as f:
+            doc = json.load(f)
+        self.assertIs(doc["settings"]["activeWindowBorder"], True)
+        self.assertEqual(doc["settings"]["tilingGap"], 48)
+        self.assertEqual(doc["settings"]["tilingMasterFraction"], 25)
+        self.assertIs(doc["settings"]["tilingSmartGaps"], True)
+        self.assertEqual(doc["settings"]["tilingDefaultLayout"], "dwindle")
+        self.assertEqual(doc["settings"]["tilingAutoFloatApps"], "kcalc, org.kde.spectacle")
+        self.assertEqual(
+            doc["desktopLayouts"],
+            {
+                "c760cb08-1234-5678-9abc-def012345678": "dwindle",
+                "818667f1-f0c2-4034-9987-ff9906543d47": "master-stack",
+            },
+        )
+        sc_map = {(e["component"], e["action"]): e["keys"] for e in doc["shortcuts"]}
+        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Toggle Window Floating")], ["Meta+Shift+F"])
+        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Tile Focus Left")], ["Meta+Ctrl+H"])
+        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Tile Swap Right")], ["Meta+Ctrl+Shift+L"])
+
+        # Import into fresh destination HOME with an existing local desktop layout to verify merge + dry-run.
+        dst_tmp = tempfile.mkdtemp(prefix="pf-tiling-prof-dst-")
+        self.addCleanup(lambda: shutil.rmtree(dst_tmp, ignore_errors=True))
+        dst_env = _base_env(dst_tmp, self.pkg)
+        dst_cfg = dst_env["XDG_CONFIG_HOME"]
+        with open(os.path.join(dst_cfg, "plasmafusion-layouts.ini"), "w", encoding="utf-8") as f:
+            f.write("[DesktopLayouts]\nlocal-only=floating\n")
+
+        r_dry = _run_cli(self.pkg, dst_env, "import", exported, "--dry-run")
+        self.assertEqual(r_dry.returncode, 0, r_dry.stderr.decode("utf-8", errors="replace"))
+        self.assertIn("[dry-run] desktopLayouts: 2 layout(s) would write", r_dry.stdout.decode("utf-8"))
+        self.assertFalse(os.path.exists(os.path.join(dst_cfg, "kwinrc")))
+
+        r_imp = _run_cli(self.pkg, dst_env, "import", exported)
+        self.assertEqual(r_imp.returncode, 0, r_imp.stderr.decode("utf-8", errors="replace"))
+        with open(os.path.join(dst_cfg, "plasmafusionrc"), encoding="utf-8") as f:
+            self.assertIn("ActiveWindowBorder=true", f.read())
+        with open(os.path.join(dst_cfg, "kwinrc"), encoding="utf-8") as f:
+            kwin_text = f.read()
+        self.assertIn("StackGap=48", kwin_text)
+        self.assertIn("MasterFraction=0.25", kwin_text)
+        self.assertIn("SmartGaps=true", kwin_text)
+        self.assertIn("DefaultWorkspaceLayout=dwindle", kwin_text)
+        self.assertIn("AutoFloatApps=kcalc, org.kde.spectacle", kwin_text)
+        dl_path = os.path.join(dst_cfg, "plasmafusion-layouts.ini")
+        self.assertEqual(stat.S_IMODE(os.stat(dl_path).st_mode), 0o600)
+        with open(dl_path, encoding="utf-8") as f:
+            dl_text = f.read()
+        self.assertIn("local-only=floating", dl_text)
+        self.assertIn("c760cb08-1234-5678-9abc-def012345678=dwindle", dl_text)
+        self.assertIn("818667f1-f0c2-4034-9987-ff9906543d47=master-stack", dl_text)
+
+        # Invalid settings values are ignored without altering existing config; empty AutoFloatApps deletes the key.
+        bad_vals = os.path.join(dst_tmp, "bad-vals.json")
+        with open(bad_vals, "w", encoding="utf-8") as f:
+            json.dump({
+                "format": "plasma-fusion-settings",
+                "version": 2,
+                "settings": {
+                    "activeWindowBorder": "yes",
+                    "tilingGap": 49,
+                    "tilingMasterFraction": 24,
+                    "tilingSmartGaps": 1,
+                    "tilingDefaultLayout": "spiral",
+                    "tilingAutoFloatApps": "bad\n[Evil]",
+                },
+            }, f)
+        r_bad = _run_cli(self.pkg, dst_env, "import", bad_vals)
+        self.assertEqual(r_bad.returncode, 0, r_bad.stderr.decode("utf-8", errors="replace"))
+        self.assertIn("6 ignored", r_bad.stdout.decode("utf-8"))
+        with open(os.path.join(dst_cfg, "kwinrc"), encoding="utf-8") as f:
+            kwin_after = f.read()
+        self.assertIn("StackGap=48", kwin_after)
+        self.assertIn("AutoFloatApps=kcalc, org.kde.spectacle", kwin_after)
+
+        # Backward compatibility: v2 profile without any of these fields leaves them untouched.
+        compat_file = os.path.join(dst_tmp, "compat.json")
+        with open(compat_file, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"hotCorner": False}}, f)
+        r_compat = _run_cli(self.pkg, dst_env, "import", compat_file)
+        self.assertEqual(r_compat.returncode, 0, r_compat.stderr)
+        with open(os.path.join(dst_cfg, "kwinrc"), encoding="utf-8") as f:
+            self.assertIn("DefaultWorkspaceLayout=dwindle", f.read())
+
+        # Clearing AutoFloatApps removes the entry cleanly.
+        clear_af = os.path.join(dst_tmp, "clear-af.json")
+        with open(clear_af, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"tilingAutoFloatApps": ""}}, f)
+        r_clear = _run_cli(self.pkg, dst_env, "import", clear_af)
+        self.assertEqual(r_clear.returncode, 0, r_clear.stderr)
+        with open(os.path.join(dst_cfg, "kwinrc"), encoding="utf-8") as f:
+            self.assertNotIn("AutoFloatApps=", f.read())
+
+        # Boundary: 64 distinct 31-char comma-joined IDs (raw 2047, normalized 2110 > 2048) must be
+        # rejected, while an exact 2048-char normalized list imports and re-exports intact.
+        over_af = ",".join(f"app{i:02d}_" + "x" * 25 for i in range(64))
+        self.assertEqual(len(over_af), 2047)
+        exact_af = ",".join(f"app{i:02d}_" + "x" * (25 if i < 2 else 24) for i in range(64))
+        exact_norm = ", ".join(f"app{i:02d}_" + "x" * (25 if i < 2 else 24) for i in range(64))
+        self.assertEqual(len(exact_norm), 2048)
+
+        over_file = os.path.join(dst_tmp, "over-af.json")
+        with open(over_file, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"tilingAutoFloatApps": over_af}}, f)
+        r_over = _run_cli(self.pkg, dst_env, "import", over_file)
+        self.assertEqual(r_over.returncode, 0, r_over.stderr)
+        self.assertIn("1 ignored", r_over.stdout.decode("utf-8"))
+        with open(os.path.join(dst_cfg, "kwinrc"), encoding="utf-8") as f:
+            self.assertNotIn("AutoFloatApps=", f.read())
+
+        exact_file = os.path.join(dst_tmp, "exact-af.json")
+        with open(exact_file, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"tilingAutoFloatApps": exact_af}}, f)
+        r_exact = _run_cli(self.pkg, dst_env, "import", exact_file)
+        self.assertEqual(r_exact.returncode, 0, r_exact.stderr)
+        r_reexp = _run_cli(self.pkg, dst_env, "export", "--no-layout")
+        self.assertEqual(r_reexp.returncode, 0, r_reexp.stderr)
+        self.assertEqual(json.loads(r_reexp.stdout.decode("utf-8"))["settings"]["tilingAutoFloatApps"], exact_norm)
+
+        # Symlink plasmafusion-layouts.ini is refused on both export and import.
+        decoy = os.path.join(dst_tmp, "decoy.ini")
+        with open(decoy, "w", encoding="utf-8") as f:
+            f.write("[DesktopLayouts]\nd=dwindle\n")
+        os.unlink(dl_path)
+        os.symlink(decoy, dl_path)
+        r_sym_exp = _run_cli(self.pkg, dst_env, "export", "--section", "desktop-layouts")
+        self.assertNotEqual(r_sym_exp.returncode, 0)
+        r_sym_imp = _run_cli(self.pkg, dst_env, "import", exported, "--section", "desktop-layouts")
+        self.assertNotEqual(r_sym_imp.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

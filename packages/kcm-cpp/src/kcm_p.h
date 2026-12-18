@@ -45,6 +45,19 @@ inline const QString s_kwinDecorationGroup = u"org.kde.kdecoration2"_s;
 inline const QString s_tabletScriptGroup = u"Script-plasmafusion-tablet"_s;
 inline const QString s_tabletShortcut = u"Plasma Fusion: Tablet Window Mode"_s;
 
+// The placement/tiling KWin script (kwinrc [Script-plasmafusion-placement]).
+inline const QString s_placementScriptGroup = u"Script-plasmafusion-placement"_s;
+inline constexpr int s_tilingGapDefault = 8;
+inline constexpr int s_tilingGapMin = 0;
+inline constexpr int s_tilingGapMax = 48;
+inline constexpr int s_tilingMasterFractionDefault = 50;
+inline constexpr int s_tilingMasterFractionMin = 25;
+inline constexpr int s_tilingMasterFractionMax = 75;
+inline constexpr int s_tilingAutoFloatMaxLength = 2048;
+inline constexpr int s_tilingAutoFloatMaxEntries = 64;
+inline constexpr int s_tilingAutoFloatMaxEntryLength = 128;
+inline const QStringList s_tilingDefaultLayouts = {u"floating"_s, u"master-stack"_s, u"dwindle"_s};
+
 // Widgets whose [General] glass key follows the Glass level (EFFECTS.md 2).
 inline const QStringList s_glassWidgets = {
     u"org.plasmafusion.dock"_s,
@@ -104,6 +117,9 @@ const QList<ShortcutActionSpec> &managedShortcuts();
 const QStringList &quickSettingsTileIds();
 int tilingPresetFromName(const QString &name);
 QString tilingPresetKeyForAction(int preset, const QString &action);
+bool isValidDesktopLayoutName(const QString &value);
+bool isValidAutoFloatApps(const QString &value);
+QString normalizeAutoFloatApps(const QString &value);
 int parseSingleShortcutKey(const QString &text);
 QString formatSingleShortcutKey(int combinedKey);
 

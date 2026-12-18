@@ -134,6 +134,7 @@ KCM.SimpleKCM {
     readonly property int glassFull: 0
     readonly property int glassReduced: 1
     readonly property int glassSolid: 2
+    readonly property var tilingDefaultLayouts: ["floating", "master-stack", "dwindle"]
 
     // A launcher section the launcher widgets differ on (its switch shows it off).
     readonly property string launcherMixedNote: i18nc("@info", "Some launchers show this and some do not. Setting it here sets it for all of them.")
@@ -417,11 +418,109 @@ KCM.SimpleKCM {
                         objectName: "keepAboveBorderRow"
                         Layout.fillWidth: true
                         pal: fusionPalette
+                        last: true
                         text: i18nc("@option:check", "Highlight Always-on-Top windows")
                         checked: kcm.keepAboveBorder
                         onToggleRequested: kcm.keepAboveBorder = !kcm.keepAboveBorder
                         note: i18nc("@info", "Draws a colored focus border around non-maximized windows pinned Always on Top with Plasma Fusion window borders.")
                             + (kcm.fusionDecoration ? "" : " " + i18nc("@info", "Needs the Plasma Fusion title bars."))
+                    }
+                }
+            }
+
+            // ---------- Tiling ----------
+            ColumnLayout {
+                visible: root.currentSection === 2
+                enabled: visible
+                spacing: 10
+                Layout.fillWidth: true
+
+                SectionTitle {
+                    text: i18nc("@title:group", "Tiling")
+                    pal: fusionPalette
+                }
+                ColumnLayout {
+                    spacing: 0
+                    Layout.fillWidth: true
+
+                    ChoiceRow {
+                        objectName: "tilingDefaultLayoutRow"
+                        Layout.fillWidth: true
+                        pal: fusionPalette
+                        text: i18nc("@label default layout mode for new workspaces", "Default workspace layout")
+                        model: [
+                            i18nc("@option:radio workspace layout mode", "Floating"),
+                            i18nc("@option:radio workspace layout mode", "Master/Stack"),
+                            i18nc("@option:radio workspace layout mode", "Dwindle")
+                        ]
+                        currentIndex: Math.max(0, root.tilingDefaultLayouts.indexOf(kcm.tilingDefaultLayout))
+                        onActivated: index => {
+                            if (index >= 0 && index < root.tilingDefaultLayouts.length) {
+                                kcm.tilingDefaultLayout = root.tilingDefaultLayouts[index];
+                            }
+                        }
+                        note: i18nc("@info", "Used for new workspaces that have not chosen a per-workspace layout yet.")
+                    }
+                    SpinRow {
+                        objectName: "tilingGapRow"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        pal: fusionPalette
+                        title: i18nc("@label:spinbox", "Inner gap")
+                        subtitle: i18nc("@info", "Space between tiled windows (0–48 px)")
+                        from: 0
+                        to: 48
+                        stepSize: 1
+                        value: kcm.tilingGap
+                        suffix: i18nc("@label unit", " px")
+                        touchFriendly: kcm.tabletModeActive
+                        onValueModified: newValue => kcm.tilingGap = newValue
+                    }
+                    SpinRow {
+                        objectName: "tilingMasterFractionRow"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        pal: fusionPalette
+                        title: i18nc("@label:spinbox", "Master width")
+                        subtitle: i18nc("@info", "Width share of the master column in Master/Stack (25–75%)")
+                        from: 25
+                        to: 75
+                        stepSize: 5
+                        value: kcm.tilingMasterFraction
+                        suffix: i18nc("@label unit", "%")
+                        touchFriendly: kcm.tabletModeActive
+                        onValueModified: newValue => kcm.tilingMasterFraction = newValue
+                    }
+                    ToggleRow {
+                        objectName: "tilingSmartGapsRow"
+                        Layout.fillWidth: true
+                        pal: fusionPalette
+                        text: i18nc("@option:check", "Smart gaps")
+                        checked: kcm.tilingSmartGaps
+                        onToggleRequested: kcm.tilingSmartGaps = !kcm.tilingSmartGaps
+                        note: i18nc("@info", "Removes gaps when only one tiled window is on a workspace.")
+                    }
+                    ToggleRow {
+                        objectName: "activeWindowBorderRow"
+                        Layout.fillWidth: true
+                        pal: fusionPalette
+                        text: i18nc("@option:check", "Active window accent border")
+                        checked: kcm.activeWindowBorder
+                        onToggleRequested: kcm.activeWindowBorder = !kcm.activeWindowBorder
+                        note: i18nc("@info", "Draws a subtle 2 px accent border around the active non-maximized window with Plasma Fusion window borders.")
+                            + (kcm.fusionDecoration ? "" : " " + i18nc("@info", "Needs the Plasma Fusion title bars."))
+                    }
+                    TextRow {
+                        objectName: "tilingAutoFloatAppsRow"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        pal: fusionPalette
+                        title: i18nc("@label:textbox", "Auto-float apps")
+                        subtitle: i18nc("@info", "Comma-separated app IDs or window classes kept floating on tiled workspaces.")
+                        placeholderText: i18nc("@info:placeholder", "e.g. kcalc, org.kde.spectacle")
+                        text: kcm.tilingAutoFloatApps
+                        touchFriendly: kcm.tabletModeActive
+                        onTextModified: newText => kcm.tilingAutoFloatApps = newText
                     }
                     ChoiceRow {
                         objectName: "tilingShortcutPresetRow"
@@ -442,10 +541,10 @@ KCM.SimpleKCM {
                                 return i18nc("@info", "Needs the full profile (KWin dynamic tiling).");
                             }
                             const base = kcm.tilingShortcutPreset === 1
-                                ? i18nc("@info", "Meta+Shift+Space tiles the workspace; H/J/K focus, M/D switch layouts, L toggles width, Return promotes. Custom bindings stay untouched.")
+                                ? i18nc("@info", "Meta+Shift+Space tiles, F floats, M/D switch layouts, H/J/K/L cycle/width, Return promotes; Ctrl+Meta+H/J/K/L focus and +Shift swap. Custom bindings stay untouched.")
                                 : kcm.tilingShortcutPreset === 2
-                                    ? i18nc("@info", "Meta+Alt+T tiles the workspace; Ctrl+Meta+Alt+Arrows focus and resize, M/D switch layouts, Return promotes. Custom bindings stay untouched.")
-                                    : i18nc("@info", "Leaves the 8 dynamic tiling actions unbound or set in System Settings > Keyboard > Shortcuts.");
+                                    ? i18nc("@info", "Meta+Alt+T tiles, F floats, M/D switch layouts, Return promotes; Ctrl+Meta+Alt+Arrows cycle/width, Meta+Alt+Shift+Arrows focus and +Ctrl swap. Custom bindings stay untouched.")
+                                    : i18nc("@info", "Leaves the 17 dynamic tiling actions unbound or set in System Settings > Keyboard > Shortcuts.");
                             return kcm.tilingShortcutNote !== "" ? base + " " + kcm.tilingShortcutNote : base;
                         }
                     }

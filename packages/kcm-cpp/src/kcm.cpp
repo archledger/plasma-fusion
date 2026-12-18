@@ -27,6 +27,7 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -112,6 +113,57 @@ QString PlasmaFusion::jsString(const QString &value)
     return out + u'"';
 }
 
+bool PlasmaFusion::isValidDesktopLayoutName(const QString &value)
+{
+    return s_tilingDefaultLayouts.contains(value);
+}
+
+bool PlasmaFusion::isValidAutoFloatApps(const QString &value)
+{
+    if (value.size() > s_tilingAutoFloatMaxLength) {
+        return false;
+    }
+    for (const QChar c : value) {
+        const ushort u = c.unicode();
+        if (u < 0x20 || u == 0x7F || u == 0x2028 || u == 0x2029) {
+            return false;
+        }
+    }
+    int count = 0;
+    for (const QString &part : value.split(u',')) {
+        const QString item = part.trimmed();
+        if (item.isEmpty()) {
+            continue;
+        }
+        if (item.size() > s_tilingAutoFloatMaxEntryLength || ++count > s_tilingAutoFloatMaxEntries) {
+            return false;
+        }
+    }
+    return normalizeAutoFloatApps(value).size() <= s_tilingAutoFloatMaxLength;
+}
+
+QString PlasmaFusion::normalizeAutoFloatApps(const QString &value)
+{
+    QStringList items;
+    QSet<QString> seen;
+    for (const QString &part : value.split(u',')) {
+        const QString item = part.trimmed();
+        if (item.isEmpty()) {
+            continue;
+        }
+        const QString lower = item.toLower();
+        if (seen.contains(lower)) {
+            continue;
+        }
+        seen.insert(lower);
+        items.append(item);
+        if (items.size() >= s_tilingAutoFloatMaxEntries) {
+            break;
+        }
+    }
+    return items.join(u", "_s);
+}
+
 bool PlasmaFusionKcm::State::sameAccent(const State &other) const
 {
     if (accentMode != other.accentMode) {
@@ -127,7 +179,9 @@ bool PlasmaFusionKcm::State::operator==(const State &other) const
 {
     return style == other.style && sameAccent(other) && buttonStyle == other.buttonStyle && fusionDecoration == other.fusionDecoration
         && magnify == other.magnify && globalMenu == other.globalMenu && hotCorner == other.hotCorner && snapTrigger == other.snapTrigger
-        && keepAboveBorder == other.keepAboveBorder && tilingShortcutPreset == other.tilingShortcutPreset && glass == other.glass
+        && keepAboveBorder == other.keepAboveBorder && activeWindowBorder == other.activeWindowBorder && tilingGap == other.tilingGap
+        && tilingMasterFraction == other.tilingMasterFraction && tilingSmartGaps == other.tilingSmartGaps && tilingDefaultLayout == other.tilingDefaultLayout
+        && tilingAutoFloatApps == other.tilingAutoFloatApps && tilingShortcutPreset == other.tilingShortcutPreset && glass == other.glass
         && highContrast == other.highContrast && reduceMotion == other.reduceMotion && everyScreen == other.everyScreen && everyDock == other.everyDock
         && dndBehavior == other.dndBehavior && lighterOnCritical == other.lighterOnCritical && fileContentIndexing == other.fileContentIndexing
         && iconsMode == other.iconsMode && lockNotifications == other.lockNotifications && lockNotificationSummaries == other.lockNotificationSummaries
@@ -452,6 +506,74 @@ bool PlasmaFusionKcm::keepAboveBorder() const
 void PlasmaFusionKcm::setKeepAboveBorder(bool value)
 {
     setField(&State::keepAboveBorder, value);
+}
+
+bool PlasmaFusionKcm::activeWindowBorder() const
+{
+    return m_current.activeWindowBorder;
+}
+
+void PlasmaFusionKcm::setActiveWindowBorder(bool value)
+{
+    setField(&State::activeWindowBorder, value);
+}
+
+int PlasmaFusionKcm::tilingGap() const
+{
+    return m_current.tilingGap;
+}
+
+void PlasmaFusionKcm::setTilingGap(int value)
+{
+    if (value >= s_tilingGapMin && value <= s_tilingGapMax) {
+        setField(&State::tilingGap, value);
+    }
+}
+
+int PlasmaFusionKcm::tilingMasterFraction() const
+{
+    return m_current.tilingMasterFraction;
+}
+
+void PlasmaFusionKcm::setTilingMasterFraction(int value)
+{
+    if (value >= s_tilingMasterFractionMin && value <= s_tilingMasterFractionMax) {
+        setField(&State::tilingMasterFraction, value);
+    }
+}
+
+bool PlasmaFusionKcm::tilingSmartGaps() const
+{
+    return m_current.tilingSmartGaps;
+}
+
+void PlasmaFusionKcm::setTilingSmartGaps(bool value)
+{
+    setField(&State::tilingSmartGaps, value);
+}
+
+QString PlasmaFusionKcm::tilingDefaultLayout() const
+{
+    return m_current.tilingDefaultLayout;
+}
+
+void PlasmaFusionKcm::setTilingDefaultLayout(const QString &value)
+{
+    if (isValidDesktopLayoutName(value)) {
+        setField(&State::tilingDefaultLayout, value);
+    }
+}
+
+QString PlasmaFusionKcm::tilingAutoFloatApps() const
+{
+    return m_current.tilingAutoFloatApps;
+}
+
+void PlasmaFusionKcm::setTilingAutoFloatApps(const QString &value)
+{
+    if (isValidAutoFloatApps(value)) {
+        setField(&State::tilingAutoFloatApps, value);
+    }
 }
 
 int PlasmaFusionKcm::tilingShortcutPreset() const
@@ -1326,6 +1448,26 @@ void PlasmaFusionKcm::loadConfigState(State &state) const
     // decoration 1.0-2 still reads a missing key as hover.
     state.snapTrigger = fusionDecoration.readEntry("SnapLayoutsOnHover", false) ? SnapHover : SnapHold;
     state.keepAboveBorder = fusionDecoration.readEntry("KeepAboveBorder", true);
+    state.activeWindowBorder = fusionDecoration.readEntry("ActiveWindowBorder", false);
+
+    // Tiling tuning (kwinrc [Script-plasmafusion-placement]).
+    const KConfigGroup placement(kwin, s_placementScriptGroup);
+    state.tilingGap = std::clamp(placement.readEntry("StackGap", s_tilingGapDefault), s_tilingGapMin, s_tilingGapMax);
+    int masterPct = s_tilingMasterFractionDefault;
+    if (placement.hasKey("MasterFraction")) {
+        bool okDouble = false;
+        const double rawFraction = placement.readEntry("MasterFraction", QString()).trimmed().toDouble(&okDouble);
+        if (okDouble && std::isfinite(rawFraction)) {
+            const double clamped = std::clamp(rawFraction, s_tilingMasterFractionMin / 100.0, s_tilingMasterFractionMax / 100.0);
+            masterPct = std::clamp(int(std::lround(clamped * 100.0)), s_tilingMasterFractionMin, s_tilingMasterFractionMax);
+        }
+    }
+    state.tilingMasterFraction = masterPct;
+    state.tilingSmartGaps = placement.readEntry("SmartGaps", false);
+    const QString rawDefaultLayout = placement.readEntry("DefaultWorkspaceLayout", QString()).trimmed().toLower();
+    state.tilingDefaultLayout = isValidDesktopLayoutName(rawDefaultLayout) ? rawDefaultLayout : u"floating"_s;
+    const QString rawAutoFloat = placement.readEntry("AutoFloatApps", QString());
+    state.tilingAutoFloatApps = isValidAutoFloatApps(rawAutoFloat) ? normalizeAutoFloatApps(rawAutoFloat) : QString();
 
     // Hot corner (KWin's default when the key is missing is the top-left corner).
     const QList<int> borders = KConfigGroup(kwin, u"Effect-overview"_s).readEntry("BorderActivate", QList<int>{s_hotCornerOn});
@@ -1387,6 +1529,12 @@ void PlasmaFusionKcm::copyConfigState(const State &from, State &to) const
     to.hotCorner = from.hotCorner;
     to.snapTrigger = from.snapTrigger;
     to.keepAboveBorder = from.keepAboveBorder;
+    to.activeWindowBorder = from.activeWindowBorder;
+    to.tilingGap = from.tilingGap;
+    to.tilingMasterFraction = from.tilingMasterFraction;
+    to.tilingSmartGaps = from.tilingSmartGaps;
+    to.tilingDefaultLayout = from.tilingDefaultLayout;
+    to.tilingAutoFloatApps = from.tilingAutoFloatApps;
     to.tilingShortcutPreset = from.tilingShortcutPreset;
     to.glass = from.glass;
     to.highContrast = from.highContrast;
@@ -1536,6 +1684,7 @@ void PlasmaFusionKcm::onConfigChanged(const KConfigGroup &group, const QByteArra
         u"TopBar"_s,
         u"Dock"_s,
         s_snapScriptGroup,
+        s_placementScriptGroup,
         u"Desktops"_s,
         u"Gestures"_s,
         u"Plugins"_s,
@@ -1677,6 +1826,13 @@ void PlasmaFusionKcm::save()
     }
     if (after.keepAboveBorder != before.keepAboveBorder) {
         applyKeepAboveBorder(after.keepAboveBorder);
+        reconfigure = true;
+    }
+    if (after.activeWindowBorder != before.activeWindowBorder) {
+        applyActiveWindowBorder(after.activeWindowBorder);
+        reconfigure = true;
+    }
+    if (applyTilingSettings(before, after)) {
         reconfigure = true;
     }
     if (after.tilingShortcutPreset != before.tilingShortcutPreset) {
@@ -2331,6 +2487,56 @@ void PlasmaFusionKcm::applyKeepAboveBorder(bool on)
     fusion->reparseConfiguration();
     KConfigGroup(fusion, s_decorationConfigGroup).writeEntry("KeepAboveBorder", on, KConfig::Notify);
     fusion->sync();
+}
+
+void PlasmaFusionKcm::applyActiveWindowBorder(bool on)
+{
+    // Read by the decoration when KWin reconfigures (fusionconfig.cpp).
+    KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
+    fusion->reparseConfiguration();
+    KConfigGroup(fusion, s_decorationConfigGroup).writeEntry("ActiveWindowBorder", on, KConfig::Notify);
+    fusion->sync();
+}
+
+bool PlasmaFusionKcm::applyTilingSettings(const State &before, const State &after)
+{
+    const QString normBefore = normalizeAutoFloatApps(before.tilingAutoFloatApps);
+    const QString normAfter = normalizeAutoFloatApps(after.tilingAutoFloatApps);
+    if (m_current.tilingAutoFloatApps != normAfter) {
+        m_current.tilingAutoFloatApps = normAfter;
+    }
+    const bool gapChanged = after.tilingGap != before.tilingGap;
+    const bool masterChanged = after.tilingMasterFraction != before.tilingMasterFraction;
+    const bool smartGapsChanged = after.tilingSmartGaps != before.tilingSmartGaps;
+    const bool layoutChanged = after.tilingDefaultLayout != before.tilingDefaultLayout;
+    const bool autoFloatChanged = normAfter != normBefore;
+    if (!gapChanged && !masterChanged && !smartGapsChanged && !layoutChanged && !autoFloatChanged) {
+        return false;
+    }
+    KSharedConfig::Ptr kwin = KSharedConfig::openConfig(u"kwinrc"_s);
+    kwin->reparseConfiguration();
+    KConfigGroup placement(kwin, s_placementScriptGroup);
+    if (gapChanged) {
+        placement.writeEntry("StackGap", after.tilingGap, KConfig::Notify);
+    }
+    if (masterChanged) {
+        placement.writeEntry("MasterFraction", QString::number(after.tilingMasterFraction / 100.0, 'f', 2), KConfig::Notify);
+    }
+    if (smartGapsChanged) {
+        placement.writeEntry("SmartGaps", after.tilingSmartGaps, KConfig::Notify);
+    }
+    if (layoutChanged) {
+        placement.writeEntry("DefaultWorkspaceLayout", after.tilingDefaultLayout, KConfig::Notify);
+    }
+    if (autoFloatChanged) {
+        if (normAfter.isEmpty()) {
+            placement.deleteEntry("AutoFloatApps", KConfig::Notify);
+        } else {
+            placement.writeEntry("AutoFloatApps", normAfter, KConfig::Notify);
+        }
+    }
+    kwin->sync();
+    return true;
 }
 
 bool PlasmaFusionKcm::applyTilingShortcutPreset(int preset)

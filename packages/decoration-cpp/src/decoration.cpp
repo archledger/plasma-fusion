@@ -401,6 +401,11 @@ bool Decoration::hasKeepAboveBorder() const
     return FusionConfig::self().keepAboveBorder() && window()->isKeepAbove() && !isMaximizedFully();
 }
 
+bool Decoration::hasActiveWindowBorder() const
+{
+    return FusionConfig::self().activeWindowBorder() && window()->isActive() && !isMaximizedFully();
+}
+
 bool Decoration::tiledEdges(Qt::Edges *edges) const
 {
     const auto *w = window();
@@ -514,9 +519,9 @@ void Decoration::computeMetrics()
     // shell's hairlines, and an outline outer radius of 14.67 instead of 14).
     const qreal scale = window()->nextScale();
     m.hairline = scale > 0 ? std::max(1.0, std::floor(scale + 0.25)) / scale : 1.0;
-    // Always-on-Top highlight border: snapped to whole device pixels (>= 2 dpx) so fractional
-    // scales stay crisp and updateShadow() expands the shadow cleanly outside the thicker border.
-    m.outline = hasKeepAboveBorder() ? std::max(snap(2.0), 2.0 * devicePixel()) : m.hairline;
+    // Always-on-Top / active-window highlight border: snapped to whole device pixels (>= 2 dpx) so
+    // fractional scales stay crisp and updateShadow() expands the shadow cleanly outside.
+    m.outline = (hasKeepAboveBorder() || hasActiveWindowBorder()) ? std::max(snap(2.0), 2.0 * devicePixel()) : m.hairline;
     m_metrics = m;
 }
 
@@ -550,9 +555,10 @@ void Decoration::updateState()
     if (maximized) {
         setBorderOutline(KDecoration3::BorderOutline());
     } else {
-        const QColor outlineColor =
-            hasKeepAboveBorder() ? (w->isActive() ? m_colors.keepAboveOutlineActive : m_colors.keepAboveOutlineInactive) : m_colors.edge(w->isActive());
-        // spec 5: the 1 px light edge (or thicker focus highlight when Always on Top), drawn by KWin just outside the window
+        // KeepAboveBorder takes precedence over ActiveWindowBorder when both apply.
+        const QColor outlineColor = hasKeepAboveBorder() ? (w->isActive() ? m_colors.keepAboveOutlineActive : m_colors.keepAboveOutlineInactive)
+                                                         : (hasActiveWindowBorder() ? m_colors.activeWindowOutline : m_colors.edge(w->isActive()));
+        // spec 5: the 1 px light edge (or thicker highlight when Always on Top / active border), drawn by KWin just outside the window
         setBorderOutline(KDecoration3::BorderOutline(m.outline, outlineColor, KDecoration3::BorderRadius(tl ? r : 0, tr ? r : 0, br ? r : 0, bl ? r : 0)));
     }
     setTitleBar(QRectF(0, 0, w->width(), m.titleHeight));

@@ -52,7 +52,7 @@ session() {
   : >"$work/calls.log.writes"
   rm -f "$work/mock-session.out"
   python3 "$powerfx/tests/mock-session.py" --address "$DBUS_SESSION_BUS_ADDRESS" --layout "$work/layout.json" \
-    --log "$work/calls.log" --node "$(command -v node)" --kglobalaccel --kglobalaccel-state "$state_file" \
+    --log "$work/calls.log" --node "$(command -v node)" --kwin-config --kglobalaccel --kglobalaccel-state "$state_file" \
     >"$work/mock-session.out" 2>&1 &
   local mock=$!
   for _ in $(seq 300); do grep -q ready "$work/mock-session.out" 2>/dev/null && break; sleep 0.1; done
@@ -94,7 +94,7 @@ rm -rf "$XDG_DATA_HOME/plasma-fusion"
 # 3. Available via /component/kwin shortcutNames without full-profile marker; apply vim preset cleanly.
 export XDG_CONFIG_HOME=$work/cfg-main
 mkdir -p "$XDG_CONFIG_HOME"
-cat >"$work/kga-all8.json" <<'JSON'
+cat >"$work/kga-all17.json" <<'JSON'
 {"components": {
   "kwin": {
     "Plasma Fusion: Tile Workspace": [],
@@ -104,53 +104,93 @@ cat >"$work/kga-all8.json" <<'JSON'
     "Plasma Fusion: Promote Window to Master": [],
     "Plasma Fusion: Tile Focus Master": [],
     "Plasma Fusion: Tile Focus Next": [],
-    "Plasma Fusion: Tile Focus Previous": []
+    "Plasma Fusion: Tile Focus Previous": [],
+    "Plasma Fusion: Toggle Window Floating": [],
+    "Plasma Fusion: Tile Focus Left": [],
+    "Plasma Fusion: Tile Focus Down": [],
+    "Plasma Fusion: Tile Focus Up": [],
+    "Plasma Fusion: Tile Focus Right": [],
+    "Plasma Fusion: Tile Swap Left": [],
+    "Plasma Fusion: Tile Swap Down": [],
+    "Plasma Fusion: Tile Swap Up": [],
+    "Plasma Fusion: Tile Swap Right": []
+  },
+  "KDE Keyboard Layout Switcher": {
+    "Switch to Next Keyboard Layout": [[402653259, 0, 0, 0]],
+    "Switch to Last-Used Keyboard Layout": [[402653260, 0, 0, 0]]
   },
   "org.example.app": {
     "DoThing": []
   }
 }}
 JSON
-session apply-vim "$work/kga-all8.json" "set tilingShortcutPreset 1" save
+session apply-vim "$work/kga-all17.json" "set tilingShortcutPreset 1" save
 check "available via KWin shortcutNames (no marker)" test "$(val apply-vim dynamicTilingAvailable)" = true
 check "vim preset saved without errors" bash -c '[ "$(sed -n "s/^kcmctl: tilingShortcutPreset=//p" "$0" | tail -1)" = 1 ] && [ -z "$(sed -n "s/^kcmctl: errorText=//p" "$0" | tail -1)" ]' "$work/apply-vim.log"
+check "  vim preset binds all 17/17 with zero conflicts against stock KDE Keyboard Layout Switcher" bash -c '
+  [ -z "$(sed -n "s/^kcmctl: tilingShortcutNote=//p" "$0" | tail -1)" ] &&
+  python3 - "$1" <<PY
+import json, sys
+s = json.load(open(sys.argv[1]))
+kwin = s["components"]["kwin"]
+assert len(kwin) == 17 and all(len(v) == 1 for v in kwin.values()), kwin
+kls = s["components"]["KDE Keyboard Layout Switcher"]
+assert kls["Switch to Next Keyboard Layout"] == [[402653259, 0, 0, 0]], kls
+assert kls["Switch to Last-Used Keyboard Layout"] == [[402653260, 0, 0, 0]], kls
+PY' "$work/apply-vim.log" "$work/kga-all17.json"
 check "  4-int wire check: zero ShortKeySeq errors" bash -c '! grep -q ShortKeySeq "$0"' "$work/calls.log"
-check "  Tile Workspace bound to Meta+Shift+Space (0x12000020 = 301989920)" test "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Tile Workspace")" = "301989920"
-check "  Promote Window bound to Meta+Shift+Return (0x13000004 = 318767108)" test "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Promote Window to Master")" = "318767108"
+check "  Tile Workspace bound to Meta+Shift+Space (0x12000020 = 301989920)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Workspace")" = "301989920"
+check "  Promote Window bound to Meta+Shift+Return (0x13000004 = 318767108)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Promote Window to Master")" = "318767108"
+check "  Toggle Window Floating bound to Meta+Shift+F (0x12000046 = 301989958)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Toggle Window Floating")" = "301989958"
+check "  Tile Focus Left bound to Ctrl+Meta+H (0x14000048 = 335544392)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Focus Left")" = "335544392"
+check "  Tile Focus Up bound to Ctrl+Meta+K (0x1400004b = 335544395, no Meta+Alt+K clash)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Focus Up")" = "335544395"
+check "  Tile Focus Right bound to Ctrl+Meta+L (0x1400004c = 335544396, no Meta+Alt+L clash)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Focus Right")" = "335544396"
+check "  Tile Swap Right bound to Ctrl+Meta+Shift+L (0x1600004c = 369098828)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Swap Right")" = "369098828"
 check "  plasmafusionrc records TilingPreset=vim and TilingPresetOwned" bash -c '
   [ "$(kreadconfig6 --file plasmafusionrc --group Shortcuts --key TilingPreset)" = vim ] &&
-  kreadconfig6 --file plasmafusionrc --group Shortcuts --key TilingPresetOwned | grep -qF "Plasma Fusion: Tile Workspace"'
+  kreadconfig6 --file plasmafusionrc --group Shortcuts --key TilingPresetOwned | grep -qF "Plasma Fusion: Tile Workspace" &&
+  kreadconfig6 --file plasmafusionrc --group Shortcuts --key TilingPresetOwned | grep -qF "Plasma Fusion: Toggle Window Floating"'
 
 # 4. User customizes Tile Workspace to Meta+F9 (0x11000038 = 285212728) and external app holds Meta+Alt+M (0x1800004d = 402653261).
-# Switching vim -> arrows must: preserve Meta+F9, skip conflicting Master/Stack (releasing old vim key and naming org.example.app / DoThing), and move the other 6 to arrow keys!
-python3 - "$work/kga-all8.json" <<'PY'
+# Switching vim -> arrows must: preserve Meta+F9, skip conflicting Master/Stack (releasing old vim key and naming org.example.app / DoThing), and move the other 15 to arrow keys!
+python3 - "$work/kga-all17.json" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))
 s["components"]["kwin"]["Plasma Fusion: Tile Workspace"] = [[0x11000038, 0, 0, 0]]
 s["components"]["org.example.app"]["DoThing"] = [[0x1800004D, 0, 0, 0]]
 json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
-session switch-arrows "$work/kga-all8.json" "set tilingShortcutPreset 2" save
+session switch-arrows "$work/kga-all17.json" "set tilingShortcutPreset 2" save
 check "vim->arrows: preset switched cleanly without stealing" test -z "$(val switch-arrows errorText)"
-check "  user custom binding Meta+F9 preserved on Tile Workspace" test "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Tile Workspace")" = "285212728"
-check "  external holder org.example.app / DoThing untouched" test "$(kga_get "$work/kga-all8.json" org.example.app DoThing)" = "402653261"
-check "  conflicting Master/Stack released old vim key (not left stale)" test -z "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Use Master/Stack Layout")"
+check "  user custom binding Meta+F9 preserved on Tile Workspace" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Workspace")" = "285212728"
+check "  external holder org.example.app / DoThing untouched" test "$(kga_get "$work/kga-all17.json" org.example.app DoThing)" = "402653261"
+check "  conflicting Master/Stack released old vim key (not left stale)" test -z "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Use Master/Stack Layout")"
 check "  non-conflicting Toggle Master Column Width bound to Ctrl+Meta+Alt+Right (0x1d000014 = 486539284)" \
-  test "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Toggle Master Column Width")" = "486539284"
+  test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Toggle Master Column Width")" = "486539284"
+check "  Toggle Window Floating moved to Meta+Alt+F (0x18000046 = 402653254)" \
+  test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Toggle Window Floating")" = "402653254"
+check "  Tile Focus Left moved to Meta+Alt+Shift+Left (0x1b000012 = 452984850)" \
+  test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Focus Left")" = "452984850"
+check "  Tile Swap Right moved to Ctrl+Meta+Alt+Shift+Right (0x1f000014 = 520093716)" \
+  test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Swap Right")" = "520093716"
 check "  tilingShortcutNote reports exact component / action and kept custom count" bash -c '
   note=$(sed -n "s/^kcmctl: tilingShortcutNote=//p" "$0" | tail -1)
   grep -qF "org.example.app / DoThing" <<<"$note" && grep -qF "Kept 1 custom binding." <<<"$note"' "$work/switch-arrows.log"
 
 # 5. Revert to Off (0): clears ONLY preset-owned arrow bindings and keeps user custom Meta+F9!
-session revert-off "$work/kga-all8.json" "set tilingShortcutPreset 0" save
-check "revert to Off: clears preset-owned Toggle Master Column Width" test -z "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Toggle Master Column Width")"
-check "  keeps user custom Meta+F9 on Tile Workspace" test "$(kga_get "$work/kga-all8.json" kwin "Plasma Fusion: Tile Workspace")" = "285212728"
-check "  keeps external org.example.app / DoThing" test "$(kga_get "$work/kga-all8.json" org.example.app DoThing)" = "402653261"
+session revert-off "$work/kga-all17.json" "set tilingShortcutPreset 0" save
+check "revert to Off: clears preset-owned Toggle Master Column Width" test -z "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Toggle Master Column Width")"
+check "  clears preset-owned Toggle Window Floating and Tile Swap Right" bash -c '
+  [ -z "$1" ] && [ -z "$2" ]' _ \
+  "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Toggle Window Floating")" \
+  "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Swap Right")"
+check "  keeps user custom Meta+F9 on Tile Workspace" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Workspace")" = "285212728"
+check "  keeps external org.example.app / DoThing" test "$(kga_get "$work/kga-all17.json" org.example.app DoThing)" = "402653261"
 check "  records TilingPreset=off and removes TilingPresetOwned" bash -c '
   [ "$(kreadconfig6 --file plasmafusionrc --group Shortcuts --key TilingPreset)" = off ] &&
   [ -z "$(kreadconfig6 --file plasmafusionrc --group Shortcuts --key TilingPresetOwned)" ]'
 
-# 6. Unregistered actions (actions 4 & 5 missing without full-profile KWin fork) are skipped gracefully.
+# 6. Unregistered actions (older KWin build with only 6 actions) are skipped gracefully.
 export XDG_CONFIG_HOME=$work/cfg-partial
 mkdir -p "$XDG_CONFIG_HOME"
 cat >"$work/kga-partial.json" <<'JSON'
@@ -170,7 +210,7 @@ check "partial KWin (6 actions): binds registered actions without error" bash -c
   [ -z "$(sed -n "s/^kcmctl: errorText=//p" "$0" | tail -1)" ] &&
   [ "$(sed -n "s/^kcmctl: tilingShortcutPreset=//p" "$0" | tail -1)" = 1 ]' "$work/partial-vim.log"
 check "  Tile Focus Next bound to Meta+Shift+J (0x1200004a = 301989962)" test "$(kga_get "$work/kga-partial.json" kwin "Plasma Fusion: Tile Focus Next")" = "301989962"
-check "  tilingShortcutNote notes 2 unregistered actions skipped" grep -qF "Skipped 2 actions not registered in this KWin." "$work/partial-vim.log"
+check "  tilingShortcutNote notes 11 unregistered actions skipped" grep -qF "Skipped 11 actions not registered in this KWin." "$work/partial-vim.log"
 
 # 7. Pre-existing user bindings matching vim stay unowned (explicit empty TilingPresetOwned) and survive revert to off.
 export XDG_CONFIG_HOME=$work/cfg-prebound
@@ -203,6 +243,75 @@ session watched-reload "$work/kga-partial.json" \
   "wait 900" "get tilingShortcutPreset" defaults
 check "watched config reload picks up TilingPreset=arrows" grep -q '^kcmctl: tilingShortcutPreset=2$' "$work/watched-reload.log"
 check "defaults resets tilingShortcutPreset to 0 (off)" test "$(val watched-reload tilingShortcutPreset)" = 0
+
+# 9. Tiling tuning properties and ActiveWindowBorder: defaults, range checks, save + KWin reconfigure, watched reload.
+export XDG_CONFIG_HOME=$work/cfg-tuning
+mkdir -p "$XDG_CONFIG_HOME"
+session tiling-tuning "$work/kga-empty.json" \
+  "get activeWindowBorder" "get tilingGap" "get tilingMasterFraction" \
+  "get tilingSmartGaps" "get tilingDefaultLayout" "get tilingAutoFloatApps" \
+  "set tilingGap 49" "set tilingMasterFraction 24" "set tilingDefaultLayout spiral" \
+  "set activeWindowBorder true" "set tilingGap 48" "set tilingMasterFraction 25" \
+  "set tilingSmartGaps true" "set tilingDefaultLayout dwindle" \
+  "set tilingAutoFloatApps kcalc, , org.kde.spectacle, KCalc" \
+  save \
+  "get activeWindowBorder" "get tilingGap" "get tilingMasterFraction" \
+  "get tilingSmartGaps" "get tilingDefaultLayout" "get tilingAutoFloatApps"
+check "tiling tuning: initial clean defaults match main.xml (StackGap=8, MasterFraction=50)" bash -c '
+  [ "$(sed -n "s/^kcmctl: tilingGap=//p" "$0" | head -1)" = 8 ] &&
+  [ "$(sed -n "s/^kcmctl: tilingMasterFraction=//p" "$0" | head -1)" = 50 ]' "$work/tiling-tuning.log"
+check "tiling tuning: writes plasmafusionrc ActiveWindowBorder and kwinrc [Script-plasmafusion-placement]" bash -c '
+  [ "$(kreadconfig6 --file plasmafusionrc --group Decoration --key ActiveWindowBorder)" = true ] &&
+  [ "$(kreadconfig6 --file kwinrc --group Script-plasmafusion-placement --key StackGap)" = 48 ] &&
+  [ "$(kreadconfig6 --file kwinrc --group Script-plasmafusion-placement --key MasterFraction)" = 0.25 ] &&
+  [ "$(kreadconfig6 --file kwinrc --group Script-plasmafusion-placement --key SmartGaps)" = true ] &&
+  [ "$(kreadconfig6 --file kwinrc --group Script-plasmafusion-placement --key DefaultWorkspaceLayout)" = dwindle ] &&
+  [ "$(kreadconfig6 --file kwinrc --group Script-plasmafusion-placement --key AutoFloatApps)" = "kcalc, org.kde.spectacle" ]'
+check "  triggers KWin reconfigure so live placement refits immediately" grep -q 'kwin reconfigure' "$work/calls.log"
+check "  AutoFloatApps normalized on save without leaving dirty state" \
+  test "$(val tiling-tuning tilingAutoFloatApps)" = "kcalc, org.kde.spectacle"
+
+# Normalized length boundary: 64 distinct 31-char comma-joined IDs (raw 2047 <= 2048, normalized
+# 2110 > 2048) must be rejected so reload never drops it, while 2048-char normalized value persists.
+AF_TOO_LONG=$(python3 -c 'print(",".join(f"app{i:02d}_" + "x" * 25 for i in range(64)))')
+AF_EXACT=$(python3 -c 'print(",".join((f"app{i:02d}_" + "x" * (25 if i < 2 else 24)) for i in range(64)))')
+AF_EXACT_NORM=$(python3 -c 'print(", ".join((f"app{i:02d}_" + "x" * (25 if i < 2 else 24)) for i in range(64)))')
+session tiling-autof-overflow "$work/kga-empty.json" \
+  "set tilingAutoFloatApps $AF_TOO_LONG" \
+  save \
+  "get tilingAutoFloatApps"
+check "  AutoFloatApps rejects 2047-char input whose normalized form exceeds 2048 chars" \
+  test "$(val tiling-autof-overflow tilingAutoFloatApps)" = "kcalc, org.kde.spectacle"
+session tiling-autof-exact "$work/kga-empty.json" \
+  "set tilingAutoFloatApps $AF_EXACT" \
+  save \
+  "get tilingAutoFloatApps"
+session tiling-autof-exact-reload "$work/kga-empty.json" "get tilingAutoFloatApps"
+check "  AutoFloatApps accepts exact 2048-char normalized boundary and reloads intact" \
+  test "$(val tiling-autof-exact-reload tilingAutoFloatApps)" = "$AF_EXACT_NORM"
+# Restore short value before watched reload test below.
+session tiling-autof-reset "$work/kga-empty.json" "set tilingAutoFloatApps kcalc, org.kde.spectacle" save
+
+session tiling-reload "$work/kga-empty.json" \
+  "sh plasma-fusion-config-write --file kwinrc --group Script-plasmafusion-placement --key StackGap 40" \
+  "sh plasma-fusion-config-write --file kwinrc --group Script-plasmafusion-placement --key MasterFraction 0.30" \
+  "sh plasma-fusion-config-write --file kwinrc --group Script-plasmafusion-placement --key DefaultWorkspaceLayout master-stack" \
+  "wait 900" \
+  "get tilingGap" "get tilingMasterFraction" "get tilingDefaultLayout" \
+  defaults \
+  "get activeWindowBorder" "get tilingGap" "get tilingMasterFraction" \
+  "get tilingSmartGaps" "get tilingDefaultLayout" "get tilingAutoFloatApps"
+check "tiling tuning: watched kwinrc reload picks up StackGap=40, MasterFraction=0.30, master-stack" bash -c '
+  grep -q "^kcmctl: tilingGap=40$" "$0" &&
+  grep -q "^kcmctl: tilingMasterFraction=30$" "$0" &&
+  grep -q "^kcmctl: tilingDefaultLayout=master-stack$" "$0"' "$work/tiling-reload.log"
+check "  defaults resets tiling tuning and ActiveWindowBorder cleanly" bash -c '
+  [ "$(sed -n "s/^kcmctl: activeWindowBorder=//p" "$0" | tail -1)" = false ] &&
+  [ "$(sed -n "s/^kcmctl: tilingGap=//p" "$0" | tail -1)" = 8 ] &&
+  [ "$(sed -n "s/^kcmctl: tilingMasterFraction=//p" "$0" | tail -1)" = 50 ] &&
+  [ "$(sed -n "s/^kcmctl: tilingSmartGaps=//p" "$0" | tail -1)" = false ] &&
+  [ "$(sed -n "s/^kcmctl: tilingDefaultLayout=//p" "$0" | tail -1)" = floating ] &&
+  [ -z "$(sed -n "s/^kcmctl: tilingAutoFloatApps=//p" "$0" | tail -1)" ]' "$work/tiling-reload.log"
 
 echo "$((N - FAIL)) of $N passed"
 [ "$FAIL" = 0 ]

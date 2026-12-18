@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 TITLES = [
     ["Style", "Accent color", "Video wallpaper", "Glass and motion", "Icons"],
     ["Dock and top bar", "Launcher", "Desktop"],
-    ["Window buttons", "Windows", "Tablet", "Touchpad gestures"],
+    ["Window buttons", "Windows", "Tiling", "Tablet", "Touchpad gestures"],
     ["Lock & Login", "Battery"],
     ["Start over"],
 ]

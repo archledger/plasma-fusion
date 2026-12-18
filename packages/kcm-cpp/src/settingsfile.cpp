@@ -11,6 +11,7 @@
         "shortcuts": [...],       // allowlisted Plasma Fusion-managed global shortcuts
         "appPairs": [...],        // {left, right, share} pairs backed by pair-*.desktop files
         "workspaceSets": [...],   // named multi-app workspace sets (plasmafusion-workspacesets.json)
+        "desktopLayouts": {...},  // per-workspace layout modes (plasmafusion-layouts.ini [DesktopLayouts])
         "quickSettings": {...},   // tileOrder, hiddenTiles, addedTiles, popupWidth
         "snippets": [...]         // Quick Settings clipboard snippets (never Klipper history)
       }
@@ -94,6 +95,8 @@ constexpr int s_workspaceSetDesktopMax = 25;
 constexpr int s_workspaceSetNameMax = 80;
 constexpr int s_workspaceSetScreenMax = 64;
 constexpr qint64 s_workspaceSetStoreMaxBytes = 1024 * 1024;
+constexpr int s_desktopLayoutsMax = 64;
+constexpr qint64 s_desktopLayoutsStoreMaxBytes = 1024 * 1024;
 
 const QString s_readQuickSettingsScript =
     uR"JS(
@@ -1819,6 +1822,151 @@ void importWorkspaceSetsSection(const QJsonArray &setsIn, QStringList *notes, in
     }
 }
 
+// ---------- Per-Workspace Desktop Layouts validation / export / import ----------
+
+QString desktopLayoutsPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/plasmafusion-layouts.ini"_s;
+}
+
+bool validDesktopLayoutId(const QString &value)
+{
+    static const QRegularExpression idRe(u"^[A-Za-z0-9{}_-]{1,64}$"_s);
+    return idRe.match(value).hasMatch();
+}
+
+QString desktopLayoutsProblem(const QJsonValue &value, QJsonObject *normalizedOut = nullptr)
+{
+    if (!value.isObject()) {
+        return i18nc("@info reason", "its desktop layouts section is invalid");
+    }
+    const QJsonObject obj = value.toObject();
+    if (obj.size() > s_desktopLayoutsMax) {
+        return i18nc("@info reason", "it contains too many desktop layouts");
+    }
+    QJsonObject normalized;
+    for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+        if (!validDesktopLayoutId(it.key())) {
+            return i18nc("@info reason", "a desktop layout entry has an invalid desktop id");
+        }
+        if (!it.value().isString() || !isValidDesktopLayoutName(it.value().toString())) {
+            return i18nc("@info reason", "a desktop layout entry has an invalid layout mode");
+        }
+        normalized.insert(it.key(), it.value().toString());
+    }
+    if (normalizedOut) {
+        *normalizedOut = normalized;
+    }
+    return {};
+}
+
+QJsonObject exportDesktopLayoutsSection(QString *errorOut = nullptr)
+{
+    if (errorOut) {
+        errorOut->clear();
+    }
+    const QString path = desktopLayoutsPath();
+    struct stat st{};
+    if (::lstat(QFile::encodeName(path).constData(), &st) != 0) {
+        if (errno == ENOENT) {
+            return {};
+        }
+        if (errorOut) {
+            *errorOut = QString::fromLocal8Bit(std::strerror(errno));
+        }
+        return {};
+    }
+    QByteArray raw;
+    const QString readErr = readRegularFileBounded(path, s_desktopLayoutsStoreMaxBytes, &raw);
+    if (!readErr.isEmpty()) {
+        if (errorOut) {
+            *errorOut = readErr;
+        }
+        return {};
+    }
+    const QString text = QString::fromUtf8(raw);
+    QJsonObject out;
+    QString currentGroup;
+    for (const QString &rawLine : text.split(u'\n')) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty() || line.startsWith(u'#') || line.startsWith(u';')) {
+            continue;
+        }
+        if (line.startsWith(u'[') && line.endsWith(u']')) {
+            currentGroup = line.mid(1, line.size() - 2).trimmed();
+            continue;
+        }
+        if (currentGroup != u"DesktopLayouts"_s) {
+            continue;
+        }
+        const qsizetype eq = line.indexOf(u'=');
+        if (eq <= 0) {
+            continue;
+        }
+        const QString key = line.left(eq).trimmed();
+        const QString mode = line.mid(eq + 1).trimmed().toLower();
+        if (validDesktopLayoutId(key) && isValidDesktopLayoutName(mode)) {
+            if (!out.contains(key) && out.size() >= s_desktopLayoutsMax) {
+                continue;
+            }
+            out.insert(key, mode);
+        }
+    }
+    return out;
+}
+
+void importDesktopLayoutsSection(const QJsonObject &layoutsIn, QStringList *notes, int *writtenOut = nullptr)
+{
+    if (writtenOut) {
+        *writtenOut = 0;
+    }
+    QJsonObject normalized;
+    if (!desktopLayoutsProblem(layoutsIn, &normalized).isEmpty() || normalized.isEmpty()) {
+        return;
+    }
+    const QString path = desktopLayoutsPath();
+    const QString targetProblem = checkWritableTarget(path);
+    if (!targetProblem.isEmpty()) {
+        notes->append(i18nc("@info %1 reason", "Desktop layouts could not be written: %1.", targetProblem));
+        return;
+    }
+    QString existingErr;
+    QJsonObject merged = exportDesktopLayoutsSection(&existingErr);
+    if (!existingErr.isEmpty()) {
+        notes->append(i18nc("@info %1 reason", "Desktop layouts could not be read before merging: %1.", existingErr));
+        return;
+    }
+    for (auto it = normalized.constBegin(); it != normalized.constEnd(); ++it) {
+        if (!merged.contains(it.key()) && merged.size() >= s_desktopLayoutsMax) {
+            notes->append(i18nc("@info %1 limit", "Desktop layouts could not be merged: more than %1 desktop layouts would result.", s_desktopLayoutsMax));
+            return;
+        }
+        merged.insert(it.key(), it.value());
+    }
+    QStringList keys = merged.keys();
+    std::sort(keys.begin(), keys.end());
+    QString content = u"[DesktopLayouts]\n"_s;
+    for (const QString &key : keys) {
+        content += key + u'=' + merged.value(key).toString() + u'\n';
+    }
+    const QString dirPath = QFileInfo(path).absolutePath();
+    if (!QDir().mkpath(dirPath)) {
+        notes->append(i18nc("@info %1 directory", "Desktop layouts could not be written: could not create %1.", dirPath));
+        return;
+    }
+    QSaveFile out(path);
+    constexpr QFileDevice::Permissions ownerMask = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser;
+    if (!out.open(QIODevice::WriteOnly) || !out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) || (out.permissions() & ~ownerMask) != 0
+        || !checkWritableTarget(path).isEmpty() || out.write(content.toUtf8()) < 0 || !out.commit()) {
+        out.cancelWriting();
+        notes->append(i18nc("@info %1 reason", "Desktop layouts could not be written: %1.", out.errorString()));
+        return;
+    }
+    if (writtenOut) {
+        *writtenOut = normalized.size();
+    }
+}
+
 QJsonArray normalizeSnippetsForExport(const QString &rawJson);
 
 QJsonArray extractLegacySnippetsFromLayout(const QJsonObject &layout, bool *foundValid = nullptr)
@@ -2321,7 +2469,7 @@ QString readSettingsFile(const QString &path, QJsonObject *file)
         }
     } else {
         const bool anyKnown = file->contains(u"settings"_s) || file->contains(u"layout"_s) || file->contains(u"shortcuts"_s) || file->contains(u"appPairs"_s)
-            || file->contains(u"workspaceSets"_s) || file->contains(u"quickSettings"_s) || file->contains(u"snippets"_s);
+            || file->contains(u"workspaceSets"_s) || file->contains(u"desktopLayouts"_s) || file->contains(u"quickSettings"_s) || file->contains(u"snippets"_s);
         if (!anyKnown) {
             return i18nc("@info reason", "it is not complete");
         }
@@ -2356,6 +2504,12 @@ QString readSettingsFile(const QString &path, QJsonObject *file)
             return problem;
         }
     }
+    if (file->contains(u"desktopLayouts"_s)) {
+        const QString problem = desktopLayoutsProblem(file->value(u"desktopLayouts"_s));
+        if (!problem.isEmpty()) {
+            return problem;
+        }
+    }
     if (file->contains(u"quickSettings"_s)) {
         const QString problem = quickSettingsProblem(file->value(u"quickSettings"_s));
         if (!problem.isEmpty()) {
@@ -2385,6 +2539,12 @@ const QList<PlasmaFusionKcm::FileSetting> &PlasmaFusionKcm::fileSettings()
         {"hotCorner", nullptr, &State::hotCorner},
         {"snapTrigger", &State::snapTrigger, nullptr},
         {"keepAboveBorder", nullptr, &State::keepAboveBorder},
+        {"activeWindowBorder", nullptr, &State::activeWindowBorder},
+        {"tilingGap", &State::tilingGap, nullptr},
+        {"tilingMasterFraction", &State::tilingMasterFraction, nullptr},
+        {"tilingSmartGaps", nullptr, &State::tilingSmartGaps},
+        {"tilingDefaultLayout", nullptr, nullptr, &State::tilingDefaultLayout},
+        {"tilingAutoFloatApps", nullptr, nullptr, &State::tilingAutoFloatApps},
         {"tilingShortcutPreset", &State::tilingShortcutPreset, nullptr},
         {"highContrast", nullptr, &State::highContrast},
         {"glass", &State::glass, nullptr},
@@ -2436,8 +2596,10 @@ QJsonObject PlasmaFusionKcm::settingsToFile(const State &state) const
         const QString name = QString::fromLatin1(setting.name);
         if (setting.number) {
             settings.insert(name, state.*setting.number);
-        } else {
+        } else if (setting.flag) {
             settings.insert(name, state.*setting.flag);
+        } else if (setting.text) {
+            settings.insert(name, state.*setting.text);
         }
     }
     // Another Global Theme than Plasma Fusion's is no style of the page.
@@ -2500,6 +2662,22 @@ int PlasmaFusionKcm::settingsFromFile(const QJsonObject &settings, QStringList *
             }
             setProperty(setting.name, number);
             notTaken += m_current.*setting.number == number ? 0 : 1;
+            continue;
+        }
+        if (setting.text && value.isString()) {
+            const QString raw = value.toString();
+            if (setting.text == &State::tilingAutoFloatApps) {
+                if (!isValidAutoFloatApps(raw)) {
+                    ++notTaken;
+                    continue;
+                }
+                const QString normalized = normalizeAutoFloatApps(raw);
+                setProperty(setting.name, normalized);
+                notTaken += m_current.*setting.text == normalized ? 0 : 1;
+                continue;
+            }
+            setProperty(setting.name, raw);
+            notTaken += m_current.*setting.text == raw ? 0 : 1;
             continue;
         }
         ++notTaken;
@@ -2764,6 +2942,12 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
         addError(i18nc("@info %1 reason", "The settings were not exported: workspace sets could not be read: %1.", workspaceSetsError));
         return false;
     }
+    QString desktopLayoutsError;
+    const QJsonObject desktopLayouts = exportDesktopLayoutsSection(&desktopLayoutsError);
+    if (!desktopLayoutsError.isEmpty()) {
+        addError(i18nc("@info %1 reason", "The settings were not exported: desktop layouts could not be read: %1.", desktopLayoutsError));
+        return false;
+    }
     bool shortcutsIncomplete = false;
     QJsonObject root{
         {u"format"_s, s_format},
@@ -2773,6 +2957,7 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
         {u"shortcuts"_s, exportShortcutsSection(&shortcutsIncomplete)},
         {u"appPairs"_s, appPairs},
         {u"workspaceSets"_s, workspaceSets},
+        {u"desktopLayouts"_s, desktopLayouts},
     };
     QJsonObject quickSettings;
     QJsonArray snippets;
@@ -2862,6 +3047,7 @@ void PlasmaFusionKcm::importSettings(const QString &location)
     const bool hasShortcuts = file.contains(u"shortcuts"_s);
     const bool hasAppPairs = file.contains(u"appPairs"_s);
     const bool hasWorkspaceSets = file.contains(u"workspaceSets"_s);
+    const bool hasDesktopLayouts = file.contains(u"desktopLayouts"_s);
 
     QString importScript;
     if (hasLayout) {
@@ -2911,6 +3097,15 @@ void PlasmaFusionKcm::importSettings(const QString &location)
         importWorkspaceSetsSection(file.value(u"workspaceSets"_s).toArray(), &workspaceSetNotes, &workspaceSetsWritten);
         notes << workspaceSetNotes;
     }
+    int desktopLayoutsWritten = 0;
+    QStringList desktopLayoutNotes;
+    if (hasDesktopLayouts) {
+        importDesktopLayoutsSection(file.value(u"desktopLayouts"_s).toObject(), &desktopLayoutNotes, &desktopLayoutsWritten);
+        notes << desktopLayoutNotes;
+        if (desktopLayoutsWritten > 0) {
+            reconfigureKWin(false);
+        }
+    }
 
     // 3. Panels (when layout is present).
     QString qsBackupPath;
@@ -2937,6 +3132,10 @@ void PlasmaFusionKcm::importSettings(const QString &location)
             parts << i18ncp("@info", "1 workspace set was written.", "%1 workspace sets were written.", workspaceSetsWritten);
         }
         parts << workspaceSetNotes;
+        if (desktopLayoutsWritten > 0) {
+            parts << i18ncp("@info", "1 desktop layout was written.", "%1 desktop layouts were written.", desktopLayoutsWritten);
+        }
+        parts << desktopLayoutNotes;
         if (!qsBackupPath.isEmpty()) {
             parts << i18nc("@info %1 file path", "A backup of local Quick Settings state and snippets was kept at %1.", qsBackupPath);
         }

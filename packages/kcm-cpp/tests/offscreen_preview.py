@@ -122,7 +122,10 @@ def main():
              "dockAvailable": True, "topBarAvailable": True, "topBarHidingAvailable": True, "liveChipsAvailable": True, "decorationInstalled": False,
              "fusionDecoration": False,
              "errorText": "", "infoText": "",
-             "snapTrigger": 0, "keepAboveBorder": True, "tilingShortcutPreset": 0, "dynamicTilingAvailable": True, "tilingShortcutNote": "",
+             "snapTrigger": 0, "keepAboveBorder": True, "activeWindowBorder": False,
+             "tilingGap": 8, "tilingMasterFraction": 50, "tilingSmartGaps": False,
+             "tilingDefaultLayout": "floating", "tilingAutoFloatApps": "",
+             "tilingShortcutPreset": 0, "dynamicTilingAvailable": True, "tilingShortcutNote": "",
              "glass": 0, "highContrast": False, "reduceMotion": False, "magnifiedSize": 62, "dockSize": 1,
              "dockPosition": 0, "groupWindows": True,
              "solidTopBar": True, "topBarAutoHide": False, "alwaysShowIsland": False, "everyScreen": True,
@@ -185,6 +188,12 @@ def main():
         infoText = Property(str, _get("infoText"), notify=changed)
         snapTrigger = Property(int, _get("snapTrigger"), _set("snapTrigger"), notify=changed)
         keepAboveBorder = Property(bool, _get("keepAboveBorder"), _set("keepAboveBorder"), notify=changed)
+        activeWindowBorder = Property(bool, _get("activeWindowBorder"), _set("activeWindowBorder"), notify=changed)
+        tilingGap = Property(int, _get("tilingGap"), _set("tilingGap"), notify=changed)
+        tilingMasterFraction = Property(int, _get("tilingMasterFraction"), _set("tilingMasterFraction"), notify=changed)
+        tilingSmartGaps = Property(bool, _get("tilingSmartGaps"), _set("tilingSmartGaps"), notify=changed)
+        tilingDefaultLayout = Property(str, _get("tilingDefaultLayout"), _set("tilingDefaultLayout"), notify=changed)
+        tilingAutoFloatApps = Property(str, _get("tilingAutoFloatApps"), _set("tilingAutoFloatApps"), notify=changed)
         tilingShortcutPreset = Property(int, _get("tilingShortcutPreset"), _set("tilingShortcutPreset"), notify=changed)
         dynamicTilingAvailable = Property(bool, _get("dynamicTilingAvailable"), notify=changed)
         tilingShortcutNote = Property(str, _get("tilingShortcutNote"), notify=changed)
@@ -594,7 +603,7 @@ QQC2.ApplicationWindow {
     def choice_and_switch_rows():
         from PySide6.QtQuick import QQuickItem
         return [i for i in root.findChildren(QQuickItem)
-                if i.metaObject().className().startswith(("ChoiceRow_QMLTYPE", "ToggleRow_QMLTYPE", "SpinRow_QMLTYPE"))]
+                if i.metaObject().className().startswith(("ChoiceRow_QMLTYPE", "ToggleRow_QMLTYPE", "SpinRow_QMLTYPE", "TextRow_QMLTYPE"))]
 
     def act():
         from PySide6.QtCore import QPoint, QPointF, Qt
@@ -605,11 +614,13 @@ QQC2.ApplicationWindow {
             text, _, index = spec.partition("=")
             for row in choice_and_switch_rows():
                 cls = row.metaObject().className()
-                row_text = row.property("title") if cls.startswith("SpinRow_QMLTYPE") else row.property("text")
+                row_text = row.property("title") if cls.startswith(("SpinRow_QMLTYPE", "TextRow_QMLTYPE")) else row.property("text")
                 if row_text != text:
                     continue
                 if cls.startswith("ToggleRow_QMLTYPE"):
                     QQmlExpression(QQmlEngine.contextForObject(row), row, "requestToggle()").evaluate()
+                elif cls.startswith("TextRow_QMLTYPE"):
+                    QQmlExpression(QQmlEngine.contextForObject(row), row, "textModified(%s)" % json.dumps(index)).evaluate()
                 elif cls.startswith("SpinRow_QMLTYPE"):
                     if index in ("+", "-"):
                         spin = next(
@@ -658,6 +669,17 @@ QQC2.ApplicationWindow {
                     "objectName": row.objectName(),
                 })
                 continue
+            if cls.startswith("TextRow_QMLTYPE"):
+                out.append({
+                    "text": row.property("title"),
+                    "note": row.property("subtitle"),
+                    "enabled": row.isEnabled(),
+                    "value": row.property("text"),
+                    "placeholder": row.property("placeholderText"),
+                    "height": row.height(),
+                    "objectName": row.objectName(),
+                })
+                continue
             toggle = cls.startswith("ToggleRow_QMLTYPE")
             entry = {"text": row.property("text"), "note": row.property("note"), "enabled": row.isEnabled(), "objectName": row.objectName()}
             if toggle:
@@ -669,7 +691,9 @@ QQC2.ApplicationWindow {
             out.append(entry)
         names = (
             "dockSize", "dockPosition", "groupWindows", "magnifiedSize",
-            "topBarAutoHide", "alwaysShowIsland", "quickSettingsWidth", "tilingShortcutPreset",
+            "topBarAutoHide", "alwaysShowIsland", "quickSettingsWidth", "activeWindowBorder",
+            "tilingGap", "tilingMasterFraction", "tilingSmartGaps", "tilingDefaultLayout",
+            "tilingAutoFloatApps", "tilingShortcutPreset",
         )
         print("REPORT_ROWS " + json.dumps({"rows": out, "kcm": {n: kcm.s[n] for n in names}}))
 

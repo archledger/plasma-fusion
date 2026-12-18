@@ -20,7 +20,7 @@ The controls are grouped into five destinations instead of one long scrolling pa
 |---|---|
 | Appearance | Style, accent color, glass and motion, application icons |
 | Desktop | Dock/top-bar switches, dock and top bar, launcher, desktop icons and file behavior |
-| Windows & Input | Window buttons, snapping, tablet behavior and touchpad gestures |
+| Windows & Input | Window buttons, snapping, tiling, tablet behavior and touchpad gestures |
 | Power & Session | Lock/login options, battery behavior and file-content indexing |
 | Backup & Reset | Export, import, restore previous desktop and reset layout |
 
@@ -115,7 +115,13 @@ control is `ChoiceRow`, an action row `ActionRow`). The keys are the plan's regi
 |---|---|---|
 | Windows | Snap layouts on maximize: Hold / Hover | plasmafusionrc `[Decoration] SnapLayoutsOnHover` `false` / `true`, always written (the installed decoration 1.0-2 reads a missing key as hover; 1.0-3 defaults to hold, owner decision 4), then KWin reconfigure. The note under it gives the caveat of Hover (a click on maximize only closes an open picker) and says when the Plasma Fusion title bars are not in use |
 | | Highlight Always-on-Top windows | `plasmafusionrc [Decoration] KeepAboveBorder` (`true` default / `false`, written with `KConfig::Notify`), then KWin reconfigure. Controls the Plasma Fusion decoration's outer focus highlight border on non-maximized Always-on-Top windows (exported and imported as `keepAboveBorder` in both the KCM settings file and `plasma-fusion export` / `import`) |
-| | Dynamic tiling shortcuts: Off (manual) / Vim-style / Arrow-style | `plasmafusionrc [Shortcuts] TilingPreset` (`off` / `vim` / `arrows`) and `TilingPresetOwned` (comma-joined list of preset-bound action names), plus KGlobalAccel v2 `setForeignShortcutKeys` (4-int zero-padded `(ai)` sequences) on the 8 unbound dynamic-tiling KWin actions (`Tile Workspace`, `Use Master/Stack Layout`, `Use Dwindle Layout`, `Toggle Master Column Width`, `Promote Window to Master`, `Tile Focus Master`, `Tile Focus Next`, `Tile Focus Previous`). Enabled when the full-profile marker (`plasma-fusion/full-profile`) exists or `/component/kwin shortcutNames` advertises `Plasma Fusion: Tile Workspace`. Never overwrites non-empty user bindings, checks `globalShortcutsByKey` before binding (reporting exact `<component> / <action>` conflicts in `tilingShortcutNote`), skips unregistered actions gracefully, and clears only preset-owned bindings when switching presets or returning to `Off (manual)`. Defaults to `Off (manual)` |
+| Tiling | Default workspace layout: Floating / Master/Stack / Dwindle | `kwinrc [Script-plasmafusion-placement] DefaultWorkspaceLayout` (`floating` default / `master-stack` / `dwindle`), then KWin reconfigure (refits live via the placement script's `Options.configChanged` listener). Exported and imported as `tilingDefaultLayout` |
+| | Inner gap (0–48 px, default 8) | `kwinrc [Script-plasmafusion-placement] StackGap` (`0`–`48`, default `8`), then KWin reconfigure. Exported and imported as `tilingGap` |
+| | Master width (25%–75%, default 50%) | `kwinrc [Script-plasmafusion-placement] MasterFraction` (`0.25`–`0.75`, default `0.50`; displayed and exported/imported as integer percent `25`–`75` via `tilingMasterFraction`), then KWin reconfigure |
+| | Smart gaps | `kwinrc [Script-plasmafusion-placement] SmartGaps` (`false` default / `true`; removes tiling gaps when only a single tiled window is open on a desktop), then KWin reconfigure. Exported and imported as `tilingSmartGaps` |
+| | Active window accent border | `plasmafusionrc [Decoration] ActiveWindowBorder` (`false` default / `true`, written with `KConfig::Notify`), then KWin reconfigure. Controls the Plasma Fusion decoration's optional 2 px accent outline on the active non-maximized window (`KeepAboveBorder` keeps precedence when both apply). Exported and imported as `activeWindowBorder` |
+| | Auto-float apps | `kwinrc [Script-plasmafusion-placement] AutoFloatApps` (comma-separated window classes or app IDs kept floating on tiled desktops; trimmed and deduplicated case-insensitively on save, key removed when empty), then KWin reconfigure. Exported and imported as `tilingAutoFloatApps` |
+| | Dynamic tiling shortcuts: Off (manual) / Vim-style / Arrow-style | `plasmafusionrc [Shortcuts] TilingPreset` (`off` / `vim` / `arrows`) and `TilingPresetOwned` (comma-joined list of preset-bound action names), plus KGlobalAccel v2 `setForeignShortcutKeys` (4-int zero-padded `(ai)` sequences) on the 17 unbound dynamic-tiling KWin actions (`Tile Workspace`, `Use Master/Stack Layout`, `Use Dwindle Layout`, `Toggle Master Column Width`, `Promote Window to Master`, `Tile Focus Master`, `Tile Focus Next`, `Tile Focus Previous`, `Toggle Window Floating`, `Tile Focus Left` / `Down` / `Up` / `Right`, and `Tile Swap Left` / `Down` / `Up` / `Right`; Vim-style uses `Ctrl+Meta+H/J/K/L` for directional focus and `Ctrl+Meta+Shift+H/J/K/L` for directional swap so it stays collision-free with stock Plasma `KDE Keyboard Layout Switcher` `Meta+Alt+K`/`Meta+Alt+L`). Enabled when the full-profile marker (`plasma-fusion/full-profile`) exists or `/component/kwin shortcutNames` advertises `Plasma Fusion: Tile Workspace`. Never overwrites non-empty user bindings, checks `globalShortcutsByKey` before binding (reporting exact `<component> / <action>` conflicts in `tilingShortcutNote`), skips unregistered actions gracefully, and clears only preset-owned bindings when switching presets or returning to `Off (manual)`. Defaults to `Off (manual)` |
 | Glass and motion | Glass: Full / Reduced / Solid | plasmafusionrc `[Effects] Glass=Full\|Reduced\|Solid` (EFFECTS.md 2, 3.3). Full and Reduced: kwinrc `[Plugins] blurEnabled` removed and `org.kde.kwin.Effects.loadEffect blur`; Solid: `blurEnabled=false` and `unloadEffect blur`. Reduced: both Fusion panels `opacity = "opaque"`; Full / Solid: top bar `adaptive` or `translucent` (next switch), dock `translucent`. The `[General] glass` key (`full` / `reduced` / `solid`) of every dock, quick-settings, launcher and system-card widget. One evaluateScript call for panels and widgets |
 | | High contrast colors | `plasma-apply-colorscheme PlasmaFusionHighContrast` (the style part's scheme; the switch is disabled with a note while it is not installed) and the gsettings key `org.gnome.desktop.a11y.interface high-contrast`, written quietly when gsettings is present: that key is what the XDG settings portal's `contrast` is served from (xdg-desktop-portal-kde 6.7.5 does not serve the key at all, the GTK impl does), so applications that follow the portal see the mode too; turning it on selects Solid on the page (GAPS.md G10), which can be changed before Apply. Off: the scheme of the Global Theme in use (`PlasmaFusionDark` / `PlasmaFusionLight`), and switching Style to standard Light, Dark, or Follow sunset with High contrast off also clears `org.gnome.desktop.a11y.interface high-contrast` to `false` so the portal never stays stale. The accent colour is kept. After Light / Dark it is applied again on top of the theme's scheme; Follow sunset's switches at dawn and dusk bring the normal scheme back (the note says so) |
 | | Reduce motion | kdeglobals `[KDE] AnimationDurationFactor=0` with notification; the previous factor goes to plasmafusionrc `[Motion] PreviousAnimationDurationFactor` (not written when the key was missing, = 1.0). Off: the saved factor is written back, or the key removed; the saved one is then removed. The switch shows the live state (`factor == 0`), so it follows the Animations page's slider |
@@ -167,11 +173,11 @@ off.
 | `src/shell.cpp` | everything through the Plasma shell (desktop scripting over `evaluateScript`: dock, top bar, panels, glass keys, Folder View, widget keys) and the two actions (restore, layout reset with the widgets' shortcuts) |
 | `src/settingsfile.cpp` | the settings file: Export my settings, Import settings ("Settings file" below) |
 | `src/kcm_p.h` | names and helpers shared by the source files |
-| `src/kcm_plasmafusion.json` | plugin metadata: name "Plasma Fusion", icon `plasmafusion-logo`, `X-KDE-System-Settings-Parent-Category: appearance`, weight 1 (first in Appearance & Style), search keywords (covering appearance, dock, top bar, quick settings, pop-up width, auto-hide, island, live activity pill, privacy, presentation, kill switch, meters, touchpad gestures, always-on-top highlight border, scratchpad, sticky floating, dynamic tiling shortcut presets, lock screen, notifications, launcher, export/import, video wallpaper, app icons, restore and file search) |
+| `src/kcm_plasmafusion.json` | plugin metadata: name "Plasma Fusion", icon `plasmafusion-logo`, `X-KDE-System-Settings-Parent-Category: appearance`, weight 1 (first in Appearance & Style), search keywords (covering appearance, dock, top bar, quick settings, pop-up width, auto-hide, island, live activity pill, privacy, presentation, kill switch, meters, touchpad gestures, always-on-top highlight border, active window accent border, tiling gap, master width, smart gaps, default workspace layout, auto-float apps, scratchpad, sticky floating, dynamic tiling shortcut presets, lock screen, notifications, launcher, export/import, video wallpaper, app icons, restore and file search) |
 | `src/ui/main.qml` | the page (`KCM.SimpleKCM`) |
 | `src/ui/FusionPalette.qml` | board colours dark / light; accent-dependent ones from the colour scheme |
 | `src/ui/SectionTitle.qml`, `StyleCard.qml`, `Swatch.qml`, `WallpaperPill.qml`, `Segmented.qml`, `ToggleRow.qml` | the board's controls |
-| `src/ui/ChoiceRow.qml`, `SpinRow.qml`, `ActionRow.qml` | a label with a segmented control, a spin box (`T.SpinBox` with editable numeric field, optional unit suffix and `>= 44 px` touch sizing in tablet mode, stacked in a narrow window), and an action with its explanation and button |
+| `src/ui/ChoiceRow.qml`, `SpinRow.qml`, `TextRow.qml`, `ActionRow.qml` | a label with a segmented control, a spin box (`T.SpinBox` with editable numeric field, optional unit suffix and `>= 44 px` touch sizing in tablet mode, stacked in a narrow window), a labelled text input (`T.TextField`, `>= 44 px` touch sizing, stacked in a narrow window), and an action with its explanation and button |
 | `src/ui/DropDown.qml`, `DropDownRow.qml` | the Gestures board's drop-down (a `T.ComboBox` drawn to the board, its list a popup) and a label with one |
 | `packages/common/FusionMetrics.qml` (shared, not this part's) | compiled into the module's resources next to `main.qml` (`src/CMakeLists.txt`; `common/` in the source tarball): board text through `m.font()`, text-holding heights through `m.px()`, so the page follows the user's font size (identical at the default font) |
 | `icons/plasmafusion-logo.svg` | the logo mark (three discs), installed as hicolor `apps/plasmafusion-logo` (CC-BY-SA-4.0) |
@@ -246,7 +252,9 @@ kwinrc, plasmafusionrc and the shell layout from a fusion-config.sh backup.
 - Nothing is written until Apply (checked: the state files before and after a pending change are
   identical). Reset reads everything again; Defaults = Dark, Blue (scheme accent), Right · glyphs,
   the Plasma Fusion decoration when it is installed, magnify on, global menu on, hot corner off;
-  1.0.0-4: snap layouts on hold, Highlight Always-on-Top windows on, Glass Full, high contrast off, reduce motion off, 62 px, solid top
+  1.0.0-4: snap layouts on hold, Highlight Always-on-Top windows on, Active window accent border off,
+  default workspace layout Floating, inner gap 8 px, master width 50 %, smart gaps off, auto-float
+  apps empty, dynamic tiling shortcuts Off, Glass Full, high contrast off, reduce motion off, 62 px, solid top
   bar next to windows, a top bar on every screen, desktop icons on at Medium, file drag Ask,
   lighter at 10 % on, tablet mode Automatic, apps full screen, dock hides over apps, keyboard in
   tablet mode only, edge swipes off, home indicator on; the launcher's three sections on (2026-10-16);
@@ -255,7 +263,8 @@ kwinrc, plasmafusionrc and the shell layout from a fusion-config.sh backup.
   app's windows grouped, at the bottom (2026-10-16).
   Apply writes only what changed, in this
   order: Style, colour scheme (high contrast), accent (on top of the scheme just applied), window
-  buttons, snap layouts, Highlight Always-on-Top windows, hot corner and touchpad gestures (one KWin reconfigure), the desktops'
+  buttons, snap layouts, Highlight Always-on-Top windows, Active window accent border, tiling tuning
+  (`Script-plasmafusion-placement`), hot corner and touchpad gestures (one KWin reconfigure), the desktops'
   rows, glass (plasmafusionrc and blur),
   motion, file drag, battery, tablet keys (then the tablet script's shortcut), then the shell:
   dock (magnification, its size with the panels' height, its edge, grouping), home indicator,
@@ -760,11 +769,13 @@ and `plasma-fusion-settings.json` by default.
 The file is one JSON object following **schema v2** (backward-compatible with **v1** on import,
 and shared with `plasma-fusion export` / `plasma-fusion import` in `tools/device/profile-io.py`):
 `{"format": "plasma-fusion-settings", "version": 2, "settings": {...}, "layout": {...},
-"shortcuts": [...], "appPairs": [...], "workspaceSets": [...], "quickSettings": {...}, "snippets": [...]}`:
+"shortcuts": [...], "appPairs": [...], "workspaceSets": [...], "desktopLayouts": {...}, "quickSettings": {...}, "snippets": [...]}`:
 
-- `settings`: the page's settings by their property names (`kcm.h`), including `keepAboveBorder` and
-  `tilingShortcutPreset`,
-  numbers for the choices (the enums there), `true` / `false` for the switches, plus `accentMode`,
+- `settings`: the page's settings by their property names (`kcm.h`), including `keepAboveBorder`,
+  `activeWindowBorder`, `tilingGap`, `tilingMasterFraction`, `tilingSmartGaps`,
+  `tilingDefaultLayout`, `tilingAutoFloatApps`, and `tilingShortcutPreset`,
+  numbers for the choices (the enums there), `true` / `false` for the switches, strings for text
+  choices, plus `accentMode`,
   `accentColor` (`#rrggbb`, for a fixed colour), `fusionDecoration` and `decoration`, the decoration
   KWin uses (kwinrc `[org.kde.kdecoration2]` `library`, `theme`, `ButtonsOnLeft`, `ButtonsOnRight`;
   Apply always uses Plasma Fusion's when it is installed, so a file made with another one names it).
@@ -781,7 +792,9 @@ and shared with `plasma-fusion export` / `plasma-fusion import` in `tools/device
 - `shortcuts`: allowlisted Plasma Fusion-managed `(component, action)` global shortcuts (including
   the three `kwin` scratchpad and sticky-floating actions `Plasma Fusion: Toggle Scratchpad`,
   `Plasma Fusion: Assign Window to Scratchpad`, and
-  `Plasma Fusion: Toggle Sticky Floating Window`, mirrored in `tools/device/profile-io.py`; excludes
+  `Plasma Fusion: Toggle Sticky Floating Window`, plus the 17 dynamic-tiling actions including
+  `Toggle Window Floating`, `Tile Focus Left`/`Down`/`Up`/`Right`, and `Tile Swap Left`/`Down`/`Up`/`Right`,
+  mirrored in `tools/device/profile-io.py`; excludes
   internal IPC and probe actions; never exports or writes `.desktop` `Exec=`, and omits actions
   whose bindings cannot be represented losslessly rather than exporting them as unbound),
   preflighted to a fixed point and imported in two passes with `globalShortcutsByKey` conflict
@@ -800,6 +813,12 @@ and shared with `plasma-fusion export` / `plasma-fusion import` in `tools/device
   `org.plasmafusion.workspaceset-<id>.desktop` entries, with full validation/export/import parity
   with `tools/device/profile-io.py` ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)).
   Internal KWin workspace-set IPC actions are excluded from exported/managed `shortcuts`.
+- `desktopLayouts`: optional object mapping up to 64 validated desktop IDs (`^[A-Za-z0-9{}_-]{1,64}$`)
+  to `"floating"`, `"master-stack"`, or `"dwindle"`, backed by
+  `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-layouts.ini [DesktopLayouts]`. Refuses symlinks and
+  non-regular files on both export and import, merges imported entries into existing local entries,
+  writes atomically (`0600`), and triggers KWin `reconfigure`, with full parity in
+  `tools/device/profile-io.py`.
 - `quickSettings`: `{tileOrder, hiddenTiles, addedTiles, popupWidth}` allowlisted against the 15
   tile IDs in `tiles.js` and `popupWidth` `356`–`560`, synchronized across all
   `org.plasmafusion.quicksettings` widgets with a monotonic `sharedRevision` bump. Never exports or
@@ -813,7 +832,7 @@ Export writes atomically (`QSaveFile`, mode `0600`) and refuses symlinks and non
 
 Import first reads the whole file via `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`, refusing
 symlinks, FIFOs, devices, directories, and files over 8 MiB, and validates every section present
-before mutating any state. Import applies sections in dependency order (`settings` → `appPairs` → `workspaceSets` →
+before mutating any state. Import applies sections in dependency order (`settings` → `desktopLayouts` → `appPairs` → `workspaceSets` →
 `layout` → `quickSettings` & `snippets` → `shortcuts`) so migrated app-pair and workspace-set
 desktop files exist (and any remapped pair IDs are rewritten) before dock panels are rebuilt, and
 panel replacement never clobbers imported Quick Settings tile state or snippets. One that is not
