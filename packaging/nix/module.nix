@@ -49,9 +49,21 @@ in
       # the Qt plugin and QML directories are on the session's plugin and import paths.
       # The login check's notification and fusion-config.sh run in the user's session with its PATH:
       # notify-send and gdbus as on Fedora, where they are part of every Plasma install.
-      environment.systemPackages = [ pf.plasma-fusion pkgs.libnotify pkgs.glib.bin ]
+      # GTK 3/4 sync (kde-gtk-config) and the Breeze GTK base for plasma-fusion.css (breeze-gtk) are
+      # also kept present here alongside plasma6's own package set; Qt 5 fallback follows NixOS's
+      # services.desktopManager.plasma6.enableQt5Integration option (enabled by default).
+      environment.systemPackages = [
+        pf.plasma-fusion
+        pkgs.libnotify
+        pkgs.glib.bin
+        pkgs.kdePackages.kde-gtk-config
+        pkgs.kdePackages.breeze-gtk
+      ]
         ++ lib.optionals cfg.compiledParts [ pf.plasma-fusion-decoration pf.plasma-fusion-settings pf.plasma-fusion-navigation
           pf.plasma-fusion-quicklook pf.plasma-fusion-copytext pf.plasma-fusion-style pf.plasma-fusion-launcherentry ];
+      # Ensure the GTK portal backend is registered alongside xdg-desktop-portal-kde so
+      # org.freedesktop.appearance contrast (High Contrast) resolves for GTK and browsers.
+      xdg.portal.extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
       # Copy text's overlay is started by the session bus: its D-Bus service file.
       services.dbus.packages = lib.optionals cfg.compiledParts [ pf.plasma-fusion-copytext ];
       # Restore the persisted battery charge limit at boot (udev -> static unit) and on resume.

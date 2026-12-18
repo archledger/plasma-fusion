@@ -133,13 +133,18 @@ It writes `~/.config/kcminputrc` `[Mouse] cursorTheme=PlasmaFusion-cursors`, `cu
 signals KWin (KGlobalSettings notifyChange 5, KWin reloads at once) and Plasma's GTK settings
 sync writes `gtk-cursor-theme-name`/`-size` into `~/.config/gtk-3.0/settings.ini`,
 `gtk-4.0/settings.ini`, xsettingsd and GSettings (verified in the virtual session). The Global
-Themes already set `[kcminputrc][Mouse] cursorTheme=PlasmaFusion-cursors` in `contents/defaults`
-(look-and-feel part): applying either one writes it as a new default to
-`~/.config/kdedefaults/kcminputrc` (verified in the review session rcr-3), which a real session
-reads through `XDG_CONFIG_DIRS` (startplasma puts `~/.config/kdedefaults` first). No cursor size
-is set there, so KWin uses its default 24. Manual equivalent: `kwriteconfig6 --file kcminputrc --group Mouse --key
-cursorTheme PlasmaFusion-cursors` and `--key cursorSize 24`, then log out and in. KWin ignores
-kcminputrc only when both `XCURSOR_THEME` and `XCURSOR_SIZE` are set in its environment.
+Themes (`packages/look-and-feel/*/contents/defaults`) intentionally omit fonts and cursors:
+applying a Global Theme (including automatic light/dark switching and the Quick Settings Dark
+toggle) writes every `contents/defaults` key into `~/.config/kdedefaults` and deletes the user's
+own override for it, which would reset a custom cursor theme on every switch. Instead,
+`tools/device/fusion-config.sh` applies `PlasmaFusion-cursors` once via `plasma-apply-cursortheme`
+(falling back to writing `kcminputrc [Mouse] cursorTheme=PlasmaFusion-cursors`, plus writing the
+`~/.icons/default/index.theme` fallback so XWayland, libXcursor, Wine, and sandboxed apps querying
+the `default` cursor theme inherit `PlasmaFusion-cursors`). No cursor size is forced there, so KWin
+keeps its default 24 (or the user's choice). Manual equivalent: `kwriteconfig6 --file kcminputrc
+--group Mouse --key cursorTheme PlasmaFusion-cursors` and `--key cursorSize 24`, then log out and
+in. KWin ignores kcminputrc only when both `XCURSOR_THEME` and `XCURSOR_SIZE` are set in its
+environment.
 
 Rollback: `plasma-apply-cursortheme breeze_cursors --size 24`, then remove the two directories.
 
@@ -229,11 +234,14 @@ QT_QPA_PLATFORM=offscreen python3 generators/cursors/sheet.py --icons home/.loca
 
 ## Needs from other parts
 
-- look-and-feel: already sets `cursorTheme=PlasmaFusion-cursors` for both Global Themes; nothing
-  else needed. Optionally `cursorSize=24` if the Global Theme should also fix the size.
-- device apply scripts (`tools/device/`): `fusion-config.sh` installs with `rsync -a` (symlinks
-  kept) and applies the Global Theme, which selects `PlasmaFusion-cursors`; nothing else needed.
-  `plasma-apply-cursortheme PlasmaFusion-cursors --size 24` only if the size must be forced.
+- look-and-feel: intentionally omits `cursorTheme` (and fonts) from `contents/defaults` so
+  automatic dark/light switches and the Quick Settings Dark toggle never overwrite a user's chosen
+  cursor theme.
+- device apply scripts (`tools/device/`): `fusion-config.sh` installs the themes with symlinks
+  intact and applies `PlasmaFusion-cursors` once via `plasma-apply-cursortheme` (with `kcminputrc`
+  and `~/.icons/default/index.theme` fallbacks); later runs keep the user's choice unless `--fonts`
+  is passed. `plasma-apply-cursortheme PlasmaFusion-cursors --size 24` only if the size must be
+  forced.
 - `tools/vsession/vsession.sh` (lead): the test session starts KWin with `env -i` and no
   `XDG_CONFIG_DIRS`, so settings a Global Theme writes to `~/.config/kdedefaults/` never reach
   KWin or the apps there (the cursor stayed `default`, the decoration stayed Breeze). Adding

@@ -15,7 +15,7 @@ same SHA-256).
 |---|---|
 | `packages/color-schemes/PlasmaFusionDark.colors`, `PlasmaFusionLight.colors`, `PlasmaFusionHighContrast.colors` | `.local/share/color-schemes/` |
 | `generators/fonts/60-plasma-fusion-fallback.conf` (Noto fallbacks, GAPS G28) | `.config/fontconfig/conf.d/` |
-| `fonts/manrope/Manrope[wght].ttf`, `fonts/spacegrotesk/SpaceGrotesk[wght].ttf` + both `OFL.txt` | `.local/share/fonts/plasma-fusion/` (`OFL-Manrope.txt`, `OFL-SpaceGrotesk.txt`) |
+| `fonts/manrope/static/*.ttf`, `fonts/spacegrotesk/static/*.ttf` (built from the variable sources by `generators/fonts/make_static.py`) + both `OFL.txt` | `.local/share/fonts/plasma-fusion/` (`OFL-Manrope.txt`, `OFL-SpaceGrotesk.txt`) |
 | `generators/wallpapers/gen_wallpapers.py wallpapers` | `.local/share/wallpapers/PlasmaFusion/` (Dusk Ridge: `contents/images/` light, `contents/images_dark/` dark) and `.local/share/wallpapers/PlasmaFusion-<Name>/` for Aurora, CoralBay, DesertNoon, Ember, Glacier, Lagoon, Meadow, NightGrid, PineFog, PlumHills, SlateRain |
 | `generators/wallpapers/gen_wallpapers.py backgrounds` | `.local/share/plasma-fusion/backgrounds/dusk-ridge-dark-{dimmed,blurred,login,splash}.png` |
 | `packages/konsole/PlasmaFusionDark.colorscheme`, `PlasmaFusionLight.colorscheme`, `Plasma Fusion.profile` | `.local/share/konsole/` |
@@ -54,10 +54,12 @@ light-mode selected text to black. The wallpaper package still carries
 ### Fonts
 
 Install (done by the build into the HOME tree) and refresh fontconfig: `fc-cache -f
-~/.local/share/fonts`. fontconfig exposes the named instances of both variable fonts (Manrope
-ExtraLight to ExtraBold, Space Grotesk Light to Bold). kdeglobals, Qt 6.11 `QFont::toString` form
-(checked with PySide6 6.11.2 `QFont.fromString`/`toString` round trip, and in the Fonts page of
-System Settings in the virtual session):
+~/.local/share/fonts`. `tools/build.d/10-foundation.sh` ships one static TTF per weight (Manrope
+ExtraLight 200 to ExtraBold 800, Space Grotesk Light 300 to Bold 700 including a static SemiBold
+600, generated from the variable sources by `generators/fonts/make_static.py`), so fontconfig and
+Qt resolve every weight directly from its own static face. kdeglobals, Qt 6.11 `QFont::toString`
+form (checked with PySide6 6.11.2 `QFont.fromString`/`toString` round trip, and in the Fonts page
+of System Settings in the virtual session):
 
 | Group / key | Value | Size |
 |---|---|---|
@@ -69,48 +71,30 @@ System Settings in the virtual session):
 | `[WM] activeFont` | `Manrope,10.5,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0` | 14 px SemiBold |
 
 Write them with `kwriteconfig6 --notify --file kdeglobals --group General --key font '…'`; with
-`--notify` kde-gtk-config also moves GTK to Manrope (`gtk-font-name=Manrope, 10`). The Global Theme
-already carries these strings plus the `[kdeglobals][General] activeFont` sentinel that Plasma 6.7.5
-needs to detect a font block. Space Grotesk is not a KDE font role: QML sets it where the boards use
-it (clock, splash greeting, lock clock, big headings).
+`--notify` kde-gtk-config also moves GTK to Manrope (`gtk-font-name=Manrope, 10`). The Global Themes
+intentionally omit fonts (and cursors) from `contents/defaults` so automatic dark/light switching
+never overwrites a user's font choices; `tools/device/fusion-config.sh` writes these Manrope keys
+once instead. Space Grotesk is not a KDE font role: QML sets it where the boards use it (clock,
+splash greeting, lock clock, big headings).
 
-Weights. Manrope has named instances for every weight the boards use (200 to 800), so
-`font.weight` works for it. Space Grotesk 2.000 has only Light, Regular, Medium and Bold: there is
-no SemiBold instance, and the boards' 600 (clocks, weather figure, greeting) cannot come from
-`font.weight`. Measured with Qt 6.11.2 (PySide6, fontconfig, the shipped files): `Font.DemiBold`
-on Space Grotesk selects the **Bold** instance and draws exactly the same glyphs as 700
-(`fc-match "Space Grotesk:weight=180"` also answers Bold). Only the variation axis gives a true 600:
+Weights and synthetic bold. Because `tools/build.d/10-foundation.sh` installs static per-weight
+files (`fonts/manrope/static/*.ttf` covering weights 200–800, `Font.ExtraLight` through
+`Font.ExtraBold`, and `fonts/spacegrotesk/static/*.ttf` covering weights 300–700, `Font.Light`
+through `Font.Bold`, including a static `SpaceGrotesk-SemiBold.ttf` for weight 600), standard
+`font.weight` values within each family's shipped range resolve directly to the exact static face
+(Space Grotesk ships up to 700 Bold and has no 800 ExtraBold face). Do not use `font.variableAxes`
+on the shipped static files (static fonts ignore variation axes and fall back to Regular; see
+[polish.md](polish.md), "Heavy or light bold text").
 
-```
-font.family: "Space Grotesk"
-font.weight: Font.Normal            // keep the weight off the instance choice
-font.variableAxes: { "wght": 600 }  // Qt 6.7+; 300 to 700 for Space Grotesk, 200 to 800 for Manrope
-```
-
-The same pattern is safe for Manrope (identical output to its named instances), so the shell
-parts' `FusionText` helpers that always put the weight on the axis are correct.
-
-Synthetic bold. Qt 6.11.2 adds a synthetic emboldening on top of the named Bold/ExtraBold
-instances of these variable fonts for any text of weight 700 or more drawn below 64 px (measured;
-the likely cause is that FreeType reports the light default instance's style flags, so Qt sees a
-non-bold face). With Manrope that makes every bold label in Qt applications (Dolphin's
-breadcrumb, KCM headings, `QFont::setBold`) and legacy 800 window titles about a third heavier
-than the real Bold/ExtraBold (ink measured at 13-14 px: +38 % for 700, +33 % for 800; identical at
-64 px and above; Stage 1 moved `[WM] activeFont` to 600 SemiBold). Fedora's variable Noto Sans is affected the same way. Qt's own switch
-`QT_NO_SYNTHESIZED_BOLD=1` turns this off; with it the named instances render exactly as the
-variation axis does, and bold text in System Settings and Dolphin matches the board's weights
-(verified in the review session, `review-bold-synthetic.png`). It has to be in the session
-environment before KWin and plasmashell start, i.e. a login script:
-
-```
-# ~/.config/plasma-workspace/env/plasma-fusion.sh  (sourced by startplasma at login)
-export QT_NO_SYNTHESIZED_BOLD=1
-```
-
-This part does not install it (a session-wide file outside the naming table; it must be in the
-device script's backup/restore list), see "Needs from other parts". Without it, QML that must show
-a true 700/800 below 64 px has to use the axis pattern above (`font.weight: Font.Normal` plus
-`font.variableAxes`), as the shell plasmoids already do.
+Historically, when the variable `*[wght].ttf` files were installed directly, Space Grotesk 2.000
+lacked a 600 SemiBold instance and Qt 6.11.2 applied synthetic emboldening on top of named
+Bold/ExtraBold instances below 64 px (+38 % ink for 700, +33 % for 800;
+`review-bold-synthetic.png`). Switching to static per-weight files resolved both issues because
+each file carries its real OS/2 weight, so Qt no longer synthesises bold for them. `QT_NO_SYNTHESIZED_BOLD=1` is therefore **not**
+needed and **not** exported by `fusion-config.sh` (exporting it would also disable synthetic bold
+for fallback fonts that lack a bold face, such as some CJK fonts; see [polish.md](polish.md),
+item 61). If KWin started before the static fonts were installed (on a first live install), one
+log-out and log-in clears the stale font cache.
 
 ### Wallpapers
 
@@ -623,11 +607,10 @@ aspect ratios and startup backgrounds), `session-dark/`, `session-light/` (every
 
 ## Needs from other parts
 
-- **Device setup (lead, `tools/device/fusion-config.sh` and `fusion-restore.sh`)** — **open:** write
-  `~/.config/plasma-workspace/env/plasma-fusion.sh` with `export QT_NO_SYNTHESIZED_BOLD=1` (see
-  Fonts, "Synthetic bold"), back up/restore it like the other files, and tell the user to log out and
-  in. Without it every bold Qt label (>= 700, while Stage 1 moved window titles to 600 SemiBold) is
-  drawn a third heavier than the design.
+- **Device setup (lead, `tools/device/fusion-config.sh` and `fusion-restore.sh`)** — **closed:**
+  shipping static per-weight font files in `tools/build.d/10-foundation.sh` eliminated Qt
+  synthetic bold on Manrope and Space Grotesk, so `QT_NO_SYNTHESIZED_BOLD=1` is not needed and is
+  not exported (see Fonts above and [polish.md](polish.md), item 61).
 - **Global Theme / device setup (lookandfeel, `tools/device/fusion-config.sh`)** — all done by
   that part as of the review (checked in the integrated review runs `rfd-1`/`rfd-2`):
   - own `contents/logout/` readable in Light (done);
@@ -642,11 +625,9 @@ aspect ratios and startup backgrounds), `session-dark/`, `session-light/` (every
 - **Lock screen shell (`org.plasmafusion.lockshell`)**: use explicit dark colours from the Lock board
   rather than Kirigami's Complementary set (it is light in Fusion Light; the shell does this);
   `~/.local/share/plasma-fusion/backgrounds/dusk-ridge-dark-dimmed.png` is the Lock board background.
-  **Open:** `BigClock.qml` (148 px clock and its suffix), `SmallClock.qml` (28 px time) and
-  `UserHeader.qml` (name) set Space Grotesk with `font.weight: Font.DemiBold`; Space Grotesk has no
-  SemiBold instance, so Qt draws the Bold (700) instance there (see Fonts;
-  `review-space-grotesk-weights.png`). Use `font.weight: Font.Normal` with `font.variableAxes: {"wght": 600}`
-  as the shell plasmoids' `FusionText` and the splash already do.
+  **Closed:** shipping the static `SpaceGrotesk-SemiBold.ttf` file resolved `Font.DemiBold` on
+  `BigClock.qml`, `SmallClock.qml`, and `UserHeader.qml` without `font.variableAxes` (see
+  [polish.md](polish.md), item 62).
 - **Login screen (phase 2, root)**: install the fonts system-wide (`/usr/local/share/fonts/plasma-fusion`
   or an RPM) and use `dusk-ridge-dark-login.png` as the greeter wallpaper (blur and veil included).
 - **Plasma style, quick settings**: the values they asked for hold: Tooltip 12,15,28 / 27,32,49 with
@@ -735,9 +716,9 @@ Fixed in this pass:
   "Needs from other parts" reflects what the Global Theme part and the device script now do.
 
 Open (outside this part's files):
-- `QT_NO_SYNTHESIZED_BOLD=1` in the session environment (lead, device script): measured and
-  verified in the session, `review-bold-synthetic.png`.
-- Lock-screen shell: Space Grotesk 600 through the variation axis (`review-space-grotesk-weights.png`).
+- *(Closed after the review: `QT_NO_SYNTHESIZED_BOLD=1` and the lock-screen Space Grotesk 600
+  variation-axis workaround were superseded when `tools/build.d/10-foundation.sh` switched to
+  static per-weight font files; see [polish.md](polish.md), must-fix 5 and items 61–62.)*
 - The virtual session starts kded6 before the Global Theme exists, so kde-gtk-config there does not
   read `~/.config/kdedefaults` and GTK's `settings.ini` keeps Noto Sans and Breeze icons; a real
   login (startplasma sets `XDG_CONFIG_DIRS`) does not have this limit. The first pass verified the
