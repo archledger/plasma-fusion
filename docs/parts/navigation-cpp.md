@@ -72,7 +72,7 @@ and native qualification.
 
 Each task card (`src/package/contents/ui/Task.qml`) rounds its `WindowThumbnail` layer through
 `shaders/thumbnail.frag` (`thumbnail.frag.qsb`, kept identical to the window switcher's shader),
-using derivative anti-aliasing (`float aa = max(fwidth(d), 0.001); smoothstep(0.5 * aa, -0.5 * aa, d)`)
+using derivative anti-aliasing (`float aa = max(fwidth(d), 0.001); 1.0 - smoothstep(-0.5 * aa, 0.5 * aa, d)`)
 for a crisp 1-device-pixel corner ramp at any scale factor. The card's outer hairline border scales
 with `Window.window.devicePixelRatio` via `Math.max(1, Math.floor(dpr + 0.25)) / dpr`.
 

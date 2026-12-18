@@ -29,7 +29,7 @@ sources) plus `org.kde.plasma.core` (Dialog), Kirigami (theme colours, icons) an
 | `packages/kwin/switcher/org.plasmafusion.switcher/metadata.json` | KPackage metadata (KWin/WindowSwitcher) |
 | `.../contents/ui/main.qml` | `KWin.TabBoxSwitcher`: filter state (tabs), selection handling, card window, dim window |
 | `.../contents/ui/WindowCard.qml` | one window: preview (cover-fit, rounded, DPR-snapped `metrics.hairline` border), icon, app name, title, ring, close button (`Canvas` glyph repaints on DPR changes; hover, and in touch mode on the selected card) |
-| `.../contents/ui/shaders/thumbnail.frag` (+ compiled `thumbnail.frag.qsb`) | rounds the corners of a preview's layer with `fwidth(d)` derivative anti-aliasing (`smoothstep(0.5 * aa, -0.5 * aa, d)`) for a crisp 1 device-px ramp at any DPR |
+| `.../contents/ui/shaders/thumbnail.frag` (+ compiled `thumbnail.frag.qsb`) | rounds the corners of a preview's layer with `fwidth(d)` derivative anti-aliasing (`1.0 - smoothstep(-0.5 * aa, 0.5 * aa, d)`) for a crisp 1 device-px ramp at any DPR |
 | `.../contents/ui/Hint.qml`, `Kbd.qml` | hint bar items and key caps |
 | `.../contents/ui/FusionPalette.qml` | board colours, dark/light |
 | `packages/kwin/scripts/plasmafusion-snap/metadata.json` | KPackage metadata (KWin/Script, declarativescript, config KCM) |
