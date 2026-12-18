@@ -1,0 +1,972 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Offscreen Qt QML test suite for org.plasmafusion.dragshelf on a private D-Bus session bus.
+
+Covers:
+- Exec.qml on Plasma's executable DataSource: serial-tagged concurrent identical runs,
+  12 s configurable watchdog firing on a hung helper and discarding late replies, and
+  category-only logging (org.plasmafusion.dragshelf).
+- ShelfPocket.qml (PlasmaCore.Dialog): CriticalNotification / Floating / NoBackground /
+  no transientParent, focusWanted flag switching with fit() geometry recovery, pocketEdge
+  placement (right/left/center), KWin 6.8.4 SeatInterface DnD survival (deferred hide while
+  containsDrag is true until exited + settle timer, cancel on re-enter), orphaned-drop guard,
+  and self-drop rejection while dragging out.
+- ShelfContent.qml: Drag.Automatic single-item and Drag All handles carrying RFC 2483
+  \\r\\n-terminated text/uri-list, autoClearOnDragOut behavior, plain-text (Text.PlainText)
+  rendering of markup in filenames/submenus/actions/KDE Connect device names, and action signals.
+- ConfigGeneral.qml against contents/config/main.xml KConfigXT schema parity.
+- main.qml end-to-end against a fake plasma-fusion-dragshelf helper and private D-Bus
+  org.freedesktop.FileManager1 + org.kde.klipper mocks: zero unsolicited helper calls while
+  empty/closed or empty/open, hoverActivateTimer pocket open without stealing focus, orphaned
+  chip drop ignored, inspect + list-actions + send-targets lifecycle, ShowItems, Copy Paths,
+  Create ZIP staging the archive, run-action, send-kdeconnect, send-localsend, and Clear All.
+
+Usage:
+  QT_QPA_PLATFORM=offscreen dbus-run-session -- \\
+      python3 packages/plasmoids/org.plasmafusion.dragshelf/tests/dragshelf_qml_test.py [STAGE_DIR]
+"""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import xml.etree.ElementTree as ET
+
+os.environ.setdefault("QT_QUICK_BACKEND", "software")
+
+from PySide6.QtCore import (  # noqa: E402
+    QCoreApplication,
+    QEvent,
+    QLoggingCategory,
+    QObject,
+    QSize,
+    Qt,
+    QUrl,
+    Slot,
+    qInstallMessageHandler,
+)
+from PySide6.QtGui import QGuiApplication, QIcon  # noqa: E402
+from PySide6.QtQml import QQmlApplicationEngine, QQmlComponent, QQmlEngine  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+PACKAGE_SRC = Path(__file__).resolve().parents[1]
+PACKAGE_REL = ".local/share/plasma/plasmoids/org.plasmafusion.dragshelf"
+
+checks = 0
+failed = 0
+
+
+def check(ok, what):
+    global checks, failed
+    checks += 1
+    if not ok:
+        failed += 1
+    print(("PASS " if ok else "FAIL ") + what, flush=True)
+
+
+def wait_for(predicate, message, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        QTest.qWait(20)
+        if predicate():
+            return True
+    check(False, message)
+    return False
+
+
+def js_val(obj, prop):
+    val = obj.property(prop)
+    return val.toVariant() if hasattr(val, "toVariant") else val
+
+
+def subst(text, args):
+    for i, a in enumerate(args):
+        text = text.replace("%" + str(i + 1), str(a))
+    return text
+
+
+class I18n(QObject):
+    """KLocalizedContext stand-in for offscreen QML tests."""
+
+    @Slot(str, result=str)
+    def i18n(self, text):
+        return text
+
+    @Slot(str, str, result=str)
+    @Slot(str, str, "QVariant", result=str)
+    @Slot(str, str, "QVariant", "QVariant", result=str)
+    def i18nc(self, context, text, *args):
+        return subst(text, args)
+
+    @Slot(str, str, str, int, result=str)
+    def i18ncp(self, context, singular, plural, n):
+        return subst(singular if n == 1 else plural, [n])
+
+
+DBUS_MOCK_SCRIPT = """
+import json
+import sys
+import dbus
+import dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+loop = GLib.MainLoop()
+
+def emit(kind, payload):
+    print(json.dumps({"kind": kind, "payload": payload}), flush=True)
+
+class FileManager(dbus.service.Object):
+    @dbus.service.method("org.freedesktop.FileManager1", in_signature="ass", out_signature="")
+    def ShowItems(self, uris, startup_id):
+        emit("show_items", {"uris": [str(u) for u in uris], "startupId": str(startup_id)})
+
+class Klipper(dbus.service.Object):
+    @dbus.service.method("org.kde.klipper.klipper", in_signature="s", out_signature="")
+    def setClipboardContents(self, text):
+        emit("clipboard", {"text": str(text)})
+
+fm_name = dbus.service.BusName("org.freedesktop.FileManager1", bus)
+FileManager(fm_name, "/org/freedesktop/FileManager1")
+kl_name = dbus.service.BusName("org.kde.klipper", bus)
+Klipper(kl_name, "/klipper")
+emit("ready", {})
+loop.run()
+"""
+
+
+class FakeDBusServices:
+    """Hosts org.freedesktop.FileManager1 and org.kde.klipper on the private session bus."""
+
+    def __init__(self):
+        self.events = []
+        self.proc = subprocess.Popen(
+            [sys.executable, "-c", DBUS_MOCK_SCRIPT],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+        threading.Thread(target=self._reader, daemon=True).start()
+
+    def _reader(self):
+        for line in self.proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                self.events.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+
+    def wait_ready(self):
+        return wait_for(lambda: any(e["kind"] == "ready" for e in self.events), "private D-Bus mock services started")
+
+    def of_kind(self, kind):
+        return [e["payload"] for e in self.events if e["kind"] == kind]
+
+    def stop(self):
+        self.proc.terminate()
+        try:
+            self.proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait(timeout=2)
+
+
+FAKE_HELPER_SCRIPT = """#!/usr/bin/python3
+import json
+import os
+import pathlib
+import sys
+
+log_path = pathlib.Path(os.environ["PF_DRAGSHELF_TEST_LOG"])
+with log_path.open("a", encoding="utf-8") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+
+argv = sys.argv[1:]
+if not argv:
+    print(json.dumps({"status": "error", "code": "bad_args"}))
+    sys.exit(2)
+
+cmd = argv[0]
+if cmd == "inspect":
+    paths = argv[2:] if len(argv) >= 2 and argv[1] == "--" else argv[1:]
+    items = []
+    for raw in paths:
+        p = raw[len("file://"):] if raw.startswith("file://") else raw
+        name = os.path.basename(p.rstrip("/")) or "item"
+        mime = "image/png" if name.endswith(".png") else "text/plain"
+        icon = "image-png" if name.endswith(".png") else "text-plain"
+        items.append({
+            "path": p,
+            "url": "file://" + p,
+            "name": name,
+            "mime": mime,
+            "icon": icon,
+            "size": 2048,
+            "isDir": False,
+        })
+    print(json.dumps({"status": "ok", "items": items, "skipped": []}))
+elif cmd == "list-actions":
+    print(json.dumps({
+        "status": "ok",
+        "actions": [
+            {"menuFile": "ark.desktop", "actionId": "extract", "name": "Extract Here", "icon": "archive-extract", "submenu": ""},
+            {"menuFile": "img.desktop", "actionId": "rot90", "name": "Rotate 90", "icon": "object-rotate-right", "submenu": "Images"},
+        ],
+    }))
+elif cmd == "send-targets":
+    print(json.dumps({
+        "status": "ok",
+        "kdeConnectRunning": True,
+        "kdeConnectDevices": [{"id": "dev-pixel9", "name": "Pixel 9"}],
+        "localsendAvailable": True,
+    }))
+elif cmd == "builtin" and len(argv) >= 2 and argv[1] == "zip":
+    print(json.dumps({
+        "status": "ok",
+        "archive": {
+            "path": "/tmp/staged-bundle.zip",
+            "url": "file:///tmp/staged-bundle.zip",
+            "name": "staged-bundle.zip",
+            "size": 4096,
+            "entries": 2,
+        },
+    }))
+elif cmd in ("run-action", "send-kdeconnect", "send-localsend"):
+    print(json.dumps({"status": "ok"}))
+else:
+    print(json.dumps({"status": "error", "code": "unknown"}))
+    sys.exit(2)
+"""
+
+
+def stage_package(stage_arg):
+    """Return (pkg_dir, temp_stage_to_cleanup_or_None)."""
+    if stage_arg:
+        base = Path(stage_arg).resolve()
+        candidate = base / PACKAGE_REL
+        if (candidate / "contents/ui/main.qml").is_file():
+            return candidate, None
+        if (base / "contents/ui/main.qml").is_file():
+            return base, None
+        raise SystemExit(f"no staged dragshelf package found under {base}")
+    tmp = Path(tempfile.mkdtemp(prefix="pf-dragshelf-stage-"))
+    dest = tmp / PACKAGE_REL
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(PACKAGE_SRC / "metadata.json", dest / "metadata.json")
+    shutil.copytree(PACKAGE_SRC / "contents", dest / "contents")
+    subprocess.run(
+        ["bash", str(REPO_ROOT / "tools/build-lib/shared-qml.sh"), "install", str(PACKAGE_SRC), str(dest / "contents/ui")],
+        check=True,
+    )
+    return dest, tmp
+
+
+EXEC_HARNESS = b"""
+import QtQuick
+Item {
+    property var done: []
+    property var answers: []
+    property int watchdogMs: 12000
+    Exec {
+        id: exec
+        watchdogTimeoutMs: parent.watchdogMs
+        onFinished: (command, code, out) => done = done.concat([command + "|" + code + "|" + out.trim()])
+    }
+    function runTwice(cmd: string): void {
+        exec.run(cmd, (code, out) => answers = answers.concat(["first:" + code + ":" + out.trim()]));
+        exec.run(cmd, (code, out) => answers = answers.concat(["second:" + code + ":" + out.trim()]));
+    }
+    function runOnce(cmd: string): void {
+        exec.run(cmd, (code, out) => answers = answers.concat(["once:" + code + ":" + out.trim()]));
+    }
+}
+"""
+
+POCKET_HARNESS = """
+import QtQuick
+import QtQuick.Window
+Window {
+    id: harness
+    width: 200
+    height: 60
+    visible: true
+
+    property rect area: Qt.rect(0, 32, 1440, 868)
+    property string edge: "right"
+    property var items: []
+    property var dropped: []
+    readonly property var pocketWindow: pocket
+
+    FusionMetrics { id: m; area: harness.area }
+
+    ShelfPocket {
+        id: pocket
+        metrics: m
+        dark: true
+        availableArea: harness.area
+        pocketEdge: harness.edge
+        items: harness.items
+        settleDelayMs: 90
+        focusDelayMs: 60
+        onFilesDropped: uris => harness.dropped = harness.dropped.concat(uris)
+    }
+
+    function openPocket(withFocus: bool): void { pocket.open(withFocus); }
+    function closePocket(): void { pocket.requestClose(); }
+    function dragEnter(hasUrls: bool): bool { return pocket.handleDragEnter(hasUrls); }
+    function dragLeave(): void { pocket.handleDragLeave(); }
+    function dropFiles(urls: var): bool { return pocket.handleDrop(urls); }
+    function setDraggingOut(v: bool): void { pocket.content.draggingOut = v; }
+    function state(): string {
+        return JSON.stringify({
+            visible: pocket.visible,
+            actuallyOpen: pocket.actuallyOpen,
+            containsDrag: pocket.containsDrag,
+            hideDeferred: pocket.hideDeferred,
+            focusWanted: pocket.focusWanted,
+            flags: Number(pocket.flags),
+            noFocusFlag: Number(Qt.WindowDoesNotAcceptFocus),
+            type: Number(pocket.type),
+            criticalType: Number(PlasmaCore.Dialog.CriticalNotification),
+            location: Number(pocket.location),
+            floatingLoc: Number(PlasmaCore.Types.Floating),
+            transient: pocket.transientParent !== null,
+            x: pocket.x,
+            y: pocket.y,
+            frameW: pocket.mainItem.width,
+            targetW: pocket.targetWidth,
+            dropped: harness.dropped
+        });
+    }
+}
+"""
+
+CONTENT_HARNESS = """
+import QtQuick
+import QtQuick.Window
+Window {
+    id: win
+    width: 440
+    height: 680
+    visible: true
+
+    property bool autoClear: false
+    property var events: []
+    property var items: [
+        {
+            path: "/tmp/<b>evil</b>.png",
+            url: "file:///tmp/%3Cb%3Eevil%3C/b%3E.png",
+            name: "<b>evil</b>.png",
+            mime: "image/png",
+            icon: "image-png",
+            size: 2048,
+            isDir: false
+        },
+        {
+            path: "/tmp/notes.txt",
+            url: "file:///tmp/notes.txt",
+            name: "notes.txt",
+            mime: "text/plain",
+            icon: "text-plain",
+            size: 512,
+            isDir: false
+        }
+    ]
+    property var actions: [
+        { menuFile: "img.desktop", actionId: "rot", name: "<i>Rotate</i>", icon: "object-rotate-right", submenu: "<b>Sub</b>" }
+    ]
+    property var sendTargets: ({
+        kdeConnectRunning: true,
+        kdeConnectDevices: [{ id: "dev1", name: "<u>Phone</u>" }],
+        localsendAvailable: true
+    })
+
+    FusionMetrics { id: m }
+    Motion { id: mot }
+
+    ShelfContent {
+        id: shelf
+        x: 12
+        y: 12
+        metrics: m
+        motion: mot
+        dark: true
+        items: win.items
+        actions: win.actions
+        sendTargets: win.sendTargets
+        autoClearOnDragOut: win.autoClear
+
+        onRevealRequested: urls => win.events = win.events.concat([["reveal", urls]])
+        onCopyPathsRequested: paths => win.events = win.events.concat([["copy", paths]])
+        onCreateZipRequested: paths => win.events = win.events.concat([["zip", paths]])
+        onServiceActionRequested: (m, a, paths) => win.events = win.events.concat([["action", m, a, paths]])
+        onSendKdeConnectRequested: (d, n, paths) => win.events = win.events.concat([["kdeconnect", d, n, paths]])
+        onSendLocalSendRequested: paths => win.events = win.events.concat([["localsend", paths]])
+        onRemoveItemRequested: p => win.events = win.events.concat([["remove", p]])
+        onRemoveItemsRequested: ps => win.events = win.events.concat([["removeItems", ps]])
+        onDragOutCompleted: (ps, act) => win.events = win.events.concat([["dragOut", ps, act]])
+        onClearAllRequested: win.events = win.events.concat([["clearAll"]])
+    }
+
+    TextMetrics { id: measure }
+
+    function findAll(item, pred, out) {
+        if (pred(item)) out.push(item);
+        for (const child of item.children) findAll(child, pred, out);
+        return out;
+    }
+
+    function plainTextReport(): string {
+        const out = [];
+        const texts = findAll(shelf, i => i instanceof Text && i.text.indexOf("<") >= 0, []);
+        for (const t of texts) {
+            measure.font = t.font;
+            measure.text = t.text;
+            out.push({
+                text: t.text,
+                isPlainFormat: t.textFormat === Text.PlainText,
+                widthMatch: Math.abs(t.implicitWidth - measure.advanceWidth) <= 2
+            });
+        }
+        return JSON.stringify(out);
+    }
+
+    function dragHandlesReport(): string {
+        const dragAll = findAll(shelf, i => i.objectName === "dragAllHandle", [])[0];
+        const rows = findAll(shelf, i => i.objectName === "stagedFileRow", []);
+        return JSON.stringify({
+            dragAllType: dragAll ? dragAll.Drag.dragType : -1,
+            autoType: Drag.Automatic,
+            dragAllActions: dragAll ? Number(dragAll.Drag.supportedActions) : -1,
+            expectedActions: Number(Qt.CopyAction | Qt.MoveAction),
+            dragAllMime: dragAll && dragAll.Drag.mimeData ? dragAll.Drag.mimeData["text/uri-list"] : "",
+            row0Type: rows.length > 0 ? rows[0].Drag.dragType : -1,
+            row0Mime: rows.length > 0 && rows[0].Drag.mimeData ? rows[0].Drag.mimeData["text/uri-list"] : ""
+        });
+    }
+
+    function simulateDragFinish(paths: var, action: int): void {
+        shelf.finishDragOut(paths, action);
+    }
+
+    function triggerButton(objName: string): bool {
+        const hit = findAll(shelf, i => i.objectName === objName && i.visible, [])[0];
+        if (!hit || typeof hit.clicked !== "function") return false;
+        hit.clicked();
+        return true;
+    }
+
+    function getEvents(): string {
+        return JSON.stringify(win.events);
+    }
+    function resetEvents(): void {
+        win.events = [];
+    }
+}
+"""
+
+
+def test_exec(ui_dir, i18n):
+    messages = []
+
+    def handler(mode, ctx, text):
+        messages.append((mode, ctx.category, text))
+
+    prev = qInstallMessageHandler(handler)
+    QLoggingCategory.setFilterRules("org.plasmafusion.dragshelf.debug=true")
+    try:
+        engine = QQmlEngine()
+        engine.rootContext().setContextObject(i18n)
+        comp = QQmlComponent(engine)
+        comp.setData(EXEC_HARNESS, QUrl.fromLocalFile(str(ui_dir / "ExecHarness.qml")))
+        item = comp.create()
+        check(item is not None, "Exec.qml harness loads (%s)" % "; ".join(e.toString() for e in comp.errors()))
+        if item is None:
+            return
+
+        # Concurrent identical commands run twice with serial tagging.
+        cmd = "sh -c 'sleep 0.15; echo ok'"
+        item.runTwice(cmd)
+        wait_for(lambda: len(js_val(item, "done") or []) >= 2, "concurrent identical commands complete")
+        check(js_val(item, "done") == [cmd + "|0|ok", cmd + "|0|ok"], "serial-tagged identical runs both deliver output")
+        check(sorted(js_val(item, "answers") or []) == ["first:0:ok", "second:0:ok"], "each caller receives its own handler reply")
+
+        # Watchdog fires on hung helper and discards late reply.
+        item.setProperty("watchdogMs", 120)
+        item.setProperty("answers", [])
+        item.setProperty("done", [])
+        slow = "sh -c 'sleep 0.35; echo late-output'"
+        item.runOnce(slow)
+        wait_for(lambda: len(js_val(item, "done") or []) >= 1, "watchdog fires on stalled command")
+        done = js_val(item, "done") or []
+        check(len(done) == 1 and "|-1|" in done[0] and '"timeout"' in done[0],
+              f"watchdog reports exitCode -1 and timeout payload ({done})")
+        QTest.qWait(350)
+        check(len(js_val(item, "answers") or []) == 1,
+              f"late reply after watchdog timeout is discarded ({js_val(item, 'answers')})")
+        check(any(m[1] == "org.plasmafusion.dragshelf" and "timed out" in m[2] for m in messages),
+              "watchdog timeout logs strictly through org.plasmafusion.dragshelf LoggingCategory")
+
+        item.deleteLater()
+        QCoreApplication.sendPostedEvents(item, QEvent.DeferredDelete)
+    finally:
+        QLoggingCategory.setFilterRules("")
+        qInstallMessageHandler(prev)
+
+
+def test_pocket(ui_dir, i18n):
+    harness_path = ui_dir / "PocketHarness.qml"
+    harness_path.write_text("import org.kde.plasma.core as PlasmaCore\n" + POCKET_HARNESS, encoding="utf-8")
+    try:
+        eng = QQmlApplicationEngine()
+        eng.rootContext().setContextObject(i18n)
+        eng.load(QUrl.fromLocalFile(str(harness_path)))
+        check(bool(eng.rootObjects()), "ShelfPocket.qml harness loads")
+        if not eng.rootObjects():
+            return
+        h = eng.rootObjects()[0]
+
+        def st():
+            return json.loads(h.state())
+
+        QTest.qWait(80)
+        s0 = st()
+        check(not s0["visible"] and not s0["actuallyOpen"], "ShelfPocket starts hidden")
+        check(s0["type"] == s0["criticalType"] and s0["location"] == s0["floatingLoc"] and not s0["transient"],
+              f"ShelfPocket uses CriticalNotification + Floating + no transientParent ({s0})")
+
+        # Open without focus (drag-hover / openOnDrop): WindowDoesNotAcceptFocus stays set.
+        h.openPocket(False)
+        QTest.qWait(150)
+        s1 = st()
+        check(s1["visible"] and s1["actuallyOpen"] and not s1["focusWanted"] and (s1["flags"] & s1["noFocusFlag"]) != 0,
+              f"open(false) shows pocket with Qt.WindowDoesNotAcceptFocus ({s1})")
+        check(s1["x"] > 900, f"right edge anchors near right side of 1440px screen (x={s1['x']})")
+
+        # Left and center edge positioning.
+        h.setProperty("edge", "left")
+        QTest.qWait(80)
+        check(st()["x"] < 40, f"left edge anchors near left edge (x={st()['x']})")
+        h.setProperty("edge", "center")
+        QTest.qWait(80)
+        sc = st()
+        check(abs(sc["x"] + sc["frameW"] / 2 - 720) <= 2, f"center edge centers pocket on screen ({sc['x']}, w={sc['frameW']})")
+        h.setProperty("edge", "right")
+        QTest.qWait(80)
+
+        # Open with focus + external resize geometry recovery via fit().
+        h.openPocket(True)
+        wait_for(lambda: st()["focusWanted"], "open(true) grants focus after delay")
+        sf = st()
+        check((sf["flags"] & sf["noFocusFlag"]) == 0, f"focusWanted=true clears WindowDoesNotAcceptFocus (flags={sf['flags']})")
+        pw = h.property("pocketWindow")
+        pw.resize(QSize(90, 40))
+        QTest.qWait(80)
+        h.openPocket(True)
+        QTest.qWait(120)
+        sr = st()
+        check(abs(sr["frameW"] - sr["targetW"]) <= 1, f"fit() recovers frame width after external resize ({sr})")
+
+        # Protocol-defensive orphaned-drop guard: drop without prior enter is ignored.
+        check(h.dropFiles(["file:///tmp/orphan.txt"]) is False and st()["dropped"] == [],
+              "orphaned drop before dragEnter is ignored without emitting filesDropped")
+
+        # KWin 6.8.4 SeatInterface DnD Survival: close requested during drag MUST defer hiding!
+        check(h.dragEnter(True) is True, "dragEnter(true) accepted on pocket")
+        check(st()["containsDrag"] is True, "containsDrag is true while hovering")
+        h.closePocket()
+        QTest.qWait(100)
+        sd = st()
+        check(sd["visible"] is True and sd["actuallyOpen"] is True and sd["hideDeferred"] is True,
+              f"close requested during drag defers hide and keeps visible=true ({sd})")
+
+        # Drag leaves -> settle timer fires -> pocket hides cleanly (and stale drop after leave is ignored!).
+        h.dragLeave()
+        check(h.dropFiles(["file:///tmp/stale-after-leave.txt"]) is False and st()["dropped"] == [],
+              "stale drop arriving after dragLeave (stock KWin pre-#62 quirk) is ignored")
+        wait_for(lambda: not st()["actuallyOpen"] and not st()["visible"], "pocket hides after settle timer expires")
+
+        # Re-entering drag before settle timer expires cancels deferred hide.
+        h.openPocket(False)
+        QTest.qWait(50)
+        h.dragEnter(True)
+        h.closePocket()
+        h.dragLeave()
+        QTest.qWait(20)
+        h.dragEnter(True)
+        QTest.qWait(150)
+        check(st()["actuallyOpen"] is True and st()["visible"] is True and st()["hideDeferred"] is False,
+              "drag re-entering before settle timer cancels deferred hide")
+
+        # Valid drop emits filesDropped.
+        check(h.dropFiles(["file:///tmp/real.txt"]) is True and st()["dropped"] == ["file:///tmp/real.txt"],
+              f"valid drop after dragEnter emits filesDropped ({st()['dropped']})")
+
+        # Self-drop rejection while draggingOut is true.
+        h.setDraggingOut(True)
+        check(h.dragEnter(True) is False, "pocket rejects self-drop while draggingOut is true")
+        h.setDraggingOut(False)
+
+        h.closePocket()
+        h.deleteLater()
+        QCoreApplication.sendPostedEvents(h, QEvent.DeferredDelete)
+    finally:
+        harness_path.unlink(missing_ok=True)
+
+
+def test_content(ui_dir, i18n):
+    harness_path = ui_dir / "ContentHarness.qml"
+    harness_path.write_text(CONTENT_HARNESS, encoding="utf-8")
+    try:
+        eng = QQmlApplicationEngine()
+        eng.rootContext().setContextObject(i18n)
+        eng.load(QUrl.fromLocalFile(str(harness_path)))
+        check(bool(eng.rootObjects()), "ShelfContent.qml harness loads")
+        if not eng.rootObjects():
+            return
+        h = eng.rootObjects()[0]
+        QTest.qWait(120)
+
+        # PlainText rendering check for markup payloads in filename, submenu, action, KDE Connect device.
+        report = json.loads(h.plainTextReport())
+        found_texts = sorted(r["text"] for r in report)
+        expected_texts = sorted(["<b>evil</b>.png", "<b>Sub</b>", "<i>Rotate</i>", "<u>Phone</u>"])
+        check(found_texts == expected_texts, f"all markup strings rendered on screen ({found_texts})")
+        check(all(r["isPlainFormat"] and r["widthMatch"] for r in report),
+              f"all external strings render as Text.PlainText without markup parsing ({report})")
+
+        # Outgoing Wayland Drag.Automatic MIME data (RFC 2483 CRLF-terminated).
+        drag = json.loads(h.dragHandlesReport())
+        check(drag["dragAllType"] == drag["autoType"] and drag["dragAllActions"] == drag["expectedActions"],
+              f"Drag All handle uses Drag.Automatic with CopyAction | MoveAction ({drag})")
+        check(drag["dragAllMime"] == "file:///tmp/%3Cb%3Eevil%3C/b%3E.png\r\nfile:///tmp/notes.txt\r\n",
+              f"Drag All MIME data is RFC 2483 CRLF-terminated text/uri-list ({drag['dragAllMime']!r})")
+        check(drag["row0Type"] == drag["autoType"] and drag["row0Mime"] == "file:///tmp/%3Cb%3Eevil%3C/b%3E.png\r\n",
+              f"Single-row drag handle carries RFC 2483 text/uri-list ({drag['row0Mime']!r})")
+
+        # autoClearOnDragOut behavior.
+        h.resetEvents()
+        h.setProperty("autoClear", False)
+        h.simulateDragFinish(["/tmp/notes.txt"], Qt.CopyAction.value)
+        evs = json.loads(h.getEvents())
+        check(len(evs) == 1 and evs[0][0] == "dragOut", f"autoClear=false does not remove items on drag-out ({evs})")
+
+        h.resetEvents()
+        h.setProperty("autoClear", True)
+        h.simulateDragFinish(["/tmp/notes.txt"], Qt.IgnoreAction.value)
+        check(json.loads(h.getEvents()) == [], "Qt.IgnoreAction never clears staged items")
+
+        h.simulateDragFinish(["/tmp/notes.txt"], Qt.CopyAction.value)
+        evs = json.loads(h.getEvents())
+        check([e[0] for e in evs] == ["dragOut", "removeItems"] and evs[1][1] == ["/tmp/notes.txt"],
+              f"autoClear=true removes dragged paths on non-Ignore drop ({evs})")
+
+        # Action buttons emit their signals cleanly.
+        h.resetEvents()
+        for btn_name in ("revealAllButton", "copyPathsButton", "createZipButton", "serviceActionButton",
+                         "kdeConnectDeviceButton", "localSendButton", "removeItemButton", "clearAllButton"):
+            check(h.triggerButton(btn_name) is True, f"button {btn_name} is clickable")
+        kinds = [e[0] for e in json.loads(h.getEvents())]
+        check(kinds == ["reveal", "copy", "zip", "action", "kdeconnect", "localsend", "remove", "clearAll"],
+              f"every ShelfContent button emitted its expected signal ({kinds})")
+
+        h.deleteLater()
+        QCoreApplication.sendPostedEvents(h, QEvent.DeferredDelete)
+    finally:
+        harness_path.unlink(missing_ok=True)
+
+
+def test_config(pkg_dir, i18n):
+    kcfg_ns = "{http://www.kde.org/standards/kcfg/1.0}"
+    tree = ET.parse(pkg_dir / "contents/config/main.xml")
+    entries = {}
+    for entry in tree.getroot().iter(kcfg_ns + "entry"):
+        entries[entry.get("name")] = (entry.get("type"), entry.findtext(kcfg_ns + "default") or "")
+    check(
+        entries == {
+            "maxItems": ("Int", "32"),
+            "autoClearOnDragOut": ("Bool", "false"),
+            "openOnDrop": ("Bool", "true"),
+            "pocketEdge": ("String", "right"),
+        },
+        f"main.xml defines exact required keys and defaults ({entries})",
+    )
+
+    eng = QQmlEngine()
+    eng.rootContext().setContextObject(i18n)
+    comp = QQmlComponent(eng, QUrl.fromLocalFile(str(pkg_dir / "contents/ui/ConfigGeneral.qml")))
+    page = comp.create()
+    check(page is not None, "ConfigGeneral.qml loads cleanly (%s)" % "; ".join(e.toString() for e in comp.errors()))
+    if page is None:
+        return
+    for key in entries:
+        check(page.property("cfg_" + key) is not None and page.property("cfg_" + key + "Default") is not None,
+              f"ConfigGeneral declares cfg_{key} and cfg_{key}Default")
+    page.deleteLater()
+    QCoreApplication.sendPostedEvents(page, QEvent.DeferredDelete)
+
+
+def test_end_to_end(pkg_dir, i18n):
+    if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        raise SystemExit("dragshelf_qml_test.py requires a private session bus (dbus-run-session)")
+
+    dbus_mock = FakeDBusServices()
+    if not dbus_mock.wait_ready():
+        dbus_mock.stop()
+        return
+
+    old_home = os.environ.get("HOME")
+    old_log = os.environ.get("PF_DRAGSHELF_TEST_LOG")
+    with tempfile.TemporaryDirectory(prefix="pf-dragshelf-home-") as home_dir:
+        helper_dir = Path(home_dir) / ".local/libexec/plasma-fusion"
+        helper_dir.mkdir(parents=True, exist_ok=True)
+        helper_path = helper_dir / "plasma-fusion-dragshelf"
+        helper_path.write_text(FAKE_HELPER_SCRIPT, encoding="utf-8")
+        helper_path.chmod(0o755)
+        log_file = Path(home_dir) / "helper.log"
+        os.environ["HOME"] = home_dir
+        os.environ["PF_DRAGSHELF_TEST_LOG"] = str(log_file)
+
+        # Copy staged package into temp workspace with a lightweight org.kde.plasma.plasmoid stub
+        # so real main.qml (including Plasmoid.activated, compactRepresentation, ShelfPocket, Exec,
+        # and D-Bus calls) runs offscreen without a plasmashell C++ containment.
+        work_pkg = Path(home_dir) / "pkg"
+        shutil.copytree(pkg_dir, work_pkg)
+        main_qml_path = work_pkg / "contents/ui/main.qml"
+        main_src = main_qml_path.read_text(encoding="utf-8")
+        for attached_prop in ("backgroundHints", "status", "icon"):
+            main_src = main_src.replace(f"Plasmoid.{attached_prop}:", f"property var _stub_{attached_prop}:")
+        main_qml_path.write_text(main_src, encoding="utf-8")
+
+        stubs_dir = Path(home_dir) / "stubs"
+        plasmoid_mod = stubs_dir / "org/kde/plasma/plasmoid"
+        plasmoid_mod.mkdir(parents=True, exist_ok=True)
+        (plasmoid_mod / "qmldir").write_text(
+            "module org.kde.plasma.plasmoid\n"
+            "PlasmoidItem 1.0 PlasmoidItem.qml\n"
+            "singleton Plasmoid 1.0 Plasmoid.qml\n",
+            encoding="utf-8",
+        )
+        (plasmoid_mod / "PlasmoidItem.qml").write_text(
+            "import QtQuick\n"
+            "Item {\n"
+            "    property var preferredRepresentation\n"
+            "    property Component compactRepresentation\n"
+            "    property Component fullRepresentation\n"
+            "    property bool activationTogglesExpanded: false\n"
+            "    property string toolTipMainText: ''\n"
+            "    property string toolTipSubText: ''\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (plasmoid_mod / "Plasmoid.qml").write_text(
+            "pragma Singleton\n"
+            "import QtQuick\n"
+            "QtObject {\n"
+            "    property var containment: ({ availableScreenRect: Qt.rect(0, 32, 1440, 868) })\n"
+            "    property var configuration: ({\n"
+            "        maxItems: 32,\n"
+            "        autoClearOnDragOut: true,\n"
+            "        openOnDrop: true,\n"
+            "        pocketEdge: 'right'\n"
+            "    })\n"
+            "    signal activated()\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        harness_path = work_pkg / "contents/ui/MainHarness.qml"
+        harness_path.write_text(
+            "import QtQuick\n"
+            "import QtQuick.Window\n"
+            "import org.kde.plasma.plasmoid\n"
+            "Window {\n"
+            "    width: 300\n"
+            "    height: 40\n"
+            "    visible: true\n"
+            "    readonly property QtObject applet: appletItem\n"
+            "    readonly property QtObject pocketObj: appletItem.pocketDialog\n"
+            "    readonly property QtObject contentObj: appletItem.pocketDialog.content\n"
+            "    readonly property var chip: compactLoader.item ? compactLoader.item.children[0] : null\n"
+            "    MainApplet { id: appletItem }\n"
+            "    Loader {\n"
+            "        id: compactLoader\n"
+            "        anchors.centerIn: parent\n"
+            "        sourceComponent: appletItem.compactRepresentation\n"
+            "    }\n"
+            "    function triggerShortcut(): void { Plasmoid.activated(); }\n"
+            "    function chipHeight(): real { return chip ? chip.height : -1; }\n"
+            "    function expectedChipHeight(): real { return compactLoader.item ? compactLoader.item.chipHeight : -1; }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        shutil.copy2(main_qml_path, work_pkg / "contents/ui/MainApplet.qml")
+
+        def invocations():
+            if not log_file.exists():
+                return []
+            return [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+        try:
+            eng = QQmlApplicationEngine()
+            eng.addImportPath(str(stubs_dir))
+            eng.rootContext().setContextObject(i18n)
+            eng.load(QUrl.fromLocalFile(str(harness_path)))
+            check(bool(eng.rootObjects()), "main.qml end-to-end harness loads cleanly")
+            if not eng.rootObjects():
+                return
+            harness = eng.rootObjects()[0]
+            root = harness.property("applet")
+            root.setProperty("hoverActivateDelayMs", 80)
+            pocket = harness.property("pocketObj")
+            pocket.setProperty("settleDelayMs", 60)
+            pocket.setProperty("focusDelayMs", 40)
+
+            # 0. Top-bar compact chip matches livechips 22 px scaled pill height (FusionMetrics.px(22)).
+            QTest.qWait(80)
+            check(harness.chipHeight() == harness.expectedChipHeight() and harness.chipHeight() > 0,
+                  f"top-bar chip pill height matches FusionMetrics.px(22) (got {harness.chipHeight()})")
+
+            # 1. Zero unsolicited helper calls while empty & closed.
+            QTest.qWait(150)
+            check(invocations() == [], f"zero unsolicited helper calls when empty & closed ({invocations()})")
+
+            # 2. Widget shortcut (Plasmoid.activated) toggles pocket; zero helper calls when pocket opens empty.
+            harness.triggerShortcut()
+            QTest.qWait(150)
+            check(pocket.property("actuallyOpen") is True and invocations() == [],
+                  f"Plasmoid.activated opens pocket and invokes zero helpers when empty ({invocations()})")
+            harness.triggerShortcut()
+            QTest.qWait(120)
+            check(pocket.property("actuallyOpen") is False, "Plasmoid.activated closes pocket")
+
+            # 3. Hovering a drag over the top-bar chip opens ShelfPocket after hoverActivateTimer without stealing focus.
+            check(root.handleChipDragEnter(True) is True, "top-bar chip accepts URI drag")
+            wait_for(lambda: pocket.property("actuallyOpen") is True, "hoverActivateTimer opens pocket on drag hover")
+            check(pocket.property("focusWanted") is False, "hover-opened pocket does not steal focus")
+            root.handleChipDragLeave()
+            # Orphaned drop on chip after leave is safely ignored.
+            check(root.handleChipDrop(["file:///tmp/orphan-chip.txt"]) is False,
+                  "orphaned drop on top-bar chip is ignored")
+            check(invocations() == [], f"orphaned chip drop invokes zero helpers ({invocations()})")
+
+            # Close pocket so we also prove openOnDrop opens pocket and triggers list-actions + send-targets.
+            root.togglePocket(False)
+            wait_for(lambda: pocket.property("actuallyOpen") is False, "pocket closed before drop test")
+
+            # 4. Dropping a file on chip runs inspect -> stages item -> opens pocket -> runs list-actions & send-targets.
+            root.handleChipDragEnter(True)
+            check(root.handleChipDrop(["file:///tmp/demo.png"]) is True, "valid drop on chip accepted")
+            wait_for(
+                lambda: len(js_val(root, "stagedItems") or []) == 1
+                and pocket.property("actuallyOpen") is True
+                and len(js_val(root, "serviceActions") or []) == 2
+                and bool((js_val(root, "sendTargets") or {}).get("localsendAvailable")),
+                "drop stages item, opens pocket, and loads service actions + send targets",
+            )
+            calls = invocations()
+            check(["inspect", "--", "file:///tmp/demo.png"] in calls, f"inspect invoked with dropped URI ({calls})")
+            check(["list-actions", "--", "/tmp/demo.png"] in calls, f"list-actions invoked after pocket open ({calls})")
+            check(["send-targets"] in calls, f"send-targets invoked after pocket open ({calls})")
+
+            # 5. Reveal in Dolphin sends FileManager1.ShowItems on private D-Bus.
+            root.revealInDolphin(["file:///tmp/demo.png"])
+            wait_for(lambda: len(dbus_mock.of_kind("show_items")) == 1, "FileManager1.ShowItems delivered on D-Bus")
+            check(dbus_mock.of_kind("show_items")[0]["uris"] == ["file:///tmp/demo.png"],
+                  f"ShowItems received exact file URI ({dbus_mock.of_kind('show_items')})")
+
+            # 6. Copy Paths sends newline-joined paths to Klipper on private D-Bus.
+            root.copyPaths(["/tmp/demo.png"])
+            wait_for(lambda: len(dbus_mock.of_kind("clipboard")) == 1, "Klipper setClipboardContents delivered on D-Bus")
+            check(dbus_mock.of_kind("clipboard")[0]["text"] == "/tmp/demo.png",
+                  f"Copy Paths wrote exact path ({dbus_mock.of_kind('clipboard')})")
+
+            # 7. Create ZIP runs builtin zip and stages the returned archive on the shelf.
+            root.createZip(["/tmp/demo.png"])
+            wait_for(lambda: len(js_val(root, "stagedItems") or []) == 2, "Create ZIP stages returned archive")
+            staged_paths = [i["path"] for i in js_val(root, "stagedItems")]
+            check(staged_paths == ["/tmp/demo.png", "/tmp/staged-bundle.zip"],
+                  f"ZIP archive staged alongside existing item ({staged_paths})")
+
+            # 8. Service action, KDE Connect, and LocalSend invoke exact helper CLI commands.
+            root.runServiceAction("ark.desktop", "extract", ["/tmp/demo.png"])
+            wait_for(
+                lambda: ["run-action", "ark.desktop", "extract", "--", "/tmp/demo.png"] in invocations()
+                and not root.property("busy"),
+                "run-action command invoked and clears busy",
+            )
+            root.sendKdeConnect("dev-pixel9", "Pixel 9", ["/tmp/demo.png"])
+            wait_for(
+                lambda: ["send-kdeconnect", "dev-pixel9", "--", "/tmp/demo.png"] in invocations()
+                and not root.property("busy"),
+                "send-kdeconnect command invoked and clears busy",
+            )
+            root.sendLocalSend(["/tmp/demo.png"])
+            wait_for(
+                lambda: ["send-localsend", "--", "/tmp/demo.png"] in invocations()
+                and not root.property("busy"),
+                "send-localsend command invoked and clears busy",
+            )
+
+            # 9. autoClearOnDragOut removes dragged item from shelf on non-Ignore drop.
+            harness.property("contentObj").finishDragOut(["/tmp/demo.png"], Qt.CopyAction.value)
+            QTest.qWait(80)
+            after_drag = [i["path"] for i in js_val(root, "stagedItems")]
+            check(after_drag == ["/tmp/staged-bundle.zip"],
+                  f"autoClearOnDragOut removed dragged item and kept archive ({after_drag})")
+
+            # 10. Clear All empties shelf and resets metadata cleanly.
+            root.clearAll()
+            check(js_val(root, "stagedItems") == [] and js_val(root, "serviceActions") == [],
+                  "Clear All empties staged items and service actions")
+
+            harness.deleteLater()
+            QCoreApplication.sendPostedEvents(harness, QEvent.DeferredDelete)
+            del eng
+        finally:
+            if old_home is not None:
+                os.environ["HOME"] = old_home
+            if old_log is None:
+                os.environ.pop("PF_DRAGSHELF_TEST_LOG", None)
+            else:
+                os.environ["PF_DRAGSHELF_TEST_LOG"] = old_log
+            dbus_mock.stop()
+
+
+def main():
+    stage_arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    pkg_dir, tmp_stage = stage_package(stage_arg)
+    ui_dir = pkg_dir / "contents/ui"
+    try:
+        app = QGuiApplication(sys.argv[:1])
+        QIcon.setThemeSearchPaths(["/usr/share/icons"])
+        QIcon.setThemeName("breeze")
+        i18n = I18n()
+
+        test_exec(ui_dir, i18n)
+        test_pocket(ui_dir, i18n)
+        test_content(ui_dir, i18n)
+        test_config(pkg_dir, i18n)
+        test_end_to_end(pkg_dir, i18n)
+        del app
+    finally:
+        if tmp_stage is not None:
+            shutil.rmtree(tmp_stage, ignore_errors=True)
+
+    print(f"dragshelf_qml_test: {checks} checks, {failed} failed", flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
