@@ -39,10 +39,11 @@ NOMINAL = 32
 # multiple of 4 so the drawing keeps its pixel grid at every size (4 units = 3 px at size 24).
 MARGIN = 4
 CANVAS = NOMINAL + 2 * MARGIN
-# The board's sizes 24/32/48/64 plus 96 and 128 for GTK 3 on a scaled output (it asks for
-# size x ceil(scale): 24 at 4/3 -> 48, 48 at 2 -> 96, 64 at 2 -> 128). The cursor settings page
-# offers exactly these sizes (it lists the sizes found in cursors/left_ptr).
-XCURSOR_SIZES = [24, 32, 48, 64, 96, 128]
+# The board's sizes 24/32/48/64 plus fractional-scale intermediates (30/36/42/54/60/72 for
+# 1.25x, 1.5x and 1.75x outputs so XWayland and GTK 3 match Wayland's cursors_scalable SVGs
+# without jumping between 32 and 48) and 96/128 for 2x scaled outputs. The cursor settings page
+# lists the sizes found in cursors/left_ptr.
+XCURSOR_SIZES = [24, 30, 32, 36, 42, 48, 54, 60, 64, 72, 96, 128]
 
 # Board, "Sizes" panel (the pointers at their real sizes): drop-shadow(0 2px 3px rgba(0,0,0,.35)).
 # The shadow is designed for size 24, the size the themes are applied with: at 24 px the 32-unit
@@ -175,16 +176,13 @@ class Rasteriser:
 
 def image_px(size):
     """Xcursor image edge for a nominal size (the canvas plus its margin)."""
-    px = size * CANVAS / NOMINAL
-    if px != int(px):
-        raise SystemExit(f'cursor size {size} does not give a whole-pixel image')
-    return int(px)
+    return round(size * CANVAS / NOMINAL)
 
 
 def xcursor_hotspot(value, size):
-    # The pixel that contains the design hotspot (board units, 0..32) at this nominal size.
+    # The pixel that contains the design hotspot (board units, 0..32) inside the rendered image.
     px = image_px(size)
-    return min(px - 1, max(0, int(math.floor((value + MARGIN) * size / NOMINAL + 1e-6))))
+    return min(px - 1, max(0, int(math.floor((value + MARGIN) * px / CANVAS + 1e-6))))
 
 
 def write_theme(out_dir, name, raster, sizes):
