@@ -46,19 +46,48 @@ QColor darker(const QColor &c, qreal amount)
     return QColor::fromRgbF(c.redF() * (1 - amount), c.greenF() * (1 - amount), c.blueF() * (1 - amount), c.alphaF());
 }
 
-// Glyph strokes: 1.8 units of the 24 grid (Windows.dc.html svg.i), centred on a device pixel so a
-// one-pixel stroke (the minimize dash) lands on one pixel row, as in the board raster.
+qreal paintScale(const QPainter *painter, const Decoration *deco)
+{
+    if (painter && painter->device()) {
+        const qreal dpr = painter->device()->devicePixelRatioF();
+        if (dpr > 0) {
+            return dpr;
+        }
+    }
+    if (deco) {
+        const qreal dpx = deco->devicePixel();
+        if (dpx > 0) {
+            return 1.0 / dpx;
+        }
+    }
+    return 1.0;
+}
+
+qreal hairlineForScale(qreal scale)
+{
+    return scale > 0 ? std::max(1.0, std::floor(scale + 0.25)) / scale : 1.0;
+}
+
+// Glyph strokes: 1.8 units of the 24 grid (Windows.dc.html svg.i). Snap stroke thickness to whole
+// device pixels and align the glyph centre to a pixel centre (N + 0.5) for odd-dpx strokes or an
+// integer pixel boundary (N) for even-dpx strokes so horizontal/vertical dashes stay crisp at every DPR.
 void paintGlyph(QPainter *painter, Glyph glyph, const QPointF &center, qreal size, qreal strokeUnits, const QColor &color, qreal scale)
 {
     if (glyph == Glyph::None || color.alpha() == 0) {
         return;
     }
-    const QPointF c((std::floor(center.x() * scale) + 0.5) / scale, (std::floor(center.y() * scale) + 0.5) / scale);
+    const qreal safeScale = scale > 0 ? scale : 1.0;
+    const qreal rawStroke = strokeUnits * size / 24.0;
+    const int strokeDpx = std::max(1, int(std::lround(rawStroke * safeScale)));
+    const qreal strokeWidth = qreal(strokeDpx) / safeScale;
+    const QPointF c = (strokeDpx % 2 != 0)
+        ? QPointF((std::floor(center.x() * safeScale) + 0.5) / safeScale, (std::floor(center.y() * safeScale) + 0.5) / safeScale)
+        : QPointF(std::round(center.x() * safeScale) / safeScale, std::round(center.y() * safeScale) / safeScale);
     QTransform t;
     t.translate(c.x() - size / 2, c.y() - size / 2);
     t.scale(size / 24.0, size / 24.0);
     const QPainterPath path = t.map(glyphPath(glyph));
-    QPen pen(color, strokeUnits * size / 24.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    QPen pen(color, strokeWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     painter->setPen(pen);
     painter->setBrush(Qt::NoBrush);
     painter->drawPath(path);
@@ -336,7 +365,7 @@ void Button::paintIcon(QPainter *painter) const
         icon = QIcon::fromTheme(QStringLiteral("application-x-executable"));
     }
     QRectF rect = m_visual.isEmpty() ? QRectF(geometry().center() - QPointF(13, 13), QSizeF(26, 26)) : m_visual;
-    const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
+    const qreal dpr = paintScale(painter, deco);
     // Snap the icon to device pixels so it is not resampled.
     rect =
         QRectF(std::round(rect.x() * dpr) / dpr, std::round(rect.y() * dpr) / dpr, std::round(rect.width() * dpr) / dpr, std::round(rect.height() * dpr) / dpr);
@@ -426,18 +455,20 @@ void Button::paintCircle(QPainter *painter) const
         painter->setBrush(grad);
     }
     painter->drawEllipse(circle);
-    const qreal dpx = deco->devicePixel();
+    const qreal dpr = paintScale(painter, deco);
+    const qreal dpx = 1.0 / dpr;
+    const qreal glintWidth = qFuzzyCompare(dpx, deco->devicePixel()) ? m.hairline : hairlineForScale(dpr);
     if (glintAlpha > 0.001) {
         QColor glint = Qt::white;
         glint.setAlphaF(glintAlpha);
-        paintCircleCrescent(painter, circle, dpx, glint);
+        paintCircleCrescent(painter, circle, glintWidth, glint);
     }
     if (pressShadowAlpha > 0.001) {
         QColor shadow(0, 0, 0);
         shadow.setAlphaF(pressShadowAlpha);
         paintCircleCrescent(painter, circle, 2.0 * dpx, shadow);
     }
-    paintGlyph(painter, glyph(), circle.center(), m.glyph * circle.width() / m.circle, 1.8, glyphColor, 1.0 / dpx);
+    paintGlyph(painter, glyph(), circle.center(), m.glyph * circle.width() / m.circle, 1.8, glyphColor, dpr);
 }
 
 void Button::paintDot(QPainter *painter) const
@@ -486,7 +517,7 @@ void Button::paintDot(QPainter *painter) const
         painter->setBrush(grad);
     }
     painter->drawEllipse(dot);
-    paintGlyph(painter, glyph(), dot.center(), m.dotGlyph * dot.width() / m.dot, 2.4, glyphColor, 1.0 / deco->devicePixel());
+    paintGlyph(painter, glyph(), dot.center(), m.dotGlyph * dot.width() / m.dot, 2.4, glyphColor, paintScale(painter, deco));
 }
 
 } // namespace PlasmaFusion

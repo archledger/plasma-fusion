@@ -247,6 +247,15 @@ public:
     {
         return st->scale;
     }
+    void setScale(qreal s)
+    {
+        if (qFuzzyCompare(st->scale, s)) {
+            return;
+        }
+        st->scale = s;
+        Q_EMIT window()->nextScaleChanged();
+        Q_EMIT window()->scaleChanged();
+    }
     void requestShowToolTip(const QString &text) override
     {
         st->toolTip = text;
@@ -705,15 +714,17 @@ exactDualShadow(int w, int h, const QRectF &grown, qreal radius, qreal sigma1, q
     return res;
 }
 
-ShadowCheck checkShadowAt2x(const QImage &plugin,
-                            const QMarginsF &pad,
-                            qreal opacityAmbient,
-                            qreal blurAmbient,
-                            qreal dyAmbient,
-                            qreal opacityContact,
-                            qreal blurContact,
-                            qreal dyContact,
-                            const QString &prefix)
+ShadowCheck checkShadowAtScale(const QImage &plugin,
+                               const QMarginsF &pad,
+                               qreal k,
+                               qreal opacityAmbient,
+                               qreal blurAmbient,
+                               qreal dyAmbient,
+                               qreal opacityContact,
+                               qreal blurContact,
+                               qreal dyContact,
+                               const QString &prefix,
+                               bool saveSheet)
 {
     // Geometry of the plugin's image (shadow.cpp): frame at (pad.left(), pad.top(), boxW, boxH),
     // shape = frame grown by the 1 px outline (outer radius 14), composited from ambient + contact.
@@ -742,28 +753,30 @@ ShadowCheck checkShadowAt2x(const QImage &plugin,
             }
         }
     }
-    const qreal k = 2;
-    const int W = int(w * k), H = int(h * k);
-    const QRectF grown2(grown.x() * k, grown.y() * k, grown.width() * k, grown.height() * k);
-    const std::vector<float> ref2 =
-        exactDualShadow(W, H, grown2, radius * k, sigma1 * k, dyAmbient * k, opacityAmbient, sigma2 * k, dyContact * k, opacityContact);
+    const int W = int(std::lround(w * k)), H = int(std::lround(h * k));
+    const QRectF grownK(grown.x() * k, grown.y() * k, grown.width() * k, grown.height() * k);
+    const std::vector<float> refK =
+        exactDualShadow(W, H, grownK, radius * k, sigma1 * k, dyAmbient * k, opacityAmbient, sigma2 * k, dyContact * k, opacityContact);
     r.upscale = 0;
     r.total = 0;
     // evidence: the bottom-left corner at 200 %, 2x zoom: KWin's sampling of the plugin image,
     // the exact 2x Gaussian, and their difference x 50
     const QRect crop(0, int((frame.bottom() - 60) * k), int((ext + 80) * k), int((h - frame.bottom() + 60) * k));
-    QImage sheet(crop.width() * 3, crop.height(), QImage::Format_RGB32);
-    sheet.fill(Qt::white);
+    QImage sheet;
+    if (saveSheet) {
+        sheet = QImage(crop.width() * 3, crop.height(), QImage::Format_RGB32);
+        sheet.fill(Qt::white);
+    }
     for (int Y = 0; Y < H; ++Y) {
         for (int X = 0; X < W; ++X) {
             const bool outside = !insideRoundedRect((X + 0.5) / k, (Y + 0.5) / k, grown, radius);
-            const float exact = ref2[size_t(Y) * W + X];
+            const float exact = refK[size_t(Y) * W + X];
             const float kwin = sampleLinear(pluginAlpha, w, h, X, Y, k);
             if (outside) {
                 r.upscale = std::max(r.upscale, qreal(std::abs(sampleLinear(ref1, w, h, X, Y, k) - exact)));
                 r.total = std::max(r.total, qreal(std::abs(kwin - exact)));
             }
-            if (crop.contains(X, Y)) {
+            if (saveSheet && crop.contains(X, Y)) {
                 const int cx = X - crop.x(), cy = Y - crop.y();
                 auto grey = [](float a) {
                     const int v = std::clamp(int(std::lround(255 * (1 - a))), 0, 255);
@@ -775,7 +788,9 @@ ShadowCheck checkShadowAt2x(const QImage &plugin,
             }
         }
     }
-    sheet.scaled(sheet.size() * 2, Qt::IgnoreAspectRatio, Qt::FastTransformation).save(prefix + QStringLiteral("-shadow-200pct-corner-2x.png"));
+    if (saveSheet) {
+        sheet.scaled(sheet.size() * 2, Qt::IgnoreAspectRatio, Qt::FastTransformation).save(prefix + QStringLiteral("-shadow-200pct-corner-2x.png"));
+    }
     return r;
 }
 
@@ -3251,28 +3266,178 @@ int main(int argc, char **argv)
         wait(5);
     }
 
-    // The shadow on a 200 % screen. KWin 6.7.5 draws a decoration shadow image at one image pixel
-    // per logical pixel (Shadow::elementSize, GL_LINEAR nine-patch; no device-pixel-ratio path), so
-    // at 200 % it samples the 1x image. Compare that with an exact Gaussian rendered at 2x.
+    // HiDPI pixel precision: Minimize glyph crispness at 1.5x (1 dpx), 1.75x (2 dpx), 2.0x (2 dpx),
+    // painter-DPR awareness (1.0x window painted onto a 2.0x device), and 2.0x button glint matching hairline.
     {
         writeConfig(QStringLiteral("RightGlyphs"), -1, true);
         wait(5);
-        auto in = h.create(base(1));
+
+        auto checkMinimizeDash = [&](qreal windowScale, qreal paintDpr, int expectedRows, const QString &label) {
+            auto in = h.create(base(windowScale));
+            if (!in.deco) {
+                return;
+            }
+            const QImage img = h.paintTitle(in.deco, paintDpr);
+            const QPointF minC = h.buttonCenter(in.deco, DecorationButtonType::Minimize);
+            const int x = int(std::round(minC.x() * paintDpr));
+            const int cy = int(std::round(minC.y() * paintDpr));
+            const QColor bg = img.pixelColor(x, cy - int(std::round(5.0 * paintDpr)));
+            auto diff = [&](const QColor &c) {
+                return std::abs(c.red() - bg.red()) + std::abs(c.green() - bg.green()) + std::abs(c.blue() - bg.blue());
+            };
+            int activeRows = 0;
+            int peakDiff = 0;
+            int partialRows = 0;
+            const int span = int(std::ceil(4.0 * paintDpr));
+            for (int y = cy - span; y <= cy + span; ++y) {
+                peakDiff = std::max(peakDiff, diff(img.pixelColor(x, y)));
+            }
+            QStringList profile;
+            for (int y = cy - span; y <= cy + span; ++y) {
+                const int d = diff(img.pixelColor(x, y));
+                if (d > 12) {
+                    ++activeRows;
+                    if (d < peakDiff * 7 / 10) {
+                        ++partialRows;
+                    }
+                    profile << QStringLiteral("%1:%2").arg(y).arg(d);
+                }
+            }
+            h.check(peakDiff > 80 && activeRows == expectedRows && partialRows == 0,
+                    QStringLiteral("%1: minimize dash expected %2 crisp dpx rows (got active=%3 partial=%4 peak=%5 [%6])")
+                        .arg(label)
+                        .arg(expectedRows)
+                        .arg(activeRows)
+                        .arg(partialRows)
+                        .arg(peakDiff)
+                        .arg(profile.join(QLatin1Char(' '))));
+            h.destroy(in);
+        };
+
+        checkMinimizeDash(1.5, 1.5, 1, QStringLiteral("1.5x minimize glyph"));
+        checkMinimizeDash(1.75, 1.75, 2, QStringLiteral("1.75x minimize glyph"));
+        checkMinimizeDash(2.0, 2.0, 2, QStringLiteral("2.0x minimize glyph"));
+        checkMinimizeDash(1.0, 2.0, 2, QStringLiteral("1.0x window painted onto 2.0x device"));
+        checkMinimizeDash(1.0, 1.5, 1, QStringLiteral("1.0x window painted onto 1.5x device"));
+        checkMinimizeDash(2.0, 1.5, 1, QStringLiteral("2.0x window painted onto 1.5x device"));
+
+        // Close button top glint thickness must match hairline at 1.75x and 2.0x (2 dpx),
+        // and button visual rects must snap to integer dpx diameters (42 dpx at 1.5x, 49 dpx at 1.75x, 56 dpx at 2.0x).
+        for (const qreal s : {1.5, 1.75, 2.0}) {
+            auto inS = h.create(base(s));
+            if (!inS.deco) {
+                continue;
+            }
+            const QImage img = h.paintTitle(inS.deco, s);
+            const QPointF closeC = h.buttonCenter(inS.deco, DecorationButtonType::Close);
+            const int x = int(std::round(closeC.x() * s));
+            int topRow = -1;
+            int botRow = -1;
+            for (int y = 0; y < img.height(); ++y) {
+                const QColor c = img.pixelColor(x, y);
+                if (c.red() > c.blue() + 80) {
+                    if (topRow < 0) {
+                        topRow = y;
+                    }
+                    botRow = y;
+                }
+            }
+            const int expectedSpan = int(std::lround(28.0 * s));
+            const int gotSpan = (topRow >= 0 && botRow >= topRow) ? (botRow - topRow + 1) : 0;
+            h.check(std::abs(gotSpan - expectedSpan) <= 1,
+                    QStringLiteral("%1x close button visual height snapped to dpx grid (got %2 dpx, expected %3)")
+                        .arg(s, 0, 'f', 2)
+                        .arg(gotSpan)
+                        .arg(expectedSpan));
+            if (s >= 1.75 && topRow >= 0 && topRow + 4 < img.height()) {
+                const auto lum = [](const QColor &c) {
+                    return c.red() + c.green() + c.blue();
+                };
+                const int l0 = lum(img.pixelColor(x, topRow));
+                const int l1 = lum(img.pixelColor(x, topRow + 1));
+                const int l2 = lum(img.pixelColor(x, topRow + 2));
+                const int l3 = lum(img.pixelColor(x, topRow + 3));
+                // With 2 dpx hairline glint (22% white), row topRow+1 is glinted and clearly brighter than interior topRow+2.
+                h.check(l1 > l2 + 30 && std::abs(l2 - l3) <= 10,
+                        QStringLiteral("%1x close button top glint spans 2 dpx hairline (lum rows %2..%3: %4, %5, %6, %7)")
+                            .arg(s, 0, 'f', 2)
+                            .arg(topRow)
+                            .arg(topRow + 3)
+                            .arg(l0)
+                            .arg(l1)
+                            .arg(l2)
+                            .arg(l3));
+            }
+            h.destroy(inS);
+        }
+    }
+
+    // HiDPI shadows at 150 %, 175 %, and 200 % plus live scale-transition consistency.
+    // KDecoration3 / KWin 6.7.5–6.8.4 draw a decoration shadow image at one image pixel per logical
+    // pixel (DecorationShadow::topRightGeometry() uses raw QImage::width()/height() and
+    // KWin::Shadow::elementSize() returns it verbatim as logical size with GL_LINEAR nine-patch
+    // sampling; no devicePixelRatio path exists). Verify the 1x image contract stays invariant across
+    // live scale transitions (1.0 -> 1.5 -> 1.75 -> 2.0) and matches an exact Gaussian at every scale.
+    {
+        writeConfig(QStringLiteral("RightGlyphs"), -1, true);
+        wait(5);
+        auto in = h.create(base(1.0));
         if (in.deco && in.deco->shadow()) {
             const bool dark = in.window->palette().color(QPalette::Window).lightness() < 128;
             const qreal opacityAmbient = dark ? 0.48 : 0.15;
             const qreal opacityContact = dark ? 0.34 : 0.09;
-            const QImage plugin = in.deco->shadow()->shadow();
-            const QMarginsF pad = in.deco->shadow()->padding();
-            const ShadowCheck result = checkShadowAt2x(plugin, pad, opacityAmbient, 46, 20, opacityContact, 11, 4, h.outDir + QStringLiteral("/") + h.name);
-            h.check(result.upscale < 0.004,
-                    QStringLiteral("200 %: upscaling alone (exact 1x shadow sampled like KWin vs exact 2x) differs by at most %1 alpha (%2/255)")
-                        .arg(result.upscale, 0, 'f', 4)
-                        .arg(result.upscale * 255, 0, 'f', 2));
-            h.check(result.total < 0.02,
-                    QStringLiteral("200 %: the plugin's shadow as KWin draws it vs an exact 2x Gaussian: at most %1 alpha (at 1x: %2)")
-                        .arg(result.total, 0, 'f', 4)
-                        .arg(result.at1x, 0, 'f', 4));
+            const QImage basePlugin = in.deco->shadow()->shadow();
+            const QMarginsF basePad = in.deco->shadow()->padding();
+            for (const qreal s : {1.5, 1.75, 2.0}) {
+                in.window->setScale(s);
+                const auto sh = in.deco->shadow();
+                h.check(bool(sh), QStringLiteral("%1x scale transition keeps active shadow").arg(s, 0, 'f', 2));
+                if (!sh) {
+                    continue;
+                }
+                const QImage plugin = sh->shadow();
+                const QMarginsF pad = sh->padding();
+                const QRectF inner = sh->innerShadowRect();
+                h.check(qFuzzyCompare(plugin.devicePixelRatio(), 1.0) && inner.left() >= pad.left() && inner.top() >= pad.top()
+                            && inner.right() <= plugin.width() - pad.right() && inner.bottom() <= plugin.height() - pad.bottom() && inner.width() >= 1.0
+                            && inner.height() >= 1.0,
+                        QStringLiteral("%1x DecorationShadow honors 1x KWin 9-patch contract (dpr=%2 img=%3x%4 inner=%5,%6 %7x%8 pad=%9,%10)")
+                            .arg(s, 0, 'f', 2)
+                            .arg(plugin.devicePixelRatio())
+                            .arg(plugin.width())
+                            .arg(plugin.height())
+                            .arg(inner.x())
+                            .arg(inner.y())
+                            .arg(inner.width())
+                            .arg(inner.height())
+                            .arg(pad.left())
+                            .arg(pad.top()));
+                const int extraOutlinePx = std::max(0, int(std::ceil(in.deco->borderOutline().thickness())) - 1);
+                h.check(plugin.width() == basePlugin.width() + 4 * extraOutlinePx && plugin.height() == basePlugin.height() + 4 * extraOutlinePx
+                            && qFuzzyCompare(pad.left(), basePad.left() + extraOutlinePx) && qFuzzyCompare(pad.top(), basePad.top() + extraOutlinePx),
+                        QStringLiteral("%1x scale transition updates shadow padding consistently with outline thickness (size=%2x%3 pad=%4,%5 extra=%6)")
+                            .arg(s, 0, 'f', 2)
+                            .arg(plugin.width())
+                            .arg(plugin.height())
+                            .arg(pad.left())
+                            .arg(pad.top())
+                            .arg(extraOutlinePx));
+                const bool is2x = qFuzzyCompare(s, 2.0);
+                const ShadowCheck result =
+                    checkShadowAtScale(plugin, pad, s, opacityAmbient, 46, 20, opacityContact, 11, 4, h.outDir + QStringLiteral("/") + h.name, is2x);
+                h.check(result.upscale < 0.004,
+                        QStringLiteral("%1 %: upscaling alone (exact 1x shadow sampled like KWin vs exact %2x) differs by at most %3 alpha (%4/255)")
+                            .arg(int(std::lround(s * 100)))
+                            .arg(s, 0, 'f', 2)
+                            .arg(result.upscale, 0, 'f', 4)
+                            .arg(result.upscale * 255, 0, 'f', 2));
+                h.check(result.total < 0.02,
+                        QStringLiteral("%1 %: the plugin's shadow as KWin draws it vs an exact %2x Gaussian: at most %3 alpha (at 1x: %4)")
+                            .arg(int(std::lround(s * 100)))
+                            .arg(s, 0, 'f', 2)
+                            .arg(result.total, 0, 'f', 4)
+                            .arg(result.at1x, 0, 'f', 4));
+            }
             h.destroy(in);
         }
     }
