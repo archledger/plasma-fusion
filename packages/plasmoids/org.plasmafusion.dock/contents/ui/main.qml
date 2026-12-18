@@ -58,6 +58,10 @@ PlasmoidItem {
     FusionAccent {
         id: tint
     }
+    FusionMetrics {
+        id: uiMetrics
+        tablet: tabletState.tablet
+    }
 
     // ---- Board metrics (logical px, Main.dc.html <nav aria-label="Dock">, DockSize.dc.html; TABLET 4.4) ----
     readonly property bool tablet: tabletState.tablet
@@ -2421,12 +2425,12 @@ PlasmoidItem {
 
         Rectangle {
             // along the row in its slot; across, centred on the tiles
-            readonly property real along: root.rest.sep1 + (root.sepSlot - 1) / 2
+            readonly property real along: root.rest.sep1 + (root.sepSlot - uiMetrics.hairline) / 2
             readonly property real fromEdge: root.bottomPad + (root.tile - root.sepLength) / 2
             x: root.edge === "left" ? fromEdge : root.edge === "right" ? row0.width - fromEdge - root.sepLength : along
             y: root.vertical ? along : row0.height - fromEdge - root.sepLength
-            width: root.vertical ? root.sepLength : 1
-            height: root.vertical ? 1 : root.sepLength
+            width: root.vertical ? root.sepLength : uiMetrics.hairline
+            height: root.vertical ? uiMetrics.hairline : root.sepLength
             transform: Translate {
                 x: root.vertical ? 0 : (root.mag.fixed.sep1 ?? 0)
                 y: root.vertical ? (root.mag.fixed.sep1 ?? 0) : 0
@@ -2501,12 +2505,12 @@ PlasmoidItem {
 
         Rectangle {
             // along the row in its slot; across, centred on the tiles
-            readonly property real along: root.rest.sep2 + (root.sepSlot - 1) / 2
+            readonly property real along: root.rest.sep2 + (root.sepSlot - uiMetrics.hairline) / 2
             readonly property real fromEdge: root.bottomPad + (root.tile - root.sepLength) / 2
             x: root.edge === "left" ? fromEdge : root.edge === "right" ? row0.width - fromEdge - root.sepLength : along
             y: root.vertical ? along : row0.height - fromEdge - root.sepLength
-            width: root.vertical ? root.sepLength : 1
-            height: root.vertical ? 1 : root.sepLength
+            width: root.vertical ? root.sepLength : uiMetrics.hairline
+            height: root.vertical ? uiMetrics.hairline : root.sepLength
             transform: Translate {
                 x: root.vertical ? 0 : (root.mag.fixed.sep2 ?? 0)
                 y: root.vertical ? (root.mag.fixed.sep2 ?? 0) : 0

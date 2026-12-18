@@ -369,7 +369,7 @@ ColumnLayout {
         implicitHeight: masterRow.implicitHeight + page.metrics.px(20)
         radius: page.metrics.px(12)
         color: page.active ? page.pal.activeCard : page.pal.overlay(0.06)
-        border.width: 1
+        border.width: page.metrics.hairline
         border.color: page.active ? page.pal.alpha(page.pal.accent, 0.35) : page.pal.borderSubtle
 
         Behavior on color {
@@ -427,7 +427,7 @@ ColumnLayout {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
+            Layout.preferredHeight: page.metrics.hairline
             color: page.pal.overlay(0.08)
         }
 
@@ -447,7 +447,7 @@ ColumnLayout {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
+            Layout.preferredHeight: page.metrics.hairline
             color: page.pal.overlay(0.08)
         }
 
@@ -467,7 +467,7 @@ ColumnLayout {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
+            Layout.preferredHeight: page.metrics.hairline
             color: page.pal.overlay(0.08)
         }
 
@@ -487,7 +487,7 @@ ColumnLayout {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
+            Layout.preferredHeight: page.metrics.hairline
             color: page.pal.overlay(0.08)
         }
 
@@ -509,7 +509,7 @@ ColumnLayout {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
+            Layout.preferredHeight: page.metrics.hairline
             color: page.pal.overlay(0.08)
         }
 
@@ -638,7 +638,7 @@ ColumnLayout {
 
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 1
+        Layout.preferredHeight: page.metrics.hairline
         color: page.pal.overlay(0.08)
     }
 

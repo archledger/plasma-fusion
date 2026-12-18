@@ -862,7 +862,7 @@ Item {
         background: Rectangle {
             radius: height / 2
             color: pill.accent ? (pill.down ? "#2559b8" : "#2f6fe0") : (pill.down ? Qt.rgba(12 / 255, 15 / 255, 28 / 255, 0.85) : Qt.rgba(12 / 255, 15 / 255, 28 / 255, 0.7))
-            border.width: pill.accent ? 0 : 1
+            border.width: pill.accent ? 0 : home.metrics.hairline
             border.color: Qt.rgba(1, 1, 1, 0.25)
         }
     }
@@ -1031,7 +1031,7 @@ Item {
                         height: 26
                         radius: 13
                         color: tile.pinnedPage ? "#3a4157" : "#2f6fe0"
-                        border.width: 1
+                        border.width: home.metrics.hairline
                         border.color: Qt.rgba(1, 1, 1, 0.5)
                         Rectangle {
                             anchors.centerIn: parent

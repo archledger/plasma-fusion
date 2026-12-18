@@ -75,7 +75,7 @@ T.AbstractButton {
             width: parent.width
             height: button.drawnHeight
             radius: button.radius
-            border.width: (button.primary || button.destructive || button.fill.a <= 0.01) ? 0 : 1
+            border.width: (button.primary || button.destructive || button.fill.a <= 0.01) ? 0 : button.metrics.hairline
             border.color: button.pal.borderSubtle
             gradient: Gradient {
                 GradientStop {

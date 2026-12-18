@@ -189,7 +189,7 @@ ColumnLayout {
         Layout.minimumWidth: 0
         implicitHeight: killSwitchColumn.implicitHeight + page.metrics.px(20)
         radius: 12
-        border.width: 1
+        border.width: page.metrics.hairline
         border.color: page.killSwitchActive
             ? page.pal.alpha(page.pal.danger, 0.45)
             : (page.killSwitchPartial ? page.pal.alpha(page.pal.warning, 0.4) : page.pal.borderSubtle)
@@ -273,7 +273,7 @@ ColumnLayout {
 
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 1
+                Layout.preferredHeight: page.metrics.hairline
                 color: page.pal.overlay(0.08)
             }
 
@@ -366,7 +366,7 @@ ColumnLayout {
         Layout.minimumWidth: 0
         implicitHeight: micColumn.implicitHeight + page.metrics.px(20)
         radius: 12
-        border.width: 1
+        border.width: page.metrics.hairline
         border.color: page.pal.borderSubtle
         gradient: Gradient {
             GradientStop { position: 0.0; color: page.pal.cardSurfaceTop }
@@ -505,7 +505,7 @@ ColumnLayout {
         Layout.minimumWidth: 0
         implicitHeight: cameraColumn.implicitHeight + page.metrics.px(20)
         radius: 12
-        border.width: 1
+        border.width: page.metrics.hairline
         border.color: page.pal.borderSubtle
         gradient: Gradient {
             GradientStop { position: 0.0; color: page.pal.cardSurfaceTop }
@@ -632,7 +632,7 @@ ColumnLayout {
                 visible: cameraPreviewLoader.active
                 radius: 10
                 color: "#0b0e18"
-                border.width: 1
+                border.width: page.metrics.hairline
                 border.color: page.pal.borderSubtle
                 clip: true
 
@@ -715,7 +715,7 @@ ColumnLayout {
 
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 1
+        Layout.preferredHeight: page.metrics.hairline
         color: page.pal.overlay(0.08)
     }
 

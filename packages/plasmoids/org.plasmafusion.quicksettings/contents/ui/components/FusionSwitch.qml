@@ -10,6 +10,13 @@ T.Switch {
     id: control
 
     required property FusionPalette pal
+    // Window-DPR hairline, matching FusionMetrics.
+    readonly property real hairline: {
+        const w = Window.window;
+        const r = w && w.devicePixelRatio > 0 ? w.devicePixelRatio : Screen.devicePixelRatio;
+        const d = r > 0 ? r : 1;
+        return Math.max(1, Math.floor(d + 0.25)) / d;
+    }
 
     readonly property real trackWidth: pal.touch ? 48 : 40
     readonly property real trackHeight: pal.touch ? 28 : 22
@@ -34,7 +41,7 @@ T.Switch {
         width: control.trackWidth
         height: control.trackHeight
         radius: height / 2
-        border.width: control.checked ? 0 : 1
+        border.width: control.checked ? 0 : control.hairline
         border.color: control.pal.borderSubtle
         gradient: Gradient {
             GradientStop {

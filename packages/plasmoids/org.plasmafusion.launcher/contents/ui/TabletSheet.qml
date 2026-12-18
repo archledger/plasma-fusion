@@ -228,7 +228,7 @@ FocusScope {
             // The field inside is the accessible control; the pill only forwards a tap to it.
             Accessible.ignored: true
             color: sheet.pal.tint(0.10)
-            border.width: 1
+            border.width: sheet.metrics.hairline
             border.color: search.activeFocus ? sheet.pal.fieldBorder : sheet.pal.tint(0.14)
 
             Glyph {

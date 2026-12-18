@@ -148,7 +148,7 @@ Item {
             anchors.fill: parent
             radius: tile.radius
             // Edit mode: an edge marks every tile as one that can be moved.
-            border.width: tile.editing ? 1 : (tile.checked ? 0 : 1)
+            border.width: tile.editing ? tile.metrics.hairline : (tile.checked ? 0 : tile.metrics.hairline)
             border.color: tile.editing ? tile.pal.overlay(tile.lifted ? 0.4 : 0.22) : tile.pal.borderSubtle
             gradient: Gradient {
                 GradientStop {

@@ -17,6 +17,13 @@ T.AbstractButton {
     property string glyph
     property bool danger: false
     property real size: 38
+    // Window-DPR hairline, matching FusionMetrics.
+    readonly property real hairline: {
+        const w = Window.window;
+        const r = w && w.devicePixelRatio > 0 ? w.devicePixelRatio : Screen.devicePixelRatio;
+        const d = r > 0 ? r : 1;
+        return Math.max(1, Math.floor(d + 0.25)) / d;
+    }
 
     implicitWidth: size
     implicitHeight: size
@@ -37,7 +44,7 @@ T.AbstractButton {
         radius: button.size / 2
         antialiasing: true
         opacity: button.enabled ? 1 : 0.45
-        border.width: !button.danger && !button.pal.dark ? 1 : 0
+        border.width: !button.danger && !button.pal.dark ? button.hairline : 0
         border.color: button.pal.roundBorder
         scale: button.down ? 0.94 : 1
         Behavior on scale {

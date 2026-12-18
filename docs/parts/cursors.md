@@ -35,7 +35,7 @@ Both are installed per user in `~/.local/share/icons/`. Each theme holds
 
 Build dependencies: python3 and PySide6 (`python3-pyside6`, for QtSvg, the renderer KWin itself
 uses). No network, no xcursorgen, no kcursorgen. The output is byte-for-byte reproducible
-(checked by the test). Size: 14 MB per theme (13 MB Xcursor, 0.8 MB SVG).
+(checked by the test). Size: 18 MB per theme (17 MB Xcursor, 0.8 MB SVG).
 
 ## Design values used
 
@@ -64,10 +64,14 @@ uses). No network, no xcursorgen, no kcursorgen. The output is byte-for-byte rep
   wait and 25,25 for the progress badge, 800 ms loop, one loop = 120 degrees because the dots
   are three-fold symmetric) plus two in-betweens per key frame: 12 frames, 10 degrees apart,
   delays 67/67/66 ms = 800 ms. Frames 1, 4, 7 and 10 are the board's key frames.
-- Xcursor sizes: 24, 32, 48, 64 (board) + 96, 128 (GTK 3 on a scaled output asks for
-  size x ceil(scale): 24 at 4/3 -> 48, 48 at 2x -> 96, 64 at 2x -> 128). The settings page offers
-  exactly these six sizes. Hotspot per size = the pixel containing the scaled hotspot
-  (`floor((h + 4) * size / 32)`).
+- Xcursor sizes: 24, 30, 32, 36, 42, 48, 54, 60, 64, 72, 96, 128 — the board's 24/32/48/64 plus
+  fractional-scale intermediates (30, 36, 42, 54, 60, 72 for 1.25x, 1.5x and 1.75x outputs so
+  XWayland and GTK 3 match Wayland's `cursors_scalable/` SVGs without jumping between 32 and 48)
+  and 96/128 for 2x scaled outputs. The settings page lists the sizes found in `cursors/left_ptr`.
+  Each Xcursor image edge is `round(size * 40 / 32)` (exact 1.25x on multiples of 4, rounded to
+  the nearest pixel on half-integer intermediates such as 30 -> 38, 42 -> 52, 54 -> 68). Hotspot
+  per size = the pixel containing the scaled hotspot inside the rendered image
+  (`floor((h + 4) * image_px / 40)`).
 
 ### Drawings (37) and aliases
 

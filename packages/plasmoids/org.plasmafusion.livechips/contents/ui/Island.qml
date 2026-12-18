@@ -324,7 +324,7 @@ PlasmaCore.Dialog {
             height: island.targetHeight
             radius: island.targetRadius
             color: "#000000"
-            border.width: island.dark ? 1 : 0
+            border.width: island.dark ? island.metrics.hairline : 0
             border.color: island.keyLine
             clip: true
             Behavior on width {
@@ -448,7 +448,7 @@ PlasmaCore.Dialog {
             height: island.compactHeight
             radius: height / 2
             color: "#000000"
-            border.width: island.dark ? 1 : 0
+            border.width: island.dark ? island.metrics.hairline : 0
             border.color: island.keyLine
             visible: island.bubbleShown
 

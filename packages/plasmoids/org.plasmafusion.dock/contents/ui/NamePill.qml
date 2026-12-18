@@ -68,7 +68,7 @@ PlasmaCore.Dialog {
             anchors.fill: parent
             radius: parent.radius
             color: "transparent"
-            border.width: 1
+            border.width: m.hairline
             border.color: pill.pal.tipBorder
             antialiasing: true
         }
@@ -77,7 +77,7 @@ PlasmaCore.Dialog {
             objectName: "namePillRim"
             anchors.fill: parent
             radius: parent.radius
-            inset: 1
+            inset: m.hairline
             color: pill.pal.tipRim
         }
 

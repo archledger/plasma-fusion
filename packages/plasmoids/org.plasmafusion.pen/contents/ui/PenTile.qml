@@ -72,7 +72,7 @@ T.AbstractButton {
 
     background: Rectangle {
         radius: tile.metrics.px(16)
-        border.width: !tile.primary && !tile.tint.dark ? 1 : 0
+        border.width: !tile.primary && !tile.tint.dark ? tile.metrics.hairline : 0
         border.color: Qt.rgba(20 / 255, 24 / 255, 39 / 255, 0.09)
         opacity: tile.primary && tile.down ? 0.88 : 1
         scale: tile.down ? 0.95 : 1

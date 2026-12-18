@@ -238,7 +238,7 @@ PlasmaCore.Dialog {
             radius: 16
             color: pocket.dark ? Qt.rgba(22 / 255, 27 / 255, 44 / 255, 0.94)
                                : Qt.rgba(246 / 255, 248 / 255, 253 / 255, 0.96)
-            border.width: pocket.containsDrag ? 1.5 : 1
+            border.width: pocket.containsDrag ? 1.5 : pocket.metrics.hairline
             border.color: pocket.containsDrag
                 ? pocketAccent.accent
                 : (pocket.dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(20 / 255, 24 / 255, 39 / 255, 0.12))

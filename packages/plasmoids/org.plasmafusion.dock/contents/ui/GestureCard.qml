@@ -29,7 +29,14 @@ PlasmaCore.Dialog {
     visible: screenGeometry.width > 0
 
     mainItem: FocusScope {
-        width: 420 - card.margins.left - card.margins.right
+        FusionMetrics {
+            id: m
+            area: card.screenGeometry.width > 0 ? card.screenGeometry : Qt.rect(0, 0, 1440, 900)
+        }
+        readonly property real maxWidth: card.screenGeometry.width > 0
+            ? Math.max(1, card.screenGeometry.width - m.px(32))
+            : m.px(420)
+        width: Math.max(1, Math.min(m.px(420), maxWidth) - card.margins.left - card.margins.right)
         height: content.implicitHeight
         focus: true
         Keys.onEscapePressed: card.dismissed()

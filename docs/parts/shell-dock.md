@@ -379,7 +379,8 @@ Work package DOCK-2 of the one-pass plan (TABLET 4.4 and 5, BACKLOG M3, GAPS G17
   The settings module's home indicator switch (dock config `homeIndicator`, now declared and read; it
   had no effect before) hides the pill; the strip stays. Private sessions st2/st3: tablet 836 px,
   laptop back to 866, strip a `Dock` window, pill on/off.
-- **First tablet use** (`GestureCard.qml`, TABLET 5): a centred card with the three gestures and a 44 px
+- **First tablet use** (`GestureCard.qml`, TABLET 5): a centred card (`FusionMetrics.px(420)` wide,
+  clamped to the screen bounds) with the three gestures and a 44 px
   "Got it"; dismissing it writes `plasmafusionrc [Tablet] GestureCardShown=true` (read once at start).
   TABLET2 (2026-10-01): five rows for today's gestures (swipe up = home, pause halfway = app
   switcher; a short swipe shows the dock over an app; along the bottom edge = previous app; pull down

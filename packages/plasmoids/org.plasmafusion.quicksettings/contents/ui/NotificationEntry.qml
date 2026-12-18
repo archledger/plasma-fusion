@@ -180,7 +180,7 @@ ColumnLayout {
                 radius: 14
                 color: row.surface
                 opacity: 0.8 - 0.25 * index
-                border.width: 1
+                border.width: row.metrics.hairline
                 border.color: row.edge
                 z: -1 - index
             }

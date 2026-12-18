@@ -36,7 +36,7 @@ T.AbstractButton {
         width: chip.drawnWidth
         height: chip.drawnHeight
         radius: chip.drawnHeight / 2
-        border.width: chip.selected ? 0 : 1
+        border.width: chip.selected ? 0 : chip.metrics.hairline
         border.color: chip.pal.chipBorder
         antialiasing: true
         scale: chip.down ? 0.95 : 1

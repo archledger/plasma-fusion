@@ -17,6 +17,7 @@ import ctypes
 import filecmp
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -29,8 +30,10 @@ GEN = os.path.join(os.path.dirname(HERE), 'gen_cursors.py')
 sys.path.insert(0, os.path.dirname(HERE))
 import gen_cursors  # noqa: E402
 import shapes  # noqa: E402
+import xcursor  # noqa: E402
 
 THEMES = sorted(shapes.THEMES)
+EXPECTED_SIZES = [24, 30, 32, 36, 42, 48, 54, 60, 64, 72, 96, 128]
 
 
 def tree_digest(root):
@@ -100,6 +103,17 @@ def main():
                     fails.append(f'{t}/{n}: animation loop is not 800 ms')
         print(f'svg: {nsvg} documents parsed (aliases included)')
 
+        if gen_cursors.XCURSOR_SIZES != EXPECTED_SIZES:
+            fails.append(f'XCURSOR_SIZES {gen_cursors.XCURSOR_SIZES}, expected {EXPECTED_SIZES}')
+
+        # Verify every Xcursor binary carries all 12 nominal sizes (including fractional scales).
+        for t in THEMES:
+            for shape in sorted(shapes.SHAPES):
+                raw = open(os.path.join(a, t, 'cursors', shape), 'rb').read()
+                got_sizes = xcursor.nominal_sizes(xcursor.decode(raw))
+                if got_sizes != EXPECTED_SIZES:
+                    fails.append(f'{t}/cursors/{shape}: nominal sizes {got_sizes}, expected {EXPECTED_SIZES}')
+
         # libXcursor, the reader of XWayland apps and the cursor settings page
         os.environ['XCURSOR_PATH'] = a
         xc = ctypes.CDLL('libXcursor.so.1')
@@ -111,8 +125,13 @@ def main():
         target.update({x: k for k, v in shapes.ALIASES.items() for x in v})
         checked = 0
         for t in THEMES:
+            own_cache = {
+                s: open(os.path.join(a, t, 'cursors', s), 'rb').read()
+                for s in shapes.SHAPES
+            }
             for n in sorted(names):
-                for size in (24, 48):
+                check_sizes = EXPECTED_SIZES if n in shapes.SHAPES else (24, 30, 36, 42, 48)
+                for size in check_sizes:
                     p = xc.XcursorLibraryLoadImages(n.encode(), t.encode(), size)
                     if not p:
                         fails.append(f'libXcursor: {t} {n} {size} not found')
@@ -122,17 +141,21 @@ def main():
                     if imgs.nimage != frames:
                         fails.append(f'libXcursor: {t} {n}: {imgs.nimage} frames, expected {frames}')
                     im = imgs.images[0].contents
-                    edge = gen_cursors.image_px(size)
+                    edge = round(size * gen_cursors.CANVAS / gen_cursors.NOMINAL)
                     if im.size != size or im.width != edge or im.height != edge:
                         fails.append(f'libXcursor: {t} {n}: size {im.size}/{im.width}, expected {size}/{edge}')
                         xc.XcursorImagesDestroy(p)
                         continue
                     hx, hy = shapes.SHAPES[target[n]]['hotspot']
                     m = gen_cursors.MARGIN
-                    if (im.xhot, im.yhot) != (int((hx + m) * size / 32), int((hy + m) * size / 32)):
-                        fails.append(f'libXcursor: {t} {n}: hotspot {im.xhot},{im.yhot}')
+                    exp_hot = (
+                        min(edge - 1, max(0, int(math.floor((hx + m) * edge / gen_cursors.CANVAS + 1e-6)))),
+                        min(edge - 1, max(0, int(math.floor((hy + m) * edge / gen_cursors.CANVAS + 1e-6)))),
+                    )
+                    if (im.xhot, im.yhot) != exp_hot:
+                        fails.append(f'libXcursor: {t} {n} {size}: hotspot {im.xhot},{im.yhot}, expected {exp_hot}')
                     px = bytes(ctypes.cast(im.pixels, ctypes.POINTER(ctypes.c_ubyte * (edge * edge * 4))).contents)
-                    own = open(os.path.join(a, t, 'cursors', target[n]), 'rb').read()
+                    own = own_cache[target[n]]
                     if px not in own:
                         fails.append(f'libXcursor: {t} {n}: pixels do not come from {target[n]}')
                     xc.XcursorImagesDestroy(p)

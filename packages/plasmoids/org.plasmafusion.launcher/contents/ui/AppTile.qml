@@ -83,7 +83,7 @@ Item {
         radius: 14
         antialiasing: true
         color: "transparent"
-        border.width: shown ? 1 : 0
+        border.width: shown ? (tile.grid && tile.grid.metrics ? tile.grid.metrics.hairline : 1) : 0
         border.color: shown ? tile.grid.pal.tileHoverBorder : "transparent"
         gradient: Gradient {
             GradientStop { position: 0.0; color: tileHoverBg.shown ? tile.grid.pal.tileHoverTop : "transparent" }

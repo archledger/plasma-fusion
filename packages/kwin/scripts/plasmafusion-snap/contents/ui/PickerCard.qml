@@ -140,7 +140,7 @@ Item {
             anchors.fill: parent
             radius: 8
             color: "transparent"
-            border.width: 1
+            border.width: card.metrics ? card.metrics.hairline : 1
             border.color: card.pal.thumbEdge
         }
     }

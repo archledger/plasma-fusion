@@ -54,8 +54,8 @@ T.AbstractButton {
             source: "NotificationPreview.qml"
             onLoaded: {
                 item.url = Qt.binding(() => thumb.url);
-                item.size = Qt.binding(() => Qt.size(Math.round(thumb.width * Screen.devicePixelRatio),
-                                                      Math.round(thumb.width * Screen.devicePixelRatio)));
+                item.size = Qt.binding(() => Qt.size(Math.round(thumb.width * thumb.metrics.dpr),
+                                                      Math.round(thumb.width * thumb.metrics.dpr)));
             }
         }
         Image {
@@ -64,7 +64,7 @@ T.AbstractButton {
             anchors.margins: 4
             visible: thumb.previewKind === "image"
             source: kio.status === Loader.Error ? thumb.url : ""
-            sourceSize.width: Math.round(width * Screen.devicePixelRatio)
+            sourceSize.width: Math.round(width * thumb.metrics.dpr)
             asynchronous: true
             fillMode: Image.PreserveAspectFit
             smooth: true

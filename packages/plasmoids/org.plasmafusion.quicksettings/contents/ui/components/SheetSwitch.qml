@@ -27,7 +27,7 @@ Rectangle {
     height: 44
     radius: 22
     color: pal.dark ? Qt.rgba(12 / 255, 15 / 255, 28 / 255, 0.72) : Qt.rgba(1, 1, 1, 0.84)
-    border.width: 1
+    border.width: metrics.hairline
     border.color: edge
     scale: anyDown ? 0.97 : 1
     Behavior on scale {
@@ -58,7 +58,7 @@ Rectangle {
         width: 132
         height: 36
         radius: 18
-        border.width: sheetSwitch.pal.dark ? 0 : 1
+        border.width: sheetSwitch.pal.dark ? 0 : sheetSwitch.metrics.hairline
         border.color: sheetSwitch.pal.borderSubtle
         gradient: Gradient {
             GradientStop { position: 0.0; color: sheetSwitch.pal.activePillTop }

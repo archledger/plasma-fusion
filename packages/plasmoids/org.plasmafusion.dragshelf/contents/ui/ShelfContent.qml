@@ -200,7 +200,7 @@ FocusScope {
                  : btnMouse.containsMouse ? Qt.rgba(content.ink.r, content.ink.g, content.ink.b, content.dark ? 0.14 : 0.11)
                  : Qt.rgba(content.ink.r, content.ink.g, content.ink.b, content.dark ? 0.09 : 0.07);
         }
-        border.width: btn.accentStyle ? 1 : 0
+        border.width: btn.accentStyle ? content.metrics.hairline : 0
         border.color: btn.accentStyle ? Qt.rgba(accent.focusRing.r, accent.focusRing.g, accent.focusRing.b, 0.45) : "transparent"
         scale: btnMouse.pressed ? 0.96 : 1.0
         Behavior on color {
@@ -425,7 +425,7 @@ FocusScope {
             color: content.statusError
                 ? Qt.rgba(content.dangerInk.r, content.dangerInk.g, content.dangerInk.b, 0.16)
                 : accent.soft(0.16)
-            border.width: 1
+            border.width: content.metrics.hairline
             border.color: content.statusError
                 ? Qt.rgba(content.dangerInk.r, content.dangerInk.g, content.dangerInk.b, 0.35)
                 : Qt.rgba(accent.focusRing.r, accent.focusRing.g, accent.focusRing.b, 0.35)
@@ -455,7 +455,7 @@ FocusScope {
             Layout.preferredHeight: implicitHeight
             radius: 12
             color: content.dragHovering ? accent.soft(0.18) : content.rowFill
-            border.width: content.dragHovering ? 1.5 : 1
+            border.width: content.dragHovering ? 1.5 : content.metrics.hairline
             border.color: content.dragHovering ? accent.accent : content.subtleBorder
             Behavior on color {
                 enabled: content.motion.animate
@@ -513,7 +513,7 @@ FocusScope {
             radius: height / 2
             color: dragAllArea.containsPress ? accent.soft(0.36)
                  : dragAllArea.containsMouse ? accent.soft(0.28) : accent.soft(0.20)
-            border.width: 1
+            border.width: content.metrics.hairline
             border.color: Qt.rgba(accent.focusRing.r, accent.focusRing.g, accent.focusRing.b, 0.45)
             Behavior on color {
                 enabled: content.motion.animate
@@ -606,7 +606,7 @@ FocusScope {
                         Layout.preferredHeight: Math.max(content.metrics.px(48), fileTextCol.implicitHeight + content.metrics.px(12))
                         radius: 11
                         color: fileDragArea.containsMouse ? content.rowHover : content.rowFill
-                        border.width: 1
+                        border.width: content.metrics.hairline
                         border.color: content.subtleBorder
                         Behavior on color {
                             enabled: content.motion.animate
@@ -655,7 +655,8 @@ FocusScope {
                                             asynchronous: true
                                             cache: false
                                             fillMode: Image.PreserveAspectCrop
-                                            sourceSize: Qt.size(68, 68)
+                                            sourceSize.width: Math.max(1, Math.ceil((width > 0 ? width : content.metrics.px(34)) * content.metrics.dpr))
+                                            sourceSize.height: Math.max(1, Math.ceil((height > 0 ? height : content.metrics.px(34)) * content.metrics.dpr))
                                         }
                                     }
 

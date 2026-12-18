@@ -163,7 +163,7 @@ FocusScope {
             radius: 32
             antialiasing: true
             color: root.reboot ? PfStyle.chipFill : PfStyle.shutDownFill
-            border.width: 1
+            border.width: root.metrics.hairline
             border.color: root.reboot ? PfStyle.chipBorder : PfStyle.shutDownFill
             LineIcon {
                 anchors.centerIn: parent
@@ -288,7 +288,7 @@ FocusScope {
             radius: height / 2
             antialiasing: true
             color: pillButton.hovered || pillButton.visualFocus ? pillButton.hoverFill : pillButton.fill
-            border.width: Qt.colorEqual(pillButton.fill, PfStyle.chipFill) ? 1 : 0
+            border.width: Qt.colorEqual(pillButton.fill, PfStyle.chipFill) ? root.metrics.hairline : 0
             border.color: PfStyle.chipBorder
             scale: pillButton.down ? 0.97 : 1
 

@@ -130,7 +130,7 @@ ColumnLayout {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
+            Layout.preferredHeight: page.metrics.hairline
             visible: grayscaleRow.visible
             color: page.pal.overlay(0.08)
         }
@@ -156,7 +156,7 @@ ColumnLayout {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
+            Layout.preferredHeight: page.metrics.hairline
             color: page.pal.overlay(0.08)
         }
 
@@ -181,7 +181,7 @@ ColumnLayout {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
+            Layout.preferredHeight: page.metrics.hairline
             color: page.pal.overlay(0.08)
         }
 
@@ -211,7 +211,7 @@ ColumnLayout {
 
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 1
+        Layout.preferredHeight: page.metrics.hairline
         color: page.pal.overlay(0.08)
     }
 

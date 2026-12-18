@@ -121,7 +121,7 @@ MouseArea {
             anchors.fill: parent
             radius: tile.radius
             color: "transparent"
-            border.width: 1
+            border.width: m.hairline
             border.color: Qt.rgba(138 / 255, 184 / 255, 1, 0.5)
             visible: button.open
             antialiasing: true

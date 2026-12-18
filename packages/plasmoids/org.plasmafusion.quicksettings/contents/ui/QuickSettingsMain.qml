@@ -111,7 +111,7 @@ ColumnLayout {
                 Layout.preferredHeight: page.tablet ? Math.max(44, page.metrics.px(34)) : page.metrics.px(34)
                 Layout.preferredWidth: chipRow.implicitWidth + page.metrics.px(18)
                 radius: height / 2
-                border.width: 1
+                border.width: page.metrics.hairline
                 border.color: page.pal.borderSubtle
                 gradient: Gradient {
                     GradientStop {
@@ -1394,7 +1394,7 @@ ColumnLayout {
             Layout.preferredHeight: trayColumn.implicitHeight + 2 * page.metrics.px(12)
             radius: page.tablet ? 18 : 16
             color: page.pal.overlay(0.05)
-            border.width: 1
+            border.width: page.metrics.hairline
             border.color: page.pal.overlay(0.1)
 
             ColumnLayout {
@@ -1691,7 +1691,7 @@ ColumnLayout {
         Layout.preferredHeight: mediaColumn.implicitHeight + page.metrics.px(12)
         visible: page.backend.media.available
         radius: 16
-        border.width: 1
+        border.width: page.metrics.hairline
         border.color: page.pal.borderSubtle
         gradient: Gradient {
             GradientStop { position: 0.0; color: page.pal.cardSurfaceTop }
@@ -1769,8 +1769,8 @@ ColumnLayout {
                     anchors.fill: parent
                     visible: status === Image.Ready
                     source: page.backend.media.artUrl
-                    sourceSize.width: 88
-                    sourceSize.height: 88
+                    sourceSize.width: Math.ceil((width > 0 ? width : 44) * page.metrics.dpr)
+                    sourceSize.height: Math.ceil((height > 0 ? height : 44) * page.metrics.dpr)
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     radius: 10

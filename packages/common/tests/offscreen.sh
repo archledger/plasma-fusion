@@ -81,7 +81,7 @@ config light1 PlasmaFusionLight 1
 config teal1 PlasmaFusionDark 1 60,196,176
 config amberlight1 PlasmaFusionLight 1 242,166,90
 
-for s in 1 1.25 1.3333333 1.325 1.5; do
+for s in 1 1.25 1.3333333 1.325 1.5 1.75; do
   run "s$s-f1" "$s" dark1
   run "s$s-f0" "$s" dark0
 done
@@ -106,7 +106,7 @@ TOK2 = dict(press=0, pressScale=160, hover=200, toggle=300, popupIn=400, popupOu
 # through the dash fallback) and names it never will (a made-up app, an icon file).
 TILES = {"firefox": False, "org.kde.kcalc": False, "org.example.NoSuchApp": True, "google-chrome-canary": False,
          "org.kde.konsole": False, "vlc": False, "/opt/example/icon.png": True, "": False}
-BLOCK = re.compile(r"/ui/(Motion|FusionTablet|FusionAccent|FusionIconTile|FusionBackdrop|FusionMetrics|Probe)\.qml:\d+")
+BLOCK = re.compile(r"/ui/(Motion|FusionTablet|FusionAccent|FusionIconTile|FusionBackdrop|FusionMetrics|FusionSpecularRim|FusionPairTile|Probe)\.qml:\d+")
 fails = []
 rows = []
 
@@ -127,6 +127,10 @@ for log in sorted(out.glob("s*.log")):
     p = json.loads(m.group(1))
     scale = float(label.split("-")[0][1:])
     expect(label, "dpr", round(p["dpr"], 4), round(scale, 4))
+    want_hairline = max(1, int(p["dpr"] + 0.25)) / p["dpr"]
+    expect(label, "hairline", round(p["hairline"], 4), round(want_hairline, 4))
+    expect(label, "rimThickness", round(p["rimThickness"], 4), round(want_hairline, 4))
+    expect(label, "pairBorderWidth", round(p["pairBorderWidth"], 4), round(want_hairline, 4))
     factor = label.rsplit("-", 1)[-1]
     want = {"f0": TOK0, "f05": TOK05, "f2": TOK2}.get(factor, TOK1)
     expect(label, "tokens", p["tokens"], want)

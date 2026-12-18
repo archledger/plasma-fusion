@@ -205,7 +205,7 @@ ColumnLayout {
                                 Layout.minimumWidth: 0
                                 Layout.preferredHeight: badgeLabel.implicitHeight + page.metrics.px(3)
                                 radius: height / 2
-                                border.width: 1
+                                border.width: page.metrics.hairline
                                 color: deviceItem.isHfp
                                     ? page.pal.alpha(page.pal.warning, page.pal.dark ? 0.18 : 0.14)
                                     : (deviceItem.a2dpLocked
@@ -316,7 +316,7 @@ ColumnLayout {
     }
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 1
+        Layout.preferredHeight: page.metrics.hairline
         color: page.pal.overlay(0.08)
     }
     GridLayout {

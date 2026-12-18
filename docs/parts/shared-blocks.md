@@ -262,10 +262,12 @@ ones (mean difference below 1.2 of 255 per channel).
 ## FusionSpecularRim
 
 Curved top-edge specular crescent drawn with `QtQuick.Shapes` (`Shape.CurveRenderer`) so rounded
-pills, tiles, and circular buttons get an anti-aliased `1 px` top rim with zero horizontal corner
-protrusion. Supports `inset` (`anchors.margins`, defaulting to `0`) for bordered `1 px` controls,
-adjusting the crescent radius accordingly. Used across launcher, dock, topbar, quicksettings,
-livechips, meters, and pen controls.
+pills, tiles, and circular buttons get an anti-aliased hairline top rim with zero horizontal corner
+protrusion. Its default `thickness` follows `FusionMetrics.hairline` (`Math.max(1, Math.floor(dpr +
+0.25)) / dpr`, using the window's `devicePixelRatio` so 1.25x–1.5x outputs stay one device pixel
+thick and 1.75x+ use two device pixels). Supports `inset` (`anchors.margins`, defaulting to `0`) for
+bordered controls, adjusting the crescent radius accordingly. Used across launcher, dock, topbar,
+quicksettings, livechips, meters, and pen controls.
 
 ## FusionLaunchZoom (TABLET2 M1, 2026-10-01)
 
@@ -292,9 +294,10 @@ window is not in the dock's task list.
 
 A saved app pair's icon (board `TabletPairs.dc.html`, "two tiles on a plate"): both apps'
 `FusionIconTile`s at 40 % of `size`, 5 % apart (at least 2 px), the first app on the left, on a
-plate the size of an app tile (radius 19/72 of `size`; white 16 % with a 22 % edge on the dark
-scheme, ink 10 % with 12 % on the light one, chosen by `Kirigami.Theme.backgroundColor` as the free
-side's picker does). `leftMissing` / `rightMissing`: an app that is gone at 35 % opacity and grey
+plate the size of an app tile (radius 19/72 of `size`; white 16 % with a 22 % hairline edge on the
+dark scheme, ink 10 % with 12 % on the light one, chosen by `Kirigami.Theme.backgroundColor` as the
+free side's picker does; its plate border uses the window-DPR `hairline` formula matching
+`FusionMetrics`). `leftMissing` / `rightMissing`: an app that is gone at 35 % opacity and grey
 (`MultiEffect`, saturation -1). Used by the home screen's pair tiles and the dock's
 ([`apppairs.md`](apppairs.md)).
 
@@ -420,11 +423,16 @@ Self-test: `tools/checks/tests/run.sh` (each fixture marks the lines a check mus
   also verifies Chromium and Vivaldi `-Default` PWAs stay `foreign=true` in offscreen Qt.
 - `packages/common/tests/offscreen.sh OUTDIR`: stages `Probe.qml` with the blocks through
   `shared-qml.sh` and runs it with Qt's offscreen platform on a private D-Bus bus at scales 1, 1.25,
-  4/3, 1.325 and 1.5 (factor 1 and 0), at factors 0.5 and 2, in both schemes and with teal and amber
-  accents, with `KDE_KIRIGAMI_TABLET_MODE=1`. It checks every token, the Kirigami fallback of
-  FusionTablet, the accent colours, the tile decisions and glyph sizes, the package lookup and the
-  tints, and that no block prints a QML message. Needs qml, Kirigami, qqc2-desktop-style,
-  plasma-workspace's QML modules and Pillow; about 15 s.
+  4/3, 1.325, 1.5 and 1.75 (factor 1 and 0), at factors 0.5 and 2, in both schemes and with teal and
+  amber accents, with `KDE_KIRIGAMI_TABLET_MODE=1`. It checks every token, the Kirigami fallback of
+  FusionTablet, the accent colours, `FusionSpecularRim` default `thickness` and `FusionPairTile`
+  plate border against `FusionMetrics.hairline`, the tile decisions and glyph sizes, the package
+  lookup and the tints, and that no block prints a QML message. Needs qml, Kirigami,
+  qqc2-desktop-style, plasma-workspace's QML modules and Pillow; about 15 s.
+- `packages/common/tests/hidpi_qml_test.py STAGE_HOME`: offscreen fractional-scale suite at scales
+  1.0, 1.5 and 1.75 verifying hairline borders/dividers, `FusionSpecularRim` defaults and insets,
+  `GestureCard` width scaling and clamping, and window-DPR `Image.sourceSize` across ambient,
+  quicksettings, launcher, dock, dragshelf, livechips, pen, lockscreen and KWin snap.
 - Private-session scenario (laptop scratch `build/ldb/vs/`, copied to the evidence folder): a test
   widget and a test KWin script built with `shared-qml.sh`, a session with `PFV_TABLET=on`, three
   flips, factor 0 and back, a teal accent and back, a script wallpaper change, a hide and show, a

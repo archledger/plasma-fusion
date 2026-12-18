@@ -9,8 +9,15 @@ Item {
     id: rim
 
     objectName: "specular-rim"
+    // Window's device pixel ratio, matching FusionMetrics (Screen.devicePixelRatio is rounded up
+    // on Wayland fractional scales).
+    readonly property real dpr: {
+        const w = Window.window;
+        const r = w && w.devicePixelRatio > 0 ? w.devicePixelRatio : Screen.devicePixelRatio;
+        return r > 0 ? r : 1;
+    }
     property real radius: 0
-    property real thickness: 1
+    property real thickness: Math.max(1, Math.floor(dpr + 0.25)) / dpr
     property real inset: 0
     property color color: Qt.rgba(1, 1, 1, 0.8)
 

@@ -40,6 +40,14 @@ Item {
     property real along: 0
     property real alongShift: 0
     readonly property bool pressed: mouse.pressed
+    // Window-DPR hairline, matching FusionMetrics (Screen.devicePixelRatio is rounded up on
+    // Wayland fractional scales).
+    readonly property real hairline: {
+        const w = Window.window;
+        const r = w && w.devicePixelRatio > 0 ? w.devicePixelRatio : Screen.devicePixelRatio;
+        const d = r > 0 ? r : 1;
+        return Math.max(1, Math.floor(d + 0.25)) / d;
+    }
 
     signal clicked()
     signal menuRequested()
@@ -88,7 +96,7 @@ Item {
         height: button.tile
         radius: Math.round(button.tile * 13 / 48)
         antialiasing: true
-        border.width: (button.active || button.dropHighlight > 0) ? 0 : 1
+        border.width: (button.active || button.dropHighlight > 0) ? 0 : button.hairline
         border.color: button.pal.buttonBorder
         gradient: Gradient {
             GradientStop {
@@ -127,7 +135,7 @@ Item {
             objectName: "dockButtonRim"
             anchors.fill: parent
             radius: parent.radius
-            inset: 1
+            inset: button.hairline
             color: (button.active || button.dropHighlight > 0) ? Qt.rgba(1, 1, 1, 0.22) : button.pal.buttonRim
             visible: !mouse.pressed
         }
@@ -138,7 +146,7 @@ Item {
         anchors.fill: face
         radius: face.radius
         color: "transparent"
-        border.width: 1
+        border.width: button.hairline
         border.color: button.pal.activeRing
         antialiasing: true
         visible: button.active || button.dropHighlight > 0

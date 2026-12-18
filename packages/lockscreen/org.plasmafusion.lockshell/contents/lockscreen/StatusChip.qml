@@ -58,7 +58,7 @@ GlassPanel {
             radius: 5
             antialiasing: true
             color: badgeMouse.containsMouse && switchable ? PfStyle.chipFill : "transparent"
-            border.width: 1
+            border.width: chip.metrics.hairline
             border.color: PfStyle.layoutBadgeBorder
             activeFocusOnTab: switchable
 
