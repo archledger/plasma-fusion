@@ -46,6 +46,9 @@ ZIP_CHUNK_BYTES = 65536
 MAX_COLLISION_INDEX = 10000
 
 GIO_TIMEOUT_S = 1.0
+# Total per-invocation GIO budget across a batch (up to MAX_BATCH_ITEMS) so fallback MIME
+# detection always finishes well inside the UI's 12 s Exec watchdog.
+GIO_BATCH_BUDGET_S = 4.0
 DBUS_TIMEOUT_S = 2.0
 KDECONNECT_LIST_TIMEOUT_S = 2.0
 KDECONNECT_SHARE_TIMEOUT_S = 15.0
@@ -298,10 +301,16 @@ def normalize_batch(raw_inputs: list[str]) -> list[str]:
     return normalized
 
 
-def _detect_mime_gio(path: str, env: dict[str, str]) -> str | None:
+def _detect_mime_gio(path: str, env: dict[str, str], deadline: float | None = None) -> str | None:
     gio_bin = shutil.which("gio", path=env.get("PATH"))
     if not gio_bin:
         return None
+    timeout = GIO_TIMEOUT_S
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.05:
+            return None
+        timeout = min(GIO_TIMEOUT_S, remaining)
     try:
         res = subprocess.run(
             [gio_bin, "info", "-a", "standard::content-type", "--", path],
@@ -310,7 +319,7 @@ def _detect_mime_gio(path: str, env: dict[str, str]) -> str | None:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
-            timeout=GIO_TIMEOUT_S,
+            timeout=timeout,
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
@@ -327,10 +336,10 @@ def _detect_mime_gio(path: str, env: dict[str, str]) -> str | None:
     return None
 
 
-def detect_mime(path: str, is_dir: bool, env: dict[str, str]) -> str:
+def detect_mime(path: str, is_dir: bool, env: dict[str, str], gio_deadline: float | None = None) -> str:
     if is_dir:
         return "inode/directory"
-    gio_mime = _detect_mime_gio(path, env)
+    gio_mime = _detect_mime_gio(path, env, deadline=gio_deadline)
     if gio_mime:
         return gio_mime
     guessed, _ = mimetypes.guess_type(path, strict=False)
@@ -371,7 +380,9 @@ def mime_to_icon(mime: str) -> str:
     return "application-octet-stream"
 
 
-def _inspect_one(norm_path: str, env: dict[str, str]) -> tuple[InspectedItem | None, str | None]:
+def _inspect_one(
+    norm_path: str, env: dict[str, str], gio_deadline: float | None = None
+) -> tuple[InspectedItem | None, str | None]:
     if not os.path.exists(norm_path):
         reason = "broken_symlink" if os.path.lexists(norm_path) else "not_found"
         return None, reason
@@ -385,7 +396,7 @@ def _inspect_one(norm_path: str, env: dict[str, str]) -> tuple[InspectedItem | N
     if not is_dir and not is_reg:
         return None, "unsupported_file_type"
 
-    mime = detect_mime(norm_path, is_dir, env)
+    mime = detect_mime(norm_path, is_dir, env, gio_deadline=gio_deadline)
     icon = mime_to_icon(mime)
     raw_name = os.path.basename(norm_path) or norm_path
     display_name = sanitize_display_text(raw_name)
@@ -408,8 +419,9 @@ def cmd_inspect(raw_inputs: list[str], env: dict[str, str]) -> dict[str, Any]:
     norm_paths = normalize_batch(raw_inputs)
     items: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
+    gio_deadline = time.monotonic() + GIO_BATCH_BUDGET_S
     for raw, norm in zip(raw_inputs, norm_paths):
-        inspected, reason = _inspect_one(norm, env)
+        inspected, reason = _inspect_one(norm, env, gio_deadline=gio_deadline)
         if inspected is not None:
             items.append(inspected.to_dict())
         else:
@@ -420,8 +432,9 @@ def cmd_inspect(raw_inputs: list[str], env: dict[str, str]) -> dict[str, Any]:
 def _inspect_existing_required(raw_inputs: list[str], env: dict[str, str]) -> list[InspectedItem]:
     norm_paths = normalize_batch(raw_inputs)
     items: list[InspectedItem] = []
+    gio_deadline = time.monotonic() + GIO_BATCH_BUDGET_S
     for norm in norm_paths:
-        inspected, reason = _inspect_one(norm, env)
+        inspected, reason = _inspect_one(norm, env, gio_deadline=gio_deadline)
         if inspected is None:
             code = "not_found" if reason in ("not_found", "broken_symlink") else "unsupported_file_type"
             raise DragshelfError(code, f"path is not usable ({reason}): {norm}", 1)

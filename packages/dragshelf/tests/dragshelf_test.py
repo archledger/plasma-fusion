@@ -289,6 +289,22 @@ sys.exit(1)
         self.assertLess(elapsed, 3.0, f"gio timeout took too long: {elapsed:.2f}s")
         self.assertEqual(parse_ascii_json(res3.stdout)["items"][0]["mime"], "application/zip")
 
+        # A batch of 16 files with a hanging gio must finish within the bounded batch budget
+        # (well under the 12 s UI watchdog) and return fallback MIME types for every file.
+        batch_files = []
+        for idx in range(16):
+            p = self.files_dir / f"batch-{idx:02d}.txt"
+            p.write_text(f"item {idx}\n", encoding="utf-8")
+            batch_files.append(str(p))
+        t1 = time.monotonic()
+        res_batch = run_cli(["inspect", "--", *batch_files], env)
+        batch_elapsed = time.monotonic() - t1
+        self.assertEqual(res_batch.returncode, 0, res_batch.stderr)
+        self.assertLess(batch_elapsed, 6.0, f"16-file hanging gio batch exceeded budget: {batch_elapsed:.2f}s")
+        batch_items = parse_ascii_json(res_batch.stdout)["items"]
+        self.assertEqual(len(batch_items), 16)
+        self.assertTrue(all(item["mime"] == "text/plain" for item in batch_items))
+
 
 class ListActionsTest(BaseDragshelfTest):
     def _write_menu(self, root: Path, filename: str, content: str) -> Path:

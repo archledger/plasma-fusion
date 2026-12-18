@@ -381,7 +381,7 @@ PlasmoidItem {
             if (pocket.actuallyOpen) {
                 root.refreshPocketMeta();
             }
-        });
+        }, 60000);
     }
 
     function runServiceAction(menuFile: string, actionId: string, paths: var): void {
@@ -400,7 +400,7 @@ PlasmoidItem {
             if (!parsed.ok) {
                 root.setStatus(root.errorText(parsed.code, parsed.message), true);
             }
-        });
+        }, 30000);
     }
 
     function sendKdeConnect(deviceId: string, deviceName: string, paths: var): void {
@@ -421,7 +421,7 @@ PlasmoidItem {
                 return;
             }
             root.setStatus(i18nc("@info:status %1 device name", "Sent to %1", deviceName), false);
-        });
+        }, 60000);
     }
 
     function sendLocalSend(paths: var): void {
@@ -442,7 +442,7 @@ PlasmoidItem {
                 return;
             }
             root.setStatus(i18nc("@info:status", "Sent to LocalSend"), false);
-        });
+        }, 60000);
     }
 
     // ---- Floating ShelfPocket dialog ----
