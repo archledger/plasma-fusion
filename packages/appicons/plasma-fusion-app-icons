@@ -592,16 +592,54 @@ class Wake(Exception):
     pass
 
 
+def hicolor_watch_paths():
+    """User hicolor root and its app-icon subdirectories where Chromium-family browsers write or
+    update PWA icons independently of .desktop files. Never includes PlasmaFusion output dirs."""
+    root = DATA / "icons" / "hicolor"
+    return [root] + [root / sub for sub in HICOLOR_DIRS]
+
+
 def watch_paths():
-    # The application directories, the theme roots (designed-apps.txt changes with the theme) and,
-    # last, plasmafusionrc.
-    paths = [b / "applications" for b in [DATA] + FLATPAK + SYSTEM_DATA] + theme_roots()
+    # The application directories, user hicolor app-icon directories (browser PWAs write or
+    # update icons there after creating their .desktop entry), the theme roots
+    # (designed-apps.txt changes with the theme) and, last, plasmafusionrc.
+    paths = [b / "applications" for b in [DATA] + FLATPAK + SYSTEM_DATA] + hicolor_watch_paths() + theme_roots()
     return paths + [CONFIG / "plasmafusionrc"]
 
 
+def _hicolor_apps_stamp(path):
+    """Directory mtime plus order-independent file mtime summary so in-place icon overwrites
+    (which update only the file's mtime, not the directory's) also change signature()."""
+    try:
+        dir_mtime = path.stat().st_mtime_ns
+    except OSError:
+        return None
+    count = 0
+    max_mtime = 0
+    sum_mtime = 0
+    try:
+        with os.scandir(path) as it:
+            for entry in it:
+                try:
+                    mtime = entry.stat(follow_symlinks=True).st_mtime_ns
+                except OSError:
+                    continue
+                count += 1
+                sum_mtime += mtime
+                if mtime > max_mtime:
+                    max_mtime = mtime
+    except OSError:
+        return dir_mtime
+    return (dir_mtime, count, max_mtime, sum_mtime)
+
+
 def signature():
+    hicolor_apps = {DATA / "icons" / "hicolor" / sub for sub in HICOLOR_DIRS}
     sig = []
     for p in watch_paths():
+        if p in hicolor_apps:
+            sig.append((str(p), _hicolor_apps_stamp(p)))
+            continue
         try:
             sig.append((str(p), p.stat().st_mtime_ns))
         except OSError:
@@ -655,8 +693,9 @@ def watch():
                 last = signature()
                 subprocess.run([sys.executable, os.path.abspath(__file__), "refresh"], timeout=600)
             if notify:
-                # The application directories, the theme roots and the config directory
-                # (plasmafusionrc); a directory created later is picked up by the 10-minute check.
+                # The application directories, user hicolor app-icon directories, the theme roots
+                # and the config directory (plasmafusionrc); a directory created later is picked up
+                # by the 10-minute check.
                 notify.arm([pathlib.Path(p) for p, _ in sig[:-1]] + [CONFIG])
                 notify.wait(600)
             else:

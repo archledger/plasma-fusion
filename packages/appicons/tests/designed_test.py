@@ -96,6 +96,17 @@ with tempfile.TemporaryDirectory() as d:
     if os.readlink(saved) != "../../art/tile-old.svg":
         fails.append("write_icon kept an older backup instead of the file it hid")
 
+    # hicolor PWA icon updates change signature(), while PlasmaFusion output writes do not self-loop
+    sig_before = tool.signature()
+    tool.write_icon(theme, "foo", familiar)
+    if tool.signature() != sig_before:
+        fails.append("write_icon into PlasmaFusion changed signature() (self-loop)")
+    pwa_dir = data / "icons/hicolor/256x256/apps"
+    pwa_dir.mkdir(parents=True)
+    (pwa_dir / "chrome-agimnkijcaahngcdmfeangaknmldooml-Default.png").write_bytes(b"png")
+    if tool.signature() == sig_before:
+        fails.append("new PWA PNG under hicolor/256x256/apps did not change signature()")
+
     for f in fails:
         print("app-icons designed test:", f, file=sys.stderr)
     if fails:
