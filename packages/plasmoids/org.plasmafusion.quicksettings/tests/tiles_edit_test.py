@@ -125,7 +125,8 @@ Item {
         // The conditional tiles' conditions are the test's (the private bus has no device).
         tileConditions: ({
             "airplane": false, "vpn": false, "devices": false, "hotspot": false,
-            "chargelimit": false, "tabletmode": false, "accessibility": false, "osk": false
+            "chargelimit": false, "tabletmode": false, "accessibility": false, "osk": false,
+            "presentation": false, "precall": false
         })
     }
 }
@@ -302,7 +303,11 @@ root.setProperty("tileOrder", [])
 QTest.qWait(100)
 
 # ---- Conditional tiles keep their conditions
-NO_COND = {"airplane": False, "vpn": False, "devices": False, "hotspot": False, "chargelimit": False, "tabletmode": False, "accessibility": False, "osk": False}
+NO_COND = {
+    "airplane": False, "vpn": False, "devices": False, "hotspot": False,
+    "chargelimit": False, "tabletmode": False, "accessibility": False, "osk": False,
+    "presentation": False, "precall": False,
+}
 page.setProperty("tileConditions", dict(NO_COND, devices=True))
 QTest.qWait(100)
 check(shown() == DEFAULT + ["devices"], "Disks & Devices shows while its condition holds, at its place")
@@ -331,7 +336,7 @@ writes = root.property("writes")
 drag(find("edit-darkstyle"), centre(find("tile-wifi")))
 check(shown()[:2] == ["darkstyle", "wifi"], "a mouse drag moves Dark style first (%s)" % shown())
 order, hidden = stored()
-check(order[:2] == ["darkstyle", "wifi"] and len(order) == 15 and root.property("writes") == writes + 1,
+check(order[:2] == ["darkstyle", "wifi"] and len(order) == 17 and root.property("writes") == writes + 1,
       "the full order is written once, when the tile is let go")
 check(find("editReset").isEnabled(), "Reset is offered once the order is the user's")
 
@@ -425,12 +430,26 @@ click(pencil)
 click(find("editReset"))
 check(stored() == ([], []) and stored_added() == [] and shown() == DEFAULT + ["devices"] and not find("editReset").isEnabled(),
       "Reset to defaults clears tileOrder, hiddenTiles and addedTiles: the default order, every tile")
-# Default-hidden opt-in tiles (Accessibility, Tablet mode on non-convertibles): wait in tray until added.
-page.setProperty("tileConditions", dict(NO_COND, accessibility=True, tabletmode=True))
+# Default-hidden opt-in tiles (Accessibility, Presentation, Pre-call, Tablet mode on non-convertibles): wait in tray until added.
+page.setProperty("tileConditions", dict(NO_COND, accessibility=True, presentation=True, precall=True, tabletmode=True))
 QTest.qWait(100)
-check("accessibility" not in shown() and "tabletmode" not in shown()
-      and find("add-accessibility") is not None and find("add-tabletmode") is not None,
-      "Accessibility and desktop Tablet mode stay out of the default grid and appear in the edit tray")
+check("accessibility" not in shown() and "presentation" not in shown() and "precall" not in shown()
+      and "tabletmode" not in shown()
+      and find("add-accessibility") is not None and find("add-presentation") is not None
+      and find("add-precall") is not None and find("add-tabletmode") is not None,
+      "Accessibility, Presentation, Pre-call and desktop Tablet mode stay out of the default grid and appear in the edit tray")
+click(find("add-presentation"))
+check("presentation" in shown() and stored_added() == ["presentation"],
+      "adding Presentation shows it in the grid and records it in addedTiles")
+click(find("remove-presentation"))
+check("presentation" not in shown() and stored_added() == [],
+      "removing Presentation drops it from addedTiles cleanly")
+click(find("add-precall"))
+check("precall" in shown() and stored_added() == ["precall"],
+      "adding Pre-call shows it in the grid and records it in addedTiles")
+click(find("remove-precall"))
+check("precall" not in shown() and stored_added() == [],
+      "removing Pre-call drops it from addedTiles cleanly")
 click(find("add-accessibility"))
 check("accessibility" in shown() and stored_added() == ["accessibility"] and stored()[1] == [] and find("editReset").isEnabled(),
       "adding Accessibility shows it in the grid and records it in addedTiles")

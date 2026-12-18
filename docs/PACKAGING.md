@@ -50,15 +50,16 @@ Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44 a
   QML resources in `-settings`, `-quicklook`, `-copytext` with source-derived `SOURCE_DATE_EPOCH`)
   so Qt's QML cache invalidates reliably across upgrades without breaking build reproducibility.
 
-### The 13 bundled helpers in `plasma-fusion`
+### The 16 bundled helpers in `plasma-fusion`
 
-`packaging/install-tree.sh` installs all 13 helpers staged by `tools/build.sh` into
+`packaging/install-tree.sh` installs all 16 helpers staged by `tools/build.sh` into
 `<LIBEXECDIR>/plasma-fusion/`:
 
 | Helper | Source | Role |
 |---|---|---|
 | `plasma-fusion-app-icons` | `packages/appicons/` | User service (`plasma-fusion-app-icons.service`) rendering familiar app-icon tiles |
 | `plasma-fusion-app-pair` | `packages/apppairs/` | Launches saved split-screen app pairs |
+| `plasma-fusion-camera-kill` | `packages/privacy-killswitch/` | Zero-root WirePlumber 0.5 / PipeWire software camera kill switch helper |
 | `plasma-fusion-charge-limit` | `packages/power/charge-limit/` | Root battery charge-threshold helper invoked via `pkexec` + `org.plasmafusion.charge-limit` |
 | `plasma-fusion-clipboard-plain` | `packages/clipboard-plain/` | Live Wayland clipboard plain-text reader (`ext_data_control_v1` / `zwlr_data_control_v1`) for Quick Settings `Ctrl+Meta+Alt+V` |
 | `plasma-fusion-config-write` | `packages/config-write/` | Writes KDE config keys via `kwriteconfig6` and sends change notifications via `busctl` |
@@ -69,6 +70,8 @@ Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44 a
 | `plasma-fusion-libreoffice` | `packages/compat/` | HiDPI scaling launcher wrapper for LibreOffice (`soffice.desktop`) |
 | `plasma-fusion-portal-login` | `packages/portal-login/` | Click-initiated captive-portal sign-in resolver for Quick Settings Wi-Fi |
 | `plasma-fusion-powerfx` | `packages/powerfx/` | User service (`plasma-fusion-powerfx.service`) adjusting effects on battery tiers |
+| `plasma-fusion-presentation` | `packages/presentation/` | Presentation Privacy Curtain orchestrator (DND, desktop icons, screencast exclusion, virtual desktop, spotlight) |
+| `plasma-fusion-v4l2-readers` | `packages/livechips-v4l2/` | Pure-Python `/proc/<pid>/fd/*` `readlink`-only V4L2 camera reader detector for Live Chips 2.0 |
 | `plasma-fusion-workspace-set` | `packages/workspacesets/` | Manages and launches Named Workspace Sets (1–12 apps across desktops/monitors) with KWin placement IPC |
 
 ## Unified build and runtime dependency matrix

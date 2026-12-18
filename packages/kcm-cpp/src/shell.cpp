@@ -57,6 +57,7 @@ function bool(v, d) {
 var state = { docks: 0, magnify: true, magnifiedSize: 62, dockSize: 1, dockPosition: "bottom", groupWindows: true, homeIndicator: true,
               topBars: 0, menu: false, topOpacity: "", topHiding: "none", hidingBars: 0, meters: false,
               metersInstalled: knownWidgetTypes.indexOf("org.plasmafusion.meters") !== -1,
+              liveChips: 0, alwaysShowIsland: false,
               quickSettings: 0, keyboardPolicy: "tablet", popupWidth: 356,
               launchers: 0, recentFiles: true, recentApps: true, places: true,
               recentFilesOn: 0, recentAppsOn: 0, placesOn: 0,
@@ -111,6 +112,14 @@ for (var i = 0; i < ps.length; ++i) {
             state.popupWidth = isFinite(width) && width > 0 ? Math.round(width) : 356;
         }
         ++state.quickSettings;
+    }
+    var lc = p.widgets("org.plasmafusion.livechips");
+    for (var j = 0; j < lc.length; ++j) {
+        lc[j].currentConfigGroup = ["General"];
+        if (state.liveChips === 0) {
+            state.alwaysShowIsland = bool(lc[j].readConfig("alwaysShowIsland", false), false);
+        }
+        ++state.liveChips;
     }
     if (p.widgets("org.plasmafusion.appname").length > 0) {
         var onScreen = p.screen >= 0 && p.screen < screenCount;
@@ -827,6 +836,7 @@ void PlasmaFusionKcm::shellStateArrived(QDBusPendingCallWatcher *watcher)
     m_dockAvailable = false;
     m_topBarAvailable = false;
     m_topBarHidingAvailable = false;
+    m_liveChipsAvailable = false;
     m_metersAvailable = false;
     m_quickSettingsAvailable = false;
     m_launcherAvailable = false;
@@ -839,6 +849,7 @@ void PlasmaFusionKcm::shellStateArrived(QDBusPendingCallWatcher *watcher)
         m_dockAvailable = state.value(u"docks"_s).toInt() > 0;
         m_topBarAvailable = state.value(u"topBars"_s).toInt() > 0;
         m_topBarHidingAvailable = state.value(u"hidingBars"_s).toInt() > 0;
+        m_liveChipsAvailable = state.value(u"liveChips"_s).toInt() > 0;
         m_metersAvailable = state.value(u"metersInstalled"_s).toBool();
         m_quickSettingsAvailable = state.value(u"quickSettings"_s).toInt() > 0;
         m_launcherAvailable = state.value(u"launchers"_s).toInt() > 0;
@@ -886,6 +897,9 @@ void PlasmaFusionKcm::shellStateArrived(QDBusPendingCallWatcher *watcher)
         }
         if (m_topBarHidingAvailable) {
             take(m_current.topBarAutoHide, m_saved.topBarAutoHide, state.value(u"topHiding"_s).toString() == u"autohide");
+        }
+        if (m_liveChipsAvailable) {
+            take(m_current.alwaysShowIsland, m_saved.alwaysShowIsland, state.value(u"alwaysShowIsland"_s).toBool(false));
         }
         if (m_quickSettingsAvailable) {
             static const QStringList policies = {u"tablet"_s, u"touch"_s, u"never"_s};
@@ -1591,6 +1605,12 @@ void PlasmaFusionKcm::finishResetLayout(const QJsonObject &before, bool imported
     if (m_saved.topBarAutoHide && !imported) {
         applyTopBarAutoHide(true);
     }
+    if (m_saved.alwaysShowIsland && !imported) {
+        applyWidgetKey(u"org.plasmafusion.livechips"_s,
+                       u"alwaysShowIsland"_s,
+                       u"true"_s,
+                       i18nc("@info", "The Live Activity pill setting could not be changed."));
+    }
     // Off, a reset removes the bars the layout script put on the other screens; a settings file's
     // panels are the ones the user had, a bar of another screen too.
     if (!m_saved.everyScreen && !imported) {
@@ -1738,6 +1758,8 @@ const QList<ShortcutActionSpec> &PlasmaFusion::managedShortcuts()
         {u"kwin"_s, u"Plasma Fusion: Toggle Scratchpad"_s},
         {u"kwin"_s, u"Plasma Fusion: Assign Window to Scratchpad"_s},
         {u"kwin"_s, u"Plasma Fusion: Toggle Sticky Floating Window"_s},
+        {u"kwin"_s, u"Plasma Fusion: Toggle Mic and Camera Kill Switch"_s},
+        {u"kwin"_s, u"Plasma Fusion: Toggle Presentation Mode"_s},
         {u"kwin"_s, u"Overview"_s},
         {u"kwin"_s, u"Walk Through Windows"_s},
         {u"kwin"_s, u"Walk Through Windows (Reverse)"_s},
@@ -1763,7 +1785,7 @@ const QList<ShortcutActionSpec> &PlasmaFusion::managedShortcuts()
 
 const QStringList &PlasmaFusion::quickSettingsTileIds()
 {
-    // Exact 15 tile IDs from packages/plasmoids/org.plasmafusion.quicksettings/contents/code/tiles.js.
+    // Exact 17 tile IDs from packages/plasmoids/org.plasmafusion.quicksettings/contents/code/tiles.js.
     static const QStringList ids = {
         u"wifi"_s,
         u"bluetooth"_s,
@@ -1780,6 +1802,8 @@ const QStringList &PlasmaFusion::quickSettingsTileIds()
         u"tabletmode"_s,
         u"accessibility"_s,
         u"osk"_s,
+        u"presentation"_s,
+        u"precall"_s,
     };
     return ids;
 }

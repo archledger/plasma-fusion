@@ -113,6 +113,17 @@ rec {
       wrapProgram $out/libexec/plasma-fusion/plasma-fusion-dragshelf \
         --prefix PATH : ${lib.makeBinPath [ pkgs.systemd pkgs.glib.bin ]} \
         --suffix PATH : ${sw}/bin
+      # Direct V4L2 camera reader detector (docs/parts/shell-livechips.md): pure Python /proc + /sys reader.
+      wrapProgram $out/libexec/plasma-fusion/plasma-fusion-v4l2-readers \
+        --suffix PATH : ${sw}/bin
+      # Software camera kill switch helper (docs/parts/shell-quicksettings.md): pw-dump, pw-link, systemctl.
+      wrapProgram $out/libexec/plasma-fusion/plasma-fusion-camera-kill \
+        --prefix PATH : ${lib.makeBinPath [ pkgs.pipewire pkgs.systemd ]} \
+        --suffix PATH : ${sw}/bin
+      # Presentation Privacy Curtain orchestrator (docs/parts/shell-quicksettings.md): busctl and kreadconfig6/kwriteconfig6.
+      wrapProgram $out/libexec/plasma-fusion/plasma-fusion-presentation \
+        --prefix PATH : ${lib.makeBinPath [ pkgs.systemd kdePackages.kconfig ]} \
+        --suffix PATH : ${sw}/bin
     '';
     meta = {
       description = "Plasma Fusion: a KDE Plasma 6 desktop (themes, widgets, icons, fonts and setup tools)";

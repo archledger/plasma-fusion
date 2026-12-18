@@ -628,6 +628,18 @@ KCM.SimpleKCM {
                         onToggleRequested: kcm.topBarAutoHide = !kcm.topBarAutoHide
                     }
                     ToggleRow {
+                        objectName: "alwaysShowIslandRow"
+                        Layout.fillWidth: true
+                        pal: fusionPalette
+                        text: i18nc("@option:check", "Always show the Live Activity pill")
+                        checked: kcm.alwaysShowIsland
+                        enabled: kcm.liveChipsAvailable && !kcm.shellLoading
+                        note: kcm.liveChipsAvailable
+                            ? i18nc("@info", "Keep the floating island below the top bar whenever privacy indicators, screen recordings, Keep awake, music, or paired-phone battery are active.")
+                            : root.shellNote(kcm.liveChipsAvailable, i18nc("@info", "Plasma Fusion live chips are not in a panel."))
+                        onToggleRequested: kcm.alwaysShowIsland = !kcm.alwaysShowIsland
+                    }
+                    ToggleRow {
                         Layout.fillWidth: true
                         pal: fusionPalette
                         text: i18nc("@option:check", "Solid top bar next to windows")

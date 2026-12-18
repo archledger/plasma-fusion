@@ -26,37 +26,40 @@ assert.ok(same(["a", "b"], ["a", "b"]) && !same(["a", "b"], ["b", "a"]) && !same
 assert.deepStrictEqual(known(["wifi", "nosuchtile", "wifi", "dnd"]), ["wifi", "dnd"], "unknown ids and repeats dropped");
 assert.deepStrictEqual(DEFAULT_ORDER, [
     "wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "keepawake", "airplane",
-    "vpn", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk"
-], "default order places airplane after keepawake and includes vpn, accessibility and osk");
-assert.deepStrictEqual(DEFAULT_HIDDEN, ["accessibility", "osk"], "accessibility and osk are default-hidden opt-in tiles");
+    "vpn", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk",
+    "presentation", "precall"
+], "default order places airplane after keepawake and includes vpn, accessibility, osk, presentation and precall");
+assert.deepStrictEqual(DEFAULT_HIDDEN, ["accessibility", "osk", "presentation", "precall"],
+                       "accessibility, osk, presentation and precall are default-hidden opt-in tiles");
 
 // ---- The order: the default for a new user, the user's own kept, new tiles placed
 assert.deepStrictEqual(merge([]), DEFAULT_ORDER, "no stored order: the default order");
 assert.deepStrictEqual(merge(undefined), DEFAULT_ORDER, "no key at all: the default order");
 const custom = [
     "darkstyle", "wifi", "keepawake", "airplane", "vpn", "bluetooth", "nightlight", "dnd",
-    "power", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk"
+    "power", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk",
+    "presentation", "precall"
 ];
 assert.deepStrictEqual(merge(custom), custom, "a full stored order is kept as it is");
 assert.deepStrictEqual(merge(["power", "wifi", "power", "bogus"]),
-                       ["power", "darkstyle", "keepawake", "airplane", "vpn", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk", "wifi", "bluetooth", "nightlight", "dnd"],
+                       ["power", "darkstyle", "keepawake", "airplane", "vpn", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk", "presentation", "precall", "wifi", "bluetooth", "nightlight", "dnd"],
                        "a partial order: every missing tile after the one before it in the default order, wherever that one is");
-// Upgrading from a pre-0.11 custom order places airplane and vpn after keepawake, accessibility and osk after tabletmode.
+// Upgrading from a pre-0.11 custom order places airplane and vpn after keepawake, and opt-in tiles after tabletmode.
 const prevCustom = ["darkstyle", "wifi", "keepawake", "bluetooth", "nightlight", "dnd", "power", "devices", "hotspot", "chargelimit", "tabletmode"];
 assert.deepStrictEqual(merge(prevCustom), custom,
-                       "upgrading a pre-0.11 order inserts airplane and vpn after keepawake and accessibility/osk after tabletmode");
+                       "upgrading a pre-0.11 order inserts airplane and vpn after keepawake and opt-in tiles after tabletmode");
 // A release adds a tile: the user who customised finds it after its default predecessor, wherever
 // that one is now; one first in the default order goes first; two new neighbours stay together.
-const next = ["wifi", "focus", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "keepawake", "airplane", "vpn", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk"];
+const next = ["wifi", "focus", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "keepawake", "airplane", "vpn", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk", "presentation", "precall"];
 assert.deepStrictEqual(merge(custom, next),
-                       ["darkstyle", "wifi", "focus", "keepawake", "airplane", "vpn", "bluetooth", "nightlight", "dnd", "power", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk"],
+                       ["darkstyle", "wifi", "focus", "keepawake", "airplane", "vpn", "bluetooth", "nightlight", "dnd", "power", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk", "presentation", "precall"],
                        "a new tile after its default predecessor (Focus after Wi-Fi, which the user moved)");
 assert.deepStrictEqual(merge(["dnd", "wifi"], ["focus", "wifi", "dnd"]), ["focus", "dnd", "wifi"], "a new first tile goes first");
 assert.deepStrictEqual(merge(["dnd", "wifi"], ["wifi", "mic", "camera", "dnd"]), ["dnd", "wifi", "mic", "camera"], "two new neighbours stay in their order");
 assert.deepStrictEqual(merge(["tabletmode", "wifi"], ["wifi", "dnd", "tabletmode"]), ["tabletmode", "wifi", "dnd"], "a new tile follows its predecessor, not the end");
 
 // ---- The grid: hidden tiles never, conditional ones only when they apply, default-hidden stay in tray until added
-const conditions = { airplane: false, vpn: false, devices: false, hotspot: true, chargelimit: false, tabletmode: false, accessibility: true, osk: false };
+const conditions = { airplane: false, vpn: false, devices: false, hotspot: true, chargelimit: false, tabletmode: false, accessibility: true, osk: false, presentation: true, precall: true };
 assert.deepStrictEqual(shown(DEFAULT_ORDER, [], conditions, [], DEFAULT_HIDDEN),
                        ["wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "keepawake", "hotspot"],
                        "the seven base tiles and the conditional ones that apply; default-hidden tiles stay out of grid");
@@ -64,28 +67,36 @@ assert.deepStrictEqual(shown(DEFAULT_ORDER, [], Object.assign({}, conditions, { 
                        ["wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "keepawake", "airplane", "vpn", "hotspot"],
                        "airplane and vpn show automatically when their conditions hold");
 assert.deepStrictEqual(shown(DEFAULT_ORDER, ["nightlight", "devices"], { devices: true }),
-                       ["wifi", "bluetooth", "dnd", "power", "darkstyle", "keepawake", "airplane", "vpn", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk"],
+                       ["wifi", "bluetooth", "dnd", "power", "darkstyle", "keepawake", "airplane", "vpn", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk", "presentation", "precall"],
                        "a hidden tile is left out, also a hidden conditional one whose condition holds");
 assert.deepStrictEqual(shown(DEFAULT_ORDER, [], null), DEFAULT_ORDER, "no conditions or defaultHidden: every tile applies");
-assert.deepStrictEqual(addable(DEFAULT_ORDER, ["devices", "nightlight", "chargelimit"], conditions, [], DEFAULT_HIDDEN), ["nightlight", "accessibility"],
+assert.deepStrictEqual(addable(DEFAULT_ORDER, ["devices", "nightlight", "chargelimit"], conditions, [], DEFAULT_HIDDEN),
+                       ["nightlight", "accessibility", "presentation", "precall"],
                        "the tray: hidden tiles and default-hidden opt-in tiles whose conditions hold");
-assert.deepStrictEqual(addable(DEFAULT_ORDER, [], { airplane: false, vpn: false, devices: false, hotspot: false, chargelimit: false, tabletmode: true, accessibility: true, osk: true }, [], ["accessibility", "osk", "tabletmode"]),
-                       ["tabletmode", "accessibility", "osk"],
-                       "on non-convertibles, tabletmode, accessibility and osk all appear in the edit-mode tray");
+assert.deepStrictEqual(addable(DEFAULT_ORDER, [], { airplane: false, vpn: false, devices: false, hotspot: false, chargelimit: false, tabletmode: true, accessibility: true, osk: true, presentation: true, precall: true }, [], ["accessibility", "osk", "presentation", "precall", "tabletmode"]),
+                       ["tabletmode", "accessibility", "osk", "presentation", "precall"],
+                       "on non-convertibles, tabletmode and opt-in tiles all appear in the edit-mode tray");
 assert.deepStrictEqual(addable(DEFAULT_ORDER, ["devices", "nightlight"], { devices: true }), ["nightlight", "devices"],
                        "the tray in the grid's order");
 
 // ---- Opt-in default-hidden visibility transitions (no empty-list sentinel ambiguity)
 assert.strictEqual(isHidden("accessibility", [], [], DEFAULT_HIDDEN), true, "default-hidden tile is hidden initially");
+assert.strictEqual(isHidden("presentation", [], [], DEFAULT_HIDDEN), true, "presentation tile is hidden initially");
+assert.strictEqual(isHidden("precall", [], [], DEFAULT_HIDDEN), true, "precall tile is hidden initially");
 assert.strictEqual(isHidden("accessibility", [], ["accessibility"], DEFAULT_HIDDEN), false, "default-hidden tile shows once added");
+assert.strictEqual(isHidden("presentation", [], ["presentation"], DEFAULT_HIDDEN), false, "presentation tile shows once added");
+assert.strictEqual(isHidden("precall", [], ["precall"], DEFAULT_HIDDEN), false, "precall tile shows once added");
 assert.strictEqual(isHidden("accessibility", ["accessibility"], ["accessibility"], DEFAULT_HIDDEN), true, "explicit hidden overrides added");
 const afterAddA11y = setTileVisibility([], [], "accessibility", true, DEFAULT_HIDDEN);
 assert.deepStrictEqual(afterAddA11y, { hidden: [], added: ["accessibility"] }, "adding a default-hidden tile records it in addedTiles");
 const afterAddBoth = setTileVisibility(afterAddA11y.hidden, afterAddA11y.added, "osk", true, DEFAULT_HIDDEN);
-assert.deepStrictEqual(afterAddBoth, { hidden: [], added: ["accessibility", "osk"] }, "adding all default-hidden tiles keeps hiddenTiles empty without losing state");
-assert.deepStrictEqual(shown(DEFAULT_ORDER, afterAddBoth.hidden, { airplane: false, vpn: false, devices: false, hotspot: false, chargelimit: false, tabletmode: false, accessibility: true, osk: true }, afterAddBoth.added, DEFAULT_HIDDEN),
-                       ["wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "keepawake", "accessibility", "osk"],
-                       "both added opt-in tiles appear in grid");
+assert.deepStrictEqual(afterAddBoth, { hidden: [], added: ["accessibility", "osk"] }, "adding opt-in tiles keeps hiddenTiles empty without losing state");
+const afterAddPres = setTileVisibility(afterAddBoth.hidden, afterAddBoth.added, "presentation", true, DEFAULT_HIDDEN);
+const afterAddAllOptIn = setTileVisibility(afterAddPres.hidden, afterAddPres.added, "precall", true, DEFAULT_HIDDEN);
+assert.deepStrictEqual(afterAddAllOptIn, { hidden: [], added: ["accessibility", "osk", "presentation", "precall"] }, "adding all default-hidden tiles keeps hiddenTiles empty");
+assert.deepStrictEqual(shown(DEFAULT_ORDER, afterAddAllOptIn.hidden, { airplane: false, vpn: false, devices: false, hotspot: false, chargelimit: false, tabletmode: false, accessibility: true, osk: true, presentation: true, precall: true }, afterAddAllOptIn.added, DEFAULT_HIDDEN),
+                       ["wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "keepawake", "accessibility", "osk", "presentation", "precall"],
+                       "all added opt-in tiles appear in grid");
 const afterRemoveA11y = setTileVisibility(afterAddBoth.hidden, afterAddBoth.added, "accessibility", false, DEFAULT_HIDDEN);
 assert.deepStrictEqual(afterRemoveA11y, { hidden: [], added: ["osk"] }, "removing a default-hidden tile simply drops it from addedTiles");
 const afterRemoveOsk = setTileVisibility(afterRemoveA11y.hidden, afterRemoveA11y.added, "osk", false, DEFAULT_HIDDEN);
@@ -99,7 +110,7 @@ assert.deepStrictEqual(afterShowNight, { hidden: [], added: [] }, "restoring a n
 
 // Dynamic default-hidden tile (tabletmode on non-convertibles): preserve explicit show/hide across policy changes.
 assert.deepStrictEqual(DYNAMIC_DEFAULT_HIDDEN, ["tabletmode"], "tabletmode is classified as dynamic default-hidden");
-const autoDefaultHidden = ["accessibility", "osk", "tabletmode"];
+const autoDefaultHidden = ["accessibility", "osk", "presentation", "precall", "tabletmode"];
 const forcedDefaultHidden = DEFAULT_HIDDEN;
 const tmAdded = setTileVisibility([], [], "tabletmode", true, autoDefaultHidden);
 assert.deepStrictEqual(tmAdded, { hidden: [], added: ["tabletmode"] }, "adding tabletmode in Automatic records added");
@@ -119,21 +130,21 @@ const before = shown(DEFAULT_ORDER, ["nightlight"], conditions, [], DEFAULT_HIDD
 const moved = moveTo(before, "hotspot", 0);
 assert.deepStrictEqual(moved, ["hotspot", "wifi", "bluetooth", "dnd", "power", "darkstyle", "keepawake"], "a shown tile moved first");
 assert.deepStrictEqual(arrange(DEFAULT_ORDER, before, moved),
-                       ["hotspot", "wifi", "nightlight", "bluetooth", "dnd", "power", "darkstyle", "airplane", "vpn", "devices", "keepawake", "chargelimit", "tabletmode", "accessibility", "osk"],
+                       ["hotspot", "wifi", "nightlight", "bluetooth", "dnd", "power", "darkstyle", "airplane", "vpn", "devices", "keepawake", "chargelimit", "tabletmode", "accessibility", "osk", "presentation", "precall"],
                        "the full order: the shown tiles take their places in the new order, hidden and absent ones keep theirs");
 assert.deepStrictEqual(shown(arrange(DEFAULT_ORDER, before, moved), ["nightlight"], conditions, [], DEFAULT_HIDDEN), moved, "the grid shows the new order");
 // A tile that comes or goes during a drag (a USB stick plugged in, the Wi-Fi radio gone): the order
 // stays whole, each tile once, and that tile keeps its place.
 const userOrder = merge(["devices", "wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "keepawake", "hotspot"]);
-const dragCond = { airplane: false, vpn: false, devices: false, chargelimit: false, tabletmode: false, accessibility: false, osk: false };
+const dragCond = { airplane: false, vpn: false, devices: false, chargelimit: false, tabletmode: false, accessibility: false, osk: false, presentation: false, precall: false };
 const atStart = shown(userOrder, [], dragCond);
 const dragged = moveTo(atStart, "keepawake", 0);
 const plugged = shown(userOrder, [], Object.assign({}, dragCond, { devices: true }));
 assert.deepStrictEqual(arrange(userOrder, plugged, dragged),
-                       ["devices", "keepawake", "wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "airplane", "vpn", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk"],
+                       ["devices", "keepawake", "wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "airplane", "vpn", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk", "presentation", "precall"],
                        "a tile that came in during the drag keeps its place, none is written twice");
 assert.deepStrictEqual(arrange(userOrder, atStart.filter(id => id !== "hotspot"), dragged),
-                       ["devices", "keepawake", "wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "airplane", "vpn", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk"],
+                       ["devices", "keepawake", "wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "airplane", "vpn", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk", "presentation", "precall"],
                        "a tile that went away during the drag keeps its place");
 assert.deepStrictEqual(rebase(dragged, plugged), ["devices", "keepawake", "wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "hotspot"],
                        "the drag's order: a tile that came in at its place in the grid");

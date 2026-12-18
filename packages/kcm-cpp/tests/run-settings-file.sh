@@ -46,11 +46,12 @@ export PATH=$work/bin:$PATH
 # The stand-in shell's layout, set up again for each session: a top bar with quick settings
 # (Meta+A), a dock, and a desktop widget with a key of its own (Meta+D, kept by an import).
 cat >"$work/layout-base.json" <<'JSON'
-{"knownWidgetTypes": ["org.plasmafusion.appname", "org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
+{"knownWidgetTypes": ["org.plasmafusion.appname", "org.plasmafusion.quicksettings", "org.plasmafusion.livechips", "org.plasmafusion.dock"],
  "desktops": [{"id": 1, "widgets": [{"id": 7, "type": "org.plasmafusion.calendarcard", "config": {}, "shortcut": "Meta+D"}]}],
  "panels": [{"id": 2, "location": "top", "widgets": [
                {"id": 3, "type": "org.plasmafusion.appname", "config": {}},
-               {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {}, "shortcut": "Meta+A"}]},
+               {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {}, "shortcut": "Meta+A"},
+               {"id": 8, "type": "org.plasmafusion.livechips", "config": {}}]},
             {"id": 5, "location": "bottom", "opacity": "translucent", "widgets": [
                {"id": 6, "type": "org.plasmafusion.dock", "config": {}}]}]}
 JSON
@@ -151,7 +152,7 @@ check "  with the applied settings" test "$(json "$work/export.json" '[f["settin
 check "  and not the changes still pending (magnifiedSize, quickSettingsWidth)" test "$(json "$work/export.json" '[f["settings"]["magnifiedSize"], f["settings"]["quickSettingsWidth"]]')" = "[62, 440]"
 check "  and the accent and decoration" test "$(json "$work/export.json" '"accentMode" in f["settings"] and "fusionDecoration" in f["settings"]')" = True
 check "  and the dock's size, position and grouping" test "$(json "$work/export.json" '[f["settings"][k] for k in ("dockSize", "dockPosition", "groupWindows")]')" = "[1, 0, True]"
-check "  and whether the top bar hides" test "$(json "$work/export.json" 'f["settings"]["topBarAutoHide"]')" = "False"
+check "  and whether the top bar hides and live activity pill stays visible" test "$(json "$work/export.json" 'f["settings"]["topBarAutoHide"], f["settings"]["alwaysShowIsland"]')" = "(False, False)"
 check "  and the touchpad gestures, desktops in one row" test "$(json "$work/export.json" '[f["settings"][k] for k in ("gestureSwipeUp", "gesturePinchIn", "desktopsInOneRow")]')" = "[1, 5, False]"
 check "  the decoration in use, not Plasma Fusion's: its keys" \
   test "$(json "$work/export.json" 'f["settings"]["fusionDecoration"], f["settings"]["decoration"]')" = \
@@ -345,7 +346,7 @@ DESKTOP
 # Symlink pair file must be skipped on export.
 ln -sf "$work/data/applications/org.plasmafusion.pair-abc123def456.desktop" "$work/data/applications/org.plasmafusion.pair-deadbeef1234.desktop"
 cat >"$work/layout-v2.json" <<'JSON'
-{"knownWidgetTypes": ["org.plasmafusion.appname", "org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
+{"knownWidgetTypes": ["org.plasmafusion.appname", "org.plasmafusion.quicksettings", "org.plasmafusion.livechips", "org.plasmafusion.dock"],
  "desktops": [{"id": 1, "widgets": []}],
  "panels": [{"id": 2, "location": "top", "widgets": [
                {"id": 3, "type": "org.plasmafusion.appname", "config": {}},
@@ -353,9 +354,12 @@ cat >"$work/layout-v2.json" <<'JSON'
                  "sharedRevision": "10",
                  "tileOrder": "wifi,bluetooth,vpn",
                  "hiddenTiles": "hotspot",
-                 "addedTiles": "chargelimit",
+                 "addedTiles": "chargelimit,presentation,precall",
                  "popupWidth": "420",
                  "clipboardSnippets": "[{\"id\":\"s-greet\",\"title\":\"Greeting\",\"tags\":[\"work\"],\"body\":\"Hello\u2028World\"}]"
+               }}},
+               {"id": 8, "type": "org.plasmafusion.livechips", "config": {"General": {
+                 "alwaysShowIsland": "true"
                }}}]},
             {"id": 5, "location": "bottom", "opacity": "translucent", "widgets": [
                {"id": 6, "type": "org.plasmafusion.dock", "config": {}}]}]}
@@ -368,6 +372,8 @@ cat >"$work/kga-v2-src.json" <<'JSON'
     "Plasma Fusion: Toggle Scratchpad": [[402653255, 0, 0, 0]],
     "Plasma Fusion: Assign Window to Scratchpad": [[402653256, 0, 0, 0]],
     "Plasma Fusion: Toggle Sticky Floating Window": [[402653264, 0, 0, 0]],
+    "Plasma Fusion: Toggle Mic and Camera Kill Switch": [[301989963, 0, 0, 0]],
+    "Plasma Fusion: Toggle Presentation Mode": [[301989968, 0, 0, 0]],
     "Plasma Fusion: Tablet Window Mode": [[268435540, 0, 0, 0]],
     "Plasma Fusion: Apply Workspace Set": [[268435543, 0, 0, 0]],
     "Plasma Fusion: Capture Workspace Set": [[268435544, 0, 0, 0]]
@@ -390,15 +396,18 @@ assert ("kwin", "Plasma Fusion: Snap Left") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Scratchpad") in pairs
 assert ("kwin", "Plasma Fusion: Assign Window to Scratchpad") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Sticky Floating Window") in pairs
+assert ("kwin", "Plasma Fusion: Toggle Mic and Camera Kill Switch") in pairs
+assert ("kwin", "Plasma Fusion: Toggle Presentation Mode") in pairs
 assert ("org.plasmafusion.notifications.desktop", "_launch") in pairs
 assert ("kwin", "Plasma Fusion: Tablet Window Mode") not in pairs
 assert ("kwin", "Plasma Fusion: Apply Workspace Set") not in pairs
 assert ("kwin", "Plasma Fusion: Capture Workspace Set") not in pairs
 assert f["settings"]["keepAboveBorder"] is True
 assert f["settings"]["tilingShortcutPreset"] == 1
+assert f["settings"]["alwaysShowIsland"] is True
 assert f["appPairs"] == [{"id": "org.plasmafusion.pair-abc123def456.desktop", "left": "org.kde.dolphin.desktop", "right": "org.kde.konsole.desktop", "share": 0.6667}]
 assert len(f["workspaceSets"]) == 1 and f["workspaceSets"][0]["id"] == "coding" and len(f["workspaceSets"][0]["apps"]) == 3
-assert f["quickSettings"] == {"tileOrder": ["wifi", "bluetooth", "vpn"], "hiddenTiles": ["hotspot"], "addedTiles": ["chargelimit"], "popupWidth": 420}
+assert f["quickSettings"] == {"tileOrder": ["wifi", "bluetooth", "vpn"], "hiddenTiles": ["hotspot"], "addedTiles": ["chargelimit", "presentation", "precall"], "popupWidth": 420}
 assert len(f["snippets"]) == 1 and f["snippets"][0]["body"] == "Hello\u2028World"
 PY' "$work/v2-full.json"
 
@@ -419,17 +428,20 @@ cat >"$work/kga-v2-dst.json" <<'JSON'
     "Plasma Fusion: Snap Left": [],
     "Plasma Fusion: Toggle Scratchpad": [],
     "Plasma Fusion: Assign Window to Scratchpad": [],
-    "Plasma Fusion: Toggle Sticky Floating Window": []
+    "Plasma Fusion: Toggle Sticky Floating Window": [],
+    "Plasma Fusion: Toggle Mic and Camera Kill Switch": [],
+    "Plasma Fusion: Toggle Presentation Mode": []
   },
   "org.plasmafusion.notifications.desktop": {
     "_launch": []
   }
 }}
 JSON
-LAYOUT=$work/layout-base.json KGA_STATE=$work/kga-v2-dst.json session v2-nolayout-import "call importSettings $work/v2-nolayout.json" "get tilingShortcutPreset"
+LAYOUT=$work/layout-base.json KGA_STATE=$work/kga-v2-dst.json session v2-nolayout-import "call importSettings $work/v2-nolayout.json" "get tilingShortcutPreset" "get alwaysShowIsland"
 check "v2 without layout imports cleanly without replacing panels" bash -c '
   grep -q "The settings of v2-nolayout.json are in place." "$0" &&
   grep -q "^kcmctl: tilingShortcutPreset=1$" "$0" &&
+  grep -q "^kcmctl: alwaysShowIsland=true$" "$0" &&
   ! grep -q "importGot" "$1" &&
   [ -z "$(sed -n "s/^kcmctl: errorText=//p" "$0" | tail -1)" ]' "$work/v2-nolayout-import.log" "$work/calls.log"
 check "  v2 import preserved appPair desktop id pinned to installed plasma-fusion-app-pair helper" bash -c '
@@ -445,16 +457,18 @@ import json, sys
 s = json.load(open(sys.argv[1]))
 assert s["version"] == 1 and len(s["sets"]) == 1 and s["sets"][0]["id"] == "coding" and len(s["sets"][0]["apps"]) == 3
 PY' "$XDG_CONFIG_HOME" "$work/data/applications" "$HOME"
-check "  v2 import updated Quick Settings tiles, popupWidth, snippets (U+2028) and bumped sharedRevision" bash -c '
+check "  v2 import updated Quick Settings tiles, livechips alwaysShowIsland, popupWidth, snippets (U+2028) and bumped sharedRevision" bash -c '
   python3 - "$0" <<PY
 import json, sys
 lay = json.load(open(sys.argv[1]))
 qs = lay["panels"][0]["widgets"][1]["config"]["General"]
+lc = lay["panels"][0]["widgets"][2]["config"]["General"]
 assert qs["tileOrder"] == "wifi,bluetooth,vpn", qs
 assert qs["hiddenTiles"] == "hotspot", qs
-assert qs["addedTiles"] == "chargelimit", qs
+assert qs["addedTiles"] == "chargelimit,presentation,precall", qs
 assert int(qs["popupWidth"]) == 420, qs
 assert int(qs["sharedRevision"]) > 0, qs
+assert str(lc["alwaysShowIsland"]).lower() == "true", lc
 sn = json.loads(qs["clipboardSnippets"])
 assert len(sn) == 1 and sn[0]["body"] == "Hello\u2028World", sn
 PY' "$work/layout.json"
@@ -466,6 +480,8 @@ assert s["components"]["kwin"]["Plasma Fusion: Snap Left"] == [[285212690, 0, 0,
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Scratchpad"] == [[402653255, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Assign Window to Scratchpad"] == [[402653256, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Sticky Floating Window"] == [[402653264, 0, 0, 0]], s
+assert s["components"]["kwin"]["Plasma Fusion: Toggle Mic and Camera Kill Switch"] == [[301989963, 0, 0, 0]], s
+assert s["components"]["kwin"]["Plasma Fusion: Toggle Presentation Mode"] == [[301989968, 0, 0, 0]], s
 assert s["components"]["org.plasmafusion.notifications.desktop"]["_launch"] == [[268435534, 0, 0, 0]], s
 PY' "$work/kga-v2-dst.json"
 

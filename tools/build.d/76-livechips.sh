@@ -17,6 +17,8 @@ dest="$STAGE/.local/share/plasma/plasmoids/$id"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["KPlugin"]["Id"]==sys.argv[2] and d["KPackageStructure"]=="Plasma/Applet"' "$src/metadata.json" "$id"
 
 bash "$ROOT/tools/build-lib/shared-qml.sh" check "$src" livechips
+# The settings page declares every key and default from main.xml.
+python3 -B "$ROOT/packages/common/tests/config_page_keys_test.py" "$src"
 
 # The widget logs through its category (org.plasmafusion.livechips, LoggingCategory "log"): its
 # lines for the session tests are debug output, off unless QT_LOGGING_RULES turns them on, so a

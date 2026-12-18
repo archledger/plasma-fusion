@@ -526,7 +526,8 @@ for p in plasma/look-and-feel/org.plasmafusion.dark.desktop plasma/look-and-feel
          plasma/layout-templates/org.plasmafusion.panel.topbar plasma/layout-templates/org.plasmafusion.panel.dock \
          kwin/tabbox/org.plasmafusion.switcher kwin/scripts/plasmafusion-snap kwin/scripts/plasmafusion-attach \
          kwin/scripts/plasmafusion-tablet kwin/scripts/plasmafusion-placement \
-         kwin/scripts/plasmafusion-workspaces kwin/scripts/plasmafusion-scratchpad; do
+         kwin/scripts/plasmafusion-workspaces kwin/scripts/plasmafusion-scratchpad \
+         kwin/scripts/plasmafusion-presentation; do
   test -s "%{buildroot}%{_datadir}/$p/metadata.json"
 done
 for t in PlasmaFusion PlasmaFusion-Dark PlasmaFusion-cursors PlasmaFusion-Light-cursors; do
@@ -538,7 +539,7 @@ test -s %{buildroot}%{_datadir}/sddm/themes/plasmafusion/metadata.desktop
 # templates, the login check, the top-bar script of the Global Themes, the font fallback.
 test -s %{buildroot}%{_datadir}/plasma-fusion/powerfx/plasma-fusion-powerfx.service
 test -s %{buildroot}%{_datadir}/plasma-fusion/appicons/plasma-fusion-app-icons.service
-for h in powerfx libreoffice charge-limit keyboard-keys app-icons copytext app-pair workspace-set config-write portal-login clipboard-plain gpu-launch dragshelf; do
+for h in powerfx libreoffice charge-limit keyboard-keys app-icons copytext app-pair workspace-set config-write portal-login clipboard-plain gpu-launch dragshelf v4l2-readers camera-kill presentation; do
   test -x %{buildroot}%{_libexecdir}/plasma-fusion/plasma-fusion-$h
 done
 grep -qF '%{_libexecdir}/plasma-fusion/plasma-fusion-charge-limit</annotate>' \
@@ -656,6 +657,7 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %{_datadir}/kwin/scripts/plasmafusion-placement/
 %{_datadir}/kwin/scripts/plasmafusion-workspaces/
 %{_datadir}/kwin/scripts/plasmafusion-scratchpad/
+%{_datadir}/kwin/scripts/plasmafusion-presentation/
 # Konsole colour schemes and profile, Kate/KWrite colour themes
 %dir %{_datadir}/konsole
 %{_datadir}/konsole/PlasmaFusionDark.colorscheme
@@ -705,6 +707,9 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %{_libexecdir}/plasma-fusion/plasma-fusion-clipboard-plain
 %{_libexecdir}/plasma-fusion/plasma-fusion-gpu-launch
 %{_libexecdir}/plasma-fusion/plasma-fusion-dragshelf
+%{_libexecdir}/plasma-fusion/plasma-fusion-v4l2-readers
+%{_libexecdir}/plasma-fusion/plasma-fusion-camera-kill
+%{_libexecdir}/plasma-fusion/plasma-fusion-presentation
 %{_datadir}/polkit-1/actions/org.plasmafusion.charge-limit.policy
 %{_prefix}/lib/systemd/system/plasma-fusion-charge-limit.service
 %{_prefix}/lib/udev/rules.d/90-plasma-fusion-charge-limit.rules

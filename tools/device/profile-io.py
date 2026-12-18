@@ -126,6 +126,8 @@ MANAGED_SHORTCUTS = (
     ("kwin", "Plasma Fusion: Toggle Scratchpad"),
     ("kwin", "Plasma Fusion: Assign Window to Scratchpad"),
     ("kwin", "Plasma Fusion: Toggle Sticky Floating Window"),
+    ("kwin", "Plasma Fusion: Toggle Mic and Camera Kill Switch"),
+    ("kwin", "Plasma Fusion: Toggle Presentation Mode"),
     ("kwin", "Overview"),
     ("kwin", "Walk Through Windows"),
     ("kwin", "Walk Through Windows (Reverse)"),
@@ -148,10 +150,11 @@ MANAGED_SHORTCUTS = (
 )
 MANAGED_SHORTCUT_SET = frozenset(MANAGED_SHORTCUTS)
 
-# Exact 15 tile IDs from packages/plasmoids/org.plasmafusion.quicksettings/contents/code/tiles.js.
+# Exact 17 tile IDs from packages/plasmoids/org.plasmafusion.quicksettings/contents/code/tiles.js.
 QUICKSETTINGS_TILE_IDS = (
     "wifi", "bluetooth", "nightlight", "dnd", "power", "darkstyle", "keepawake", "airplane",
     "vpn", "devices", "hotspot", "chargelimit", "tabletmode", "accessibility", "osk",
+    "presentation", "precall",
 )
 QUICKSETTINGS_TILE_SET = frozenset(QUICKSETTINGS_TILE_IDS)
 QUICKSETTINGS_WIDTH_MIN = 356
@@ -198,6 +201,7 @@ WORKSPACE_SET_CONTROL_BIDI_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u20
 LAYOUT_SKIP = frozenset({
     "debugAction", "debugPointerX", "debugHoverIndex", "splitRequest", "activateRequest",
     "openRequest", "pairRequest", "keepRequest", "pinRequest", "powerTier",
+    "presentationHideIcons",
     "AppletOrder", "ItemsGeometries", "SystrayContainmentId",
 })
 LAYOUT_ROOT_SKIP = frozenset({"activityId", "plugin", "location", "formfactor", "lastScreen"})
@@ -3386,6 +3390,7 @@ var state = {
     docks: 0, magnify: true, magnifiedSize: 62, dockSize: 1, dockPosition: "bottom",
     groupWindows: true, homeIndicator: true,
     topBars: 0, menu: false, topOpacity: "", topHiding: "none", hidingBars: 0, meters: false,
+    liveChips: 0, alwaysShowIsland: false,
     quickSettings: 0, keyboardPolicy: "tablet", popupWidth: 356,
     launchers: 0, recentFiles: true, recentApps: true, places: true,
     folders: 0, filterMode: 0, filterPattern: "*", iconSize: 3
@@ -3430,6 +3435,14 @@ for (var i = 0; i < ps.length; ++i) {
             state.popupWidth = isFinite(w) && w > 0 ? Math.round(w) : 356;
         }
         ++state.quickSettings;
+    }
+    var lc = p.widgets("org.plasmafusion.livechips");
+    for (var j = 0; j < lc.length; ++j) {
+        lc[j].currentConfigGroup = ["General"];
+        if (state.liveChips === 0) {
+            state.alwaysShowIsland = bool(lc[j].readConfig("alwaysShowIsland", false), false);
+        }
+        ++state.liveChips;
     }
     if (p.widgets("org.plasmafusion.appname").length > 0) {
         var onScreen = p.screen >= 0 && p.screen < screenCount;
@@ -3476,10 +3489,11 @@ def _read_offline_shell_settings():
     state = {
         "magnify": True, "magnifiedSize": 62, "dockSize": 1, "dockPosition": 0,
         "groupWindows": True, "homeIndicator": True, "globalMenu": True, "systemMeters": False,
+        "alwaysShowIsland": False,
         "launcherRecentFiles": True, "launcherRecentApps": True, "launcherPlaces": True,
         "desktopIcons": True, "iconSize": 3, "keyboardPolicy": 0, "quickSettingsWidth": 356,
     }
-    found_dock = found_folder = False
+    found_dock = found_folder = found_livechips = False
     found_launcher = False
     qs_rev = -1
     qs_containments = set()
@@ -3551,6 +3565,9 @@ def _read_offline_shell_settings():
             menu_containments.add(cid)
         elif val == "org.plasmafusion.meters":
             meters_containments.add(cid)
+        elif val == "org.plasmafusion.livechips" and not found_livechips:
+            state["alwaysShowIsland"] = parse_bool(cfg.get((gen, "alwaysShowIsland")), False)
+            found_livechips = True
     if top_containments:
         state["globalMenu"] = bool(top_containments & menu_containments)
         state["systemMeters"] = bool(top_containments & meters_containments)
@@ -3573,7 +3590,7 @@ def _read_offline_shell_settings():
 
 
 def export_settings(online=None):
-    """Export all 48 KCM settings + tilingShortcutPreset matching settingsfile.cpp."""
+    """Export all 49 KCM settings + tilingShortcutPreset matching settingsfile.cpp."""
     if online is None:
         online = plasmashell_available()
     kde = read_kconfig_file("kdeglobals")
@@ -3696,6 +3713,7 @@ def export_settings(online=None):
             settings["systemMeters"] = False
         if shell_state.get("hidingBars", 0) > 0:
             settings["topBarAutoHide"] = (shell_state.get("topHiding") == "autohide")
+        settings["alwaysShowIsland"] = bool(shell_state.get("alwaysShowIsland", False)) if shell_state.get("liveChips", 0) > 0 else False
         kp = shell_state.get("keyboardPolicy", "tablet")
         settings["keyboardPolicy"] = KEYBOARD_POLICIES.index(kp) if kp in KEYBOARD_POLICIES else 0
         pw = parse_int(shell_state.get("popupWidth"), QUICKSETTINGS_WIDTH_DEFAULT)
@@ -3746,7 +3764,7 @@ _INT_RANGES = {
 _BOOL_SETTINGS = frozenset({
     "magnify", "globalMenu", "hotCorner", "keepAboveBorder", "highContrast", "lockNotifications",
     "lockNotificationSummaries", "reduceMotion", "groupWindows", "solidTopBar",
-    "topBarAutoHide", "systemMeters", "everyScreen", "everyDock", "desktopIcons",
+    "topBarAutoHide", "alwaysShowIsland", "systemMeters", "everyScreen", "everyDock", "desktopIcons",
     "lighterOnCritical", "fileContentIndexing", "edgeLeft", "edgeRight",
     "homeIndicator", "launcherRecentFiles", "launcherRecentApps", "launcherPlaces",
     "desktopsInOneRow", "fusionDecoration",
@@ -4538,12 +4556,13 @@ def _apply_shell_settings_from_profile(valid, online=False, power_critical=False
     has_system_meters = "systemMeters" in valid
     has_panels = "solidTopBar" in valid or "glass" in valid
     has_topbar_hiding = "topBarAutoHide" in valid
+    has_livechips = "alwaysShowIsland" in valid
     has_every_screen = "everyScreen" in valid
     has_every_dock = "everyDock" in valid
     if not (
         dock_keys or has_dock_size or launcher_keys or qs_updates or has_desktop
         or has_dock_pos or has_global_menu or has_system_meters or has_panels
-        or has_topbar_hiding or has_every_screen or has_every_dock
+        or has_topbar_hiding or has_livechips or has_every_screen or has_every_dock
     ):
         return 0, notes
 
@@ -4614,6 +4633,25 @@ def _apply_shell_settings_from_profile(valid, online=False, power_critical=False
             ok_hd, out_hd = plasmashell_eval(_TOPBAR_HIDING_SCRIPT % js_json_literal(hiding))
             if not ok_hd:
                 notes.append(f"topBarAutoHide could not be applied to running panels: {out_hd}")
+        if has_livechips:
+            val_js = "true" if valid["alwaysShowIsland"] else "false"
+            script = (
+                f"var val = {val_js};\n"
+                r"""
+var ps = panels();
+for (var i = 0; i < ps.length; ++i) {
+    var ws = ps[i].widgets("org.plasmafusion.livechips");
+    for (var j = 0; j < ws.length; ++j) {
+        ws[j].currentConfigGroup = ["General"];
+        ws[j].writeConfig("alwaysShowIsland", val);
+    }
+}
+print(1);
+"""
+            )
+            ok_lc, out_lc = plasmashell_eval(script)
+            if not ok_lc:
+                notes.append(f"alwaysShowIsland could not be applied to running panels: {out_lc}")
         if has_global_menu:
             want_menu = bool(valid["globalMenu"])
             ok, out = plasmashell_eval(_GLOBAL_MENU_SCRIPT % ("true" if want_menu else "false"))
@@ -4849,6 +4887,14 @@ print(1);
         elif val == "org.plasmafusion.launcher":
             for lk, lv in launcher_keys.items():
                 config_write("plasma-org.kde.plasma.desktop-appletsrc", groups, lk, "true" if lv else "false", val_type="bool")
+        elif val == "org.plasmafusion.livechips" and has_livechips:
+            config_write(
+                "plasma-org.kde.plasma.desktop-appletsrc",
+                groups,
+                "alwaysShowIsland",
+                "true" if valid["alwaysShowIsland"] else "false",
+                val_type="bool",
+            )
     if qs_updates:
         _write_appletsrc_quicksettings(qs_updates)
     return skipped, notes

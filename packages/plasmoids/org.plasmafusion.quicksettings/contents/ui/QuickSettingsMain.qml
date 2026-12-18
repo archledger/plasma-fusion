@@ -633,7 +633,9 @@ ColumnLayout {
         "chargelimit": !!page.backend.charge.present,
         "tabletmode": !!page.tabletPolicy,
         "accessibility": true,
-        "osk": Boolean(page.backend.osk && page.backend.osk.available)
+        "osk": Boolean(page.backend.osk && page.backend.osk.available),
+        "presentation": true,
+        "precall": true
     })
     // Default-hidden opt-in tiles: always Accessibility and On-screen keyboard, plus Tablet mode on
     // non-convertibles while TabletMode is still "auto" (always addable in Edit Mode).
@@ -1288,6 +1290,84 @@ ColumnLayout {
                     page.backend.osk.toggle();
                 }
             }
+        }
+        // Presentation Privacy Curtain (opt-in via Edit Mode): body toggles Presentation mode
+        // directly; chevron opens the per-subsystem curtain controls.
+        Tile {
+            id: presentationTile
+            objectName: "tile-presentation"
+            tileId: "presentation"
+            arrangement: page.arrangement
+            Layout.fillWidth: true
+            pal: page.pal
+            metrics: page.metrics
+            title: i18nc("@title tile", "Presentation")
+            subtitle: page.backend.presentation ? page.backend.presentation.subtitle
+                                                : i18nc("@info:status Presentation", "Off")
+            iconPath: Icons.presentation
+            checked: Boolean(page.backend.presentation && page.backend.presentation.active)
+            available: !page.backend.presentation || (page.backend.presentation.available && !page.backend.presentation.busy)
+            hasDetails: true
+            detailsText: i18nc("@action:button", "Show presentation privacy options")
+            toolTip: checked
+                ? i18nc("@info:tooltip", "Click to exit Presentation Privacy Curtain")
+                : i18nc("@info:tooltip", "Click to silence alerts, hide desktop icons, and exclude sensitive apps")
+            onToggled: {
+                if (typeof page.backend.togglePresentation === "function") {
+                    page.backend.togglePresentation();
+                } else {
+                    page.openPage("presentation", presentationTile.mainButton);
+                }
+            }
+            onDetailsRequested: page.openPage("presentation", presentationTile.detailsButton)
+        }
+        // Pre-Call Check & Global Mic/Camera Kill Switch (opt-in via Edit Mode): body toggles
+        // the global mic + camera kill switch; chevron opens the Pre-Call Check popover.
+        Tile {
+            id: precallTile
+            objectName: "tile-precall"
+            tileId: "precall"
+            arrangement: page.arrangement
+            Layout.fillWidth: true
+            pal: page.pal
+            metrics: page.metrics
+            title: i18nc("@title tile", "Pre-call check")
+            subtitle: {
+                const p = page.backend.precall;
+                if (!p) {
+                    return i18nc("@info:status Pre-call check", "Ready");
+                }
+                if (p.cameraBusy) {
+                    return i18nc("@info:status Pre-call check", "Updating…");
+                }
+                if (p.killSwitchActive) {
+                    return i18nc("@info:status Pre-call check", "Mic & cam off");
+                }
+                if (p.killSwitchMode === "mic_only") {
+                    return i18nc("@info:status Pre-call check", "Mic muted");
+                }
+                if (p.killSwitchMode === "camera_only") {
+                    return i18nc("@info:status Pre-call check", "Camera blocked");
+                }
+                return i18nc("@info:status Pre-call check", "Ready");
+            }
+            iconPath: (page.backend.precall && (page.backend.precall.killSwitchActive || page.backend.precall.cameraKilled))
+                ? Icons.cameraOff : Icons.camera
+            checked: Boolean(page.backend.precall && (page.backend.precall.killSwitchActive || page.backend.precall.killSwitchPartial))
+            available: !page.backend.precall || !page.backend.precall.cameraBusy
+            hasDetails: true
+            detailsText: i18nc("@action:button", "Open pre-call mic and camera check")
+            toolTip: (page.backend.precall && page.backend.precall.killSwitchActive)
+                ? i18nc("@info:tooltip", "Click to re-enable microphone and camera, or use chevron for pre-call check")
+                : i18nc("@info:tooltip", "Click to mute all microphones and block PipeWire cameras, or use chevron for pre-call check")
+            onToggled: {
+                if (typeof page.backend.toggleKillSwitch === "function") {
+                    page.backend.toggleKillSwitch();
+                } else {
+                    page.openPage("precall", precallTile.mainButton);
+                }
+            }
+            onDetailsRequested: page.openPage("precall", precallTile.detailsButton)
         }
     }
 

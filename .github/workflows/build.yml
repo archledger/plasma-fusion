@@ -94,6 +94,15 @@ jobs:
       - name: Wayland Drag Shelf helper (URI validation, Dolphin Service Menus, ZIP, send targets)
         run: python3 packages/dragshelf/tests/dragshelf_test.py
 
+      - name: Direct V4L2 camera reader detector (proc/sys readlink-only scanner)
+        run: python3 packages/livechips-v4l2/tests/v4l2_readers_test.py
+
+      - name: Software camera kill switch helper (WirePlumber drop-in and PipeWire links)
+        run: python3 packages/privacy-killswitch/tests/camera_kill_test.py
+
+      - name: Presentation Privacy Curtain orchestrator (atomic state, DND, exclusion, spotlight)
+        run: python3 packages/presentation/tests/presentation_helper_test.py
+
   rpm:
     name: "plasma-fusion RPM (Fedora 44)"
     runs-on: ubuntu-24.04
@@ -292,6 +301,15 @@ jobs:
             python3 packages/kwin/tests/offscreen/scratchpad_test.py \
             "$RUNNER_TEMP/snap-stage/.local/share/kwin"
 
+      - name: Presentation screencast exclusion and desktop icon hiding (node; offscreen Qt)
+        run: |
+          set -euo pipefail
+          node packages/kwin/tests/presentation.test.js
+          QT_QPA_PLATFORM=offscreen \
+            python3 packages/kwin/tests/offscreen/presentation_test.py
+          QT_QPA_PLATFORM=offscreen \
+            python3 packages/plasmoids/org.plasmafusion.desktop/tests/presentation_hide_test.py
+
       - name: Switcher keys and hidden thumbnail lifetime (offscreen Qt)
         run: |
           set -euo pipefail
@@ -337,6 +355,17 @@ jobs:
           QT_QPA_PLATFORM=offscreen dbus-run-session \
             --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
             python3 packages/plasmoids/org.plasmafusion.quicksettings/tests/popup_width_test.py "$RUNNER_TEMP/qs-stage"
+
+      - name: Pre-Call Check, Mic & Camera Kill Switch and Presentation Privacy Curtain (unit + offscreen Qt)
+        run: |
+          set -euo pipefail
+          python3 packages/privacy-killswitch/tests/camera_kill_test.py
+          python3 packages/presentation/tests/presentation_helper_test.py
+          node packages/plasmoids/org.plasmafusion.quicksettings/tests/precall.test.js
+          node packages/plasmoids/org.plasmafusion.quicksettings/tests/presentation.test.js
+          QT_QPA_PLATFORM=offscreen dbus-run-session \
+            --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
+            python3 packages/plasmoids/org.plasmafusion.quicksettings/tests/precall_qml_test.py "$RUNNER_TEMP/qs-stage"
 
       - name: Passive portal status (cached NetworkManager, private bus)
         # The mock has no radio or profile; the test counts every connectivity check and write.
@@ -539,8 +568,9 @@ jobs:
       - name: Live chips' logic, sources, keyboard and texts (node; offscreen Qt, stand-in camera monitor and status items on a private bus)
         run: |
           set -euo pipefail
+          python3 packages/livechips-v4l2/tests/v4l2_readers_test.py
           node packages/plasmoids/org.plasmafusion.livechips/tests/chips.test.js
-          STAGE="$RUNNER_TEMP/chips-stage" tools/build.sh livechips
+          STAGE="$RUNNER_TEMP/chips-stage" tools/build.sh livechips-v4l2 livechips
           QT_QPA_PLATFORM=offscreen dbus-run-session \
             --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
             python3 packages/plasmoids/org.plasmafusion.livechips/tests/chips_qml_test.py "$RUNNER_TEMP/chips-stage"

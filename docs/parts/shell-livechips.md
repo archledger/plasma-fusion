@@ -19,23 +19,27 @@ Status: new in the release after 0.5.0. Last edited 2026-10-16.
 
 | Path | What |
 |---|---|
-| `packages/plasmoids/org.plasmafusion.livechips/metadata.json` | Plasma/Applet metadata (no settings page) |
+| `packages/plasmoids/org.plasmafusion.livechips/metadata.json` | Plasma/Applet metadata (with `ConfigGeneral.qml` settings page) |
 | `.../contents/ui/main.qml` | the sources, the chips (compact representation), the panel (full representation), hidden when nothing is in use |
-| `.../contents/ui/ChipRow.qml` | the chips in the bar: Keep awake, a recording, the privacy capsule |
-| `.../contents/ui/InUsePanel.qml` | the panel: a row for each app or login, its action, Application permissions |
+| `.../contents/ui/ConfigGeneral.qml` | widget configuration page (`alwaysShowIsland`) |
+| `.../contents/ui/ChipRow.qml` | the chips in the bar: Keep awake, a recording, the privacy capsule, paired-phone battery |
+| `.../contents/ui/InUsePanel.qml` | the panel: a row for each app or login, interactive Mute / Focus / Close / Stop sharing / End / SSH details & Disconnect, Application permissions |
 | `.../contents/ui/LineIcon.qml` | the board's 24-unit line glyphs (the pen menu's component) |
-| `.../contents/ui/Island.qml` | the island (board Island.dc.html): its window, its black shape and bubble, compact, opened and full-screen |
-| `.../contents/ui/IslandPart.qml` | the island's compact parts: leading (the app, the red dot, the cup, the cover) and trailing (the dots, the times, the levels) |
-| `.../contents/ui/IslandOpened.qml` | the opened island: the apps with Mute, Stop sharing or End; a recording with Stop; the music with its controls |
+| `.../contents/ui/Island.qml` | the island (board Island.dc.html): its window, its black shape and bubble, compact, opened and full-screen (when top bar auto-hides or `alwaysShowIsland` is enabled) |
+| `.../contents/ui/IslandPart.qml` | the island's compact parts: leading (the app, the red dot, the cup, the cover, phone battery) and trailing (the dots, the times, the levels) |
+| `.../contents/ui/IslandOpened.qml` | the opened island: the apps with Mute, Focus/Close, Stop sharing, End or SSH Disconnect; a recording with Stop; the music with its controls |
 | `.../contents/ui/sources/Media.qml` | the music playing: the MPRIS multiplexer quick settings follows (a Loader: optional) |
 | `.../contents/ui/sources/FullScreen.qml` | whether the screen's active window is full screen (libtaskmanager's IsFullScreen) |
-| `.../contents/config/main.xml` | `barHidden` (written by the tablet KWin script) and the test hook `islandRequest` |
-| `.../contents/ui/sources/Microphone.qml` | plasma-pa's recording streams (loaded with a Loader: optional) |
-| `.../contents/ui/sources/Camera.qml` | kpipewire's camera monitor, and `pw-dump` for the apps (a Loader: optional) |
+| `.../contents/config/main.xml` | `alwaysShowIsland` (bool, default `false`), `barHidden` (written by the tablet KWin script) and the test hook `islandRequest` |
+| `.../contents/ui/sources/Microphone.qml` | plasma-pa's recording streams, filtering out `.monitor` desktop-audio loopback streams (loaded with a Loader: optional) |
+| `.../contents/ui/sources/Camera.qml` | kpipewire's camera monitor, `pw-dump` for PipeWire streams, and `plasma-fusion-v4l2-readers` for direct `/dev/video*` readers (a Loader: optional) |
+| `.../contents/ui/sources/PhoneBattery.qml` | paired-phone battery via Solid/UPower `BatteryControlModel` plus passive `DBusServiceWatcher` on `org.kde.kdeconnect` with zero `kdeconnectd` activation (a Loader: optional) |
 | `.../contents/ui/sources/StatusItems.qml` | the portal's and Spectacle's status items over D-Bus, their End and Activate |
-| `.../contents/ui/sources/RemoteLogins.qml` | systemd-logind's remote sessions (system bus) |
+| `.../contents/ui/sources/RemoteLogins.qml` | systemd-logind's remote sessions (system bus) with session metadata and Disconnect |
 | `.../contents/ui/sources/KeepAwake.qml` | quick settings' timed Keep awake, read from its widget in the same bar |
-| `.../contents/ui/sources/Exec.qml` | runs `pw-dump` (the executable engine; quick settings' Exec) |
+| `.../contents/ui/sources/Exec.qml` | runs `pw-dump`, `plasma-fusion-v4l2-readers`, and confirmed camera/SSH actions (the executable engine; quick settings' Exec) |
+| `packages/livechips-v4l2/plasma-fusion-v4l2-readers` | pure-Python `/proc/<pid>/fd/*` `readlink`-only V4L2 camera reader scanner (never opens `/dev/video*`; tests in `packages/livechips-v4l2/tests/v4l2_readers_test.py`) |
+| `tools/build.d/68-livechips-v4l2.sh` | compiles, unit-tests, and stages `plasma-fusion-v4l2-readers` (`0755`) into `.local/libexec/plasma-fusion/` |
 | `.../contents/code/chips.js` | what the chips show from what the sources report (no QML; node tests) |
 | `.../tests/chips.test.js` | the code's tests (CI `build`) |
 | `.../tests/chips_qml_test.py` | the QML's offscreen tests (CI `build`) |
@@ -366,3 +370,35 @@ Not verified: a real camera or microphone in the session (stand-ins; the chips' 
 covers the microphone), the music (no MPRIS player in the session; `sources/Media.qml` is quick
 settings' source), a full-screen window in the session (`FullScreen.qml` reads libtaskmanager's
 role; the dots are in the QML test), Plasma 6.8, other text scales.
+
+## Live Chips 2.0
+
+Live Chips 2.0 extends the top-bar capsule and floating Live Activity island without adding any new
+`plasma5support` `executable` DataSource:
+
+- **Always-on Live Activity pill (`alwaysShowIsland`):** configurable in `ConfigGeneral.qml` and
+  System Settings > Plasma Fusion > Desktop > Dock and top bar (`org.plasmafusion.livechips`
+  `[General] alwaysShowIsland`, bool, default `false`, exported/imported in v2 profiles). When
+  enabled, the floating island stays visible below the top bar whenever privacy indicators, screen
+  recordings, timed Keep awake, active media playback, or paired-phone battery are active—without
+  requiring top-bar auto-hide.
+- **Monitor-sink microphone filtering:** `sources/Microphone.qml` filters out PipeWire/PulseAudio
+  `.monitor` loopback sources so screen recorders or audio visualizers capturing desktop playback do
+  not trigger false microphone-in-use indicators.
+- **Direct V4L2 camera detection (`plasma-fusion-v4l2-readers`):** alongside PipeWire `pw-dump`,
+  `sources/Camera.qml` queries the pure-Python `plasma-fusion-v4l2-readers` helper
+  (`packages/livechips-v4l2/plasma-fusion-v4l2-readers`, staged by `tools/build.d/68-livechips-v4l2.sh`)
+  to detect applications reading `/dev/video*` directly (such as `ffmpeg`, `mpv`, or browsers bypassing
+  the camera portal). The helper inspects `/proc/<pid>/fd/*` strictly via `os.readlink()` and never
+  opens `/dev/video*` nodes, preventing camera LED or hardware wakeups; it excludes PipeWire,
+  WirePlumber, and portal daemons and resolves systemd `app-*.scope` / Flatpak IDs without
+  attributing terminal scopes to CLI tools.
+- **Interactive Camera and SSH controls:** Camera rows offer **Focus** (activating the matching
+  application window) and confirmation-gated **Close** (`SIGTERM` to the verified PID), while SSH
+  rows expand session metadata (`user@host`, session ID, service/TTY) and offer confirmation-gated
+  **Disconnect** via `loginctl terminate-session`.
+- **Paired-phone battery chip (`sources/PhoneBattery.qml`):** reads Solid/UPower
+  `BatteryControlModel` (`Type === "Phone" && IsPowerSupply === false`, covering KDE Connect's
+  Solid backend as well as USB/Bluetooth phones) and passively observes `org.kde.kdeconnect` via
+  `DBusServiceWatcher`, issuing zero D-Bus calls while `kdeconnectd` is not running so it never
+  D-Bus-activates the daemon. Listed as optional in `tools/tests/packages/qml-imports.sh`.

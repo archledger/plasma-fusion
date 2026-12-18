@@ -231,8 +231,8 @@ ints=(style buttonStyle snapTrigger tilingShortcutPreset glass magnifiedSize doc
   quickSettingsWidth gestureSwipeUp gestureSwipeDown gestureSwipeLeft gestureSwipeRight gesturePinchIn gesturePinchOut)
 bools=(magnify globalMenu hotCorner keepAboveBorder highContrast reduceMotion solidTopBar everyScreen everyDock desktopIcons lighterOnCritical
   fileContentIndexing edgeLeft edgeRight homeIndicator systemMeters launcherRecentFiles launcherRecentApps launcherPlaces desktopsInOneRow groupWindows
-  topBarAutoHide)
-reads=(accentMode accentColor wallpaperColor shellRunning dockAvailable launcherAvailable metersAvailable fusionDecoration errorText infoText
+  topBarAutoHide alwaysShowIsland)
+reads=(accentMode accentColor wallpaperColor shellRunning dockAvailable launcherAvailable liveChipsAvailable metersAvailable fusionDecoration errorText infoText
   highContrastAvailable previousDesktopAvailable powerCritical fusionLookAndFeel busy dynamicTilingAvailable tilingShortcutNote noSuchProperty)
 methods=(setSchemeAccent setWallpaperAccent useFusionDecoration restorePreviousDesktop resetLayout noSuchMethod
   "importSettings $work/settings.json" "importSettings $work/settings.json" "exportSettings $work/export.json")

@@ -122,6 +122,8 @@ class OfflineProfileIoTests(unittest.TestCase):
                 "[kwin]\n"
                 "Plasma Fusion: Snap Left=Meta+Left,none,Snap Left\n"
                 "Plasma Fusion: Tile Workspace=Meta+Shift+Space,none,Tile Workspace\n"
+                "Plasma Fusion: Toggle Mic and Camera Kill Switch=Meta+Shift+M,none,Toggle Kill Switch\n"
+                "Plasma Fusion: Toggle Presentation Mode=Meta+Shift+P,none,Toggle Presentation Mode\n"
                 "Plasma Fusion: Tablet Window Mode=Meta+T,none,Tablet Window Mode\n\n"
                 "[services][org.plasmafusion.notifications.desktop]\n"
                 "_launch=Meta+N\n"
@@ -129,12 +131,15 @@ class OfflineProfileIoTests(unittest.TestCase):
         with open(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
             f.write(
                 "[Containments][2]\nlocation=3\nplugin=org.kde.panel\n\n"
+                "[Containments][2][Applets][3]\nplugin=org.plasmafusion.livechips\n\n"
+                "[Containments][2][Applets][3][Configuration][General]\n"
+                "alwaysShowIsland=true\n\n"
                 "[Containments][2][Applets][4]\nplugin=org.plasmafusion.quicksettings\n\n"
                 "[Containments][2][Applets][4][Configuration][General]\n"
                 "sharedRevision=50\n"
-                "tileOrder=wifi,bluetooth,vpn\n"
+                "tileOrder=wifi,bluetooth,vpn,presentation,precall\n"
                 "hiddenTiles=hotspot\n"
-                "addedTiles=chargelimit\n"
+                "addedTiles=chargelimit,presentation,precall\n"
                 "popupWidth=432\n"
                 "lastVpnConnection=secret-corp\n"
                 "lockedA2dpDevices=AA:BB:CC\n"
@@ -175,10 +180,13 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertEqual(doc["settings"]["accentMode"], 1)
         self.assertEqual(doc["settings"]["accentColor"], "#2f6fdf")
         self.assertEqual(doc["settings"]["gestureSwipeUp"], 3)
+        self.assertIs(doc["settings"]["alwaysShowIsland"], True)
 
         # Allowlisted shortcuts present; internal IPC action excluded.
         sc_map = {(s["component"], s["action"]): s["keys"] for s in doc["shortcuts"]}
         self.assertIn(("kwin", "Plasma Fusion: Snap Left"), sc_map)
+        self.assertIn(("kwin", "Plasma Fusion: Toggle Mic and Camera Kill Switch"), sc_map)
+        self.assertIn(("kwin", "Plasma Fusion: Toggle Presentation Mode"), sc_map)
         self.assertIn(("org.plasmafusion.notifications.desktop", "_launch"), sc_map)
         self.assertNotIn(("kwin", "Plasma Fusion: Tablet Window Mode"), sc_map)
 
@@ -195,9 +203,9 @@ class OfflineProfileIoTests(unittest.TestCase):
 
         # Quick Settings exported with sensitive keys excluded.
         self.assertEqual(doc["quickSettings"], {
-            "tileOrder": ["wifi", "bluetooth", "vpn"],
+            "tileOrder": ["wifi", "bluetooth", "vpn", "presentation", "precall"],
             "hiddenTiles": ["hotspot"],
-            "addedTiles": ["chargelimit"],
+            "addedTiles": ["chargelimit", "presentation", "precall"],
             "popupWidth": 432,
         })
 
@@ -215,9 +223,11 @@ class OfflineProfileIoTests(unittest.TestCase):
         # Import into fresh offline destination HOME: dry-run mutates nothing, real import writes all sections.
         dst_root = os.path.join(self.tmp, "dst")
         dst_env = _base_env(dst_root, self.pkg)
-        # Seed minimal appletsrc with 2 Quick Settings widgets and minimal kglobalshortcutsrc.
+        # Seed minimal appletsrc with 2 Quick Settings widgets, 1 Live Chips widget, and minimal kglobalshortcutsrc.
         with open(os.path.join(dst_env["XDG_CONFIG_HOME"], "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
             f.write(
+                "[Containments][2][Applets][3]\nplugin=org.plasmafusion.livechips\n"
+                "[Containments][2][Applets][3][Configuration][General]\nalwaysShowIsland=false\n"
                 "[Containments][2][Applets][4]\nplugin=org.plasmafusion.quicksettings\n"
                 "[Containments][2][Applets][4][Configuration][General]\nsharedRevision=5\n"
                 "[Containments][9][Applets][11]\nplugin=org.plasmafusion.quicksettings\n"
@@ -228,6 +238,8 @@ class OfflineProfileIoTests(unittest.TestCase):
                 "[kwin]\n"
                 "Plasma Fusion: Snap Left=none,none,Snap Left\n"
                 "Plasma Fusion: Tile Workspace=none,none,Tile Workspace\n"
+                "Plasma Fusion: Toggle Mic and Camera Kill Switch=none,none,Toggle Kill Switch\n"
+                "Plasma Fusion: Toggle Presentation Mode=none,none,Toggle Presentation Mode\n"
                 "[services][org.plasmafusion.notifications.desktop]\n_launch=\n"
             )
 
@@ -255,12 +267,14 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertIn(f'Exec="{expected_helper}" open %k', desktop_text)
         self.assertIn("X-PlasmaFusion-PairShare=0.3333", desktop_text)
 
-        # Both Quick Settings widgets updated and given identical monotonic sharedRevision > 5.
+        # Both Quick Settings widgets updated and given identical monotonic sharedRevision > 5,
+        # and the Live Chips widget received alwaysShowIsland=true.
         with open(os.path.join(dst_env["XDG_CONFIG_HOME"], "plasma-org.kde.plasma.desktop-appletsrc"), encoding="utf-8") as f:
             applets_text = f.read()
-        self.assertEqual(applets_text.count("tileOrder=wifi,bluetooth,vpn"), 2)
+        self.assertEqual(applets_text.count("tileOrder=wifi,bluetooth,vpn,presentation,precall"), 2)
         self.assertEqual(applets_text.count("popupWidth=432"), 2)
         self.assertEqual(applets_text.count("line1"), 2)
+        self.assertIn("alwaysShowIsland=true", applets_text)
 
     def test_keep_above_border_and_scratchpad_shortcuts_roundtrip(self):
         # Default when KeepAboveBorder is unset: true.
@@ -411,6 +425,16 @@ class OfflineProfileIoTests(unittest.TestCase):
             ("a2dp-key", dict(good, quickSettings={"lockedA2dpDevices": "00:11"})),
             ("bad-tile", dict(good, quickSettings={"tileOrder": ["wifi", "evil"]})),
             ("bad-width", dict(good, quickSettings={"popupWidth": 999})),
+            ("transient-presentation-key", dict(good, layout={
+                "version": 1,
+                "panels": [{
+                    "screen": 0, "location": "top", "height": 34, "floating": False,
+                    "floatingApplets": False, "lengthMode": "fill", "alignment": "center",
+                    "hiding": "none", "opacity": "adaptive",
+                    "config": [{"group": ["General"], "keys": {"presentationHideIcons": "true"}}],
+                    "widgets": [],
+                }],
+            })),
             ("huge-snippet", dict(good, snippets=[{"id": "s1", "title": "t", "tags": [], "body": "x" * 16385}])),
             ("too-many-snippets", dict(good, snippets=[{"id": f"s{i}", "title": "t", "tags": [], "body": "ok"} for i in range(201)])),
         ]
@@ -2561,12 +2585,14 @@ bash "{cli_bin}" import "{clear_multi_prof}" --section shortcuts
         layout = {
             "screens": 2,
             "knownWidgetTypes": [
-                "org.plasmafusion.appname", "org.plasmafusion.quicksettings", "org.plasmafusion.dock",
+                "org.plasmafusion.appname", "org.plasmafusion.livechips",
+                "org.plasmafusion.quicksettings", "org.plasmafusion.dock",
             ],
             "desktops": [{"id": 1, "widgets": []}],
             "panels": [
                 {"id": 2, "screen": 0, "location": "top", "hiding": "none", "opacity": "adaptive", "widgets": [
                     {"id": 3, "type": "org.plasmafusion.appname", "config": {}},
+                    {"id": 7, "type": "org.plasmafusion.livechips", "config": {"General": {"alwaysShowIsland": "false"}}},
                     {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": {"sharedRevision": "1"}}},
                 ]},
                 {"id": 12, "screen": 1, "location": "top", "hiding": "none", "opacity": "adaptive", "widgets": [
@@ -2605,6 +2631,7 @@ bash "{cli_bin}" import "{clear_multi_prof}" --section shortcuts
                 "version": 2,
                 "settings": {
                     "topBarAutoHide": True,
+                    "alwaysShowIsland": True,
                     "dockSize": 2,
                     "tabletApps": 1,
                     "tabletDock": 1,
@@ -2634,6 +2661,7 @@ bash "{cli_bin}" import "{imp2}" --section settings
         with open(exp1, encoding="utf-8") as f:
             s1 = json.load(f)["settings"]
         self.assertIs(s1["topBarAutoHide"], True)
+        self.assertIs(s1["alwaysShowIsland"], True)
         self.assertEqual(s1["dockSize"], 2)
         self.assertIs(s1["magnify"], False)
 
@@ -2643,6 +2671,7 @@ bash "{cli_bin}" import "{imp2}" --section settings
         panel_ids = [p["id"] for p in lay["panels"]]
         self.assertEqual(panel_ids, [2, 5])
         self.assertEqual(lay["panels"][0]["hiding"], "autohide")
+        self.assertEqual(lay["panels"][0]["widgets"][1]["config"]["General"]["alwaysShowIsland"], "true")
         self.assertEqual(lay["panels"][1]["height"], 78)
         self.assertEqual(lay["panels"][1]["widgets"][0]["config"]["General"]["dockSize"], "2")
 

@@ -14,6 +14,7 @@ import "../code/dnd.js" as Dnd
 import "../code/keepawake.js" as Timed
 import "../code/notifications.js" as Notif
 import "../code/clipboard.js" as Clip
+import "../code/presentation.js" as Presentation
 
 // Every data source behind one null-safe object. Each service lives in its own
 // file and is loaded with a Loader, so a missing QML module (no Bluetooth stack,
@@ -48,7 +49,7 @@ Item {
     property string lightLookAndFeel: "org.plasmafusion.light.desktop"
     property string darkLookAndFeel: "org.plasmafusion.dark.desktop"
     // Page of the pop-up: "main", "wifi", "bluetooth", "audio", "power" (Keep awake), "profiles"
-    // (Power mode), "devices", "display", "vpn", "accessibility" or "clipboard".
+    // (Power mode), "devices", "display", "vpn", "accessibility", "presentation", "precall" or "clipboard".
     property string page: "main"
     // The page was opened on its own (the clipboard button, Meta+V), not from quick settings:
     // Escape closes the sheet instead of going back.
@@ -184,11 +185,14 @@ Item {
     Loader { id: sessionLoader; asynchronous: true; source: "services/Session.qml" }
     Loader {
         id: execLoader
+        objectName: "execLoader"
         asynchronous: true
         source: "services/Exec.qml"
         onStatusChanged: {
             if (status === Loader.Error) {
                 backend.accessibility.pendingToggles = 0;
+                backend.presentation.pendingToggles = 0;
+                backend._drainPendingKillSwitch();
             }
             if (backend.pendingStripFormatting && status !== Loader.Loading) {
                 backend.pendingStripFormatting = false;
@@ -317,6 +321,39 @@ Item {
         value: backend.popupOpen && backend.page === "accessibility"
         when: a11yLoader.item !== null
     }
+    Loader {
+        id: precallLoader
+        objectName: "precallLoader"
+        asynchronous: true
+        source: "services/PreCallSources.qml"
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                backend._pendingKillSwitchToggles = 0;
+            } else if (status === Loader.Ready) {
+                backend._drainPendingKillSwitch();
+            }
+        }
+    }
+    Binding {
+        target: precallLoader.item
+        property: "execService"
+        value: backend.execService
+        when: precallLoader.item !== null
+    }
+    Binding {
+        target: precallLoader.item
+        property: "active"
+        value: backend.popupOpen && backend.page === "precall"
+        when: precallLoader.item !== null
+    }
+    Connections {
+        target: precallLoader.item
+        function onCameraBusyChanged() {
+            if (precallLoader.item && !precallLoader.item.cameraBusy) {
+                backend._drainPendingKillSwitch();
+            }
+        }
+    }
     // The panel this widget is in (main.qml): its system tray's hidden stock items are shown
     // while active (services/TrayItems.qml), until the widget is removed.
     property var containment: null
@@ -351,6 +388,7 @@ Item {
     Component.onDestruction: {
         stripLife.alive = false;
         ++stripGeneration;
+        ++presentation._gen;
     }
     Binding {
         target: clipboardLoader.item
@@ -422,6 +460,10 @@ Item {
 
     readonly property var sessionService: sessionLoader.item
     readonly property var execService: execLoader.item
+    onExecServiceChanged: {
+        _drainPendingKillSwitch();
+        presentation._drainPendingToggles();
+    }
 
     Binding {
         target: netLoader.item
@@ -1282,6 +1324,7 @@ Item {
     onPopupOpenChanged: {
         if (popupOpen) {
             keepAwake.refresh();
+            presentation.refresh();
         }
     }
     // "45 min", "1 h", "1 h 30 min": the hours and the minutes each with their plural form (Polish,
@@ -1772,6 +1815,135 @@ Item {
                 pendingToggles += 1;
             }
         }
+    }
+
+    // ------------------------------------------------------------------ pre-call & kill switch
+    readonly property alias precall: precallLoader.item
+    readonly property bool precallAvailable: precallLoader.item !== null
+    property int _pendingKillSwitchToggles: 0
+    function _drainPendingKillSwitch(): void {
+        const s = precallLoader.item;
+        if (!s || _pendingKillSwitchToggles <= 0) {
+            return;
+        }
+        if (execLoader.status === Loader.Loading && !backend.execService) {
+            return;
+        }
+        if (s.cameraBusy) {
+            return;
+        }
+        _pendingKillSwitchToggles -= 1;
+        s.toggleKillSwitch();
+    }
+    function toggleKillSwitch(): bool {
+        const s = precallLoader.item;
+        if (s && (backend.execService || execLoader.status !== Loader.Loading)) {
+            if (s.cameraBusy) {
+                _pendingKillSwitchToggles += 1;
+                return true;
+            }
+            return s.toggleKillSwitch();
+        }
+        if (precallLoader.active && precallLoader.status !== Loader.Error) {
+            _pendingKillSwitchToggles += 1;
+            return true;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ presentation privacy curtain
+    readonly property var presentation: QtObject {
+        property bool active: false
+        property bool busy: false
+        property bool available: true
+        property int pendingToggles: 0
+        property int _gen: 0
+        property bool _statusRefreshing: false
+        readonly property string subtitle: {
+            if (busy) {
+                return i18nc("@info:status Presentation", "Updating…");
+            }
+            return active ? i18nc("@info:status Presentation", "Active")
+                          : i18nc("@info:status Presentation", "Off");
+        }
+        function syncActive(on: bool): void {
+            active = Boolean(on);
+            available = true;
+        }
+        function _drainPendingToggles(): void {
+            if (pendingToggles <= 0 || busy || !backend.execService || !backend.stripLife.alive) {
+                return;
+            }
+            pendingToggles -= 1;
+            toggle();
+        }
+        function refresh(): void {
+            if (!backend.stripLife.alive || !backend.execService || busy || _statusRefreshing) {
+                return;
+            }
+            const cmd = Presentation.statusCommand();
+            if (cmd === "") {
+                return;
+            }
+            const gen = ++_gen;
+            const token = backend.stripLife;
+            _statusRefreshing = true;
+            backend.execService.run(cmd, (exitCode, stdout) => {
+                if (!token.alive || gen !== backend.presentation._gen) {
+                    return;
+                }
+                backend.presentation._statusRefreshing = false;
+                const parsed = Presentation.parseHelperResult(exitCode, stdout);
+                if (parsed.ok) {
+                    backend.presentation.available = true;
+                    backend.presentation.active = parsed.state.active;
+                } else if (parsed.missingHelper) {
+                    backend.presentation.available = false;
+                }
+            });
+        }
+        function toggle(): bool {
+            if (!backend.stripLife.alive) {
+                return false;
+            }
+            if (!backend.execService) {
+                if (execLoader.active && execLoader.status !== Loader.Error) {
+                    pendingToggles += 1;
+                    return true;
+                }
+                return false;
+            }
+            if (busy) {
+                pendingToggles += 1;
+                return true;
+            }
+            const cmd = Presentation.toggleCommand();
+            if (cmd === "") {
+                return false;
+            }
+            const gen = ++_gen;
+            const token = backend.stripLife;
+            _statusRefreshing = false;
+            busy = true;
+            backend.execService.run(cmd, (exitCode, stdout) => {
+                if (!token.alive || gen !== backend.presentation._gen) {
+                    return;
+                }
+                backend.presentation.busy = false;
+                const parsed = Presentation.parseHelperResult(exitCode, stdout);
+                if (parsed.ok) {
+                    backend.presentation.available = true;
+                    backend.presentation.active = parsed.state.active;
+                } else if (parsed.missingHelper) {
+                    backend.presentation.available = false;
+                }
+                backend.presentation._drainPendingToggles();
+            });
+            return true;
+        }
+    }
+    function togglePresentation(): bool {
+        return presentation.toggle();
     }
 
     // ------------------------------------------------------------------ session / header buttons

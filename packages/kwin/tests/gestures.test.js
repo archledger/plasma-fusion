@@ -76,4 +76,23 @@ test("main.qml listens to each gesture with its direction and finger count, and 
     const want = { up: "Up", down: "Down", left: "Left", right: "Right", in: "Contracting", out: "Expanding" };
     assert.deepStrictEqual(found, GESTURES.map((g) => [g.key, g.kind, want[g.direction], g.fingers]));
 });
+test("main.qml registers unbound global shortcuts for Kill Switch and Presentation Mode", () => {
+    const qml = fs.readFileSync(path.join(dir, "main.qml"), "utf8");
+    const cases = [
+        ["Plasma Fusion: Toggle Mic and Camera Kill Switch", "toggle-killswitch"],
+        ["Plasma Fusion: Toggle Presentation Mode", "toggle-presentation"],
+    ];
+    for (const [name, mode] of cases) {
+        const re = new RegExp(
+            'ShortcutHandler \\{\\s*name: "' + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+            + '"[\\s\\S]*?sequence: ""[\\s\\S]*?Gestures\\.quickSettingsScript\\("' + mode + '",',
+        );
+        assert.match(qml, re, "expected unbound ShortcutHandler for " + name);
+        const writes = [];
+        const widget = { set currentConfigGroup(g) { this.group = g; }, writeConfig(k, v) { writes.push([this.group.join("/"), k, v]); } };
+        const panels = () => [{ widgets: (type) => (type === "org.plasmafusion.quicksettings" ? [widget] : []) }];
+        new Function("panels", quickSettingsScript(mode, 99))(panels);
+        assert.deepStrictEqual(writes, [["General", "openRequest", mode + ":99"]]);
+    }
+});
 console.log("all " + n + " passed");

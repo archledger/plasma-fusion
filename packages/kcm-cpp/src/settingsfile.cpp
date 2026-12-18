@@ -329,6 +329,7 @@ bool reservedKeys(const QJsonValue &config, bool panel)
                                      u"keepRequest"_s,
                                      u"pinRequest"_s,
                                      u"powerTier"_s,
+                                     u"presentationHideIcons"_s,
                                      u"AppletOrder"_s,
                                      u"ItemsGeometries"_s,
                                      u"SystrayContainmentId"_s};
@@ -2397,6 +2398,7 @@ const QList<PlasmaFusionKcm::FileSetting> &PlasmaFusionKcm::fileSettings()
         {"groupWindows", nullptr, &State::groupWindows},
         {"solidTopBar", nullptr, &State::solidTopBar},
         {"topBarAutoHide", nullptr, &State::topBarAutoHide},
+        {"alwaysShowIsland", nullptr, &State::alwaysShowIsland},
         {"systemMeters", nullptr, &State::systemMeters},
         {"everyScreen", nullptr, &State::everyScreen},
         {"everyDock", nullptr, &State::everyDock},

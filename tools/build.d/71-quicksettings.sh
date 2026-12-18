@@ -21,8 +21,9 @@ python3 -B "$ROOT/packages/common/tests/backdrop_glass_test.py" "$SRC"
 python3 -B "$ROOT/packages/common/tests/config_page_keys_test.py" "$SRC"
 # The Disks & Devices list, power mode, battery telemetry, Do Not Disturb, notification card,
 # timed Keep awake, hidden tray item, clipboard sheet, local snippets, tile order, openRequest,
-# shared settings, network status, captive-portal, Bluetooth audio, Tailscale and accessibility
-# logic (the tests are not installed), when node is installed (the package build has none).
+# shared settings, network status, captive-portal, Bluetooth audio, Tailscale, accessibility,
+# pre-call kill switch and presentation privacy curtain logic (the tests are not installed), when
+# node is installed (the package build has none).
 if command -v node >/dev/null 2>&1; then
   node "$SRC/tests/devices.test.js" >/dev/null
   node "$SRC/tests/power.test.js" >/dev/null
@@ -42,6 +43,8 @@ if command -v node >/dev/null 2>&1; then
   node "$SRC/tests/bluetooth-audio.test.js" >/dev/null
   node "$SRC/tests/tailscale.test.js" >/dev/null
   node "$SRC/tests/accessibility.test.js" >/dev/null
+  node "$SRC/tests/precall.test.js" >/dev/null
+  node "$SRC/tests/presentation.test.js" >/dev/null
 fi
 
 rm -rf "$DEST"

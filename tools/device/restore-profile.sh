@@ -37,6 +37,7 @@ ADDED=(
   .local/share/kwin/scripts/plasmafusion-attach .local/share/kwin/scripts/plasmafusion-tablet
   .local/share/kwin/scripts/plasmafusion-placement .config/plasmafusion-placementrc
   .local/share/kwin/scripts/plasmafusion-workspaces .local/share/kwin/scripts/plasmafusion-scratchpad
+  .local/share/kwin/scripts/plasmafusion-presentation
   .local/share/fonts/plasma-fusion .local/share/plasma-fusion
   .local/share/kglobalaccel/org.plasmafusion.notifications.desktop
   .local/share/kglobalaccel/org.plasmafusion.copytext.desktop
@@ -82,7 +83,7 @@ fi
 # at the end).
 # The scratchpad script hides its assigned window from the taskbar and switcher while tucked away;
 # unloading it first lets its teardown restore any assigned window before the package is removed.
-for script in plasmafusion-placement plasmafusion-workspaces plasmafusion-scratchpad; do
+for script in plasmafusion-placement plasmafusion-workspaces plasmafusion-scratchpad plasmafusion-presentation; do
   if [ "$DRY" = --dry-run ]; then
     echo "would: unload the KWin script $script"
   else

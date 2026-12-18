@@ -90,3 +90,8 @@ var grip = "M9 6.5h.01M15 6.5h.01M9 12h.01M15 12h.01M9 17.5h.01M15 17.5h.01";
 
 // Accessibility tile and drawer icon (universal human figure on the 24 x 24 grid).
 var accessibility = "M10.5 5.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M5 10h14M12 10v5l-3.5 5.5M12 15l3.5 5.5";
+
+// Presentation Privacy Curtain and Pre-Call Check / Kill Switch tiles (24 x 24 grid).
+var presentation = "M2 4h20M4 4v11a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V4M12 16v4M8 20h8";
+var camera = "M3 7h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM15 10.5l6-3.5v10l-6-3.5";
+var cameraOff = camera + "M4 4l16 16";

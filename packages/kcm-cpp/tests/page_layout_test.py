@@ -124,6 +124,20 @@ def main():
     by, k = rows("--act", "Hide the top bar automatically")
     check(k["topBarAutoHide"] is True and by["Hide the top bar automatically"]["checked"] is True,
           "  a click turns it on (%s)" % k)
+    by, k = rows("--state", "alwaysShowIsland=true")
+    island = by.get("Always show the Live Activity pill")
+    check(island is not None and island["objectName"] == "alwaysShowIslandRow"
+          and island["checked"] is True and island["enabled"] is True
+          and "floating island" in island["note"].lower(),
+          "top bar: Always show the Live Activity pill shows on, with its note (%s)" % island)
+    by, k = rows("--act", "Always show the Live Activity pill")
+    check(k["alwaysShowIsland"] is True and by["Always show the Live Activity pill"]["checked"] is True,
+          "  a click toggles alwaysShowIsland on (%s)" % k)
+    by, k = rows("--state", "liveChipsAvailable=false")
+    island_off = by.get("Always show the Live Activity pill")
+    check(island_off is not None and island_off["enabled"] is False
+          and "live chips" in island_off["note"].lower(),
+          "  disabled with missing-widget note when live chips are absent (%s)" % island_off)
     by, k = rows("--state", "quickSettingsWidth=440")
     qsw = by.get("Quick Settings pop-up width")
     check(qsw is not None and qsw["objectName"] == "quickSettingsWidthRow" and qsw["value"] == 440

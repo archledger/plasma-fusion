@@ -429,7 +429,7 @@ PlasmoidItem {
             placeAnchor();
             const start = String(Plasmoid.configuration.startPage || "main");
             backend.page = requestedPage !== "" ? requestedPage
-                         : ["main", "wifi", "bluetooth", "audio", "power", "vpn", "accessibility"].indexOf(start) !== -1 ? start : "main";
+                         : ["main", "wifi", "bluetooth", "audio", "power", "vpn", "accessibility", "presentation", "precall"].indexOf(start) !== -1 ? start : "main";
             backend.pageDirect = requestedPage !== "";
             requestedPage = "";
             // The settings are read again after the sheet's first frame (policyRefresh).
@@ -577,6 +577,14 @@ PlasmoidItem {
             requestedPage = "accessibility";
             setPopupOpen(true);
             break;
+        case "presentation":
+            requestedPage = "presentation";
+            setPopupOpen(true);
+            break;
+        case "precall":
+            requestedPage = "precall";
+            setPopupOpen(true);
+            break;
         case "toggle-nightlight":
             backend.night.toggle();
             break;
@@ -594,6 +602,12 @@ PlasmoidItem {
             break;
         case "toggle-osk":
             backend.osk.toggle();
+            break;
+        case "toggle-presentation":
+            backend.togglePresentation();
+            break;
+        case "toggle-killswitch":
+            backend.toggleKillSwitch();
             break;
         case "close":
             if (popupOpen) {
