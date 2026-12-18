@@ -32,6 +32,8 @@ Item {
     // The confirmed mode from the layout state.
     required property string mode
     property bool desktopLayouts: false
+    // Whether a temporary tiling session is active on a Floating desktop (LayoutState.transientTiled).
+    property bool transientTiled: false
     // The window's metrics (one per window, passed down from its root).
     required property FusionMetrics metrics
     // The pill's text colour.
@@ -203,8 +205,11 @@ Item {
                 : i18nc("@info:status layout control, one or more windows are too large for the chosen layout",
                         "Some windows don't fit this layout");
         case "layout-busy":
-            return i18nc("@info:status layout control, temporary tiling is active on this workspace",
-                         "Turn off temporary tiling first");
+            return control.transientTiled
+                ? i18nc("@info:status layout control, temporary tiling is active on this workspace",
+                        "Turn off temporary tiling first")
+                : i18nc("@info:status layout control, windows are still settling into place",
+                        "Windows are still moving; try again");
         case "restore-refused":
             return i18nc("@info:status layout control, window positions could not be restored",
                          "Couldn't restore window positions");
@@ -297,7 +302,7 @@ Item {
                : control.mode === "dwindle"
                    ? i18nc("@info:tooltip layout control", "Windows on this workspace tile in a recursive split")
                : control.tiled
-                   ? (control.desktopLayouts
+                   ? (control.desktopLayouts || control.transientTiled
                        ? i18nc("@info:tooltip layout control", "Temporary tiling is arranging this workspace's windows")
                        : i18nc("@info:tooltip layout control", "Windows on this workspace are tiled automatically"))
                : i18nc("@info:tooltip layout control", "Windows on this workspace float freely")

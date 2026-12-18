@@ -693,7 +693,9 @@ metrics, optional `motion` tokens and the pill's text colour, and sets `level`:
   `interrupted`. "Couldn't tile this workspace": `tree-refused`, `admission-refused` and
   `unavailable` with a tiled choice (`tiled`, `master-stack` or `dwindle`). "Some windows don't fit
   this layout": `windows-do-not-fit` and `known-unfit-target` (except with `floating`). "Turn off
-  temporary tiling first": `layout-busy`. "Couldn't restore window positions": `restore-refused`.
+  temporary tiling first": `layout-busy` while `transientTiled` is true; otherwise `layout-busy`
+  says "Windows are still moving; try again" (for unsettled window geometry). "Couldn't restore
+  window positions": `restore-refused`.
   "Cancelled": `cancelled`. "No answer yet" in the menu and "Not confirmed" in the pill:
   `unconfirmed`. "Couldn't change the layout": anything else, Floating's `unavailable`, the
   frame-level refusals and `malformed` among them.
@@ -883,7 +885,7 @@ resets the row's focus reason to the window's, so `onActiveChanged` applies
 `focusConfirmed(byKeyboard)` again once it is active: a keyboard opening keeps its ring (D12,
 checked natively). A `Connections` on the pop-up's `onFrameSwapped` logs the first open's time
 once, as the calendar's (D20). The control is `interactive` only while `layoutState.actionsAvailable`
-(D19), takes `motion`, `menuOpen` and `pending`, and forwards `menuRequested(by)` and
+(D19), takes `transientTiled`, `motion`, `menuOpen` and `pending`, and forwards `menuRequested(by)` and
 `menuDismissed()`; `pillWidth` substitutes `layoutControl.targetWidth` for `layoutControl.width` so
 `WidthBudget` never sees intermediate animation widths. `Plasmoid.status` is raised while either
 pop-up is open (D17). The testing hooks `dump-layout:TAG` and `dump-layout-menu:TAG` log the

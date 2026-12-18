@@ -952,8 +952,8 @@ OUTCOME_TEXTS = {
     "Some windows don't fit this layout": [("windows-do-not-fit", "master-stack", True), ("windows-do-not-fit", "dwindle", False),
                                            ("windows-do-not-fit", "", True), ("known-unfit-target", "tiled", True),
                                            ("known-unfit-target", "tiled", False)],
-    "Turn off temporary tiling first": [("layout-busy", "master-stack", True), ("layout-busy", "dwindle", False),
-                                        ("layout-busy", "floating", True)],
+    "Windows are still moving; try again": [("layout-busy", "master-stack", True), ("layout-busy", "dwindle", False),
+                                            ("layout-busy", "floating", True)],
     "Couldn't restore window positions": [("restore-refused", "floating", True), ("restore-refused", "floating", False)],
     "Cancelled": [("cancelled", "tiled", True), ("cancelled", "floating", False)],
     "No answer yet": [("unconfirmed", "", True), ("unconfirmed", "tiled", True)],
@@ -967,6 +967,19 @@ OUTCOME_TEXTS = {
 for text, cases in OUTCOME_TEXTS.items():
     wrong = [(case, outcome_text(*case)) for case in cases if outcome_text(*case) != text]
     expect(icontrol is not None and not wrong, "outcomeText() words %s as %r (wrong: %s)" % ([case[:2] for case in cases], text, wrong))
+
+# layout-busy distinguishes active temporary tiling (transientTiled=true) from unsettled windows (false).
+if icontrol is not None:
+    icontrol.setProperty("transientTiled", True)
+transient_busy_cases = [("layout-busy", "master-stack", True), ("layout-busy", "dwindle", False), ("layout-busy", "floating", True)]
+transient_busy_wrong = [(c, outcome_text(*c)) for c in transient_busy_cases if outcome_text(*c) != "Turn off temporary tiling first"]
+expect(icontrol is not None and evaluated(icontrol, "transientTiled") is True and not transient_busy_wrong,
+       "outcomeText() with transientTiled=true words layout-busy as 'Turn off temporary tiling first' (wrong: %s)" % (transient_busy_wrong,))
+if icontrol is not None:
+    icontrol.setProperty("transientTiled", False)
+settled_busy_wrong = [(c, outcome_text(*c)) for c in transient_busy_cases if outcome_text(*c) != "Windows are still moving; try again"]
+expect(icontrol is not None and evaluated(icontrol, "transientTiled") is False and not settled_busy_wrong,
+       "outcomeText() with transientTiled=false words layout-busy as 'Windows are still moving; try again' (wrong: %s)" % (settled_busy_wrong,))
 
 notice_timer = icontrol.findChild(QObject, "layoutNotice") if icontrol is not None else None
 evaluated(icontrol, 'notify("busy", "tiled")')

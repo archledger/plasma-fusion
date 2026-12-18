@@ -2561,6 +2561,8 @@ expect('visualParent: layoutMenuAnchor' in source and 'layoutControl.mapToItem(r
        "the clock's wiring: the layout menu popup anchors to layoutControl via layoutMenuAnchor instead of the whole pill")
 expect('motion: motion' in source and 'layoutControl.targetWidth' in source,
        "the clock's wiring: the pill passes motion to LayoutControl and keeps WidthBudget on targetWidth")
+expect('transientTiled: layoutState.transientTiled' in source,
+       "the clock's wiring: LayoutControl binds transientTiled from layoutState")
 expect('interactive: layoutState.actionsAvailable' in source
        and 'menuOpen: root.layoutMenuRecent' in source
        and 'pending: layoutState.actionPending && !layoutState.actionOpen' in source,

@@ -715,6 +715,7 @@ PlasmoidItem {
                 mode: layoutState.mode
                 level: root.layoutLevel
                 desktopLayouts: layoutState.desktopLayouts
+                transientTiled: layoutState.transientTiled
                 metrics: m
                 motion: motion
                 color: root.textColor
