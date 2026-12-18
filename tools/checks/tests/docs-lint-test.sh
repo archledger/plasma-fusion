@@ -347,4 +347,42 @@ printf '# Security assurance case\n\nNo count mentioned here.\n' >"$t/docs/SECUR
 expect_fail "missing QML caller count in SECURITY-ASSURANCE.md fails" 1 \
   '^docs/SECURITY-ASSURANCE\.md:1: qml-exec-count ' --root "$t"
 
+# Comment-aware QML caller detection: commented-out executable bindings must be ignored,
+# while bindings separated by inline comments must still be detected (tested separately so
+# a false positive and false negative can never cancel each other out).
+t=$(make_qml_exec_tree)
+cat >"$t/packages/alpha/contents/ui/Weather.qml" <<'EOF'
+import org.kde.plasma.plasma5support as P5Support
+P5Support.DataSource {
+    // engine: "executable"
+    /* engine: 'executable' */
+    engine: "weather"
+}
+EOF
+expect_pass "commented-out executable binding is ignored" --root "$t"
+
+t=$(make_qml_exec_tree)
+cat >"$t/packages/beta/contents/ui/B.qml" <<'EOF'
+import org.kde.plasma.plasma5support as P5Support
+P5Support.DataSource { engine /* inline comment */ : "executable" }
+EOF
+expect_pass "comment-separated executable binding is detected" --root "$t"
+
+# Singular one-caller boundary: "1 QML file", "One QML file", and "For each of the 1 file".
+t=$(make_qml_exec_tree)
+rm -f "$t/packages/beta/contents/ui/B.qml"
+cat >"$t/docs/security/AUDIT-GUIDE.md" <<'EOF'
+### Tier 3 (100 lines + 1 QML file)
+
+| `plasma5support` `executable` callers | 1 QML file (`alpha`) | — | Shell |
+
+For each of the 1 file, verify quoting.
+EOF
+cat >"$t/docs/SECURITY-ASSURANCE.md" <<'EOF'
+| **Tier 3** | `plasma5support` `executable` callers (1 QML file) | User | Guard |
+
+- One QML file passes commands through Plasma's `plasma5support` `executable` data engine.
+EOF
+expect_pass "singular QML caller count (1 QML file / One QML file) passes" --root "$t"
+
 exit "$fail"

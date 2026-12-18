@@ -79,18 +79,19 @@ plasma-fusion setup
 GitHub Releases rewrites `~` in `.deb` filenames to `.` on upload (`~testing1`
 → `.testing1`, `~neon1` → `.neon1`), while `SHA256SUMS` keeps the original `~`
 names. Follow [`docs/security/VERIFY.md`](../security/VERIFY.md#debian-testing-and-kde-neon-deb-filename-rewrite-on-github-releases)
-to verify `SHA256SUMS.asc` and download a single flavor, then install only that
-flavor so `testing1` and `neon1` files never collide:
+to verify `SHA256SUMS.asc` and download a single flavor into `$WORK`, then
+install only that verified flavor from `$WORK` so `testing1` and `neon1` files
+never collide:
 
 ```sh
-# Debian testing / unstable
-sudo apt-get install ./plasma-fusion*testing1*.deb
+# Debian testing / unstable (using $WORK from VERIFY.md)
+sudo apt-get install "$WORK"/plasma-fusion*testing1*.deb
 plasma-fusion setup
 ```
 
 ```sh
-# KDE neon
-sudo apt-get install ./plasma-fusion*neon1*.deb
+# KDE neon (using $WORK from VERIFY.md)
+sudo apt-get install "$WORK"/plasma-fusion*neon1*.deb
 plasma-fusion setup
 ```
 

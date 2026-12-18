@@ -16,32 +16,41 @@ verify the GPG signature against the pinned release key
 checks, and Arch full-profile key verification live in
 [`docs/security/VERIFY.md`](../security/VERIFY.md)):
 
-```sh
-v=v0.11.0
-fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
-work=$(mktemp -d)
-gpg_tmp="$work/gnupg"
-mkdir -p -m 700 "$gpg_tmp"
-curl -fsSL "https://raw.githubusercontent.com/archledger/plasma-fusion/$v/.github/release-signing-key.asc" \
-  -o "$work/release-signing-key.asc"
-for f in install.sh SHA256SUMS SHA256SUMS.asc; do
-  curl -fsSL "https://github.com/archledger/plasma-fusion/releases/download/$v/$f" -o "$work/$f"
-done
-GNUPGHOME="$gpg_tmp" gpg --batch --import "$work/release-signing-key.asc"
-GNUPGHOME="$gpg_tmp" gpg --batch --status-fd 1 --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS" \
-  | grep -Eq "^\[GNUPG:\] VALIDSIG $fp "
+```bash
 (
-  cd "$work"
-  line=$(awk '$2 == "install.sh" || $2 == "*install.sh"' SHA256SUMS)
-  [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ]
-  printf '%s\n' "$line" | sha256sum -c -
+  set -euo pipefail
+  v=v0.11.0
+  fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
+  work=$(mktemp -d)
+  gpg_tmp="$work/gnupg"
+  mkdir -p -m 700 "$gpg_tmp"
+  trap 'rm -rf "$work"' EXIT
+
+  curl -fsSL \
+    "https://raw.githubusercontent.com/archledger/plasma-fusion/$v/.github/release-signing-key.asc" \
+    -o "$work/release-signing-key.asc"
+  for f in install.sh SHA256SUMS SHA256SUMS.asc; do
+    curl -fsSL \
+      "https://github.com/archledger/plasma-fusion/releases/download/$v/$f" \
+      -o "$work/$f"
+  done
+  GNUPGHOME="$gpg_tmp" gpg --batch --import "$work/release-signing-key.asc"
+  GNUPGHOME="$gpg_tmp" gpg --batch --status-fd 1 \
+    --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS" \
+    | grep -Eq "^\[GNUPG:\] VALIDSIG $fp "
+  (
+    cd "$work"
+    line=$(awk '$2 == "install.sh" || $2 == "*install.sh"' SHA256SUMS)
+    [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ]
+    printf '%s\n' "$line" | sha256sum -c -
+  )
+  less "$work/install.sh"           # press q when done inspecting
+  sh "$work/install.sh" --dry-run   # every check and the plan; nothing changes
+  # sh "$work/install.sh"           # install (uncomment once satisfied)
 )
-less "$work/install.sh"             # press q when done inspecting
-sh "$work/install.sh" --dry-run     # every check and the plan; nothing changes
-# sh "$work/install.sh"             # install (uncomment once satisfied)
 ```
 
-Common invocations against the verified `$work/install.sh`:
+Common invocations (inside the verified subshell above, replacing `--dry-run`):
 
 ```sh
 sh "$work/install.sh" update         # upgrade packages, then run plasma-fusion update

@@ -154,19 +154,20 @@ sudo apt-get install plasma-fusion plasma-fusion-decoration \
 plasma-fusion setup
 ```
 
-**Debian testing / unstable** *(verify `SHA256SUMS.asc` first; GitHub rewrites
-`~testing1` to `.testing1` — see [`VERIFY.md`](docs/security/VERIFY.md)):*
+**Debian testing / unstable** *(verify `SHA256SUMS.asc` and download into
+`$WORK` first — GitHub rewrites `~testing1` to `.testing1`; see
+[`VERIFY.md`](docs/security/VERIFY.md)):*
 
 ```sh
-sudo apt-get install ./plasma-fusion*testing1*.deb
+sudo apt-get install "$WORK"/plasma-fusion*testing1*.deb
 plasma-fusion setup
 ```
 
-**KDE neon** *(verify `SHA256SUMS.asc` first; GitHub rewrites `~neon1` to
-`.neon1` — see [`VERIFY.md`](docs/security/VERIFY.md)):*
+**KDE neon** *(verify `SHA256SUMS.asc` and download into `$WORK` first — GitHub
+rewrites `~neon1` to `.neon1`; see [`VERIFY.md`](docs/security/VERIFY.md)):*
 
 ```sh
-sudo apt-get install ./plasma-fusion*neon1*.deb
+sudo apt-get install "$WORK"/plasma-fusion*neon1*.deb
 plasma-fusion setup
 ```
 

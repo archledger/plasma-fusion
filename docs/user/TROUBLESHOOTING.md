@@ -141,18 +141,30 @@ sudo systemctl reload NetworkManager
 
 ## Copy Text opens Spectacle instead of copying, or reports no OCR languages
 
-**Why it happened:** Direct **Text (`1`)** OCR requires `tesseract` and at least
-one language pack. When the native overlay (`plasma-fusion-copytext`) is
-installed, **Pin (`2`)**, **Color (`3`)**, and **QR (`4`)** modes work even
-without `tesseract`. If both `tesseract` and the native overlay are unavailable,
-Copy Text falls back to Spectacle's region window (where **Extract Text** still
-works).
+**Why it happened:** The normal Copy Text shortcut (`Meta+Shift+T`) requires
+`tesseract` (plus at least one language pack) to launch the Copy Text overlay.
+Without `tesseract`, `Meta+Shift+T` falls back to Spectacle's region window
+(where **Extract Text** still works, though **Pin**, **Color**, and **QR** are
+not shown in Spectacle). When the native overlay package
+(`plasma-fusion-copytext`) is installed, you can still open **Pin**, **Color**,
+or **QR** directly without `tesseract` by passing `--mode pin`, `--mode color`,
+or `--mode qr` to the installed helper (not on `PATH`):
 
-**How to fix:** Install Tesseract and a language pack for your distro, then
-click the **language pill** in the Copy Text overlay toolbar to toggle 1–4
-installed OCR languages live (persisted to `spectaclerc`), or pass `--lang`
-when invoking the helper directly (for example,
-`plasma-fusion-copytext --lang eng+fra`):
+- **Fedora / Debian / Ubuntu / KDE neon:**
+  `/usr/libexec/plasma-fusion/plasma-fusion-copytext --mode pin`
+- **Arch Linux:** `/usr/lib/plasma-fusion/plasma-fusion-copytext --mode pin`
+- **NixOS:**
+  `/run/current-system/sw/libexec/plasma-fusion/plasma-fusion-copytext --mode pin`
+
+**How to fix:** Install Tesseract and a language pack for your distro so the
+normal `Meta+Shift+T` overlay workflow and **Text (`1`)** OCR work, then click
+the **language pill** in the overlay toolbar to toggle 1–4 installed OCR
+languages live (persisted to `spectaclerc`), or invoke the helper path above
+with `--lang` (for example,
+`/usr/libexec/plasma-fusion/plasma-fusion-copytext --lang eng+fra` on
+Fedora/Debian/Ubuntu/neon, `/usr/lib/plasma-fusion/plasma-fusion-copytext --lang eng+fra`
+on Arch, or `/run/current-system/sw/libexec/plasma-fusion/plasma-fusion-copytext --lang eng+fra`
+on NixOS):
 
 ```sh
 # Fedora

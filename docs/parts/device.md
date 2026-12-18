@@ -1,7 +1,8 @@
 # Device scripts: configure, upgrade and undo the real session
 
 Status: **shipped on all six distribution channels** (Fedora Copr, Arch AUR and `[plasma-fusion-full]`,
-Ubuntu PPA, Debian testing, KDE neon, and NixOS) as `/usr/bin/plasma-fusion` and the per-user
+Ubuntu PPA, Debian testing, KDE neon, and NixOS) as `/usr/bin/plasma-fusion`
+(`/run/current-system/sw/bin/plasma-fusion` on NixOS, or `plasma-fusion` on `PATH`) and the per-user
 setup/restore/portability scripts in `tools/device/` (verified across the six-distro release VM
 matrix for `v0.11.0`). Historical DEVICE-1 (2026-09-30) build and verification notes are kept
 below.

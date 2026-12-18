@@ -128,7 +128,11 @@ QML_EXEC_DOCS = (
     "docs/security/AUDIT-GUIDE.md",
     "docs/SECURITY-ASSURANCE.md",
 )
-QML_EXEC_ENGINE_RE = re.compile(r"""engine\s*:\s*["']executable["']""")
+QML_TOKEN_RE = re.compile(
+    r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*.*?\*/""",
+    re.DOTALL,
+)
+QML_EXEC_ENGINE_RE = re.compile(r"""\bengine\s*:\s*["']executable["']""")
 COUNT_WORDS = {
     "zero": 0,
     "one": 1,
@@ -154,7 +158,7 @@ COUNT_WORDS = {
 }
 _COUNT_TOKEN = r"(?:\d+|" + "|".join(COUNT_WORDS) + r")"
 QML_EXEC_COUNT_RE = re.compile(
-    rf"\b(?P<count>{_COUNT_TOKEN})\s+QML\s+files\b|\bFor each of the\s+(?P<checklist>{_COUNT_TOKEN})\s+files\b",
+    rf"\b(?P<count>{_COUNT_TOKEN})\s+QML\s+files?\b|\bFor each of the\s+(?P<checklist>{_COUNT_TOKEN})\s+files?\b",
     re.IGNORECASE,
 )
 
@@ -458,6 +462,11 @@ def _parse_count_token(token: str) -> int:
     return COUNT_WORDS[low] if low in COUNT_WORDS else int(low)
 
 
+def _strip_qml_comments(text: str) -> str:
+    """Replace QML // and /* */ comments with spaces while preserving string literals."""
+    return QML_TOKEN_RE.sub(lambda m: m.group(1) if m.group(1) is not None else " ", text)
+
+
 def count_qml_exec_callers(root: Path, files: list[str]) -> int:
     """Count production .qml files under packages/ using plasma5support executable data source."""
     count = 0
@@ -470,7 +479,8 @@ def count_qml_exec_callers(root: Path, files: list[str]) -> int:
             text = (root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        if "plasma5support" in text and QML_EXEC_ENGINE_RE.search(text):
+        code = _strip_qml_comments(text)
+        if "plasma5support" in code and QML_EXEC_ENGINE_RE.search(code):
             count += 1
     return count
 

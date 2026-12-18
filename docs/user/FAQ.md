@@ -84,14 +84,15 @@ to:
 
 ## What network calls does Plasma Fusion make?
 
-Zero background traffic and zero telemetry. Plasma Fusion opens no background
-connections and binds no listening sockets. Only three explicit user-initiated
-actions make network requests:
+Zero telemetry, zero listening sockets, and zero network traffic by default.
+Only three user-opted features make network requests:
 
-1. **Installer (`scripts/install.sh`):** when you explicitly run it to fetch
-   verified release assets or configure distribution repositories.
+1. **Installer (`scripts/install.sh`):** only when you explicitly run it to
+   fetch verified release assets or configure distribution repositories.
 2. **Weather card:** stays silent until you click **Set location** and choose a
-   city, then uses Plasma's own weather engine (`>= 10 min` polling).
+   city; after setup, it refreshes automatically in the background on a timer
+   (`>= 10 min`, configurable) through Plasma's own weather engine until you
+   clear the location or remove the widget.
 3. **Captive Portal Sign in:** runs `plasma-fusion-portal-login` only when you
    explicitly click **Sign in** on a portal-flagged Wi-Fi network (never when
    opening or viewing Quick Settings).
