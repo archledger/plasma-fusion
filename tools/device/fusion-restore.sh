@@ -346,8 +346,40 @@ while read -r state path; do
     absent-file)
       case $path in /* | *..*) continue ;; esac
       if [ -e "$HOME/$path" ] || [ -L "$HOME/$path" ]; then
-        note "remove ~/$path (it did not exist before)"
-        run rm -rf "${HOME:?}/$path"
+        if [ "$path" = ".icons/default/index.theme" ]; then
+          if [ -f "$HOME/$path" ] && [ ! -L "$HOME/$path" ] &&
+            grep -qF "# Managed by Plasma Fusion (fusion-config.sh)" "$HOME/$path" 2>/dev/null; then
+            note "remove ~/$path (it did not exist before)"
+            run rm -f "${HOME:?}/$path"
+          else
+            note "keep ~/$path (user-owned)"
+          fi
+        elif [ "$path" = ".local/bin/soffice" ] || [ "$path" = ".local/bin/libreoffice" ]; then
+          _lo_raw=$(readlink "$HOME/$path" 2>/dev/null || true)
+          _lo_res=$(readlink -f "$HOME/$path" 2>/dev/null || printf '%s' "$_lo_raw")
+          _lo_owned=0
+          if [ -L "$HOME/$path" ]; then
+            for _lo_d in "$HOME/.local/libexec/plasma-fusion" \
+              /usr/local/libexec/plasma-fusion /usr/libexec/plasma-fusion \
+              /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do
+              case $_lo_raw in "$_lo_d/plasma-fusion-libreoffice" | "$_lo_d/.plasma-fusion-libreoffice-wrapped") _lo_owned=1; break ;; esac
+              case $_lo_res in "$_lo_d/plasma-fusion-libreoffice" | "$_lo_d/.plasma-fusion-libreoffice-wrapped") _lo_owned=1; break ;; esac
+            done
+            case $_lo_res in
+              /nix/store/*-plasma-fusion-*/libexec/plasma-fusion/plasma-fusion-libreoffice | \
+              /nix/store/*-plasma-fusion-*/libexec/plasma-fusion/.plasma-fusion-libreoffice-wrapped) _lo_owned=1 ;;
+            esac
+          fi
+          if [ "$_lo_owned" = 1 ]; then
+            note "remove ~/$path (it did not exist before)"
+            run rm -f "${HOME:?}/$path"
+          else
+            note "keep ~/$path (user-owned)"
+          fi
+        else
+          note "remove ~/$path (it did not exist before)"
+          run rm -rf "${HOME:?}/$path"
+        fi
       fi
       ;;
     present-data)
@@ -715,8 +747,9 @@ restore_flatpak_overrides() {
     mapfile -t removed < <(sed -n 's/^removed=//p' "$b/flatpak-overrides")
     rollback_ok=0
     readded=()
-    if { [ -f "$b/flatpak-global.after" ] && [ -f "$global" ] && cmp -s "$b/flatpak-global.after" "$global"; } ||
-      { [ "$after_absent" = 1 ] && [ ! -e "$global" ]; }; then
+    if { [ "$existed" = 0 ] || [ -f "$b/flatpak-global.before" ]; } &&
+      { { [ -f "$b/flatpak-global.after" ] && [ -f "$global" ] && cmp -s "$b/flatpak-global.after" "$global"; } ||
+        { [ "$after_absent" = 1 ] && [ ! -e "$global" ]; }; }; then
       if [ "$existed" = 1 ] && [ -f "$b/flatpak-global.before" ]; then
         note "restore $global"
         if run mkdir -p "$(dirname "$global")" && run cp -a "$b/flatpak-global.before" "$global"; then
@@ -732,7 +765,7 @@ restore_flatpak_overrides() {
         else
           note "warning: could not remove $global (Flatpak ownership state retained)"
         fi
-      else
+      elif [ "$existed" = 0 ]; then
         rollback_ok=1
       fi
     elif [ "$action" = enable ] && [ ${#added[@]} -gt 0 ]; then
@@ -818,10 +851,24 @@ if ! grep -qx "present-file .icons/default/index.theme" "$BACKUP/manifest" &&
 fi
 if ! grep -qx "present-file .local/bin/soffice" "$BACKUP/manifest" &&
   ! grep -qx "absent-file .local/bin/soffice" "$BACKUP/manifest" &&
-  [ -L "$HOME/.local/bin/soffice" ] &&
-  [[ $(readlink "$HOME/.local/bin/soffice" 2>/dev/null) == */plasma-fusion-libreoffice ]]; then
-  note "remove $HOME/.local/bin/soffice (made after this backup)"
-  run rm -f "$HOME/.local/bin/soffice"
+  [ -L "$HOME/.local/bin/soffice" ]; then
+  _lo_raw=$(readlink "$HOME/.local/bin/soffice" 2>/dev/null || true)
+  _lo_res=$(readlink -f "$HOME/.local/bin/soffice" 2>/dev/null || printf '%s' "$_lo_raw")
+  _lo_owned=0
+  for _lo_d in "$HOME/.local/libexec/plasma-fusion" \
+    /usr/local/libexec/plasma-fusion /usr/libexec/plasma-fusion \
+    /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do
+    case $_lo_raw in "$_lo_d/plasma-fusion-libreoffice" | "$_lo_d/.plasma-fusion-libreoffice-wrapped") _lo_owned=1; break ;; esac
+    case $_lo_res in "$_lo_d/plasma-fusion-libreoffice" | "$_lo_d/.plasma-fusion-libreoffice-wrapped") _lo_owned=1; break ;; esac
+  done
+  case $_lo_res in
+    /nix/store/*-plasma-fusion-*/libexec/plasma-fusion/plasma-fusion-libreoffice | \
+    /nix/store/*-plasma-fusion-*/libexec/plasma-fusion/.plasma-fusion-libreoffice-wrapped) _lo_owned=1 ;;
+  esac
+  if [ "$_lo_owned" = 1 ]; then
+    note "remove $HOME/.local/bin/soffice (made after this backup)"
+    run rm -f "$HOME/.local/bin/soffice"
+  fi
 fi
 restore_flatpak_overrides
 

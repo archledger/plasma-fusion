@@ -501,7 +501,7 @@ flatpak_status_line() {
   grep -q '[^[:space:]]' <<<"$apps" || return 0
   global=$DATA/flatpak/overrides/global
   if [ ! -f "$global" ]; then
-    status=off
+    status="off|xdg-config/gtk-3.0,xdg-config/gtk-4.0,xdg-config/fontconfig,xdg-data/icons|"
   else
     status=$(python3 - "$global" <<'PY'
 import sys
@@ -509,6 +509,7 @@ import sys
 path = sys.argv[1]
 want = ("xdg-config/gtk-3.0", "xdg-config/gtk-4.0", "xdg-config/fontconfig", "xdg-data/icons")
 granted = set()
+denied = set()
 in_context = False
 with open(path, encoding="utf-8", errors="replace") as fh:
     for raw in fh:
@@ -531,38 +532,51 @@ with open(path, encoding="utf-8", errors="replace") as fh:
                             break
                     if neg:
                         granted.discard(base)
+                        denied.add(base)
                     else:
+                        denied.discard(base)
                         granted.add(base)
-have = sum(1 for w in want if w in granted)
-if have == len(want):
-    print("on")
-elif have > 0:
-    print("partial")
-else:
-    print("off")
+have = [w for w in want if w in granted]
+blocked = [w for w in want if w not in granted and w in denied]
+missing = [w for w in want if w not in granted and w not in denied]
+state = "on" if len(have) == len(want) else ("partial" if have else "off")
+print(f"{state}|{','.join(missing)}|{','.join(blocked)}")
 PY
     ) || return 0
   fi
-  case $status in
+  local fp_state fp_rest fp_missing fp_denied
+  fp_state=${status%%|*}
+  fp_rest=${status#*|}
+  fp_missing=${fp_rest%%|*}
+  fp_denied=${fp_rest#*|}
+  case $fp_state in
     on) echo "  Flatpak theme access: on" ;;
-    partial) echo "  Flatpak theme access: partial (run 'plasma-fusion setup --flatpak' to share GTK/font/icon config read-only)" ;;
-    off) echo "  Flatpak theme access: off (run 'plasma-fusion setup --flatpak' to share GTK/font/icon config read-only)" ;;
+    partial | off)
+      if [ -n "$fp_missing" ] && [ -n "$fp_denied" ]; then
+        echo "  Flatpak theme access: $fp_state (run 'plasma-fusion setup --flatpak' for missing paths; explicit denials preserved: $fp_denied)"
+      elif [ -n "$fp_denied" ]; then
+        echo "  Flatpak theme access: $fp_state (denied by override: $fp_denied; 'plasma-fusion setup --flatpak' preserves explicit denials)"
+      else
+        echo "  Flatpak theme access: $fp_state (run 'plasma-fusion setup --flatpak' to share GTK/font/icon config read-only)"
+      fi ;;
   esac
 }
 
 # Host LibreOffice binary in PATH (excluding Plasma Fusion's own ~/.local/bin guard).
 host_libreoffice() {
-  local d target
+  local d name target
   local -a dirs
   IFS=: read -r -a dirs <<<"${PATH:-}"
-  for d in "${dirs[@]}"; do
-    [ -n "$d" ] && [ -x "$d/libreoffice" ] || continue
-    target=$(readlink -f "$d/libreoffice" 2>/dev/null || printf '%s' "$d/libreoffice")
-    case $target in
-      */plasma-fusion-libreoffice | */.plasma-fusion-libreoffice-wrapped) continue ;;
-    esac
-    printf '%s\n' "$target"
-    return 0
+  for name in libreoffice soffice; do
+    for d in "${dirs[@]}"; do
+      [ -n "$d" ] && [ -f "$d/$name" ] && [ -x "$d/$name" ] || continue
+      target=$(readlink -f "$d/$name" 2>/dev/null || printf '%s' "$d/$name")
+      case $target in
+        */plasma-fusion-libreoffice | */.plasma-fusion-libreoffice-wrapped) continue ;;
+      esac
+      printf '%s\n' "$target"
+      return 0
+    done
   done
   return 1
 }

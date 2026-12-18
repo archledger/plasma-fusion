@@ -427,16 +427,27 @@ printf '[Context]\nfilesystems=xdg-config/gtk-3.0:ro;\n' >"$STATUS_H/.local/shar
 run_status_isolated FAKE_FP_APPS="$WORK/fp-apps" PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
 check "status with partial Flatpak overrides reports partial with setup --flatpak hint" \
   grep -qF "Flatpak theme access: partial (run 'plasma-fusion setup --flatpak' to share GTK/font/icon config read-only)" "$STDOUT"
+printf '[Context]\nfilesystems=xdg-config/gtk-3.0:ro;xdg-config/gtk-4.0:ro;xdg-config/fontconfig:ro;!xdg-data/icons;\n' \
+  >"$STATUS_H/.local/share/flatpak/overrides/global"
+run_status_isolated FAKE_FP_APPS="$WORK/fp-apps" PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
+check "status with explicit Flatpak denial reports denial separately without recommending setup --flatpak to fix it" \
+  bash -c 'grep -qF "Flatpak theme access: partial (denied by override: xdg-data/icons;" "$0" && grep -qF "preserves explicit denials" "$0"' "$STDOUT"
 printf '[Context]\nfilesystems=xdg-config/gtk-3.0:ro;xdg-config/gtk-4.0:ro;xdg-config/fontconfig:ro;xdg-data/icons:ro;\n' \
   >"$STATUS_H/.local/share/flatpak/overrides/global"
 run_status_isolated FAKE_FP_APPS="$WORK/fp-apps" PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
 check "status with all four Flatpak overrides reports Flatpak theme access: on" \
   bash -c 'grep -qF "Flatpak theme access: on" "$0" && ! grep -qF "setup --flatpak" "$0"' "$STDOUT"
 
-# 14c. Host libreoffice without Qt6/KF6 VCL plugin warns; with kf6 or qt6 stays quiet.
+# 14c. Host libreoffice (and soffice-only hosts) without Qt6/KF6 VCL plugin warn; with kf6 or qt6 stay quiet.
+printf '#!/bin/sh\nexit 0\n' >"$STATUS_BIN/soffice"
+chmod +x "$STATUS_BIN/soffice"
+: >"$STATUS_LO/program/libvclplug_gtk3lo.so"
+run_status_isolated FAKE_FP_APPS="$WORK/no-apps" PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
+check "status warns on soffice-only host lacking libvclplug_kf6lo.so and libvclplug_qt6lo.so" \
+  bash -c 'grep -qF "LibreOffice Qt6/KF6 VCL plugin is missing" "$0" && grep -qF "libreoffice-kf6" "$0"' "$STDOUT"
+rm -f "$STATUS_BIN/soffice"
 printf '#!/bin/sh\nexit 0\n' >"$STATUS_BIN/libreoffice"
 chmod +x "$STATUS_BIN/libreoffice"
-: >"$STATUS_LO/program/libvclplug_gtk3lo.so"
 run_status_isolated FAKE_FP_APPS="$WORK/no-apps" PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
 check "status warns when host libreoffice lacks libvclplug_kf6lo.so and libvclplug_qt6lo.so" \
   bash -c 'grep -qF "LibreOffice Qt6/KF6 VCL plugin is missing" "$0" && grep -qF "libreoffice-kf6" "$0" && grep -qF "gtk3" "$0"' "$STDOUT"

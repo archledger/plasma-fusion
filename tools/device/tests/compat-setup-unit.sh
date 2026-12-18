@@ -13,16 +13,18 @@
 #
 #   compat-setup-unit.sh BASE
 #
-# BASE must be a scratch directory on disk (not /tmp); it is emptied first.
+# BASE must be a parent directory on disk (not /tmp); a unique scratch subdirectory is created
+# inside BASE and removed on exit so the caller's directory is never deleted.
 set -euo pipefail
-BASE=${1:?scratch directory}
-BASE=$(realpath -m -- "$BASE")
-case $BASE in /tmp/* | /tmp) echo "use a directory on disk, not /tmp" >&2; exit 2 ;; esac
+BASE_PARENT=${1:?scratch parent directory}
+BASE_PARENT=$(realpath -m -- "$BASE_PARENT")
+case $BASE_PARENT in /tmp/* | /tmp) echo "use a directory on disk, not /tmp" >&2; exit 2 ;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOOL=$HERE/../fusion-config.sh
 RESTORE=$HERE/../fusion-restore.sh
-rm -rf "${BASE:?}"
-mkdir -p "$BASE"
+mkdir -p "$BASE_PARENT"
+BASE=$(mktemp -d "$BASE_PARENT/pf-compat-setup-unit.XXXXXXXX")
+trap 'rm -rf "$BASE"' EXIT
 
 extract() {
   local name
@@ -686,6 +688,46 @@ else
   bad "2k unterminated [Context] restore: $(cat "$GLOBAL" 2>&1 || true)"
 fi
 
+# 2l. Hardening: directory at ownership state path refuses to leave untracked grants; unreadable
+#     global fails enable instead of reporting unchanged; missing flatpak-global.before falls back
+#     to selective token rollback on restore.
+C=$BASE/fp-hardening
+make_fake_flatpak "$C/bin" "$C/fp.log"
+GLOBAL=$C/home/.local/share/flatpak/overrides/global
+STATE_FILE=$C/home/.local/state/plasma-fusion/flatpak-overrides
+mkdir -p "$STATE_FILE"
+rc=0
+out=$(run_flatpak_step "$C" enable 0 "$C/bk-dir" "$C/bin" 2>&1) || rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$GLOBAL" ]; then
+  ok "2l directory at ownership state file refuses to leave untracked Flatpak grants"
+else
+  bad "2l state dir check: rc=$rc global=$(cat "$GLOBAL" 2>&1 || true) out=$out"
+fi
+rmdir "$STATE_FILE"
+
+mkdir -p "$GLOBAL"
+rc=0
+out=$(run_flatpak_step "$C" enable 0 "$C/bk-unreadable" "$C/bin" 2>&1) || rc=$?
+if [ "$rc" != 0 ] && ! grep -q '(unchanged)' <<<"$out"; then
+  ok "2l unreadable global file fails --flatpak instead of reporting unchanged"
+else
+  bad "2l unreadable global: rc=$rc out=$out"
+fi
+rmdir "$GLOBAL"
+
+mkdir -p "$(dirname "$GLOBAL")"
+printf '[Context]\nfilesystems=xdg-download:rw;\n' >"$GLOBAL"
+run_flatpak_step "$C" enable 0 "$C/bk-nobefore" "$C/bin" >/dev/null
+rm -f "$C/bk-nobefore/flatpak-global.before"
+run_flatpak_restore "$C" 0 "$C/bk-nobefore" >/dev/null
+if grep -q 'xdg-download:rw' "$GLOBAL" &&
+  ! grep -q 'xdg-config/gtk-3.0:ro' "$GLOBAL" &&
+  [ ! -e "$STATE_FILE" ]; then
+  ok "2l missing flatpak-global.before falls back to selective token rollback"
+else
+  bad "2l missing before snapshot: global=$(cat "$GLOBAL" 2>&1 || true) state=$(cat "$STATE_FILE" 2>&1 || true)"
+fi
+
 # ---------- 3. Opt-in reversible Electron 28-37 Wayland toggle ----------
 
 ELECTRON_LIB=$BASE/electron-lib.sh
@@ -784,7 +826,7 @@ LO_LIB=$BASE/lo-lib.sh
   grep -m1 '^LO_SOFFICE_REL=' "$TOOL" || true
   grep -m1 '^LO_ENTRY_REL=' "$TOOL" || true
   extract say note helper_path data_path libreoffice_cmd_installed libreoffice_installed \
-    install_lo_guard_link ensure_libreoffice_guard
+    is_fusion_lo_link install_lo_guard_link ensure_libreoffice_guard
 } >"$LO_LIB"
 grep -q '^ensure_libreoffice_guard() {' "$LO_LIB" ||
   { echo "FAIL: ensure_libreoffice_guard was not found in fusion-config.sh"; exit 1; }
@@ -886,6 +928,43 @@ if [ -L "$C/home/.local/bin/libreoffice" ] && [ ! -e "$C/home/.local/bin/soffice
   ok "4d without soffice in PATH only ~/.local/bin/libreoffice is installed"
 else
   bad "4d only libreoffice: $out"
+fi
+
+# 4e. Ownership-aware guards: user symlink to unrelated .../plasma-fusion-libreoffice is preserved
+#     by both setup and restore; absent-file manifest entries never delete later user-created files.
+C=$BASE/lo-ownership-edge
+mkdir -p "$C/bin" "$C/custom" "$C/home/.local/bin" "$C/home/.local/libexec/plasma-fusion" "$C/home/.icons/default" "$C/share" "$C/backup"
+printf '#!/bin/sh\nexit 0\n' >"$C/bin/soffice"
+printf '#!/bin/sh\nexit 0\n' >"$C/home/.local/libexec/plasma-fusion/plasma-fusion-libreoffice"
+printf '#!/bin/sh\necho custom-lo\n' >"$C/custom/plasma-fusion-libreoffice"
+chmod +x "$C/bin/soffice" "$C/home/.local/libexec/plasma-fusion/plasma-fusion-libreoffice" "$C/custom/plasma-fusion-libreoffice"
+ln -s "$C/custom/plasma-fusion-libreoffice" "$C/home/.local/bin/soffice"
+printf '[Icon Theme]\nInherits=UserLaterTheme\n' >"$C/home/.icons/default/index.theme"
+printf 'absent-file .icons/default/index.theme\nabsent-file .local/bin/soffice\n' >"$C/backup/manifest"
+out=$(run_lo_setup "$C" 0)
+if [ "$(readlink "$C/home/.local/bin/soffice")" = "$C/custom/plasma-fusion-libreoffice" ] &&
+  grep -q 'not Plasma Fusion' <<<"$out"; then
+  ok "4e setup preserves user symlink to unrelated plasma-fusion-libreoffice target"
+else
+  bad "4e setup replaced unrelated symlink: target=$(readlink "$C/home/.local/bin/soffice" 2>&1 || true) out=$out"
+fi
+run_cursor_undo "$C" 0 >/dev/null
+if [ "$(readlink "$C/home/.local/bin/soffice")" = "$C/custom/plasma-fusion-libreoffice" ] &&
+  grep -q 'UserLaterTheme' "$C/home/.icons/default/index.theme"; then
+  ok "4e absent-file restore keeps later user-created index.theme and unrelated soffice symlink"
+else
+  bad "4e absent-file restore deleted user files"
+fi
+
+# 4f. Unwritable session env target (directory at target path) fails ensure_session_env with nonzero.
+C=$BASE/el-fail
+mkdir -p "$C/home/.config/plasma-workspace/env/plasma-fusion-session.sh"
+rc=0
+run_session_env_step "$C" 0 0 >/dev/null 2>&1 || rc=$?
+if [ "$rc" != 0 ]; then
+  ok "4f ensure_session_env returns nonzero when session env file cannot be replaced"
+else
+  bad "4f ensure_session_env masked install_text failure"
 fi
 
 echo "compat-setup-unit: $PASS passed, $FAIL failed"

@@ -15,16 +15,18 @@
 #
 #   libreoffice-guard-unit.sh BASE
 #
-# BASE must be a scratch directory on disk (not /tmp); it is emptied first.
+# BASE must be a parent directory on disk (not /tmp); a unique scratch subdirectory is created
+# inside BASE and removed on exit so the caller's directory is never deleted.
 set -euo pipefail
-BASE=${1:?scratch directory}
-BASE=$(realpath -m -- "$BASE")
-case $BASE in /tmp/* | /tmp) echo "use a directory on disk, not /tmp" >&2; exit 2 ;; esac
+BASE_PARENT=${1:?scratch parent directory}
+BASE_PARENT=$(realpath -m -- "$BASE_PARENT")
+case $BASE_PARENT in /tmp/* | /tmp) echo "use a directory on disk, not /tmp" >&2; exit 2 ;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 GUARD=$HERE/../plasma-fusion-libreoffice
 [ -x "$GUARD" ] || { echo "FAIL: $GUARD is missing or not executable"; exit 1; }
-rm -rf "${BASE:?}"
-mkdir -p "$BASE"
+mkdir -p "$BASE_PARENT"
+BASE=$(mktemp -d "$BASE_PARENT/pf-libreoffice-guard-unit.XXXXXXXX")
+trap 'rm -rf "$BASE"' EXIT
 
 PASS=0 FAIL=0
 ok() { PASS=$((PASS + 1)); echo "PASS $1"; }
@@ -214,6 +216,70 @@ if grep -qxF 'target=soffice' <<<"$out" &&
   ok "7 Nix-wrapped soffice dispatches to real soffice-only host without leaking PF_COMPAT_ARGV0"
 else
   bad "7 Nix-wrapped soffice: $out"
+fi
+
+# 8. A searchable directory named soffice earlier in PATH is skipped in favor of the real binary.
+H=$BASE/h8
+DIRBIN=$BASE/dirbin
+mkdir -p "$H" "$DIRBIN/soffice"
+out=$(env -i PATH="$USERBIN:$DIRBIN:$REALBIN:$SYS" HOME="$H" XDG_STATE_HOME="$H/.local/state" \
+  WAYLAND_DISPLAY=wayland-0 FAKE_KSCREEN="$EQUAL" "$USERBIN/soffice" --version)
+if grep -qxF 'target=soffice' <<<"$out"; then
+  ok "8 directory named soffice in PATH is skipped cleanly"
+else
+  bad "8 directory named soffice: $out"
+fi
+
+# 9. Byte-cap enforcement: 199 x 350-byte lines (~69.6 KiB) + new entry trims strictly <= 64 KiB
+#    retaining newest complete lines; single >64 KiB entry trims strictly <= 64 KiB.
+H=$BASE/h9
+mkdir -p "$H/.local/state/plasma-fusion"
+LOG=$H/.local/state/plasma-fusion/compat.log
+python3 - "$LOG" <<'PY'
+import sys
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    for i in range(1, 200):
+        fh.write(f"line-{i:04d}-" + ("x" * 339) + "\n")
+PY
+run_guard "$H" "$USERBIN/soffice" "$MIXED" wayland-0 -- big.odt >/dev/null
+after_bytes=$(wc -c <"$LOG")
+if [ "$after_bytes" -le 65536 ] && grep -q 'soffice through XWayland' "$LOG" && grep -q 'line-0199-' "$LOG"; then
+  ok "9a long-line log trims strictly <= 65536 bytes while keeping newest complete lines ($after_bytes B)"
+else
+  bad "9a long-line log trim: bytes=$after_bytes"
+fi
+python3 - "$LOG" <<'PY'
+import sys
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    fh.write("oversized-" + ("y" * 70000))
+PY
+run_guard "$H" "$USERBIN/soffice" "$MIXED" wayland-0 -- huge.odt >/dev/null
+after_bytes=$(wc -c <"$LOG")
+if [ "$after_bytes" -eq 65536 ] && grep -q 'soffice through XWayland' "$LOG"; then
+  ok "9b single >64 KiB line trims to newest 65536 bytes ($after_bytes B)"
+else
+  bad "9b huge-line trim: bytes=$after_bytes"
+fi
+
+# 10. Concurrent launches under rotation preserve entries without losing concurrent appends.
+H=$BASE/h10
+mkdir -p "$H/.local/state/plasma-fusion"
+LOG=$H/.local/state/plasma-fusion/compat.log
+python3 - "$LOG" <<'PY'
+import sys
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    for i in range(1, 1001):
+        fh.write(f"seed-{i:04d}-" + ("z" * 60) + "\n")
+PY
+run_guard "$H" "$USERBIN/libreoffice" "$MIXED" wayland-0 -- a.odt >/dev/null &
+p1=$!
+run_guard "$H" "$USERBIN/soffice" "$MIXED" wayland-0 -- b.ods >/dev/null &
+p2=$!
+wait "$p1" "$p2"
+if grep -q 'libreoffice through XWayland' "$LOG" && grep -q 'soffice through XWayland' "$LOG"; then
+  ok "10 concurrent launches under rotation keep both log entries"
+else
+  bad "10 concurrent rotation lost an entry: $(tail -n 5 "$LOG" 2>&1 || true)"
 fi
 
 echo "libreoffice-guard-unit: $PASS passed, $FAIL failed"

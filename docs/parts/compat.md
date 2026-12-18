@@ -99,14 +99,17 @@ all "huge on the 100 % screen next to a scaled one"; the known workaround is XWa
   or negated `!` entries) is preserved untouched and not claimed as Plasma Fusion-managed. Only the
   entries Plasma Fusion actually adds are recorded in `~/.local/state/plasma-fusion/flatpak-overrides`
   and in the backup directory.
-- Reversible via `plasma-fusion setup --no-flatpak` or `plasma-fusion restore`: restores the prior
-  `global` file byte-for-byte when unchanged since, or surgically removes only Plasma Fusion's
-  recorded entries while preserving later edits (such as Flatseal changes), deleting `global` and
-  emptied `flatpak/overrides` directories if Plasma Fusion created it.
+- Reversible via `plasma-fusion setup --no-flatpak` or `plasma-fusion restore`:
+  - `plasma-fusion setup --no-flatpak` surgically removes only Plasma Fusion's recorded entries
+    from the current `global` file while preserving unrelated later edits (such as Flatseal
+    changes), deleting `global` and emptied `flatpak/overrides` directories if no content remains.
+  - `plasma-fusion restore` restores the prior `global` file byte-for-byte when the current file
+    still matches the after-snapshot and a before-snapshot exists, and falls back to surgical token
+    rollback otherwise.
 - When `flatpak` and at least one Flatpak app are installed, `plasma-fusion status` reports
-  `Flatpak theme access: on|partial|off` (with a one-line `plasma-fusion setup --flatpak` hint
-  when off or partial). Covered offline by `tools/device/tests/compat-setup-unit.sh` and
-  `tools/tests/cli-help-test.sh`.
+  `Flatpak theme access: on|partial|off` (recommending `plasma-fusion setup --flatpak` for paths
+  without rules, while separately identifying explicit `!` denials that setup preserves). Covered
+  offline by `tools/device/tests/compat-setup-unit.sh` and `tools/tests/cli-help-test.sh`.
 
 ## Opt-in legacy Electron Wayland toggle (`--electron-wayland` / `--no-electron-wayland`)
 

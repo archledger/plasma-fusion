@@ -41,7 +41,7 @@ IFS=: read -r -a dirs <<<"${PATH:-}"
 IFS=: read -r -a fallback_dirs <<<"${PF_COMPAT_FALLBACK_DIRS-/usr/bin}"
 for d in "${dirs[@]}" "${fallback_dirs[@]}"; do
   c=$d/$prog
-  [ -n "$d" ] && [ -x "$c" ] || continue
+  [ -n "$d" ] && [ -f "$c" ] && [ -x "$c" ] || continue
   target=$(readlink -f "$c" 2>/dev/null || printf '%s' "$c")
   [ "$target" = "$self" ] && continue
   [ "$target" = "$script_self" ] && continue
@@ -74,25 +74,113 @@ print(" ".join("%s=%g" % (o.get("name", "?"), float(o.get("scale", 1))) for o in
   [ "$one" = 1 ] && [ "$other" = 1 ]
 }
 
-# Append one compat.log line and cap the file to COMPAT_LOG_KEEP_LINES once it exceeds
-# COMPAT_LOG_MAX_BYTES so repeated launches never grow the log unboundedly.
+# Append one compat.log line under an exclusive best-effort lock and cap the file to both
+# COMPAT_LOG_KEEP_LINES and COMPAT_LOG_MAX_BYTES so concurrent launches never clobber entries
+# and rotated logs never exceed 64 KiB. Lock contention never blocks LibreOffice startup.
 log_compat_line() {
-  local state log size tmp
+  local state entry
   state=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
-  log=$state/compat.log
   mkdir -p "$state" 2>/dev/null || return 0
-  printf '%s %s through XWayland (screens: %s)\n' "$(date -Is)" "$prog" "$SCALES" >>"$log" 2>/dev/null || return 0
-  [ ! -L "$log" ] || return 0
-  size=$(wc -c <"$log" 2>/dev/null) || return 0
-  case $size in '' | *[!0-9]*) return 0 ;; esac
-  if [ "$size" -gt "$COMPAT_LOG_MAX_BYTES" ]; then
-    tmp=$(mktemp "$state/compat.log.XXXXXXXX" 2>/dev/null) || return 0
-    if tail -n "$COMPAT_LOG_KEEP_LINES" "$log" >"$tmp" 2>/dev/null; then
-      mv -f "$tmp" "$log" 2>/dev/null || rm -f "$tmp" 2>/dev/null
-    else
-      rm -f "$tmp" 2>/dev/null
-    fi
-  fi
+  printf -v entry '%s %s through XWayland (screens: %s)\n' "$(date -Is)" "$prog" "$SCALES"
+  python3 - "$state" "$entry" "$COMPAT_LOG_MAX_BYTES" "$COMPAT_LOG_KEEP_LINES" 2>/dev/null <<'PY' || return 0
+import fcntl
+import os
+import sys
+import tempfile
+import time
+
+state, entry, max_bytes_s, keep_lines_s = sys.argv[1:5]
+max_bytes = int(max_bytes_s)
+keep_lines = int(keep_lines_s)
+lock_path = os.path.join(state, "compat.lock")
+log_path = os.path.join(state, "compat.log")
+
+flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+try:
+    lock_fd = os.open(lock_path, flags, 0o600)
+except OSError:
+    sys.exit(0)
+
+try:
+    locked = False
+    deadline = time.monotonic() + 0.2
+    while True:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        except OSError:
+            break
+    if not locked:
+        sys.exit(0)
+
+    if os.path.islink(log_path):
+        sys.exit(0)
+
+    entry_bytes = entry.encode("utf-8", errors="replace")
+    log_flags = os.O_CREAT | os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(log_path, log_flags, 0o644)
+        try:
+            os.write(fd, entry_bytes)
+        finally:
+            os.close(fd)
+    except OSError:
+        sys.exit(0)
+
+    try:
+        st = os.lstat(log_path)
+    except OSError:
+        sys.exit(0)
+    if st.st_size <= max_bytes:
+        sys.exit(0)
+
+    try:
+        with open(log_path, "rb") as fh:
+            lines = fh.read().splitlines(keepends=True)
+    except OSError:
+        sys.exit(0)
+
+    kept = []
+    total = 0
+    for line in reversed(lines):
+        if len(kept) >= keep_lines:
+            break
+        if total + len(line) > max_bytes:
+            if not kept:
+                kept.append(line[-max_bytes:])
+                total = len(kept[0])
+            break
+        kept.append(line)
+        total += len(line)
+    kept.reverse()
+    payload = b"".join(kept)
+
+    fd, tmp = tempfile.mkstemp(prefix="compat.log.", dir=state)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+        os.chmod(tmp, st.st_mode & 0o7777)
+        os.replace(tmp, log_path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+finally:
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    try:
+        os.close(lock_fd)
+    except OSError:
+        pass
+PY
 }
 
 guard=1

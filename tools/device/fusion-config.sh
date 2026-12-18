@@ -359,6 +359,7 @@ config_write() {
 KEYS_TOOL=${HELPER_DIRS[0]}/plasma-fusion-keyboard-keys
 BACKUP=
 CHANGES=0
+STEP_FAILED=0
 
 say() { printf '%s\n' "$*"; }
 note() { printf '  %s\n' "$*"; }
@@ -442,7 +443,7 @@ libreoffice_cmd_installed() { # NAME (libreoffice or soffice)
   IFS=: read -r -a dirs <<<"${PATH:-}"
   IFS=: read -r -a fallback_dirs <<<"${PF_COMPAT_FALLBACK_DIRS-/usr/bin}"
   for d in "${dirs[@]}" "${fallback_dirs[@]}"; do
-    [ -n "$d" ] && [ -x "$d/$name" ] || continue
+    [ -n "$d" ] && [ -f "$d/$name" ] && [ -x "$d/$name" ] || continue
     target=$(readlink -f "$d/$name" 2>/dev/null || printf '%s' "$d/$name")
     case $target in
       */plasma-fusion-libreoffice | */.plasma-fusion-libreoffice-wrapped) continue ;;
@@ -3284,9 +3285,16 @@ ensure_session_env() {
     cur=$(kreadconfig6 --file plasmafusionrc --group Compat --key ElectronWayland 2>/dev/null || true)
     [ "$cur" = true ] && want=1
   fi
-  install_text "$CONFIG/$SESSION_ENV_REL" "$(session_env "$want")" && note "from the next login" || true
+  local rc=0
+  install_text "$CONFIG/$SESSION_ENV_REL" "$(session_env "$want")" || rc=$?
+  if [ "$rc" = 0 ]; then
+    note "from the next login"
+  elif [ "$rc" -ge 2 ]; then
+    note "warning: failed to update $CONFIG/$SESSION_ENV_REL (exit $rc)"
+    return 1
+  fi
 }
-ensure_session_env
+ensure_session_env || STEP_FAILED=1
 
 # ---------- 7d. power tiers ----------
 
@@ -3309,10 +3317,35 @@ install_user_service plasma-fusion-app-icons.service appicons
 # backends draw twice too big there, tdf#141578), and the hidden soffice.desktop names those
 # XWayland windows. Only with LibreOffice installed; any existing ~/.local/bin/{libreoffice,soffice}
 # that is not Plasma Fusion's is left alone.
+is_fusion_lo_link() { # LINK [EXPECTED_GUARD]
+  local link=$1 expected=${2:-} raw resolved d exp_res
+  [ -L "$link" ] || return 1
+  raw=$(readlink "$link" 2>/dev/null || true)
+  [ -n "$raw" ] || return 1
+  resolved=$(readlink -f "$link" 2>/dev/null || printf '%s' "$raw")
+  if [ -n "$expected" ]; then
+    exp_res=$(readlink -f "$expected" 2>/dev/null || printf '%s' "$expected")
+    if [ "$raw" = "$expected" ] || [ "$resolved" = "$exp_res" ]; then
+      return 0
+    fi
+  fi
+  for d in ${HELPER_DIRS[@]+"${HELPER_DIRS[@]}"} "$HOME/.local/libexec/plasma-fusion" \
+    /usr/local/libexec/plasma-fusion /usr/libexec/plasma-fusion \
+    /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do
+    [ -n "$d" ] || continue
+    case $raw in "$d/plasma-fusion-libreoffice" | "$d/.plasma-fusion-libreoffice-wrapped") return 0 ;; esac
+    case $resolved in "$d/plasma-fusion-libreoffice" | "$d/.plasma-fusion-libreoffice-wrapped") return 0 ;; esac
+  done
+  case $resolved in
+    /nix/store/*-plasma-fusion-*/libexec/plasma-fusion/plasma-fusion-libreoffice | \
+    /nix/store/*-plasma-fusion-*/libexec/plasma-fusion/.plasma-fusion-libreoffice-wrapped) return 0 ;;
+  esac
+  return 1
+}
+
 install_lo_guard_link() { # REL GUARD
   local rel=$1 guard=$2 link=$HOME/$1
-  if { [ -e "$link" ] || [ -L "$link" ]; } &&
-    ! { [ -L "$link" ] && [[ $(readlink "$link" 2>/dev/null) == */plasma-fusion-libreoffice ]]; }; then
+  if { [ -e "$link" ] || [ -L "$link" ]; } && ! is_fusion_lo_link "$link" "$guard"; then
     note "note: $link is not Plasma Fusion's; the scale guard is left out"
   elif [ -L "$link" ] && [ "$(readlink "$link" 2>/dev/null)" = "$guard" ]; then
     note "$link -> $guard (unchanged)"
@@ -3361,18 +3394,22 @@ import sys
 path = sys.argv[1]
 want = sys.argv[2:]
 existing = []
-if os.path.isfile(path):
+if os.path.lexists(path):
     in_context = False
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        for raw in fh:
-            s = raw.strip()
-            if s.startswith("[") and s.endswith("]"):
-                in_context = s == "[Context]"
-                continue
-            if in_context and not s.startswith("#") and "=" in raw:
-                key, val = raw.split("=", 1)
-                if key.strip() == "filesystems":
-                    existing.extend(t.strip() for t in val.strip().split(";") if t.strip())
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                s = raw.strip()
+                if s.startswith("[") and s.endswith("]"):
+                    in_context = s == "[Context]"
+                    continue
+                if in_context and not s.startswith("#") and "=" in raw:
+                    key, val = raw.split("=", 1)
+                    if key.strip() == "filesystems":
+                        existing.extend(t.strip() for t in val.strip().split(";") if t.strip())
+    except OSError as exc:
+        print(f"flatpak overrides error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 def base_path(entry):
@@ -3508,11 +3545,14 @@ PY
 }
 
 flatpak_state_update() { # add|remove ENTRY...
-  local op=$1 state_file=$STATE/flatpak-overrides entry
+  local op=$1 state_file=$STATE/flatpak-overrides entry tmp
   shift
   local -a cur=() next=()
+  if [ -L "$state_file" ] || { [ -e "$state_file" ] && [ ! -f "$state_file" ]; }; then
+    return 1
+  fi
   if [ -f "$state_file" ]; then
-    mapfile -t cur <"$state_file"
+    mapfile -t cur <"$state_file" || return 1
   fi
   if [ "$op" = add ]; then
     for entry in "${cur[@]}" "$@"; do
@@ -3520,7 +3560,7 @@ flatpak_state_update() { # add|remove ENTRY...
       case " ${next[*]} " in *" $entry "*) ;; *) next+=("$entry") ;; esac
     done
   else
-    local drop
+    local drop target
     for entry in "${cur[@]}"; do
       [ -n "$entry" ] || continue
       drop=0
@@ -3531,10 +3571,15 @@ flatpak_state_update() { # add|remove ENTRY...
     done
   fi
   if [ ${#next[@]} -eq 0 ]; then
-    rm -f "$state_file"
+    rm -f "$state_file" && [ ! -e "$state_file" ] && [ ! -L "$state_file" ]
   else
-    mkdir -p "$STATE"
-    printf '%s\n' "${next[@]}" >"$state_file"
+    mkdir -p "$STATE" || return 1
+    tmp=$(mktemp "$STATE/.flatpak-overrides.XXXXXXXX") || return 1
+    if printf '%s\n' "${next[@]}" >"$tmp" && mv -fT "$tmp" "$state_file"; then
+      return 0
+    fi
+    rm -f "$tmp" 2>/dev/null || true
+    return 1
   fi
 }
 
@@ -3542,113 +3587,189 @@ ensure_flatpak_overrides() {
   [ -n "${FLATPAK:-}" ] || return 0
   local global=$DATA/flatpak/overrides/global state_file=$STATE/flatpak-overrides
   local -a missing=() args=() owned=() removed_actual=()
-  local entry rc=0 res='' status='' existed=0
-  if [ "$FLATPAK" = enable ]; then
-    if ! command -v flatpak >/dev/null 2>&1; then
-      note "Flatpak is not installed; skipping Flatpak overrides"
-      return 0
+  local entry rc=0 res='' status='' existed=0 missing_out='' fp_lock_fd='' ret=0
+  if [ "$DRY" = 0 ] && command -v flock >/dev/null 2>&1; then
+    mkdir -p "$STATE" || { note "warning: could not prepare $STATE; Flatpak overrides were not updated"; return 1; }
+    if exec {fp_lock_fd}>"$STATE/flatpak-overrides.lock"; then
+      if ! flock -x "$fp_lock_fd"; then
+        exec {fp_lock_fd}>&-
+        note "warning: could not lock $STATE/flatpak-overrides.lock; Flatpak overrides were not updated"
+        return 1
+      fi
+    else
+      note "warning: could not open $STATE/flatpak-overrides.lock; Flatpak overrides were not updated"
+      return 1
     fi
-    mapfile -t missing < <(flatpak_missing_overrides "$global" "${FLATPAK_FILESYSTEMS[@]}")
-    if [ ${#missing[@]} -eq 0 ]; then
-      note "Flatpak overrides: $global (unchanged)"
-      return 0
-    fi
-    for entry in "${missing[@]}"; do
-      note "Flatpak override: --filesystem=$entry"
-      args+=("--filesystem=$entry")
-    done
-    CHANGES=$((CHANGES + 1))
-    [ "$DRY" = 1 ] && return 0
-    if [ -f "$global" ]; then
-      existed=1
-      [ -z "${BACKUP:-}" ] || cp -a "$global" "$BACKUP/flatpak-global.before"
-    fi
-    if ! XDG_DATA_HOME="$DATA" flatpak override --user "${args[@]}"; then
-      note "warning: flatpak override --user failed; Flatpak overrides were not updated"
-      return 0
-    fi
-    flatpak_state_update add "${missing[@]}"
-    if [ -n "${BACKUP:-}" ]; then
-      {
-        printf 'action=enable\n'
-        printf 'existed=%s\n' "$existed"
-        for entry in "${missing[@]}"; do
-          printf 'added=%s\n' "$entry"
-        done
-      } >"$BACKUP/flatpak-overrides"
-      [ ! -f "$global" ] || cp -a "$global" "$BACKUP/flatpak-global.after"
-    fi
-  elif [ "$FLATPAK" = disable ]; then
-    if [ ! -f "$state_file" ]; then
-      note "Flatpak overrides: none recorded by Plasma Fusion (unchanged)"
-      return 0
-    fi
-    mapfile -t owned <"$state_file"
-    if [ ${#owned[@]} -eq 0 ]; then
-      [ "$DRY" = 1 ] || rm -f "$state_file"
-      note "Flatpak overrides: none recorded by Plasma Fusion (unchanged)"
-      return 0
-    fi
-    if [ "$DRY" = 1 ]; then
-      res=$(flatpak_remove_entries "$global" 1 "${owned[@]}") || rc=$?
+  fi
+  while true; do
+    if [ "$FLATPAK" = enable ]; then
+      if ! command -v flatpak >/dev/null 2>&1; then
+        note "Flatpak is not installed; skipping Flatpak overrides"
+        break
+      fi
+      rc=0
+      missing_out=$(flatpak_missing_overrides "$global" "${FLATPAK_FILESYSTEMS[@]}") || rc=$?
+      if [ "$rc" != 0 ]; then
+        note "warning: could not read $global (exit $rc); Flatpak overrides were not updated"
+        ret=1
+        break
+      fi
+      if [ -n "$missing_out" ]; then
+        mapfile -t missing <<<"$missing_out"
+      fi
+      if [ ${#missing[@]} -eq 0 ]; then
+        note "Flatpak overrides: $global (unchanged)"
+        break
+      fi
+      for entry in "${missing[@]}"; do
+        note "Flatpak override: --filesystem=$entry"
+        args+=("--filesystem=$entry")
+      done
+      CHANGES=$((CHANGES + 1))
+      [ "$DRY" = 1 ] && break
+      if [ -L "$state_file" ] || { [ -e "$state_file" ] && [ ! -f "$state_file" ]; }; then
+        note "warning: $state_file is not a regular file; refusing to leave Flatpak grants untracked"
+        ret=1
+        break
+      fi
+      if [ -f "$global" ]; then
+        existed=1
+        if [ -n "${BACKUP:-}" ] && ! cp -a "$global" "$BACKUP/flatpak-global.before"; then
+          rm -f "$BACKUP/flatpak-global.before" 2>/dev/null || true
+          note "warning: could not snapshot $global before update; Flatpak overrides were not updated"
+          ret=1
+          break
+        fi
+      fi
+      if ! XDG_DATA_HOME="$DATA" flatpak override --user "${args[@]}"; then
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/flatpak-global.before" 2>/dev/null || true
+        note "warning: flatpak override --user failed; Flatpak overrides were not updated"
+        ret=1
+        break
+      fi
+      if ! flatpak_state_update add "${missing[@]}"; then
+        note "warning: failed to record Flatpak ownership in $state_file; rolling back newly added grants"
+        flatpak_remove_entries "$global" 0 "${missing[@]}" >/dev/null 2>&1 ||
+          note "warning: rollback of newly added Flatpak grants in $global also failed"
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/flatpak-global.before" 2>/dev/null || true
+        ret=1
+        break
+      fi
+      if [ -n "${BACKUP:-}" ]; then
+        {
+          printf 'action=enable\n'
+          printf 'existed=%s\n' "$existed"
+          for entry in "${missing[@]}"; do
+            printf 'added=%s\n' "$entry"
+          done
+        } >"$BACKUP/flatpak-overrides"
+        [ ! -f "$global" ] || cp -a "$global" "$BACKUP/flatpak-global.after"
+      fi
+    elif [ "$FLATPAK" = disable ]; then
+      if [ -L "$state_file" ] || { [ -e "$state_file" ] && [ ! -f "$state_file" ]; }; then
+        note "warning: $state_file is not a regular file; Flatpak overrides were not updated"
+        ret=1
+        break
+      fi
+      if [ ! -f "$state_file" ]; then
+        note "Flatpak overrides: none recorded by Plasma Fusion (unchanged)"
+        break
+      fi
+      if ! mapfile -t owned <"$state_file"; then
+        note "warning: could not read $state_file; Flatpak overrides were not updated"
+        ret=1
+        break
+      fi
+      if [ ${#owned[@]} -eq 0 ]; then
+        if [ "$DRY" = 0 ] && ! rm -f "$state_file"; then
+          note "warning: could not clear empty $state_file"
+          ret=1
+          break
+        fi
+        note "Flatpak overrides: none recorded by Plasma Fusion (unchanged)"
+        break
+      fi
+      if [ "$DRY" = 1 ]; then
+        rc=0
+        res=$(flatpak_remove_entries "$global" 1 "${owned[@]}") || rc=$?
+        if [ "$rc" = 0 ]; then
+          status=${res%%$'\n'*}
+          removed_actual=()
+          if [[ $res == *$'\n'* ]]; then
+            mapfile -t removed_actual <<<"${res#*$'\n'}"
+          fi
+          note "Flatpak overrides: would remove ${#removed_actual[@]} Plasma Fusion entry/entries from $global ($status)"
+          CHANGES=$((CHANGES + 1))
+        elif [ "$rc" = 2 ]; then
+          note "Flatpak overrides: $global has no remaining Plasma Fusion entries (would clear state)"
+        else
+          note "warning: could not read $global (exit $rc); Flatpak ownership state retained"
+          ret=1
+        fi
+        break
+      fi
+      if [ -f "$global" ]; then
+        existed=1
+        if [ -n "${BACKUP:-}" ] && ! cp -a "$global" "$BACKUP/flatpak-global.before"; then
+          rm -f "$BACKUP/flatpak-global.before" 2>/dev/null || true
+          note "warning: could not snapshot $global before removal; Flatpak ownership state retained"
+          ret=1
+          break
+        fi
+      fi
+      rc=0
+      res=$(flatpak_remove_entries "$global" 0 "${owned[@]}") || rc=$?
       if [ "$rc" = 0 ]; then
         status=${res%%$'\n'*}
         removed_actual=()
         if [[ $res == *$'\n'* ]]; then
           mapfile -t removed_actual <<<"${res#*$'\n'}"
         fi
-        note "Flatpak overrides: would remove ${#removed_actual[@]} Plasma Fusion entry/entries from $global ($status)"
         CHANGES=$((CHANGES + 1))
+        note "Flatpak overrides: removed ${#removed_actual[@]} Plasma Fusion entry/entries from $global ($status)"
+        if [ "$status" = removed-file ]; then
+          rmdir --ignore-fail-on-non-empty "$DATA/flatpak/overrides" "$DATA/flatpak" 2>/dev/null || true
+        fi
+        if [ -n "${BACKUP:-}" ]; then
+          {
+            printf 'action=disable\n'
+            printf 'existed=%s\n' "$existed"
+            [ -f "$global" ] || printf 'after_absent=1\n'
+            for entry in "${removed_actual[@]}"; do
+              printf 'removed=%s\n' "$entry"
+            done
+          } >"$BACKUP/flatpak-overrides"
+          [ ! -f "$global" ] || cp -a "$global" "$BACKUP/flatpak-global.after"
+        fi
+        if ! flatpak_state_update remove "${owned[@]}"; then
+          note "warning: removed Flatpak grants from $global, but failed to update $state_file"
+          ret=1
+          break
+        fi
       elif [ "$rc" = 2 ]; then
-        note "Flatpak overrides: $global has no remaining Plasma Fusion entries (would clear state)"
+        if ! flatpak_state_update remove "${owned[@]}"; then
+          note "warning: could not clear $state_file"
+          ret=1
+          break
+        fi
+        note "Flatpak overrides: none remaining in $global (cleared state)"
       else
-        note "warning: could not read $global (exit $rc); Flatpak ownership state retained"
-        return 1
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/flatpak-global.before"
+        note "warning: failed to update $global (exit $rc); Flatpak ownership state retained so --no-flatpak can be retried"
+        ret=1
       fi
-      return 0
     fi
-    if [ -f "$global" ]; then
-      existed=1
-      [ -z "${BACKUP:-}" ] || cp -a "$global" "$BACKUP/flatpak-global.before"
-    fi
-    res=$(flatpak_remove_entries "$global" 0 "${owned[@]}") || rc=$?
-    if [ "$rc" = 0 ]; then
-      status=${res%%$'\n'*}
-      removed_actual=()
-      if [[ $res == *$'\n'* ]]; then
-        mapfile -t removed_actual <<<"${res#*$'\n'}"
-      fi
-      flatpak_state_update remove "${owned[@]}"
-      CHANGES=$((CHANGES + 1))
-      note "Flatpak overrides: removed ${#removed_actual[@]} Plasma Fusion entry/entries from $global ($status)"
-      if [ "$status" = removed-file ]; then
-        rmdir --ignore-fail-on-non-empty "$DATA/flatpak/overrides" "$DATA/flatpak" 2>/dev/null || true
-      fi
-      if [ -n "${BACKUP:-}" ]; then
-        {
-          printf 'action=disable\n'
-          printf 'existed=%s\n' "$existed"
-          [ -f "$global" ] || printf 'after_absent=1\n'
-          for entry in "${removed_actual[@]}"; do
-            printf 'removed=%s\n' "$entry"
-          done
-        } >"$BACKUP/flatpak-overrides"
-        [ ! -f "$global" ] || cp -a "$global" "$BACKUP/flatpak-global.after"
-      fi
-    elif [ "$rc" = 2 ]; then
-      flatpak_state_update remove "${owned[@]}"
-      note "Flatpak overrides: none remaining in $global (cleared state)"
-    else
-      [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/flatpak-global.before"
-      note "warning: failed to update $global (exit $rc); Flatpak ownership state retained so --no-flatpak can be retried"
-      return 1
-    fi
+    break
+  done
+  if [ -n "$fp_lock_fd" ]; then
+    exec {fp_lock_fd}>&-
   fi
+  return "$ret"
 }
 
 if [ -n "$FLATPAK" ]; then
   say "Flatpak overrides"
-  ensure_flatpak_overrides || true
+  ensure_flatpak_overrides || STEP_FAILED=1
 fi
 
 # ---------- 7d3. Quick Look in Dolphin ----------
@@ -4166,11 +4287,17 @@ if [ ${#UPGRADE_LOG[@]} -gt 0 ]; then
 fi
 
 if [ "$DRY" = 1 ]; then
+  if [ "$STEP_FAILED" != 0 ]; then
+    die "Dry run finished with errors; check the warnings above."
+  fi
   say "Dry run finished: $CHANGES change(s) would be made."
 else
   echo "$CHANGES" >"$BACKUP/changes"
   # The version these settings came from (plasma-fusion status; the login check's update notice).
   [ -z "$PF_VERSION" ] || { mkdir -p "$STATE" && printf '%s\n' "$PF_VERSION" >"$STATE/setup-version"; }
+  if [ "$STEP_FAILED" != 0 ]; then
+    die "One or more configuration steps failed; check the warnings above. Restore with: $(restore_command "$BACKUP")"
+  fi
   say "Done: $CHANGES change(s). Restore with: $(restore_command "$BACKUP")"
   say "Log out and back in once so the splash screen, fonts and every application pick up the theme."
 fi
