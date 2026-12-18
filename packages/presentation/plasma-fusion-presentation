@@ -35,6 +35,7 @@ DEFAULT_EXCLUDED_APPS = (
     "polychromatic,org.gnome.seahorse.Application"
 )
 KWIN_SCRIPT_NAME = "plasmafusion-presentation"
+KWIN_PLUGIN_KEY = f"{KWIN_SCRIPT_NAME}Enabled"
 STATE_FILENAME = "plasmafusion-presentation-state.json"
 MAX_STATE_BYTES = 65536
 MAX_EXCLUDED_APPS_LENGTH = 512
@@ -831,6 +832,7 @@ def cmd_enter(args, state_path, bridge):
     prev_crit = bridge.kread("plasmanotifyrc", "Notifications", "CriticalInDndMode")
     prev_until = bridge.kread("plasmanotifyrc", "DoNotDisturb", "Until")
     prev_kwin_active = bridge.kread("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active")
+    prev_plugin_enabled = bridge.kread("kwinrc", "Plugins", KWIN_PLUGIN_KEY)
     prev_script_loaded = bridge.probe_kwin_script_loaded()
     prev_desktop_id, prev_desktop_count, prev_desktops = bridge.probe_virtual_desktops()
     prev_desktop_ids = {
@@ -860,6 +862,7 @@ def cmd_enter(args, state_path, bridge):
             },
             "excludeApps": {
                 "activeRaw": prev_kwin_active,
+                "pluginEnabledRaw": prev_plugin_enabled,
                 "scriptLoaded": prev_script_loaded,
             },
             "virtualDesktop": {
@@ -876,6 +879,7 @@ def cmd_enter(args, state_path, bridge):
             "dnd": options["dnd"],
             "hideIcons": options["hideIcons"],
             "excludeApps": options["excludeApps"],
+            "enabledPluginByUs": False,
             "loadedScriptByUs": False,
             "virtualDesktop": options["virtualDesktop"],
             "createdDesktopId": "",
@@ -902,16 +906,20 @@ def cmd_enter(args, state_path, bridge):
         bridge.set_desktop_icons_hidden(True)
 
     # 5. Subsystem 3: Persistent app-class screencast exclusion KWin script.
+    # KWin 6 reconciles loaded scripts against kwinrc [Plugins] <script>Enabled on reconfigure()
+    # (Scripting.loadDeclarativeScript + start unloads scripts without that key), so enable the
+    # plugin key when needed, reconfigure KWin, and verify the script actually loaded.
     if options["excludeApps"]:
         if custom_excluded is not None:
             bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", custom_excluded)
         bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", "true", value_type="bool")
-        if not prev_script_loaded:
-            if bridge.load_kwin_script():
-                state["applied"]["loadedScriptByUs"] = True
+        if prev_plugin_enabled.lower() != "true":
+            if bridge.kwrite("kwinrc", "Plugins", KWIN_PLUGIN_KEY, "true", value_type="bool"):
+                state["applied"]["enabledPluginByUs"] = True
                 save_state_atomic(state_path, state)
-        else:
-            bridge.kwin_reconfigure()
+        bridge.kwin_reconfigure()
+        if not bridge.probe_kwin_script_loaded():
+            bridge.warnings.append(f"KWin script {KWIN_SCRIPT_NAME} did not load after reconfigure")
 
     # 6. Subsystem 4: Temporary clean "Presentation" virtual desktop.
     if options["virtualDesktop"]:
@@ -1043,16 +1051,30 @@ def cmd_exit(args, state_path, bridge):
         if not ex_ok:
             failures.append("kwin_exclude_apps_config")
 
+        if applied.get("enabledPluginByUs"):
+            prev_plugin_raw = str(prev_ex.get("pluginEnabledRaw", ""))
+            if prev_plugin_raw.lower() in ("true", "false"):
+                plugin_ok = bridge.kwrite(
+                    "kwinrc", "Plugins", KWIN_PLUGIN_KEY, prev_plugin_raw.lower(), value_type="bool"
+                )
+            else:
+                plugin_ok = bridge.kwrite("kwinrc", "Plugins", KWIN_PLUGIN_KEY, delete=True)
+            if plugin_ok:
+                applied["enabledPluginByUs"] = False
+            else:
+                ex_ok = False
+                failures.append("kwin_exclude_apps_plugin_config")
+
         if applied.get("loadedScriptByUs"):
             if bridge.unload_kwin_script():
                 applied["loadedScriptByUs"] = False
             else:
                 ex_ok = False
                 failures.append("kwin_exclude_apps_unload")
-        elif bridge.probe_kwin_script_loaded():
-            if not bridge.kwin_reconfigure():
-                ex_ok = False
-                failures.append("kwin_exclude_apps_reconfigure")
+
+        if not bridge.kwin_reconfigure():
+            ex_ok = False
+            failures.append("kwin_exclude_apps_reconfigure")
         if ex_ok:
             applied["excludeApps"] = False
 

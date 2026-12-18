@@ -1873,9 +1873,12 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
      `[General] presentationHideIcons`, transient and excluded from layout exports via `SKIP` /
      `LAYOUT_SKIP` / `reservedKeys`): hides icons, disables drop/selection/rename interaction, and
      leaves `folderViewLayer.active` and `Plasmoid.configuration.positions` completely untouched.
-  3. **Persistent app-class screencast exclusion** (`plasmafusion-presentation` KWin script): sets
-     `excludeFromCapture = true` on windows matching configured app classes (default password
-     managers, mail, and chat clients) and restores only script-owned windows on exit or unload.
+  3. **Persistent app-class screencast exclusion** (`plasmafusion-presentation` KWin script):
+     enables `kwinrc [Plugins] plasmafusion-presentationEnabled=true` and
+     `[Script-plasmafusion-presentation] Active=true`, calls `org.kde.KWin.reconfigure()` (verifying
+     `isScriptLoaded` and restoring the prior `[Plugins]` key + `Active` on exit), marks windows
+     matching configured app classes with `excludeFromCapture = true`, and restores only
+     script-owned windows on exit or unload.
   4. **Temporary `Presentation` virtual desktop** and ScreenCast portal virtual-screen probe
      (`AvailableSourceTypes` bit 4).
   5. **Pointer spotlight & click ripples** (`trackmouse` / `mouseclick`), automatically skipped when

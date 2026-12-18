@@ -161,6 +161,7 @@ Script settings (System Settings > KWin Scripts > configure, or kwinrc):
 | `[Script-plasmafusion-scratchpad] HeightPercent` | 62 | scratchpad height as a percentage of the current screen's work area (`25`–`95`), reloaded live via `Options.configChanged` |
 | `[Script-plasmafusion-scratchpad] Position` | `top` | overlay placement: `top` (drop down from the work area's top edge) or `center` (centered on the work area) |
 | `[Script-plasmafusion-scratchpad] AutoHideOnBlur` | `false` | automatically hide the shown scratchpad when focus moves to another window |
+| `[Plugins] plasmafusion-presentationEnabled` | false (unset) | enables or disables loading of the `plasmafusion-presentation` script on `org.kde.KWin.reconfigure()` (saved and restored by `plasma-fusion-presentation`) |
 | `[Script-plasmafusion-presentation] Active` | false | toggles app-class screencast exclusion on or off (managed by `plasma-fusion-presentation`) |
 | `[Script-plasmafusion-presentation] ExcludedApps` | `keepassxc,1password,bitwarden,thunderbird,signal,element,polychromatic,org.gnome.seahorse.Application` | comma-separated app IDs / window classes excluded from screen capture while Presentation Privacy Curtain is active |
 

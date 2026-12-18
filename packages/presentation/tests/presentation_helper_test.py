@@ -45,9 +45,11 @@ class FakeSystem:
             ("plasmanotifyrc", ("DoNotDisturb",), "Until"): None,
             ("kwinrc", ("Script-plasmafusion-presentation",), "Active"): None,
             ("kwinrc", ("Script-plasmafusion-presentation",), "ExcludedApps"): None,
+            ("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled"): None,
             ("kdeglobals", ("KDE",), "AnimationDurationFactor"): None,
         }
         self.script_loaded = False
+        self.simulate_script_load_failure = False
         self.reconfigure_count = 0
         self.desktops = [
             [0, "uuid-work", "Work"],
@@ -150,12 +152,18 @@ class FakeSystem:
                     self.script_loaded = True
                     return subprocess.CompletedProcess(argv, 0, "i 42\n", "")
                 if member == "start":
+                    # Mirror KWin 6.8.4: Scripting.start() reconciles against [Plugins] *Enabled
+                    # and unloads any script not enabled there.
+                    enabled = self.kconfig.get(("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")) == "true"
+                    self.script_loaded = (not self.simulate_script_load_failure) and enabled
                     return subprocess.CompletedProcess(argv, 0, "", "")
                 if member == "unloadScript":
                     self.script_loaded = False
                     return subprocess.CompletedProcess(argv, 0, "b true\n", "")
             if dest == "org.kde.KWin" and path == "/KWin" and member == "reconfigure":
                 self.reconfigure_count += 1
+                enabled = self.kconfig.get(("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")) == "true"
+                self.script_loaded = (not self.simulate_script_load_failure) and enabled
                 return subprocess.CompletedProcess(argv, 0, "", "")
             if dest == "org.kde.KWin" and path == "/VirtualDesktopManager":
                 if member == "createDesktop":
@@ -411,6 +419,7 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertFalse(ex["active"])
 
     def test_already_loaded_kwin_script_uses_reconfigure_and_stays_loaded_on_exit(self):
+        self.fake.kconfig[("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")] = "true"
         self.fake.script_loaded = True
         code, _ = self._run_cli(["enter"])
         self.assertEqual(code, 0)
@@ -421,6 +430,7 @@ class PresentationHelperTests(unittest.TestCase):
         code, _ = self._run_cli(["exit"])
         self.assertEqual(code, 0)
         self.assertTrue(self.fake.script_loaded, "pre-loaded script must stay loaded on exit")
+        self.assertEqual(self.fake.kconfig[("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")], "true")
         self.assertGreater(self.fake.reconfigure_count, before_reconfig)
 
     def test_missing_presentation_desktop_on_exit_is_safe(self):
@@ -519,6 +529,45 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("DoNotDisturb",), "Until")])
         self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("Notifications",), "CriticalInDndMode")])
         self.assertFalse(state_file.exists(), "state snapshot must be removed once restoration succeeds")
+
+    def test_kwin_plugin_enabled_save_restore_and_false_roundtrip(self):
+        # 1. Previously absent [Plugins] plasmafusion-presentationEnabled: enter enables + reconfigures,
+        # exit deletes key + reconfigures to unload cleanly.
+        code, ent = self._run_cli(["enter"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.fake.kconfig[("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")], "true")
+        self.assertTrue(ent["kwinScriptLoaded"])
+        self.assertEqual(ent["warnings"], [])
+        self.assertGreaterEqual(self.fake.reconfigure_count, 1)
+
+        code, ex = self._run_cli(["exit"])
+        self.assertEqual(code, 0)
+        self.assertIsNone(self.fake.kconfig[("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")])
+        self.assertFalse(self.fake.script_loaded)
+        self.assertFalse(ex["kwinScriptLoaded"])
+
+        # 2. Previously explicit false: enter enables + reconfigures, exit restores "false" + reconfigures.
+        self.fake.kconfig[("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")] = "false"
+        code, ent2 = self._run_cli(["enter"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.fake.kconfig[("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")], "true")
+        self.assertTrue(ent2["kwinScriptLoaded"])
+
+        code, ex2 = self._run_cli(["exit"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.fake.kconfig[("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")], "false")
+        self.assertFalse(self.fake.script_loaded)
+        self.assertFalse(ex2["kwinScriptLoaded"])
+
+    def test_warns_when_kwin_script_fails_to_load_after_reconfigure(self):
+        self.fake.simulate_script_load_failure = True
+        code, ent = self._run_cli(["enter"])
+        self.assertEqual(code, 0)
+        self.assertFalse(ent["kwinScriptLoaded"])
+        self.assertTrue(
+            any("plasmafusion-presentation" in w for w in ent["warnings"]),
+            f"expected warning when KWin script fails to load, got {ent['warnings']!r}",
+        )
 
     def test_cli_help_entrypoint(self):
         res = subprocess.run(
