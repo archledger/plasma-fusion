@@ -101,14 +101,14 @@ TILING_PRESET_SPECS = (
     ("Plasma Fusion: Tile Focus Next", "Meta+Shift+J", "Ctrl+Meta+Alt+Down"),
     ("Plasma Fusion: Tile Focus Previous", "Meta+Shift+K", "Ctrl+Meta+Alt+Up"),
     ("Plasma Fusion: Toggle Window Floating", "Meta+Shift+F", "Meta+Alt+F"),
-    ("Plasma Fusion: Tile Focus Left", "Meta+Alt+H", "Meta+Alt+Shift+Left"),
-    ("Plasma Fusion: Tile Focus Down", "Meta+Alt+J", "Meta+Alt+Shift+Down"),
-    ("Plasma Fusion: Tile Focus Up", "Meta+Alt+K", "Meta+Alt+Shift+Up"),
-    ("Plasma Fusion: Tile Focus Right", "Meta+Alt+L", "Meta+Alt+Shift+Right"),
-    ("Plasma Fusion: Tile Swap Left", "Meta+Alt+Shift+H", "Ctrl+Meta+Alt+Shift+Left"),
-    ("Plasma Fusion: Tile Swap Down", "Meta+Alt+Shift+J", "Ctrl+Meta+Alt+Shift+Down"),
-    ("Plasma Fusion: Tile Swap Up", "Meta+Alt+Shift+K", "Ctrl+Meta+Alt+Shift+Up"),
-    ("Plasma Fusion: Tile Swap Right", "Meta+Alt+Shift+L", "Ctrl+Meta+Alt+Shift+Right"),
+    ("Plasma Fusion: Tile Focus Left", "Ctrl+Meta+H", "Meta+Alt+Shift+Left"),
+    ("Plasma Fusion: Tile Focus Down", "Ctrl+Meta+J", "Meta+Alt+Shift+Down"),
+    ("Plasma Fusion: Tile Focus Up", "Ctrl+Meta+K", "Meta+Alt+Shift+Up"),
+    ("Plasma Fusion: Tile Focus Right", "Ctrl+Meta+L", "Meta+Alt+Shift+Right"),
+    ("Plasma Fusion: Tile Swap Left", "Ctrl+Meta+Shift+H", "Ctrl+Meta+Alt+Shift+Left"),
+    ("Plasma Fusion: Tile Swap Down", "Ctrl+Meta+Shift+J", "Ctrl+Meta+Alt+Shift+Down"),
+    ("Plasma Fusion: Tile Swap Up", "Ctrl+Meta+Shift+K", "Ctrl+Meta+Alt+Shift+Up"),
+    ("Plasma Fusion: Tile Swap Right", "Ctrl+Meta+Shift+L", "Ctrl+Meta+Alt+Shift+Right"),
 )
 TILING_ACTION_NAMES = tuple(spec[0] for spec in TILING_PRESET_SPECS)
 

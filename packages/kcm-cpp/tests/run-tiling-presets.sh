@@ -115,6 +115,10 @@ cat >"$work/kga-all17.json" <<'JSON'
     "Plasma Fusion: Tile Swap Up": [],
     "Plasma Fusion: Tile Swap Right": []
   },
+  "KDE Keyboard Layout Switcher": {
+    "Switch to Next Keyboard Layout": [[402653259, 0, 0, 0]],
+    "Switch to Last-Used Keyboard Layout": [[402653260, 0, 0, 0]]
+  },
   "org.example.app": {
     "DoThing": []
   }
@@ -123,12 +127,25 @@ JSON
 session apply-vim "$work/kga-all17.json" "set tilingShortcutPreset 1" save
 check "available via KWin shortcutNames (no marker)" test "$(val apply-vim dynamicTilingAvailable)" = true
 check "vim preset saved without errors" bash -c '[ "$(sed -n "s/^kcmctl: tilingShortcutPreset=//p" "$0" | tail -1)" = 1 ] && [ -z "$(sed -n "s/^kcmctl: errorText=//p" "$0" | tail -1)" ]' "$work/apply-vim.log"
+check "  vim preset binds all 17/17 with zero conflicts against stock KDE Keyboard Layout Switcher" bash -c '
+  [ -z "$(sed -n "s/^kcmctl: tilingShortcutNote=//p" "$0" | tail -1)" ] &&
+  python3 - "$1" <<PY
+import json, sys
+s = json.load(open(sys.argv[1]))
+kwin = s["components"]["kwin"]
+assert len(kwin) == 17 and all(len(v) == 1 for v in kwin.values()), kwin
+kls = s["components"]["KDE Keyboard Layout Switcher"]
+assert kls["Switch to Next Keyboard Layout"] == [[402653259, 0, 0, 0]], kls
+assert kls["Switch to Last-Used Keyboard Layout"] == [[402653260, 0, 0, 0]], kls
+PY' "$work/apply-vim.log" "$work/kga-all17.json"
 check "  4-int wire check: zero ShortKeySeq errors" bash -c '! grep -q ShortKeySeq "$0"' "$work/calls.log"
 check "  Tile Workspace bound to Meta+Shift+Space (0x12000020 = 301989920)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Workspace")" = "301989920"
 check "  Promote Window bound to Meta+Shift+Return (0x13000004 = 318767108)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Promote Window to Master")" = "318767108"
 check "  Toggle Window Floating bound to Meta+Shift+F (0x12000046 = 301989958)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Toggle Window Floating")" = "301989958"
-check "  Tile Focus Left bound to Meta+Alt+H (0x18000048 = 402653256)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Focus Left")" = "402653256"
-check "  Tile Swap Right bound to Meta+Alt+Shift+L (0x1a00004c = 436207692)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Swap Right")" = "436207692"
+check "  Tile Focus Left bound to Ctrl+Meta+H (0x14000048 = 335544392)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Focus Left")" = "335544392"
+check "  Tile Focus Up bound to Ctrl+Meta+K (0x1400004b = 335544395, no Meta+Alt+K clash)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Focus Up")" = "335544395"
+check "  Tile Focus Right bound to Ctrl+Meta+L (0x1400004c = 335544396, no Meta+Alt+L clash)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Focus Right")" = "335544396"
+check "  Tile Swap Right bound to Ctrl+Meta+Shift+L (0x1600004c = 369098828)" test "$(kga_get "$work/kga-all17.json" kwin "Plasma Fusion: Tile Swap Right")" = "369098828"
 check "  plasmafusionrc records TilingPreset=vim and TilingPresetOwned" bash -c '
   [ "$(kreadconfig6 --file plasmafusionrc --group Shortcuts --key TilingPreset)" = vim ] &&
   kreadconfig6 --file plasmafusionrc --group Shortcuts --key TilingPresetOwned | grep -qF "Plasma Fusion: Tile Workspace" &&

@@ -541,7 +541,7 @@ KCM.SimpleKCM {
                                 return i18nc("@info", "Needs the full profile (KWin dynamic tiling).");
                             }
                             const base = kcm.tilingShortcutPreset === 1
-                                ? i18nc("@info", "Meta+Shift+Space tiles, F floats, M/D switch layouts, H/J/K/L cycle/width, Return promotes; Meta+Alt+H/J/K/L focus and +Shift swap. Custom bindings stay untouched.")
+                                ? i18nc("@info", "Meta+Shift+Space tiles, F floats, M/D switch layouts, H/J/K/L cycle/width, Return promotes; Ctrl+Meta+H/J/K/L focus and +Shift swap. Custom bindings stay untouched.")
                                 : kcm.tilingShortcutPreset === 2
                                     ? i18nc("@info", "Meta+Alt+T tiles, F floats, M/D switch layouts, Return promotes; Ctrl+Meta+Alt+Arrows cycle/width, Meta+Alt+Shift+Arrows focus and +Ctrl swap. Custom bindings stay untouched.")
                                     : i18nc("@info", "Leaves the 17 dynamic tiling actions unbound or set in System Settings > Keyboard > Shortcuts.");

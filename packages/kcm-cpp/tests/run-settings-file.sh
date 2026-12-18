@@ -392,8 +392,8 @@ cat >"$work/kga-v2-src.json" <<'JSON'
     "Plasma Fusion: Toggle Mic and Camera Kill Switch": [[301989963, 0, 0, 0]],
     "Plasma Fusion: Toggle Presentation Mode": [[301989968, 0, 0, 0]],
     "Plasma Fusion: Toggle Window Floating": [[301989958, 0, 0, 0]],
-    "Plasma Fusion: Tile Focus Right": [[402653260, 0, 0, 0]],
-    "Plasma Fusion: Tile Swap Right": [[436207692, 0, 0, 0]],
+    "Plasma Fusion: Tile Focus Right": [[335544396, 0, 0, 0]],
+    "Plasma Fusion: Tile Swap Right": [[369098828, 0, 0, 0]],
     "Plasma Fusion: Tablet Window Mode": [[268435540, 0, 0, 0]],
     "Plasma Fusion: Apply Workspace Set": [[268435543, 0, 0, 0]],
     "Plasma Fusion: Capture Workspace Set": [[268435544, 0, 0, 0]]
@@ -509,8 +509,8 @@ assert s["components"]["kwin"]["Plasma Fusion: Toggle Sticky Floating Window"] =
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Mic and Camera Kill Switch"] == [[301989963, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Presentation Mode"] == [[301989968, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Window Floating"] == [[301989958, 0, 0, 0]], s
-assert s["components"]["kwin"]["Plasma Fusion: Tile Focus Right"] == [[402653260, 0, 0, 0]], s
-assert s["components"]["kwin"]["Plasma Fusion: Tile Swap Right"] == [[436207692, 0, 0, 0]], s
+assert s["components"]["kwin"]["Plasma Fusion: Tile Focus Right"] == [[335544396, 0, 0, 0]], s
+assert s["components"]["kwin"]["Plasma Fusion: Tile Swap Right"] == [[369098828, 0, 0, 0]], s
 assert s["components"]["org.plasmafusion.notifications.desktop"]["_launch"] == [[268435534, 0, 0, 0]], s
 PY' "$work/kga-v2-dst.json"
 

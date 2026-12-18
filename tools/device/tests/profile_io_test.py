@@ -3210,6 +3210,15 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
             arrow_codes[ac] = action
         # Vim and Arrow presets must stay disjoint so switching presets never self-conflicts.
         self.assertEqual(set(vim_codes).intersection(arrow_codes), set())
+        # Neither preset may collide with stock Plasma KDE Keyboard Layout Switcher defaults
+        # (Meta+Alt+K / Meta+Alt+L) or Plasma Fusion scratchpad/sticky defaults (Meta+Alt+G/H/P).
+        reserved = {
+            self.mod.parse_key_sequence(k): k
+            for k in ("Meta+Alt+K", "Meta+Alt+L", "Meta+Alt+G", "Meta+Alt+H", "Meta+Alt+P")
+        }
+        for code, key_str in reserved.items():
+            self.assertNotIn(code, vim_codes, f"vim preset collides with reserved {key_str}")
+            self.assertNotIn(code, arrow_codes, f"arrows preset collides with reserved {key_str}")
         for p1_action in (
             "Plasma Fusion: Toggle Window Floating",
             "Plasma Fusion: Tile Focus Left",
@@ -3293,8 +3302,8 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
             f.write(
                 "[kwin]\n"
                 "Plasma Fusion: Toggle Window Floating=Meta+Shift+F,none,Toggle Window Floating\n"
-                "Plasma Fusion: Tile Focus Left=Meta+Alt+H,none,Tile Focus Left\n"
-                "Plasma Fusion: Tile Swap Right=Meta+Alt+Shift+L,none,Tile Swap Right\n"
+                "Plasma Fusion: Tile Focus Left=Ctrl+Meta+H,none,Tile Focus Left\n"
+                "Plasma Fusion: Tile Swap Right=Ctrl+Meta+Shift+L,none,Tile Swap Right\n"
             )
 
         exported = os.path.join(self.tmp, "exported.json")
@@ -3317,8 +3326,8 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         )
         sc_map = {(e["component"], e["action"]): e["keys"] for e in doc["shortcuts"]}
         self.assertEqual(sc_map[("kwin", "Plasma Fusion: Toggle Window Floating")], ["Meta+Shift+F"])
-        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Tile Focus Left")], ["Meta+Alt+H"])
-        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Tile Swap Right")], ["Meta+Alt+Shift+L"])
+        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Tile Focus Left")], ["Meta+Ctrl+H"])
+        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Tile Swap Right")], ["Meta+Ctrl+Shift+L"])
 
         # Import into fresh destination HOME with an existing local desktop layout to verify merge + dry-run.
         dst_tmp = tempfile.mkdtemp(prefix="pf-tiling-prof-dst-")

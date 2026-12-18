@@ -169,7 +169,8 @@ def main():
           "windows: Dynamic tiling shortcuts row shows expected labels and default Off (%s)" % tiling)
     by, k = rows("--section", "2", "--act", "Dynamic tiling shortcuts=1")
     check(k["tilingShortcutPreset"] == 1 and by["Dynamic tiling shortcuts"]["index"] == 1
-          and "Meta+Shift+Space" in by["Dynamic tiling shortcuts"]["note"],
+          and "Meta+Shift+Space" in by["Dynamic tiling shortcuts"]["note"]
+          and "Ctrl+Meta+H/J/K/L" in by["Dynamic tiling shortcuts"]["note"],
           "  activating Vim-style updates tilingShortcutPreset and note (%s)" % k)
     by, k = rows("--section", "2", "--act", "Dynamic tiling shortcuts=2")
     check(k["tilingShortcutPreset"] == 2 and by["Dynamic tiling shortcuts"]["index"] == 2
