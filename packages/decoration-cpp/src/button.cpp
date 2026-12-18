@@ -157,7 +157,7 @@ void Button::animateTo(QVariantAnimation *animation, qreal current, qreal target
     const int duration = deco ? deco->animationDuration(baseDuration) : baseDuration;
     animation->stop();
     animation->setEasingCurve(Decoration::standardEasing());
-    if (duration <= 0 || qFuzzyCompare(current, target)) {
+    if (m_standalone || duration <= 0 || qFuzzyCompare(current, target)) {
         if (animation == m_hoverAnimation) {
             m_hover = target;
         } else {

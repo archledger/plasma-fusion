@@ -708,6 +708,113 @@ class OfflineProfileIoTests(unittest.TestCase):
             self.assertEqual(kwin_empty_left[(mod.KWIN_DECO_GROUP, "ButtonsOnLeft")], "")
             self.assertNotIn((mod.KWIN_DECO_GROUP, "ButtonsOnRight"), kwin_empty_left)
 
+            # Inherited system custom order under default system config dir when XDG_CONFIG_DIRS
+            # is unset or empty must record PreviousButtonsSaved and revert user overrides on exit.
+            sys_xdg = os.path.join(self.tmp, "sys-etc-xdg")
+            os.makedirs(sys_xdg, exist_ok=True)
+            with open(os.path.join(sys_xdg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n")
+            env_empty_xdg = dict(env_patch)
+            env_empty_xdg.pop("XDG_CONFIG_DIRS", None)
+            with mock.patch.dict(os.environ, env_empty_xdg, clear=True), mock.patch.object(
+                mod, "DEFAULT_SYSTEM_CONFIG_DIRS", sys_xdg
+            ):
+                with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                    f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\n")
+                with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+                    f.write("[Decoration]\nButtonStyle=RightGlyphs\n")
+                mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+                fusion_sys = mod.read_kconfig_file("plasmafusionrc")
+                self.assertEqual(fusion_sys.get(("Decoration", "PreviousButtonsSaved")), "true")
+                self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_sys)
+                mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+                kwin_sys_back = mod.read_kconfig_file("kwinrc")
+                self.assertNotIn((mod.KWIN_DECO_GROUP, "ButtonsOnLeft"), kwin_sys_back)
+                self.assertNotIn((mod.KWIN_DECO_GROUP, "ButtonsOnRight"), kwin_sys_back)
+
+            # Manual reset to M/IAX while ButtonStyle=LeftCircles must invalidate stale backup.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n")
+            with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+                f.write("[Decoration]\nButtonStyle=RightGlyphs\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=M\nButtonsOnRight=IAX\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            fusion_after_manual = mod.read_kconfig_file("plasmafusionrc")
+            self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_after_manual)
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+            kwin_after_manual = mod.read_kconfig_file("kwinrc")
+            self.assertEqual(kwin_after_manual.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "M")
+            self.assertEqual(kwin_after_manual.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "IAX")
+
+            # Online Global Theme reset of unchanged XIA/_ preserves saved custom-order backup.
+            with open(os.path.join(cfg, "kdeglobals"), "w", encoding="utf-8") as f:
+                f.write(f"[KDE]\nLookAndFeelPackage={mod.DARK_LNF}\n")
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n")
+            with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+                f.write("[Decoration]\nButtonStyle=RightGlyphs\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+
+            def _fake_lnf_run(cmd, **_kwargs):
+                if cmd and os.path.basename(cmd[0]) == "plasma-apply-lookandfeel":
+                    with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as kf:
+                        kf.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=M\nButtonsOnRight=IAX\n")
+                    with open(os.path.join(cfg, "kdeglobals"), "w", encoding="utf-8") as gf:
+                        gf.write(f"[KDE]\nLookAndFeelPackage={mod.LIGHT_LNF}\n")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            def _fake_config_write(fn, groups, key, val="", delete=False, val_type=None):
+                del val_type
+                mod._edit_ini_offline(os.path.join(cfg, fn), groups[0], key, val, delete=delete)
+
+            with (
+                mock.patch.object(
+                    mod.shutil,
+                    "which",
+                    side_effect=lambda name: f"/usr/bin/{name}" if name == "plasma-apply-lookandfeel" else None,
+                ),
+                mock.patch.object(mod.subprocess, "run", side_effect=_fake_lnf_run),
+                mock.patch.object(mod, "run_busctl", return_value=(True, None)),
+                mock.patch.object(mod, "config_write", side_effect=_fake_config_write),
+            ):
+                mod.import_settings_section({"style": 0, "fusionDecoration": True, "buttonStyle": 1}, online=True)
+            fusion_after_theme = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(fusion_after_theme.get(("Decoration", "PreviousButtonsOnLeft")), "MS")
+            self.assertEqual(fusion_after_theme.get(("Decoration", "PreviousButtonsOnRight")), "HIAX")
+
+            # Partial entry (ButtonsOnLeft=XIA succeeded, ButtonsOnRight=_ raised) must keep the
+            # original MS/HIAX backup intact across both a retried entry and a direct exit.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n")
+            with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+                f.write("[Decoration]\nButtonStyle=RightGlyphs\n")
+            real_write = mod.config_write
+
+            def _fail_right_write(filename, groups, key, value="", delete=False, val_type=None):
+                if filename == "kwinrc" and key == "ButtonsOnRight" and value == "_":
+                    raise RuntimeError("simulated kwinrc write failure")
+                return real_write(filename, groups, key, value, delete=delete, val_type=val_type)
+
+            with mock.patch.object(mod, "config_write", side_effect=_fail_right_write):
+                with self.assertRaises(RuntimeError):
+                    mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            # Retry LeftCircles: backup stays MS/HIAX (not overwritten with partial XIA).
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            fusion_retried = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(fusion_retried.get(("Decoration", "PreviousButtonsOnLeft")), "MS")
+            self.assertEqual(fusion_retried.get(("Decoration", "PreviousButtonsOnRight")), "HIAX")
+            # Simulate partial entry again, then exit directly to RightGlyphs: restores MS/HIAX.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=XIA\nButtonsOnRight=HIAX\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+            kwin_partial_exit = mod.read_kconfig_file("kwinrc")
+            fusion_partial_exit = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_partial_exit.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "MS")
+            self.assertEqual(kwin_partial_exit.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "HIAX")
+            self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_partial_exit)
+
         # 2. hotCorner preserves unrelated Overview screen edges (e.g. 7,3 -> 3 -> 7,3).
         with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
             f.write("[Effect-overview]\nBorderActivate=7,3\n")

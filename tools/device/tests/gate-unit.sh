@@ -3587,6 +3587,36 @@ gate login
 check "g6: back to Fusion keeps gtk-3.0 byte-for-byte untouched" cmp -s "$H/.config/gtk-3.0/gtk.css" "$BASE/g6.gtk3.orig"
 check "g6: back to Fusion restores gtk-4.0 byte-for-byte" cmp -s "$H/.config/gtk-4.0/gtk.css" "$BASE/g6.gtk4.orig"
 
+# g7: preserve import leading/trailing whitespace, preserve unterminated final line (no extra
+# newline), and retain restore record for retry when a held gtk.css is temporarily unreadable.
+make_home "$BASE/g7"
+S=$H/.local/state/plasma-fusion/gate
+mkdir -p "$H/.config/gtk-3.0" "$H/.config/gtk-4.0"
+printf "@import 'colors.css';\n  @import 'plasma-fusion.css';  \nwindow { color: red; }" >"$H/.config/gtk-3.0/gtk.css"
+printf "\t@import 'plasma-fusion.css';\t" >"$H/.config/gtk-4.0/gtk.css"
+cp "$H/.config/gtk-3.0/gtk.css" "$BASE/g7.gtk3.orig"
+cp "$H/.config/gtk-4.0/gtk.css" "$BASE/g7.gtk4.orig"
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "g7: Breeze preserves leading/trailing whitespace inside gtk-3.0 marker" \
+  grep -qxF "/* plasma-fusion-gate:   @import 'plasma-fusion.css';   */" "$H/.config/gtk-3.0/gtk.css"
+check "g7: Breeze does not append newline to unterminated gtk-3.0 final line" \
+  [ "$(tail -c 1 "$H/.config/gtk-3.0/gtk.css")" = "}" ]
+check "g7: Breeze does not append newline to unterminated single-line gtk-4.0" \
+  [ "$(tail -c 1 "$H/.config/gtk-4.0/gtk.css")" = "/" ]
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+block_read "$H/.config/gtk-3.0/gtk.css"
+gate login
+check "g7: unreadable gtk-3.0 retains gtkcss hold for retry" grep -q '^gtkcss	theme	gtkcss	gtk-3.0/gtk.css' "$S/off"
+check "g7: readable gtk-4.0 still restores byte-for-byte without trailing newline" \
+  cmp -s "$H/.config/gtk-4.0/gtk.css" "$BASE/g7.gtk4.orig"
+unblock_read "$H/.config/gtk-3.0/gtk.css"
+gate login
+check "g7: readable retry restores indented gtk-3.0 and unterminated final line byte-for-byte" \
+  cmp -s "$H/.config/gtk-3.0/gtk.css" "$BASE/g7.gtk3.orig"
+check "g7: retry clears gtkcss hold after restore" bash -c '! grep -q "^gtkcss" "$1" 2>/dev/null' _ "$S/off"
+
 t=${EPOCHREALTIME/[.,]/}
 gate login
 echo "timing (first login after an rpm transaction, cache rebuilt): $(((${EPOCHREALTIME/[.,]/} - t) / 1000)) ms"

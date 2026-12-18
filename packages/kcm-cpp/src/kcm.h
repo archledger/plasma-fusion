@@ -555,7 +555,7 @@ private:
     bool applyColorScheme(bool highContrast);
     void setPortalHighContrast(bool value);
     bool applyAccent(const State &state);
-    bool applyDecoration(int buttonStyle);
+    bool applyDecoration(int buttonStyle, bool preserveLeftBackup = false);
     void applySnapTrigger(int trigger);
     void applyKeepAboveBorder(bool on);
     bool applyTilingShortcutPreset(int preset);

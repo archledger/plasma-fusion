@@ -506,9 +506,13 @@ Item {
         }
         backend.closeRequested();
     }
-    function run(command: string): bool {
+    function run(command: string, handler): bool {
         if (execService) {
-            execService.run(command);
+            if (typeof handler === "function") {
+                execService.run(command, handler);
+            } else {
+                execService.run(command);
+            }
             return true;
         }
         return false;
@@ -1387,24 +1391,27 @@ Item {
             // (matching services/Accessibility.qml and kcm-cpp).
             const clearPortalHighContrast =
                 "command -v gsettings >/dev/null 2>&1 && gsettings set org.gnome.desktop.a11y.interface high-contrast false >/dev/null 2>&1 || true";
+            const token = backend.stripLife;
+            const onApplied = exitCode => {
+                if (token.alive && exitCode === 0 && a11yLoader.item) {
+                    a11yLoader.item.highContrastActive = false;
+                }
+            };
             // 1. The light/dark pairing in kdeglobals is set up (for example by the
             //    Plasma Fusion Global Theme, or by the user): use it, like Plasma's own switch.
             if (s && (fusionPairing || !fusionCurrent) && s.darkModeFromPairing !== wantDark) {
                 s.setDarkMode(wantDark);
-                backend.run("sh -c '" + clearPortalHighContrast + "'");
-                if (a11yLoader.item) {
-                    a11yLoader.item.highContrastActive = false;
-                }
+                backend.run("sh -c '" + clearPortalHighContrast + "'", onApplied);
                 return;
             }
             // 2. A Plasma Fusion theme is active but not paired: switch to its twin.
             const target = wantDark ? backend.darkLookAndFeel : backend.lightLookAndFeel;
             const safe = target.replace(/[^A-Za-z0-9._-]/g, "");
             if (safe.length > 0) {
-                backend.run("sh -c \"plasma-apply-lookandfeel --list | grep -qxF '" + safe + "' && plasma-apply-lookandfeel -a '" + safe + "' && (" + clearPortalHighContrast + ")\"");
-                if (a11yLoader.item) {
-                    a11yLoader.item.highContrastActive = false;
-                }
+                backend.run(
+                    "sh -c \"plasma-apply-lookandfeel --list | grep -qxF '" + safe + "' && plasma-apply-lookandfeel -a '" + safe + "' && (" + clearPortalHighContrast + ")\"",
+                    onApplied
+                );
             }
         }
     }

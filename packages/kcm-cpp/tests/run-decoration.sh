@@ -24,10 +24,27 @@ unset DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS
 export HOME=$work/home XDG_DATA_HOME=$work/data XDG_CACHE_HOME=$work/cache
 export XDG_STATE_HOME=$work/state XDG_RUNTIME_DIR=$work/runtime XDG_DATA_DIRS=$work/nodata
 export QT_PLUGIN_PATH=$plugins:$fakedeco QT_QPA_PLATFORM=offscreen
-for tool in plasma-apply-lookandfeel plasma-apply-colorscheme gsettings; do
+for tool in plasma-apply-colorscheme gsettings; do
   printf '#!/bin/sh\necho "%s $*" >>"%s/programs.log"\n' "$tool" "$work" >"$work/bin/$tool"
   chmod +x "$work/bin/$tool"
 done
+cat >"$work/bin/plasma-apply-lookandfeel" <<EOF_LNF
+#!/bin/sh
+echo "plasma-apply-lookandfeel \$*" >>"$work/programs.log"
+pkg=""
+while [ \$# -gt 0 ]; do
+  case \$1 in
+    --apply|-a) shift; pkg=\${1:-} ;;
+  esac
+  shift || break
+done
+if [ -n "\$pkg" ] && [ -n "\${XDG_CONFIG_HOME:-}" ]; then
+  kwriteconfig6 --file "\$XDG_CONFIG_HOME/kdeglobals" --group KDE --key LookAndFeelPackage "\$pkg"
+  kwriteconfig6 --file "\$XDG_CONFIG_HOME/kwinrc" --group org.kde.kdecoration2 --key ButtonsOnLeft M
+  kwriteconfig6 --file "\$XDG_CONFIG_HOME/kwinrc" --group org.kde.kdecoration2 --key ButtonsOnRight IAX
+fi
+EOF_LNF
+chmod +x "$work/bin/plasma-apply-lookandfeel"
 export PATH=$work/bin:$PATH
 
 cat >"$work/inner.sh" <<'EOF2'
@@ -154,6 +171,66 @@ check "switching to Light style clears stale portal high-contrast" \
 run_kcm style-sunset "set style 2" save
 check "switching to Follow sunset clears stale portal high-contrast" \
   grep -qxF "gsettings set org.gnome.desktop.a11y.interface high-contrast false" "$work/programs.log"
+
+# ---- 5. Manual default reset while in LeftCircles invalidates stale backup, while a Global Theme
+#         reset of an unchanged LeftCircles layout retains the original backup.
+export XDG_CONFIG_HOME=$work/cfg-manual
+mkdir -p "$XDG_CONFIG_HOME"
+printf '[KDE]\nLookAndFeelPackage=org.plasmafusion.dark.desktop\n' >"$XDG_CONFIG_HOME/kdeglobals"
+printf '[General]\nColorScheme=PlasmaFusionDark\n' >>"$XDG_CONFIG_HOME/kdeglobals"
+printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n' >"$XDG_CONFIG_HOME/kwinrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+
+run_kcm manual-to-left "set buttonStyle 1" save
+check "manual-reset setup saves PreviousButtonsOnLeft=MS" \
+  test "$(kget plasmafusionrc Decoration PreviousButtonsOnLeft)" = "MS"
+
+# Global Theme switch while XIA/_ is intact must preserve the MS/HIAX backup.
+run_kcm theme-keep-backup "set style 0" save
+check "Global Theme switch retains PreviousButtonsOnLeft=MS" \
+  test "$(kget plasmafusionrc Decoration PreviousButtonsOnLeft)" = "MS"
+check "Global Theme switch retains ButtonsOnLeft=XIA" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "XIA"
+
+# User manually resets kwinrc to M/IAX while ButtonStyle is still LeftCircles, then switches style:
+# reapplying LeftCircles must invalidate the obsolete MS/HIAX backup so switching away keeps M/IAX.
+printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\nButtonsOnLeft=M\nButtonsOnRight=IAX\n' >"$XDG_CONFIG_HOME/kwinrc"
+run_kcm manual-reapply-left "set style 1" save
+check "manual M/IAX reset invalidates obsolete PreviousButtonsOnLeft" \
+  test -z "$(kget plasmafusionrc Decoration PreviousButtonsOnLeft)"
+check "manual M/IAX reset invalidates obsolete PreviousButtonsOnRight" \
+  test -z "$(kget plasmafusionrc Decoration PreviousButtonsOnRight)"
+run_kcm manual-leave-left "set buttonStyle 0" save
+check "leaving LeftCircles after manual M/IAX reset restores M, not stale MS" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "M"
+check "leaving LeftCircles after manual M/IAX reset restores IAX, not stale HIAX" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnRight)" = "IAX"
+
+# ---- 7. Backup durability when plasmafusionrc or kwinrc is unwritable (non-root only).
+if [ "$(id -u)" -ne 0 ]; then
+  export XDG_CONFIG_HOME=$work/cfg-ro
+  mkdir -p "$XDG_CONFIG_HOME"
+  printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n' >"$XDG_CONFIG_HOME/kwinrc"
+  printf '[Decoration]\nButtonStyle=RightGlyphs\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+  chmod 400 "$XDG_CONFIG_HOME/plasmafusionrc"
+  run_kcm ro-backup-fail "set buttonStyle 1" save
+  chmod 600 "$XDG_CONFIG_HOME/plasmafusionrc"
+  check "unwritable plasmafusionrc leaves custom ButtonsOnLeft=MS intact" \
+    test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "MS"
+  check "unwritable plasmafusionrc leaves custom ButtonsOnRight=HIAX intact" \
+    test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnRight)" = "HIAX"
+
+  run_kcm ro-enter-left "set buttonStyle 1" save
+  chmod 400 "$XDG_CONFIG_HOME/kwinrc"
+  run_kcm ro-restore-fail "set buttonStyle 0" save
+  chmod 600 "$XDG_CONFIG_HOME/kwinrc"
+  check "unwritable kwinrc on exit retains PreviousButtonsOnLeft=MS" \
+    test "$(kget plasmafusionrc Decoration PreviousButtonsOnLeft)" = "MS"
+  check "unwritable kwinrc on exit retains PreviousButtonsOnRight=HIAX" \
+    test "$(kget plasmafusionrc Decoration PreviousButtonsOnRight)" = "HIAX"
+  check "unwritable kwinrc on exit keeps ButtonStyle=LeftCircles" \
+    test "$(kget plasmafusionrc Decoration ButtonStyle)" = "LeftCircles"
+fi
 
 echo "$((N - FAIL)) of $N passed"
 [ "$FAIL" = 0 ]

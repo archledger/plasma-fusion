@@ -2947,7 +2947,7 @@ int main(int argc, char **argv)
         {
             KConfig globals(QStringLiteral("kdeglobals"), KConfig::NoGlobals);
             KConfigGroup kde(&globals, QStringLiteral("KDE"));
-            kde.writeEntry("AnimationDurationFactor", 0.0);
+            kde.writeEntry("AnimationDurationFactor", 1.0);
             globals.sync();
         }
         writeConfig(QStringLiteral("ShowOnHover"), -1, true);

@@ -1090,7 +1090,7 @@ BEGIN { in_comment = 0; quote = ""; found = 0 }
   cr = ""; line = $0
   if (sub(/\r$/, "", line)) cr = "\r"
   is_active = (!in_comment && quote == "" && line ~ /^[ \t]*@import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*;[ \t]*$/)
-  is_held = (!in_comment && quote == "" && line ~ /^[ \t]*\/\* plasma-fusion-gate: @import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*; \*\/[ \t]*$/)
+  is_held = (!in_comment && quote == "" && line ~ /^[ \t]*\/\* plasma-fusion-gate: [ \t]*@import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*;[ \t]* \*\/[ \t]*$/)
   if (mode == "active") {
     if (is_active) { found = 1; exit 0 }
     advance_css(line)
@@ -1098,40 +1098,54 @@ BEGIN { in_comment = 0; quote = ""; found = 0 }
     if (is_held) { found = 1; exit 0 }
     advance_css(line)
   } else if (mode == "off") {
+    if (NR > 1) printf "\n"
     if (is_active) {
-      trimmed = line; sub(/^[ \t]+/, "", trimmed); sub(/[ \t]+$/, "", trimmed)
-      printf "/* plasma-fusion-gate: %s */%s\n", trimmed, cr
+      printf "/* plasma-fusion-gate: %s */%s", line, cr
     } else {
-      printf "%s%s\n", line, cr
+      printf "%s%s", line, cr
       advance_css(line)
     }
   } else if (mode == "on") {
+    if (NR > 1) printf "\n"
     if (is_held) {
       restored = line
       sub(/^[ \t]*\/\* plasma-fusion-gate: /, "", restored)
       sub(/ \*\/[ \t]*$/, "", restored)
-      printf "%s%s\n", restored, cr
+      printf "%s%s", restored, cr
     } else {
-      printf "%s%s\n", line, cr
+      printf "%s%s", line, cr
       advance_css(line)
     }
   }
 }
-END { if (mode == "active" || mode == "held") exit(found ? 0 : 1) }'
+END {
+  if (mode == "active" || mode == "held") exit(found ? 0 : 1)
+  if ((mode == "off" || mode == "on") && NR > 0 && has_nl) printf "\n"
+}'
 # Check whether a GTK gtk.css file has an active or gate-commented import of plasma-fusion.css.
 # Regular readable files only (refuses FIFOs and directories).
+# Exit 0 on match, 1 when absent or clean no-match, 2 when unreadable or on read error.
 gtkcss_match() { # FILE active|held
-  local css=$1 mode=$2
-  [ -f "$css" ] && [ -r "$css" ] || return 1
+  local css=$1 mode=$2 rc
+  [ -e "$css" ] || [ -L "$css" ] || return 1
+  [ -f "$css" ] && [ -r "$css" ] || return 2
   LC_ALL=C awk -v mode="$mode" "$GTKCSS_AWK" "$css" 2>/dev/null
+  rc=$?
+  if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; then return "$rc"; fi
+  return 2
 }
 # Comment out (off) or restore (on) only the active plasma-fusion.css @import line, keeping every
-# other line (colors.css import, custom user CSS rules, comments) byte-for-byte intact.
+# other line (colors.css import, custom user CSS rules, comments) and line terminators intact.
 gtkcss_edit() { # FILE off|on
-  local css=$1 mode=$2
+  local css=$1 mode=$2 has_nl=0 last_byte
   [ -L "$css" ] && css=$(readlink -f "$css")
   [ -f "$css" ] && [ -r "$css" ] || return 1
-  LC_ALL=C awk -v mode="$mode" "$GTKCSS_AWK" "$css" >"$css.pf-gate.tmp" 2>/dev/null || { rm -f "$css.pf-gate.tmp" 2>/dev/null; return 1; }
+  if [ -s "$css" ]; then
+    last_byte=$(tail -c 1 "$css" 2>/dev/null | od -An -tx1 -v | tr -d ' \n')
+    [ -n "$last_byte" ] || return 1
+    [ "$last_byte" = "0a" ] && has_nl=1
+  fi
+  LC_ALL=C awk -v mode="$mode" -v has_nl="$has_nl" "$GTKCSS_AWK" "$css" >"$css.pf-gate.tmp" 2>/dev/null || { rm -f "$css.pf-gate.tmp" 2>/dev/null; return 1; }
   chmod --reference="$css" "$css.pf-gate.tmp" 2>/dev/null
   mv -f "$css.pf-gate.tmp" "$css"
 }
@@ -1446,19 +1460,37 @@ restore_link() { # PART
   RESTORING+=("$1")
 }
 restore_gtkcss() {
-  local r f rel
+  local r f rel parent rc
   for r in "${RECS[@]}"; do
     IFS=$'\t' read -r -a f <<<"$r"
     [ "${f[0]}" = gtkcss ] && [ "${f[2]}" = gtkcss ] || continue
     rel=${f[3]}
-    if [ ! -f "$CONFIG/$rel" ]; then
+    parent=$CONFIG/${rel%/*}
+    if { [ -e "$parent" ] || [ -L "$parent" ]; } && { [ ! -d "$parent" ] || [ ! -x "$parent" ]; }; then
+      say "  error: could not access $parent; kept gtkcss record for retry"
+      RETRY[gtkcss]=1
+    elif [ ! -e "$CONFIG/$rel" ] && [ ! -L "$CONFIG/$rel" ]; then
       say "  gtkcss: $CONFIG/$rel is gone; left as it is"
-    elif gtkcss_match "$CONFIG/$rel" active; then
-      say "  gtkcss: $CONFIG/$rel already imports plasma-fusion.css"
-    elif gtkcss_match "$CONFIG/$rel" held; then
-      FILEOPS+=("gtkcss-on:$rel")
     else
-      say "  gtkcss: $CONFIG/$rel changed since it was switched; left as it is"
+      gtkcss_match "$CONFIG/$rel" active
+      rc=$?
+      if [ "$rc" -eq 0 ]; then
+        say "  gtkcss: $CONFIG/$rel already imports plasma-fusion.css"
+      elif [ "$rc" -ge 2 ]; then
+        say "  error: could not read $CONFIG/$rel; kept gtkcss record for retry"
+        RETRY[gtkcss]=1
+      else
+        gtkcss_match "$CONFIG/$rel" held
+        rc=$?
+        if [ "$rc" -eq 0 ]; then
+          FILEOPS+=("gtkcss-on:$rel")
+        elif [ "$rc" -ge 2 ]; then
+          say "  error: could not read $CONFIG/$rel; kept gtkcss record for retry"
+          RETRY[gtkcss]=1
+        else
+          say "  gtkcss: $CONFIG/$rel changed since it was switched; left as it is"
+        fi
+      fi
     fi
   done
   RESTORING+=(gtkcss)
@@ -1476,6 +1508,8 @@ restore_part() {
     { [[ $1 =~ ^(lockscreen|powerfx|pengarage)$ ]] && [ ${#FILEOPS[@]} -gt $((nops + 1)) ]; } ||
     { [ "$1" = gtkcss ] && [ ${#FILEOPS[@]} -gt "$nops" ]; }; then
     DID+=("$1 back on")
+  elif [ "$1" = gtkcss ] && [ "${RETRY[gtkcss]-}" = 1 ]; then
+    DID+=("$1 kept for retry")
   else
     DID+=("$1 record cleared")
   fi

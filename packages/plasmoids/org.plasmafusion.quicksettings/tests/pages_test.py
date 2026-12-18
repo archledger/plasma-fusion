@@ -1160,8 +1160,9 @@ exec_loader.setProperty("source", "")
 QTest.qWait(20)
 exec_stub = QQmlComponent(engine)
 exec_stub.setData(
-    b"import QtQuick\\nQtObject {{ property var commands: []; "
-    b"function run(cmd) {{ var a = commands.slice(); a.push(cmd); commands = a; }} }}",
+    b"import QtQuick\\nQtObject {{ property var commands: []; property int nextExitCode: 0; "
+    b"function run(cmd, cb) {{ var a = commands.slice(); a.push(cmd); commands = a; "
+    b"if (typeof cb === 'function') cb(nextExitCode, ''); }} }}",
     QUrl(),
 )
 disp_stub = QQmlComponent(engine)
@@ -1183,6 +1184,7 @@ disp_item = disp_loader.property("item")
 assert exec_item is not None and disp_item is not None
 pal_dark, _ = QQmlExpression(bctx, backend, "backend.pal.dark").evaluate()
 disp_item.setProperty("darkModeFromPairing", bool(pal_dark))
+exec_item.setProperty("nextExitCode", 0)
 a11y_item.setProperty("highContrastActive", True)
 QQmlExpression(bctx, backend, "backend.darkStyle.toggle()").evaluate()
 cmds1 = exec_item.property("commands")
@@ -1193,14 +1195,21 @@ assert len(cmds1) == 1 and "org.gnome.desktop.a11y.interface high-contrast false
 assert a11y_item.property("highContrastActive") is False, "paired darkStyle.toggle must clear highContrastActive"
 
 disp_item.setProperty("otherTheme", "Breeze")
+exec_item.setProperty("nextExitCode", 1)
 a11y_item.setProperty("highContrastActive", True)
+QQmlExpression(bctx, backend, "backend.darkStyle.toggle()").evaluate()
+assert a11y_item.property("highContrastActive") is True, (
+    "failed fallback darkStyle.toggle must preserve highContrastActive"
+)
+
+exec_item.setProperty("nextExitCode", 0)
 QQmlExpression(bctx, backend, "backend.darkStyle.toggle()").evaluate()
 cmds2 = exec_item.property("commands")
 cmds2 = list(cmds2.toVariant() if hasattr(cmds2, "toVariant") else cmds2)
-assert len(cmds2) == 2 and "plasma-apply-lookandfeel" in cmds2[1] and "org.gnome.desktop.a11y.interface high-contrast false" in cmds2[1], (
+assert len(cmds2) == 3 and "plasma-apply-lookandfeel" in cmds2[2] and "org.gnome.desktop.a11y.interface high-contrast false" in cmds2[2], (
     f"fallback darkStyle.toggle must clear portal high-contrast, got {{cmds2!r}}"
 )
-assert a11y_item.property("highContrastActive") is False, "fallback darkStyle.toggle must clear highContrastActive"
+assert a11y_item.property("highContrastActive") is False, "fallback darkStyle.toggle must clear highContrastActive on success"
 print("BACKEND_TOGGLES_OK")
 """,
         ],
