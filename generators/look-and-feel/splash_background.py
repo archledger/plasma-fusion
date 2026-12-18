@@ -17,11 +17,12 @@ the sun at 68 % of the width, as on the board, instead of cropping the board's m
 sun stays in the picture (ADAPTIVE 5.11: the centre crop cut it off); the splash uses that image
 on portrait screens.
 
-Usage: splash_background.py OUTPUT.png [WIDTHxHEIGHT]   (default 1920x1200, 16:10)
+Usage: splash_background.py OUTPUT.png [WIDTHxHEIGHT]   (default 3840x2400, 16:10)
 """
 import sys
 
-from PIL import Image, ImageDraw, ImageFilter
+import numpy as np
+from PIL import Image, ImageDraw
 
 BOARD_W, BOARD_H = 1440, 900
 BASE = (0x0B, 0x0E, 0x1B)
@@ -48,56 +49,92 @@ def path_points(d, k, pad):
     return pts
 
 
+def _gaussian_blur_1d_f32(arr, sigma, axis):
+    radius = int(np.ceil(3.5 * sigma))
+    x = np.arange(-radius, radius + 1, dtype=np.float32)
+    kernel = np.exp(-0.5 * (x / sigma) ** 2)
+    kernel /= kernel.sum()
+    n = arr.shape[axis]
+    m = len(kernel)
+    fsize = 1 << (n + m - 1).bit_length()
+    F = np.fft.rfft(arr, n=fsize, axis=axis)
+    K = np.fft.rfft(kernel, n=fsize)
+    shape = [1] * arr.ndim
+    shape[axis] = len(K)
+    out = np.fft.irfft(F * K.reshape(shape), n=fsize, axis=axis)
+    sl = [slice(None)] * arr.ndim
+    sl[axis] = slice(radius, radius + n)
+    return out[tuple(sl)].astype(np.float32)
+
+
+def _bayer8():
+    """8x8 ordered Bayer threshold matrix in (-0.5, +0.5) LSB for banding-free compact PNGs."""
+    b = np.array([[0]], dtype=np.float32)
+    for _ in range(3):
+        b = np.block([[4 * b, 4 * b + 2], [4 * b + 3, 4 * b + 1]])
+    return (b + np.float32(0.5)) / np.float32(64.0) - np.float32(0.5)
+
+
+_BAYER8 = _bayer8()
+
+
 def render(width, height):
-    # Work in board units multiplied by k so the output keeps the board's proportions.
-    k = max(width / BOARD_W, height / BOARD_H)
-    pad = int(round(4 * BLUR * k))  # transparent margin so the blur fades at the edges
-    lw, lh = int(round(BOARD_W * k)), int(round(BOARD_H * k))
-    ss = 2  # supersampling for smooth polygon edges before the blur
-    layer = Image.new("RGBA", ((lw + 2 * pad) * ss, (lh + 2 * pad) * ss), (0, 0, 0, 0))
+    # Blur at board resolution (1440x900) in float32, then bicubic-transform directly to the
+    # cropped output size: a 26-unit Gaussian blur has negligible energy above board Nyquist, so
+    # this avoids huge 4K/portrait intermediate buffers while keeping continuous float precision
+    # for subtle ordered dithering before 8-bit quantization.
+    pad = int(round(4 * BLUR))
+    ss = 2
+    layer = Image.new("RGBA", ((BOARD_W + 2 * pad) * ss, (BOARD_H + 2 * pad) * ss), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
-    draw.rectangle([pad * ss, pad * ss, (pad + lw) * ss - 1, (pad + lh) * ss - 1], fill=SKY)
+    draw.rectangle([pad * ss, pad * ss, (pad + BOARD_W) * ss - 1, (pad + BOARD_H) * ss - 1], fill=SKY)
     colour, (cx, cy), r = SUN
-    draw.ellipse([(pad + (cx - r) * k) * ss, (pad + (cy - r) * k) * ss,
-                  (pad + (cx + r) * k) * ss, (pad + (cy + r) * k) * ss], fill=colour)
+    draw.ellipse([(pad + cx - r) * ss, (pad + cy - r) * ss,
+                  (pad + cx + r) * ss, (pad + cy + r) * ss], fill=colour)
     for colour, d in RIDGES:
-        draw.polygon(path_points(d, k * ss, pad * ss), fill=colour)
-    layer = layer.resize((lw + 2 * pad, lh + 2 * pad), Image.LANCZOS)
+        draw.polygon(path_points(d, ss, pad * ss), fill=colour)
+    layer = layer.resize((BOARD_W + 2 * pad, BOARD_H + 2 * pad), Image.LANCZOS)
 
-    # Blur with premultiplied alpha, as a browser does.
-    layer = layer.convert("RGBa").filter(ImageFilter.GaussianBlur(BLUR * k)).convert("RGBA")
+    # Blur with premultiplied alpha in float32, as a browser does.
+    arr = np.asarray(layer, dtype=np.float32)
+    a = arr[..., 3:4] / np.float32(255.0)
+    prem = np.concatenate([arr[..., :3] * a, a], axis=-1)
+    prem = _gaussian_blur_1d_f32(prem, BLUR, axis=1)
+    prem = _gaussian_blur_1d_f32(prem, BLUR, axis=0)
 
-    # scale(1.08) about the centre of the board area, then crop to the board area.
-    ox, oy = pad + lw / 2.0, pad + lh / 2.0
-    inv = 1.0 / SCALE
-    # Output pixel (x, y) in board-area coordinates samples the layer at
-    # ((x - lw/2) / SCALE + ox, (y - lh/2) / SCALE + oy).
-    layer = layer.transform((lw, lh), Image.AFFINE,
-                            (inv, 0, ox - (lw / 2.0) * inv, 0, inv, oy - (lh / 2.0) * inv),
-                            resample=Image.BICUBIC)
+    # Map cropped output pixels (x, y) directly into the scaled board coordinates.
+    k = max(width / float(BOARD_W), height / float(BOARD_H))
+    lw, lh = int(round(BOARD_W * k)), int(round(BOARD_H * k))
+    left, top = (lw - width) // 2, (lh - height) // 2
+    if height > width:
+        # The sun at 68 % of the width, as on the landscape board (1010 of 1440, after the
+        # 1.08 scale about the board's centre): right of the emblem, and all of it in view.
+        sun_x = (lw / 2.0) + (SUN[1][0] * k - lw / 2.0) * SCALE
+        left = int(round(min(max(sun_x - 0.68 * width, 0), lw - width)))
+    ox, oy = pad + BOARD_W / 2.0, pad + BOARD_H / 2.0
+    inv = 1.0 / (SCALE * k)
+    aff = (inv, 0, ox + (left - lw / 2.0) * inv, 0, inv, oy + (top - lh / 2.0) * inv)
+    out_prem = np.stack([
+        np.asarray(Image.fromarray(prem[..., c], mode="F").transform(
+            (width, height), Image.AFFINE, aff, resample=Image.BICUBIC))
+        for c in range(4)
+    ], axis=-1)
 
-    alpha = layer.getchannel("A").point(lambda a: int(round(a * OPACITY)))
-    layer.putalpha(alpha)
-    out = Image.new("RGBA", (lw, lh), BASE + (255,))
-    out.alpha_composite(layer)
-    out = out.convert("RGB")
-    if (lw, lh) != (width, height):
-        left, top = (lw - width) // 2, (lh - height) // 2
-        if height > width:
-            # The sun at 68 % of the width, as on the landscape board (1010 of 1440, after the
-            # 1.08 scale about the board's centre): right of the emblem, and all of it in view.
-            sun_x = (lw / 2.0) + (SUN[1][0] * k - lw / 2.0) * SCALE
-            left = int(round(min(max(sun_x - 0.68 * width, 0), lw - width)))
-        out = out.crop((left, top, left + width, top + height))
-    return out
+    alpha = np.clip(out_prem[..., 3:4], 0.0, 1.0) * np.float32(OPACITY)
+    base = np.array(BASE, dtype=np.float32)[None, None, :]
+    rgb_f = out_prem[..., :3] * np.float32(OPACITY) + base * (np.float32(1.0) - alpha)
+
+    dither = np.tile(_BAYER8, (height // 8 + 1, width // 8 + 1))[:height, :width, None]
+    out = np.clip(np.rint(rgb_f + dither), 0, 255).astype(np.uint8)
+    return Image.fromarray(out, "RGB")
 
 
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
-    size = sys.argv[2] if len(sys.argv) > 2 else "1920x1200"
+    size = sys.argv[2] if len(sys.argv) > 2 else "3840x2400"
     width, height = (int(v) for v in size.lower().split("x"))
-    render(width, height).save(sys.argv[1], optimize=True)
+    render(width, height).save(sys.argv[1], compress_level=6)
 
 
 if __name__ == "__main__":

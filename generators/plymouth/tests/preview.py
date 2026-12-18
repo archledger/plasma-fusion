@@ -38,21 +38,43 @@ def ply_crop(img):
     return Image.fromarray(np.dstack([straight, alpha]).astype(np.uint8), "RGBA")
 
 
+def select_geometry(displays, scales):
+    """Mirror plasma-fusion.script's pf_geometry(): pick the largest display by pixel area."""
+    cw = max(w for w, _ in displays)
+    ch = max(h for _, h in displays)
+    bw, bh = displays[0]
+    best_area = bw * bh
+    for w, h in displays[1:]:
+        if w * h > best_area:
+            bw, bh, best_area = w, h, w * h
+    gx = (cw - bw) // 2
+    gy = (ch - bh) // 2
+    fit = min(bw / 1440, bh / 900)
+    k = 0
+    for i, (_, s) in enumerate(scales):
+        if i > 0 and s <= fit + 0.06:
+            k = i
+    sid, s = scales[k]
+    fx = gx + math.floor((bw - math.floor(1440 * s + 0.5)) / 2)
+    fy = gy + math.floor((bh - math.floor(900 * s + 0.5)) / 2)
+    return dict(w=bw, h=bh, x=gx, y=gy, s=s, sid=sid, fx=fx, fy=fy, bottom=gy + bh, right=gx + bw)
+
+
 class Screen:
-    def __init__(self, theme, meta, w, h):
+    def __init__(self, theme, meta, w, h, extra_displays=()):
         self.theme, self.meta = theme, meta
-        self.canvas = Image.new("RGBA", (w, h), (0, 0, 0, 255))
-        fit = min(w / 1440, h / 900)
-        k = 0
-        for i, (sid, s) in enumerate(meta["scales"]):
-            if s <= fit + 0.06:
-                k = i
-        self.sid, self.s = meta["scales"][k]
+        displays = [(w, h)] + list(extra_displays)
+        cw = max(dw for dw, _ in displays)
+        ch = max(dh for _, dh in displays)
+        self.canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 255))
+        g = select_geometry(displays, meta["scales"])
+        self.sid, self.s = g["sid"], g["s"]
         self.L = meta["layout"][self.sid]
         self.A = meta["atlas"][self.sid]
-        self.fx = math.floor((w - round(1440 * self.s)) / 2)
-        self.fy = math.floor((h - round(900 * self.s)) / 2)
-        self.w, self.h = w, h
+        self.x, self.y = g["x"], g["y"]
+        self.fx, self.fy = g["fx"], g["fy"]
+        self.bottom, self.right = g["bottom"], g["right"]
+        self.w, self.h = cw, ch
         self._img = {}
         self.sprites = []  # (z, order, image, x, y, opacity)
 
@@ -223,13 +245,14 @@ def background(S, theme, meta, w, h):
 
 
 def compose(theme, meta, w, h, state="password", prompt="", bullets=0, answer="", message="",
-            layout=None, capslock=False, progress=-1, frame=0, mode="boot", boot=0.62, retry=False):
-    S = Screen(theme, meta, w, h)
-    L, fx, fy, bottom = S.L, S.fx, S.fy, h
+            layout=None, capslock=False, progress=-1, frame=0, mode="boot", boot=0.62, retry=False,
+            extra_displays=()):
+    S = Screen(theme, meta, w, h, extra_displays=extra_displays)
+    L, fx, fy, bottom = S.L, S.fx, S.fy, S.bottom
     fade = 1.0
     if frame and frame < 15 and mode in ("boot", "shutdown", "reboot"):
         fade = 1 - (1 - frame / 15) ** 3
-    image, bx, by = background(S, theme, meta, w, h)
+    image, bx, by = background(S, theme, meta, S.w, S.h)
     S.put(image, bx, by, 1, fade)
     S.put(S.img(L["rings"]["file"]), fx + L["rings"]["x"], fy + L["rings"]["y"], 5, fade)
     S.put(S.img(L["logo"]["file"]), fx + L["logo"]["x"], fy + L["logo"]["y"], 10, fade)
@@ -283,7 +306,7 @@ def compose(theme, meta, w, h, state="password", prompt="", bullets=0, answer=""
             e = L["t-dontoff"]
             S.put(S.img(e["file"]), fx + e["x"], fy + e["y"], 30, fade)
         e = L["mark"]
-        S.put(S.img(e["file"]), e["x"], bottom + e["y"], 30, fade)
+        S.put(S.img(e["file"]), S.x + e["x"], bottom + e["y"], 30, fade)
     else:
         r = parse_prompt(prompt)
         title = r["title"]
@@ -328,11 +351,11 @@ def compose(theme, meta, w, h, state="password", prompt="", bullets=0, answer=""
             cx = L["answer"]["x0"] + (aw + L["caret"]["gap"] if answer else 0)
         S.put(S.img(L["caret"]["file"]), fx + math.floor(cx + 0.5), fy + L["caret"]["y"], 30)
         e = L["esc"]
-        S.put(S.img(e["file"]), e["x"], bottom + e["y"], 30)
+        S.put(S.img(e["file"]), S.x + e["x"], bottom + e["y"], 30)
         if layout:
             K = L["kbd"]
             keys = S.keys(layout, "chip")
-            left = w + K["right"] - S.run_width("chip", keys)
+            left = S.right + K["right"] - S.run_width("chip", keys)
             S.text("chip", layout, left, bottom + K["base"], 200 * S.s, False)
             S.put(S.img(K["file"]), math.floor(left - K["gap"] - K["size"] + 0.5) + K["x"], bottom + K["y"], 30)
         if message:
@@ -346,6 +369,7 @@ def main():
     ap.add_argument("meta")
     ap.add_argument("out")
     ap.add_argument("--size", default="1440x900")
+    ap.add_argument("--second", default="", help="optional second display WxH (multi-monitor preview)")
     ap.add_argument("--state", default="password")
     ap.add_argument("--prompt", default="Please enter passphrase for disk Internal drive (luks-0b1c):")
     ap.add_argument("--bullets", type=int, default=10)
@@ -362,10 +386,11 @@ def main():
     ap.add_argument("--retry", action="store_true", help="the prompt is asked again (wrong passphrase)")
     a = ap.parse_args()
     w, h = map(int, a.size.split("x"))
+    extra = [tuple(map(int, a.second.split("x")))] if a.second else []
     with open(a.meta, encoding="utf-8") as f:
         meta = json.load(f)
     img, S = compose(a.theme, meta, w, h, a.state, a.prompt, a.bullets, a.answer, a.message, a.layout,
-                     a.capslock, a.progress, a.frame, a.mode, a.boot, a.retry)
+                     a.capslock, a.progress, a.frame, a.mode, a.boot, a.retry, extra_displays=extra)
     img.save(a.out)
     print(f"{a.out}: scale {S.s:.4g} ({S.sid}), frame origin {S.fx},{S.fy}")
 

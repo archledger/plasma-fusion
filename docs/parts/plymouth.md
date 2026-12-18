@@ -30,7 +30,7 @@ greeting and bar sit where the log-in splash draws them.
 
 | Element | Board | Implementation |
 |---|---|---|
-| Background | Dusk Ridge layer: `blur(26px)`, `scale(1.08)`, opacity 0.28 over `#0b0e1b` | one 1920x1200 image, made by `generators/look-and-feel/splash_background.py` (the same file as the log-in splash's `background.png`); the script scales it to cover the screen (Plymouth's bilinear `Image.Scale`), centred; on a portrait screen the sun stays at 68 % of the width, as in the log-in splash. Fades in from black over 0.5 s at boot, shutdown and reboot |
+| Background | Dusk Ridge layer: `blur(26px)`, `scale(1.08)`, opacity 0.28 over `#0b0e1b` | one 3840x2400 image, made by `generators/look-and-feel/splash_background.py` (the same generator as the log-in splash's `background.png`, with deterministic 8x8 ordered dithering); the script scales it to cover the screen (Plymouth's bilinear `Image.Scale`), centred; on a portrait screen the sun stays at 68 % of the width, as in the log-in splash. Fades in from black over 0.5 s at boot, shutdown and reboot |
 | Orbit rings | r 120 / 190 around (720, 380), 1.5 px white at 6 % / 4 % | one image |
 | Logo | circles r 46 at (720, 352), (689, 406), (751, 406), group blended `screen` | opaque circles in the blended colours `#63a3ff`, `#f3ac6f`, `#46c8ba` (as `Splash.qml`); board render and theme agree within 1 level |
 | Orbit dots | 10 px `#5b9dff` at 12 o'clock, 8 px `#f2a65a` at (900, 315), 8 px `#3cc4b0` at (555, 475) | they travel together clockwise along the outer ring, one turn in 16 s, from the board positions (as `Splash.qml`); each dot is drawn at the nearest of 2x2 sub-pixel positions (separate images, no crop) |
@@ -157,15 +157,15 @@ byte-identical output between runs, checked) runs `generators/plymouth/gen_plymo
   preview: at most 5/255 apart from the moving dots, the caret and the bar). Nothing else is
   cropped: the dots have one image per sub-pixel position and the bar fill is stretched.
 
-Theme directory (351 PNGs + 2 files, 2.4 MB, all copied into the initramfs by
+Theme directory (401 PNGs + 2 files, ~2.7 MB, all copied into the initramfs by
 `plymouth-populate-initrd`; `greeting/` is not installed):
 
 | File | Content |
 |---|---|
 | `plasma-fusion.plymouth` | `ModuleName=script`, `ImageDir`, `ScriptFile`, `[script-env-vars]` |
 | `plasma-fusion.script` | `packages/plymouth/plasma-fusion.script.in` with the generated tables at `#@PF_DATA@` |
-| `background.png` | the blurred wallpaper, 1920x1200, for every scale (270 KB) |
-| `NNN-*.png` | per scale `NNN` = 100, 125, 133, 150, 175, 200, 250: rings, logo, 3 dots x 4 sub-pixel positions, greeting, 6 headings, bar (track, head, body, tail), 7 status-size texts, 6 prompt texts, field (with / without lock), bullets (3 phases), caret, Esc hint, keyboard icon, mark, 3 atlases |
+| `background.png` | the blurred, dithered wallpaper, 3840x2400, for every scale (~1.1 MB) |
+| `NNN-*.png` | per scale `NNN` = 100, 125, 133, 150, 175, 200, 225, 250: rings, logo, 3 dots x 4 sub-pixel positions, greeting, 6 headings, bar (track, head, body, tail), 7 status-size texts, 6 prompt texts, field (with / without lock), bullets (3 phases), caret, Esc hint, keyboard icon, mark, 3 atlases |
 | `greeting/` | `greeting.py`, `layout.json`, `SpaceGrotesk-SemiBold.ttf`, `OFL-SpaceGrotesk.txt`: for the installer only |
 
 Sources:
@@ -179,7 +179,8 @@ Sources:
 | `generators/look-and-feel/splash_background.py` | the background (shared with the log-in splash) |
 | `generators/plymouth/build.sh` | build + checks |
 | `generators/plymouth/tests/check_theme.py` | static checks: key file, every image named exists and is used, 8-bit RGBA, `greeting/` complete and matching the greeting images, balanced brackets, only the string escapes Plymouth's scanner knows (`"\t"` would be `t`), no member names with a dash (`L.t-x` is a subtraction), installed part at most 3 MB |
-| `generators/plymouth/tests/preview.py` | offline preview: composes a screen the way the script does (including the crop effect), for comparison with the board |
+| `generators/plymouth/tests/preview.py` | offline preview: composes a screen (single or multi-monitor via `--second WxH`) the way the script does (including the crop effect), for comparison with the board |
+| `generators/plymouth/tests/geometry_test.py` | offline unit checks for 4K `BG_SIZE`, the 2.25x scale tier, and multi-monitor largest-display scale selection |
 | `generators/plymouth/tests/vmtest.sh`, `vmrun.py`, `selftest/` | the VM test (below) |
 | `tools/system/plymouth-install.sh`, `plymouth-uninstall.sh` | install, greeting, select, undo (root) |
 
@@ -191,10 +192,14 @@ unknown, at least 2560 px wide; Fedora 44 does not patch this. The ThinkPad's pa
 286x179 mm in its EDID, 170 dpi, so it gets 1; simpledrm reports a 96 dpi size, also 1; a 14"
 2880x1800 panel gets 2). `Window.GetWidth/Height` are in its logical px and the script plugin
 cannot draw finer than that, so on a device-scale-2 screen the images are upscaled by Plymouth
-(softer). The script takes the area every display shows (displays are centred on the largest
-one), computes `min(W/1440, H/900)` and uses the largest prepared factor up to that value + 0.06,
-at least 1: 1280x800 and 1366x768 -> 1 (the 1440x900 frame is centred and cut), 1920x1080 -> 1.25,
-1920x1200 -> 4/3, 2560x1440 -> 1.5, 2560x1600 -> 1.75, 3840x2160 -> 2. The emblem, the column and
+(softer). On multi-monitor systems, the script selects the largest display by pixel area (centred
+on Plymouth's virtual canvas `Window.GetWidth()` x `Window.GetHeight()`), so plugging a smaller
+external monitor (such as 1920x1080) into a HiDPI laptop (such as 2880x1800) does not clamp the
+primary display's scale down from 2.0x to 1.25x. It computes `min(W/1440, H/900)` and uses the
+largest prepared factor up to that value + 0.06, at least 1: 1280x800 and 1366x768 -> 1 (the
+1440x900 frame is centred and cut), 1920x1080 -> 1.25, 1920x1200 -> 4/3, 2560x1440 -> 1.5,
+2560x1600 -> 1.75, 2880x1800 / 3840x2160 -> 2, 3200x2000 -> 2.25, 3840x2400 -> 2.5. The emblem,
+the column and
 the form are placed in the centred frame (so the emblem's centre is 70 px above the middle of the
 screen and the greeting 160 px below it, as in `Splash.qml`); the mark, the Esc hint and the layout
 chip are anchored to the bottom corners. The background covers the largest display. Re-laid out on

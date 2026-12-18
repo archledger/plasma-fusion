@@ -28,7 +28,7 @@ The board is 1440x900 logical px. Plymouth works in device px, so everything is 
 set of scale factors and the script picks the one that fits the screen (1920x1200 uses 4/3, the
 same factor as the Plasma session on the ThinkPad X13). Positions that are not whole device
 pixels are baked into the images, so the result matches a full-frame rendering of the board.
-The blurred wallpaper is one 1920x1200 image (the log-in splash's own, from
+The blurred wallpaper is one 3840x2400 image (the log-in splash's own, from
 generators/look-and-feel/splash_background.py) that the script scales to cover the screen.
 
 Needs PySide6 (QtGui, QtSvg), Pillow (with libraqm) and NumPy; runs offscreen.
@@ -39,7 +39,9 @@ import json
 import math
 import os
 import shutil
+import struct
 import sys
+import zlib
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -72,12 +74,12 @@ GREETING_LICENSE = "fonts/spacegrotesk/OFL.txt"
 
 THEME = "plasma-fusion"
 BACKGROUND = "background.png"
-BG_SIZE = (1920, 1200)
+BG_SIZE = (3840, 2400)
 
 # Scale factors (id, factor). The script takes the largest one not above min(W/1440, H/900)
 # + 0.06, and never less than 1.
 SCALES = [("100", 1.0), ("125", 1.25), ("133", 4 / 3), ("150", 1.5), ("175", 1.75),
-          ("200", 2.0), ("250", 2.5)]
+          ("200", 2.0), ("225", 2.25), ("250", 2.5)]
 
 BOARD_W, BOARD_H = 1440, 900
 
@@ -252,12 +254,36 @@ def compensate_crop(pil, under=(0, 0, 0)):
     return Image.fromarray(out, "RGBA")
 
 
+def _encode_rgba_png_none(rgba):
+    """Lossless non-interlaced 8-bit RGBA PNG with filter 0 (None) + zlib level 9.
+
+    Glyph atlases and UI sprites have long runs of repeated RGBA values where filter 0 with
+    standard DEFLATE compresses markedly smaller than Pillow's Z_FILTERED heuristic, keeping the
+    initramfs theme compact at 8 scales and a 4K background.
+    """
+    arr = np.asarray(rgba, dtype=np.uint8)
+    h, w, _ = arr.shape
+    raw = np.concatenate([np.zeros((h, 1), dtype=np.uint8), arr.reshape(h, w * 4)], axis=1).tobytes()
+    idat = zlib.compress(raw, level=9)
+
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+
 def save_png(pil, path):
-    """Write a plain 8-bit RGBA PNG (what libply's loader expects)."""
+    """Write the smallest plain 8-bit RGBA PNG (what libply's loader expects)."""
+    rgba = pil.convert("RGBA")
     buf = io.BytesIO()
-    pil.convert("RGBA").save(buf, "PNG", optimize=True)
+    rgba.save(buf, "PNG", optimize=True)
+    b_pil = buf.getvalue()
+    b_raw = _encode_rgba_png_none(rgba)
+    data = b_raw if len(b_raw) < len(b_pil) else b_pil
     with open(path, "wb") as f:
-        f.write(buf.getvalue())
+        f.write(data)
 
 
 def to_png(img, path, under=None):
@@ -413,7 +439,7 @@ def coverage(path):
 # --------------------------------------------------------------------------- background
 
 class Background:
-    """The log-in splash's blurred wallpaper (1920x1200), and its colour under a board area."""
+    """The log-in splash's blurred wallpaper (3840x2400), and its colour under a board area."""
 
     def __init__(self):
         self.img = splash_background.render(*BG_SIZE)

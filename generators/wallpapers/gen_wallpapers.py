@@ -285,59 +285,120 @@ def write_wallpapers(out_dir, sizes):
         print('wallpaper %s: %s x %d sizes' % (pid, '+'.join(variants), len(sizes)))
 
 
-def _css_layer(scene, width, height, blur, opacity, scale, ring, bands):
-    """A board SVG layer drawn the way the startup boards style it: CSS filter blur(), opacity and
-    transform: scale() about the centre. Returns an RGBA PIL image of width x height."""
-    from PIL import Image, ImageFilter
-    k = width / BOARD_W
-    pad = int(round(4 * blur * k)) if blur else 0
-    layer = Image.new('RGBA', (width + 2 * pad, height + 2 * pad), (0, 0, 0, 0))
-    layer.alpha_composite(to_pil(render_svg(scene_svg(scene, width, height, ring=ring, bands=bands), width, height)), (pad, pad))
-    if blur:
-        # blur with premultiplied alpha over a transparent surround, as a browser does
-        layer = layer.convert('RGBa').filter(ImageFilter.GaussianBlur(blur * k)).convert('RGBA')
-    if scale != 1.0:
-        inv = 1.0 / scale
-        ox, oy = pad + width / 2.0, pad + height / 2.0
-        layer = layer.transform((width, height), Image.AFFINE,
-                                (inv, 0, ox - (width / 2.0) * inv, 0, inv, oy - (height / 2.0) * inv),
-                                resample=Image.BICUBIC)
-    elif pad:
-        layer = layer.crop((pad, pad, pad + width, pad + height))
-    if opacity < 1.0:
-        layer.putalpha(layer.getchannel('A').point(lambda a: int(round(a * opacity))))
-    return layer
+def _gaussian_blur_1d_f32(arr, sigma, axis):
+    """Exact separable 1-D Gaussian blur in float32 along `axis` (zero-padded surround)."""
+    import numpy as np
+    radius = int(np.ceil(3.5 * sigma))
+    x = np.arange(-radius, radius + 1, dtype=np.float32)
+    kernel = np.exp(-0.5 * (x / sigma) ** 2)
+    kernel /= kernel.sum()
+    n = arr.shape[axis]
+    m = len(kernel)
+    fsize = 1 << (n + m - 1).bit_length()
+    F = np.fft.rfft(arr, n=fsize, axis=axis)
+    K = np.fft.rfft(kernel, n=fsize)
+    shape = [1] * arr.ndim
+    shape[axis] = len(K)
+    out = np.fft.irfft(F * K.reshape(shape), n=fsize, axis=axis)
+    sl = [slice(None)] * arr.ndim
+    sl[axis] = slice(radius, radius + n)
+    return out[tuple(sl)].astype(np.float32)
 
 
-def write_backgrounds(out_dir, width=1920, height=1200):
+def dither_tpdf(rgb_f, seed=0x50464247, tile=64):
+    """Deterministic +/-0.5 LSB triangular-PDF dithering before 8-bit RGB quantization.
+
+    Tiling a fixed-seed 64x64 TPDF matrix breaks up 8-bit dark-blue gradient banding on 10-bit
+    OLED panels while keeping PNG builds 100 % reproducible, compact and fast.
+    """
+    import numpy as np
+    h, w = rgb_f.shape[:2]
+    rng = np.random.default_rng(seed)
+    # Sum of two opposite uniforms scaled by 0.5 -> triangular PDF strictly in (-0.5, +0.5) LSB.
+    t = (rng.random((tile, tile, 1), dtype=np.float32)
+         - rng.random((tile, tile, 1), dtype=np.float32)) * np.float32(0.5)
+    noise = np.tile(t, (h // tile + 1, w // tile + 1, 1))[:h, :w, :]
+    return np.clip(np.rint(rgb_f + noise), 0, 255).astype(np.uint8)
+
+
+def _css_layer_f32(scene, width, height, blur, opacity, scale, ring, bands):
+    """A board SVG layer in float32 premultiplied RGBA ([r_prem, g_prem, b_prem, alpha_0_1]).
+
+    For blurred layers (blur >= 20 board px), the Gaussian filter is strictly band-limited well
+    below board Nyquist, so blurring at board resolution (1440x900) in float32 and bicubic-scaling
+    to the target 4K size preserves continuous sub-LSB gradient precision while keeping builds fast.
+    """
+    import numpy as np
+    from PIL import Image
+    if not blur:
+        src = to_pil(render_svg(scene_svg(scene, width, height, ring=ring, bands=bands), width, height))
+        arr = np.asarray(src, dtype=np.float32)
+        if scale != 1.0:
+            inv = 1.0 / scale
+            aff = (inv, 0, (width / 2.0) * (1.0 - inv), 0, inv, (height / 2.0) * (1.0 - inv))
+            arr = np.stack([
+                np.asarray(Image.fromarray(arr[..., c], mode='F').transform(
+                    (width, height), Image.AFFINE, aff, resample=Image.BICUBIC))
+                for c in range(4)
+            ], axis=-1)
+        alpha = np.clip(arr[..., 3:4] / 255.0, 0.0, 1.0)
+        return np.concatenate([arr[..., :3] * alpha * opacity, alpha * opacity], axis=-1)
+
+    w0, h0 = BOARD_W, BOARD_H
+    pad = int(round(4 * blur))
+    src = to_pil(render_svg(scene_svg(scene, w0, h0, ring=ring, bands=bands), w0, h0))
+    arr = np.zeros((h0 + 2 * pad, w0 + 2 * pad, 4), dtype=np.float32)
+    arr[pad:pad + h0, pad:pad + w0, :] = np.asarray(src, dtype=np.float32)
+    a = arr[..., 3:4] / 255.0
+    prem = np.concatenate([arr[..., :3] * a, a], axis=-1)
+    prem = _gaussian_blur_1d_f32(prem, blur, axis=1)
+    prem = _gaussian_blur_1d_f32(prem, blur, axis=0)
+    ox, oy = pad + w0 / 2.0, pad + h0 / 2.0
+    inv_x = (w0 / float(width)) / scale
+    inv_y = (h0 / float(height)) / scale
+    aff = (inv_x, 0, ox - (width / 2.0) * inv_x, 0, inv_y, oy - (height / 2.0) * inv_y)
+    out = np.stack([
+        np.asarray(Image.fromarray(prem[..., c], mode='F').transform(
+            (width, height), Image.AFFINE, aff, resample=Image.BICUBIC))
+        for c in range(4)
+    ], axis=-1)
+    out[..., 3] = np.clip(out[..., 3], 0.0, 1.0)
+    return out * np.float32(opacity)
+
+
+def write_backgrounds(out_dir, width=3840, height=2400):
     """Dusk Ridge (dark) prepared for the startup screens, at 16:10 (the screens crop to fit)."""
+    import numpy as np
     from PIL import Image
     os.makedirs(out_dir, exist_ok=True)
 
-    def base(colour):
-        return Image.new('RGBA', (width, height), hx(colour) + (255,))
+    def over_base(layer_prem, colour):
+        base = np.array(hx(colour), dtype=np.float32)[None, None, :]
+        return layer_prem[..., :3] + base * (1.0 - layer_prem[..., 3:4])
 
-    def veil(img, rgba):
-        img.alpha_composite(Image.new('RGBA', img.size, rgba))
-        return img
+    def veil(rgb_f, rgba):
+        vr, vg, vb, va = rgba
+        a = np.float32(va / 255.0)
+        return np.array([vr, vg, vb], dtype=np.float32)[None, None, :] * a + rgb_f * (np.float32(1.0) - a)
 
     outputs = {}
-    # Lock.dc.html: the wallpaper as is, under rgba(8,10,22,0.22).
-    img = base(DUSK_DARK['sky'])
-    img.alpha_composite(_css_layer(DUSK_DARK, width, height, 0, 1.0, 1.0, True, True))
-    outputs['dusk-ridge-dark-dimmed.png'] = veil(img, (8, 10, 22, int(round(0.22 * 255))))
+    # Lock.dc.html: the sharp wallpaper as is, under rgba(8,10,22,0.22) (flat fills, no gradient).
+    dimmed = veil(over_base(_css_layer_f32(DUSK_DARK, width, height, 0, 1.0, 1.0, True, True),
+                            DUSK_DARK['sky']),
+                  (8, 10, 22, int(round(0.22 * 255))))
+    outputs['dusk-ridge-dark-dimmed.png'] = Image.fromarray(np.clip(np.rint(dimmed), 0, 255).astype(np.uint8), 'RGB')
     # Login.dc.html: blur(20px) scale(1.08) over #0f1428 (no top band, no ring), then rgba(8,11,24,0.5).
-    login = dict(DUSK_DARK, bands=[DUSK_DARK['sky'], DUSK_DARK['bands'][1]])
-    img = base('#0f1428')
-    img.alpha_composite(_css_layer(login, width, height, 20, 1.0, 1.08, False, True))
-    outputs['dusk-ridge-dark-blurred.png'] = img.copy()
-    outputs['dusk-ridge-dark-login.png'] = veil(img, (8, 11, 24, int(round(0.5 * 255))))
+    login_scene = dict(DUSK_DARK, bands=[DUSK_DARK['sky'], DUSK_DARK['bands'][1]])
+    blurred = over_base(_css_layer_f32(login_scene, width, height, 20, 1.0, 1.08, False, True), '#0f1428')
+    outputs['dusk-ridge-dark-blurred.png'] = Image.fromarray(dither_tpdf(blurred, seed=0x5046424C), 'RGB')
+    login = veil(blurred, (8, 11, 24, int(round(0.5 * 255))))
+    outputs['dusk-ridge-dark-login.png'] = Image.fromarray(dither_tpdf(login, seed=0x50464C47), 'RGB')
     # Splash.dc.html: blur(26px) scale(1.08) at 28 % over #0b0e1b (no bands, no ring).
-    img = base('#0b0e1b')
-    img.alpha_composite(_css_layer(dict(DUSK_DARK, bands=[DUSK_DARK['sky']] * 2), width, height, 26, 0.28, 1.08, False, False))
-    outputs['dusk-ridge-dark-splash.png'] = img
+    splash = over_base(_css_layer_f32(dict(DUSK_DARK, bands=[DUSK_DARK['sky']] * 2),
+                                      width, height, 26, 0.28, 1.08, False, False), '#0b0e1b')
+    outputs['dusk-ridge-dark-splash.png'] = Image.fromarray(dither_tpdf(splash, seed=0x50465350), 'RGB')
     for fname, img in outputs.items():
-        img.convert('RGB').save(os.path.join(out_dir, fname), optimize=True)
+        img.save(os.path.join(out_dir, fname), compress_level=6)
         print('background', fname, '%dx%d' % img.size)
 
 

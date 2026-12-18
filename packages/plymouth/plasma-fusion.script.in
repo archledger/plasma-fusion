@@ -302,22 +302,32 @@ fun pf_run_opacity(run, o) {
 # ------------------------------------------------------------------------ geometry
 
 fun pf_geometry() {
-    # All displays show the same picture, centred on the largest one; lay out for the area that
-    # every display shows so nothing is cut off on the smaller ones.
+    # Pick the largest display (by pixel area) so plugging a smaller external monitor (for example
+    # 1920x1080 beside a 2880x1800 laptop) does not clamp the primary HiDPI display's scale down.
+    # Plymouth centres every display on the virtual canvas (Window.GetWidth() x Window.GetHeight()).
+    local.cw = Window.GetWidth();
+    local.ch = Window.GetHeight();
     local.w = Window.GetWidth(0);
     local.h = Window.GetHeight(0);
+    local.best_area = 0;
+    if (local.w && local.h) local.best_area = local.w * local.h;
     for (local.i = 1; Window.GetWidth(local.i); local.i++) {
-        local.w = Math.Min(local.w, Window.GetWidth(local.i));
-        local.h = Math.Min(local.h, Window.GetHeight(local.i));
+        local.iw = Window.GetWidth(local.i);
+        local.ih = Window.GetHeight(local.i);
+        if (local.iw && local.ih && local.iw * local.ih > local.best_area) {
+            local.w = local.iw;
+            local.h = local.ih;
+            local.best_area = local.iw * local.ih;
+        }
     }
     if (!local.w || !local.h) {
-        local.w = Window.GetWidth();
-        local.h = Window.GetHeight();
+        local.w = local.cw;
+        local.h = local.ch;
     }
     global.G.w = local.w;
     global.G.h = local.h;
-    global.G.x = Window.GetX();
-    global.G.y = Window.GetY();
+    global.G.x = Math.Int((local.cw - local.w) / 2);
+    global.G.y = Math.Int((local.ch - local.h) / 2);
     local.fit = Math.Min(local.w / 1440, local.h / 900);
     local.k = 0;
     for (local.i = 1; local.i < pf.nscales; local.i++) {

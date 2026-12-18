@@ -250,9 +250,11 @@ Pixel check against the board renders (1440x900 render vs `desktop-dark-1`/`desk
 without windows): mean absolute difference 1.1 to 4.7 per channel (the rest is window shadow in the
 render).
 
-Startup backgrounds (1920x1200, `.local/share/plasma-fusion/backgrounds/`), each the board's CSS
-reproduced (blur in premultiplied alpha over a transparent surround, `scale(1.08)` about the
-centre):
+Startup backgrounds (3840x2400, `.local/share/plasma-fusion/backgrounds/`), each the board's CSS
+reproduced (blur in premultiplied float32 alpha over a transparent surround, `scale(1.08)` about
+the centre, with deterministic ±0.5 LSB TPDF dithering before 8-bit quantization on blurred
+backgrounds to eliminate dark-blue gradient banding on 10-bit OLED panels; verified by
+`generators/wallpapers/tests/backgrounds_test.py`):
 
 | File | Board | Recipe | Mean diff vs render |
 |---|---|---|---|
