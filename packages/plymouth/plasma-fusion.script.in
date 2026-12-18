@@ -55,10 +55,15 @@ global.st.bodyw = -1;             # width of the stretched bar body
 global.st.bgw = -1;
 global.st.bgh = -1;
 global.st.sid = "";
-global.G = [];                    # geometry: x, y, w, h, s, sid, fx, fy, bottom, right
-global.L = [];                    # layout tables of the current scale
-global.img = [];                  # images of the current scale
-global.cache = [];                # glyph images cropped from the atlases
+global.st.fsid = "";
+global.G = [];                    # geometry: splash (x, y, w, h, s, sid, fx, fy, bottom, right)
+                                  # and shared-viewport form (sx, sy, sw, sh, fs, fsid, ffx, ffy, sbottom, sright)
+global.L = [];                    # layout tables of the splash scale
+global.F = [];                    # layout tables of the unlock-form scale
+global.img = [];                  # splash images of the current scale
+global.fimg = [];                 # unlock-form images of the current form scale
+global.cache = [];                # glyph images cropped from the splash atlas
+global.fcache = [];               # glyph images cropped from the form atlases
 global.spr = [];                  # fixed sprites
 global.txt = [];                  # glyph sprite runs
 
@@ -74,7 +79,10 @@ global.Z_BASE = 10;
 global.Z_FORM = 20;
 global.Z_TEXT = 30;
 
-# Fixed text sprites: the form's prompt lines and 13 px lines, and the headings.
+# Fixed text sprites: splash 13 px lines, unlock form prompt and feedback lines, and headings.
+global.splash_text_keys = ["t-starting", "t-dontoff"];
+global.form_text_keys = ["t-passphrase", "t-recovery", "t-either", "t-verify", "t-pin", "t-answer",
+                         "t-encrypted", "t-capslock", "t-wrong", "t-wrong-recovery", "t-wrong-pin"];
 global.text_keys = ["t-passphrase", "t-recovery", "t-either", "t-verify", "t-pin", "t-answer",
                     "t-starting", "t-encrypted", "t-capslock", "t-wrong", "t-wrong-recovery",
                     "t-wrong-pin", "t-dontoff"];
@@ -203,9 +211,9 @@ fun pf_kerning(role, prev, key) {
     return local.k;
 }
 
-# Width in device px of the first n keys.
-fun pf_run_width(role, keys, n) {
-    local.k = pf.role[role].size * G.s / 1000;
+# Width in device px of the first n keys at scale s.
+fun pf_run_width(role, keys, n, s) {
+    local.k = pf.role[role].size * s / 1000;
     local.w = 0;
     local.prev = "";
     for (local.i = 0; local.i < n; local.i++) {
@@ -215,8 +223,17 @@ fun pf_run_width(role, keys, n) {
     return local.w;
 }
 
-fun pf_glyph(role, key, phase) {
+fun pf_glyph(role, key, phase, form) {
     local.ck = role + "|" + phase + "|" + key;
+    if (form) {
+        if (!global.fcache[local.ck]) {
+            local.A = F.atlas[role];
+            local.index = pf.charset[pf.role[role].charset][key] - 1;
+            global.fcache[local.ck] = fimg.atlas[role].Crop(local.index * local.A.cellw, phase * local.A.cellh,
+                                                             local.A.cellw, local.A.cellh);
+        }
+        return global.fcache[local.ck];
+    }
     if (!global.cache[local.ck]) {
         local.A = L.atlas[role];
         local.index = pf.charset[pf.role[role].charset][key] - 1;
@@ -228,18 +245,18 @@ fun pf_glyph(role, key, phase) {
 
 # Keys that fit in maxw device px, ending with an ellipsis when cut ("from_start" keeps the end
 # of the text instead, for a typed answer).
-fun pf_fit(role, keys, maxw, from_start) {
-    if (pf_run_width(role, keys, keys.n) <= maxw) return keys;
+fun pf_fit(role, keys, maxw, from_start, s) {
+    if (pf_run_width(role, keys, keys.n, s) <= maxw) return keys;
     local.ell = "…";
     if (!pf.charset[pf.role[role].charset][local.ell]) local.ell = "-";
-    local.ew = pf_advance(role, local.ell) * pf.role[role].size * G.s / 1000;
+    local.ew = pf_advance(role, local.ell) * pf.role[role].size * s / 1000;
     local.out = [];
     if (from_start) {
         local.first = 0;
         while (local.first < keys.n) {
             local.rest = [];
             for (local.i = local.first; local.i < keys.n; local.i++) local.rest[local.i - local.first] = keys[local.i];
-            if (pf_run_width(role, local.rest, keys.n - local.first) + local.ew <= maxw) break;
+            if (pf_run_width(role, local.rest, keys.n - local.first, s) + local.ew <= maxw) break;
             local.first++;
         }
         local.out[0] = local.ell;
@@ -248,7 +265,7 @@ fun pf_fit(role, keys, maxw, from_start) {
         return local.out;
     }
     local.n = keys.n;
-    while (local.n > 0 && pf_run_width(role, keys, local.n) + local.ew > maxw) local.n--;
+    while (local.n > 0 && pf_run_width(role, keys, local.n, s) + local.ew > maxw) local.n--;
     while (local.n > 0 && keys[local.n - 1] == " ") local.n--;
     for (local.i = 0; local.i < local.n; local.i++) local.out[local.i] = keys[local.i];
     local.out[local.n] = local.ell;
@@ -257,12 +274,18 @@ fun pf_fit(role, keys, maxw, from_start) {
 }
 
 # Sprites for a line of text. x is the pen start, or the centre when centred is 1; baseline is
-# in device px. Returns a hash of sprites with .n and .width.
-fun pf_text(role, text, x, baseline, maxw, centred, from_start) {
+# in device px; form selects the shared-viewport unlock-form scale (F/G.fs) instead of splash (L/G.s).
+# Returns a hash of sprites with .n and .width.
+fun pf_text(role, text, x, baseline, maxw, centred, from_start, form) {
+    local.s = G.s;
     local.A = L.atlas[role];
-    local.keys = pf_fit(role, pf_keys(text, pf.role[role].charset), maxw, from_start);
-    local.k = pf.role[role].size * G.s / 1000;
-    local.w = pf_run_width(role, local.keys, local.keys.n);
+    if (form) {
+        local.s = G.fs;
+        local.A = F.atlas[role];
+    }
+    local.keys = pf_fit(role, pf_keys(text, pf.role[role].charset), maxw, from_start, local.s);
+    local.k = pf.role[role].size * local.s / 1000;
+    local.w = pf_run_width(role, local.keys, local.keys.n, local.s);
     local.pen = x;
     if (centred) local.pen = x - local.w / 2;
     local.run = [];
@@ -278,7 +301,7 @@ fun pf_text(role, text, x, baseline, maxw, centred, from_start) {
                 local.ph = 0;
                 local.ix++;
             }
-            local.sp = Sprite(pf_glyph(role, local.key, local.ph));
+            local.sp = Sprite(pf_glyph(role, local.key, local.ph, form));
             local.sp.SetX(local.ix - local.A.ox);
             local.sp.SetY(baseline - local.A.base);
             local.sp.SetZ(Z_TEXT);
@@ -301,44 +324,81 @@ fun pf_run_opacity(run, o) {
 
 # ------------------------------------------------------------------------ geometry
 
+fun pf_pick_scale(w, h) {
+    local.fit = Math.Min(w / 1440, h / 900);
+    local.k = 0;
+    for (local.i = 1; local.i < pf.nscales; local.i++) {
+        if (pf.scale[local.i] <= local.fit + 0.06) local.k = local.i;
+    }
+    return local.k;
+}
+
 fun pf_geometry() {
-    # Pick the largest display (by pixel area) so plugging a smaller external monitor (for example
-    # 1920x1080 beside a 2880x1800 laptop) does not clamp the primary HiDPI display's scale down.
-    # Plymouth centres every display on the virtual canvas (Window.GetWidth() x Window.GetHeight()).
+    # Pick the largest display (by pixel area) for the decorative splash so plugging a smaller
+    # external monitor (for example 1920x1080 beside a 2880x1800 laptop) does not clamp the primary
+    # HiDPI display's scale down. Plymouth centres every display on the virtual canvas
+    # (Window.GetWidth() x Window.GetHeight()), so the interactive unlock form (prompt, field,
+    # bullets, feedback and corner hints) stays inside the shared (minimum) display viewport visible
+    # on every connected display.
     local.cw = Window.GetWidth();
     local.ch = Window.GetHeight();
     local.w = Window.GetWidth(0);
     local.h = Window.GetHeight(0);
+    local.sw = local.w;
+    local.sh = local.h;
     local.best_area = 0;
     if (local.w && local.h) local.best_area = local.w * local.h;
     for (local.i = 1; Window.GetWidth(local.i); local.i++) {
         local.iw = Window.GetWidth(local.i);
         local.ih = Window.GetHeight(local.i);
-        if (local.iw && local.ih && local.iw * local.ih > local.best_area) {
-            local.w = local.iw;
-            local.h = local.ih;
-            local.best_area = local.iw * local.ih;
+        if (local.iw && local.ih) {
+            if (local.iw * local.ih > local.best_area) {
+                local.w = local.iw;
+                local.h = local.ih;
+                local.best_area = local.iw * local.ih;
+            }
+            if (!local.sw || local.iw < local.sw) local.sw = local.iw;
+            if (!local.sh || local.ih < local.sh) local.sh = local.ih;
         }
     }
     if (!local.w || !local.h) {
         local.w = local.cw;
         local.h = local.ch;
     }
+    if (!local.sw || !local.sh) {
+        local.sw = local.w;
+        local.sh = local.h;
+    }
     global.G.w = local.w;
     global.G.h = local.h;
     global.G.x = Math.Int((local.cw - local.w) / 2);
     global.G.y = Math.Int((local.ch - local.h) / 2);
-    local.fit = Math.Min(local.w / 1440, local.h / 900);
-    local.k = 0;
-    for (local.i = 1; local.i < pf.nscales; local.i++) {
-        if (pf.scale[local.i] <= local.fit + 0.06) local.k = local.i;
-    }
+    local.k = pf_pick_scale(local.w, local.h);
     global.G.s = pf.scale[local.k];
     global.G.sid = pf.sid[local.k];
     global.G.fx = G.x + Math.Int((local.w - Math.Int(1440 * G.s + 0.5)) / 2);
     global.G.fy = G.y + Math.Int((local.h - Math.Int(900 * G.s + 0.5)) / 2);
     global.G.bottom = G.y + local.h;
     global.G.right = G.x + local.w;
+
+    global.G.sw = local.sw;
+    global.G.sh = local.sh;
+    global.G.sx = Math.Int((local.cw - local.sw) / 2);
+    global.G.sy = Math.Int((local.ch - local.sh) / 2);
+    global.G.sbottom = G.sy + local.sh;
+    global.G.sright = G.sx + local.sw;
+    local.fk = pf_pick_scale(local.sw, local.sh);
+    global.G.fs = pf.scale[local.fk];
+    global.G.fsid = pf.sid[local.fk];
+    global.G.ffx = G.sx + Math.Int((local.sw - Math.Int(1440 * G.fs + 0.5)) / 2);
+    global.G.ffy = G.sy + Math.Int((local.sh - Math.Int(900 * G.fs + 0.5)) / 2);
+    # Keep the unlock form (PROMPT_TOP=610 through MESSAGE_TOP+line=760) above the bottom corner
+    # row (50 board px) and within [G.sy, G.sbottom] even when the smallest display is shorter than 720 px.
+    local.f_min_y = G.sy - Math.Int(610 * G.fs);
+    local.f_max_y = G.sbottom - Math.Int(814 * G.fs + 0.5);
+    if (local.f_max_y < local.f_min_y) local.f_max_y = local.f_min_y;
+    if (G.ffy > local.f_max_y) global.G.ffy = local.f_max_y;
+    if (G.ffy < local.f_min_y) global.G.ffy = local.f_min_y;
 }
 
 fun pf_sprite(name, image, z) {
@@ -368,7 +428,7 @@ fun pf_background() {
     pf_sprite("bg", local.image, Z_BG).SetPosition(local.x, Math.Int((local.mh - local.h) / 2), Z_BG);
 }
 
-# Load the images of the current scale and position the fixed sprites.
+# Load the images of the current scales and position the fixed sprites.
 fun pf_layout() {
     pf_geometry();
     pf_background();
@@ -387,21 +447,33 @@ fun pf_layout() {
         }
         for (local.i = 0; heading_keys[local.i]; local.i++)
             img[heading_keys[local.i]] = Image(L[heading_keys[local.i]].file);
-        img.pill = Image(L.pill.file);
-        img.pillq = Image(L.pillq.file);
-        for (local.i = 0; local.i < L.bullet.phases; local.i++) img.bullet[local.i] = Image(L.bullet["file" + local.i]);
-        img.caret = Image(L.caret.file);
-        img.esc = Image(L.esc.file);
-        img.kbd = Image(L.kbd.file);
         img.mark = Image(L.mark.file);
         img.track = Image(L.track.file);
         img.head = Image(L.head.file);
         img.body = Image(L.body.file);
         img.tail = Image(L.tail.file);
-        img.atlas["prompt"] = Image(L.atlas["prompt"].file);
         img.atlas["status"] = Image(L.atlas["status"].file);
-        img.atlas["chip"] = Image(L.atlas["chip"].file);
-        for (local.i = 0; text_keys[local.i]; local.i++) img[text_keys[local.i]] = Image(L[text_keys[local.i]].file);
+        for (local.i = 0; splash_text_keys[local.i]; local.i++)
+            img[splash_text_keys[local.i]] = Image(L[splash_text_keys[local.i]].file);
+    }
+    if (G.fsid != st.fsid) {
+        global.st.fsid = G.fsid;
+        if (G.fsid == G.sid) global.F = L;
+        else global.F = pf_data(G.fsid);
+        global.fcache = [];
+        global.fimg = [];
+        fimg.pill = Image(F.pill.file);
+        fimg.pillq = Image(F.pillq.file);
+        for (local.i = 0; local.i < F.bullet.phases; local.i++) fimg.bullet[local.i] = Image(F.bullet["file" + local.i]);
+        fimg.caret = Image(F.caret.file);
+        fimg.esc = Image(F.esc.file);
+        fimg.kbd = Image(F.kbd.file);
+        fimg.atlas["prompt"] = Image(F.atlas["prompt"].file);
+        if (G.fsid == G.sid) fimg.atlas["status"] = img.atlas["status"];
+        else fimg.atlas["status"] = Image(F.atlas["status"].file);
+        fimg.atlas["chip"] = Image(F.atlas["chip"].file);
+        for (local.i = 0; form_text_keys[local.i]; local.i++)
+            fimg[form_text_keys[local.i]] = Image(F[form_text_keys[local.i]].file);
     }
 
     pf_sprite("rings", img.rings, Z_RINGS).SetPosition(G.fx + L.rings.x, G.fy + L.rings.y, Z_RINGS);
@@ -420,15 +492,19 @@ fun pf_layout() {
     pf_sprite("body", img.body, Z_FORM + 1).SetPosition(G.fx + L.body.x, G.fy + L.body.y, Z_FORM + 1);
     global.st.bodyw = -1;
     pf_sprite("tail", img.tail, Z_FORM + 1).SetY(G.fy + L.tail.y);
-    pf_sprite("pill", img.pill, Z_FORM).SetPosition(G.fx + L.pill.x, G.fy + L.pill.y, Z_FORM);
-    pf_sprite("pillq", img.pillq, Z_FORM).SetPosition(G.fx + L.pillq.x, G.fy + L.pillq.y, Z_FORM);
-    pf_sprite("caret", img.caret, Z_TEXT).SetY(G.fy + L.caret.y);
+    pf_sprite("pill", fimg.pill, Z_FORM).SetPosition(G.ffx + F.pill.x, G.ffy + F.pill.y, Z_FORM);
+    pf_sprite("pillq", fimg.pillq, Z_FORM).SetPosition(G.ffx + F.pillq.x, G.ffy + F.pillq.y, Z_FORM);
+    pf_sprite("caret", fimg.caret, Z_TEXT).SetY(G.ffy + F.caret.y);
     pf_sprite("mark", img.mark, Z_TEXT).SetPosition(G.x + L.mark.x, G.bottom + L.mark.y, Z_TEXT);
-    pf_sprite("esc", img.esc, Z_TEXT).SetPosition(G.x + L.esc.x, G.bottom + L.esc.y, Z_TEXT);
-    pf_sprite("kbd", img.kbd, Z_TEXT).SetY(G.bottom + L.kbd.y);
-    for (local.i = 0; text_keys[local.i]; local.i++) {
-        local.key = text_keys[local.i];
+    pf_sprite("esc", fimg.esc, Z_TEXT).SetPosition(G.sx + F.esc.x, G.sbottom + F.esc.y, Z_TEXT);
+    pf_sprite("kbd", fimg.kbd, Z_TEXT).SetY(G.sbottom + F.kbd.y);
+    for (local.i = 0; splash_text_keys[local.i]; local.i++) {
+        local.key = splash_text_keys[local.i];
         pf_sprite(local.key, img[local.key], Z_TEXT).SetPosition(G.fx + L[local.key].x, G.fy + L[local.key].y, Z_TEXT);
+    }
+    for (local.i = 0; form_text_keys[local.i]; local.i++) {
+        local.key = form_text_keys[local.i];
+        pf_sprite(local.key, fimg[local.key], Z_TEXT).SetPosition(G.ffx + F[local.key].x, G.ffy + F[local.key].y, Z_TEXT);
     }
     global.bullets = [];
     global.txt = [];
@@ -524,22 +600,26 @@ fun pf_bar_value() {
 fun pf_update_texts() {
     global.txt = [];
     local.lines = L.lines;
+    local.flines = F.lines;
+    local.fmargin = Math.Int(80 * G.fs);
+    local.fmaxw = Math.Min(local.flines.maxw, Math.Max(200, G.sw - local.fmargin));
+    local.fhintw = Math.Min(local.flines.hintmaxw, Math.Max(200, G.sw - local.fmargin));
     if (st.mode == "password" || st.mode == "question") {
         local.r = pf_parse_prompt(st.prompt);
         global.st.title = local.r.title;
         global.st.disk = local.r.disk;
         if (!local.r.title) {
             if (local.r.text == "" && st.mode == "question") global.st.title = "t-answer";
-            else txt.prompt = pf_text("prompt", local.r.text, G.fx + local.lines.cx, G.fy + local.lines.prompt,
-                                      local.lines.maxw, 1, 0);
+            else txt.prompt = pf_text("prompt", local.r.text, G.ffx + local.flines.cx, G.ffy + local.flines.prompt,
+                                      local.fmaxw, 1, 0, 1);
         }
-        if (local.r.hint) txt.hint = pf_text("status", local.r.hint, G.fx + local.lines.cx, G.fy + local.lines.hint,
-                                            local.lines.hintmaxw, 1, 0);
-        if (st.mode == "question") txt.answer = pf_text("prompt", st.answer, G.fx + L.answer.x0,
-                                                        G.fy + L.answer.base, L.answer.maxw, 0, 1);
+        if (local.r.hint) txt.hint = pf_text("status", local.r.hint, G.ffx + local.flines.cx, G.ffy + local.flines.hint,
+                                            local.fhintw, 1, 0, 1);
+        if (st.mode == "question") txt.answer = pf_text("prompt", st.answer, G.ffx + F.answer.x0,
+                                                        G.ffy + F.answer.base, F.answer.maxw, 0, 1, 1);
         # Messages under the form.
-        if (st.message != "") txt.message = pf_text("prompt", st.message, G.fx + local.lines.cx,
-                                                    G.fy + local.lines.message, local.lines.maxw, 1, 0);
+        if (st.message != "") txt.message = pf_text("prompt", st.message, G.ffx + local.flines.cx,
+                                                    G.ffy + local.flines.message, local.fmaxw, 1, 0, 1);
     } else {
         # The status line: the update's percentage (and message), else a message ("Starting up"
         # is a fixed image).
@@ -551,14 +631,14 @@ fun pf_update_texts() {
             local.line = st.message;
         }
         if (local.line != "") txt.status = pf_text("status", local.line, G.fx + local.lines.cx,
-                                                   G.fy + local.lines.status, local.lines.maxw, 1, 0);
+                                                   G.fy + local.lines.status, local.lines.maxw, 1, 0, 0);
     }
     if (global.PFKeyboardLayout) {
-        # Right-align the label 40 px from the right edge, the keyboard icon 6 px before it.
+        # Right-align the label 40 px from the shared viewport's right edge, the keyboard icon 6 px before it.
         local.keys = pf_keys(PFKeyboardLayout, pf.role["chip"].charset);
-        local.left = G.right + L.kbd.right - pf_run_width("chip", local.keys, local.keys.n);
-        global.txt.chip = pf_text("chip", PFKeyboardLayout, local.left, G.bottom + L.kbd.base, 200 * G.s, 0, 0);
-        spr.kbd.SetX(Math.Int(local.left - L.kbd.gap - L.kbd.size + 0.5) + L.kbd.x);
+        local.left = G.sright + F.kbd.right - pf_run_width("chip", local.keys, local.keys.n, G.fs);
+        global.txt.chip = pf_text("chip", PFKeyboardLayout, local.left, G.sbottom + F.kbd.base, 200 * G.fs, 0, 0, 1);
+        spr.kbd.SetX(Math.Int(local.left - F.kbd.gap - F.kbd.size + 0.5) + F.kbd.x);
     }
 }
 
@@ -634,32 +714,32 @@ fun pf_show() {
 
 fun pf_update_bullets() {
     local.n = 0;
-    if (st.mode == "password") local.n = Math.Min(st.bullets, L.bullet.max);
+    if (st.mode == "password") local.n = Math.Min(st.bullets, F.bullet.max);
     for (local.i = 0; local.i < local.n || global.bullets[local.i]; local.i++) {
         if (!global.bullets[local.i]) {
             global.bullets[local.i] = Sprite();
             global.bullets[local.i].SetZ(Z_TEXT);
         }
-        local.pen = L.bullet.x0 + local.i * L.bullet.pitch;
+        local.pen = F.bullet.x0 + local.i * F.bullet.pitch;
         local.ix = Math.Int(local.pen);
-        local.ph = Math.Int((local.pen - local.ix) * L.bullet.phases + 0.5);
-        if (local.ph >= L.bullet.phases) {
+        local.ph = Math.Int((local.pen - local.ix) * F.bullet.phases + 0.5);
+        if (local.ph >= F.bullet.phases) {
             local.ph = 0;
             local.ix++;
         }
-        global.bullets[local.i].SetImage(img.bullet[local.ph]);
-        global.bullets[local.i].SetX(G.fx + local.ix + L.bullet.x);
-        global.bullets[local.i].SetY(G.fy + L.bullet.base + L.bullet.y);
+        global.bullets[local.i].SetImage(fimg.bullet[local.ph]);
+        global.bullets[local.i].SetX(G.ffx + local.ix + F.bullet.x);
+        global.bullets[local.i].SetY(G.ffy + F.bullet.base + F.bullet.y);
         global.bullets[local.i].SetOpacity(st.fade * pf_b(local.i < local.n));
     }
     # The text cursor follows the last bullet (or the typed answer).
-    local.cx = L.caret.x0;
-    if (local.n > 0) local.cx = L.bullet.x0 + local.n * L.bullet.pitch + L.caret.after;
+    local.cx = F.caret.x0;
+    if (local.n > 0) local.cx = F.bullet.x0 + local.n * F.bullet.pitch + F.caret.after;
     if (st.mode == "question") {
-        local.cx = L.answer.x0;
-        if (txt.answer) local.cx = local.cx + txt.answer.width + L.caret.gap;
+        local.cx = F.answer.x0;
+        if (txt.answer) local.cx = local.cx + txt.answer.width + F.caret.gap;
     }
-    spr.caret.SetX(G.fx + Math.Int(local.cx + 0.5));
+    spr.caret.SetX(G.ffx + Math.Int(local.cx + 0.5));
     global.st.caret_x = local.cx;
 }
 

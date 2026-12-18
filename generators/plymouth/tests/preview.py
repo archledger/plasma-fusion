@@ -38,26 +38,54 @@ def ply_crop(img):
     return Image.fromarray(np.dstack([straight, alpha]).astype(np.uint8), "RGBA")
 
 
-def select_geometry(displays, scales):
-    """Mirror plasma-fusion.script's pf_geometry(): pick the largest display by pixel area."""
-    cw = max(w for w, _ in displays)
-    ch = max(h for _, h in displays)
-    bw, bh = displays[0]
-    best_area = bw * bh
-    for w, h in displays[1:]:
-        if w * h > best_area:
-            bw, bh, best_area = w, h, w * h
-    gx = (cw - bw) // 2
-    gy = (ch - bh) // 2
-    fit = min(bw / 1440, bh / 900)
+def _pick_scale(w, h, scales):
+    fit = min(w / 1440, h / 900)
     k = 0
     for i, (_, s) in enumerate(scales):
         if i > 0 and s <= fit + 0.06:
             k = i
-    sid, s = scales[k]
+    return scales[k]
+
+
+def select_geometry(displays, scales):
+    """Mirror plasma-fusion.script's pf_geometry(): largest display for splash, shared viewport for unlock form."""
+    cw = max(w for w, _ in displays)
+    ch = max(h for _, h in displays)
+    bw, bh = displays[0]
+    sw, sh = bw, bh
+    best_area = bw * bh
+    for w, h in displays[1:]:
+        if w * h > best_area:
+            bw, bh, best_area = w, h, w * h
+        if w < sw:
+            sw = w
+        if h < sh:
+            sh = h
+    gx = math.floor((cw - bw) / 2)
+    gy = math.floor((ch - bh) / 2)
+    sid, s = _pick_scale(bw, bh, scales)
     fx = gx + math.floor((bw - math.floor(1440 * s + 0.5)) / 2)
     fy = gy + math.floor((bh - math.floor(900 * s + 0.5)) / 2)
-    return dict(w=bw, h=bh, x=gx, y=gy, s=s, sid=sid, fx=fx, fy=fy, bottom=gy + bh, right=gx + bw)
+
+    sx = math.floor((cw - sw) / 2)
+    sy = math.floor((ch - sh) / 2)
+    sbottom = sy + sh
+    sright = sx + sw
+    fsid, fs = _pick_scale(sw, sh, scales)
+    ffx = sx + math.floor((sw - math.floor(1440 * fs + 0.5)) / 2)
+    ffy = sy + math.floor((sh - math.floor(900 * fs + 0.5)) / 2)
+    f_min_y = sy - math.floor(610 * fs)
+    f_max_y = sbottom - math.floor(814 * fs + 0.5)
+    if f_max_y < f_min_y:
+        f_max_y = f_min_y
+    if ffy > f_max_y:
+        ffy = f_max_y
+    if ffy < f_min_y:
+        ffy = f_min_y
+    return dict(
+        w=bw, h=bh, x=gx, y=gy, s=s, sid=sid, fx=fx, fy=fy, bottom=gy + bh, right=gx + bw,
+        sw=sw, sh=sh, sx=sx, sy=sy, sbottom=sbottom, sright=sright, fs=fs, fsid=fsid, ffx=ffx, ffy=ffy,
+    )
 
 
 class Screen:
@@ -68,12 +96,20 @@ class Screen:
         ch = max(dh for _, dh in displays)
         self.canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 255))
         g = select_geometry(displays, meta["scales"])
+        self.g = g
         self.sid, self.s = g["sid"], g["s"]
+        self.fsid, self.fs = g["fsid"], g["fs"]
         self.L = meta["layout"][self.sid]
+        self.F = meta["layout"][self.fsid]
         self.A = meta["atlas"][self.sid]
+        self.FA = meta["atlas"][self.fsid]
         self.x, self.y = g["x"], g["y"]
         self.fx, self.fy = g["fx"], g["fy"]
         self.bottom, self.right = g["bottom"], g["right"]
+        self.sx, self.sy = g["sx"], g["sy"]
+        self.sw, self.sh = g["sw"], g["sh"]
+        self.ffx, self.ffy = g["ffx"], g["ffy"]
+        self.sbottom, self.sright = g["sbottom"], g["sright"]
         self.w, self.h = cw, ch
         self._img = {}
         self.sprites = []  # (z, order, image, x, y, opacity)
@@ -116,42 +152,45 @@ class Screen:
                 unknown = True
         return out
 
-    def run_width(self, role, keys):
+    def run_width(self, role, keys, scale=None):
+        s = self.s if scale is None else scale
         r = self.meta["roles"][role]
         adv, kern = self.meta["adv"][str(r["weight"])], self.meta["kern"][str(r["weight"])]
-        k = r["size"] * self.s / 1000
+        k = r["size"] * s / 1000
         w, prev = 0.0, ""
         for key in keys:
             w += (kern.get(prev + key, 0) + adv.get(key, 0)) * k
             prev = key
         return w
 
-    def fit(self, role, keys, maxw, from_start=False):
-        if self.run_width(role, keys) <= maxw:
+    def fit(self, role, keys, maxw, from_start=False, scale=None):
+        s = self.s if scale is None else scale
+        if self.run_width(role, keys, s) <= maxw:
             return keys
         ell = "…" if "…" in self.meta["charset"][self.meta["roles"][role]["charset"]] else "-"
         r = self.meta["roles"][role]
-        ew = self.meta["adv"][str(r["weight"])][ell] * r["size"] * self.s / 1000
+        ew = self.meta["adv"][str(r["weight"])][ell] * r["size"] * s / 1000
         if from_start:
             first = 0
-            while first < len(keys) and self.run_width(role, keys[first:]) + ew > maxw:
+            while first < len(keys) and self.run_width(role, keys[first:], s) + ew > maxw:
                 first += 1
             return [ell] + keys[first:]
         n = len(keys)
-        while n > 0 and self.run_width(role, keys[:n]) + ew > maxw:
+        while n > 0 and self.run_width(role, keys[:n], s) + ew > maxw:
             n -= 1
         while n > 0 and keys[n - 1] == " ":
             n -= 1
         return keys[:n] + [ell]
 
-    def text(self, role, text, x, baseline, maxw, centred, from_start=False, opacity=1.0):
+    def text(self, role, text, x, baseline, maxw, centred, from_start=False, opacity=1.0, form=False):
+        s = self.fs if form else self.s
         r = self.meta["roles"][role]
-        A = self.A[role]
+        A = (self.FA if form else self.A)[role]
         adv, kern = self.meta["adv"][str(r["weight"])], self.meta["kern"][str(r["weight"])]
         charset = self.meta["charset"][r["charset"]]
-        keys = self.fit(role, self.keys(text, r["charset"]), maxw, from_start)
-        k = r["size"] * self.s / 1000
-        w = self.run_width(role, keys)
+        keys = self.fit(role, self.keys(text, r["charset"]), maxw, from_start, s)
+        k = r["size"] * s / 1000
+        w = self.run_width(role, keys, s)
         pen = x - w / 2 if centred else x
         atlas = self.img(A["file"])
         prev = ""
@@ -308,33 +347,38 @@ def compose(theme, meta, w, h, state="password", prompt="", bullets=0, answer=""
         e = L["mark"]
         S.put(S.img(e["file"]), S.x + e["x"], bottom + e["y"], 30, fade)
     else:
+        F, ffx, ffy, sbottom = S.F, S.ffx, S.ffy, S.sbottom
+        flines = F["lines"]
+        fmargin = math.floor(80 * S.fs)
+        fmaxw = min(flines["maxw"], max(200, S.sw - fmargin))
+        fhintw = min(flines["hintmaxw"], max(200, S.sw - fmargin))
         r = parse_prompt(prompt)
         title = r["title"]
         if state == "password":
-            S.put(S.img(L["pill"]["file"]), fx + L["pill"]["x"], fy + L["pill"]["y"], 20)
+            S.put(S.img(F["pill"]["file"]), ffx + F["pill"]["x"], ffy + F["pill"]["y"], 20)
         else:
-            S.put(S.img(L["pillq"]["file"]), fx + L["pillq"]["x"], fy + L["pillq"]["y"], 20)
+            S.put(S.img(F["pillq"]["file"]), ffx + F["pillq"]["x"], ffy + F["pillq"]["y"], 20)
         if not title:
             if r["text"] == "" and state == "question":
                 title = "t-answer"
             else:
-                S.text("prompt", r["text"], fx + lines["cx"], fy + lines["prompt"], lines["maxw"], True)
+                S.text("prompt", r["text"], ffx + flines["cx"], ffy + flines["prompt"], fmaxw, True, form=True)
         if title:
-            e = L[title]
-            S.put(S.img(e["file"]), fx + e["x"], fy + e["y"], 30)
+            e = F[title]
+            S.put(S.img(e["file"]), ffx + e["x"], ffy + e["y"], 30)
         caps = state == "password" and capslock
         if caps:
-            e = L["t-capslock"]
-            S.put(S.img(e["file"]), fx + e["x"], fy + e["y"], 30)
+            e = F["t-capslock"]
+            S.put(S.img(e["file"]), ffx + e["x"], ffy + e["y"], 30)
         elif state == "password" and retry:
-            e = L[{"t-recovery": "t-wrong-recovery", "t-pin": "t-wrong-pin"}.get(title, "t-wrong")]
-            S.put(S.img(e["file"]), fx + e["x"], fy + e["y"], 30)
+            e = F[{"t-recovery": "t-wrong-recovery", "t-pin": "t-wrong-pin"}.get(title, "t-wrong")]
+            S.put(S.img(e["file"]), ffx + e["x"], ffy + e["y"], 30)
         elif r["hint"]:
-            S.text("status", r["hint"], fx + lines["cx"], fy + lines["hint"], lines["hintmaxw"], True)
+            S.text("status", r["hint"], ffx + flines["cx"], ffy + flines["hint"], fhintw, True, form=True)
         elif r["disk"]:
-            e = L["t-encrypted"]
-            S.put(S.img(e["file"]), fx + e["x"], fy + e["y"], 30)
-        B = L["bullet"]
+            e = F["t-encrypted"]
+            S.put(S.img(e["file"]), ffx + e["x"], ffy + e["y"], 30)
+        B = F["bullet"]
         n = min(bullets, B["max"]) if state == "password" else 0
         for i in range(n):
             pen = B["x0"] + i * B["pitch"]
@@ -342,24 +386,24 @@ def compose(theme, meta, w, h, state="password", prompt="", bullets=0, answer=""
             ph = math.floor((pen - ix) * B["phases"] + 0.5)
             if ph >= B["phases"]:
                 ph, ix = 0, ix + 1
-            S.put(S.img(B[f"file{ph}"]), fx + ix + B["x"], fy + B["base"] + B["y"], 30)
-        cx = L["caret"]["x0"]
+            S.put(S.img(B[f"file{ph}"]), ffx + ix + B["x"], ffy + B["base"] + B["y"], 30)
+        cx = F["caret"]["x0"]
         if n:
-            cx = B["x0"] + n * B["pitch"] + L["caret"]["after"]
+            cx = B["x0"] + n * B["pitch"] + F["caret"]["after"]
         if state == "question":
-            aw = S.text("prompt", answer, fx + L["answer"]["x0"], fy + L["answer"]["base"], L["answer"]["maxw"], False, True)
-            cx = L["answer"]["x0"] + (aw + L["caret"]["gap"] if answer else 0)
-        S.put(S.img(L["caret"]["file"]), fx + math.floor(cx + 0.5), fy + L["caret"]["y"], 30)
-        e = L["esc"]
-        S.put(S.img(e["file"]), S.x + e["x"], bottom + e["y"], 30)
+            aw = S.text("prompt", answer, ffx + F["answer"]["x0"], ffy + F["answer"]["base"], F["answer"]["maxw"], False, True, form=True)
+            cx = F["answer"]["x0"] + (aw + F["caret"]["gap"] if answer else 0)
+        S.put(S.img(F["caret"]["file"]), ffx + math.floor(cx + 0.5), ffy + F["caret"]["y"], 30)
+        e = F["esc"]
+        S.put(S.img(e["file"]), S.sx + e["x"], sbottom + e["y"], 30)
         if layout:
-            K = L["kbd"]
+            K = F["kbd"]
             keys = S.keys(layout, "chip")
-            left = S.right + K["right"] - S.run_width("chip", keys)
-            S.text("chip", layout, left, bottom + K["base"], 200 * S.s, False)
-            S.put(S.img(K["file"]), math.floor(left - K["gap"] - K["size"] + 0.5) + K["x"], bottom + K["y"], 30)
+            left = S.sright + K["right"] - S.run_width("chip", keys, S.fs)
+            S.text("chip", layout, left, sbottom + K["base"], 200 * S.fs, False, form=True)
+            S.put(S.img(K["file"]), math.floor(left - K["gap"] - K["size"] + 0.5) + K["x"], sbottom + K["y"], 30)
         if message:
-            S.text("prompt", message, fx + lines["cx"], fy + lines["message"], lines["maxw"], True)
+            S.text("prompt", message, ffx + flines["cx"], ffy + flines["message"], fmaxw, True, form=True)
     return S.flush().convert("RGB"), S
 
 

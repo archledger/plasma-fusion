@@ -710,6 +710,32 @@ pl_apply "$WORK/pl-out-existing"
 [ "$RC" = 0 ] && grep -q '"scale":1.5' "$WORK/pl-out-existing/config/kwinoutputconfig.json" &&
   ! has "auto-synced" && ok "plasmalogin: existing scaled greeter display config is kept" || bad "pl existing" "$OUT"
 
+# Setup-level enabled state: existing greeter config with enabled 1.0x panel + disabled 1.5x monitor
+# is NOT considered scaled, so user's enabled 2.0x config auto-syncs instead of being skipped.
+mkdir -p "$WORK/pl-out-disabled-scaled/config"
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.0},{"connectorName":"HDMI-A-1","scale":1.5}]},{"name":"setups","data":[{"lidClosed":false,"outputs":[{"outputIndex":0,"enabled":true},{"outputIndex":1,"enabled":false}]}]}]\n' \
+  >"$WORK/pl-out-disabled-scaled/config/kwinoutputconfig.json"
+pl_apply "$WORK/pl-out-disabled-scaled"
+[ "$RC" = 0 ] && has "display configuration auto-synced" &&
+  cmp -s "$PL_HOME/.config/kwinoutputconfig.json" "$WORK/pl-out-disabled-scaled/config/kwinoutputconfig.json" &&
+  ok "plasmalogin: greeter with enabled 1.0x + disabled 1.5x in setups is auto-synced" || bad "pl disabled scaled greeter" "$OUT"
+
+# Setup-level enabled state: user config with enabled 1.0x panel + disabled 1.5x monitor does NOT trigger auto-sync.
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.0},{"connectorName":"HDMI-A-1","scale":1.5}]},{"name":"setups","data":[{"lidClosed":false,"outputs":[{"outputIndex":0,"enabled":true},{"outputIndex":1,"enabled":false}]}]}]\n' \
+  >"$PL_HOME/.config/kwinoutputconfig.json"
+pl_apply "$WORK/pl-out-user-disabled-scaled"
+[ "$RC" = 0 ] && [ ! -e "$WORK/pl-out-user-disabled-scaled/config/kwinoutputconfig.json" ] &&
+  ! has "auto-synced" && ok "plasmalogin: user config with only disabled 1.5x in setups is not auto-synced" || bad "pl disabled scaled user" "$OUT"
+
+# Setup-level enabled state: greeter config with enabled 1.5x + disabled 1.0x in setups IS kept.
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":2.0}]}]\n' >"$PL_HOME/.config/kwinoutputconfig.json"
+mkdir -p "$WORK/pl-out-enabled-scaled/config"
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.5},{"connectorName":"HDMI-A-1","scale":1.0}]},{"name":"setups","data":[{"lidClosed":false,"outputs":[{"outputIndex":0,"enabled":true},{"outputIndex":1,"enabled":false}]}]}]\n' \
+  >"$WORK/pl-out-enabled-scaled/config/kwinoutputconfig.json"
+pl_apply "$WORK/pl-out-enabled-scaled"
+[ "$RC" = 0 ] && grep -q '"scale":1.5' "$WORK/pl-out-enabled-scaled/config/kwinoutputconfig.json" &&
+  ! has "auto-synced" && ok "plasmalogin: greeter with enabled 1.5x + disabled 1.0x in setups is kept" || bad "pl enabled scaled greeter" "$OUT"
+
 # --- plasma-fusion status: the login screen row (readable without root)
 fresh j
 status

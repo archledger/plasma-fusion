@@ -180,7 +180,7 @@ Sources:
 | `generators/plymouth/build.sh` | build + checks |
 | `generators/plymouth/tests/check_theme.py` | static checks: key file, every image named exists and is used, 8-bit RGBA, `greeting/` complete and matching the greeting images, balanced brackets, only the string escapes Plymouth's scanner knows (`"\t"` would be `t`), no member names with a dash (`L.t-x` is a subtraction), installed part at most 3 MB |
 | `generators/plymouth/tests/preview.py` | offline preview: composes a screen (single or multi-monitor via `--second WxH`) the way the script does (including the crop effect), for comparison with the board |
-| `generators/plymouth/tests/geometry_test.py` | offline unit checks for 4K `BG_SIZE`, the 2.25x scale tier, and multi-monitor largest-display scale selection |
+| `generators/plymouth/tests/geometry_test.py` | offline unit checks for 4K `BG_SIZE`, the 2.25x scale tier, multi-monitor largest-display splash scaling, and shared-viewport unlock-form containment |
 | `generators/plymouth/tests/vmtest.sh`, `vmrun.py`, `selftest/` | the VM test (below) |
 | `tools/system/plymouth-install.sh`, `plymouth-uninstall.sh` | install, greeting, select, undo (root) |
 
@@ -192,17 +192,22 @@ unknown, at least 2560 px wide; Fedora 44 does not patch this. The ThinkPad's pa
 286x179 mm in its EDID, 170 dpi, so it gets 1; simpledrm reports a 96 dpi size, also 1; a 14"
 2880x1800 panel gets 2). `Window.GetWidth/Height` are in its logical px and the script plugin
 cannot draw finer than that, so on a device-scale-2 screen the images are upscaled by Plymouth
-(softer). On multi-monitor systems, the script selects the largest display by pixel area (centred
-on Plymouth's virtual canvas `Window.GetWidth()` x `Window.GetHeight()`), so plugging a smaller
-external monitor (such as 1920x1080) into a HiDPI laptop (such as 2880x1800) does not clamp the
-primary display's scale down from 2.0x to 1.25x. It computes `min(W/1440, H/900)` and uses the
+(softer). On multi-monitor systems, the decorative splash selects the largest display by pixel area
+(centred on Plymouth's virtual canvas `Window.GetWidth()` x `Window.GetHeight()`), so plugging a
+smaller external monitor (such as 1920x1080) into a HiDPI laptop (such as 2880x1800) does not clamp
+the primary display's boot splash scale down from 2.0x to 1.25x. Meanwhile, the interactive unlock
+form (prompt, passphrase field, bullets, caret, wrong-passphrase/Caps Lock feedback, messages, Esc
+hint and keyboard layout chip) uses the shared (minimum) display viewport and its fitted scale (with
+vertical clamping on short screens) so every interactive element remains visible on every connected
+monitor (for example `2880x1800` paired with `1280x720`). Each scale computes `min(W/1440, H/900)`
+and uses the
 largest prepared factor up to that value + 0.06, at least 1: 1280x800 and 1366x768 -> 1 (the
 1440x900 frame is centred and cut), 1920x1080 -> 1.25, 1920x1200 -> 4/3, 2560x1440 -> 1.5,
-2560x1600 -> 1.75, 2880x1800 / 3840x2160 -> 2, 3200x2000 -> 2.25, 3840x2400 -> 2.5. The emblem,
-the column and
-the form are placed in the centred frame (so the emblem's centre is 70 px above the middle of the
-screen and the greeting 160 px below it, as in `Splash.qml`); the mark, the Esc hint and the layout
-chip are anchored to the bottom corners. The background covers the largest display. Re-laid out on
+2560x1600 -> 1.75, 2880x1800 / 3840x2160 -> 2, 3200x2000 -> 2.25, 3840x2400 -> 2.5. The emblem and
+the splash column are placed in the largest-display centred frame (so the emblem's centre is 70 px
+above the middle of the screen and the greeting 160 px below it, as in `Splash.qml`), while the
+unlock form and its corner hints sit in the shared viewport; the mark is anchored to the bottom left
+corner. The background covers the largest display. Re-laid out on
 display hotplug (the simpledrm -> native driver switch at boot).
 
 ## Install and select (root, on the target)

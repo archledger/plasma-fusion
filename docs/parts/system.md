@@ -424,11 +424,12 @@ in [sddm.md](sddm.md), "Choosing it"; the rest of this section is plasma-login-m
 Recommended call (in the user's Plasma session):
 `sudo /usr/share/plasma-fusion/tools/system/greeter-apply.sh` (or with explicit
 `--display-from ~/.config/kwinoutputconfig.json`). When neither `--display-from` nor
-`--no-display-sync` is passed and the greeter does not already have a scaled display configuration,
+`--no-display-sync` is passed and the greeter does not already have an enabled scaled output
+(resolving KWin's setup-level `enabled` state in `setups` via `outputIndex`),
 `greeter-apply.sh` inspects the invoking user's (`$SUDO_USER` / `$HOME`)
 `~/.config/kwinoutputconfig.json` with the same owner-read (`setpriv`), symlink-refusal, 1 MiB,
-and JSON validation guards and auto-syncs it if it contains a scaled output (`scale != 1`); pass
-`--no-display-sync` to opt out. `--display-from` copies an explicit display configuration to the
+and JSON validation guards and auto-syncs it if it contains an enabled scaled output (`scale != 1`);
+pass `--no-display-sync` to opt out. `--display-from` copies an explicit display configuration to the
 greeter, as "Apply Plasma Settings…" does with `kwinoutputconfig.json`. Without a scaled display
 configuration the greeter keeps its own scale (often 1, making HiDPI panels draw smaller than the
 session).

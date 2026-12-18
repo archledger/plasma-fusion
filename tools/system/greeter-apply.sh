@@ -177,18 +177,58 @@ print(" ".join("%s x%s" % (o.get("connectorName", "?"), round(float(o.get("scale
 }
 
 # Succeeds when a kwinoutputconfig.json given on stdin contains at least one enabled output with
-# scale != 1 (for example 1.5x or 4/3 on a HiDPI laptop panel).
+# scale != 1 (for example 1.5x or 4/3 on a HiDPI laptop panel). KWin stores per-output enabled
+# state inside the "setups" section (linked to global "outputs" entries by outputIndex), so
+# setup-level enabled state is resolved when present.
 display_has_scale() {
   env -i PATH=/usr/bin:/bin python3 -I -c '
 import json, sys
 data = json.load(sys.stdin)
-outs = [s for s in data if isinstance(s, dict) and s.get("name") == "outputs"] if isinstance(data, list) else []
-for s in outs:
-    for o in s.get("data", []):
-        if not isinstance(o, dict) or o.get("enabled") is False:
+if not isinstance(data, list):
+    sys.exit(1)
+raw_outs = []
+setups = []
+for s in data:
+    if not isinstance(s, dict):
+        continue
+    if s.get("name") == "outputs" and isinstance(s.get("data"), list):
+        raw_outs.extend(o for o in s["data"] if isinstance(o, dict))
+    elif s.get("name") == "setups" and isinstance(s.get("data"), list):
+        setups.extend(st for st in s["data"] if isinstance(st, dict))
+has_setup_outputs = False
+enabled_idx = set()
+for st in setups:
+    s_outs = st.get("outputs")
+    if not isinstance(s_outs, list):
+        continue
+    entries = [so for so in s_outs if isinstance(so, dict)]
+    if not entries:
+        continue
+    has_setup_outputs = True
+    for so in entries:
+        if so.get("enabled") is False:
             continue
-        if abs(float(o.get("scale", 1)) - 1.0) > 1e-4:
-            sys.exit(0)
+        idx = so.get("outputIndex")
+        if isinstance(idx, int) and not isinstance(idx, bool):
+            enabled_idx.add(idx)
+if has_setup_outputs:
+    active = []
+    for i, o in enumerate(raw_outs):
+        oi = o.get("outputIndex")
+        idx = oi if isinstance(oi, int) and not isinstance(oi, bool) else i
+        if idx in enabled_idx:
+            active.append(o)
+else:
+    active = raw_outs
+for o in active:
+    if o.get("enabled") is False:
+        continue
+    try:
+        scale = float(o.get("scale", 1))
+    except (TypeError, ValueError):
+        continue
+    if abs(scale - 1.0) > 1e-4:
+        sys.exit(0)
 sys.exit(1)'
 }
 
