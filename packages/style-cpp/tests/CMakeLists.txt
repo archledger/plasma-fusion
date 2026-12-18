@@ -8,12 +8,14 @@ find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Test Qml Quick QuickContr
 add_executable(style_plugin_test style_plugin_test.cpp)
 target_compile_definitions(style_plugin_test PRIVATE
     PF_BUILD_PLUGIN_DIR="${CMAKE_BINARY_DIR}/bin"
+    PF_COLOR_SCHEMES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../color-schemes"
 )
 target_link_libraries(style_plugin_test PRIVATE
     plasmafusionstylecore
     Qt6::Test
     Qt6::Widgets
     KF6::ConfigCore
+    KF6::ColorScheme
 )
 add_dependencies(style_plugin_test plasmafusionstyle)
 

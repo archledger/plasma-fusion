@@ -22,7 +22,7 @@ Loaded by Qt Widgets applications and Kirigami/Qt Quick Controls 2 apps running 
 | Built-against record | `${KDE_INSTALL_DATADIR}/plasma-fusion/built-against/style` (`kf=<KF6Config_VERSION>`, `qt=<Qt6_VERSION>`): the style is used with exactly that Qt, and with that KDE Frameworks release or a later one of the same major version ("Version rule" below) |
 | Static core library | `plasmafusionstylecore` (`animations`, `config`, `paint`, `popup`, `style`) |
 | Base style chain | `QProxyStyle` wrapping `"Breeze"`, falling back cleanly to `"Fusion"` when Breeze is absent |
-| Reads (never writes) | `plasmafusionrc [Effects] Glass` (`Full`, `Reduced`, `Solid`), `kdeglobals [KDE] AnimationDurationFactor` |
+| Reads (never writes) | `plasmafusionrc [Effects] Glass` (`Full`, `Reduced`, `Solid`), `kdeglobals [KDE] AnimationDurationFactor`, `[General]`, `[Colors:*]` (including `[Colors:Header][Inactive]`), `[ColorEffects:*]`, `[WM]` |
 
 ## Files (all in `packages/style-cpp/`)
 
@@ -31,11 +31,11 @@ Loaded by Qt Widgets applications and Kirigami/Qt Quick Controls 2 apps running 
 | `CMakeLists.txt` | Top-level CMake project (`Qt6::Core/Gui/Widgets`, `KF6::ConfigCore/ColorScheme/WindowSystem`), compiler warnings (`-Wall -Wextra -Wpedantic` + `-fno-exceptions`), `built-against/style` writer, `BUILD_TESTING` wiring |
 | `src/CMakeLists.txt` | Builds `plasmafusionstylecore` (STATIC) and Qt style plugin module `plasmafusionstyle` (`PREFIX ""`), installs plugin + `plugin.json` |
 | `src/plugin.{h,cpp}`, `src/plugin.json` | `StylePlugin` (`QStylePlugin`) returning `new PlasmaFusion::Style()` for key `"PlasmaFusion"` (case-insensitive) |
-| `src/config.{h,cpp}` | `StyleConfig`: `KConfigWatcher` watching `plasmafusionrc` (`KConfig::NoGlobals`) and `kdeglobals`, `GlassTier` (`Full` / `Reduced` / `Solid`), clamped `AnimationDurationFactor` (`[0.0, 10.0]`), WCAG `4.5:1` luminance/contrast clamping for accent gradient stops |
-| `src/style.{h,cpp}` | `Style` (`QProxyStyle`): constructs base `"Breeze"` with `"Fusion"` fallback; installs `BaseAppEventFilter` (`src/style.cpp`); overrides `polish`/`unpolish`, `eventFilter`, `pixelMetric`, `styleHint`, `sizeFromContents`, `drawPrimitive`, `drawControl`, `drawComplexControl` (delegating `subControlRect`/`subElementRect` to the base style) |
-| `src/paint.{h,cpp}` | Sculpted `10 px` rounded surfaces (buttons, line edits, combo boxes, spin boxes), `7 px` tab hover wash with `3 px` (`1.5 px` radius) active indicator, `20 px` indicators and `6 px` progress/slider capsules, scrollbars, `2 px` focus halo (`PE_FrameFocusRect`, `CE_FocusFrame` at `11 px` compact / `13 px` standard radius), top rim crescent lighting, soft accent row selection (grouped frames delegate to the base style) |
+| `src/config.{h,cpp}` | `StyleConfig`: `KConfigWatcher` watching `plasmafusionrc` (`KConfig::NoGlobals`) and `kdeglobals`, `GlassTier` (`Full` / `Reduced` / `Solid`), clamped `AnimationDurationFactor` (`[0.0, 10.0]`), cached active/inactive `KColorScheme` tokens (`Window`, `View`, `Button`, `Selection`, `Header`) refreshed live on `kdeglobals` or `ApplicationPaletteChange` updates, WCAG `4.5:1` luminance/contrast clamping for accent gradient stops |
+| `src/style.{h,cpp}` | `Style` (`QProxyStyle`): constructs base `"Breeze"` with `"Fusion"` fallback; installs `BaseAppEventFilter` (`src/style.cpp`); overrides `polish`/`unpolish`, `eventFilter`, `pixelMetric`, `styleHint`, `sizeFromContents`, `subControlRect` and `hitTestComplexControl` (arrowless `CC_ScrollBar` full-span geometry), `drawPrimitive`, `drawControl`, `drawComplexControl` |
+| `src/paint.{h,cpp}` | Sculpted `10 px` rounded surfaces (buttons, line edits, framed `QTextEdit`/`QPlainTextEdit`, combo boxes, spin boxes), `CC_TitleBar` (`[Colors:Header]` for Chromium's Qt 6 shim and `QMdiSubWindow`), `7 px` tab hover wash with `3 px` (`1.5 px` radius) active indicator, `20 px` indicators and `6 px` progress/slider capsules, scrollbars, `2 px` focus halo (`PE_FrameFocusRect` including QQC2 `QQuickItem` clip-safe handling, `CE_FocusFrame` at `11 px` compact / `13 px` standard radius), `KColorScheme::InactiveText` muted secondary labels, top rim crescent lighting, soft accent row selection (grouped frames delegate to the base style) |
 | `src/animations.{h,cpp}` | `TransitionRegistry`: per-widget transitions (`Hover`, `Focus`, `Toggle`, `Scrollbar`) with cubic-Bezier `(0.22, 1.0, 0.36, 1.0)` easing, scaled by `AnimationDurationFactor`, `QPointer<QWidget>` lifetime safety and optional companion `QFocusFrame` updates |
-| `src/popup.{h,cpp}` | `PopupHelper`: handles `QMenu` (excluding `QTornOffMenu` / `Qt::Tool`), `QComboBoxPrivateContainer`, and tooltip windows (`QTipLabel` / framed `Qt::ToolTip`); `14 px` floating popups (`8 px` tooltips), dual-layer triple-box Gaussian `KWindowShadow`, live `KWindowEffects::enableBlurBehind`, `BaseAppEventFilter` bypass query + `SavedWidgetState` cleanup on unpolish |
+| `src/popup.{h,cpp}` | `PopupHelper`: handles `QMenu` (excluding `QTornOffMenu` / `Qt::Tool`), `QComboBoxPrivateContainer`, and tooltip windows (`QTipLabel` / framed `Qt::ToolTip`), bypassing QSS-styled popups and keeping `widget == nullptr` / non-translucent callers opaque; `14 px` floating popups (`8 px` tooltips), dual-layer triple-box Gaussian `KWindowShadow`, live `KWindowEffects::enableBlurBehind`, `BaseAppEventFilter` bypass query + `SavedWidgetState` cleanup on unpolish |
 | `tests/` | `style_plugin_test.cpp`, `controls_render_test.cpp`, `popup_blur_shadow_test.cpp`, `session-bus.conf`, `CMakeLists.txt` |
 
 ## Architecture and visual behavior
@@ -48,26 +48,48 @@ minimal container or offscreen environments). Key metric and style-hint override
 
 - **Focus frame:** `PM_FocusFrameHMargin = 4`, `PM_FocusFrameVMargin = 4`,
   `SH_FocusFrame_AboveWidget = 1` so `QFocusFrame` renders a `2 px` offset halo above widgets
-  without clipping (`13 px` corner radius for standard controls, `11 px` for compact controls).
+  without clipping (`13 px` corner radius for standard controls including `QTextEdit` and
+  `QPlainTextEdit`, `11 px` for compact controls).
 - **Floating popups and tooltips:** `PM_MenuPanelWidth = 0`, `PM_MenuHMargin = 6`,
   `PM_MenuVMargin = 6`, `PM_ToolTipLabelFrameWidth = 5`, `PM_DefaultFrameWidth = 6` on
-  `QComboBoxPrivateContainer`, with `SH_Menu_Mask = 0`, `SH_ToolTip_Mask = 0`,
-  `SH_ComboBox_Popup = 0`, `SH_ComboBox_PopupFrameStyle = QFrame::StyledPanel | QFrame::Plain`,
-  and `SH_ToolTipLabel_Opacity = 255`.
+  `QComboBoxPrivateContainer` (`5` on framed non-QSS `QTextEdit`/`QPlainTextEdit` so the viewport
+  and embedded scrollbars clear the `10 px` corners), with `SH_Menu_Mask = 0`,
+  `SH_ToolTip_Mask = 0`, `SH_ComboBox_Popup = 0`,
+  `SH_ComboBox_PopupFrameStyle = QFrame::StyledPanel | QFrame::Plain`, and
+  `SH_ToolTipLabel_Opacity = 255`. Popup metric/hint overrides delegate back to the base style when
+  `PopupHelper::hasCustomStyleSheet()` detects custom QSS targeting the popup.
+- **Scrollbars:** `PM_ScrollBarExtent = 12`, with `subControlRect(CC_ScrollBar)` and
+  `hitTestComplexControl(CC_ScrollBar)` returning empty `SC_ScrollBarAddLine` /
+  `SC_ScrollBarSubLine` rects and full-span groove/slider/page geometry across orientations and
+  RTL/`upsideDown` layouts so `breezerc` arrow settings never create invisible clickable dead zones.
 - **Indicators and sliders:** `PM_IndicatorWidth/Height`, `PM_ExclusiveIndicatorWidth/Height`,
   `PM_SliderThickness/ControlThickness/Length` all return `20` logical px.
 
 ### Controls, contrast, and typography (`src/paint.cpp`, `src/config.cpp`)
 
-- Sculpted `10 px` rounded surfaces for push/tool buttons, line edits, combo boxes, and spin
-  boxes with directional top rim highlight and subtle inset shadows; tab shapes
-  (`CE_TabBarTabShape`) draw a `7 px` hover wash, `1 px` baseline hairline, and `3 px`
-  (`1.5 px` radius) active indicator, while `PE_Frame` / `PE_FrameGroupBox` delegate to the base
-  style.
-- `StyleConfig` resolves palette tokens across `PlasmaFusionDark`, `PlasmaFusionLight`, and
-  arbitrary system color schemes (including high contrast). Primary accent gradient stops are
-  luminance-clamped against dark or light button ink so foreground contrast stays at or above
+- Sculpted `10 px` rounded surfaces for push/tool buttons, line edits, framed non-QSS
+  `QTextEdit`/`QPlainTextEdit` (`CE_ShapedFrame`), combo boxes, and spin boxes with directional top
+  rim highlight and subtle inset shadows; tab shapes (`CE_TabBarTabShape`) draw a `7 px` hover wash,
+  `1 px` baseline hairline, and `3 px` (`1.5 px` radius) active indicator, while `PE_Frame` /
+  `PE_FrameGroupBox` delegate to the base style.
+- `CC_TitleBar` paints active and inactive `[Colors:Header]` backgrounds and foregrounds from the
+  cached `StyleConfig::SchemeTokens` (with a safe Window/Button palette mix when a custom
+  application palette does not match `kdeglobals`). `widget == nullptr` calls paint pure header
+  fills so Chromium's `libqt6_shim.so` (`DrawHeaderImpl` / `GetFrameColor`) samples exact Plasma
+  Fusion header colors across Dark, Light, and High Contrast, while `QMdiSubWindow` widgets retain
+  their bottom hairline, system icon, elided title text, and standard titlebar buttons.
+- `StyleConfig` caches active/inactive `Window`, `View`, `Button`, `Selection`, and `Header`
+  `KColorScheme` tokens (eliminating per-paint `KColorScheme` allocations) and refreshes them live
+  via `kdeglobals` `KConfigWatcher` and `ApplicationPaletteChange` / `KDE_COLOR_SCHEME_PATH`
+  events. Secondary `mutedText` (unselected tabs, progress bar text, menu section headers, and
+  unselected menu shortcuts) resolves from `KColorScheme::InactiveText` with a contrast-checked
+  `QPalette::PlaceholderText` / blended fallback for custom palettes. Primary accent gradient stops
+  are luminance-clamped against dark or light button ink so foreground contrast stays at or above
   `4.5:1` dynamically.
+- For QQC2 (`qqc2-desktop-style`), `PE_FrameFocusRect` maps expanded bounds through
+  `painter->transform()` and allows `QQuickItem` `styleObject`s to paint the `2 px` offset `13 px`
+  halo whenever unclipped texture padding exists, falling back to a crisp unclipped rounded ring
+  (`9 px` radius on full-size controls) when painted tightly to `option->rect`.
 - Sidebars, view items, and menu rows stay calm and opaque; menu rows render `8 px` rounded
   selection pills and crisp chevrons (`10 px` / `14 px`).
 
@@ -87,7 +109,16 @@ companion `QFocusFrame` repaints.
 
 - **Geometry and translucency:** `QMenu` and `QComboBoxPrivateContainer` use a `14 px` corner
   radius (`0.88` alpha in `Glass=Full`, `0.94` in `Reduced`, `1.0` opaque in `Solid` or high
-  contrast). Tooltips use an `8 px` radius (`0.94` / `0.96` / `1.0` alpha).
+  contrast). Tooltips use an `8 px` radius (`0.94` / `0.96` / `1.0` alpha). Translucency and blur
+  are only enabled when painting onto a real widget with `Qt::WA_TranslucentBackground`;
+  `widget == nullptr` callers (Chromium's Qt 6 shim, LibreOffice `kf6`/`qt6`, QQC2) and
+  non-translucent widgets receive an opaque `1.0` fill.
+- **Custom QSS protection:** `PopupHelper::hasCustomStyleSheet()` checks the popup, combo
+  parent/view, ancestor chain, and `qApp` stylesheet (stripping CSS comments and matching
+  popup-relevant selectors while ignoring unrelated rules such as `QStatusBar`). QSS-styled apps
+  (OBS Studio Yami, themed qBittorrent, KeePassXC) bypass `PopupHelper` registration so they are
+  never forced into `WA_TranslucentBackground`, transparent combo viewports, `14 px` blur regions,
+  or `14 px` `KWindowShadow` cutouts.
 - **Live Glass blur-behind:** when `Glass != Solid` and not in high-contrast mode, `PopupHelper`
   installs `KWindowEffects::enableBlurBehind(win, true, roundedBlurRegion(...))` on native window
   expose/resize and disables blur cleanly when `Glass` switches to `Solid` via `StyleConfig::glassChanged`.
@@ -116,11 +147,16 @@ CTest targets (`tests/CMakeLists.txt`, run under `dbus-run-session --config-file
 `QT_QPA_PLATFORM=offscreen`, `QT_PLUGIN_PATH=${CMAKE_BINARY_DIR}/bin`):
 
 - `style-plugin`: plugin discovery (`QStyleFactory::keys()`, `"PlasmaFusion"`), `StyleConfig` live
-  updates (`Glass`, `AnimationDurationFactor`), contrast enforcement, Breeze fallback when missing.
+  updates (`Glass`, `AnimationDurationFactor`, cached `KColorScheme` tokens and nested
+  `[Colors:Header][Inactive]` refreshes), contrast enforcement, Breeze fallback when missing.
 - `controls-render`: QtWidgets and `QT_QUICK_CONTROLS_STYLE=org.kde.desktop` Kirigami/QQC2 offscreen
-  rendering across Light, Dark, and High-Contrast schemes, focus halo, and animation transitions.
-- `popup-blur-shadow`: `PopupHelper` geometry, blur-region toggling across `Glass` tiers,
-  `KWindowShadow` tile creation/reuse, and clean state restoration on `unpolish()`.
+  rendering across Light, Dark, and High-Contrast schemes, `CC_TitleBar` `[Colors:Header]` sampling
+  and `QMdiSubWindow`, `mutedText` secondary hierarchy, arrowless scrollbar geometry and hit-testing,
+  `QTextEdit`/`QPlainTextEdit` rounded frames, QQC2 clip-safe focus rings, focus halo, and animation
+  transitions.
+- `popup-blur-shadow`: `PopupHelper` geometry, `widget == nullptr` opaque guards, QSS popup bypass
+  and runtime unregistration, muted menu section/shortcut text, blur-region toggling across `Glass`
+  tiers, `KWindowShadow` tile creation/reuse, and clean state restoration on `unpolish()`.
 
 Sanitizer verification via `tools/sanitizers/run.sh`:
 

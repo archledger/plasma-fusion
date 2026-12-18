@@ -39,6 +39,7 @@ private Q_SLOTS:
     void testPluginDiscoveryAndBaseStyle();
     void testBaseStyleFallbackWithoutBreeze();
     void testStyleConfigGlassAndAnimationWatcher();
+    void testStyleConfigSchemeTokenCacheAndWatcher();
     void testDarkLightPolarityFromPalette();
     void testAccentGradientStopsContrast();
 };
@@ -161,6 +162,139 @@ void StylePluginTest::testStyleConfigGlassAndAnimationWatcher()
     QCOMPARE(PlasmaFusion::StyleConfig::parseGlass(QStringLiteral("solid")), PlasmaFusion::StyleConfig::GlassTier::Solid);
     QCOMPARE(PlasmaFusion::StyleConfig::parseGlass(QStringLiteral("Reduced")), PlasmaFusion::StyleConfig::GlassTier::Reduced);
     QCOMPARE(PlasmaFusion::StyleConfig::parseGlass(QStringLiteral("unknown")), PlasmaFusion::StyleConfig::GlassTier::Full);
+}
+
+namespace
+{
+
+void applyColorSchemeToGlobals(const QString &filename, const KSharedConfig::Ptr &globalsRc)
+{
+    const QString path = QStringLiteral(PF_COLOR_SCHEMES_DIR) + QLatin1Char('/') + filename;
+    const KSharedConfig::Ptr srcCfg = KSharedConfig::openConfig(path, KConfig::SimpleConfig);
+
+    const QStringList topGroups = {
+        QStringLiteral("ColorEffects:Disabled"),
+        QStringLiteral("ColorEffects:Inactive"),
+        QStringLiteral("Colors:Button"),
+        QStringLiteral("Colors:Complementary"),
+        QStringLiteral("Colors:Header"),
+        QStringLiteral("Colors:Selection"),
+        QStringLiteral("Colors:Tooltip"),
+        QStringLiteral("Colors:View"),
+        QStringLiteral("Colors:Window"),
+        QStringLiteral("General"),
+        QStringLiteral("WM"),
+    };
+    for (const QString &groupName : topGroups) {
+        const KConfigGroup src(srcCfg, groupName);
+        KConfigGroup dst(globalsRc, groupName);
+        const QMap<QString, QString> entries = src.entryMap();
+        for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+            dst.writeEntry(it.key(), it.value(), KConfig::Notify);
+        }
+    }
+
+    const KConfigGroup srcHeaderInactive = KConfigGroup(srcCfg, QStringLiteral("Colors:Header")).group(QStringLiteral("Inactive"));
+    KConfigGroup dstHeaderInactive = KConfigGroup(globalsRc, QStringLiteral("Colors:Header")).group(QStringLiteral("Inactive"));
+    const QMap<QString, QString> inactiveEntries = srcHeaderInactive.entryMap();
+    for (auto it = inactiveEntries.cbegin(); it != inactiveEntries.cend(); ++it) {
+        dstHeaderInactive.writeEntry(it.key(), it.value(), KConfig::Notify);
+    }
+
+    globalsRc->sync();
+}
+
+void clearColorSchemeFromGlobals(const KSharedConfig::Ptr &globalsRc)
+{
+    const QStringList groups = {
+        QStringLiteral("ColorEffects:Disabled"),
+        QStringLiteral("ColorEffects:Inactive"),
+        QStringLiteral("Colors:Button"),
+        QStringLiteral("Colors:Complementary"),
+        QStringLiteral("Colors:Header"),
+        QStringLiteral("Colors:Selection"),
+        QStringLiteral("Colors:Tooltip"),
+        QStringLiteral("Colors:View"),
+        QStringLiteral("Colors:Window"),
+        QStringLiteral("General"),
+        QStringLiteral("WM"),
+    };
+    for (const QString &groupName : groups) {
+        globalsRc->deleteGroup(groupName, KConfig::Notify);
+    }
+    globalsRc->sync();
+}
+
+} // namespace
+
+void StylePluginTest::testStyleConfigSchemeTokenCacheAndWatcher()
+{
+    const KSharedConfig::Ptr globalsRc = KSharedConfig::openConfig(QStringLiteral("kdeglobals"));
+    clearColorSchemeFromGlobals(globalsRc);
+
+    PlasmaFusion::StyleConfig config;
+    QSignalSpy schemeSpy(&config, &PlasmaFusion::StyleConfig::colorSchemeChanged);
+
+    // 1. Live switch to PlasmaFusionDark via kdeglobals + KConfigWatcher
+    applyColorSchemeToGlobals(QStringLiteral("PlasmaFusionDark.colors"), globalsRc);
+    QTRY_VERIFY_WITH_TIMEOUT(schemeSpy.count() >= 1, 3000);
+    {
+        const PlasmaFusion::SchemeTokens &st = config.schemeTokens();
+        QCOMPARE(st.windowActive.background, QColor(27, 32, 49));
+        QCOMPARE(st.windowActive.inactiveText, QColor(163, 171, 194));
+        QCOMPARE(st.viewActive.background, QColor(31, 37, 64));
+        QCOMPARE(st.buttonActive.background, QColor(38, 45, 76));
+        QCOMPARE(st.buttonActive.focusDecoration, QColor(138, 184, 255));
+        QCOMPARE(st.buttonActive.hoverDecoration, QColor(91, 157, 255));
+        QCOMPARE(st.selectionActive.background, QColor(47, 111, 223));
+        QVERIFY(st.hasHeaderSet);
+        QCOMPARE(st.headerActive.background, QColor(34, 40, 64));
+        QCOMPARE(st.headerActive.foreground, QColor(232, 235, 244));
+        QCOMPARE(st.headerInactive.background, QColor(31, 37, 54));
+        QCOMPARE(st.headerInactive.foreground, QColor(136, 145, 170));
+    }
+
+    // 2. Live switch to PlasmaFusionLight
+    const int beforeLight = schemeSpy.count();
+    applyColorSchemeToGlobals(QStringLiteral("PlasmaFusionLight.colors"), globalsRc);
+    QTRY_VERIFY_WITH_TIMEOUT(schemeSpy.count() > beforeLight, 3000);
+    {
+        const PlasmaFusion::SchemeTokens &st = config.schemeTokens();
+        QCOMPARE(st.windowActive.background, QColor(255, 255, 255));
+        QCOMPARE(st.windowActive.inactiveText, QColor(77, 84, 106));
+        QCOMPARE(st.buttonActive.background, QColor(238, 240, 245));
+        QCOMPARE(st.buttonActive.focusDecoration, QColor(47, 111, 223));
+        QVERIFY(st.hasHeaderSet);
+        QCOMPARE(st.headerActive.background, QColor(236, 239, 246));
+        QCOMPARE(st.headerActive.foreground, QColor(20, 24, 39));
+        QCOMPARE(st.headerInactive.background, QColor(241, 243, 248));
+        QCOMPARE(st.headerInactive.foreground, QColor(100, 107, 128));
+    }
+
+    // 3. Nested subgroup update ([Colors:Header][Inactive]) refreshes cached headerInactive live
+    const int beforeSubgroup = schemeSpy.count();
+    KConfigGroup headerInactive = KConfigGroup(globalsRc, QStringLiteral("Colors:Header")).group(QStringLiteral("Inactive"));
+    headerInactive.writeEntry("BackgroundNormal", QStringLiteral("220,224,234"), KConfig::Notify);
+    QVERIFY(globalsRc->sync());
+    QTRY_VERIFY_WITH_TIMEOUT(schemeSpy.count() > beforeSubgroup, 3000);
+    QCOMPARE(config.schemeTokens().headerInactive.background, QColor(220, 224, 234));
+
+    // 4. Live switch to PlasmaFusionHighContrast
+    const int beforeHc = schemeSpy.count();
+    applyColorSchemeToGlobals(QStringLiteral("PlasmaFusionHighContrast.colors"), globalsRc);
+    QTRY_VERIFY_WITH_TIMEOUT(schemeSpy.count() > beforeHc, 3000);
+    {
+        const PlasmaFusion::SchemeTokens &st = config.schemeTokens();
+        QCOMPARE(st.windowActive.background, QColor(0, 0, 0));
+        QCOMPARE(st.windowActive.inactiveText, QColor(214, 218, 230));
+        QCOMPARE(st.buttonActive.focusDecoration, QColor(255, 210, 63));
+        QCOMPARE(st.buttonActive.hoverDecoration, QColor(138, 184, 255));
+        QVERIFY(st.hasHeaderSet);
+        QCOMPARE(st.headerActive.background, QColor(12, 14, 22));
+        QCOMPARE(st.headerInactive.background, QColor(0, 0, 0));
+    }
+
+    clearColorSchemeFromGlobals(globalsRc);
 }
 
 void StylePluginTest::testDarkLightPolarityFromPalette()

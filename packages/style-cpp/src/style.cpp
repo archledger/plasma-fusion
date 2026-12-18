@@ -19,11 +19,15 @@
 #include <QFocusFrame>
 #include <QFrame>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QStyleFactory>
 #include <QStyleOptionMenuItem>
+#include <QStyleOptionSlider>
 #include <QTabBar>
+#include <QTextEdit>
 #include <QWidget>
 
+#include <algorithm>
 #include <utility>
 
 namespace PlasmaFusion
@@ -32,11 +36,42 @@ namespace PlasmaFusion
 namespace
 {
 
+bool isFusionTextEdit(const QWidget *widget)
+{
+    return qobject_cast<const QTextEdit *>(widget) != nullptr || qobject_cast<const QPlainTextEdit *>(widget) != nullptr;
+}
+
+bool isStyledFusionTextEdit(const QWidget *widget)
+{
+    const auto *frame = qobject_cast<const QFrame *>(widget);
+    if (!frame || !isFusionTextEdit(widget)) {
+        return false;
+    }
+    return frame->frameShape() == QFrame::StyledPanel && !PopupHelper::hasCustomStyleSheet(widget);
+}
+
+int sliderPositionFromValue64(int min, int max, int logicalValue, int span, bool upsideDown)
+{
+    if (span <= 0 || max <= min) {
+        return 0;
+    }
+    const qint64 clamped = std::clamp<qint64>(logicalValue, min, max);
+    const quint64 range = quint64(qint64(max) - qint64(min));
+    const quint64 p = upsideDown ? quint64(qint64(max) - clamped) : quint64(clamped - qint64(min));
+    const quint64 uSpan = quint64(span);
+    const quint64 prod = p * uSpan;
+    quint64 pos = prod / range;
+    if ((prod % range) * 2 >= range) {
+        ++pos;
+    }
+    return int(std::min(pos, uSpan));
+}
+
 bool isFusionControlWidget(const QWidget *widget)
 {
     return qobject_cast<const QAbstractButton *>(widget) != nullptr || qobject_cast<const QLineEdit *>(widget) != nullptr
         || qobject_cast<const QComboBox *>(widget) != nullptr || qobject_cast<const QAbstractSpinBox *>(widget) != nullptr
-        || qobject_cast<const QAbstractSlider *>(widget) != nullptr || qobject_cast<const QTabBar *>(widget) != nullptr;
+        || qobject_cast<const QAbstractSlider *>(widget) != nullptr || qobject_cast<const QTabBar *>(widget) != nullptr || isFusionTextEdit(widget);
 }
 
 // Scoped forwarder preserving Breeze::Style's qApp-level event filter for non-popup widgets
@@ -102,6 +137,7 @@ Style::Style(BaseSelection selection)
     }
     connect(m_config, &StyleConfig::glassChanged, this, &Style::glassTierChanged);
     connect(m_config, &StyleConfig::animationFactorChanged, this, &Style::animationFactorChanged);
+    connect(m_config, &StyleConfig::colorSchemeChanged, this, &Style::repaintVisibleWidgets);
 }
 
 Style::~Style()
@@ -169,11 +205,21 @@ void Style::polish(QWidget *widget)
         return;
     }
     if (PopupHelper::isManagedPopup(widget)) {
+        if (PopupHelper::hasCustomStyleSheet(widget)) {
+            m_popups->unregisterWidget(widget);
+            return;
+        }
         m_popups->registerWidget(widget);
         return;
     }
     if (PopupHelper::isComboPopupChild(widget)) {
-        if (QWidget *container = PopupHelper::comboPopupContainerFor(widget)) {
+        QWidget *container = PopupHelper::comboPopupContainerFor(widget);
+        if (container && PopupHelper::hasCustomStyleSheet(container)) {
+            m_popups->unregisterWidget(container);
+            m_popups->unregisterWidget(widget);
+            return;
+        }
+        if (container) {
             m_popups->registerWidget(container);
         }
         m_popups->configureComboChild(widget);
@@ -259,17 +305,31 @@ int Style::pixelMetric(PixelMetric metric, const QStyleOption *option, const QWi
     case PM_FocusFrameVMargin:
         return 4;
     case PM_MenuPanelWidth:
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return QProxyStyle::pixelMetric(metric, option, widget);
+        }
         return 0;
     case PM_MenuHMargin:
     case PM_MenuVMargin:
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return QProxyStyle::pixelMetric(metric, option, widget);
+        }
         return 6;
     case PM_ToolTipLabelFrameWidth:
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return QProxyStyle::pixelMetric(metric, option, widget);
+        }
         return 5;
     case PM_DefaultFrameWidth:
-        if (PopupHelper::isComboPopupContainer(widget)) {
+        if (PopupHelper::isComboPopupContainer(widget) && !PopupHelper::hasCustomStyleSheet(widget)) {
             return 6;
         }
+        if (isStyledFusionTextEdit(widget)) {
+            return 5;
+        }
         return QProxyStyle::pixelMetric(metric, option, widget);
+    case PM_ScrollBarExtent:
+        return 12;
     case PM_IndicatorWidth:
     case PM_IndicatorHeight:
     case PM_ExclusiveIndicatorWidth:
@@ -291,10 +351,19 @@ int Style::styleHint(StyleHint hint, const QStyleOption *option, const QWidget *
     case SH_Menu_Mask:
     case SH_ToolTip_Mask:
     case SH_ComboBox_Popup:
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return QProxyStyle::styleHint(hint, option, widget, returnData);
+        }
         return 0;
     case SH_ToolTipLabel_Opacity:
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return QProxyStyle::styleHint(hint, option, widget, returnData);
+        }
         return 255;
     case SH_ComboBox_PopupFrameStyle:
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return QProxyStyle::styleHint(hint, option, widget, returnData);
+        }
         return QFrame::StyledPanel | QFrame::Plain;
     default:
         return QProxyStyle::styleHint(hint, option, widget, returnData);
@@ -309,6 +378,103 @@ QSize Style::sizeFromContents(ContentsType ct, const QStyleOption *opt, const QS
         }
     }
     return QProxyStyle::sizeFromContents(ct, opt, contentsSize, widget);
+}
+
+QRect Style::subControlRect(ComplexControl cc, const QStyleOptionComplex *opt, SubControl sc, const QWidget *widget) const
+{
+    if (cc == CC_ScrollBar) {
+        const auto *sb = qstyleoption_cast<const QStyleOptionSlider *>(opt);
+        if (!sb) {
+            return QProxyStyle::subControlRect(cc, opt, sc, widget);
+        }
+        // Scrollbar arrow buttons are intentionally omitted; return empty arrow rects and span the
+        // full groove/slider/page geometry across sb->rect regardless of breezerc arrow settings.
+        switch (sc) {
+        case SC_ScrollBarAddLine:
+        case SC_ScrollBarSubLine:
+        case SC_ScrollBarFirst:
+        case SC_ScrollBarLast:
+            return QRect();
+        case SC_ScrollBarGroove:
+            return sb->rect;
+        case SC_ScrollBarSlider:
+        case SC_ScrollBarSubPage:
+        case SC_ScrollBarAddPage: {
+            const QRect groove = sb->rect;
+            const bool horizontal = sb->orientation == Qt::Horizontal;
+            const int maxlen = horizontal ? groove.width() : groove.height();
+            if (maxlen <= 0) {
+                return QRect();
+            }
+            const int sliderMin = std::max(1, pixelMetric(PM_ScrollBarSliderMin, sb, widget));
+            const qint64 range = qint64(sb->maximum) - qint64(sb->minimum);
+            int sliderLen = maxlen;
+            if (range > 0) {
+                const qint64 page = std::max<qint64>(1, sb->pageStep);
+                const qint64 computed = (page * qint64(maxlen)) / (range + page);
+                sliderLen = int(std::clamp<qint64>(computed, std::min(sliderMin, maxlen), maxlen));
+            }
+            const int avail = std::max(0, maxlen - sliderLen);
+            const int sliderStart = sliderPositionFromValue64(sb->minimum, sb->maximum, sb->sliderPosition, avail, sb->upsideDown);
+
+            QRect ret;
+            if (sc == SC_ScrollBarSlider) {
+                if (horizontal) {
+                    ret.setRect(groove.x() + sliderStart, groove.y(), sliderLen, groove.height());
+                } else {
+                    ret.setRect(groove.x(), groove.y() + sliderStart, groove.width(), sliderLen);
+                }
+            } else if (sc == SC_ScrollBarSubPage) {
+                if (horizontal) {
+                    if (sb->upsideDown) {
+                        ret.setRect(groove.x() + sliderStart + sliderLen, groove.y(), std::max(0, maxlen - sliderStart - sliderLen), groove.height());
+                    } else {
+                        ret.setRect(groove.x(), groove.y(), sliderStart, groove.height());
+                    }
+                } else {
+                    if (sb->upsideDown) {
+                        ret.setRect(groove.x(), groove.y() + sliderStart + sliderLen, groove.width(), std::max(0, maxlen - sliderStart - sliderLen));
+                    } else {
+                        ret.setRect(groove.x(), groove.y(), groove.width(), sliderStart);
+                    }
+                }
+            } else {
+                if (horizontal) {
+                    if (sb->upsideDown) {
+                        ret.setRect(groove.x(), groove.y(), sliderStart, groove.height());
+                    } else {
+                        ret.setRect(groove.x() + sliderStart + sliderLen, groove.y(), std::max(0, maxlen - sliderStart - sliderLen), groove.height());
+                    }
+                } else {
+                    if (sb->upsideDown) {
+                        ret.setRect(groove.x(), groove.y(), groove.width(), sliderStart);
+                    } else {
+                        ret.setRect(groove.x(), groove.y() + sliderStart + sliderLen, groove.width(), std::max(0, maxlen - sliderStart - sliderLen));
+                    }
+                }
+            }
+            return visualRect(sb->direction, groove, ret);
+        }
+        default:
+            return QRect();
+        }
+    }
+    return QProxyStyle::subControlRect(cc, opt, sc, widget);
+}
+
+QStyle::SubControl Style::hitTestComplexControl(ComplexControl cc, const QStyleOptionComplex *opt, const QPoint &pt, const QWidget *widget) const
+{
+    if (cc == CC_ScrollBar && opt) {
+        // Match QCommonStyle: hit-test scrollbar geometry directly without checking opt->subControls,
+        // because QScrollBar::initStyleOption() sets subControls to SC_None during mouse input.
+        for (const SubControl sc : {SC_ScrollBarSlider, SC_ScrollBarSubPage, SC_ScrollBarAddPage, SC_ScrollBarGroove}) {
+            if (subControlRect(cc, opt, sc, widget).contains(pt)) {
+                return sc;
+            }
+        }
+        return SC_None;
+    }
+    return QProxyStyle::hitTestComplexControl(cc, opt, pt, widget);
 }
 
 void Style::drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const
@@ -392,6 +558,23 @@ void Style::updateFocusFrame(QWidget *target, bool focused)
 bool Style::widgetHasFocusFrame(const QWidget *widget) const
 {
     return widget && m_focusFrame && m_focusFrame->widget() == widget && m_focusFrame->isVisible();
+}
+
+void Style::repaintVisibleWidgets() const
+{
+    if (!qobject_cast<QApplication *>(QCoreApplication::instance())) {
+        return;
+    }
+    const bool isAppStyle = (QApplication::style() == this);
+    const QWidgetList widgets = QApplication::allWidgets();
+    for (QWidget *widget : widgets) {
+        if (!widget || !widget->isVisible()) {
+            continue;
+        }
+        if (isAppStyle || widget->style() == this || (m_focusFrame && widget == m_focusFrame.data())) {
+            widget->update();
+        }
+    }
 }
 
 } // namespace PlasmaFusion

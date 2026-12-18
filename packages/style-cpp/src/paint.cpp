@@ -7,8 +7,6 @@
 #include "animations.h"
 #include "popup.h"
 
-#include <KColorScheme>
-
 #include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAbstractSpinBox>
@@ -20,6 +18,7 @@
 #include <QPaintDevice>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPlainTextEdit>
 #include <QProxyStyle>
 #include <QPushButton>
 #include <QRectF>
@@ -33,9 +32,11 @@
 #include <QStyleOptionSpinBox>
 #include <QStyleOptionTab>
 #include <QStyleOptionTabBarBase>
+#include <QStyleOptionTitleBar>
 #include <QStyleOptionToolButton>
 #include <QStyleOptionViewItem>
 #include <QTabBar>
+#include <QTextEdit>
 #include <QWidget>
 
 #include <algorithm>
@@ -60,12 +61,21 @@ QColor darkenColor(const QColor &c, qreal amount)
     return QColor::fromRgbF(rgb.redF() * factor, rgb.greenF() * factor, rgb.blueF() * factor, rgb.alphaF());
 }
 
-bool schemeMatchesOptionPalette(const QPalette &palette)
+bool schemeMatchesOptionPalette(const QPalette &palette, const SchemeTokens &scheme)
 {
-    const KColorScheme btnScheme(QPalette::Active, KColorScheme::Button);
-    const KColorScheme selScheme(QPalette::Active, KColorScheme::Selection);
-    return btnScheme.background(KColorScheme::NormalBackground).color().rgb() == palette.color(QPalette::Active, QPalette::Button).rgb()
-        && selScheme.background(KColorScheme::NormalBackground).color().rgb() == palette.color(QPalette::Active, QPalette::Highlight).rgb();
+    return scheme.windowActive.background.isValid() && scheme.buttonActive.background.isValid() && scheme.selectionActive.background.isValid()
+        && scheme.windowActive.background.rgb() == palette.color(QPalette::Active, QPalette::Window).rgb()
+        && scheme.buttonActive.background.rgb() == palette.color(QPalette::Active, QPalette::Button).rgb()
+        && scheme.selectionActive.background.rgb() == palette.color(QPalette::Active, QPalette::Highlight).rgb();
+}
+
+const SchemeTokens &resolveSchemeTokens(const StyleConfig *config, SchemeTokens &fallbackStorage)
+{
+    if (config) {
+        return config->schemeTokens();
+    }
+    fallbackStorage = StyleConfig::readSchemeTokens(KSharedConfig::Ptr());
+    return fallbackStorage;
 }
 
 QPainterPath roundedPathSelective(const QRectF &r, qreal radius, bool tl, bool tr, bool br, bool bl)
@@ -377,7 +387,7 @@ void drawButtonPanel(QPainter *painter,
     paintSculptedSurface(painter, rect, radius, topFill, botFill, borderColor, 1.0, rimColor, insetShadow);
 }
 
-void drawLineEditSurface(QPainter *painter, const QRect &rawRect, const QStyleOption *option, const ControlTokens &t, bool fillInterior)
+void drawLineEditSurfaceWithFill(QPainter *painter, const QRect &rawRect, const QStyleOption *option, const ControlTokens &t, const QColor &fillColor)
 {
     if (rawRect.width() < 2 || rawRect.height() < 2) {
         return;
@@ -386,17 +396,24 @@ void drawLineEditSurface(QPainter *painter, const QRect &rawRect, const QStyleOp
     const QRectF rect = QRectF(rawRect).adjusted(0.5, 0.5, -0.5, -0.5);
     const qreal radius = std::min(10.0, std::min(rect.width(), rect.height()) * 0.5);
 
-    if (fillInterior) {
-        painter->save();
-        painter->setRenderHint(QPainter::Antialiasing, true);
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(enabled ? t.baseBg : t.disabledFill);
-        painter->drawRoundedRect(rect, radius, radius);
-        if (enabled && !t.highContrast) {
-            drawTopCrescent(painter, rect, radius, t.dark ? QColor(0, 0, 0, 48) : withAlpha(s_ink, 0.06), 1.0);
-        }
-        painter->restore();
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(fillColor);
+    painter->drawRoundedRect(rect, radius, radius);
+    if (enabled && !t.highContrast) {
+        drawTopCrescent(painter, rect, radius, t.dark ? QColor(0, 0, 0, 48) : withAlpha(s_ink, 0.06), 1.0);
     }
+    painter->restore();
+}
+
+void drawLineEditSurface(QPainter *painter, const QRect &rawRect, const QStyleOption *option, const ControlTokens &t, bool fillInterior)
+{
+    if (!fillInterior) {
+        return;
+    }
+    const bool enabled = option->state.testFlag(QStyle::State_Enabled);
+    drawLineEditSurfaceWithFill(painter, rawRect, option, t, enabled ? t.baseBg : t.disabledFill);
 }
 
 void drawLineEditBorder(QPainter *painter,
@@ -451,12 +468,17 @@ void drawFocusRing(QPainter *painter, const QRectF &strokeRect, qreal radius, co
     painter->restore();
 }
 
+bool isQuickStyleObject(const QStyleOption *option, const QWidget *widget)
+{
+    return widget == nullptr && option != nullptr && option->styleObject != nullptr && option->styleObject->inherits("QQuickItem");
+}
+
 bool canExpandOutsideRect(const QPainter *painter, const QRect &rect, int margin)
 {
-    const QRect expanded = rect.adjusted(-margin, -margin, margin, margin);
+    const QRectF expanded = QRectF(rect).adjusted(-margin, -margin, margin, margin);
     if (painter->hasClipping()) {
         const QRectF clip = painter->clipBoundingRect();
-        if (!clip.contains(QRectF(expanded))) {
+        if (!clip.contains(expanded)) {
             return false;
         }
     }
@@ -466,7 +488,7 @@ bool canExpandOutsideRect(const QPainter *painter, const QRect &rect, int margin
     }
     const qreal dpr = dev->devicePixelRatioF() > 0.0 ? dev->devicePixelRatioF() : 1.0;
     const QRectF deviceRect(0.0, 0.0, dev->width() / dpr, dev->height() / dpr);
-    return deviceRect.contains(QRectF(expanded));
+    return deviceRect.contains(painter->transform().mapRect(expanded));
 }
 
 void drawScrollBarThumb(QPainter *painter,
@@ -645,7 +667,7 @@ void drawChevron(QPainter *painter, const QRectF &box, qreal size, int direction
     painter->restore();
 }
 
-ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig *, const QWidget *widget)
+ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig *config, const QWidget *widget)
 {
     ControlTokens t;
     QPalette pal = option ? option->palette : QPalette();
@@ -676,7 +698,6 @@ ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig
     t.baseBg = validColor(pal.color(QPalette::Active, QPalette::Base), fallbackBase);
     t.buttonBg = validColor(pal.color(QPalette::Active, QPalette::Button), fallbackButton);
     t.text = validColor(pal.color(QPalette::Active, QPalette::WindowText), fallbackText);
-    t.mutedText = validColor(pal.color(QPalette::Inactive, QPalette::WindowText), t.dark ? QColor(163, 171, 194) : QColor(77, 84, 106));
     t.disabledText = validColor(pal.color(QPalette::Disabled, QPalette::ButtonText), t.dark ? QColor(111, 120, 146) : QColor(154, 160, 178));
 
     t.accent = validColor(pal.color(QPalette::Active, QPalette::Highlight), s_defaultSapphire);
@@ -690,11 +711,33 @@ ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig
 
     t.primaryStops = StyleConfig::accentGradientStops(t.accent, t.accentText, 4.5);
 
-    const bool schemeMatches = schemeMatchesOptionPalette(pal);
+    SchemeTokens fallbackScheme;
+    const SchemeTokens &scheme = resolveSchemeTokens(config, fallbackScheme);
+    const bool schemeMatches = schemeMatchesOptionPalette(pal, scheme);
+
+    QColor mutedCandidate;
+    if (schemeMatches && scheme.windowActive.inactiveText.isValid()) {
+        mutedCandidate = scheme.windowActive.inactiveText;
+    } else {
+        const QColor placeholder = pal.color(QPalette::Active, QPalette::PlaceholderText);
+        if (placeholder.isValid() && placeholder.alpha() > 0) {
+            const QColor composited = placeholder.alpha() < 255
+                ? mixColors(t.windowBg, QColor(placeholder.red(), placeholder.green(), placeholder.blue()), placeholder.alphaF())
+                : placeholder;
+            if (composited.rgb() != t.text.rgb()) {
+                mutedCandidate = composited;
+            }
+        }
+        if (!mutedCandidate.isValid()) {
+            mutedCandidate = mixColors(t.windowBg, t.text, t.highContrast ? 0.84 : 0.70);
+        }
+    }
+    mutedCandidate.setAlpha(255);
+    t.mutedText = ensureContrast(mutedCandidate, t.windowBg, 4.5, t.dark);
+
     if (schemeMatches) {
-        const KColorScheme btnScheme(QPalette::Active, KColorScheme::Button);
-        const QColor kFocus = btnScheme.decoration(KColorScheme::FocusColor).color();
-        const QColor kHover = btnScheme.decoration(KColorScheme::HoverColor).color();
+        const QColor kFocus = scheme.buttonActive.focusDecoration;
+        const QColor kHover = scheme.buttonActive.hoverDecoration;
         t.focusColor = kFocus.isValid() ? kFocus : t.accent;
         t.hoverAccent = kHover.isValid() ? kHover : t.accent;
     } else {
@@ -815,12 +858,14 @@ bool drawPrimitiveElement(const QProxyStyle *style,
             drawFocusRing(painter, r, 8.5, t.focusColor, 2.0);
             return true;
         }
-        if (!option->styleObject && canExpandOutsideRect(painter, option->rect, 4)) {
+        const bool isQuick = isQuickStyleObject(option, widget);
+        if ((!option->styleObject || isQuick) && canExpandOutsideRect(painter, option->rect, 4)) {
             const QRectF r = QRectF(option->rect).adjusted(-3.0, -3.0, 3.0, 3.0);
             drawFocusRing(painter, r, 13.0, t.focusColor, 2.0);
         } else {
             const QRectF r = QRectF(option->rect).adjusted(1.0, 1.0, -1.0, -1.0);
-            drawFocusRing(painter, r, 8.0, t.focusColor, 2.0);
+            const qreal radius = (isQuick && std::min(option->rect.width(), option->rect.height()) >= 28) ? 9.0 : 8.0;
+            drawFocusRing(painter, r, radius, t.focusColor, 2.0);
         }
         return true;
     }
@@ -1075,7 +1120,9 @@ bool drawControlElement(const QProxyStyle *style,
         if (btnOpt->state.testFlag(QStyle::State_HasFocus)) {
             QStyleOptionFocusRect focusOpt;
             focusOpt.QStyleOption::operator=(*btnOpt);
-            if (style) {
+            if (isQuickStyleObject(btnOpt, widget)) {
+                focusOpt.rect = btnOpt->rect;
+            } else if (style) {
                 focusOpt.rect = style->subElementRect(QStyle::SE_PushButtonFocusRect, btnOpt, widget);
             }
             drawPrimitiveElement(style, QStyle::PE_FrameFocusRect, &focusOpt, painter, widget, config, transitions, widgetHasFocusFrame);
@@ -1310,6 +1357,9 @@ bool drawControlElement(const QProxyStyle *style,
     }
 
     case QStyle::CE_ShapedFrame: {
+        if (widget && PopupHelper::hasCustomStyleSheet(widget)) {
+            return false;
+        }
         if (widget && widget->inherits("QTipLabel")) {
             return true;
         }
@@ -1329,6 +1379,18 @@ bool drawControlElement(const QProxyStyle *style,
         }
         if (PopupHelper::isComboPopupChild(widget)) {
             return true;
+        }
+        if (qobject_cast<const QTextEdit *>(widget) != nullptr || qobject_cast<const QPlainTextEdit *>(widget) != nullptr) {
+            const auto *frameOpt = qstyleoption_cast<const QStyleOptionFrame *>(option);
+            if (frameOpt && frameOpt->frameShape == QFrame::StyledPanel) {
+                const ControlTokens t = resolveControlTokens(option, config, widget);
+                const bool enabled = option->state.testFlag(QStyle::State_Enabled);
+                const QColor disabledBase = option->palette.color(QPalette::Disabled, QPalette::Base);
+                const QColor fillColor = enabled ? t.baseBg : (disabledBase.isValid() ? disabledBase : t.disabledFill);
+                drawLineEditSurfaceWithFill(painter, option->rect, option, t, fillColor);
+                drawLineEditBorder(painter, option->rect, option, widget, t, transitions);
+                return true;
+            }
         }
         return false;
     }
@@ -1594,6 +1656,130 @@ bool drawComplexControlElement(const QProxyStyle *style,
             painter->drawEllipse(knob);
             painter->restore();
         }
+        return true;
+    }
+
+    case QStyle::CC_TitleBar: {
+        const auto *tbOpt = qstyleoption_cast<const QStyleOptionTitleBar *>(option);
+        if (!tbOpt || !style) {
+            return false;
+        }
+        const bool active =
+            (tbOpt->titleBarState & QStyle::State_Active) != 0 || (tbOpt->titleBarState & Qt::WindowActive) != 0 || tbOpt->state.testFlag(QStyle::State_Active);
+        const ControlTokens t = resolveControlTokens(option, config, widget);
+        SchemeTokens fallbackScheme;
+        const SchemeTokens &scheme = resolveSchemeTokens(config, fallbackScheme);
+        const bool schemeMatches = schemeMatchesOptionPalette(tbOpt->palette, scheme);
+
+        QColor headerBg;
+        QColor headerFg;
+        if (schemeMatches && scheme.hasHeaderSet) {
+            const ColorSetTokens &hdr = active ? scheme.headerActive : scheme.headerInactive;
+            headerBg = hdr.background;
+            headerFg = hdr.foreground;
+        }
+        if (!headerBg.isValid()) {
+            const QPalette::ColorGroup cg = active ? QPalette::Active : QPalette::Inactive;
+            const QColor winBg = tbOpt->palette.color(cg, QPalette::Window).isValid() ? tbOpt->palette.color(cg, QPalette::Window) : t.windowBg;
+            const QColor btnBg = tbOpt->palette.color(cg, QPalette::Button).isValid() ? tbOpt->palette.color(cg, QPalette::Button) : t.buttonBg;
+            headerBg = active ? mixColors(winBg, btnBg, 0.65) : (t.highContrast ? winBg : mixColors(winBg, btnBg, 0.30));
+        }
+        headerBg.setAlpha(255);
+        if (!headerFg.isValid()) {
+            const bool preferLighter = StyleConfig::relativeLuminance(headerBg) < 0.18;
+            headerFg = ensureContrast(active ? t.text : t.mutedText, headerBg, 4.5, preferLighter);
+        }
+        headerFg.setAlpha(255);
+
+        painter->save();
+        painter->fillRect(tbOpt->rect, headerBg);
+        if (widget && tbOpt->rect.height() >= 4) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(t.border);
+            painter->drawRect(QRectF(tbOpt->rect.left(), tbOpt->rect.bottom(), tbOpt->rect.width(), 1.0));
+        }
+
+        const bool enabled = tbOpt->state.testFlag(QStyle::State_Enabled);
+        if (tbOpt->subControls.testFlag(QStyle::SC_TitleBarSysMenu) && (tbOpt->titleBarFlags & Qt::WindowSystemMenuHint) && !tbOpt->icon.isNull()) {
+            const QRect iconRect = style->subControlRect(QStyle::CC_TitleBar, tbOpt, QStyle::SC_TitleBarSysMenu, widget);
+            if (!iconRect.isEmpty()) {
+                const int extent = std::max(8, std::min(iconRect.width(), iconRect.height()) - 2);
+                const QIcon::Mode mode = !enabled ? QIcon::Disabled : (active ? QIcon::Active : QIcon::Normal);
+                const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
+                const QPixmap pix = tbOpt->icon.pixmap(QSize(extent, extent), dpr, mode);
+                const QSize logical = pix.deviceIndependentSize().toSize();
+                painter->drawPixmap(iconRect.center().x() - logical.width() / 2, iconRect.center().y() - logical.height() / 2, pix);
+            }
+        }
+
+        if (tbOpt->subControls.testFlag(QStyle::SC_TitleBarLabel) && !tbOpt->text.isEmpty()) {
+            QRect labelRect = style->subControlRect(QStyle::CC_TitleBar, tbOpt, QStyle::SC_TitleBarLabel, widget);
+            if (labelRect.isEmpty()) {
+                labelRect = tbOpt->rect.adjusted(6, 0, -6, 0);
+            }
+            const QString elided = tbOpt->fontMetrics.elidedText(tbOpt->text, Qt::ElideRight, std::max(0, labelRect.width()));
+            painter->setPen(enabled ? headerFg : t.disabledText);
+            const Qt::Alignment align = Qt::AlignVCenter | (tbOpt->direction == Qt::RightToLeft ? Qt::AlignRight : Qt::AlignLeft);
+            painter->drawText(labelRect, int(align | Qt::TextSingleLine), elided);
+        }
+
+        if (tbOpt->titleBarFlags != Qt::WindowFlags()) {
+            const bool minimized = (tbOpt->titleBarState & Qt::WindowMinimized) != 0;
+            const bool maximized = (tbOpt->titleBarState & Qt::WindowMaximized) != 0;
+            struct TitleButtonSpec {
+                QStyle::SubControl subControl;
+                QStyle::StandardPixmap pixmap;
+                bool visible;
+            };
+            const TitleButtonSpec buttons[] = {
+                {QStyle::SC_TitleBarCloseButton,
+                 QStyle::SP_TitleBarCloseButton,
+                 (tbOpt->titleBarFlags & (Qt::WindowSystemMenuHint | Qt::WindowCloseButtonHint)) != 0},
+                {QStyle::SC_TitleBarMaxButton, QStyle::SP_TitleBarMaxButton, !maximized && (tbOpt->titleBarFlags & Qt::WindowMaximizeButtonHint) != 0},
+                {QStyle::SC_TitleBarMinButton, QStyle::SP_TitleBarMinButton, !minimized && (tbOpt->titleBarFlags & Qt::WindowMinimizeButtonHint) != 0},
+                {QStyle::SC_TitleBarNormalButton, QStyle::SP_TitleBarNormalButton, minimized || maximized},
+                {QStyle::SC_TitleBarShadeButton, QStyle::SP_TitleBarShadeButton, !minimized && (tbOpt->titleBarFlags & Qt::WindowShadeButtonHint) != 0},
+                {QStyle::SC_TitleBarUnshadeButton, QStyle::SP_TitleBarUnshadeButton, minimized && (tbOpt->titleBarFlags & Qt::WindowShadeButtonHint) != 0},
+                {QStyle::SC_TitleBarContextHelpButton, QStyle::SP_TitleBarContextHelpButton, (tbOpt->titleBarFlags & Qt::WindowContextHelpButtonHint) != 0},
+            };
+
+            QStyleOptionTitleBar iconOpt(*tbOpt);
+            iconOpt.palette.setColor(QPalette::All, QPalette::WindowText, enabled ? headerFg : t.disabledText);
+            iconOpt.palette.setColor(QPalette::All, QPalette::ButtonText, enabled ? headerFg : t.disabledText);
+            const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
+
+            for (const TitleButtonSpec &btn : buttons) {
+                if (!btn.visible || !tbOpt->subControls.testFlag(btn.subControl)) {
+                    continue;
+                }
+                const QRect btnRect = style->subControlRect(QStyle::CC_TitleBar, tbOpt, btn.subControl, widget);
+                if (btnRect.isEmpty()) {
+                    continue;
+                }
+                const bool hot = enabled && tbOpt->activeSubControls.testFlag(btn.subControl);
+                const bool sunken = hot && tbOpt->state.testFlag(QStyle::State_Sunken);
+                const bool hovered = hot && tbOpt->state.testFlag(QStyle::State_MouseOver);
+                if (sunken || hovered) {
+                    painter->save();
+                    painter->setRenderHint(QPainter::Antialiasing, true);
+                    const qreal side = std::min(btnRect.width(), btnRect.height());
+                    const QRectF circle(QRectF(btnRect).center().x() - side * 0.5, QRectF(btnRect).center().y() - side * 0.5, side, side);
+                    painter->setPen(Qt::NoPen);
+                    painter->setBrush(t.dark ? withAlpha(Qt::white, sunken ? 0.18 : 0.10) : withAlpha(s_ink, sunken ? 0.14 : 0.08));
+                    painter->drawEllipse(circle);
+                    painter->restore();
+                }
+                const QIcon icon = style->standardIcon(btn.pixmap, &iconOpt, widget);
+                if (!icon.isNull()) {
+                    const int extent = std::max(8, std::min(btnRect.width(), btnRect.height()) - 4);
+                    const QPixmap pix = icon.pixmap(QSize(extent, extent), dpr, enabled ? QIcon::Normal : QIcon::Disabled);
+                    const QSize logical = pix.deviceIndependentSize().toSize();
+                    painter->drawPixmap(btnRect.center().x() - logical.width() / 2, btnRect.center().y() - logical.height() / 2, pix);
+                }
+            }
+        }
+
+        painter->restore();
         return true;
     }
 

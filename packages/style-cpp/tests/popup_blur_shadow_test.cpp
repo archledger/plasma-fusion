@@ -32,6 +32,7 @@
 #include <QPalette>
 #include <QPixmap>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSplitter>
 #include <QStyle>
@@ -148,6 +149,9 @@ private Q_SLOTS:
     void testMenuColumnAlignmentLongLabelAndShortcut();
     void testHiddenPopupDoesNotCreateShadowDuringGlassChange();
     void testCustomToolTipFrameAndWidgetHandling();
+    void testNullWidgetAndNonTranslucentPopupsStayOpaque();
+    void testQssStyledPopupsBypassPopupHelper();
+    void testMenuSectionAndShortcutMutedText();
     void testRuntimeStyleSwitchRestoresPopupAndViewportState();
 };
 
@@ -982,6 +986,476 @@ void PopupBlurShadowTest::testCustomToolTipFrameAndWidgetHandling()
     QVERIFY(!plainTip.testAttribute(Qt::WA_TranslucentBackground));
     QCOMPARE(plainTip.grab().toImage().pixelColor(80, 24).alpha(), 255);
     plainTip.hide();
+}
+
+void PopupBlurShadowTest::testNullWidgetAndNonTranslucentPopupsStayOpaque()
+{
+    setGlassConfig(QString());
+    auto *pfStyle = qobject_cast<PlasmaFusion::Style *>(QApplication::style());
+    QVERIFY(pfStyle != nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(pfStyle->property("glassTier").toInt(), int(PlasmaFusion::StyleConfig::GlassTier::Full), 3000);
+
+    const char *files[] = {"PlasmaFusionDark.colors", "PlasmaFusionLight.colors"};
+    for (const char *file : files) {
+        const QPalette pal = loadSchemePalette(QString::fromLatin1(file));
+        QStyleOption opt;
+        opt.palette = pal;
+
+        // widget == nullptr (Chrome libqt6_shim.so, LibreOffice kf6/qt6, QQC2): must stay opaque 1.0
+        // with blur disabled even when Glass=Full.
+        const PlasmaFusion::PopupTokens nullMenuTokens = PlasmaFusion::PopupHelper::resolveTokens(&opt, nullptr, pfStyle->config(), false);
+        QVERIFY2(nullMenuTokens.solid, file);
+        QVERIFY2(!nullMenuTokens.shouldBlur, file);
+        QCOMPARE(nullMenuTokens.background.alpha(), 255);
+
+        const PlasmaFusion::PopupTokens nullTipTokens = PlasmaFusion::PopupHelper::resolveTokens(&opt, nullptr, pfStyle->config(), true);
+        QVERIFY2(nullTipTokens.solid, file);
+        QVERIFY2(!nullTipTokens.shouldBlur, file);
+        QCOMPARE(nullTipTokens.background.alpha(), 255);
+
+        // Painted PE_PanelMenu and PE_PanelTipLabel with widget == nullptr must have alpha == 255 inside.
+        QImage menuImg(120, 48, QImage::Format_ARGB32_Premultiplied);
+        menuImg.fill(Qt::transparent);
+        {
+            QPainter p(&menuImg);
+            QStyleOptionFrame panelOpt;
+            panelOpt.palette = pal;
+            panelOpt.rect = QRect(0, 0, 120, 48);
+            pfStyle->drawPrimitive(QStyle::PE_PanelMenu, &panelOpt, &p, nullptr);
+        }
+        QCOMPARE(menuImg.pixelColor(60, 24).alpha(), 255);
+
+        QImage tipImg(120, 36, QImage::Format_ARGB32_Premultiplied);
+        tipImg.fill(Qt::transparent);
+        {
+            QPainter p(&tipImg);
+            QStyleOptionFrame tipOpt;
+            tipOpt.palette = pal;
+            tipOpt.rect = QRect(0, 0, 120, 36);
+            pfStyle->drawPrimitive(QStyle::PE_PanelTipLabel, &tipOpt, &p, nullptr);
+        }
+        QCOMPARE(tipImg.pixelColor(60, 18).alpha(), 255);
+
+        // Non-translucent QWidget (WA_TranslucentBackground == false) must also resolve opaque.
+        QWidget opaqueWidget;
+        opaqueWidget.setPalette(pal);
+        QVERIFY(!opaqueWidget.testAttribute(Qt::WA_TranslucentBackground));
+        const PlasmaFusion::PopupTokens opaqueTokens = PlasmaFusion::PopupHelper::resolveTokens(&opt, &opaqueWidget, pfStyle->config(), false);
+        QVERIFY(opaqueTokens.solid);
+        QVERIFY(!opaqueTokens.shouldBlur);
+        QCOMPARE(opaqueTokens.background.alpha(), 255);
+    }
+}
+
+void PopupBlurShadowTest::testQssStyledPopupsBypassPopupHelper()
+{
+    setGlassConfig(QString());
+    auto *pfStyle = qobject_cast<PlasmaFusion::Style *>(QApplication::style());
+    QVERIFY(pfStyle != nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(pfStyle->property("glassTier").toInt(), int(PlasmaFusion::StyleConfig::GlassTier::Full), 3000);
+    const QPalette darkPal = loadSchemePalette(QStringLiteral("PlasmaFusionDark.colors"));
+
+    // 1. Widget-level QSS on QMenu must keep PopupHelper off (no WA_TranslucentBackground, blur, or KWindowShadow).
+    {
+        QMenu qssMenu;
+        qssMenu.setPalette(darkPal);
+        qssMenu.setStyleSheet(QStringLiteral("QMenu { background-color: #262626; border: 1px solid #444; border-radius: 4px; }"));
+        qssMenu.addAction(QStringLiteral("Scene 1"));
+        qssMenu.addAction(QStringLiteral("Scene 2"));
+        qssMenu.popup(QPoint(50, 50));
+        QApplication::processEvents();
+
+        QVERIFY(!pfStyle->popups()->isRegistered(&qssMenu));
+        QVERIFY(!qssMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(!pfStyle->popups()->isBlurEnabled(&qssMenu));
+        QVERIFY(pfStyle->popups()->shadowFor(&qssMenu) == nullptr);
+        if (QWindow *win = qssMenu.windowHandle()) {
+            QCOMPARE(win->findChildren<KWindowShadow *>().size(), 0);
+        }
+        qssMenu.hide();
+    }
+
+    // 2. Widget-level QSS on QComboBox must leave container and viewport completely untouched.
+    {
+        QComboBox qssCombo;
+        qssCombo.setPalette(darkPal);
+        qssCombo.setStyleSheet(QStringLiteral("QComboBox { background-color: #262626; } QComboBox QAbstractItemView { background-color: #202020; }"));
+        qssCombo.addItem(QStringLiteral("NVENC"));
+        qssCombo.addItem(QStringLiteral("x264"));
+        qssCombo.resize(180, 36);
+        qssCombo.show();
+        qssCombo.showPopup();
+        QApplication::processEvents();
+
+        QAbstractItemView *view = qssCombo.view();
+        QVERIFY(view != nullptr);
+        QWidget *container = view->window();
+        QVERIFY(container != nullptr);
+        QVERIFY(!pfStyle->popups()->isRegistered(container));
+        QVERIFY(!pfStyle->popups()->hasSavedState(container));
+        QVERIFY(!container->testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(!pfStyle->popups()->isBlurEnabled(container));
+        QVERIFY(pfStyle->popups()->shadowFor(container) == nullptr);
+        QVERIFY(view->viewport() != nullptr);
+        QVERIFY(!pfStyle->popups()->hasSavedState(view));
+        QVERIFY(!pfStyle->popups()->hasSavedState(view->viewport()));
+        QVERIFY(!view->viewport()->testAttribute(Qt::WA_NoSystemBackground));
+        QCOMPARE(view->viewport()->palette().color(QPalette::Base).alpha(), 255);
+        QCOMPARE(view->viewport()->palette().color(QPalette::Window).alpha(), 255);
+        QCOMPARE(container->grab().toImage().pixelColor(0, 0).alpha(), 255);
+        if (QWindow *win = container->windowHandle()) {
+            QCOMPARE(win->findChildren<KWindowShadow *>().size(), 0);
+        }
+        qssCombo.hidePopup();
+        qssCombo.hide();
+    }
+
+    // 3. Application-wide QSS (like OBS Studio Yami / themed qBittorrent / KeePassXC) targeting
+    // QWidget/QMenu/QComboBox must protect popups, while unrelated qApp QSS (e.g. QStatusBar)
+    // must keep normal KDE popup translucency/blur/shadow intact.
+    {
+        const auto resetAppSheet = qScopeGuard([]() {
+            qApp->setStyleSheet(QString());
+            QApplication::processEvents();
+        });
+        qApp->setStyleSheet(QStringLiteral("QWidget { color: #eee; } QMenu { background: #1e1e1e; } QComboBox { background: #1e1e1e; }"));
+        QApplication::processEvents();
+
+        QMenu appQssMenu;
+        appQssMenu.setPalette(darkPal);
+        appQssMenu.addAction(QStringLiteral("Settings"));
+        appQssMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&appQssMenu));
+        QVERIFY(!appQssMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&appQssMenu) == nullptr);
+        appQssMenu.hide();
+
+        QComboBox appQssCombo;
+        appQssCombo.setPalette(darkPal);
+        appQssCombo.addItem(QStringLiteral("One"));
+        appQssCombo.addItem(QStringLiteral("Two"));
+        appQssCombo.show();
+        appQssCombo.showPopup();
+        QApplication::processEvents();
+        QWidget *appComboContainer = appQssCombo.view()->window();
+        QVERIFY(!pfStyle->popups()->isRegistered(appComboContainer));
+        QVERIFY(!pfStyle->popups()->hasSavedState(appComboContainer));
+        QVERIFY(!pfStyle->popups()->hasSavedState(appQssCombo.view()->viewport()));
+        QVERIFY(!appComboContainer->testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(appQssCombo.view()->viewport()->autoFillBackground());
+        QCOMPARE(appQssCombo.view()->viewport()->palette().color(QPalette::Base).alpha(), 255);
+        appQssCombo.hidePopup();
+        appQssCombo.hide();
+
+        // Unrelated app stylesheet (QStatusBar only) must NOT disable Plasma Fusion popups.
+        qApp->setStyleSheet(QStringLiteral("/* QMenu comment must be ignored */ QStatusBar::item { border: 0px; }"));
+        QApplication::processEvents();
+
+        QMenu normalMenu;
+        normalMenu.setPalette(darkPal);
+        normalMenu.addAction(QStringLiteral("Open"));
+        normalMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&normalMenu));
+        QVERIFY(normalMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&normalMenu) != nullptr);
+        normalMenu.hide();
+
+        // Object-name-qualified QSS (QMenu#special / QComboBox#special) must bypass only matching widgets
+        // while keeping unrelated popups managed by PopupHelper.
+        qApp->setStyleSheet(
+            QStringLiteral("QMenu#special { background: red; } QMenu#special::item { color: white; } "
+                           "QPushButton#normal { color: blue; } QComboBox#specialCombo { background: red; }"));
+        QApplication::processEvents();
+
+        QMenu specialMenu;
+        specialMenu.setObjectName(QStringLiteral("special"));
+        specialMenu.setPalette(darkPal);
+        specialMenu.addAction(QStringLiteral("Custom"));
+        specialMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&specialMenu));
+        QVERIFY(!specialMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&specialMenu) == nullptr);
+        specialMenu.hide();
+
+        QMenu unaffectedMenu;
+        unaffectedMenu.setObjectName(QStringLiteral("normal"));
+        unaffectedMenu.setPalette(darkPal);
+        unaffectedMenu.addAction(QStringLiteral("Standard"));
+        unaffectedMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&unaffectedMenu));
+        QVERIFY(unaffectedMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&unaffectedMenu) != nullptr);
+        unaffectedMenu.hide();
+
+        QComboBox specialCombo;
+        specialCombo.setObjectName(QStringLiteral("specialCombo"));
+        specialCombo.setPalette(darkPal);
+        specialCombo.addItem(QStringLiteral("A"));
+        specialCombo.show();
+        specialCombo.showPopup();
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(specialCombo.view()->window()));
+        specialCombo.hidePopup();
+        specialCombo.hide();
+
+        QComboBox unaffectedCombo;
+        unaffectedCombo.setObjectName(QStringLiteral("normalCombo"));
+        unaffectedCombo.setPalette(darkPal);
+        unaffectedCombo.addItem(QStringLiteral("A"));
+        unaffectedCombo.show();
+        unaffectedCombo.showPopup();
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(unaffectedCombo.view()->window()));
+        unaffectedCombo.hidePopup();
+        unaffectedCombo.hide();
+
+        // Attribute-qualified QSS (QMenu[customPopup="true"], ~=, |=, and QComboBox[customCombo="true"])
+        // must bypass only widgets whose properties satisfy every attribute restriction.
+        qApp->setStyleSheet(
+            QStringLiteral("QMenu[customPopup=\"true\"] { background: red; } "
+                           "QMenu[tags~=\"themed\"] { background: red; } "
+                           "QMenu[regionTag|=\"en\"] { background: red; } "
+                           "QComboBox[customCombo=\"true\"] { background: red; }"));
+        QApplication::processEvents();
+
+        QMenu matchingAttrMenu;
+        matchingAttrMenu.setProperty("customPopup", true);
+        matchingAttrMenu.setPalette(darkPal);
+        matchingAttrMenu.addAction(QStringLiteral("Matched"));
+        matchingAttrMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&matchingAttrMenu));
+        QVERIFY(!matchingAttrMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&matchingAttrMenu) == nullptr);
+        matchingAttrMenu.hide();
+
+        QMenu matchingWordAttrMenu;
+        matchingWordAttrMenu.setProperty("tags", QStringLiteral("compact themed"));
+        matchingWordAttrMenu.setPalette(darkPal);
+        matchingWordAttrMenu.addAction(QStringLiteral("Tagged"));
+        matchingWordAttrMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&matchingWordAttrMenu));
+        matchingWordAttrMenu.hide();
+
+        QMenu matchingDashAttrMenu;
+        matchingDashAttrMenu.setProperty("regionTag", QStringLiteral("en-US"));
+        matchingDashAttrMenu.setPalette(darkPal);
+        matchingDashAttrMenu.addAction(QStringLiteral("Locale"));
+        matchingDashAttrMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&matchingDashAttrMenu));
+        matchingDashAttrMenu.hide();
+
+        QMenu unaffectedAttrMenu;
+        unaffectedAttrMenu.setPalette(darkPal);
+        unaffectedAttrMenu.addAction(QStringLiteral("Default"));
+        unaffectedAttrMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&unaffectedAttrMenu));
+        QVERIFY(unaffectedAttrMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&unaffectedAttrMenu) != nullptr);
+        unaffectedAttrMenu.hide();
+
+        QMenu falseAttrMenu;
+        falseAttrMenu.setProperty("customPopup", false);
+        falseAttrMenu.setProperty("tags", QStringLiteral("compact plain"));
+        falseAttrMenu.setProperty("regionTag", QStringLiteral("fr-FR"));
+        falseAttrMenu.setPalette(darkPal);
+        falseAttrMenu.addAction(QStringLiteral("FalseProp"));
+        falseAttrMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&falseAttrMenu));
+        QVERIFY(falseAttrMenu.testAttribute(Qt::WA_TranslucentBackground));
+        falseAttrMenu.hide();
+
+        QComboBox matchingAttrCombo;
+        matchingAttrCombo.setProperty("customCombo", true);
+        matchingAttrCombo.setPalette(darkPal);
+        matchingAttrCombo.addItem(QStringLiteral("A"));
+        matchingAttrCombo.show();
+        matchingAttrCombo.showPopup();
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(matchingAttrCombo.view()->window()));
+        matchingAttrCombo.hidePopup();
+        matchingAttrCombo.hide();
+
+        QComboBox unaffectedAttrCombo;
+        unaffectedAttrCombo.setPalette(darkPal);
+        unaffectedAttrCombo.addItem(QStringLiteral("A"));
+        unaffectedAttrCombo.show();
+        unaffectedAttrCombo.showPopup();
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(unaffectedAttrCombo.view()->window()));
+        unaffectedAttrCombo.hidePopup();
+        unaffectedAttrCombo.hide();
+
+        // Ancestor/parent combinators (descendant whitespace and direct child '>') must match
+        // the popup's parent hierarchy before bypassing PopupHelper.
+        qApp->setStyleSheet(
+            QStringLiteral("QWidget#specialHost QMenu { background: red; } "
+                           "QWidget#directHost > QMenu { background: red; }"));
+        QApplication::processEvents();
+
+        QWidget specialHost;
+        specialHost.setObjectName(QStringLiteral("specialHost"));
+        QWidget specialChild(&specialHost);
+        QMenu hostedMenu(&specialChild);
+        hostedMenu.setPalette(darkPal);
+        hostedMenu.addAction(QStringLiteral("Hosted"));
+        hostedMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&hostedMenu));
+        QVERIFY(!hostedMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&hostedMenu) == nullptr);
+        hostedMenu.hide();
+
+        QWidget directHost;
+        directHost.setObjectName(QStringLiteral("directHost"));
+        QMenu directMenu(&directHost);
+        directMenu.setPalette(darkPal);
+        directMenu.addAction(QStringLiteral("Direct"));
+        directMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&directMenu));
+        directMenu.hide();
+
+        QWidget directWrapper(&directHost);
+        QMenu grandchildMenu(&directWrapper);
+        grandchildMenu.setPalette(darkPal);
+        grandchildMenu.addAction(QStringLiteral("Grandchild"));
+        grandchildMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&grandchildMenu));
+        QVERIFY(grandchildMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&grandchildMenu) != nullptr);
+        grandchildMenu.hide();
+
+        QWidget otherHost;
+        otherHost.setObjectName(QStringLiteral("otherHost"));
+        QMenu outsideMenu(&otherHost);
+        outsideMenu.setPalette(darkPal);
+        outsideMenu.addAction(QStringLiteral("Outside"));
+        outsideMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&outsideMenu));
+        QVERIFY(outsideMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&outsideMenu) != nullptr);
+        outsideMenu.hide();
+
+        QMenu unparentedMenu;
+        unparentedMenu.setPalette(darkPal);
+        unparentedMenu.addAction(QStringLiteral("Unparented"));
+        unparentedMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&unparentedMenu));
+        QVERIFY(unparentedMenu.testAttribute(Qt::WA_TranslucentBackground));
+        unparentedMenu.hide();
+
+        qApp->setStyleSheet(QString());
+        QApplication::processEvents();
+    }
+
+    // 4. Applying QSS at runtime to an already-registered QMenu must cleanly unregister and restore it.
+    {
+        QMenu runtimeQssMenu;
+        runtimeQssMenu.setPalette(darkPal);
+        runtimeQssMenu.addAction(QStringLiteral("Runtime QSS"));
+        runtimeQssMenu.popup(QPoint(70, 70));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&runtimeQssMenu));
+        QVERIFY(runtimeQssMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&runtimeQssMenu) != nullptr);
+
+        runtimeQssMenu.setStyleSheet(QStringLiteral("QMenu { background-color: #262626; }"));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&runtimeQssMenu));
+        QVERIFY(!runtimeQssMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&runtimeQssMenu) == nullptr);
+        runtimeQssMenu.hide();
+    }
+}
+
+void PopupBlurShadowTest::testMenuSectionAndShortcutMutedText()
+{
+    setGlassConfig(QStringLiteral("Solid"));
+    auto *pfStyle = qobject_cast<PlasmaFusion::Style *>(QApplication::style());
+    QVERIFY(pfStyle != nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(pfStyle->property("glassTier").toInt(), int(PlasmaFusion::StyleConfig::GlassTier::Solid), 3000);
+
+    const struct Case {
+        const char *file;
+        bool dark;
+    } cases[] = {
+        {"PlasmaFusionDark.colors", true},
+        {"PlasmaFusionLight.colors", false},
+    };
+
+    auto peakTextLuminance = [](const QImage &img, const QRect &rect, bool dark) {
+        int extreme = dark ? 0 : 255;
+        const QRect clipped = rect.intersected(img.rect());
+        for (int y = clipped.top(); y <= clipped.bottom(); ++y) {
+            for (int x = clipped.left(); x <= clipped.right(); ++x) {
+                const int lum = qGray(img.pixelColor(x, y).rgb());
+                extreme = dark ? std::max(extreme, lum) : std::min(extreme, lum);
+            }
+        }
+        return extreme;
+    };
+
+    for (const auto &c : cases) {
+        const QPalette pal = loadSchemePalette(QString::fromLatin1(c.file));
+        QStyleOption opt;
+        opt.palette = pal;
+        const PlasmaFusion::PopupTokens pt = PlasmaFusion::PopupHelper::resolveTokens(&opt, nullptr, pfStyle->config(), false);
+        QVERIFY2(pt.mutedText != pt.text, c.file);
+        QVERIFY2(PlasmaFusion::StyleConfig::contrastRatio(pt.mutedText, pt.opaqueBg) >= 4.5, c.file);
+
+        // Render menu section header and unselected item with shortcut on opaque menu bg.
+        QImage secImg(220, 32, QImage::Format_ARGB32_Premultiplied);
+        secImg.fill(pt.opaqueBg);
+        {
+            QPainter p(&secImg);
+            QStyleOptionMenuItem secOpt;
+            secOpt.palette = pal;
+            secOpt.rect = QRect(0, 0, 220, 32);
+            secOpt.state = QStyle::State_Enabled;
+            secOpt.menuItemType = QStyleOptionMenuItem::Separator;
+            secOpt.text = QStringLiteral("MMMMMM");
+            pfStyle->drawControl(QStyle::CE_MenuItem, &secOpt, &p, nullptr);
+        }
+
+        QImage itemImg(260, 32, QImage::Format_ARGB32_Premultiplied);
+        itemImg.fill(pt.opaqueBg);
+        {
+            QPainter p(&itemImg);
+            QStyleOptionMenuItem itemOpt;
+            itemOpt.palette = pal;
+            itemOpt.rect = QRect(0, 0, 260, 32);
+            itemOpt.state = QStyle::State_Enabled;
+            itemOpt.menuItemType = QStyleOptionMenuItem::Normal;
+            itemOpt.text = QStringLiteral("MMMM\tMMMM");
+            pfStyle->drawControl(QStyle::CE_MenuItem, &itemOpt, &p, nullptr);
+        }
+
+        const int labelPeak = peakTextLuminance(itemImg, QRect(0, 0, 110, 32), c.dark);
+        const int shortcutPeak = peakTextLuminance(itemImg, QRect(140, 0, 110, 32), c.dark);
+        const int sectionPeak = peakTextLuminance(secImg, QRect(0, 0, 140, 32), c.dark);
+        if (c.dark) {
+            QVERIFY2(shortcutPeak < labelPeak - 15, qPrintable(QStringLiteral("%1: label=%2 sc=%3").arg(c.file).arg(labelPeak).arg(shortcutPeak)));
+            QVERIFY2(sectionPeak < labelPeak - 15, qPrintable(QStringLiteral("%1: label=%2 sec=%3").arg(c.file).arg(labelPeak).arg(sectionPeak)));
+        } else {
+            QVERIFY2(shortcutPeak > labelPeak + 15, qPrintable(QStringLiteral("%1: label=%2 sc=%3").arg(c.file).arg(labelPeak).arg(shortcutPeak)));
+            QVERIFY2(sectionPeak > labelPeak + 15, qPrintable(QStringLiteral("%1: label=%2 sec=%3").arg(c.file).arg(labelPeak).arg(sectionPeak)));
+        }
+    }
+
+    setGlassConfig(QString());
+    QTRY_COMPARE_WITH_TIMEOUT(pfStyle->property("glassTier").toInt(), int(PlasmaFusion::StyleConfig::GlassTier::Full), 3000);
 }
 
 void PopupBlurShadowTest::testRuntimeStyleSwitchRestoresPopupAndViewportState()
