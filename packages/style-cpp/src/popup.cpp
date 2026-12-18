@@ -169,16 +169,12 @@ QString stripStyleSheetComments(const QString &css)
     return out;
 }
 
-bool selectorTokenMatchesPopup(QStringView token, const QWidget *popup)
+bool selectorTypeMatchesPopup(QStringView token, const QWidget *popup)
 {
     if (token.isEmpty()) {
         return false;
     }
     if (token == QLatin1String("*") || token == QLatin1String("QWidget")) {
-        return true;
-    }
-    const QString objName = popup->objectName();
-    if (!objName.isEmpty() && token.startsWith(QLatin1Char('#')) && token.mid(1) == objName) {
         return true;
     }
     if (isPopupMenu(popup)) {
@@ -195,6 +191,163 @@ bool selectorTokenMatchesPopup(QStringView token, const QWidget *popup)
     return false;
 }
 
+bool selectorIdMatchesPopup(QStringView id, QStringView typeToken, const QWidget *popup)
+{
+    if (id.isEmpty() || !popup) {
+        return false;
+    }
+    const QString objName = popup->objectName();
+    if (!objName.isEmpty() && objName == id) {
+        return true;
+    }
+    if (PopupHelper::isComboPopupContainer(popup) && (typeToken.isEmpty() || typeToken == QLatin1String("QComboBox"))) {
+        if (const auto *combo = qobject_cast<const QComboBox *>(popup->parentWidget())) {
+            const QString comboName = combo->objectName();
+            if (!comboName.isEmpty() && comboName == id) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool isSelectorIdentChar(QChar ch)
+{
+    return ch.isLetterOrNumber() || ch == QLatin1Char('_') || ch == QLatin1Char('-');
+}
+
+bool selectorMatchesPopup(QStringView rawSelector, const QWidget *popup)
+{
+    const QStringView selector = rawSelector.trimmed();
+    if (selector.isEmpty()) {
+        return false;
+    }
+
+    // Isolate the rightmost compound selector (after any descendant/child/sibling combinator
+    // outside quotes, attribute brackets, or pseudo-class parentheses).
+    bool inSingle = false;
+    bool inDouble = false;
+    int bracketDepth = 0;
+    int parenDepth = 0;
+    qsizetype compoundStart = 0;
+    const qsizetype n = selector.size();
+    for (qsizetype i = 0; i < n; ++i) {
+        const QChar ch = selector.at(i);
+        if (!inDouble && ch == QLatin1Char('\'') && (i == 0 || selector.at(i - 1) != QLatin1Char('\\'))) {
+            inSingle = !inSingle;
+            continue;
+        }
+        if (!inSingle && ch == QLatin1Char('"') && (i == 0 || selector.at(i - 1) != QLatin1Char('\\'))) {
+            inDouble = !inDouble;
+            continue;
+        }
+        if (inSingle || inDouble) {
+            continue;
+        }
+        if (ch == QLatin1Char('[')) {
+            ++bracketDepth;
+            continue;
+        }
+        if (ch == QLatin1Char(']')) {
+            bracketDepth = std::max(0, bracketDepth - 1);
+            continue;
+        }
+        if (ch == QLatin1Char('(')) {
+            ++parenDepth;
+            continue;
+        }
+        if (ch == QLatin1Char(')')) {
+            parenDepth = std::max(0, parenDepth - 1);
+            continue;
+        }
+        if (bracketDepth == 0 && parenDepth == 0 && (ch.isSpace() || ch == QLatin1Char('>') || ch == QLatin1Char('+') || ch == QLatin1Char('~'))) {
+            compoundStart = i + 1;
+        }
+    }
+
+    const QStringView compound = selector.sliced(compoundStart).trimmed();
+    if (compound.isEmpty()) {
+        return false;
+    }
+
+    // Parse type selector and every #objectName restriction before any :pseudo/::subcontrol.
+    qsizetype pos = 0;
+    const qsizetype len = compound.size();
+    if (compound.at(pos) == QLatin1Char('.')) {
+        ++pos;
+    }
+
+    QStringView typeToken;
+    if (pos < len) {
+        if (compound.at(pos) == QLatin1Char('*')) {
+            typeToken = compound.sliced(pos, 1);
+            ++pos;
+        } else if (isSelectorIdentChar(compound.at(pos))) {
+            const qsizetype start = pos;
+            while (pos < len && isSelectorIdentChar(compound.at(pos))) {
+                ++pos;
+            }
+            typeToken = compound.sliced(start, pos - start);
+        }
+    }
+
+    QList<QStringView> idTokens;
+    while (pos < len) {
+        const QChar ch = compound.at(pos);
+        if (ch == QLatin1Char(':')) {
+            break;
+        }
+        if (ch == QLatin1Char('#')) {
+            ++pos;
+            const qsizetype start = pos;
+            while (pos < len && isSelectorIdentChar(compound.at(pos))) {
+                ++pos;
+            }
+            if (pos == start) {
+                return false;
+            }
+            idTokens.append(compound.sliced(start, pos - start));
+            continue;
+        }
+        if (ch == QLatin1Char('[')) {
+            ++pos;
+            bool attrSingle = false;
+            bool attrDouble = false;
+            int depth = 1;
+            while (pos < len && depth > 0) {
+                const QChar ac = compound.at(pos);
+                if (!attrDouble && ac == QLatin1Char('\'') && compound.at(pos - 1) != QLatin1Char('\\')) {
+                    attrSingle = !attrSingle;
+                } else if (!attrSingle && ac == QLatin1Char('"') && compound.at(pos - 1) != QLatin1Char('\\')) {
+                    attrDouble = !attrDouble;
+                } else if (!attrSingle && !attrDouble) {
+                    if (ac == QLatin1Char('[')) {
+                        ++depth;
+                    } else if (ac == QLatin1Char(']')) {
+                        --depth;
+                    }
+                }
+                ++pos;
+            }
+            continue;
+        }
+        ++pos;
+    }
+
+    if (typeToken.isEmpty() && idTokens.isEmpty()) {
+        return false;
+    }
+    if (!typeToken.isEmpty() && !selectorTypeMatchesPopup(typeToken, popup)) {
+        return false;
+    }
+    for (const QStringView id : idTokens) {
+        if (!selectorIdMatchesPopup(id, typeToken, popup)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool styleSheetTargetsPopup(const QString &rawCss, const QWidget *popup)
 {
     const QString css = stripStyleSheetComments(rawCss).trimmed();
@@ -206,21 +359,12 @@ bool styleSheetTargetsPopup(const QString &rawCss, const QWidget *popup)
     }
 
     int braceDepth = 0;
+    int bracketDepth = 0;
+    int parenDepth = 0;
     bool inSingle = false;
     bool inDouble = false;
-    qsizetype tokenStart = -1;
+    qsizetype selectorStart = 0;
     const qsizetype n = css.size();
-
-    auto flushToken = [&](qsizetype end) {
-        if (tokenStart >= 0 && end > tokenStart) {
-            if (selectorTokenMatchesPopup(QStringView(css).sliced(tokenStart, end - tokenStart), popup)) {
-                tokenStart = -1;
-                return true;
-            }
-        }
-        tokenStart = -1;
-        return false;
-    };
 
     for (qsizetype i = 0; i < n; ++i) {
         const QChar ch = css.at(i);
@@ -235,43 +379,51 @@ bool styleSheetTargetsPopup(const QString &rawCss, const QWidget *popup)
         if (inSingle || inDouble) {
             continue;
         }
+        if (braceDepth == 0) {
+            if (ch == QLatin1Char('[')) {
+                ++bracketDepth;
+                continue;
+            }
+            if (ch == QLatin1Char(']')) {
+                bracketDepth = std::max(0, bracketDepth - 1);
+                continue;
+            }
+            if (ch == QLatin1Char('(')) {
+                ++parenDepth;
+                continue;
+            }
+            if (ch == QLatin1Char(')')) {
+                parenDepth = std::max(0, parenDepth - 1);
+                continue;
+            }
+            if (ch == QLatin1Char(',') && bracketDepth == 0 && parenDepth == 0) {
+                if (selectorMatchesPopup(QStringView(css).sliced(selectorStart, i - selectorStart), popup)) {
+                    return true;
+                }
+                selectorStart = i + 1;
+                continue;
+            }
+        }
         if (ch == QLatin1Char('{')) {
-            if (braceDepth == 0 && flushToken(i)) {
-                return true;
+            if (braceDepth == 0) {
+                if (selectorMatchesPopup(QStringView(css).sliced(selectorStart, i - selectorStart), popup)) {
+                    return true;
+                }
+                bracketDepth = 0;
+                parenDepth = 0;
             }
             ++braceDepth;
             continue;
         }
         if (ch == QLatin1Char('}')) {
             braceDepth = std::max(0, braceDepth - 1);
-            continue;
-        }
-        if (braceDepth > 0) {
-            continue;
-        }
-        if (ch == QLatin1Char('*')) {
-            if (flushToken(i)) {
-                return true;
+            if (braceDepth == 0) {
+                selectorStart = i + 1;
             }
-            return true;
-        }
-        if (ch == QLatin1Char('#')) {
-            if (flushToken(i)) {
-                return true;
-            }
-            tokenStart = i;
             continue;
-        }
-        const bool isTokenChar = ch.isLetterOrNumber() || ch == QLatin1Char('_') || ch == QLatin1Char('-');
-        if (isTokenChar) {
-            if (tokenStart < 0) {
-                tokenStart = i;
-            }
-        } else if (flushToken(i)) {
-            return true;
         }
     }
-    return braceDepth == 0 && flushToken(n);
+    return false;
 }
 
 void paintPopupSurfaceImpl(QPainter *painter, const QRect &rawRect, const PopupTokens &tokens, bool fillBackground)

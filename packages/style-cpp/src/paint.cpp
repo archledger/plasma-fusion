@@ -1382,7 +1382,7 @@ bool drawControlElement(const QProxyStyle *style,
         }
         if (qobject_cast<const QTextEdit *>(widget) != nullptr || qobject_cast<const QPlainTextEdit *>(widget) != nullptr) {
             const auto *frameOpt = qstyleoption_cast<const QStyleOptionFrame *>(option);
-            if (frameOpt && frameOpt->frameShape == QFrame::StyledPanel && widget->styleSheet().trimmed().isEmpty()) {
+            if (frameOpt && frameOpt->frameShape == QFrame::StyledPanel) {
                 const ControlTokens t = resolveControlTokens(option, config, widget);
                 const bool enabled = option->state.testFlag(QStyle::State_Enabled);
                 const QColor disabledBase = option->palette.color(QPalette::Disabled, QPalette::Base);

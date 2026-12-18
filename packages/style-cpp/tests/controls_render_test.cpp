@@ -28,6 +28,7 @@
 #include <QPalette>
 #include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QProxyStyle>
 #include <QPushButton>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -905,6 +906,58 @@ void ControlsRenderTest::testScrollBarArrowlessFullSpanAndHitTest()
             opt.sliderValue = 100;
             QCOMPARE(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, &hsb).left(), 0);
         }
+
+        // Long horizontal scrollbar track (4,122 px, range 0..524287, pageStep 1 -> 4,096 px travel)
+        // must not wrap 32-bit slider arithmetic at maximum value, and must preserve upsideDown and RTL.
+        {
+            QScrollBar longSb(Qt::Horizontal);
+            longSb.setRange(0, 524287);
+            longSb.setPageStep(1);
+            longSb.resize(4122, 12);
+
+            QStyleOptionSlider opt;
+            opt.initFrom(&longSb);
+            opt.rect = QRect(0, 0, 4122, 12);
+            opt.orientation = Qt::Horizontal;
+            opt.direction = Qt::LeftToRight;
+            opt.minimum = 0;
+            opt.maximum = 524287;
+            opt.pageStep = 1;
+            opt.subControls = QStyle::SC_All;
+
+            opt.sliderPosition = 0;
+            opt.sliderValue = 0;
+            QCOMPARE(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, &longSb).left(), 0);
+
+            opt.sliderPosition = 524287;
+            opt.sliderValue = 524287;
+            const QRect maxSlider = st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, &longSb);
+            QCOMPARE(maxSlider.right(), 4121);
+            QVERIFY(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarAddPage, &longSb).isEmpty());
+            QCOMPARE(st->hitTestComplexControl(QStyle::CC_ScrollBar, &opt, QPoint(4120, 6), &longSb), QStyle::SC_ScrollBarSlider);
+
+            opt.sliderPosition = 262144;
+            opt.sliderValue = 262144;
+            const QRect midSlider = st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, &longSb);
+            QVERIFY2(midSlider.left() > 1900 && midSlider.left() < 2200, qPrintable(QStringLiteral("Unexpected midSlider.left() = %1").arg(midSlider.left())));
+
+            opt.upsideDown = true;
+            opt.sliderPosition = 0;
+            opt.sliderValue = 0;
+            QCOMPARE(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, &longSb).right(), 4121);
+            opt.sliderPosition = 524287;
+            opt.sliderValue = 524287;
+            QCOMPARE(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, &longSb).left(), 0);
+
+            opt.upsideDown = false;
+            opt.direction = Qt::RightToLeft;
+            opt.sliderPosition = 0;
+            opt.sliderValue = 0;
+            QCOMPARE(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, &longSb).right(), 4121);
+            opt.sliderPosition = 524287;
+            opt.sliderValue = 524287;
+            QCOMPARE(st->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, &longSb).left(), 0);
+        }
     }
 
     breezeRc->deleteGroup(QStringLiteral("Style"));
@@ -989,6 +1042,28 @@ void ControlsRenderTest::testTextEditAndPlainTextEditRoundedFrameAndFocusHalo()
     QPlainTextEdit frameless;
     frameless.setFrameShape(QFrame::NoFrame);
     QCOMPARE(frameless.frameWidth(), 0);
+
+    // Ancestor QWidget QSS makes CE_ShapedFrame delegate to the base style; PM_DefaultFrameWidth
+    // must use the same eligibility predicate instead of keeping the custom 5 px metric.
+    {
+        auto *proxyStyle = qobject_cast<QProxyStyle *>(QApplication::style());
+        QVERIFY(proxyStyle != nullptr);
+        QVERIFY(proxyStyle->baseStyle() != nullptr);
+
+        QWidget themedParent;
+        themedParent.setStyleSheet(QStringLiteral("QWidget { color: #eeeeee; }"));
+        auto *childText = new QTextEdit(&themedParent);
+        auto *childPlain = new QPlainTextEdit(&themedParent);
+        const int baseFrameWidth = proxyStyle->baseStyle()->pixelMetric(QStyle::PM_DefaultFrameWidth, nullptr, childText);
+        QVERIFY(baseFrameWidth != 5);
+        QCOMPARE(proxyStyle->pixelMetric(QStyle::PM_DefaultFrameWidth, nullptr, childText), baseFrameWidth);
+        QCOMPARE(proxyStyle->pixelMetric(QStyle::PM_DefaultFrameWidth, nullptr, childPlain), baseFrameWidth);
+
+        QWidget unrelatedParent;
+        unrelatedParent.setStyleSheet(QStringLiteral("QPushButton { color: #ff0000; }"));
+        auto *fusionText = new QTextEdit(&unrelatedParent);
+        QCOMPARE(proxyStyle->pixelMetric(QStyle::PM_DefaultFrameWidth, nullptr, fusionText), 5);
+    }
 }
 
 void ControlsRenderTest::testQqc2QuickItemFocusRectHaloAndClipSafety()

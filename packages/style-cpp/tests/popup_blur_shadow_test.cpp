@@ -32,6 +32,7 @@
 #include <QPalette>
 #include <QPixmap>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSplitter>
 #include <QStyle>
@@ -1113,6 +1114,10 @@ void PopupBlurShadowTest::testQssStyledPopupsBypassPopupHelper()
     // QWidget/QMenu/QComboBox must protect popups, while unrelated qApp QSS (e.g. QStatusBar)
     // must keep normal KDE popup translucency/blur/shadow intact.
     {
+        const auto resetAppSheet = qScopeGuard([]() {
+            qApp->setStyleSheet(QString());
+            QApplication::processEvents();
+        });
         qApp->setStyleSheet(QStringLiteral("QWidget { color: #eee; } QMenu { background: #1e1e1e; } QComboBox { background: #1e1e1e; }"));
         QApplication::processEvents();
 
@@ -1156,6 +1161,57 @@ void PopupBlurShadowTest::testQssStyledPopupsBypassPopupHelper()
         QVERIFY(normalMenu.testAttribute(Qt::WA_TranslucentBackground));
         QVERIFY(pfStyle->popups()->shadowFor(&normalMenu) != nullptr);
         normalMenu.hide();
+
+        // Object-name-qualified QSS (QMenu#special / QComboBox#special) must bypass only matching widgets
+        // while keeping unrelated popups managed by PopupHelper.
+        qApp->setStyleSheet(
+            QStringLiteral("QMenu#special { background: red; } QMenu#special::item { color: white; } "
+                           "QPushButton#normal { color: blue; } QComboBox#specialCombo { background: red; }"));
+        QApplication::processEvents();
+
+        QMenu specialMenu;
+        specialMenu.setObjectName(QStringLiteral("special"));
+        specialMenu.setPalette(darkPal);
+        specialMenu.addAction(QStringLiteral("Custom"));
+        specialMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&specialMenu));
+        QVERIFY(!specialMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&specialMenu) == nullptr);
+        specialMenu.hide();
+
+        QMenu unaffectedMenu;
+        unaffectedMenu.setObjectName(QStringLiteral("normal"));
+        unaffectedMenu.setPalette(darkPal);
+        unaffectedMenu.addAction(QStringLiteral("Standard"));
+        unaffectedMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&unaffectedMenu));
+        QVERIFY(unaffectedMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&unaffectedMenu) != nullptr);
+        unaffectedMenu.hide();
+
+        QComboBox specialCombo;
+        specialCombo.setObjectName(QStringLiteral("specialCombo"));
+        specialCombo.setPalette(darkPal);
+        specialCombo.addItem(QStringLiteral("A"));
+        specialCombo.show();
+        specialCombo.showPopup();
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(specialCombo.view()->window()));
+        specialCombo.hidePopup();
+        specialCombo.hide();
+
+        QComboBox unaffectedCombo;
+        unaffectedCombo.setObjectName(QStringLiteral("normalCombo"));
+        unaffectedCombo.setPalette(darkPal);
+        unaffectedCombo.addItem(QStringLiteral("A"));
+        unaffectedCombo.show();
+        unaffectedCombo.showPopup();
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(unaffectedCombo.view()->window()));
+        unaffectedCombo.hidePopup();
+        unaffectedCombo.hide();
 
         qApp->setStyleSheet(QString());
         QApplication::processEvents();

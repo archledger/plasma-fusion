@@ -47,7 +47,24 @@ bool isStyledFusionTextEdit(const QWidget *widget)
     if (!frame || !isFusionTextEdit(widget)) {
         return false;
     }
-    return frame->frameShape() == QFrame::StyledPanel && widget->styleSheet().trimmed().isEmpty();
+    return frame->frameShape() == QFrame::StyledPanel && !PopupHelper::hasCustomStyleSheet(widget);
+}
+
+int sliderPositionFromValue64(int min, int max, int logicalValue, int span, bool upsideDown)
+{
+    if (span <= 0 || max <= min) {
+        return 0;
+    }
+    const qint64 clamped = std::clamp<qint64>(logicalValue, min, max);
+    const quint64 range = quint64(qint64(max) - qint64(min));
+    const quint64 p = upsideDown ? quint64(qint64(max) - clamped) : quint64(clamped - qint64(min));
+    const quint64 uSpan = quint64(span);
+    const quint64 prod = p * uSpan;
+    quint64 pos = prod / range;
+    if ((prod % range) * 2 >= range) {
+        ++pos;
+    }
+    return int(std::min(pos, uSpan));
 }
 
 bool isFusionControlWidget(const QWidget *widget)
@@ -398,7 +415,7 @@ QRect Style::subControlRect(ComplexControl cc, const QStyleOptionComplex *opt, S
                 sliderLen = int(std::clamp<qint64>(computed, std::min(sliderMin, maxlen), maxlen));
             }
             const int avail = std::max(0, maxlen - sliderLen);
-            const int sliderStart = sliderPositionFromValue(sb->minimum, sb->maximum, sb->sliderPosition, avail, sb->upsideDown);
+            const int sliderStart = sliderPositionFromValue64(sb->minimum, sb->maximum, sb->sliderPosition, avail, sb->upsideDown);
 
             QRect ret;
             if (sc == SC_ScrollBarSlider) {
