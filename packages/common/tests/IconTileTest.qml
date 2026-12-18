@@ -15,7 +15,9 @@ Window {
     height: 100
     // [Icon= of the desktop entry, desktop id]
     property var cases: [["debug-run", "org.kde.kdebugsettings"], ["firefox", "org.mozilla.firefox"],
-                         ["/opt/example/icon.png", "org.example.Familiar-App"], ["some-icon", "org.example.Nothing"]]
+                         ["/opt/example/icon.png", "org.example.Familiar-App"], ["some-icon", "org.example.Nothing"],
+                         ["chromium-cinhimbnkkaeohfgghhklpknlkffjgod-Default", "chromium-cinhimbnkkaeohfgghhklpknlkffjgod-Default"],
+                         ["vivaldi-mpnpojknpmmopombnjdcgaaiekajbnjb-Default", "vivaldi-mpnpojknpmmopombnjdcgaaiekajbnjb-Default"]]
     Repeater {
         id: rep
         model: root.cases

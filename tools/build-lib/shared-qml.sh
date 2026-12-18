@@ -171,19 +171,32 @@ const names = new Set([
 {body}
 ]);
 
+// Browser PWA / web-app icon ids (Chrome, Chromium, Brave, Edge, Vivaldi, crx_* or *-Default /
+// *-Profile_* web apps) must not dash-strip onto their parent browser tile.
+const webAppIconRe = /^(?:crx_|(?:(?:google-)?chrome|chromium(?:-browser)?|org\\.chromium\\.Chromium|brave(?:-browser)?|com\\.brave\\.Browser|msedge|microsoft-edge|vivaldi)-(?:[a-p]{{32}}(?:-|$)|.*__))|-(?:Default|Profile_[^-]+)$/i;
+
 // True when the icon theme answers NAME with a Fusion tile: the name itself, or a shorter
 // name after cutting "-suffix" parts, as the icon loader falls back ("google-chrome-canary").
 function covers(name) {{
     let n = String(name || "");
+    if (n === "") {{
+        return false;
+    }}
+    if (names.has(n)) {{
+        return true;
+    }}
+    if (webAppIconRe.test(n)) {{
+        return false;
+    }}
     while (n !== "") {{
-        if (names.has(n)) {{
-            return true;
-        }}
         const cut = n.lastIndexOf("-");
         if (cut <= 0) {{
             return false;
         }}
         n = n.substring(0, cut);
+        if (names.has(n)) {{
+            return true;
+        }}
     }}
     return false;
 }}
