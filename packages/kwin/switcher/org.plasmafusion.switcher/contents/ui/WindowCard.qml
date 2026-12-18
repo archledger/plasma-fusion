@@ -116,7 +116,7 @@ Item {
             anchors.fill: parent
             radius: 10
             color: "transparent"
-            border.width: 1
+            border.width: card.metrics ? card.metrics.hairline : 1
             border.color: card.pal.thumbEdge
         }
 
@@ -137,9 +137,14 @@ Item {
             Accessible.name: i18nd("plasmafusion", "Close window")
 
             Canvas {
+                id: closeGlyph
                 anchors.centerIn: parent
                 width: 10
                 height: 10
+                readonly property real paintDpr: (Window.window && Window.window.devicePixelRatio > 0)
+                    ? Window.window.devicePixelRatio
+                    : (card.metrics ? card.metrics.dpr : 1)
+                onPaintDprChanged: requestPaint()
                 onPaint: {
                     const ctx = getContext("2d");
                     ctx.reset();

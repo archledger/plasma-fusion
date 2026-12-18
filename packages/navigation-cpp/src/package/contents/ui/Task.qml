@@ -40,6 +40,8 @@ Item {
 
     // the amount to darken the task preview by
     property real darken: 0
+    readonly property real dpr: Window.window && Window.window.devicePixelRatio > 0 ? Window.window.devicePixelRatio : 1.0
+    readonly property real hairline: Math.max(1, Math.floor(dpr + 0.25)) / dpr
 
     // Plasma Fusion (SPLIT.md item 4): two apps side by side are one card, as in Android's
     // Overview: both previews in their split, picked, minimized and closed together. The model
@@ -371,7 +373,7 @@ Item {
                     anchors.fill: appView
                     radius: appView.radius
                     color: "transparent"
-                    border.width: 1
+                    border.width: delegate.hairline
                     border.color: Qt.rgba(1, 1, 1, 0.10)
                 }
             }
